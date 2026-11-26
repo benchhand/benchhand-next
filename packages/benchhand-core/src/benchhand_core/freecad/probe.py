@@ -36,7 +36,7 @@ from benchhand_contracts.models.env.freecad_versions_schema import (
 
 from . import findings
 from .host import Host
-from .install import cache_problem, install_problems, installed_freecads, trusted_freecadcmd
+from .install import ancestor_problem, cache_problem, install_problems, installed_freecads, trusted_freecadcmd
 from .versions import bundled_versions, find_version
 
 REQUIRED_MODULES = ("Part", "Import", "TechDraw")
@@ -208,6 +208,9 @@ def probe_freecad(
     report = _probe(host, versions, allow_unsupported, timeout)
     problems = [p for p in (cache_problem(host), *install_problems(host)) if p is not None]
     report.findings.extend(findings.cache_unsafe(problem) for problem in problems)
+    untrusted = ancestor_problem(host)
+    if untrusted is not None:
+        report.findings.append(findings.cache_untrusted(untrusted))
     return report
 
 

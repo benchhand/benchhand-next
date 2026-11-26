@@ -20,6 +20,7 @@ VERSION_UNSUPPORTED = "freecad.version_unsupported"
 VERSION_UNSUPPORTED_ALLOWED = "freecad.version_unsupported_allowed"
 MODULE_MISSING = "freecad.module_missing"
 CACHE_UNSAFE = "freecad.cache_unsafe"
+CACHE_UNTRUSTED = "freecad.cache_untrusted"
 
 
 def _supported(versions: BenchhandFreecadVersionsToml) -> str:
@@ -125,4 +126,18 @@ def cache_unsafe(problem: str) -> DoctorFinding:
         severity=Severity.warning,
         message=f"benchhand's managed FreeCAD installs were skipped: {problem}.",
         action="Make the directory private to you (`chmod go-w`), or point BENCHHAND_CACHE_DIR at one that is.",
+    )
+
+
+def cache_untrusted(problem: str) -> DoctorFinding:
+    """The managed installs were skipped because a directory above the cache can be replaced by another user."""
+    return DoctorFinding(
+        code=CACHE_UNTRUSTED,
+        severity=Severity.warning,
+        message=f"benchhand's managed FreeCAD installs were skipped: {problem}.",
+        action=(
+            "Put the cache under a directory only you control, for example by setting BENCHHAND_CACHE_DIR "
+            "to a folder in your home directory, or remove group and other write permission from the "
+            "directory named above (`chmod go-w`)."
+        ),
     )

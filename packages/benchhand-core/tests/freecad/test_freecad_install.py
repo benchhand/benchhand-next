@@ -21,6 +21,7 @@ import zipfile
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import Any
 
 import pytest
 from benchhand_contracts import ContractViolation, validate
@@ -29,6 +30,7 @@ from benchhand_contracts.models.env.freecad_versions_schema import (
     FreecadPlatform,
     FreecadVersion,
 )
+from benchhand_core.freecad import install as install_module
 from benchhand_core.freecad import unpack as unpack_module
 from benchhand_core.freecad.host import Host
 from benchhand_core.freecad.install import (
@@ -36,6 +38,7 @@ from benchhand_core.freecad.install import (
     NotOfferedError,
     Offer,
     UnsafeCacheError,
+    ancestor_problem,
     cache_problem,
     install_directory,
     install_freecad,
@@ -482,7 +485,8 @@ def test_a_cache_directory_owned_by_someone_else_is_refused(
     owner = host.cache_dir.stat().st_uid
     monkeypatch.setattr(os, "getuid", lambda: owner + 1)
 
-    with pytest.raises(UnsafeCacheError, match="owned by another user"):
+    assert "owned by another user" in (cache_problem(host) or "")
+    with pytest.raises(UnsafeCacheError, match="owned by"):
         install_freecad(served.offer(name, "zip", "windows-x86_64"), host)
 
 
@@ -765,3 +769,177 @@ def test_every_directory_down_to_the_executable_is_checked(served: Served, host:
     assert trusted_freecadcmd(install, host) is None
     assert installed_freecads(host) == []
     assert str(target) in install_problems(host)[0]
+
+
+# Directories above the cache, and the staging directory, can't be a way to substitute what runs.
+
+
+@pytest.fixture
+def deep_host(tmp_path: Path) -> Host:
+    """A host whose cache sits three directories below tmp_path, all of them the user's own."""
+    home = tmp_path / "home"
+    home.mkdir()
+    cache = tmp_path / "a" / "b" / "cache"
+    return Host("linux", "x86_64", home, {"BENCHHAND_CACHE_DIR": str(cache)})
+
+
+@posix_only
+@pytest.mark.parametrize("mode", [0o775, 0o757, 0o777])
+def test_an_ancestor_of_the_cache_that_others_can_write_is_refused(
+    served: Served, deep_host: Host, tmp_path: Path, mode: int
+) -> None:
+    (tmp_path / "a" / "b").mkdir(parents=True)
+    (tmp_path / "a").chmod(mode)
+    name = served.fake_zip({"bin/FreeCADCmd.exe": "x"})
+
+    problem = ancestor_problem(deep_host)
+    assert problem is not None
+    assert str(tmp_path / "a") in problem
+    assert "without the sticky bit" in problem
+    with pytest.raises(UnsafeCacheError, match="without the sticky bit"):
+        install_freecad(served.offer(name, "zip", "windows-x86_64"), deep_host)
+    assert installed_freecads(deep_host) == []
+
+
+@posix_only
+def test_a_sticky_world_writable_ancestor_like_tmp_is_accepted(
+    served: Served, deep_host: Host, tmp_path: Path
+) -> None:
+    (tmp_path / "a").mkdir()
+    (tmp_path / "a").chmod(0o1777)
+    assert ancestor_problem(deep_host) is None
+
+    name = served.fake_zip({"bin/FreeCADCmd.exe": "x"})
+    install = install_freecad(served.offer(name, "zip", "windows-x86_64"), deep_host)
+    assert trusted_freecadcmd(install, deep_host) is not None
+
+
+@posix_only
+def test_an_ancestor_owned_by_neither_the_user_nor_root_is_refused(
+    deep_host: Host, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "a" / "b").mkdir(parents=True)
+    owner = (tmp_path / "a").stat().st_uid
+    assert ancestor_problem(deep_host) is None
+    monkeypatch.setattr(os, "getuid", lambda: owner + 1)
+
+    problem = ancestor_problem(deep_host)
+
+    assert problem is not None
+    assert "owned by neither you nor root" in problem
+
+
+@posix_only
+def test_ancestors_that_do_not_exist_yet_are_skipped(deep_host: Host) -> None:
+    assert not deep_host.cache_dir.parent.exists()
+    assert ancestor_problem(deep_host) is None
+
+
+@posix_only
+def test_a_swappable_ancestor_hides_a_finished_install(
+    served: Served, deep_host: Host, tmp_path: Path
+) -> None:
+    name = served.fake_zip({"bin/FreeCADCmd.exe": "x"})
+    install = install_freecad(served.offer(name, "zip", "windows-x86_64"), deep_host)
+    assert [i.directory for i in installed_freecads(deep_host)] == [install.directory]
+
+    (tmp_path / "a").chmod(0o777)
+
+    assert installed_freecads(deep_host) == []
+    assert trusted_freecadcmd(install, deep_host) is None
+
+
+@posix_only
+def test_a_missing_staging_directory_is_created_private(host: Host) -> None:
+    install_module._private_cache(host)
+    staging = install_module.prepare_staging(host)
+    assert staging == staging_root(host)
+    assert stat.S_IMODE(staging.stat().st_mode) == 0o700
+
+
+@posix_only
+def test_a_staging_directory_that_is_a_symlink_is_refused_and_nothing_is_extracted_through_it(
+    served: Served, host: Host, tmp_path: Path
+) -> None:
+    name = served.fake_zip({"bin/FreeCADCmd.exe": "x"})
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir(mode=0o700)
+    (host.cache_dir / "freecad").mkdir(parents=True, mode=0o700)
+    staging_root(host).symlink_to(elsewhere)
+
+    with pytest.raises(UnsafeCacheError, match="is a symbolic link"):
+        install_freecad(served.offer(name, "zip", "windows-x86_64"), host)
+
+    assert list(elsewhere.iterdir()) == []
+
+
+@posix_only
+@pytest.mark.parametrize("mode", [0o770, 0o707, 0o755, 0o500])
+def test_a_staging_directory_that_is_not_mode_0700_is_refused(served: Served, host: Host, mode: int) -> None:
+    name = served.fake_zip({"bin/FreeCADCmd.exe": "x"})
+    (host.cache_dir / "freecad").mkdir(parents=True, mode=0o700)
+    staging_root(host).mkdir(mode=0o700)
+    staging_root(host).chmod(mode)
+
+    with pytest.raises(UnsafeCacheError, match="not 0700"):
+        install_freecad(served.offer(name, "zip", "windows-x86_64"), host)
+
+    staging_root(host).chmod(0o700)
+    assert list(staging_root(host).iterdir()) == []
+
+
+@posix_only
+def test_a_staging_directory_owned_by_another_user_is_refused(
+    served: Served, host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    name = served.fake_zip({"bin/FreeCADCmd.exe": "x"})
+    (host.cache_dir / "freecad").mkdir(parents=True, mode=0o700)
+    staging_root(host).mkdir(mode=0o700)
+    real = install_module._lstat
+
+    def lstat(path: Path) -> os.stat_result:
+        info = real(path)
+        if path == staging_root(host):
+            fields = list(info)
+            fields[stat.ST_UID] = info.st_uid + 1
+            return os.stat_result(fields)
+        return info
+
+    monkeypatch.setattr(install_module, "_lstat", lstat)
+
+    with pytest.raises(UnsafeCacheError, match="owned by another user"):
+        install_freecad(served.offer(name, "zip", "windows-x86_64"), host)
+
+
+@posix_only
+def test_a_staging_directory_resolving_outside_the_cache_is_refused(host: Host, tmp_path: Path) -> None:
+    # <cache>/freecad is a link out of the cache, so <cache>/freecad/.staging is a real directory elsewhere.
+    outside = tmp_path / "outside"
+    (outside / ".staging").mkdir(parents=True, mode=0o700)
+    host.cache_dir.mkdir(mode=0o700)
+    (host.cache_dir / "freecad").symlink_to(outside)
+
+    with pytest.raises(UnsafeCacheError, match="outside the cache directory"):
+        install_module.prepare_staging(host)
+
+
+@posix_only
+def test_each_install_gets_its_own_temporary_directory_inside_staging(
+    served: Served, host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    made: list[Path] = []
+    real = install_module.tempfile.mkdtemp
+
+    def record(*args: Any, **kwargs: Any) -> str:
+        path = real(*args, **kwargs)
+        made.append(Path(path))
+        return path
+
+    monkeypatch.setattr(install_module.tempfile, "mkdtemp", record)
+    name = served.fake_zip({"bin/FreeCADCmd.exe": "x"})
+    install_freecad(served.offer(name, "zip", "windows-x86_64"), host)
+    install_freecad(served.offer(name, "zip", "windows-x86_64"), host)
+
+    assert len(made) == 2
+    assert made[0] != made[1]
+    assert all(path.parent == staging_root(host) for path in made)

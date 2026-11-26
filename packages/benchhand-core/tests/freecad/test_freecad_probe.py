@@ -438,3 +438,25 @@ def test_a_managed_freecadcmd_that_is_a_link_inside_the_install_is_launched_by_i
     assert found.path != managed
     assert report.executable == str(real.resolve())
     assert report.verdict is ProbeVerdict.supported
+
+
+def test_a_managed_install_under_a_swappable_ancestor_is_skipped_with_a_cache_untrusted_finding(
+    tmp_path: Path, versions
+) -> None:
+    on_path = make_fake_freecad(tmp_path / "path")
+    host = make_host(tmp_path, None, PATH=str(on_path.parent))
+    _managed_install(tmp_path, host)
+    assert find_freecadcmd(host).source is LookupSource.managed  # type: ignore[union-attr]
+    tmp_path.chmod(0o777)
+
+    found = find_freecadcmd(host)
+    report = probe_freecad(host, versions)
+
+    assert found is not None
+    assert found.source is LookupSource.path
+    untrusted = [f for f in report.findings if f.code == "freecad.cache_untrusted"]
+    assert len(untrusted) == 1
+    assert str(tmp_path.resolve()) in untrusted[0].message
+    assert "without the sticky bit" in untrusted[0].message
+    assert "BENCHHAND_CACHE_DIR" in (untrusted[0].action or "")
+    assert untrusted[0].severity.value == "warning"

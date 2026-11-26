@@ -124,6 +124,29 @@ def cache_problem(host: Host) -> str | None:
     return None
 
 
+def ancestor_problem(host: Host) -> str | None:
+    """Why the places above the cache directory can't be trusted, or None. On POSIX another user who can
+    replace any directory on the path, from the cache directory's parent up to /, can swap what the path
+    names, whatever the cache's own mode is. Every ancestor must belong to the user or root, and must not be
+    writable by group or others unless it has the sticky bit (as /tmp has), which stops them renaming
+    entries they don't own. Ancestors that don't exist yet are skipped; they are created with the cache."""
+    if os.name != "posix":
+        return None
+    for ancestor in host.cache_dir.resolve().parents:
+        try:
+            info = ancestor.stat()
+        except FileNotFoundError:
+            continue
+        except OSError as error:
+            return f"{ancestor} can't be read: {error}"
+        if info.st_uid not in (0, os.getuid()):
+            return f"{ancestor} is owned by neither you nor root"
+        if info.st_mode & 0o022 and not info.st_mode & stat.S_ISVTX:
+            mode = stat.S_IMODE(info.st_mode)
+            return f"{ancestor} is writable by group or others without the sticky bit (mode {mode:04o})"
+    return None
+
+
 def _entry_problem(path: Path, *, directory: bool) -> str | None:
     if os.name != "posix":
         return None
@@ -161,11 +184,48 @@ def _private_cache(host: Host) -> None:
     """Create the directories for an install, private to the user, and refuse a cache that isn't."""
     for directory in (host.cache_dir, host.cache_dir / "freecad"):
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-        problem = cache_problem(host)
+        problem = ancestor_problem(host) or cache_problem(host)
         if problem is not None:
             raise UnsafeCacheError(
                 f"{problem}. Run `chmod go-w` on it, or point BENCHHAND_CACHE_DIR elsewhere."
             )
+
+
+def _lstat(path: Path) -> os.stat_result:
+    return path.lstat()
+
+
+def prepare_staging(host: Host) -> Path:
+    """The staging directory, checked, for the temporary directories of one install. It is where an
+    archive is unpacked and an AppImage is run, so it must be the user's own, mode 0700, a real directory
+    (not a link) inside the cache directory. It is created 0700 when absent. Raises :class:`UnsafeCacheError`."""
+    staging = staging_root(host)
+    try:
+        info = _lstat(staging)
+    except FileNotFoundError:
+        staging.mkdir(mode=0o700)
+        staging.chmod(0o700)
+        info = _lstat(staging)
+    except OSError as error:
+        raise UnsafeCacheError(f"{staging} can't be read: {error}") from error
+    problem = _staging_problem(staging, info, host)
+    if problem is not None:
+        raise UnsafeCacheError(f"{problem}. Remove it, or point BENCHHAND_CACHE_DIR elsewhere.")
+    return staging
+
+
+def _staging_problem(staging: Path, info: os.stat_result, host: Host) -> str | None:
+    if stat.S_ISLNK(info.st_mode):
+        return f"{staging} is a symbolic link"
+    if not stat.S_ISDIR(info.st_mode):
+        return f"{staging} is not a directory"
+    if not staging.resolve().is_relative_to(host.cache_dir.resolve()):
+        return f"{staging} is outside the cache directory"
+    if os.name == "posix" and info.st_uid != os.getuid():
+        return f"{staging} is owned by another user"
+    if os.name == "posix" and stat.S_IMODE(info.st_mode) != 0o700:
+        return f"{staging} has mode {stat.S_IMODE(info.st_mode):04o}, not 0700"
+    return None
 
 
 def _make_private(tree: Path) -> None:
@@ -194,7 +254,7 @@ def install_problems(host: Host) -> list[str]:
 
 def _load_installs(host: Host) -> list[tuple[ManagedInstall, str | None]]:
     root = installs_root(host)
-    if cache_problem(host) is not None:
+    if ancestor_problem(host) is not None or cache_problem(host) is not None:
         return []
     loaded = [
         install for path in sorted(root.glob("*")) if (install := _read_install(path, root)) is not None
@@ -243,7 +303,7 @@ def verified_freecadcmd(install: ManagedInstall) -> Path | None:
 def trusted_freecadcmd(install: ManagedInstall, host: Host) -> Path | None:
     """The resolved FreeCADCmd of ``install`` if it is contained and every directory down to it is trusted."""
     command = verified_freecadcmd(install)
-    if command is None or cache_problem(host) is not None or path_problem(host, command) is not None:
+    if command is None or ancestor_problem(host) or cache_problem(host) or path_problem(host, command):
         return None
     return command
 
@@ -256,8 +316,7 @@ def install_freecad(
     :class:`InstallError`; a failed install leaves no install directory."""
     final = install_directory(host, offer.version.version)
     _private_cache(host)
-    staging_root(host).mkdir(mode=0o700, exist_ok=True)
-    staging = Path(tempfile.mkdtemp(dir=staging_root(host), prefix=f"{final.name}-"))
+    staging = Path(tempfile.mkdtemp(dir=prepare_staging(host), prefix=f"{final.name}-"))
     try:
         archive = staging / _archive_name(offer.asset.url)
         download(offer.asset.url, archive, offer.asset.sha256, progress)
