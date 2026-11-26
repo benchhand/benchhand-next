@@ -13,18 +13,26 @@ from benchhand_contracts import violations
 
 from .. import contract
 from .cases import CASES, Kit
-from .session import CaseFailure, CaseSkip, SuiteError, Timers, provider_environment
+from .session import (
+    CaseFailure,
+    CaseIncomplete,
+    CaseNotApplicable,
+    SuiteError,
+    Timers,
+    provider_environment,
+)
 
 EXIT_PASSED = 0
 EXIT_FAILED = 1
 EXIT_INCOMPLETE = 2
+STATUSES = ("pass", "fail", "incomplete", "not-applicable")
 
 
 @dataclass(frozen=True)
 class CaseResult:
     name: str
     summary: str
-    status: str  # "pass", "fail" or "skip"
+    status: str  # one of STATUSES
     detail: str = ""
 
 
@@ -38,16 +46,24 @@ class Report:
 
     @property
     def exit_code(self) -> int:
-        return EXIT_FAILED if self.failed else EXIT_PASSED
+        """0 only when every case passed or doesn't apply; 1 when one failed; 2 when one is incomplete."""
+        if self.failed:
+            return EXIT_FAILED
+        if any(r.status == "incomplete" for r in self.results):
+            return EXIT_INCOMPLETE
+        return EXIT_PASSED
 
     def to_text(self) -> str:
         lines = []
         for r in self.results:
-            lines.append(f"{r.status.upper():4} {r.name}: {r.summary}")
+            lines.append(f"{r.status.upper():14} {r.name}: {r.summary}")
             if r.detail:
-                lines.extend(f"       {line}" for line in r.detail.splitlines())
-        counts = {s: sum(r.status == s for r in self.results) for s in ("pass", "fail", "skip")}
-        lines.append(f"{counts['pass']} passed, {counts['fail']} failed, {counts['skip']} skipped")
+                lines.extend(f"{'':15}{line}" for line in r.detail.splitlines())
+        counts = {s: sum(r.status == s for r in self.results) for s in STATUSES}
+        lines.append(
+            f"{counts['pass']} passed, {counts['fail']} failed, {counts['incomplete']} incomplete, "
+            f"{counts['not-applicable']} not applicable"
+        )
         return "\n".join(lines)
 
     def to_json(self) -> str:
@@ -118,8 +134,10 @@ def run_conformance(  # noqa: PLR0913 - the CLI's options, passed through
 def _run_case(kit: Kit, name: str, summary: str, run: Any) -> CaseResult:
     try:
         note = run(kit)
-    except CaseSkip as exc:
-        return CaseResult(name, summary, "skip", str(exc))
+    except CaseNotApplicable as exc:
+        return CaseResult(name, summary, "not-applicable", str(exc))
+    except CaseIncomplete as exc:
+        return CaseResult(name, summary, "incomplete", str(exc))
     except CaseFailure as exc:
         return CaseResult(name, summary, "fail", str(exc))
     return CaseResult(name, summary, "pass", note or "")

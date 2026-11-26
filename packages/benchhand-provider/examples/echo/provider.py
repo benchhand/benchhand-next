@@ -1,13 +1,18 @@
-"""The reference provider: ``cli/run`` echoes its input back as ``output`` and as an ``echo.json`` artifact.
+"""The reference provider: ``cli/run`` echoes its input back as ``output``, and as an artifact when the
+host offers the ``artifacts`` feature.
 
 Input keys it reads: ``sleep`` (seconds to wait, cancellable) and ``format`` (only ``json`` is covered; any
 other value gets UNKNOWN coverage). Run it with ``python provider.py``.
+
+The artifact is named after the digest of its bytes, ``echo-<sha256[:16]>.json``: the same input gives the
+same file (section 4, reproducible), and concurrent calls that share an ``outDir`` never write one name
+with different bytes.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
-from pathlib import Path
 
 from benchhand_provider import (
     Context,
@@ -35,13 +40,14 @@ def run(params: HookParamsBase, ctx: Context) -> HookResultBase:
     ctx.progress(0.0, stage="echo")
     if ctx.wait_cancelled(seconds):
         raise RequestCancelled()
-    path = Path(params.out_dir) / "echo.json"
-    path.write_text(json.dumps(params.input, sort_keys=True), encoding="utf-8")
-    ctx.progress(1.0, message="echo.json written")
+    artifacts = []
+    if ctx.artifacts:
+        data = json.dumps(params.input, sort_keys=True).encode("utf-8")
+        name = f"echo-{hashlib.sha256(data).hexdigest()[:16]}.json"
+        artifacts.append(ctx.write_artifact(name, data, "application/json", "report"))
+    ctx.progress(1.0, message="echoed")
     return HookResultBase(
-        coverage=Coverage.model_validate({"status": "pass"}),
-        artifacts=[ctx.artifact(path, "application/json", "report")],
-        output=params.input,
+        coverage=Coverage.model_validate({"status": "pass"}), artifacts=artifacts, output=params.input
     )
 
 

@@ -1,17 +1,20 @@
 """The conformance cases. Each starts fresh provider processes and fails on the first breach.
 
 The example cases come from the packaged fixtures, which ``tools/gen`` generates from the ``examples`` in
-the schema (protocol section 11): every valid example of a message the host sends must be accepted, and
-every generated invalid mutation of it refused with the matching protocol error.
+the schema (protocol section 11). Every valid example of a message the host sends must be accepted. Of the
+generated invalid mutations, ``add-unknown-property`` must be accepted too, because a receiver ignores
+unknown fields (section 9; the schemas describe what a sender may send), and every other one refused with
+the matching protocol error.
+
+Every session ends gracefully (``Session.finish``): shutdown, exit, every frame judged up to the end of
+output, and the provider's writes checked against the requests it answered.
 """
 
 from __future__ import annotations
 
 import contextlib
 import copy
-import hashlib
 import json
-import shutil
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
@@ -21,13 +24,26 @@ from pathlib import Path
 from typing import Any
 
 from .. import contract, framing
-from .session import CaseFailure, CaseSkip, Session, Timers, expect_error, started
+from . import watch
+from .session import (
+    CaseFailure,
+    CaseIncomplete,
+    CaseNotApplicable,
+    Reply,
+    Session,
+    Timers,
+    expect_error,
+)
 
 ALL_FEATURES = ("progress", "artifacts", "project-root", "cancel")
 HOST_VERSION = "0.0.0-conformance"
 PROPOSED_LIMIT = framing.DEFAULT_MAX_MESSAGE_BYTES
-EARLY_NOTIFICATION_WAIT = 0.2
-"""How long the kit listens between the initialize reply and ``initialized`` for a premature notification."""
+SMALLEST_LIMIT = 65536
+"""The lowest ``maxMessageBytes`` the contract allows, which the message-limits case proposes."""
+CONCURRENT_CAP = 4
+ADD_UNKNOWN = "add-unknown-property"
+REFUSALS = ("invalid-request", "invalid-params", "method-not-found", "internal-error")
+UNTESTABLE_INPUT = ("input-unsupported", "external-missing")
 
 
 @dataclass(frozen=True)
@@ -59,16 +75,29 @@ class Kit:
     manifest: dict[str, Any] | None = None
     inputs: dict[str, dict[str, Any]] = field(default_factory=dict)
     probe_deadline: float = 0.5
-    _roots: int = 0
-    _declared: list[str] | None = None
+    _sessions: int = 0
+    _first: dict[str, Any] | None = None
 
     @contextlib.contextmanager
     def session(self) -> Iterator[Session]:
-        self._roots += 1
-        root = self.scratch / f"project-{self._roots}"
-        root.mkdir(parents=True)
-        with started(self.command, root, self.env, self.timers) as session:
+        """A fresh provider in a fresh project root with a ``TMPDIR`` of its own, ended by ``finish``."""
+        self._sessions += 1
+        root = self.scratch / f"project-{self._sessions}"
+        tmp = self.scratch / f"tmp-{self._sessions}"
+        _seed(root)
+        tmp.mkdir(parents=True)
+        env = {**self.env, "TMPDIR": str(tmp)}
+        session = Session(self.command, project_root=root, tmp_dir=tmp, env=env, timers=self.timers)
+        try:
             yield session
+            session.finish()
+        except CaseFailure as exc:
+            tail = session.stderr_tail()
+            if tail:
+                raise CaseFailure(f"{exc}\nstderr tail:\n{tail}") from exc
+            raise
+        finally:
+            session.close()
 
     def initialize_params(
         self,
@@ -76,6 +105,7 @@ class Kit:
         *,
         features: tuple[str, ...] = ALL_FEATURES,
         versions: tuple[int, int] | None = None,
+        limit: int = PROPOSED_LIMIT,
     ) -> dict[str, Any]:
         low, high = versions or (1, contract.protocol_version())
         params: dict[str, Any] = {
@@ -83,19 +113,31 @@ class Kit:
             "minProtocolVersion": low,
             "host": {"name": "benchhand", "version": HOST_VERSION},
             "capabilities": {"hooks": list(contract.HOOK_KINDS), "features": list(features)},
-            "limits": {"maxMessageBytes": PROPOSED_LIMIT, "maxInFlight": contract.MAX_IN_FLIGHT_CAP},
+            "limits": {"maxMessageBytes": limit, "maxInFlight": contract.MAX_IN_FLIGHT_CAP},
         }
         if "project-root" in features:
             params["projectRoot"] = str(session.project_root)
         return params
 
+    def initialize_reply(self, session: Session, params: Any = None, **options: Any) -> dict[str, Any]:
+        """Send initialize and return the reply, result or error. ``initialized`` isn't sent yet."""
+        if params is None:
+            params = self.initialize_params(session, **options)
+        if isinstance(params, dict):
+            capabilities = params.get("capabilities")
+            features = capabilities.get("features", []) if isinstance(capabilities, dict) else []
+            session.features = frozenset(f for f in features if isinstance(f, str))
+            limits = params.get("limits")
+            stated = limits.get("maxMessageBytes") if isinstance(limits, dict) else None
+            session.proposed_limit = stated if isinstance(stated, int) else PROPOSED_LIMIT
+        request_id = session.request("initialize", params, check=False)
+        reply = session.require(request_id, self.timers.initialize, "initialize")
+        session.initialized_ok = "result" in reply
+        return reply
+
     def initialize(self, session: Session, **options: Any) -> dict[str, Any]:
-        """Run initialize; the reply must be a result. ``initialized`` isn't sent yet."""
-        params = self.initialize_params(session, **options)
-        session.features = frozenset(params["capabilities"]["features"])
-        reply = session.require_response(
-            session.request("initialize", params), self.timers.initialize, "initialize"
-        )
+        """Run initialize; the reply must be a result."""
+        reply = self.initialize_reply(session, **options)
         if "error" in reply:
             raise CaseFailure(
                 f"initialize failed: {reply['error']['data']['code']}: {reply['error']['message']}"
@@ -107,28 +149,79 @@ class Kit:
         """A provider after initialize and initialized (protocol section 2, steps 2 and 3)."""
         with self.session() as session:
             result = self.initialize(session, **options)
-            session.initialized(result, PROPOSED_LIMIT)
+            session.initialized()
             yield session, result
 
-    def declared_hooks(self) -> list[str]:
-        """The hook methods the provider declares, from one initialize."""
-        if self._declared is None:
+    def first_result(self) -> dict[str, Any]:
+        """The provider's reply to a plain initialize, from one session."""
+        if self._first is None:
             with self.ready() as (_, result):
-                self._declared = [contract.hook_method(h["kind"], h["id"]) for h in result["hooks"]]
-        return self._declared
+                self._first = result
+        return self._first
+
+    def declared_hooks(self) -> list[str]:
+        return [contract.hook_method(h["kind"], h["id"]) for h in self.first_result()["hooks"]]
 
     def hook_params(self, session: Session, method: str, which: str = "call") -> dict[str, Any]:
         """Params for one call, in a fresh empty ``outDir`` under the session's project root."""
         out_dir = session.project_root / "out" / f"{session.next_id()}"
         out_dir.mkdir(parents=True)
+        session.kit_paths.update({out_dir.parent, out_dir})
         return {
             "projectRoot": str(session.project_root),
             "outDir": str(out_dir),
-            "input": self.input_for(method, which) or {},
+            "input": copy.deepcopy(self.input_for(method, which)) or {},
         }
 
     def input_for(self, method: str, which: str) -> dict[str, Any] | None:
         return self.inputs.get(method, {}).get(which)
+
+    def need_input(self, method: str, which: str) -> None:
+        if self.input_for(method, which) is None:
+            raise CaseIncomplete(f"no `{which}` input given for {method} (--inputs)")
+
+    def checked_call(self, session: Session, method: str, params: Any, *, check: bool = True) -> Reply:
+        """A hook call whose writes are reconciled with its reply (protocol sections 4 and 6)."""
+        before = watch.snapshot(session.watch_roots)
+        reply = session.call(method, params, check=check)
+        session.judge_writes(before, watch.snapshot(session.watch_roots))
+        return reply
+
+
+def _seed(root: Path) -> None:
+    """A project root with files of its own, so an edit or deletion of one shows up."""
+    (root / "hw").mkdir(parents=True)
+    (root / "hw" / "product.yaml").write_text("name: conformance\n", encoding="utf-8")
+    (root / "benchhand.toml").write_text("", encoding="utf-8")
+
+
+def _onto_scratch(kit: Kit, session: Session, method: str, params: Any) -> Any:
+    """``params`` with its string ``projectRoot`` and ``outDir`` moved onto the session's project root."""
+    if not isinstance(params, dict):
+        return params
+    moved = copy.deepcopy(params)
+    fresh = kit.hook_params(session, method)
+    for key in ("projectRoot", "outDir"):
+        if isinstance(moved.get(key), str):
+            moved[key] = fresh[key]
+    return moved
+
+
+def _normalized(reply: Reply, params: dict[str, Any]) -> str:
+    body = {key: value for key, value in reply.message.items() if key != "id"}
+    return json.dumps(body, sort_keys=True).replace(params["outDir"], "<outDir>")
+
+
+def _nondeterministic(reply: Reply) -> bool:
+    result = reply.message.get("result")
+    return isinstance(result, dict) and bool(result.get("nondeterministic"))
+
+
+def _outcome(reply: Reply) -> str:
+    if "error" in reply.message:
+        return f"error {reply.code}"
+    result = reply.message["result"]
+    return f"coverage {result['coverage']['status']}, {len(result['artifacts'])} artifacts"
 
 
 # Examples ------------------------------------------------------------------------
@@ -151,92 +244,127 @@ def _mutation(invalid: dict[str, Any]) -> str:
     return f"{invalid['mutation']} {invalid['pointer']}"
 
 
-@case("request-examples", "every invalid Request example gets invalid-request; Notification ones get silence")
-def request_examples(kit: Kit) -> str:
-    _, root_invalid = examples("protocol.schema.json")
-    _, request_invalid = examples("Request")
-    _, notification_invalid = examples("Notification")
-    root_valid, _ = examples("protocol.schema.json")
-    requests = [
-        m for m in root_invalid if "id" in root_valid[m["example"]] and "method" in root_valid[m["example"]]
+def _request_pairs() -> list[tuple[Any, dict[str, Any]]]:
+    """Each mutation of a request example, with the example it came from."""
+    root_valid, root_invalid = examples("protocol.schema.json")
+    request_valid, request_invalid = examples("Request")
+    pairs = [
+        (root_valid[m["example"]], m)
+        for m in root_invalid
+        if {"id", "method"} <= set(root_valid[m["example"]])
     ]
-    with kit.ready() as (session, _):
-        for invalid in [*requests, *request_invalid]:
-            message = invalid["instance"]
-            session.send(message, check=False)
-            request_id = message.get("id") if isinstance(message.get("id"), int) else None
-            if request_id is not None:
-                session.pending[request_id] = "x-conformance/invalid"
-            reply = _reply_by_id_or_null(session, request_id, f"a Request with {_mutation(invalid)}")
-            expect_error(reply, "invalid-request", f"a Request with {_mutation(invalid)}")
-        for invalid in notification_invalid:
-            session.send(invalid["instance"], check=False)
-        session.sentinel()
-    return f"{len(requests) + len(request_invalid)} requests, {len(notification_invalid)} notifications"
+    return pairs + [(request_valid[m["example"]], m) for m in request_invalid]
 
 
-def _reply_by_id_or_null(session: Session, request_id: int | None, what: str) -> dict[str, Any]:
-    """The answer to an invalid request: under its id, or under a null id when the id was unreadable."""
-    deadline = time.monotonic() + session.timers.cancel_grace
-    while time.monotonic() < deadline:
-        if request_id is not None and request_id in session.responses:
-            return session.responses.pop(request_id)
+def _answer(kit: Kit, session: Session, message: Any) -> str:
+    """Send a request example on a fresh id, with its paths on scratch; the reply's code."""
+    message = copy.deepcopy(message)
+    method = message.get("method") if isinstance(message, dict) else None
+    request_id = None
+    if isinstance(message, dict) and framing.is_integer(message.get("id")):
+        request_id = message["id"] = session.next_id()
+        if method in contract.HOOK_METHODS and isinstance(message.get("params"), dict):
+            message["params"] = _onto_scratch(kit, session, str(method), message["params"])
+        session.expect(
+            request_id, method if isinstance(method, str) else "x-conformance/invalid", message.get("params")
+        )
+    session.send(message, check=False)
+    seconds = (
+        kit.timers.hook_seconds(str(method)) if method in contract.HOOK_METHODS else kit.timers.cancel_grace
+    )
+    deadline = time.monotonic() + seconds
+    while True:
+        if request_id is not None:
+            reply = session.response(request_id, time.monotonic())
+            if reply is not None:
+                return reply.code
         if session.null_id_errors:
-            if request_id is not None:
-                session.pending.pop(request_id, None)
-            return session.null_id_errors.pop(0)
-        session.pump(min(deadline, time.monotonic() + 0.05))
-    raise CaseFailure(f"provider-timeout: no answer to {what}")
+            session.pending.pop(request_id or 0, None)
+            return session.null_id_errors.pop(0)["error"]["data"]["code"]
+        if not session.pump(deadline):
+            raise CaseFailure(f"provider-timeout: no answer to {method} within {seconds:g} s")
 
 
 @case(
-    "initialize-examples", "the InitializeParams example is accepted and each invalid one gets invalid-params"
+    "request-examples", "each Request example's mutations: unknown fields ignored, the rest invalid-request"
+)
+def request_examples(kit: Kit) -> str:
+    pairs = _request_pairs()
+    _, notification_invalid = examples("Notification")
+    with kit.ready() as (session, _):
+        for valid, mutation in pairs:
+            expected = _answer(kit, session, valid)
+            got = _answer(kit, session, mutation["instance"])
+            what = f"a Request with {_mutation(mutation)}"
+            if mutation["mutation"] == ADD_UNKNOWN and got != expected:
+                raise CaseFailure(
+                    f"{what} got {got}, the example {expected}: unknown fields are ignored (section 9)"
+                )
+            if mutation["mutation"] != ADD_UNKNOWN and got != "invalid-request":
+                raise CaseFailure(f"{what} must get invalid-request, not {got}")
+        for mutation in notification_invalid:
+            notification = copy.deepcopy(mutation["instance"])
+            if isinstance(notification.get("params"), dict) and "id" in notification["params"]:
+                notification["params"]["id"] = session.next_id()  # an id never sent: the cancel is ignored
+            session.send(notification, check=False)
+        session.sentinel()
+    return f"{len(pairs)} requests, {len(notification_invalid)} notifications"
+
+
+def _initialize_code(kit: Kit, params: Any) -> str:
+    with kit.session() as session:
+        return Reply(kit.initialize_reply(session, params), 0.0, 0).code
+
+
+@case(
+    "initialize-examples",
+    "InitializeParams examples and unknown fields are accepted; other mutations invalid-params",
 )
 def initialize_examples(kit: Kit) -> str:
     valid, invalid = examples("InitializeParams")
     for example in valid:
-        with kit.session() as session:
-            reply = session.require_response(
-                session.request("initialize", example), kit.timers.initialize, "initialize"
-            )
-            if "error" in reply:
-                raise CaseFailure(f"the InitializeParams example got {reply['error']['data']['code']}")
+        code = _initialize_code(kit, example)
+        if code != "result":
+            raise CaseFailure(f"the InitializeParams example got {code}")
     for mutation in invalid:
-        with kit.session() as session:
-            request_id = session.request("initialize", mutation["instance"], check=False)
-            reply = session.require_response(request_id, kit.timers.initialize, "initialize")
-            expect_error(reply, "invalid-params", f"InitializeParams with {_mutation(mutation)}")
-    return f"{len(valid)} valid, {len(invalid)} invalid"
+        code = _initialize_code(kit, mutation["instance"])
+        expected = "result" if mutation["mutation"] == ADD_UNKNOWN else "invalid-params"
+        if code != expected:
+            raise CaseFailure(f"InitializeParams with {_mutation(mutation)} must get {expected}, not {code}")
+    with kit.session() as session:
+        params = kit.initialize_params(session)
+        for key in ("host", "capabilities", "limits"):
+            params[key]["x-conformance-unknown"] = True
+        reply = kit.initialize_reply(session, params)
+        if "error" in reply:
+            raise CaseFailure(
+                f"unknown fields in host, capabilities and limits got {reply['error']['data']['code']}"
+            )
+    return f"{len(valid)} valid, {len(invalid)} mutations, nested unknown fields"
 
 
-@case("hook-examples", "each declared hook accepts the HookParamsBase example and refuses each invalid one")
+@case(
+    "hook-examples",
+    "each hook accepts the HookParamsBase example and unknown fields, and refuses other mutations",
+)
 def hook_examples(kit: Kit) -> str:
     valid, invalid = examples("HookParamsBase")
     hooks = kit.declared_hooks()
     with kit.ready() as (session, _):
         for method in hooks:
             for example in valid:
-                params = _on_scratch(kit, session, method, example)
-                reply = session.call(method, params)
-                if "error" in reply and reply["error"]["data"]["code"] in _REFUSALS:
-                    raise CaseFailure(
-                        f"{method} refused the HookParamsBase example: {reply['error']['message']}"
-                    )
+                reply = kit.checked_call(session, method, _onto_scratch(kit, session, method, example))
+                if reply.code in REFUSALS:
+                    raise CaseFailure(f"{method} refused the HookParamsBase example with {reply.code}")
             for mutation in invalid:
-                reply = session.call(method, mutation["instance"], check=False)
-                expect_error(reply, "invalid-params", f"{method} with {_mutation(mutation)}")
-    return f"{len(hooks)} hooks, {len(valid)} valid and {len(invalid)} invalid params each"
-
-
-_REFUSALS = ("invalid-request", "invalid-params", "method-not-found", "internal-error")
-
-
-def _on_scratch(kit: Kit, session: Session, method: str, example: dict[str, Any]) -> dict[str, Any]:
-    """The example with its paths moved onto the session's scratch project, which exists."""
-    params = copy.deepcopy(example)
-    fresh = kit.hook_params(session, method)
-    params["projectRoot"], params["outDir"] = fresh["projectRoot"], fresh["outDir"]
-    return params
+                params = _onto_scratch(kit, session, method, mutation["instance"])
+                reply = kit.checked_call(session, method, params, check=False)
+                what = f"{method} with {_mutation(mutation)}"
+                if mutation["mutation"] == ADD_UNKNOWN and reply.code in REFUSALS:
+                    raise CaseFailure(f"{what} got {reply.code}: unknown fields are ignored (section 9)")
+                if mutation["mutation"] != ADD_UNKNOWN:
+                    expect_error(reply.message, "invalid-params", what)
+    return f"{len(hooks)} hooks, {len(valid)} valid and {len(invalid)} mutations each"
 
 
 @case("cancel-examples", "a $/cancelRequest with invalid params, or for an id not in flight, gets no answer")
@@ -244,11 +372,169 @@ def cancel_examples(kit: Kit) -> str:
     valid, invalid = examples("CancelParams")
     with kit.ready() as (session, _):
         for mutation in invalid:
-            session.notify("$/cancelRequest", mutation["instance"], check=False)
-        for example in valid:
-            session.notify("$/cancelRequest", {"id": example["id"] + 1000})
+            params = copy.deepcopy(mutation["instance"])
+            if framing.is_integer(params.get("id")):
+                params["id"] = session.next_id()
+            session.notify("$/cancelRequest", params, check=False)
+        for _ in valid:
+            session.notify("$/cancelRequest", {"id": session.next_id()})
         session.sentinel()
-    return f"{len(valid)} valid, {len(invalid)} invalid"
+    return f"{len(valid)} valid, {len(invalid)} mutations"
+
+
+# Framing -------------------------------------------------------------------------------
+
+
+def _nested(depth: int) -> bytes:
+    """A notification whose nesting depth is ``depth`` (the message object itself is 1)."""
+    inner = b"[" * (depth - 1) + b"]" * (depth - 1)
+    return b'{"jsonrpc":"2.0","method":"x-conformance/deep","params":' + inner + b"}"
+
+
+def _null_id_frames() -> list[tuple[str, bytes, str]]:
+    return [
+        ("a body that isn't JSON", b'{"jsonrpc": "2.0", ', "parse-error"),
+        (
+            "a body with a byte order mark",
+            b'\xef\xbb\xbf{"jsonrpc":"2.0","method":"x-conformance/bom"}',
+            "parse-error",
+        ),
+        ("a batch", b'[{"jsonrpc":"2.0","id":1,"method":"x-conformance/batch"}]', "invalid-request"),
+        ("a JSON value that isn't an object", b'"x-conformance"', "invalid-request"),
+        ("an object with neither method nor result", b'{"jsonrpc":"2.0"}', "invalid-request"),
+        (
+            "an id above 2^53-1",
+            b'{"jsonrpc":"2.0","id":9007199254740992,"method":"x-conformance/id"}',
+            "invalid-request",
+        ),
+        ("an id of 1.0", b'{"jsonrpc":"2.0","id":1.0,"method":"x-conformance/id"}', "invalid-request"),
+    ]
+
+
+def _accepted_frames(request_id: int) -> list[tuple[str, bytes]]:
+    """Frames the provider must read like any other: each asks for an unknown method on ``request_id``."""
+    body = framing.dumps({"jsonrpc": "2.0", "id": request_id, "method": "x-conformance/frame"})
+    length = b"Content-Length: %d\r\n" % len(body)
+    pad = b"X-Conformance-Pad: "
+    full_line = pad + b"x" * (framing.MAX_HEADER_LINE - len(pad)) + b"\r\n"
+    utf8 = json.dumps(
+        {"jsonrpc": "2.0", "id": request_id, "method": "x-conformance/\u00fcn\u00efc\u00f8d\u00e9"},
+        ensure_ascii=False,
+    )
+    deep = _nested(framing.MAX_DEPTH)[:-1].replace(b'"method"', b'"id":%d,"method"' % request_id) + b"}"
+    return [
+        ("an ignored header", b"Content-Type: application/json\r\n" + length + b"\r\n" + body),
+        ("a 1024-byte header line", full_line + length + b"\r\n" + body),
+        ("8 header lines", full_line * (framing.MAX_HEADER_LINES - 1) + length + b"\r\n" + body),
+        ("a UTF-8 body", framing.encode_frame(utf8.encode("utf-8"))),
+        ("nesting 64 deep", framing.encode_frame(deep)),
+    ]
+
+
+@case(
+    "framing-recoverable",
+    "bad JSON, batches, bad ids and objects get errors; headers, UTF-8 and depth 64 are read",
+)
+def framing_recoverable(kit: Kit) -> str:
+    with kit.ready() as (session, _):
+        for what, body, code in _null_id_frames():
+            session.send_bytes(framing.encode_frame(body))
+            expect_error(session.take_null_id_error(what), code, what)
+        for what, message in _id_errors(session):
+            session.send(message, check=False)
+            expect_error(
+                session.require(message["id"], kit.timers.cancel_grace, what), "invalid-request", what
+            )
+        session.send({"jsonrpc": "2.0", "id": session.next_id(), "result": None}, check=False)  # dropped
+        accepted = _accepted_frames(0)
+        for what, _ in accepted:
+            request_id = session.next_id()
+            raw = dict(_accepted_frames(request_id))[what]
+            session.expect(request_id, "x-conformance/frame")
+            session.send_bytes(raw)
+            expect_error(session.require(request_id, kit.timers.cancel_grace, what), "method-not-found", what)
+        session.sentinel()
+    return f"{len(_null_id_frames()) + 2} refused, {len(accepted)} read, a response dropped"
+
+
+def _id_errors(session: Session) -> list[tuple[str, dict[str, Any]]]:
+    no_method, nested = session.next_id(), session.next_id()
+    session.expect(no_method, "x-conformance/no-method")
+    session.expect(nested, "x-conformance/unsafe")
+    return [
+        ("an object with an id and no method", {"jsonrpc": "2.0", "id": no_method}),
+        (
+            "an integer above 2^53-1 in params",
+            {"jsonrpc": "2.0", "id": nested, "method": "x-conformance/unsafe", "params": {"n": [2**53]}},
+        ),
+    ]
+
+
+def _fatal_frames(limit: int) -> dict[str, bytes]:
+    pad = b"X-Conformance-Pad: x\r\n"
+    return {
+        "a missing Content-Length": b"Content-Type: application/json\r\n\r\n{}",
+        "a duplicate Content-Length": b"Content-Length: 2\r\nContent-Length: 2\r\n\r\n{}",
+        "a body over maxMessageBytes": b"Content-Length: %d\r\n\r\n" % (limit + 1),
+        "a header line over 1024 bytes": b"X-Conformance-Pad: " + b"x" * framing.MAX_HEADER_LINE + b"\r\n",
+        "9 header lines": pad * framing.MAX_HEADER_LINES + b"Content-Length: 2\r\n\r\n{}",
+        "a header line ending in a bare LF": b"Content-Length: 2\n\r\n{}",
+        "a duplicate key": framing.encode_frame(b'{"jsonrpc":"2.0","jsonrpc":"2.0","method":"exit"}'),
+        "nesting 65 deep": framing.encode_frame(_nested(framing.MAX_DEPTH + 1)),
+    }
+
+
+@case("framing-fatal", "a framing error from the host ends the provider with status 1 and no more output")
+def framing_fatal(kit: Kit) -> str:
+    frames = _fatal_frames(PROPOSED_LIMIT)
+    for what in frames:
+        with kit.ready() as (session, result):
+            limit = result["limits"].get("maxMessageBytes", PROPOSED_LIMIT)
+            session.send_bytes(_fatal_frames(limit)[what])
+            status = session.drain_to_eof(kit.timers.exit, what, silent=True)
+            if status != 1:
+                raise CaseFailure(f"{what} must end the provider with status 1, not {status}")
+    return f"{len(frames)} fatal frames"
+
+
+def _padded(request_id: int, method: str, size: int) -> bytes:
+    message: dict[str, Any] = {"jsonrpc": "2.0", "id": request_id, "method": method, "params": {"pad": ""}}
+    message["params"]["pad"] = "x" * (size - len(framing.dumps(message)))
+    body = framing.dumps(message)
+    assert len(body) == size
+    return body
+
+
+def _limit_holds(session: Session, limit: int, method: str, code: str, what: str) -> None:
+    """A body of exactly ``limit`` bytes is read; a header announcing one byte more ends the provider."""
+    request_id = session.next_id()
+    session.expect(request_id, method)
+    session.send_bytes(framing.encode_frame(_padded(request_id, method, limit)))
+    expect_error(
+        session.require(request_id, session.timers.cancel_grace, what), code, f"a {limit}-byte {what}"
+    )
+    session.send_bytes(b"Content-Length: %d\r\n\r\n" % (limit + 1))
+    status = session.drain_to_eof(session.timers.exit, f"a body over {limit} bytes", silent=True)
+    if status != 1:
+        raise CaseFailure(f"a body over {limit} bytes must end the provider with status 1, not {status}")
+
+
+@case("message-limits", "1 MiB binds before initialize, and a lowered maxMessageBytes binds after it")
+def message_limits(kit: Kit) -> str:
+    with kit.session() as session:
+        _limit_holds(
+            session, framing.PRE_INITIALIZE_LIMIT, "shutdown", "not-initialized", "request before initialize"
+        )
+    with kit.ready(limit=SMALLEST_LIMIT) as (session, result):
+        stated = result["limits"].get("maxMessageBytes", SMALLEST_LIMIT)
+        if stated > SMALLEST_LIMIT:
+            raise CaseFailure(
+                f"the reply raised maxMessageBytes to {stated} over the proposed {SMALLEST_LIMIT}"
+            )
+        _limit_holds(
+            session, min(stated, SMALLEST_LIMIT), "x-conformance/limit", "method-not-found", "request"
+        )
+    return f"pre-initialize {framing.PRE_INITIALIZE_LIMIT}, negotiated {min(stated, SMALLEST_LIMIT)}"
 
 
 # Initialize ------------------------------------------------------------------------
@@ -257,53 +543,65 @@ def cancel_examples(kit: Kit) -> str:
 @case("before-initialize", "a request before initialize gets not-initialized, and initialize still works")
 def before_initialize(kit: Kit) -> None:
     with kit.session() as session:
-        reply = session.require_response(session.request("shutdown"), kit.timers.shutdown, "shutdown")
+        reply = session.require(session.request("shutdown"), kit.timers.shutdown, "shutdown")
         expect_error(reply, "not-initialized", "shutdown before initialize")
-        params = {"projectRoot": str(session.project_root), "outDir": str(session.project_root), "input": {}}
-        reply = session.require_response(
-            session.request("kernel/build", params), kit.timers.cancel_grace, "kernel/build"
+        method = contract.HOOK_METHODS[0]
+        reply = session.require(
+            session.request(method, kit.hook_params(session, method)), kit.timers.cancel_grace, method
         )
-        expect_error(reply, "not-initialized", "kernel/build before initialize")
+        expect_error(reply, "not-initialized", f"{method} before initialize")
         kit.initialize(session)
 
 
 @case(
     "version-range",
-    "a version range with no overlap gets protocol-version-unsupported and the provider's range",
+    "no overlap gets protocol-version-unsupported and the range; a partial one, the highest common",
 )
-def version_range(kit: Kit) -> None:
-    beyond = contract.protocol_version() + 1000
+def version_range(kit: Kit) -> str:
+    ours = contract.protocol_version()
+    beyond = ours + 1000
     with kit.session() as session:
-        params = kit.initialize_params(session, versions=(beyond, beyond))
-        reply = session.require_response(
-            session.request("initialize", params), kit.timers.initialize, "initialize"
-        )
+        reply = kit.initialize_reply(session, versions=(beyond, beyond))
         error = expect_error(reply, "protocol-version-unsupported", f"the version range {beyond}..{beyond}")
         supported = error["data"].get("supported")
         if supported is None:
             raise CaseFailure("protocol-version-unsupported must carry data.supported")
         if supported["min"] <= beyond <= supported["max"]:
             raise CaseFailure(f"data.supported {supported} includes the refused version {beyond}")
+        if kit.manifest is not None and supported != kit.manifest["protocol"]:
+            raise CaseFailure(
+                f"data.supported {supported} isn't the manifest's protocol {kit.manifest['protocol']}"
+            )
+    with kit.session() as session:
+        result = kit.initialize(session, versions=(1, ours + 5))
+        expected = min(ours + 5, supported["max"])
+        if result["protocolVersion"] != expected:
+            raise CaseFailure(
+                f"the highest common version of 1..{ours + 5} is {expected}, not {result['protocolVersion']}"
+            )
+    return f"provider range {supported['min']}..{supported['max']}"
 
 
 @case(
-    "initialize", "the reply fixes version, hooks, features and limits, agrees with the manifest, and waits"
+    "initialize",
+    "the reply states hooks, features and limits, agrees with the manifest, and nothing comes early",
 )
 def initialize(kit: Kit) -> str:
     with kit.session() as session:
         result = kit.initialize(session)
-        if result["protocolVersion"] != contract.protocol_version():
-            raise CaseFailure(
-                f"the highest common version is {contract.protocol_version()}, not {result['protocolVersion']}"
-            )
         _check_declaration(result)
         if kit.manifest is not None:
             _check_manifest(kit.manifest, result)
-        session.pump(time.monotonic() + EARLY_NOTIFICATION_WAIT)  # a notification here fails the case
-        session.initialized(result, PROPOSED_LIMIT)
+        # The controlled interval before initialized: a hook call answered then is followed on the wire by
+        # any notification the provider sent before it, which therefore arrives early and fails the case.
+        method = contract.hook_method(result["hooks"][0]["kind"], result["hooks"][0]["id"])
+        kit.checked_call(session, method, kit.hook_params(session, method))
+        session.initialized()
         session.sentinel()
+    if kit.manifest is None:
+        raise CaseIncomplete("no --manifest given, so manifest agreement (section 3) is unchecked")
     hooks = ", ".join(contract.hook_method(h["kind"], h["id"]) for h in result["hooks"])
-    return f"hooks {hooks}" + ("; manifest agrees" if kit.manifest is not None else "; no manifest given")
+    return f"hooks {hooks}; manifest agrees"
 
 
 def _check_declaration(result: dict[str, Any]) -> None:
@@ -313,6 +611,8 @@ def _check_declaration(result: dict[str, Any]) -> None:
         raise CaseFailure(f"declared hooks with no protocol method: {unknown} (section 4: <kind>/<hook>)")
     if len(set(methods)) != len(methods):
         raise CaseFailure(f"a hook is declared twice: {methods}")
+    if "maxInFlight" not in result["limits"]:
+        raise CaseFailure("the initialize reply must state maxInFlight (section 8)")
     if result["limits"].get("maxMessageBytes", PROPOSED_LIMIT) > PROPOSED_LIMIT:
         raise CaseFailure(f"maxMessageBytes was raised above the proposed {PROPOSED_LIMIT}")
 
@@ -336,26 +636,30 @@ def _check_manifest(manifest: dict[str, Any], result: dict[str, Any]) -> None:
         raise CaseFailure(f"version {result['protocolVersion']} is outside the manifest's protocol range")
 
 
+def _feature_subsets() -> list[tuple[str, ...]]:
+    return [(), *(tuple(f for f in ALL_FEATURES if f != left) for left in ALL_FEATURES)]
+
+
 @case(
-    "required-features",
-    "with no features offered, a provider that requires one gets required-feature-missing",
+    "features",
+    "without each feature in turn: required-feature-missing if required, else calls that respect it",
 )
-def required_features(kit: Kit) -> str:
-    with kit.ready() as (_, result):
-        required = result["features"]["required"]
-    with kit.session() as session:
-        params = kit.initialize_params(session, features=())
-        reply = session.require_response(
-            session.request("initialize", params), kit.timers.initialize, "initialize"
-        )
-        if required:
-            expect_error(reply, "required-feature-missing", f"a host without {required}")
-            return f"requires {required}"
-        if "error" in reply:
-            raise CaseFailure(
-                f"a provider that requires no feature refused a host without any: {reply['error']}"
-            )
-    return "requires none"
+def features(kit: Kit) -> str:
+    required = kit.first_result()["features"]["required"]
+    hooks = kit.declared_hooks()
+    for subset in _feature_subsets():
+        with kit.session() as session:
+            reply = kit.initialize_reply(session, features=subset)
+            missing = [f for f in required if f not in subset]
+            if missing:
+                expect_error(reply, "required-feature-missing", f"a host without {missing}")
+                continue
+            if "error" in reply:
+                raise CaseFailure(f"a host offering {list(subset)} got {reply['error']['data']['code']}")
+            session.initialized()
+            for method in hooks:
+                kit.checked_call(session, method, kit.hook_params(session, method))
+    return f"{len(_feature_subsets())} feature sets; requires {required or 'none'}"
 
 
 @case(
@@ -366,15 +670,15 @@ def unknown_method(kit: Kit) -> str:
     hooks = kit.declared_hooks()
     undeclared = [m for m in contract.HOOK_METHODS if m not in hooks][:1]
     with kit.ready() as (session, _):
-        reply = session.require_response(
+        reply = session.require(
             session.request("x-conformance/unknown", check=False),
             kit.timers.cancel_grace,
             "an unknown method",
         )
         expect_error(reply, "method-not-found", "an unknown method")
         for method in undeclared:
-            reply = session.call(method, kit.hook_params(session, method))
-            expect_error(reply, "method-not-found", f"the undeclared hook {method}")
+            reply = kit.checked_call(session, method, kit.hook_params(session, method))
+            expect_error(reply.message, "method-not-found", f"the undeclared hook {method}")
         session.notify("x-conformance/unknown", check=False)
         session.sentinel()
     return f"undeclared hook {undeclared[0]}" if undeclared else "every hook method is declared"
@@ -384,71 +688,32 @@ def unknown_method(kit: Kit) -> str:
 
 
 @case(
-    "call", "each hook answers under its deadline; artifacts check out; writes stay in outDir; results repeat"
+    "call",
+    "each hook answers its call input with a result in time, writes only what it lists, and repeats it",
 )
 def call(kit: Kit) -> str:
-    notes = []
+    notes, untested = [], []
     with kit.ready() as (session, _):
         for method in kit.declared_hooks():
-            params = kit.hook_params(session, method)
-            first = _checked_call(session, method, params)
-            shutil.rmtree(params["outDir"])
-            Path(params["outDir"]).mkdir()
-            second = _checked_call(session, method, params)
-            if (
-                "result" in first
-                and not first["result"].get("nondeterministic")
-                and first != _same_id(second, first)
+            first_params = kit.hook_params(session, method)
+            first = kit.checked_call(session, method, first_params)
+            if first.code in UNTESTABLE_INPUT:
+                untested.append(f"{method}: {first.code}")
+                continue
+            if first.code != "result":
+                raise CaseFailure(f"{method} failed: {first.code}: {first.message['error']['message']}")
+            second_params = kit.hook_params(session, method)
+            second = kit.checked_call(session, method, second_params)
+            if not _nondeterministic(first) and _normalized(first, first_params) != _normalized(
+                second, second_params
             ):
                 raise CaseFailure(
                     f"{method} gave different results for the same request (section 4, reproducible)"
                 )
             notes.append(f"{method}: {_outcome(first)}")
+    if untested:
+        raise CaseIncomplete(f"the call input couldn't be tested: {'; '.join(untested)} (--inputs)")
     return "; ".join(notes)
-
-
-def _same_id(reply: dict[str, Any], like: dict[str, Any]) -> dict[str, Any]:
-    return {**reply, "id": like["id"]}
-
-
-def _outcome(reply: dict[str, Any]) -> str:
-    if "error" in reply:
-        return f"error {reply['error']['data']['code']}"
-    return f"coverage {reply['result']['coverage']['status']}, {len(reply['result']['artifacts'])} artifacts"
-
-
-def _checked_call(session: Session, method: str, params: dict[str, Any]) -> dict[str, Any]:
-    before = _files(session.project_root)
-    reply = session.call(method, params)
-    out_dir = Path(params["outDir"])
-    strays = [p for p in _files(session.project_root) - before if not p.is_relative_to(out_dir)]
-    if strays:
-        raise CaseFailure(f"{method} wrote outside outDir: {sorted(map(str, strays))[:5]}")
-    if "error" in reply:
-        if reply["error"]["data"]["code"] in ("internal-error", "invalid-request"):
-            raise CaseFailure(f"{method} failed: {reply['error']['message']}")
-        return reply
-    for artifact in reply["result"]["artifacts"]:
-        _check_artifact(method, artifact, out_dir)
-    return reply
-
-
-def _files(root: Path) -> set[Path]:
-    return {p for p in root.rglob("*") if not p.is_dir()}
-
-
-def _check_artifact(method: str, artifact: dict[str, Any], out_dir: Path) -> None:
-    """Protocol section 6: the path exists under outDir, and the size and digest match."""
-    path = Path(artifact["path"])
-    if not path.resolve().is_relative_to(out_dir.resolve()):
-        raise CaseFailure(f"provider-output-invalid: {method} artifact {path} is not under outDir")
-    if not path.is_file():
-        raise CaseFailure(f"provider-output-invalid: {method} artifact {path} doesn't exist")
-    data = path.read_bytes()
-    if len(data) != artifact["bytes"] or hashlib.sha256(data).hexdigest() != artifact["sha256"]:
-        raise CaseFailure(
-            f"provider-output-invalid: {method} artifact {path} doesn't match its bytes or sha256"
-        )
 
 
 @case(
@@ -456,34 +721,48 @@ def _check_artifact(method: str, artifact: dict[str, Any], out_dir: Path) -> Non
     "a hook given an input outside its coverage returns unknown with a reason, or input-unsupported",
 )
 def coverage(kit: Kit) -> str:
-    hooks = [m for m in kit.declared_hooks() if kit.input_for(m, "outside") is not None]
-    if not hooks:
-        raise CaseSkip("no `outside` input given for any hook (--inputs)")
+    hooks = kit.declared_hooks()
+    tested = [m for m in hooks if kit.input_for(m, "outside") is not None]
     with kit.ready() as (session, _):
-        for method in hooks:
-            reply = _checked_call(session, method, kit.hook_params(session, method, "outside"))
-            if "error" in reply:
-                expect_error(reply, "input-unsupported", f"{method} outside its coverage")
-            elif reply["result"]["coverage"]["status"] != "unknown":
+        for method in tested:
+            reply = kit.checked_call(session, method, kit.hook_params(session, method, "outside"))
+            if "error" in reply.message:
+                expect_error(reply.message, "input-unsupported", f"{method} outside its coverage")
+            elif reply.message["result"]["coverage"]["status"] != "unknown":
                 raise CaseFailure(
-                    f"{method} outside its coverage returned {reply['result']['coverage']['status']}"
+                    f"{method} outside its coverage returned {reply.message['result']['coverage']['status']}"
                 )
-    return ", ".join(hooks)
+    missing = [m for m in hooks if m not in tested]
+    if missing:
+        raise CaseIncomplete(f"no `outside` input given for {', '.join(missing)} (--inputs)")
+    return ", ".join(tested)
 
 
-@case("progress-unoffered", "with progress not offered, no $/progress arrives")
-def progress_unoffered(kit: Kit) -> None:
-    features = tuple(f for f in ALL_FEATURES if f != "progress")
-    with kit.ready(features=features) as (session, _):
-        for method in kit.declared_hooks():
-            _checked_call(session, method, kit.hook_params(session, method))
+@case("concurrent", "maxInFlight calls at once each get their own answer and their own outDir")
+def concurrent(kit: Kit) -> str:
+    count = min(kit.first_result()["limits"].get("maxInFlight", 1), CONCURRENT_CAP)
+    if count < 2:
+        raise CaseNotApplicable("maxInFlight is 1")
+    method = kit.declared_hooks()[0]
+    with kit.ready() as (session, _):
+        all_params = [kit.hook_params(session, method) for _ in range(count)]
+        before = watch.snapshot(session.watch_roots)
+        deadline = time.monotonic() + kit.timers.hook_seconds(method)
+        ids = [session.request(method, params) for params in all_params]
+        replies = [session.await_call(request_id, deadline) for request_id in ids]
+        session.judge_writes(before, watch.snapshot(session.watch_roots))
+    failed = [r.code for r in replies if r.code != "result"]
+    if failed:
+        raise CaseFailure(f"concurrent {method} calls failed: {failed}")
+    if (
+        not _nondeterministic(replies[0])
+        and len({_normalized(r, p) for r, p in zip(replies, all_params, strict=True)}) > 1
+    ):
+        raise CaseFailure(f"concurrent {method} calls with the same input gave different results")
+    return f"{count} concurrent {method} calls"
 
 
-def _slow_or_call(kit: Kit, method: str) -> str:
-    return "slow" if kit.input_for(method, "slow") is not None else "call"
-
-
-# Cancel, timeout, crash --------------------------------------------------------------------
+# Cancel, timeout, end of input --------------------------------------------------------------
 
 
 @case(
@@ -492,101 +771,85 @@ def _slow_or_call(kit: Kit, method: str) -> str:
 )
 def cancel(kit: Kit) -> str:
     method = kit.declared_hooks()[0]
-    which = _slow_or_call(kit, method)
+    kit.need_input(method, "slow")
     with kit.ready() as (session, _):
-        request_id = session.request(method, kit.hook_params(session, method, which))
+        before = watch.snapshot(session.watch_roots)
+        request_id = session.request(method, kit.hook_params(session, method, "slow"))
         reply = session.cancel_and_wait(request_id, f"a cancelled {method}")
+        session.judge_writes(before, watch.snapshot(session.watch_roots))
         session.sentinel()
-    return f"{method} ({which} input): {_outcome(reply)}"
+    return f"{method}: {_outcome(reply)}"
 
 
 @case("timeout", "a call past its deadline gets $/cancelRequest and is answered within the grace")
 def timeout(kit: Kit) -> str:
     method = kit.declared_hooks()[0]
-    if kit.input_for(method, "slow") is None:
-        raise CaseSkip(f"no `slow` input given for {method} (--inputs), so no call outlives a deadline")
+    kit.need_input(method, "slow")
     with kit.ready() as (session, _):
+        before = watch.snapshot(session.watch_roots)
         request_id = session.request(method, kit.hook_params(session, method, "slow"))
-        if session.response(request_id, kit.probe_deadline) is not None:
-            raise CaseSkip(f"the slow {method} finished within the {kit.probe_deadline:g} s probe deadline")
+        if session.response(request_id, time.monotonic() + kit.probe_deadline) is not None:
+            raise CaseIncomplete(
+                f"the slow {method} finished within the {kit.probe_deadline:g} s probe deadline"
+            )
         reply = session.cancel_and_wait(request_id, f"{method} past a {kit.probe_deadline:g} s deadline")
+        session.judge_writes(before, watch.snapshot(session.watch_roots))
         session.sentinel()
     return f"{method}: {_outcome(reply)}"
 
 
-@case("crash", "when the host goes away mid-request (end of input), the provider exits at once")
+def _slow_or_call(kit: Kit, method: str) -> str:
+    return "slow" if kit.input_for(method, "slow") is not None else "call"
+
+
+@case("crash", "when the host goes away mid-request (end of input), the provider exits within the exit timer")
 def crash(kit: Kit) -> str:
     method = kit.declared_hooks()[0]
     with kit.ready() as (session, _):
         session.request(method, kit.hook_params(session, method, _slow_or_call(kit, method)))
         session.close_stdin()
-        status = session.wait_exit(kit.timers.exit)
-        if status is None:
-            raise CaseFailure(f"the provider still ran {kit.timers.exit:g} s after its input closed")
+        status = session.drain_to_eof(kit.timers.exit, "its input closed mid-request")
     return f"exit status {status}"
 
 
-# Framing and shutdown ------------------------------------------------------------------------
+@case("exit-in-flight", "exit with a request in flight ends the provider within the exit timer")
+def exit_in_flight(kit: Kit) -> str:
+    method = kit.declared_hooks()[0]
+    with kit.ready() as (session, _):
+        session.request(method, kit.hook_params(session, method, _slow_or_call(kit, method)))
+        session.notify("exit")
+        status = session.drain_to_eof(kit.timers.exit, "exit mid-request")
+    return f"exit status {status}"
 
 
-def _fatal_frames(limit: int) -> dict[str, bytes]:
-    return {
-        "a missing Content-Length": b"Content-Type: application/json\r\n\r\n{}",
-        "a duplicate Content-Length": b"Content-Length: 2\r\nContent-Length: 2\r\n\r\n{}",
-        "a body over maxMessageBytes": b"Content-Length: %d\r\n\r\n" % (limit + 1),
-        "a duplicate key": framing.encode_frame(b'{"jsonrpc":"2.0","jsonrpc":"2.0","method":"exit"}'),
-        "nesting deeper than 64": framing.encode_frame(
-            b'{"jsonrpc":"2.0","method":"x","params":' + b"[" * 64 + b"]" * 64 + b"}"
-        ),
-    }
-
-
-@case("framing", "a framing error from the host ends the provider with status 1; bad JSON and batches don't")
-def framing_errors(kit: Kit) -> str:
-    with kit.ready() as (session, result):
-        session.send_bytes(framing.encode_frame(b'{"jsonrpc": "2.0", '))
-        expect_error(_null_error(session, "a body that isn't JSON"), "parse-error", "a body that isn't JSON")
-        session.send_bytes(framing.encode_frame(b'[{"jsonrpc":"2.0","id":1,"method":"shutdown"}]'))
-        expect_error(_null_error(session, "a batch"), "invalid-request", "a batch")
-        session.send({"jsonrpc": "2.0", "id": framing.MAX_SAFE_INT + 1, "method": "shutdown"}, check=False)
-        expect_error(_null_error(session, "an unsafe integer id"), "invalid-request", "an id above 2^53−1")
-        session.sentinel()
-        limit = result["limits"].get("maxMessageBytes", PROPOSED_LIMIT)
-    frames = _fatal_frames(limit)
-    for what, raw in frames.items():
-        with kit.ready() as (session, _):
-            session.send_bytes(raw)
-            status = session.wait_exit(kit.timers.exit)
-            if status != 1:
-                raise CaseFailure(f"{what} must end the provider with status 1, not {status}")
-            session.expect_no_more_output(kit.timers.exit, what)
-    return f"3 recoverable, {len(frames)} fatal"
-
-
-def _null_error(session: Session, what: str) -> dict[str, Any]:
-    deadline = time.monotonic() + session.timers.cancel_grace
-    while not session.null_id_errors:
-        if not session.pump(deadline):
-            raise CaseFailure(f"provider-timeout: no answer to {what}")
-    return session.null_id_errors.pop(0)
-
-
-@case("shutdown", "shutdown answers null, a later request invalid-request, exit gives 0; exit alone gives 1")
+@case(
+    "shutdown", "shutdown answers null and a later request invalid-request; exit or end of input then gives 0"
+)
 def shutdown(kit: Kit) -> None:
     with kit.ready() as (session, _):
-        reply = session.require_response(session.request("shutdown"), kit.timers.shutdown, "shutdown")
-        if "error" in reply:
-            raise CaseFailure(f"shutdown failed: {reply['error']['message']}")
-        reply = session.require_response(
-            session.request("shutdown"), kit.timers.shutdown, "a second shutdown"
-        )
+        session.require(session.request("shutdown"), kit.timers.shutdown, "shutdown")
+        reply = session.require(session.request("shutdown"), kit.timers.shutdown, "a second shutdown")
         expect_error(reply, "invalid-request", "a request after shutdown")
-        session.notify("exit")
-        status = session.wait_exit(kit.timers.exit)
-        if status != 0:
-            raise CaseFailure(f"exit after shutdown must give status 0, not {status}")
+    with kit.ready() as (session, _):
+        session.require(session.request("shutdown"), kit.timers.shutdown, "shutdown")
+        session.close_stdin()
     with kit.ready() as (session, _):
         session.notify("exit")
-        status = session.wait_exit(kit.timers.exit)
-        if status != 1:
-            raise CaseFailure(f"exit without shutdown must give status 1, not {status}")
+
+
+@case(
+    "shutdown-in-flight",
+    "shutdown with a request in flight: null within the shutdown timer, after any reply to it",
+)
+def shutdown_in_flight(kit: Kit) -> str:
+    method = kit.declared_hooks()[0]
+    kit.need_input(method, "slow")
+    with kit.ready() as (session, _):
+        request_id = session.request(method, kit.hook_params(session, method, "slow"))
+        reply = session.require(
+            session.request("shutdown"), kit.timers.shutdown, "shutdown with a call in flight"
+        )
+        if "error" in reply:
+            raise CaseFailure(f"shutdown with a call in flight got {reply['error']['data']['code']}")
+        answered = session.answered.get(request_id)
+    return f"{method}: {'answered ' + answered.code if answered else 'abandoned'} before the null"

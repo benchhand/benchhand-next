@@ -7,6 +7,7 @@ timers are the defaults of protocol section 8, which the schema can't express.
 
 from __future__ import annotations
 
+import copy
 import json
 import re
 from functools import cache
@@ -30,8 +31,6 @@ SHUTDOWN_SECONDS = 5.0
 EXIT_SECONDS = 2.0
 MAX_IN_FLIGHT_CAP = 16
 
-LIFECYCLE_METHODS = frozenset({"initialize", "initialized", "shutdown", "exit"})
-
 
 def schema_id(definition: str) -> str:
     """The schema id of one ``$defs`` entry of the protocol contract."""
@@ -41,6 +40,53 @@ def schema_id(definition: str) -> str:
 def check(definition: str, instance: Any) -> list[ContractViolation]:
     """Every violation of ``instance`` against ``$defs/<definition>``; the root schema when ``""``."""
     return violations(schema_id(definition) if definition else PROTOCOL_SCHEMA_ID, instance)
+
+
+ADDITIONAL_PROPERTIES = "/additionalProperties"
+
+
+def receive(definition: str, instance: Any) -> tuple[Any, list[ContractViolation]]:
+    """Check a received value as protocol section 9 says: unknown fields are ignored.
+
+    The published schemas describe what a sender may send, so their objects are closed. A receiver drops
+    every property a closed object doesn't define, then validates what is left. Returns that value and its
+    remaining violations."""
+    value = copy.deepcopy(instance)
+    while True:
+        found = check(definition, value)
+        removed = False
+        for violation in found:
+            if violation.schema_path.endswith(ADDITIONAL_PROPERTIES):
+                removed |= _drop_unknown(value, violation)
+        if not removed:
+            return value, found
+
+
+def _drop_unknown(value: Any, violation: ContractViolation) -> bool:
+    target = _at_pointer(value, violation.pointer)
+    known = _schema_at(violation.schema_path.removesuffix(ADDITIONAL_PROPERTIES)).get("properties", {})
+    if not isinstance(target, dict):
+        return False
+    unknown = [key for key in target if key not in known]
+    for key in unknown:
+        del target[key]
+    return bool(unknown)
+
+
+def _at_pointer(value: Any, pointer: str) -> Any:
+    for part in pointer.split("/")[1:]:
+        key = part.replace("~1", "/").replace("~0", "~")
+        value = value[int(key)] if isinstance(value, list) else value[key]
+    return value
+
+
+def _schema_at(location: str) -> dict[str, Any]:
+    """The subschema at ``<protocol $id>#<pointer>``; ``{}`` for a location in another contract."""
+    uri, _, pointer = location.partition("#")
+    if uri != PROTOCOL_SCHEMA_ID:
+        return {}
+    node = _at_pointer(_protocol_schema(), pointer)
+    return node if isinstance(node, dict) else {}
 
 
 def to_wire(model: BaseModel) -> Any:

@@ -141,7 +141,7 @@ summary = "Check the build123d environment."
 
 - **Ids.** Request ids are integers counting up from 1, never reused on a connection. A response to an unknown id is ignored and logged.
 - **Concurrency.** The provider states `maxInFlight` in its reply. The host keeps at most that many requests pending, capped at 16.
-- **Cancellation.** The host sends `$/cancelRequest {id}`. The provider should stop and answer, with the result or with `request-cancelled`. Cancellation is advisory: if there is no answer within the 5 s grace period, the host kills the process group.
+- **Cancellation.** The host sends `$/cancelRequest {id}`. The provider should stop and answer, with the result or with `request-cancelled`. `request-cancelled` means the provider has stopped: it sends it only once the work has ended, and sends nothing about that request after it. A provider that can't stop its work leaves the request pending, and the host kills the process group when the 5 s grace period ends. Cancellation is advisory.
 - **Timeouts.** The host owns every timeout. A hook's deadline comes from its manifest `timeouts` table, or else from the defaults below. Per-project overrides go in `benchhand.toml`.
 
 | Timer | Default | On expiry |
@@ -157,7 +157,7 @@ MCP-level deadlines are separate. A tool whose provider work can run past about 
 
 ## 9. Compatibility
 
-- Each side ignores unknown fields it receives and never sends fields that aren't in the negotiated version's schema. The runtime validators enforce this in both directions ([ADR-0017](../adr/0017-contracts.md)).
+- Each side ignores unknown fields it receives and never sends fields that aren't in the negotiated version's schema. The published schemas are closed, so they describe what a sender may send. A receiver drops every property a schema doesn't define before it validates the rest. The runtime validators enforce this in both directions ([ADR-0017](../adr/0017-contracts.md)).
 - A new hook, feature, optional field or error code is a minor change. Removing or retyping anything needs a new major protocol version.
 
 ## 10. Error codes

@@ -9,10 +9,12 @@ from pathlib import Path
 import pytest
 from benchhand_provider import cli, contract
 from benchhand_provider.conformance import EXIT_INCOMPLETE, EXIT_PASSED, Timers, run_conformance
-from benchhand_provider.conformance.cases import examples
+from benchhand_provider.conformance.cases import CASES, examples
 
 ECHO = Path(__file__).parents[1] / "examples" / "echo"
-FAULTY = Path(__file__).parent / "fixtures" / "faulty_provider.py"
+FIXTURES = Path(__file__).parent / "fixtures"
+FAULTY = FIXTURES / "faulty_provider.py"
+RAW = FIXTURES / "raw_provider.py"
 FAULTY_MANIFEST = {
     "name": "faulty",
     "version": "0.0.0",
@@ -23,25 +25,27 @@ FAULTY_MANIFEST = {
     "environment": {"kind": "system"},
     "needs": {"freecad": False, "chromium": False, "network": False},
 }
-FAST = Timers(cancel_grace=1.0, exit=2.0)
+FAST = Timers(cancel_grace=1.0, shutdown=2.0, exit=2.0)
+SLOW_INPUT = {"cli/run": {"slow": {"sleep": 30}}}
+
+
+def _echo(*options: str) -> list[str]:
+    return ["conformance", *options, "--", sys.executable, str(ECHO / "provider.py")]
 
 
 def test_the_echo_provider_passes_every_case(capsys: pytest.CaptureFixture[str]) -> None:
-    status = cli.main(
-        [
-            "conformance",
-            "--manifest",
-            str(ECHO / "benchhand-provider.toml"),
-            "--inputs",
-            str(ECHO / "conformance-inputs.json"),
-            "--",
-            sys.executable,
-            str(ECHO / "provider.py"),
-        ]
-    )
+    manifest = ["--manifest", str(ECHO / "benchhand-provider.toml")]
+    status = cli.main(_echo(*manifest, "--inputs", str(ECHO / "conformance-inputs.json")))
     out = capsys.readouterr().out
     assert status == EXIT_PASSED, out
-    assert "17 passed, 0 failed, 0 skipped" in out
+    assert f"{len(CASES)} passed, 0 failed, 0 incomplete, 0 not applicable" in out
+
+
+def test_without_a_manifest_or_inputs_the_run_is_incomplete(capsys: pytest.CaptureFixture[str]) -> None:
+    status = cli.main(_echo("--only", "initialize,cancel"))
+    out = capsys.readouterr().out
+    assert status == EXIT_INCOMPLETE, out
+    assert "0 passed, 0 failed, 2 incomplete" in out
 
 
 def test_a_command_that_does_not_start_leaves_the_run_incomplete(capsys: pytest.CaptureFixture[str]) -> None:
@@ -50,64 +54,82 @@ def test_a_command_that_does_not_start_leaves_the_run_incomplete(capsys: pytest.
     assert "provider-spawn-failed" in capsys.readouterr().err
 
 
-def _faulty(mode: str, case: str, **options: object) -> tuple[str, str]:
+def _run(script: Path, mode: str, case: str, manifest: dict[str, object] | None = None) -> tuple[str, str]:
     report = run_conformance(
-        [sys.executable, str(FAULTY), mode],
-        only=[case],
-        timers=FAST,
-        inputs={"cli/run": {"slow": {"sleep": 1}}},
-        **options,  # type: ignore[arg-type]
+        [sys.executable, str(script), mode], only=[case], timers=FAST, inputs=SLOW_INPUT, manifest=manifest
     )
     (result,) = report.results
     return result.status, result.detail
 
 
-@pytest.mark.parametrize(
-    ("mode", "case", "expected"),
-    [
-        ("hang", "cancel", "provider-timeout"),
-        ("crash", "call", "provider-exited with status 3"),
-        ("stray-stdout", "call", "provider-protocol-violation"),
-        ("write-outside", "call", "wrote outside outDir"),
-        ("bad-digest", "call", "provider-output-invalid"),
-    ],
-)
-def test_a_defect_fails_the_case_that_guards_it(mode: str, case: str, expected: str) -> None:
-    status, detail = _faulty(mode, case)
-    assert status == "fail"
+# Each defect, the case that must catch it, and what the failure must say.
+RUNTIME_DEFECTS = [
+    ("hang", "cancel", "provider-timeout"),
+    ("crash", "call", "provider-exited with status 3"),
+    ("stray-stdout", "call", "provider-protocol-violation"),
+    ("write-outside", "call", "a write outside outDir"),
+    ("edit-existing", "call", "product.yaml was modified"),
+    ("delete-existing", "call", "benchhand.toml was deleted"),
+    ("write-tmp", "call", "a write outside outDir"),
+    ("unlisted-file", "call", "without listing them"),
+    ("bad-digest", "call", "doesn't match its bytes or sha256"),
+    ("ignores-artifacts-feature", "features", "sent artifacts without the feature"),
+    ("unknown-without-reason", "call", "the provider produced an invalid CliRunResult"),
+    ("raises", "call", "cli/run failed: RuntimeError"),
+    ("deep-output", "call", "the provider produced an invalid CliRunResult"),
+    ("strict-extras", "request-examples", "unknown fields are ignored"),
+]
+RAW_DEFECTS = [
+    ("close-stdout", "initialize", "closed its standard output but still ran"),
+    ("early-notify", "initialize", "$/log arrived before the host sent initialized"),
+    ("duplicate-reply", "cancel", "a second reply to request"),
+    ("progress-after-reply", "call", "which isn't a hook request in flight"),
+    ("late-cancel", "cancel", "within the 1 s cancel grace"),
+    ("log-flood", "timeout", "within the 1 s cancel grace"),
+    ("reply-after-shutdown", "shutdown-in-flight", "after the answer to shutdown"),
+    ("work-after-cancel", "cancel", "changed after the reply"),
+    ("no-max-in-flight", "initialize", "must state maxInFlight"),
+    ("unsafe-int-output", "call", "an integer outside"),
+    ("wrong-error-code", "unknown-method", "must have code -32601"),
+    ("unknown-notification", "call", "the notification $/cancelRequest"),
+    ("sends-request", "call", "the provider sent the request $/log"),
+]
+
+
+@pytest.mark.parametrize(("mode", "case", "expected"), RUNTIME_DEFECTS)
+def test_a_runtime_provider_defect_fails_the_case_that_guards_it(mode: str, case: str, expected: str) -> None:
+    status, detail = _run(FAULTY, mode, case)
+    assert status == "fail", detail
+    assert expected in detail
+
+
+@pytest.mark.parametrize(("mode", "case", "expected"), RAW_DEFECTS)
+def test_a_protocol_violation_the_runtime_prevents_fails_the_kit(mode: str, case: str, expected: str) -> None:
+    status, detail = _run(RAW, mode, case)
+    assert status == "fail", detail
     assert expected in detail
 
 
 @pytest.mark.parametrize(("mode", "expected"), [("needs-network", "needs"), ("kernel-hook", "kinds")])
 def test_a_reply_that_disagrees_with_the_manifest_fails_initialize(mode: str, expected: str) -> None:
-    status, detail = _faulty(mode, "initialize", manifest=FAULTY_MANIFEST)
+    status, detail = _run(FAULTY, mode, "initialize", FAULTY_MANIFEST)
     assert status == "fail"
     assert f"provider-declaration-mismatch: {expected}" in detail
 
 
-def test_the_runtime_answers_for_a_hook_that_ignores_a_cancel() -> None:
-    # The hook sleeps through the cancel; the runtime answers request-cancelled inside the grace.
-    status, detail = _faulty("stubborn", "cancel")
-    assert status == "pass", detail
-    assert "request-cancelled" in detail
-
-
 @pytest.mark.parametrize(
-    ("mode", "expected"),
+    ("mode", "case", "note"),
     [
-        ("unknown-without-reason", "cli/run failed: the provider produced an invalid CliRunResult"),
-        ("raises", "cli/run failed: cli/run failed: RuntimeError"),
+        ("returns-after-cancel", "cancel", "coverage pass"),  # a single result after a cancel is allowed
+        ("requires-cancel", "features", "requires ['cancel']"),
+        ("requires-progress", "features", "requires ['progress']"),
+        ("prints-at-startup", "initialize", "manifest agrees"),
     ],
 )
-def test_the_runtime_answers_a_bad_hook_with_internal_error(mode: str, expected: str) -> None:
-    status, detail = _faulty(mode, "call")
-    assert status == "fail"
-    assert expected in detail
-
-
-def test_a_required_feature_the_host_lacks_refuses_initialize() -> None:
-    status, detail = _faulty("requires-cancel", "required-features")
-    assert (status, detail) == ("pass", "requires ['cancel']")
+def test_conformant_behaviour_passes(mode: str, case: str, note: str) -> None:
+    status, detail = _run(FAULTY, mode, case, FAULTY_MANIFEST)
+    assert status == "pass", detail
+    assert note in detail
 
 
 @pytest.mark.parametrize(

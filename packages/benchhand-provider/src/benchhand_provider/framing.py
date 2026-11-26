@@ -169,6 +169,21 @@ def unsafe_integer(value: Any, pointer: str = "") -> str | None:
     return None
 
 
+def transport_problem(value: Any) -> str | None:
+    """Why ``value`` can't go on the wire although its schema may accept it, or None (protocol section 1)."""
+    if depth_of(value) > MAX_DEPTH:
+        return f"nesting deeper than {MAX_DEPTH}"
+    pointer = unsafe_integer(value)
+    if pointer is not None:
+        return f"an integer outside \u00b1(2^53\u22121) at {pointer or '/'}"
+    return None
+
+
+def is_integer(value: Any) -> bool:
+    """A JSON integer as written: ``1.0`` and ``1e2`` are not integers on the wire (slopvac framing rules)."""
+    return type(value) is int
+
+
 def dumps(value: Any) -> bytes:
     """Serialise one message. ASCII only, so no lone surrogate can break the stream."""
     return json.dumps(value, separators=(",", ":"), allow_nan=False).encode("ascii")

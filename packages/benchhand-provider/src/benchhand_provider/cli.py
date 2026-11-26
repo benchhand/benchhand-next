@@ -24,7 +24,10 @@ def _parser() -> argparse.ArgumentParser:
         "conformance",
         help="run the conformance kit against a provider command",
         description="Drive a provider over stdio as the host would, and check every reply against the contract. "
-        "Exit 0 when every case passes or is skipped, 1 when one fails, 2 when the kit can't run.",
+        "Each case passes, fails, is incomplete (a kit input or --manifest is missing) or doesn't apply. "
+        "Exit 0 when every case passes or doesn't apply, 1 when one fails, 2 when one is incomplete or the kit "
+        "can't run. Writes are watched in the project root and the TMPDIR each session gets; HOME is passed "
+        "through unwatched.",
     )
     kit.add_argument(
         "--manifest", type=Path, help="the provider's benchhand-provider.toml, for manifest agreement"
