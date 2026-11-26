@@ -80,7 +80,10 @@ fn validator(definition: &str) -> Arc<jsonschema::Validator> {
 
 /// The first violation of `instance` against `$defs/<definition>`, or the root schema for "".
 fn violation(definition: &str, instance: &Value) -> Option<String> {
-    validator(definition).validate(instance).err().map(|e| format!("{} at {}", e, e.instance_path()))
+    validator(definition)
+        .validate(instance)
+        .err()
+        .map(|e| format!("{} at {}", e, e.instance_path()))
 }
 
 /// Protocol section 9: a receiver ignores unknown fields. The schemas describe what a sender may send, so
@@ -113,11 +116,15 @@ fn receive(definition: &str, instance: &Value) -> (Value, Option<String>) {
 }
 
 fn error_code(name: &str) -> i64 {
-    contract().schema["$defs"]["ErrorCodes"]["const"][name].as_i64().expect("a known error code")
+    contract().schema["$defs"]["ErrorCodes"]["const"][name]
+        .as_i64()
+        .expect("a known error code")
 }
 
 fn protocol_version() -> u64 {
-    contract().schema["x-protocol-version"].as_u64().expect("the schema states its protocol version")
+    contract().schema["x-protocol-version"]
+        .as_u64()
+        .expect("the schema states its protocol version")
 }
 
 /// A JSON integer as written, in the protocol's range: `1.0` is no integer on the wire.
@@ -136,7 +143,11 @@ struct ProtocolError {
 }
 
 fn perr(code: &'static str, message: impl Into<String>) -> ProtocolError {
-    ProtocolError { code, message: message.into(), supported: None }
+    ProtocolError {
+        code,
+        message: message.into(),
+        supported: None,
+    }
 }
 
 impl ProtocolError {
@@ -169,7 +180,9 @@ fn read_line(reader: &mut impl BufRead) -> Result<Option<Vec<u8>>, Fatal> {
         return Ok(None);
     }
     if !line.ends_with(b"\r\n") || line[..line.len() - 2].contains(&b'\r') {
-        return Err(Fatal("a header line must end in CRLF and fit 1024 bytes".into()));
+        return Err(Fatal(
+            "a header line must end in CRLF and fit 1024 bytes".into(),
+        ));
     }
     line.truncate(line.len() - 2);
     if line.len() > MAX_HEADER_LINE {
@@ -183,7 +196,9 @@ fn content_length(value: &str) -> Result<usize, Fatal> {
     if !plain || (value.len() > 1 && value.starts_with('0')) {
         return Err(Fatal("Content-Length is not a plain decimal number".into()));
     }
-    value.parse().map_err(|_| Fatal("Content-Length overflows".into()))
+    value
+        .parse()
+        .map_err(|_| Fatal("Content-Length overflows".into()))
 }
 
 fn read_frame(reader: &mut impl BufRead, limit: usize) -> Result<Frame, Fatal> {
@@ -191,7 +206,11 @@ fn read_frame(reader: &mut impl BufRead, limit: usize) -> Result<Frame, Fatal> {
     let mut lines = 0;
     loop {
         let Some(line) = read_line(reader)? else {
-            return if lines == 0 { Ok(Frame::End) } else { Err(Fatal("end of input in a header".into())) };
+            return if lines == 0 {
+                Ok(Frame::End)
+            } else {
+                Err(Fatal("end of input in a header".into()))
+            };
         };
         if line.is_empty() {
             break;
@@ -201,7 +220,9 @@ fn read_frame(reader: &mut impl BufRead, limit: usize) -> Result<Frame, Fatal> {
             return Err(Fatal("more than 8 header lines".into()));
         }
         let text = String::from_utf8_lossy(&line);
-        let (name, value) = text.split_once(':').ok_or_else(|| Fatal("a header line has no colon".into()))?;
+        let (name, value) = text
+            .split_once(':')
+            .ok_or_else(|| Fatal("a header line has no colon".into()))?;
         if name.trim().eq_ignore_ascii_case("content-length") {
             if length.is_some() {
                 return Err(Fatal("a duplicate Content-Length".into()));
@@ -211,10 +232,14 @@ fn read_frame(reader: &mut impl BufRead, limit: usize) -> Result<Frame, Fatal> {
     }
     let length = length.ok_or_else(|| Fatal("a missing Content-Length".into()))?;
     if length > limit {
-        return Err(Fatal(format!("a body of {length} bytes exceeds the limit of {limit}")));
+        return Err(Fatal(format!(
+            "a body of {length} bytes exceeds the limit of {limit}"
+        )));
     }
     let mut body = vec![0; length];
-    reader.read_exact(&mut body).map_err(|_| Fatal("end of input in a body".into()))?;
+    reader
+        .read_exact(&mut body)
+        .map_err(|_| Fatal("end of input in a body".into()))?;
     Ok(Frame::Body(body))
 }
 
@@ -245,7 +270,9 @@ impl<'de> Visitor<'de> for StrictVisitor {
         Ok(json!(v))
     }
     fn visit_f64<E: serde::de::Error>(self, v: f64) -> Result<Value, E> {
-        serde_json::Number::from_f64(v).map(Value::Number).ok_or_else(|| E::custom("not a JSON number"))
+        serde_json::Number::from_f64(v)
+            .map(Value::Number)
+            .ok_or_else(|| E::custom("not a JSON number"))
     }
     fn visit_str<E>(self, v: &str) -> Result<Value, E> {
         Ok(Value::String(v.to_string()))
@@ -291,13 +318,22 @@ fn depth(value: &Value) -> usize {
 
 fn parse(body: &[u8]) -> Result<Parsed, Fatal> {
     if body.starts_with(&[0xEF, 0xBB, 0xBF]) {
-        return Ok(Parsed::NotJson("the body starts with a byte order mark".into()));
+        return Ok(Parsed::NotJson(
+            "the body starts with a byte order mark".into(),
+        ));
     }
     let mut de = serde_json::Deserializer::from_slice(body);
-    let value = match Strict.deserialize(&mut de).and_then(|v| de.end().map(|_| v)) {
+    let value = match Strict
+        .deserialize(&mut de)
+        .and_then(|v| de.end().map(|_| v))
+    {
         Ok(v) => v,
-        Err(e) if e.to_string().contains(DUPLICATE_KEY) => return Err(Fatal("a duplicate key".into())),
-        Err(e) if e.to_string().contains("recursion limit") => return Err(Fatal("nesting too deep".into())),
+        Err(e) if e.to_string().contains(DUPLICATE_KEY) => {
+            return Err(Fatal("a duplicate key".into()))
+        }
+        Err(e) if e.to_string().contains("recursion limit") => {
+            return Err(Fatal("nesting too deep".into()))
+        }
         Err(e) => return Ok(Parsed::NotJson(e.to_string())),
     };
     if depth(&value) > MAX_DEPTH {
@@ -309,7 +345,8 @@ fn parse(body: &[u8]) -> Result<Parsed, Fatal> {
 fn unsafe_integer(value: &Value) -> bool {
     match value {
         Value::Number(n) => {
-            n.as_u64().is_some_and(|u| u > MAX_SAFE_INT) || n.as_i64().is_some_and(|i| i < -(MAX_SAFE_INT as i64))
+            n.as_u64().is_some_and(|u| u > MAX_SAFE_INT)
+                || n.as_i64().is_some_and(|i| i < -(MAX_SAFE_INT as i64))
         }
         Value::Array(items) => items.iter().any(unsafe_integer),
         Value::Object(map) => map.values().any(unsafe_integer),
@@ -373,7 +410,11 @@ fn writer(provider: Arc<Provider>, frames: mpsc::Receiver<Outgoing>) {
     for (body, call) in frames {
         if !broken {
             let header = format!("Content-Length: {}\r\n\r\n", body.len());
-            broken = out.write_all(header.as_bytes()).and_then(|_| out.write_all(&body)).and_then(|_| out.flush()).is_err();
+            broken = out
+                .write_all(header.as_bytes())
+                .and_then(|_| out.write_all(&body))
+                .and_then(|_| out.flush())
+                .is_err();
         }
         if let Some(call) = call {
             let mut inner = provider.inner.lock().unwrap();
@@ -386,8 +427,17 @@ fn writer(provider: Arc<Provider>, frames: mpsc::Receiver<Outgoing>) {
 impl Provider {
     fn start() -> Arc<Self> {
         let (out, frames) = mpsc::channel();
-        let inner = Inner { state: State::New, calls: HashMap::new(), progress: false, artifacts: false, out };
-        let provider = Arc::new(Provider { limit: AtomicUsize::new(PRE_INITIALIZE_LIMIT), inner: Mutex::new(inner) });
+        let inner = Inner {
+            state: State::New,
+            calls: HashMap::new(),
+            progress: false,
+            artifacts: false,
+            out,
+        };
+        let provider = Arc::new(Provider {
+            limit: AtomicUsize::new(PRE_INITIALIZE_LIMIT),
+            inner: Mutex::new(inner),
+        });
         let for_writer = Arc::clone(&provider);
         thread::spawn(move || writer(for_writer, frames));
         provider
@@ -398,13 +448,16 @@ impl Provider {
         if let Some(problem) = violation("", &message) {
             eprintln!("refusing to send an invalid message: {problem}");
             let error = perr("internal-error", "the provider built an invalid message");
-            return self.encode(json!({"jsonrpc": "2.0", "id": message["id"], "error": error.to_wire()}));
+            return self
+                .encode(json!({"jsonrpc": "2.0", "id": message["id"], "error": error.to_wire()}));
         }
         let body = serde_json::to_vec(&message).expect("a Value serialises");
         if body.len() > self.limit.load(Ordering::SeqCst) {
             let error = perr("message-too-large", "the reply exceeds maxMessageBytes");
-            return serde_json::to_vec(&json!({"jsonrpc": "2.0", "id": message["id"], "error": error.to_wire()}))
-                .expect("a Value serialises");
+            return serde_json::to_vec(
+                &json!({"jsonrpc": "2.0", "id": message["id"], "error": error.to_wire()}),
+            )
+            .expect("a Value serialises");
         }
         body
     }
@@ -423,17 +476,28 @@ impl Provider {
     }
 
     fn exit_status(&self) -> i32 {
-        if self.state() == State::Shutdown { 0 } else { 1 }
+        if self.state() == State::Shutdown {
+            0
+        } else {
+            1
+        }
     }
 
     /// Returns an exit status when the message ends the provider.
     fn dispatch(self: &Arc<Self>, message: Value) -> Option<i32> {
         let Value::Object(fields) = &message else {
-            let what = if message.is_array() { "a batch is not a valid message" } else { "a message is an object" };
+            let what = if message.is_array() {
+                "a batch is not a valid message"
+            } else {
+                "a message is an object"
+            };
             self.send_error(Value::Null, perr("invalid-request", what));
             return None;
         };
-        let id = fields.get("id").and_then(request_id).map_or(Value::Null, |n| json!(n));
+        let id = fields
+            .get("id")
+            .and_then(request_id)
+            .map_or(Value::Null, |n| json!(n));
         if fields.contains_key("method") {
             if fields.contains_key("id") {
                 if let Err(error) = self.request(&message) {
@@ -443,7 +507,8 @@ impl Provider {
             }
             return self.notification(&message);
         }
-        let response = fields.contains_key("id") && (fields.contains_key("result") || fields.contains_key("error"));
+        let response = fields.contains_key("id")
+            && (fields.contains_key("result") || fields.contains_key("error"));
         if !(response && is_response(&message)) {
             self.send_error(id, perr("invalid-request", "no method"));
         } // else a response: v1 providers send no requests, so it is dropped
@@ -451,7 +516,10 @@ impl Provider {
     }
 
     fn request(self: &Arc<Self>, message: &Value) -> Result<(), ProtocolError> {
-        let method = message.get("method").and_then(Value::as_str).map(str::to_string);
+        let method = message
+            .get("method")
+            .and_then(Value::as_str)
+            .map(str::to_string);
         // An unknown method is method-not-found, not an invalid envelope: check the envelope with a known one.
         let mut envelope = message.clone();
         if method.is_some() {
@@ -459,7 +527,10 @@ impl Provider {
         }
         let (envelope, problem) = receive("Request", &envelope);
         if let Some(problem) = problem {
-            return Err(perr("invalid-request", format!("not a valid request: {problem}")));
+            return Err(perr(
+                "invalid-request",
+                format!("not a valid request: {problem}"),
+            ));
         }
         if unsafe_integer(&envelope) {
             return Err(perr("invalid-request", "an integer outside ±(2^53−1)"));
@@ -496,9 +567,17 @@ impl Provider {
                 }
             }
             Some("$/cancelRequest") => {
-                let (params, problem) = receive("CancelParams", message.get("params").unwrap_or(&Value::Null));
-                let target = params.get("id").and_then(request_id).filter(|_| problem.is_none());
-                if let Some(call) = target.and_then(|id| self.inner.lock().unwrap().calls.get(&id).cloned()) {
+                let (params, problem) = receive(
+                    "CancelParams",
+                    message.get("params").unwrap_or(&Value::Null),
+                );
+                let target = params
+                    .get("id")
+                    .and_then(request_id)
+                    .filter(|_| problem.is_none());
+                if let Some(call) =
+                    target.and_then(|id| self.inner.lock().unwrap().calls.get(&id).cloned())
+                {
                     call.cancelled.store(true, Ordering::SeqCst);
                 }
             }
@@ -513,16 +592,30 @@ impl Provider {
         let lowest = params.get("minProtocolVersion").map_or(Some(1), integer);
         let (None, Some(highest), Some(lowest)) = (problem.as_ref(), highest, lowest) else {
             let problem = problem.unwrap_or_else(|| "protocol versions must be integers".into());
-            return Err(perr("invalid-params", format!("initialize params: {problem}")));
+            return Err(perr(
+                "invalid-params",
+                format!("initialize params: {problem}"),
+            ));
         };
         let ours = protocol_version();
         if highest < 1 || lowest > ours || lowest > highest {
-            let mut error = perr("protocol-version-unsupported", format!("no common version with {lowest}..{highest}"));
+            let mut error = perr(
+                "protocol-version-unsupported",
+                format!("no common version with {lowest}..{highest}"),
+            );
             error.supported = Some((1, ours));
             return Err(error);
         }
-        let offered: Vec<&str> = params["capabilities"]["features"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-        let proposed = params["limits"].get("maxMessageBytes").and_then(integer).unwrap_or(MAX_MESSAGE_BYTES);
+        let offered: Vec<&str> = params["capabilities"]["features"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        let proposed = params["limits"]
+            .get("maxMessageBytes")
+            .and_then(integer)
+            .unwrap_or(MAX_MESSAGE_BYTES);
         let limit = proposed.min(MAX_MESSAGE_BYTES);
         let result = json!({
             "protocolVersion": highest.min(ours),
@@ -533,7 +626,10 @@ impl Provider {
             "needs": { "freecad": false, "chromium": false, "network": false },
         });
         if let Some(problem) = violation("InitializeResult", &result) {
-            return Err(perr("internal-error", format!("the provider built an invalid InitializeResult: {problem}")));
+            return Err(perr(
+                "internal-error",
+                format!("the provider built an invalid InitializeResult: {problem}"),
+            ));
         }
         self.send(json!({"jsonrpc": "2.0", "id": id, "result": result}));
         self.limit.store(limit as usize, Ordering::SeqCst);
@@ -556,7 +652,11 @@ impl Provider {
         let this = Arc::clone(self);
         thread::spawn(move || {
             let deadline = Instant::now() + SHUTDOWN_ANSWER;
-            while Instant::now() < deadline && pending.iter().any(|c| c.phase.load(Ordering::SeqCst) == RUNNING) {
+            while Instant::now() < deadline
+                && pending
+                    .iter()
+                    .any(|c| c.phase.load(Ordering::SeqCst) == RUNNING)
+            {
                 thread::sleep(Duration::from_millis(10));
             }
             let body = this.encode(json!({"jsonrpc": "2.0", "id": id, "result": null}));
@@ -578,22 +678,34 @@ impl Provider {
         if let Some(problem) = problem {
             return Err(perr("invalid-params", format!("cli/run params: {problem}")));
         }
-        let call = Arc::new(Call { id, cancelled: AtomicBool::new(false), phase: AtomicU8::new(RUNNING) });
+        let call = Arc::new(Call {
+            id,
+            cancelled: AtomicBool::new(false),
+            phase: AtomicU8::new(RUNNING),
+        });
         {
             let mut inner = self.inner.lock().unwrap();
             if inner.calls.contains_key(&id) {
-                return Err(perr("invalid-request", format!("request {id} is already in flight")));
+                return Err(perr(
+                    "invalid-request",
+                    format!("request {id} is already in flight"),
+                ));
             }
             inner.calls.insert(id, Arc::clone(&call));
         }
         let this = Arc::clone(self);
         thread::spawn(move || {
             let answer = match this.echo(&call, &params) {
-                Ok(result) => match violation("CliRunResult", &result).or_else(|| transport_problem(&result).map(String::from)) {
+                Ok(result) => match violation("CliRunResult", &result)
+                    .or_else(|| transport_problem(&result).map(String::from))
+                {
                     None => json!({"jsonrpc": "2.0", "id": id, "result": result}),
                     Some(problem) => {
                         eprintln!("refusing to send an invalid CliRunResult: {problem}");
-                        let error = perr("internal-error", "the provider produced an invalid CliRunResult");
+                        let error = perr(
+                            "internal-error",
+                            "the provider produced an invalid CliRunResult",
+                        );
                         json!({"jsonrpc": "2.0", "id": id, "error": error.to_wire()})
                     }
                 },
@@ -635,16 +747,23 @@ impl Provider {
         let input = &params["input"];
         if let Some(format) = input.get("format").filter(|f| *f != "json") {
             let reason = format!("echo writes json only, not {format}");
-            return Ok(json!({ "coverage": { "status": "unknown", "reason": reason }, "artifacts": [] }));
+            return Ok(
+                json!({ "coverage": { "status": "unknown", "reason": reason }, "artifacts": [] }),
+            );
         }
         let seconds = match input.get("sleep") {
             None => 0.0,
-            Some(v) => v
-                .as_f64()
-                .filter(|s| *s >= 0.0)
-                .ok_or_else(|| perr("input-unsupported", "sleep must be a number of seconds, 0 or more"))?,
+            Some(v) => v.as_f64().filter(|s| *s >= 0.0).ok_or_else(|| {
+                perr(
+                    "input-unsupported",
+                    "sleep must be a number of seconds, 0 or more",
+                )
+            })?,
         };
-        self.progress(call, json!({ "id": call.id, "fraction": 0.0, "stage": "echo" }));
+        self.progress(
+            call,
+            json!({ "id": call.id, "fraction": 0.0, "stage": "echo" }),
+        );
         if input.get("barrier") == Some(&Value::Bool(true)) {
             await_overlap(call)?;
         }
@@ -661,14 +780,21 @@ impl Provider {
             let bytes = serde_json::to_vec(input).expect("a Value serialises"); // serde_json's Map keeps keys sorted
             artifacts.push(write_artifact(&out_dir, &bytes, call.id)?);
         }
-        self.progress(call, json!({ "id": call.id, "fraction": 1.0, "message": "echoed" }));
+        self.progress(
+            call,
+            json!({ "id": call.id, "fraction": 1.0, "message": "echoed" }),
+        );
         Ok(json!({ "coverage": { "status": "pass" }, "artifacts": artifacts, "output": input }))
     }
 }
 
 /// Whether `message` is a well-formed response, unknown fields aside (protocol section 9).
 fn is_response(message: &Value) -> bool {
-    let definition = if message.get("result").is_some() { "SuccessResponse" } else { "ErrorResponse" };
+    let definition = if message.get("result").is_some() {
+        "SuccessResponse"
+    } else {
+        "ErrorResponse"
+    };
     receive(definition, message).1.is_none()
 }
 
@@ -688,9 +814,15 @@ fn await_overlap(call: &Call) -> Result<(), ProtocolError> {
             return Err(perr("request-cancelled", "the request was cancelled"));
         }
         if Instant::now() > deadline {
-            return Err(perr("input-unsupported", format!("only {} of {need} barrier calls arrived", *count)));
+            return Err(perr(
+                "input-unsupported",
+                format!("only {} of {need} barrier calls arrived", *count),
+            ));
         }
-        count = ready.wait_timeout(count, Duration::from_millis(50)).unwrap().0;
+        count = ready
+            .wait_timeout(count, Duration::from_millis(50))
+            .unwrap()
+            .0;
     }
     Ok(())
 }
@@ -698,17 +830,38 @@ fn await_overlap(call: &Call) -> Result<(), ProtocolError> {
 /// Write `outDir/echo-<sha256[:16]>.json` through a new temporary file renamed onto the name, so an
 /// existing file or symlink there is replaced, never written through.
 fn write_artifact(out_dir: &Path, bytes: &[u8], id: u64) -> Result<Value, ProtocolError> {
-    let failed = |e: io::Error| perr("internal-error", format!("can't write in {}: {e}", out_dir.display()));
-    let digest: String = Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect();
+    let failed = |e: io::Error| {
+        perr(
+            "internal-error",
+            format!("can't write in {}: {e}", out_dir.display()),
+        )
+    };
+    let digest: String = Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
     let name = format!("echo-{}.json", &digest[..16]);
     let path = out_dir.join(&name);
-    let contained = path.parent().map(Path::canonicalize).transpose().map_err(failed)?;
+    let contained = path
+        .parent()
+        .map(Path::canonicalize)
+        .transpose()
+        .map_err(failed)?;
     if contained != Some(out_dir.canonicalize().map_err(failed)?) {
-        return Err(perr("internal-error", format!("{} is not under outDir", path.display())));
+        return Err(perr(
+            "internal-error",
+            format!("{} is not under outDir", path.display()),
+        ));
     }
     let temporary = out_dir.join(format!(".{name}.{id}.tmp"));
-    let mut file = OpenOptions::new().write(true).create_new(true).open(&temporary).map_err(failed)?;
-    let written = file.write_all(bytes).and_then(|_| fs::rename(&temporary, &path));
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temporary)
+        .map_err(failed)?;
+    let written = file
+        .write_all(bytes)
+        .and_then(|_| fs::rename(&temporary, &path));
     if let Err(e) = written {
         let _ = fs::remove_file(&temporary);
         return Err(failed(e));
@@ -737,7 +890,9 @@ fn main() {
                 eprintln!("framing error from the host: {reason}");
                 process::exit(1);
             }
-            Ok(Parsed::NotJson(reason)) => provider.send_error(Value::Null, perr("parse-error", reason)),
+            Ok(Parsed::NotJson(reason)) => {
+                provider.send_error(Value::Null, perr("parse-error", reason))
+            }
             Ok(Parsed::Message(message)) => {
                 if let Some(status) = provider.dispatch(message) {
                     process::exit(status);
