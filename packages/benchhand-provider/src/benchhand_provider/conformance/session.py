@@ -19,6 +19,7 @@ import signal
 import subprocess
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -91,11 +92,13 @@ class Reply:
 
 @dataclass
 class CallRecord:
-    """A hook request the kit sent, and its reply once one arrived."""
+    """A hook request the kit sent, its reply once one arrived, and its ``outDir`` as it was then."""
 
     method: str
     params: Any
     reply: Reply | None = None
+    at_reply: watch.Snapshot | None = None
+    """The request's ``outDir`` when the kit read the reply; it must not change after that."""
 
     @property
     def out_dir(self) -> Path | None:
@@ -139,6 +142,8 @@ class Session:
         self._unclaimed: dict[int, Reply] = {}
         self.records: dict[int, CallRecord] = {}
         self.null_id_errors: list[dict[str, Any]] = []
+        self._null_id_expected = 0
+        self.abandoned: set[int] = set()
         self.notifications: list[dict[str, Any]] = []
         self.features: frozenset[str] = frozenset()
         self.initialized_ok = False
@@ -163,17 +168,18 @@ class Session:
         try:
             while True:
                 body = framing.read_frame(stream, lambda: self._limit)
+                at, wall_ns = time.monotonic(), time.time_ns()  # on arrival, before any judging
                 if body is None:
-                    self._arrive(eof=True)
+                    self._arrive(at, wall_ns, eof=True)
                     return
-                self._arrive(**self._judge_frame(body))
+                self._arrive(at, wall_ns, **self._judge_frame(body))
         except (framing.FramingError, framing.ParseError) as exc:
-            self._arrive(violation=f"standard output: {exc}")
+            self._arrive(time.monotonic(), time.time_ns(), violation=f"standard output: {exc}")
         except (OSError, ValueError):
-            self._arrive(eof=True)
+            self._arrive(time.monotonic(), time.time_ns(), eof=True)
 
-    def _arrive(self, **fields: Any) -> None:
-        self._inbox.put(_Item(at=time.monotonic(), wall_ns=time.time_ns(), **fields))
+    def _arrive(self, at: float, wall_ns: int, **fields: Any) -> None:
+        self._inbox.put(_Item(at=at, wall_ns=wall_ns, **fields))
 
     def _judge_frame(self, body: bytes) -> dict[str, Any]:
         message = framing.loads_strict(body)
@@ -185,6 +191,9 @@ class Session:
         problem = framing.transport_problem(message)
         if problem is not None:
             return {"violation": problem}
+        if "id" in message and message["id"] is not None and not framing.is_integer(message["id"]):
+            # The schema's integer accepts 1.0; the wire doesn't (protocol section 1).
+            return {"violation": f"the id {message['id']!r} is not a JSON integer"}
         if message.get("id") == self._initialize_id and isinstance(message.get("result"), dict):
             # The negotiated limit binds the next frame, which this thread may read before the main one
             # has looked at this reply.
@@ -206,21 +215,26 @@ class Session:
 
     # Sending --------------------------------------------------------------------
 
-    def send(self, message: Any, *, check: bool = True) -> None:
+    def send(
+        self, message: Any, *, check: bool = True, before_write: Callable[[], None] | None = None
+    ) -> None:
         """Send one message. ``check=False`` sends a deliberately invalid one."""
         if check:
             found = contract.check("", message)
             if found:
                 raise AssertionError(f"the kit built an invalid message: {found[0]}")
-        self.send_bytes(framing.encode_frame(framing.dumps(message)))
+        self.send_bytes(framing.encode_frame(framing.dumps(message)), before_write=before_write)
 
-    def send_bytes(self, raw: bytes) -> None:
-        """Write to the provider's input, failing the case if it stops reading."""
+    def send_bytes(self, raw: bytes, *, before_write: Callable[[], None] | None = None) -> None:
+        """Write to the provider's input, failing the case if it stops reading. ``before_write`` runs just
+        before the bytes are handed to the pipe."""
         done = threading.Event()
 
         def write() -> None:
             try:
                 assert self.process.stdin is not None
+                if before_write is not None:
+                    before_write()
                 self.process.stdin.write(raw)
                 self.process.stdin.flush()
             except (OSError, ValueError):
@@ -265,9 +279,17 @@ class Session:
         self.send(message, check=check)
 
     def initialized(self) -> None:
-        """Send ``initialized`` (protocol section 2, step 3). A notification stamped earlier is premature."""
-        self.initialized_at = time.monotonic()
-        self.notify("initialized")
+        """Send ``initialized`` (protocol section 2, step 3). A notification that arrived before the write
+        began was certainly sent before the provider could read it, so it is premature."""
+
+        def stamp() -> None:
+            self.initialized_at = time.monotonic()
+
+        self.send({"jsonrpc": "2.0", "method": "initialized"}, before_write=stamp)
+
+    def expect_null_id(self) -> None:
+        """The next message the kit sends can only be answered by an error with a null id."""
+        self._null_id_expected += 1
 
     def close_stdin(self) -> None:
         self.exit_sent = True  # end of input has the effect of exit (protocol section 2, step 6)
@@ -328,23 +350,41 @@ class Session:
         _check_error(message)
         request_id = message["id"]
         if request_id is None:
+            if self._null_id_expected == 0:
+                raise CaseFailure(f"an unsolicited error with a null id: {message['error']}")
+            self._null_id_expected -= 1
             self.null_id_errors.append(message)
             return
         if request_id in self.answered:
             raise CaseFailure(f"a second reply to request {request_id}")
+        if request_id in self.abandoned:
+            raise CaseFailure(f"a reply to request {request_id} after the answer to shutdown")
         method = self.pending.pop(request_id, None)
         if method is None:
             raise CaseFailure(f"a reply to request {request_id}, which the kit never sent")
-        if self.shutdown_answered_at is not None and method in contract.HOOK_METHODS:
-            raise CaseFailure(f"a reply to {method} request {request_id} after the answer to shutdown")
         if "result" in message:
             _check_result(method, message["result"])
         reply = Reply(message, item.at, item.wall_ns)
         self.answered[request_id] = self._unclaimed[request_id] = reply
         if request_id in self.records:
-            self.records[request_id].reply = reply
+            self._record_reply(self.records[request_id], reply)
         if method == "shutdown" and "result" in message:
             self.shutdown_answered_at = item.at
+            # Hooks still pending now were abandoned: nothing more may be said about them.
+            hooks = [i for i, m in self.pending.items() if m in contract.HOOK_METHODS]
+            for abandoned in hooks:
+                del self.pending[abandoned]
+            self.abandoned.update(hooks)
+
+    def _record_reply(self, record: CallRecord, reply: Reply) -> None:
+        """Protocol sections 4 and 6, at the moment the reply is read: a result lists every file its
+        ``outDir`` holds, each with its true size and sha256; and the directory is kept to compare later."""
+        record.reply = reply
+        if record.out_dir is None:
+            return
+        record.at_reply = watch.snapshot([record.out_dir])
+        if "result" in reply.message:
+            self._reconcile(record, record.at_reply)
 
     def _take_notification(self, message: dict[str, Any], item: _Item) -> None:
         method, params = message["method"], message.get("params")
@@ -365,8 +405,10 @@ class Session:
         if "progress" not in self.features:
             raise CaseFailure("$/progress arrived, but the host didn't offer the progress feature")
         request_id = params["id"]
-        if self.pending.get(request_id) not in contract.HOOK_METHODS:
-            raise CaseFailure(f"$/progress about request {request_id}, which isn't a hook request in flight")
+        if not framing.is_integer(request_id) or self.pending.get(request_id) not in contract.HOOK_METHODS:
+            raise CaseFailure(
+                f"$/progress about request {request_id!r}, which isn't a hook request in flight"
+            )
         fraction = params.get("fraction")
         if fraction is not None:
             if fraction < self._fractions.get(request_id, 0.0):
@@ -379,6 +421,15 @@ class Session:
             if not self.pump(deadline):
                 return None
         return self._unclaimed.pop(request_id)
+
+    def next_reply(self, request_ids: set[int], deadline: float) -> tuple[int, Reply] | None:
+        """Whichever reply to ``request_ids`` arrives first by ``deadline``, or None."""
+        while True:
+            for request_id in request_ids:
+                if request_id in self._unclaimed:
+                    return request_id, self._unclaimed.pop(request_id)
+            if not self.pump(deadline):
+                return None
 
     def require(self, request_id: int, seconds: float, what: str) -> dict[str, Any]:
         reply = self.response(request_id, time.monotonic() + seconds)
@@ -397,8 +448,9 @@ class Session:
             return self.cancel_and_wait(request_id, f"{self.pending.get(request_id)} past its deadline")
         return reply
 
-    def cancel_and_wait(self, request_id: int, what: str) -> Reply:
-        self.notify("$/cancelRequest", {"id": request_id})
+    def cancel_and_wait(self, request_id: int, what: str, *, extra: dict[str, Any] | None = None) -> Reply:
+        """``$/cancelRequest``, then the cancel grace. ``extra`` adds fields the provider must ignore."""
+        self.notify("$/cancelRequest", {"id": request_id, **(extra or {})}, check=extra is None)
         reply = self.response(request_id, time.monotonic() + self.timers.cancel_grace)
         if reply is None:
             self.kill()
@@ -408,6 +460,7 @@ class Session:
         return reply
 
     def take_null_id_error(self, what: str) -> dict[str, Any]:
+        """The null-id error answering the message just sent, which ``expect_null_id`` announced."""
         deadline = time.monotonic() + self.timers.cancel_grace
         while not self.null_id_errors:
             if not self.pump(deadline):
@@ -460,24 +513,30 @@ class Session:
             status = self.drain_to_eof(self.timers.exit, "exit")
             if self.shutdown_answered_at is not None and status != 0:
                 raise CaseFailure(f"exit after shutdown must give status 0, not {status}")
-        self.judge_writes(self.start_snapshot, watch.snapshot(self.watch_roots), final=True)
-
-    def judge_writes(self, before: watch.Snapshot, after: watch.Snapshot, *, final: bool = False) -> None:
-        """Protocol sections 4 and 6: writes stay in their request's outDir, and a result lists every file
-        it wrote there, each with its true size and sha256. ``final`` also fails a file changed after its
-        request was answered."""
-        paths = watch.changed(before, after) - self.kit_paths
+        final = watch.snapshot(self.watch_roots)
         records = [r for r in self.records.values() if r.out_dir is not None]
-        for path in sorted(paths):
-            if not any(path.is_relative_to(r.out_dir) for r in records if r.out_dir is not None):
-                raise CaseFailure(f"a write outside outDir: {path} was {_how(before, after, path)}")
+        self.judge_writes(self.start_snapshot, final, records)
         for record in records:
-            if record.reply is not None and "result" in record.reply.message:
-                self._reconcile(record, after, paths)
-            if final and record.reply is not None:
-                _after_reply(record, after)
+            if record.at_reply is not None:
+                _unchanged_since_reply(record, final)
 
-    def _reconcile(self, record: CallRecord, after: watch.Snapshot, paths: set[Path]) -> None:
+    def judge_writes(self, before: watch.Snapshot, after: watch.Snapshot, records: list[CallRecord]) -> None:
+        """Protocol section 4: between ``before`` and ``after``, the provider wrote only in the ``outDir``
+        of ``records``, the requests that ran then. The kit's own directories count only while they stand."""
+        dirs = [r.out_dir for r in records if r.out_dir is not None]
+        for path in sorted(watch.changed(before, after)):
+            if path in self.kit_paths and path in after:
+                continue
+            if not any(path.is_relative_to(out_dir) for out_dir in dirs):
+                raise CaseFailure(
+                    f"a write outside the request's outDir: {path} was {watch.how(before, after, path)}"
+                )
+
+    def judge_call(self, request_id: int, before: watch.Snapshot) -> None:
+        """``judge_writes`` for the one request ``request_id``, from ``before`` until now."""
+        self.judge_writes(before, watch.snapshot(self.watch_roots), [self.records[request_id]])
+
+    def _reconcile(self, record: CallRecord, at_reply: watch.Snapshot) -> None:
         assert record.reply is not None and record.out_dir is not None
         artifacts = record.reply.message["result"]["artifacts"]
         if artifacts and "artifacts" not in self.features:
@@ -487,9 +546,10 @@ class Session:
             _check_artifact(record.method, artifact, record.out_dir)
             listed.add(Path(artifact["path"]))
         unlisted = sorted(
-            str(p) for p in paths if p.is_relative_to(record.out_dir) and watch.is_file_like(after.get(p))
+            str(path)
+            for path, signature in at_reply.items()
+            if path != record.out_dir and watch.is_file_like(signature) and path not in listed
         )
-        unlisted = [p for p in unlisted if Path(p) not in listed]
         if unlisted:
             raise CaseFailure(
                 f"provider-output-invalid: {record.method} wrote {unlisted[:3]} in outDir without listing them"
@@ -534,30 +594,25 @@ def _error(code: str) -> dict[str, Any]:
     }
 
 
-def _how(before: watch.Snapshot, after: watch.Snapshot, path: Path) -> str:
-    if path not in before:
-        return "created"
-    return "deleted" if path not in after else "modified"
-
-
-def _after_reply(record: CallRecord, after: watch.Snapshot) -> None:
-    assert record.reply is not None and record.out_dir is not None
-    for path, signature in after.items():
-        modified = watch.modified_ns(signature)
-        if path.is_relative_to(record.out_dir) and modified is not None and modified > record.reply.wall_ns:
-            raise CaseFailure(
-                f"{path} changed after the reply to {record.method} (the provider kept working)"
-            )
+def _unchanged_since_reply(record: CallRecord, final: watch.Snapshot) -> None:
+    """Nothing in a request's ``outDir`` was created, changed or deleted after the kit read its reply."""
+    assert record.at_reply is not None and record.out_dir is not None
+    now = watch.under(final, record.out_dir)
+    for path in sorted(watch.changed(record.at_reply, now)):
+        raise CaseFailure(
+            f"{path} was {watch.how(record.at_reply, now, path)} after the reply to {record.method} "
+            "(the provider kept working)"
+        )
 
 
 def _check_artifact(method: str, artifact: dict[str, Any], out_dir: Path) -> None:
-    """Protocol section 6: the path exists under outDir, and the size and digest match."""
+    """Protocol section 6: the path is a regular file under outDir, and the size and digest match."""
     path = Path(artifact["path"])
     if not path.resolve().is_relative_to(out_dir.resolve()):
         raise CaseFailure(f"provider-output-invalid: {method} artifact {path} is not under outDir")
-    if path.is_symlink() or not path.is_file():
+    data = watch.read_regular(path)
+    if data is None:
         raise CaseFailure(f"provider-output-invalid: {method} artifact {path} isn't a regular file")
-    data = path.read_bytes()
     if len(data) != artifact["bytes"] or hashlib.sha256(data).hexdigest() != artifact["sha256"]:
         raise CaseFailure(
             f"provider-output-invalid: {method} artifact {path} doesn't match its bytes or sha256"

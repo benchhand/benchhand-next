@@ -216,7 +216,7 @@ class Provider:
                 self._dispatch_request(message)
                 return None
             return self._notification(message)
-        if "id" in message and ("result" in message or "error" in message):
+        if "id" in message and ("result" in message or "error" in message) and _is_response(message):
             log.info("dropped a response: v1 providers send no requests")
         else:
             self._send_error(_request_id(message), ProtocolError("invalid-request", "no method"))
@@ -463,10 +463,17 @@ class Provider:
             self._put(_Frame(body))
 
     def _encode(self, message: dict[str, Any]) -> bytes:
-        """The body of a reply. One over the limit becomes ``message-too-large`` for the same id."""
+        """The body of a reply, checked whole: the envelope against the contract, its depth and integers
+        (protocol section 1), and its size. A reply that fails becomes an ``internal-error``, or
+        ``message-too-large``, for the same id, so nothing invalid reaches standard output."""
         found = contract.check("", message)
-        if found:  # a runtime bug: never put an invalid frame on the wire
-            raise AssertionError(f"the runtime built an invalid message: {found[0]}")
+        problem = str(found[0]) if found else framing.transport_problem(message)
+        if problem is not None:
+            log.error("refusing to send an invalid reply: %s", problem)
+            unsendable = ProtocolError(
+                "internal-error", "the provider produced a reply that can't go on the wire"
+            )
+            message = {"jsonrpc": "2.0", "id": _request_id(message), "error": unsendable.to_wire()}
         body = framing.dumps(message)
         if len(body) > self._limit:
             too_large = ProtocolError("message-too-large", f"the reply exceeds {self._limit} bytes")
@@ -478,18 +485,32 @@ class Provider:
         self._writer.put(frame)
 
 
+_CLAIMED: list[IO[bytes]] = []
+_CLAIM_LOCK = threading.Lock()
+
+
 def claim_stdout() -> IO[bytes]:
     """Keep standard output for frames and point everything else that writes there at standard error.
 
     Descriptor 1 is duplicated for frames first, then made a copy of descriptor 2, and only then is Python's
     ``sys.stdout`` buffer flushed, so output buffered during imports or registration lands on standard
-    error. Output a library already flushed to descriptor 1 can't be recalled; a provider whose imports
-    write there calls this before them."""
-    frames = os.dup(1)
-    os.dup2(2, 1)
-    sys.stdout.flush()
-    sys.stdout = sys.stderr
-    return os.fdopen(frames, "wb", buffering=0)
+    error. Output already flushed to descriptor 1 (``print(..., flush=True)``, ``python -u``, a C library)
+    can't be recalled: a provider whose imports may write there calls this first, before them. Later calls,
+    including the one in :meth:`Provider.run`, return the same stream."""
+    with _CLAIM_LOCK:
+        if not _CLAIMED:
+            frames = os.dup(1)
+            os.dup2(2, 1)
+            sys.stdout.flush()
+            sys.stdout = sys.stderr
+            _CLAIMED.append(os.fdopen(frames, "wb", buffering=0))
+        return _CLAIMED[0]
+
+
+def _is_response(message: dict[str, Any]) -> bool:
+    """Whether ``message`` is a well-formed response, unknown fields aside (protocol section 9)."""
+    definition = "SuccessResponse" if "result" in message else "ErrorResponse"
+    return not contract.receive(definition, message)[1]
 
 
 def _request_id(message: dict[str, Any]) -> int | None:

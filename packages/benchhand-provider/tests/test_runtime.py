@@ -191,10 +191,19 @@ def test_end_of_input_exits_although_the_writer_is_blocked_on_a_host_that_stoppe
     messages = [_initialize(), {"jsonrpc": "2.0", "method": "initialized"}, _call(2, tmp_path)]
     process.stdin.write(b"".join(framing.encode_frame(framing.dumps(m)) for m in messages))
     process.stdin.flush()
-    while b"flooding" not in process.stderr.readline():  # the hook has queued far more than a pipe holds
-        pass
-    process.stdin.close()
+    lines: queue.Queue[bytes] = queue.Queue()
+    stderr = process.stderr
+    threading.Thread(
+        target=lambda: [lines.put(line) for line in iter(stderr.readline, b"")] + [lines.put(b"")],
+        daemon=True,
+    ).start()
     try:
+        while True:  # wait until the hook has queued far more than a pipe holds
+            line = lines.get(timeout=WAIT)
+            assert line, "the provider exited before it flooded its output"
+            if b"flooding" in line:
+                break
+        process.stdin.close()
         assert process.wait(timeout=WAIT) == 1
     finally:
         process.kill()

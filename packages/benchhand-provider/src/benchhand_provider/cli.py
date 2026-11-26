@@ -33,7 +33,9 @@ def _parser() -> argparse.ArgumentParser:
         "--manifest", type=Path, help="the provider's benchhand-provider.toml, for manifest agreement"
     )
     kit.add_argument(
-        "--inputs", type=Path, help='JSON: {"<kind>/<hook>": {"call": {}, "slow": {}, "outside": {}}}'
+        "--inputs",
+        type=Path,
+        help='JSON: {"<kind>/<hook>": {"call": {}, "slow": {}, "outside": {}, "overlap": {}}}',
     )
     kit.add_argument("--only", help="comma-separated case names")
     kit.add_argument("--format", choices=("text", "json"), default="text")

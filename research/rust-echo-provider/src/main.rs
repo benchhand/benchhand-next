@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::process;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Sender};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -39,6 +39,8 @@ const MAX_HEADER_LINES: usize = 8;
 const PRE_INITIALIZE_LIMIT: usize = 1 << 20;
 const MAX_MESSAGE_BYTES: u64 = 16 << 20;
 const MAX_IN_FLIGHT: u64 = 4;
+/// The most requests a host keeps pending (protocol section 8).
+const MAX_IN_FLIGHT_CAP: u64 = 16;
 /// One second inside the host's 5 s shutdown timer (protocol section 8).
 const SHUTDOWN_ANSWER: Duration = Duration::from_secs(4);
 const DUPLICATE_KEY: &str = "duplicate key";
@@ -441,7 +443,8 @@ impl Provider {
             }
             return self.notification(&message);
         }
-        if !(fields.contains_key("id") && (fields.contains_key("result") || fields.contains_key("error"))) {
+        let response = fields.contains_key("id") && (fields.contains_key("result") || fields.contains_key("error"));
+        if !(response && is_response(&message)) {
             self.send_error(id, perr("invalid-request", "no method"));
         } // else a response: v1 providers send no requests, so it is dropped
         None
@@ -642,6 +645,9 @@ impl Provider {
                 .ok_or_else(|| perr("input-unsupported", "sleep must be a number of seconds, 0 or more"))?,
         };
         self.progress(call, json!({ "id": call.id, "fraction": 0.0, "stage": "echo" }));
+        if input.get("barrier") == Some(&Value::Bool(true)) {
+            await_overlap(call)?;
+        }
         let until = Instant::now() + Duration::from_secs_f64(seconds.min(86400.0));
         while Instant::now() < until {
             if call.cancelled.load(Ordering::SeqCst) {
@@ -658,6 +664,35 @@ impl Provider {
         self.progress(call, json!({ "id": call.id, "fraction": 1.0, "message": "echoed" }));
         Ok(json!({ "coverage": { "status": "pass" }, "artifacts": artifacts, "output": input }))
     }
+}
+
+/// Whether `message` is a well-formed response, unknown fields aside (protocol section 9).
+fn is_response(message: &Value) -> bool {
+    let definition = if message.get("result").is_some() { "SuccessResponse" } else { "ErrorResponse" };
+    receive(definition, message).1.is_none()
+}
+
+const BARRIER_WAIT: Duration = Duration::from_secs(30);
+
+/// The kit's `overlap` input: return once `maxInFlight` barrier calls (capped at 16) have arrived.
+fn await_overlap(call: &Call) -> Result<(), ProtocolError> {
+    static BARRIER: OnceLock<(Mutex<u64>, Condvar)> = OnceLock::new();
+    let (arrived, ready) = BARRIER.get_or_init(|| (Mutex::new(0), Condvar::new()));
+    let need = MAX_IN_FLIGHT.min(MAX_IN_FLIGHT_CAP);
+    let deadline = Instant::now() + BARRIER_WAIT;
+    let mut count = arrived.lock().unwrap();
+    *count += 1;
+    ready.notify_all();
+    while *count < need {
+        if call.cancelled.load(Ordering::SeqCst) {
+            return Err(perr("request-cancelled", "the request was cancelled"));
+        }
+        if Instant::now() > deadline {
+            return Err(perr("input-unsupported", format!("only {} of {need} barrier calls arrived", *count)));
+        }
+        count = ready.wait_timeout(count, Duration::from_millis(50)).unwrap().0;
+    }
+    Ok(())
 }
 
 /// Write `outDir/echo-<sha256[:16]>.json` through a new temporary file renamed onto the name, so an

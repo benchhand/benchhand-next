@@ -23,6 +23,10 @@ WRITE = threading.Lock()
 CANCELLED: dict[int, threading.Event] = {}
 WORKERS: list[threading.Thread] = []
 STATE = {"shutdown": False}
+LEFTOVERS: list[Path] = []
+IN_FLIGHT = [0]
+OVERLAP_ACCEPTED = 4
+"""In ``rejects-fifth`` the provider declares 16 in flight but takes only this many."""
 
 
 def send(message: dict[str, Any]) -> None:
@@ -43,11 +47,13 @@ def result(request_id: int, output: Any = None) -> dict[str, Any]:
     body: dict[str, Any] = {"coverage": {"status": "pass"}, "artifacts": []}
     if output is not None:
         body["output"] = output
-    return {"jsonrpc": "2.0", "id": request_id, "result": body}
+    wire_id: Any = float(request_id) if MODE == "float-id" else request_id
+    return {"jsonrpc": "2.0", "id": wire_id, "result": body}
 
 
 def initialize_result(request_id: int) -> dict[str, Any]:
-    limits = {} if MODE == "no-max-in-flight" else {"maxInFlight": 4}
+    in_flight = {"no-max-in-flight": None, "rejects-fifth": 16}.get(MODE, 4)
+    limits = {} if in_flight is None else {"maxInFlight": in_flight}
     return {
         "jsonrpc": "2.0",
         "id": request_id,
@@ -65,6 +71,10 @@ def initialize_result(request_id: int) -> dict[str, Any]:
 def cancelled_reply(request_id: int, out_dir: Path) -> None:
     if MODE == "late-cancel":
         time.sleep(contract.CANCEL_GRACE_SECONDS + 1)  # past the host's cancel grace
+    if MODE == "delete-after-cancel":
+        partial = out_dir / "partial.txt"
+        partial.write_text("partial output", encoding="utf-8")
+        LEFTOVERS.append(partial)  # removed once the next request arrives, after the reply was read
     send(error(request_id, "request-cancelled"))
     if MODE == "duplicate-reply":
         send(result(request_id))
@@ -76,6 +86,14 @@ def cancelled_reply(request_id: int, out_dir: Path) -> None:
 def hook(request_id: int, params: dict[str, Any]) -> None:
     out_dir = Path(params["outDir"])
     event = CANCELLED[request_id]
+    if MODE == "rejects-fifth" and params["input"].get("barrier"):
+        IN_FLIGHT[0] += 1
+        if IN_FLIGHT[0] > OVERLAP_ACCEPTED:
+            send(error(request_id, "internal-error"))
+            return
+        event.wait(60)  # the barrier never fills
+        cancelled_reply(request_id, out_dir)
+        return
     if params["input"].get("sleep"):
         if MODE == "log-flood":
             while True:  # ignores the deadline and the cancel, but never stops talking
@@ -91,6 +109,27 @@ def hook(request_id: int, params: dict[str, Any]) -> None:
     send(result(request_id, {"n": 2**53} if MODE == "unsafe-int-output" else None))
     if MODE == "progress-after-reply":
         send({"jsonrpc": "2.0", "method": "$/progress", "params": {"id": request_id, "fraction": 1.0}})
+    if MODE == "unsolicited-null-error":
+        send(error(None, "internal-error"))
+
+
+def on_shutdown(request_id: int) -> None:
+    STATE["shutdown"] = True
+    if MODE == "reply-after-shutdown":
+        send({"jsonrpc": "2.0", "id": request_id, "result": None})
+        for event in CANCELLED.values():
+            event.set()
+        return
+    if MODE == "progress-after-shutdown":  # abandons its calls, then still reports on them
+        send({"jsonrpc": "2.0", "id": request_id, "result": None})
+        for pending in list(CANCELLED):
+            send({"jsonrpc": "2.0", "method": "$/progress", "params": {"id": pending, "message": "still"}})
+        return
+    for event in CANCELLED.values():
+        event.set()
+    for worker in WORKERS:
+        worker.join(5)
+    send({"jsonrpc": "2.0", "id": request_id, "result": None})
 
 
 def on_request(message: dict[str, Any]) -> None:
@@ -104,23 +143,16 @@ def on_request(message: dict[str, Any]) -> None:
             os.close(1)
             time.sleep(3600)  # still running, reading nothing
     elif method == "shutdown":
-        STATE["shutdown"] = True
-        if MODE == "reply-after-shutdown":
-            send({"jsonrpc": "2.0", "id": request_id, "result": None})
-            for event in CANCELLED.values():
-                event.set()
-            return
-        for event in CANCELLED.values():
-            event.set()
-        for worker in WORKERS:
-            worker.join(5)
-        send({"jsonrpc": "2.0", "id": request_id, "result": None})
+        on_shutdown(request_id)
     elif method == "cli/run":
         CANCELLED[request_id] = threading.Event()
         worker = threading.Thread(target=hook, args=(request_id, message["params"]), daemon=True)
         WORKERS.append(worker)
         worker.start()
     else:
+        for leftover in LEFTOVERS:
+            leftover.unlink()
+        LEFTOVERS.clear()
         send(error(request_id, "method-not-found"))
 
 

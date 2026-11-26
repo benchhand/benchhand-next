@@ -2,6 +2,7 @@
   "cli/run": {
     "call": { "message": "hello" },
     "slow": { "sleep": 30 },
-    "outside": { "format": "xml" }
+    "outside": { "format": "xml" },
+    "overlap": { "barrier": true }
   }
 }

@@ -11,6 +11,8 @@ A provider registers its hooks on a :class:`Provider` and calls :meth:`Provider.
     if __name__ == "__main__":
         provider.run()
 
+A provider whose own imports may write to standard output calls :func:`claim_stdout` before them.
+
 ``benchhand-provider conformance -- <command>`` runs the conformance kit against any provider command.
 """
 
@@ -24,7 +26,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
 
 from .context import Context
 from .errors import ExternalMissing, InputUnsupported, ProtocolError, RequestCancelled
-from .provider import Provider
+from .provider import Provider, claim_stdout
 
 __all__ = [
     "Artifact",
@@ -38,4 +40,5 @@ __all__ = [
     "ProtocolError",
     "Provider",
     "RequestCancelled",
+    "claim_stdout",
 ]

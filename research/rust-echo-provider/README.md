@@ -18,6 +18,8 @@ uv run benchhand-provider conformance \
 
 The result on 2026-11-26 was `21 passed, 0 failed, 0 incomplete, 0 not applicable`.
 
+The input `{"barrier": true}` is the kit's `overlap` input. A call with it returns only once 4 such calls, its `maxInFlight`, are in flight together. The `concurrent` case uses it to prove that the declared count holds.
+
 Its ordering rules match the Python runtime's:
 
 - One writer thread owns standard output, so the order of its channel is the order on the wire.

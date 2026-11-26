@@ -26,6 +26,7 @@ EXIT_PASSED = 0
 EXIT_FAILED = 1
 EXIT_INCOMPLETE = 2
 STATUSES = ("pass", "fail", "incomplete", "not-applicable")
+INPUT_KINDS = ("call", "slow", "outside", "overlap")
 
 
 @dataclass(frozen=True)
@@ -80,17 +81,20 @@ def load_manifest(path: Path) -> dict[str, Any]:
 
 
 def load_inputs(path: Path) -> dict[str, dict[str, Any]]:
-    """Per-hook inputs: ``{"<kind>/<hook>": {"call": {...}, "slow": {...}, "outside": {...}}}``.
+    """Per-hook inputs: ``{"<kind>/<hook>": {"call": {...}, "slow": {...}, "outside": {...}, "overlap": {...}}}``.
 
     Each value is a hook's ``input`` object. ``call`` is a normal input (default ``{}``), ``slow`` one that
-    runs long enough to cancel, and ``outside`` one outside the hook's coverage."""
+    runs long enough to cancel, ``outside`` one outside the hook's coverage, and ``overlap`` one that returns
+    only once as many calls with it are in flight together as the provider's ``maxInFlight``, capped at 16."""
     inputs = json.loads(path.read_text(encoding="utf-8"))
     for method, entry in inputs.items():
         if method not in contract.HOOK_METHODS:
             raise SuiteError(f"{path}: {method} is not a hook method")
         for which, value in entry.items():
-            if which not in ("call", "slow", "outside") or not isinstance(value, dict):
-                raise SuiteError(f"{path}: {method}.{which} must be call, slow or outside, with an object")
+            if which not in INPUT_KINDS or not isinstance(value, dict):
+                raise SuiteError(
+                    f"{path}: {method}.{which} must be one of {', '.join(INPUT_KINDS)}, with an object"
+                )
     return inputs
 
 

@@ -4,12 +4,14 @@ each deliberate defect fails the case that guards it."""
 from __future__ import annotations
 
 import sys
+import threading
 from pathlib import Path
 
 import pytest
 from benchhand_provider import cli, contract
 from benchhand_provider.conformance import EXIT_INCOMPLETE, EXIT_PASSED, Timers, run_conformance
-from benchhand_provider.conformance.cases import CASES, examples
+from benchhand_provider.conformance.cases import CASES, Kit, examples
+from benchhand_provider.conformance.session import CaseFailure, Session, provider_environment
 
 ECHO = Path(__file__).parents[1] / "examples" / "echo"
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -26,7 +28,8 @@ FAULTY_MANIFEST = {
     "needs": {"freecad": False, "chromium": False, "network": False},
 }
 FAST = Timers(cancel_grace=1.0, shutdown=2.0, exit=2.0)
-SLOW_INPUT = {"cli/run": {"slow": {"sleep": 30}}}
+SLOW_INPUT = {"cli/run": {"slow": {"sleep": 30}, "overlap": {"barrier": True}}}
+WAIT = 10.0
 
 
 def _echo(*options: str) -> list[str]:
@@ -54,9 +57,15 @@ def test_a_command_that_does_not_start_leaves_the_run_incomplete(capsys: pytest.
     assert "provider-spawn-failed" in capsys.readouterr().err
 
 
-def _run(script: Path, mode: str, case: str, manifest: dict[str, object] | None = None) -> tuple[str, str]:
+def _run(
+    script: Path, mode: str, case: str, manifest: dict[str, object] | None = None, *flags: str
+) -> tuple[str, str]:
     report = run_conformance(
-        [sys.executable, str(script), mode], only=[case], timers=FAST, inputs=SLOW_INPUT, manifest=manifest
+        [sys.executable, *flags, str(script), mode],
+        only=[case],
+        timers=FAST,
+        inputs=SLOW_INPUT,
+        manifest=manifest,
     )
     (result,) = report.results
     return result.status, result.detail
@@ -67,10 +76,15 @@ RUNTIME_DEFECTS = [
     ("hang", "cancel", "provider-timeout"),
     ("crash", "call", "provider-exited with status 3"),
     ("stray-stdout", "call", "provider-protocol-violation"),
-    ("write-outside", "call", "a write outside outDir"),
+    ("write-outside", "call", "a write outside the request's outDir"),
     ("edit-existing", "call", "product.yaml was modified"),
     ("delete-existing", "call", "benchhand.toml was deleted"),
-    ("write-tmp", "call", "a write outside outDir"),
+    ("write-tmp", "call", "a write outside the request's outDir"),
+    ("deletes-earlier-out-dir", "call", "was deleted"),
+    ("fifo-in-out-dir", "call", "without listing them"),
+    ("depth-64-result", "call", "a reply that can't go on the wire"),
+    ("deep-error-detail", "call", "a reply that can't go on the wire"),
+    ("drops-bad-responses", "framing-recoverable", "no answer to a response without jsonrpc"),
     ("unlisted-file", "call", "without listing them"),
     ("bad-digest", "call", "doesn't match its bytes or sha256"),
     ("ignores-artifacts-feature", "features", "sent artifacts without the feature"),
@@ -87,7 +101,12 @@ RAW_DEFECTS = [
     ("late-cancel", "cancel", "within the 1 s cancel grace"),
     ("log-flood", "timeout", "within the 1 s cancel grace"),
     ("reply-after-shutdown", "shutdown-in-flight", "after the answer to shutdown"),
-    ("work-after-cancel", "cancel", "changed after the reply"),
+    ("work-after-cancel", "cancel", "late.txt was created after the reply"),
+    ("delete-after-cancel", "cancel", "partial.txt was deleted after the reply"),
+    ("progress-after-shutdown", "shutdown-in-flight", "which isn't a hook request in flight"),
+    ("unsolicited-null-error", "call", "an unsolicited error with a null id"),
+    ("float-id", "call", ".0 is not a JSON integer"),
+    ("rejects-fifth", "concurrent", "call 5 of 16 got internal-error"),
     ("no-max-in-flight", "initialize", "must state maxInFlight"),
     ("unsafe-int-output", "call", "an integer outside"),
     ("wrong-error-code", "unknown-method", "must have code -32601"),
@@ -123,6 +142,7 @@ def test_a_reply_that_disagrees_with_the_manifest_fails_initialize(mode: str, ex
         ("returns-after-cancel", "cancel", "coverage pass"),  # a single result after a cancel is allowed
         ("requires-cancel", "features", "requires ['cancel']"),
         ("requires-progress", "features", "requires ['progress']"),
+        ("requires-artifacts", "initialize-examples", "1 valid"),  # the example doesn't offer artifacts
         ("prints-at-startup", "initialize", "manifest agrees"),
     ],
 )
@@ -130,6 +150,42 @@ def test_conformant_behaviour_passes(mode: str, case: str, note: str) -> None:
     status, detail = _run(FAULTY, mode, case, FAULTY_MANIFEST)
     assert status == "pass", detail
     assert note in detail
+
+
+def test_a_provider_that_claims_stdout_before_printing_passes_with_unbuffered_output() -> None:
+    status, detail = _run(FAULTY, "claims-early", "call", FAULTY_MANIFEST, "-u")
+    assert status == "pass", detail
+
+
+def test_output_flushed_to_stdout_before_the_claim_fails_the_kit() -> None:
+    status, detail = _run(FAULTY, "prints-at-startup", "initialize", FAULTY_MANIFEST, "-u")
+    assert status == "fail"
+    assert "provider-protocol-violation" in detail
+
+
+def test_a_notification_read_before_initialized_is_early_however_long_it_takes_to_judge(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The arrival time is taken when the frame is read, not once it is judged: judging the early $/log is
+    held here until after initialized was sent, and the $/log must still count as early."""
+    judge = Session._judge_frame
+    reading_log, release = threading.Event(), threading.Event()
+
+    def slow_judge(self: Session, body: bytes) -> dict[str, object]:
+        if b"$/log" in body:
+            reading_log.set()
+            release.wait(WAIT)
+        return judge(self, body)
+
+    monkeypatch.setattr(Session, "_judge_frame", slow_judge)
+    kit = Kit([sys.executable, str(RAW), "early-notify"], tmp_path, provider_environment([]), FAST)
+    with pytest.raises(CaseFailure, match=r"\$/log arrived before the host sent initialized"):
+        with kit.session() as session:
+            kit.initialize(session)
+            assert reading_log.wait(WAIT)
+            session.initialized()
+            release.set()
+            session.sentinel()
 
 
 @pytest.mark.parametrize(
