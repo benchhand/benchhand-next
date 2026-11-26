@@ -9,6 +9,7 @@
           "executable": "/Applications/FreeCAD.app/Contents/Resources/bin/freecadcmd",
           "found_via": "macos-app",
           "version": "1.1.4",
+          "version_status": "supported",
           "modules": {
             "Part": true,
             "Import": true,
@@ -43,6 +44,7 @@
             "executable": "/Applications/FreeCAD.app/Contents/Resources/bin/freecadcmd",
             "found_via": "macos-app",
             "version": "1.1.4",
+            "version_status": "supported",
             "modules": {
               "Part": true,
               "Import": true,
@@ -66,6 +68,7 @@
             "executable": "/Applications/FreeCAD.app/Contents/Resources/bin/freecadcmd",
             "found_via": "macos-app",
             "version": "1.1.4",
+            "version_status": "supported",
             "modules": {
               "Part": true,
               "Import": true,
@@ -90,6 +93,7 @@
             "executable": "/Applications/FreeCAD.app/Contents/Resources/bin/freecadcmd",
             "found_via": "macos-app",
             "version": "1.1.4",
+            "version_status": "supported",
             "modules": {
               "Part": true,
               "Import": true,

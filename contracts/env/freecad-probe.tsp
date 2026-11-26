@@ -6,7 +6,7 @@ using TypeSpec.JsonSchema;
 @baseUri("https://benchhand.github.io/benchhand/contracts/env/freecad-probe/")
 namespace Env.FreecadProbe;
 
-/** The result of the FreeCAD compatibility probe (ADR-0005): the FreeCAD found on the host, run headless, and judged against freecad-versions.toml. verdict is about the version alone; a module the probe could not import is an error among the findings. */
+/** The result of the FreeCAD compatibility probe (ADR-0005): the FreeCAD found on the host, run headless, and judged against freecad-versions.toml. verdict says whether this FreeCAD can be used: a version on the list is not enough, it must also have run cleanly and imported every module benchhand needs. version_status says only what the list holds for the version. */
 @summary("benchhand FreeCAD probe report")
 @id("https://benchhand.github.io/benchhand/contracts/env/freecad-probe.schema.json")
 @extension("x-version", "1.0.0")
@@ -22,19 +22,30 @@ model FreecadProbeReport {
   @pattern("^[0-9]+\\.[0-9]+\\.[0-9]+$")
   version?: string;
 
-  /** Whether each module benchhand needs imported, by name; absent when FreeCADCmd could not be run */
+  /** What freecad-versions.toml holds for version; absent when no version was read */
+  version_status?: ListedStatus;
+
+  /** Whether each module benchhand needs imported, by name. A module the report did not mention is false. Absent when FreeCADCmd could not be run or gave no report. */
   modules?: Record<boolean>;
 
   findings: DoctorFinding.DoctorFinding[];
 }
 
-/** supported: on the list as supported. deprecated: on the list as deprecated. unsupported: not on the list, listed as removed, or its version could not be read. absent: no FreeCAD was found. unknown: unsupported, but --allow-unsupported asked to go on, so no check that depends on FreeCAD may pass. */
+/** supported: the version is listed as supported, FreeCADCmd exited 0, and every module benchhand needs imported. deprecated: the same, with the version listed as deprecated. unsupported: the version is unlisted or removed, its version could not be read, FreeCADCmd exited non-zero, or a module failed to import. absent: no FreeCAD was found. unknown: the version is unlisted, removed or unreadable and --allow-unsupported asked to go on, so no check that depends on FreeCAD may pass. */
 union ProbeVerdict {
   "supported",
   "deprecated",
   "unsupported",
   "absent",
   "unknown",
+}
+
+/** What freecad-versions.toml holds for a version: its status, or unlisted when the version is not in the file. */
+union ListedStatus {
+  "supported",
+  "deprecated",
+  "removed",
+  "unlisted",
 }
 
 /** Which place of the lookup order found it: the FREECADCMD variable, benchhand's managed install, PATH, the macOS app bundle, ~/.local/bin or the Windows Program Files. */
@@ -54,6 +65,7 @@ union LookupSource {
     executable: "/Applications/FreeCAD.app/Contents/Resources/bin/freecadcmd",
     found_via: "macos-app",
     version: "1.1.4",
+    version_status: "supported",
     modules: #{ Part: true, Import: true, TechDraw: true },
     findings: #[
       #{

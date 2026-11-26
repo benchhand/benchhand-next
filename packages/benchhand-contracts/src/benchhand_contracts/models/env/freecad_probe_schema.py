@@ -12,7 +12,7 @@ from . import doctor_finding_schema
 
 class ProbeVerdict(Enum):
     """
-    supported: on the list as supported. deprecated: on the list as deprecated. unsupported: not on the list, listed as removed, or its version could not be read. absent: no FreeCAD was found. unknown: unsupported, but --allow-unsupported asked to go on, so no check that depends on FreeCAD may pass.
+    supported: the version is listed as supported, FreeCADCmd exited 0, and every module benchhand needs imported. deprecated: the same, with the version listed as deprecated. unsupported: the version is unlisted or removed, its version could not be read, FreeCADCmd exited non-zero, or a module failed to import. absent: no FreeCAD was found. unknown: the version is unlisted, removed or unreadable and --allow-unsupported asked to go on, so no check that depends on FreeCAD may pass.
     """
 
     supported = "supported"
@@ -20,6 +20,17 @@ class ProbeVerdict(Enum):
     unsupported = "unsupported"
     absent = "absent"
     unknown = "unknown"
+
+
+class ListedStatus(Enum):
+    """
+    What freecad-versions.toml holds for a version: its status, or unlisted when the version is not in the file.
+    """
+
+    supported = "supported"
+    deprecated = "deprecated"
+    removed = "removed"
+    unlisted = "unlisted"
 
 
 class LookupSource(Enum):
@@ -37,7 +48,7 @@ class LookupSource(Enum):
 
 class BenchhandFreecadProbeReport(ContractModel):
     """
-    The result of the FreeCAD compatibility probe (ADR-0005): the FreeCAD found on the host, run headless, and judged against freecad-versions.toml. verdict is about the version alone; a module the probe could not import is an error among the findings.
+    The result of the FreeCAD compatibility probe (ADR-0005): the FreeCAD found on the host, run headless, and judged against freecad-versions.toml. verdict says whether this FreeCAD can be used: a version on the list is not enough, it must also have run cleanly and imported every module benchhand needs. version_status says only what the list holds for the version.
     """
 
     model_config = ConfigDict(
@@ -54,8 +65,12 @@ class BenchhandFreecadProbeReport(ContractModel):
     """
     The version FreeCADCmd reported; absent when it could not be run or did not report one
     """
+    version_status: ListedStatus | None = None
+    """
+    What freecad-versions.toml holds for version; absent when no version was read
+    """
     modules: dict[str, bool] | None = None
     """
-    Whether each module benchhand needs imported, by name; absent when FreeCADCmd could not be run
+    Whether each module benchhand needs imported, by name. A module the report did not mention is false. Absent when FreeCADCmd could not be run or gave no report.
     """
     findings: list[doctor_finding_schema.BenchhandEnvironmentFinding]

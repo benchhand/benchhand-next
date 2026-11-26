@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -24,7 +25,7 @@ from benchhand_contracts.models.env.doctor_finding_schema import (
 from benchhand_contracts.models.env.freecad_probe_schema import (
     BenchhandFreecadProbeReport as FreecadProbeReport,
 )
-from benchhand_contracts.models.env.freecad_probe_schema import LookupSource, ProbeVerdict
+from benchhand_contracts.models.env.freecad_probe_schema import ListedStatus, LookupSource, ProbeVerdict
 from benchhand_contracts.models.env.freecad_versions_schema import (
     BenchhandFreecadVersionsToml,
     FreecadVersion,
@@ -66,6 +67,7 @@ class Observed:
     version: str | None
     modules: dict[str, bool]
     errors: dict[str, str]
+    exit_status: int
 
 
 def find_freecadcmd(host: Host) -> Candidate | None:
@@ -161,6 +163,9 @@ def run_probe(freecadcmd: Path, host: Host, timeout: float = PROBE_TIMEOUT_SECON
     return _parse(result)
 
 
+VERSION_PATTERN = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
+
+
 def _parse(result: subprocess.CompletedProcess[str]) -> Observed:
     lines = [line for line in result.stdout.splitlines() if line.startswith(OUTPUT_MARKER)]
     if not lines:
@@ -168,9 +173,18 @@ def _parse(result: subprocess.CompletedProcess[str]) -> Observed:
         raise ProbeError(f"it exited with status {result.returncode} and no report: {tail or 'no output'}")
     try:
         data = json.loads(lines[-1][len(OUTPUT_MARKER) :])
-        return Observed(data["version"], dict(data["modules"]), dict(data["errors"]))
+        version, modules, errors = data["version"], data["modules"], data["errors"]
+        if not isinstance(modules, dict) or not isinstance(errors, dict):
+            raise TypeError("modules and errors must be objects")
     except (ValueError, KeyError, TypeError) as error:
         raise ProbeError(f"its report is not readable: {error}") from error
+    errors = {str(name): str(text) for name, text in errors.items()}
+    if not (isinstance(version, str) and VERSION_PATTERN.match(version)):
+        errors.setdefault("FreeCAD", f"it reported the version {version!r}, not three numbers")
+        version = None
+    return Observed(
+        version, {str(n): v for n, v in modules.items() if isinstance(v, bool)}, errors, result.returncode
+    )
 
 
 def probe_freecad(
@@ -199,10 +213,7 @@ def probe_freecad(
         observed = run_probe(candidate.path, host, timeout)
     except ProbeError as error:
         return _unreadable(candidate, versions, allow_unsupported, str(error))
-    if observed.version is None:
-        cause = observed.errors.get("FreeCAD", "FreeCAD did not report a version")
-        return _unreadable(candidate, versions, allow_unsupported, cause)
-    return _judge(candidate, observed, observed.version, versions, allow_unsupported)
+    return _judge(candidate, observed, versions, allow_unsupported)
 
 
 def _absent(versions: BenchhandFreecadVersionsToml, reason: str) -> FreecadProbeReport:
@@ -223,27 +234,52 @@ def _unreadable(
 def _judge(
     candidate: Candidate,
     observed: Observed,
-    version: str,
     versions: BenchhandFreecadVersionsToml,
     allowed: bool,
 ) -> FreecadProbeReport:
+    """Supported needs everything proven: a listed version, exit status 0, and a true for every required
+    module. Anything the report leaves out counts as a failure, and a failure is never forgiven by
+    ``allowed``, which only covers the version."""
     executable = str(candidate.path)
-    verdict, version_findings = judge_version(version, executable, versions, allowed)
-    module_findings = [
-        findings.module_missing(version, executable, name, observed.errors.get(name))
-        for name, imported in observed.modules.items()
-        if not imported
-    ]
-    if verdict is ProbeVerdict.supported and not module_findings:
-        version_findings = [findings.ok(version, executable)]
+    modules = {name: observed.modules.get(name) is True for name in REQUIRED_MODULES}
+    problems = _problems(observed, modules, executable)
+    status: ListedStatus | None = None
+    if observed.version is None:
+        cause = observed.errors.get("FreeCAD", "FreeCAD did not report a version")
+        verdict = ProbeVerdict.unknown if allowed else ProbeVerdict.unsupported
+        version_findings = [findings.unreadable(executable, cause, versions, allowed)]
+    else:
+        verdict, version_findings = judge_version(observed.version, executable, versions, allowed)
+        status = _listed_status(find_version(versions, observed.version))
+    if problems and verdict in (ProbeVerdict.supported, ProbeVerdict.deprecated):
+        verdict = ProbeVerdict.unsupported
+    elif verdict is ProbeVerdict.supported:
+        version_findings = [findings.ok(observed.version or "", executable)]
     return FreecadProbeReport(
         verdict=verdict,
         executable=executable,
         found_via=candidate.source,
-        version=version,
-        modules=observed.modules,
-        findings=[*version_findings, *module_findings],
+        version=observed.version,
+        version_status=status,
+        modules=modules,
+        findings=[*version_findings, *problems],
     )
+
+
+def _problems(observed: Observed, modules: dict[str, bool], executable: str) -> list[DoctorFinding]:
+    """What went wrong besides the version: a bad exit status, and each module that didn't import."""
+    found = []
+    if observed.exit_status != 0:
+        found.append(findings.exit_failed(executable, observed.exit_status))
+    for name, imported in modules.items():
+        if not imported:
+            cause = observed.errors.get(name) or "the probe did not report that it imported"
+            found.append(findings.module_missing(observed.version, executable, name, cause))
+    return found
+
+
+def _listed_status(entry: FreecadVersion | None) -> ListedStatus:
+    return ListedStatus(entry.status.value) if entry is not None else ListedStatus.unlisted
 
 
 def judge_version(
@@ -252,17 +288,13 @@ def judge_version(
     """The verdict on a version, with the findings that explain it. supported, and deprecated with a warning,
     are on the list; a removed or unlisted version is unsupported, or unknown when ``allowed``."""
     entry = find_version(versions, version)
-    status = _status(entry)
+    status = entry.status if entry is not None else None
     if status is VersionStatus.supported:
         return ProbeVerdict.supported, []
     if status is VersionStatus.deprecated:
         return ProbeVerdict.deprecated, [findings.deprecated(version, executable, versions)]
     finding = findings.version_not_accepted(version, executable, status, versions, allowed)
     return (ProbeVerdict.unknown if allowed else ProbeVerdict.unsupported), [finding]
-
-
-def _status(entry: FreecadVersion | None) -> VersionStatus | None:
-    return entry.status if entry is not None else None
 
 
 def main(argv: list[str] | None = None) -> int:

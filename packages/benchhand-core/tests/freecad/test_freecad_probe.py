@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 from benchhand_contracts import validate
-from benchhand_contracts.models.env.freecad_probe_schema import LookupSource, ProbeVerdict
+from benchhand_contracts.models.env.freecad_probe_schema import ListedStatus, LookupSource, ProbeVerdict
 from benchhand_core.freecad.host import Host
 from benchhand_core.freecad.probe import find_freecadcmd, probe_freecad
 from benchhand_core.freecad.versions import load_versions
@@ -114,6 +114,7 @@ def test_a_supported_freecad_with_every_module_is_ok(tmp_path: Path, versions) -
 
     assert report.verdict is ProbeVerdict.supported
     assert report.version == "1.1.4"
+    assert report.version_status is ListedStatus.supported
     assert report.found_via is LookupSource.environment
     assert report.executable == str(command)
     assert report.modules == {"Part": True, "Import": True, "TechDraw": True}
@@ -165,14 +166,95 @@ def test_allow_unsupported_changes_nothing_for_a_supported_version(tmp_path: Pat
     )
 
 
-def test_a_missing_module_is_an_error_whatever_the_version(tmp_path: Path, versions) -> None:
+def make_scripted_freecad(root: Path, report: dict | None, exit_status: int = 0) -> Path:
+    """A FreeCADCmd that prints exactly `report` (as the probe script would) and exits with `exit_status`."""
+    command = root / "bin" / "freecadcmd"
+    command.parent.mkdir(parents=True, exist_ok=True)
+    line = "BENCHHAND-FREECAD-PROBE " + json.dumps(report) if report is not None else ""
+    command.write_text(f"#!{sys.executable}\nimport sys\nprint({line!r})\nsys.exit({exit_status})\n")
+    command.chmod(0o755)
+    return command
+
+
+FULL_REPORT = {"version": "1.1.4", "modules": {"Part": True, "Import": True, "TechDraw": True}, "errors": {}}
+
+
+def test_a_module_that_fails_to_import_makes_the_freecad_unsupported_even_on_the_list(
+    tmp_path: Path, versions
+) -> None:
     command = make_fake_freecad(tmp_path, missing=("TechDraw",))
-    report = probe_freecad(make_host(tmp_path, command), versions, allow_unsupported=True)
-    assert report.verdict is ProbeVerdict.supported
+    report = probe_freecad(make_host(tmp_path, command), versions)
+    assert report.verdict is ProbeVerdict.unsupported
+    assert report.version_status is ListedStatus.supported
     assert report.modules == {"Part": True, "Import": True, "TechDraw": False}
     assert codes(report) == ["freecad.module_missing"]
     assert report.findings[0].severity.value == "error"
     assert "can't import TechDraw: ImportError: No module named 'TechDraw'" in report.findings[0].message
+
+
+@pytest.mark.parametrize(
+    "modules",
+    [{}, {"Part": True, "Import": True}, {"Part": True, "Import": True, "TechDraw": "yes"}],
+)
+def test_a_report_that_does_not_prove_every_module_is_not_supported(
+    tmp_path: Path, versions, modules: dict
+) -> None:
+    command = make_scripted_freecad(tmp_path, {**FULL_REPORT, "modules": modules})
+    report = probe_freecad(make_host(tmp_path, command), versions)
+    assert report.verdict is ProbeVerdict.unsupported
+    assert "freecad.ok" not in codes(report)
+    assert set(codes(report)) == {"freecad.module_missing"}
+    assert report.modules is not None
+    assert not all(report.modules.values())
+    assert "did not report that it imported" in report.findings[-1].message
+
+
+def test_a_freecadcmd_that_reports_and_then_exits_non_zero_is_not_supported(tmp_path: Path, versions) -> None:
+    command = make_scripted_freecad(tmp_path, FULL_REPORT, exit_status=139)
+    report = probe_freecad(make_host(tmp_path, command), versions)
+    assert report.verdict is ProbeVerdict.unsupported
+    assert report.version_status is ListedStatus.supported
+    assert codes(report) == ["freecad.probe_failed"]
+    assert "exited with status 139" in report.findings[0].message
+
+
+def test_a_deprecated_version_with_a_failed_module_is_unsupported(tmp_path: Path, versions) -> None:
+    command = make_fake_freecad(tmp_path, "1.0.2", missing=("Part",))
+    report = probe_freecad(make_host(tmp_path, command), versions)
+    assert report.verdict is ProbeVerdict.unsupported
+    assert report.version_status is ListedStatus.deprecated
+    assert codes(report) == ["freecad.version_deprecated", "freecad.module_missing"]
+
+
+def test_a_version_that_is_not_three_numbers_is_unreadable(tmp_path: Path, versions) -> None:
+    command = make_scripted_freecad(tmp_path, {**FULL_REPORT, "version": "1.1"})
+    report = probe_freecad(make_host(tmp_path, command), versions)
+    assert report.verdict is ProbeVerdict.unsupported
+    assert report.version is None
+    assert "not three numbers" in report.findings[0].message
+
+
+def test_allow_unsupported_keeps_a_missing_module_beside_the_unknown_verdict(
+    tmp_path: Path, versions
+) -> None:
+    unlisted = make_fake_freecad(tmp_path / "a", "1.2.0", missing=("Import",))
+    report = probe_freecad(make_host(tmp_path, unlisted), versions, allow_unsupported=True)
+    assert report.verdict is ProbeVerdict.unknown
+    assert report.version_status is ListedStatus.unlisted
+    assert codes(report) == ["freecad.version_unsupported_allowed", "freecad.module_missing"]
+
+    no_version = make_scripted_freecad(
+        tmp_path / "b",
+        {
+            "version": None,
+            "modules": {"Part": True, "Import": True, "TechDraw": False},
+            "errors": {"TechDraw": "ImportError: gone"},
+        },
+    )
+    report = probe_freecad(make_host(tmp_path, no_version), versions, allow_unsupported=True)
+    assert report.verdict is ProbeVerdict.unknown
+    assert codes(report) == ["freecad.probe_failed", "freecad.module_missing"]
+    assert report.findings[1].severity.value == "error"
 
 
 def test_no_freecad_anywhere_is_absent(tmp_path: Path, versions) -> None:

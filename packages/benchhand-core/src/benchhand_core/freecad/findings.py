@@ -56,6 +56,16 @@ def module_missing(version: str | None, executable: str, module: str, error: str
     )
 
 
+def exit_failed(executable: str, status: int) -> DoctorFinding:
+    """FreeCADCmd printed a report and then failed: whatever it reported can't be trusted."""
+    return DoctorFinding(
+        code=PROBE_FAILED,
+        severity=Severity.error,
+        message=f"FreeCADCmd at {executable} exited with status {status} after the probe script ran.",
+        action="Run it by hand with the probe script to see why, or install a fresh FreeCAD with `benchhand setup`.",
+    )
+
+
 def unreadable(
     executable: str, cause: str, versions: BenchhandFreecadVersionsToml, allowed: bool
 ) -> DoctorFinding:

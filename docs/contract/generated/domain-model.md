@@ -256,6 +256,7 @@ classDiagram
         executable?: string
         found_via?: LookupSource = environment|managed|path|macos-app|home-link|program-files
         version?: string
+        version_status?: ListedStatus = supported|deprecated|removed|unlisted
         modules?: boolean by key
         findings: doctor-finding[]
     }
