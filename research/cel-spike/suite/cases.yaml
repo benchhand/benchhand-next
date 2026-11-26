@@ -1,0 +1,266 @@
+# yamllint disable rule:line-length
+# Conformance cases. Expected results follow the CEL language spec (cel-spec) unless `note` says the
+# case records a design choice. Value encodings: plain YAML scalars/lists/maps; {timestamp: <rfc3339>};
+# {duration_s: <seconds>}; {double: inf|-inf|nan}. A YAML int is a CEL int, a YAML float is a CEL double.
+#
+# expect forms:
+#   {value: V}                  evaluates to V (int vs double vs bool are told apart)
+#   {compile_error: CODE}       compile() must raise CompileError; CODE is syntax|undeclared|field|type|result_type
+#   {eval_error: CODE|any}      compile() succeeds and eval() raises EvalError
+# scope: gate | void | rule | scratch  (the activation type, see typespec/)
+# act: a name in activations.yaml. returns: optional result type compile() must enforce.
+
+# ---- the plan's examples ----------------------------------------------------------------------
+- {id: plan.provisional.pass, group: plan, scope: gate, act: gate_ok, returns: bool,
+   expr: 'version.fast_checks.all(c, c.status == "pass")', expect: {value: true}}
+- {id: plan.provisional.one_failing, group: plan, scope: gate, act: gate_one_fail, returns: bool,
+   expr: 'version.fast_checks.all(c, c.status == "pass")', expect: {value: false}}
+- {id: plan.provisional.no_checks_is_vacuously_true, group: plan, scope: gate, act: gate_empty, returns: bool,
+   expr: 'version.fast_checks.all(c, c.status == "pass")', expect: {value: true}}
+- {id: plan.approved.ok, group: plan, scope: gate, act: gate_ok, returns: bool,
+   expr: 'full_check.status == "pass" && prev_human_gate.approved && (policy.mode == "auto" || answer.present)',
+   expect: {value: true}}
+- {id: plan.approved.auto_needs_no_answer, group: plan, scope: gate, act: gate_auto_no_answer, returns: bool,
+   expr: 'full_check.status == "pass" && prev_human_gate.approved && (policy.mode == "auto" || answer.present)',
+   expect: {value: true}}
+- {id: plan.approved.ask_without_answer, group: plan, scope: gate, act: gate_one_fail, returns: bool,
+   expr: 'full_check.status == "pass" && prev_human_gate.approved && (policy.mode == "auto" || answer.present)',
+   expect: {value: false}}
+- {id: plan.approved.previous_gate_not_approved, group: plan, scope: gate, act: gate_unapproved_prev, returns: bool,
+   expr: 'full_check.status == "pass" && prev_human_gate.approved && (policy.mode == "auto" || answer.present)',
+   expect: {value: false}}
+- {id: plan.void_scope.later_stages, group: plan, scope: void, act: void_act, returns: list,
+   expr: 'stages.filter(s, s.order > void_stage.order).map(s, s.id)', expect: {value: [parts, detail]}}
+- {id: plan.void_scope.own_stage_and_later, group: plan, scope: void, act: void_act, returns: list,
+   expr: 'stages.filter(s, s.order >= void_stage.order).map(s, s.id)', expect: {value: [layout, parts, detail]}}
+- {id: plan.void_scope.membership, group: plan, scope: void, act: void_act, returns: bool,
+   expr: 'void_stage.id in ["layout", "parts"] && stages.exists(s, s.id == "detail" && s.order > void_stage.order)',
+   expect: {value: true}}
+
+# first-match rule lists: when is CEL, then is data
+- id: plan.rules.checks_by_iteration.commit
+  group: plan-rules
+  kind: rules
+  scope: rule
+  rules: &checks_rules
+    - {when: 'stage in ["parts", "detail"] && iteration == "commit"', then: [form_check, check_changed_only]}
+    - {when: 'iteration == "draft"', then: [form_check]}
+    - {when: 'iteration == "release" && stage != "concept" && policy.mode != "auto"', then: [full_check, review]}
+  act: rule_commit
+  expect: {then: [form_check, check_changed_only]}
+- {id: plan.rules.checks_by_iteration.draft_falls_to_second, group: plan-rules, kind: rules, scope: rule,
+   rules: *checks_rules, act: rule_draft_detail, expect: {then: [form_check]}}
+- {id: plan.rules.checks_by_iteration.no_match_is_unknown, group: plan-rules, kind: rules, scope: rule,
+   rules: *checks_rules, act: rule_unmatched, expect: {then: null}}
+- id: plan.rules.dispatch.cnc
+  group: plan-rules
+  kind: rules
+  scope: rule
+  rules: &dispatch_rules
+    - {when: 'part.process == "cnc" && part.operation == "mill" && part.material in ["al6061", "al7075"]', then: [cnc_dfm]}
+    - {when: 'part.process == "fdm" && part.mass_g < 100.0', then: [fdm_dfm]}
+  act: rule_commit
+  expect: {then: [cnc_dfm]}
+- {id: plan.rules.dispatch.fdm_light, group: plan-rules, kind: rules, scope: rule, rules: *dispatch_rules,
+   act: rule_draft_detail, expect: {then: [fdm_dfm]}}
+- {id: plan.rules.dispatch.no_match_is_unknown, group: plan-rules, kind: rules, scope: rule, rules: *dispatch_rules,
+   act: rule_unmatched, expect: {then: null}}
+- id: plan.rules.wrong_field_fails_at_load
+  group: plan-rules
+  kind: rules
+  scope: rule
+  rules:
+    - {when: 'part.process == "cnc"', then: [ok]}
+    - {when: 'part.materal in ["al6061"]', then: [bad]}
+  act: rule_commit
+  expect: {compile_error: field}
+
+# ---- wrong field, wrong name, wrong type: must fail at load -------------------------------------
+- {id: compile.field.plan_typo, group: compile, scope: gate, act: gate_ok,
+   expr: 'version.fast_check.all(c, c.status == "pass")', expect: {compile_error: field}}
+- {id: compile.field.in_macro_body, group: compile, scope: gate, act: gate_ok,
+   expr: 'version.fast_checks.all(c, c.statuz == "pass")', expect: {compile_error: field}}
+- {id: compile.field.top_level_message, group: compile, scope: gate, act: gate_ok,
+   expr: 'full_check.state == "pass"', expect: {compile_error: field}}
+- {id: compile.field.inside_has, group: compile, scope: gate, act: gate_ok,
+   expr: 'has(version.fast_check)', expect: {compile_error: field}}
+- {id: compile.field.inside_exists, group: compile, scope: gate, act: gate_ok,
+   expr: 'version.fast_checks.exists(c, c.nope == "x")', expect: {compile_error: field}}
+- {id: compile.field.in_ternary_branch, group: compile, scope: gate, act: gate_ok,
+   expr: 'answer.present ? policy.modee == "auto" : false', expect: {compile_error: field}}
+- {id: compile.undeclared.variable, group: compile, scope: gate, act: gate_ok,
+   expr: 'polcy.mode == "auto"', expect: {compile_error: undeclared}}
+- {id: compile.undeclared.function, group: compile, scope: gate, act: gate_ok,
+   expr: 'frobnicate(answer.present)', expect: {compile_error: any}}
+- {id: compile.type.string_vs_int, group: compile, scope: gate, act: gate_ok,
+   expr: 'version.fast_checks.all(c, c.status == 1)', expect: {compile_error: type}}
+- {id: compile.type.string_plus_int, group: compile, scope: gate, act: gate_ok,
+   expr: 'policy.mode + 1', expect: {compile_error: type}}
+- {id: compile.type.bool_and_int, group: compile, scope: gate, act: gate_ok,
+   expr: 'answer.present && 1', expect: {compile_error: type}}
+- {id: compile.type.macro_on_non_list, group: compile, scope: scratch, act: scratch,
+   expr: 'n.all(x, x > 1)', expect: {compile_error: type}}
+- {id: compile.type.method_arg, group: compile, scope: scratch, act: scratch,
+   expr: 's.startsWith(5)', expect: {compile_error: type}}
+- {id: compile.result_type.string_where_bool, group: compile, scope: gate, act: gate_ok, returns: bool,
+   expr: 'version.id', expect: {compile_error: result_type}}
+- {id: compile.result_type.int_where_bool, group: compile, scope: gate, act: gate_ok, returns: bool,
+   expr: 'size(version.fast_checks)', expect: {compile_error: result_type}}
+- {id: compile.syntax.dangling_operator, group: compile, scope: scratch, act: scratch,
+   expr: 'n +', expect: {compile_error: syntax}}
+- {id: compile.syntax.macro_body, group: compile, scope: scratch, act: scratch,
+   expr: 'ns.all(x, x >)', expect: {compile_error: syntax}}
+- {id: compile.syntax.unterminated_string, group: compile, scope: scratch, act: scratch,
+   expr: 's == "abc', expect: {compile_error: syntax}}
+
+# ---- macros -----------------------------------------------------------------------------------
+- {id: macro.all.true, group: macro, scope: scratch, act: scratch, expr: 'ns.all(x, x > 0)', expect: {value: true}}
+- {id: macro.all.false, group: macro, scope: scratch, act: scratch, expr: 'ns.all(x, x > 1)', expect: {value: false}}
+- {id: macro.all.empty_list, group: macro, scope: scratch, act: scratch,
+   expr: 'ns.filter(x, x > 9).all(y, y > 0)', expect: {value: true}}
+- {id: macro.exists.true, group: macro, scope: scratch, act: scratch, expr: 'ns.exists(x, x == 3)', expect: {value: true}}
+- {id: macro.exists.empty_list, group: macro, scope: scratch, act: scratch,
+   expr: 'ns.filter(x, x > 9).exists(y, true)', expect: {value: false}}
+- {id: macro.exists_one, group: macro, scope: scratch, act: scratch, expr: 'ns.exists_one(x, x > 3)', expect: {value: true}}
+- {id: macro.map, group: macro, scope: scratch, act: scratch, expr: 'ns.map(x, x * 2)', expect: {value: [2, 4, 6, 8]}}
+- {id: macro.map_with_filter, group: macro, scope: scratch, act: scratch,
+   expr: 'ns.map(x, x > 2, x * 10)', expect: {value: [30, 40]}}
+- {id: macro.filter, group: macro, scope: scratch, act: scratch, expr: 'ns.filter(x, x % 2 == 0)', expect: {value: [2, 4]}}
+- {id: macro.map_over_messages, group: macro, scope: scratch, act: scratch,
+   expr: 'parts.map(p, p.id)', expect: {value: [p1, p2]}}
+- {id: macro.filter_then_map, group: macro, scope: scratch, act: scratch,
+   expr: 'parts.filter(p, p.count > 1).map(p, p.id)', expect: {value: [p1]}}
+- {id: macro.nested, group: macro, scope: scratch, act: scratch,
+   expr: 'ns.all(x, ss.exists(y, y == "a"))', expect: {value: true}}
+- {id: macro.over_map_keys, group: macro, scope: scratch, act: scratch,
+   expr: 'm.all(k, m[k] > 0)', expect: {value: true}}
+
+# ---- has(), missing fields, null ----------------------------------------------------------------
+- {id: has.absent_optional_field, group: has, scope: scratch, act: scratch, expr: 'has(part.note)', expect: {value: false}}
+- {id: has.present_optional_field, group: has, scope: scratch, act: scratch_with_note, expr: 'has(part.note)', expect: {value: true}}
+- {id: has.present_required_field, group: has, scope: scratch, act: scratch, expr: 'has(part.id)', expect: {value: true}}
+- {id: has.map_key_present, group: has, scope: scratch, act: scratch, expr: 'has(m.x)', expect: {value: true}}
+- {id: has.map_key_absent, group: has, scope: scratch, act: scratch, expr: 'has(m.zzz)', expect: {value: false}}
+- {id: has.dyn_key_present_null, group: has, scope: scratch, act: scratch, expr: 'has(anything.a)', expect: {value: true}}
+- {id: has.dyn_key_absent, group: has, scope: scratch, act: scratch, expr: 'has(anything.q)', expect: {value: false}}
+- {id: has.guarded_optional_read, group: has, scope: scratch, act: scratch,
+   expr: 'has(part.note) ? part.note == "cosmetic" : false', expect: {value: false}}
+- {id: missing.map_key_is_error, group: missing, scope: scratch, act: scratch, expr: 'm.zzz == 1', expect: {eval_error: any}}
+- {id: missing.map_index_is_error, group: missing, scope: scratch, act: scratch, expr: 'm["zzz"] == 1', expect: {eval_error: any}}
+- {id: missing.dyn_key_is_error, group: missing, scope: scratch, act: scratch, expr: 'anything.q == 1', expect: {eval_error: any}}
+- id: missing.absent_optional_read_is_error
+  group: missing
+  scope: scratch
+  act: scratch
+  expr: 'part.note == ""'
+  expect: {eval_error: any}
+  note: The design choice. JSON-style semantics make a read of an absent key an error; protobuf messages return the default.
+- {id: missing.list_index_out_of_range, group: missing, scope: scratch, act: scratch, expr: 'ns[10] == 1', expect: {eval_error: any}}
+- {id: null.dyn_value_is_null, group: nulls, scope: scratch, act: scratch, expr: 'anything.a == null', expect: {value: true}}
+- {id: null.dyn_value_not_null, group: nulls, scope: scratch, act: scratch, expr: 'anything.n == null', expect: {value: false}}
+- {id: null.literal_equality, group: nulls, scope: scratch, act: scratch, expr: 'null == null', expect: {value: true}}
+- {id: null.null_result, group: nulls, scope: scratch, act: scratch, expr: 'anything.a', expect: {value: null}}
+
+# ---- int and double -----------------------------------------------------------------------------
+- {id: num.int_plus_double_literals, group: numeric, scope: scratch, act: scratch, expr: '1 + 1.0', expect: {compile_error: type}}
+- {id: num.typed_int_plus_double, group: numeric, scope: scratch, act: scratch, expr: 'n + d', expect: {compile_error: type}}
+- {id: num.message_int_plus_double, group: numeric, scope: scratch, act: scratch,
+   expr: 'part.count + part.mass_g', expect: {compile_error: type}}
+- {id: num.int_equals_double, group: numeric, scope: scratch, act: scratch, expr: '1 == 1.0', expect: {value: true}}
+- {id: num.int_less_than_double, group: numeric, scope: scratch, act: scratch, expr: '1 < 1.5', expect: {value: true}}
+- {id: num.typed_int_greater_than_double, group: numeric, scope: scratch, act: scratch, expr: 'n > d', expect: {value: true}}
+- {id: num.int_in_double_list, group: numeric, scope: scratch, act: scratch, expr: '1 in [1.0, 2.0]', expect: {value: true}}
+- {id: num.explicit_conversion, group: numeric, scope: scratch, act: scratch, expr: 'double(n) + d', expect: {value: 9.5}}
+- {id: num.double_to_int_truncates, group: numeric, scope: scratch, act: scratch, expr: 'int(2.9)', expect: {value: 2}}
+- {id: num.string_to_int, group: numeric, scope: scratch, act: scratch, expr: 'int("12")', expect: {value: 12}}
+- {id: num.string_to_double, group: numeric, scope: scratch, act: scratch, expr: 'double("1.5")', expect: {value: 1.5}}
+- {id: num.int_to_string, group: numeric, scope: scratch, act: scratch, expr: 'string(12) + "x"', expect: {value: 12x}}
+- {id: num.int_division_truncates, group: numeric, scope: scratch, act: scratch, expr: 'n / k', expect: {value: 3}}
+- {id: num.negative_division_truncates_to_zero, group: numeric, scope: scratch, act: scratch, expr: '-7 / 2', expect: {value: -3}}
+- {id: num.int_modulo, group: numeric, scope: scratch, act: scratch, expr: 'n % k', expect: {value: 1}}
+- {id: num.double_arithmetic, group: numeric, scope: scratch, act: scratch, expr: 'd * 2.0', expect: {value: 5.0}}
+- {id: num.scientific_literal, group: numeric, scope: scratch, act: scratch, expr: '1e3', expect: {value: 1000.0}}
+- {id: num.division_by_zero, group: numeric, scope: scratch, act: scratch, expr: '7 / 0 == 1', expect: {eval_error: div_zero}}
+- {id: num.int_overflow, group: numeric, scope: scratch, act: scratch, expr: '9223372036854775807 + 1 > 0', expect: {eval_error: overflow}}
+- {id: num.double_division_by_zero, group: numeric, scope: scratch, act: scratch, expr: '1.0 / 0.0', expect: {value: {double: inf}}}
+- {id: num.uint_arithmetic, group: numeric, scope: scratch, act: scratch, expr: '2u + 3u', expect: {value: 5}}
+- {id: num.message_fields_int, group: numeric, scope: scratch, act: scratch, expr: 'part.count * 2', expect: {value: 8}}
+- {id: num.message_fields_double, group: numeric, scope: scratch, act: scratch, expr: 'part.mass_g * 2.0', expect: {value: 241.0}}
+- id: num.dyn_json_int_plus_int
+  group: numeric
+  scope: scratch
+  act: scratch
+  expr: 'anything.n + 1'
+  expect: {value: 6}
+  note: A JSON integer inside a free-form object. A protobuf Value holds only doubles, so this tests the descriptor route.
+- {id: num.dyn_json_int_type, group: numeric, scope: scratch, act: scratch, expr: 'type(anything.n) == int', expect: {value: true}}
+
+# ---- strings ------------------------------------------------------------------------------------
+- {id: str.starts_with, group: string, scope: scratch, act: scratch, expr: 's.startsWith("Hello")', expect: {value: true}}
+- {id: str.ends_with, group: string, scope: scratch, act: scratch, expr: 's.endsWith("World")', expect: {value: true}}
+- {id: str.contains, group: string, scope: scratch, act: scratch, expr: 's.contains("lo, W")', expect: {value: true}}
+- {id: str.matches, group: string, scope: scratch, act: scratch, expr: 's.matches("^H.*d$")', expect: {value: true}}
+- {id: str.matches_is_unanchored, group: string, scope: scratch, act: scratch, expr: 's.matches("World")', expect: {value: true}}
+- {id: str.size, group: string, scope: scratch, act: scratch, expr: 'size(s) == 12 && s.size() == 12', expect: {value: true}}
+- {id: str.size_counts_codepoints, group: string, scope: scratch, act: scratch, expr: 'size("héllo😀")', expect: {value: 6}}
+- {id: str.concat, group: string, scope: scratch, act: scratch, expr: 's + "!"', expect: {value: "Hello, World!"}}
+- {id: str.compare, group: string, scope: scratch, act: scratch, expr: '"abc" < "abd" && "Z" < "a"', expect: {value: true}}
+- {id: str.in_list_of_strings, group: string, scope: scratch, act: scratch, expr: '"b" in ss', expect: {value: true}}
+- {id: str.ext.lower_ascii, group: string-ext, scope: scratch, act: scratch, expr: 's.lowerAscii()', expect: {value: "hello, world"}}
+- {id: str.ext.upper_ascii, group: string-ext, scope: scratch, act: scratch, expr: 's.upperAscii()', expect: {value: "HELLO, WORLD"}}
+- {id: str.ext.replace, group: string-ext, scope: scratch, act: scratch, expr: 's.replace("l", "L")', expect: {value: "HeLLo, WorLd"}}
+- {id: str.ext.split, group: string-ext, scope: scratch, act: scratch, expr: 's.split(", ")', expect: {value: [Hello, World]}}
+- {id: str.ext.substring, group: string-ext, scope: scratch, act: scratch, expr: 's.substring(0, 5)', expect: {value: Hello}}
+- {id: str.ext.trim, group: string-ext, scope: scratch, act: scratch, expr: '"  x ".trim()', expect: {value: x}}
+- {id: str.ext.index_of, group: string-ext, scope: scratch, act: scratch, expr: 's.indexOf("W")', expect: {value: 7}}
+- {id: str.ext.char_at, group: string-ext, scope: scratch, act: scratch, expr: 's.charAt(1)', expect: {value: e}}
+- {id: str.ext.join, group: string-ext, scope: scratch, act: scratch, expr: 'ss.join("-")', expect: {value: "a-b-c"}}
+- {id: str.ext.math_greatest, group: string-ext, scope: scratch, act: scratch, expr: 'math.greatest(n, k)', expect: {value: 7}}
+
+# ---- lists, maps, `in`, operators ---------------------------------------------------------------
+- {id: list.in_int, group: list, scope: scratch, act: scratch, expr: 'n in [1, 7]', expect: {value: true}}
+- {id: list.in_absent, group: list, scope: scratch, act: scratch, expr: '"z" in ss', expect: {value: false}}
+- {id: list.in_message_field, group: list, scope: scratch, act: scratch,
+   expr: 'part.process in ["cnc", "fdm"]', expect: {value: true}}
+- {id: list.in_typed_list, group: list, scope: scratch, act: scratch, expr: '2 in ns', expect: {value: true}}
+- {id: list.in_map_keys, group: list, scope: scratch, act: scratch, expr: '"x" in m && !("q" in m)', expect: {value: true}}
+- {id: list.concat, group: list, scope: scratch, act: scratch, expr: '[1, 2] + [3] == [1, 2, 3]', expect: {value: true}}
+- {id: list.index, group: list, scope: scratch, act: scratch, expr: 'ns[0] == 1 && ns[3] == 4', expect: {value: true}}
+- {id: list.size, group: list, scope: scratch, act: scratch, expr: 'size(ns) + size(m)', expect: {value: 6}}
+- {id: list.contains_message_tag, group: list, scope: scratch, act: scratch, expr: '"bracket" in part.tags', expect: {value: true}}
+- {id: map.literal_select, group: list, scope: scratch, act: scratch, expr: '{"k": 1}.k', expect: {value: 1}}
+- {id: op.ternary, group: operator, scope: scratch, act: scratch, expr: 'n > 5 ? "big" : "small"', expect: {value: big}}
+- {id: op.and_absorbs_error, group: operator, scope: scratch, act: scratch, expr: '(1 / 0 > 0) && false', expect: {value: false}}
+- {id: op.or_absorbs_error_right, group: operator, scope: scratch, act: scratch, expr: 'true || (1 / 0 > 0)', expect: {value: true}}
+- {id: op.or_absorbs_error_left, group: operator, scope: scratch, act: scratch, expr: '(1 / 0 > 0) || true', expect: {value: true}}
+- {id: op.not_and_precedence, group: operator, scope: scratch, act: scratch, expr: '!b || n == 7 && k == 2', expect: {value: true}}
+- {id: op.type_function, group: operator, scope: scratch, act: scratch, expr: 'type(n) == int && type(d) == double', expect: {value: true}}
+- {id: op.bytes_size, group: operator, scope: scratch, act: scratch, expr: 'size(b"abc")', expect: {value: 3}}
+
+# ---- timestamps and durations -------------------------------------------------------------------
+- {id: time.compare, group: time, scope: scratch, act: scratch, expr: 'timestamp(t1) > timestamp(t2)', expect: {value: true}}
+- {id: time.difference_equals_duration, group: time, scope: scratch, act: scratch,
+   expr: 'timestamp(t1) - timestamp(t2) == duration("90m")', expect: {value: true}}
+- {id: time.add_duration, group: time, scope: scratch, act: scratch,
+   expr: 'timestamp(t1) + duration("24h") == timestamp("2026-03-02T12:00:00Z")', expect: {value: true}}
+- {id: time.get_full_year, group: time, scope: scratch, act: scratch, expr: 'timestamp(t1).getFullYear()', expect: {value: 2026}}
+- {id: time.get_month_is_zero_based, group: time, scope: scratch, act: scratch, expr: 'timestamp(t1).getMonth()', expect: {value: 2}}
+- {id: time.get_day_of_month_is_zero_based, group: time, scope: scratch, act: scratch,
+   expr: 'timestamp(t1).getDayOfMonth()', expect: {value: 0}}
+- {id: time.get_day_of_week_sunday_is_zero, group: time, scope: scratch, act: scratch,
+   expr: 'timestamp(t1).getDayOfWeek()', expect: {value: 0}}
+- {id: time.get_hours, group: time, scope: scratch, act: scratch, expr: 'timestamp(t1).getHours()', expect: {value: 12}}
+- {id: time.get_hours_in_zone, group: time, scope: scratch, act: scratch,
+   expr: 'timestamp(t1).getHours("America/New_York")', expect: {value: 7}}
+- {id: time.offset_literal_compares_as_instant, group: time, scope: scratch, act: scratch,
+   expr: 'timestamp(t1) < timestamp("2026-03-01T12:00:00+02:00")', expect: {value: false}}
+- {id: time.duration_total_minutes, group: time, scope: scratch, act: scratch,
+   expr: '(timestamp(t1) - timestamp(t2)).getMinutes()', expect: {value: 90}}
+- {id: time.result_is_timestamp, group: time, scope: scratch, act: scratch,
+   expr: 'timestamp(t1)', expect: {value: {timestamp: "2026-03-01T12:00:00Z"}}}
+- {id: time.result_is_duration, group: time, scope: scratch, act: scratch,
+   expr: 'duration("1h30m")', expect: {value: {duration_s: 5400}}}
+- {id: time.bad_timestamp_is_error, group: time, scope: scratch, act: scratch,
+   expr: 'timestamp("not a time") > timestamp(t1)', expect: {eval_error: any}}
+- {id: time.version_created_before, group: time, scope: gate, act: gate_ok, returns: bool,
+   expr: 'timestamp(version.created_at) < timestamp("2026-06-01T00:00:00Z")', expect: {value: true}}

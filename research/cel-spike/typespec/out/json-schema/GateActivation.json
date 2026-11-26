@@ -1,0 +1,33 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "GateActivation.json",
+    "type": "object",
+    "properties": {
+        "version": {
+            "$ref": "Version.json"
+        },
+        "full_check": {
+            "$ref": "Check.json"
+        },
+        "prev_human_gate": {
+            "$ref": "HumanGate.json"
+        },
+        "policy": {
+            "$ref": "Policy.json"
+        },
+        "answer": {
+            "$ref": "Answer.json"
+        }
+    },
+    "required": [
+        "version",
+        "full_check",
+        "prev_human_gate",
+        "policy",
+        "answer"
+    ],
+    "unevaluatedProperties": {
+        "not": {}
+    },
+    "description": "The variables a gate's `requires` expressions see."
+}

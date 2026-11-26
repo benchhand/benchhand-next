@@ -1,0 +1,8 @@
+cel-expr-python 0.1.4 (compile() proves: full)
+  load  ok    eval -> True   version.fast_checks.all(c, c.status == "pass")
+  load  ok    eval -> True   full_check.status == "pass" && prev_human_gate.app
+  load  FAIL  field: INVALID_ARGUMENT: ERROR: <input>:1:8: undefined field 'fast_check' not
+common-expression-language 0.10.0 (compile() proves: fields)
+  load  ok    eval -> True   version.fast_checks.all(c, c.status == "pass")
+  load  ok    eval -> True   full_check.status == "pass" && prev_human_gate.app
+  load  FAIL  field: undefined field 'fast_check' not found in struct 'Version'

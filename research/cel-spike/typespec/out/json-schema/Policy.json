@@ -1,0 +1,29 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "Policy.json",
+    "type": "object",
+    "properties": {
+        "mode": {
+            "anyOf": [
+                {
+                    "type": "string",
+                    "const": "ask"
+                },
+                {
+                    "type": "string",
+                    "const": "chat"
+                },
+                {
+                    "type": "string",
+                    "const": "auto"
+                }
+            ]
+        }
+    },
+    "required": [
+        "mode"
+    ],
+    "unevaluatedProperties": {
+        "not": {}
+    }
+}

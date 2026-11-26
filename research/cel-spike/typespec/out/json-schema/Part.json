@@ -1,0 +1,48 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "Part.json",
+    "type": "object",
+    "properties": {
+        "id": {
+            "type": "string"
+        },
+        "process": {
+            "type": "string"
+        },
+        "operation": {
+            "type": "string"
+        },
+        "material": {
+            "type": "string"
+        },
+        "mass_g": {
+            "type": "number"
+        },
+        "count": {
+            "type": "integer",
+            "minimum": -2147483648,
+            "maximum": 2147483647
+        },
+        "tags": {
+            "type": "array",
+            "items": {
+                "type": "string"
+            }
+        },
+        "note": {
+            "type": "string"
+        }
+    },
+    "required": [
+        "id",
+        "process",
+        "operation",
+        "material",
+        "mass_g",
+        "count",
+        "tags"
+    ],
+    "unevaluatedProperties": {
+        "not": {}
+    }
+}

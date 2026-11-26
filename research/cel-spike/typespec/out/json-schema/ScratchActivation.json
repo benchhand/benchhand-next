@@ -1,0 +1,88 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "ScratchActivation.json",
+    "type": "object",
+    "properties": {
+        "n": {
+            "type": "integer",
+            "minimum": -2147483648,
+            "maximum": 2147483647
+        },
+        "k": {
+            "type": "integer",
+            "minimum": -2147483648,
+            "maximum": 2147483647
+        },
+        "d": {
+            "type": "number"
+        },
+        "s": {
+            "type": "string"
+        },
+        "b": {
+            "type": "boolean"
+        },
+        "ns": {
+            "type": "array",
+            "items": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647
+            }
+        },
+        "ss": {
+            "type": "array",
+            "items": {
+                "type": "string"
+            }
+        },
+        "m": {
+            "$ref": "#/$defs/RecordInt32"
+        },
+        "t1": {
+            "type": "string"
+        },
+        "t2": {
+            "type": "string"
+        },
+        "part": {
+            "$ref": "Part.json"
+        },
+        "parts": {
+            "type": "array",
+            "items": {
+                "$ref": "Part.json"
+            }
+        },
+        "anything": {}
+    },
+    "required": [
+        "n",
+        "k",
+        "d",
+        "s",
+        "b",
+        "ns",
+        "ss",
+        "m",
+        "t1",
+        "t2",
+        "part",
+        "parts",
+        "anything"
+    ],
+    "unevaluatedProperties": {
+        "not": {}
+    },
+    "$defs": {
+        "RecordInt32": {
+            "type": "object",
+            "properties": {},
+            "unevaluatedProperties": {
+                "type": "integer",
+                "minimum": -2147483648,
+                "maximum": 2147483647
+            }
+        }
+    }
+}

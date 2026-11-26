@@ -1,0 +1,4 @@
+main.tsp:16:21 - error @typespec/protobuf/unsupported-field-type: a message field's type may not be an anonymous union (declare a named union with '@field' on each variant)
+main.tsp:35:19 - error @typespec/protobuf/unsupported-field-type: a message field's type may not be an anonymous union (declare a named union with '@field' on each variant)
+main.tsp:77:24 - error @typespec/protobuf/unsupported-field-type: a message field's type may not be an anonymous union (declare a named union with '@field' on each variant)
+Found 3 errors.

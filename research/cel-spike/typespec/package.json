@@ -1,0 +1,12 @@
+{
+  "name": "cel-spike-typespec",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.28.11",
+  "description": "Activation types for the CEL spike. Compiles to JSON Schema (the repo route) and to protobuf (the cel-expr-python route).",
+  "devDependencies": {
+    "@typespec/compiler": "1.18.0",
+    "@typespec/json-schema": "1.18.0",
+    "@typespec/protobuf": "0.88.0"
+  }
+}

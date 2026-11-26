@@ -1,0 +1,19 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "HumanGate.json",
+    "type": "object",
+    "properties": {
+        "approved": {
+            "type": "boolean"
+        },
+        "decided_at": {
+            "type": "string"
+        }
+    },
+    "required": [
+        "approved"
+    ],
+    "unevaluatedProperties": {
+        "not": {}
+    }
+}

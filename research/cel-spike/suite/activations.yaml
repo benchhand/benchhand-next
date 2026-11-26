@@ -1,0 +1,119 @@
+# yamllint disable rule:line-length
+# Activations the cases refer to by name. Shapes follow typespec/main.tsp.
+gate_ok:
+  version:
+    id: v3
+    fast_checks:
+      - {id: form_check, status: pass}
+      - {id: check_changed_only, status: pass}
+    created_at: "2026-03-01T12:00:00Z"
+    tags: [a, b]
+    mass_g: 250.0
+    revision: 3
+  full_check: {id: full, status: pass}
+  prev_human_gate: {approved: true, decided_at: "2026-02-28T09:00:00Z"}
+  policy: {mode: ask}
+  answer: {present: true, text: "approved"}
+
+gate_one_fail:
+  version:
+    id: v3
+    fast_checks:
+      - {id: form_check, status: pass}
+      - {id: check_changed_only, status: fail, detail: "hole too close to edge"}
+    created_at: "2026-03-01T12:00:00Z"
+    tags: []
+    mass_g: 250.0
+    revision: 3
+  full_check: {id: full, status: pass}
+  prev_human_gate: {approved: true}
+  policy: {mode: ask}
+  answer: {present: false}
+
+gate_empty:
+  version: {id: v1, fast_checks: [], created_at: "2026-03-01T12:00:00Z", tags: [], mass_g: 0.0, revision: 1}
+  full_check: {id: full, status: unknown}
+  prev_human_gate: {approved: false}
+  policy: {mode: ask}
+  answer: {present: false}
+
+gate_auto_no_answer:
+  version: {id: v1, fast_checks: [], created_at: "2026-03-01T12:00:00Z", tags: [], mass_g: 0.0, revision: 1}
+  full_check: {id: full, status: pass}
+  prev_human_gate: {approved: true}
+  policy: {mode: auto}
+  answer: {present: false}
+
+gate_unapproved_prev:
+  version: {id: v1, fast_checks: [], created_at: "2026-03-01T12:00:00Z", tags: [], mass_g: 0.0, revision: 1}
+  full_check: {id: full, status: pass}
+  prev_human_gate: {approved: false}
+  policy: {mode: auto}
+  answer: {present: true}
+
+void_act:
+  stages:
+    - {id: ground, order: 1}
+    - {id: intent, order: 2}
+    - {id: specify, order: 3}
+    - {id: layout, order: 4}
+    - {id: parts, order: 5}
+    - {id: detail, order: 6}
+  void_stage: {id: layout, order: 4}
+
+rule_commit:
+  stage: parts
+  iteration: commit
+  part: {id: p1, process: cnc, operation: mill, material: al6061, mass_g: 120.5, count: 4, tags: [bracket]}
+  parts: []
+  version: {id: v1, fast_checks: [], created_at: "2026-03-01T12:00:00Z", tags: [], mass_g: 0.0, revision: 1}
+  policy: {mode: ask}
+
+rule_draft_detail:
+  stage: detail
+  iteration: draft
+  part: {id: p2, process: fdm, operation: print, material: petg, mass_g: 40.0, count: 1, tags: [], note: "cosmetic"}
+  parts: []
+  version: {id: v1, fast_checks: [], created_at: "2026-03-01T12:00:00Z", tags: [], mass_g: 0.0, revision: 1}
+  policy: {mode: ask}
+
+rule_unmatched:
+  stage: concept
+  iteration: release
+  part: {id: p3, process: laser, operation: cut, material: steel, mass_g: 10.0, count: 2, tags: []}
+  parts: []
+  version: {id: v1, fast_checks: [], created_at: "2026-03-01T12:00:00Z", tags: [], mass_g: 0.0, revision: 1}
+  policy: {mode: ask}
+
+# The language-level cases read these (typespec/scratch.tsp). `part` has no `note`: the optional field is absent.
+scratch:
+  n: 7
+  k: 2
+  d: 2.5
+  s: "Hello, World"
+  b: true
+  ns: [1, 2, 3, 4]
+  ss: [a, b, c]
+  m: {x: 1, y: 2}
+  t1: "2026-03-01T12:00:00Z"
+  t2: "2026-03-01T10:30:00Z"
+  part: {id: p1, process: cnc, operation: mill, material: al6061, mass_g: 120.5, count: 4, tags: [bracket]}
+  parts:
+    - {id: p1, process: cnc, operation: mill, material: al6061, mass_g: 120.5, count: 4, tags: [bracket]}
+    - {id: p2, process: fdm, operation: print, material: petg, mass_g: 40.0, count: 1, tags: [], note: "cosmetic"}
+  anything: {a: null, n: 5}
+
+scratch_with_note:
+  n: 7
+  k: 2
+  d: 2.5
+  s: "Hello, World"
+  b: true
+  ns: [1, 2, 3, 4]
+  ss: [a, b, c]
+  m: {x: 1, y: 2}
+  t1: "2026-03-01T12:00:00Z"
+  t2: "2026-03-01T10:30:00Z"
+  part: {id: p2, process: fdm, operation: print, material: petg, mass_g: 40.0, count: 1, tags: [], note: "cosmetic"}
+  parts: []
+  anything: {a: null, n: 5}

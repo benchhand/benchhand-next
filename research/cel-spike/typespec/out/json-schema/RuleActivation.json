@@ -1,0 +1,53 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "RuleActivation.json",
+    "type": "object",
+    "properties": {
+        "stage": {
+            "type": "string"
+        },
+        "iteration": {
+            "anyOf": [
+                {
+                    "type": "string",
+                    "const": "draft"
+                },
+                {
+                    "type": "string",
+                    "const": "commit"
+                },
+                {
+                    "type": "string",
+                    "const": "release"
+                }
+            ]
+        },
+        "part": {
+            "$ref": "Part.json"
+        },
+        "parts": {
+            "type": "array",
+            "items": {
+                "$ref": "Part.json"
+            }
+        },
+        "version": {
+            "$ref": "Version.json"
+        },
+        "policy": {
+            "$ref": "Policy.json"
+        }
+    },
+    "required": [
+        "stage",
+        "iteration",
+        "part",
+        "parts",
+        "version",
+        "policy"
+    ],
+    "unevaluatedProperties": {
+        "not": {}
+    },
+    "description": "The variables an ordered rule list's `when` expressions see."
+}

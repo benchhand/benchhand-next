@@ -1,0 +1,36 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "Check.json",
+    "type": "object",
+    "properties": {
+        "id": {
+            "type": "string"
+        },
+        "status": {
+            "anyOf": [
+                {
+                    "type": "string",
+                    "const": "pass"
+                },
+                {
+                    "type": "string",
+                    "const": "fail"
+                },
+                {
+                    "type": "string",
+                    "const": "unknown"
+                }
+            ]
+        },
+        "detail": {
+            "type": "string"
+        }
+    },
+    "required": [
+        "id",
+        "status"
+    ],
+    "unevaluatedProperties": {
+        "not": {}
+    }
+}

@@ -1,0 +1,44 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "Version.json",
+    "type": "object",
+    "properties": {
+        "id": {
+            "type": "string"
+        },
+        "fast_checks": {
+            "type": "array",
+            "items": {
+                "$ref": "Check.json"
+            }
+        },
+        "created_at": {
+            "type": "string"
+        },
+        "tags": {
+            "type": "array",
+            "items": {
+                "type": "string"
+            }
+        },
+        "mass_g": {
+            "type": "number"
+        },
+        "revision": {
+            "type": "integer",
+            "minimum": -2147483648,
+            "maximum": 2147483647
+        }
+    },
+    "required": [
+        "id",
+        "fast_checks",
+        "created_at",
+        "tags",
+        "mass_g",
+        "revision"
+    ],
+    "unevaluatedProperties": {
+        "not": {}
+    }
+}

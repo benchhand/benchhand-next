@@ -1,0 +1,24 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "VoidActivation.json",
+    "type": "object",
+    "properties": {
+        "stages": {
+            "type": "array",
+            "items": {
+                "$ref": "StageInfo.json"
+            }
+        },
+        "void_stage": {
+            "$ref": "StageInfo.json"
+        }
+    },
+    "required": [
+        "stages",
+        "void_stage"
+    ],
+    "unevaluatedProperties": {
+        "not": {}
+    },
+    "description": "The variables a `void_scope` expression sees."
+}
