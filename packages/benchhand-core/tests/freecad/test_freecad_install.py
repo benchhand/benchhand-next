@@ -39,9 +39,11 @@ from benchhand_core.freecad.install import (
     cache_problem,
     install_directory,
     install_freecad,
+    install_problems,
     installed_freecads,
     resolve_offer,
     staging_root,
+    trusted_freecadcmd,
 )
 from benchhand_core.freecad.unpack import UnpackBudget
 from benchhand_core.freecad.versions import load_versions
@@ -730,3 +732,36 @@ def test_a_zip_needs_no_free_space_check_because_it_counts_what_it_writes(
         unpack_module.shutil, "disk_usage", lambda _path: shutil._ntuple_diskusage(100, 99, 1)
     )
     install_freecad(served.offer(name, "zip", "windows-x86_64"), host, budget=UnpackBudget(max_bytes=1000))
+
+
+@posix_only
+def test_an_archive_with_group_writable_directories_is_installed_private(served: Served, host: Host) -> None:
+    name = "FreeCAD_9.9.9-Linux-x86_64.AppImage"
+    (served.directory / name).write_text(
+        "#!/bin/sh\nmkdir -p squashfs-root/usr/bin\n"
+        "echo x > squashfs-root/usr/bin/freecadcmd\n"
+        "chmod 777 squashfs-root squashfs-root/usr squashfs-root/usr/bin squashfs-root/usr/bin/freecadcmd\n"
+    )
+    install = install_freecad(served.offer(name, "appimage"), host)
+
+    assert trusted_freecadcmd(install, host) == install.freecadcmd.resolve()
+    for path in (install.directory, install.freecadcmd.parent, install.freecadcmd):
+        assert stat.S_IMODE(path.stat().st_mode) & 0o022 == 0, path
+
+
+@posix_only
+@pytest.mark.parametrize("which", ["install", "inner", "file"])
+def test_every_directory_down_to_the_executable_is_checked(served: Served, host: Host, which: str) -> None:
+    name = served.fake_zip({"inner/bin/FreeCADCmd.exe": "x"})
+    install = install_freecad(served.offer(name, "zip", "windows-x86_64"), host)
+    assert trusted_freecadcmd(install, host) is not None
+    target = {
+        "install": install.directory,
+        "inner": install.directory / "inner",
+        "file": install.freecadcmd,
+    }[which]
+    target.chmod(stat.S_IMODE(target.stat().st_mode) | 0o020)
+
+    assert trusted_freecadcmd(install, host) is None
+    assert installed_freecads(host) == []
+    assert str(target) in install_problems(host)[0]

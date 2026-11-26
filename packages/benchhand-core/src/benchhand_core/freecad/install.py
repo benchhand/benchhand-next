@@ -113,25 +113,47 @@ class UnsafeCacheError(InstallError):
 
 
 def cache_problem(host: Host) -> str | None:
-    """Why the directories that hold managed installs can't be trusted, or None. The installs are
-    executables benchhand runs, so on POSIX the cache directory and its freecad directory must be the
-    user's own and not writable by group or others. Where the directories don't exist yet there is nothing
-    to distrust. Windows has no such mode bits; its per-user LOCALAPPDATA is the protection."""
+    """Why the cache directory and its freecad directory can't be trusted to hold executables, or None.
+    On POSIX each must be the user's own and not writable by group or others; a directory that doesn't
+    exist yet is nothing to distrust. On Windows the cache is under %LOCALAPPDATA%, which the default ACL
+    makes private to the user; benchhand does not verify the ACL (docs/freecad-install.md)."""
+    for directory in (host.cache_dir, host.cache_dir / "freecad"):
+        problem = _entry_problem(directory, directory=True)
+        if problem is not None:
+            return problem
+    return None
+
+
+def _entry_problem(path: Path, *, directory: bool) -> str | None:
     if os.name != "posix":
         return None
-    for directory in (host.cache_dir, host.cache_dir / "freecad"):
-        try:
-            info = directory.stat()
-        except FileNotFoundError:
-            continue
-        except OSError as error:
-            return f"{directory} can't be read: {error}"
-        if not stat.S_ISDIR(info.st_mode):
-            return f"{directory} is not a directory"
-        if info.st_uid != os.getuid():
-            return f"{directory} is owned by another user"
-        if info.st_mode & 0o022:
-            return f"{directory} is writable by group or others (mode {stat.S_IMODE(info.st_mode):04o})"
+    try:
+        info = path.stat()
+    except FileNotFoundError:
+        return None
+    except OSError as error:
+        return f"{path} can't be read: {error}"
+    if directory and not stat.S_ISDIR(info.st_mode):
+        return f"{path} is not a directory"
+    if info.st_uid != os.getuid():
+        return f"{path} is owned by another user"
+    if info.st_mode & 0o022:
+        return f"{path} is writable by group or others (mode {stat.S_IMODE(info.st_mode):04o})"
+    return None
+
+
+def path_problem(host: Host, command: Path) -> str | None:
+    """Why the resolved ``command`` can't be trusted: every directory from the cache directory down to the
+    one that holds it, and the file itself, must pass the check of :func:`cache_problem`. A directory in
+    the chain that another user can write to would let them swap the executable."""
+    root = host.cache_dir.resolve()
+    chain = [command, *command.parents]
+    for path in chain:
+        if path == root.parent:
+            break
+        problem = _entry_problem(path, directory=path != command)
+        if problem is not None:
+            return problem
     return None
 
 
@@ -146,15 +168,44 @@ def _private_cache(host: Host) -> None:
             )
 
 
+def _make_private(tree: Path) -> None:
+    """Take group and other write permission off everything unpacked, so the install passes
+    :func:`path_problem` whatever modes the archive carried. Links are left alone."""
+    if os.name != "posix":
+        return
+    for directory, dirs, files in os.walk(tree):
+        for name in (".", *dirs, *files):
+            path = Path(directory) / name
+            if not path.is_symlink():
+                path.chmod(stat.S_IMODE(path.lstat().st_mode) & ~0o022)
+
+
 def installed_freecads(host: Host) -> list[ManagedInstall]:
-    """The managed installs that finished, newest version first. A directory without a valid install
-    record, or whose FreeCADCmd leaves the directory, is an install that was interrupted or damaged, and
-    isn't listed. Nothing is listed from an unsafe cache directory."""
+    """The managed installs that finished and can be trusted, newest version first. An install is left out
+    when it has no valid record, its FreeCADCmd leaves its directory, or a directory on the way to the
+    executable can be written by another user (see :func:`install_problems`)."""
+    return [install for install, problem in _load_installs(host) if problem is None]
+
+
+def install_problems(host: Host) -> list[str]:
+    """Why each otherwise valid install is not trusted; empty when all are."""
+    return [problem for _install, problem in _load_installs(host) if problem is not None]
+
+
+def _load_installs(host: Host) -> list[tuple[ManagedInstall, str | None]]:
     root = installs_root(host)
     if cache_problem(host) is not None:
         return []
-    found = [install for path in sorted(root.glob("*")) if (install := _read_install(path, root)) is not None]
-    return sorted(found, key=lambda install: version_key(install.record.version), reverse=True)
+    loaded = [
+        install for path in sorted(root.glob("*")) if (install := _read_install(path, root)) is not None
+    ]
+    loaded.sort(key=lambda install: version_key(install.record.version), reverse=True)
+    return [(install, _trust_problem(install, host)) for install in loaded]
+
+
+def _trust_problem(install: ManagedInstall, host: Host) -> str | None:
+    command = verified_freecadcmd(install)
+    return None if command is None else path_problem(host, command)
 
 
 def _read_install(directory: Path, root: Path) -> ManagedInstall | None:
@@ -179,10 +230,22 @@ def _inside(path: Path, root: Path) -> bool:
 
 
 def verified_freecadcmd(install: ManagedInstall) -> Path | None:
-    """The install's FreeCADCmd, if it is a file that stays inside the install directory once every symbolic
-    link is followed. It is returned unresolved: FreeCAD finds its resources from the path it was started by."""
+    """The install's FreeCADCmd, resolved: a file that stays inside the install directory once every
+    symbolic link is followed. The resolved path is the one to run, so a link swapped after this check
+    isn't followed; what remains is the gap between this check and the launch."""
     command = install.freecadcmd
-    return command if _inside(command, install.directory) and command.is_file() else None
+    if not _inside(command, install.directory):
+        return None
+    resolved = command.resolve(strict=True)
+    return resolved if resolved.is_file() else None
+
+
+def trusted_freecadcmd(install: ManagedInstall, host: Host) -> Path | None:
+    """The resolved FreeCADCmd of ``install`` if it is contained and every directory down to it is trusted."""
+    command = verified_freecadcmd(install)
+    if command is None or cache_problem(host) is not None or path_problem(host, command) is not None:
+        return None
+    return command
 
 
 def install_freecad(
@@ -203,6 +266,7 @@ def install_freecad(
         unpack(archive, offer.asset.kind, unpacked, budget)
         archive.unlink()
         record = _write_record(offer, unpacked)
+        _make_private(unpacked)
         final.parent.mkdir(mode=0o700, exist_ok=True)
         try:
             if final.exists():
@@ -213,7 +277,7 @@ def install_freecad(
     finally:
         shutil.rmtree(staging, ignore_errors=True)
     install = ManagedInstall(record, final)
-    if _read_install(final, final.parent) is None:  # a link that pointed into staging now points nowhere
+    if trusted_freecadcmd(install, host) is None:  # a link that pointed into staging now points nowhere
         shutil.rmtree(final, ignore_errors=True)
         raise InstallError(f"the install at {final} failed its own check after it was moved into place")
     return install

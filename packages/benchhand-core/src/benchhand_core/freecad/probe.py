@@ -36,7 +36,7 @@ from benchhand_contracts.models.env.freecad_versions_schema import (
 
 from . import findings
 from .host import Host
-from .install import cache_problem, installed_freecads, verified_freecadcmd
+from .install import cache_problem, install_problems, installed_freecads, trusted_freecadcmd
 from .versions import bundled_versions, find_version
 
 REQUIRED_MODULES = ("Part", "Import", "TechDraw")
@@ -93,9 +93,10 @@ def find_freecadcmd(host: Host) -> Candidate | None:
 
 
 def _managed(host: Host) -> Path | None:
-    """The newest managed install whose FreeCADCmd is still inside its install directory. The check is made
-    again here, as this is the executable that gets chosen ahead of PATH."""
-    return next((command for i in installed_freecads(host) if (command := verified_freecadcmd(i))), None)
+    """The newest managed install whose FreeCADCmd is inside its install directory and reached only through
+    directories no other user can write. The check is made again here, as this is the executable that gets
+    chosen ahead of PATH, and the resolved path is what is returned, so it is the one that gets launched."""
+    return next((command for i in installed_freecads(host) if (command := trusted_freecadcmd(i, host))), None)
 
 
 def _on_path(host: Host) -> Path | None:
@@ -205,9 +206,8 @@ def probe_freecad(
     forgive a FreeCAD that is absent, or one that lacks a module."""
     versions = versions or bundled_versions()
     report = _probe(host, versions, allow_unsupported, timeout)
-    problem = cache_problem(host)
-    if problem is not None:
-        report.findings.append(findings.cache_unsafe(problem))
+    problems = [p for p in (cache_problem(host), *install_problems(host)) if p is not None]
+    report.findings.extend(findings.cache_unsafe(problem) for problem in problems)
     return report
 
 

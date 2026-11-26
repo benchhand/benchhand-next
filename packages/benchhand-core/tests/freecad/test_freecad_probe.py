@@ -397,3 +397,44 @@ def test_the_macos_app_is_found_in_the_users_applications_folder(tmp_path: Path)
     found = find_freecadcmd(host)
     assert found is not None
     assert (found.path, found.source) == (command, LookupSource.macos_app)
+
+
+@pytest.mark.parametrize("which", ["install", "bin"])
+def test_a_managed_install_with_a_directory_others_can_write_is_not_chosen_and_is_reported(
+    tmp_path: Path, versions, which: str
+) -> None:
+    on_path = make_fake_freecad(tmp_path / "path")
+    host = make_host(tmp_path, None, PATH=str(on_path.parent))
+    managed = _managed_install(tmp_path, host)
+    {"install": install_directory(host, "1.1.4"), "bin": managed.parent}[which].chmod(0o775)
+
+    found = find_freecadcmd(host)
+    report = probe_freecad(host, versions)
+
+    assert found is not None
+    assert found.source is LookupSource.path
+    assert report.found_via is LookupSource.path
+    unsafe = [f for f in report.findings if f.code == "freecad.cache_unsafe"]
+    assert len(unsafe) == 1
+    assert "writable by group or others" in unsafe[0].message
+    assert str(managed.parent if which == "bin" else install_directory(host, "1.1.4")) in unsafe[0].message
+
+
+def test_a_managed_freecadcmd_that_is_a_link_inside_the_install_is_launched_by_its_resolved_path(
+    tmp_path: Path, versions
+) -> None:
+    host = make_host(tmp_path, None, PATH="")
+    managed = _managed_install(tmp_path, host)
+    real = managed.with_name("freecadcmd-real")
+    managed.rename(real)
+    managed.symlink_to(real)
+
+    found = find_freecadcmd(host)
+    report = probe_freecad(host, versions)
+
+    assert found is not None
+    assert found.source is LookupSource.managed
+    assert found.path == real.resolve()
+    assert found.path != managed
+    assert report.executable == str(real.resolve())
+    assert report.verdict is ProbeVerdict.supported

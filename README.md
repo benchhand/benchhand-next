@@ -9,6 +9,7 @@ This is the temporary home of the benchhand rewrite: agent-guided mechanical CAD
 - Provider protocol: [`docs/contract/provider-protocol.md`](docs/contract/provider-protocol.md)
 - Phase summaries: [`docs/phases/`](docs/phases/phase-0-1.md)
 - Testing: [`docs/testing.md`](docs/testing.md)
+- Managed FreeCAD install: [`docs/freecad-install.md`](docs/freecad-install.md)
 - Behavioural reference from the prototype (tests, fixtures, schemas, examples): [`reference/`](reference/). It is read-only. Production code is written fresh (ADR-0012).
 
 ## Develop
