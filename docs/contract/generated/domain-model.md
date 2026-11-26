@@ -230,12 +230,67 @@ classDiagram
     }
 ```
 
+## `envelope`
+
+2 classes, from `envelope/envelope`.
+
+```mermaid
+classDiagram
+    class envelope_envelope["envelope"] {
+        status: enum ok|refused|pending|error
+        verdict?: enum pass|fail|unknown
+        reason?: string
+        payload?: any
+        findings: finding[]
+        next_actions: EnvelopeNextAction[]
+        artifacts?: Artifact[]
+        guidance?: string
+        job?: JobHandle
+    }
+    class envelope_envelope__EnvelopeNextAction["EnvelopeNextAction"] {
+        tool: string
+        arguments?: object
+        reason: string
+        needs_user: boolean
+    }
+    class common_finding["common/finding.finding"] {
+        <<external>>
+    }
+    class jobs_job__JobHandle["jobs/job.JobHandle"] {
+        <<external>>
+    }
+    class provider_protocol__Artifact["provider/protocol.Artifact"] {
+        <<external>>
+    }
+    envelope_envelope --> "0..*" common_finding : findings
+    envelope_envelope "1" *-- "0..*" envelope_envelope__EnvelopeNextAction : next_actions
+    envelope_envelope --> "0..*" provider_protocol__Artifact : artifacts
+    envelope_envelope --> "0..1" jobs_job__JobHandle : job
+```
+
 ## `jobs`
 
 5 classes, from `jobs/job`.
 
 ```mermaid
 classDiagram
+    class jobs_job__JobHandle["JobHandle"] {
+        jobId: JobId
+        kind: JobKind
+        status: JobStatus = queued|running|succeeded|failed|cancelled
+        progress: JobProgress
+        resultPath: string or null
+        logPath: string
+        exitCode: ExitCode
+        error: string or null
+        createdAt: Timestamp
+        startedAt: OptionalTimestamp
+        finishedAt: OptionalTimestamp
+    }
+    class jobs_job__JobProgress["JobProgress"] {
+        fraction: number or null
+        message: string or null
+    }
     class jobs_job["job"] {
         <<union>>
     }
@@ -257,32 +312,15 @@ classDiagram
         startedAt: OptionalTimestamp
         finishedAt: OptionalTimestamp
     }
-    class jobs_job__JobProgress["JobProgress"] {
-        fraction: number or null
-        message: string or null
-    }
     class jobs_job__ProcessIdentity["ProcessIdentity"] {
         pid: integer
         identity: string
     }
-    class jobs_job__JobHandle["JobHandle"] {
-        jobId: JobId
-        kind: JobKind
-        status: JobStatus = queued|running|succeeded|failed|cancelled
-        progress: JobProgress
-        resultPath: string or null
-        logPath: string
-        exitCode: ExitCode
-        error: string or null
-        createdAt: Timestamp
-        startedAt: OptionalTimestamp
-        finishedAt: OptionalTimestamp
-    }
+    jobs_job__JobHandle "1" *-- "1" jobs_job__JobProgress : progress
     jobs_job__JobRecord "1" *-- "1" jobs_job__JobProgress : progress
     jobs_job__JobRecord "1" *-- "1" jobs_job__ProcessIdentity : owner
     jobs_job__JobRecord "1" *-- "0..1" jobs_job__ProcessIdentity : process
     jobs_job <|-- jobs_job__JobRecord
-    jobs_job__JobHandle "1" *-- "1" jobs_job__JobProgress : progress
     jobs_job <|-- jobs_job__JobHandle
 ```
 
@@ -292,6 +330,13 @@ classDiagram
 
 ```mermaid
 classDiagram
+    class provider_protocol__Artifact["Artifact"] {
+        path: AbsPath
+        mediaType: string
+        role: string
+        bytes: integer
+        sha256: Sha256
+    }
     class provider_manifest["manifest"] {
         name: string
         version: string
@@ -426,13 +471,6 @@ classDiagram
         level: enum debug|info|warning|error
         message: string
         data?: any
-    }
-    class provider_protocol__Artifact["Artifact"] {
-        path: AbsPath
-        mediaType: string
-        role: string
-        bytes: integer
-        sha256: Sha256
     }
     class provider_protocol__Coverage["Coverage"] {
         status: enum pass|fail|unknown
