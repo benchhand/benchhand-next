@@ -148,6 +148,7 @@ classDiagram
         default?: mode = ask|chat|auto
         decision?: decision
         gates?: gate by key
+        rigor?: enum standard|regulated
     }
     class record_product["product"] {
         <<document>>
@@ -442,6 +443,47 @@ classDiagram
     jobs_job__JobRecord "1" *-- "0..1" jobs_job__ProcessIdentity : process
     jobs_job <|-- jobs_job__JobRecord
     jobs_job <|-- jobs_job__JobHandle
+```
+
+## `policy`
+
+3 classes, from `policy/contribution`.
+
+```mermaid
+classDiagram
+    class policy_contribution["contribution"] {
+        rules?: PolicyContributionRules
+        gates?: PolicyGateRequirements by key
+    }
+    class policy_contribution__PolicyContributionRules["PolicyContributionRules"] {
+        checks_by_iteration?: FlowCheckRule[1..*]
+        dispatch?: FlowDispatchRule[1..*]
+        fidelity?: FlowFidelityRule[1..*]
+        rigor?: FlowRigorRule[1..*]
+    }
+    class policy_contribution__PolicyGateRequirements["PolicyGateRequirements"] {
+        provisional?: CelExpressions
+        full?: CelExpressions
+        human?: CelExpressions
+    }
+    class flow_flow__FlowCheckRule["flow/flow.FlowCheckRule"] {
+        <<external>>
+    }
+    class flow_flow__FlowDispatchRule["flow/flow.FlowDispatchRule"] {
+        <<external>>
+    }
+    class flow_flow__FlowFidelityRule["flow/flow.FlowFidelityRule"] {
+        <<external>>
+    }
+    class flow_flow__FlowRigorRule["flow/flow.FlowRigorRule"] {
+        <<external>>
+    }
+    policy_contribution__PolicyContributionRules --> "0..*" flow_flow__FlowCheckRule : checks_by_iteration
+    policy_contribution__PolicyContributionRules --> "0..*" flow_flow__FlowDispatchRule : dispatch
+    policy_contribution__PolicyContributionRules --> "0..*" flow_flow__FlowFidelityRule : fidelity
+    policy_contribution__PolicyContributionRules --> "0..*" flow_flow__FlowRigorRule : rigor
+    policy_contribution "1" *-- "0..1" policy_contribution__PolicyContributionRules : rules
+    policy_contribution "1" *-- "0..*" policy_contribution__PolicyGateRequirements : gates
 ```
 
 ## `provider`
@@ -2807,6 +2849,7 @@ classDiagram
         default?: mode = ask|chat|auto
         decision?: decision
         gates?: gate by key
+        rigor?: enum standard|regulated
     }
     class record_policy__gate["gate"] {
         mode: mode = ask|chat|auto
