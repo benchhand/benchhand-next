@@ -271,7 +271,7 @@ classDiagram
 
 ## `flow`
 
-19 classes, from `flow/flow`.
+23 classes, from `flow/flow`, `flow/rules`.
 
 ```mermaid
 classDiagram
@@ -280,9 +280,8 @@ classDiagram
         stages: FlowStage[1..*]
         gates: FlowGate[]
         edges: FlowEdge[]
-        void_scope: cel
-        reapproval_scope?: cel
-        rules: FlowRules
+        void_scope: CelExpression
+        reapproval_scope?: CelExpression
     }
     class flow_flow__FlowStage["FlowStage"] {
         id: stage
@@ -320,33 +319,7 @@ classDiagram
         from: stage
         to: stage
         gate?: gate_id
-        guard?: cel
-    }
-    class flow_flow__FlowRules["FlowRules"] {
-        checks_by_iteration: FlowCheckRule[]
-        dispatch: FlowDispatchRule[]
-        fidelity: FlowFidelityRule[]
-        rigor: FlowRigorRule[]
-    }
-    class flow_flow__FlowCheckRule["FlowCheckRule"] {
-        when: cel
-        then: FlowCheckSelection[]
-    }
-    class flow_flow__FlowConditionalCheck["FlowConditionalCheck"] {
-        check: FlowCheckId
-        when: cel
-    }
-    class flow_flow__FlowDispatchRule["FlowDispatchRule"] {
-        when: cel
-        then: FlowHandlerId[1..*]
-    }
-    class flow_flow__FlowFidelityRule["FlowFidelityRule"] {
-        when: cel
-        then: enum F0|F1|F2|F3
-    }
-    class flow_flow__FlowRigorRule["FlowRigorRule"] {
-        when: cel
-        then: CelExpressions
+        guard?: CelExpression
     }
     class flow_flow__GateDecisionRequest["GateDecisionRequest"] {
         gate: gate_id
@@ -372,6 +345,50 @@ classDiagram
         status: enum approved|changed_since_approval
         fingerprint: sha256
     }
+    class flow_rules["rules"] {
+        <<abstract>>
+        kind: discriminator
+    }
+    class flow_rules__ChecksByIterationRules["ChecksByIterationRules"] {
+        rules_version: const 1
+        kind: const checks_by_iteration
+        rules: ChecksByIterationRule[]
+    }
+    class flow_rules__ChecksByIterationRule["ChecksByIterationRule"] {
+        when: CelExpression
+        then: CheckSelection[]
+    }
+    class flow_rules__ConditionalCheck["ConditionalCheck"] {
+        check: CheckId
+        when: CelExpression
+    }
+    class flow_rules__DispatchRules["DispatchRules"] {
+        rules_version: const 1
+        kind: const dispatch
+        rules: DispatchRule[]
+    }
+    class flow_rules__DispatchRule["DispatchRule"] {
+        when: CelExpression
+        then: HandlerId[1..*]
+    }
+    class flow_rules__FidelityRules["FidelityRules"] {
+        rules_version: const 1
+        kind: const fidelity
+        rules: FidelityRule[]
+    }
+    class flow_rules__FidelityRule["FidelityRule"] {
+        when: CelExpression
+        then: enum F0|F1|F2|F3
+    }
+    class flow_rules__RigorRules["RigorRules"] {
+        rules_version: const 1
+        kind: const rigor
+        rules: RigorRule[]
+    }
+    class flow_rules__RigorRule["RigorRule"] {
+        when: CelExpression
+        then: CelExpressions
+    }
     flow_flow__FlowStage "1" *-- "1" flow_flow__FlowGuides : guides
     flow_flow "1" *-- "1..*" flow_flow__FlowStage : stages
     flow_flow__FlowSingleHumanGate "1" *-- "1" flow_flow__FlowSingleHumanGate__requires : requires
@@ -380,13 +397,16 @@ classDiagram
     flow_flow__FlowGate <|-- flow_flow__FlowStagedGate
     flow_flow "1" *-- "0..*" flow_flow__FlowGate : gates
     flow_flow "1" *-- "0..*" flow_flow__FlowEdge : edges
-    flow_flow__FlowCheckRule "1" *-- "0..*" flow_flow__FlowConditionalCheck : then
-    flow_flow__FlowRules "1" *-- "0..*" flow_flow__FlowCheckRule : checks_by_iteration
-    flow_flow__FlowRules "1" *-- "0..*" flow_flow__FlowDispatchRule : dispatch
-    flow_flow__FlowRules "1" *-- "0..*" flow_flow__FlowFidelityRule : fidelity
-    flow_flow__FlowRules "1" *-- "0..*" flow_flow__FlowRigorRule : rigor
-    flow_flow "1" *-- "1" flow_flow__FlowRules : rules
     flow_flow__ApprovalScope "1" *-- "1..*" flow_flow__ApprovedItem : items
+    flow_rules__ChecksByIterationRule "1" *-- "0..*" flow_rules__ConditionalCheck : then
+    flow_rules__ChecksByIterationRules "1" *-- "0..*" flow_rules__ChecksByIterationRule : rules
+    flow_rules <|-- flow_rules__ChecksByIterationRules
+    flow_rules__DispatchRules "1" *-- "0..*" flow_rules__DispatchRule : rules
+    flow_rules <|-- flow_rules__DispatchRules
+    flow_rules__FidelityRules "1" *-- "0..*" flow_rules__FidelityRule : rules
+    flow_rules <|-- flow_rules__FidelityRules
+    flow_rules__RigorRules "1" *-- "0..*" flow_rules__RigorRule : rules
+    flow_rules <|-- flow_rules__RigorRules
 ```
 
 ## `jobs`
@@ -447,42 +467,23 @@ classDiagram
 
 ## `policy`
 
-3 classes, from `policy/contribution`.
+2 classes, from `policy/contribution`.
 
 ```mermaid
 classDiagram
     class policy_contribution["contribution"] {
-        rules?: PolicyContributionRules
+        rules?: rules[1..*]
         gates?: PolicyGateRequirements by key
-    }
-    class policy_contribution__PolicyContributionRules["PolicyContributionRules"] {
-        checks_by_iteration?: FlowCheckRule[1..*]
-        dispatch?: FlowDispatchRule[1..*]
-        fidelity?: FlowFidelityRule[1..*]
-        rigor?: FlowRigorRule[1..*]
     }
     class policy_contribution__PolicyGateRequirements["PolicyGateRequirements"] {
         provisional?: CelExpressions
         full?: CelExpressions
         human?: CelExpressions
     }
-    class flow_flow__FlowCheckRule["flow/flow.FlowCheckRule"] {
+    class flow_rules["flow/rules.rules"] {
         <<external>>
     }
-    class flow_flow__FlowDispatchRule["flow/flow.FlowDispatchRule"] {
-        <<external>>
-    }
-    class flow_flow__FlowFidelityRule["flow/flow.FlowFidelityRule"] {
-        <<external>>
-    }
-    class flow_flow__FlowRigorRule["flow/flow.FlowRigorRule"] {
-        <<external>>
-    }
-    policy_contribution__PolicyContributionRules --> "0..*" flow_flow__FlowCheckRule : checks_by_iteration
-    policy_contribution__PolicyContributionRules --> "0..*" flow_flow__FlowDispatchRule : dispatch
-    policy_contribution__PolicyContributionRules --> "0..*" flow_flow__FlowFidelityRule : fidelity
-    policy_contribution__PolicyContributionRules --> "0..*" flow_flow__FlowRigorRule : rigor
-    policy_contribution "1" *-- "0..1" policy_contribution__PolicyContributionRules : rules
+    policy_contribution --> "0..*" flow_rules : rules
     policy_contribution "1" *-- "0..*" policy_contribution__PolicyGateRequirements : gates
 ```
 
