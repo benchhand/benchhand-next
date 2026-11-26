@@ -15,9 +15,10 @@ import stat
 import subprocess
 import sys
 import threading
+import time
 import zipfile
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import pytest
@@ -27,6 +28,7 @@ from benchhand_contracts.models.env.freecad_versions_schema import (
     FreecadPlatform,
     FreecadVersion,
 )
+from benchhand_core.freecad import unpack as unpack_module
 from benchhand_core.freecad.host import Host
 from benchhand_core.freecad.install import (
     InstallError,
@@ -40,6 +42,7 @@ from benchhand_core.freecad.install import (
     resolve_offer,
     staging_root,
 )
+from benchhand_core.freecad.unpack import UnpackBudget
 from benchhand_core.freecad.versions import load_versions
 
 
@@ -86,8 +89,14 @@ class Served:
         )
         return Offer(version, asset)
 
-    def fake_zip(self, members: dict[str, str], name: str = "FreeCAD_9.9.9-Windows-x86_64.zip") -> str:
-        with zipfile.ZipFile(self.directory / name, "w") as bundle:
+    def fake_zip(
+        self,
+        members: dict[str, str],
+        name: str = "FreeCAD_9.9.9-Windows-x86_64.zip",
+        compress: bool = False,
+    ) -> str:
+        method = zipfile.ZIP_DEFLATED if compress else zipfile.ZIP_STORED
+        with zipfile.ZipFile(self.directory / name, "w", method) as bundle:
             for member, content in members.items():
                 bundle.writestr(member, content)
         return name
@@ -479,3 +488,135 @@ def test_the_directories_an_install_creates_are_private(served: Served, host: Ho
     _installed(served, host)
     for directory in (host.cache_dir, host.cache_dir / "freecad"):
         assert stat.S_IMODE(directory.stat().st_mode) & 0o077 == 0
+
+
+# Extraction limits: an archive that unpacks to more than the budget leaves no install and no receipt.
+
+
+def _nothing_left(host: Host, offer: Offer) -> None:
+    assert installed_freecads(host) == []
+    assert not install_directory(host, "9.9.9", offer.asset.name).exists()
+    assert list(staging_root(host).iterdir()) == []
+
+
+def test_a_zip_that_unpacks_to_more_bytes_than_the_budget_is_refused(served: Served, host: Host) -> None:
+    # 3 MB of zeros is a few kilobytes in the zip, so the download is small and the expansion is not.
+    name = served.fake_zip({"bin/FreeCADCmd.exe": "x", "big.bin": "\0" * 3_000_000}, compress=True)
+    offer = served.offer(name, "zip", "windows-x86_64")
+    assert (served.directory / name).stat().st_size < 100_000
+
+    with pytest.raises(InstallError, match="more than 1000000 bytes"):
+        install_freecad(offer, host, budget=UnpackBudget(max_bytes=1_000_000))
+
+    _nothing_left(host, offer)
+
+
+def test_a_zip_with_more_entries_than_the_budget_is_refused_before_any_is_written(
+    served: Served, host: Host
+) -> None:
+    name = served.fake_zip({"bin/FreeCADCmd.exe": "x", **{f"files/{i}": "" for i in range(40)}})
+    offer = served.offer(name, "zip", "windows-x86_64")
+
+    with pytest.raises(InstallError, match="more than 10 entries"):
+        install_freecad(offer, host, budget=UnpackBudget(max_entries=10))
+
+    _nothing_left(host, offer)
+
+
+def test_a_zip_member_larger_than_its_header_says_is_stopped_while_it_is_written(
+    served: Served, host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    name = served.fake_zip({"bin/FreeCADCmd.exe": "x", "big.bin": "\0" * 3_000_000}, compress=True)
+    offer = served.offer(name, "zip", "windows-x86_64")
+    # The listing check sees only what the headers declare; skip it, as a lying header would.
+    monkeypatch.setattr(unpack_module, "_check_zip_listing", lambda *_: None)
+
+    with pytest.raises(InstallError, match="more than 1000000 bytes"):
+        install_freecad(offer, host, budget=UnpackBudget(max_bytes=1_000_000))
+
+    _nothing_left(host, offer)
+
+
+@posix_only
+@pytest.mark.parametrize(
+    ("write", "budget", "message"),
+    [
+        ("head -c 3000000 /dev/zero > squashfs-root/big", UnpackBudget(max_bytes=1_000_000), "1000000 bytes"),
+        ('for i in $(seq 40); do : > "squashfs-root/f$i"; done', UnpackBudget(max_entries=10), "10 entries"),
+    ],
+)
+def test_a_tool_that_writes_past_the_budget_is_killed_and_leaves_no_install(
+    served: Served, host: Host, write: str, budget: UnpackBudget, message: str
+) -> None:
+    name = "FreeCAD_9.9.9-Linux-x86_64.AppImage"
+    (served.directory / name).write_text(f"#!/bin/sh\nmkdir -p squashfs-root/usr/bin\n{write}\nsleep 60\n")
+    offer = served.offer(name, "appimage")
+    fast = replace(budget, poll_seconds=0.05)
+
+    started = time.monotonic()
+    with pytest.raises(InstallError, match=message):
+        install_freecad(offer, host, budget=fast)
+
+    assert time.monotonic() - started < 30, "the tool was left to run to its end"
+    _nothing_left(host, offer)
+
+
+@needs_7z_tool
+def test_a_7z_that_unpacks_past_the_budget_is_refused(served: Served, host: Host, tmp_path: Path) -> None:
+    source = tmp_path / "7z-source"
+    (source / "bin").mkdir(parents=True)
+    (source / "bin" / "FreeCADCmd.exe").write_text("exe")
+    (source / "big.bin").write_bytes(b"\0" * 3_000_000)
+    name = "FreeCAD_9.9.9-Windows-x86_64.7z"
+    subprocess.run(["tar", "-a", "-cf", str(served.directory / name), "-C", str(source), "."], check=True)
+    offer = served.offer(name, "7z", "windows-x86_64")
+
+    with pytest.raises(InstallError, match="more than 1000000 bytes"):
+        install_freecad(offer, host, budget=UnpackBudget(max_bytes=1_000_000, poll_seconds=0.05))
+
+    _nothing_left(host, offer)
+
+
+class _Truncated(http.server.BaseHTTPRequestHandler):
+    """Promises a megabyte, sends a kilobyte and closes the connection."""
+
+    def do_GET(self) -> None:
+        self.send_response(200)
+        self.send_header("Content-Length", "1000000")
+        self.end_headers()
+        self.wfile.write(b"x" * 1000)
+
+    def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+        pass
+
+
+def test_a_transfer_that_ends_early_is_an_install_error_and_leaves_nothing(host: Host) -> None:
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Truncated)
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
+    thread.start()
+    try:
+        asset = FreecadPlatform.model_validate(
+            {
+                "name": "windows-x86_64",
+                "kind": "zip",
+                "url": f"http://127.0.0.1:{server.server_address[1]}/FreeCAD.zip",
+                "sha256": "0" * 64,
+            }
+        )
+        version = FreecadVersion.model_validate(
+            {
+                "version": "9.9.9",
+                "status": "supported",
+                "release_url": "https://example.com/9.9.9",
+                "platforms": [asset.model_dump(mode="json")],
+            }
+        )
+        with pytest.raises(InstallError, match="ended after 1000 of 1000000 bytes"):
+            install_freecad(Offer(version, asset), host)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+    assert installed_freecads(host) == []
+    assert list(staging_root(host).iterdir()) == []

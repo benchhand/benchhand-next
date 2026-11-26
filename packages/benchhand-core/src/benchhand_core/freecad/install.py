@@ -9,15 +9,14 @@ the machine, such as /Applications/FreeCAD.app, is never read for this, written 
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import os
 import shutil
 import stat
-import subprocess
 import tempfile
 import urllib.error
 import urllib.request
-import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -31,28 +30,24 @@ from benchhand_contracts.models.env.freecad_install_schema import (
     BenchhandManagedFreecadInstallRecord as FreecadInstall,
 )
 from benchhand_contracts.models.env.freecad_versions_schema import (
-    ArchiveKind,
     BenchhandFreecadVersionsToml,
     FreecadPlatform,
     FreecadVersion,
     PlatformName,
 )
 
+from .errors import InstallError
 from .host import Host
+from .unpack import DEFAULT_BUDGET, UnpackBudget, unpack
 from .versions import asset_for, offered_versions, version_key
 
 INSTALL_SCHEMA_ID = "https://benchhand.github.io/benchhand/contracts/env/freecad-install.schema.json"
 RECORD_NAME = "install.json"
 BLOCK_SIZE = 1024 * 1024
 NETWORK_TIMEOUT_SECONDS = 60
-UNPACK_TIMEOUT_SECONDS = 1800
 
 Progress = Callable[[int, int | None], None]
 """Called with the bytes downloaded so far and the total, or None when the server doesn't say."""
-
-
-class InstallError(RuntimeError):
-    """The download, its check or its unpacking failed. Nothing is left installed."""
 
 
 class NotOfferedError(InstallError):
@@ -189,9 +184,12 @@ def verified_freecadcmd(install: ManagedInstall) -> Path | None:
     return command if _inside(command, install.directory) and command.is_file() else None
 
 
-def install_freecad(offer: Offer, host: Host, progress: Progress | None = None) -> ManagedInstall:
+def install_freecad(
+    offer: Offer, host: Host, progress: Progress | None = None, budget: UnpackBudget = DEFAULT_BUDGET
+) -> ManagedInstall:
     """Download, check, unpack and record ``offer`` under the cache directory, replacing an earlier install
-    of the same version. Raises :class:`InstallError`; a failed install leaves no install directory."""
+    of the same version. An archive that unpacks to more than ``budget`` allows is refused. Raises
+    :class:`InstallError`; a failed install leaves no install directory."""
     final = install_directory(host, offer.version.version, offer.asset.name)
     _private_cache(host)
     staging_root(host).mkdir(mode=0o700, exist_ok=True)
@@ -201,7 +199,7 @@ def install_freecad(offer: Offer, host: Host, progress: Progress | None = None) 
         download(offer.asset.url, archive, offer.asset.sha256, progress)
         unpacked = staging / "install"
         unpacked.mkdir()
-        unpack(archive, offer.asset.kind, unpacked)
+        unpack(archive, offer.asset.kind, unpacked, budget)
         archive.unlink()
         record = _write_record(offer, unpacked)
         final.parent.mkdir(mode=0o700, exist_ok=True)
@@ -226,7 +224,7 @@ def download(url: str, destination: Path, sha256: str, progress: Progress | None
         with urllib.request.urlopen(url, timeout=NETWORK_TIMEOUT_SECONDS) as response:  # noqa: S310
             with destination.open("wb") as out:
                 _copy(response, out, digest, progress)
-    except OSError as error:  # URLError and HTTPError are OSErrors
+    except (OSError, http.client.HTTPException) as error:  # URLError and HTTPError are OSErrors
         destination.unlink(missing_ok=True)
         raise InstallError(f"could not download {url}: {error}") from error
     if digest.hexdigest() != sha256:
@@ -247,108 +245,12 @@ def _copy(response: HTTPResponse, out: IO[bytes], digest: hashlib._Hash, progres
         done += len(block)
         if progress is not None:
             progress(done, total)
+    if total is not None and done != total:
+        raise OSError(f"the transfer ended after {done} of {total} bytes")
 
 
 def _archive_name(url: str) -> str:
     return PurePosixPath(urlparse(url).path).name or "download"
-
-
-def unpack(archive: Path, kind: ArchiveKind, target: Path) -> None:
-    """Unpack ``archive`` into the empty directory ``target``."""
-    _UNPACKERS[kind](archive, target)
-
-
-def _run(argv: list[str], cwd: Path | None = None) -> None:
-    try:
-        result = subprocess.run(
-            argv, cwd=cwd, capture_output=True, text=True, timeout=UNPACK_TIMEOUT_SECONDS, check=False
-        )
-    except (OSError, subprocess.TimeoutExpired) as error:
-        raise InstallError(f"could not run {argv[0]}: {error}") from error
-    if result.returncode != 0:
-        detail = (result.stderr or result.stdout).strip()[-500:]
-        raise InstallError(f"{' '.join(argv[:2])} failed with status {result.returncode}: {detail}")
-
-
-def _unpack_appimage(archive: Path, target: Path) -> None:
-    """An AppImage extracts itself, with no FUSE, into ./squashfs-root."""
-    archive.chmod(0o755)
-    _run([str(archive), "--appimage-extract"], cwd=target)
-
-
-def _unpack_dmg(archive: Path, target: Path) -> None:
-    """Mount the image read-only at a private mount point, copy the .app out and detach."""
-    mount = Path(tempfile.mkdtemp(dir=target.parent, prefix="mount-"))
-    _run(
-        [
-            "hdiutil",
-            "attach",
-            "-nobrowse",
-            "-readonly",
-            "-noautoopen",
-            "-mountpoint",
-            str(mount),
-            str(archive),
-        ]
-    )
-    try:
-        apps = sorted(mount.glob("*.app"))
-        if not apps:
-            raise InstallError(f"{archive.name} holds no .app bundle")
-        _run(["ditto", str(apps[0]), str(target / apps[0].name)])
-    finally:
-        subprocess.run(["hdiutil", "detach", str(mount), "-force"], capture_output=True, check=False)
-        shutil.rmtree(mount, ignore_errors=True)
-
-
-def _unpack_zip(archive: Path, target: Path) -> None:
-    try:
-        with zipfile.ZipFile(archive) as bundle:
-            for name in bundle.namelist():
-                if not _stays_inside(name):
-                    raise InstallError(
-                        f"{archive.name} holds a path that leaves the install directory: {name}"
-                    )
-            bundle.extractall(target)
-    except zipfile.BadZipFile as error:
-        raise InstallError(f"{archive.name} is not a zip file: {error}") from error
-
-
-def _stays_inside(name: str) -> bool:
-    path = PurePosixPath(name.replace("\\", "/"))
-    return not path.is_absolute() and ".." not in path.parts and ":" not in path.parts[0]
-
-
-def _unpack_7z(archive: Path, target: Path) -> None:
-    """With 7-Zip if there is one, else with bsdtar (macOS's tar and Windows 10's tar.exe read 7z)."""
-    for tool in ("7zz", "7z", "7za"):
-        if shutil.which(tool):
-            _run([tool, "x", "-y", f"-o{target}", str(archive)])
-            return
-    if _is_bsdtar(shutil.which("tar")):
-        _run(["tar", "-xf", str(archive), "-C", str(target)])
-        return
-    raise InstallError(
-        "no 7z extractor found: install 7-Zip (7zz, 7z or 7za on PATH) and run the install again"
-    )
-
-
-def _is_bsdtar(tar: str | None) -> bool:
-    if tar is None:
-        return False
-    try:
-        result = subprocess.run([tar, "--version"], capture_output=True, text=True, timeout=30, check=False)
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    return "bsdtar" in result.stdout
-
-
-_UNPACKERS: dict[ArchiveKind, Callable[[Path, Path], None]] = {
-    ArchiveKind.appimage: _unpack_appimage,
-    ArchiveKind.dmg: _unpack_dmg,
-    ArchiveKind.zip: _unpack_zip,
-    ArchiveKind.field_7z: _unpack_7z,
-}
 
 
 def locate_freecadcmd(root: Path) -> Path | None:
