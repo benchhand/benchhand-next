@@ -1,0 +1,430 @@
+"""The provider runtime: lifecycle, dispatch, cancellation and hook registration (protocol sections 2-8).
+
+One thread reads and dispatches the host's messages; each hook request runs on a thread of its own, so a
+cancel, ``exit`` or end of input is never stuck behind a slow hook.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import sys
+import threading
+import traceback
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, BinaryIO, NoReturn
+
+from benchhand_contracts.models.provider.protocol_schema import (
+    HookDecl,
+    HookParamsBase,
+    HookResultBase,
+    InitializeParams,
+    InitializeResult,
+    Limits,
+    Needs,
+)
+from pydantic import RootModel
+
+from . import contract, framing
+from .context import Context
+from .errors import ProtocolError
+
+log = logging.getLogger("benchhand_provider")
+
+Hook = Callable[[HookParamsBase, Context], HookResultBase]
+
+PROTOCOL_MIN = 1
+PROTOCOL_MAX = contract.protocol_version()
+DEFAULT_MIN_PROTOCOL_VERSION = 1
+CANCEL_ANSWER_SECONDS = contract.CANCEL_GRACE_SECONDS - 1.0
+"""How long a cancelled hook may run before the runtime answers ``request-cancelled`` for it, one second
+inside the host's cancel grace (protocol section 8). The hook's later answer is dropped."""
+
+EXIT_AFTER_SHUTDOWN = 0
+EXIT_OTHERWISE = 1
+
+
+@dataclass
+class _Call:
+    """A hook request the host is waiting on."""
+
+    request_id: int
+    method: str
+    cancelled: threading.Event = field(default_factory=threading.Event)
+    answered: bool = False
+
+
+class Provider:
+    """Register hooks with :meth:`hook`, then call :meth:`run`.
+
+    The hooks, ``needs`` and the features must agree with the provider's ``benchhand-provider.toml``
+    (protocol section 3, manifest agreement).
+    """
+
+    def __init__(  # noqa: PLR0913 - each is a separate initialize field, and all but two have defaults
+        self,
+        name: str,
+        version: str,
+        *,
+        needs: Needs | None = None,
+        required_features: tuple[str, ...] = (),
+        optional_features: tuple[str, ...] = ("progress", "artifacts", "cancel", "project-root"),
+        max_in_flight: int = 1,
+        max_message_bytes: int = framing.DEFAULT_MAX_MESSAGE_BYTES,
+        cancel_answer_seconds: float = CANCEL_ANSWER_SECONDS,
+    ) -> None:
+        self.name, self.version = name, version
+        self.needs = needs or Needs(freecad=False, chromium=False, network=False)
+        self.required_features = tuple(required_features)
+        self.optional_features = tuple(optional_features)
+        self.max_in_flight = max_in_flight
+        self.max_message_bytes = max_message_bytes
+        self.cancel_answer_seconds = cancel_answer_seconds
+        self._hooks: dict[str, tuple[HookDecl, Hook]] = {}
+        self._limit = framing.PRE_INITIALIZE_LIMIT
+        self._state = "new"  # new -> ready -> initialized -> shutdown
+        self._granted: frozenset[str] = frozenset()
+        self._calls: dict[int, _Call] = {}
+        self._lock = threading.Lock()
+        self._write_lock = threading.Lock()
+        self._out: BinaryIO | None = None
+        self._dropped_methods: set[str] = set()
+        # The reply to initialize must declare valid limits; building them here fails at construction.
+        self._limits()
+
+    # Registration -------------------------------------------------------------
+
+    def hook(self, kind: str, hook_id: str) -> Callable[[Hook], Hook]:
+        """Register ``fn(params, ctx) -> HookResultBase`` as the hook ``<kind>/<hook_id>``."""
+        decl = HookDecl.model_validate({"kind": kind, "id": hook_id})
+        method = contract.hook_method(kind, hook_id)
+        if method not in contract.HOOK_METHODS:
+            raise ValueError(f"{method} is not a hook method of the provider protocol")
+
+        def register(fn: Hook) -> Hook:
+            if method in self._hooks:
+                raise ValueError(f"hook registered twice: {method}")
+            self._hooks[method] = (decl, fn)
+            return fn
+
+        return register
+
+    # Entry points ---------------------------------------------------------------
+
+    def run(self) -> NoReturn:
+        """Serve on the process's standard streams and exit with the protocol's exit status.
+
+        Standard output carries frames only: frames go to a duplicate of descriptor 1, and descriptor 1 and
+        ``sys.stdout`` then point at standard error, so ``print``, C extensions and child processes can't
+        corrupt a frame.
+        """
+        sys.stdout.flush()
+        frames = os.fdopen(os.dup(1), "wb")
+        os.dup2(2, 1)
+        sys.stdout = sys.stderr
+        logging.basicConfig(stream=sys.stderr, level=logging.INFO)
+        code = self.serve(sys.stdin.buffer, frames)
+        try:
+            frames.flush()
+            sys.stderr.flush()
+        finally:
+            os._exit(code)  # hook threads may still run; exit must not wait for them
+
+    def serve(self, stdin: BinaryIO, stdout: BinaryIO) -> int:
+        """Run the lifecycle on the given streams and return the exit status."""
+        if not self._hooks:
+            raise ValueError("register at least one hook before serving")
+        self._out = stdout
+        while True:
+            try:
+                body = framing.read_frame(stdin, lambda: self._limit)
+                if body is None:
+                    return self._exit_status()
+                message = framing.loads_strict(body)
+            except framing.ParseError as exc:
+                self._send_error(None, ProtocolError("parse-error", str(exc)))
+                continue
+            except framing.FramingError as exc:
+                log.error("framing error from the host: %s", exc)
+                return EXIT_OTHERWISE
+            except (OSError, ValueError):
+                return self._exit_status()
+            status = self._dispatch(message)
+            if status is not None:
+                return status
+
+    # Dispatch -------------------------------------------------------------------
+
+    def _exit_status(self) -> int:
+        return EXIT_AFTER_SHUTDOWN if self._state == "shutdown" else EXIT_OTHERWISE
+
+    def _dispatch(self, message: Any) -> int | None:
+        if isinstance(message, list):
+            self._send_error(None, ProtocolError("invalid-request", "a batch is not a valid message"))
+            return None
+        if not isinstance(message, dict):
+            self._send_error(None, ProtocolError("invalid-request", "a message is a JSON object"))
+            return None
+        if "method" not in message:
+            log.info("dropped a response: v1 providers send no requests")
+            return None
+        if "id" in message:
+            try:
+                self._request(message)
+            except ProtocolError as exc:
+                self._send_error(_request_id(message), exc)
+            return None
+        return self._notification(message)
+
+    def _request(self, message: dict[str, Any]) -> None:
+        method = message.get("method")
+        problems = [
+            v
+            for v in contract.check("Request", message)
+            if not (v.pointer == "/method" and isinstance(method, str))
+        ]
+        pointer = framing.unsafe_integer(message)
+        if problems or pointer is not None or not isinstance(method, str):
+            reason = problems[0].message if problems else f"an integer outside ±(2^53−1) at {pointer}"
+            raise ProtocolError("invalid-request", f"not a valid request: {reason}")
+        request_id: int = message["id"]
+        params = message.get("params")
+        if method == "initialize":
+            self._initialize(request_id, params)
+        elif self._state == "new":
+            raise ProtocolError("not-initialized", "send initialize first")
+        elif self._state == "shutdown":
+            raise ProtocolError("invalid-request", "the provider is shut down")
+        elif method == "shutdown":
+            self._shutdown(request_id)
+        elif method in self._hooks:
+            self._start_call(request_id, method, params)
+        elif method in contract.METHODS and not method.startswith(contract.HOOK_KINDS):
+            raise ProtocolError("invalid-request", f"{method} is not a request")
+        else:
+            raise ProtocolError("method-not-found", f"no hook {method}")
+
+    def _notification(self, message: dict[str, Any]) -> int | None:
+        method = str(message.get("method"))
+        if contract.check("Notification", message) or framing.unsafe_integer(message) is not None:
+            log.info("dropped an invalid notification")
+            return None
+        if method == "exit":
+            return self._exit_status()
+        if method == "initialized" and self._state == "ready":
+            self._state = "initialized"
+        elif method == "$/cancelRequest":
+            self._cancel(message.get("params"))
+        elif method != "initialized" and method not in self._dropped_methods:
+            self._dropped_methods.add(method)
+            log.info("dropped the notification %s", method)
+        return None
+
+    # Lifecycle ------------------------------------------------------------------
+
+    def _initialize(self, request_id: int, params: Any) -> None:
+        if self._state != "new":
+            raise ProtocolError("invalid-request", "initialize was already answered")
+        found = contract.check("InitializeParams", params)
+        if found:
+            raise ProtocolError("invalid-params", f"initialize params: {found[0]}", detail=_where(found[0]))
+        init = InitializeParams.model_validate(params)
+        highest = init.protocol_version
+        lowest = init.min_protocol_version or DEFAULT_MIN_PROTOCOL_VERSION
+        if highest < PROTOCOL_MIN or lowest > PROTOCOL_MAX or lowest > highest:
+            raise ProtocolError(
+                "protocol-version-unsupported",
+                f"no common protocol version with {lowest}..{highest}",
+                supported=(PROTOCOL_MIN, PROTOCOL_MAX),
+            )
+        offered = set(init.capabilities.features)
+        missing = [f for f in self.required_features if f not in offered]
+        if missing:
+            raise ProtocolError(
+                "required-feature-missing",
+                f"the host lacks the required feature {missing[0]}",
+                detail={"features": missing},
+            )
+        proposed = init.limits.max_message_bytes or framing.DEFAULT_MAX_MESSAGE_BYTES
+        limit = min(proposed, self.max_message_bytes)
+        self._granted = frozenset(
+            f for f in (*self.required_features, *self.optional_features) if f in offered
+        )
+        result = InitializeResult.model_validate(
+            {
+                "protocolVersion": min(highest, PROTOCOL_MAX),
+                "provider": {"name": self.name, "version": self.version},
+                "hooks": [contract.to_wire(decl) for decl, _ in self._hooks.values()],
+                "features": {
+                    "required": list(self.required_features),
+                    "optional": list(self.optional_features),
+                },
+                "limits": contract.to_wire(self._limits(limit)),
+                "needs": contract.to_wire(self.needs),
+            }
+        )
+        self._send_result(request_id, "InitializeResult", contract.to_wire(result))
+        self._limit = limit  # the lower value binds both directions once initialize completes
+        self._state = "ready"
+
+    def _limits(self, limit: int | None = None) -> Limits:
+        return Limits.model_validate(
+            {"maxMessageBytes": limit or self.max_message_bytes, "maxInFlight": self.max_in_flight}
+        )
+
+    def _shutdown(self, request_id: int) -> None:
+        """Answer ``null`` once every hook in flight has answered or been answered for."""
+        self._state = "shutdown"
+        with self._lock:
+            pending = list(self._calls.values())
+        for call in pending:
+            call.cancelled.set()
+        threading.Thread(target=self._finish_shutdown, args=(request_id, pending), daemon=True).start()
+
+    def _finish_shutdown(self, request_id: int, pending: list[_Call]) -> None:
+        for call in pending:
+            self._wait_answered(call, self.cancel_answer_seconds)
+        self._send({"jsonrpc": "2.0", "id": request_id, "result": None})
+
+    # Hook calls -------------------------------------------------------------------
+
+    def _start_call(self, request_id: int, method: str, params: Any) -> None:
+        found = contract.check(contract.params_definition(method), params)
+        if found:
+            raise ProtocolError("invalid-params", f"{method} params: {found[0]}", detail=_where(found[0]))
+        with self._lock:
+            if request_id in self._calls:
+                raise ProtocolError("invalid-request", f"request {request_id} is already in flight")
+            call = self._calls[request_id] = _Call(request_id, method)
+        parsed = contract.params_model(method).model_validate(params)
+        hook_params: HookParamsBase = parsed.root if isinstance(parsed, RootModel) else parsed  # type: ignore[assignment]
+        threading.Thread(
+            target=self._run_call, args=(call, hook_params), name=f"hook-{request_id}", daemon=True
+        ).start()
+
+    def _run_call(self, call: _Call, params: HookParamsBase) -> None:
+        _, fn = self._hooks[call.method]
+        ctx = Context(
+            call.request_id,
+            Path(params.out_dir),
+            self._granted,
+            call.cancelled,
+            lambda method, notification: self._notify_about(call, method, notification),
+        )
+        try:
+            result = contract.to_wire(fn(params, ctx))
+            self._check_artifacts(result, Path(params.out_dir))
+            self._answer(call, result=result)
+        except ProtocolError as exc:
+            self._answer(call, error=exc)
+        except Exception as exc:  # a hook bug must not kill the provider
+            log.error("%s failed:\n%s", call.method, "".join(traceback.format_exception(exc)))
+            self._answer(
+                call, error=ProtocolError("internal-error", f"{call.method} failed: {type(exc).__name__}")
+            )
+
+    @staticmethod
+    def _check_artifacts(result: Any, out_dir: Path) -> None:
+        """Writes stay in ``outDir`` (protocol section 4); the kit and the host check sizes and digests."""
+        for artifact in result.get("artifacts", []) if isinstance(result, dict) else []:
+            path = Path(str(artifact.get("path", "")))
+            if not path.resolve().is_relative_to(out_dir.resolve()):
+                raise ValueError(f"artifact {path} is not under outDir {out_dir}")
+
+    def _cancel(self, params: Any) -> None:
+        if contract.check("CancelParams", params):
+            log.info("dropped an invalid $/cancelRequest")
+            return
+        with self._lock:
+            call = self._calls.get(params["id"])
+        if call is None:
+            return
+        call.cancelled.set()
+        timer = threading.Timer(
+            self.cancel_answer_seconds,
+            lambda: self._answer(
+                call, error=ProtocolError("request-cancelled", "the hook didn't stop in time")
+            ),
+        )
+        timer.daemon = True
+        timer.start()
+
+    def _answer(self, call: _Call, *, result: Any = None, error: ProtocolError | None = None) -> None:
+        """Answer a hook request once; a second answer (a late hook after a cancel) is dropped."""
+        with self._lock:
+            if call.answered:
+                return
+            call.answered = True
+            self._calls.pop(call.request_id, None)
+        if error is not None:
+            self._send_error(call.request_id, error)
+        else:
+            self._send_result(call.request_id, contract.result_definition(call.method), result)
+
+    def _wait_answered(self, call: _Call, seconds: float) -> None:
+        deadline = threading.Event()
+        timer = threading.Timer(seconds, deadline.set)
+        timer.daemon = True
+        timer.start()
+        while not deadline.wait(0.01):
+            with self._lock:
+                if call.answered:
+                    timer.cancel()
+                    return
+        self._answer(call, error=ProtocolError("request-cancelled", "the provider shut down"))
+
+    # Writing --------------------------------------------------------------------------
+
+    def _notify_about(self, call: _Call, method: str, params: dict[str, Any]) -> None:
+        """Send a notification about a hook in flight; dropped before ``initialized`` or after the answer."""
+        with self._lock:
+            live = not call.answered
+        if not live or self._state not in ("initialized", "shutdown"):
+            return
+        found = contract.check("ProgressParams" if method == "$/progress" else "LogParams", params)
+        if found:
+            log.error("refusing to send an invalid %s: %s", method, found[0])
+            return
+        self._send({"jsonrpc": "2.0", "method": method, "params": params})
+
+    def _send_result(self, request_id: int, definition: str, result: Any) -> None:
+        found = contract.check(definition, result)
+        if found:
+            log.error("refusing to send an invalid %s: %s", definition, found[0])
+            self._send_error(
+                request_id, ProtocolError("internal-error", f"the provider produced an invalid {definition}")
+            )
+            return
+        self._send({"jsonrpc": "2.0", "id": request_id, "result": result})
+
+    def _send_error(self, request_id: int | None, error: ProtocolError) -> None:
+        self._send({"jsonrpc": "2.0", "id": request_id, "error": error.to_wire()})
+
+    def _send(self, message: dict[str, Any]) -> None:
+        found = contract.check("", message)
+        if found:  # a runtime bug: never put an invalid frame on the wire
+            raise AssertionError(f"the runtime built an invalid message: {found[0]}")
+        body = framing.dumps(message)
+        if len(body) > self._limit:
+            too_large = ProtocolError("message-too-large", f"the message exceeds {self._limit} bytes")
+            body = framing.dumps({"jsonrpc": "2.0", "id": message.get("id"), "error": too_large.to_wire()})
+        assert self._out is not None
+        with self._write_lock:
+            try:
+                self._out.write(framing.encode_frame(body))
+                self._out.flush()
+            except (OSError, ValueError):
+                log.error("the host closed standard output")
+
+
+def _request_id(message: dict[str, Any]) -> int | None:
+    value = message.get("id")
+    if isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= framing.MAX_SAFE_INT:
+        return value
+    return None
+
+
+def _where(violation: Any) -> dict[str, str]:
+    return {"pointer": violation.pointer, "schemaPath": violation.schema_path}
