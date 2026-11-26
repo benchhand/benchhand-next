@@ -13,7 +13,7 @@ namespace Env.FreecadVersions;
 /** freecad-versions.toml (ADR-0005): every FreeCAD version benchhand knows, with its status and the download of each platform. The managed download offers only a supported version. A host FreeCAD must be a supported or deprecated one; a removed version stays listed so that the probe can name it. A new version is qualified in CI and added in a release. */
 @summary("benchhand freecad-versions.toml")
 @id("https://benchhand.github.io/benchhand/contracts/env/freecad-versions.schema.json")
-@extension("x-version", "1.0.0")
+@extension("x-version", "0.1.0")
 model FreecadVersions {
   @minItems(1)
   versions: FreecadVersion[];

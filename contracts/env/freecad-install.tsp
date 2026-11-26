@@ -9,7 +9,7 @@ namespace Env.FreecadInstall;
 /** What the managed download installed (ADR-0005), kept as install.json in the install directory under benchhand's cache directory. It is written last, so a directory without it is an install that didn't finish. */
 @summary("benchhand managed FreeCAD install record")
 @id("https://benchhand.github.io/benchhand/contracts/env/freecad-install.schema.json")
-@extension("x-version", "1.0.0")
+@extension("x-version", "0.1.0")
 model FreecadInstall {
   @pattern("^[0-9]+\\.[0-9]+\\.[0-9]+$")
   version: string;

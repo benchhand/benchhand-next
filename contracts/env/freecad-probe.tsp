@@ -9,7 +9,7 @@ namespace Env.FreecadProbe;
 /** The result of the FreeCAD compatibility probe (ADR-0005): the FreeCAD found on the host, run headless, and judged against freecad-versions.toml. verdict says whether this FreeCAD can be used: a version on the list is not enough, it must also have run cleanly and imported every module benchhand needs. version_status says only what the list holds for the version. */
 @summary("benchhand FreeCAD probe report")
 @id("https://benchhand.github.io/benchhand/contracts/env/freecad-probe.schema.json")
-@extension("x-version", "1.0.0")
+@extension("x-version", "0.1.0")
 model FreecadProbeReport {
   verdict: ProbeVerdict;
 
