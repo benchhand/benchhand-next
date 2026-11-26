@@ -3,10 +3,10 @@ it; the code is what a caller matches on."""
 
 from __future__ import annotations
 
-from benchhand_contracts.models.env.doctor_finding_schema import (
-    BenchhandEnvironmentFinding as DoctorFinding,
+from benchhand_contracts.models.env.freecad_probe_schema import (
+    DoctorFinding,
+    Severity,
 )
-from benchhand_contracts.models.env.doctor_finding_schema import Severity
 from benchhand_contracts.models.env.freecad_versions_schema import BenchhandFreecadVersionsToml, VersionStatus
 
 from .versions import offered_versions

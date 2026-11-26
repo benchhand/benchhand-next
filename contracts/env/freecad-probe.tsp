@@ -28,7 +28,23 @@ model FreecadProbeReport {
   /** Whether each module benchhand needs imported, by name. A module the report did not mention is false. Absent when FreeCADCmd could not be run or gave no report. */
   modules?: Record<boolean>;
 
-  findings: DoctorFinding.DoctorFinding[];
+  findings: DoctorFinding[];
+}
+
+/** One result of an environment check, in the shape env.doctor reports (plan section 8): a stable code, a severity and the fix. Unlike a record finding it is about the machine, not a file of the project. error blocks what needs the tool; warning and info never do. It lives in this contract until env.doctor needs it on its own. */
+model DoctorFinding {
+  /** Stable, and names the check, such as freecad.module_missing */
+  @pattern("^[a-z][a-z0-9]*(\\.[a-z0-9_]+)+$")
+  code: string;
+
+  severity: "error" | "warning" | "info";
+
+  @minLength(1)
+  message: string;
+
+  /** What fixes it */
+  @minLength(1)
+  action?: string;
 }
 
 /** supported: the version is listed as supported, FreeCADCmd exited 0, and every module benchhand needs imported. deprecated: the same, with the version listed as deprecated. unsupported: the version is unlisted or removed, its version could not be read, FreeCADCmd exited non-zero, or a module failed to import. absent: no FreeCAD was found. unknown: the version is unlisted, removed or unreadable and --allow-unsupported asked to go on, so no check that depends on FreeCAD may pass. */

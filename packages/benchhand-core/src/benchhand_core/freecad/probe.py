@@ -19,13 +19,15 @@ from dataclasses import dataclass
 from importlib.resources import as_file, files
 from pathlib import Path
 
-from benchhand_contracts.models.env.doctor_finding_schema import (
-    BenchhandEnvironmentFinding as DoctorFinding,
-)
 from benchhand_contracts.models.env.freecad_probe_schema import (
     BenchhandFreecadProbeReport as FreecadProbeReport,
 )
-from benchhand_contracts.models.env.freecad_probe_schema import ListedStatus, LookupSource, ProbeVerdict
+from benchhand_contracts.models.env.freecad_probe_schema import (
+    DoctorFinding,
+    ListedStatus,
+    LookupSource,
+    ProbeVerdict,
+)
 from benchhand_contracts.models.env.freecad_versions_schema import (
     BenchhandFreecadVersionsToml,
     FreecadVersion,

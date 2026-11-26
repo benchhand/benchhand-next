@@ -204,9 +204,12 @@ def install_freecad(
         archive.unlink()
         record = _write_record(offer, unpacked)
         final.parent.mkdir(mode=0o700, exist_ok=True)
-        if final.exists():
-            shutil.rmtree(final)
-        os.replace(unpacked, final)
+        try:
+            if final.exists():
+                shutil.rmtree(final)
+            os.replace(unpacked, final)
+        except OSError as error:
+            raise InstallError(f"could not move the install into {final}: {error}") from error
     finally:
         shutil.rmtree(staging, ignore_errors=True)
     install = ManagedInstall(record, final)

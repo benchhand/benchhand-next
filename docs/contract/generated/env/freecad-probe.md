@@ -19,7 +19,7 @@ Type: object
 | `version` | string | no | The version FreeCADCmd reported; absent when it could not be run or did not report one `pattern: "^[0-9]+\\.[0-9]+\\.[0-9]+$"` |
 | `version_status` | [`ListedStatus`](#listedstatus) | no | What freecad-versions.toml holds for version; absent when no version was read |
 | `modules` | object | no | Whether each module benchhand needs imported, by name. A module the report did not mention is false. Absent when FreeCADCmd could not be run or gave no report. |
-| `findings` | array of [`doctor-finding.schema.json`](doctor-finding.md) | yes |  |
+| `findings` | array of [`DoctorFinding`](#doctorfinding) | yes |  |
 
 No other properties are allowed.
 
@@ -64,6 +64,21 @@ Example:
 ```
 
 ## Definitions
+
+### `DoctorFinding`
+
+One result of an environment check, in the shape env.doctor reports (plan section 8): a stable code, a severity and the fix. Unlike a record finding it is about the machine, not a file of the project. error blocks what needs the tool; warning and info never do. It lives in this contract until env.doctor needs it on its own.
+
+Type: object
+
+| Property | Type | Required | Description |
+|---|---|---|---|
+| `code` | string | yes | Stable, and names the check, such as freecad.module_missing `pattern: "^[a-z][a-z0-9]*(\\.[a-z0-9_]+)+$"` |
+| `severity` | one of `"error"`, `"warning"`, `"info"` | yes |  |
+| `message` | string | yes | `minLength: 1` |
+| `action` | string | no | What fixes it `minLength: 1` |
+
+No other properties are allowed.
 
 ### `ProbeVerdict`
 

@@ -7,7 +7,33 @@ from enum import Enum
 from typing import Annotated
 from pydantic import ConfigDict, Field
 from benchhand_contracts.base import ContractModel
-from . import doctor_finding_schema
+
+
+class Severity(Enum):
+    error = "error"
+    warning = "warning"
+    info = "info"
+
+
+class DoctorFinding(ContractModel):
+    """
+    One result of an environment check, in the shape env.doctor reports (plan section 8): a stable code, a severity and the fix. Unlike a record finding it is about the machine, not a file of the project. error blocks what needs the tool; warning and info never do. It lives in this contract until env.doctor needs it on its own.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    code: Annotated[str, Field(pattern="^[a-z][a-z0-9]*(\\.[a-z0-9_]+)+$")]
+    """
+    Stable, and names the check, such as freecad.module_missing
+    """
+    severity: Severity
+    message: Annotated[str, Field(min_length=1)]
+    action: Annotated[str | None, Field(min_length=1)] = None
+    """
+    What fixes it
+    """
 
 
 class ProbeVerdict(Enum):
@@ -73,4 +99,4 @@ class BenchhandFreecadProbeReport(ContractModel):
     """
     Whether each module benchhand needs imported, by name. A module the report did not mention is false. Absent when FreeCADCmd could not be run or gave no report.
     """
-    findings: list[doctor_finding_schema.BenchhandEnvironmentFinding]
+    findings: list[DoctorFinding]

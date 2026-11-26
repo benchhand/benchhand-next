@@ -40,7 +40,7 @@
     "findings": {
       "type": "array",
       "items": {
-        "$ref": "doctor-finding.schema.json"
+        "$ref": "#/$defs/DoctorFinding"
       }
     }
   },
@@ -77,6 +77,39 @@
     }
   ],
   "$defs": {
+    "DoctorFinding": {
+      "description": "One result of an environment check, in the shape env.doctor reports (plan section 8): a stable code, a severity and the fix. Unlike a record finding it is about the machine, not a file of the project. error blocks what needs the tool; warning and info never do. It lives in this contract until env.doctor needs it on its own.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "severity",
+        "message"
+      ],
+      "properties": {
+        "code": {
+          "description": "Stable, and names the check, such as freecad.module_missing",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_]+)+$"
+        },
+        "severity": {
+          "enum": [
+            "error",
+            "warning",
+            "info"
+          ]
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "action": {
+          "description": "What fixes it",
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
     "ProbeVerdict": {
       "description": "supported: the version is listed as supported, FreeCADCmd exited 0, and every module benchhand needs imported. deprecated: the same, with the version listed as deprecated. unsupported: the version is unlisted or removed, its version could not be read, FreeCADCmd exited non-zero, or a module failed to import. absent: no FreeCAD was found. unknown: the version is unlisted, removed or unreadable and --allow-unsupported asked to go on, so no check that depends on FreeCAD may pass.",
       "enum": [

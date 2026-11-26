@@ -38,12 +38,12 @@ export interface BenchhandFreeCADProbeReport {
   modules?: {
     [k: string]: boolean;
   };
-  findings: BenchhandEnvironmentFinding[];
+  findings: DoctorFinding[];
 }
 /**
- * One result of an environment check, in the shape env.doctor reports (plan section 8): a stable code, a severity and the fix. Unlike a record finding it is about the machine, not a file of the project. error blocks what needs the tool; warning and info never do.
+ * One result of an environment check, in the shape env.doctor reports (plan section 8): a stable code, a severity and the fix. Unlike a record finding it is about the machine, not a file of the project. error blocks what needs the tool; warning and info never do. It lives in this contract until env.doctor needs it on its own.
  */
-export interface BenchhandEnvironmentFinding {
+export interface DoctorFinding {
   /**
    * Stable, and names the check, such as freecad.module_missing
    */

@@ -232,16 +232,10 @@ classDiagram
 
 ## `env`
 
-6 classes, from `env/doctor-finding`, `env/freecad-install`, `env/freecad-probe`, `env/freecad-versions`.
+6 classes, from `env/freecad-install`, `env/freecad-probe`, `env/freecad-versions`.
 
 ```mermaid
 classDiagram
-    class env_doctor_finding["doctor-finding"] {
-        code: string
-        severity: enum error|warning|info
-        message: string
-        action?: string
-    }
     class env_freecad_install["freecad-install"] {
         version: string
         platform: PlatformName = macos-arm64|macos-x86_64|linux-x86_64|linux-aarch64|windows-x86_64
@@ -258,7 +252,13 @@ classDiagram
         version?: string
         version_status?: ListedStatus = supported|deprecated|removed|unlisted
         modules?: boolean by key
-        findings: doctor-finding[]
+        findings: DoctorFinding[]
+    }
+    class env_freecad_probe__DoctorFinding["DoctorFinding"] {
+        code: string
+        severity: enum error|warning|info
+        message: string
+        action?: string
     }
     class env_freecad_versions["freecad-versions"] {
         versions: FreecadVersion[1..*]
@@ -275,7 +275,7 @@ classDiagram
         url: string
         sha256: ArchiveSha256
     }
-    env_freecad_probe --> "0..*" env_doctor_finding : findings
+    env_freecad_probe "1" *-- "0..*" env_freecad_probe__DoctorFinding : findings
     env_freecad_versions__FreecadVersion "1" *-- "1..*" env_freecad_versions__FreecadPlatform : platforms
     env_freecad_versions "1" *-- "1..*" env_freecad_versions__FreecadVersion : versions
 ```
