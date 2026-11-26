@@ -14,7 +14,9 @@ from pathlib import Path
 import pytest
 from benchhand_contracts import validate
 from benchhand_contracts.models.env.freecad_probe_schema import ListedStatus, LookupSource, ProbeVerdict
+from benchhand_contracts.models.env.freecad_versions_schema import PlatformName
 from benchhand_core.freecad.host import Host
+from benchhand_core.freecad.install import install_directory
 from benchhand_core.freecad.probe import find_freecadcmd, probe_freecad
 from benchhand_core.freecad.versions import load_versions
 
@@ -339,9 +341,40 @@ def test_the_lookup_order_is_the_variable_then_the_managed_install_then_path_the
     assert (found.path, found.source) == (managed, LookupSource.managed)
 
 
+def test_a_managed_install_whose_freecadcmd_links_outside_it_is_not_chosen_over_path(tmp_path: Path) -> None:
+    on_path = make_fake_freecad(tmp_path / "path")
+    host = make_host(tmp_path, None, PATH=str(on_path.parent))
+    managed = _managed_install(tmp_path, host)
+    outside = make_fake_freecad(tmp_path / "outside")
+    managed.unlink()
+    managed.symlink_to(outside)
+
+    found = find_freecadcmd(host)
+
+    assert found is not None
+    assert (found.path, found.source) == (on_path, LookupSource.path)
+
+
+def test_managed_installs_in_a_cache_others_can_write_are_skipped_and_reported(
+    tmp_path: Path, versions
+) -> None:
+    on_path = make_fake_freecad(tmp_path / "path")
+    host = make_host(tmp_path, None, PATH=str(on_path.parent))
+    _managed_install(tmp_path, host)
+    (host.cache_dir / "freecad").chmod(0o777)
+
+    report = probe_freecad(host, versions)
+
+    assert report.found_via is LookupSource.path
+    assert report.verdict is ProbeVerdict.supported
+    assert codes(report) == ["freecad.ok", "freecad.cache_unsafe"]
+    assert report.findings[1].severity.value == "warning"
+    assert "writable by group or others" in report.findings[1].message
+
+
 def _managed_install(tmp_path: Path, host: Host) -> Path:
     """A finished managed install in the host's cache directory, written the way the installer writes it."""
-    directory = host.cache_dir / "freecad" / "installs" / "1.1.4-linux-x86_64"
+    directory = install_directory(host, "1.1.4", PlatformName.linux_x86_64)
     command = make_fake_freecad(directory)
     (directory / "install.json").write_text(
         json.dumps(

@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import shutil
+import stat
 import subprocess
 import tempfile
 import urllib.error
@@ -99,35 +100,102 @@ def resolve_offer(
     )
 
 
+def installs_root(host: Host) -> Path:
+    return host.cache_dir / "freecad" / "installs"
+
+
+def staging_root(host: Host) -> Path:
+    return host.cache_dir / "freecad" / "staging"
+
+
 def install_directory(host: Host, version: str, platform: PlatformName) -> Path:
-    return host.cache_dir / "freecad" / "installs" / f"{version}-{platform.value}"
+    return installs_root(host) / f"{version}-{platform.value}"
+
+
+class UnsafeCacheError(InstallError):
+    """The cache directory could be changed by someone else, so what is in it can't be trusted to run."""
+
+
+def cache_problem(host: Host) -> str | None:
+    """Why the directories that hold managed installs can't be trusted, or None. The installs are
+    executables benchhand runs, so on POSIX the cache directory and its freecad directory must be the
+    user's own and not writable by group or others. Where the directories don't exist yet there is nothing
+    to distrust. Windows has no such mode bits; its per-user LOCALAPPDATA is the protection."""
+    if os.name != "posix":
+        return None
+    for directory in (host.cache_dir, host.cache_dir / "freecad"):
+        try:
+            info = directory.stat()
+        except FileNotFoundError:
+            continue
+        except OSError as error:
+            return f"{directory} can't be read: {error}"
+        if not stat.S_ISDIR(info.st_mode):
+            return f"{directory} is not a directory"
+        if info.st_uid != os.getuid():
+            return f"{directory} is owned by another user"
+        if info.st_mode & 0o022:
+            return f"{directory} is writable by group or others (mode {stat.S_IMODE(info.st_mode):04o})"
+    return None
+
+
+def _private_cache(host: Host) -> None:
+    """Create the directories for an install, private to the user, and refuse a cache that isn't."""
+    for directory in (host.cache_dir, host.cache_dir / "freecad"):
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        problem = cache_problem(host)
+        if problem is not None:
+            raise UnsafeCacheError(
+                f"{problem}. Run `chmod go-w` on it, or point BENCHHAND_CACHE_DIR elsewhere."
+            )
 
 
 def installed_freecads(host: Host) -> list[ManagedInstall]:
     """The managed installs that finished, newest version first. A directory without a valid install
-    record is an install that was interrupted or damaged, and isn't listed."""
-    root = host.cache_dir / "freecad" / "installs"
-    found = [install for path in sorted(root.glob("*")) if (install := _read_install(path)) is not None]
+    record, or whose FreeCADCmd leaves the directory, is an install that was interrupted or damaged, and
+    isn't listed. Nothing is listed from an unsafe cache directory."""
+    root = installs_root(host)
+    if cache_problem(host) is not None:
+        return []
+    found = [install for path in sorted(root.glob("*")) if (install := _read_install(path, root)) is not None]
     return sorted(found, key=lambda install: version_key(install.record.version), reverse=True)
 
 
-def _read_install(directory: Path) -> ManagedInstall | None:
+def _read_install(directory: Path, root: Path) -> ManagedInstall | None:
+    if not _inside(directory, root):
+        return None
     try:
         data = json.loads((directory / RECORD_NAME).read_text(encoding="utf-8"))
         validate(INSTALL_SCHEMA_ID, data)
     except (OSError, ValueError):
         return None
     install = ManagedInstall(FreecadInstall.model_validate(data), directory)
-    return install if install.freecadcmd.is_file() else None
+    ok = _inside(directory / RECORD_NAME, directory) and verified_freecadcmd(install) is not None
+    return install if ok else None
+
+
+def _inside(path: Path, root: Path) -> bool:
+    """Whether ``path`` exists and, with every symbolic link followed, is within ``root``."""
+    try:
+        return path.resolve(strict=True).is_relative_to(root.resolve(strict=True))
+    except OSError:
+        return False
+
+
+def verified_freecadcmd(install: ManagedInstall) -> Path | None:
+    """The install's FreeCADCmd, if it is a file that stays inside the install directory once every symbolic
+    link is followed. It is returned unresolved: FreeCAD finds its resources from the path it was started by."""
+    command = install.freecadcmd
+    return command if _inside(command, install.directory) and command.is_file() else None
 
 
 def install_freecad(offer: Offer, host: Host, progress: Progress | None = None) -> ManagedInstall:
     """Download, check, unpack and record ``offer`` under the cache directory, replacing an earlier install
     of the same version. Raises :class:`InstallError`; a failed install leaves no install directory."""
     final = install_directory(host, offer.version.version, offer.asset.name)
-    staging_root = host.cache_dir / "freecad" / "staging"
-    staging_root.mkdir(parents=True, exist_ok=True)
-    staging = Path(tempfile.mkdtemp(dir=staging_root, prefix=f"{final.name}-"))
+    _private_cache(host)
+    staging_root(host).mkdir(mode=0o700, exist_ok=True)
+    staging = Path(tempfile.mkdtemp(dir=staging_root(host), prefix=f"{final.name}-"))
     try:
         archive = staging / _archive_name(offer.asset.url)
         download(offer.asset.url, archive, offer.asset.sha256, progress)
@@ -136,13 +204,17 @@ def install_freecad(offer: Offer, host: Host, progress: Progress | None = None) 
         unpack(archive, offer.asset.kind, unpacked)
         archive.unlink()
         record = _write_record(offer, unpacked)
-        final.parent.mkdir(parents=True, exist_ok=True)
+        final.parent.mkdir(mode=0o700, exist_ok=True)
         if final.exists():
             shutil.rmtree(final)
         os.replace(unpacked, final)
     finally:
         shutil.rmtree(staging, ignore_errors=True)
-    return ManagedInstall(record, final)
+    install = ManagedInstall(record, final)
+    if _read_install(final, final.parent) is None:  # a link that pointed into staging now points nowhere
+        shutil.rmtree(final, ignore_errors=True)
+        raise InstallError(f"the install at {final} failed its own check after it was moved into place")
+    return install
 
 
 def download(url: str, destination: Path, sha256: str, progress: Progress | None = None) -> None:
@@ -281,7 +353,12 @@ _UNPACKERS: dict[ArchiveKind, Callable[[Path, Path], None]] = {
 
 def locate_freecadcmd(root: Path) -> Path | None:
     """The FreeCADCmd of an unpacked install: a file called freecadcmd, in a directory called bin, nearest
-    the top. That is Contents/Resources/bin in an app bundle, usr/bin in an AppImage, bin on Windows."""
+    the top, that stays inside ``root`` once its symbolic links are followed. That is Contents/Resources/bin
+    in an app bundle, usr/bin in an AppImage, bin on Windows."""
+    return next(iter(_freecadcmd_candidates(root, contained=True)), None)
+
+
+def _freecadcmd_candidates(root: Path, contained: bool) -> list[Path]:
     names = {"freecadcmd", "freecadcmd.exe"}
     found = [
         Path(directory) / name
@@ -290,15 +367,21 @@ def locate_freecadcmd(root: Path) -> Path | None:
         for name in files
         if name.lower() in names
     ]
-    return min(found, key=lambda path: len(path.parts), default=None)
+    found.sort(key=lambda path: len(path.parts))
+    return [path for path in found if not contained or (_inside(path, root) and path.is_file())]
 
 
 def _write_record(offer: Offer, unpacked: Path) -> FreecadInstall:
     freecadcmd = locate_freecadcmd(unpacked)
     if freecadcmd is None:
+        escaping = bool(_freecadcmd_candidates(unpacked, contained=False))
         raise InstallError(
-            f"{_archive_name(offer.asset.url)} unpacked, but holds no bin/freecadcmd; "
-            "its layout is not one benchhand knows"
+            f"{_archive_name(offer.asset.url)} unpacked, but "
+            + (
+                "its freecadcmd is a link that leaves the install directory"
+                if escaping
+                else "holds no bin/freecadcmd; its layout is not one benchhand knows"
+            )
         )
     data = {
         "version": offer.version.version,

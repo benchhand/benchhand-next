@@ -19,6 +19,7 @@ VERSION_REMOVED = "freecad.version_removed"
 VERSION_UNSUPPORTED = "freecad.version_unsupported"
 VERSION_UNSUPPORTED_ALLOWED = "freecad.version_unsupported_allowed"
 MODULE_MISSING = "freecad.module_missing"
+CACHE_UNSAFE = "freecad.cache_unsafe"
 
 
 def _supported(versions: BenchhandFreecadVersionsToml) -> str:
@@ -114,4 +115,14 @@ def deprecated(version: str, executable: str, versions: BenchhandFreecadVersions
         severity=Severity.warning,
         message=f"FreeCAD {version} at {executable} still works but is deprecated (supported: {_supported(versions)}).",
         action=install_action(versions),
+    )
+
+
+def cache_unsafe(problem: str) -> DoctorFinding:
+    """The managed installs can't be used: anyone who can write to their directory could swap the executable."""
+    return DoctorFinding(
+        code=CACHE_UNSAFE,
+        severity=Severity.warning,
+        message=f"benchhand's managed FreeCAD installs were skipped: {problem}.",
+        action="Make the directory private to you (`chmod go-w`), or point BENCHHAND_CACHE_DIR at one that is.",
     )

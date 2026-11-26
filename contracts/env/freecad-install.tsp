@@ -23,9 +23,10 @@ model FreecadInstall {
   /** The sha256 the downloaded file had before it was unpacked */
   sha256: FreecadVersions.ArchiveSha256;
 
-  /** FreeCADCmd inside the install directory, relative to it, with / separators */
+  /** FreeCADCmd inside the install directory, relative to it, with / separators. It names no drive and no .. component, so it can't leave the directory. */
   @minLength(1)
-  @pattern("^[^/\\\\][^\\\\]*$")
+  @pattern("^[^/\\\\:][^\\\\:]*$")
+  @extension("not", #{ pattern: "(^|/)\\.\\.(/|$)" })
   freecadcmd: string;
 
   installed_at: Jobs.Job.Timestamp;

@@ -18,7 +18,7 @@ Type: object
 | `kind` | [`ArchiveKind`](freecad-versions.md#archivekind) | yes |  |
 | `url` | string | yes | Where the file was downloaded from |
 | `sha256` | [`ArchiveSha256`](freecad-versions.md#archivesha256) | yes | The sha256 the downloaded file had before it was unpacked |
-| `freecadcmd` | string | yes | FreeCADCmd inside the install directory, relative to it, with / separators `minLength: 1`, `pattern: "^[^/\\\\][^\\\\]*$"` |
+| `freecadcmd` | string | yes | FreeCADCmd inside the install directory, relative to it, with / separators. It names no drive and no .. component, so it can't leave the directory. `minLength: 1`, `pattern: "^[^/\\\\:][^\\\\:]*$"`, `not: {"pattern": "(^\|/)\\.\\.(/\|$)"}` |
 | `installed_at` | [`Timestamp`](../jobs/job.md#timestamp) | yes |  |
 
 No other properties are allowed.

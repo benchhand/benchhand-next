@@ -29,9 +29,9 @@ class BenchhandManagedFreecadInstallRecord(ContractModel):
     """
     The sha256 the downloaded file had before it was unpacked
     """
-    freecadcmd: Annotated[str, Field(min_length=1, pattern="^[^/\\\\][^\\\\]*$")]
+    freecadcmd: Annotated[str, Field(min_length=1, pattern="^[^/\\\\:][^\\\\:]*$")]
     """
-    FreeCADCmd inside the install directory, relative to it, with / separators
+    FreeCADCmd inside the install directory, relative to it, with / separators. It names no drive and no .. component, so it can't leave the directory.
     """
     installed_at: AwareDatetime
     """

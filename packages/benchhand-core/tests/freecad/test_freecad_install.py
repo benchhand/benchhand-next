@@ -8,7 +8,10 @@ from __future__ import annotations
 import functools
 import hashlib
 import http.server
+import json
+import os
 import shutil
+import stat
 import subprocess
 import sys
 import threading
@@ -18,6 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+from benchhand_contracts import ContractViolation, validate
 from benchhand_contracts.models.env.freecad_versions_schema import (
     ArchiveKind,
     FreecadPlatform,
@@ -28,10 +32,13 @@ from benchhand_core.freecad.install import (
     InstallError,
     NotOfferedError,
     Offer,
+    UnsafeCacheError,
+    cache_problem,
     install_directory,
     install_freecad,
     installed_freecads,
     resolve_offer,
+    staging_root,
 )
 from benchhand_core.freecad.versions import load_versions
 
@@ -317,3 +324,158 @@ def test_a_7z_is_unpacked(served: Served, host: Host, tmp_path: Path) -> None:
     install = install_freecad(offer, host)
 
     assert install.freecadcmd.read_text() == "exe"
+
+
+# The managed executable stays inside the install, and the cache is the user's own.
+
+INSTALL_SCHEMA_ID = "https://benchhand.github.io/benchhand/contracts/env/freecad-install.schema.json"
+RECORD = {
+    "version": "9.9.9",
+    "platform": "linux-x86_64",
+    "kind": "zip",
+    "url": "https://example.com/9.9.9.zip",
+    "sha256": "ab" * 32,
+    "freecadcmd": "bin/freecadcmd",
+    "installed_at": "2026-11-30T09:12:44+00:00",
+}
+
+
+def _installed(served: Served, host: Host):
+    name = served.fake_zip({"bin/FreeCADCmd.exe": "x"})
+    return install_freecad(served.offer(name, "zip", "windows-x86_64"), host)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "../outside/freecadcmd",
+        "bin/../../outside",
+        "..",
+        "/usr/bin/freecadcmd",
+        "C:/FreeCAD/bin/freecadcmd",
+        "\\x",
+        "a\\b",
+    ],
+)
+def test_the_install_record_refuses_a_path_that_could_leave_the_install(path: str) -> None:
+    with pytest.raises(ContractViolation):
+        validate(INSTALL_SCHEMA_ID, {**RECORD, "freecadcmd": path})
+    validate(INSTALL_SCHEMA_ID, {**RECORD, "freecadcmd": "FreeCAD.app/Contents/Resources/bin/freecadcmd"})
+
+
+@posix_only
+def test_a_freecadcmd_that_links_outside_the_install_is_not_recorded(
+    served: Served, host: Host, tmp_path: Path
+) -> None:
+    name = "FreeCAD_9.9.9-Linux-x86_64.AppImage"
+    outside = tmp_path / "outside-tool"
+    outside.write_text("#!/bin/sh\n")
+    (served.directory / name).write_text(
+        f'#!/bin/sh\nmkdir -p squashfs-root/usr/bin\nln -s "{outside}" squashfs-root/usr/bin/freecadcmd\n'
+    )
+    offer = served.offer(name, "appimage")
+
+    with pytest.raises(InstallError, match="link that leaves the install directory"):
+        install_freecad(offer, host)
+
+    assert installed_freecads(host) == []
+    assert not install_directory(host, "9.9.9", offer.asset.name).exists()
+    assert list(staging_root(host).iterdir()) == []
+
+
+@posix_only
+def test_a_contained_freecadcmd_is_chosen_when_a_nearer_one_links_outside(
+    served: Served, host: Host, tmp_path: Path
+) -> None:
+    name = "FreeCAD_9.9.9-Linux-x86_64.AppImage"
+    outside = tmp_path / "outside-tool"
+    outside.write_text("#!/bin/sh\n")
+    (served.directory / name).write_text(
+        "#!/bin/sh\nmkdir -p squashfs-root/usr/bin squashfs-root/opt/app/bin\n"
+        f'ln -s "{outside}" squashfs-root/usr/bin/freecadcmd\n'
+        "echo real > squashfs-root/opt/app/bin/freecadcmd\n"
+    )
+    install = install_freecad(served.offer(name, "appimage"), host)
+    assert install.record.freecadcmd == "squashfs-root/opt/app/bin/freecadcmd"
+
+
+@posix_only
+def test_a_link_inside_the_install_is_allowed_and_one_that_escapes_later_is_not_listed(
+    served: Served, host: Host, tmp_path: Path
+) -> None:
+    install = _installed(served, host)
+    inside = install.directory / "bin" / "real"
+    inside.write_text("x")
+    install.freecadcmd.unlink()
+    install.freecadcmd.symlink_to(inside)
+    assert [i.directory for i in installed_freecads(host)] == [install.directory]
+
+    outside = tmp_path / "outside-tool"
+    outside.write_text("x")
+    install.freecadcmd.unlink()
+    install.freecadcmd.symlink_to(outside)
+    assert installed_freecads(host) == []
+
+
+@posix_only
+def test_an_install_directory_that_is_a_link_out_of_the_cache_is_not_listed(
+    served: Served, host: Host, tmp_path: Path
+) -> None:
+    install = _installed(served, host)
+    elsewhere = tmp_path / "elsewhere"
+    install.directory.rename(elsewhere)
+    install.directory.symlink_to(elsewhere)
+    assert installed_freecads(host) == []
+
+
+@pytest.mark.parametrize("path", ["../../escape", "/bin/sh"])
+def test_an_install_record_naming_a_path_outside_the_install_is_not_listed(
+    served: Served, host: Host, path: str
+) -> None:
+    install = _installed(served, host)
+    record = json.loads((install.directory / "install.json").read_text())
+    (install.directory / "install.json").write_text(json.dumps({**record, "freecadcmd": path}))
+    assert installed_freecads(host) == []
+
+
+@posix_only
+def test_a_cache_directory_other_users_can_write_is_refused_and_nothing_is_downloaded(
+    served: Served, host: Host
+) -> None:
+    name = served.fake_zip({"bin/FreeCADCmd.exe": "x"})
+    host.cache_dir.mkdir(mode=0o700)
+    host.cache_dir.chmod(0o777)
+
+    with pytest.raises(UnsafeCacheError, match="writable by group or others"):
+        install_freecad(served.offer(name, "zip", "windows-x86_64"), host)
+
+    assert not (host.cache_dir / "freecad").exists()
+
+
+@posix_only
+def test_an_install_in_a_cache_that_became_group_writable_is_not_listed(served: Served, host: Host) -> None:
+    _installed(served, host)
+    assert len(installed_freecads(host)) == 1
+    (host.cache_dir / "freecad").chmod(0o770)
+    assert installed_freecads(host) == []
+    assert "group or others" in (cache_problem(host) or "")
+
+
+@posix_only
+def test_a_cache_directory_owned_by_someone_else_is_refused(
+    served: Served, host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    name = served.fake_zip({"bin/FreeCADCmd.exe": "x"})
+    host.cache_dir.mkdir(mode=0o700)
+    owner = host.cache_dir.stat().st_uid
+    monkeypatch.setattr(os, "getuid", lambda: owner + 1)
+
+    with pytest.raises(UnsafeCacheError, match="owned by another user"):
+        install_freecad(served.offer(name, "zip", "windows-x86_64"), host)
+
+
+@posix_only
+def test_the_directories_an_install_creates_are_private(served: Served, host: Host) -> None:
+    _installed(served, host)
+    for directory in (host.cache_dir, host.cache_dir / "freecad"):
+        assert stat.S_IMODE(directory.stat().st_mode) & 0o077 == 0

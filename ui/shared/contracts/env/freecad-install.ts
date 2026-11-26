@@ -23,7 +23,7 @@ export interface BenchhandManagedFreeCADInstallRecord {
    */
   sha256: string;
   /**
-   * FreeCADCmd inside the install directory, relative to it, with / separators
+   * FreeCADCmd inside the install directory, relative to it, with / separators. It names no drive and no .. component, so it can't leave the directory.
    */
   freecadcmd: string;
   /**

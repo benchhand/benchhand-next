@@ -34,7 +34,7 @@ from benchhand_contracts.models.env.freecad_versions_schema import (
 
 from . import findings
 from .host import Host
-from .install import installed_freecads
+from .install import cache_problem, installed_freecads, verified_freecadcmd
 from .versions import bundled_versions, find_version
 
 REQUIRED_MODULES = ("Part", "Import", "TechDraw")
@@ -91,7 +91,9 @@ def find_freecadcmd(host: Host) -> Candidate | None:
 
 
 def _managed(host: Host) -> Path | None:
-    return next((install.freecadcmd for install in installed_freecads(host)), None)
+    """The newest managed install whose FreeCADCmd is still inside its install directory. The check is made
+    again here, as this is the executable that gets chosen ahead of PATH."""
+    return next((command for i in installed_freecads(host) if (command := verified_freecadcmd(i))), None)
 
 
 def _on_path(host: Host) -> Path | None:
@@ -200,6 +202,16 @@ def probe_freecad(
     the verdict ``unknown`` and a warning instead of ``unsupported`` and an error (ADR-0005). It doesn't
     forgive a FreeCAD that is absent, or one that lacks a module."""
     versions = versions or bundled_versions()
+    report = _probe(host, versions, allow_unsupported, timeout)
+    problem = cache_problem(host)
+    if problem is not None:
+        report.findings.append(findings.cache_unsafe(problem))
+    return report
+
+
+def _probe(
+    host: Host, versions: BenchhandFreecadVersionsToml, allow_unsupported: bool, timeout: float
+) -> FreecadProbeReport:
     candidate = find_freecadcmd(host)
     if candidate is None:
         return _absent(
