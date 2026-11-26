@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/env/freecad-install.schema.json",
+  "title": "benchhand managed FreeCAD install record",
+  "description": "What the managed download installed (ADR-0005), kept as install.json in the install directory under benchhand's cache directory. It is written last, so a directory without it is an install that didn't finish.",
+  "x-version": "1.0.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "platform",
+    "kind",
+    "url",
+    "sha256",
+    "freecadcmd",
+    "installed_at"
+  ],
+  "properties": {
+    "version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "platform": {
+      "$ref": "freecad-versions.schema.json#/$defs/PlatformName"
+    },
+    "kind": {
+      "$ref": "freecad-versions.schema.json#/$defs/ArchiveKind"
+    },
+    "url": {
+      "description": "Where the file was downloaded from",
+      "type": "string"
+    },
+    "sha256": {
+      "description": "The sha256 the downloaded file had before it was unpacked",
+      "$ref": "freecad-versions.schema.json#/$defs/ArchiveSha256"
+    },
+    "freecadcmd": {
+      "description": "FreeCADCmd inside the install directory, relative to it, with / separators",
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[^/\\\\][^\\\\]*$"
+    },
+    "installed_at": {
+      "$ref": "../jobs/job.schema.json#/$defs/Timestamp"
+    }
+  },
+  "examples": [
+    {
+      "version": "1.1.4",
+      "platform": "macos-arm64",
+      "kind": "dmg",
+      "url": "https://github.com/FreeCAD/FreeCAD/releases/download/1.1.4/FreeCAD_1.1.4-macOS-arm64-py311.dmg",
+      "sha256": "071343b4abb70492b75c973f41eaf1d2528f9b9c7ea018d22a4f46ae14d27ac0",
+      "freecadcmd": "FreeCAD.app/Contents/Resources/bin/freecadcmd",
+      "installed_at": "2026-11-30T09:12:44+00:00"
+    }
+  ]
+}

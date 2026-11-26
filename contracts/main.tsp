@@ -32,6 +32,10 @@
 //   pydantic's Rust regex engine read alike.
 
 import "./common/finding.tsp";
+import "./env/doctor-finding.tsp";
+import "./env/freecad-install.tsp";
+import "./env/freecad-probe.tsp";
+import "./env/freecad-versions.tsp";
 import "./jobs/job.tsp";
 import "./provider/manifest.tsp";
 import "./provider/protocol.tsp";

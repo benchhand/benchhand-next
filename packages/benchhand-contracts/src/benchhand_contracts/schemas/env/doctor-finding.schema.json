@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/env/doctor-finding.schema.json",
+  "title": "benchhand environment finding",
+  "description": "One result of an environment check, in the shape env.doctor reports (plan section 8): a stable code, a severity and the fix. Unlike a record finding it is about the machine, not a file of the project. error blocks what needs the tool; warning and info never do.",
+  "x-version": "1.0.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "code",
+    "severity",
+    "message"
+  ],
+  "properties": {
+    "code": {
+      "description": "Stable, and names the check, such as freecad.module_missing",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_]+)+$"
+    },
+    "severity": {
+      "enum": [
+        "error",
+        "warning",
+        "info"
+      ]
+    },
+    "message": {
+      "type": "string",
+      "minLength": 1
+    },
+    "action": {
+      "description": "What fixes it",
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "examples": [
+    {
+      "code": "freecad.module_missing",
+      "severity": "error",
+      "message": "FreeCAD 1.1.4 at /opt/freecad/bin/freecadcmd can't import TechDraw: No module named 'TechDraw'",
+      "action": "Install the complete FreeCAD bundle, or run `benchhand setup` to install a supported version."
+    }
+  ]
+}

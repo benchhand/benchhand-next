@@ -230,6 +230,55 @@ classDiagram
     }
 ```
 
+## `env`
+
+6 classes, from `env/doctor-finding`, `env/freecad-install`, `env/freecad-probe`, `env/freecad-versions`.
+
+```mermaid
+classDiagram
+    class env_doctor_finding["doctor-finding"] {
+        code: string
+        severity: enum error|warning|info
+        message: string
+        action?: string
+    }
+    class env_freecad_install["freecad-install"] {
+        version: string
+        platform: PlatformName = macos-arm64|macos-x86_64|linux-x86_64|linux-aarch64|windows-x86_64
+        kind: ArchiveKind = appimage|dmg|7z|zip
+        url: string
+        sha256: ArchiveSha256
+        freecadcmd: string
+        installed_at: Timestamp
+    }
+    class env_freecad_probe["freecad-probe"] {
+        verdict: ProbeVerdict = supported|deprecated|unsupported|absent|unknown
+        executable?: string
+        found_via?: LookupSource = environment|managed|path|macos-app|home-link|program-files
+        version?: string
+        modules?: boolean by key
+        findings: doctor-finding[]
+    }
+    class env_freecad_versions["freecad-versions"] {
+        versions: FreecadVersion[1..*]
+    }
+    class env_freecad_versions__FreecadVersion["FreecadVersion"] {
+        version: string
+        status: VersionStatus = supported|deprecated|removed
+        release_url: string
+        platforms: FreecadPlatform[1..*]
+    }
+    class env_freecad_versions__FreecadPlatform["FreecadPlatform"] {
+        name: PlatformName = macos-arm64|macos-x86_64|linux-x86_64|linux-aarch64|windows-x86_64
+        kind: ArchiveKind = appimage|dmg|7z|zip
+        url: string
+        sha256: ArchiveSha256
+    }
+    env_freecad_probe --> "0..*" env_doctor_finding : findings
+    env_freecad_versions__FreecadVersion "1" *-- "1..*" env_freecad_versions__FreecadPlatform : platforms
+    env_freecad_versions "1" *-- "1..*" env_freecad_versions__FreecadVersion : versions
+```
+
 ## `jobs`
 
 5 classes, from `jobs/job`.

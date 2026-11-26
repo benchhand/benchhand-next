@@ -1,0 +1,40 @@
+# The FreeCAD versions benchhand knows (ADR-0005); the shape is contracts/env/freecad-versions.tsp.
+#
+# Each sha256 is the one FreeCAD publishes in the release's `<asset>-SHA256.txt` file, and each equals the
+# digest GitHub computes for the asset (`gh release view <tag> -R FreeCAD/FreeCAD --json assets`). Adding a
+# version is a release task: qualify it in CI, add an entry with those checksums, and ship.
+
+[[versions]]
+version = "1.1.4"
+status = "supported"
+release_url = "https://github.com/FreeCAD/FreeCAD/releases/tag/1.1.4"
+
+[[versions.platforms]]
+name = "macos-arm64"
+kind = "dmg"
+url = "https://github.com/FreeCAD/FreeCAD/releases/download/1.1.4/FreeCAD_1.1.4-macOS-arm64-py311.dmg"
+sha256 = "071343b4abb70492b75c973f41eaf1d2528f9b9c7ea018d22a4f46ae14d27ac0"
+
+[[versions.platforms]]
+name = "macos-x86_64"
+kind = "dmg"
+url = "https://github.com/FreeCAD/FreeCAD/releases/download/1.1.4/FreeCAD_1.1.4-macOS-x86_64-py311.dmg"
+sha256 = "e173d0dcf47a5166b59cbb33adccf54cd751eb9ceaa2c86486230d0d079648c1"
+
+[[versions.platforms]]
+name = "linux-x86_64"
+kind = "appimage"
+url = "https://github.com/FreeCAD/FreeCAD/releases/download/1.1.4/FreeCAD_1.1.4-Linux-x86_64-py311.AppImage"
+sha256 = "f6dc6ba676e5ac96a565ebc8d657232f94c6158e85b4352141bd1a46f6b43434"
+
+[[versions.platforms]]
+name = "linux-aarch64"
+kind = "appimage"
+url = "https://github.com/FreeCAD/FreeCAD/releases/download/1.1.4/FreeCAD_1.1.4-Linux-aarch64-py311.AppImage"
+sha256 = "675d1a4295b2183e0e1d816a4b5557dcb63aeced4e60aaa28d6c3686f4c71dc9"
+
+[[versions.platforms]]
+name = "windows-x86_64"
+kind = "7z"
+url = "https://github.com/FreeCAD/FreeCAD/releases/download/1.1.4/FreeCAD_1.1.4-Windows-x86_64-py311.7z"
+sha256 = "4828741fc91ee37fafcdb97a1abacb18b04ba451ac4372d9ff7a7349b36f4d6d"

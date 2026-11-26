@@ -1,0 +1,97 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/env/freecad-probe.schema.json",
+  "title": "benchhand FreeCAD probe report",
+  "description": "The result of the FreeCAD compatibility probe (ADR-0005): the FreeCAD found on the host, run headless, and judged against freecad-versions.toml. verdict is about the version alone; a module the probe could not import is an error among the findings.",
+  "x-version": "1.0.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "verdict",
+    "findings"
+  ],
+  "properties": {
+    "verdict": {
+      "$ref": "#/$defs/ProbeVerdict"
+    },
+    "executable": {
+      "description": "The FreeCADCmd that was run; absent when none was found",
+      "type": "string"
+    },
+    "found_via": {
+      "$ref": "#/$defs/LookupSource"
+    },
+    "version": {
+      "description": "The version FreeCADCmd reported; absent when it could not be run or did not report one",
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "modules": {
+      "description": "Whether each module benchhand needs imported, by name; absent when FreeCADCmd could not be run",
+      "type": "object",
+      "additionalProperties": {
+        "type": "boolean"
+      }
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "$ref": "doctor-finding.schema.json"
+      }
+    }
+  },
+  "examples": [
+    {
+      "verdict": "supported",
+      "executable": "/Applications/FreeCAD.app/Contents/Resources/bin/freecadcmd",
+      "found_via": "macos-app",
+      "version": "1.1.4",
+      "modules": {
+        "Part": true,
+        "Import": true,
+        "TechDraw": true
+      },
+      "findings": [
+        {
+          "code": "freecad.ok",
+          "severity": "info",
+          "message": "FreeCAD 1.1.4 at /Applications/FreeCAD.app/Contents/Resources/bin/freecadcmd is supported."
+        }
+      ]
+    },
+    {
+      "verdict": "absent",
+      "findings": [
+        {
+          "code": "freecad.absent",
+          "severity": "error",
+          "message": "No FreeCAD was found: FREECADCMD is not set, and neither the managed install, PATH nor the standard install places have one.",
+          "action": "Run `benchhand setup` to install a supported FreeCAD (1.1.4), or set FREECADCMD."
+        }
+      ]
+    }
+  ],
+  "$defs": {
+    "ProbeVerdict": {
+      "description": "supported: on the list as supported. deprecated: on the list as deprecated. unsupported: not on the list, listed as removed, or its version could not be read. absent: no FreeCAD was found. unknown: unsupported, but --allow-unsupported asked to go on, so no check that depends on FreeCAD may pass.",
+      "enum": [
+        "supported",
+        "deprecated",
+        "unsupported",
+        "absent",
+        "unknown"
+      ]
+    },
+    "LookupSource": {
+      "description": "Which place of the lookup order found it: the FREECADCMD variable, benchhand's managed install, PATH, the macOS app bundle, ~/.local/bin or the Windows Program Files.",
+      "enum": [
+        "environment",
+        "managed",
+        "path",
+        "macos-app",
+        "home-link",
+        "program-files"
+      ]
+    }
+  }
+}
