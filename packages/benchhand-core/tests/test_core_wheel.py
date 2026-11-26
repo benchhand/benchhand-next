@@ -1,4 +1,4 @@
-"""The built benchhand-core wheel runs a job when installed outside this checkout."""
+"""The built benchhand-core wheel runs a job, and ships the FreeCAD data, when installed outside this checkout."""
 
 from __future__ import annotations
 
@@ -17,12 +17,16 @@ UV = shutil.which("uv")
 SMOKE_SCRIPT = """
 import sys
 import time
+from importlib import resources
 from pathlib import Path
 
 import benchhand_core
+from benchhand_core.freecad.versions import bundled_versions
 from benchhand_core.jobs import JobService, JobSpec
 
 assert not benchhand_core.__file__.startswith(sys.argv[1]), benchhand_core.__file__
+assert bundled_versions().versions, "freecad-versions.toml did not ship"
+assert (resources.files("benchhand_core.freecad") / "in_freecad.py").is_file(), "the probe script did not ship"
 with JobService(Path(sys.argv[2])) as service:
     job_id = service.start(JobSpec("smoke/run", [sys.executable, "-c", "pass"])).job_id
     deadline = time.monotonic() + 60
