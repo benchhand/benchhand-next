@@ -124,8 +124,7 @@ def _read_install(directory: Path) -> ManagedInstall | None:
 def install_freecad(offer: Offer, host: Host, progress: Progress | None = None) -> ManagedInstall:
     """Download, check, unpack and record ``offer`` under the cache directory, replacing an earlier install
     of the same version. Raises :class:`InstallError`; a failed install leaves no install directory."""
-    platform = asset_platform(offer)
-    final = install_directory(host, offer.version.version, platform)
+    final = install_directory(host, offer.version.version, offer.asset.name)
     staging_root = host.cache_dir / "freecad" / "staging"
     staging_root.mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(dir=staging_root, prefix=f"{final.name}-"))
@@ -144,10 +143,6 @@ def install_freecad(offer: Offer, host: Host, progress: Progress | None = None) 
     finally:
         shutil.rmtree(staging, ignore_errors=True)
     return ManagedInstall(record, final)
-
-
-def asset_platform(offer: Offer) -> PlatformName:
-    return offer.asset.name
 
 
 def download(url: str, destination: Path, sha256: str, progress: Progress | None = None) -> None:
