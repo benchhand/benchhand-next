@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Iterable
-from typing import Any, BinaryIO
+from typing import IO, Any
 
 MAX_SAFE_INT = 2**53 - 1
 MAX_DEPTH = 64
@@ -26,7 +26,7 @@ class ParseError(Exception):
     """The body isn't valid JSON. The stream stays usable."""
 
 
-def _read_line(stream: BinaryIO) -> bytes | None:
+def _read_line(stream: IO[bytes]) -> bytes | None:
     line = stream.readline(MAX_HEADER_LINE + 3)
     if not line:
         return None
@@ -51,7 +51,7 @@ def _parse_length(value: bytes) -> int:
     return int(value)
 
 
-def _read_headers(stream: BinaryIO) -> int | None:
+def _read_headers(stream: IO[bytes]) -> int | None:
     """The Content-Length of the next frame, or None at a clean end of stream."""
     length: int | None = None
     lines = 0
@@ -78,7 +78,7 @@ def _read_headers(stream: BinaryIO) -> int | None:
     return length
 
 
-def read_frame(stream: BinaryIO, limit: Callable[[], int]) -> bytes | None:
+def read_frame(stream: IO[bytes], limit: Callable[[], int]) -> bytes | None:
     """Read one body, or return None at a clean end of stream.
 
     ``limit`` is called after the headers, so a limit negotiated while the reader waited applies. A body

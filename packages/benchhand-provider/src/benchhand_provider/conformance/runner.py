@@ -1,0 +1,125 @@
+"""Run the conformance cases against one provider command and report the outcome."""
+
+from __future__ import annotations
+
+import json
+import tempfile
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from benchhand_contracts import violations
+
+from .. import contract
+from .cases import CASES, Kit
+from .session import CaseFailure, CaseSkip, SuiteError, Timers, provider_environment
+
+EXIT_PASSED = 0
+EXIT_FAILED = 1
+EXIT_INCOMPLETE = 2
+
+
+@dataclass(frozen=True)
+class CaseResult:
+    name: str
+    summary: str
+    status: str  # "pass", "fail" or "skip"
+    detail: str = ""
+
+
+@dataclass
+class Report:
+    results: list[CaseResult] = field(default_factory=list)
+
+    @property
+    def failed(self) -> list[CaseResult]:
+        return [r for r in self.results if r.status == "fail"]
+
+    @property
+    def exit_code(self) -> int:
+        return EXIT_FAILED if self.failed else EXIT_PASSED
+
+    def to_text(self) -> str:
+        lines = []
+        for r in self.results:
+            lines.append(f"{r.status.upper():4} {r.name}: {r.summary}")
+            if r.detail:
+                lines.extend(f"       {line}" for line in r.detail.splitlines())
+        counts = {s: sum(r.status == s for r in self.results) for s in ("pass", "fail", "skip")}
+        lines.append(f"{counts['pass']} passed, {counts['fail']} failed, {counts['skip']} skipped")
+        return "\n".join(lines)
+
+    def to_json(self) -> str:
+        return json.dumps([r.__dict__ for r in self.results], indent=2)
+
+
+def load_manifest(path: Path) -> dict[str, Any]:
+    """A ``benchhand-provider.toml``, validated against the manifest contract."""
+    manifest = tomllib.loads(path.read_text(encoding="utf-8"))
+    found = violations(contract.MANIFEST_SCHEMA_ID, manifest)
+    if found:
+        raise SuiteError(f"{path} doesn't match the manifest contract: {found[0]}")
+    return manifest
+
+
+def load_inputs(path: Path) -> dict[str, dict[str, Any]]:
+    """Per-hook inputs: ``{"<kind>/<hook>": {"call": {...}, "slow": {...}, "outside": {...}}}``.
+
+    Each value is a hook's ``input`` object. ``call`` is a normal input (default ``{}``), ``slow`` one that
+    runs long enough to cancel, and ``outside`` one outside the hook's coverage."""
+    inputs = json.loads(path.read_text(encoding="utf-8"))
+    for method, entry in inputs.items():
+        if method not in contract.HOOK_METHODS:
+            raise SuiteError(f"{path}: {method} is not a hook method")
+        for which, value in entry.items():
+            if which not in ("call", "slow", "outside") or not isinstance(value, dict):
+                raise SuiteError(f"{path}: {method}.{which} must be call, slow or outside, with an object")
+    return inputs
+
+
+def run_conformance(  # noqa: PLR0913 - the CLI's options, passed through
+    command: list[str],
+    *,
+    manifest: dict[str, Any] | None = None,
+    inputs: dict[str, dict[str, Any]] | None = None,
+    timers: Timers | None = None,
+    probe_deadline: float = 0.5,
+    pass_env: list[str] | None = None,
+    only: list[str] | None = None,
+) -> Report:
+    """Run every case, or those named in ``only``. Raises :class:`SuiteError` when the kit can't run."""
+    if timers is None:
+        timers = Timers(
+            manifest_timeouts={k: float(v) for k, v in (manifest or {}).get("timeouts", {}).items()}
+        )
+    selected = [c for c in CASES if only is None or c.name in only]
+    unknown = sorted(set(only or ()) - {c.name for c in CASES})
+    if unknown:
+        raise SuiteError(f"no such cases: {', '.join(unknown)}")
+    report = Report()
+    with tempfile.TemporaryDirectory(prefix="benchhand-conformance-") as scratch:
+        kit = Kit(
+            command=command,
+            scratch=Path(scratch).resolve(),
+            env=provider_environment(pass_env or []),
+            timers=timers,
+            manifest=manifest,
+            inputs=inputs or {},
+            probe_deadline=probe_deadline,
+        )
+        for selected_case in selected:
+            report.results.append(
+                _run_case(kit, selected_case.name, selected_case.summary, selected_case.run)
+            )
+    return report
+
+
+def _run_case(kit: Kit, name: str, summary: str, run: Any) -> CaseResult:
+    try:
+        note = run(kit)
+    except CaseSkip as exc:
+        return CaseResult(name, summary, "skip", str(exc))
+    except CaseFailure as exc:
+        return CaseResult(name, summary, "fail", str(exc))
+    return CaseResult(name, summary, "pass", note or "")
