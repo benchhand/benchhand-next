@@ -8,6 +8,7 @@ from __future__ import annotations
 import functools
 import hashlib
 import http.server
+import io
 import json
 import os
 import shutil
@@ -620,3 +621,112 @@ def test_a_transfer_that_ends_early_is_an_install_error_and_leaves_nothing(host:
 
     assert installed_freecads(host) == []
     assert list(staging_root(host).iterdir()) == []
+
+
+# Entries include implicit directories; tool output is capped; an extractor needs the disk space first.
+
+DEEP = "a/b/c/d/e/f/g/file.txt"
+
+
+def test_a_zip_counts_the_parent_directories_its_files_need_as_entries(served: Served, host: Host) -> None:
+    # One header, eight entries: the file and its seven directories.
+    name = served.fake_zip({"bin/FreeCADCmd.exe": "x", DEEP: "x"})
+    offer = served.offer(name, "zip", "windows-x86_64")
+
+    with pytest.raises(InstallError, match="more than 5 entries"):
+        install_freecad(offer, host, budget=UnpackBudget(max_entries=5))
+
+    _nothing_left(host, offer)
+
+
+def test_a_zip_counts_the_parent_directories_as_they_are_created_too(
+    served: Served, host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    name = served.fake_zip({"bin/FreeCADCmd.exe": "x", DEEP: "x"})
+    offer = served.offer(name, "zip", "windows-x86_64")
+    monkeypatch.setattr(unpack_module, "_check_zip_listing", lambda *_: None)
+
+    with pytest.raises(InstallError, match="more than 5 entries"):
+        install_freecad(offer, host, budget=UnpackBudget(max_entries=5))
+
+    _nothing_left(host, offer)
+
+
+def test_a_zip_with_the_entries_inside_the_budget_installs(served: Served, host: Host) -> None:
+    name = served.fake_zip({"bin/FreeCADCmd.exe": "x", DEEP: "x"})
+    install = install_freecad(
+        served.offer(name, "zip", "windows-x86_64"), host, budget=UnpackBudget(max_entries=10)
+    )
+    assert install.freecadcmd.read_text() == "x"
+
+
+@pytest.mark.parametrize("member", ["bin/C:/escape.txt", "a/D:evil", "..\\x", "bin\\..\\..\\x"])
+def test_a_zip_path_with_a_drive_in_any_component_or_a_parent_step_is_refused(
+    served: Served, host: Host, member: str
+) -> None:
+    name = served.fake_zip({"bin/FreeCADCmd.exe": "x", member: "x"})
+    with pytest.raises(InstallError, match="leaves the install directory"):
+        install_freecad(served.offer(name, "zip", "windows-x86_64"), host)
+    assert installed_freecads(host) == []
+
+
+def test_the_tail_of_a_tools_output_is_kept_and_the_rest_dropped() -> None:
+    stream = io.BytesIO(b"x" * 5_000_000 + b"the end")
+    tail = unpack_module._Tail(stream, 1000)
+    text = tail.text()
+    assert len(text) == 1000
+    assert text.endswith("the end")
+
+
+@posix_only
+def test_a_tool_that_prints_without_end_is_stopped_by_the_budget_and_its_log_stays_small(
+    served: Served, host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    name = "FreeCAD_9.9.9-Linux-x86_64.AppImage"
+    (served.directory / name).write_text(
+        "#!/bin/sh\nmkdir -p squashfs-root\nhead -c 30000000 /dev/zero | tr '\\0' 'y'\necho boom >&2\nexit 3\n"
+    )
+    offer = served.offer(name, "appimage")
+    kept: list[int] = []
+    original = unpack_module._Tail.text
+
+    def measure(self: unpack_module._Tail) -> str:
+        text = original(self)
+        kept.append(len(text))
+        return text
+
+    monkeypatch.setattr(unpack_module._Tail, "text", measure)
+
+    with pytest.raises(InstallError, match="status 3.*boom"):
+        install_freecad(offer, host, budget=UnpackBudget(max_log_bytes=2000))
+
+    assert kept
+    assert max(kept) <= 2000
+    _nothing_left(host, offer)
+
+
+@posix_only
+def test_an_extractor_is_not_started_when_the_disk_cannot_hold_the_budget(
+    served: Served, host: Host, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    marker = tmp_path / "ran"
+    offer = served.offer(served.fake_appimage(marker), "appimage")
+    monkeypatch.setattr(
+        unpack_module.shutil, "disk_usage", lambda _path: shutil._ntuple_diskusage(100, 50, 50)
+    )
+
+    with pytest.raises(InstallError, match="only 50 bytes are free.*up to 1000"):
+        install_freecad(offer, host, budget=UnpackBudget(max_bytes=1000))
+
+    assert not marker.exists(), "the extractor was started although the disk was too small"
+    _nothing_left(host, offer)
+
+
+def test_a_zip_needs_no_free_space_check_because_it_counts_what_it_writes(
+    served: Served, host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    name = served.fake_zip({"bin/FreeCADCmd.exe": "x"})
+    monkeypatch.setattr(
+        unpack_module.shutil, "disk_usage", lambda _path: shutil._ntuple_diskusage(100, 99, 1)
+    )
+    install_freecad(served.offer(name, "zip", "windows-x86_64"), host, budget=UnpackBudget(max_bytes=1000))
