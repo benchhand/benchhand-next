@@ -14,7 +14,6 @@ from pathlib import Path
 import pytest
 from benchhand_contracts import validate
 from benchhand_contracts.models.env.freecad_probe_schema import ListedStatus, LookupSource, ProbeVerdict
-from benchhand_contracts.models.env.freecad_versions_schema import PlatformName
 from benchhand_core.freecad.host import Host
 from benchhand_core.freecad.install import install_directory
 from benchhand_core.freecad.probe import find_freecadcmd, probe_freecad
@@ -374,7 +373,7 @@ def test_managed_installs_in_a_cache_others_can_write_are_skipped_and_reported(
 
 def _managed_install(tmp_path: Path, host: Host) -> Path:
     """A finished managed install in the host's cache directory, written the way the installer writes it."""
-    directory = install_directory(host, "1.1.4", PlatformName.linux_x86_64)
+    directory = install_directory(host, "1.1.4")
     command = make_fake_freecad(directory)
     (directory / "install.json").write_text(
         json.dumps(

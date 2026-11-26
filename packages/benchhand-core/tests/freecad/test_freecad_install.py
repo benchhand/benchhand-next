@@ -190,7 +190,7 @@ def test_a_zip_is_downloaded_with_progress_checked_unpacked_and_recorded(served:
     install = install_freecad(offer, host, lambda done, total: progress.append((done, total)))
 
     assert install.freecadcmd.read_text() == "exe"
-    assert install.directory == install_directory(host, "9.9.9", offer.asset.name)
+    assert install.directory == install_directory(host, "9.9.9")
     assert install.directory.is_relative_to(host.cache_dir)
     assert install.record.freecadcmd == "FreeCAD/bin/FreeCADCmd.exe"
     assert install.record.sha256 == offer.asset.sha256
@@ -201,7 +201,7 @@ def test_a_zip_is_downloaded_with_progress_checked_unpacked_and_recorded(served:
     assert [done for done, _ in progress] == sorted(done for done, _ in progress)
     assert [i.record for i in installed_freecads(host)] == [install.record]
     # The downloaded archive is gone and the staging area is empty; only the install directory is left.
-    assert list((host.cache_dir / "freecad" / "staging").iterdir()) == []
+    assert list(staging_root(host).iterdir()) == []
     assert not list(install.directory.glob("*.zip"))
 
 
@@ -232,8 +232,8 @@ def test_a_download_with_the_wrong_sha256_is_refused_before_anything_is_unpacked
 
     assert not marker.exists(), "the AppImage was run although its checksum didn't match"
     assert installed_freecads(host) == []
-    assert not install_directory(host, "9.9.9", offer.asset.name).exists()
-    assert list((host.cache_dir / "freecad" / "staging").iterdir()) == []
+    assert not install_directory(host, "9.9.9").exists()
+    assert list(staging_root(host).iterdir()) == []
 
 
 def test_a_download_the_server_refuses_leaves_nothing(served: Served, host: Host) -> None:
@@ -245,7 +245,7 @@ def test_a_download_the_server_refuses_leaves_nothing(served: Served, host: Host
         install_freecad(offer, host)
 
     assert installed_freecads(host) == []
-    assert list((host.cache_dir / "freecad" / "staging").iterdir()) == []
+    assert list(staging_root(host).iterdir()) == []
 
 
 def test_a_zip_with_a_path_outside_the_install_directory_is_refused(served: Served, host: Host) -> None:
@@ -261,7 +261,7 @@ def test_an_archive_without_a_freecadcmd_is_not_installed(served: Served, host: 
     offer = served.offer(name, "zip", "windows-x86_64")
     with pytest.raises(InstallError, match="holds no bin/freecadcmd"):
         install_freecad(offer, host)
-    assert not install_directory(host, "9.9.9", offer.asset.name).exists()
+    assert not install_directory(host, "9.9.9").exists()
 
 
 def test_installing_again_replaces_the_install(served: Served, host: Host) -> None:
@@ -277,10 +277,10 @@ def test_installing_again_replaces_the_install(served: Served, host: Host) -> No
 def test_a_directory_without_a_valid_record_is_not_an_install(served: Served, host: Host) -> None:
     name = served.fake_zip({"bin/FreeCADCmd.exe": "x"})
     install = install_freecad(served.offer(name, "zip", "windows-x86_64"), host)
-    damaged = install.directory.parent / "9.8.0-linux-x86_64"
+    damaged = install.directory.parent / "9.8.0"
     damaged.mkdir()
     (damaged / "install.json").write_text("{not json")
-    bare = install.directory.parent / "9.7.0-linux-x86_64"
+    bare = install.directory.parent / "9.7.0"
     bare.mkdir()
     assert [i.directory for i in installed_freecads(host)] == [install.directory]
     install.freecadcmd.unlink()
@@ -388,7 +388,7 @@ def test_a_freecadcmd_that_links_outside_the_install_is_not_recorded(
         install_freecad(offer, host)
 
     assert installed_freecads(host) == []
-    assert not install_directory(host, "9.9.9", offer.asset.name).exists()
+    assert not install_directory(host, "9.9.9").exists()
     assert list(staging_root(host).iterdir()) == []
 
 
@@ -495,7 +495,7 @@ def test_the_directories_an_install_creates_are_private(served: Served, host: Ho
 
 def _nothing_left(host: Host, offer: Offer) -> None:
     assert installed_freecads(host) == []
-    assert not install_directory(host, "9.9.9", offer.asset.name).exists()
+    assert not install_directory(host, "9.9.9").exists()
     assert list(staging_root(host).iterdir()) == []
 
 

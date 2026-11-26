@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 from benchhand_core.freecad.host import Host, UnsupportedPlatformError
+from benchhand_core.freecad.install import install_directory
 from benchhand_core.freecad.versions import (
     VersionListError,
     asset_for,
@@ -132,7 +133,12 @@ def test_a_host_with_no_download_is_named_in_the_error(tmp_path: Path, system: s
 
 def test_the_cache_directory_follows_each_os_and_the_override(tmp_path: Path) -> None:
     assert Host("macos", "arm64", tmp_path, {}).cache_dir == tmp_path / "Library/Caches/benchhand"
-    assert Host("linux", "x86_64", tmp_path, {}).cache_dir == tmp_path / ".cache/benchhand"
-    assert Host("linux", "x86_64", tmp_path, {"XDG_CACHE_HOME": "/x"}).cache_dir == Path("/x/benchhand")
+    assert Host("linux", "x86_64", tmp_path, {}).cache_dir == tmp_path / ".local/share/benchhand"
+    assert Host("linux", "x86_64", tmp_path, {"XDG_DATA_HOME": "/x"}).cache_dir == Path("/x/benchhand")
     assert Host("windows", "AMD64", tmp_path, {"LOCALAPPDATA": "/l"}).cache_dir == Path("/l/benchhand/Cache")
     assert Host("linux", "x86_64", tmp_path, {"BENCHHAND_CACHE_DIR": "/c"}).cache_dir == Path("/c")
+
+
+def test_a_version_installs_to_the_directory_design_plan_d5_names_on_linux(tmp_path: Path) -> None:
+    host = Host("linux", "x86_64", tmp_path, {})
+    assert install_directory(host, "1.1.4") == tmp_path / ".local/share/benchhand/freecad/1.1.4"

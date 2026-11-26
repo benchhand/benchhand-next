@@ -71,5 +71,6 @@ class Host:
         if self.system == "windows":
             local = self.environ.get("LOCALAPPDATA")
             return (Path(local) if local else self.home / "AppData" / "Local") / "benchhand" / "Cache"
-        xdg = self.environ.get("XDG_CACHE_HOME")
-        return (Path(xdg) if xdg else self.home / ".cache") / "benchhand"
+        # Linux: design plan D5, ~/.local/share/benchhand, or under $XDG_DATA_HOME when that is set.
+        xdg = self.environ.get("XDG_DATA_HOME")
+        return (Path(xdg) if xdg else self.home / ".local" / "share") / "benchhand"

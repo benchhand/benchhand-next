@@ -96,15 +96,16 @@ def resolve_offer(
 
 
 def installs_root(host: Host) -> Path:
-    return host.cache_dir / "freecad" / "installs"
+    return host.cache_dir / "freecad"
 
 
 def staging_root(host: Host) -> Path:
-    return host.cache_dir / "freecad" / "staging"
+    return host.cache_dir / "freecad" / ".staging"
 
 
-def install_directory(host: Host, version: str, platform: PlatformName) -> Path:
-    return installs_root(host) / f"{version}-{platform.value}"
+def install_directory(host: Host, version: str) -> Path:
+    """Where a version is installed: <cache>/freecad/<version>, as design plan D5 has it."""
+    return installs_root(host) / version
 
 
 class UnsafeCacheError(InstallError):
@@ -190,7 +191,7 @@ def install_freecad(
     """Download, check, unpack and record ``offer`` under the cache directory, replacing an earlier install
     of the same version. An archive that unpacks to more than ``budget`` allows is refused. Raises
     :class:`InstallError`; a failed install leaves no install directory."""
-    final = install_directory(host, offer.version.version, offer.asset.name)
+    final = install_directory(host, offer.version.version)
     _private_cache(host)
     staging_root(host).mkdir(mode=0o700, exist_ok=True)
     staging = Path(tempfile.mkdtemp(dir=staging_root(host), prefix=f"{final.name}-"))
