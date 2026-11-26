@@ -1,85 +1,158 @@
+Installed 28 packages in 692ms
 # python 3.13.18 Darwin arm64; cel-expr-python 0.1.4, common-expression-language 0.10.0, cel-python 0.5.0
 
 ## conformance
 
+### Load gate (primary checker + profile)
+
+| check | result |
+|---|---|
+| refuses what it must, with the right code | 50/50 |
+| admits what it must | 147/147 |
+| of the 50 refusals, the Rust binding alone would refuse (syntax only) | 3/50 |
+
+### Paired execution of admitted cases
+
+| group (cases) | cel-expr-python | common-expression-language |
+|---|---|---|
+| plan (10) | 10/10 | 10/10 |
+| plan-rules (6) | 6/6 | 6/6 |
+| macro (13) | 13/13 | 13/13 |
+| has (6) | 6/6 | 6/6 |
+| missing (3) | 3/3 | 3/3 |
+| nulls (1) | 1/1 | 1/1 |
+| numeric (16) | 16/16 | 16/16 |
+| string (8) | 8/8 | 8/8 |
+| string-ext (10) | 10/10 | 10/10 |
+| list (9) | 9/9 | 9/9 |
+| operator (7) | 7/7 | 7/7 |
+| time (14) | 14/14 | 14/14 |
+| real-decision (6) | 6/6 | 6/6 |
+| real-part (4) | 4/4 | 4/4 |
+| real-job (8) | 8/8 | 8/8 |
+| presence (6) | 6/6 | 6/6 |
+| rules-precedence (4) | 4/4 | 4/4 |
+| rules-provider (4) | 4/4 | 4/4 |
+| rules-fidelity (3) | 3/3 | 3/3 |
+| rules-rigor (3) | 3/3 | 3/3 |
+| approval (6) | 6/6 | 6/6 |
+| **all (147)** | **147/147** | **147/147** |
+
+Both runtimes agree and are right on 147/147 admitted cases.
+
+### CEL semantics (no checker, no profile)
+
 | group (cases) | cel-expr-python | common-expression-language | cel-python |
 |---|---|---|---|
-| plan (10) | 10/10 | 10/10 | 10/10 |
-| plan-rules (7) | 7/7 | 7/7 | 7/7 |
-| compile (18) | 18/18 | 12/18 | 12/18 |
-| macro (13) | 13/13 | 13/13 | 12/13 |
-| has (8) | 8/8 | 8/8 | 8/8 |
-| missing (5) | 4/5 | 5/5 | 5/5 |
-| nulls (4) | 4/4 | 4/4 | 3/4 |
-| numeric (25) | 21/25 | 22/25 | 18/25 |
-| string (10) | 10/10 | 9/10 | 10/10 |
-| string-ext (10) | 10/10 | 10/10 | 0/10 |
-| list (10) | 10/10 | 10/10 | 10/10 |
-| operator (7) | 7/7 | 7/7 | 7/7 |
-| time (15) | 15/15 | 14/15 | 15/15 |
-| **all (142)** | **137/142** | **131/142** | **117/142** |
+| has (2) | 2/2 | 2/2 | 2/2 |
+| missing (2) | 1/2 | 2/2 | 2/2 |
+| nulls (3) | 3/3 | 3/3 | 2/3 |
+| numeric (6) | 6/6 | 6/6 | 2/6 |
+| string (2) | 2/2 | 1/2 | 2/2 |
+| list (1) | 1/1 | 1/1 | 1/1 |
+| time (1) | 1/1 | 0/1 | 1/1 |
+| **all (17)** | **16/17** | **15/17** | **12/17** |
 
-## not passing, per case
+### Not passing
 
-| case | cel-expr-python | common-expression-language | cel-python |
-|---|---|---|---|
-| `compile.undeclared.function` | pass: undeclared: INVALID_ARGUMENT: ERROR: <input>:1:11: undeclared reference to 'frobnicate' (in container  | late-error: failed only at eval: no_such_key: Undefined variable or function: 'frobnicate'. Check that the variable is defined | late-error: failed only at eval: other: ("undeclared reference to 'frobnicate' (in activation 'Activation(annotations=No |
-| `compile.type.string_vs_int` | pass: type: INVALID_ARGUMENT: ERROR: <input>:1:37: found no matching overload for '_==_' applied to '( | no-error: compiled and evaluated to bool:False | late-error: failed only at eval: no_such_overload: ('no such overload', <class 'TypeError'>, ('<class \'celpy.evaluation.CELEvalErr |
-| `compile.type.string_plus_int` | pass: type: INVALID_ARGUMENT: ERROR: <input>:1:13: found no matching overload for '_+_' applied to '(s | late-error: failed only at eval: other: Unsupported operation: string + int. CEL does not coerce between types — both op | late-error: failed only at eval: no_such_overload: ("found no matching overload for Token('RULE', 'addition_add') applied to '(<cla |
-| `compile.type.bool_and_int` | pass: type: INVALID_ARGUMENT: ERROR: <input>:1:16: found no matching overload for '_&&_' applied to '( | late-error: failed only at eval: no_such_overload: No such overload: the operation is not defined for the given operand types. CEL  | no-error: compiled and evaluated to int:1 |
-| `compile.type.macro_on_non_list` | pass: type: INVALID_ARGUMENT: ERROR: <input>:1:1: expression of type 'int' cannot be the range of a co | late-error: failed only at eval: no_such_overload: No such overload: the operation is not defined for the given operand types. CEL  | fail-error: TypeError: 'IntType' object is not iterable |
-| `compile.type.method_arg` | pass: type: INVALID_ARGUMENT: ERROR: <input>:1:13: found no matching overload for 'startsWith' applied | late-error: failed only at eval: no_such_key: Undefined variable or function: 'startsWith'. Check that the variable is defined | late-error: failed only at eval: no_such_overload: ('no such overload', <class 'TypeError'>, ('startswith first arg must be str or  |
-| `macro.map_with_filter` | pass:  | pass:  | fail-error: ValueError: too many values to unpack (expected 2) |
-| `missing.absent_optional_read_is_error` | no-error: no error; got bool:True | pass: other: 'note' | pass: other: ("no such member in mapping: 'note'", <class 'KeyError'>, None) |
-| `null.dyn_value_not_null` | pass:  | pass:  | fail-error: eval error where a value was expected: no_such_overload: ("found no matching overload for Token('RULE', 'relation_eq') applied to '(<class 'celpy.c |
-| `num.int_plus_double_literals` | pass: type: INVALID_ARGUMENT: ERROR: <input>:1:3: found no matching overload for '_+_' applied to '(in | late-error: failed only at eval: no_such_overload: No such overload: the operation is not defined for the given operand types. CEL  | late-error: failed only at eval: no_such_overload: ("found no matching overload for Token('RULE', 'addition_add') applied to '(<cla |
-| `num.typed_int_plus_double` | pass: type: INVALID_ARGUMENT: ERROR: <input>:1:3: found no matching overload for '_+_' applied to '(in | late-error: failed only at eval: no_such_overload: No such overload: the operation is not defined for the given operand types. CEL  | late-error: failed only at eval: no_such_overload: ("found no matching overload for Token('RULE', 'addition_add') applied to '(<cla |
-| `num.message_int_plus_double` | pass: type: INVALID_ARGUMENT: ERROR: <input>:1:12: found no matching overload for '_+_' applied to '(i | late-error: failed only at eval: no_such_overload: No such overload: the operation is not defined for the given operand types. CEL  | late-error: failed only at eval: no_such_overload: ("found no matching overload for Token('RULE', 'addition_add') applied to '(<cla |
-| `num.int_equals_double` | fail-error: compile error where a value was expected: type: INVALID_ARGUMENT: ERROR: <input>:1:3: found no matching overload for '_==_' applied to '(i | pass:  | fail-error: eval error where a value was expected: no_such_overload: ("found no matching overload for Token('RULE', 'relation_eq') applied to '(<class 'celpy.c |
-| `num.int_less_than_double` | fail-error: compile error where a value was expected: type: INVALID_ARGUMENT: ERROR: <input>:1:3: found no matching overload for '_<_' applied to '(in | pass:  | fail-error: eval error where a value was expected: no_such_overload: ("found no matching overload for Token('RULE', 'relation_lt') applied to '(<class 'celpy.c |
-| `num.typed_int_greater_than_double` | fail-error: compile error where a value was expected: type: INVALID_ARGUMENT: ERROR: <input>:1:3: found no matching overload for '_>_' applied to '(in | pass:  | fail-error: eval error where a value was expected: no_such_overload: ("found no matching overload for Token('RULE', 'relation_gt') applied to '(<class 'celpy.c |
-| `num.int_in_double_list` | fail-error: compile error where a value was expected: type: INVALID_ARGUMENT: ERROR: <input>:1:3: found no matching overload for '@in' applied to '(in | pass:  | fail-error: eval error where a value was expected: no_such_overload: ('no such overload', <class 'TypeError'>, ("no such overload: DoubleType(2.0) <class 'celp |
-| `str.size_counts_codepoints` | pass:  | fail-value: got int:10, want int:6 | pass:  |
-| `str.ext.lower_ascii` | pass:  | pass:  | fail-error: eval error where a value was expected: other: ("undeclared reference to 'lowerAscii' (in activation 'Activation(annotations=None, packag |
-| `str.ext.upper_ascii` | pass:  | pass:  | fail-error: eval error where a value was expected: other: ("undeclared reference to 'upperAscii' (in activation 'Activation(annotations=None, packag |
-| `str.ext.replace` | pass:  | pass:  | fail-error: eval error where a value was expected: other: ("undeclared reference to 'replace' (in activation 'Activation(annotations=None, package=N |
-| `str.ext.split` | pass:  | pass:  | fail-error: eval error where a value was expected: other: ("undeclared reference to 'split' (in activation 'Activation(annotations=None, package=Non |
-| `str.ext.substring` | pass:  | pass:  | fail-error: eval error where a value was expected: other: ("undeclared reference to 'substring' (in activation 'Activation(annotations=None, package |
-| `str.ext.trim` | pass:  | pass:  | fail-error: eval error where a value was expected: other: ("undeclared reference to 'trim' (in activation 'Activation(annotations=None, package=None |
-| `str.ext.index_of` | pass:  | pass:  | fail-error: eval error where a value was expected: other: ("undeclared reference to 'indexOf' (in activation 'Activation(annotations=None, package=N |
-| `str.ext.char_at` | pass:  | pass:  | fail-error: eval error where a value was expected: other: ("undeclared reference to 'charAt' (in activation 'Activation(annotations=None, package=No |
-| `str.ext.join` | pass:  | pass:  | fail-error: eval error where a value was expected: other: ("undeclared reference to 'join' (in activation 'Activation(annotations=None, package=None |
-| `str.ext.math_greatest` | pass:  | pass:  | fail-error: eval error where a value was expected: other: ("undeclared reference to 'greatest' (in activation 'Activation(annotations=None, package= |
-| `time.get_hours_in_zone` | pass:  | fail-error: eval error where a value was expected: no_such_key: Undefined variable or function: 'getHours'. Check that the variable is defined in the cont | pass:  |
+| case | layer | result |
+|---|---|---|
+| `missing.absent_optional_read_is_error` | semantics | cel-expr fail: no error; got bool:True |
+| `null.dyn_value_not_null` | semantics | cel-pyth fail: eval error where a value was expected: no_such_overload: ("found no matching overload for Token('RULE', 'relation_eq') applied to '(<clas |
+| `num.int_equals_double` | semantics | cel-pyth fail: eval error where a value was expected: no_such_overload: ("found no matching overload for Token('RULE', 'relation_eq') applied to '(<clas |
+| `num.int_less_than_double` | semantics | cel-pyth fail: eval error where a value was expected: no_such_overload: ("found no matching overload for Token('RULE', 'relation_lt') applied to '(<clas |
+| `num.typed_int_greater_than_double` | semantics | cel-pyth fail: eval error where a value was expected: no_such_overload: ("found no matching overload for Token('RULE', 'relation_gt') applied to '(<clas |
+| `num.int_in_double_list` | semantics | cel-pyth fail: eval error where a value was expected: no_such_overload: ('no such overload', <class 'TypeError'>, ("no such overload: DoubleType(2.0) <c |
+| `str.size_counts_codepoints` | semantics | common-e fail: got int:10, want int:6 |
+| `time.get_hours_in_zone` | semantics | common-e fail: eval error where a value was expected: no_such_key: Undefined variable or function: 'getHours'. Check that the variable is defined i |
+
+## adapter checks
+
+| check | result | detail |
+|---|---|---|
+| startup fails when the primary cannot be imported | pass | primary_unavailable |
+| a root union without a named variant is refused | pass | scope job_root_union_unnamed refused with root_union |
+| activation: a required field missing | pass | missing_required: part.PN |
+| activation: a required field null | pass | null_required: part.PN |
+| activation: a field the contract does not have | pass | unknown_field: part.nonsense |
+| activation: a string where an integer is declared | pass | bad_type: part.PN must be a string |
+| activation: an undeclared variable | pass | unknown_variable: 'x' is not a variable of scope part |
+| a JSON null on an optional field reads as absent on both runtimes | pass | {'cel-expr-python': False, 'common-expression-language': False} |
+| an omitted root variable after a populated activation errors, no stale value | pass | {'cel-expr-python': 'other', 'common-expression-language': 'no_such_key'} |
+| 8 threads, 200 activations: no cross-talk on either runtime | pass | {'cel-expr-python': 200, 'common-expression-language': 200} |
+| 2**53+1 is exact in a typed int64 field (the dyn-field result is reported, not asserted) | pass | primary: {'typed == 2**53+1': True, 'typed == 2**53': False, 'dyn == 2**53+1': True, 'dyn == 2**53': True} |
+
+11/11 adapter checks pass.
 
 ## bench
 
-| runtime | compile 50 rules | per rule | 200 parts, first match (evals) | per eval | of which bind (200) |
-|---|---|---|---|---|---|
-| cel-expr-python | 2.6 ms | 0.05 ms | 38.2 ms (9522) | 4.0 µs | 4.8 ms |
-| common-expression-language | 26.8 ms | 0.54 ms | 234.0 ms (9522) | 24.6 µs | 0.2 ms |
-| cel-python | 26.5 ms | 0.53 ms | 2715.6 ms (9522) | 285.2 µs | 7.9 ms |
+| step | time | per eval |
+|---|---|---|
+| load gate: primary compile + profile, 50 rules | 21.5 ms |   |
+| primary compile alone, 50 rules | 2.0 ms |   |
+| cel-expr-python: load 50 admitted rules | 0.0 ms |   |
+| cel-expr-python: 200 parts, first match (9522 evals, bind 7.7 ms) | 42.0 ms | 4.4 µs |
+| common-expression-language: load 50 admitted rules | 2.3 ms |   |
+| common-expression-language: 200 parts, first match (9522 evals, bind 2.7 ms) | 280.2 ms | 29.4 µs |
 
 ## types
 
 | check | route B: JSON Schema to descriptors | route A: TypeSpec to protobuf to protoc |
 |---|---|---|
 | right field | compiles | compiles |
-| `version.fast_check` (the plan's typo) | error: INVALID_ARGUMENT: ERROR: <input>:1:8: undefined field 'fast_check' not found in  | error: INVALID_ARGUMENT: ERROR: <input>:1:8: undefined field 'fast_check' not found in  |
-| `c.statuz` inside a macro | error: INVALID_ARGUMENT: ERROR: <input>:1:29: undefined field 'statuz' not found in str | error: INVALID_ARGUMENT: ERROR: <input>:1:29: undefined field 'statuz' not found in str |
-| `c.status == 1` (string vs int) | error: INVALID_ARGUMENT: ERROR: <input>:1:37: found no matching overload for '_==_' app | error: INVALID_ARGUMENT: ERROR: <input>:1:37: found no matching overload for '_==_' app |
+| `version.fast_check` (the plan's typo) | refused: 1:8: undefined field 'fast_check' not found in struct 'bh.ac | refused: 1:8: undefined field 'fast_check' not found in struct 'bh.ac |
+| `c.statuz` inside a macro | refused: 1:29: undefined field 'statuz' not found in struct 'bh.act.C | refused: 1:29: undefined field 'statuz' not found in struct 'bh.act.C |
+| `c.status == 1` (string vs int) | refused: 1:37: found no matching overload for '_==_' applied to '(str | refused: 1:37: found no matching overload for '_==_' applied to '(str |
 
-field names and repeated flags of Check, HumanGate, Answer, Policy equal in both routes: True
-
-published schemas read and built into a descriptor pool: 24/24
-- lossy conversions: 30 object unions merged into one message, 35 mixed unions read as dyn
-
-| expression on the real policy schema | result |
+| `has(answer.present)`, `present: false` | result |
 |---|---|
-| `gates["parts"].mode == "auto"` | compiles |
-| `gates.parts.mode == "auto"` | compiles |
-| `gates.parts.modee == "auto"` | field: INVALID_ARGUMENT: ERROR: <input>:1:12: undefined field 'modee' not found in stru |
-| `has(gates.parts.decision)` | compiles |
-| `default == "ask"` | compiles |
-| `defualt == "ask"` | undeclared: INVALID_ARGUMENT: ERROR: <input>:1:1: undeclared reference to 'defualt' (in cont |
+| route A (protobuf from TypeSpec, implicit presence) | False |
+| route B (JSON Schema, presence-tracked) | True |
+
+### Contract inventory (all published contracts, every root variant)
+
+| contract | root variants | fields | lossy fields |
+|---|---|---|---|
+| common/finding.schema.json | 1 | 7 | 0 |
+| jobs/job.schema.json | 2 | 31 | 0 |
+| provider/manifest.schema.json | 1 | 29 | 1 |
+| provider/protocol.schema.json | 4 | 81 | 7 |
+| record/assembly.schema.json | 1 | 187 | 12 |
+| record/bom-row.schema.json | 1 | 17 | 1 |
+| record/bundle-manifest.schema.json | 1 | 4 | 0 |
+| record/common.schema.json | 1 | 143 | 14 |
+| record/decision.schema.json | 2 | 25 | 0 |
+| record/drawing.schema.json | 1 | 147 | 5 |
+| record/evidence-assessment.schema.json | 1 | 49 | 3 |
+| record/interfaces.schema.json | 1 | 191 | 22 |
+| record/manufacturing-capabilities.schema.json | 1 | 162 | 17 |
+| record/manufacturing-check-result.schema.json | 1 | 96 | 6 |
+| record/manufacturing-evidence.schema.json | 1 | 64 | 3 |
+| record/manufacturing-findings.schema.json | 1 | 11 | 1 |
+| record/manufacturing-guideline.schema.json | 1 | 57 | 1 |
+| record/manufacturing-materials.schema.json | 1 | 108 | 10 |
+| record/manufacturing-selection.schema.json | 1 | 183 | 16 |
+| record/part.schema.json | 1 | 373 | 41 |
+| record/policy.schema.json | 1 | 6 | 0 |
+| record/product.schema.json | 1 | 314 | 52 |
+| record/requirements.schema.json | 1 | 73 | 3 |
+| record/verification-row.schema.json | 1 | 5 | 0 |
+| **24 contracts** | | **2363** | **215** |
+
+### The scopes the suite uses
+
+| scope | variables | messages | lossy fields |
+|---|---|---|---|
+| gate | version: Version, full_check: Check, prev_human_gate: HumanG | 5 | 0 |
+| void | stages: list(StageInfo), void_stage: StageInfo | 1 | 0 |
+| rule | stage: string, iteration: string, part: Part, parts: list(Pa | 5 | 0 |
+| approval | stage: string, items: list(Item) | 1 | 0 |
+| scratch | n: int, k: int, d: double, s: string, b: bool, ns: list(int) | 1 | 0 |
+| decision_gate | decision: decision_gate_decision | 2 | 0 |
+| decision_design | decision: decision_design_decision | 1 | 0 |
+| decision_any | decision: decision_any_decision | 4 | 0 |
+| part | part: part_part | 59 | 41 |
+| job_record | job: job_JobRecord | 3 | 0 |
+| job_handle | job: job_JobHandle | 2 | 0 |
+| job_any | job: job_any_job | 5 | 0 |
 

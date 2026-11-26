@@ -1,0 +1,40 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "Item.json",
+    "type": "object",
+    "properties": {
+        "id": {
+            "type": "string"
+        },
+        "kind": {
+            "anyOf": [
+                {
+                    "type": "string",
+                    "const": "part"
+                },
+                {
+                    "type": "string",
+                    "const": "drawing"
+                },
+                {
+                    "type": "string",
+                    "const": "interface"
+                }
+            ]
+        },
+        "fingerprint": {
+            "type": "string"
+        },
+        "approved_fingerprint": {
+            "type": "string"
+        }
+    },
+    "required": [
+        "id",
+        "kind",
+        "fingerprint"
+    ],
+    "unevaluatedProperties": {
+        "not": {}
+    }
+}

@@ -1,0 +1,24 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "ApprovalActivation.json",
+    "type": "object",
+    "properties": {
+        "stage": {
+            "type": "string"
+        },
+        "items": {
+            "type": "array",
+            "items": {
+                "$ref": "Item.json"
+            }
+        }
+    },
+    "required": [
+        "stage",
+        "items"
+    ],
+    "unevaluatedProperties": {
+        "not": {}
+    },
+    "description": "The variables of the rule that selects the items an approval no longer covers (ADR-0019)."
+}

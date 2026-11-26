@@ -133,133 +133,133 @@
    "id": "plan.rules.wrong_field_fails_at_load",
    "group": "plan-rules",
    "expect": {
-    "compile_error": "field"
+    "refused": "field"
    }
   },
   {
    "id": "compile.field.plan_typo",
    "group": "compile",
    "expect": {
-    "compile_error": "field"
+    "refused": "field"
    }
   },
   {
    "id": "compile.field.in_macro_body",
    "group": "compile",
    "expect": {
-    "compile_error": "field"
+    "refused": "field"
    }
   },
   {
    "id": "compile.field.top_level_message",
    "group": "compile",
    "expect": {
-    "compile_error": "field"
+    "refused": "field"
    }
   },
   {
    "id": "compile.field.inside_has",
    "group": "compile",
    "expect": {
-    "compile_error": "field"
+    "refused": "field"
    }
   },
   {
    "id": "compile.field.inside_exists",
    "group": "compile",
    "expect": {
-    "compile_error": "field"
+    "refused": "field"
    }
   },
   {
    "id": "compile.field.in_ternary_branch",
    "group": "compile",
    "expect": {
-    "compile_error": "field"
+    "refused": "field"
    }
   },
   {
    "id": "compile.undeclared.variable",
    "group": "compile",
    "expect": {
-    "compile_error": "undeclared"
+    "refused": "undeclared"
    }
   },
   {
    "id": "compile.undeclared.function",
    "group": "compile",
    "expect": {
-    "compile_error": "any"
+    "refused": "any"
    }
   },
   {
    "id": "compile.type.string_vs_int",
    "group": "compile",
    "expect": {
-    "compile_error": "type"
+    "refused": "type"
    }
   },
   {
    "id": "compile.type.string_plus_int",
    "group": "compile",
    "expect": {
-    "compile_error": "type"
+    "refused": "type"
    }
   },
   {
    "id": "compile.type.bool_and_int",
    "group": "compile",
    "expect": {
-    "compile_error": "type"
+    "refused": "type"
    }
   },
   {
    "id": "compile.type.macro_on_non_list",
    "group": "compile",
    "expect": {
-    "compile_error": "type"
+    "refused": "type"
    }
   },
   {
    "id": "compile.type.method_arg",
    "group": "compile",
    "expect": {
-    "compile_error": "type"
+    "refused": "type"
    }
   },
   {
    "id": "compile.result_type.string_where_bool",
    "group": "compile",
    "expect": {
-    "compile_error": "result_type"
+    "refused": "result_type"
    }
   },
   {
    "id": "compile.result_type.int_where_bool",
    "group": "compile",
    "expect": {
-    "compile_error": "result_type"
+    "refused": "result_type"
    }
   },
   {
    "id": "compile.syntax.dangling_operator",
    "group": "compile",
    "expect": {
-    "compile_error": "syntax"
+    "refused": "syntax"
    }
   },
   {
    "id": "compile.syntax.macro_body",
    "group": "compile",
    "expect": {
-    "compile_error": "syntax"
+    "refused": "syntax"
    }
   },
   {
    "id": "compile.syntax.unterminated_string",
    "group": "compile",
    "expect": {
-    "compile_error": "syntax"
+    "refused": "syntax"
    }
   },
   {
@@ -492,21 +492,21 @@
    "id": "num.int_plus_double_literals",
    "group": "numeric",
    "expect": {
-    "compile_error": "type"
+    "refused": "type"
    }
   },
   {
    "id": "num.typed_int_plus_double",
    "group": "numeric",
    "expect": {
-    "compile_error": "type"
+    "refused": "type"
    }
   },
   {
    "id": "num.message_int_plus_double",
    "group": "numeric",
    "expect": {
-    "compile_error": "type"
+    "refused": "type"
    }
   },
   {
@@ -1035,2143 +1035,3573 @@
    "expect": {
     "value": true
    }
+  },
+  {
+   "id": "gate.void.wrong_list_element_type",
+   "group": "gate-result",
+   "expect": {
+    "refused": "result_type"
+   }
+  },
+  {
+   "id": "gate.result.dyn_where_bool_required",
+   "group": "gate-result",
+   "expect": {
+    "refused": "result_type"
+   }
+  },
+  {
+   "id": "gate.result.dyn_variable",
+   "group": "gate-result",
+   "expect": {
+    "refused": "result_type"
+   }
+  },
+  {
+   "id": "gate.projection.bogus_member_on_dyn_field",
+   "group": "gate-projection",
+   "expect": {
+    "refused": "unsupported_projection"
+   }
+  },
+  {
+   "id": "gate.projection.merged_union_field",
+   "group": "gate-projection",
+   "expect": {
+    "refused": "unsupported_projection"
+   }
+  },
+  {
+   "id": "gate.projection.dyn_variable_member",
+   "group": "gate-projection",
+   "expect": {
+    "refused": "unsupported_projection"
+   }
+  },
+  {
+   "id": "gate.projection.dyn_index",
+   "group": "gate-projection",
+   "expect": {
+    "refused": "unsupported_projection"
+   }
+  },
+  {
+   "id": "gate.field.only_on_the_other_variant",
+   "group": "gate-projection",
+   "expect": {
+    "refused": "field"
+   }
+  },
+  {
+   "id": "gate.field.unknown_on_real_part",
+   "group": "gate-projection",
+   "expect": {
+    "refused": "field"
+   }
+  },
+  {
+   "id": "gate.presence.merged_variant_field_unguarded",
+   "group": "gate-presence",
+   "expect": {
+    "refused": "presence_guard"
+   }
+  },
+  {
+   "id": "gate.presence.ternary_unguarded",
+   "group": "gate-presence",
+   "expect": {
+    "refused": "presence_guard"
+   }
+  },
+  {
+   "id": "gate.presence.optional_object_chain",
+   "group": "gate-presence",
+   "expect": {
+    "refused": "presence_guard"
+   }
+  },
+  {
+   "id": "gate.presence.nullable_scalar",
+   "group": "gate-presence",
+   "expect": {
+    "refused": "presence_guard"
+   }
+  },
+  {
+   "id": "gate.presence.guard_after_use",
+   "group": "gate-presence",
+   "expect": {
+    "refused": "presence_guard"
+   }
+  },
+  {
+   "id": "gate.presence.guard_of_a_different_path",
+   "group": "gate-presence",
+   "expect": {
+    "refused": "presence_guard"
+   }
+  },
+  {
+   "id": "gate.presence.unguarded_in_macro",
+   "group": "gate-presence",
+   "expect": {
+    "refused": "presence_guard"
+   }
+  },
+  {
+   "id": "gate.portable.has_on_collection",
+   "group": "gate-portable",
+   "expect": {
+    "refused": "portable_subset"
+   }
+  },
+  {
+   "id": "gate.portable.timezone_overload",
+   "group": "gate-portable",
+   "expect": {
+    "refused": "portable_subset"
+   }
+  },
+  {
+   "id": "gate.portable.size_of_unicode_literal",
+   "group": "gate-portable",
+   "expect": {
+    "refused": "portable_subset"
+   }
+  },
+  {
+   "id": "gate.portable.size_of_free_string",
+   "group": "gate-portable",
+   "expect": {
+    "refused": "portable_subset"
+   }
+  },
+  {
+   "id": "gate.portable.size_of_string_field",
+   "group": "gate-portable",
+   "expect": {
+    "refused": "portable_subset"
+   }
+  },
+  {
+   "id": "gate.portable.function_outside_tested_set",
+   "group": "gate-portable",
+   "expect": {
+    "refused": "portable_subset"
+   }
+  },
+  {
+   "id": "gate.numeric.int_equals_double",
+   "group": "gate-numeric",
+   "expect": {
+    "refused": "type"
+   }
+  },
+  {
+   "id": "gate.numeric.typed_int_gt_double",
+   "group": "gate-numeric",
+   "expect": {
+    "refused": "type"
+   }
+  },
+  {
+   "id": "real.decision.approved_by_chat",
+   "group": "real-decision",
+   "expect": {
+    "value": true
+   }
+  },
+  {
+   "id": "real.decision.provisional_has_no_approval",
+   "group": "real-decision",
+   "expect": {
+    "value": false
+   }
+  },
+  {
+   "id": "real.decision.merged_guarded_gate_field",
+   "group": "real-decision",
+   "expect": {
+    "value": true
+   }
+  },
+  {
+   "id": "real.decision.merged_guarded_on_design_record",
+   "group": "real-decision",
+   "expect": {
+    "value": false
+   }
+  },
+  {
+   "id": "real.decision.merged_ternary_guard",
+   "group": "real-decision",
+   "expect": {
+    "value": "design"
+   }
+  },
+  {
+   "id": "real.decision.ascii_enum_size",
+   "group": "real-decision",
+   "expect": {
+    "value": 8
+   }
+  },
+  {
+   "id": "real.part.buy_purchased",
+   "group": "real-part",
+   "expect": {
+    "value": true
+   }
+  },
+  {
+   "id": "real.part.mass_float",
+   "group": "real-part",
+   "expect": {
+    "value": true
+   }
+  },
+  {
+   "id": "real.part.mass_given_as_integer",
+   "group": "real-part",
+   "expect": {
+    "value": true
+   }
+  },
+  {
+   "id": "real.part.optional_object_guarded",
+   "group": "real-part",
+   "expect": {
+    "value": false
+   }
+  },
+  {
+   "id": "real.job.running_fraction",
+   "group": "real-job",
+   "expect": {
+    "value": true
+   }
+  },
+  {
+   "id": "real.job.failed_nonzero_exit",
+   "group": "real-job",
+   "expect": {
+    "value": true
+   }
+  },
+  {
+   "id": "real.job.running_has_no_exit_code",
+   "group": "real-job",
+   "expect": {
+    "value": false
+   }
+  },
+  {
+   "id": "real.job.duration_from_timestamps",
+   "group": "real-job",
+   "expect": {
+    "value": true
+   }
+  },
+  {
+   "id": "real.job.merged_record_field_guarded",
+   "group": "real-job",
+   "expect": {
+    "value": true
+   }
+  },
+  {
+   "id": "real.job.merged_record_field_unguarded",
+   "group": "real-job",
+   "expect": {
+    "refused": "presence_guard"
+   }
+  },
+  {
+   "id": "real.job.explicit_conversion",
+   "group": "real-job",
+   "expect": {
+    "value": true
+   }
+  },
+  {
+   "id": "presence.null_supplier_is_absent",
+   "group": "presence",
+   "expect": {
+    "value": false
+   }
+  },
+  {
+   "id": "presence.explicit_empty_string_is_present",
+   "group": "presence",
+   "expect": {
+    "value": true
+   }
+  },
+  {
+   "id": "presence.explicit_zero_is_present",
+   "group": "presence",
+   "expect": {
+    "value": true
+   }
+  },
+  {
+   "id": "presence.empty_list_reads_as_empty",
+   "group": "presence",
+   "expect": {
+    "value": true
+   }
+  },
+  {
+   "id": "presence.absent_list_reads_as_empty",
+   "group": "presence",
+   "expect": {
+    "value": true
+   }
+  },
+  {
+   "id": "presence.nonempty_list",
+   "group": "presence",
+   "expect": {
+    "value": true
+   }
+  },
+  {
+   "id": "rules.precedence.first_of_two_matches_wins",
+   "group": "rules-precedence",
+   "expect": {
+    "then": [
+     "broad"
+    ],
+    "from": "base"
+   }
+  },
+  {
+   "id": "rules.precedence.reordered",
+   "group": "rules-precedence",
+   "expect": {
+    "then": [
+     "narrow"
+    ],
+    "from": "base"
+   }
+  },
+  {
+   "id": "rules.precedence.later_rule_when_first_does_not_match",
+   "group": "rules-precedence",
+   "expect": {
+    "then": [
+     "draft"
+    ],
+    "from": "base"
+   }
+  },
+  {
+   "id": "rules.precedence.no_match_is_unknown",
+   "group": "rules-precedence",
+   "expect": {
+    "then": null
+   }
+  },
+  {
+   "id": "rules.precedence.wrong_field_fails_at_load",
+   "group": "rules-precedence",
+   "expect": {
+    "refused": "field"
+   }
+  },
+  {
+   "id": "rules.precedence.unguarded_optional_fails_at_load",
+   "group": "rules-precedence",
+   "expect": {
+    "refused": "presence_guard"
+   }
+  },
+  {
+   "id": "rules.provider.regulated_override_wins",
+   "group": "rules-provider",
+   "expect": {
+    "then": [
+     "cnc_dfm",
+     "independent_review"
+    ],
+    "from": "provider:acme"
+   }
+  },
+  {
+   "id": "rules.provider.standard_project_falls_to_base",
+   "group": "rules-provider",
+   "expect": {
+    "then": [
+     "cnc_dfm"
+    ],
+    "from": "base"
+   }
+  },
+  {
+   "id": "rules.provider.untouched_process_uses_base",
+   "group": "rules-provider",
+   "expect": {
+    "then": [
+     "fdm_dfm"
+    ],
+    "from": "base"
+   }
+  },
+  {
+   "id": "rules.provider.base_first_would_hide_the_provider",
+   "group": "rules-provider",
+   "expect": {
+    "then": [
+     "cnc_dfm"
+    ],
+    "from": "base"
+   }
+  },
+  {
+   "id": "rules.fidelity.heavy_part_beats_stage_rule",
+   "group": "rules-fidelity",
+   "expect": {
+    "then": "fine",
+    "from": "base"
+   }
+  },
+  {
+   "id": "rules.fidelity.concept_light",
+   "group": "rules-fidelity",
+   "expect": {
+    "then": "sketch",
+    "from": "base"
+   }
+  },
+  {
+   "id": "rules.fidelity.parts_stage",
+   "group": "rules-fidelity",
+   "expect": {
+    "then": "standard",
+    "from": "base"
+   }
+  },
+  {
+   "id": "rules.rigor.regulated_adds_requirements",
+   "group": "rules-rigor",
+   "expect": {
+    "then": [
+     "form_check",
+     "check_changed_only",
+     "independent_review",
+     "evidence_digest"
+    ],
+    "from": "rigor"
+   }
+  },
+  {
+   "id": "rules.rigor.standard_keeps_the_base_checks",
+   "group": "rules-rigor",
+   "expect": {
+    "then": [
+     "form_check",
+     "check_changed_only"
+    ],
+    "from": "rigor"
+   }
+  },
+  {
+   "id": "rules.rigor.regulated_outside_the_stage",
+   "group": "rules-rigor",
+   "expect": {
+    "then": null
+   }
+  },
+  {
+   "id": "approval.changed_items",
+   "group": "approval",
+   "expect": {
+    "value": [
+     "i2",
+     "i4"
+    ]
+   }
+  },
+  {
+   "id": "approval.new_items_are_not_changed",
+   "group": "approval",
+   "expect": {
+    "value": [
+     "i3"
+    ]
+   }
+  },
+  {
+   "id": "approval.changed_parts_only",
+   "group": "approval",
+   "expect": {
+    "value": [
+     "i2"
+    ]
+   }
+  },
+  {
+   "id": "approval.unchanged_or_new_by_or_guard",
+   "group": "approval",
+   "expect": {
+    "value": [
+     "i1",
+     "i3"
+    ]
+   }
+  },
+  {
+   "id": "approval.ternary_guard_in_map",
+   "group": "approval",
+   "expect": {
+    "value": [
+     false,
+     true,
+     false,
+     true
+    ]
+   }
+  },
+  {
+   "id": "approval.map_with_condition_guard",
+   "group": "approval",
+   "expect": {
+    "value": [
+     "aa11",
+     "bb00",
+     "dd99"
+    ]
+   }
+  },
+  {
+   "id": "gate.presence.progress_fraction_unguarded",
+   "group": "gate-presence",
+   "expect": {
+    "refused": "presence_guard"
+   }
+  },
+  {
+   "id": "real.job.merged_handle_has_no_argv",
+   "group": "real-job",
+   "expect": {
+    "value": true
+   }
+  },
+  {
+   "id": "real.job.merged_record_has_argv",
+   "group": "real-job",
+   "expect": {
+    "value": true
+   }
   }
  ],
  "results": {
-  "cel-expr-python": {
-   "plan.provisional.pass": {
-    "status": "pass",
-    "detail": "",
-    "group": "plan"
-   },
-   "plan.provisional.one_failing": {
-    "status": "pass",
-    "detail": "",
-    "group": "plan"
-   },
-   "plan.provisional.no_checks_is_vacuously_true": {
-    "status": "pass",
-    "detail": "",
-    "group": "plan"
-   },
-   "plan.approved.ok": {
-    "status": "pass",
-    "detail": "",
-    "group": "plan"
-   },
-   "plan.approved.auto_needs_no_answer": {
-    "status": "pass",
-    "detail": "",
-    "group": "plan"
-   },
-   "plan.approved.ask_without_answer": {
-    "status": "pass",
-    "detail": "",
-    "group": "plan"
-   },
-   "plan.approved.previous_gate_not_approved": {
-    "status": "pass",
-    "detail": "",
-    "group": "plan"
-   },
-   "plan.void_scope.later_stages": {
-    "status": "pass",
-    "detail": "",
-    "group": "plan"
-   },
-   "plan.void_scope.own_stage_and_later": {
-    "status": "pass",
-    "detail": "",
-    "group": "plan"
-   },
-   "plan.void_scope.membership": {
-    "status": "pass",
-    "detail": "",
-    "group": "plan"
-   },
-   "plan.rules.checks_by_iteration.commit": {
-    "status": "pass",
-    "detail": "",
-    "group": "plan-rules"
-   },
-   "plan.rules.checks_by_iteration.draft_falls_to_second": {
-    "status": "pass",
-    "detail": "",
-    "group": "plan-rules"
-   },
-   "plan.rules.checks_by_iteration.no_match_is_unknown": {
-    "status": "pass",
-    "detail": "",
-    "group": "plan-rules"
-   },
-   "plan.rules.dispatch.cnc": {
-    "status": "pass",
-    "detail": "",
-    "group": "plan-rules"
-   },
-   "plan.rules.dispatch.fdm_light": {
-    "status": "pass",
-    "detail": "",
-    "group": "plan-rules"
-   },
-   "plan.rules.dispatch.no_match_is_unknown": {
-    "status": "pass",
-    "detail": "",
-    "group": "plan-rules"
-   },
-   "plan.rules.wrong_field_fails_at_load": {
-    "status": "pass",
-    "detail": "field: INVALID_ARGUMENT: ERROR: <input>:1:5: undefined field 'materal' not found in struct 'bh.ac",
-    "group": "plan-rules"
-   },
-   "compile.field.plan_typo": {
-    "status": "pass",
-    "detail": "field: INVALID_ARGUMENT: ERROR: <input>:1:8: undefined field 'fast_check' not found in struct 'bh",
-    "group": "compile"
-   },
-   "compile.field.in_macro_body": {
-    "status": "pass",
-    "detail": "field: INVALID_ARGUMENT: ERROR: <input>:1:29: undefined field 'statuz' not found in struct 'bh.ac",
-    "group": "compile"
-   },
-   "compile.field.top_level_message": {
-    "status": "pass",
-    "detail": "field: INVALID_ARGUMENT: ERROR: <input>:1:11: undefined field 'state' not found in struct 'bh.act",
-    "group": "compile"
-   },
-   "compile.field.inside_has": {
-    "status": "pass",
-    "detail": "field: INVALID_ARGUMENT: ERROR: <input>:1:4: undefined field 'fast_check' not found in struct 'bh",
-    "group": "compile"
-   },
-   "compile.field.inside_exists": {
-    "status": "pass",
-    "detail": "field: INVALID_ARGUMENT: ERROR: <input>:1:32: undefined field 'nope' not found in struct 'bh.act.",
-    "group": "compile"
-   },
-   "compile.field.in_ternary_branch": {
-    "status": "pass",
-    "detail": "field: INVALID_ARGUMENT: ERROR: <input>:1:24: undefined field 'modee' not found in struct 'bh.act",
-    "group": "compile"
-   },
-   "compile.undeclared.variable": {
-    "status": "pass",
-    "detail": "undeclared: INVALID_ARGUMENT: ERROR: <input>:1:6: undeclared reference to 'polcy.mode' (in container '",
-    "group": "compile"
-   },
-   "compile.undeclared.function": {
-    "status": "pass",
-    "detail": "undeclared: INVALID_ARGUMENT: ERROR: <input>:1:11: undeclared reference to 'frobnicate' (in container ",
-    "group": "compile"
-   },
-   "compile.type.string_vs_int": {
-    "status": "pass",
-    "detail": "type: INVALID_ARGUMENT: ERROR: <input>:1:37: found no matching overload for '_==_' applied to '(",
-    "group": "compile"
-   },
-   "compile.type.string_plus_int": {
-    "status": "pass",
-    "detail": "type: INVALID_ARGUMENT: ERROR: <input>:1:13: found no matching overload for '_+_' applied to '(s",
-    "group": "compile"
-   },
-   "compile.type.bool_and_int": {
-    "status": "pass",
-    "detail": "type: INVALID_ARGUMENT: ERROR: <input>:1:16: found no matching overload for '_&&_' applied to '(",
-    "group": "compile"
-   },
-   "compile.type.macro_on_non_list": {
-    "status": "pass",
-    "detail": "type: INVALID_ARGUMENT: ERROR: <input>:1:1: expression of type 'int' cannot be the range of a co",
-    "group": "compile"
-   },
-   "compile.type.method_arg": {
-    "status": "pass",
-    "detail": "type: INVALID_ARGUMENT: ERROR: <input>:1:13: found no matching overload for 'startsWith' applied",
-    "group": "compile"
-   },
-   "compile.result_type.string_where_bool": {
-    "status": "pass",
-    "detail": "result_type: expression returns string, expected bool",
-    "group": "compile"
-   },
-   "compile.result_type.int_where_bool": {
-    "status": "pass",
-    "detail": "result_type: expression returns int, expected bool",
-    "group": "compile"
-   },
-   "compile.syntax.dangling_operator": {
-    "status": "pass",
-    "detail": "syntax: INVALID_ARGUMENT: ERROR: <input>:1:4: Syntax error: mismatched input '<EOF>' expecting exp",
-    "group": "compile"
-   },
-   "compile.syntax.macro_body": {
-    "status": "pass",
-    "detail": "syntax: INVALID_ARGUMENT: ERROR: <input>:1:14: Syntax error: unexpected token",
-    "group": "compile"
-   },
-   "compile.syntax.unterminated_string": {
-    "status": "pass",
-    "detail": "syntax: INVALID_ARGUMENT: ERROR: <input>:1:6: Syntax error: unterminated string literal",
-    "group": "compile"
-   },
-   "macro.all.true": {
-    "status": "pass",
-    "detail": "",
-    "group": "macro"
-   },
-   "macro.all.false": {
-    "status": "pass",
-    "detail": "",
-    "group": "macro"
-   },
-   "macro.all.empty_list": {
-    "status": "pass",
-    "detail": "",
-    "group": "macro"
-   },
-   "macro.exists.true": {
-    "status": "pass",
-    "detail": "",
-    "group": "macro"
-   },
-   "macro.exists.empty_list": {
-    "status": "pass",
-    "detail": "",
-    "group": "macro"
-   },
-   "macro.exists_one": {
-    "status": "pass",
-    "detail": "",
-    "group": "macro"
-   },
-   "macro.map": {
-    "status": "pass",
-    "detail": "",
-    "group": "macro"
-   },
-   "macro.map_with_filter": {
-    "status": "pass",
-    "detail": "",
-    "group": "macro"
-   },
-   "macro.filter": {
-    "status": "pass",
-    "detail": "",
-    "group": "macro"
-   },
-   "macro.map_over_messages": {
-    "status": "pass",
-    "detail": "",
-    "group": "macro"
-   },
-   "macro.filter_then_map": {
-    "status": "pass",
-    "detail": "",
-    "group": "macro"
-   },
-   "macro.nested": {
-    "status": "pass",
-    "detail": "",
-    "group": "macro"
-   },
-   "macro.over_map_keys": {
-    "status": "pass",
-    "detail": "",
-    "group": "macro"
-   },
-   "has.absent_optional_field": {
-    "status": "pass",
-    "detail": "",
-    "group": "has"
-   },
-   "has.present_optional_field": {
-    "status": "pass",
-    "detail": "",
-    "group": "has"
-   },
-   "has.present_required_field": {
-    "status": "pass",
-    "detail": "",
-    "group": "has"
-   },
-   "has.map_key_present": {
-    "status": "pass",
-    "detail": "",
-    "group": "has"
-   },
-   "has.map_key_absent": {
-    "status": "pass",
-    "detail": "",
-    "group": "has"
-   },
-   "has.dyn_key_present_null": {
-    "status": "pass",
-    "detail": "",
-    "group": "has"
-   },
-   "has.dyn_key_absent": {
-    "status": "pass",
-    "detail": "",
-    "group": "has"
-   },
-   "has.guarded_optional_read": {
-    "status": "pass",
-    "detail": "",
-    "group": "has"
-   },
-   "missing.map_key_is_error": {
-    "status": "pass",
-    "detail": "no_such_key: NOT_FOUND: Key not found in map : \"zzz\"",
-    "group": "missing"
-   },
-   "missing.map_index_is_error": {
-    "status": "pass",
-    "detail": "no_such_key: NOT_FOUND: Key not found in map : \"zzz\"",
-    "group": "missing"
-   },
-   "missing.dyn_key_is_error": {
-    "status": "pass",
-    "detail": "no_such_key: NOT_FOUND: Key not found in map : \"q\"",
-    "group": "missing"
-   },
-   "missing.absent_optional_read_is_error": {
-    "status": "no-error",
-    "detail": "no error; got bool:True",
-    "group": "missing"
-   },
-   "missing.list_index_out_of_range": {
-    "status": "pass",
-    "detail": "other: UNKNOWN: Index error: index=10 size=4",
-    "group": "missing"
-   },
-   "null.dyn_value_is_null": {
-    "status": "pass",
-    "detail": "",
-    "group": "nulls"
-   },
-   "null.dyn_value_not_null": {
-    "status": "pass",
-    "detail": "",
-    "group": "nulls"
-   },
-   "null.literal_equality": {
-    "status": "pass",
-    "detail": "",
-    "group": "nulls"
-   },
-   "null.null_result": {
-    "status": "pass",
-    "detail": "",
-    "group": "nulls"
-   },
-   "num.int_plus_double_literals": {
-    "status": "pass",
-    "detail": "type: INVALID_ARGUMENT: ERROR: <input>:1:3: found no matching overload for '_+_' applied to '(in",
-    "group": "numeric"
-   },
-   "num.typed_int_plus_double": {
-    "status": "pass",
-    "detail": "type: INVALID_ARGUMENT: ERROR: <input>:1:3: found no matching overload for '_+_' applied to '(in",
-    "group": "numeric"
-   },
-   "num.message_int_plus_double": {
-    "status": "pass",
-    "detail": "type: INVALID_ARGUMENT: ERROR: <input>:1:12: found no matching overload for '_+_' applied to '(i",
-    "group": "numeric"
-   },
-   "num.int_equals_double": {
-    "status": "fail-error",
-    "detail": "compile error where a value was expected: type: INVALID_ARGUMENT: ERROR: <input>:1:3: found no matching overload for '_==_' applied to '(i",
-    "group": "numeric"
-   },
-   "num.int_less_than_double": {
-    "status": "fail-error",
-    "detail": "compile error where a value was expected: type: INVALID_ARGUMENT: ERROR: <input>:1:3: found no matching overload for '_<_' applied to '(in",
-    "group": "numeric"
-   },
-   "num.typed_int_greater_than_double": {
-    "status": "fail-error",
-    "detail": "compile error where a value was expected: type: INVALID_ARGUMENT: ERROR: <input>:1:3: found no matching overload for '_>_' applied to '(in",
-    "group": "numeric"
-   },
-   "num.int_in_double_list": {
-    "status": "fail-error",
-    "detail": "compile error where a value was expected: type: INVALID_ARGUMENT: ERROR: <input>:1:3: found no matching overload for '@in' applied to '(in",
-    "group": "numeric"
-   },
-   "num.explicit_conversion": {
-    "status": "pass",
-    "detail": "",
-    "group": "numeric"
-   },
-   "num.double_to_int_truncates": {
-    "status": "pass",
-    "detail": "",
-    "group": "numeric"
-   },
-   "num.string_to_int": {
-    "status": "pass",
-    "detail": "",
-    "group": "numeric"
-   },
-   "num.string_to_double": {
-    "status": "pass",
-    "detail": "",
-    "group": "numeric"
-   },
-   "num.int_to_string": {
-    "status": "pass",
-    "detail": "",
-    "group": "numeric"
-   },
-   "num.int_division_truncates": {
-    "status": "pass",
-    "detail": "",
-    "group": "numeric"
-   },
-   "num.negative_division_truncates_to_zero": {
-    "status": "pass",
-    "detail": "",
-    "group": "numeric"
-   },
-   "num.int_modulo": {
-    "status": "pass",
-    "detail": "",
-    "group": "numeric"
-   },
-   "num.double_arithmetic": {
-    "status": "pass",
-    "detail": "",
-    "group": "numeric"
-   },
-   "num.scientific_literal": {
-    "status": "pass",
-    "detail": "",
-    "group": "numeric"
-   },
-   "num.division_by_zero": {
-    "status": "pass",
-    "detail": "div_zero: INVALID_ARGUMENT: divide by zero",
-    "group": "numeric"
-   },
-   "num.int_overflow": {
-    "status": "pass",
-    "detail": "overflow: OUT_OF_RANGE: integer overflow",
-    "group": "numeric"
-   },
-   "num.double_division_by_zero": {
-    "status": "pass",
-    "detail": "",
-    "group": "numeric"
-   },
-   "num.uint_arithmetic": {
-    "status": "pass",
-    "detail": "",
-    "group": "numeric"
-   },
-   "num.message_fields_int": {
-    "status": "pass",
-    "detail": "",
-    "group": "numeric"
-   },
-   "num.message_fields_double": {
-    "status": "pass",
-    "detail": "",
-    "group": "numeric"
-   },
-   "num.dyn_json_int_plus_int": {
-    "status": "pass",
-    "detail": "",
-    "group": "numeric"
-   },
-   "num.dyn_json_int_type": {
-    "status": "pass",
-    "detail": "",
-    "group": "numeric"
-   },
-   "str.starts_with": {
-    "status": "pass",
-    "detail": "",
-    "group": "string"
-   },
-   "str.ends_with": {
-    "status": "pass",
-    "detail": "",
-    "group": "string"
-   },
-   "str.contains": {
-    "status": "pass",
-    "detail": "",
-    "group": "string"
-   },
-   "str.matches": {
-    "status": "pass",
-    "detail": "",
-    "group": "string"
-   },
-   "str.matches_is_unanchored": {
-    "status": "pass",
-    "detail": "",
-    "group": "string"
-   },
-   "str.size": {
-    "status": "pass",
-    "detail": "",
-    "group": "string"
-   },
-   "str.size_counts_codepoints": {
-    "status": "pass",
-    "detail": "",
-    "group": "string"
-   },
-   "str.concat": {
-    "status": "pass",
-    "detail": "",
-    "group": "string"
-   },
-   "str.compare": {
-    "status": "pass",
-    "detail": "",
-    "group": "string"
-   },
-   "str.in_list_of_strings": {
-    "status": "pass",
-    "detail": "",
-    "group": "string"
-   },
-   "str.ext.lower_ascii": {
-    "status": "pass",
-    "detail": "",
-    "group": "string-ext"
-   },
-   "str.ext.upper_ascii": {
-    "status": "pass",
-    "detail": "",
-    "group": "string-ext"
-   },
-   "str.ext.replace": {
-    "status": "pass",
-    "detail": "",
-    "group": "string-ext"
-   },
-   "str.ext.split": {
-    "status": "pass",
-    "detail": "",
-    "group": "string-ext"
-   },
-   "str.ext.substring": {
-    "status": "pass",
-    "detail": "",
-    "group": "string-ext"
-   },
-   "str.ext.trim": {
-    "status": "pass",
-    "detail": "",
-    "group": "string-ext"
-   },
-   "str.ext.index_of": {
-    "status": "pass",
-    "detail": "",
-    "group": "string-ext"
-   },
-   "str.ext.char_at": {
-    "status": "pass",
-    "detail": "",
-    "group": "string-ext"
-   },
-   "str.ext.join": {
-    "status": "pass",
-    "detail": "",
-    "group": "string-ext"
-   },
-   "str.ext.math_greatest": {
-    "status": "pass",
-    "detail": "",
-    "group": "string-ext"
-   },
-   "list.in_int": {
-    "status": "pass",
-    "detail": "",
-    "group": "list"
-   },
-   "list.in_absent": {
-    "status": "pass",
-    "detail": "",
-    "group": "list"
-   },
-   "list.in_message_field": {
-    "status": "pass",
-    "detail": "",
-    "group": "list"
-   },
-   "list.in_typed_list": {
-    "status": "pass",
-    "detail": "",
-    "group": "list"
-   },
-   "list.in_map_keys": {
-    "status": "pass",
-    "detail": "",
-    "group": "list"
-   },
-   "list.concat": {
-    "status": "pass",
-    "detail": "",
-    "group": "list"
-   },
-   "list.index": {
-    "status": "pass",
-    "detail": "",
-    "group": "list"
-   },
-   "list.size": {
-    "status": "pass",
-    "detail": "",
-    "group": "list"
-   },
-   "list.contains_message_tag": {
-    "status": "pass",
-    "detail": "",
-    "group": "list"
-   },
-   "map.literal_select": {
-    "status": "pass",
-    "detail": "",
-    "group": "list"
-   },
-   "op.ternary": {
-    "status": "pass",
-    "detail": "",
-    "group": "operator"
-   },
-   "op.and_absorbs_error": {
-    "status": "pass",
-    "detail": "",
-    "group": "operator"
-   },
-   "op.or_absorbs_error_right": {
-    "status": "pass",
-    "detail": "",
-    "group": "operator"
-   },
-   "op.or_absorbs_error_left": {
-    "status": "pass",
-    "detail": "",
-    "group": "operator"
-   },
-   "op.not_and_precedence": {
-    "status": "pass",
-    "detail": "",
-    "group": "operator"
-   },
-   "op.type_function": {
-    "status": "pass",
-    "detail": "",
-    "group": "operator"
-   },
-   "op.bytes_size": {
-    "status": "pass",
-    "detail": "",
-    "group": "operator"
-   },
-   "time.compare": {
-    "status": "pass",
-    "detail": "",
-    "group": "time"
-   },
-   "time.difference_equals_duration": {
-    "status": "pass",
-    "detail": "",
-    "group": "time"
-   },
-   "time.add_duration": {
-    "status": "pass",
-    "detail": "",
-    "group": "time"
-   },
-   "time.get_full_year": {
-    "status": "pass",
-    "detail": "",
-    "group": "time"
-   },
-   "time.get_month_is_zero_based": {
-    "status": "pass",
-    "detail": "",
-    "group": "time"
-   },
-   "time.get_day_of_month_is_zero_based": {
-    "status": "pass",
-    "detail": "",
-    "group": "time"
-   },
-   "time.get_day_of_week_sunday_is_zero": {
-    "status": "pass",
-    "detail": "",
-    "group": "time"
-   },
-   "time.get_hours": {
-    "status": "pass",
-    "detail": "",
-    "group": "time"
-   },
-   "time.get_hours_in_zone": {
-    "status": "pass",
-    "detail": "",
-    "group": "time"
-   },
-   "time.offset_literal_compares_as_instant": {
-    "status": "pass",
-    "detail": "",
-    "group": "time"
-   },
-   "time.duration_total_minutes": {
-    "status": "pass",
-    "detail": "",
-    "group": "time"
-   },
-   "time.result_is_timestamp": {
-    "status": "pass",
-    "detail": "",
-    "group": "time"
-   },
-   "time.result_is_duration": {
-    "status": "pass",
-    "detail": "",
-    "group": "time"
-   },
-   "time.bad_timestamp_is_error": {
-    "status": "pass",
-    "detail": "other: INVALID_ARGUMENT: String to Timestamp conversion failed",
-    "group": "time"
-   },
-   "time.version_created_before": {
-    "status": "pass",
-    "detail": "",
-    "group": "time"
+  "plan.provisional.pass": {
+   "group": "plan",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
    }
   },
-  "common-expression-language": {
-   "plan.provisional.pass": {
-    "status": "pass",
-    "detail": "",
-    "group": "plan"
-   },
-   "plan.provisional.one_failing": {
-    "status": "pass",
-    "detail": "",
-    "group": "plan"
-   },
-   "plan.provisional.no_checks_is_vacuously_true": {
-    "status": "pass",
-    "detail": "",
-    "group": "plan"
-   },
-   "plan.approved.ok": {
-    "status": "pass",
-    "detail": "",
-    "group": "plan"
-   },
-   "plan.approved.auto_needs_no_answer": {
-    "status": "pass",
-    "detail": "",
-    "group": "plan"
-   },
-   "plan.approved.ask_without_answer": {
-    "status": "pass",
-    "detail": "",
-    "group": "plan"
-   },
-   "plan.approved.previous_gate_not_approved": {
-    "status": "pass",
-    "detail": "",
-    "group": "plan"
-   },
-   "plan.void_scope.later_stages": {
-    "status": "pass",
-    "detail": "",
-    "group": "plan"
-   },
-   "plan.void_scope.own_stage_and_later": {
-    "status": "pass",
-    "detail": "",
-    "group": "plan"
-   },
-   "plan.void_scope.membership": {
-    "status": "pass",
-    "detail": "",
-    "group": "plan"
-   },
-   "plan.rules.checks_by_iteration.commit": {
-    "status": "pass",
-    "detail": "",
-    "group": "plan-rules"
-   },
-   "plan.rules.checks_by_iteration.draft_falls_to_second": {
-    "status": "pass",
-    "detail": "",
-    "group": "plan-rules"
-   },
-   "plan.rules.checks_by_iteration.no_match_is_unknown": {
-    "status": "pass",
-    "detail": "",
-    "group": "plan-rules"
-   },
-   "plan.rules.dispatch.cnc": {
-    "status": "pass",
-    "detail": "",
-    "group": "plan-rules"
-   },
-   "plan.rules.dispatch.fdm_light": {
-    "status": "pass",
-    "detail": "",
-    "group": "plan-rules"
-   },
-   "plan.rules.dispatch.no_match_is_unknown": {
-    "status": "pass",
-    "detail": "",
-    "group": "plan-rules"
-   },
-   "plan.rules.wrong_field_fails_at_load": {
-    "status": "pass",
-    "detail": "field: undefined field 'materal' not found in struct 'Part'",
-    "group": "plan-rules"
-   },
-   "compile.field.plan_typo": {
-    "status": "pass",
-    "detail": "field: undefined field 'fast_check' not found in struct 'Version'",
-    "group": "compile"
-   },
-   "compile.field.in_macro_body": {
-    "status": "pass",
-    "detail": "field: undefined field 'statuz' not found in struct 'Check'",
-    "group": "compile"
-   },
-   "compile.field.top_level_message": {
-    "status": "pass",
-    "detail": "field: undefined field 'state' not found in struct 'Check'",
-    "group": "compile"
-   },
-   "compile.field.inside_has": {
-    "status": "pass",
-    "detail": "field: undefined field 'fast_check' not found in struct 'Version'",
-    "group": "compile"
-   },
-   "compile.field.inside_exists": {
-    "status": "pass",
-    "detail": "field: undefined field 'nope' not found in struct 'Check'",
-    "group": "compile"
-   },
-   "compile.field.in_ternary_branch": {
-    "status": "pass",
-    "detail": "field: undefined field 'modee' not found in struct 'Policy'",
-    "group": "compile"
-   },
-   "compile.undeclared.variable": {
-    "status": "pass",
-    "detail": "undeclared: undeclared reference to 'polcy'",
-    "group": "compile"
-   },
-   "compile.undeclared.function": {
-    "status": "late-error",
-    "detail": "failed only at eval: no_such_key: Undefined variable or function: 'frobnicate'. Check that the variable is defined",
-    "group": "compile"
-   },
-   "compile.type.string_vs_int": {
-    "status": "no-error",
-    "detail": "compiled and evaluated to bool:False",
-    "group": "compile"
-   },
-   "compile.type.string_plus_int": {
-    "status": "late-error",
-    "detail": "failed only at eval: other: Unsupported operation: string + int. CEL does not coerce between types \u2014 both op",
-    "group": "compile"
-   },
-   "compile.type.bool_and_int": {
-    "status": "late-error",
-    "detail": "failed only at eval: no_such_overload: No such overload: the operation is not defined for the given operand types. CEL ",
-    "group": "compile"
-   },
-   "compile.type.macro_on_non_list": {
-    "status": "late-error",
-    "detail": "failed only at eval: no_such_overload: No such overload: the operation is not defined for the given operand types. CEL ",
-    "group": "compile"
-   },
-   "compile.type.method_arg": {
-    "status": "late-error",
-    "detail": "failed only at eval: no_such_key: Undefined variable or function: 'startsWith'. Check that the variable is defined",
-    "group": "compile"
-   },
-   "compile.result_type.string_where_bool": {
-    "status": "pass",
-    "detail": "result_type: expression returns string, expected bool",
-    "group": "compile"
-   },
-   "compile.result_type.int_where_bool": {
-    "status": "pass",
-    "detail": "result_type: expression returns int, expected bool",
-    "group": "compile"
-   },
-   "compile.syntax.dangling_operator": {
-    "status": "pass",
-    "detail": "syntax: Failed to parse expression 'n +': ERROR: <input>:1:4: Syntax error: mismatched input '<EOF",
-    "group": "compile"
-   },
-   "compile.syntax.macro_body": {
-    "status": "pass",
-    "detail": "syntax: Failed to parse expression 'ns.all(x, x >)': ERROR: <input>:1:14: Syntax error: mismatched",
-    "group": "compile"
-   },
-   "compile.syntax.unterminated_string": {
-    "status": "pass",
-    "detail": "syntax: Failed to parse expression 's == \"abc': ERROR: <input>:1:6: Syntax error: token recognitio",
-    "group": "compile"
-   },
-   "macro.all.true": {
-    "status": "pass",
-    "detail": "",
-    "group": "macro"
-   },
-   "macro.all.false": {
-    "status": "pass",
-    "detail": "",
-    "group": "macro"
-   },
-   "macro.all.empty_list": {
-    "status": "pass",
-    "detail": "",
-    "group": "macro"
-   },
-   "macro.exists.true": {
-    "status": "pass",
-    "detail": "",
-    "group": "macro"
-   },
-   "macro.exists.empty_list": {
-    "status": "pass",
-    "detail": "",
-    "group": "macro"
-   },
-   "macro.exists_one": {
-    "status": "pass",
-    "detail": "",
-    "group": "macro"
-   },
-   "macro.map": {
-    "status": "pass",
-    "detail": "",
-    "group": "macro"
-   },
-   "macro.map_with_filter": {
-    "status": "pass",
-    "detail": "",
-    "group": "macro"
-   },
-   "macro.filter": {
-    "status": "pass",
-    "detail": "",
-    "group": "macro"
-   },
-   "macro.map_over_messages": {
-    "status": "pass",
-    "detail": "",
-    "group": "macro"
-   },
-   "macro.filter_then_map": {
-    "status": "pass",
-    "detail": "",
-    "group": "macro"
-   },
-   "macro.nested": {
-    "status": "pass",
-    "detail": "",
-    "group": "macro"
-   },
-   "macro.over_map_keys": {
-    "status": "pass",
-    "detail": "",
-    "group": "macro"
-   },
-   "has.absent_optional_field": {
-    "status": "pass",
-    "detail": "",
-    "group": "has"
-   },
-   "has.present_optional_field": {
-    "status": "pass",
-    "detail": "",
-    "group": "has"
-   },
-   "has.present_required_field": {
-    "status": "pass",
-    "detail": "",
-    "group": "has"
-   },
-   "has.map_key_present": {
-    "status": "pass",
-    "detail": "",
-    "group": "has"
-   },
-   "has.map_key_absent": {
-    "status": "pass",
-    "detail": "",
-    "group": "has"
-   },
-   "has.dyn_key_present_null": {
-    "status": "pass",
-    "detail": "",
-    "group": "has"
-   },
-   "has.dyn_key_absent": {
-    "status": "pass",
-    "detail": "",
-    "group": "has"
-   },
-   "has.guarded_optional_read": {
-    "status": "pass",
-    "detail": "",
-    "group": "has"
-   },
-   "missing.map_key_is_error": {
-    "status": "pass",
-    "detail": "other: 'zzz'",
-    "group": "missing"
-   },
-   "missing.map_index_is_error": {
-    "status": "pass",
-    "detail": "other: 'zzz'",
-    "group": "missing"
-   },
-   "missing.dyn_key_is_error": {
-    "status": "pass",
-    "detail": "other: 'q'",
-    "group": "missing"
-   },
-   "missing.absent_optional_read_is_error": {
-    "status": "pass",
-    "detail": "other: 'note'",
-    "group": "missing"
-   },
-   "missing.list_index_out_of_range": {
-    "status": "pass",
-    "detail": "index: index out of bounds: 10",
-    "group": "missing"
-   },
-   "null.dyn_value_is_null": {
-    "status": "pass",
-    "detail": "",
-    "group": "nulls"
-   },
-   "null.dyn_value_not_null": {
-    "status": "pass",
-    "detail": "",
-    "group": "nulls"
-   },
-   "null.literal_equality": {
-    "status": "pass",
-    "detail": "",
-    "group": "nulls"
-   },
-   "null.null_result": {
-    "status": "pass",
-    "detail": "",
-    "group": "nulls"
-   },
-   "num.int_plus_double_literals": {
-    "status": "late-error",
-    "detail": "failed only at eval: no_such_overload: No such overload: the operation is not defined for the given operand types. CEL ",
-    "group": "numeric"
-   },
-   "num.typed_int_plus_double": {
-    "status": "late-error",
-    "detail": "failed only at eval: no_such_overload: No such overload: the operation is not defined for the given operand types. CEL ",
-    "group": "numeric"
-   },
-   "num.message_int_plus_double": {
-    "status": "late-error",
-    "detail": "failed only at eval: no_such_overload: No such overload: the operation is not defined for the given operand types. CEL ",
-    "group": "numeric"
-   },
-   "num.int_equals_double": {
-    "status": "pass",
-    "detail": "",
-    "group": "numeric"
-   },
-   "num.int_less_than_double": {
-    "status": "pass",
-    "detail": "",
-    "group": "numeric"
-   },
-   "num.typed_int_greater_than_double": {
-    "status": "pass",
-    "detail": "",
-    "group": "numeric"
-   },
-   "num.int_in_double_list": {
-    "status": "pass",
-    "detail": "",
-    "group": "numeric"
-   },
-   "num.explicit_conversion": {
-    "status": "pass",
-    "detail": "",
-    "group": "numeric"
-   },
-   "num.double_to_int_truncates": {
-    "status": "pass",
-    "detail": "",
-    "group": "numeric"
-   },
-   "num.string_to_int": {
-    "status": "pass",
-    "detail": "",
-    "group": "numeric"
-   },
-   "num.string_to_double": {
-    "status": "pass",
-    "detail": "",
-    "group": "numeric"
-   },
-   "num.int_to_string": {
-    "status": "pass",
-    "detail": "",
-    "group": "numeric"
-   },
-   "num.int_division_truncates": {
-    "status": "pass",
-    "detail": "",
-    "group": "numeric"
-   },
-   "num.negative_division_truncates_to_zero": {
-    "status": "pass",
-    "detail": "",
-    "group": "numeric"
-   },
-   "num.int_modulo": {
-    "status": "pass",
-    "detail": "",
-    "group": "numeric"
-   },
-   "num.double_arithmetic": {
-    "status": "pass",
-    "detail": "",
-    "group": "numeric"
-   },
-   "num.scientific_literal": {
-    "status": "pass",
-    "detail": "",
-    "group": "numeric"
-   },
-   "num.division_by_zero": {
-    "status": "pass",
-    "detail": "div_zero: division by zero in CEL expression",
-    "group": "numeric"
-   },
-   "num.int_overflow": {
-    "status": "pass",
-    "detail": "overflow: Arithmetic overflow in 'add' on 9223372036854775807 and 1.",
-    "group": "numeric"
-   },
-   "num.double_division_by_zero": {
-    "status": "pass",
-    "detail": "",
-    "group": "numeric"
-   },
-   "num.uint_arithmetic": {
-    "status": "pass",
-    "detail": "",
-    "group": "numeric"
-   },
-   "num.message_fields_int": {
-    "status": "pass",
-    "detail": "",
-    "group": "numeric"
-   },
-   "num.message_fields_double": {
-    "status": "pass",
-    "detail": "",
-    "group": "numeric"
-   },
-   "num.dyn_json_int_plus_int": {
-    "status": "pass",
-    "detail": "",
-    "group": "numeric"
-   },
-   "num.dyn_json_int_type": {
-    "status": "pass",
-    "detail": "",
-    "group": "numeric"
-   },
-   "str.starts_with": {
-    "status": "pass",
-    "detail": "",
-    "group": "string"
-   },
-   "str.ends_with": {
-    "status": "pass",
-    "detail": "",
-    "group": "string"
-   },
-   "str.contains": {
-    "status": "pass",
-    "detail": "",
-    "group": "string"
-   },
-   "str.matches": {
-    "status": "pass",
-    "detail": "",
-    "group": "string"
-   },
-   "str.matches_is_unanchored": {
-    "status": "pass",
-    "detail": "",
-    "group": "string"
-   },
-   "str.size": {
-    "status": "pass",
-    "detail": "",
-    "group": "string"
-   },
-   "str.size_counts_codepoints": {
-    "status": "fail-value",
-    "detail": "got int:10, want int:6",
-    "group": "string"
-   },
-   "str.concat": {
-    "status": "pass",
-    "detail": "",
-    "group": "string"
-   },
-   "str.compare": {
-    "status": "pass",
-    "detail": "",
-    "group": "string"
-   },
-   "str.in_list_of_strings": {
-    "status": "pass",
-    "detail": "",
-    "group": "string"
-   },
-   "str.ext.lower_ascii": {
-    "status": "pass",
-    "detail": "",
-    "group": "string-ext"
-   },
-   "str.ext.upper_ascii": {
-    "status": "pass",
-    "detail": "",
-    "group": "string-ext"
-   },
-   "str.ext.replace": {
-    "status": "pass",
-    "detail": "",
-    "group": "string-ext"
-   },
-   "str.ext.split": {
-    "status": "pass",
-    "detail": "",
-    "group": "string-ext"
-   },
-   "str.ext.substring": {
-    "status": "pass",
-    "detail": "",
-    "group": "string-ext"
-   },
-   "str.ext.trim": {
-    "status": "pass",
-    "detail": "",
-    "group": "string-ext"
-   },
-   "str.ext.index_of": {
-    "status": "pass",
-    "detail": "",
-    "group": "string-ext"
-   },
-   "str.ext.char_at": {
-    "status": "pass",
-    "detail": "",
-    "group": "string-ext"
-   },
-   "str.ext.join": {
-    "status": "pass",
-    "detail": "",
-    "group": "string-ext"
-   },
-   "str.ext.math_greatest": {
-    "status": "pass",
-    "detail": "",
-    "group": "string-ext"
-   },
-   "list.in_int": {
-    "status": "pass",
-    "detail": "",
-    "group": "list"
-   },
-   "list.in_absent": {
-    "status": "pass",
-    "detail": "",
-    "group": "list"
-   },
-   "list.in_message_field": {
-    "status": "pass",
-    "detail": "",
-    "group": "list"
-   },
-   "list.in_typed_list": {
-    "status": "pass",
-    "detail": "",
-    "group": "list"
-   },
-   "list.in_map_keys": {
-    "status": "pass",
-    "detail": "",
-    "group": "list"
-   },
-   "list.concat": {
-    "status": "pass",
-    "detail": "",
-    "group": "list"
-   },
-   "list.index": {
-    "status": "pass",
-    "detail": "",
-    "group": "list"
-   },
-   "list.size": {
-    "status": "pass",
-    "detail": "",
-    "group": "list"
-   },
-   "list.contains_message_tag": {
-    "status": "pass",
-    "detail": "",
-    "group": "list"
-   },
-   "map.literal_select": {
-    "status": "pass",
-    "detail": "",
-    "group": "list"
-   },
-   "op.ternary": {
-    "status": "pass",
-    "detail": "",
-    "group": "operator"
-   },
-   "op.and_absorbs_error": {
-    "status": "pass",
-    "detail": "",
-    "group": "operator"
-   },
-   "op.or_absorbs_error_right": {
-    "status": "pass",
-    "detail": "",
-    "group": "operator"
-   },
-   "op.or_absorbs_error_left": {
-    "status": "pass",
-    "detail": "",
-    "group": "operator"
-   },
-   "op.not_and_precedence": {
-    "status": "pass",
-    "detail": "",
-    "group": "operator"
-   },
-   "op.type_function": {
-    "status": "pass",
-    "detail": "",
-    "group": "operator"
-   },
-   "op.bytes_size": {
-    "status": "pass",
-    "detail": "",
-    "group": "operator"
-   },
-   "time.compare": {
-    "status": "pass",
-    "detail": "",
-    "group": "time"
-   },
-   "time.difference_equals_duration": {
-    "status": "pass",
-    "detail": "",
-    "group": "time"
-   },
-   "time.add_duration": {
-    "status": "pass",
-    "detail": "",
-    "group": "time"
-   },
-   "time.get_full_year": {
-    "status": "pass",
-    "detail": "",
-    "group": "time"
-   },
-   "time.get_month_is_zero_based": {
-    "status": "pass",
-    "detail": "",
-    "group": "time"
-   },
-   "time.get_day_of_month_is_zero_based": {
-    "status": "pass",
-    "detail": "",
-    "group": "time"
-   },
-   "time.get_day_of_week_sunday_is_zero": {
-    "status": "pass",
-    "detail": "",
-    "group": "time"
-   },
-   "time.get_hours": {
-    "status": "pass",
-    "detail": "",
-    "group": "time"
-   },
-   "time.get_hours_in_zone": {
-    "status": "fail-error",
-    "detail": "eval error where a value was expected: no_such_key: Undefined variable or function: 'getHours'. Check that the variable is defined in the cont",
-    "group": "time"
-   },
-   "time.offset_literal_compares_as_instant": {
-    "status": "pass",
-    "detail": "",
-    "group": "time"
-   },
-   "time.duration_total_minutes": {
-    "status": "pass",
-    "detail": "",
-    "group": "time"
-   },
-   "time.result_is_timestamp": {
-    "status": "pass",
-    "detail": "",
-    "group": "time"
-   },
-   "time.result_is_duration": {
-    "status": "pass",
-    "detail": "",
-    "group": "time"
-   },
-   "time.bad_timestamp_is_error": {
-    "status": "pass",
-    "detail": "other: Function 'timestamp' error: premature end of input. Check function arguments and their typ",
-    "group": "time"
-   },
-   "time.version_created_before": {
-    "status": "pass",
-    "detail": "",
-    "group": "time"
+  "plan.provisional.one_failing": {
+   "group": "plan",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
    }
   },
-  "cel-python": {
-   "plan.provisional.pass": {
-    "status": "pass",
-    "detail": "",
-    "group": "plan"
-   },
-   "plan.provisional.one_failing": {
-    "status": "pass",
-    "detail": "",
-    "group": "plan"
-   },
-   "plan.provisional.no_checks_is_vacuously_true": {
-    "status": "pass",
-    "detail": "",
-    "group": "plan"
-   },
-   "plan.approved.ok": {
-    "status": "pass",
-    "detail": "",
-    "group": "plan"
-   },
-   "plan.approved.auto_needs_no_answer": {
-    "status": "pass",
-    "detail": "",
-    "group": "plan"
-   },
-   "plan.approved.ask_without_answer": {
-    "status": "pass",
-    "detail": "",
-    "group": "plan"
-   },
-   "plan.approved.previous_gate_not_approved": {
-    "status": "pass",
-    "detail": "",
-    "group": "plan"
-   },
-   "plan.void_scope.later_stages": {
-    "status": "pass",
-    "detail": "",
-    "group": "plan"
-   },
-   "plan.void_scope.own_stage_and_later": {
-    "status": "pass",
-    "detail": "",
-    "group": "plan"
-   },
-   "plan.void_scope.membership": {
-    "status": "pass",
-    "detail": "",
-    "group": "plan"
-   },
-   "plan.rules.checks_by_iteration.commit": {
-    "status": "pass",
-    "detail": "",
-    "group": "plan-rules"
-   },
-   "plan.rules.checks_by_iteration.draft_falls_to_second": {
-    "status": "pass",
-    "detail": "",
-    "group": "plan-rules"
-   },
-   "plan.rules.checks_by_iteration.no_match_is_unknown": {
-    "status": "pass",
-    "detail": "",
-    "group": "plan-rules"
-   },
-   "plan.rules.dispatch.cnc": {
-    "status": "pass",
-    "detail": "",
-    "group": "plan-rules"
-   },
-   "plan.rules.dispatch.fdm_light": {
-    "status": "pass",
-    "detail": "",
-    "group": "plan-rules"
-   },
-   "plan.rules.dispatch.no_match_is_unknown": {
-    "status": "pass",
-    "detail": "",
-    "group": "plan-rules"
-   },
-   "plan.rules.wrong_field_fails_at_load": {
-    "status": "pass",
-    "detail": "field: undefined field 'materal' not found in struct 'Part'",
-    "group": "plan-rules"
-   },
-   "compile.field.plan_typo": {
-    "status": "pass",
-    "detail": "field: undefined field 'fast_check' not found in struct 'Version'",
-    "group": "compile"
-   },
-   "compile.field.in_macro_body": {
-    "status": "pass",
-    "detail": "field: undefined field 'statuz' not found in struct 'Check'",
-    "group": "compile"
-   },
-   "compile.field.top_level_message": {
-    "status": "pass",
-    "detail": "field: undefined field 'state' not found in struct 'Check'",
-    "group": "compile"
-   },
-   "compile.field.inside_has": {
-    "status": "pass",
-    "detail": "field: undefined field 'fast_check' not found in struct 'Version'",
-    "group": "compile"
-   },
-   "compile.field.inside_exists": {
-    "status": "pass",
-    "detail": "field: undefined field 'nope' not found in struct 'Check'",
-    "group": "compile"
-   },
-   "compile.field.in_ternary_branch": {
-    "status": "pass",
-    "detail": "field: undefined field 'modee' not found in struct 'Policy'",
-    "group": "compile"
-   },
-   "compile.undeclared.variable": {
-    "status": "pass",
-    "detail": "undeclared: undeclared reference to 'polcy'",
-    "group": "compile"
-   },
-   "compile.undeclared.function": {
-    "status": "late-error",
-    "detail": "failed only at eval: other: (\"undeclared reference to 'frobnicate' (in activation 'Activation(annotations=No",
-    "group": "compile"
-   },
-   "compile.type.string_vs_int": {
-    "status": "late-error",
-    "detail": "failed only at eval: no_such_overload: ('no such overload', <class 'TypeError'>, ('<class \\'celpy.evaluation.CELEvalErr",
-    "group": "compile"
-   },
-   "compile.type.string_plus_int": {
-    "status": "late-error",
-    "detail": "failed only at eval: no_such_overload: (\"found no matching overload for Token('RULE', 'addition_add') applied to '(<cla",
-    "group": "compile"
-   },
-   "compile.type.bool_and_int": {
-    "status": "no-error",
-    "detail": "compiled and evaluated to int:1",
-    "group": "compile"
-   },
-   "compile.type.macro_on_non_list": {
-    "status": "fail-error",
-    "detail": "TypeError: 'IntType' object is not iterable",
-    "group": "compile"
-   },
-   "compile.type.method_arg": {
-    "status": "late-error",
-    "detail": "failed only at eval: no_such_overload: ('no such overload', <class 'TypeError'>, ('startswith first arg must be str or ",
-    "group": "compile"
-   },
-   "compile.result_type.string_where_bool": {
-    "status": "pass",
-    "detail": "result_type: expression returns string, expected bool",
-    "group": "compile"
-   },
-   "compile.result_type.int_where_bool": {
-    "status": "pass",
-    "detail": "result_type: expression returns int, expected bool",
-    "group": "compile"
-   },
-   "compile.syntax.dangling_operator": {
-    "status": "pass",
-    "detail": "syntax: n +",
-    "group": "compile"
-   },
-   "compile.syntax.macro_body": {
-    "status": "pass",
-    "detail": "syntax: ns.all(x, x >)",
-    "group": "compile"
-   },
-   "compile.syntax.unterminated_string": {
-    "status": "pass",
-    "detail": "syntax: s == \"abc",
-    "group": "compile"
-   },
-   "macro.all.true": {
-    "status": "pass",
-    "detail": "",
-    "group": "macro"
-   },
-   "macro.all.false": {
-    "status": "pass",
-    "detail": "",
-    "group": "macro"
-   },
-   "macro.all.empty_list": {
-    "status": "pass",
-    "detail": "",
-    "group": "macro"
-   },
-   "macro.exists.true": {
-    "status": "pass",
-    "detail": "",
-    "group": "macro"
-   },
-   "macro.exists.empty_list": {
-    "status": "pass",
-    "detail": "",
-    "group": "macro"
-   },
-   "macro.exists_one": {
-    "status": "pass",
-    "detail": "",
-    "group": "macro"
-   },
-   "macro.map": {
-    "status": "pass",
-    "detail": "",
-    "group": "macro"
-   },
-   "macro.map_with_filter": {
-    "status": "fail-error",
-    "detail": "ValueError: too many values to unpack (expected 2)",
-    "group": "macro"
-   },
-   "macro.filter": {
-    "status": "pass",
-    "detail": "",
-    "group": "macro"
-   },
-   "macro.map_over_messages": {
-    "status": "pass",
-    "detail": "",
-    "group": "macro"
-   },
-   "macro.filter_then_map": {
-    "status": "pass",
-    "detail": "",
-    "group": "macro"
-   },
-   "macro.nested": {
-    "status": "pass",
-    "detail": "",
-    "group": "macro"
-   },
-   "macro.over_map_keys": {
-    "status": "pass",
-    "detail": "",
-    "group": "macro"
-   },
-   "has.absent_optional_field": {
-    "status": "pass",
-    "detail": "",
-    "group": "has"
-   },
-   "has.present_optional_field": {
-    "status": "pass",
-    "detail": "",
-    "group": "has"
-   },
-   "has.present_required_field": {
-    "status": "pass",
-    "detail": "",
-    "group": "has"
-   },
-   "has.map_key_present": {
-    "status": "pass",
-    "detail": "",
-    "group": "has"
-   },
-   "has.map_key_absent": {
-    "status": "pass",
-    "detail": "",
-    "group": "has"
-   },
-   "has.dyn_key_present_null": {
-    "status": "pass",
-    "detail": "",
-    "group": "has"
-   },
-   "has.dyn_key_absent": {
-    "status": "pass",
-    "detail": "",
-    "group": "has"
-   },
-   "has.guarded_optional_read": {
-    "status": "pass",
-    "detail": "",
-    "group": "has"
-   },
-   "missing.map_key_is_error": {
-    "status": "pass",
-    "detail": "other: (\"no such member in mapping: 'zzz'\", <class 'KeyError'>, None)",
-    "group": "missing"
-   },
-   "missing.map_index_is_error": {
-    "status": "pass",
-    "detail": "no_such_key: ('no such key', <class 'KeyError'>, (StringType('zzz'),))",
-    "group": "missing"
-   },
-   "missing.dyn_key_is_error": {
-    "status": "pass",
-    "detail": "other: (\"no such member in mapping: 'q'\", <class 'KeyError'>, None)",
-    "group": "missing"
-   },
-   "missing.absent_optional_read_is_error": {
-    "status": "pass",
-    "detail": "other: (\"no such member in mapping: 'note'\", <class 'KeyError'>, None)",
-    "group": "missing"
-   },
-   "missing.list_index_out_of_range": {
-    "status": "pass",
-    "detail": "overflow: ('invalid_argument', <class 'IndexError'>, ('list index out of range',))",
-    "group": "missing"
-   },
-   "null.dyn_value_is_null": {
-    "status": "pass",
-    "detail": "",
-    "group": "nulls"
-   },
-   "null.dyn_value_not_null": {
-    "status": "fail-error",
-    "detail": "eval error where a value was expected: no_such_overload: (\"found no matching overload for Token('RULE', 'relation_eq') applied to '(<class 'celpy.c",
-    "group": "nulls"
-   },
-   "null.literal_equality": {
-    "status": "pass",
-    "detail": "",
-    "group": "nulls"
-   },
-   "null.null_result": {
-    "status": "pass",
-    "detail": "",
-    "group": "nulls"
-   },
-   "num.int_plus_double_literals": {
-    "status": "late-error",
-    "detail": "failed only at eval: no_such_overload: (\"found no matching overload for Token('RULE', 'addition_add') applied to '(<cla",
-    "group": "numeric"
-   },
-   "num.typed_int_plus_double": {
-    "status": "late-error",
-    "detail": "failed only at eval: no_such_overload: (\"found no matching overload for Token('RULE', 'addition_add') applied to '(<cla",
-    "group": "numeric"
-   },
-   "num.message_int_plus_double": {
-    "status": "late-error",
-    "detail": "failed only at eval: no_such_overload: (\"found no matching overload for Token('RULE', 'addition_add') applied to '(<cla",
-    "group": "numeric"
-   },
-   "num.int_equals_double": {
-    "status": "fail-error",
-    "detail": "eval error where a value was expected: no_such_overload: (\"found no matching overload for Token('RULE', 'relation_eq') applied to '(<class 'celpy.c",
-    "group": "numeric"
-   },
-   "num.int_less_than_double": {
-    "status": "fail-error",
-    "detail": "eval error where a value was expected: no_such_overload: (\"found no matching overload for Token('RULE', 'relation_lt') applied to '(<class 'celpy.c",
-    "group": "numeric"
-   },
-   "num.typed_int_greater_than_double": {
-    "status": "fail-error",
-    "detail": "eval error where a value was expected: no_such_overload: (\"found no matching overload for Token('RULE', 'relation_gt') applied to '(<class 'celpy.c",
-    "group": "numeric"
-   },
-   "num.int_in_double_list": {
-    "status": "fail-error",
-    "detail": "eval error where a value was expected: no_such_overload: ('no such overload', <class 'TypeError'>, (\"no such overload: DoubleType(2.0) <class 'celp",
-    "group": "numeric"
-   },
-   "num.explicit_conversion": {
-    "status": "pass",
-    "detail": "",
-    "group": "numeric"
-   },
-   "num.double_to_int_truncates": {
-    "status": "pass",
-    "detail": "",
-    "group": "numeric"
-   },
-   "num.string_to_int": {
-    "status": "pass",
-    "detail": "",
-    "group": "numeric"
-   },
-   "num.string_to_double": {
-    "status": "pass",
-    "detail": "",
-    "group": "numeric"
-   },
-   "num.int_to_string": {
-    "status": "pass",
-    "detail": "",
-    "group": "numeric"
-   },
-   "num.int_division_truncates": {
-    "status": "pass",
-    "detail": "",
-    "group": "numeric"
-   },
-   "num.negative_division_truncates_to_zero": {
-    "status": "pass",
-    "detail": "",
-    "group": "numeric"
-   },
-   "num.int_modulo": {
-    "status": "pass",
-    "detail": "",
-    "group": "numeric"
-   },
-   "num.double_arithmetic": {
-    "status": "pass",
-    "detail": "",
-    "group": "numeric"
-   },
-   "num.scientific_literal": {
-    "status": "pass",
-    "detail": "",
-    "group": "numeric"
-   },
-   "num.division_by_zero": {
-    "status": "pass",
-    "detail": "div_zero: ('modulus or divide by zero', <class 'ZeroDivisionError'>, ('integer division or modulo by",
-    "group": "numeric"
-   },
-   "num.int_overflow": {
-    "status": "pass",
-    "detail": "overflow: ('return error for overflow', <class 'ValueError'>, ('overflow',))",
-    "group": "numeric"
-   },
-   "num.double_division_by_zero": {
-    "status": "pass",
-    "detail": "",
-    "group": "numeric"
-   },
-   "num.uint_arithmetic": {
-    "status": "pass",
-    "detail": "",
-    "group": "numeric"
-   },
-   "num.message_fields_int": {
-    "status": "pass",
-    "detail": "",
-    "group": "numeric"
-   },
-   "num.message_fields_double": {
-    "status": "pass",
-    "detail": "",
-    "group": "numeric"
-   },
-   "num.dyn_json_int_plus_int": {
-    "status": "pass",
-    "detail": "",
-    "group": "numeric"
-   },
-   "num.dyn_json_int_type": {
-    "status": "pass",
-    "detail": "",
-    "group": "numeric"
-   },
-   "str.starts_with": {
-    "status": "pass",
-    "detail": "",
-    "group": "string"
-   },
-   "str.ends_with": {
-    "status": "pass",
-    "detail": "",
-    "group": "string"
-   },
-   "str.contains": {
-    "status": "pass",
-    "detail": "",
-    "group": "string"
-   },
-   "str.matches": {
-    "status": "pass",
-    "detail": "",
-    "group": "string"
-   },
-   "str.matches_is_unanchored": {
-    "status": "pass",
-    "detail": "",
-    "group": "string"
-   },
-   "str.size": {
-    "status": "pass",
-    "detail": "",
-    "group": "string"
-   },
-   "str.size_counts_codepoints": {
-    "status": "pass",
-    "detail": "",
-    "group": "string"
-   },
-   "str.concat": {
-    "status": "pass",
-    "detail": "",
-    "group": "string"
-   },
-   "str.compare": {
-    "status": "pass",
-    "detail": "",
-    "group": "string"
-   },
-   "str.in_list_of_strings": {
-    "status": "pass",
-    "detail": "",
-    "group": "string"
-   },
-   "str.ext.lower_ascii": {
-    "status": "fail-error",
-    "detail": "eval error where a value was expected: other: (\"undeclared reference to 'lowerAscii' (in activation 'Activation(annotations=None, packag",
-    "group": "string-ext"
-   },
-   "str.ext.upper_ascii": {
-    "status": "fail-error",
-    "detail": "eval error where a value was expected: other: (\"undeclared reference to 'upperAscii' (in activation 'Activation(annotations=None, packag",
-    "group": "string-ext"
-   },
-   "str.ext.replace": {
-    "status": "fail-error",
-    "detail": "eval error where a value was expected: other: (\"undeclared reference to 'replace' (in activation 'Activation(annotations=None, package=N",
-    "group": "string-ext"
-   },
-   "str.ext.split": {
-    "status": "fail-error",
-    "detail": "eval error where a value was expected: other: (\"undeclared reference to 'split' (in activation 'Activation(annotations=None, package=Non",
-    "group": "string-ext"
-   },
-   "str.ext.substring": {
-    "status": "fail-error",
-    "detail": "eval error where a value was expected: other: (\"undeclared reference to 'substring' (in activation 'Activation(annotations=None, package",
-    "group": "string-ext"
-   },
-   "str.ext.trim": {
-    "status": "fail-error",
-    "detail": "eval error where a value was expected: other: (\"undeclared reference to 'trim' (in activation 'Activation(annotations=None, package=None",
-    "group": "string-ext"
-   },
-   "str.ext.index_of": {
-    "status": "fail-error",
-    "detail": "eval error where a value was expected: other: (\"undeclared reference to 'indexOf' (in activation 'Activation(annotations=None, package=N",
-    "group": "string-ext"
-   },
-   "str.ext.char_at": {
-    "status": "fail-error",
-    "detail": "eval error where a value was expected: other: (\"undeclared reference to 'charAt' (in activation 'Activation(annotations=None, package=No",
-    "group": "string-ext"
-   },
-   "str.ext.join": {
-    "status": "fail-error",
-    "detail": "eval error where a value was expected: other: (\"undeclared reference to 'join' (in activation 'Activation(annotations=None, package=None",
-    "group": "string-ext"
-   },
-   "str.ext.math_greatest": {
-    "status": "fail-error",
-    "detail": "eval error where a value was expected: other: (\"undeclared reference to 'greatest' (in activation 'Activation(annotations=None, package=",
-    "group": "string-ext"
-   },
-   "list.in_int": {
-    "status": "pass",
-    "detail": "",
-    "group": "list"
-   },
-   "list.in_absent": {
-    "status": "pass",
-    "detail": "",
-    "group": "list"
-   },
-   "list.in_message_field": {
-    "status": "pass",
-    "detail": "",
-    "group": "list"
-   },
-   "list.in_typed_list": {
-    "status": "pass",
-    "detail": "",
-    "group": "list"
-   },
-   "list.in_map_keys": {
-    "status": "pass",
-    "detail": "",
-    "group": "list"
-   },
-   "list.concat": {
-    "status": "pass",
-    "detail": "",
-    "group": "list"
-   },
-   "list.index": {
-    "status": "pass",
-    "detail": "",
-    "group": "list"
-   },
-   "list.size": {
-    "status": "pass",
-    "detail": "",
-    "group": "list"
-   },
-   "list.contains_message_tag": {
-    "status": "pass",
-    "detail": "",
-    "group": "list"
-   },
-   "map.literal_select": {
-    "status": "pass",
-    "detail": "",
-    "group": "list"
-   },
-   "op.ternary": {
-    "status": "pass",
-    "detail": "",
-    "group": "operator"
-   },
-   "op.and_absorbs_error": {
-    "status": "pass",
-    "detail": "",
-    "group": "operator"
-   },
-   "op.or_absorbs_error_right": {
-    "status": "pass",
-    "detail": "",
-    "group": "operator"
-   },
-   "op.or_absorbs_error_left": {
-    "status": "pass",
-    "detail": "",
-    "group": "operator"
-   },
-   "op.not_and_precedence": {
-    "status": "pass",
-    "detail": "",
-    "group": "operator"
-   },
-   "op.type_function": {
-    "status": "pass",
-    "detail": "",
-    "group": "operator"
-   },
-   "op.bytes_size": {
-    "status": "pass",
-    "detail": "",
-    "group": "operator"
-   },
-   "time.compare": {
-    "status": "pass",
-    "detail": "",
-    "group": "time"
-   },
-   "time.difference_equals_duration": {
-    "status": "pass",
-    "detail": "",
-    "group": "time"
-   },
-   "time.add_duration": {
-    "status": "pass",
-    "detail": "",
-    "group": "time"
-   },
-   "time.get_full_year": {
-    "status": "pass",
-    "detail": "",
-    "group": "time"
-   },
-   "time.get_month_is_zero_based": {
-    "status": "pass",
-    "detail": "",
-    "group": "time"
-   },
-   "time.get_day_of_month_is_zero_based": {
-    "status": "pass",
-    "detail": "",
-    "group": "time"
-   },
-   "time.get_day_of_week_sunday_is_zero": {
-    "status": "pass",
-    "detail": "",
-    "group": "time"
-   },
-   "time.get_hours": {
-    "status": "pass",
-    "detail": "",
-    "group": "time"
-   },
-   "time.get_hours_in_zone": {
-    "status": "pass",
-    "detail": "",
-    "group": "time"
-   },
-   "time.offset_literal_compares_as_instant": {
-    "status": "pass",
-    "detail": "",
-    "group": "time"
-   },
-   "time.duration_total_minutes": {
-    "status": "pass",
-    "detail": "",
-    "group": "time"
-   },
-   "time.result_is_timestamp": {
-    "status": "pass",
-    "detail": "",
-    "group": "time"
-   },
-   "time.result_is_duration": {
-    "status": "pass",
-    "detail": "",
-    "group": "time"
-   },
-   "time.bad_timestamp_is_error": {
-    "status": "pass",
-    "detail": "overflow: ('return error for overflow', <class 'pendulum.parsing.exceptions.ParserError'>, ('Unable ",
-    "group": "time"
-   },
-   "time.version_created_before": {
-    "status": "pass",
-    "detail": "",
-    "group": "time"
+  "plan.provisional.no_checks_is_vacuously_true": {
+   "group": "plan",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "plan.approved.ok": {
+   "group": "plan",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "plan.approved.auto_needs_no_answer": {
+   "group": "plan",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "plan.approved.ask_without_answer": {
+   "group": "plan",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "plan.approved.previous_gate_not_approved": {
+   "group": "plan",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "plan.void_scope.later_stages": {
+   "group": "plan",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "plan.void_scope.own_stage_and_later": {
+   "group": "plan",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "plan.void_scope.membership": {
+   "group": "plan",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "plan.rules.checks_by_iteration.commit": {
+   "group": "plan-rules",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "plan.rules.checks_by_iteration.draft_falls_to_second": {
+   "group": "plan-rules",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "plan.rules.checks_by_iteration.no_match_is_unknown": {
+   "group": "plan-rules",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "plan.rules.dispatch.cnc": {
+   "group": "plan-rules",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "plan.rules.dispatch.fdm_light": {
+   "group": "plan-rules",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "plan.rules.dispatch.no_match_is_unknown": {
+   "group": "plan-rules",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "plan.rules.wrong_field_fails_at_load": {
+   "group": "plan-rules",
+   "layer": "gate",
+   "gate": "pass",
+   "detail": "field: INVALID_ARGUMENT: ERROR: <input>:1:5: undefined field 'materal' not found in struct 'bh.ac",
+   "rust_alone_refuses": false
+  },
+  "compile.field.plan_typo": {
+   "group": "compile",
+   "layer": "gate",
+   "gate": "pass",
+   "detail": "field: INVALID_ARGUMENT: ERROR: <input>:1:8: undefined field 'fast_check' not found in struct 'bh",
+   "rust_alone_refuses": false
+  },
+  "compile.field.in_macro_body": {
+   "group": "compile",
+   "layer": "gate",
+   "gate": "pass",
+   "detail": "field: INVALID_ARGUMENT: ERROR: <input>:1:29: undefined field 'statuz' not found in struct 'bh.ac",
+   "rust_alone_refuses": false
+  },
+  "compile.field.top_level_message": {
+   "group": "compile",
+   "layer": "gate",
+   "gate": "pass",
+   "detail": "field: INVALID_ARGUMENT: ERROR: <input>:1:11: undefined field 'state' not found in struct 'bh.act",
+   "rust_alone_refuses": false
+  },
+  "compile.field.inside_has": {
+   "group": "compile",
+   "layer": "gate",
+   "gate": "pass",
+   "detail": "field: INVALID_ARGUMENT: ERROR: <input>:1:4: undefined field 'fast_check' not found in struct 'bh",
+   "rust_alone_refuses": false
+  },
+  "compile.field.inside_exists": {
+   "group": "compile",
+   "layer": "gate",
+   "gate": "pass",
+   "detail": "field: INVALID_ARGUMENT: ERROR: <input>:1:32: undefined field 'nope' not found in struct 'bh.act.",
+   "rust_alone_refuses": false
+  },
+  "compile.field.in_ternary_branch": {
+   "group": "compile",
+   "layer": "gate",
+   "gate": "pass",
+   "detail": "field: INVALID_ARGUMENT: ERROR: <input>:1:24: undefined field 'modee' not found in struct 'bh.act",
+   "rust_alone_refuses": false
+  },
+  "compile.undeclared.variable": {
+   "group": "compile",
+   "layer": "gate",
+   "gate": "pass",
+   "detail": "undeclared: INVALID_ARGUMENT: ERROR: <input>:1:6: undeclared reference to 'polcy.mode' (in container '",
+   "rust_alone_refuses": false
+  },
+  "compile.undeclared.function": {
+   "group": "compile",
+   "layer": "gate",
+   "gate": "pass",
+   "detail": "undeclared: INVALID_ARGUMENT: ERROR: <input>:1:11: undeclared reference to 'frobnicate' (in container ",
+   "rust_alone_refuses": false
+  },
+  "compile.type.string_vs_int": {
+   "group": "compile",
+   "layer": "gate",
+   "gate": "pass",
+   "detail": "type: INVALID_ARGUMENT: ERROR: <input>:1:37: found no matching overload for '_==_' applied to '(",
+   "rust_alone_refuses": false
+  },
+  "compile.type.string_plus_int": {
+   "group": "compile",
+   "layer": "gate",
+   "gate": "pass",
+   "detail": "type: INVALID_ARGUMENT: ERROR: <input>:1:13: found no matching overload for '_+_' applied to '(s",
+   "rust_alone_refuses": false
+  },
+  "compile.type.bool_and_int": {
+   "group": "compile",
+   "layer": "gate",
+   "gate": "pass",
+   "detail": "type: INVALID_ARGUMENT: ERROR: <input>:1:16: found no matching overload for '_&&_' applied to '(",
+   "rust_alone_refuses": false
+  },
+  "compile.type.macro_on_non_list": {
+   "group": "compile",
+   "layer": "gate",
+   "gate": "pass",
+   "detail": "type: INVALID_ARGUMENT: ERROR: <input>:1:1: expression of type 'int' cannot be the range of a co",
+   "rust_alone_refuses": false
+  },
+  "compile.type.method_arg": {
+   "group": "compile",
+   "layer": "gate",
+   "gate": "pass",
+   "detail": "type: INVALID_ARGUMENT: ERROR: <input>:1:13: found no matching overload for 'startsWith' applied",
+   "rust_alone_refuses": false
+  },
+  "compile.result_type.string_where_bool": {
+   "group": "compile",
+   "layer": "gate",
+   "gate": "pass",
+   "detail": "result_type: expression returns string, expected bool",
+   "rust_alone_refuses": false
+  },
+  "compile.result_type.int_where_bool": {
+   "group": "compile",
+   "layer": "gate",
+   "gate": "pass",
+   "detail": "result_type: expression returns int, expected bool",
+   "rust_alone_refuses": false
+  },
+  "compile.syntax.dangling_operator": {
+   "group": "compile",
+   "layer": "gate",
+   "gate": "pass",
+   "detail": "syntax: INVALID_ARGUMENT: ERROR: <input>:1:4: Syntax error: mismatched input '<EOF>' expecting exp",
+   "rust_alone_refuses": true
+  },
+  "compile.syntax.macro_body": {
+   "group": "compile",
+   "layer": "gate",
+   "gate": "pass",
+   "detail": "syntax: INVALID_ARGUMENT: ERROR: <input>:1:14: Syntax error: unexpected token",
+   "rust_alone_refuses": true
+  },
+  "compile.syntax.unterminated_string": {
+   "group": "compile",
+   "layer": "gate",
+   "gate": "pass",
+   "detail": "syntax: INVALID_ARGUMENT: ERROR: <input>:1:6: Syntax error: unterminated string literal",
+   "rust_alone_refuses": true
+  },
+  "macro.all.true": {
+   "group": "macro",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "macro.all.false": {
+   "group": "macro",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "macro.all.empty_list": {
+   "group": "macro",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "macro.exists.true": {
+   "group": "macro",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "macro.exists.empty_list": {
+   "group": "macro",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "macro.exists_one": {
+   "group": "macro",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "macro.map": {
+   "group": "macro",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "macro.map_with_filter": {
+   "group": "macro",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "macro.filter": {
+   "group": "macro",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "macro.map_over_messages": {
+   "group": "macro",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "macro.filter_then_map": {
+   "group": "macro",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "macro.nested": {
+   "group": "macro",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "macro.over_map_keys": {
+   "group": "macro",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "has.absent_optional_field": {
+   "group": "has",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "has.present_optional_field": {
+   "group": "has",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "has.present_required_field": {
+   "group": "has",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "has.map_key_present": {
+   "group": "has",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "has.map_key_absent": {
+   "group": "has",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "has.dyn_key_present_null": {
+   "group": "has",
+   "layer": "semantics",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    },
+    "cel-python": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "has.dyn_key_absent": {
+   "group": "has",
+   "layer": "semantics",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    },
+    "cel-python": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "has.guarded_optional_read": {
+   "group": "has",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "missing.map_key_is_error": {
+   "group": "missing",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": "no_such_key: NOT_FOUND: Key not found in map : \"zzz\""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": "other: 'zzz'"
+    }
+   }
+  },
+  "missing.map_index_is_error": {
+   "group": "missing",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": "no_such_key: NOT_FOUND: Key not found in map : \"zzz\""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": "other: 'zzz'"
+    }
+   }
+  },
+  "missing.dyn_key_is_error": {
+   "group": "missing",
+   "layer": "semantics",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": "no_such_key: NOT_FOUND: Key not found in map : \"q\""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": "other: 'q'"
+    },
+    "cel-python": {
+     "status": "pass",
+     "detail": "other: (\"no such member in mapping: 'q'\", <class 'KeyError'>, None)"
+    }
+   }
+  },
+  "missing.absent_optional_read_is_error": {
+   "group": "missing",
+   "layer": "semantics",
+   "runs": {
+    "cel-expr-python": {
+     "status": "fail",
+     "detail": "no error; got bool:True"
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": "other: 'note'"
+    },
+    "cel-python": {
+     "status": "pass",
+     "detail": "other: (\"no such member in mapping: 'note'\", <class 'KeyError'>, None)"
+    }
+   }
+  },
+  "missing.list_index_out_of_range": {
+   "group": "missing",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": "index: UNKNOWN: Index error: index=10 size=4"
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": "index: index out of bounds: 10"
+    }
+   }
+  },
+  "null.dyn_value_is_null": {
+   "group": "nulls",
+   "layer": "semantics",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    },
+    "cel-python": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "null.dyn_value_not_null": {
+   "group": "nulls",
+   "layer": "semantics",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    },
+    "cel-python": {
+     "status": "fail",
+     "detail": "eval error where a value was expected: no_such_overload: (\"found no matching overload for Token('RULE', 'relation_eq') applied to '(<clas"
+    }
+   }
+  },
+  "null.literal_equality": {
+   "group": "nulls",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "null.null_result": {
+   "group": "nulls",
+   "layer": "semantics",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    },
+    "cel-python": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "num.int_plus_double_literals": {
+   "group": "numeric",
+   "layer": "gate",
+   "gate": "pass",
+   "detail": "type: INVALID_ARGUMENT: ERROR: <input>:1:3: found no matching overload for '_+_' applied to '(in",
+   "rust_alone_refuses": false
+  },
+  "num.typed_int_plus_double": {
+   "group": "numeric",
+   "layer": "gate",
+   "gate": "pass",
+   "detail": "type: INVALID_ARGUMENT: ERROR: <input>:1:3: found no matching overload for '_+_' applied to '(in",
+   "rust_alone_refuses": false
+  },
+  "num.message_int_plus_double": {
+   "group": "numeric",
+   "layer": "gate",
+   "gate": "pass",
+   "detail": "type: INVALID_ARGUMENT: ERROR: <input>:1:12: found no matching overload for '_+_' applied to '(i",
+   "rust_alone_refuses": false
+  },
+  "num.int_equals_double": {
+   "group": "numeric",
+   "layer": "semantics",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    },
+    "cel-python": {
+     "status": "fail",
+     "detail": "eval error where a value was expected: no_such_overload: (\"found no matching overload for Token('RULE', 'relation_eq') applied to '(<clas"
+    }
+   }
+  },
+  "num.int_less_than_double": {
+   "group": "numeric",
+   "layer": "semantics",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    },
+    "cel-python": {
+     "status": "fail",
+     "detail": "eval error where a value was expected: no_such_overload: (\"found no matching overload for Token('RULE', 'relation_lt') applied to '(<clas"
+    }
+   }
+  },
+  "num.typed_int_greater_than_double": {
+   "group": "numeric",
+   "layer": "semantics",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    },
+    "cel-python": {
+     "status": "fail",
+     "detail": "eval error where a value was expected: no_such_overload: (\"found no matching overload for Token('RULE', 'relation_gt') applied to '(<clas"
+    }
+   }
+  },
+  "num.int_in_double_list": {
+   "group": "numeric",
+   "layer": "semantics",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    },
+    "cel-python": {
+     "status": "fail",
+     "detail": "eval error where a value was expected: no_such_overload: ('no such overload', <class 'TypeError'>, (\"no such overload: DoubleType(2.0) <c"
+    }
+   }
+  },
+  "num.explicit_conversion": {
+   "group": "numeric",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "num.double_to_int_truncates": {
+   "group": "numeric",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "num.string_to_int": {
+   "group": "numeric",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "num.string_to_double": {
+   "group": "numeric",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "num.int_to_string": {
+   "group": "numeric",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "num.int_division_truncates": {
+   "group": "numeric",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "num.negative_division_truncates_to_zero": {
+   "group": "numeric",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "num.int_modulo": {
+   "group": "numeric",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "num.double_arithmetic": {
+   "group": "numeric",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "num.scientific_literal": {
+   "group": "numeric",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "num.division_by_zero": {
+   "group": "numeric",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": "div_zero: INVALID_ARGUMENT: divide by zero"
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": "div_zero: division by zero in CEL expression"
+    }
+   }
+  },
+  "num.int_overflow": {
+   "group": "numeric",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": "overflow: OUT_OF_RANGE: integer overflow"
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": "overflow: Arithmetic overflow in 'add' on 9223372036854775807 and 1."
+    }
+   }
+  },
+  "num.double_division_by_zero": {
+   "group": "numeric",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "num.uint_arithmetic": {
+   "group": "numeric",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "num.message_fields_int": {
+   "group": "numeric",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "num.message_fields_double": {
+   "group": "numeric",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "num.dyn_json_int_plus_int": {
+   "group": "numeric",
+   "layer": "semantics",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    },
+    "cel-python": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "num.dyn_json_int_type": {
+   "group": "numeric",
+   "layer": "semantics",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    },
+    "cel-python": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "str.starts_with": {
+   "group": "string",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "str.ends_with": {
+   "group": "string",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "str.contains": {
+   "group": "string",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "str.matches": {
+   "group": "string",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "str.matches_is_unanchored": {
+   "group": "string",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "str.size": {
+   "group": "string",
+   "layer": "semantics",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    },
+    "cel-python": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "str.size_counts_codepoints": {
+   "group": "string",
+   "layer": "semantics",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "fail",
+     "detail": "got int:10, want int:6"
+    },
+    "cel-python": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "str.concat": {
+   "group": "string",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "str.compare": {
+   "group": "string",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "str.in_list_of_strings": {
+   "group": "string",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "str.ext.lower_ascii": {
+   "group": "string-ext",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "str.ext.upper_ascii": {
+   "group": "string-ext",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "str.ext.replace": {
+   "group": "string-ext",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "str.ext.split": {
+   "group": "string-ext",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "str.ext.substring": {
+   "group": "string-ext",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "str.ext.trim": {
+   "group": "string-ext",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "str.ext.index_of": {
+   "group": "string-ext",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "str.ext.char_at": {
+   "group": "string-ext",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "str.ext.join": {
+   "group": "string-ext",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "str.ext.math_greatest": {
+   "group": "string-ext",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "list.in_int": {
+   "group": "list",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "list.in_absent": {
+   "group": "list",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "list.in_message_field": {
+   "group": "list",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "list.in_typed_list": {
+   "group": "list",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "list.in_map_keys": {
+   "group": "list",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "list.concat": {
+   "group": "list",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "list.index": {
+   "group": "list",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "list.size": {
+   "group": "list",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "list.contains_message_tag": {
+   "group": "list",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "map.literal_select": {
+   "group": "list",
+   "layer": "semantics",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    },
+    "cel-python": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "op.ternary": {
+   "group": "operator",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "op.and_absorbs_error": {
+   "group": "operator",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "op.or_absorbs_error_right": {
+   "group": "operator",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "op.or_absorbs_error_left": {
+   "group": "operator",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "op.not_and_precedence": {
+   "group": "operator",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "op.type_function": {
+   "group": "operator",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "op.bytes_size": {
+   "group": "operator",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "time.compare": {
+   "group": "time",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "time.difference_equals_duration": {
+   "group": "time",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "time.add_duration": {
+   "group": "time",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "time.get_full_year": {
+   "group": "time",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "time.get_month_is_zero_based": {
+   "group": "time",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "time.get_day_of_month_is_zero_based": {
+   "group": "time",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "time.get_day_of_week_sunday_is_zero": {
+   "group": "time",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "time.get_hours": {
+   "group": "time",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "time.get_hours_in_zone": {
+   "group": "time",
+   "layer": "semantics",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "fail",
+     "detail": "eval error where a value was expected: no_such_key: Undefined variable or function: 'getHours'. Check that the variable is defined i"
+    },
+    "cel-python": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "time.offset_literal_compares_as_instant": {
+   "group": "time",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "time.duration_total_minutes": {
+   "group": "time",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "time.result_is_timestamp": {
+   "group": "time",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "time.result_is_duration": {
+   "group": "time",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "time.bad_timestamp_is_error": {
+   "group": "time",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": "other: INVALID_ARGUMENT: String to Timestamp conversion failed"
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": "other: Function 'timestamp' error: premature end of input. Check function arguments and"
+    }
+   }
+  },
+  "time.version_created_before": {
+   "group": "time",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "gate.void.wrong_list_element_type": {
+   "group": "gate-result",
+   "layer": "gate",
+   "gate": "pass",
+   "detail": "result_type: expression returns list<int>, expected list<string>",
+   "rust_alone_refuses": false
+  },
+  "gate.result.dyn_where_bool_required": {
+   "group": "gate-result",
+   "layer": "gate",
+   "gate": "pass",
+   "detail": "result_type: expression returns dyn, expected bool",
+   "rust_alone_refuses": false
+  },
+  "gate.result.dyn_variable": {
+   "group": "gate-result",
+   "layer": "gate",
+   "gate": "pass",
+   "detail": "result_type: expression returns dyn, expected bool",
+   "rust_alone_refuses": false
+  },
+  "gate.projection.bogus_member_on_dyn_field": {
+   "group": "gate-projection",
+   "layer": "gate",
+   "gate": "pass",
+   "detail": "unsupported_projection: 'part_intent.material_profile' is a mixed union",
+   "rust_alone_refuses": false
+  },
+  "gate.projection.merged_union_field": {
+   "group": "gate-projection",
+   "layer": "gate",
+   "gate": "pass",
+   "detail": "unsupported_projection: 'part_intent.service' is a merged union",
+   "rust_alone_refuses": false
+  },
+  "gate.projection.dyn_variable_member": {
+   "group": "gate-projection",
+   "layer": "gate",
+   "gate": "pass",
+   "detail": "unsupported_projection: '.q' selects into a value of unknown shape",
+   "rust_alone_refuses": false
+  },
+  "gate.projection.dyn_index": {
+   "group": "gate-projection",
+   "layer": "gate",
+   "gate": "pass",
+   "detail": "unsupported_projection: index into a value of unknown shape",
+   "rust_alone_refuses": false
+  },
+  "gate.field.only_on_the_other_variant": {
+   "group": "gate-projection",
+   "layer": "gate",
+   "gate": "pass",
+   "detail": "field: INVALID_ARGUMENT: ERROR: <input>:1:9: undefined field 'gate' not found in struct 'bh.act.d",
+   "rust_alone_refuses": false
+  },
+  "gate.field.unknown_on_real_part": {
+   "group": "gate-projection",
+   "layer": "gate",
+   "gate": "pass",
+   "detail": "field: INVALID_ARGUMENT: ERROR: <input>:1:5: undefined field 'mass' not found in struct 'bh.act.p",
+   "rust_alone_refuses": false
+  },
+  "gate.presence.merged_variant_field_unguarded": {
+   "group": "gate-presence",
+   "layer": "gate",
+   "gate": "pass",
+   "detail": "presence_guard: optional field 'gate' read without has()",
+   "rust_alone_refuses": false
+  },
+  "gate.presence.ternary_unguarded": {
+   "group": "gate-presence",
+   "layer": "gate",
+   "gate": "pass",
+   "detail": "presence_guard: optional field 'gate' read without has()",
+   "rust_alone_refuses": false
+  },
+  "gate.presence.optional_object_chain": {
+   "group": "gate-presence",
+   "layer": "gate",
+   "gate": "pass",
+   "detail": "presence_guard: optional field 'approval' read without has()",
+   "rust_alone_refuses": false
+  },
+  "gate.presence.nullable_scalar": {
+   "group": "gate-presence",
+   "layer": "gate",
+   "gate": "pass",
+   "detail": "presence_guard: optional field 'exitCode' read without has()",
+   "rust_alone_refuses": false
+  },
+  "gate.presence.guard_after_use": {
+   "group": "gate-presence",
+   "layer": "gate",
+   "gate": "pass",
+   "detail": "presence_guard: optional field 'exitCode' read without has()",
+   "rust_alone_refuses": false
+  },
+  "gate.presence.guard_of_a_different_path": {
+   "group": "gate-presence",
+   "layer": "gate",
+   "gate": "pass",
+   "detail": "presence_guard: optional field 'exitCode' read without has()",
+   "rust_alone_refuses": false
+  },
+  "gate.presence.unguarded_in_macro": {
+   "group": "gate-presence",
+   "layer": "gate",
+   "gate": "pass",
+   "detail": "presence_guard: optional field 'approved_fingerprint' read without has()",
+   "rust_alone_refuses": false
+  },
+  "gate.portable.has_on_collection": {
+   "group": "gate-portable",
+   "layer": "gate",
+   "gate": "pass",
+   "detail": "portable_subset: has() on collection field 'decisions': use size()",
+   "rust_alone_refuses": false
+  },
+  "gate.portable.timezone_overload": {
+   "group": "gate-portable",
+   "layer": "gate",
+   "gate": "pass",
+   "detail": "portable_subset: getHours() with a timezone argument is not portable",
+   "rust_alone_refuses": false
+  },
+  "gate.portable.size_of_unicode_literal": {
+   "group": "gate-portable",
+   "layer": "gate",
+   "gate": "pass",
+   "detail": "portable_subset: size() of a string not guaranteed ASCII (Rust counts bytes)",
+   "rust_alone_refuses": false
+  },
+  "gate.portable.size_of_free_string": {
+   "group": "gate-portable",
+   "layer": "gate",
+   "gate": "pass",
+   "detail": "portable_subset: size() of a string not guaranteed ASCII (Rust counts bytes)",
+   "rust_alone_refuses": false
+  },
+  "gate.portable.size_of_string_field": {
+   "group": "gate-portable",
+   "layer": "gate",
+   "gate": "pass",
+   "detail": "portable_subset: size() of a string not guaranteed ASCII (Rust counts bytes)",
+   "rust_alone_refuses": false
+  },
+  "gate.portable.function_outside_tested_set": {
+   "group": "gate-portable",
+   "layer": "gate",
+   "gate": "pass",
+   "detail": "portable_subset: 'math.sqrt' is outside the tested function set",
+   "rust_alone_refuses": false
+  },
+  "gate.numeric.int_equals_double": {
+   "group": "gate-numeric",
+   "layer": "gate",
+   "gate": "pass",
+   "detail": "type: INVALID_ARGUMENT: ERROR: <input>:1:3: found no matching overload for '_==_' applied to '(i",
+   "rust_alone_refuses": false
+  },
+  "gate.numeric.typed_int_gt_double": {
+   "group": "gate-numeric",
+   "layer": "gate",
+   "gate": "pass",
+   "detail": "type: INVALID_ARGUMENT: ERROR: <input>:1:3: found no matching overload for '_>_' applied to '(in",
+   "rust_alone_refuses": false
+  },
+  "real.decision.approved_by_chat": {
+   "group": "real-decision",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "real.decision.provisional_has_no_approval": {
+   "group": "real-decision",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "real.decision.merged_guarded_gate_field": {
+   "group": "real-decision",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "real.decision.merged_guarded_on_design_record": {
+   "group": "real-decision",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "real.decision.merged_ternary_guard": {
+   "group": "real-decision",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "real.decision.ascii_enum_size": {
+   "group": "real-decision",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "real.part.buy_purchased": {
+   "group": "real-part",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "real.part.mass_float": {
+   "group": "real-part",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "real.part.mass_given_as_integer": {
+   "group": "real-part",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "real.part.optional_object_guarded": {
+   "group": "real-part",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "real.job.running_fraction": {
+   "group": "real-job",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "real.job.failed_nonzero_exit": {
+   "group": "real-job",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "real.job.running_has_no_exit_code": {
+   "group": "real-job",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "real.job.duration_from_timestamps": {
+   "group": "real-job",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "real.job.merged_record_field_guarded": {
+   "group": "real-job",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "real.job.merged_record_field_unguarded": {
+   "group": "real-job",
+   "layer": "gate",
+   "gate": "pass",
+   "detail": "presence_guard: optional field 'cwd' read without has()",
+   "rust_alone_refuses": false
+  },
+  "real.job.explicit_conversion": {
+   "group": "real-job",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "presence.null_supplier_is_absent": {
+   "group": "presence",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "presence.explicit_empty_string_is_present": {
+   "group": "presence",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "presence.explicit_zero_is_present": {
+   "group": "presence",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "presence.empty_list_reads_as_empty": {
+   "group": "presence",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "presence.absent_list_reads_as_empty": {
+   "group": "presence",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "presence.nonempty_list": {
+   "group": "presence",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "rules.precedence.first_of_two_matches_wins": {
+   "group": "rules-precedence",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "rules.precedence.reordered": {
+   "group": "rules-precedence",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "rules.precedence.later_rule_when_first_does_not_match": {
+   "group": "rules-precedence",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "rules.precedence.no_match_is_unknown": {
+   "group": "rules-precedence",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "rules.precedence.wrong_field_fails_at_load": {
+   "group": "rules-precedence",
+   "layer": "gate",
+   "gate": "pass",
+   "detail": "field: INVALID_ARGUMENT: ERROR: <input>:1:5: undefined field 'materal' not found in struct 'bh.ac",
+   "rust_alone_refuses": false
+  },
+  "rules.precedence.unguarded_optional_fails_at_load": {
+   "group": "rules-precedence",
+   "layer": "gate",
+   "gate": "pass",
+   "detail": "presence_guard: optional field 'note' read without has()",
+   "rust_alone_refuses": false
+  },
+  "rules.provider.regulated_override_wins": {
+   "group": "rules-provider",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "rules.provider.standard_project_falls_to_base": {
+   "group": "rules-provider",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "rules.provider.untouched_process_uses_base": {
+   "group": "rules-provider",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "rules.provider.base_first_would_hide_the_provider": {
+   "group": "rules-provider",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "rules.fidelity.heavy_part_beats_stage_rule": {
+   "group": "rules-fidelity",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "rules.fidelity.concept_light": {
+   "group": "rules-fidelity",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "rules.fidelity.parts_stage": {
+   "group": "rules-fidelity",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "rules.rigor.regulated_adds_requirements": {
+   "group": "rules-rigor",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "rules.rigor.standard_keeps_the_base_checks": {
+   "group": "rules-rigor",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "rules.rigor.regulated_outside_the_stage": {
+   "group": "rules-rigor",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "approval.changed_items": {
+   "group": "approval",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "approval.new_items_are_not_changed": {
+   "group": "approval",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "approval.changed_parts_only": {
+   "group": "approval",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "approval.unchanged_or_new_by_or_guard": {
+   "group": "approval",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "approval.ternary_guard_in_map": {
+   "group": "approval",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "approval.map_with_condition_guard": {
+   "group": "approval",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "gate.presence.progress_fraction_unguarded": {
+   "group": "gate-presence",
+   "layer": "gate",
+   "gate": "pass",
+   "detail": "presence_guard: optional field 'fraction' read without has()",
+   "rust_alone_refuses": false
+  },
+  "real.job.merged_handle_has_no_argv": {
+   "group": "real-job",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
+   }
+  },
+  "real.job.merged_record_has_argv": {
+   "group": "real-job",
+   "layer": "paired",
+   "gate": "pass",
+   "detail": "",
+   "runs": {
+    "cel-expr-python": {
+     "status": "pass",
+     "detail": ""
+    },
+    "common-expression-language": {
+     "status": "pass",
+     "detail": ""
+    }
    }
   }
  }

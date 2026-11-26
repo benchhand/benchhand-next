@@ -56,6 +56,18 @@ model Part {
   @field(8) note?: string;
 }
 
+model Project {
+  @field(1) rigor: "standard" | "regulated";
+  @field(2) name: string;
+}
+
+model Item {
+  @field(1) id: string;
+  @field(2) kind: "part" | "drawing" | "interface";
+  @field(3) fingerprint: string;
+  @field(4) approved_fingerprint?: string;
+}
+
 /** The variables a gate's `requires` expressions see. */
 model GateActivation {
   @field(1) version: Version;
@@ -79,4 +91,11 @@ model RuleActivation {
   @field(4) parts: Part[];
   @field(5) version: Version;
   @field(6) policy: Policy;
+  @field(7) project: Project;
+}
+
+/** The variables of the rule that selects the items an approval no longer covers (ADR-0019). */
+model ApprovalActivation {
+  @field(1) stage: string;
+  @field(2) items: Item[];
 }

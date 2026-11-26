@@ -1,14 +1,15 @@
 # yamllint disable rule:line-length
-# Conformance cases. Expected results follow the CEL language spec (cel-spec) unless `note` says the
-# case records a design choice. Value encodings: plain YAML scalars/lists/maps; {timestamp: <rfc3339>};
-# {duration_s: <seconds>}; {double: inf|-inf|nan}. A YAML int is a CEL int, a YAML float is a CEL double.
-#
-# expect forms:
-#   {value: V}                  evaluates to V (int vs double vs bool are told apart)
-#   {compile_error: CODE}       compile() must raise CompileError; CODE is syntax|undeclared|field|type|result_type
-#   {eval_error: CODE|any}      compile() succeeds and eval() raises EvalError
-# scope: gate | void | rule | scratch  (the activation type, see typespec/)
-# act: a name in activations.yaml. returns: optional result type compile() must enforce.
+# Conformance cases, in three layers (the harness scores them apart):
+#   refused  {refused: CODE|any}   the load gate (primary checker + profile) must refuse with CODE.
+#   paired   {value: V} | {eval_error: CODE|any}   the gate must admit it; the primary and the Rust
+#            executor then both evaluate it. This is the production path.
+#   semantics: true                CEL runtime semantics, no checker and no profile, on the primary
+#            (check disabled), Rust and cel-python. Not what the product admits; it shows where the
+#            engines differ once an expression is past the gate.
+# Value encodings: plain YAML scalars/lists/maps; {timestamp: <rfc3339>}; {duration_s: <seconds>};
+# {double: inf|-inf|nan}. A YAML int is a CEL int, a YAML float is a CEL double.
+# scope: a name in scopes.yaml. act: a name in activations.yaml. returns: result type the gate enforces
+# (bool, list<string>, ...). Rule lists: kind rules, entries {when, then, from?}; first match wins.
 
 # ---- the plan's examples ----------------------------------------------------------------------
 - {id: plan.provisional.pass, group: plan, scope: gate, act: gate_ok, returns: bool,
@@ -29,9 +30,9 @@
 - {id: plan.approved.previous_gate_not_approved, group: plan, scope: gate, act: gate_unapproved_prev, returns: bool,
    expr: 'full_check.status == "pass" && prev_human_gate.approved && (policy.mode == "auto" || answer.present)',
    expect: {value: false}}
-- {id: plan.void_scope.later_stages, group: plan, scope: void, act: void_act, returns: list,
+- {id: plan.void_scope.later_stages, group: plan, scope: void, act: void_act, returns: list<string>,
    expr: 'stages.filter(s, s.order > void_stage.order).map(s, s.id)', expect: {value: [parts, detail]}}
-- {id: plan.void_scope.own_stage_and_later, group: plan, scope: void, act: void_act, returns: list,
+- {id: plan.void_scope.own_stage_and_later, group: plan, scope: void, act: void_act, returns: list<string>,
    expr: 'stages.filter(s, s.order >= void_stage.order).map(s, s.id)', expect: {value: [layout, parts, detail]}}
 - {id: plan.void_scope.membership, group: plan, scope: void, act: void_act, returns: bool,
    expr: 'void_stage.id in ["layout", "parts"] && stages.exists(s, s.id == "detail" && s.order > void_stage.order)',
@@ -73,45 +74,45 @@
     - {when: 'part.process == "cnc"', then: [ok]}
     - {when: 'part.materal in ["al6061"]', then: [bad]}
   act: rule_commit
-  expect: {compile_error: field}
+  expect: {refused: field}
 
 # ---- wrong field, wrong name, wrong type: must fail at load -------------------------------------
 - {id: compile.field.plan_typo, group: compile, scope: gate, act: gate_ok,
-   expr: 'version.fast_check.all(c, c.status == "pass")', expect: {compile_error: field}}
+   expr: 'version.fast_check.all(c, c.status == "pass")', expect: {refused: field}}
 - {id: compile.field.in_macro_body, group: compile, scope: gate, act: gate_ok,
-   expr: 'version.fast_checks.all(c, c.statuz == "pass")', expect: {compile_error: field}}
+   expr: 'version.fast_checks.all(c, c.statuz == "pass")', expect: {refused: field}}
 - {id: compile.field.top_level_message, group: compile, scope: gate, act: gate_ok,
-   expr: 'full_check.state == "pass"', expect: {compile_error: field}}
+   expr: 'full_check.state == "pass"', expect: {refused: field}}
 - {id: compile.field.inside_has, group: compile, scope: gate, act: gate_ok,
-   expr: 'has(version.fast_check)', expect: {compile_error: field}}
+   expr: 'has(version.fast_check)', expect: {refused: field}}
 - {id: compile.field.inside_exists, group: compile, scope: gate, act: gate_ok,
-   expr: 'version.fast_checks.exists(c, c.nope == "x")', expect: {compile_error: field}}
+   expr: 'version.fast_checks.exists(c, c.nope == "x")', expect: {refused: field}}
 - {id: compile.field.in_ternary_branch, group: compile, scope: gate, act: gate_ok,
-   expr: 'answer.present ? policy.modee == "auto" : false', expect: {compile_error: field}}
+   expr: 'answer.present ? policy.modee == "auto" : false', expect: {refused: field}}
 - {id: compile.undeclared.variable, group: compile, scope: gate, act: gate_ok,
-   expr: 'polcy.mode == "auto"', expect: {compile_error: undeclared}}
+   expr: 'polcy.mode == "auto"', expect: {refused: undeclared}}
 - {id: compile.undeclared.function, group: compile, scope: gate, act: gate_ok,
-   expr: 'frobnicate(answer.present)', expect: {compile_error: any}}
+   expr: 'frobnicate(answer.present)', expect: {refused: any}}
 - {id: compile.type.string_vs_int, group: compile, scope: gate, act: gate_ok,
-   expr: 'version.fast_checks.all(c, c.status == 1)', expect: {compile_error: type}}
+   expr: 'version.fast_checks.all(c, c.status == 1)', expect: {refused: type}}
 - {id: compile.type.string_plus_int, group: compile, scope: gate, act: gate_ok,
-   expr: 'policy.mode + 1', expect: {compile_error: type}}
+   expr: 'policy.mode + 1', expect: {refused: type}}
 - {id: compile.type.bool_and_int, group: compile, scope: gate, act: gate_ok,
-   expr: 'answer.present && 1', expect: {compile_error: type}}
+   expr: 'answer.present && 1', expect: {refused: type}}
 - {id: compile.type.macro_on_non_list, group: compile, scope: scratch, act: scratch,
-   expr: 'n.all(x, x > 1)', expect: {compile_error: type}}
+   expr: 'n.all(x, x > 1)', expect: {refused: type}}
 - {id: compile.type.method_arg, group: compile, scope: scratch, act: scratch,
-   expr: 's.startsWith(5)', expect: {compile_error: type}}
+   expr: 's.startsWith(5)', expect: {refused: type}}
 - {id: compile.result_type.string_where_bool, group: compile, scope: gate, act: gate_ok, returns: bool,
-   expr: 'version.id', expect: {compile_error: result_type}}
+   expr: 'version.id', expect: {refused: result_type}}
 - {id: compile.result_type.int_where_bool, group: compile, scope: gate, act: gate_ok, returns: bool,
-   expr: 'size(version.fast_checks)', expect: {compile_error: result_type}}
+   expr: 'size(version.fast_checks)', expect: {refused: result_type}}
 - {id: compile.syntax.dangling_operator, group: compile, scope: scratch, act: scratch,
-   expr: 'n +', expect: {compile_error: syntax}}
+   expr: 'n +', expect: {refused: syntax}}
 - {id: compile.syntax.macro_body, group: compile, scope: scratch, act: scratch,
-   expr: 'ns.all(x, x >)', expect: {compile_error: syntax}}
+   expr: 'ns.all(x, x >)', expect: {refused: syntax}}
 - {id: compile.syntax.unterminated_string, group: compile, scope: scratch, act: scratch,
-   expr: 's == "abc', expect: {compile_error: syntax}}
+   expr: 's == "abc', expect: {refused: syntax}}
 
 # ---- macros -----------------------------------------------------------------------------------
 - {id: macro.all.true, group: macro, scope: scratch, act: scratch, expr: 'ns.all(x, x > 0)', expect: {value: true}}
@@ -141,14 +142,15 @@
 - {id: has.present_required_field, group: has, scope: scratch, act: scratch, expr: 'has(part.id)', expect: {value: true}}
 - {id: has.map_key_present, group: has, scope: scratch, act: scratch, expr: 'has(m.x)', expect: {value: true}}
 - {id: has.map_key_absent, group: has, scope: scratch, act: scratch, expr: 'has(m.zzz)', expect: {value: false}}
-- {id: has.dyn_key_present_null, group: has, scope: scratch, act: scratch, expr: 'has(anything.a)', expect: {value: true}}
-- {id: has.dyn_key_absent, group: has, scope: scratch, act: scratch, expr: 'has(anything.q)', expect: {value: false}}
+- {id: has.dyn_key_present_null, semantics: true, group: has, scope: scratch, act: scratch, expr: 'has(anything.a)', expect: {value: true}}
+- {id: has.dyn_key_absent, semantics: true, group: has, scope: scratch, act: scratch, expr: 'has(anything.q)', expect: {value: false}}
 - {id: has.guarded_optional_read, group: has, scope: scratch, act: scratch,
    expr: 'has(part.note) ? part.note == "cosmetic" : false', expect: {value: false}}
 - {id: missing.map_key_is_error, group: missing, scope: scratch, act: scratch, expr: 'm.zzz == 1', expect: {eval_error: any}}
 - {id: missing.map_index_is_error, group: missing, scope: scratch, act: scratch, expr: 'm["zzz"] == 1', expect: {eval_error: any}}
-- {id: missing.dyn_key_is_error, group: missing, scope: scratch, act: scratch, expr: 'anything.q == 1', expect: {eval_error: any}}
+- {id: missing.dyn_key_is_error, semantics: true, group: missing, scope: scratch, act: scratch, expr: 'anything.q == 1', expect: {eval_error: any}}
 - id: missing.absent_optional_read_is_error
+  semantics: true
   group: missing
   scope: scratch
   act: scratch
@@ -156,20 +158,20 @@
   expect: {eval_error: any}
   note: The design choice. JSON-style semantics make a read of an absent key an error; protobuf messages return the default.
 - {id: missing.list_index_out_of_range, group: missing, scope: scratch, act: scratch, expr: 'ns[10] == 1', expect: {eval_error: any}}
-- {id: null.dyn_value_is_null, group: nulls, scope: scratch, act: scratch, expr: 'anything.a == null', expect: {value: true}}
-- {id: null.dyn_value_not_null, group: nulls, scope: scratch, act: scratch, expr: 'anything.n == null', expect: {value: false}}
+- {id: null.dyn_value_is_null, semantics: true, group: nulls, scope: scratch, act: scratch, expr: 'anything.a == null', expect: {value: true}}
+- {id: null.dyn_value_not_null, semantics: true, group: nulls, scope: scratch, act: scratch, expr: 'anything.n == null', expect: {value: false}}
 - {id: null.literal_equality, group: nulls, scope: scratch, act: scratch, expr: 'null == null', expect: {value: true}}
-- {id: null.null_result, group: nulls, scope: scratch, act: scratch, expr: 'anything.a', expect: {value: null}}
+- {id: null.null_result, semantics: true, group: nulls, scope: scratch, act: scratch, expr: 'anything.a', expect: {value: null}}
 
 # ---- int and double -----------------------------------------------------------------------------
-- {id: num.int_plus_double_literals, group: numeric, scope: scratch, act: scratch, expr: '1 + 1.0', expect: {compile_error: type}}
-- {id: num.typed_int_plus_double, group: numeric, scope: scratch, act: scratch, expr: 'n + d', expect: {compile_error: type}}
+- {id: num.int_plus_double_literals, group: numeric, scope: scratch, act: scratch, expr: '1 + 1.0', expect: {refused: type}}
+- {id: num.typed_int_plus_double, group: numeric, scope: scratch, act: scratch, expr: 'n + d', expect: {refused: type}}
 - {id: num.message_int_plus_double, group: numeric, scope: scratch, act: scratch,
-   expr: 'part.count + part.mass_g', expect: {compile_error: type}}
-- {id: num.int_equals_double, group: numeric, scope: scratch, act: scratch, expr: '1 == 1.0', expect: {value: true}}
-- {id: num.int_less_than_double, group: numeric, scope: scratch, act: scratch, expr: '1 < 1.5', expect: {value: true}}
-- {id: num.typed_int_greater_than_double, group: numeric, scope: scratch, act: scratch, expr: 'n > d', expect: {value: true}}
-- {id: num.int_in_double_list, group: numeric, scope: scratch, act: scratch, expr: '1 in [1.0, 2.0]', expect: {value: true}}
+   expr: 'part.count + part.mass_g', expect: {refused: type}}
+- {id: num.int_equals_double, semantics: true, group: numeric, scope: scratch, act: scratch, expr: '1 == 1.0', expect: {value: true}}
+- {id: num.int_less_than_double, semantics: true, group: numeric, scope: scratch, act: scratch, expr: '1 < 1.5', expect: {value: true}}
+- {id: num.typed_int_greater_than_double, semantics: true, group: numeric, scope: scratch, act: scratch, expr: 'n > d', expect: {value: true}}
+- {id: num.int_in_double_list, semantics: true, group: numeric, scope: scratch, act: scratch, expr: '1 in [1.0, 2.0]', expect: {value: true}}
 - {id: num.explicit_conversion, group: numeric, scope: scratch, act: scratch, expr: 'double(n) + d', expect: {value: 9.5}}
 - {id: num.double_to_int_truncates, group: numeric, scope: scratch, act: scratch, expr: 'int(2.9)', expect: {value: 2}}
 - {id: num.string_to_int, group: numeric, scope: scratch, act: scratch, expr: 'int("12")', expect: {value: 12}}
@@ -187,13 +189,14 @@
 - {id: num.message_fields_int, group: numeric, scope: scratch, act: scratch, expr: 'part.count * 2', expect: {value: 8}}
 - {id: num.message_fields_double, group: numeric, scope: scratch, act: scratch, expr: 'part.mass_g * 2.0', expect: {value: 241.0}}
 - id: num.dyn_json_int_plus_int
+  semantics: true
   group: numeric
   scope: scratch
   act: scratch
   expr: 'anything.n + 1'
   expect: {value: 6}
   note: A JSON integer inside a free-form object. A protobuf Value holds only doubles, so this tests the descriptor route.
-- {id: num.dyn_json_int_type, group: numeric, scope: scratch, act: scratch, expr: 'type(anything.n) == int', expect: {value: true}}
+- {id: num.dyn_json_int_type, semantics: true, group: numeric, scope: scratch, act: scratch, expr: 'type(anything.n) == int', expect: {value: true}}
 
 # ---- strings ------------------------------------------------------------------------------------
 - {id: str.starts_with, group: string, scope: scratch, act: scratch, expr: 's.startsWith("Hello")', expect: {value: true}}
@@ -201,8 +204,8 @@
 - {id: str.contains, group: string, scope: scratch, act: scratch, expr: 's.contains("lo, W")', expect: {value: true}}
 - {id: str.matches, group: string, scope: scratch, act: scratch, expr: 's.matches("^H.*d$")', expect: {value: true}}
 - {id: str.matches_is_unanchored, group: string, scope: scratch, act: scratch, expr: 's.matches("World")', expect: {value: true}}
-- {id: str.size, group: string, scope: scratch, act: scratch, expr: 'size(s) == 12 && s.size() == 12', expect: {value: true}}
-- {id: str.size_counts_codepoints, group: string, scope: scratch, act: scratch, expr: 'size("héllo😀")', expect: {value: 6}}
+- {id: str.size, semantics: true, group: string, scope: scratch, act: scratch, expr: 'size(s) == 12 && s.size() == 12', expect: {value: true}}
+- {id: str.size_counts_codepoints, semantics: true, group: string, scope: scratch, act: scratch, expr: 'size("héllo😀")', expect: {value: 6}}
 - {id: str.concat, group: string, scope: scratch, act: scratch, expr: 's + "!"', expect: {value: "Hello, World!"}}
 - {id: str.compare, group: string, scope: scratch, act: scratch, expr: '"abc" < "abd" && "Z" < "a"', expect: {value: true}}
 - {id: str.in_list_of_strings, group: string, scope: scratch, act: scratch, expr: '"b" in ss', expect: {value: true}}
@@ -228,7 +231,7 @@
 - {id: list.index, group: list, scope: scratch, act: scratch, expr: 'ns[0] == 1 && ns[3] == 4', expect: {value: true}}
 - {id: list.size, group: list, scope: scratch, act: scratch, expr: 'size(ns) + size(m)', expect: {value: 6}}
 - {id: list.contains_message_tag, group: list, scope: scratch, act: scratch, expr: '"bracket" in part.tags', expect: {value: true}}
-- {id: map.literal_select, group: list, scope: scratch, act: scratch, expr: '{"k": 1}.k', expect: {value: 1}}
+- {id: map.literal_select, semantics: true, group: list, scope: scratch, act: scratch, expr: '{"k": 1}.k', expect: {value: 1}}
 - {id: op.ternary, group: operator, scope: scratch, act: scratch, expr: 'n > 5 ? "big" : "small"', expect: {value: big}}
 - {id: op.and_absorbs_error, group: operator, scope: scratch, act: scratch, expr: '(1 / 0 > 0) && false', expect: {value: false}}
 - {id: op.or_absorbs_error_right, group: operator, scope: scratch, act: scratch, expr: 'true || (1 / 0 > 0)', expect: {value: true}}
@@ -250,7 +253,7 @@
 - {id: time.get_day_of_week_sunday_is_zero, group: time, scope: scratch, act: scratch,
    expr: 'timestamp(t1).getDayOfWeek()', expect: {value: 0}}
 - {id: time.get_hours, group: time, scope: scratch, act: scratch, expr: 'timestamp(t1).getHours()', expect: {value: 12}}
-- {id: time.get_hours_in_zone, group: time, scope: scratch, act: scratch,
+- {id: time.get_hours_in_zone, semantics: true, group: time, scope: scratch, act: scratch,
    expr: 'timestamp(t1).getHours("America/New_York")', expect: {value: 7}}
 - {id: time.offset_literal_compares_as_instant, group: time, scope: scratch, act: scratch,
    expr: 'timestamp(t1) < timestamp("2026-03-01T12:00:00+02:00")', expect: {value: false}}
@@ -264,3 +267,232 @@
    expr: 'timestamp("not a time") > timestamp(t1)', expect: {eval_error: any}}
 - {id: time.version_created_before, group: time, scope: gate, act: gate_ok, returns: bool,
    expr: 'timestamp(version.created_at) < timestamp("2026-06-01T00:00:00Z")', expect: {value: true}}
+
+# ---- load gate: what the primary alone cannot see (profile) --------------------------------------
+- {id: gate.void.wrong_list_element_type, group: gate-result, scope: void, act: void_act, returns: list<string>,
+   expr: 'stages.filter(s, s.order > void_stage.order).map(s, s.order)', expect: {refused: result_type}}
+- {id: gate.result.dyn_where_bool_required, group: gate-result, scope: part, act: part_buy, returns: bool,
+   expr: 'part.intent.material_profile', expect: {refused: result_type}}
+- {id: gate.result.dyn_variable, group: gate-result, scope: scratch, act: scratch, returns: bool,
+   expr: 'anything', expect: {refused: result_type}}
+- {id: gate.projection.bogus_member_on_dyn_field, group: gate-projection, scope: part, act: part_buy, returns: bool,
+   expr: 'has(part.intent) && part.intent.material_profile.bogus == "x"', expect: {refused: unsupported_projection}}
+- {id: gate.projection.merged_union_field, group: gate-projection, scope: part, act: part_buy, returns: bool,
+   expr: 'has(part.intent) && has(part.intent.service) && part.intent.service.status == "x"', expect: {refused: unsupported_projection}}
+- {id: gate.projection.dyn_variable_member, group: gate-projection, scope: scratch, act: scratch, returns: bool,
+   expr: 'anything.q == 1', expect: {refused: unsupported_projection}}
+- {id: gate.projection.dyn_index, group: gate-projection, scope: scratch, act: scratch, returns: bool,
+   expr: 'anything["q"] == 1', expect: {refused: unsupported_projection}}
+- {id: gate.field.only_on_the_other_variant, group: gate-projection, scope: decision_design, act: decision_design_accepted,
+   returns: bool, expr: 'decision.gate == "layout_freeze"', expect: {refused: field}}
+- {id: gate.field.unknown_on_real_part, group: gate-projection, scope: part, act: part_buy, returns: bool,
+   expr: 'part.mass == 1.0', expect: {refused: field}}
+- {id: gate.presence.merged_variant_field_unguarded, group: gate-presence, scope: decision_any, act: decision_gate_approved,
+   returns: bool, expr: 'decision.kind == "design" && decision.gate == ""', expect: {refused: presence_guard}}
+- {id: gate.presence.ternary_unguarded, group: gate-presence, scope: decision_any, act: decision_gate_approved, returns: bool,
+   expr: '(decision.kind == "gate" ? decision.gate : "") == "layout_freeze"', expect: {refused: presence_guard}}
+- {id: gate.presence.optional_object_chain, group: gate-presence, scope: decision_gate, act: decision_gate_approved,
+   returns: bool, expr: 'decision.status == "approved" && decision.approval.channel == "chat"', expect: {refused: presence_guard}}
+- {id: gate.presence.nullable_scalar, group: gate-presence, scope: job_handle, act: job_succeeded, returns: bool,
+   expr: 'job.exitCode == 0', expect: {refused: presence_guard}}
+- {id: gate.presence.guard_after_use, group: gate-presence, scope: job_handle, act: job_succeeded, returns: bool,
+   expr: 'job.exitCode == 0 && has(job.exitCode)', expect: {refused: presence_guard}}
+- {id: gate.presence.guard_of_a_different_path, group: gate-presence, scope: job_handle, act: job_succeeded, returns: bool,
+   expr: 'has(job.error) && job.exitCode == 0', expect: {refused: presence_guard}}
+- {id: gate.presence.unguarded_in_macro, group: gate-presence, scope: approval, act: approval_mixed, returns: list<string>,
+   expr: 'items.filter(i, i.fingerprint != i.approved_fingerprint).map(i, i.id)', expect: {refused: presence_guard}}
+- {id: gate.portable.has_on_collection, group: gate-portable, scope: part, act: part_buy, returns: bool,
+   expr: 'has(part.decisions)', expect: {refused: portable_subset}}
+- {id: gate.portable.timezone_overload, group: gate-portable, scope: scratch, act: scratch, returns: int,
+   expr: 'timestamp(t1).getHours("America/New_York")', expect: {refused: portable_subset}}
+- {id: gate.portable.size_of_unicode_literal, group: gate-portable, scope: scratch, act: scratch, returns: int,
+   expr: 'size("héllo😀")', expect: {refused: portable_subset}}
+- {id: gate.portable.size_of_free_string, group: gate-portable, scope: scratch, act: scratch, returns: int,
+   expr: 'size(s)', expect: {refused: portable_subset}}
+- {id: gate.portable.size_of_string_field, group: gate-portable, scope: part, act: part_buy, returns: int,
+   expr: 'size(part.title)', expect: {refused: portable_subset}}
+- {id: gate.portable.function_outside_tested_set, group: gate-portable, scope: scratch, act: scratch, returns: double,
+   expr: 'math.sqrt(4.0)', expect: {refused: portable_subset}}
+- {id: gate.numeric.int_equals_double, group: gate-numeric, scope: scratch, act: scratch, returns: bool,
+   expr: '1 == 1.0', expect: {refused: type}}
+- {id: gate.numeric.typed_int_gt_double, group: gate-numeric, scope: scratch, act: scratch, returns: bool,
+   expr: 'n > d', expect: {refused: type}}
+
+# ---- paired: the checked profile on the real contracts ------------------------------------------
+- {id: real.decision.approved_by_chat, group: real-decision, scope: decision_gate, act: decision_gate_approved, returns: bool,
+   expr: 'decision.status == "approved" && has(decision.approval) && decision.approval.channel in ["app", "chat"]',
+   expect: {value: true}}
+- {id: real.decision.provisional_has_no_approval, group: real-decision, scope: decision_gate, act: decision_gate_provisional,
+   returns: bool, expr: 'decision.status == "approved" && has(decision.approval) && decision.approval.channel in ["app", "chat"]',
+   expect: {value: false}}
+- {id: real.decision.merged_guarded_gate_field, group: real-decision, scope: decision_any, act: decision_gate_approved,
+   returns: bool, expr: 'decision.kind == "gate" && has(decision.gate) && decision.gate == "layout_freeze"', expect: {value: true}}
+- {id: real.decision.merged_guarded_on_design_record, group: real-decision, scope: decision_any, act: decision_design_accepted,
+   returns: bool, expr: 'decision.kind == "gate" && has(decision.gate) && decision.gate == "layout_freeze"', expect: {value: false}}
+- {id: real.decision.merged_ternary_guard, group: real-decision, scope: decision_any, act: decision_design_accepted,
+   returns: string, expr: 'has(decision.gate) ? decision.gate : decision.kind', expect: {value: design}}
+- {id: real.decision.ascii_enum_size, group: real-decision, scope: decision_gate, act: decision_gate_approved, returns: int,
+   expr: 'size(decision.status)', expect: {value: 8}}
+- {id: real.part.buy_purchased, group: real-part, scope: part, act: part_buy, returns: bool,
+   expr: 'part.make_buy == "buy" && part.process == "purchased"', expect: {value: true}}
+- {id: real.part.mass_float, group: real-part, scope: part, act: part_buy, returns: bool,
+   expr: 'has(part.mass_target) && part.mass_target > 0.05', expect: {value: true}}
+- id: real.part.mass_given_as_integer
+  group: real-part
+  scope: part
+  act: part_make
+  returns: bool
+  expr: 'has(part.mass_target) && part.mass_target > 300.5'
+  expect: {value: true}
+  note: The published example gives 313, an integer. The adapter turns an int into a float for a number field, so the strict checker and both runtimes agree.
+- {id: real.part.optional_object_guarded, group: real-part, scope: part, act: part_buy, returns: bool,
+   expr: 'has(part.intent) && has(part.intent.color) && part.intent.color == "black"', expect: {value: false}}
+- {id: real.job.running_fraction, group: real-job, scope: job_record, act: job_running, returns: bool,
+   expr: 'job.status == "running" && has(job.progress.fraction) && job.progress.fraction > 0.3', expect: {value: true}}
+- {id: real.job.failed_nonzero_exit, group: real-job, scope: job_handle, act: job_failed, returns: bool,
+   expr: 'has(job.exitCode) && job.exitCode != 0', expect: {value: true}}
+- {id: real.job.running_has_no_exit_code, group: real-job, scope: job_record, act: job_running, returns: bool,
+   expr: 'has(job.exitCode) && job.exitCode != 0', expect: {value: false}}
+- {id: real.job.duration_from_timestamps, group: real-job, scope: job_handle, act: job_succeeded, returns: bool,
+   expr: 'has(job.startedAt) && has(job.finishedAt) && timestamp(job.finishedAt) > timestamp(job.startedAt)', expect: {value: true}}
+- {id: real.job.merged_record_field_guarded, group: real-job, scope: job_any, act: job_running, returns: bool,
+   expr: 'has(job.cwd) && job.cwd == "/work/lamp"', expect: {value: true}}
+- {id: real.job.merged_record_field_unguarded, group: real-job, scope: job_any, act: job_running, returns: bool,
+   expr: 'job.cwd == "/work/lamp"', expect: {refused: presence_guard}}
+- {id: real.job.explicit_conversion, group: real-job, scope: scratch, act: scratch, returns: bool,
+   expr: 'double(n) > d && n > int(d)', expect: {value: true}}
+
+# ---- presence, null, default and empty, on the real part contract -------------------------------
+- {id: presence.null_supplier_is_absent, group: presence, scope: part, act: part_supplier_null, returns: bool,
+   expr: 'has(part.supplier)', expect: {value: false}}
+- {id: presence.explicit_empty_string_is_present, group: presence, scope: part, act: part_supplier_empty, returns: bool,
+   expr: 'has(part.supplier) && part.supplier == ""', expect: {value: true}}
+- {id: presence.explicit_zero_is_present, group: presence, scope: part, act: part_mass_zero, returns: bool,
+   expr: 'has(part.mass_target) && part.mass_target == 0.0', expect: {value: true}}
+- {id: presence.empty_list_reads_as_empty, group: presence, scope: part, act: part_decisions_empty, returns: bool,
+   expr: 'size(part.decisions) == 0', expect: {value: true}}
+- {id: presence.absent_list_reads_as_empty, group: presence, scope: part, act: part_decisions_absent, returns: bool,
+   expr: 'size(part.decisions) == 0', expect: {value: true}}
+- {id: presence.nonempty_list, group: presence, scope: part, act: part_buy, returns: bool,
+   expr: 'size(part.decisions) == 1 && "DR-004" in part.decisions', expect: {value: true}}
+
+# ---- first-match rule lists: precedence, providers, fidelity, rigor ---------------------------
+# Two rules match; the first wins, and reordering flips the result.
+- id: rules.precedence.first_of_two_matches_wins
+  group: rules-precedence
+  kind: rules
+  scope: rule
+  act: rule_commit
+  rules: &overlap
+    - {when: 'stage == "parts"', then: [broad], from: base}
+    - {when: 'stage in ["parts", "detail"] && iteration == "commit"', then: [narrow], from: base}
+    - {when: 'iteration == "draft"', then: [draft], from: base}
+  expect: {then: [broad], from: base}
+- id: rules.precedence.reordered
+  group: rules-precedence
+  kind: rules
+  scope: rule
+  act: rule_commit
+  rules:
+    - {when: 'stage in ["parts", "detail"] && iteration == "commit"', then: [narrow], from: base}
+    - {when: 'stage == "parts"', then: [broad], from: base}
+  expect: {then: [narrow], from: base}
+- {id: rules.precedence.later_rule_when_first_does_not_match, group: rules-precedence, kind: rules, scope: rule,
+   act: rule_draft_detail, rules: *overlap, expect: {then: [draft], from: base}}
+- {id: rules.precedence.no_match_is_unknown, group: rules-precedence, kind: rules, scope: rule, act: rule_unmatched,
+   rules: *overlap, expect: {then: null}}
+- id: rules.precedence.wrong_field_fails_at_load
+  group: rules-precedence
+  kind: rules
+  scope: rule
+  act: rule_commit
+  rules:
+    - {when: 'part.process == "cnc"', then: [ok]}
+    - {when: 'part.materal in ["al6061"]', then: [bad]}
+  expect: {refused: field}
+- id: rules.precedence.unguarded_optional_fails_at_load
+  group: rules-precedence
+  kind: rules
+  scope: rule
+  act: rule_commit
+  rules:
+    - {when: 'part.note == "cosmetic"', then: [ok]}
+  expect: {refused: presence_guard}
+
+# Policy providers add rules; the defined merge order puts a provider's list before the base list.
+- id: rules.provider.regulated_override_wins
+  group: rules-provider
+  kind: rules
+  scope: rule
+  act: rule_regulated
+  rules: &provider_then_base
+    - {when: 'project.rigor == "regulated" && part.process == "cnc"', then: [cnc_dfm, independent_review], from: "provider:acme"}
+    - {when: 'part.process == "cnc" && part.material in ["al6061", "al7075"]', then: [cnc_dfm], from: base}
+    - {when: 'part.process == "fdm"', then: [fdm_dfm], from: base}
+  expect: {then: [cnc_dfm, independent_review], from: "provider:acme"}
+- {id: rules.provider.standard_project_falls_to_base, group: rules-provider, kind: rules, scope: rule, act: rule_commit,
+   rules: *provider_then_base, expect: {then: [cnc_dfm], from: base}}
+- {id: rules.provider.untouched_process_uses_base, group: rules-provider, kind: rules, scope: rule, act: rule_draft_detail,
+   rules: *provider_then_base, expect: {then: [fdm_dfm], from: base}}
+- id: rules.provider.base_first_would_hide_the_provider
+  group: rules-provider
+  kind: rules
+  scope: rule
+  act: rule_regulated
+  rules:
+    - {when: 'part.process == "cnc" && part.material in ["al6061", "al7075"]', then: [cnc_dfm], from: base}
+    - {when: 'project.rigor == "regulated" && part.process == "cnc"', then: [cnc_dfm, independent_review], from: "provider:acme"}
+  expect: {then: [cnc_dfm], from: base}
+
+- id: rules.fidelity.heavy_part_beats_stage_rule
+  group: rules-fidelity
+  kind: rules
+  scope: rule
+  act: rule_concept_heavy
+  rules: &fidelity
+    - {when: 'part.mass_g > 500.0', then: fine, from: base}
+    - {when: 'stage == "concept"', then: sketch, from: base}
+    - {when: 'stage in ["layout", "parts", "detail"]', then: standard, from: base}
+  expect: {then: fine, from: base}
+- {id: rules.fidelity.concept_light, group: rules-fidelity, kind: rules, scope: rule, act: rule_unmatched,
+   rules: *fidelity, expect: {then: sketch, from: base}}
+- {id: rules.fidelity.parts_stage, group: rules-fidelity, kind: rules, scope: rule, act: rule_commit,
+   rules: *fidelity, expect: {then: standard, from: base}}
+
+- id: rules.rigor.regulated_adds_requirements
+  group: rules-rigor
+  kind: rules
+  scope: rule
+  act: rule_regulated
+  rules: &rigor
+    - {when: 'project.rigor == "regulated" && stage in ["parts", "detail"]', then: [form_check, check_changed_only, independent_review, evidence_digest], from: rigor}
+    - {when: 'stage in ["parts", "detail"]', then: [form_check, check_changed_only], from: rigor}
+  expect: {then: [form_check, check_changed_only, independent_review, evidence_digest], from: rigor}
+- {id: rules.rigor.standard_keeps_the_base_checks, group: rules-rigor, kind: rules, scope: rule, act: rule_commit,
+   rules: *rigor, expect: {then: [form_check, check_changed_only], from: rigor}}
+- {id: rules.rigor.regulated_outside_the_stage, group: rules-rigor, kind: rules, scope: rule, act: rule_unmatched,
+   rules: *rigor, expect: {then: null}}
+
+# ---- changed since approval (ADR-0019): a rule selects the items an approval no longer covers ----
+- {id: approval.changed_items, group: approval, scope: approval, act: approval_mixed, returns: list<string>,
+   expr: 'items.filter(i, has(i.approved_fingerprint) && i.fingerprint != i.approved_fingerprint).map(i, i.id)',
+   expect: {value: [i2, i4]}}
+- {id: approval.new_items_are_not_changed, group: approval, scope: approval, act: approval_mixed, returns: list<string>,
+   expr: 'items.filter(i, !has(i.approved_fingerprint)).map(i, i.id)', expect: {value: [i3]}}
+- {id: approval.changed_parts_only, group: approval, scope: approval, act: approval_mixed, returns: list<string>,
+   expr: 'items.filter(i, i.kind == "part" && has(i.approved_fingerprint) && i.fingerprint != i.approved_fingerprint).map(i, i.id)',
+   expect: {value: [i2]}}
+- {id: approval.unchanged_or_new_by_or_guard, group: approval, scope: approval, act: approval_mixed, returns: list<string>,
+   expr: 'items.filter(i, !has(i.approved_fingerprint) || i.fingerprint == i.approved_fingerprint).map(i, i.id)',
+   expect: {value: [i1, i3]}}
+- {id: approval.ternary_guard_in_map, group: approval, scope: approval, act: approval_mixed, returns: list<bool>,
+   expr: 'items.map(i, has(i.approved_fingerprint) ? i.fingerprint != i.approved_fingerprint : false)',
+   expect: {value: [false, true, false, true]}}
+- {id: approval.map_with_condition_guard, group: approval, scope: approval, act: approval_mixed, returns: list<string>,
+   expr: 'items.map(i, has(i.approved_fingerprint), i.approved_fingerprint)', expect: {value: [aa11, bb00, dd99]}}
+- {id: gate.presence.progress_fraction_unguarded, group: gate-presence, scope: job_record, act: job_running, returns: bool,
+   expr: 'job.progress.fraction > 0.3', expect: {refused: presence_guard}}
+- {id: real.job.merged_handle_has_no_argv, group: real-job, scope: job_any, act: job_succeeded, returns: bool,
+   expr: 'size(job.argv) == 0 && job.kind == "collision/sweep"', expect: {value: true}}
+- {id: real.job.merged_record_has_argv, group: real-job, scope: job_any, act: job_running, returns: bool,
+   expr: 'size(job.argv) > 0', expect: {value: true}}

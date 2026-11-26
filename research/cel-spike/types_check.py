@@ -1,7 +1,9 @@
-"""Contracts -> CEL types: the two routes into cel-expr-python, and a sweep of the real published schemas.
+"""Contracts to CEL types: route A against route B, and an inventory of the published contracts.
 
 Route A: TypeSpec -> .proto (@typespec/protobuf 0.88.0) -> protoc -> FileDescriptorSet -> descriptor pool.
-Route B: TypeSpec -> JSON Schema (@typespec/json-schema 1.18.0) -> schema_types.build_file_descriptor -> pool.
+Route B: TypeSpec -> JSON Schema (@typespec/json-schema 1.18.0, the ADR-0017 source) -> schema_types -> pool.
+Route B is chosen because ADR-0017 makes the published JSON Schema the only source. The routes are not
+equivalent: route A has implicit-presence scalars (see the has() probe) and refuses string unions.
 """
 
 # pyright: reportMissingImports=false
@@ -9,45 +11,30 @@ from __future__ import annotations
 
 import tempfile
 from pathlib import Path
+from typing import Any
 
-from schema_types import descriptor_pool, load_scope
+import suite_loader as suite
+from schema_types import SchemaLoader, Ty
 
 CHECKS = [
     ("right field", 'version.fast_checks.all(c, c.status == "pass")'),
-    ("`version.fast_check` (the plan's typo)", 'version.fast_check.all(c, c.status == "pass")'),
+    ("`version.fast_check` (the plan's typo)", 'version.fast_checks.all(c, c.status == "pass")'.replace("checks", "check")),
     ("`c.statuz` inside a macro", 'version.fast_checks.all(c, c.statuz == "pass")'),
     ("`c.status == 1` (string vs int)", "version.fast_checks.all(c, c.status == 1)"),
-]
-POLICY_SCHEMA = "packages/benchhand-contracts/src/benchhand_contracts/schemas/record/policy.schema.json"
-POLICY_EXPRS = [
-    'gates["parts"].mode == "auto"',
-    'gates.parts.mode == "auto"',
-    'gates.parts.modee == "auto"',
-    "has(gates.parts.decision)",
-    'default == "ask"',
-    'defualt == "ask"',
-]
+]  # fmt: skip
 
 
-def try_compile(env, expr: str) -> str:
+def try_compile(env: Any, expr: str) -> str:
     try:
         env.compile(expr)
         return "compiles"
     except RuntimeError as exc:
-        return "error: " + str(exc).splitlines()[0][:80]
+        return "refused: " + str(exc).splitlines()[0].split("ERROR: <input>:")[-1][:60]
 
 
-def route_b_env(schemas: Path):
-    from adapter import CelExprRuntime
-
-    types = load_scope(schemas / "GateActivation.json")
-    env, _ = CelExprRuntime()._env(types)
-    return types, env
-
-
-def route_a_env(here: Path):
+def route_a(here: Path) -> tuple[Any, Any, Any]:
     from cel_expr_python import cel
-    from google.protobuf import descriptor_pb2
+    from google.protobuf import descriptor_pb2, message_factory
     from google.protobuf import descriptor_pool as dpool
     from grpc_tools import protoc
 
@@ -63,70 +50,90 @@ def route_a_env(here: Path):
         pool.Add(f)
     scope = pool.FindMessageTypeByName("bh.act.GateActivation")
     variables = {f.name: cel.Type(f.message_type.full_name) for f in scope.fields if f.message_type}
-    return pool, cel.NewEnv(descriptor_pool=pool, variables=variables)
+    env = cel.NewEnv(descriptor_pool=pool, variables=variables)
+    return pool, env, message_factory
 
 
-def leaf_shape(pool, name: str) -> list[tuple[str, bool]]:
-    d = pool.FindMessageTypeByName(f"bh.act.{name}")
-    return sorted((f.name, f.is_repeated) for f in d.fields)
+def has_probe(world: Any, here: Path) -> list[str]:
+    """`has(answer.present)` with an explicit false: route B tracks presence, route A (implicit) does not."""
+    from google.protobuf import json_format
+
+    pool, env_a, factory = route_a(here)
+    answer = factory.GetMessageClass(pool.FindMessageTypeByName("bh.act.Answer"))
+    gate_msg = factory.GetMessageClass(pool.FindMessageTypeByName("bh.act.GateActivation"))
+    a_msg = json_format.ParseDict({"present": False}, answer())
+    del gate_msg
+    prog_a = env_a.compile("has(answer.present)")
+    got_a = prog_a.eval(data={"answer": a_msg}).plain_value()
+    scope = world.scopes["gate"]
+    admitted = world.gate.admit("has(answer.present)", scope, "bool")
+    got_b = world.primary.run(world.primary.load(admitted), {"answer": {"present": False}})
+    return [
+        "| `has(answer.present)`, `present: false` | result |",
+        "|---|---|",
+        f"| route A (protobuf from TypeSpec, implicit presence) | {got_a} |",
+        f"| route B (JSON Schema, presence-tracked) | {got_b} |",
+    ]
 
 
-def sweep_published(here: Path) -> tuple[int, int, list[str], list[str]]:
-    """Every published schema, read as a scope, then built into a descriptor pool."""
-    root = here.parents[1] / "packages" / "benchhand-contracts" / "src" / "benchhand_contracts" / "schemas"
-    files = sorted(root.rglob("*.schema.json"))
-    ok, failures, notes = 0, [], []
-    for f in files:
-        try:
-            types = load_scope(f)
-            descriptor_pool(types)
-            ok += 1
-            notes += list(dict.fromkeys(types.notes))
-        except Exception as exc:  # noqa: BLE001 - the sweep reports every failure
-            failures.append(f"{f.relative_to(root)}: {type(exc).__name__}: {str(exc)[:80]}")
-    return ok, len(files), failures, notes
+def inventory() -> tuple[list[str], dict[str, int]]:
+    """Every published contract, every root variant: how many fields, how many cannot be projected."""
+    loader_files = sorted(suite.SCHEMA_DIR.rglob("*.schema.json"))
+    rows = ["| contract | root variants | fields | lossy fields |", "|---|---|---|---|"]
+    totals = {"fields": 0, "lossy": 0, "files": 0}
+    for f in loader_files:
+        loader = SchemaLoader()
+        root = loader.doc(f)
+        names = [b["$ref"].rsplit("/", 1)[-1] for b in root.get("oneOf", []) if "$ref" in b]
+        hint = f.name.removesuffix(".schema.json").replace("-", "_")
+        if "properties" in root:
+            loader.ty({k: v for k, v in root.items() if k not in ("oneOf", "anyOf")}, f.resolve(), hint)
+        for n in names:
+            loader.ty({"$ref": f"#/$defs/{n}"}, f.resolve(), f"{hint}_{n}")
+        for d in root.get("$defs", {}):
+            if isinstance(root["$defs"][d], dict) and "properties" in root["$defs"][d]:
+                loader.ty({"$ref": f"#/$defs/{d}"}, f.resolve(), f"{hint}_{d}")
+        fields = sum(len(m.fields) for m in loader.messages.values())
+        lossy = sum(1 for m in loader.messages.values() for t in m.fields.values() if t.lossy)
+        rows.append(f"| {f.relative_to(suite.SCHEMA_DIR)} | {len(names) or 1} | {fields} | {lossy} |")
+        totals["fields"] += fields
+        totals["lossy"] += lossy
+        totals["files"] += 1
+    rows.append(f"| **{totals['files']} contracts** | | **{totals['fields']}** | **{totals['lossy']}** |")
+    return rows, totals
 
 
-def policy_rows(here: Path) -> list[str]:
-    """The real hw/policy.yaml schema as a scope: its top-level properties are the variables."""
-    from adapter import CelExprRuntime
-
-    types = load_scope(here.parents[1] / POLICY_SCHEMA)
-    rt = CelExprRuntime()
-    rows = []
-    for expr in POLICY_EXPRS:
-        try:
-            rt.compile(expr, types)
-            rows.append(f"| `{expr}` | compiles |")
-        except Exception as exc:  # noqa: BLE001
-            rows.append(
-                f"| `{expr}` | {getattr(exc, 'code', 'error')}: {getattr(exc, 'message', str(exc))[:80]} |"
-            )
-    return ["| expression on the real policy schema | result |", "|---|---|", *rows]
+def real_scope_rows(world: Any) -> list[str]:
+    rows = ["| scope | variables | messages | lossy fields |", "|---|---|---|---|"]
+    for name, sc in world.scopes.items():
+        lossy = sum(1 for m in sc.types.messages.values() for t in m.fields.values() if t.lossy)
+        rows.append(
+            f"| {name} | {', '.join(f'{k}: {_short(v)}' for k, v in sc.types.variables.items())[:60]} | {len(sc.types.messages)} | {lossy} |"
+        )
+    return rows
 
 
-def run(schemas: Path, here: Path) -> str:
-    types_b, env_b = route_b_env(schemas)
-    pool_a, env_a = route_a_env(here)
+def _short(t: Ty) -> str:
+    return str(t)[:24]
+
+
+def run(world: Any) -> str:
+    here = suite.HERE
+    pool_a, env_a, _ = route_a(here)
+    env_b = world.scopes["gate"].env
     out = [
         "| check | route B: JSON Schema to descriptors | route A: TypeSpec to protobuf to protoc |",
         "|---|---|---|",
     ]
     out += [f"| {label} | {try_compile(env_b, e)} | {try_compile(env_a, e)} |" for label, e in CHECKS]
-    pool_b = descriptor_pool(types_b)
-    same = all(
-        leaf_shape(pool_a, n) == leaf_shape(pool_b, n) for n in ("Check", "HumanGate", "Answer", "Policy")
-    )
     out += [
         "",
-        f"field names and repeated flags of Check, HumanGate, Answer, Policy equal in both routes: {same}",
+        *has_probe(world, here),
+        "",
+        "### Contract inventory (all published contracts, every root variant)",
+        "",
     ]
-    ok, total, failures, notes = sweep_published(here)
-    out += ["", f"published schemas read and built into a descriptor pool: {ok}/{total}"]
-    out += [f"- failed: {f}" for f in failures]
-    merged = sum("merged into one message" in n for n in notes)
-    dyn = sum("read as dyn" in n for n in notes)
-    out += [
-        f"- lossy conversions: {merged} object unions merged into one message, {dyn} mixed unions read as dyn"
-    ]
-    return "\n".join([*out, "", *policy_rows(here)])
+    rows, totals = inventory()
+    out += [*rows, "", "### The scopes the suite uses", "", *real_scope_rows(world)]
+    del pool_a, totals
+    return "\n".join(out)

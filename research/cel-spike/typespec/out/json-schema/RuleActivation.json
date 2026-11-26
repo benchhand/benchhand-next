@@ -36,6 +36,9 @@
         },
         "policy": {
             "$ref": "Policy.json"
+        },
+        "project": {
+            "$ref": "Project.json"
         }
     },
     "required": [
@@ -44,7 +47,8 @@
         "part",
         "parts",
         "version",
-        "policy"
+        "policy",
+        "project"
     ],
     "unevaluatedProperties": {
         "not": {}

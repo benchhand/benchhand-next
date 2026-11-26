@@ -1,0 +1,29 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "Project.json",
+    "type": "object",
+    "properties": {
+        "rigor": {
+            "anyOf": [
+                {
+                    "type": "string",
+                    "const": "standard"
+                },
+                {
+                    "type": "string",
+                    "const": "regulated"
+                }
+            ]
+        },
+        "name": {
+            "type": "string"
+        }
+    },
+    "required": [
+        "rigor",
+        "name"
+    ],
+    "unevaluatedProperties": {
+        "not": {}
+    }
+}

@@ -1,8 +1,7 @@
-cel-expr-python 0.1.4 (compile() proves: full)
-  load  ok    eval -> True   version.fast_checks.all(c, c.status == "pass")
-  load  ok    eval -> True   full_check.status == "pass" && prev_human_gate.app
-  load  FAIL  field: INVALID_ARGUMENT: ERROR: <input>:1:8: undefined field 'fast_check' not
-common-expression-language 0.10.0 (compile() proves: fields)
-  load  ok    eval -> True   version.fast_checks.all(c, c.status == "pass")
-  load  ok    eval -> True   full_check.status == "pass" && prev_human_gate.app
-  load  FAIL  field: undefined field 'fast_check' not found in struct 'Version'
+gate: cel-expr-python 0.1.4; executors: cel-expr-python, common-expression-language 0.10.0
+  admitted [gate] primary=True rust=True   version.fast_checks.all(c, c.status == "pass")
+  admitted [gate] primary=True rust=True   full_check.status == "pass" && prev_human_gate.app
+  refused at load [gate] field: INVALID_ARGUMENT: ERROR: <input>:1:8: undefined field 'fast_   version.fast_check.all(c, c.status == "pass")
+  refused at load [decision_gate] presence_guard: optional field 'approval' read without has()   decision.approval.channel == "chat"
+  admitted [decision_gate] primary=True rust=True   has(decision.approval) && decision.approval.channe
+  refused at load [part] presence_guard: optional field 'intent' read without has()   part.intent.material_profile.bogus == "x"

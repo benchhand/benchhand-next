@@ -27,7 +27,7 @@ YAML
 cp main.tsp "$work/proto/main.tsp"
 (cd "$work/proto" && pnpm exec tsp compile . --output-dir "$work/pb0" 2>&1 | grep -E "error|Found" | cut -c1-200) > out/union-error.txt || true
 
-sed -E 's/"pass" \| "fail" \| "unknown"/string/; s/"ask" \| "chat" \| "auto"/string/; s/"draft" \| "commit" \| "release"/string/' main.tsp > "$work/proto/main.tsp"
+sed -E 's/"[a-z_]+"( \| "[a-z_]+")+/string/g' main.tsp > "$work/proto/main.tsp"
 (cd "$work/proto" && pnpm exec tsp compile . --output-dir "$work/pb" >/dev/null)
 cp "$work/pb/protobuf/bh/act.proto" out/protobuf/act.proto
 echo "built out/json-schema and out/protobuf/act.proto"

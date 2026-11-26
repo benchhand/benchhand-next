@@ -1,0 +1,39 @@
+# yamllint disable rule:line-length
+# Scopes: the variables an expression may use, and where each one's type comes from.
+# `root:` reads a spike schema whose top-level properties are the variables (typespec/out/json-schema).
+# `variables:` reads the real published contracts (packages/benchhand-contracts/.../schemas). A root
+# union needs `variant:` (one $defs entry) or `variants:` (a deliberate merge); with neither the scope is
+# refused (scope `job_root_union_unnamed`).
+
+# Synthetic scopes, mirroring the plan's examples. The flow, policy and envelope contracts are not merged yet.
+gate: {root: typespec/out/json-schema/GateActivation.json}
+void: {root: typespec/out/json-schema/VoidActivation.json}
+rule: {root: typespec/out/json-schema/RuleActivation.json}
+approval: {root: typespec/out/json-schema/ApprovalActivation.json}
+scratch: {root: typespec/out/json-schema/ScratchActivation.json}
+
+# Real contracts.
+decision_gate:
+  variables:
+    decision: {file: record/decision.schema.json, variant: gate_decision}
+decision_design:
+  variables:
+    decision: {file: record/decision.schema.json, variant: design_decision}
+decision_any:
+  variables:
+    decision: {file: record/decision.schema.json, variants: [gate_decision, design_decision]}
+part:
+  variables:
+    part: {file: record/part.schema.json}
+job_record:
+  variables:
+    job: {file: jobs/job.schema.json, variant: JobRecord}
+job_handle:
+  variables:
+    job: {file: jobs/job.schema.json, variant: JobHandle}
+job_any:
+  variables:
+    job: {file: jobs/job.schema.json, variants: [JobRecord, JobHandle]}
+job_root_union_unnamed:
+  variables:
+    job: {file: jobs/job.schema.json}

@@ -68,6 +68,7 @@ rule_commit:
   parts: []
   version: {id: v1, fast_checks: [], created_at: "2026-03-01T12:00:00Z", tags: [], mass_g: 0.0, revision: 1}
   policy: {mode: ask}
+  project: {rigor: standard, name: lamp}
 
 rule_draft_detail:
   stage: detail
@@ -76,6 +77,7 @@ rule_draft_detail:
   parts: []
   version: {id: v1, fast_checks: [], created_at: "2026-03-01T12:00:00Z", tags: [], mass_g: 0.0, revision: 1}
   policy: {mode: ask}
+  project: {rigor: standard, name: lamp}
 
 rule_unmatched:
   stage: concept
@@ -84,6 +86,7 @@ rule_unmatched:
   parts: []
   version: {id: v1, fast_checks: [], created_at: "2026-03-01T12:00:00Z", tags: [], mass_g: 0.0, revision: 1}
   policy: {mode: ask}
+  project: {rigor: standard, name: lamp}
 
 # The language-level cases read these (typespec/scratch.tsp). `part` has no `note`: the optional field is absent.
 scratch:
@@ -117,3 +120,52 @@ scratch_with_note:
   part: {id: p2, process: fdm, operation: print, material: petg, mass_g: 40.0, count: 1, tags: [], note: "cosmetic"}
   parts: []
   anything: {a: null, n: 5}
+
+rule_regulated:
+  stage: parts
+  iteration: commit
+  part: {id: p1, process: cnc, operation: mill, material: al6061, mass_g: 120.5, count: 4, tags: [bracket]}
+  parts: []
+  version: {id: v1, fast_checks: [], created_at: "2026-03-01T12:00:00Z", tags: [], mass_g: 0.0, revision: 1}
+  policy: {mode: ask}
+  project: {rigor: regulated, name: lamp}
+
+rule_concept_heavy:
+  stage: concept
+  iteration: draft
+  part: {id: p9, process: cnc, operation: mill, material: al6061, mass_g: 900.0, count: 1, tags: []}
+  parts: []
+  version: {id: v1, fast_checks: [], created_at: "2026-03-01T12:00:00Z", tags: [], mass_g: 0.0, revision: 1}
+  policy: {mode: ask}
+  project: {rigor: standard, name: lamp}
+
+# Items after an approval: i1 unchanged, i2 edited since, i3 new (no approved fingerprint yet).
+approval_mixed:
+  stage: parts
+  items:
+    - {id: i1, kind: part, fingerprint: aa11, approved_fingerprint: aa11}
+    - {id: i2, kind: part, fingerprint: bb22, approved_fingerprint: bb00}
+    - {id: i3, kind: drawing, fingerprint: cc33}
+    - {id: i4, kind: interface, fingerprint: dd44, approved_fingerprint: dd99}
+
+# Real published examples. A null in the example is a key the adapter reads as absent.
+decision_gate_approved: {decision: {$example: record/decision, $where: {id: DR-013}}}
+decision_gate_provisional: {decision: {$example: record/decision, $where: {id: DR-012}}}
+decision_design_accepted: {decision: {$example: record/decision, $where: {id: DR-005}}}
+part_buy: {part: {$example: record/part, $where: {PN: LMP-0011}}}
+part_make: {part: {$example: record/part, $where: {PN: LMP-0001}}}
+job_running: {job: {$example: jobs/job, $where: {status: running}}}
+job_failed: {job: {$example: jobs/job, $where: {status: failed}}}
+job_succeeded: {job: {$example: jobs/job, $where: {status: succeeded}}}
+
+# Presence, null and empty cases on the real part contract (scope part).
+part_supplier_null:
+  part: {$example: record/part, $where: {PN: LMP-0011}, $set: {supplier: null}}
+part_supplier_empty:
+  part: {$example: record/part, $where: {PN: LMP-0011}, $set: {supplier: ""}}
+part_decisions_empty:
+  part: {$example: record/part, $where: {PN: LMP-0011}, $set: {decisions: []}}
+part_decisions_absent:
+  part: {$example: record/part, $where: {PN: LMP-0011}, $set: {decisions: $drop}}
+part_mass_zero:
+  part: {$example: record/part, $where: {PN: LMP-0011}, $set: {mass_target: 0}}

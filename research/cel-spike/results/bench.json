@@ -2,37 +2,30 @@
  "env": "python 3.13.18 Darwin arm64; cel-expr-python 0.1.4, common-expression-language 0.10.0, cel-python 0.5.0",
  "rows": [
   {
-   "runtime": "cel-expr-python",
-   "rules": 50,
-   "parts": 200,
-   "evals": 9522,
-   "compile_ms_total": 2.6,
-   "compile_ms_per_rule": 0.05,
-   "eval_ms_total": 38.2,
-   "eval_us_per_eval": 4.0,
-   "bind_ms": 4.8
+   "stage": "load gate: primary compile + profile, 50 rules",
+   "ms": 21.5
   },
   {
-   "runtime": "common-expression-language",
-   "rules": 50,
-   "parts": 200,
-   "evals": 9522,
-   "compile_ms_total": 26.8,
-   "compile_ms_per_rule": 0.54,
-   "eval_ms_total": 234.0,
-   "eval_us_per_eval": 24.6,
-   "bind_ms": 0.2
+   "stage": "primary compile alone, 50 rules",
+   "ms": 2.0
   },
   {
-   "runtime": "cel-python",
-   "rules": 50,
-   "parts": 200,
-   "evals": 9522,
-   "compile_ms_total": 26.5,
-   "compile_ms_per_rule": 0.53,
-   "eval_ms_total": 2715.6,
-   "eval_us_per_eval": 285.2,
-   "bind_ms": 7.9
+   "stage": "cel-expr-python: load 50 admitted rules",
+   "ms": 0.0
+  },
+  {
+   "stage": "cel-expr-python: 200 parts, first match (9522 evals, bind 7.7 ms)",
+   "ms": 42.0,
+   "us_per_eval": 4.4
+  },
+  {
+   "stage": "common-expression-language: load 50 admitted rules",
+   "ms": 2.3
+  },
+  {
+   "stage": "common-expression-language: 200 parts, first match (9522 evals, bind 2.7 ms)",
+   "ms": 280.2,
+   "us_per_eval": 29.4
   }
  ]
 }

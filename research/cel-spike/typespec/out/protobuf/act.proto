@@ -49,6 +49,18 @@ message Part {
   optional string note = 8;
 }
 
+message Project {
+  string rigor = 1;
+  string name = 2;
+}
+
+message Item {
+  string id = 1;
+  string kind = 2;
+  string fingerprint = 3;
+  optional string approved_fingerprint = 4;
+}
+
 // The variables a gate's `requires` expressions see.
 message GateActivation {
   Version version = 1;
@@ -72,4 +84,11 @@ message RuleActivation {
   repeated Part parts = 4;
   Version version = 5;
   Policy policy = 6;
+  Project project = 7;
+}
+
+// The variables of the rule that selects the items an approval no longer covers (ADR-0019).
+message ApprovalActivation {
+  string stage = 1;
+  repeated Item items = 2;
 }
