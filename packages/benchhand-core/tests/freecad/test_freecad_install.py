@@ -1,0 +1,319 @@
+"""The managed FreeCAD download, against a local HTTP server and small fake archives (ADR-0005).
+
+No test downloads FreeCAD. The fake archives have the layout of the real ones: an AppImage that extracts
+itself into squashfs-root, a dmg with a .app, and 7z and zip files with a bin directory."""
+
+from __future__ import annotations
+
+import functools
+import hashlib
+import http.server
+import shutil
+import subprocess
+import sys
+import threading
+import zipfile
+from collections.abc import Iterator
+from dataclasses import dataclass
+from pathlib import Path
+
+import pytest
+from benchhand_contracts.models.env.freecad_versions_schema import (
+    ArchiveKind,
+    FreecadPlatform,
+    FreecadVersion,
+)
+from benchhand_core.freecad.host import Host
+from benchhand_core.freecad.install import (
+    InstallError,
+    NotOfferedError,
+    Offer,
+    install_directory,
+    install_freecad,
+    installed_freecads,
+    resolve_offer,
+)
+from benchhand_core.freecad.versions import load_versions
+
+
+def _tar_version() -> str:
+    try:
+        return subprocess.run(["tar", "--version"], capture_output=True, text=True, check=False).stdout
+    except OSError:
+        return ""
+
+
+posix_only = pytest.mark.skipif(sys.platform == "win32", reason="the fake AppImage is a shell script")
+macos_only = pytest.mark.skipif(sys.platform != "darwin", reason="hdiutil exists on macOS only")
+needs_7z_tool = pytest.mark.skipif(
+    shutil.which("7z") is None and shutil.which("7zz") is None and "bsdtar" not in _tar_version(),
+    reason="needs 7-Zip or bsdtar to build and unpack a 7z",
+)
+
+
+class _Quiet(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+        pass
+
+
+@dataclass(frozen=True)
+class Served:
+    """A directory served over http://127.0.0.1."""
+
+    directory: Path
+    base_url: str
+
+    def offer(self, name: str, kind: str, platform: str = "linux-x86_64", sha256: str | None = None) -> Offer:
+        """The offer of the file `name` in the directory; its sha256 is the file's unless one is given."""
+        digest = sha256 or hashlib.sha256((self.directory / name).read_bytes()).hexdigest()
+        asset = FreecadPlatform.model_validate(
+            {"name": platform, "kind": kind, "url": self.base_url + name, "sha256": digest}
+        )
+        version = FreecadVersion.model_validate(
+            {
+                "version": "9.9.9",
+                "status": "supported",
+                "release_url": "https://example.com/9.9.9",
+                "platforms": [asset.model_dump(mode="json")],
+            }
+        )
+        return Offer(version, asset)
+
+    def fake_zip(self, members: dict[str, str], name: str = "FreeCAD_9.9.9-Windows-x86_64.zip") -> str:
+        with zipfile.ZipFile(self.directory / name, "w") as bundle:
+            for member, content in members.items():
+                bundle.writestr(member, content)
+        return name
+
+    def fake_appimage(self, marker: Path) -> str:
+        """A shell script that, as the real AppImage does for --appimage-extract, writes squashfs-root/."""
+        name = "FreeCAD_9.9.9-Linux-x86_64.AppImage"
+        (self.directory / name).write_text(
+            "#!/bin/sh\n"
+            f'echo ran >> "{marker}"\n'
+            '[ "$1" = "--appimage-extract" ] || exit 2\n'
+            "mkdir -p squashfs-root/usr/bin\n"
+            "printf '#!/bin/sh\\necho FreeCAD 9.9.9\\n' > squashfs-root/usr/bin/freecadcmd\n"
+            "chmod +x squashfs-root/usr/bin/freecadcmd\n"
+        )
+        return name
+
+
+@pytest.fixture
+def served(tmp_path: Path) -> Iterator[Served]:
+    directory = tmp_path / "served"
+    directory.mkdir()
+    handler = functools.partial(_Quiet, directory=str(directory))
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
+    thread.start()
+    yield Served(directory, f"http://127.0.0.1:{server.server_address[1]}/")
+    server.shutdown()
+    server.server_close()
+    thread.join()
+
+
+@pytest.fixture
+def host(tmp_path: Path) -> Host:
+    home = tmp_path / "home"
+    home.mkdir()
+    return Host("linux", "x86_64", home, {"BENCHHAND_CACHE_DIR": str(tmp_path / "cache")})
+
+
+def _list_entry(version: str, status: str, platform: str) -> str:
+    return f"""
+[[versions]]
+version = "{version}"
+status = "{status}"
+release_url = "https://example.com/{version}"
+
+[[versions.platforms]]
+name = "{platform}"
+kind = "zip"
+url = "https://example.com/{version}.zip"
+sha256 = "{"ab" * 32}"
+"""
+
+
+def test_the_newest_supported_version_for_the_platform_is_offered(tmp_path: Path) -> None:
+    path = tmp_path / "v.toml"
+    path.write_text(
+        _list_entry("1.0.0", "deprecated", "linux-x86_64")
+        + _list_entry("1.1.0", "supported", "linux-x86_64")
+        + _list_entry("1.2.0", "supported", "macos-arm64")
+    )
+    host = Host("linux", "x86_64", tmp_path, {})
+    offer = resolve_offer(load_versions(path), host.platform)
+    assert (offer.version.version, offer.asset.name.value) == ("1.1.0", "linux-x86_64")
+
+
+def test_a_deprecated_version_cannot_be_asked_for_and_the_error_names_the_supported_ones(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "v.toml"
+    path.write_text(
+        _list_entry("1.0.0", "deprecated", "linux-x86_64") + _list_entry("1.1.0", "supported", "linux-x86_64")
+    )
+    host = Host("linux", "x86_64", tmp_path, {})
+    with pytest.raises(NotOfferedError, match=r"1\.0\.0 is not offered.*Supported versions: 1\.1\.0"):
+        resolve_offer(load_versions(path), host.platform, "1.0.0")
+
+
+def test_a_platform_no_supported_version_has_a_download_for_is_named(tmp_path: Path) -> None:
+    path = tmp_path / "v.toml"
+    path.write_text(_list_entry("1.1.0", "supported", "macos-arm64"))
+    with pytest.raises(NotOfferedError, match="linux-aarch64"):
+        resolve_offer(load_versions(path), Host("linux", "aarch64", tmp_path, {}).platform)
+
+
+def test_a_zip_is_downloaded_with_progress_checked_unpacked_and_recorded(served: Served, host: Host) -> None:
+    name = served.fake_zip({"FreeCAD/bin/FreeCADCmd.exe": "exe", "FreeCAD/bin/other.dll": "x" * 3_000_000})
+    offer = served.offer(name, "zip", "windows-x86_64")
+    progress: list[tuple[int, int | None]] = []
+
+    install = install_freecad(offer, host, lambda done, total: progress.append((done, total)))
+
+    assert install.freecadcmd.read_text() == "exe"
+    assert install.directory == install_directory(host, "9.9.9", offer.asset.name)
+    assert install.directory.is_relative_to(host.cache_dir)
+    assert install.record.freecadcmd == "FreeCAD/bin/FreeCADCmd.exe"
+    assert install.record.sha256 == offer.asset.sha256
+    assert install.record.url == offer.asset.url
+    size = (served.directory / name).stat().st_size
+    assert progress[-1] == (size, size)
+    assert len(progress) > 1
+    assert [done for done, _ in progress] == sorted(done for done, _ in progress)
+    assert [i.record for i in installed_freecads(host)] == [install.record]
+    # The downloaded archive is gone and the staging area is empty; only the install directory is left.
+    assert list((host.cache_dir / "freecad" / "staging").iterdir()) == []
+    assert not list(install.directory.glob("*.zip"))
+
+
+@posix_only
+def test_an_appimage_extracts_itself_and_its_freecadcmd_is_recorded(
+    served: Served, host: Host, tmp_path: Path
+) -> None:
+    marker = tmp_path / "ran"
+    offer = served.offer(served.fake_appimage(marker), "appimage")
+
+    install = install_freecad(offer, host)
+
+    assert install.record.freecadcmd == "squashfs-root/usr/bin/freecadcmd"
+    result = subprocess.run([str(install.freecadcmd)], capture_output=True, text=True, check=True)
+    assert result.stdout.strip() == "FreeCAD 9.9.9"
+    assert marker.read_text() == "ran\n"
+
+
+@posix_only
+def test_a_download_with_the_wrong_sha256_is_refused_before_anything_is_unpacked(
+    served: Served, host: Host, tmp_path: Path
+) -> None:
+    marker = tmp_path / "ran"
+    offer = served.offer(served.fake_appimage(marker), "appimage", sha256="0" * 64)
+
+    with pytest.raises(InstallError, match="not the listed 0{64}; nothing was unpacked"):
+        install_freecad(offer, host)
+
+    assert not marker.exists(), "the AppImage was run although its checksum didn't match"
+    assert installed_freecads(host) == []
+    assert not install_directory(host, "9.9.9", offer.asset.name).exists()
+    assert list((host.cache_dir / "freecad" / "staging").iterdir()) == []
+
+
+def test_a_download_the_server_refuses_leaves_nothing(served: Served, host: Host) -> None:
+    name = served.fake_zip({"bin/freecadcmd": "x"})
+    offer = served.offer(name, "zip", "windows-x86_64")
+    (served.directory / name).unlink()
+
+    with pytest.raises(InstallError, match="404"):
+        install_freecad(offer, host)
+
+    assert installed_freecads(host) == []
+    assert list((host.cache_dir / "freecad" / "staging").iterdir()) == []
+
+
+def test_a_zip_with_a_path_outside_the_install_directory_is_refused(served: Served, host: Host) -> None:
+    name = served.fake_zip({"bin/FreeCADCmd.exe": "x", "../escape.txt": "x"})
+    with pytest.raises(InstallError, match="leaves the install directory"):
+        install_freecad(served.offer(name, "zip", "windows-x86_64"), host)
+    assert not (host.cache_dir / "freecad" / "escape.txt").exists()
+    assert installed_freecads(host) == []
+
+
+def test_an_archive_without_a_freecadcmd_is_not_installed(served: Served, host: Host) -> None:
+    name = served.fake_zip({"readme.txt": "no binaries"})
+    offer = served.offer(name, "zip", "windows-x86_64")
+    with pytest.raises(InstallError, match="holds no bin/freecadcmd"):
+        install_freecad(offer, host)
+    assert not install_directory(host, "9.9.9", offer.asset.name).exists()
+
+
+def test_installing_again_replaces_the_install(served: Served, host: Host) -> None:
+    name = served.fake_zip({"bin/FreeCADCmd.exe": "first", "old.txt": "x"})
+    first = install_freecad(served.offer(name, "zip", "windows-x86_64"), host)
+    served.fake_zip({"bin/FreeCADCmd.exe": "second"})
+    second = install_freecad(served.offer(name, "zip", "windows-x86_64"), host)
+    assert second.directory == first.directory
+    assert second.freecadcmd.read_text() == "second"
+    assert not (second.directory / "old.txt").exists()
+
+
+def test_a_directory_without_a_valid_record_is_not_an_install(served: Served, host: Host) -> None:
+    name = served.fake_zip({"bin/FreeCADCmd.exe": "x"})
+    install = install_freecad(served.offer(name, "zip", "windows-x86_64"), host)
+    damaged = install.directory.parent / "9.8.0-linux-x86_64"
+    damaged.mkdir()
+    (damaged / "install.json").write_text("{not json")
+    bare = install.directory.parent / "9.7.0-linux-x86_64"
+    bare.mkdir()
+    assert [i.directory for i in installed_freecads(host)] == [install.directory]
+    install.freecadcmd.unlink()
+    assert installed_freecads(host) == []
+
+
+@macos_only
+def test_a_dmg_is_mounted_its_app_copied_and_the_image_detached(
+    served: Served, host: Host, tmp_path: Path
+) -> None:
+    source = tmp_path / "dmg-source"
+    binary = source / "FreeCAD.app" / "Contents" / "Resources" / "bin" / "freecadcmd"
+    binary.parent.mkdir(parents=True)
+    binary.write_text("#!/bin/sh\necho FreeCAD 9.9.9\n")
+    binary.chmod(0o755)
+    name = "FreeCAD_9.9.9-macOS-arm64.dmg"
+    subprocess.run(
+        [
+            "hdiutil",
+            "create",
+            "-quiet",
+            "-srcfolder",
+            str(source),
+            "-volname",
+            "FreeCADFake",
+            str(served.directory / name),
+        ],
+        check=True,
+    )
+
+    install = install_freecad(served.offer(name, "dmg", "macos-arm64"), host)
+
+    assert install.record.freecadcmd == "FreeCAD.app/Contents/Resources/bin/freecadcmd"
+    run = subprocess.run([str(install.freecadcmd)], capture_output=True, text=True, check=True)
+    assert run.stdout.strip() == "FreeCAD 9.9.9"
+    attached = subprocess.run(["hdiutil", "info"], capture_output=True, text=True, check=True).stdout
+    assert "FreeCADFake" not in attached
+
+
+@needs_7z_tool
+def test_a_7z_is_unpacked(served: Served, host: Host, tmp_path: Path) -> None:
+    source = tmp_path / "7z-source"
+    (source / "FreeCAD" / "bin").mkdir(parents=True)
+    (source / "FreeCAD" / "bin" / "FreeCADCmd.exe").write_text("exe")
+    name = "FreeCAD_9.9.9-Windows-x86_64.7z"
+    subprocess.run(["tar", "-a", "-cf", str(served.directory / name), "-C", str(source), "."], check=True)
+    offer = served.offer(name, "7z", "windows-x86_64")
+    assert offer.asset.kind is ArchiveKind.field_7z
+
+    install = install_freecad(offer, host)
+
+    assert install.freecadcmd.read_text() == "exe"
