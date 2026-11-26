@@ -268,6 +268,126 @@ classDiagram
     envelope_envelope --> "0..1" jobs_job__JobHandle : job
 ```
 
+## `flow`
+
+19 classes, from `flow/flow`.
+
+```mermaid
+classDiagram
+    class flow_flow["flow"] {
+        flow_version: const 1
+        stages: FlowStage[1..*]
+        gates: FlowGate[]
+        edges: FlowEdge[]
+        void_scope: cel
+        reapproval_scope?: cel
+        rules: FlowRules
+    }
+    class flow_flow__FlowStage["FlowStage"] {
+        id: stage
+        guides: FlowGuides
+    }
+    class flow_flow__FlowGuides["FlowGuides"] {
+        lead: FlowGuideFragment
+        [key]: FlowGuideFragment
+    }
+    class flow_flow__FlowGate["FlowGate"] {
+        <<abstract>>
+        kind: discriminator
+    }
+    class flow_flow__FlowSingleHumanGate["FlowSingleHumanGate"] {
+        id: gate_id
+        stage: stage
+        kind: const single-human
+        requires: object
+    }
+    class flow_flow__FlowSingleHumanGate__requires["FlowSingleHumanGate.requires"] {
+        human: CelExpressions
+    }
+    class flow_flow__FlowStagedGate["FlowStagedGate"] {
+        id: gate_id
+        stage: stage
+        kind: const provisional+full+human
+        requires: object
+    }
+    class flow_flow__FlowStagedGate__requires["FlowStagedGate.requires"] {
+        provisional: CelExpressions
+        full: CelExpressions
+        human: CelExpressions
+    }
+    class flow_flow__FlowEdge["FlowEdge"] {
+        from: stage
+        to: stage
+        gate?: gate_id
+        guard?: cel
+    }
+    class flow_flow__FlowRules["FlowRules"] {
+        checks_by_iteration: FlowCheckRule[]
+        dispatch: FlowDispatchRule[]
+        fidelity: FlowFidelityRule[]
+        rigor: FlowRigorRule[]
+    }
+    class flow_flow__FlowCheckRule["FlowCheckRule"] {
+        when: cel
+        then: FlowCheckSelection[]
+    }
+    class flow_flow__FlowConditionalCheck["FlowConditionalCheck"] {
+        check: FlowCheckId
+        when: cel
+    }
+    class flow_flow__FlowDispatchRule["FlowDispatchRule"] {
+        when: cel
+        then: FlowHandlerId[1..*]
+    }
+    class flow_flow__FlowFidelityRule["FlowFidelityRule"] {
+        when: cel
+        then: enum F0|F1|F2|F3
+    }
+    class flow_flow__FlowRigorRule["FlowRigorRule"] {
+        when: cel
+        then: CelExpressions
+    }
+    class flow_flow__GateDecisionRequest["GateDecisionRequest"] {
+        gate: gate_id
+        status: enum approved|void
+        version?: version
+        channel: channel = app|form|chat|auto
+        by?: text
+        quote?: text
+        provisional?: decision
+    }
+    class flow_flow__ApprovalScope["ApprovalScope"] {
+        items: ApprovedItem[1..*]
+    }
+    class flow_flow__ApprovedItem["ApprovedItem"] {
+        kind: ApprovedItemKind = concept|envelope|interface|joint|part
+        id: string
+        fingerprint: sha256
+    }
+    class flow_flow__ApprovedItemState["ApprovedItemState"] {
+        kind: ApprovedItemKind = concept|envelope|interface|joint|part
+        id: string
+        decision: decision
+        status: enum approved|changed_since_approval
+        fingerprint: sha256
+    }
+    flow_flow__FlowStage "1" *-- "1" flow_flow__FlowGuides : guides
+    flow_flow "1" *-- "1..*" flow_flow__FlowStage : stages
+    flow_flow__FlowSingleHumanGate "1" *-- "1" flow_flow__FlowSingleHumanGate__requires : requires
+    flow_flow__FlowGate <|-- flow_flow__FlowSingleHumanGate
+    flow_flow__FlowStagedGate "1" *-- "1" flow_flow__FlowStagedGate__requires : requires
+    flow_flow__FlowGate <|-- flow_flow__FlowStagedGate
+    flow_flow "1" *-- "0..*" flow_flow__FlowGate : gates
+    flow_flow "1" *-- "0..*" flow_flow__FlowEdge : edges
+    flow_flow__FlowCheckRule "1" *-- "0..*" flow_flow__FlowConditionalCheck : then
+    flow_flow__FlowRules "1" *-- "0..*" flow_flow__FlowCheckRule : checks_by_iteration
+    flow_flow__FlowRules "1" *-- "0..*" flow_flow__FlowDispatchRule : dispatch
+    flow_flow__FlowRules "1" *-- "0..*" flow_flow__FlowFidelityRule : fidelity
+    flow_flow__FlowRules "1" *-- "0..*" flow_flow__FlowRigorRule : rigor
+    flow_flow "1" *-- "1" flow_flow__FlowRules : rules
+    flow_flow__ApprovalScope "1" *-- "1..*" flow_flow__ApprovedItem : items
+```
+
 ## `jobs`
 
 5 classes, from `jobs/job`.
