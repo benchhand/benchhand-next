@@ -25,16 +25,16 @@ export type CelExpressions1 = [string, ...string[]];
 export type ApprovedItemKind = "concept" | "envelope" | "interface" | "joint" | "part";
 
 /**
- * Provisional: the flow definition, flow.yaml (ADR-0014). The stage and gate graph is data, and every condition in it is a CEL expression: the edge guards, the gate requirements and the VOID cascade scope. The rule lists are files of their own (flow/rules.schema.json). The schema checks the shape only; the flow interpreter compiles and type-checks every expression when it loads the file. A gate of kind single-human advances its edge when the user approves it; a gate of kind provisional+full+human advances its edge at the provisional gate, and its human gate opens after the full check
+ * Provisional: the flow definition, flow.yaml (ADR-0014). The stage and gate graph is data, and every condition in it is a CEL expression: the edge guards, the gate requirements and the VOID cascade scope. The rule lists are files of their own (flow/rules.schema.json). A gate of kind single-human advances its edge when the user approves it; a gate of kind provisional+full+human advances its edge at the provisional gate, and its human gate opens after the full check. The schema checks the shape of one file and accepts a partial graph, such as its example, which covers layout and parts only. The flow loader checks the rest when it loads the file: it refuses a duplicate YAML key, a stage of the enum without an entry, an edge or a gate that names a stage or a gate the file doesn't declare, and a CEL expression that doesn't compile or type-check
  */
 export interface BenchhandFlowDefinitionFlowYamlProvisional {
   flow_version: 1;
   /**
-   * Every stage, in flow order
-   *
-   * @minItems 1
+   * Each stage, by its id. An object's keys are unique, so a stage appears at most once. The order of the stages is the record's stage enum, and the graph is the edges; the order of the keys means nothing
    */
-  stages: [FlowStage, ...FlowStage[]];
+  stages: {
+    [k: string]: FlowStage;
+  };
   gates: FlowGate[];
   edges: FlowEdge[];
   /**
@@ -47,23 +47,6 @@ export interface BenchhandFlowDefinitionFlowYamlProvisional {
   reapproval_scope?: string;
 }
 export interface FlowStage {
-  /**
-   * A flow stage, in flow order
-   */
-  id:
-    | "ground"
-    | "intent"
-    | "specify"
-    | "concept"
-    | "layout"
-    | "parts"
-    | "detail"
-    | "bom"
-    | "analysis"
-    | "critique"
-    | "reconcile"
-    | "design_freeze"
-    | "release";
   guides: FlowGuides;
 }
 /**

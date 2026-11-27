@@ -102,7 +102,7 @@ def test_a_dispatch_rule_names_at_least_one_handler() -> None:
 def test_the_prototype_flow_has_every_stage_and_its_gates() -> None:
     flow = _prototype_flow()
     kinds = {gate["id"]: gate["kind"] for gate in flow["gates"]}
-    assert [stage["id"] for stage in flow["stages"]] == [
+    assert list(flow["stages"]) == [
         *("ground", "intent", "specify", "concept", "layout", "parts", "detail"),
         *("bom", "analysis", "critique", "reconcile", "design_freeze", "release"),
     ]
@@ -129,6 +129,30 @@ def test_a_stage_outside_the_record_enum_is_refused() -> None:
     flow = _prototype_flow()
     flow["edges"][0]["to"] = "polish"
     assert [violation.pointer for violation in violations(FLOW_ID, flow)] == ["/edges/0/to"]
+
+
+def test_a_stage_key_outside_the_record_enum_is_refused() -> None:
+    flow = _prototype_flow()
+    flow["stages"]["polish"] = {"guides": {"lead": "guides/polish.md"}}
+    assert violations(FLOW_ID, flow)
+
+
+def test_a_flow_names_at_least_one_stage() -> None:
+    assert violations(FLOW_ID, {**_prototype_flow(), "stages": {}})
+
+
+def test_a_partial_graph_is_the_loaders_to_refuse_not_the_schemas() -> None:
+    # Stage coverage and edges to undeclared stages are flow-loader checks (docs/contract/flow.md).
+    flow = _prototype_flow()
+    del flow["stages"]["bom"]
+    assert violations(FLOW_ID, flow) == []
+
+
+def test_a_duplicate_stage_key_is_the_loaders_to_refuse() -> None:
+    # JSON keys are unique, so the schema never sees a duplicate. PyYAML keeps the last one silently;
+    # the flow loader must refuse the file instead.
+    text = "stages:\n  layout: {guides: {lead: guides/a.md}}\n  layout: {guides: {lead: guides/b.md}}\n"
+    assert yaml.safe_load(text)["stages"] == {"layout": {"guides": {"lead": "guides/b.md"}}}
 
 
 def test_a_gate_decision_through_a_form_is_refused() -> None:

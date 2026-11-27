@@ -232,7 +232,6 @@ class FlowStage(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    id: common_schema.Stage
     guides: FlowGuides
 
 
@@ -250,7 +249,7 @@ class ApprovalScope(ContractModel):
 
 class BenchhandFlowDefinitionFlowYamlProvisional(ContractModel):
     """
-    Provisional: the flow definition, flow.yaml (ADR-0014). The stage and gate graph is data, and every condition in it is a CEL expression: the edge guards, the gate requirements and the VOID cascade scope. The rule lists are files of their own (flow/rules.schema.json). The schema checks the shape only; the flow interpreter compiles and type-checks every expression when it loads the file. A gate of kind single-human advances its edge when the user approves it; a gate of kind provisional+full+human advances its edge at the provisional gate, and its human gate opens after the full check
+    Provisional: the flow definition, flow.yaml (ADR-0014). The stage and gate graph is data, and every condition in it is a CEL expression: the edge guards, the gate requirements and the VOID cascade scope. The rule lists are files of their own (flow/rules.schema.json). A gate of kind single-human advances its edge when the user approves it; a gate of kind provisional+full+human advances its edge at the provisional gate, and its human gate opens after the full check. The schema checks the shape of one file and accepts a partial graph, such as its example, which covers layout and parts only. The flow loader checks the rest when it loads the file: it refuses a duplicate YAML key, a stage of the enum without an entry, an edge or a gate that names a stage or a gate the file doesn't declare, and a CEL expression that doesn't compile or type-check
     """
 
     model_config = ConfigDict(
@@ -258,9 +257,9 @@ class BenchhandFlowDefinitionFlowYamlProvisional(ContractModel):
         populate_by_name=True,
     )
     flow_version: Literal[1]
-    stages: Annotated[list[FlowStage], Field(min_length=1)]
+    stages: Annotated[dict[common_schema.Stage, FlowStage], Field(min_length=1)]
     """
-    Every stage, in flow order
+    Each stage, by its id. An object's keys are unique, so a stage appears at most once. The order of the stages is the record's stage enum, and the graph is the edges; the order of the keys means nothing
     """
     gates: list[Annotated[FlowSingleHumanGate | FlowStagedGate, Field(discriminator="kind")]]
     edges: list[FlowEdge]

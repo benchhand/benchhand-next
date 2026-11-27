@@ -6,21 +6,19 @@
       "valid": [
         {
           "flow_version": 1,
-          "stages": [
-            {
-              "id": "layout",
+          "stages": {
+            "layout": {
               "guides": {
                 "lead": "guides/layout.md"
               }
             },
-            {
-              "id": "parts",
+            "parts": {
               "guides": {
                 "lead": "guides/parts.md",
                 "cad-part-designer": "guides/parts.md#part-designer"
               }
             }
-          ],
+          },
           "gates": [
             {
               "id": "layout_freeze",
@@ -55,21 +53,19 @@
           "mutation": "remove-property",
           "pointer": "/flow_version",
           "instance": {
-            "stages": [
-              {
-                "id": "layout",
+            "stages": {
+              "layout": {
                 "guides": {
                   "lead": "guides/layout.md"
                 }
               },
-              {
-                "id": "parts",
+              "parts": {
                 "guides": {
                   "lead": "guides/parts.md",
                   "cad-part-designer": "guides/parts.md#part-designer"
                 }
               }
-            ],
+            },
             "gates": [
               {
                 "id": "layout_freeze",
@@ -104,21 +100,19 @@
           "pointer": "/x-conformance-unknown",
           "instance": {
             "flow_version": 1,
-            "stages": [
-              {
-                "id": "layout",
+            "stages": {
+              "layout": {
                 "guides": {
                   "lead": "guides/layout.md"
                 }
               },
-              {
-                "id": "parts",
+              "parts": {
                 "guides": {
                   "lead": "guides/parts.md",
                   "cad-part-designer": "guides/parts.md#part-designer"
                 }
               }
-            ],
+            },
             "gates": [
               {
                 "id": "layout_freeze",
@@ -154,21 +148,19 @@
           "pointer": "/flow_version",
           "instance": {
             "flow_version": "not-a-number",
-            "stages": [
-              {
-                "id": "layout",
+            "stages": {
+              "layout": {
                 "guides": {
                   "lead": "guides/layout.md"
                 }
               },
-              {
-                "id": "parts",
+              "parts": {
                 "guides": {
                   "lead": "guides/parts.md",
                   "cad-part-designer": "guides/parts.md#part-designer"
                 }
               }
-            ],
+            },
             "gates": [
               {
                 "id": "layout_freeze",

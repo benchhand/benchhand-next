@@ -10,7 +10,7 @@ using Common.Cel;
 @baseUri("https://benchhand.github.io/benchhand/contracts/flow/flow/")
 namespace Flow.Flow;
 
-/** Provisional: the flow definition, flow.yaml (ADR-0014). The stage and gate graph is data, and every condition in it is a CEL expression: the edge guards, the gate requirements and the VOID cascade scope. The rule lists are files of their own (flow/rules.schema.json). The schema checks the shape only; the flow interpreter compiles and type-checks every expression when it loads the file. A gate of kind single-human advances its edge when the user approves it; a gate of kind provisional+full+human advances its edge at the provisional gate, and its human gate opens after the full check */
+/** Provisional: the flow definition, flow.yaml (ADR-0014). The stage and gate graph is data, and every condition in it is a CEL expression: the edge guards, the gate requirements and the VOID cascade scope. The rule lists are files of their own (flow/rules.schema.json). A gate of kind single-human advances its edge when the user approves it; a gate of kind provisional+full+human advances its edge at the provisional gate, and its human gate opens after the full check. The schema checks the shape of one file and accepts a partial graph, such as its example, which covers layout and parts only. The flow loader checks the rest when it loads the file: it refuses a duplicate YAML key, a stage of the enum without an entry, an edge or a gate that names a stage or a gate the file doesn't declare, and a CEL expression that doesn't compile or type-check */
 @summary("benchhand flow definition (flow.yaml), provisional")
 @id("https://benchhand.github.io/benchhand/contracts/flow/flow.schema.json")
 @extension("x-version", "0.1.0")
@@ -18,9 +18,10 @@ namespace Flow.Flow;
 model Flow {
   flow_version: 1;
 
-  /** Every stage, in flow order */
-  @minItems(1)
-  stages: FlowStage[];
+  /** Each stage, by its id. An object's keys are unique, so a stage appears at most once. The order of the stages is the record's stage enum, and the graph is the edges; the order of the keys means nothing */
+  @extension("propertyNames", Records.Common.stage)
+  @minProperties(1)
+  stages: Record<FlowStage>;
 
   gates: FlowGate[];
   edges: FlowEdge[];
@@ -34,7 +35,6 @@ model Flow {
 }
 
 model FlowStage {
-  id: Records.Common.stage;
   guides: FlowGuides;
 }
 
@@ -180,19 +180,15 @@ model ApprovedItemState {
   Flow,
   #{
     flow_version: 1,
-    stages: #[
-      #{
-        id: Records.Common.stage.layout,
-        guides: #{ lead: "guides/layout.md" },
-      },
-      #{
-        id: Records.Common.stage.parts,
+    stages: #{
+      layout: #{ guides: #{ lead: "guides/layout.md" } },
+      parts: #{
         guides: #{
           lead: "guides/parts.md",
           `cad-part-designer`: "guides/parts.md#part-designer",
         },
-      }
-    ],
+      },
+    },
     gates: #[
       #{
         id: "layout_freeze",

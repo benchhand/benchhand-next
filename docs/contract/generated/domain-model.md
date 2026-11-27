@@ -277,14 +277,13 @@ classDiagram
 classDiagram
     class flow_flow["flow"] {
         flow_version: const 1
-        stages: FlowStage[1..*]
+        stages: FlowStage by key
         gates: FlowGate[]
         edges: FlowEdge[]
         void_scope: CelExpression
         reapproval_scope?: CelExpression
     }
     class flow_flow__FlowStage["FlowStage"] {
-        id: stage
         guides: FlowGuides
     }
     class flow_flow__FlowGuides["FlowGuides"] {
