@@ -242,6 +242,9 @@ can ship bundles. The fields are in [data-model.md](data-model.md).
    - the file-name rule, `<stem>.celbundle.json` beside `<stem>.celpolicy` (FR-013);
    - `RuleListCompile`: `file`, `reason`, `bundle` and the bundle's `sha256`, which spec 001's load result and
      spec 009's payload carry.
+4. `contracts/cel/settings.tsp`, namespace `Cel.Settings`, root `CelSettings`, added at analyze: the bounds of
+   FR-048 with their defaults and the optional `celcheck_path` of FR-047. Spec 009 composes it as the `cel` table
+   of the user's `benchhand.toml` (its FR-062), and a project's file can't set it (FR-052). Additive, part of B1.
 
 **Changed** (this spec, doc comments only, no shape change):
 
@@ -257,7 +260,7 @@ can ship bundles. The fields are in [data-model.md](data-model.md).
 | `contracts/common/finding.tsp` | an optional 1-based `column` beside `line`, and a way to name a file outside the project: benchhand's package data or a provider's package (M6) | spec 008 | minor |
 | `contracts/record/part.tsp` | rules across a part's parameters, each a CEL condition and its message (002-Q2) | spec 005 | minor |
 
-**Generated** (never written): the pydantic models, TypeScript types and Go structs of the three contracts and of
+**Generated** (never written): the pydantic models, TypeScript types and Go structs of the four contracts and of
 `Common.Finding` for Go; their reference pages; and per scope the `.proto` files, the descriptor set, the manifest
 and the env YAML.
 
@@ -273,7 +276,7 @@ contract feature only, with a stub swap bead (beads ledger rule).
 | **B3. Host adapter and profile** (early deliverable for spec 001's B2) | 2 | B2; spec 011's `benchhand_core.middleware.digest` (011 B1, its FR-049, `bhn-9rut`) | `_canonical_json` on the FR-009 subset (research R6). **Swap** (`bhn-wht9`): call `middleware.digest` and delete it. |
 | **B4. Compile tool** | 2 | B1, B2 | none |
 | **B5. Presence lint** | 2 | B3, B4 | none |
-| **B6. Bundles by origin, and the host compile** (early deliverable for spec 001's B2 and B6) | 2 | B3, B4, B5 | The caller passes a project list's `design/rules/` path with origin `project`; tests use a synthetic project folder (research R18). **Swap** (Phase 2): spec 001's loader passes the project's `design/rules/` lists. The tool search finds benchhand's own repository build, because no wheel exists yet. **Swap** (Phase 3): it finds distribution's wheel first once list item 42 ships it (research R11, FR-047). |
+| **B6. Bundles by origin, and the host compile** (early deliverable for spec 001's B2 and B6) | 2 | B3, B4, B5 | The caller passes a project list's `design/rules/` path with origin `project`; tests use a synthetic project folder (research R18). **Swap** (Phase 2): spec 001's loader passes the project's `design/rules/` lists. CI and development select the repository build through `BENCHHAND_CELCHECK`, because no wheel exists yet. **Swap** (Phase 3): the lookup finds distribution's wheel first once list item 42 ships it (research R11, FR-047). |
 | **B7. Flow and rule-list scopes** | 2 | B2; spec 001's `Flow.Activation` (001 B1); spec 16's approval-scope node (M11) | Without spec 16's node, the approval-scope selector has no scope, and FR-002 is met for every other slot. **Swap**: add the scope when the node lands. |
 | **B8. benchhand's rule lists** | 2 | B6, B7; M1's decision on who writes the lists | none |
 | **B9. Conformance gate** | 2 | B5, B6, B8; spec 001's shipped flow (001 B3) for FR-036; spec 001's merge (001 B6) for FR-034 | Until 001 B3, FR-036 runs on the fixture flow `tests/fixtures/flow/prototype-412b5d9/flow.yaml`. **Swap**: the shipped `flow.yaml`. The stand-in `tests/rule_lists.py` is deleted when 001 B6 has moved its merge cases. |
@@ -337,17 +340,19 @@ What each block holds:
 - **B10**: the design-parameter scope over spec 005's `parameters` in canonical units, its profile, and the
   load-time check of each condition-and-message pair, with the dimension check and the three outcomes of FR-044.
 
-Added at analyze (FR-045 to FR-051):
+Added at analyze (FR-045 to FR-052):
 
+- **B1**: `cel/settings.tsp` (`Cel.Settings.CelSettings`), an additive model for the `cel` table of the user's
+  `benchhand.toml` (FR-052).
 - **B3**: the numeric boundary of an activation (FR-051) and the finding text rules (FR-049).
 - **B4**: the tool reads a list's bytes from standard input, writes its bundle whole to the destination it is
   given inside its root (FR-046), and holds to the size and depth bounds (FR-048).
 - **B6**:
-  - trust by origin and the per-user bundle MAC (FR-045);
-  - the root of each origin and the confined opens (FR-046);
-  - the trusted tool lookup and its launch (FR-047);
-  - the compile timeout and output caps (FR-048);
-  - the load report's inputs by spec 011 root (FR-050).
+  - trust by origin, the per-user bundle MAC and the check order before any payload is deserialized (FR-045);
+  - the root of each origin, the confined opens and the confined publish folder (FR-046);
+  - the trusted tool lookup, with a development build only when explicitly selected, and its launch (FR-047);
+  - the compile timeout and output caps from `CelSettings` (FR-048, FR-052);
+  - the load report's inputs by spec 011 root, read once through 011's step-interface handle (FR-050).
 
 **Early deliverables other specs block on**:
 
@@ -429,8 +434,9 @@ This spec owns no tool, so it declares no descriptor. The checklist, item by ite
    spec 001's.
 2. **Stage-gate classes**: not applicable. Nothing here seals, freezes or releases.
 3. **Read tools change nothing**: the host compile writes a project's bundle during a load, which a read tool can
-   trigger. Under lead decision 002-Q1 that bundle goes under `.benchhand/rules/`, the derived zone, and the load
-   leaves `design/`, sealed and released output and the flow state unchanged (FR-040).
+   trigger. Under lead decision 002-Q1 that bundle and its MAC go under `.benchhand/rules/`, the derived zone, and
+   the first such write creates the per-user key in benchhand's user state folder. The load leaves `design/`,
+   sealed and released output and the flow state unchanged (FR-040, FR-045).
 4. **Envelope and contracts**: every finding is spec 008's `Common.Finding`. The only payload part is
    `RuleListCompile`, in TypeSpec. No quantity is used, except through spec 005's contract in B10.
 5. **Descriptions**: not applicable.
@@ -440,8 +446,9 @@ This spec owns no tool, so it declares no descriptor. The checklist, item by ite
 7. **Stage rules**: none. The stage-check conditions are spec 001's; this spec only types them.
 8. **Inputs reported**: `RuleLoadReport` lists every list, bundle, manifest and descriptor set the load read, and
    every bundle it wrote, for the calling tool's stamp, each by its spec 011 root (`package`, `provider` or the
-   project) and a relative path, with the providers applied, a refused load included (FR-050). The tool opens
-   them through 011's step interface (its FR-065).
+   project) and a relative path, with the providers applied, a refused load included (FR-050). In a tool call the
+   loader reads each of them once through the handle 011's step interface returns (its FR-065), so the stamp is
+   over the bytes evaluated. The per-user key is not an input.
 9. **Jobs**: not applicable. No compile runs as a job.
 10. **Refusals**: a refusal is a list of findings with the first actionable one first, returned, never raised
     past the adapter. Spec 001's tool puts them in the envelope.

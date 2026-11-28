@@ -84,7 +84,11 @@ Expected:
   `.benchhand/rules/`. The report holds one `RuleListCompile` with its reason for each (SC-010), and the
   `design/` tree is byte-identical afterwards (FR-040, FR-045).
 - With the binary's path given as a file that doesn't exist, the project list stops the load with
-  `infra.celcheck.missing`, and a list whose bundle verifies still loads.
+  `infra.celcheck.missing`, and a list whose bundle verifies still loads. With no wheel installed and
+  `BENCHHAND_CELCHECK` unset, a list that needs compiling stops the same way, although the checkout holds a
+  build (FR-047).
+- With the project's `.benchhand/rules/` copied from another user's machine, each project list compiles once
+  with the reason `untrusted` (FR-045).
 
 ## 7. A rule that can't decide never passes (B3, B6)
 

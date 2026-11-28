@@ -195,22 +195,33 @@ decision that rests on a probe made for this plan says so, with the command's re
     `just cel-bundles-check`, which runs `verify` on each and fails on a stale one. Spec 009's `rules compile`
     calls `compile_rule_list`.
 - **Lookup and codes** (spec 009's research R9, ledger item 009-M9, FR-047): `benchhand_core.cel.compile.find_celcheck()`
-  takes the absolute path that the installed `benchhand-celcheck` distribution lists first, then the binary that
-  `just cel-tool` builds from `tools/celcheck/` in benchhand's own source checkout, found from the installed
-  `benchhand_core` package's location. It never looks in the loaded project, the working folder or `PATH`, and it
-  settles the binary's origin before it runs `version`. The launch passes a list of arguments, the list's bytes on
+  takes the absolute path that the installed `benchhand-celcheck` distribution lists first. Without it, it takes a
+  development build only when one is explicitly selected: the absolute path in `BENCHHAND_CELCHECK`, or else
+  `celcheck_path` in the `cel` table of the user's `benchhand.toml` (FR-052). `just cel-tool` builds the binary
+  from `tools/celcheck/`, and the justfile sets `BENCHHAND_CELCHECK` to it for CI and the tests. A selected path
+  must be absolute, a regular file and outside the loaded project. Without either, the result is
+  `infra.celcheck.missing`, and the finding names both ways to select a build. The search covers only the
+  distribution and the selected path, so a source checkout, the loaded project, the working folder and `PATH`
+  are out of it, and it settles the binary's origin before it runs `version`. The launch passes a list of
+  arguments, the list's bytes on
   standard input, a fresh temporary working folder and an environment of only the variables the tool needs. A missing binary gives `infra.celcheck.missing`, and one whose
   `version` isn't a checker of record gives `infra.celcheck.version`. Either stops the load of a project list
   that needs compiling (FR-040), and spec 009's command exits 2 on them. Tests pass the binary's path to
   `compile_rule_list` instead of searching.
-- **Stub**: in Phase 2 no wheel exists, so the search finds the repository build. **Swap**: none in this spec.
-  Distribution (list item 42) ships the wheel, and the same search then finds it first.
+- **Bounds** (FR-048, FR-052): the host reads the bounds from `CelSettings`, with FR-048's defaults. The tool's
+  output is read up to its bound; past it the host kills the tool, refuses with `cel.limit.exceeded`, writes no
+  MAC and evaluates nothing from that compile. The error stream is cut at its bound and dropped. The defaults are
+  unvalidated estimates, and the Phase 2 review gate (`bhn-b52q`) measures them.
+- **Stub**: in Phase 2 no wheel exists, so CI and development select the repository build through
+  `BENCHHAND_CELCHECK`. **Swap** (Phase 3, `bhn-mol-s83.4`): distribution (list item 42) ships the wheel, and the
+  lookup then finds it first.
 
 ## R12. Judging a bundle, by origin
 
-- **Decision**: `benchhand_core.cel.rule_lists` judges a bundle in FR-024's order. The result is `valid`,
-  `missing`, `stale` (with its cause: profile, checker or source) or `payload_mismatch`. The list's origin then
-  decides what follows:
+- **Decision**: `benchhand_core.cel.rule_lists` judges a bundle in FR-045's order, then FR-024's. The result is
+  `valid`, `missing`, `untrusted`, `malformed`, `wrong_list`, `stale` (with its cause: profile, checker or
+  source) or `payload_mismatch`. No payload is deserialized before every other check passes. The list's origin
+  then decides what follows:
   - for `benchhand` and `provider`, any result but `valid` is a refusal that names the file and
     `benchhand rules compile` (FR-024, FR-039);
   - for `project`, any result but `valid` is one compile, then the new bundle is judged again and evaluated. The
