@@ -46,6 +46,8 @@ Actors:
   schema node and lists the fields it leaves out. (FR-014)
 - Q: Where does a bundle live? → A: One bundle per rule list, next to its `.celpolicy` file. (FR-012, FR-013,
   FR-020)
+- Q: Does the rule-scope file have a contract? → A: Yes. Its shape is a TypeSpec contract in `contracts/`,
+  generated like every other shape (ADR-0017). (FR-011, FR-043)
 - Q: What does a presence-lint flag do? → A: It refuses. A flagged standalone expression stops the load, and a
   flagged rule list fails its compile. (FR-031)
 - Q: Who compiles a project's and a provider's rule lists? → A: The host compiles a project's own list when its
@@ -338,9 +340,10 @@ A source given as a quoted section name alone, such as "Structural scopes", is t
 
 **Contracts**
 
-- **FR-011**: The environment profile manifest and the rules bundle MUST each be a contract with its one source
-  in `contracts/`, provisional at `0.1.0`. Their models, types and reference pages MUST be generated from that
-  source. (Source: ADR-0017; constitution II; "Compilation and the rules bundle".)
+- **FR-011**: The environment profile manifest, the rules bundle and the rule-scope file MUST each be a
+  contract with its one source in `contracts/`, provisional at `0.1.0`. Their models, types and reference pages
+  MUST be generated from that source. (Source: ADR-0017; constitution II; "Compilation and the rules bundle";
+  owner, 2026-11-28 (clarify sign-off).)
 - **FR-012**: Each rule list MUST have its own bundle. A bundle's identity MUST be the profile digest, the
   checker (the cel-go version and the tool's version) and the SHA-256 of the exact payload bytes of its
   expressions, the explanation's included when the list has one. The bundle MUST also carry the rule list's
@@ -354,6 +357,10 @@ A source given as a quoted section name alone, such as "Structural scopes", is t
   a schema node and lists the fields the scope leaves out, and the generator reads scopes only from it. The
   choice MUST be recorded in ADR-0020's open items as decided. (Source: owner, 2026-11-28 (clarify); "Open
   items"; capability question `user-bundle-location`.)
+- **FR-043**: The rule-scope contract MUST describe a scope file: each scope's name, each variable with the
+  schema node it points at, and the fields the scope leaves out. The generator MUST validate the scope file
+  against it before it reads any scope, and MUST refuse a file that fails with a named finding. (Source: owner,
+  2026-11-28 (clarify sign-off); ADR-0017; RULE-08.)
 
 **The compile tool**
 
@@ -500,7 +507,7 @@ A source given as a quoted section name alone, such as "Structural scopes", is t
 - **Rule list**: an ordered first-match list of one kind. The kind fixes its output type, and the list may
   carry an explanation on every choice.
 - **Scope file**: the file next to the contracts that declares every scope: each variable's schema node and
-  the fields each scope leaves out.
+  the fields each scope leaves out. Its shape is the rule-scope contract.
 - **Rules bundle**: one compiled rule list, next to its source. It holds the output expression, an explanation
   expression when the list has explanations, the list's path, its output type and its source hash. It is
   identified by the profile digest, the checker and the payload hashes, and it is a contract.
@@ -577,8 +584,8 @@ On `main` at `bb817137`:
 
 - **Contracts.** `common/cel` (0.1.0, provisional) is the one CEL expression type, and it checks only for a
   non-empty string. `flow/rules` (provisional) describes the restricted profile, the four kinds and their output
-  types. `policy/contribution` (0.1.0, provisional) holds the merge rules. The profile manifest and rules bundle
-  contracts don't exist.
+  types. `policy/contribution` (0.1.0, provisional) holds the merge rules. The profile manifest, rules bundle
+  and rule-scope contracts don't exist.
 - **Fixture.** The prototype's flow at `412b5d9` with its four rule lists. They use only core CEL: `has`, `all`,
   `exists`, `filter`, `size`, `startsWith` and `endsWith`. None of them needs an extension.
 - **Test stand-in.** A test helper evaluates the lists' first-match semantics on `cel-expr-python` with every
@@ -587,7 +594,7 @@ On `main` at `bb817137`:
 - **Engines.** `cel-expr-python` 0.1.4 is a dev dependency only. The repository has no Go toolchain.
 - **Generator.** The contracts generator writes schemas, models, types and reference pages. It has no scope
   check and writes no descriptor set, manifest or env YAML.
-- **Not built.** Scopes, the generator targets, the two contracts, the canonical digest and its vector, the
+- **Not built.** Scopes, the generator targets, the three contracts, the canonical digest and its vector, the
   compile tool, the bundles, the host adapter and its compile, the presence lint, benchhand's own rule lists,
   the CI steps and the conformance gate.
 
@@ -629,3 +636,4 @@ Each FR against the block and requirement of `docs/specs/cel-pipeline.md` it cam
 | FR-040 | CP-9 | new: owner, 2026-11-28 |
 | FR-041 | CP-6 to CP-8 | new: owner, 2026-11-28 |
 | FR-042 | CP-13 | new: owner, 2026-11-28 |
+| FR-043 | CP-1, CP-2 | new: owner, 2026-11-28 |
