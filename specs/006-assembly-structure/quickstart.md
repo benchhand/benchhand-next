@@ -105,24 +105,26 @@ Expected:
 - moving a product occurrence makes `cad.product_exports@product` stale;
 - the lamp-arm obligations fixture differs only by `cad.product_exports@product` (research R17).
 
-## 6. Migration (B6; US7; FR-031 to FR-033; SC-006)
+## 6. Sealed compatibility (B6; US7; FR-031 to FR-033; SC-006)
 
 ```sh
-uv run pytest packages/benchhand-core/tests/record/test_migrate_rules.py \
-  packages/benchhand-core/tests/record/test_migrate_yaml_edit.py \
-  packages/benchhand-core/tests/record/evidence/test_evidence_upgrade.py
+uv run pytest packages/benchhand-core/tests/record/evidence/test_evidence_upgrade.py
 ```
 
 Expected:
 
-- each row's fixture is rewritten to its expected file, layout and comments included;
-- a unit installed into another open sub-build is refused with `migrate.sub_build_nested`;
-- both splices keep every layout fixture byte for byte outside the edit;
-- every sealed snapshot of the fixtures still reads.
+- every sealed snapshot of the fixtures still reads after the contract bumps, with its bytes unchanged;
+- a sealed assembly with a `place` and no `retained_by` reads with no error;
+- the upgrade opens no path: it takes text and returns text.
 
-At the phase review, on a local copy of the test project that is never committed, run migrate, apply the
-documented hand edits (kinds design, "Test project outcome"), then validate. Expect 0 assembly errors. Record the
-counts in the phase document, without project data.
+Migrate is deprecated (owner decision 003-Q4), so no migrate row or YAML splice is built. The record-migration
+epic's notes hold the three conversions and the two splices for a future apply.
+
+At the phase review, copy the test project's record into a `mktemp -d` folder, check that
+no symlink in the copy resolves outside it, and apply the documented hand edits there (kinds design, "Test
+project outcome"), the three conversions included. Then validate the copy. Expect 0 assembly errors, and the
+original record's tree hash unchanged. The phase document records the commands and exit codes, with no project
+data or counts.
 
 ## 7. The public record gains nothing
 
@@ -134,14 +136,18 @@ uv run pytest packages/benchhand-core/tests/record/test_record_validate.py \
 Expected: it still passes, so the migrated lamp-arm record gives no finding (SC-007 of spec 007). The lamp-arm
 record has no existing part and no new step kind. The pin's order checks of B3 add no finding to it either.
 
-## 8. Phase 4 acceptance (B7; FR-034 to FR-048, FR-050, FR-052; SC-002 to SC-005)
+## 8. Phase 4 acceptance (other specs; FR-034 to FR-048, FR-050, FR-052; SC-002 to SC-005)
 
 These run with the end-to-end tests, once the Build kernel spec writes the files.
 
 - Read `product.step` and `scene.step` back: their trees match FR-036 to FR-042, with 0 context or tooling
   occurrences in the product file.
-- FreeCAD opens both files with the 9 hidden-by-default items hidden (FR-046, automated).
-- Fusion and Onshape are checked by hand, and the phase document records the result.
+- FreeCAD opens each file with the hidden-by-default items it holds hidden, its visible items visible, and no
+  item FR-035 leaves out of it (FR-045, FR-046, automated). The product file holds the product groups and the
+  kit only.
+- Fusion and Onshape are checked by hand from the first phase review that produces the files, and the phase
+  document records the result by application and version.
+- The owner specs hold these tests (plan, "Phase 4 owner trace"). Phase 2 has no file to import.
 
 ## Full check
 

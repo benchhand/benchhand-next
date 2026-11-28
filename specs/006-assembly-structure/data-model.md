@@ -42,7 +42,8 @@ is a second source of a shape.
 - **`placement`** (new, optional): a `placement`, applied to every member before the member's own placement
   (FR-012). With nesting, the parents' placements compose from the outermost one in.
 - **`final_assembly`** (new, optional, `true` only): this subassembly's occurrences form `[Final assembly]`
-  (FR-013). A second one gives `assembly.final_assembly_repeated`.
+  (FR-013). A second one gives `assembly.final_assembly_repeated`. The node keeps its place in the nesting, its
+  children stay under it, and no member's composed placement changes.
 - Unchanged: `id`, `title`, and `parts` or `occurrences`. Each occurrence stays in exactly one subassembly,
   and a subassembly's own members don't include its children's.
 
@@ -75,6 +76,11 @@ is a second source of a shape.
 
 - **Frame**: `direction` and `path` are in the receiving part's model frame (FR-028). The contract's
   description already says so for `path`. B4 adds it to `direction`.
+- **`tool_access[]`** gains `envelope_part` (new, optional): the part number of a project part whose built
+  geometry is the tool's envelope, in place of `envelope` (FR-053). An entry carries at most one of the two, which
+  validate checks. B4 adds to the descriptions of `envelope`, `envelope_part` and `approach` the frame each is in:
+  an envelope in the operated part's model frame at the engaged pose, and `approach` in the receiving part's
+  model frame (FR-054).
 
 ## Rules that the validator states (not schema)
 
@@ -99,12 +105,19 @@ Codes are free strings under the `common/finding` pattern, so none needs a contr
 | `assembly.sub_build_unfinished`, `_shared`, `_unknown`, `_not_installed`, `assembly.installed_twice`, `assembly.closed_before_install`, `assembly.never_installed` | as #334 | #334's order rules, per build | FR-023, FR-008 |
 | `assembly.sub_build_nested` | error | a unit installed into another open sub-build | FR-023 |
 | `assembly.sub_build_part_kind` | error | a sub-build id as the `part` of a kind other than `place` or a joining kind | FR-024 |
+| `assembly.sub_build_joint_end` | error | a joining step whose `part` is a sub-build id, and whose joint's part end isn't the unit's base occurrence | FR-024 |
+| `assembly.customer_group` | error | an existing part whose context group resolves to `mounting` or `neighbours`, stated or inherited | FR-042 |
+| `assembly.envelope_part_unknown` | error | a `tool_access` `envelope_part` that names no part of the record | FR-053 |
+| `assembly.envelope_conflict` | error | a `tool_access` entry with both `envelope` and `envelope_part` | FR-053 |
+| `assembly.too_large` | error | a count past FR-055's budget; given alone, before the inventory is built | FR-055 |
 | `assembly.cure_unsourced`, `assembly.hold_short` | as #334 | #334's hold rules | FR-025 |
 | `assembly.direction_frame` | warning | research R14 | FR-028 |
 
 `existing.base`, `existing.sub_build_member`, `assembly.context_group_without_context`,
-`assembly.category_ambiguous`, `assembly.place_interface_end`, `assembly.sub_build_nested` and
-`assembly.sub_build_part_kind` are new names for rules the spec states without a code. The implementer keeps a
+`assembly.category_ambiguous`, `assembly.place_interface_end`, `assembly.sub_build_nested`,
+`assembly.sub_build_part_kind`, `assembly.sub_build_joint_end`, `assembly.customer_group`,
+`assembly.envelope_part_unknown`, `assembly.envelope_conflict` and `assembly.too_large` are new names for rules the
+spec states without a prototype code. The implementer keeps a
 prototype code wherever #333 or #334 has one for the same rule.
 
 ## Evidence rows (the obligation contract is unchanged)
@@ -115,13 +128,18 @@ prototype code wherever #333 or #334 has one for the same rule.
 | `assembly.order`, `assembly.access` | each step | as today | none, apart from the next two rows | FR-029 |
 | `assembly.access` | a `bench` step | as today | `not_applicable`, "a bench step moves nothing" | FR-021 |
 | `assembly.access` | a `hold` step with no `tools` | as today | `not_applicable` | FR-026 |
+| `assembly.access` | a `hold` step with `tools` | as today | none: it stays open for the access check | FR-026 |
 | `assembly.joint` | each joining step | as today | the joint result (`evidence/joints.py`), whose coverage names the parts its `place` steps hold | FR-020, FR-029 |
-| `assembly.joint` | each `place` step | `process_planned`, `detail` | `not_applicable`, naming `retained_by` | FR-020 |
+| `assembly.joint` | each `place` step | `process_planned`, `detail` | `not_applicable`, with one of FR-020's three reasons: the retaining step ids, the open fact with its authored reason, or an exempt placement with no retainer | FR-020 |
 | `cad.product_exports` | `product` | `cad_valid`, `release` | none: a Phase 4 producer decides it | FR-049 |
 
 Fingerprint changes are in [research R8](research.md#r8-fingerprints).
 
-## Migrate rows (`record/migrate/rules.py`), B6
+## Migrate rows, recorded for a future apply (not built)
+
+Migrate is deprecated (owner decision 003-Q4). These rows and the two YAML splices go into the notes of the
+record-migration epic (`bhn-m2vc`) for a future apply that copies `hw/` into `design/` and leaves `hw/`
+untouched. Nothing is added to `record/migrate/rules.py` or `yaml_edit.py` (FR-031, FR-032).
 
 | Id | Document | Changes | Refuses |
 |---|---|---|---|
@@ -135,15 +153,19 @@ The `fit-limits-mm` row is out of scope (spec, Out of scope).
 
 - **`ResolvedOccurrence`** (`record/rules/roles.py`): an occurrence's id, PN, resolved role, context group or
   none, sourcing group (`made`, `purchased` or `existing`), purchased-part class or none, filter category,
-  product-tree path or none, scene-tree path, and identity (`PN@occurrence`, or the PN for an implicit
-  occurrence). It's a frozen dataclass that validate, the evidence generator and the BOM rule all read. Its
-  values are the contract's unions, never a second spelling of them.
+  whether it is a stowed kit item (FR-010), product-tree path or none, scene-tree path, and identity
+  (`PN@occurrence`, or the PN for an implicit occurrence). Each path is a tuple of nodes. A node has a stable
+  key (a subassembly's id, or a reserved group name) and a display label (a title, or the bracketed name), so
+  the key never depends on a title (FR-036). It's a frozen dataclass that validate, the evidence
+  generator and the BOM rule all read. Its values are the contract's unions, never a second spelling of them.
+- **Size budget** (`record/rules/assembly.py`): FR-055's limits, counted from the parsed record before any of
+  the entities below is built. A refusal gives `assembly.too_large` and nothing else.
+- **Envelope placement** (`record/rules/assembly_steps.py`): for each `tool_access` entry, the operated
+  occurrence's composed placement in the assembly frame (FR-054), which the Phase 4 access check applies.
 - **`Build`** (`record/rules/assembly_steps.py`): the main build or one sub-build. It holds its key, its base
   occurrence, its steps in record order, the occurrences installed so far, the closed set and whether its unit
   is installed. It's the per-build state of #334's order module.
 - **`OrderReport`**: the producer findings and obligation outcomes of `check_order` (research R6).
-- **`SubBuildPlan`** (`record/migrate/sub_builds.py`): the keys and `part` values the
-  `assembly-bench-sub-build` row writes, or its refusal.
 
 ## State over a step list
 

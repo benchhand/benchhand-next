@@ -87,7 +87,7 @@ other specs at the tips listed in [plan.md, Cross-spec interfaces](plan.md#cross
 
 ## R5. The filter categories (FR-051)
 
-- **Decision (pending Q2).** The categories an occurrence can map to are these:
+- **Decision (settled, lead decision 006-Q2).** The categories an occurrence can map to are these:
 
   | Resolved role | Further rule | Category |
   |---|---|---|
@@ -105,7 +105,8 @@ other specs at the tips listed in [plan.md, Cross-spec interfaces](plan.md#cross
   and `[Reference]` are both scene groups. Read literally, an existing occurrence would be in two categories,
   which FR-051 forbids. FR-042 puts customer equipment in `[Existing]` or `[Reference]`, so those two make up
   "existing and external".
-- **Alternatives.** See Q2 in the plan.
+- **Alternatives.** Each context group as its own category, or one category for all context. The lead settled
+  the table above (006-Q2), and FR-051 states it.
 
 ## R6. Porting the pin's order checks
 
@@ -200,8 +201,11 @@ other specs at the tips listed in [plan.md, Cross-spec interfaces](plan.md#cross
 
 - **Decision.** Phase 2 delivers the resolver only:
   - each occurrence's resolved role, context group, sourcing group and purchased-part class;
-  - its group path in the product tree and in the scene tree, as a tuple of group names, such as
-    `("<subassembly title>", "[Purchased]", "[Fasteners]")`;
+  - its group path in the product tree and in the scene tree, as a tuple of nodes, such as
+    `(<subassembly id, its title>, "[Purchased]", "[Fasteners]")`. Each node has a stable key, a subassembly's
+    id or a reserved group name, and a display label, so a repeated title or a title like `[Made]` stays
+    distinct (FR-036). A subassembly marked `final_assembly` keeps its place and gets the label
+    `[Final assembly]` (FR-013);
   - its filter category and its stable identity (`PN`, `PN@occurrence`).
 
   It builds no tree object and no file. The message that carries the trees to a kernel provider belongs to the
@@ -216,31 +220,33 @@ other specs at the tips listed in [plan.md, Cross-spec interfaces](plan.md#cross
 
 ## R12. Migrate rows and the YAML editor
 
-- **Decision.**
-  - Three rows go into `RULES` in `migrate/rules.py`, each with a fixture under `migrate_fixtures/<id>/`:
-    `assembly-bench-sub-build`, `assembly-place-retained-by` and `assembly-install-place`.
-  - The membership rule of the kinds design goes into `migrate/sub_builds.py`. It's a pure function over the
-    parsed step list that returns the keys to add and the `part` values to change, or a refusal.
-  - `migrate/yaml_edit.py` gains two splices: a key added to a block mapping, and a flow sequence put where a
-    scalar was. Each gets layout fixtures under `migrate_layout_fixtures/`.
-- **Why.** The kinds design's migrate rules, and the editor prerequisites it names. Sealed snapshots go through
-  the in-memory upgrade (`migrate/sealed.py`), which checks the schema, not the validator. So a snapshot with an
-  unretained `place` still reads (FR-019, FR-033).
-- **Alternatives.** A row that inserts a `bench` step was rejected (kinds design, D2). The editor can't insert
-  a list item, and no known record needs one.
+- **Decision.** Nothing is built. Migrate is deprecated (owner decision 003-Q4). The three rows
+  (`assembly-bench-sub-build`, `assembly-place-retained-by`, `assembly-install-place`), the kinds design's
+  membership rule and the two YAML splices are recorded in the record-migration epic's notes (`bhn-m2vc`), for a
+  future apply that copies `hw/` into `design/` and leaves `hw/` untouched (FR-031, FR-032).
+- **Why.** Spec 003 FR-002 forbids writes under `hw/`, and running apply on a copy doesn't change that
+  (critique C1). Sealed snapshots still go through the in-memory upgrade (`migrate/sealed.py`), which checks the
+  schema, not the validator. So a snapshot with an unretained `place` still reads (FR-019, FR-033). The upgrade
+  takes text and opens no path. Out-of-root and symlink refusal is spec 003's path control (`bhn-kumu`).
+- **Alternatives.** Building the rows behind the `record-migration` flag was rejected: it is code with no
+  supported caller. The phase review applies the three conversions by hand on a temporary copy instead.
 
 ## R13. Oracle cases and the pin
 
 - **Decision.**
   - FR-014: the pin's cases from `reference/`, per R6.
-  - #333, #334 and #337: their test cases, ported from the merge commits (`gh pr diff`), as the survey did. They
-    are rewritten to the plan's rules where the plan diverges:
+  - #333, #334 and #337: their test cases, ported from the merge commits #333 `2ef059f8`, #334 `95999a32` and
+    #337 `2e840b64` (FR-057), read from a local clone of the prototype at those revisions. No test fetches or
+    runs prototype code. Only reviewed case data is copied, after a licence and privacy check. They are
+    rewritten to the plan's rules where the plan diverges:
     - an existing part gets `not_applicable` rows, not no rows (R7);
     - `install` is `place` (ADR-0021);
     - `sourcing.delivered` is the resolved role (R4);
     - the scene file is `scene.step`, not `assembly.step`.
-  - The pin move to `5dcd2c92` isn't a block of this spec. It needs #335 and #341 ported as well, and no spec
-    owns those two (Q1).
+  - The phase document holds the case-to-test inventory: every oracle case, keyed by the pin or the merge
+    revision, with the test that holds it. `JointTests` map to their `evidence/joints.py` equivalents.
+  - The pin move to `5dcd2c92` isn't a block of this spec. A lead bead moves it after #335 and #341 are ported,
+    and this spec supplies the `sourcing.py` and `quantities.py` map entries (lead decision 006-Q1).
 - **Why.** ADR-0015 and the survey: each prototype change is its own reviewed step, and the pin moves when the
   last step of the batch is approved.
 
@@ -266,8 +272,7 @@ other specs at the tips listed in [plan.md, Cross-spec interfaces](plan.md#cross
 
 ## R16. Flags
 
-- **Decision.** No new flag. The migrate rows run under the existing `record-migration` flag
-  (`packages/benchhand/src/benchhand/flags.yaml`).
+- **Decision.** No new flag. This spec builds no migrate row (R12), so it doesn't use `record-migration`.
 - **Why.** The new validator findings only fire on records that use the new fields. The only exception is the
   pin's order checks of FR-014. Those are the prototype's behaviour, so they aren't new behaviour that's not
   ready. SC-007 of spec 007 and the lamp-arm check in [quickstart.md](quickstart.md) guard that the public
@@ -281,3 +286,40 @@ other specs at the tips listed in [plan.md, Cross-spec interfaces](plan.md#cross
   reason (#337, FR-049). Everything else stays byte for byte.
 - **Why.** The lamp-arm record has no existing part and no new step kind. So FR-049 is the only change that
   reaches it.
+
+## R18. The stowed kit item (FR-010)
+
+- **Decision.** A `kit` occurrence is stowed when no joint names it as its `parent` or `child` end. The
+  resolver's `ResolvedOccurrence` carries the flag, and the Phase 4 joint-bore and connection checks skip a stowed
+  item. The collision check, the sweeps and the access plan keep it.
+- **Why.** The ledger's FR-010 amendment (tool issue #67, IR-025). Without it a kit tool is stowed where the
+  checks pass, not where it is kept. A joint is the record's statement that a part is mounted, so the flag needs
+  no new field.
+- **Alternatives.** A `stowed` field on the occurrence (bead `bhn-z5p2`'s "placement kind") was rejected: it
+  could contradict a joint that mounts the item.
+
+## R19. Tool envelopes (FR-053, FR-054)
+
+- **Decision.** A `tool_access` entry gains `envelope_part`, the part number of a project part, beside the
+  existing `envelope` file fact. Validate refuses an unknown part and an entry with both. The cited part joins
+  the step's access fingerprint members. The contract descriptions state the frames: an envelope in the operated
+  part's model frame at the engaged pose, and `approach` in the receiving part's frame. The prototype's
+  `access.py` at `412b5d9` already places envelopes that way, so this states the existing behaviour. The
+  resolver gives each envelope's assembly-frame placement, the operated occurrence's composed placement, and
+  the Phase 4 access check applies it and reports the placed bounding box.
+- **Why.** Tool issue #64 (IR-237): a printed tool's envelope needed a byte-exact copy of the tool's STEP and a
+  hand-entered digest, which went stale when the tool changed. Tool issue #73 (IR-242): an envelope modelled
+  in assembly coordinates landed offset and reported a false collision, because the frame was undocumented.
+- **Alternatives.** Reading the tool's placement from a `tooling` occurrence was rejected: a part has zero, one
+  or more occurrences, and the engaged pose is the step's, not the occurrence's.
+
+## R20. The size budget (FR-055)
+
+- **Decision.** Limits: 5,000 occurrences, 1,000 subassemblies, 2,000 steps, 10,000 `retained_by` ids in total,
+  and a nesting depth of 32. They are counted from the parsed record first. Past any of them, validate gives
+  `assembly.too_large` alone, and the resolver gives no result. The nesting walk is iterative, so a deep chain
+  can't exhaust the stack.
+- **Why.** Security S2: a valid record with thousands of nested groups makes the path and build-state work grow
+  faster than the record, and truncating a tool result later doesn't bound it. The limits are more than ten
+  times the largest synthetic fixture, which stays under 100 steps.
+- **Alternatives.** A time budget was rejected, because the result would depend on the machine.

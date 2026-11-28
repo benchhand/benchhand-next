@@ -19,15 +19,18 @@ and scene trees. The plan builds it in this order:
 
 1. The structure contract: `make_buy: existing`, the purchased-part class, `role`, the context group, nesting,
    subassembly placement and the final-assembly marker. Spec 005 blocks on it, so it lands first.
-2. The resolver and the existing-equipment rules, with their evidence rows and fingerprints.
+2. The size budget (FR-055), the resolver and the existing-equipment rules, with their evidence rows and
+   fingerprints. The resolver also says which kit items are stowed (FR-010).
 3. The pin's order checks, ported unchanged (FR-014). This block can run beside 1 and 2.
-4. The step-kinds contract and its checks: `place`, `bench`, `hold`, `sub_build`, `retained_by` and
-   `instructions`.
+4. The step-kinds contract and its checks: `place`, `bench`, `hold`, `sub_build`, `retained_by`,
+   `instructions`, and the tool envelope that cites a project part and states its frame (FR-053, FR-054).
 5. The assembly evidence: the `not_applicable` rows, the retaining-step staleness and `cad.product_exports`.
-6. The three migrate rows and the two YAML splices.
+6. Sealed compatibility. Migrate is deprecated (owner decision 003-Q4), so the three migrate rows and the two
+   YAML splices are recorded for a future apply, not built.
 
 Blocks 1 to 6 are Phase 2 and run without a kernel. The product and scene files of FR-034 to FR-048, FR-050 and
-FR-052 are Phase 4 acceptance. The later Build kernel, BOM and release work write those files from block 2's
+FR-052, and the check halves of FR-010, FR-026, FR-053 and FR-054, are Phase 4 acceptance that other specs own
+("Phase 4 owner trace"). The later Build kernel, BOM and release work write those files from block 2's
 resolver (research R11).
 
 ## Technical Context
@@ -52,7 +55,7 @@ snapshots that the existing in-memory upgrade reads.
   - `test_assembly_order.py` (B3);
   - `test_assembly_steps.py` (B4);
   - `evidence/test_assembly_evidence.py` (B5);
-  - `test_migrate_rules.py`, `test_migrate_yaml_edit.py` and `evidence/test_evidence_upgrade.py`, extended (B6);
+  - `evidence/test_evidence_upgrade.py`, extended (B6);
 - one `validate()` path per user story in `test_record_validate.py`, on a synthetic project written to a
   temporary folder. The validator has no tool in Phase 2, so this is the real path and no mock is needed;
 - contract tests in `tests/test_part_contract.py` (extended) and `tests/test_assembly_contract.py` (new). They
@@ -88,10 +91,11 @@ estimate until measured.
   that no function goes over the limits (data model, `Build`).
 - `just typecheck` must report no errors.
 - Phase 2 has no kernel, no provider call and no export file.
-- No new flag. The migrate rows run under `record-migration` (research R16).
+- No new flag (research R16).
 
-**Scale/Scope**: 52 FRs. Phase 2 covers FR-001 to FR-033, FR-049, FR-051 and the resolver half of FR-052. The test
-project has 86 steps, 8 units and 6 customer parts. The synthetic fixtures stay under 100 steps.
+**Scale/Scope**: 57 FRs. Phase 2 covers FR-001 to FR-030, FR-033, FR-049, FR-051, FR-055, FR-057, the resolver
+half of FR-052 and the record halves of FR-053 and FR-054. FR-031 and FR-032 are recorded, not built. The synthetic
+fixtures stay under 100 steps, and FR-055's budget is far above them.
 
 ## Constitution Check (before design)
 
@@ -105,7 +109,7 @@ project has 86 steps, 8 units and 6 customer parts. The synthetic fixtures stay 
 | IV. Flow is data, gates guide | Pass | No stage rule. The new obligations carry their evidence stage as data, and spec 001's gates read them. |
 | V. Results are honest | Pass | Every not-applicable row has its reason (FR-005, FR-020, FR-021, FR-026). A hold time that isn't positive stays `unknown` (FR-025). Malformed input gives named findings. Nothing is dropped: existing parts keep their obligations as `not_applicable` (research R7). |
 | VI. Record is the truth | Pass | Membership, roles and retention are stated in the record, and nothing derives them (FR-013, FR-023). Sealed snapshots still read (FR-033). |
-| VII. STEP AP242 | Pass | The resolver gives FR-034 to FR-047's product and scene trees, and the Phase 4 acceptance (B7) checks the AP242 files. The product file holds only what ships. The scene is never released (FR-048, FR-050). |
+| VII. STEP AP242 | Pass | The resolver gives FR-034 to FR-047's product and scene trees, and the Phase 4 owner specs check the AP242 files ("Phase 4 owner trace"). The product file holds only what ships. The scene is never released (FR-048, FR-050). |
 | VIII. Rewrite to the prototype's behaviour | Pass | The pin's order checks are ported unchanged before the kinds (FR-014). #333, #334 and #337 are ported as cases, with the plan's divergences named (research R13). `reference/` isn't touched. |
 | IX. Tests test real behaviour | Pass | Each story has one `validate()` path on synthetic files. The FreeCAD import test is end-to-end (FR-046). There are no tests of generated code. |
 | X. Public by default | Pass | Synthetic fixtures only. The test project is run at the phase review on a local copy that isn't committed. SPDX headers go on every new file. |
@@ -136,7 +140,8 @@ There is no `contracts/` folder under the spec. Shapes have one source, `contrac
 contracts/record/
 ├── part.tsp                         # B1: make_buy existing, existing, purchased_class
 └── assembly.tsp                     # B1: role, context_group, subassembly parent, placement, final_assembly
-                                     # B4: place, bench, hold, sub_build, retained_by, instructions, a sub-build id as part
+                                     # B4: place, bench, hold, sub_build, retained_by, instructions, a sub-build id as part,
+                                     #     tool_access envelope_part and the envelope frames
 
 packages/benchhand-core/src/benchhand_core/record/
 ├── validate.py                      # B2, B3, B4: wires the new rules in
@@ -150,27 +155,22 @@ packages/benchhand-core/src/benchhand_core/record/
 │   ├── obligations.py               # B2: existing rows; B5: place joint rows, cad.product_exports
 │   ├── record_decided.py            # B2 (new), B5: the record-decided not_applicable outcomes (research R7)
 │   ├── assess.py, packets.py        # B2: record-decided ids join the record candidates and skip staleness
-│   └── fingerprints.py              # B2: existing dimensions and sources; B5: instructions out, retaining steps, product exports
+│   └── fingerprints.py              # B2: existing dimensions and sources; B5: instructions out, retaining steps, envelope parts, product exports
 └── migrate/
-    ├── rules.py                     # B6: three rows
-    ├── sub_builds.py                # B6 (new): the membership rule of assembly-bench-sub-build
-    └── yaml_edit.py                 # B6: two splices
+    └── sealed.py                    # B6: read-only; no change expected, the sealed reads are tested
 
 packages/benchhand-core/tests/record/
 ├── test_assembly_roles.py, test_assembly_structure.py, test_existing_parts.py      # B2
 ├── test_assembly_order.py                                                          # B3
 ├── test_assembly_steps.py                                                          # B4
 ├── evidence/test_assembly_evidence.py                                              # B5
-├── test_record_validate.py, test_migrate_rules.py, test_migrate_yaml_edit.py       # extended
-├── migrate_fixtures/assembly-bench-sub-build/, assembly-place-retained-by/, assembly-install-place/
-└── migrate_layout_fixtures/<two new splices>/
+└── test_record_validate.py                                                         # extended
 
 tests/
 ├── test_part_contract.py            # extended (B1)
 └── test_assembly_contract.py        # new (B1, B4)
 
 docs/contract/versioning.md          # B1, B4: the bump entries and the breaking-check arguments (research R2)
-docs/contract/record-migration.md    # B6: the three rows
 docs/architecture/reference-map.yaml # B3: assembly_operations.py's home becomes rules/assembly_steps.py
 ```
 
@@ -189,7 +189,7 @@ below assume this spec lands first.
 | --- | --- | --- | --- | --- |
 | `contracts/record/part.tsp` | `Records.Part` | **B1.** `PartMakeBuy` gains `existing`. An optional `existing` holds `dimensions` in #333's form: ranges with a basis and sources. Optional `purchased_class`, a new union of seven values, is allowed for `buy` only. With `existing`, conditionals forbid `supplier`, `procurement`, `manufacture` and `intent` and require `existing`. | 1.2.0 to 1.3.0 | None. Every record that validates now still validates. The new conditionals gate on the new enum value. |
 | `contracts/record/assembly.tsp` | `Records.Assembly` | **B1.** New unions `role` (`product`, `context`, `tooling`, `kit`) and `context_group` (`mounting`, `existing`, `neighbours`, `reference`). An occurrence gains optional `role` and `context_group`. A subassembly gains optional `role`, `context_group`, `parent`, `placement` and `final_assembly`. | 1.0.0 to 1.1.0 | None: optional properties only. |
-| `contracts/record/assembly.tsp` | `Records.Assembly` | **B4.** `assembly_operation.kind` gains `place`, `bench` and `hold`. `part` accepts a sub-build id. New optional `sub_build`, `retained_by` (a list of step ids or `Records.Common.fact_open`) and `instructions`. New `hold` fields in #334's form: `duration`, `fixture`, `orientation` and `cure`. The per-kind conditionals of the data model are added. `direction`'s description states the receiving part's frame. | 1.1.0 to 1.2.0 | None in the schema. The three migrate rows of B6 convert the test project's and #334's forms, which never validated against 1.x. |
+| `contracts/record/assembly.tsp` | `Records.Assembly` | **B4.** `assembly_operation.kind` gains `place`, `bench` and `hold`. `part` accepts a sub-build id. New optional `sub_build`, `retained_by` (a list of step ids or `Records.Common.fact_open`) and `instructions`. New `hold` fields in #334's form: `duration`, `fixture`, `orientation` and `cure`. The per-kind conditionals of the data model are added. `direction`'s description states the receiving part's frame. A `tool_access` entry gains optional `envelope_part`, a part number (FR-053), and the descriptions of `envelope`, `envelope_part` and `approach` state their frames (FR-054). | 1.1.0 to 1.2.0 | None in the schema. The test project's and #334's forms never validated against 1.x. Migrate is deprecated, so the three conversions are recorded for a future apply (FR-031) and applied by hand on the phase-review copy. |
 
 The breaking-check arguments for the new conditionals and the `part` branch go into
 `docs/contract/versioning.md` (research R2).
@@ -213,87 +213,88 @@ reference docs and the conformance fixtures of both changed contracts.
 
 ## Build order and phases
 
-Each block is one feature bead at the tasks step. A block that needs another spec's contract blocks on that spec's
-contract feature only, with a stub swap bead.
+The tasks are flat under the implement step, one label per block (`b1` to `b6`). A cross-spec wait is a `related`
+edge with an `external_dependency` note. The one exception is spec 005's swap `bhn-0hfs`, which the lead approved
+to block on B1 (`bhn-pjjo`), B2's resolver (`bhn-ygtv`) and B4's contract (`bhn-1j9m`). Spec 006 has no stub, so
+it has no swap task. Its one review gate is Phase 2's.
 
 | Block | Phase | Waits on | Stub until then, and its swap point |
 | --- | --- | --- | --- |
-| **B1. Structure contract** (first deliverable) | 2 | nothing. Spec 005 B4 and B8 (`record/part`), spec 005 B2 and spec 007's FR-020 task (`record/assembly`) matter for version order only. | none. **Spec 005 B10 swaps to it** for `existing` and the purchased-part class. |
-| **B2. Roles, structure and existing equipment** | 2 | B1 | none |
+| **B1. Structure contract** (first deliverable) | 2 | nothing. Spec 005 B4 and B8 (`record/part`), spec 005 B2 and spec 007's FR-020 task (`record/assembly`) matter for version order only. | none. **Spec 005's swap `bhn-0hfs` blocks on it** for `existing` and the purchased-part class. |
+| **B2. Budget, roles, structure and existing equipment** | 2 | B1 | none. `bhn-0hfs` blocks on the resolver for the stable identity; spec 007's swap `bhn-cc12` relates to it. |
 | **B3. The pin's order checks** | 2 | nothing: it reads the current contract | none |
-| **B4. Step kinds** | 2 | B2, B3. Spec 005 B2 for `assembly.hold_short` only. Spec 005 B4's `warning()`, or this block adds it (M3). | `assembly.hold_short` has no stub: its task starts when spec 005 B2 lands, and the rest of B4 doesn't wait. **Spec 005 B10 swaps to B4** for the step kinds. |
+| **B4. Step kinds and tool envelopes** | 2 | B2, B3. Spec 005 B2 for `assembly.hold_short` only. Spec 005 B4's `warning()`, or this block adds it (M3). | `assembly.hold_short` has no stub: its task starts when spec 005 B2 lands, and the rest of B4 doesn't wait. **`bhn-0hfs` blocks on B4's contract** for the step kinds. |
 | **B5. Assembly evidence** | 2 | B2, B4 | none |
-| **B6. Migrate rows and YAML splices** | 2 | B4 | none |
-| **B7. Export acceptance** | 4 | B2. The Build kernel spec, the BOM and release-packaging specs, and the viewer spec (none written yet) | none. The tests are written against the files those specs produce. |
+| **B6. Sealed compatibility and the recorded migrate follow-up** | 2 | B1, B4 | none |
 
-What each block holds:
+Export acceptance, the plan's earlier B7, is Phase 4 work of other specs (critique C2), traced below. The handoff task
+`bhn-inqx` puts a fixture and an expected result for each item on the owner's epic, with no blocking edge.
 
-- **B1**:
+What each block holds, with its tasks:
+
+- **B1** (`bhn-pjjo`):
   - the `record/part` and first `record/assembly` changes, with examples for an existing part, a nested
     subassembly with a role and placement, a final assembly, and a kit occurrence;
   - the contract tests in `tests/test_part_contract.py` and `tests/test_assembly_contract.py`;
   - the `versioning.md` entries.
-- **B2** (FR-001 to FR-006, FR-009 to FR-013, FR-048's BOM half, FR-051, FR-052's resolver half):
-  - `rules/roles.py`, with `ResolvedOccurrence`, role and group resolution (research R4), the filter categories
-    (research R5, pending Q2), the tree paths (research R11) and the identities;
-  - the inventory's nesting, cycle check, composed placement and final-assembly rule in `rules/assembly.py`;
-  - `assembly.role_conflict`, `assembly.context_group_without_context` and `assembly.category_ambiguous`;
-  - #333's `existing.interface_missing` in `rules/interfaces.py`;
-  - the BOM quantity rule (research R10);
+- **B2** (FR-001 to FR-006, FR-009 to FR-013, FR-048's BOM half, FR-051, FR-052's resolver half, FR-055):
+  - the size budget and `assembly.too_large`, before anything is built (`bhn-sccr`; research R20);
+  - the inventory's nesting, cycle check, composed placement and final-assembly rule in `rules/assembly.py`
+    (`bhn-x88m`);
+  - `rules/roles.py`, with `ResolvedOccurrence`: role and group resolution (research R4), the filter categories
+    (research R5, settled 006-Q2), the stowed-kit flag (research R18) and the identities (`bhn-ygtv`);
+  - the tree paths, with stable node keys and the `[Final assembly]` node (research R11; `bhn-trjk`);
+  - `assembly.role_conflict`, `assembly.context_group_without_context`, `assembly.customer_group`,
+    `assembly.category_ambiguous` and the BOM quantity rule (research R10; `bhn-3c8x`);
+  - #333's `existing.interface_missing` in `rules/interfaces.py` (`bhn-0iz0`);
   - the existing-part rows in `evidence/record_decided.py` and `obligations.py`, with the existing-part
-    fingerprint (research R7, R8);
-  - #333's cases.
-- **B3** (FR-014):
+    fingerprint (research R7, R8; `bhn-iabc`);
+  - #333's cases, each citing `2ef059f8` (FR-057).
+- **B3** (FR-014; `bhn-bwpw`):
   - `rules/assembly_steps.py` `check_order`, ported unchanged, and validate surfacing its findings
     (research R6);
-  - the four ported test classes;
+  - the four ported test classes, and the `JointTests` map to `evidence/joints.py`;
   - the reference-map home change.
-- **B4** (FR-007, FR-008, FR-015 to FR-028, FR-030):
-  - the second `record/assembly` change and its contract tests;
-  - the `place`, `retained_by`, `bench`, `sub_build` and `hold` rules;
-  - existing equipment as a step's `part`, and a sub-build id as a step's `part`;
-  - #334's order findings per build;
-  - the direction-frame warning (research R14, bead `bhn-ghx`);
-  - the interference declarations (research R15);
-  - #334's cases, with `install` as `place`;
+- **B4** (FR-007, FR-008, FR-015 to FR-028, FR-030, FR-053 and FR-054's record halves):
+  - the second `record/assembly` change and its contract tests, with `envelope_part` and the envelope frames
+    (`bhn-1j9m`);
+  - the per-build state, the `bench` rules, the main build's base and the `sub_build` key (`bhn-yauh`);
+  - unit installation, a sub-build id as a step's `part`, and existing equipment in builds (`bhn-jv5p`);
+  - the `place` and `retained_by` rules (`bhn-02o2`);
+  - the interference declarations (research R15; `bhn-gh8m`);
+  - the hold rules (`bhn-b120`) and `assembly.hold_short` through spec 005's units (`bhn-6eef`);
+  - the direction-frame warning (research R14; `bhn-ghx`);
+  - the tool-envelope rules and each envelope's placement (research R19; `bhn-osfn`);
+  - #334's cases, with `install` as `place`, each citing `95999a32` (FR-057);
   - the `versioning.md` entry.
-- **B5** (FR-020, FR-021, FR-026, FR-027, FR-029, FR-049):
-  - the `place`, `bench` and tool-free `hold` rows in `record_decided.py`;
-  - the retaining joints' coverage naming the parts they hold;
-  - the fingerprint changes for instructions, retaining steps and product exports (research R8);
-  - the `cad.product_exports` obligation;
-  - the lamp-arm obligations fixture's one new row (research R17);
-  - #337's evidence-side cases.
+- **B5** (FR-020, FR-021, FR-026, FR-027, FR-029, FR-049, FR-053's fingerprint):
+  - the `place`, `bench` and `hold` rows in `record_decided.py`, and the retaining joints' coverage
+    (`bhn-l6sx`);
+  - the fingerprint changes for instructions, retaining steps and envelope parts (research R8; `bhn-bg8s`);
+  - the `cad.product_exports` obligation and the lamp-arm fixture's one new row (research R17; `bhn-g76c`);
+  - #337's evidence-side cases, each citing `2e840b64` (FR-057).
 - **B6** (FR-031 to FR-033):
-  - the three rows, `migrate/sub_builds.py` and their fixtures;
-  - the two splices, with layout fixtures;
-  - the sealed-snapshot reads in `test_evidence_upgrade.py`;
-  - the `record-migration.md` rows.
+  - the sealed-snapshot reads in `test_evidence_upgrade.py`, with the bytes unchanged and no path opened
+    (`bhn-y8ap`);
+  - the three migrate rows and the two splices, recorded in the record-migration epic's notes, not built
+    (research R12; `bhn-7w98`).
+- **Review gate** (`bhn-956u`): waits on every task above. It runs validate on a `mktemp -d` copy of the test
+  project after the documented hand edits, with a containment check on the copy and the original's tree hash
+  before and after, and writes `docs/phases/phase-2-assembly-structure.md` with the case-to-test inventory. The
+  task gives the exact commands.
 
-  SC-006, a copy of the test project after the rows and the documented hand edits, runs at the phase review on a
-  local copy. That copy is never committed.
-- **B7** (FR-034 to FR-048, FR-050, FR-052's file half; SC-002 to SC-005, SC-009's file half):
-  - the end-to-end tests that read `product.step`, `scene.step` and the GLB files back;
-  - the automated FreeCAD hidden-flag import test (FR-046);
-  - the Fusion and Onshape hand checks, recorded in the phase document.
+### Phase 4 owner trace
 
-**Later phases, done by other specs over this one**:
+No Phase 2 task waits on these. `bhn-inqx` writes each row's fixture and expected result on the owner's epic.
 
-- **Phase 4, the Build kernel spec** writes the product and scene files and the GLB files from B2's resolver,
-  with the group names, the hidden flags, the saved views and the stable ids (M6).
-- **Phase 4, BOM and documentation:**
-  - the kit section (FR-039);
-  - the "Customer-furnished equipment (not supplied)" table;
-  - phantom-line context parts;
-  - the build guide's `instructions`, `bench` and `hold` steps.
-- **Phase 4, release packaging:** ships `product.step` only, refuses a missing or contaminated one (FR-050), and
-  carries `mates_with`.
-- **Phase 4, the checks:**
-  - interference reads B4's declarations;
-  - access sweeps a sub-build as one body (IR-088) and measures a hold's cited tool;
-  - clearance and sweeps run at both ends of an existing part's range;
-  - a `cad.product_exports` producer decides FR-049's row.
-- **The viewer spec (list item 39)** filters by B2's categories and isolates by its identities.
+| Requirement | Owner | Epic |
+| --- | --- | --- |
+| FR-034 to FR-047, FR-052's file half; SC-002 to SC-005, SC-009's file half; FR-013's node and FR-036's keys in the files | Build kernel, spec 29 | `bhn-ktmb` (bead `bhn-cpd`) |
+| FR-010's and FR-012's check halves (the stowed-kit skip included), FR-026's advisory row and measurement, FR-030's pairs, FR-048's scene input, FR-049's producer, FR-053's resolution and FR-054's bounding box | Checks, spec 31 | `bhn-bqja` |
+| FR-039's kit section, FR-048's product input, FR-050 (security S1), the customer-furnished table, `mates_with` | BOM and release packaging, spec 36 | `bhn-b4an` |
+| FR-027's document freshness (critique C6), the build guide's steps, phantom lines | Product documentation, spec 37 | `bhn-svnu` (bead `bhn-974`) |
+| FR-043, FR-051's filters, FR-052's isolation | Viewer, spec 39 | `bhn-u6x1` |
+| FR-056 (security S3) | specs 29, 36, 37 and 39 | each of the above |
 
 ## Spec 011 conformance
 
@@ -307,7 +308,7 @@ any phase, so it declares no descriptor.
 | 3 | Read tools change nothing; admin is CLI only | Not applicable: no tool or CLI command. |
 | 4 | The result is the envelope; contracts in TypeSpec; shared shapes reused | Met for the shapes. Both contract changes are TypeSpec. The hold and existing-part figures reuse `Records.Common.quantity`, which refers to spec 005's `Common.Quantity`. Validator findings use the shared finding (`common/finding`, spec 008). No envelope is involved, because there's no tool. |
 | 5 | Descriptions say what and the preconditions, not when | Not applicable: no tool. |
-| 6 | No validation, stage check, audit, provenance, cache or telemetry of its own; no cutting of results | Met. The new rules are record rules inside `validate()`, which spec 011 allows as tool-specific rules. There's no input validation of a call, no audit, no stamp and no cache. Nothing bounds a result. |
+| 6 | No validation, stage check, audit, provenance, cache or telemetry of its own; no cutting of results | Met. The new rules are record rules inside `validate()`, which spec 011 allows as tool-specific rules. There's no input validation of a call, no audit, no stamp and no cache. Nothing bounds a result: FR-055's budget refuses an oversized record with a finding before the work starts, and spec 008's cut is untouched. FR-056 hands spec 011's logging and finding boundaries to the Phase 4 consumers and adds none. |
 | 7 | Stage rules come from spec 001 | Met. No stage, gate or mode logic. An obligation's `stage` is evidence data that spec 001's gates read (spec 001 plan: "Spec 006 adds obligation rows that the gates read"). |
 | 8 | Tools report every input file and provider | Not applicable: no tool. The record files the rules read are the ones `validate()` already reads. |
 | 9 | A job tool's work passes the chain | Not applicable: no job. |
@@ -349,13 +350,13 @@ The current text of each spec was read on 2026-11-28 from its branch tip:
 
 | # | Spec | What doesn't fit | Effect | Proposed fix |
 | --- | --- | --- | --- | --- |
-| M1 | 007 | Spec 007's FR-017 reports every placed part number with no BOM row. Context and tooling occurrences have no BOM row (this spec's FR-048 and Assumptions; #337's `cad-bom`). | An existing part or a fitting tool would give a false completeness finding, and SC-006 couldn't hold. | Spec 007's FR-017 counts only occurrences that resolve to `product` or `kit`, through B2's resolver. B2 makes the same change to the BOM quantity rule (research R10). |
+| M1 | 007 | Spec 007's FR-017 reports every placed part number with no BOM row. Context and tooling occurrences have no BOM row (this spec's FR-048 and Assumptions; #337's `cad-bom`). | An existing part or a fitting tool would give a false completeness finding, and SC-006 couldn't hold. | Spec 007's FR-017 counts only occurrences that resolve to `product` or `kit`, through B2's resolver. B2 makes the same change to the BOM quantity rule (research R10). **Applied** in spec 007 (ledger, done `83d68bc8`); B2's quantity rule is `bhn-3c8x`. |
 | M2 | 006 | This spec's Assumptions said spec 007 owns "the `not_applicable` result" that FR-005, FR-020 and FR-029 write into. Spec 007's `not_applicable` is a verification-row result (its FR-005). The obligation outcome is `record/common`'s `outcome`, on `main`. | A dependency on spec 007 that doesn't exist. | **Applied** in spec.md (Clarifications, plan alignment). |
 | M3 | 005 | Spec 005 B4 adds `warning()` to `record/finding.py`. This spec's FR-028 needs it too. | Two edits of one helper. | Whichever block lands first adds it, and the other reuses it. No spec text changes. |
 | M4 | 005 | The survey gives #334's `quantities.py` the home `record/rules/assembly.py`. Spec 005 B2's `record/units.py` does the same job. Spec 005's `x-dimension` sweep (B2) and this spec's new quantity fields can land in either order. | A second units table, or fields with no dimension declared. | This spec uses `units.compare` (research R9). At the pin move, `quantities.py` maps to `record/units.py`. Whichever of spec 005 B2 and this spec's B1 or B4 lands second declares `x-dimension` on the other's fields. |
-| M5 | 005 | Spec 005 B10 waits on "spec 006's contract feature". That is three blocks here: B1 (`existing` and the class), B2 (the stable identity, which is a resolver rule and not a contract field) and B4 (the step kinds). | B10's swap could link to the wrong feature. | At spec 005's tasks step, B10's swap bead links to this spec's B1 and B4 contract tasks and to B2's resolver task. |
+| M5 | 005 | Spec 005 B10 waits on "spec 006's contract feature". That is three blocks here: B1 (`existing` and the class), B2 (the stable identity, which is a resolver rule and not a contract field) and B4 (the step kinds). | B10's swap could link to the wrong feature. | At spec 005's tasks step, B10's swap bead links to this spec's B1 and B4 contract tasks and to B2's resolver task. **Done:** `bhn-0hfs` blocks on `bhn-pjjo`, `bhn-ygtv` and `bhn-1j9m`, a cross-spec `blocks` exception the lead approved. |
 | M6 | Build kernel, BOM and release specs (Phase 4, not written) | FR-034 to FR-048, FR-050 and FR-052 are Phase 4 acceptance. No spec yet writes the files or defines the tree message to a kernel provider. | The trees could be rebuilt with different rules from B2's. | **Requirement on those specs:** write both trees from B2's resolver. The provider message refers to `Records.Assembly`'s `role` and `context_group` and `Records.Part`'s `purchased_class`. The BOM spec adds the kit section to `record/bom-row`. Release packaging adds `mates_with` and the FR-050 refusal. |
-| M7 | the pin (no spec) | The pin can move to `5dcd2c92` only when all eight surveyed PRs are ported. #333, #334 and #337 are this spec's. #335 and #341 (`mount`) are in no spec, and `mount` is out of scope here. | The ported #333, #334 and #337 cases stay ahead of the pin with no end date. | Owner or lead decides (Q1). |
+| M7 | the pin (no spec) | The pin can move to `5dcd2c92` only when all eight surveyed PRs are ported. #333, #334 and #337 are this spec's. #335 and #341 (`mount`) are in no spec, and `mount` is out of scope here. | The ported #333, #334 and #337 cases stay ahead of the pin with no end date. **Settled** (lead decision 006-Q1): a lead bead moves the pin after #335 and #341 are ported, and this spec supplies the `sourcing.py` and `quantities.py` map entries. |
 | M8 | ADR-0021 | ADR-0021 Consequences gives `record/assembly` 1.1.0 for `role` and 1.2.0 for the kinds. Specs 005 and 007 also bump that file. | The numbers depend on merge order. | No change to the ADR. Its numbers are predictions, and `versioning.md` records the actual ones (research R2). |
 | M9 | 006 | This spec's Assumptions said spec 011 owns every tool descriptor. Under the lead's 005-Q1 decision, each owning spec declares its tools' descriptors. | Wording only, since this spec owns no tool. | **Applied** in spec.md (Clarifications, plan alignment). |
 
@@ -364,8 +365,8 @@ The current text of each spec was read on 2026-11-28 from its branch tip:
 | Bead | Covers | Fit |
 | --- | --- | --- |
 | `bhn-ghx`, direction in the receiver frame | FR-028 | One task in B4. |
-| `bhn-cpd`, a product export separate from the check scene | FR-034, FR-035, FR-048 | It's the Phase 4 build's work. It stays for the Build kernel spec, and B7 cites it. |
-| `bhn-z5p2`, a stowed placement for kit tools and spares | part of FR-001 and FR-019 | B2's `role: kit` lets a stowed tool be recorded without a `retained_by`. The joint-bore and connection skips are Phase 4 checks. It stays with them, and B2 cites it. |
+| `bhn-cpd`, a product export separate from the check scene | FR-034, FR-035, FR-048 | It's the Phase 4 build's work. It stays for the Build kernel spec, and the `bhn-inqx` handoff cites it. |
+| `bhn-z5p2`, a stowed placement for kit tools and spares | FR-001, FR-010 (amended), FR-019 | B2's `role: kit` lets a stowed tool be recorded without a `retained_by`, and `bhn-ygtv` flags a kit item no joint names as stowed (research R18). The joint-bore and connection skips are Phase 4 checks (spec 31, through `bhn-inqx`). The bead stays unenrolled, and B2 cites it. |
 | `bhn-974`, build guide steps without an assembly drawing | none here | It stays with the Phase 4 build guide. |
 
 ## Constitution Check (after design)
@@ -378,32 +379,22 @@ The current text of each spec was read on 2026-11-28 from its branch tip:
 | IV | Pass | No stage logic. The `cad.product_exports` row's `release` stage is evidence data. |
 | V | Pass | Record-decided `not_applicable` rows carry reasons and never go stale (research R7). `hold_short` gives `unknown` when a time is missing or not positive. A malformed step is a finding. |
 | VI | Pass | Membership is stated by `sub_build` and nothing derives it after migration. Instructions don't touch any fingerprint. Sealed snapshots read through the schema-only upgrade. |
-| VII | Pass | The product and scene paths follow the owner's trees, and B7 checks the AP242 files in Phase 4. |
+| VII | Pass | The product and scene paths follow the owner's trees, and the Phase 4 owner specs check the AP242 files. |
 | VIII | Pass | The pin's order checks are ported unchanged first (B3). Divergences from #333, #334 and #337 are listed (research R13). |
 | IX | Pass | One `validate()` path per story on synthetic files. The FreeCAD test is end-to-end. |
-| X | Pass | No test-project data. The SC-006 run uses an uncommitted local copy. |
+| X | Pass | No test-project data or counts in tracked documents (critique C9). The SC-006 run uses a `mktemp -d` copy that is never committed. |
 | Constraints | Pass | The order module is split per rule over `Build` to stay within the ruff limits. pyright. No flag. |
 
 ## Questions for the owner
 
-1. **Q1, the pin move (M7).**
-   - (a) A lead bead outside any spec moves the pin after #335 and #341 are ported. This spec supplies the map
-     entries for `sourcing.py` (to `rules/roles.py`) and `quantities.py` (to spec 005's `record/units.py`).
-   - (b) This spec adds a B8 that ports #341's `mount` contract half and moves the pin. #335 goes to spec 007.
-   - (c) Move the pin in two steps: first to #337's merge commit, then to `5dcd2c92`. Each step moves the map
-     entries its PRs need (survey, "Move the pin").
+None open. The plan's two questions are settled by the lead (cross-spec ledger):
 
-   **Recommendation: (a).** `mount` is out of this spec's scope (spec, Out of scope), and #335 has nothing to do
-   with assemblies. The survey already plans the pin move as one change at the end of the batch.
-2. **Q2, the filter categories (FR-051, research R5).**
-   - (a) "Existing and external parts" covers the `[Existing]` and `[Reference]` context groups. `[Mounting]`
-     and `[Neighbours]` are categories of their own. The other scene groups are categories of scene items only.
-   - (b) Each of the four context groups is its own category, and "existing and external parts" is the viewer's
-     label for `[Existing]` alone.
-   - (c) One category for all context occurrences, with no per-group filter.
-
-   **Recommendation: (a).** It keeps each occurrence in exactly one category. It also matches FR-042, which puts
-   customer equipment in `[Existing]` or `[Reference]`.
+1. **Q1, the pin move (M7): (a).** A lead bead outside any spec moves the pin after #335 and #341 are ported. This
+   spec supplies the map entries for `sourcing.py` (to `rules/roles.py`) and `quantities.py` (to spec 005's
+   `record/units.py`). The review gate writes them into the phase document.
+2. **Q2, the filter categories (FR-051, research R5): (a).** "Existing and external parts" covers the `[Existing]`
+   and `[Reference]` context groups. `[Mounting]` and `[Neighbours]` are categories of their own. The other scene
+   groups are categories of scene items only. FR-051 states it.
 
 ## Extension hooks
 
