@@ -42,6 +42,9 @@ SPDX-License-Identifier: MPL-2.0
 - Validation ran twice on 2026-11-28. The first pass found three clarification markers (FR-013, FR-037
   and FR-046). They became stated defaults under Assumptions, with the open choice sent to `/speckit.clarify`,
   and every item then passed.
+- Clarify, 2026-11-28: the owner answered all five questions. The spec's Clarifications section records them,
+  and FR-003, FR-013, FR-021, FR-037, FR-039, FR-042, FR-046, the assumptions and the out-of-scope list carry
+  them. Every item still passes.
 - Implementation details: the requirements name the record fields, finding codes and file names that the
   binding decisions fix: the assembly-kinds decision and the owner's decisions of 2026-11-28. They name no
   package, module or library. Module paths appear only in "Current state" and in source citations.

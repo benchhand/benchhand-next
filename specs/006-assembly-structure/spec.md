@@ -34,6 +34,27 @@ Actors:
 - **The checks** (interference, access, motion and sweeps) read the scene.
 - **The release, the BOM and the build guide** read what ships.
 
+## Clarifications
+
+### Session 2026-11-28
+
+- Q: Is a kit item a made or bought part, or an existing one, and is it in the BOM? → A: A kit item is a
+  made or bought part, listed in the BOM in a kit section. An existing part can't be in the kit. (FR-003,
+  FR-039.)
+- Q: How does the record state the product tree's subassemblies and `[Final assembly]`? → A: The product
+  tree's subassemblies are the record's subassemblies. A bench build names the subassembly it builds, and at
+  most one subassembly is marked as the final assembly. (FR-013, FR-021.)
+- Q: Where do the purchased-part class and the context group come from? → A: Two optional fields, set in
+  this spec: the purchased-part class and the context group. A bought part with no class goes under
+  `[Other]`. An existing part defaults to `[Existing]`, and any other context part to `[Reference]`. (FR-037,
+  FR-042.)
+- Q: Which parts of the covered capabilities does this spec leave to others? → A: Test coupons move to the
+  validation and evidence work, and the cylindrical joint (IR-136) moves to the joints and motion work.
+  `make_buy: existing` stays here. (Out of scope.)
+- Q: Which CAD tools do the hidden-flag import tests cover, and how? → A: FreeCAD, Fusion and Onshape.
+  FreeCAD is an automated end-to-end test. Fusion and Onshape are checked by hand at each phase review and
+  recorded in the phase document. Onshape could later be automated through its API. (FR-046.)
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Customer equipment and loose items get a role instead of a purchase (Priority: P1)
@@ -281,8 +302,8 @@ and compute staleness. Validate a step whose receiver is rotated and whose direc
   reader MUST get the same resolved role. (Source: `docs/phases/phase-2-assembly-kinds.md`, "the kinds design",
   D6, accepted by ADR-0021.)
 - **FR-003**: Validate MUST refuse an occurrence of an `existing` part whose role resolves to `product` or
-  `kit`, with `assembly.role_conflict`. (Source: the kinds design D6. The `kit` case is an assumption,
-  see Assumptions, "Kit items".)
+  `kit`, with `assembly.role_conflict`. A kit item is a `make` or `buy` part. (Source: the kinds design D6;
+  owner clarification 2026-11-28, kit items.)
 - **FR-004**: A part MUST accept `make_buy: existing`. An existing part MUST carry a dimension range with its
   basis (`measured`, `standard`, `user-declared` or `assumed`) and its sources. It MUST NOT carry `supplier`,
   `procurement`, `manufacture` or `intent`. (Source: prototype #333; plan §12a; RULE-01; IR-003.)
@@ -311,9 +332,11 @@ and compute staleness. Validate a step whose receiver is rotated and whose direc
   names an unknown subassembly or makes a cycle. (Source: owner decision 2026-11-28, product tree item 1.)
 - **FR-012**: A subassembly MUST accept its own placement, applied to every member by the pose and the
   static checks. (Source: IR-029, deferred to this capability by `docs/specs/record-validation.md`.)
-- **FR-013**: The record MUST state which occurrences form `[Final assembly]`, the parts that join
-  subassemblies. Nothing derives that membership. (Source: owner decision 2026-11-28, product tree item 3;
-  the kinds design D3. The form is an assumption, see Assumptions, "Final assembly".)
+- **FR-013**: The product tree's subassemblies MUST be the record's subassemblies. At most one subassembly MAY
+  be marked as the final assembly, and its occurrences form `[Final assembly]`, the parts that join
+  subassemblies. Validate MUST refuse a second subassembly marked as the final assembly. Nothing derives that
+  membership, and every occurrence still belongs to exactly one subassembly. (Source: owner decision
+  2026-11-28, product tree item 3; owner clarification 2026-11-28, subassemblies; the kinds design D3.)
 
 **Assembly steps**
 
@@ -346,9 +369,10 @@ and compute staleness. Validate a step whose receiver is rotated and whose direc
 - **FR-021**: A `bench` step MUST open a sub-build and name its base as `part`. It requires `sub_build` and
   allows `fixture`, `orientation` and `instructions` only. Each sub-build MUST have at most one `bench`, it
   MUST be the first step of that sub-build in record order, its part MUST NOT be installed in that build, and
-  its part MUST resolve to `product`. A breach gives `assembly.bench_misplaced`. Its access obligation MUST
-  be `not_applicable` with the reason "a bench step moves nothing". (Source: ADR-0021 §4; the kinds design
-  D2 and "Per kind: bench".)
+  its part MUST resolve to `product`. A breach gives `assembly.bench_misplaced`. Its `sub_build` MUST be the id
+  of the record subassembly the unit builds, or validate gives `assembly.bench_subassembly_unknown`. Its
+  access obligation MUST be `not_applicable` with the reason "a bench step moves nothing". (Source:
+  ADR-0021 §4; the kinds design D2 and "Per kind: bench"; owner clarification 2026-11-28, subassemblies.)
 - **FR-022**: The main build MUST keep the pin's inferred base. (Source: ADR-0021 §4.)
 - **FR-023**: Every step of a unit MUST carry its `sub_build` key (`^[a-z][a-z0-9_-]*$`). Validate MUST give
   #334's findings: `assembly.sub_build_unfinished`, `assembly.sub_build_shared`, `assembly.sub_build_unknown`,
@@ -411,13 +435,15 @@ These are observable results of an export. The "Build kernel" spec owns how a ke
   holds `make` parts and `[Purchased]` holds `buy` parts. (Source: owner decision 2026-11-28, product tree
   item 1.)
 - **FR-037**: `[Purchased]` MUST split into `[Fasteners]`, `[Inserts]`, `[Bearings and shafts]`,
-  `[Retaining]`, `[Springs]`, `[Electrical]` and `[Other]`, in that order, from each part's purchased-part
-  class. A subgroup with no part is left out. (Source: owner decision 2026-11-28, product tree item 2. Where
-  the class comes from is an assumption, see Assumptions, "Group fields".)
+  `[Retaining]`, `[Springs]`, `[Electrical]` and `[Other]`, in that order. A bought part MUST accept an optional
+  purchased-part class, one of these seven, and a bought part with no class goes under `[Other]`. A subgroup
+  with no part is left out. (Source: owner decision 2026-11-28, product tree item 2; owner clarification
+  2026-11-28, group fields.)
 - **FR-038**: A group node MUST have a bracketed name, no part number and no BOM line. (Source: owner decision
   2026-11-28, product tree item 2.)
 - **FR-039**: `[Final assembly]` and the kit MUST each hold `[Made]` then `[Purchased]`, split as FR-037 says.
-  (Source: owner decision 2026-11-28, product tree items 3 and 4.)
+  The BOM MUST list kit items in a kit section. (Source: owner decision 2026-11-28, product tree items 3 and
+  4; owner clarification 2026-11-28, kit items.)
 - **FR-040**: A part's name in either file MUST be its part number, name and revision. A standard part MUST be
   one definition placed many times. (Source: owner decision 2026-11-28, product tree item 5.)
 - **FR-041**: The scene tree MUST hold, in this order:
@@ -431,10 +457,12 @@ These are observable results of an export. The "Build kernel" spec owns how a ke
   - `[Construction]`.
 
   (Source: owner decision 2026-11-28, scene tree.)
-- **FR-042**: Each context occurrence MUST belong to exactly one of `[Mounting]`, `[Existing]`, `[Neighbours]`
-  and `[Reference]`, as the record states. Customer-furnished equipment MUST be `[Existing]` or `[Reference]`.
-  (Source: owner decision 2026-11-28, scene tree and "What this settles". The field is an assumption, see
-  Assumptions, "Group fields".)
+- **FR-042**: A context occurrence and a subassembly MUST accept an optional context group: `[Mounting]`,
+  `[Existing]`, `[Neighbours]` or `[Reference]`. Each context occurrence MUST belong to exactly one of them,
+  resolved like the role of FR-002. With none stated, an existing part goes under `[Existing]` and any other
+  context part under `[Reference]`. Customer-furnished equipment MUST be `[Existing]` or `[Reference]`.
+  (Source: owner decision 2026-11-28, scene tree and "What this settles"; owner clarification 2026-11-28,
+  group fields.)
 - **FR-043**: Each `[Findings]` item MUST name the finding it shows and the envelope, joint or pose involved, so
   that opening a failing check can turn them on. (Source: owner decision 2026-11-28, "A failing check shows its
   envelope". The viewer behaviour is the viewer spec's.)
@@ -445,8 +473,10 @@ These are observable results of an export. The "Build kernel" spec owns how a ke
   `[Mounting]`, `[Existing]`, and parts nested inside other parts. They MUST mark these hidden with AP242
   invisibility: the kit, `[Tooling]`, `[Envelopes]`, `[Reference]`, `[Neighbours]`, `[Joints]`, `[Poses]`,
   `[Findings]` and `[Construction]`. (Source: owner decision 2026-11-28, "Hidden by default".)
-- **FR-046**: Import tests MUST check that FreeCAD honours the hidden flags of FR-045. (Source: owner decision
-  2026-11-28, "The hidden flag". The other CAD tools are an assumption, see Assumptions, "Import tests".)
+- **FR-046**: Import tests MUST check that FreeCAD, Fusion and Onshape honour the hidden flags of FR-045. The
+  FreeCAD test MUST be automated and run with the end-to-end tests. Fusion and Onshape MUST be checked by hand
+  at each phase review, and the phase document MUST record the result. (Source: owner decision 2026-11-28,
+  "The hidden flag"; owner clarification 2026-11-28, import tests.)
 - **FR-047**: A single part's export MUST follow the same structure, scaled down:
   - the part body, with `[Made]` for the printed or machined inserts it owns;
   - `[Purchased]` for its installed hardware when it is exported with them;
@@ -538,20 +568,9 @@ The viewer spec (list item 39) consumes these. Its filter and part-selector UI i
   with the end-to-end tests, because they need a kernel (constitution IX).
 - **The single part's files.** A single part gets its own product file and scene file. The "Build kernel" spec
   names them.
-- **Kit items.** A kit item is a `make` or `buy` part, shown under the kit's `[Made]` or `[Purchased]`, and
-  `retained_by` isn't required for it. An existing part can't resolve to `kit`, because nobody supplies it.
-  Clarify question 1 asks the owner to confirm this, because IR-025's acceptance text pairs `kit` with
-  `make_buy: existing`.
-- **Final assembly.** The product tree's subassemblies are the record's subassemblies. A bench `sub_build`
-  that names a subassembly id builds that subassembly. At most one subassembly is marked as the final
-  assembly, and its occurrences form `[Final assembly]`. This keeps the current rule that every occurrence
-  belongs to exactly one subassembly. Clarify question 2 asks the owner.
-- **Group fields.** A bought part carries an optional purchased-part class, one of the seven `[Purchased]`
-  subgroups, and a part without one goes under `[Other]`. A context occurrence or subassembly carries an
-  optional context group. Its default is `[Existing]` for an existing part and `[Reference]` otherwise.
-  Clarify question 3 asks the owner.
-- **Import tests.** The FreeCAD import test runs with the end-to-end tests. A check in the owner's other CAD
-  tools is manual, and the phase document records it. Clarify question 5 asks which tools.
+- **Kit items.** `retained_by` isn't required for a kit item (FR-019), because it ships loose.
+- **Import automation.** Onshape could later be automated through its API. Until then its check is manual
+  (FR-046).
 - **Subassembly names.** A subassembly has an id and a title and no part number, so its node shows its title.
 - **Release context.** Plan §12a lets a release attach the scene as installation context. The owner's decision
   of 2026-11-28 says the scene is never released, and this spec follows the later decision.
@@ -585,10 +604,13 @@ Other specs own these, and this spec depends on them:
 
 Out of scope:
 
-- Test coupons and their results (the coupon half of `assembly-steps-and-coupons`). See clarify question 4.
+- Test coupons and their results (the coupon half of `assembly-steps-and-coupons`). They move to the validation
+  and evidence work (owner clarification 2026-11-28).
 - `mount` on fixed joints (#341), fits by explicit limits (#348) and the `fit-limits-mm` row.
 - IR-136, the cylindrical joint, which `docs/specs/record-validation.md` defers to `assembly-steps-and-coupons`.
-  See clarify question 4.
+  It moves to the joints and motion work (owner clarification 2026-11-28).
+
+`make_buy: existing` stays in this spec (FR-004 to FR-010).
 
 ## Current state
 
