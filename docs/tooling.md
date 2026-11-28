@@ -7,23 +7,161 @@ What the repo runs to keep code, config and workflows clean, where each check ru
 - `mise.toml` pins every tool by exact version, and `mise.lock` holds the checksum of each release asset. `mise install` installs them. A tool is on `PATH` only after `mise activate` (or run it as `mise x -- <command>`). The recipes that call one check for it first and fail with that hint instead of "command not found". CI installs the same set with `jdx/mise-action` and `MISE_LOCKED=1`, so an install fails if a checksum is missing.
 - The Python tools (pyright, vulture, pytest-cov, pytest-xdist) are exact pins in the `dev` group of `pyproject.toml`, locked in `uv.lock`.
 - Every check is a `just` recipe. The git hooks in `.pre-commit-config.yaml` and the CI jobs call the same recipes, so they can't drift apart. `just hooks-install` installs the hooks. `just hooks` runs all of them on every file except three, which is what the CI `hooks` job does. CI skips `reuse` (its own step, `fsfe/reuse-action` in the `check` job), `gitleaks` (it scans the staged diff, and a CI checkout stages nothing; the `secrets` workflow scans the history instead) and `tests` (the `check` job runs the whole suite with coverage).
-- `just check` runs everything that works offline, including the tests.
+- `just check` runs every check that works offline, the tests included, side by side. The section on layers below maps each check to where it runs.
 
 | Where | What runs | Time on a laptop (14 cores) |
 |---|---|---|
 | pre-commit | On every commit: merge-conflict, private-key, large-file, YAML/TOML/JSON syntax, trailing whitespace and end-of-file (on the staged files), `reuse lint` and typos (whole project), and gitleaks on the staged diff. When the staged files match: ruff (a `.py` file or the root `pyproject.toml`), taplo (a `.toml` file), workflow lint (a file under `.github/`), and the contract checks (a file under `contracts/`, `tools/gen/`, or one of the generated directories) | About 1.2 s for a commit that touches one Python file. About 11 s when a `contracts/` file is staged, because `tsp compile` runs. |
 | pre-push | By the files in the push: pyright (a `.py` file, the root `pyproject.toml` or `uv.lock`), vulture (a `.py` file or the root `pyproject.toml`), and the unit and API tests (`packages/`, in parallel; a change under `packages/`, to the root `pyproject.toml` or to `uv.lock`). A Python file outside `packages/` triggers pyright and vulture but not the tests | About 77 s: pyright 12 s, vulture 1 s, tests about 60 s. |
-| CI `hooks` job | Every hook on every file except `reuse`, `gitleaks` and `tests` (see above), then the online workflow checks (pin comments match their SHAs, zizmor's online audits) | Not measured; the same recipes, plus setup. |
-| CI `check` job | The full test suite with a coverage summary, the wheel tests, the function map, TypeScript types, contract checks and drift, the prose gate | The suite takes about 8 minutes (7:37 and 8:55 in two local runs), and CI has fewer cores than the laptop. |
+| CI `hooks` job | Every hook on every file except `reuse`, `gitleaks`, `contracts` and `tests` (see above; the `check` job runs `contracts-check` and the tests), then the online workflow checks (pin comments match their SHAs, zizmor's online audits) | Not measured; the same recipes, plus setup. |
+| CI `check` job | The full test suite in parallel with a coverage summary, the wheel tests, TypeScript types, the contract checks (format, lint, drift and breaking changes), the prose gate | Before this change the test step took 622 s, serially, on run 46134297884. Not yet measured under `-n auto` in CI. |
 | CI `security` workflow | osv-scanner on the three lockfiles | On lockfile and `mise.toml` changes, and weekly. The audit covers `uv.lock`, `ui/pnpm-lock.yaml` and `contracts/pnpm-lock.yaml` only. The tools pinned in `mise.toml` and the `reuse` install are not audited: nothing here reads their advisories. |
 | CI `secrets` workflow | gitleaks over the whole history (`just secrets-history`) | On every pull request, forks included, and every push to `main`. No path filter. The CLI needs no licence key or secret. |
 | CI `trivy` workflow | `trivy config` (misconfiguration), SARIF to code scanning | On pull requests, pushes to `main` and weekly. It finds nothing until the repo holds a Dockerfile or a manifest. |
 | `license/cla` status check | Hosted cla-assistant.io, linked to the benchhand organisation: a pull request needs a signed CLA (`CLA.md`). No workflow in this repository | Not a CI job. cla-assistant.io sets the status when a pull request opens or changes. |
 | `just check`, pre-commit and the CI `check` job | `reuse lint`: every file has an SPDX licence and copyright, or a `REUSE.toml` entry | Seconds. The hook is the REUSE project's own, at a pinned rev. |
 
-The pre-push hook runs `packages/` only. `tests/` (contract generation, diagram rendering, function map) takes minutes and stays in CI. The `packages/` tests alone take about 5 minutes without `-n auto`.
+The pre-push hook runs `packages/` only. `tests/` (contract generation, diagram rendering, function map) is left to `just check` and CI.
 
-The contracts hook runs only the checks that need no regeneration: `tsp format --check`, `tsp compile --warn-as-error`, the schema meta-validation and the schema lint (`just contracts-validate`). Drift, a full regeneration, stays in CI and in `just contracts-drift`. A missing `contracts/node_modules` or `d2` fails with the install command.
+The contracts hook runs only the checks that need no regeneration: `tsp format --check`, `tsp compile --warn-as-error`, the schema meta-validation and the schema lint (`just contracts-validate`). Drift, a full regeneration, is part of `just contracts-check`, which `just check` and CI run. A missing `contracts/node_modules` or `d2` fails with the install command.
+
+## Layers: which check runs where
+
+Each check is defined once, as a `just` recipe. Each layer calls that recipe; none has its own copy of the command. Pre-commit stays fast and checks the staged change. Pre-push adds the type check, dead code and the `packages/` tests. `just check` runs everything that works offline. CI runs what `just check` runs, plus the coverage report and the checks that need the network.
+
+| Check | Recipe | pre-commit | pre-push | `just check` | CI |
+|---|---|---|---|---|---|
+| Generic file checks: merge conflicts, private keys, large files, YAML, TOML and JSON syntax, trailing whitespace, end of file | prek built-ins | Staged files | Large files, trailing whitespace and end of file, on the pushed files | | `hooks` job, every file |
+| ruff lint and format | `lint` | A `.py` file or `pyproject.toml` | | Yes | `hooks` job |
+| Licence and copyright data | `reuse` | Yes (the REUSE hook) | | Yes | `check` job (`fsfe/reuse-action`) |
+| Spelling | `spell` | Yes | | Yes | `hooks` job |
+| TOML format | `lint-toml` | A `.toml` file | | Yes | `hooks` job |
+| Workflow lint, offline | `lint-workflows` | A file under `.github/` | | Yes | `hooks` job |
+| Workflow pins and zizmor, online | `lint-workflows-online` | | | | `hooks` job |
+| Secrets in the staged diff | `secrets` | Yes | | | |
+| Secrets in the history | `secrets-history` | | | | `secrets` workflow |
+| Python types | `typecheck-python` (in `typecheck`) | | A `.py` file, `pyproject.toml` or `uv.lock` | Yes | `hooks` job, pre-push stage |
+| Dead code | `dead-code` | | A `.py` file or `pyproject.toml` | Yes | `hooks` job, pre-push stage |
+| TypeScript types | `typecheck-ui` (in `typecheck`) | | | Yes | `check` job |
+| Contract format, compile, schema lint | `contracts-validate` | A contract or generated file | | In `contracts-check` | `check` job, in `contracts-check` |
+| Contract drift and breaking changes | `contracts-check` | | | Yes | `check` job |
+| Unit and API tests (`packages/`) | `test-fast` | | A change under `packages/`, `pyproject.toml` or `uv.lock` | In `test` | `check` job, in `test-coverage` |
+| Every test, the committed function map, inventory, issue register, catalogue and specs included | `test`, or `test-coverage` in CI | | | Yes | `check` job |
+| Wheel tests | `test-wheel` | | | Yes | `check` job |
+| Dependency vulnerabilities | `audit` | | | | `security` workflow |
+| Misconfiguration | none (`trivy-action`) | | | | `trivy` workflow |
+| Prose on changed Markdown | none (`uvx slopvac`) | | | | `check` job, pull requests only |
+
+The duplicates removed:
+
+- `just check` ran `reference-map`, `inventory`, `issues`, `capabilities` and `specs`. Tests in `tests/` call the same functions on the committed files, so `test` covers them. The recipes stay for `--write` and for running one check on its own.
+- CI ran `reference-map` and `inventory` as their own steps. CI sets `BENCHHAND_REFERENCE_DIR` before the tests, and with `CI=true` the tests that check the map's coverage and the inventory against the prototype fail instead of skipping. The steps ran the same check a second time.
+- CI ran `contracts-drift` after `contracts-check`. On a clean checkout, the drift half of `contracts-check` compares a fresh generation with the same tree, so CI now runs it once.
+- The CI `hooks` job ran the contracts hook (`contracts-validate`), which `contracts-check` in the `check` job runs too. `just hooks` now skips it, so the `hooks` job doesn't install Node, pnpm, the contract tools or D2.
+- CI ran the wheel tests with its own `pytest -m wheel` line. It now calls `just test-wheel`.
+
+The overlaps kept, and why:
+
+- Pre-commit and pre-push run part of what `just check` runs, through the same recipe, to report a failure before a push.
+- `test-fast` is the `packages/` part of `test`: the pre-push hook can't wait for `tests/`.
+- `reuse` runs three ways: the REUSE project's hook, `just reuse` with the `mise.toml` pin, and `fsfe/reuse-action` in CI. The hook and the action install their own copy of reuse, so the `mise.toml` pin, the hook's `rev` and the action pin have to move together. CI doesn't install reuse through mise: the `hooks` job installs only the tools it names, and that install path has not been tried for reuse.
+- `docs-site` and `release-docs` run `contracts-drift` before they build the site from the generated files. They run on a manual dispatch and on a release tag, where `ci.yml` may not have run.
+
+## How `just check` runs
+
+`just check` starts every recipe in `checks` at once, each writing its own log in a temporary directory. When they have all finished, it prints the log of each recipe that failed, then one line per recipe with its time. It exits non-zero if any recipe failed, and keeps the logs on a failure. `test` and `test-coverage` run under pytest-xdist (`-n auto`). A full run under `-n auto` leaves the repository tree as it was: `git status --ignored` is unchanged and no file outside `.venv/`, caches and `node_modules/` is newer. Each test writes only under its own `tmp_path`.
+
+An injected failure of each kind, one at a time on a scratch branch, failed `just check` with exit 1 and named the recipe:
+
+| Injected | Recipe that failed | Run |
+|---|---|---|
+| An unused import in `tools/gen/contracts_gen/__init__.py` | `lint` | 89 s |
+| `broken: int = "not an int"` in `benchhand_core/__init__.py` | `typecheck` | 95 s |
+| A changed drift label in `contracts_gen/generate.py` | `test` (`test_generation_is_deterministic_and_drift_is_reported`) | 95 s |
+| A hand edit to `docs/contract/generated/envelope/envelope.md` | `contracts-check` (`changed docs/contract/generated/envelope/envelope.md`) | 94 s |
+
+## Timings
+
+Measured on the 14-core laptop while other agents loaded it. The one-minute load average before each run is in the table, and it ranged from 24 to 65, so the times vary by a third or more between runs. Each recipe ran on its own, twice.
+
+Before (`8b9db0cd`, `check` running its recipes one after another):
+
+| Recipe | Run 1 | Run 2 |
+|---|---|---|
+| `lint` | 0.9 s | 0.4 s |
+| `reuse` | 5.6 s | 4.0 s |
+| `spell` | 0.5 s | 0.3 s |
+| `lint-toml` | 0.3 s | 2.3 s |
+| `lint-workflows` | 1.3 s | 0.8 s |
+| `dead-code` | 1.3 s | 0.7 s |
+| `typecheck` | 11.6 s | 7.0 s |
+| `test` (serial) | 312.3 s | 249.0 s |
+| `test-wheel` | 42.7 s | 14.2 s |
+| `contracts-check` | 12.5 s | 14.1 s |
+| `reference-map` | 0.3 s | 0.3 s |
+| `inventory` | 0.4 s | 0.3 s |
+| `issues` | 0.6 s | 0.5 s |
+| `capabilities` | 0.7 s | 0.6 s |
+| `specs` | 0.7 s | 0.7 s |
+| Sum | 391.7 s | 295.2 s |
+| Load average | 24.7 to 42.0 | 27.9 to 36.5 |
+
+After (this layout):
+
+| Recipe | Run 1 | Run 2 |
+|---|---|---|
+| `test` (`-n auto`) | 71.7 s | 79.6 s |
+| `test-wheel` | 30.3 s | 31.5 s |
+| `contracts-check` | 12.2 s | 12.2 s |
+| `typecheck` | 7.8 s | 6.4 s |
+| `reuse` | 3.3 s | 2.9 s |
+| `lint` | 0.4 s | 0.3 s |
+| `spell` | 0.3 s | 0.2 s |
+| `lint-toml` | 0.2 s | 0.1 s |
+| `lint-workflows` | 1.0 s | 0.7 s |
+| `dead-code` | 0.6 s | 0.6 s |
+| Load average | 26.0 to 43.3 | 26.0 to 57.2 |
+
+The whole `just check`, end to end:
+
+| | Run 1 | Run 2 |
+|---|---|---|
+| Before, serial | 492 s (load 27.6) | 294 s (load 39.5)¹ |
+| After, side by side | 73 s (load 26.7) | 83 s (load 33.4) |
+
+¹ The same recipes in the same order, run from a script: 292 s, plus 2 s for `reference-map`, `inventory`, `issues`, `capabilities` and `specs`, which were run again on their own after a script error.
+
+The tests set the length of a run. Inside `just check` they take 73 to 82 s, and the wheel tests 66 to 77 s, slower than on their own because every recipe shares the cores. The longest test, `test_generation_is_deterministic_and_drift_is_reported`, generates the contracts three times and takes about 67 s on its own, most of the `test` time. The wheel tests gain nothing from `-n auto` (18 s serial, 20 s under xdist), because one test builds and installs every wheel.
+
+## What CI runs, and what it doesn't
+
+`ci.yml` runs on every push to `main` and every pull request, except a pull request that changes only `reference/**`. Its `check` job runs every test with coverage, the wheel tests (which build a wheel of each package and install it outside the checkout), the TypeScript type check and `contracts-check`. Of the last 30 runs on `main` (checked on 2026-11-28), the `check` job passed 21 times, was cancelled 8 times and failed once. For the code, CI is the full gate: it runs every recipe that `just check` runs.
+
+Why CI looked as if it didn't build or test:
+
+- Every one of those 30 runs was red, because the `hooks` job failed: the whitespace fixers rewrote files under `.specify/` and `.beads/metadata.json`. A red run hides a passing `check` job.
+- `just hooks` stops at its first failing command. The pre-commit stage failed, so the pre-push stage never ran, and CI ran neither pyright nor vulture in those runs.
+- `ci.yml` cancels a running build when a newer commit is pushed to the same ref, `main` included. A push within about 12 minutes of the previous one cancelled that run's tests, which happened 8 times in 30 runs. Those commits were never tested in CI.
+- The site is never built on `main`. `docs-site.yml` runs only on pull requests that touch its paths and on a manual dispatch, and `release-docs.yml` only on a release or a `v*` tag. Neither has run yet, because work lands by pushes to `main` (63 of the 65 `ci.yml` runs so far were pushes).
+
+What CI doesn't run:
+
+- The site build and its link and `$id` checks, outside `docs-site.yml` and `release-docs.yml`.
+- A UI build: no package under `ui/` has a `build` script, so the type check is all there is.
+- End-to-end tests: there are none yet (`docs/testing.md`).
+- The vulnerability audit, except on a lockfile or `mise.toml` change and weekly (`security.yml`).
+- `issues-sync`, `contracts-equivalence` and `reference-changes`: these are on demand, and need private files, half an hour, or the network.
+- Any workflow for a branch other than `main` until it has a pull request.
+
+## Skipping regeneration when nothing changed: not done
+
+Option (c), no skipping and only parallelism, is the choice. A hash stamp would save little and could pass a stale tree.
+
+- It saves no time. The regeneration in `contracts-check` takes 9 s on its own, and `contracts-check` ends 40 s or more before the tests inside `just check`. Skipping it shortens no run. The tests that regenerate build synthetic contracts in their own `tmp_path`, so a stamp over the real inputs can't skip them.
+- The inputs can't all be hashed as files. The generator runs `node` (unpinned: CI installs `lts/*`, and `mise.toml` has no Node), `d2` (pinned, but the hash would cover a version string, not the binary and its layout engine), the TypeSpec compiler and emitter (`contracts/pnpm-lock.yaml`), Ajv (`ui/pnpm-lock.yaml`), datamodel-code-generator and Python (`uv.lock` and the interpreter), `tools/gen/**` and `ui/shared/scripts/gen-contracts.mjs`. An input left out of the hash gives a false pass.
+- The outputs would need hashing too, so that a hand edit to a generated file still fails.
+- The SVGs are committed byte for byte, and the D2 render tests run only on the pinned `d2`, because the layout is part of the output. Chrome affects only the mermaid render tests, which a stamp wouldn't skip.
+- Option (a) would let a local run pass where CI fails. Option (b) adds a CI cache that can go stale, for a step that isn't on the critical path.
 
 ## Survey
 
