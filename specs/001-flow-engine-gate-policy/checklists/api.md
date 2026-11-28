@@ -20,7 +20,7 @@ Re-marked at analyze, 2026-11-28: every item passes and cites the FR that covers
 - [x] CHK002 Pass: Do descriptor names and ownership match the catalogue and its owning specs? FR-052 declares `flow.transition`, `policy.get` and `policy.set`, and spec 008 owns `flow.guide`. [Consistency, FR-050, FR-052, FR-053, FR-056; 001-Q2, 001-Q3]
 - [x] CHK003 Pass: Does the spec name one TypeSpec source for each input and payload and keep the common envelope in spec 008? [Traceability, FR-037, FR-053]
 - [x] CHK004 Pass: Does the spec keep the transition in class `none` and assign the stage-check policy hook to spec 011? [Clarity, FR-043, FR-046, FR-052]
-- [x] CHK005 Pass: Does the spec require reporting all consulted files and place policy contributions in the provider portion of the stamp? [Coverage, FR-047, FR-054; 001-M10]
+- [x] CHK005 Pass: Does the spec require reporting all consulted files and place policy contributions in the provider portion of the stamp? FR-054 names each record file, the policy file, the packaged flow definition and rules bundles, and the contributions, and requires the stamp from spec 011's provenance step; `bhn-3ki5` and `bhn-gxp0` test it. [Coverage, FR-047, FR-054; 001-M10; analyze check T10]
 
 ## Results and diagnostics
 

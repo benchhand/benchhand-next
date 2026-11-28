@@ -118,9 +118,11 @@ relies on, in the form decision, rationale, alternatives.
 
 ## R8. The decision writer seam
 
-- **Decision**: `decisions.py` defines `DecisionWriter`, a protocol with one method that takes a generated
-  `record/decision` model and writes it. The Phase 2 default writes through `record.store.save_decision`, which
-  already refuses a duplicate decision (`record/store.py:377`). The decision id is the next free `DR-NNN`.
+- **Decision**: `decisions.py` defines `DecisionWriter`, a protocol whose `render` method takes a generated
+  `record/decision` model with the id the boundary assigned and gives the decision file's path and text. The
+  write boundary puts that text into its commit and writes it (R17), so the commit, not the writer, decides which
+  call gets an id. The Phase 2 default renders through `record.store`'s decision rendering, which refuses a
+  duplicate id (`record/store.py:377`).
 - **Until spec 16 adds the fields** (M1): a gate decision names its gate, stage and version. The transition it
   approves is the one edge through that gate. In the shipped flow each gate sits on at most one edge, and
   `test_shipped_flow.py` checks that; the loader adds no rule for it. The `release` gate sits on no edge and
@@ -139,14 +141,18 @@ relies on, in the form decision, rationale, alternatives.
 
 ## R10. Gate state is derived, never stored
 
-- **Decision**: a gate's state is computed on every call from the decision records:
-  - its latest `provisional`, `approved` or `void` decision on the version in question;
+- **Decision**: a gate's state is computed on every call from the effective decision records (FR-061) and the
+  pending VOIDs:
+  - its latest effective `provisional`, `approved` or `void` decision on the version in question;
   - minus any approval that a later VOID reopens: a VOID on gate G reopens G's stage and every later stage for
     which `void_scope` holds, which in the shipped flow are the stages built on the voided version.
 
-  When the record's `flow.stage` is later than the voided stage, the VOID moves it back there. Analyze confirmed
-  this reading of "reopen" in FR-017, which also fixes when the engine processes an automatic VOID: at the next
-  transition call, before that call's step. Nothing is cached.
+  A decision whose commit is pending counts for nothing. A failing full check or a MAJOR light-review finding on
+  the provisional version is a pending VOID: it counts as the VOID from the moment the result exists, so the
+  stage check, next actions and the guide read the gate as `void` and the stage as the voided stage. When the
+  record's `flow.stage` is later than the voided stage, the VOID moves it back there. The transition service
+  records a pending VOID at the next transition call that the reopened state allows, before that call's step,
+  and a call that the reopened state refuses writes nothing (FR-010, FR-017). Nothing is cached.
 - **Rationale**: constitution VI and SC-009. FR-017 asks for one VOID for the gate, not one per reopened stage,
   so the reopening has to be derived.
 - **Alternatives**: a VOID decision per reopened gate (rejected: FR-017 records one VOID); a gate-state table in
@@ -189,7 +195,12 @@ relies on, in the form decision, rationale, alternatives.
 - **The shipped conditions** (FR-046, FR-057): `seal` at `layout` and every later stage, `freeze` at
   `design_freeze`, and `release` at `release` with the release gate approved in `gates`. They are written against
   `stage.index` and the stage ids, so a reordering of the stage enum shows up as a check failure, not a silent
-  change. A `release` ask refused for want of the approval names the release gate's transition first.
+  change. A `release` ask refused for want of the approval names the release gate's transition first, with the
+  arguments `to: release`, `version` from `flow.frozen.version`, and a `GateDecisionRequest` for gate `release`
+  with status `approved`, for the user to complete with an approval. The transition service runs that call as
+  the release step (R8), never through edge resolution, since `release` has no edge to itself.
+- **The stage**: the check reads the effective stage, with a pending VOID applied (R10), never only the stored
+  `flow.stage`.
 
 ## R15. Policy-provider contributions as inputs
 
@@ -204,39 +215,76 @@ relies on, in the form decision, rationale, alternatives.
 
 - **Decision**: when the design-freeze gate's human step passes, `freeze.py`:
   1. reads the sealed version and its manifest sha256 through spec 003's seal service (until then, the evidence
-     reader);
-  2. runs `record.evidence.assess` on it;
+     reader), and reads each cited file once;
+  2. runs `record.evidence.assess` on it, and hashes the same bytes for the evidence digest;
   3. refuses, naming the refusal, when the acceptance is refused, when spec 003's presence check finds cited bytes
      absent, or when its collision check finds the label collided (ledger 003-M1);
-  4. verifies the manifest sha256 and the cited bytes again, and refuses with `flow.freeze.changed` when either
-     changed since step 1 (FR-065);
-  5. otherwise writes `flow.frozen {version, manifest_sha256, decision, evidence_sha256}` through the write
-     boundary (FR-061).
+  4. assembles the commit with `flow.frozen {version, manifest_sha256, decision, evidence_sha256}` (FR-061);
+  5. verifies the manifest sha256 and the cited bytes again, and refuses with `flow.freeze.changed`, publishing
+     nothing, when either changed since step 1 (FR-065);
+  6. otherwise publishes the commit and completes it. The marker keeps the digest of the assessed bytes, so a
+     later check of the freeze sees a change after the publish as a mismatch.
 
   The digest is the acceptance digest in `record/evidence/digest.py`, which hashes the cited files' bytes.
   `freeze.py` also holds the frozen-marker reader, which spec 003's baselines read (003 bead `bhn-psgd`).
 - **Rationale**: FR-047 to FR-049. The assessment and the digest exist on `main`, so the freeze adds no second
   way to judge evidence.
 
-## R17. The write boundary (added at analyze)
+## R17. The write boundary (added at analyze, revised at the analyze check)
 
-- **Decision**: `boundary.py` writes a decision and its effect in that order, each file replaced whole (a temporary
-  file, then a rename in the same folder). A call records the sha256 of each record file it read; before it writes,
-  the boundary hashes them again and refuses with `flow.write.conflict` when one changed. After a failure between
-  the two writes, the decision stands and the effect is absent. The decision relaxes nothing on its own, because
-  the modes come from the policy file, the stage from the product record and the frozen state from `flow.frozen`.
-  The next call for the same step finds the decision and writes only the effect (FR-061).
-- **Rationale**: security review S1. One person may run `benchhand policy set` while an agent calls
-  `flow.transition`. Spec 003 forbids lock and PID files as run guards (003, FR-049), and a lease in
-  `state.sqlite` would not survive the deletion SC-009 allows, so the check compares content instead.
-- **Alternatives**: a project lock file (rejected: 003 FR-049); writing the effect first (rejected: a stage move
-  or a relaxation without its decision is what S1 forbids).
+- **Decision**: `boundary.py` writes one commit per decision, numbered by the decision id:
+  1. **Read.** The call reads its record files and keeps the sha256 of each. If the latest commit isn't done,
+     the call completes it first (step 4) and reads again.
+  2. **Assemble.** The decision id is one more than the highest id among `decisions/` and
+     `.benchhand/flow/commits/`. The boundary renders the decision's text through the `DecisionWriter` (R8) and
+     the effect file's new text, and writes both, with spec 003's bundle manifest (`record/bundle-manifest`)
+     listing their target paths and sha256, into an assembly folder beside the commits, synced.
+  3. **Publish.** It hashes the read files again and refuses with `flow.write.conflict` when one changed. It
+     then publishes the folder at `.benchhand/flow/commits/<DR-NNN>/` by spec 003's no-replace rename (003
+     research R2), through spec 003's no-follow folder handles (003 research R16). `EEXIST` means another call
+     took the id after reading the same state, and the call is refused with `flow.write.conflict`, its files
+     unchanged. The publish is the commit point.
+  4. **Complete.** The boundary writes the decision file, then the effect file, each through a temporary file
+     and a rename in the same folder, and then creates `<DR-NNN>.done` beside the commit. Completing is
+     idempotent, so two calls that complete one commit write the same bytes.
+
+  A commit is effective once it is done or its effect file holds its text, and pending until then. Since every
+  write completes the latest commit before it publishes its own, only the latest commit can be pending. Readers
+  ignore the decision of a pending commit (FR-061). A commit is never undone. An assembly folder is named by a fresh token
+  and holds nothing in force; one that a crash left is removed by the next write once it is older than a
+  minute, far longer than a synchronous write takes. A call whose publish lost the race for an id burns no id,
+  and every published commit ends with its decision written, so the ids have no gaps.
+- **The injected failures** that the tests cover, each followed by a fresh read of the gate state, the stage
+  check and `policy.get`: before the publish (nothing in force, nothing written); after the publish (the
+  decision is pending, the old state in force); after the decision write (the same); after the effect write,
+  before the done mark (the write in force). After each, the next call completes the commit with exactly one
+  decision.
+- **Rationale**: security review S1 and the analyze check S1/T4. A hash check followed by two renames lets two
+  calls that read the same state both write; the no-replace rename of one name per id lets exactly one
+  through, with no lock and no database, as spec 003's publish does (003, FR-048). One person may run
+  `benchhand policy set` while an agent calls `flow.transition`. Spec 003 bans lock and PID files for builds
+  and seals (003, FR-049), not for flow writes, and this spec follows the ban by choice. A lease in
+  `state.sqlite` would not survive the deletion SC-009 allows. The commits live in `.benchhand/`, which is
+  machine data, never a cache, so SC-009's deletion doesn't touch them.
+- **Limits**: a write outside the boundary, such as a record tool's save of `product.yaml`, that lands between
+  the recheck and the effect write is lost to the effect's whole-file replace. The boundary covers the engine's
+  writes only. A hand edit of the effect file while a commit is pending is overwritten when the commit
+  completes, and the completing call's result names the file it wrote.
+- **Alternatives**:
+  - a project lock file (rejected: a held lock outlives a crash, and the no-replace rename gives one winner
+    without one);
+  - a hash recheck alone (rejected by the analyze check: it doesn't give one winner);
+  - writing the effect first (rejected: a stage move or a relaxation without its decision is what S1
+    forbids);
+  - a claim row in `state.sqlite` (rejected: SC-009).
 
 ## R18. Bounds and disclosure (added at analyze)
 
 - **Decision**: `limits.py` holds the FR-063 constants: 1 MiB and 64 levels per file, the same bounds spec 011
-  sets on arguments (011, FR-069); 100 issues per load; 10,000 entries per activation list. A CEL cost budget
-  stays with spec 002, which defers it, so the list bound is what caps a comprehension's work. Findings follow
-  FR-064: project-relative or named-root paths, a one-line excerpt of the expression only, and no raw parser text
-  in a log.
+  sets on arguments (011, FR-069); 100 issues per load; 10,000 entries per activation list. A CEL evaluation cost
+  budget is deferred as spec 002 defers it (002, FR-048), to the spec that first lets a less-trusted party supply
+  a rule list or an activation, under the open question `cel-evaluation-cost`; until then the list bound caps a
+  comprehension's work. Findings follow FR-064: project-relative or named-root paths, a one-line excerpt of the
+  expression only, with the content of every string and bytes literal elided in the excerpt and in any CEL
+  checker message, and no raw parser text in a log.
 - **Rationale**: security reviews S3 and S4. The shipped flow is about 220 lines, far inside every bound.

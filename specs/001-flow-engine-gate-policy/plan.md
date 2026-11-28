@@ -298,7 +298,7 @@ through a `related` link with a stub and a swap bead (beads ledger rule); the on
 | **B1. Flow contracts** (first deliverable) | 2 | nothing | none |
 | **B2. Loader** | 2 | B1; spec 002's adapter `check` (002, FR-026) and bundle verification (002, FR-024, FR-039); spec 008's read-error finding (008, FR-035) | `CelHostUnavailable` refuses every load with `flow.load.cel_unavailable`. Tests use a test-only stand-in that checks syntax only. **Swap**: `FlowCel` takes spec 002's adapter; the type-check cases, such as a requirement that gives a number, run from then on. YAML errors use `record.formats.FormatError` as a finding; **swap** to spec 008's read-error finding, and the disclosure cases of FR-064 rerun on it. |
 | **B3. Shipped flow** | 2 | B1, B2; spec 002's B8, which writes the shipped lists and bundles (002, FR-021; ledger 002-M1) | Without shipped bundles, the loader refuses in production; tests load with the stand-in. B3 publishes the guide fragment names, checked against `FlowGuideFragment`'s pattern, so spec 008 can write the files (critique C2). **Swap**: once spec 008's guide files land, a test resolves every fragment to a packaged file. |
-| **B4. Policy service and write boundary** | 2 | B1, B2; the approvals spec's contract feature, for its decision writer (AP-1; lead 001-Q1) | `DecisionWriter`'s default writes the decision through `record.store.save_decision`. **Swap**: spec 16's writer. |
+| **B4. Policy service and write boundary** | 2 | B1, B2; the approvals spec's contract feature, for its decision writer (AP-1; lead 001-Q1); spec 003's no-replace publish and no-follow folder handles (003, FR-008 and FR-063) | `DecisionWriter`'s default renders the decision through `record.store`. **Swap**: spec 16's writer. The boundary calls spec 003's no-follow handles and no-replace rename directly (003 beads `bhn-kumu` and `bhn-q6ve`, Phase 2), through `related` links, and starts after they land; no stub. |
 | **B5. Transitions and VOID** | 2 | B2 to B4; the approvals spec's contract feature, for the gate-decision fields (M1; lead 001-Q1); spec 003's version snapshots (003, FR-016, Phase 2 service) | A gate decision's transition is the one edge through its gate, until spec 16 adds the field. Versions are read as the evidence service reads them on `main` (`record/evidence/reader.py`, into `built.py`'s types); **swap** to spec 003's sealed-version reader. The late facts come through `FactReader`, which reads none until Phase 4; **swap** to their producers. |
 | **B6. Gate obligations and merge** | 2 | B5; spec 002's `eval` and bundles; spec 007's B1, the IR-049 table and `scope.in_scope()` (lead 001-Q4) | Without the table, no obligation is out of scope. FR-020's information row isn't produced, IR-048 stays open, and nothing passes that shouldn't. **Swap**: `scope.in_scope()`. |
 | **B7. Next actions** | 2 | B5 | none. The shape is `EnvelopeNextAction` on `main`. |
@@ -334,13 +334,14 @@ What each block holds:
   - `boundary.py`, `policy.py` and `decisions.py`;
   - FR-025 to FR-031: modes, the default, rigor, relaxation citations, the key gates and the test-only override;
   - `set()` writing its decision record;
-  - the write boundary of FR-061 and the confined file access of FR-062, with their consumer tests once B5 and B9
+  - the write boundary of FR-061 (one commit per decision, published by spec 003's no-replace rename, with its
+    pending and effective rule) and the confined file access of FR-062, with their consumer tests once B5 and B9
     land;
   - FR-034's validation rule in `record/rules/decisions.py`.
 - **B5**:
   - `activation.py`, `facts.py`, `gates.py` and `transition.py`;
   - FR-008 to FR-018: plain edges, single human gates, the three steps of a staged gate, the empty-answer
-    refusal and VOIDs, with the VOID's timing and stage of FR-017;
+    refusal and VOIDs, with the pending VOID, its timing and stage of FR-017;
   - the release gate's approval step of FR-057;
   - the key-gates profile of FR-032.
 - **B6**:

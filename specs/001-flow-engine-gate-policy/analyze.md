@@ -13,8 +13,9 @@ SPDX-License-Identifier: MPL-2.0
 [checklists/](checklists/), [task-review.md](task-review.md) (T1 to T13), the cross-spec ledger's 001 section and
 lead decisions, and the spec 011 conformance checklist.
 
-**Verdict**: ready for the lead's review. Every finding is fixed or deferred with a phase, every checklist item
-passes, and every active FR has a task. Two owner questions remain, both on behaviour a user sees.
+**Verdict**: ready for the lead's review after fix pass 2 (see [Analyze check, fix pass 2](#analyze-check-fix-pass-2)).
+Every finding is fixed or deferred with its phase or ruling, every checklist item passes, and every active FR has a
+task. Seven owner questions remain, all on behaviour a user sees or on a phase move.
 
 ## Findings
 
@@ -107,14 +108,39 @@ the tasks that carry them. Every high and medium is fixed here, or deferred belo
 | 002-M3 | Fixed: spec FR-060; research R2; tasks `bhn-sock`, `bhn-cqv` |
 | 002-M4 | Fixed: spec FR-007 |
 
+### Analyze check, fix pass 2
+
+Source: [analyze-check.md](analyze-check.md) (GPT-6.2-sol, verdict blocked). Three highs and seven mediums: 9
+fixed, 1 deferred by a lead ruling, 1 sent to the owner. The check raised no lows, so `bhn-oqqy` is unchanged.
+
+| Source | Disposition |
+| --- | --- |
+| S1 / T4, commit boundary (high) | Fixed. Text: spec FR-061 (commit point, completion, pending and effective, failure and retry), SC-012 and Key Entities; research R8, R10 and R17; data-model, `WriteBoundary` and `DecisionWriter`; plan B4. The boundary adopts spec 003's write primitive at analyze commit `a4aa0eda`. That is the no-replace rename of 003 FR-008 and research R2 (bead `bhn-q6ve`) and the no-follow folder handles of 003 FR-063 and research R16 (`bhn-kumu`), both `related` to `bhn-sbmn`. Tests in `bhn-sbmn`: `test_boundary_commit_one_winner`, a failure at each of four points with a fresh read, and `test_boundary_done_survives_edit`. Tests in `bhn-v4jn`: `test_fresh_gate_read_after_failure` and the overlap race for one id. 003's FR-049 is now cited for its real scope. The needs on 003 and spec 16 are under For other specs |
+| S2 / T9, write through a linked parent (high) | Fixed: spec FR-062, and `bhn-sbmn`'s `test_write_through_symlinked_parent`, which checks that the project file and the link's target both stay unchanged |
+| C1, terminal call arguments (high) | Fixed in spec FR-057 and US7 scenario 5, research R14, and the data-model's single human gate. Tests: `bhn-9fbb`'s `test_release_step_arguments`, and `bhn-ixp`'s `test_release_unapproved`, which replays the returned arguments with a valid approval |
+| C6, pending VOID (medium) | Fixed in spec FR-017, US3 scenarios 4 and 6 and Key Entities, research R10 and R14, and the data-model's staged gate. Tests: `bhn-bq8`'s `test_pending_void_then_invalid_request` and `bhn-ixp`'s `test_stage_check_pending_void`. Owner question 3 |
+| C5, diagnostics cap (medium) | Fixed: spec FR-004 and SC-003 state the cap of FR-063; `bhn-jg26` `test_diagnostics_cap` already covers it |
+| S3, CEL cost budget (medium) | Deferred by the lead's ruling on spec 002's evaluation cost. It goes to the spec that first lets a less-trusted party supply a rule list or an activation, which no phase of the design plan holds yet, under the open question `cel-evaluation-cost` (spec FR-063; research R18). Line for 002 under For other specs |
+| S4 / T9, literals in CEL findings (medium) | Fixed: spec FR-064 elides string and bytes literals in excerpts and CEL messages; research R18; `bhn-zmw6` `test_cel_excerpt_elides_literal` |
+| S5, freeze commit boundary (medium) | Fixed: spec FR-065; research R16; data-model, frozen marker; `bhn-u6w` `test_freeze_snapshot_digest`, `test_freeze_bytes_changed_after_publish` |
+| T10 / 001-M10, provenance (medium) | Fixed: spec FR-054 names the packaged flow and bundles and the shared builder; `bhn-3ki5` `test_transition_provenance_shared_builder`; `bhn-gxp0` `test_policy_provenance_shared_builder` and the packaged flow in `test_policy_outbound`. needs-011 item 6 |
+| Cross-spec phase, `GateState` (medium) | Owner question 7: either fix moves work between phases. Line for 008 under For other specs |
+| Checklist sample: api CHK005, security CHK005, CHK008 (partial) | Fixed: re-marked against FR-054, FR-063 and FR-061 |
+| Owner calls | Owner questions 1 and 2 kept; 3 to 6 added for the VOID timing, the hand-edited stage, Phase 3 before the late-fact producers, and the limits, excerpts and write failures |
+
 ## Decisions made at analyze
 
 These are technical and ownership calls, recorded here and in research R17 and R18:
 
-- **VOID timing (FR-017).** The transition service processes a pending automatic VOID at the next transition
-  call for the project, before that call's step. The producing check writes nothing.
-- **Write boundary (FR-061).** Decision first, then effect. A content-hash check refuses an overlapping write,
-  because spec 003 forbids lock files and a lease in `state.sqlite` wouldn't survive SC-009's deletion.
+- **VOID timing (FR-017, revised at the analyze check).** A failing full check or a MAJOR light-review finding is
+  a pending VOID, in force for every reader as soon as the result exists. The transition service records it at
+  the next transition call that the reopened state allows, before that call's step. A refused call writes
+  nothing. The producing check writes nothing.
+- **Write boundary (FR-061, revised at the analyze check).** One commit per decision id, published by spec
+  003's no-replace rename at `.benchhand/flow/commits/<DR-NNN>/`; the publish is the commit point. Then the
+  decision, the effect and a done mark. A decision is pending until its commit is done or its effect file holds
+  the commit's text, and readers ignore a pending one. No lock file and no lease: spec 003's ban covers builds
+  and seals, and this spec follows it by choice.
 - **Bounds (FR-063).** 1 MiB and 64 levels, as spec 011's arguments; 100 issues per load; 10,000 entries per
   activation list.
 - **Excerpts (FR-064).** One line of the located expression, at most 200 characters, never a non-expression value
@@ -140,6 +166,9 @@ These are technical and ownership calls, recorded here and in research R17 and R
 | security | 3 / 6 | 9 / 0 |
 | requirements | 16 / 0 | 16 / 0 |
 
+The analyze check resampled the 8 items that had failed: 5 passed and 3 were partial (api CHK005, security CHK005
+and CHK008). Fix pass 2 re-marked those 3 against FR-054, FR-063 and FR-061, so the counts above stand.
+
 ## Coverage
 
 Every active FR maps to at least one task. FR-024 was removed at clarification.
@@ -161,7 +190,7 @@ Every active FR maps to at least one task. FR-024 was removed at clarification.
 | FR-013 | `bhn-fcc` |
 | FR-014, FR-015 | `bhn-glzn` |
 | FR-016 | `bhn-glzn`, `bhn-bnny` |
-| FR-017 | `bhn-bq8`, `bhn-pfx`, `bhn-qgpq` |
+| FR-017 | `bhn-bq8`, `bhn-pfx`, `bhn-qgpq`, `bhn-ixp` |
 | FR-018 | `bhn-fcc`, `bhn-sbmn`, `bhn-bnny` |
 | FR-019 | `bhn-5yn`, `bhn-qgpq` |
 | FR-020 | `bhn-5yn`, `bhn-bwew` |
@@ -197,7 +226,7 @@ Every active FR maps to at least one task. FR-024 was removed at clarification.
 | FR-058 | `bhn-occu`, `bhn-cqv` |
 | FR-059 | `bhn-sock`, `bhn-cqv`, `bhn-3srt` |
 | FR-060 | `bhn-sock`, `bhn-bmzl`, `bhn-cqv`, `bhn-lnu`, `bhn-e3aj` |
-| FR-061 | `bhn-sbmn`, `bhn-v4jn` |
+| FR-061 | `bhn-sbmn`, `bhn-v4jn`, `bhn-ixp` |
 | FR-062 | `bhn-sbmn` |
 | FR-063 | `bhn-jg26` |
 | FR-064 | `bhn-zmw6`, `bhn-8y9r` |
@@ -231,6 +260,33 @@ These are written against spec 011's current FRs. The lead reconciles them after
    doesn't reach this spec.
 4. FR-062 cites 011 FR-065's allowed roots for the engine's own reads.
 5. `bhn-ibwg` still waits on `bhn-ixp`, which now waits on `bhn-9fbb`, so 011's swap lands one task later.
+6. FR-054 now requires the stamp to come from 011's provenance step (`bhn-r4e5`), and `bhn-3ki5` and `bhn-gxp0`
+   assert one call to it per tool call. If 011 changes how a body reports its inputs, those two tests follow.
+
+## For other specs
+
+Lines for the lead. This pass edits no other spec's files or beads.
+
+- **003** (commit boundary, analyze check S1/T4): 001's write boundary publishes one commit folder per decision
+  at `.benchhand/flow/commits/<DR-NNN>/`, with an assembly folder beside it. 003 would need to:
+  - add `.benchhand/flow/` to FR-063's allowed roots (`bhn-kumu`);
+  - keep it out of git through the managed ignores;
+  - keep it out of garbage collection (FR-068, `bhn-xgdg`) and out of 004's staging cleanup;
+  - let the no-replace publish of `bhn-q6ve` target a folder outside `sealed/`, assembled beside its target,
+    or expose the no-replace rename on `SafeRoot`.
+
+  Why: 001 adopts 003's primitive instead of a second one. FR-049 needs no change, because 001 follows it by
+  choice.
+- **Spec 16, approvals** (`bhn-px53`; writer `bhn-pu2`; 001's swap `bhn-6en6`): the decision writer should
+  offer `render(decision)`, giving the path and text for an id that the boundary assigns, because the commit
+  holds the text before it is written. AP-7 (changed since approval) should read only effective decisions
+  (FR-061), and should read a frozen marker whose digest differs from the current bytes as changed (FR-065).
+- **008** (`bhn-c1dt`, analyze check cross-spec phase): its `external_dependency` names the epic `bhn-k8ci`,
+  and should name the task that delivers `GateState`, which is `bhn-p7y1` or a Phase 2 split, depending on owner
+  question 7. The guide should read gate state through 001's reader, which ignores pending decisions and
+  applies pending VOIDs (FR-017, FR-061).
+- **002** (analyze check S3): 002 FR-048 and 001 FR-063 should cite the evaluation cost deferral under one open
+  question name, `cel-evaluation-cost`, as the lead's 002 ruling asks.
 
 ## Owner questions
 
@@ -240,13 +296,39 @@ These are written against spec 011's current FRs. The lead reconciles them after
 2. **Profile findings block from `specify` on (FR-059).** An open finding of spec 005's profile check blocks the
    edge out of `specify` and every later gate. Recommended: accept. It follows the prototype's "from specify on",
    which 005 FR-008 quotes.
+3. **When a VOID shows (FR-017).** A failing full check or a MAJOR light-review finding takes effect for the
+   stage check, the guide and next actions at once, before any VOID is written. The VOID is recorded at the next
+   transition that the reopened state allows, and a refused call writes nothing. Recommended: accept. A reader
+   never acts on a version whose full check failed, and a refused call never moves the stage (FR-010).
+4. **A hand-edited stage is refused.** A transition from a stage that no decision approves is refused with
+   `flow.stage.unapproved`. Recommended: accept. FR-018 allows the edit and reports it, and moving on from it
+   would let an edit skip a gate.
+5. **Phase 3 ships before the late-fact producers.** Until Phase 4, a gate requirement that reads the concept
+   handoff, the light reviews or the critique verdicts fails, so those gates stay closed. Recommended: accept.
+   An absent fact never passes (RULE-05), and `bhn-e3aj` and `bhn-atn9` hold the swap.
+6. **Limits, excerpts and write failures a user sees.** The limits are 1 MiB and 64 levels per file, 100 issues
+   per load and 10,000 entries per list. Excerpts are one line of at most 200 characters, with string literals
+   elided. After a crash mid-write, the write is pending until the next engine write completes it, and a hand
+   edit made to that file in between is overwritten, with the file named in the result. Recommended: accept, and
+   measure the limits in Phase 2.
+7. **`GateState` lands in Phase 2 (analyze check, cross-spec phase).** Spec 008's Phase 2 guide payload
+   (`bhn-c1dt`) references `GateState`, which `bhn-p7y1` delivers in Phase 3. Recommended: split `GateState` into
+   its own additive Phase 2 contract task, which `bhn-c1dt` relates to, and leave the rest of `bhn-p7y1` in
+   Phase 3. The other choice moves 008's guide payload check to Phase 3. Either moves work between phases, so
+   this pass leaves the graph as it is until the owner answers.
 
 ## Graph-file check
 
 `tasks.graph.json` was regenerated from the live beads (`bd list --parent bhn-mol-g7o --all --json`, 43 tasks).
 A script resolved each key to its id. T001 to T025 come from their original titles, and T026 to T030 from
-`bd create --graph`'s output. It then compared every node's fields with the live bead and the file's 225 `blocks`
+`bd create --graph`'s output. It then compared every node's fields with the live bead and the file's `blocks`
 and `related` edges with the live set: equal, with all 43 tasks covered (30 as nodes, 13 enrolled beads by id). The
 same pass confirmed that `bhn-atn9` waits on all 42 other tasks and `bhn-ur0w` on all 35 other Phase 2 tasks, that
 no 001 task has an outgoing cross-spec `blocks` edge, and that the only incoming one is `bhn-ibwg` to `bhn-ixp`.
 `bd dep cycles` found no cycle.
+
+Fix pass 2 patched the nodes of the six changed tasks that the file holds (`bhn-zmw6`, `bhn-sbmn`, `bhn-9fbb`,
+`bhn-3ki5`, `bhn-gxp0`, `bhn-v4jn`) from the live beads, and added the two new `related` edges from `bhn-sbmn`
+to 003's `bhn-kumu` and `bhn-q6ve`. The same script then compared again: every node field equals its live
+bead, and the 227 edges equal the live set. `bd dep cycles` found no cycle. No `blocks` edge changed, so the
+phase gates still wait on the same tasks.

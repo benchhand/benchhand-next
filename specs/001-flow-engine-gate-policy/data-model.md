@@ -184,10 +184,10 @@ ADR-0017 doesn't apply. Whatever of them reaches the wire or the record goes thr
 | `LoadIssue` | code, path in the file, line, column, source line, caret, message | becomes a `Common.Finding`; FR-004 |
 | `FlowCel` | `check(scope, expression)`, `eval(program, activation)` | a Protocol; spec 002's `CelHost` implements it as it is (ledger 002-M2); research R6 |
 | `FactReader` | `concept_handoff()`, `light_reviews(version)`, `critique()`, each giving the generated `Flow.Activation` part or none | a Protocol; the Phase 2 default reads none, and Phase 4 swaps in the producers (FR-060) |
-| `WriteBoundary` | a decision and its effect, the sha256 of each record file the call read | writes the decision, then the effect; refuses `flow.write.conflict` when a read file changed (FR-061) |
+| `WriteBoundary` | a decision and its effect, the sha256 of each record file the call read | publishes one commit per decision id by spec 003's no-replace rename, then writes the decision, the effect and the done mark; refuses `flow.write.conflict` when a read file changed or the id was taken; tells readers which decisions are pending (FR-061, research R17) |
 | `Contribution` | provider name and version, its `PolicyContribution`, its verified bundles | input to `load_flow`; research R15 |
 | `PolicyService` | reads `hw/policy.yaml`, gives the `EffectivePolicy`, `set(change)` | the only writer of the policy; FR-030 |
-| `DecisionWriter` | `write(decision)` | a Protocol; the default writes through `record.store`; research R8 |
+| `DecisionWriter` | `render(decision)`: the decision file's path and text | a Protocol; the default renders through `record.store`, and the boundary writes the text from its commit; research R8 |
 | `TransitionState` | the loaded flow, the record, the effective policy, the requested `to`, `version` and `GateDecisionRequest`, the derived gate states, the decisions to write, the refusal | the one argument of every step function; research R9 |
 | `FlowResult` | status (`ok`, `refused` or `error`), reason, findings, next actions, the payload data | what the engine gives spec 008's builder |
 | `FlowStageCheck` | `check(context, stage_gate_class)` | implements spec 011's `StageCheck`; research R14 |
@@ -215,9 +215,11 @@ ADR-0017 doesn't apply. Whatever of them reaches the wire or the record goes thr
 
 - The provisional step is idempotent per gate and version, and never takes an approval (FR-014).
 - A full check on another version doesn't count (FR-015).
-- A failing full check or a MAJOR light-review finding makes the engine record one VOID itself, at the next
-  transition call for the project, before that call's own step. Offering the same result again writes nothing. A
-  VOID the user names is a transition with decision `void` and an approval (FR-017).
+- A failing full check or a MAJOR light-review finding gives a pending VOID: readers see the gate as `void` and the
+  stage as the voided stage as soon as the result exists. The engine records the VOID itself at the next
+  transition call that the reopened state allows, before that call's own step. A call that the reopened state
+  refuses writes nothing. Offering the same result again writes nothing. A VOID the user names is a transition
+  with decision `void` and an approval (FR-017).
 - A VOID moves the gate back to `open`, and reopens the later stages that `void_scope` selects (research R10). The
   first next action is the reopened gate's first step.
 
@@ -226,7 +228,8 @@ ADR-0017 doesn't apply. Whatever of them reaches the wire or the record goes thr
 `open` goes to `approved` on the user's approval, or on its own under mode `auto` for a gate that isn't a key
 gate. An empty, blank or declined answer leaves it `open` (FR-012, FR-013). The `release` gate sits on no edge: its
 approval is a transition step at stage `release` that leaves the stage there, and the `release` stage check reads
-it (FR-057).
+it (FR-057). The step's call is `to: release`, `version` from `flow.frozen.version`, and a `GateDecisionRequest`
+for gate `release` with status `approved`, completed by the user's approval. It resolves no edge.
 
 ### The stage
 
@@ -239,5 +242,6 @@ was later. The engine is the normal writer; a hand edit isn't prevented, and val
 `flow.frozen` is unset until the design-freeze gate's human step passes. Then it is set once, with the sealed
 version, its manifest sha256, the approving decision and the evidence sha256 (FR-047, FR-048). A refusing
 assessment, absent cited bytes, a colliding label, or a version or bytes changed since the assessment leave it
-unset (FR-047, FR-065). A failure after the decision write leaves it unset, and the next freeze call completes it
+unset (FR-047, FR-065). The marker's digest is that of the bytes the assessment judged. A failure after the
+commit's publish leaves the marker pending, so readers see the version unfrozen, and the next write completes it
 without a second decision (FR-061).
