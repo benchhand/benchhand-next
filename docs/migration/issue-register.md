@@ -10,63 +10,63 @@ The register follows the prototype at `412b5d9`. The ledger snapshot is from 202
 
 | Kind | Count |
 |---|---|
-| bug | 61 |
-| gap | 77 |
-| false-pass | 38 |
-| false-fail | 53 |
+| bug | 64 |
+| gap | 82 |
+| false-pass | 39 |
+| false-fail | 57 |
 | decision | 2 |
 | process | 3 |
-| total | 234 |
+| total | 247 |
 
 | Disposition | Count |
 |---|---|
-| port-fix | 116 |
-| design-input | 62 |
-| contract | 40 |
-| already-covered | 12 |
+| port-fix | 121 |
+| design-input | 66 |
+| contract | 43 |
+| already-covered | 13 |
 | not-applicable | 4 |
-| total | 234 |
+| total | 247 |
 
 | Phase | Count |
 |---|---|
 | Phase 1 | 4 |
-| Phase 2 | 86 |
+| Phase 2 | 91 |
 | Phase 3 | 5 |
-| Phase 4 | 120 |
+| Phase 4 | 126 |
 | Phase 5 | 7 |
-| Phase 6 | 4 |
-| no phase | 8 |
-| total | 234 |
+| Phase 6 | 5 |
+| no phase | 9 |
+| total | 247 |
 
 ### By area and disposition
 
 | Area | port-fix | design-input | contract | already-covered | not-applicable | decide | Issues |
 |---|---|---|---|---|---|---|---|
-| agents-and-harness |  | 5 |  |  | 3 |  | 8 |
+| agents-and-harness |  | 6 |  |  | 3 |  | 9 |
 | cad-analysis | 4 | 1 | 1 |  |  |  | 6 |
 | cad-concept | 3 | 1 |  |  |  |  | 4 |
-| cad-design | 15 | 5 | 1 |  |  |  | 21 |
-| cad-drawings | 18 | 4 | 5 |  |  |  | 27 |
+| cad-design | 17 | 5 | 1 | 1 |  |  | 24 |
+| cad-drawings | 20 | 4 | 5 |  |  |  | 29 |
 | cad-fits | 5 |  | 1 |  |  |  | 6 |
-| cad-flow | 7 | 8 | 2 |  |  |  | 17 |
-| cad-model | 18 | 11 | 3 | 1 | 1 |  | 34 |
-| cad-motion | 9 | 10 | 5 | 1 |  |  | 25 |
+| cad-flow | 7 | 9 | 2 |  |  |  | 18 |
+| cad-model | 18 | 12 | 3 | 1 | 1 |  | 35 |
+| cad-motion | 9 | 11 | 6 | 1 |  |  | 27 |
 | cad-recheck | 1 |  |  |  |  |  | 1 |
-| cad-record | 30 | 14 | 22 | 10 |  |  | 76 |
+| cad-record | 31 | 14 | 24 | 10 |  |  | 79 |
 | cad-render | 4 | 3 |  |  |  |  | 7 |
 | cad-viewer | 2 |  |  |  |  |  | 2 |
 
 ## Bead coverage
 
-485 beads from the prototype's ledger, each referenced once: 322 in an issue's `beads`, and 163 in `bead_dispositions`.
+492 beads from the prototype's ledger, each referenced once: 326 in an issue's `beads`, and 166 in `bead_dispositions`.
 
 | Bead disposition | Count |
 |---|---|
 | port-fix | 79 |
 | design-input | 4 |
 | already-covered | 15 |
-| not-applicable | 65 |
-| total | 163 |
+| not-applicable | 68 |
+| total | 166 |
 
 ## Design rules
 

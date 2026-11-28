@@ -777,7 +777,7 @@ issues:
       - benchhand-c7q.36
     prototype_prs:
       - 338
-    prototype_status: open-pr
+    prototype_status: fixed-on-main
     prototype_ref: '#338'
     area: cad-drawings
     prototype_paths:
@@ -972,8 +972,8 @@ issues:
       - benchhand-c7q.47
     prototype_prs:
       - 348
-    prototype_status: open-pr
-    prototype_ref: '#348'
+    prototype_status: open
+    prototype_ref: '#348 closed unmerged at the prototype wind-down'
     area: cad-fits
     prototype_paths:
       - skills/cad-fits/scripts/fits.py
@@ -1021,6 +1021,8 @@ issues:
       - 'test-project tool-issues #13'
       - test-project brief architect-prompt-tool-issues item 16
       - handoff §1.2
+      - 'test-project tool-issues #62'
+      - test-project brief architect-prompt-tool-issues item 66
     beads:
       - benchhand-652
       - benchhand-4h8
@@ -1033,12 +1035,23 @@ issues:
       - skills/cad-flow/scripts/scratch.py
     disposition: port-fix
     benchhand_next:
-      action: The work-unit service (benchhand-core/work) ports
+      action: 'The work-unit service (benchhand-core/work) ports
         prototype PR 353, so deliver reports a regenerated BOM as
         a proposal and sync is all-or-nothing and brings in retirements
-        and other units' deliveries.
+        and other units'' deliveries. The same sync takes in a record
+        the lead added or changed after the unit started, such as a
+        new decision, and reports a file the unit changed as a conflict;
+        the test project''s plugin copy predates PR 353. Owning spec:
+        none yet. The scratch-workspaces capability has no phase and
+        needs a spec; Spec 18 (003-project-storage) FR-025 sets only
+        where a unit builds. Proposed FR for the work-unit spec: a sync
+        MUST bring in every lead-owned file added or changed since the
+        unit started, and MUST leave a file the unit changed as a named
+        conflict.'
       phase: null
-    acceptance: Work-unit tests ported from prototype PR 353.
+    acceptance: Work-unit tests ported from prototype PR 353, plus one
+      where the lead adds a decision after a unit starts, the unit's
+      sync brings it in, and a file the unit changed is a conflict.
   - id: IR-017
     title: A unit can't propose retiring a part it replaced, so
       it parks stand-ins in the assembly to keep its build passing.
@@ -1079,8 +1092,8 @@ issues:
       - benchhand-raco
     prototype_prs:
       - 361
-    prototype_status: open-pr
-    prototype_ref: '#361'
+    prototype_status: open
+    prototype_ref: '#361 closed unmerged at the prototype wind-down'
     area: cad-drawings
     prototype_paths:
       - skills/cad-drawings/scripts/drawing_intent.py
@@ -1136,7 +1149,7 @@ issues:
       - benchhand-tw09
     prototype_prs:
       - 354
-    prototype_status: open-pr
+    prototype_status: fixed-on-main
     prototype_ref: '#354'
     area: cad-record
     prototype_paths:
@@ -1166,7 +1179,7 @@ issues:
       - benchhand-013
     prototype_prs:
       - 360
-    prototype_status: open-pr
+    prototype_status: fixed-on-main
     prototype_ref: '#360'
     area: cad-model
     prototype_paths:
@@ -1270,6 +1283,9 @@ issues:
       - 'test-project tool-issues #20'
       - test-project brief architect-prompt-tool-issues item 23
       - handoff §1.4
+      - 'test-project tool-issues #67'
+      - test-project brief architect-prompt-tool-issues item 71
+      - test-project brief brief-pushtube
     beads:
       - benchhand-0ov
     prototype_status: open
@@ -1278,17 +1294,29 @@ issues:
       - skills/cad-record/schemas/
       - skills/cad-bom/scripts/bom.py
       - skills/cad-motion/scripts/access.py
+      - skills/cad-design/scripts/form_check.py
     disposition: contract
     benchhand_next:
       action: 'Owner decision, 2026-11-27: a loose kit item is placed
         in the assembly. It takes the occurrence role `kit`, beside
         `make_buy: existing`. A record contract addition, in Phase
-        2 with the other occurrence roles (design plan §12a).'
+        2 with the other occurrence roles (design plan §12a). A
+        stowed kit item is not mounted, so the joint-bore and connection
+        checks must not ask it for a bore on its joint axis or a contact
+        with its parent; without that, a kit tool is stowed where the
+        checks pass, not where it is kept. Owning spec: Spec 21
+        (006-assembly-structure) FR-001 and FR-010. FR-010 puts kit
+        occurrences in every check like product ones, so it needs an
+        amendment, proposed: a kit occurrence MUST be exempt from the
+        joint-bore and connection checks, and MUST stay in the collision
+        check, the sweeps and the access plan.'
       phase: 2
     acceptance: Record and BOM tests where a kit item is placed
       with the occurrence role kit and make_buy existing, appears
-      in the BOM, and takes part in the checks, the sweep and the
-      access plan.
+      in the BOM, and takes part in the collision check, the sweep
+      and the access plan. A form-check test where a stowed kit item
+      with no bore on its joint axis and no parent contact gives no
+      joint-bore or connection finding.
   - id: IR-026
     title: Parallel work units pick the same next free record ids,
       so a merge by id reports false conflicts or takes the wrong
@@ -1567,13 +1595,15 @@ issues:
     acceptance: A contract example with two configurations validates,
       and a sweep test runs both without the overlaps between them.
   - id: IR-037
-    title: The process check reads a version's frozen record, so
-      a record-only fix shows no effect until a rebuild, and the
-      finding doesn't say so.
+    title: The process and access checks read a version's frozen record,
+      so a record-only fix shows no effect until a rebuild, and neither
+      the finding nor the result says which record was read.
     kind: gap
     sources:
       - 'test-project tool-issues #30'
       - test-project brief architect-prompt-tool-issues item 33
+      - 'test-project tool-issues #74'
+      - test-project brief architect-prompt-tool-issues item 78
       - handoff §1.4
     beads:
       - benchhand-tchj
@@ -1581,15 +1611,25 @@ issues:
     area: cad-design
     prototype_paths:
       - skills/cad-design/scripts/form_check.py
+      - skills/cad-motion/scripts/access.py
     disposition: design-input
     benchhand_next:
-      action: A check result names the record it read (snapshot
+      action: 'A check result names the record it read (snapshot
         of a version, with its manifest digest), and a remedy that
-        names a part field says a new build is needed.
+        names a part field says a new build is needed. The access
+        check does the same, and warns when the working record differs
+        from the snapshot it read. Owning spec for the stamp: Spec 47
+        (011-tool-contract-middleware) FR-049 and FR-051, which hash
+        each input a tool read into the result''s provenance stamp.
+        The warning goes to Spec 31 (Checks), which has no spec yet.
+        Proposed FR: a check of a sealed version MUST report when the
+        working record differs from the snapshot it read.'
       phase: 4
     acceptance: A checks-process test where the report names the
       snapshot, and the remedy of a part-field finding names the
-      rebuild.
+      rebuild. An access test where an edit to the working assembly
+      after the build gives the changed-record warning, and the result
+      names the snapshot it checked.
   - id: IR-038
     title: Scratch and drawing tools hide a build's cause in a log,
       refuse an undocumented output folder, dump the whole failure
@@ -1803,6 +1843,8 @@ issues:
       - benchhand-ah3x
       - benchhand-5pzr
       - benchhand-98ve
+    prototype_prs:
+      - 321
     prototype_status: open
     area: cad-record
     prototype_paths:
@@ -1898,8 +1940,8 @@ issues:
       - benchhand-vwo.1
     prototype_prs:
       - 356
-    prototype_status: open-pr
-    prototype_ref: '#356'
+    prototype_status: open
+    prototype_ref: '#356 closed unmerged at the prototype wind-down'
     area: cad-record
     prototype_paths:
       - skills/cad-record/scripts/evidence.py
@@ -3357,7 +3399,7 @@ issues:
       - benchhand-yjq.13
     prototype_prs:
       - 349
-    prototype_status: open-pr
+    prototype_status: fixed-on-main
     prototype_ref: '#349'
     area: cad-design
     prototype_paths:
@@ -3415,9 +3457,12 @@ issues:
       none passes without a stated limit.
   - id: IR-113
     title: The filament wall check is orientation-blind, so thin
-      plates printed flat fail the structural-wall minimum.
+      plates printed flat and thin horizontal skins (a pocket roof,
+      a bed-face skin) fail the structural-wall minimum.
     kind: false-fail
-    sources: []
+    sources:
+      - 'test-project tool-issues #68'
+      - test-project brief architect-prompt-tool-issues item 72
     beads:
       - benchhand-c7q.16
       - benchhand-c7q.17
@@ -3430,12 +3475,21 @@ issues:
       - skills/cad-design/scripts/process_checks/additive.py
     disposition: port-fix
     benchhand_next:
-      action: The wall check reads the print orientation, and a
+      action: 'The wall check reads the print orientation, and a
         plate printed flat is judged on its layer count, not as
-        a wall.
+        a wall. A horizontal skin, such as a roof over a pocket or
+        a skin on the bed face, takes a minimum layer count from the
+        profile, and a vertical wall takes the nozzle-width guideline.
+        Owning spec: Spec 31 (Checks), which has no spec yet. Proposed
+        FR: the FDM wall check MUST judge a face by its orientation
+        to the build direction, a horizontal skin by its layer count
+        against the profile minimum and a vertical wall by the nozzle-width
+        guideline.'
       phase: 4
     acceptance: A process test where a flat-printed shim passes
-      and the same plate printed on edge is judged as a wall.
+      and the same plate printed on edge is judged as a wall. A
+      three-layer pocket roof printed horizontal passes, and the
+      same thickness as a vertical wall fails the guideline.
   - id: IR-114
     title: The stack-up passes no size to the calibration scope
       lookup, so a small coupon can qualify a larger contributor.
@@ -3725,7 +3779,7 @@ issues:
       - benchhand-yjq.14
     prototype_prs:
       - 349
-    prototype_status: open-pr
+    prototype_status: fixed-on-main
     prototype_ref: '#349'
     area: cad-render
     prototype_paths:
@@ -3747,7 +3801,7 @@ issues:
       - benchhand-yjq.15
     prototype_prs:
       - 349
-    prototype_status: open-pr
+    prototype_status: fixed-on-main
     prototype_ref: '#349'
     area: cad-model
     prototype_paths:
@@ -4006,7 +4060,7 @@ issues:
       - benchhand-yjq.17
     prototype_prs:
       - 349
-    prototype_status: open-pr
+    prototype_status: fixed-on-main
     prototype_ref: '#349'
     area: cad-motion
     prototype_paths:
@@ -4636,7 +4690,7 @@ issues:
       - benchhand-vwo.12
     prototype_prs:
       - 357
-    prototype_status: open-pr
+    prototype_status: fixed-on-main
     prototype_ref: '#357'
     area: cad-analysis
     prototype_paths:
@@ -4900,8 +4954,8 @@ issues:
       - benchhand-c7q.7
     prototype_prs:
       - 329
-    prototype_status: open-pr
-    prototype_ref: '#329'
+    prototype_status: open
+    prototype_ref: '#329 closed unmerged at the prototype wind-down'
     area: agents-and-harness
     prototype_paths:
       - agents/cad-sourcing-researcher.md
@@ -4927,7 +4981,7 @@ issues:
       - benchhand-qfbw
     prototype_prs:
       - 362
-    prototype_status: open-pr
+    prototype_status: fixed-on-main
     prototype_ref: '#362'
     area: agents-and-harness
     prototype_paths:
@@ -5226,8 +5280,8 @@ issues:
       - benchhand-rt6.5
     prototype_prs:
       - 323
-    prototype_status: open-pr
-    prototype_ref: '#323'
+    prototype_status: open
+    prototype_ref: '#323 closed unmerged at the prototype wind-down'
     area: agents-and-harness
     prototype_paths:
       - harness/install.py
@@ -5969,11 +6023,14 @@ issues:
       edge finding.
   - id: IR-224
     title: A scratch output with a versioned access run is refused only
-      after the full run, and the help doesn't say so.
+      after the full run, the help doesn't say so, and a failing run's
+      status line lands inside its JSON output.
     kind: bug
     sources:
       - 'test-project tool-issues #55'
       - test-project brief architect-prompt-tool-issues item 59
+      - 'test-project tool-issues #78'
+      - test-project brief architect-prompt-tool-issues item 82
     beads:
       - benchhand-puln
     prototype_status: open
@@ -5982,14 +6039,24 @@ issues:
       - skills/cad-motion/scripts/access.py
     disposition: design-input
     benchhand_next:
-      action: A check's inputs are validated against its contract before
+      action: 'A check''s inputs are validated against its contract before
         its job starts. A versioned check can run as an unpublished
         trial with other sampling settings, which never replaces the
-        published result.
+        published result. The CLI writes exactly one result envelope
+        to stdout, whole and flushed before any status line, and its
+        status, progress and logs to stderr, so no stderr line lands
+        inside the envelope when both streams go to one file. Owning
+        specs: Spec 25 (009-cli-setup-doctor) FR-008 for the streams,
+        Spec 19 (004-jobs) for the start-time refusal, and Spec 31
+        (Checks), which has no spec yet, for the trial run. Proposed
+        FR for Spec 31: a versioned check MUST accept a trial run with
+        its own sampling settings that publishes nothing.'
       phase: 4
     acceptance: An access tool test where a contradictory input is refused
       before the job starts, and a trial run with finer sampling returns
-      its result and leaves the published one unchanged.
+      its result and leaves the published one unchanged. A CLI test
+      where a failing check, run with stdout and stderr sent to one
+      file, holds the envelope whole with no stderr line inside it.
   - id: IR-225
     title: Access can't prove a fasten whose end pose is the designed
       contact, or a part pressed through a locating fit along its path;
@@ -6049,6 +6116,7 @@ issues:
       - 'test-project tool-issues #58'
       - test-project brief architect-prompt-tool-issues item 62
       - test-project brief architect-prompt-reference-geometry
+      - test-project brief handover
       - handoff §1.4
     beads:
       - benchhand-9u4k
@@ -6072,7 +6140,11 @@ issues:
         a single part follows the same rules. The checks read the scene,
         and the release and the BOM read the product. The occurrence
         roles come from IR-003 and IR-025, and a variant is its own
-        project (IR-010).
+        project (IR-010). The owning spec is Spec 21 (006-assembly-structure),
+        FR-035 and FR-050. The lead also laid the printed parts out on
+        a print plate by hand. The release print layout is filed as
+        bhn-b4an.1 for Spec 36 (BOM and release packaging). It holds
+        a STEP and a 3MF of every printed part, each in its print orientation.
       phase: 2
     acceptance: 'Export tests on a synthetic assembly with one context
       part, one tool and one kit item: product.step holds the made and
@@ -6258,6 +6330,390 @@ issues:
       small budget and is reported as timed out, with its other metrics
       present, and the other parts are diffed in full.
 
+  - id: IR-235
+    title: The wall check ignores the minimum wall that the user set
+      in the project profile, and judges every printed wall against
+      the shipped guideline.
+    kind: false-fail
+    sources:
+      - 'test-project tool-issues #63'
+      - test-project brief architect-prompt-tool-issues item 67
+      - handoff §1.4
+    beads:
+      - benchhand-z51r
+    prototype_status: open
+    area: cad-design
+    prototype_paths:
+      - skills/cad-design/scripts/form_check.py
+      - skills/cad-flow/scripts/flow_profile.py
+    disposition: port-fix
+    benchhand_next:
+      action: 'The wall check takes its limit from the profile''s minimum
+        wall when the profile sets one, and cites the profile as the
+        criterion source. With none set, the shipped guideline governs
+        (RULE-03). A profile value below the guideline gives an advisory
+        finding when the profile is recorded, so the user sees the
+        conflict at the start. Owning spec: Spec 31 (Checks), which
+        has no spec yet; Spec 20 (005-record-model-extensions) FR-002
+        records the value. Proposed FR for Spec 31: the FDM wall check
+        MUST judge against the profile''s minimum wall when it is set,
+        and MUST name the profile as the criterion source.'
+      phase: 4
+    acceptance: A process test on a synthetic part with a wall between
+      the profile minimum and the guideline that passes, naming the
+      profile, when the profile sets the minimum, and fails against
+      the guideline when it doesn't.
+  - id: IR-236
+    title: The wall scan measures only between nearly opposite faces,
+      so a thin skin between a sloped face and a flat one passes unmeasured.
+    kind: false-pass
+    sources:
+      - 'test-project tool-issues #69'
+      - test-project brief architect-prompt-tool-issues item 73
+    prototype_status: open
+    area: cad-design
+    prototype_paths:
+      - skills/cad-design/scripts/form_check.py
+    disposition: port-fix
+    benchhand_next:
+      action: 'The wall measurement also casts along the build direction
+        and along each face normal, and reports the thinnest point with
+        its location. A region it can''t measure, such as a taper beyond
+        its pairing angle, gives unknown with a finding, never a pass
+        (RULE-05). A read-only minimum-thickness query lets a work unit
+        measure a part without a script of its own. Owning spec: Spec
+        31 (Checks), which has no spec yet. Proposed FR: the FDM wall
+        check MUST measure thickness along the build direction and each
+        face normal, and MUST report a region it could not measure as
+        unknown.'
+      phase: 4
+    acceptance: A process test on a synthetic flange with a sloped
+      cut that leaves a skin thinner than the limit, which fails with
+      the thinnest point located, and a taper the scan can't pair,
+      which is unknown, not pass.
+  - id: IR-237
+    title: A printed tool's access envelope must cite a byte-exact copy
+      of the tool's built STEP with its digest, and no tool makes that
+      copy.
+    kind: gap
+    sources:
+      - 'test-project tool-issues #64'
+      - test-project brief architect-prompt-tool-issues item 68
+      - test-project brief brief-pushtube
+      - test-project brief brief-retaining-ring
+      - handoff §1.4
+    beads:
+      - benchhand-1wx9
+    prototype_status: open
+    area: cad-record
+    prototype_paths:
+      - skills/cad-record/schemas/
+      - skills/cad-flow/scripts/scratch.py
+      - skills/cad-motion/scripts/access.py
+    disposition: contract
+    benchhand_next:
+      action: 'A tool envelope can cite a project part by part number.
+        The access check resolves it to that part''s built geometry
+        in the version under check, so there is no copied file, no
+        hand-entered digest and no frozen copy to revise when the tool
+        changes. Owning spec: Spec 21 (006-assembly-structure); no FR
+        covers tool envelopes. Proposed FR: a tool_access envelope MUST
+        be able to cite a project part, which the access check resolves
+        to that part''s geometry in the version it checks.'
+      phase: 2
+    acceptance: An assembly-contract test where an operation's tool
+      envelope cites a project part, validates, and resolves to that
+      part's built geometry in a synthetic version; a rebuilt tool
+      changes the envelope with no record edit.
+  - id: IR-238
+    title: Scratch commands resolve a relative record path against
+      the shell's working directory, so a unit can start in another
+      project, for a part that record lacks, with no warning and no
+      way to discard it.
+    kind: bug
+    sources:
+      - 'test-project tool-issues #65'
+      - test-project brief architect-prompt-tool-issues item 69
+      - 'test-project tool-issues #70'
+      - test-project brief architect-prompt-tool-issues item 74
+      - handoff §1.4
+    beads:
+      - benchhand-c3ru
+    prototype_status: open
+    area: cad-flow
+    prototype_paths:
+      - skills/cad-flow/scripts/scratch.py
+    disposition: design-input
+    benchhand_next:
+      action: 'A command finds its project from --project or the working
+        directory and refuses outside a project (Spec 25, 009-cli-setup-doctor
+        FR-011), and every work-unit result names the absolute project
+        root. Starting a work unit refuses a part the record lacks, and
+        a unit that has not delivered can be discarded. Owning spec:
+        none yet; the scratch-workspaces capability needs a spec. Proposed
+        FR for it: starting a work unit MUST refuse a part the record
+        lacks, and a work unit that has not delivered MUST be removable
+        by one call.'
+      phase: null
+    acceptance: Work-unit tests where a start for a part the record
+      lacks is refused, the result names the absolute project root,
+      and a discarded unit leaves no folder and no reserved ids.
+  - id: IR-239
+    title: The drawing check needs a planar face for the frame's x
+      datum, so a body of revolution gets a flat with no function
+      just to be drawn.
+    kind: false-fail
+    sources:
+      - 'test-project tool-issues #66'
+      - test-project brief architect-prompt-tool-issues item 70
+      - handoff §1.4
+    beads:
+      - benchhand-ml9k
+    prototype_status: open
+    area: cad-drawings
+    prototype_paths:
+      - skills/cad-drawings/scripts/drawing_intent.py
+    disposition: port-fix
+    benchhand_next:
+      action: 'A part whose frame x axis has no planar face takes that
+        datum from the part frame or from a declared axis datum, and
+        its revolved features are dimensioned on diameters. It goes
+        with the axis-plus-face draft of IR-034. Owning spec: Spec 35
+        (Renders and drawings), which has no spec yet. Proposed FR:
+        a part with no planar face normal to a frame axis MUST take
+        that datum from the part frame or a declared axis.'
+      phase: 4
+    acceptance: A drawing test where a plain revolved tube with no
+      flat is drawn with an axis datum and diameter dimensions and
+      passes.
+  - id: IR-240
+    title: The decision writer documents the next free number but takes
+      the one after the highest, so a decision deleted to be rewritten
+      comes back under a new number and its citations break.
+    kind: bug
+    sources:
+      - 'test-project tool-issues #71'
+      - test-project brief architect-prompt-tool-issues item 75
+    prototype_status: open
+    area: cad-record
+    prototype_paths:
+      - skills/cad-record/scripts/decision_records.py
+    disposition: port-fix
+    benchhand_next:
+      action: 'A new decision takes the number after the highest, and
+        the writer documents it that way. A rewrite goes through the
+        update call of IR-214, so it keeps its number and nothing is
+        deleted to be rewritten. Owning spec: Spec 16 (Decisions and
+        approvals), which has no Spec Kit spec yet; its capability spec
+        docs/specs/approvals.md closes this entry with REQ-22 in AP-1.
+        Proposed FR for Spec 16: the decision writer MUST number a new
+        decision after the highest and MUST document that rule, and
+        a rewrite MUST keep its number.'
+      phase: 2
+    acceptance: Decision-writer tests on a synthetic record where the
+      next new decision takes the number after the highest, and a
+      rewrite through the update call keeps its number and every citation
+      of it.
+  - id: IR-241
+    title: A standalone form check writes its result outside the record,
+      so an approved waiver of one of its findings has no check bundle
+      to bind to.
+    kind: gap
+    sources:
+      - 'test-project tool-issues #72'
+      - test-project brief architect-prompt-tool-issues item 76
+      - test-project brief handover
+    prototype_status: open
+    area: cad-design
+    prototype_paths:
+      - skills/cad-design/scripts/form_check.py
+      - skills/cad-record/scripts/evidence.py
+    disposition: already-covered
+    pointer: docs/adr/0023-storage-layout.md
+    benchhand_next:
+      action: 'Every check run on a version is sealed as a check bundle
+        under .benchhand/sealed/checks/, and the ledger and a disposition
+        cite it by its sealed path and manifest digest, so a disposition
+        binds to any sealed check, however it was started. A staged
+        result is never credited. Owning specs: Spec 18 (003-project-storage)
+        FR-006 and Spec 23 (007-record-validation-evidence) FR-034 and
+        FR-035.'
+      phase: 2
+    acceptance: An evidence test where an approved waiver bound to
+      a sealed form-check bundle settles its finding, and the same
+      waiver pointing at a staged result does not.
+  - id: IR-242
+    title: A tool envelope is placed in the operated part's frame, which
+      nothing documents, so an envelope modelled in assembly coordinates
+      lands offset and reports a false collision.
+    kind: false-fail
+    sources:
+      - 'test-project tool-issues #73'
+      - test-project brief architect-prompt-tool-issues item 77
+      - test-project brief brief-pushtube
+    prototype_status: open
+    area: cad-motion
+    prototype_paths:
+      - skills/cad-motion/scripts/access.py
+      - skills/cad-record/schemas/
+    disposition: contract
+    also:
+      - design-input
+    benchhand_next:
+      action: 'The tool envelope contract states the frame its geometry
+        is in, and the access result gives each envelope''s placed bounding
+        box in the assembly frame, so an offset shows at once. A project-part
+        envelope (IR-237) takes that part''s own placement. Owning spec:
+        Spec 21 (006-assembly-structure), no FR yet; proposed FR: the
+        tool_access contract MUST name the frame an envelope is placed
+        in. The bounding box in the access result goes to Spec 31 (Checks),
+        which has no spec yet.'
+      phase: 2
+    acceptance: An access test on a synthetic operation whose part
+      has a joint offset, where the envelope lands where the contract
+      says and the result gives its placed bounding box.
+  - id: IR-243
+    title: A printed part has no record of its slicer settings, so
+      the strength the design relies on is tied to no recorded setting
+      and the build guide can't list them.
+    kind: gap
+    sources:
+      - 'test-project tool-issues #75'
+      - test-project brief architect-prompt-tool-issues item 79
+      - test-project brief handover
+    prototype_status: open
+    area: cad-record
+    prototype_paths:
+      - skills/cad-record/schemas/
+      - skills/cad-record/scripts/build_guide.py
+      - skills/cad-design/scripts/form_check.py
+    disposition: contract
+    also:
+      - design-input
+    benchhand_next:
+      action: 'Owner request, 2026-11-28, filed as bhn-mntz.1. DETAIL
+        recommends and records each FDM part''s infill pattern and percentage,
+        wall count and top and bottom layers, with a rationale and the
+        user''s override. ANALYSIS derates the material for them or
+        reports strength not_assessed, the build guide prints them,
+        and the wall check reads the wall count. Owning specs: Spec
+        7 (DETAIL stage) and Spec 20 (005-record-model-extensions) for
+        the record fields, Spec 9 (ANALYSIS stage) and Spec 36 (BOM
+        and release packaging). No FR exists yet; the FRs each spec
+        gains are the acceptance criteria of bhn-mntz.1.'
+      phase: 2
+    acceptance: The acceptance of bhn-mntz.1. A record test where a
+      part's print settings validate, and an analysis test where an
+      infill below the material's coupon basis is derated or not_assessed,
+      never a silent pass.
+  - id: IR-244
+    title: The drawing check asks every arc for an axis location, so
+      a concave in-plane fillet passes only when it is misnamed as
+      a bore, and equal fillets can't share one radius dimension.
+    kind: false-fail
+    sources:
+      - 'test-project tool-issues #76'
+      - test-project brief architect-prompt-tool-issues item 80
+      - 'test-project tool-issues #79'
+      - test-project brief architect-prompt-tool-issues item 83
+    prototype_status: open
+    area: cad-drawings
+    prototype_paths:
+      - skills/cad-drawings/scripts/drawing_intent.py
+      - skills/cad-drawings/scripts/feature_coverage.py
+    disposition: port-fix
+    benchhand_next:
+      action: 'A fillet is fully defined by its radius and its tangent
+        edges, or by a general note for unlisted fillets. One radius
+        dimension covers several equal features, and an arc centre can
+        be located by two plane distances. Owning spec: Spec 35 (Renders
+        and drawings), which has no spec yet. Proposed FR: the drawing
+        check MUST accept a fillet defined by its radius and tangency
+        or by a general note, and one radius dimension for equal features.'
+      phase: 4
+    acceptance: Drawing tests on a synthetic flat part with two equal
+      concave fillets off the part axis, which passes with one radius
+      dimension and a general note, and with both named as fillets.
+  - id: IR-245
+    title: The sweep's default time limit is fixed, so a full sweep
+      of a large record stops before it finishes and doesn't say which
+      limit stopped it.
+    kind: gap
+    sources:
+      - 'test-project tool-issues #77'
+      - test-project brief architect-prompt-tool-issues item 81
+    prototype_status: open
+    area: cad-motion
+    prototype_paths:
+      - skills/cad-motion/scripts/sweep.py
+    disposition: design-input
+    benchhand_next:
+      action: 'A long check runs as a job under a deadline the host owns,
+        with a project override (Spec 27, 010-provider-runtime FR-019,
+        and Spec 19, 004-jobs). The sweep''s default scales with its
+        pose count and grid, it reports its estimated run time when
+        it starts, and a run stopped by a limit names that limit and
+        what it covered. Owning spec: Spec 31 (Checks), which has no
+        spec yet. Proposed FR: a sweep''s default time limit MUST scale
+        with its pose count and grid, and a stopped sweep MUST name
+        the limit that stopped it.'
+      phase: 4
+    acceptance: A sweep test where a larger grid gets a longer default
+      limit, and a sweep stopped by a small limit names the limit and
+      the poses it covered.
+  - id: IR-246
+    title: The bookkeeping agent is described as editing the record,
+      but its rules forbid any record write, so a brief to edit the
+      record is refused.
+    kind: bug
+    sources:
+      - 'test-project tool-issues #80'
+      - test-project brief architect-prompt-tool-issues item 84
+    prototype_status: open
+    area: agents-and-harness
+    prototype_paths:
+      - agents/cad-clerk.md
+    disposition: design-input
+    benchhand_next:
+      action: 'An agent profile states only its role and gets its steps
+        from flow.guide, so its description and its rules come from
+        one source. The bookkeeping role drafts record edits in its
+        work area with an edit list that the lead applies. Owning specs:
+        Spec 17 (008-result-envelope-guidance) FR-031 for the profile
+        body, and Spec 41 (Harness integration), which has no spec yet,
+        for the roles. Proposed FR for Spec 41: the bookkeeping profile
+        MUST describe the draft-and-apply route and MUST NOT claim record
+        writes.'
+      phase: 6
+    acceptance: A profile test where the generated bookkeeping profile
+      names the draft-and-apply route, and claims no record write
+      that its tool access forbids.
+  - id: IR-247
+    title: The print-pose ranking ignores appearance, so support scars
+      land on a face that is visible in use.
+    kind: gap
+    sources:
+      - test-project brief handover
+    prototype_status: open
+    area: cad-model
+    prototype_paths:
+      - skills/cad-model/scripts/cadmodel/orientation.py
+    disposition: design-input
+    also:
+      - contract
+    benchhand_next:
+      action: 'Owner request, 2026-11-28, filed as bhn-mntz.2. The record
+        marks the faces that are visible in use, and the pose ranking
+        counts support contact, bed texture, seams and layer lines on
+        them against a pose. A pose with supports on such a face needs
+        a recorded trade-off with its reason. The release print layout
+        (bhn-b4an.1) uses the approved pose. Owning specs: Spec 7 (DETAIL
+        stage) and Spec 20 (005-record-model-extensions). No FR exists
+        yet; the FRs are the acceptance criteria of bhn-mntz.2.'
+      phase: 4
+    acceptance: The acceptance of bhn-mntz.2. A ranking test on a synthetic
+      part that prefers the pose with no supports on its visible face,
+      and refuses the other unless a recorded trade-off names it.
 bead_dispositions:
   - bead_id: benchhand-0gx
     area: agents-and-harness
@@ -6345,6 +6801,17 @@ bead_dispositions:
     area: agents-and-harness
     disposition: not-applicable
     reason: The prototype's project rename.
+  - bead_id: benchhand-ija8
+    area: agents-and-harness
+    disposition: not-applicable
+    reason: Prototype process work, a rebase of a fix PR so it merged
+      before the archive; the fixes it carried are IR-068, IR-110,
+      IR-127, IR-128 and IR-140.
+  - bead_id: benchhand-intl
+    area: agents-and-harness
+    disposition: not-applicable
+    reason: The prototype's final release before the archive. After
+      it, benchhand-next's reference pin moves (ADR-0015).
   - bead_id: benchhand-j65
     area: agents-and-harness
     disposition: not-applicable
@@ -6354,6 +6821,11 @@ bead_dispositions:
     disposition: not-applicable
     reason: The prototype's complexity baseline; benchhand-next enforces
       its complexity limits with no baseline.
+  - bead_id: benchhand-q73q
+    area: agents-and-harness
+    disposition: not-applicable
+    reason: Prototype process work, a rebase of the printer calibration-state
+      PR so it merged before the archive; its fix is IR-020.
   - bead_id: benchhand-tju7
     area: cad-model
     disposition: already-covered
@@ -7032,7 +7504,7 @@ bead_dispositions:
 ledger_snapshot:
   date: '2026-11-28'
   statuses:
-    benchhand-013: in_progress
+    benchhand-013: closed
     benchhand-02k: open
     benchhand-03vn: open
     benchhand-05q2: open
@@ -7052,6 +7524,7 @@ ledger_snapshot:
     benchhand-1lv: closed
     benchhand-1ps: closed
     benchhand-1tq: closed
+    benchhand-1wx9: open
     benchhand-21r: closed
     benchhand-22a: closed
     benchhand-230: open
@@ -7170,6 +7643,7 @@ ledger_snapshot:
     benchhand-bkc: closed
     benchhand-bpp: closed
     benchhand-bwyc: open
+    benchhand-c3ru: open
     benchhand-c66: closed
     benchhand-c7q: open
     benchhand-c7q.1: open
@@ -7200,7 +7674,7 @@ ledger_snapshot:
     benchhand-c7q.32: open
     benchhand-c7q.33: open
     benchhand-c7q.34: open
-    benchhand-c7q.35: in_progress
+    benchhand-c7q.35: closed
     benchhand-c7q.36: open
     benchhand-c7q.37: open
     benchhand-c7q.38: open
@@ -7287,7 +7761,9 @@ ledger_snapshot:
     benchhand-ig0: closed
     benchhand-igry: open
     benchhand-ii5m: open
+    benchhand-ija8: closed
     benchhand-im7: open
+    benchhand-intl: open
     benchhand-iqy: closed
     benchhand-isy: closed
     benchhand-iu8: closed
@@ -7313,11 +7789,12 @@ ledger_snapshot:
     benchhand-lnif: open
     benchhand-lns: closed
     benchhand-lwc0: open
-    benchhand-mb2: in_progress
+    benchhand-mb2: closed
     benchhand-mfo: closed
     benchhand-miw: closed
     benchhand-miw.1: closed
     benchhand-miw.2: closed
+    benchhand-ml9k: open
     benchhand-nd2: closed
     benchhand-nd8: open
     benchhand-nij0: open
@@ -7341,6 +7818,7 @@ ledger_snapshot:
     benchhand-puz2: open
     benchhand-pyq: closed
     benchhand-q6w2: open
+    benchhand-q73q: closed
     benchhand-q79: closed
     benchhand-qdzv: open
     benchhand-qfbw: closed
@@ -7391,7 +7869,7 @@ ledger_snapshot:
     benchhand-tchj: open
     benchhand-tju7: open
     benchhand-tjy9: open
-    benchhand-tmz: in_progress
+    benchhand-tmz: closed
     benchhand-tn4: closed
     benchhand-tna: open
     benchhand-to6: closed
@@ -7443,7 +7921,7 @@ ledger_snapshot:
     benchhand-vwo.1: in_progress
     benchhand-vwo.10: closed
     benchhand-vwo.11: open
-    benchhand-vwo.12: in_progress
+    benchhand-vwo.12: closed
     benchhand-vwo.13: open
     benchhand-vwo.14: open
     benchhand-vwo.15: open
@@ -7495,12 +7973,12 @@ ledger_snapshot:
     benchhand-yjq.1: open
     benchhand-yjq.10: open
     benchhand-yjq.11: open
-    benchhand-yjq.12: in_progress
-    benchhand-yjq.13: in_progress
-    benchhand-yjq.14: in_progress
-    benchhand-yjq.15: in_progress
+    benchhand-yjq.12: closed
+    benchhand-yjq.13: closed
+    benchhand-yjq.14: closed
+    benchhand-yjq.15: closed
     benchhand-yjq.16: open
-    benchhand-yjq.17: in_progress
+    benchhand-yjq.17: closed
     benchhand-yjq.18: open
     benchhand-yjq.19: open
     benchhand-yjq.2: open
@@ -7512,6 +7990,7 @@ ledger_snapshot:
     benchhand-yjq.8: closed
     benchhand-yjq.9: closed
     benchhand-z0em: open
+    benchhand-z51r: open
     benchhand-zac: closed
     benchhand-zcai: open
     benchhand-zdcb: open
@@ -7564,7 +8043,7 @@ ledger_snapshot:
     '44': 9f6413b1b74c823e
     '45': 7e97630758c2bd45
     '46': c9006b3f30c3e2ec
-    '47': a4fe4d46c0db7aa4
+    '47': 914a23e2980bf6a4
     '48': 5b52f6f5b2686ce1
     '49': 98dea893f45b8715
     '50': ecf5ca7ea55a63ee
@@ -7572,13 +8051,32 @@ ledger_snapshot:
     '52': 1bc13ad9d790993a
     '53': 5db6886dd320ea89
     '54': 67189f900d30acda
-    '55': fa7ca96bc142cabe
+    '55': 5036577aeb1ea727
     '56': 7752162dd000fe68
     '57': 2f96142b9d9eae7b
     '58': 6e089fb2a020cd22
     '59': a1a1a80a7f7729a2
     '60': 90ea5f25179c3ea3
     '61': 8979044f483c688d
+    '62': ce6567979050e9f3
+    '63': c96bef7932bce3f5
+    '64': 2ce9b499b3e7c18c
+    '65': 09aa4aff5c7df47f
+    '66': cefdc32186e78490
+    '67': 62979061cb52d713
+    '68': 867ae778c2272832
+    '69': 8f9639b04a17b801
+    '70': 1a8a677c11779852
+    '71': 29a36b9863dcdba6
+    '72': acae5736bb9bd8e8
+    '73': d0b22ffcf4c06982
+    '74': 97b111bb6d0b40a7
+    '75': 090732536862a5e5
+    '76': dacdbbda46232be1
+    '77': 070f4858a159dc37
+    '78': 22a58f6098f2b62a
+    '79': ea067166702cd06c
+    '80': 105f0d4a74e3855b
   brief_item_hashes:
     '1': 85ab58ad3a129ae0
     '2': 8929cbcc5a79594b
@@ -7646,37 +8144,55 @@ ledger_snapshot:
     '63': 13adeabbd8b2184a
     '64': 08f758c42a57135f
     '65': 6bb3e4e1a53946fe
+    '66': fe12bfc1908aea8f
+    '67': 2e4676718e3385e4
+    '68': 7077d496612d3b9e
+    '69': 0868a60020d07805
+    '70': 897f9e46b5bf686c
+    '71': 58f006211ff8481c
+    '72': 782ef0ef9d1887a5
+    '73': ded207cde1540799
+    '74': 3f79007c9b7ac9a4
+    '75': 779b8006dfd0cdcb
+    '76': 4c4a8f34b2e3f94b
+    '77': 6086382be18aaee3
+    '78': 0cbf5e1c68f58882
+    '79': 24d7a53ea4622957
+    '80': 7548dc6afbec312a
+    '81': c60b8e969838505e
+    '82': 832f5db9a04d1925
+    '83': f44311e9bc3ded37
+    '84': 5f8f7c8516883ffc
   source_hashes:
     491bfb5bab3cef04:
-      file: 47831bb55efed724
+      file: 69128fd05e400fc2
       sections:
         2d38105e0f144929: 8c2800aae86778ed
     717597151d3921fa:
-      file: ae95cb013222d81d
+      file: e08cd5ecc41ca584
       sections:
-        b01f5ab2105d2f8b: 34ab9baef8570cce
+        b01f5ab2105d2f8b: a6aaa3bf3dd66662
         2aeb470c7c72adb4: 5e159a0285d9613f
         f5c9ea05581bca7c: 413a3ae11bc62b21
         4b3e4ec0958490f2: 8352d648d6ccab5c
     47e503a0721170af:
-      file: a23552e28675f38b
+      file: 06a9c33772b01735
       sections:
-        2fe5ecfeb0410b2f: 58246316ca3c3b52
-        6660fec393bad29e: fd03a4530fcf8d9f
-        d9103b0255644f10: e47c9b707a5a947a
-        0ccf741737805bec: 3a95b6583a7eb5db
-        7890bd52fdf62849: 0ea25259e30ca108
-        e1dfe9fa3bad2b64: 540988e6e43c2f0d
-        7854bb89cf89dec7: be0f387551ae7fc2
-        3b8db5509a42fe47: d0f9e1571fc06e4b
-        261497006c69c3fc: 0f93319e7651bcdc
+        2fe5ecfeb0410b2f: 8132a827a100bac1
+        6660fec393bad29e: 48eab4ca220df1a8
+        b43baf01988fb065: bd08de77d54647e1
+        7890bd52fdf62849: 118b4fb878b30544
+        bc00ae5eae2dd972: d30a2473b7f97e87
+        acc88b810a8c5df9: 3dc67d81f8458801
+        3b8db5509a42fe47: 502856b0b2e28faa
+        261497006c69c3fc: c1c566f991c2f3d8
         0d58056b0a3aa947: f5acb18a7711718e
-        600b481b3305f29d: d8c446f88042fc3f
+        600b481b3305f29d: 78abeecad03ac067
         4f8831f00fa3609c: 28f80d761e1a5e3d
         657506efc98e5932: a3139cda235bfdae
         a401ae8736b5d220: 70198f8965c2d56b
         27307d5fa0d2dbc7: 3ee57f425aafc0de
-        575f3b75f996de4a: 7d5c97030e31be73
+        575f3b75f996de4a: e74d54a06dc03f8b
     8b4839bd3a86ef53:
       file: a55046497140df49
       sections:
@@ -7752,8 +8268,24 @@ ledger_snapshot:
         3ea5c14f4084f482: ae49603cbe965b6c
         ee78d1f9342eaa22: 35912cf137a4e09e
         5d5f502a9209daf6: 61acfc6bb41ceac4
+    0c857c98e27d6ab1:
+      file: ff9182d5b0b985a3
+      sections:
+        b3338c6bdc8bda2f: 9d44b98693692c7b
+        5cf75de57f8bea88: 0c44f8f5d613b554
+        6c46d08114afdd97: 443d2814715b2c96
+        1176a9b6c54eb1a2: cc77fefdda3c58af
+        393dd58c37020f4d: f3359c8dcd04a3ce
+        5d5f502a9209daf6: 439c80615da31d97
+    7cea4b56a97164fb:
+      file: 06b8167dc744b82d
+      sections:
+        cdcbe931b711d621: 562d60820fdae01c
+        1c2feffb401d929d: fba2973a687ad45f
+        6f3291ad609323fd: 4da936597304ff6a
+        5d5f502a9209daf6: 3de684b33df51ac5
     241cc40e355ef52c:
-      file: 9fdc913466678ded
+      file: 4e57b9ee4b127002
       sections:
         1553038d1ebfaf9b: ca78f6422c8c604f
         8776f7af3e864ed5: ed92172bd73a491b
@@ -7761,52 +8293,219 @@ ledger_snapshot:
         0b85f843f2b74ec3: a209c9bfe30c437d
         7193ba0543fb8af8: 3ff4334389633eb1
         b815c01cd6fd92c6: 1048720894bd9224
-        8e445a9bc43c8b04: 7b41c60baa7efc6b
-        ca8c9a5d8bc3bcbc: 4665241811ddaf9b
-        a80b536db6f0597b: 90a369bba74feaee
-        3493aaf3128b9a69: 9e1e56414a183d1e
-        13d0ab15a6a8f898: 5b3b015647729a89
-        58f284b1f2f9ce3e: 6de55825d609fc6e
-        e69053fdfe5647a5: 774d065e356b52e4
-        42fa8122e5eb219b: 56941296f0512aa1
-        cc0e8d33ac911816: ee706af6f7f5ade9
-        2cea22e6b8aeb371: 85943ba4e9b911af
-        ab333476ed8958a9: ab459ce644edac37
-        970f9891e29e27b4: da3838982d4dcf1f
-        c1f6401cba5d5747: f6221cb2d61af848
-        9300a1622cbfbc6e: 931971ff7570b034
-        77ccea80a9a718d2: 2e2148286c78e8f3
-        80e0130bff014aee: 305978db753ac6d8
-        56b61b8fdc4e7494: 2d206360f979d819
-        19a5453fbb659cde: 09ddc197fecef3f7
-        462837667c96fe7d: 250f411bb11fe349
-        d807947275921b40: e32f98cb4509f6bd
-        57ee4b20830d2f19: e68620d116fa4101
-        895581a973cb3ccc: 91f8054e7199b4b7
-        e8731a6c2cbb3ad6: 4060ec9bd6fd453a
-        8548b12f37265244: 1c4b5ec3f22cdc3f
-        4c8a4bc6e3b7a17d: 13c9560a15983dd2
-        12eab62810d02bf1: 599fd55621dea350
-        87964ebbe264ae2c: 9933b6068f8e4dc0
-        a38a4874514b18fa: 9730928d1eed8af0
-        d1ebf9f85f4166e3: 31adabcc6568318c
-        4f65d7f23a1415a4: 1b37daaad2cb5b73
-        62dc778af8512439: bcd2564bfb77b77d
-        28a50ef59337acd3: 903dde02a7fbc13c
-        adf706d64c379c7c: a9a55871a4d81e14
-        5564d4169572ef10: 49163f8ee1e3c202
-        e4bbfa1121da919c: 79ac488ef6546126
-        7c6c76e6e4c15908: c7055b6468a2cc93
-        6142e86b00690ab5: 92dc4be2ee9ffd03
-        006231e3b5cab33d: 15111188057880fd
-        cce0e9cb9af99d7f: d6b1eb1ec285e033
-        fc817376224d0f03: 5a6de7c96c80284c
-        189f7072f25d63e9: 5a32f17a734a9880
-        83b1e79669bcba27: 655718e6910042af
-        f5649d95534f6485: 282b991da4348359
-        91985f96dfef721f: 155f5bcb1de11a88
-        cd2065f5f32858d7: 6ea8a0291d33fc47
-        12ee92bbc330a4e6: f7efabce5d9f872d
+        8e445a9bc43c8b04: b08c065f02f726cb
+        ca8c9a5d8bc3bcbc: c1b12c81a15cb29f
+        a80b536db6f0597b: 6698a6bbc7626df7
+        3493aaf3128b9a69: 842a4e58cd6d8274
+        13d0ab15a6a8f898: 51f05cec5fc41c64
+        58f284b1f2f9ce3e: 38fbd0625a563662
+        e69053fdfe5647a5: 47feb843ae5351b7
+        42fa8122e5eb219b: 82d0be7255800475
+        cc0e8d33ac911816: 696c5500487a8c22
+        2cea22e6b8aeb371: fd0ce6f9dd05488d
+        ab333476ed8958a9: e8b1dffbde495652
+        970f9891e29e27b4: 05fcaf53b3cf9518
+        c1f6401cba5d5747: eb23d927423d95ee
+        9300a1622cbfbc6e: f5fa3408c75a5ce0
+        77ccea80a9a718d2: a12637b0eec60c15
+        80e0130bff014aee: 383e3a69763b6522
+        56b61b8fdc4e7494: 0be5fc1da76318d0
+        19a5453fbb659cde: 80d0de4da7c6db83
+        462837667c96fe7d: e5be8b7963b4d226
+        d807947275921b40: 5f7036c36cad8dd7
+        57ee4b20830d2f19: 7d54b6aa5371f1be
+        895581a973cb3ccc: 6fb781463ee21f68
+        e8731a6c2cbb3ad6: 9e00fae9e652298b
+        8548b12f37265244: 74775faa7d89247b
+        4c8a4bc6e3b7a17d: 898579fec3feaa42
+        12eab62810d02bf1: cb823b3a3b8ffea9
+        87964ebbe264ae2c: 97b3ad432f540eae
+        a38a4874514b18fa: dcd12464a03bc288
+        d1ebf9f85f4166e3: cf364e385ede8134
+        4f65d7f23a1415a4: 45833143c05c7a89
+        62dc778af8512439: 7de24b0016cab709
+        28a50ef59337acd3: 9a0cbc068dafe68c
+        adf706d64c379c7c: 0dd5a552db28fabc
+        5564d4169572ef10: 197f361111324165
+        e4bbfa1121da919c: a6e9ad47caaa0338
+        7c6c76e6e4c15908: 3ceb05ff83051fb6
+        6142e86b00690ab5: 2580806a49afa4af
+        006231e3b5cab33d: 7d64a35cb4c8c72a
+        cce0e9cb9af99d7f: caf57bd529d4cb01
+        fc817376224d0f03: 975180d1a2288337
+        189f7072f25d63e9: 93b5d7ed5bf92a5c
+        83b1e79669bcba27: 4e6e7e1d277e7895
+        f5649d95534f6485: 65e0ea84d86eb01f
+        91985f96dfef721f: 289461e56fd3d40a
+        cd2065f5f32858d7: cb0fbf19c813d04d
+        12ee92bbc330a4e6: 2a21ace705cef098
+    f472460ee4873d91:
+      file: 22f45f54f79b7b97
+      sections:
+        0deece5d70b3802d: 2fcce72def6e67a8
+        8776f7af3e864ed5: 9276ec187f2e312b
+        2b705c6f2f12beaf: 9ec4444e2bee3bf0
+        0b85f843f2b74ec3: a209c9bfe30c437d
+        7193ba0543fb8af8: 3ff4334389633eb1
+        b815c01cd6fd92c6: 1048720894bd9224
+        8e445a9bc43c8b04: b08c065f02f726cb
+        ca8c9a5d8bc3bcbc: c1b12c81a15cb29f
+        a80b536db6f0597b: 6698a6bbc7626df7
+        3493aaf3128b9a69: 842a4e58cd6d8274
+        13d0ab15a6a8f898: 51f05cec5fc41c64
+        58f284b1f2f9ce3e: 38fbd0625a563662
+        e69053fdfe5647a5: 47feb843ae5351b7
+        42fa8122e5eb219b: 82d0be7255800475
+        cc0e8d33ac911816: 696c5500487a8c22
+        2cea22e6b8aeb371: fd0ce6f9dd05488d
+        ab333476ed8958a9: e8b1dffbde495652
+        970f9891e29e27b4: 05fcaf53b3cf9518
+        c1f6401cba5d5747: eb23d927423d95ee
+        9300a1622cbfbc6e: f5fa3408c75a5ce0
+        77ccea80a9a718d2: a12637b0eec60c15
+        80e0130bff014aee: 383e3a69763b6522
+        56b61b8fdc4e7494: 0be5fc1da76318d0
+        19a5453fbb659cde: 80d0de4da7c6db83
+        462837667c96fe7d: e5be8b7963b4d226
+        d807947275921b40: 07cb73c1a28ca73d
+        57ee4b20830d2f19: 4645ab24ff08f72d
+        895581a973cb3ccc: 6fb781463ee21f68
+        e8731a6c2cbb3ad6: 9e00fae9e652298b
+        8548b12f37265244: 74775faa7d89247b
+        4c8a4bc6e3b7a17d: 898579fec3feaa42
+        12eab62810d02bf1: cb823b3a3b8ffea9
+        87964ebbe264ae2c: 97b3ad432f540eae
+        a38a4874514b18fa: dcd12464a03bc288
+        d1ebf9f85f4166e3: cf364e385ede8134
+        4f65d7f23a1415a4: 45833143c05c7a89
+        62dc778af8512439: 7de24b0016cab709
+        28a50ef59337acd3: 9a0cbc068dafe68c
+        adf706d64c379c7c: 0dd5a552db28fabc
+        5564d4169572ef10: 197f361111324165
+        e4bbfa1121da919c: a6e9ad47caaa0338
+        7c6c76e6e4c15908: 3ceb05ff83051fb6
+        6142e86b00690ab5: 2580806a49afa4af
+        006231e3b5cab33d: 7d64a35cb4c8c72a
+        cce0e9cb9af99d7f: caf57bd529d4cb01
+        fc817376224d0f03: 975180d1a2288337
+        189f7072f25d63e9: 93b5d7ed5bf92a5c
+        83b1e79669bcba27: 4e6e7e1d277e7895
+        f5649d95534f6485: 65e0ea84d86eb01f
+        91985f96dfef721f: 289461e56fd3d40a
+        cd2065f5f32858d7: cb0fbf19c813d04d
+        12ee92bbc330a4e6: 2a21ace705cef098
+    e055536cb4e64a71:
+      file: 991a530d7732fe0c
+      sections:
+        445a0a52ab1b0190: 5f5cad92753e75ab
+        8776f7af3e864ed5: 36ebd6e9bd4fef5f
+        2b705c6f2f12beaf: c731c55fdbd99ad7
+        0b85f843f2b74ec3: 726a5eb6fefad72b
+        7193ba0543fb8af8: 3ff4334389633eb1
+        b815c01cd6fd92c6: 1048720894bd9224
+        8e445a9bc43c8b04: b08c065f02f726cb
+        f17c1a0cc89679c0: 9bff68e5d9de8a3e
+        7c7f68b9e9227ead: 3ce9c436ff59ec5c
+        41c35e3ae12fc8b6: cfa559e9895be7a2
+        ba81b1e79c9d959c: 9db8b8417123a813
+        58f284b1f2f9ce3e: 38fbd0625a563662
+        e69053fdfe5647a5: 47feb843ae5351b7
+        42fa8122e5eb219b: f2aa98007a43b9c0
+        cc0e8d33ac911816: 89df97c0f9979234
+        2cea22e6b8aeb371: fd0ce6f9dd05488d
+        ab333476ed8958a9: e8b1dffbde495652
+        970f9891e29e27b4: eee7c475f5cc1ad7
+        1b4a9122fa700a17: 4835f6ed180d2d66
+        85311e0d6eb13a42: c48db540b4a0f839
+        77ccea80a9a718d2: a12637b0eec60c15
+        80e0130bff014aee: 383e3a69763b6522
+        56b61b8fdc4e7494: 0be5fc1da76318d0
+        19a5453fbb659cde: 80d0de4da7c6db83
+        462837667c96fe7d: 67c86faa9b2d6635
+        8f30fea9f73f6a9c: 05d96191d408b22d
+        a7cbff5c86164f5e: 5f8a267df726d0eb
+        895581a973cb3ccc: 6fb781463ee21f68
+        e8731a6c2cbb3ad6: 9e00fae9e652298b
+        8548b12f37265244: 8e7c1ffd9a9d15ef
+        4c8a4bc6e3b7a17d: 898579fec3feaa42
+        12eab62810d02bf1: cb823b3a3b8ffea9
+        5320527c76eeaffd: 561a6ff0c32c15c8
+        e5acdc40a10a4882: a88b2ae01250e68b
+        77162dd228dc3725: ef320353ed7f8d2d
+        a304522327814c24: 51af7d7127c69c23
+        62dc778af8512439: 7de24b0016cab709
+        28a50ef59337acd3: bbfc788175e70b1f
+        adf706d64c379c7c: 0dd5a552db28fabc
+        5564d4169572ef10: 197f361111324165
+        e4bbfa1121da919c: a6e9ad47caaa0338
+        7c6c76e6e4c15908: 3ceb05ff83051fb6
+        6142e86b00690ab5: 2580806a49afa4af
+        006231e3b5cab33d: 7d64a35cb4c8c72a
+        cce0e9cb9af99d7f: caf57bd529d4cb01
+        fc817376224d0f03: b6ea789f8ff292f4
+        189f7072f25d63e9: 93b5d7ed5bf92a5c
+        83b1e79669bcba27: 4e6e7e1d277e7895
+        f5649d95534f6485: 65e0ea84d86eb01f
+        91985f96dfef721f: 289461e56fd3d40a
+        cd2065f5f32858d7: cb0fbf19c813d04d
+        b66f96ba2648c92d: 06c2beee43a40912
+        12ee92bbc330a4e6: 2a21ace705cef098
+    b9870795da2543c4:
+      file: c6050e9cdb82e3da
+      sections:
+        38147e446fd82686: 7e6461f8d60147ef
+        8776f7af3e864ed5: be2577f09953ba52
+        2b705c6f2f12beaf: c731c55fdbd99ad7
+        0b85f843f2b74ec3: 726a5eb6fefad72b
+        7193ba0543fb8af8: 3ff4334389633eb1
+        b815c01cd6fd92c6: 1048720894bd9224
+        8e445a9bc43c8b04: b08c065f02f726cb
+        f17c1a0cc89679c0: 9bff68e5d9de8a3e
+        7c7f68b9e9227ead: 3ce9c436ff59ec5c
+        41c35e3ae12fc8b6: cfa559e9895be7a2
+        ba81b1e79c9d959c: 9db8b8417123a813
+        58f284b1f2f9ce3e: 38fbd0625a563662
+        e69053fdfe5647a5: 47feb843ae5351b7
+        42fa8122e5eb219b: f2aa98007a43b9c0
+        cc0e8d33ac911816: 89df97c0f9979234
+        2cea22e6b8aeb371: fd0ce6f9dd05488d
+        ab333476ed8958a9: e8b1dffbde495652
+        970f9891e29e27b4: eee7c475f5cc1ad7
+        1b4a9122fa700a17: 4835f6ed180d2d66
+        85311e0d6eb13a42: c48db540b4a0f839
+        77ccea80a9a718d2: a12637b0eec60c15
+        80e0130bff014aee: 383e3a69763b6522
+        56b61b8fdc4e7494: 0be5fc1da76318d0
+        19a5453fbb659cde: 80d0de4da7c6db83
+        462837667c96fe7d: 67c86faa9b2d6635
+        8f30fea9f73f6a9c: 05d96191d408b22d
+        a7cbff5c86164f5e: 5f8a267df726d0eb
+        895581a973cb3ccc: 6fb781463ee21f68
+        e8731a6c2cbb3ad6: 9e00fae9e652298b
+        8548b12f37265244: 8e7c1ffd9a9d15ef
+        4c8a4bc6e3b7a17d: 898579fec3feaa42
+        12eab62810d02bf1: cb823b3a3b8ffea9
+        5320527c76eeaffd: 561a6ff0c32c15c8
+        e5acdc40a10a4882: a88b2ae01250e68b
+        77162dd228dc3725: ef320353ed7f8d2d
+        a304522327814c24: 51af7d7127c69c23
+        62dc778af8512439: 7de24b0016cab709
+        28a50ef59337acd3: bbfc788175e70b1f
+        adf706d64c379c7c: 0dd5a552db28fabc
+        5564d4169572ef10: 197f361111324165
+        e4bbfa1121da919c: a6e9ad47caaa0338
+        7c6c76e6e4c15908: 3ceb05ff83051fb6
+        6142e86b00690ab5: 2580806a49afa4af
+        006231e3b5cab33d: 7d64a35cb4c8c72a
+        cce0e9cb9af99d7f: caf57bd529d4cb01
+        fc817376224d0f03: b6ea789f8ff292f4
+        189f7072f25d63e9: 93b5d7ed5bf92a5c
+        83b1e79669bcba27: 4e6e7e1d277e7895
+        f5649d95534f6485: 65e0ea84d86eb01f
+        91985f96dfef721f: 289461e56fd3d40a
+        cd2065f5f32858d7: cb0fbf19c813d04d
+        b66f96ba2648c92d: 06c2beee43a40912
+        12ee92bbc330a4e6: 2a21ace705cef098
     c3f86837849f5a74:
       file: 19df77f1e0edd8f4
       sections:
@@ -7871,6 +8570,36 @@ ledger_snapshot:
         785dad717bf74b99: c5837fd0de5efcbb
         cbbc451904b86d99: ab711576a7fa7a44
         1e83d90adcfdc440: 11a84f14af904e30
+    0261911b4ec07222:
+      file: 220e3eb06c315a84
+      sections:
+        879952a3fc786006: 0a1b1aa7766c2058
+        92157a958f15d534: b8de5d5eed3ebd97
+        8e5985b6415f40b3: 16c4039053b4595e
+        ebbfed099966a3b7: d57dd3a1904697e4
+        25b87edbacfbe26f: df4018a2e6a354df
+        785dad717bf74b99: 7020923c54e6fed1
+        cbbc451904b86d99: eab070945322da51
+        1e83d90adcfdc440: bdab3d5336e02829
+    9af1efb12cda5aab:
+      file: 087975f55e46480a
+      sections:
+        2fe5ecfeb0410b2f: e4d6b0d44ddf0508
+        6660fec393bad29e: 74ea155934a2a364
+        d9103b0255644f10: e47c9b707a5a947a
+        0ccf741737805bec: 3a95b6583a7eb5db
+        7890bd52fdf62849: 0ea25259e30ca108
+        e1dfe9fa3bad2b64: 540988e6e43c2f0d
+        7854bb89cf89dec7: 7f4441fb11171cb0
+        3b8db5509a42fe47: 6a3b0a3f1952eacb
+        261497006c69c3fc: c1c566f991c2f3d8
+        0d58056b0a3aa947: f5acb18a7711718e
+        600b481b3305f29d: 1ff5700dd6933691
+        4f8831f00fa3609c: 28f80d761e1a5e3d
+        657506efc98e5932: a3139cda235bfdae
+        a401ae8736b5d220: 70198f8965c2d56b
+        27307d5fa0d2dbc7: 3ee57f425aafc0de
+        575f3b75f996de4a: 17ab71f3ad3c936c
     40748ccf073cc24d:
       file: b3f697abe3095708
       sections:
@@ -8526,9 +9255,9 @@ ledger_snapshot:
         cbbc451904b86d99: 207aef7da07d62d3
         1e83d90adcfdc440: d37121c97188ca8c
     6ca94da5e3444a50:
-      file: 220e3eb06c315a84
+      file: 00d73e3feafc0661
       sections:
-        879952a3fc786006: 0a1b1aa7766c2058
+        879952a3fc786006: cdb16923ad14548f
         92157a958f15d534: b8de5d5eed3ebd97
         8e5985b6415f40b3: 16c4039053b4595e
         ebbfed099966a3b7: d57dd3a1904697e4
@@ -8547,25 +9276,102 @@ ledger_snapshot:
         785dad717bf74b99: 388e523a1d172643
         cbbc451904b86d99: 2f8cc77f9bdb9897
         1e83d90adcfdc440: 9890b88f43d20833
+    37c3baa19f6587ae:
+      file: cb3f4a6b8c81c811
+      sections:
+        879952a3fc786006: 0a1b1aa7766c2058
+        a3212753938049db: 76d711922c5c0ba8
+        8e5985b6415f40b3: cfae941269a51251
+        ebbfed099966a3b7: cd5527881ff77f19
+        25b87edbacfbe26f: 69e1d1a83ef3eedc
+        785dad717bf74b99: acc89346c9815a30
+        cbbc451904b86d99: 70aa65314980bb91
+        1e83d90adcfdc440: c37137ac3abb80d9
+    016690c4db08ec4e:
+      file: e2d6595ad345fca9
+      sections:
+        879952a3fc786006: 0a1b1aa7766c2058
+        f0b4327d84ea0db2: ccbc9c2379e8edc0
+        8e5985b6415f40b3: 81f67d52444d77cf
+        ebbfed099966a3b7: 7d66cd53e3fd2779
+        25b87edbacfbe26f: 100113dd94309644
+        785dad717bf74b99: 1daff5b14745ff22
+        cbbc451904b86d99: bd824a7e6a91934f
+        1e83d90adcfdc440: d60880ac9fcb1267
+    ed2636d23d541e14:
+      file: 9ece9ce653ffb231
+      sections:
+        879952a3fc786006: 0a1b1aa7766c2058
+        5bda7517ed60d60a: 7f3b48563aaedb89
+        8e5985b6415f40b3: 28570c3a95ea5b8d
+        ebbfed099966a3b7: 86c45182bf5609e8
+        25b87edbacfbe26f: ce8d38cb1e5bf766
+        785dad717bf74b99: 3be4d50e433a4425
+        cbbc451904b86d99: 50abf343231001d0
+        1e83d90adcfdc440: 56e04dcc9273efeb
+    1415f5ee6cdc0c21:
+      file: b4a83f64606b6949
+      sections:
+        879952a3fc786006: 0a1b1aa7766c2058
+        33d643241b9ff37a: aa95347d464a2df4
+        8e5985b6415f40b3: 1ff9bf5a151c99f7
+        ebbfed099966a3b7: 1c2e1ff20ca97841
+        25b87edbacfbe26f: dd73e57c4f020049
+        785dad717bf74b99: e9d5770aed1ce99d
+        cbbc451904b86d99: 14f2f0147175d506
+        1e83d90adcfdc440: f78c01332596e7c5
+    bd68c888ba2b87df:
+      file: 239fd90e773d49cf
+      sections:
+        879952a3fc786006: 0a1b1aa7766c2058
+        9bca78be03967922: 775d47c0f403f153
+        8e5985b6415f40b3: 892c3b0bcccbc710
+        ebbfed099966a3b7: 3d80e64d7f8fc136
+        25b87edbacfbe26f: 92e11eea655cb795
+        785dad717bf74b99: 9babc302f95a259a
+        cbbc451904b86d99: 0a3f18925c29be55
+        1e83d90adcfdc440: 87510d90c56a7840
+    ad7b2e1e20f20e8d:
+      file: 777e07071acedd45
+      sections:
+        879952a3fc786006: 0a1b1aa7766c2058
+        35b2c704130fda1b: bae18d107b7bcccb
+        8e5985b6415f40b3: 3f5526ec0bdcedc1
+        ebbfed099966a3b7: 7f431ac13072d750
+        25b87edbacfbe26f: 53cb64d433e76840
+        785dad717bf74b99: 95517c06ba772a56
+        cbbc451904b86d99: 8f55f5891f8ccde6
+        1e83d90adcfdc440: 6ce759cbd8da6abe
+    4c882d90379e12f8:
+      file: 1d343d30e9d8a46f
+      sections:
+        879952a3fc786006: 0a1b1aa7766c2058
+        84ef216bd263991c: 924a34d56348c243
+        8e5985b6415f40b3: 9acd88ae7e810d20
+        ebbfed099966a3b7: c3b3e00933ed0135
+        25b87edbacfbe26f: b919881e3d348fff
+        785dad717bf74b99: 4ed60cc88cbcb636
+        cbbc451904b86d99: 59f340cbef6c64c2
+        1e83d90adcfdc440: 502fcd1fb23d2431
     cfe904059dc49039:
-      file: 83ed6d409bcf1cd0
+      file: 016a26d88a8c2cac
       sections:
         879952a3fc786006: 99d7a14a8d057a0c
-        6519cc36ed059ccc: 65bfe85f84b9b4e8
+        6519cc36ed059ccc: a3ac6152b7004dd4
     4d54848d5fa4f52a:
-      file: 78f255f9beed8486
+      file: c8ef40ed0dd5f354
       sections:
-        466dc43159c2cae1: 0cd57648764b9547
+        466dc43159c2cae1: 30d1025cfd5ecf3d
         d0b4b9bcf4e00e19: 559409f5ecfeef41
         a5a03f57fd7c7bbf: 17b4a2d62f61b736
-        dc52cd30ac82c801: 27a20488a7b98176
+        dc52cd30ac82c801: 954636bfd925221a
         d13955b4d7b7b585: 83209c5a2b75d0e2
-        4b6f241f46043115: 5598eea8d82bee14
+        4b6f241f46043115: d214c6d13aaf399e
         0421af309c3673a4: dff51589d363db58
         ce1b375a8597311e: d91776b00d6d5236
         627e6a5abd6d81f2: 8a32ab6d6ea213e7
         926667db31df5cef: 1b9337ef369c5e0b
-        f0b7a1b1b98450c9: 2dc30fe6d10e7880
+        f0b7a1b1b98450c9: 01c187482b55f9ae
         20d3348abd0c74a3: 64846f4d71e51f28
         af89bd151ea98a7e: 22c199f92410b7cc
         84bee9584f53a9f7: 1da2a240782739c1

@@ -23,6 +23,9 @@ issues:
     - id: IR-214
       block: AP-1
       test: test_a_retitled_decision_renames_its_file_and_rewrites_every_link_and_a_rewritten_superseding_one_stays_readable
+    - id: IR-240
+      block: AP-1
+      test: test_a_new_decision_takes_the_number_after_the_highest_and_a_rewrite_keeps_its_number
   defers:
     - id: IR-061
       to: gate-policy
@@ -44,7 +47,7 @@ blocks:
   - id: AP-1
     title: The decision writer
     size: M
-    requirements: [REQ-1, REQ-2, REQ-3, REQ-4, REQ-21]
+    requirements: [REQ-1, REQ-2, REQ-3, REQ-4, REQ-21, REQ-22]
     depends_on: [AP-9]
   - id: AP-2
     title: Decisions for undeclared transitions
@@ -123,6 +126,7 @@ The prototype's agent writes decision files by hand, and a later change to somet
 - **REQ-19.** A gate decision persists what it is bound to. A decision states the transition it approves (RULE-35), and an edge has its own `from` and `to` (`contracts/flow/flow.tsp:115-119`), while `gate_decision` stores only the gate and one stage (`contracts/record/decision.tsp:59-79`). `gate_decision` gains `transition`, the `from` and `to` stages of the declared edge, and `evidence_sha256`, the assessment's canonical digest at the decision, the digest a freeze anchors (`contracts/record/product.tsp:325-330`). Both are optional in the contract, so a migrated record stays valid, and the writer always fills them: a minor bump (`docs/contract/versioning.md:86`). Source: owner, 2026-11-28.
 - **REQ-20.** `GateDecisionRequest` becomes the request of `flow.transition`, `{to?, version?, decision?, approval?}`: `to` names the stage, `version` the built version, `decision` a `void`, and `approval` the human channel, who and their words. Source: `docs/contract/flow.md:62`.
 - **REQ-21.** The decision writer updates an existing decision. A retitle renames its file and rewrites every link to the old name in the record and the index. A status change, such as `superseded` with its `superseded_by` list, goes through the same call, and rewriting a superseding decision keeps the superseded one valid. Source: IR-214.
+- **REQ-22.** The decision writer numbers a new decision after the highest, and its documentation states that rule. A rewrite goes through REQ-21's update, so it keeps its number and every citation of it. Source: IR-240.
 
 ## Interfaces
 
@@ -146,6 +150,7 @@ The prototype's agent writes decision files by hand, and a later change to somet
 | IR-081 | port-fix | AP-2 | `test_a_decision_for_an_undeclared_backward_gate_is_refused_when_written_and_a_finding_in_the_record` |
 | IR-084 | already-covered | AP-3 | `test_a_design_decision_records_two_chosen_options_and_a_carry_forward_disposition` |
 | IR-214 | port-fix | AP-1 | `test_a_retitled_decision_renames_its_file_and_rewrites_every_link_and_a_rewritten_superseding_one_stays_readable` |
+| IR-240 | port-fix | AP-1 | `test_a_new_decision_takes_the_number_after_the_highest_and_a_rewrite_keeps_its_number` |
 
 IR-084 is the plan's `c7q.3` (`docs/design-plan.md:565`).
 
@@ -203,6 +208,8 @@ Size M. No dependencies.
 Request tests for REQ-2: `form`, a blank quote, and a `void` without its provisional are each refused. An interval-acceptance test for REQ-4: the engine cites the accepting decision on the decided version, and not one on an earlier version.
 
 The IR-214 test in the table above covers REQ-21. A retitle renames the file, rewrites every link and regenerates the index. A status change to superseded writes `superseded_by`, and a superseding decision rewritten in place leaves every decision readable.
+
+The IR-240 test covers REQ-22. The next new decision takes the number after the highest, and a rewrite through the update call keeps its number.
 
 ### AP-2: Decisions for undeclared transitions
 

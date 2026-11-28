@@ -278,7 +278,7 @@ The port of prototype PRs #331 to #341 is the first Phase 2 work (`docs/phases/p
 
 ## Phase 2 register entries no spec closes
 
-71 of the 86 Phase 2 entries of the issue register. "Deferred to" names the capability that a spec has handed the entry to.
+75 of the 91 Phase 2 entries of the issue register. "Deferred to" names the capability that a spec has handed the entry to.
 
 | Entry | Disposition | Deferred to | Title |
 |---|---|---|---|
@@ -353,3 +353,7 @@ The port of prototype PRs #331 to #341 is the first Phase 2 work (`docs/phases/p
 | IR-190 | port-fix | none | Scratch delivery copies and renames by path name, so a linked parts folder can redirect publication outside the record. |
 | IR-202 | port-fix | none | A killed build leaves its staging folder behind for good, and while it is there the store's garbage collection refuses to run. |
 | IR-227 | contract | none | The only assembly a build writes is the check scene, with context equipment, fitting tools and every variant in it, so there is no product export. |
+| IR-237 | contract | none | A printed tool's access envelope must cite a byte-exact copy of the tool's built STEP with its digest, and no tool makes that copy. |
+| IR-241 | already-covered | none | A standalone form check writes its result outside the record, so an approved waiver of one of its findings has no check bundle to bind to. |
+| IR-242 | contract | none | A tool envelope is placed in the operated part's frame, which nothing documents, so an envelope modelled in assembly coordinates lands offset and reports a false collision. |
+| IR-243 | contract | none | A printed part has no record of its slicer settings, so the strength the design relies on is tied to no recorded setting and the build guide can't list them. |
