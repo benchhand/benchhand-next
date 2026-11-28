@@ -66,6 +66,7 @@ The plan step applied this spec's items from the cross-spec ledger. Each line na
 - [005-M1] Spec 011 owns the descriptor contract. This spec declares its own tools' descriptors in Phase 3, as spec 005 does for its tools. (FR-028)
 - [003-M7] How the ledger cites a carried check, whether a gate reads staged results, whether a changed checker makes a carried check stale, and the label collision in validation. The second and third wait on the owner (plan questions Q1 and Q2), and the FRs state the recommended answers until then. (FR-034 to FR-037)
 - [004] The acceptance digest keeps the prototype's canonical JSON and doesn't move to spec 011's RFC 8785 digest. (Assumptions)
+- [006-M1] The BOM-row check counts only occurrences whose role resolves to `product` or `kit`, through spec 006's role resolver. Context and tooling occurrences have no BOM row. (FR-017)
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -250,7 +251,7 @@ A maintainer adds a validate rule. The migrated reference records (the lamp arm 
 - **FR-014**: Validate MUST report a missing record document only from the stage that produces it, and MUST NOT report it before that stage. Validate reads the stage that produces a document from the stage outputs in `flow.yaml`, `FlowStage.outputs`, which spec 001 owns, and keeps no second table (owner, 2026-11-28; lead, 2026-11-28, 001-Q5). Source: IR-077 (the validate half), REQ-6, ADR-0014.
 - **FR-015**: The existing rule for part records (reported from the layout stage on) MUST keep its behaviour. Source: `record/validate.py:28`.
 - **FR-016**: Validate MUST report each part folder that no occurrence uses as one finding, worded as the build words it. Source: IR-218, REQ-8, prototype bead `benchhand-3lhy`.
-- **FR-017**: Validate MUST report each placed part number with no BOM row as one finding, whether its occurrences are explicit or not. When the BOM quantity rule also sees the part number, validate reports it once. Source: IR-218.
+- **FR-017**: Validate MUST report each placed part number with no BOM row as one finding, whether its occurrences are explicit or not. A part number counts as placed only through an occurrence whose role resolves to `product` or `kit`, by spec 006's role resolver; a context or tooling occurrence needs no BOM row (spec 006 plan, M1, through the cross-spec ledger). When the BOM quantity rule also sees the part number, validate reports it once. Source: IR-218, spec 006 FR-048.
 - **FR-018**: The completeness rule of FR-016 and FR-017 MUST be one definition that the build can call, so that validate and the build give the same verdict. The build's use of it belongs to `model-build`. Source: bead `bhn-b8i`, RULE-08.
 
 **Design rules**

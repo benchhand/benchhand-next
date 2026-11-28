@@ -160,10 +160,12 @@ producing stage only. The part-records case keeps `record.no_parts` (FR-015).
 `record/rules/completeness.py` returns two sets, which the build also calls:
 
 - part folders under `parts/` that no occurrence uses: `record.unused_part`, one per folder;
-- placed part numbers with no BOM row: `bom.missing_part`, one per part number.
+- placed part numbers with no BOM row: `bom.missing_part`, one per part number. A part number is placed through an
+  occurrence whose role resolves to `product` or `kit` (spec 006's resolver). Context and tooling occurrences need no
+  BOM row.
 
-A subassembly's occurrences count as use of their parts. The BOM quantity rule skips a part number that is already
-in the second set, so the part number is reported once.
+A subassembly's occurrences count as use of their parts, and so does an occurrence of any role for the first set. The
+BOM quantity rule skips a part number that is already in the second set, so the part number is reported once.
 
 ### Design rules (FR-019 to FR-023)
 

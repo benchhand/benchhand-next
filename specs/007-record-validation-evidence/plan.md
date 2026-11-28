@@ -227,7 +227,7 @@ contract feature only, with a stub swap bead where a stub exists.
 | **B2. Verification-row contract** | 2 | Q3 (major or minor) | None. |
 | **B3. Verification matrix** | 2 | B2 | None. |
 | **B4. Evidence cells** | 2 | B3; spec 003 B9, for merge order (M8 of 003) | None. Without B9, B4 would edit the same path modules. |
-| **B5. Completeness** | 2 | nothing; spec 006's assembly contract change, for merge order | None. The build's call is `model-build`'s. |
+| **B5. Completeness** | 2 | nothing; spec 006 B2 (the role resolver, `rules/roles.py`) for FR-017's role filter | Every occurrence counts as `product`, which is the record on `main`: no occurrence has a role yet. **Swap**: the BOM-row check takes the placed part numbers from 006's resolver, and the IR-218 test gains a context and a tooling occurrence. 006 B2 also changes `rules/bom.py`'s quantity rule, so whichever lands second rebases. The build's call is `model-build`'s. |
 | **B6. Stage documents** | 2 | B5; spec 001 B1 (`FlowStage.outputs`) and B3 (the shipped flow with outputs, M3) | Validate keeps reporting every missing document at every stage. **Swap**: the rule reads the stage outputs from the flow 001's loader returns, and the RV-6 tests rerun on the shipped flow. |
 | **B7. Torque paths and axial retainers** | 2 | nothing; spec 005's and spec 006's `record/assembly` changes, for version order only | None. |
 | **B8. Clearance margins and visibility bindings** | 2 | nothing | None. |
@@ -322,7 +322,7 @@ for 001, 003, 004, 005, 008 and 011.
 - Spec 005: it adds rules to `validate()` and bumps `record/assembly` for `x-dimension`. The second change to land
   takes the next minor (both specs say so).
 - Spec 006: it adds rules to validate and rows to the assessment (006, Dependencies), and bumps `record/assembly`. The
-  version-order rule is the same.
+  version-order rule is the same. Its M1, the role filter on the BOM-row check, is applied to FR-017 and B5.
 - Spec 008: `Common.Finding` 1.1.0 makes `path` optional and adds `line` (008 B1). Every finding here names a file,
   so it is valid under both.
 - Spec 011: the descriptor contract, `NoArguments` and `NoPayload` match B12.
