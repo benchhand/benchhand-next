@@ -1,0 +1,171 @@
+<!--
+SPDX-FileCopyrightText: 2026 Sjors Robroek
+SPDX-License-Identifier: MPL-2.0
+-->
+# Data model: Provider runtime
+
+**Spec**: [spec.md](spec.md) | **Plan**: [plan.md](plan.md) | **Date**: 2026-11-28
+
+This file describes the entities in prose. Their shapes have one source, the TypeSpec files that [plan.md, Contracts](plan.md#contracts-typespec-under-contracts) lists. Nothing here is a schema, and no shape may be copied from here into code (ADR-0017). The field names below are the planned TypeSpec names.
+
+## Wire entities, which have contracts
+
+### Provider protocol changes
+
+Source: `contracts/provider/protocol.tsp`, namespace `Provider.Protocol`. It is at `1.1.0` on `main`, and goes to `1.2.0`. The protocol version stays 1, because every change is additive or narrows a shape that no released provider uses (`docs/contract/versioning.md`, "Version bumps").
+
+| Change | Meaning | Rule | FR |
+| --- | --- | --- | --- |
+| `InitializeResult.provider.codeDigest` | the provider's code digest, computed once per process | optional; `Sha256` | FR-029 |
+| new scalar `CliCommandName` | a `cli` entry's name, which the manifest and `cli/run` share | `^[a-z][a-z0-9-]*$`, the manifest's pattern today | FR-051, FR-052 |
+| `CliRunParams` becomes a model | `projectRoot` and `outDir` as in `HookParamsBase`, and `input` with `command` and `args` | `input.command` is a `CliCommandName`; `input.args` is a list of strings, possibly empty | FR-052 |
+
+`CliRunResult` stays `HookResultBase`. The new examples give a `cli/run` request for `probe` with no arguments, and an `initialize` reply with a code digest.
+
+### Provider manifest changes
+
+Source: `contracts/provider/manifest.tsp`, namespace `Provider.Manifest`. It is at `1.0.0` on `main`. Spec 005's B7 takes it to `1.1.0` in Phase 2, with the FreeCAD `addons`, the `lock` and the scalar `HttpsUrl`. This spec takes it to `1.2.0` in Phase 4 (spec 005's plan, M7: the second change to land takes the next minor).
+
+| Change | Meaning | Rule | FR |
+| --- | --- | --- | --- |
+| new scalar `ProviderName` | the manifest's `name`, which the CLI arguments also use | the pattern of `name` today, `^[a-z][a-z0-9-]{1,63}$`; no accepted value changes | FR-051 |
+| `cli[].name` | the subcommand's name | now `Provider.Protocol.CliCommandName`; no accepted value changes | FR-051 |
+| `cli[].access` | what the subcommand may do | optional `"read"` or `"admin"`; default `"read"` | FR-053, A-15 |
+| `environment.files`, on the `uv` and `freecad` branches | the pinned upstream files the provider needs | optional; at least one; each a `PinnedFile` | FR-071 |
+| `PinnedFile.name` | the file's name in the environment's `files` folder | `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`; unique within the list | FR-071 |
+| `PinnedFile.url` | where the builder downloads it | spec 005's `HttpsUrl` | FR-071, 005-M7 |
+| `PinnedFile.sha256` | the digest of exactly the file's bytes | `Provider.Protocol.Sha256` | FR-071, 005-M7 |
+| `environment.lock`, on the `uv` branch | a lock of the resolved dependency set | optional; spec 005's lock shape, `path` and `sha256` (question Q2) | FR-030, FR-034 |
+
+The schema can't say that two `PinnedFile` entries have different names. The manifest check does, as a finding that names the manifest (FR-001).
+
+**Later, with the first policy provider** (no phase yet): `policy.contribution`, the path of the provider's contribution file inside its package. It is relative, has no `..` and no leading `/`, and is a minor change of its own (FR-072).
+
+### Provider settings
+
+Source: `contracts/provider/settings.tsp`, namespace `Provider.Settings`, model `ProviderSettings`. It is new and provisional at `0.1.0`, and moves to `1.0.0` with the host in Phase 4. Spec 009 composes it into `benchhand.toml` as the `providers` table (spec 009 FR-062), as it does spec 011's `AuditSettings`.
+
+| Field | Meaning | Rule | FR |
+| --- | --- | --- | --- |
+| `manifests` | the providers a user or project adds, by manifest file | optional list of non-empty paths, relative to the file that holds them | FR-042 |
+| `timeouts` | deadline overrides in seconds | optional map; each key is `<method>` or `<provider>:<method>`; each value an integer of at least 1 | FR-019 |
+
+The key rule of `timeouts` is a `propertyNames` pattern, written as an `@extension` value (`contracts/main.tsp`, conventions).
+
+### The provider CLI mount
+
+Source: `contracts/provider/cli.tsp`, namespace `Provider.Cli`. It is new and provisional at `0.1.0`, and moves to `1.0.0` with the mount in Phase 4. It holds the mount's input models and its two descriptors, in spec 011's form (spec 011, research R2).
+
+`ProviderCliArguments`, which both input models spread:
+
+| Field | Meaning | Rule |
+| --- | --- | --- |
+| `provider` | the provider whose entry runs | `Provider.Manifest.ProviderName` |
+| `command` | the entry's name | `Provider.Protocol.CliCommandName` |
+| `args` | the words after the entry's name | optional list of strings; default empty |
+
+This input contract waits on question Q1. The spec's FR-053 names the `cli/run` params as the input.
+
+The two descriptors are TypeSpec `const`s typed by `Tool.Descriptor.ToolDescriptor`. Each sits on its input model through `@extension("x-tool", …)`, with `@extension("x-tool-payload", Provider.Protocol.CliRunResult)`.
+
+| Field | `provider.cli` (on `ProviderCliReadInput`) | `provider.cli_admin` (on `ProviderCliAdminInput`) |
+| --- | --- | --- |
+| `title` | Run a provider's diagnostic subcommand | Run a provider's environment subcommand |
+| `description` | Starts the named provider in its environment and runs one of its `read` subcommands through the provider protocol's `cli/run` hook. Changes no record file, sealed output, release or flow state. The provider must be installed, and must declare the subcommand with access `read`. | Starts the named provider in its environment and runs one of its `admin` subcommands through `cli/run`. Changes only that provider's own environment, and no record file, sealed output, release or flow state. Runs only from the command line. The provider must declare the subcommand with access `admin`. |
+| `access` | `read` | `admin` |
+| `stage_gate_class` | `none` | `none` |
+| `execution_mode` | `sync` | `sync` |
+| `idempotency_key` | none | none |
+| `phase` | 4 | 4 |
+| `flag` | none | none |
+| `annotations` | `read_only` true, `destructive` false, `idempotent` true, `open_world` false | `read_only` false, `destructive` true, `idempotent` false, `open_world` true |
+| input contract | `ProviderCliReadInput` | `ProviderCliAdminInput` |
+| payload contract | `Provider.Protocol.CliRunResult` | `Provider.Protocol.CliRunResult` |
+
+The admin entry is open-world because an environment subcommand may fetch packages or pinned files. Review checks that hint, since no check can (spec 011 data model).
+
+The tool body refuses an entry whose declared access differs from the descriptor it runs under, with `provider.cli_access_mismatch`. That is a tool-specific rule beyond schema validation, which spec 011's conformance item 6 allows.
+
+## In-process entities, which are not wire shapes
+
+These are Python types. They cross no process boundary as data, and aren't written to disk, so ADR-0017 doesn't apply. What reaches the wire goes through a contract above, or through spec 011's envelope.
+
+### The host (`benchhand_core.providers`)
+
+| Entity | Holds | Notes |
+| --- | --- | --- |
+| `ProviderHost` | the discovered providers, their connections, the environment builder and the timer thread | `discover()`, `inspect()`, `lease(name)`, `close()`; one per server session |
+| `DiscoveredProvider` | the validated manifest model, its source (`builtin`, `settings` or `entry-point`), the manifest's path and its findings | a provider with an error finding isn't used (FR-001, FR-043) |
+| `ProviderInspection` | per provider: source, kinds, hooks, environment state, needs, CLI entries and findings | what `inspect()` returns; starts nothing (FR-045) |
+| `ProviderLease` | one provider for one piece of work | `call(method, params) -> PendingCall`, `release()`; a non-resident provider stops when its last lease ends (R7) |
+| `PendingCall` | one request in flight | `result()`, `cancel()` and a progress callback |
+| `HookOutcome` | the validated result, its coverage and its verified artifacts, or a `ProviderFailure` | never raised to the transport (FR-065) |
+| `ProviderFailure` | the diagnostic code, a message, the stderr tail (last 4 KiB), the schema path for a contract violation, and `data.fix` for `external-missing` | the calling tool turns it into a finding with a `provider.*` code (R5) |
+| `ProviderUse` | name, version, code digest or none, and `started` | one per provider a call used; for spec 011's provenance step and spec 008's builder (FR-066, R8) |
+| `Connection` | the process, the negotiated version, hooks, features and limits, the code digest, the requests in flight and their ids | one provider process from `initialize` to `exit` |
+| `ProviderProcess` | the supervisor and its three pipes, and the stderr ring of 64 KiB | signals only its own supervisor (FR-025, R3) |
+| `Deadlines` | the timer values for one provider | from `ProviderSettings`, the manifest and protocol §8, in R6's order |
+| `EnvironmentKey` | the sha256 of the interpreter version, the platform tag and the resolved set | R9 |
+| `EnvironmentState` | `ready`, `prebuilt`, `missing`, `building` with its progress line, or `failed` with its output tail | read by the inspection (FR-036) |
+| `EnvironmentBuilder` | builds one key under its lock, downloads and checks the pinned files | R9, R11 |
+| `EnvironmentWarmer` | the background build of every missing key at start | R12 |
+| `FreeCADPython` | a protocol: `find() -> interpreter or reason` | the FreeCAD runtime (item 28) implements it; the stub finds nothing (R10) |
+| `ProviderRequestWork` | one provider request as spec 004's `JobWork` | R15 |
+
+### The runtime (`benchhand_provider`)
+
+The prior work's modules stay: `framing`, `contract`, `context`, `errors`, `provider`, `cli`, and `conformance` with `cases`, `runner`, `session` and `watch`. Two additions:
+
+| Entity | Holds | Notes |
+| --- | --- | --- |
+| `code_digest(roots, env_key)` | the digest of R14 | computed once per process, before the `initialize` reply (FR-029) |
+| `Provider(code_roots=...)` | the provider's code roots | default: the folder of the package that holds the entry module |
+
+### The conformance kit's host half (`benchhand_provider.conformance.fake_provider`)
+
+`fake_provider` is a script that a test starts as a provider. It takes the fault it commits as an argument: each malformed frame, stray bytes on standard output, a hang on `initialize`, a hang on a hook, an ignored cancel, an exit in the middle of a request, and progress for an unknown id (FR-058). It also takes `--spawn-child`, which starts a child that hangs, for SC-003.
+
+## States
+
+### A connection
+
+```text
+spawned ─ initializing ─┬─ refused (version, feature or declaration) ─ stopped
+                        ├─ initialize timer (60 s) ─ killed ─ provider-timeout
+                        └─ ready ─┬─ shutdown ─ exit ─ exited, or killed after 2 s
+                                  ├─ framing error or stray byte ─ killed ─ provider-protocol-violation
+                                  ├─ deadline ─ cancel ─ grace (5 s) ─ killed ─ provider-timeout
+                                  └─ exit it didn't ask for ─ provider-exited
+```
+
+Every way to `killed` or `provider-exited` fails all the requests in flight with that diagnostic and the stderr tail (FR-003, FR-020, FR-023).
+
+### A resident provider in one session
+
+```text
+available ─ crash ─ restarted on the next lease ─ crash ─ unavailable (hooks give UNKNOWN)
+```
+
+A process-group kill after a timeout or a cancel counts as a crash (R7).
+
+### An environment key
+
+```text
+missing ─ building ─┬─ ready
+                    └─ failed (provider-environment-failed; hooks give UNKNOWN)
+prebuilt (found under BENCHHAND_PREBUILT_ENVS, used as it is)
+```
+
+A partial build left by a killed server is `missing` again on the next start (R9).
+
+## Validation rules beyond the schemas
+
+| Rule | Where | FR |
+| --- | --- | --- |
+| The `initialize` reply agrees with the manifest: same kinds, no unlisted hook, same needs | `Connection` | FR-007 |
+| Each artifact lies under `outDir`, exists, and has the stated size and sha256 | `HookOutcome` | FR-014 |
+| No pinned file name repeats | the manifest check | FR-071 |
+| A `cli` entry's name isn't a built-in `benchhand` subcommand | discovery | FR-053 |
+| A `cli` entry's access matches the descriptor it runs under | the mount's tool body | FR-053 |
+| A provider name appears once after precedence | discovery | FR-043 |
+| `maxInFlight` is at most 16 | `Connection` | FR-010 |

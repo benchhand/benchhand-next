@@ -46,6 +46,15 @@ The branch has no host side, no host half of the kit, no environments, no discov
 - Q: May a provider-declared CLI subcommand write to the design record? → A: No. It runs diagnostics, or administers the provider's own environment, and never writes the design record (FR-051 to FR-054, FR-068).
 - Q: Who downloads a GPL tool's pinned upstream file and checks its sha256? → A: The environment builder, from a list of URLs and sha256 digests in the provider's manifest. The manifest contract gains that list as a minor change (FR-071, A-16).
 
+### Session 2026-11-28 (plan alignment)
+
+- The lead's decisions and the other plans' findings, applied at the plan step:
+  - a provider-backed job runs through spec 004's `JobWork` seam (004-Q2, FR-047);
+  - the host's report says whether each provider started for the call (008-M10, FR-066);
+  - the pinned-file list reuses spec 005's URL and sha256 types (005-M7, FR-071);
+  - `artifact-placement` is the catalogue's open question, not spec 003's (003-M12, A-9, A-14);
+  - a policy provider's manifest names its contribution file (001-M13, FR-072).
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - A tool call reaches a provider and gets an honest result (Priority: P1)
@@ -272,7 +281,7 @@ A provider's manifest declares a subcommand, for example `probe`. `benchhand <pr
 
 - **FR-040**: The host and the core MUST NOT import a provider's code or any package of a provider's environment. A test MUST fail when the core's imports reach a CAD kernel, FreeCAD or a provider environment (Constitution III).
 - **FR-041**: GPL and AGPL tools MUST run only inside a provider's process or a container, never in the host's process. The runtime MUST offer no way to load a provider in process (RULE-44, CAD-libraries D-17).
-- **FR-071**: A provider's manifest MUST be able to list the pinned upstream files it needs, each with its URL and sha256. The environment builder MUST download each file into the provider's environment and check its sha256 before the provider is used. A mismatch or a failed download MUST fail the build with `provider-environment-failed`, and the file MUST NOT be used. benchhand MUST NOT rehost the file. The manifest contract gains the list as a minor change (RULE-44, CAD-libraries D-17, owner decision clarify 2026-11-28, A-16).
+- **FR-071**: A provider's manifest MUST be able to list the pinned upstream files it needs, each with its URL and sha256. The URL MUST use spec 005's `Provider.Manifest.HttpsUrl` and the digest `Provider.Protocol.Sha256`, so the manifest has one URL rule. The environment builder MUST download each file into the provider's environment and check its sha256 before the provider is used. A mismatch or a failed download MUST fail the build with `provider-environment-failed`, and the file MUST NOT be used. benchhand MUST NOT rehost the file. The manifest contract gains the list as a minor change (RULE-44, CAD-libraries D-17, owner decision clarify 2026-11-28, A-16).
 
 **Discovery and inspection**
 
@@ -281,10 +290,11 @@ A provider's manifest declares a subcommand, for example `probe`. `benchhand <pr
 - **FR-044**: The provider settings of `benchhand.toml`, which are the provider list and the deadline overrides, MUST have one contract source in `contracts/`, with generated models (Constitution II, ADR-0017).
 - **FR-045**: The host MUST offer an inspection that reads and validates every discovered manifest. It reports each provider's kinds, hooks, environment state and external needs, and starts no provider process. The doctor report (item 25) presents it (protocol §7, design plan §8).
 - **FR-046**: The host MUST NOT verify a provider's content hash before it runs the provider. The protocol has no trust step (ADR-0013, ADR-0003).
+- **FR-072**: A policy provider's manifest MUST be able to name its contribution file, by a path inside the provider's package. The host MUST read that file without starting the provider. The manifest contract gains the field as a minor change when the first policy provider is planned, and Phase 2 doesn't need it (spec 001's plan, M13).
 
 **Long provider calls as jobs**
 
-- **FR-047**: A tool whose provider call can run past about 30 s MUST return a job handle. Its execution mode is in its descriptor (spec 011). The job MUST be a spec 004 job whose work is one request on a connection that the host keeps open, and not a command that starts a provider of its own. Spec 004 gains that job kind, and this spec depends on it. The job's start MUST pass the spec 011 chain with the descriptor of the tool that runs it, and its idempotency key MUST follow spec 004 (ADR-0018, spec 011 FR-023, protocol §8, owner decision clarify 2026-11-28).
+- **FR-047**: A tool whose provider call can run past about 30 s MUST return a job handle. Its execution mode is in its descriptor (spec 011). The job MUST be a spec 004 job whose work is one request on a connection that the host keeps open, and not a command that starts a provider of its own. The request MUST be that job's work through spec 004's `JobWork` seam, so a provider-backed job has the same lifecycle, cancel path and identity rules as every other job, and this spec depends on that seam. The job's start MUST pass the spec 011 chain with the descriptor of the tool that runs it, and its idempotency key MUST follow spec 004 (ADR-0018, spec 011 FR-023, protocol §8, owner decision clarify 2026-11-28, lead decision 004-Q2).
 - **FR-048**: A provider-backed job's progress MUST come from the request's `$/progress` notifications (protocol §5, `docs/architecture/data-flow.md` sequence b).
 - **FR-049**: Cancelling a provider-backed job MUST send `$/cancelRequest` for its request, then apply FR-020's grace period and kill. The job MUST end `cancelled`. When the kill ends a resident provider, its other pending requests MUST fail with `provider-exited` (protocol §8, spec 004 FR-047).
 - **FR-050**: A provider request MUST keep running under the protocol's timers when the starting call is dropped or the client disconnects, and MUST end when the server ends. A resident provider MUST keep serving other requests while a job's request runs, within its `maxInFlight` (protocol §2 and §8, spec 004 FR-029 and FR-031).
@@ -339,7 +349,7 @@ A provider's manifest declares a subcommand, for example `probe`. `benchhand <pr
 
   A per-job worker, the `warm` field and the protocol amendments of bead bhn-s57 belong to item 30 (edit-loop note, gain 2 and Q1).
 - **FR-065**: Each host diagnostic, and each provider error, MUST reach the calling tool as a typed failure that the tool turns into envelope findings, with the diagnostic code as the finding's code. The host MUST NOT raise it to the transport (spec 011 FR-026 and FR-031, Constitution V).
-- **FR-066**: For each call, the host MUST report to the calling tool each provider it used. A report MUST hold the provider's name, its version and its code digest when the provider reports one. The tool gives them to the spec 011 provenance step (spec 011 FR-049 and FR-051).
+- **FR-066**: For each call, the host MUST report to the calling tool each provider it used. A report MUST hold the provider's name, its version, its code digest when the provider reports one, and whether the provider process started for this call. The tool gives them to the spec 011 provenance step, and the started flag to spec 008's envelope builder (spec 011 FR-049 and FR-051; spec 008's plan, M10).
 - **FR-067**: The catalogue MUST give the `provider-host` capability phase 4, and MUST remove the provider host from the open question `no-phase` (owner decision clarify 2026-11-28).
 - **FR-068**: The catalogue's `benchhand <provider> <cmd>` entry MUST use the descriptor vocabularies of spec 011: access `read` or `admin`, and stage-gate class `none`, not `write` (owner decision clarify 2026-11-28, spec 011 FR-016).
 - **FR-069**: The host and the runtime MUST run natively on macOS and Linux. On Windows, benchhand runs through the container. A host that runs natively on Windows MUST start no provider, and every hook MUST report UNKNOWN coverage with a finding whose fix names the container (owner decision clarify 2026-11-28, design plan D2, RULE-05).
@@ -393,16 +403,16 @@ A provider's manifest declares a subcommand, for example `probe`. `benchhand <pr
 - **A-6**: A provider that isn't resident is started when it is first needed and shut down once it is idle and the work that needed it has ended. It isn't kept warm between jobs.
 - **A-7**: A name collision between providers keeps the built-in provider, then the one listed in `benchhand.toml`, then the one a package registers, and refuses the rest with a finding. A provider subcommand can't shadow a built-in `benchhand` subcommand.
 - **A-8**: Building an environment doesn't count against a hook's deadline. A tool whose call could wait on a build for more than about 30 s returns a job handle, as any long call does.
-- **A-9**: The host verifies artifacts and hands them over. Who moves them into the record or the object store is the open question `artifact-placement`, which spec 003 also lists. This spec doesn't decide it.
+- **A-9**: The host verifies artifacts and hands them over. Who moves them into the record or the object store is the catalogue's open question `artifact-placement`, which the project owner decides. Spec 003 leaves it out of scope too, so neither spec decides it.
 - **A-10**: The provider settings of `benchhand.toml` are specified here, because no other spec owns them. If the CLI spec (item 25) takes on the whole file, this spec contributes the provider part.
 - **A-11**: The prior work is the starting point for the runtime package and the provider half of the kit. It is rebased onto `main`, and its behaviour is kept where it matches the contract. The Rust echo provider is research. The constitution rules out Rust in the product (ADR-0012), so the plan decides whether that provider stays under `research/`.
 - **A-12**: The protocol is not a security boundary (ADR-0003). A provider's declared needs, such as the network, are reported and checked for presence, and not enforced.
 - **A-13**: Spec 011 owns the tool descriptors and the middleware chain: validation, policy, audit, provenance, cache and telemetry. This spec owns no MCP tool. Its one command surface, the provider subcommand mount, is described by descriptors under spec 011's rules (FR-053, FR-070).
 - **A-14**: Dependencies:
-  - spec 004, for the job lifecycle and the job kind whose work is one provider request;
+  - spec 004, for the job lifecycle and its `JobWork` seam, whose work here is one provider request;
   - spec 011, for the tool descriptors, the chain and the provenance stamp;
-  - spec 003, for `artifact-placement`;
-  - spec 005, for the manifest's FreeCAD addon shape;
+  - the project owner, for the open question `artifact-placement`, which no spec owns;
+  - spec 005, for the manifest's FreeCAD addon shape and its `HttpsUrl` type;
   - item 25, for the doctor report;
   - item 24, for the MCP job handle and logging;
   - item 28, for the FreeCAD environment;
