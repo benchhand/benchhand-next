@@ -34,6 +34,25 @@ A listed unit outside it gives `record.unit_dimension_mismatch` (FR-053).
 **Unit-suffixed scalars** (`offset_mm`, `angle_deg` and the rest) keep their shape and take no `x-dimension`
 (FR-058).
 
+**Verdicts per validator** (FR-086): the Python validator of `benchhand_contracts` applies `x-dimension`. The
+generated TypeScript (Ajv) validators register it as an annotation keyword and accept the value. A prior-valid
+fixture with a thickness in `N` records both verdicts: one `record.unit_dimension_mismatch` in Python, valid in Ajv.
+
+**Conversion and comparison** (`record/units.py`; FR-055, FR-056):
+
+| Case | Outcome |
+| --- | --- |
+| `to_canonical(q)` | `value \* factor + offset`, or both ends of an interval, in order; the stored quantity is unchanged |
+| conversion is not finite (overflow) | UNKNOWN with `record.unit_overflow`; no exception |
+| two values | `less`, `equal` or `greater`; equal when they differ by at most `1e-12 + 1e-12 \* max(abs(a), abs(b))` in the canonical unit |
+| an interval and a quantity that share no value | `less` or `greater` |
+| touching or overlapping intervals, or a value inside an interval | `overlap`, which no check reads as a pass alone |
+| two equal intervals | `equal` |
+| different dimensions | UNKNOWN with `record.unit_incomparable` |
+
+The SC-011 round trip uses a fixed vector per unit (0, 1, -1, 1e-9, 1e6, and 1e-9 for `deg_C`), with the same
+combined tolerance in the unit stated.
+
 ### Product identity
 
 Source: `contracts/record/product.tsp`, model `Product`, new optional property `identity`.
@@ -50,6 +69,21 @@ Source: `contracts/record/product.tsp`, model `Product`, new optional property `
 `Records.Decision.title` (`contracts/record/decision.tsp:28`). The reader `identity.read(product)` returns each of
 the four as known with its value, or unknown. It never returns a placeholder (FR-024).
 
+### Product storage (FR-087)
+
+| Field | Change | Rule |
+| --- | --- | --- |
+| `storage.sealed_binaries` | spec 003's field (`bhn-1lo4`): `ignored`, `lfs` or `git`; absent means `ignored` | the storage question writes it |
+| `flow.profile.storage_results_in_git` | leaves `required`; its description says spec 003's field replaces it | recording never writes it |
+| `storage.results_in_git` | unchanged in shape; its description says the same | recording never writes it |
+
+The profile check gives `profile.storage_superseded` (warning) for a product that holds either boolean and no
+`sealed_binaries`, naming both fields. The documented migrate rule maps `true` to `git` and `false` to `ignored`.
+Nothing applies it (owner 003-Q4). The booleans leave the contract only in a 2.0.0 `record/product`.
+
+`Common.public_url` is new in `record/common`: the pattern of `Common.url` with no userinfo before the host, so a
+URL cannot carry credentials. The URL fields this spec adds use it (FR-082).
+
 ### Bought-part geometry
 
 Source: `contracts/record/part.tsp`, model `Part`, new optional property `bought_geometry`, allowed only when
@@ -59,24 +93,35 @@ Source: `contracts/record/part.tsp`, model `Part`, new optional property `bought
 | --- | --- | --- | --- |
 | `dimension_source.kind` | `datasheet`, `measurement` or `customer` | required in `dimension_source` | FR-011 |
 | `dimension_source.reference` | the document, measurement or statement | required; `Common.text` | FR-011 |
-| `dimension_source.url`, `accessed` | where a datasheet is published, and when it was read | `url` needs `accessed`; a datasheet needs `url` or `artifact` | FR-011 |
+| `dimension_source.url`, `accessed` | where a datasheet is published, and when it was read | `Common.public_url`; `url` needs `accessed`; a datasheet needs `url` or `artifact` | FR-011, FR-082 |
 | `dimension_source.artifact`, `sha256` | a frozen copy of the document | `artifact` needs `sha256` | FR-011 |
 | `dimension_source.by`, `date` | who measured or stated it, and when | required for `measurement` and `customer` | FR-011 |
 | `step.origin` | `supplier` or `generated` | required in `step` | FR-014 |
 | `step.sha256` | the STEP file's sha256 | required | FR-014, FR-015 |
-| `step.url`, `accessed` | where a supplier STEP was downloaded | `url` or `artifact` required | FR-015 |
+| `step.url`, `accessed` | where a supplier STEP was downloaded | `Common.public_url`; `url` or `artifact` required | FR-015, FR-082 |
 | `step.artifact` | the committed file, when the terms allow it | optional; when present, the bytes must exist and match | FR-015 |
 | `step.verified` | for a generated STEP: the maker's verification, as a `Common.source` | required when `origin` is `generated` | FR-014 |
 
-**Derived, never stored** (FR-016): the fidelity basis of a bought part.
+**Derived, never stored** (FR-016, FR-085): the fidelity basis of a bought part. The envelope is the part folder's
+`model.py`, a regular file inside the record (FR-080), which the core never runs. A STEP *counts* when it names no
+`artifact`, or when its artifact is in the record and matches `step.sha256`.
 
-| Basis | When |
-| --- | --- |
-| `F3-as-bought` | `step` is present |
-| `F3-envelope` | only `dimension_source` is present |
-| not cleared | neither is present |
+| Envelope | Dimension source | STEP | Basis | Findings from `fidelity.check` |
+| --- | --- | --- | --- | --- |
+| any | any | counts | `F3-as-bought` | none |
+| present | present | none, or doesn't count | `F3-envelope` | `part.fidelity_envelope` (warning), naming the part and the source |
+| present | absent | none, or doesn't count | not cleared | `part.dimension_source_missing` (error) |
+| absent | present | none, or doesn't count | not cleared | `part.envelope_missing` (error) |
+| absent | absent | none, or doesn't count | not cleared | `part.envelope_missing` and `part.dimension_source_missing` (errors) |
 
-The basis qualifies an F3 reading. It isn't a new value of the stage fidelity domain `F0` to `F3` (FR-017).
+A STEP doesn't count, and adds one error to the row it falls to, when its named artifact:
+
+- is missing: `part.step_missing`;
+- differs from `step.sha256`: `part.step_changed`;
+- is a symlink or not a regular file: `record.path_refused` (FR-080), and the file isn't read.
+
+A consumer reads the findings with the basis. The basis qualifies an F3 reading. It isn't a new value of the stage
+fidelity domain `F0` to `F3` (FR-017).
 
 ### Supplier calibration
 
@@ -86,15 +131,21 @@ Source: `contracts/record/manufacturing-capabilities.tsp`, model `calibration`.
 | --- | --- | --- |
 | `result.samples` leaves `required` | it is required unless `source.kind` is `supplier` | FR-018 |
 | a calibration with no `samples` | needs `source.revision`; `source.url` or `source.artifact` and `date` are already required | FR-018 |
+| a supplier calibration with `samples` and no revision | stays valid, as on main | FR-018, FR-046 |
 
-**Precedence**, applied by `calibration.select` (research R9), for one characteristic and scope:
+**Precedence**, applied by `calibration.select` (research R9), for one characteristic and scope (FR-022):
 
-1. a measured calibration: any source kind other than `supplier`;
-2. a supplier calibration;
-3. the shipped guideline.
+1. measured: a calibration with `samples` whose source kind is none of `supplier`, `estimate`, `calculation` and
+   `guideline`;
+2. supplier: source kind `supplier`;
+3. guideline: the shipped guideline, and a calibration whose source kind is `guideline`.
 
-The winner's basis, `measured`, `supplier` or `guideline`, goes with the figure into every result built on it
-(FR-020). A `supplier_typical` fact is still never an allowable (FR-021).
+A calibration whose source kind is `estimate` or `calculation` isn't selected and gives `calibration.not_measured`
+(info), naming it. Within one tier the later `date` wins. Two of one tier and one date give UNKNOWN with
+`calibration.ambiguous`, naming both.
+
+The winner's basis, `measured`, `supplier` or `guideline`, goes with the figure into every result built on it, pass
+and fail alike (FR-020). A `supplier_typical` fact is still never an allowable (FR-021).
 
 ### Approval manifest hash
 
@@ -105,7 +156,13 @@ Source: `contracts/record/decision.tsp`, model `approval`, new optional property
 | --- | --- | --- |
 | a gate decision whose approval carries `manifest_sha256` has `version` | `record.schema` | FR-028 |
 | the hash differs from the sealed manifest of that version | `decision.manifest_mismatch`, error, both hashes | FR-029 |
-| no sealed manifest is available | `decision.manifest_unverified`, warning | FR-030 |
+| no sealed manifest of that version exists | `decision.manifest_unverified`, warning | FR-030 |
+| the sealed manifest's verification failed | `decision.manifest_integrity`, error, naming the version | FR-030, FR-079 |
+
+`SealedManifests.read(version)` returns one of `verified(sha256)`, `absent` or `verification_failed`. The stub
+returns `absent`. `approval_evidence(decision)` returns `verified` only when the hash equals a `verified` sha256,
+`unverified` or `failed` otherwise, and `none` for a decision without a hash. Only `verified` counts as verified
+approval evidence for a freeze, a release or a gate packet (FR-079).
 
 A decision without `manifest_sha256` is unchanged (FR-027).
 
@@ -116,13 +173,14 @@ Source: `contracts/provider/manifest.tsp`, model `Manifest`, the `kind: "freecad
 | Field | Meaning | Rule | FR |
 | --- | --- | --- | --- |
 | `addons` | addons the provider needs | optional; at least one; unique | FR-031, FR-033 |
-| `addons[].url` | the addon's repository | `HttpsUrl` | FR-031 |
+| `addons[].url` | the addon's repository | `HttpsUrl`, with no userinfo | FR-031, FR-082 |
 | `addons[].commit` | the pinned commit | `^[0-9a-f]{40}$` | FR-031 |
-| `lock` | the pure-Python dependency lock | optional; `path` and `sha256` both required | FR-032, FR-033 |
+| `lock` | the pure-Python dependency lock | optional; the named model `EnvironmentLock`, which spec 010's `uv` branch reuses; `path` and `sha256` both required | FR-032, FR-033 |
 | `lock.path` | the lock file inside the provider package | relative; no `..`; no leading `/` | FR-032 |
 | `lock.sha256` | the sha256 of exactly the file's bytes | `Provider.Protocol.Sha256`; checked by the environment builder (Phase 4) | FR-032 |
 
-`HttpsUrl` is a new scalar in `Provider.Manifest`, with the pattern of `Records.Common.url`.
+`HttpsUrl` is a new scalar in `Provider.Manifest`, with the pattern of `Records.Common.public_url`. The install-time
+checks are spec 28's and spec 010's (spec, Out of scope).
 
 ### Design-parameter spec
 
@@ -146,7 +204,9 @@ name (`Common.semantic_id`) to a `parameter_spec`. Decision bead `bhn-hdy4`.
 | `min` is above `max` | `part.parameter_range_reversed`, error | FR-064 |
 | `integer` is true and a value isn't whole in its stated unit | `part.parameter_not_integer`, error | FR-064 |
 
-No check compares two parameters (FR-067). A part without `parameters` is valid (FR-066).
+No check compares two parameters (FR-067). A part without `parameters` is valid (FR-066). `parameters(part)` returns
+each spec with its `default`, `min` and `max` also in the canonical unit, for spec 002's scope (FR-068). Each spec is
+checked by itself: a bad spec doesn't hide the findings of another.
 
 ### Annotation set
 
@@ -170,6 +230,68 @@ Source: `contracts/record/annotations.tsp`, namespace `Records.Annotations` (new
 the record gives `annotations.material_mismatch` or `annotations.torque_mismatch` (FR-037). A record without
 `annotations.yaml` is valid (FR-042).
 
+**Edit identity** (FR-084). Every entry of `AnnotationEdits` carries `id` (`Common.semantic_id`, unique in its set) and
+`op`:
+
+| `op` | Needs | Meaning |
+| --- | --- | --- |
+| `add` | the entry's content | a new entry, kept on every derivation |
+| `replace` | `key` and the content | replaces the derived entry with that key |
+| `remove` | `key` | hides the derived entry with that key |
+
+The `key` per entry kind is the `group`'s `id`, the `callout`'s `target`, the `material`'s `body`, the `finish`'s
+`target`, the `weld`'s `joint` and the `assembly_step`'s `step`. A `note` is `add` only. A `replace` or `remove` whose key names no
+record entity gives `annotations.dangling_reference`. When an `AnnotationSet` is passed (the Phase 4 entry), one whose
+key matches no derived entry gives `annotations.orphan_edit` (warning). Either way the edit stays in the file.
+
+**Work bound** (FR-083): the rules resolve at most `ANNOTATION_REFERENCE_LIMIT` (10 000) references per document.
+Past it they give one `record.work_limit` and no other finding from that document.
+
+### FDM print settings
+
+Source: `contracts/record/part.tsp`, model `operation`, new optional property `print_settings`, allowed only when
+`kind` is `fdm` and never on a `purchased` operation. Beads `bhn-mntz.1` and its notes.
+
+| Field | Meaning | Rule | FR |
+| --- | --- | --- | --- |
+| `infill.pattern` | the infill pattern | `gyroid`, `cubic`, `grid`, `honeycomb`, `lines`, `triangles` or `concentric`; a new pattern is a minor bump | FR-069 |
+| `infill.percentage` | how full the infill is | required in `infill`; a single-value quantity, `x-dimension: ratio` | FR-069, FR-073 |
+| `walls` | the wall (perimeter) count | integer, at least 1 | FR-069 |
+| `top_layers`, `bottom_layers` | the solid layer counts | integers, at least 0 | FR-069 |
+| `ironing` | `enabled`, and `targets` (`Common.target`, at least one) | `targets` required when `enabled` is true | FR-072 |
+| `basis` | `recommended` or `override` | required | FR-070 |
+| `rationale` | `requirements` or `loads` (at least one id), and `text` | required | FR-070 |
+| `reason` | why the user overrode the recommendation | required when `basis` is `override` | FR-070 |
+| `modifiers[]` | `id`, `target` (`Common.target`), `reason`, and at least one of `infill`, `walls`, `top_layers`, `bottom_layers` | optional; ids unique | FR-071 |
+
+**Check** (`record/rules/print_settings.py`, in `validate()`): an infill percentage, the operation's or a
+modifier's, outside 0 to 100 percent in the canonical unit gives `part.print_setting_out_of_range` (error), naming
+the part, the operation and the setting's location. A wrong-dimension unit gives the finding of FR-053 instead.
+
+`print_settings(part)` (`record/print_settings.py`) returns one entry per FDM operation with its settings, for spec 9's
+mass and derating and spec 36's print sheet (FR-076).
+
+### Cosmetic faces and appearance trade-offs
+
+Source: `contracts/record/part.tsp`, models `critical_surface` and `supports`. Bead `bhn-mntz.2`.
+
+| Field | Meaning | Rule | FR |
+| --- | --- | --- | --- |
+| `critical_surface.role` | gains `cosmetic`: the face is visible in use | a new enum value, additive | FR-074 |
+| `critical_surface.marked_by` | `user` or `derived` | required when `role` is `cosmetic` | FR-074 |
+| `supports.tradeoffs[]` | `surface` (a `critical_surface` id), `reason` (`Common.text`), optional `decision` | optional | FR-075 |
+
+**Check** (`record/rules/print_settings.py`, in `validate()`), for each `fdm` operation whose `orientation.status`
+is `approved`:
+
+| Case | Finding |
+| --- | --- |
+| a `supports.contact_regions` target lies on a cosmetic surface that no trade-off names | `part.support_on_cosmetic_face` (error), naming the operation, the surface and the target |
+| a trade-off names no cosmetic surface of the part | `part.tradeoff_dangling` (error) |
+
+A target lies on a surface when both name the same `feature`, and the same `region` where both name one. A
+`proposed` orientation gets neither finding (FR-075).
+
 ## Entities without a contract of their own
 
 ### Project-start question
@@ -182,7 +304,8 @@ field it fills, and its applicability rule. The question has no default of its o
 - the FDM questions apply only when the product plans an FDM process;
 - the print-in-place clearance questions apply only while print-in-place is offered.
 
-Applicability isn't a wire shape. The three Phase 3 tools give it a payload contract in block B11.
+Applicability isn't a wire shape. The three Phase 3 tools give it a payload contract in block B11 (FR-077). The
+storage question asks `storage.sealed_binaries` (FR-087).
 
 ### Project profile, as recorded
 
@@ -199,9 +322,35 @@ The check's findings are listed in research R12.
 
 ### Record transaction
 
-A store-level unit of several file writes. Before the first write, it keeps each target's earlier bytes, or notes
-that the file was absent. If any write fails, it restores every earlier byte and removes every file it created
-(FR-006). It is a function of the store, not a wire shape.
+A store-level unit of several file writes (FR-006, FR-080, FR-081). It is a function of the store, not a wire shape.
+
+| Step | Rule |
+| --- | --- |
+| lock | take the writer lock `.benchhand/record-txn/lock`; a held lock refuses with `record.busy` |
+| allocate | a new decision id is chosen under the lock, the next free `DR-###` |
+| resolve | each target resolves under the record root with no symlink component and is a regular file or absent, else `record.path_refused` and nothing is written |
+| journal | write each target's earlier bytes, or its absence, to `.benchhand/record-txn/journal/` and flush it |
+| write | replace each target whole, through a temporary file and a rename in its folder |
+| commit | delete the journal, then release the lock |
+| fail | restore every earlier byte, remove every created file, delete the journal |
+
+The next store open that finds a journal restores the earlier bytes and reports `record.transaction_recovered`
+(info). When it can't, it refuses writes with `record.transaction_unrecoverable`, naming the journal. A read through
+the store that finds a journal while the lock is held reports `record.transaction_open` and reports no validity.
+`.benchhand/record-txn/` is recovery state, never a cache (plan M17).
+
+`save_document_text(root, spec, text)` validates the text against its contract, resolves the target as above, and
+writes it through a temporary file and a rename.
+
+### Limits and safe text
+
+- **Work bounds** (FR-083): the bytes, depth and alias limits of each file read are the shared reader's, from
+  spec 003 (`bhn-fn9s`) or spec 007 (`bhn-zbq2`). Whichever of them and this spec lands first adds them as named
+  constants: 4 MiB per file, nesting depth 64, 100 aliases. `check_profile` reads at most `PROFILE_PART_FILE_LIMIT`
+  (2 000) part files. Past a bound: one `record.work_limit`, naming the document and the bound, and no pass.
+- **Safe text** (FR-082): a finding names a JSON Pointer, a code and safe labels (a PN, an id), and never the
+  rejected value, a free-text answer, a URL or a host path. The rule `record/rules/urls.py` gives
+  `record.url_credentials` (warning) for a `Common.url` value that carries userinfo, naming its pointer only.
 
 ### Calibration selection result
 

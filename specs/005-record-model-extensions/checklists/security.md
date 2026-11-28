@@ -13,14 +13,18 @@ The reviewer marks `[x]` for pass and `[ ]` for fail. A pass is about the requir
 
 ## Integrity and recovery
 
-- [x] CHK001 — Pass. Does the contract require an explicit version for a hash, make the hash optional, and define the outcome when two hashes differ? (FR-027 to FR-029)
-- [ ] CHK002 — Fail. Do the requirements distinguish an unavailable manifest from failed integrity verification and prevent present but unverified hashes from satisfying an approval? (FR-028 to FR-030; [S1](../security-review.md#s1--unverified-manifest-hashes-have-no-enforced-approval-effect))
-- [x] CHK003 — Pass. Are duplicate decision IDs and a failed multi-file write specified as no-change cases? (FR-005, FR-006)
-- [ ] CHK004 — Fail. Does the atomicity promise state what readers see during a write or after interruption, and how a competing write is treated? (FR-005 to FR-007; [S2](../security-review.md#s2--profile-rollback-does-not-cover-interruption-or-races))
+- [x] CHK001: Pass; re-marked at analyze, still pass. Does the contract require an explicit version for a hash, make the hash optional, and define the outcome when two hashes differ? (FR-027 to FR-029)
+- [x] CHK002: Pass at analyze (was fail). Do the requirements distinguish an unavailable manifest from failed integrity verification and prevent present but unverified hashes from satisfying an approval? FR-079 gives three reader states and a distinct integrity finding, and only a verified match counts as approval evidence; FR-030 keeps absent as unverified. Freeze, release and the gate packet honour it through specs 16 and 36 (plan M18). (FR-028 to FR-030, FR-079; [S1](../security-review.md#s1--unverified-manifest-hashes-have-no-enforced-approval-effect))
+- [x] CHK003: Pass; re-marked at analyze, still pass. Are duplicate decision IDs and a failed multi-file write specified as no-change cases? (FR-005, FR-006)
+- [x] CHK004: Pass at analyze (was fail). Does the atomicity promise state what readers see during a write or after interruption, and how a competing write is treated? FR-081 gives the writer lock, the refusal of a second writer, id allocation under the lock, the journal and its recovery, and what a reader reports. (FR-005 to FR-007, FR-081; SC-017; [S2](../security-review.md#s2--profile-rollback-does-not-cover-interruption-or-races))
 
 ## Trust boundaries and resource limits
 
-- [x] CHK005 — Pass. Are the addon revision and manifest lock digest specified as immutable identifiers rather than moving names? (FR-031, FR-032)
-- [ ] CHK006 — Fail. Do the requirements say how file containment holds for symlinks and when each pin is checked before use? (FR-007, FR-014, FR-015, FR-031, FR-032; [S3](../security-review.md#s3--project-file-access-has-no-explicit-containment-rule), [S4](../security-review.md#s4--the-freecad-install-handoff-does-not-define-what-may-run))
-- [ ] CHK007 — Fail. Do the requirements say which submitted values and third-party references may appear in profile findings or other downstream outputs? (FR-002, FR-009, FR-011, FR-018, FR-031, FR-047; [S5](../security-review.md#s5--reference-and-answer-disclosure-is-not-bounded))
-- [ ] CHK008 — Fail. Are local parsing and reference-check budgets stated for hostile or oversized records, not just malformed arguments? (FR-007, FR-040, FR-047; [S6](../security-review.md#s6--local-record-parsing-and-reference-work-have-no-budget))
+- [x] CHK005: Pass; re-marked at analyze, still pass. Are the addon revision and manifest lock digest specified as immutable identifiers rather than moving names? (FR-031, FR-032)
+- [x] CHK006: Pass at analyze (was fail). Do the requirements say how file containment holds for symlinks and when each pin is checked before use? FR-080 contains the store's and the artifact reader's file access, during use too. The pins are checked at install, in Phase 4, by specs 28 and 010, with the named checks in Out of scope and plan M19. (FR-007, FR-014, FR-015, FR-031, FR-032, FR-080; [S3](../security-review.md#s3--project-file-access-has-no-explicit-containment-rule), [S4](../security-review.md#s4--the-freecad-install-handoff-does-not-define-what-may-run))
+- [x] CHK007: Pass at analyze (was fail). Do the requirements say which submitted values and third-party references may appear in profile findings or other downstream outputs? FR-082 limits findings and refusals to locations, codes and safe labels, refuses userinfo in new URL fields, flags it in existing ones, and persists nothing of a refused input. (FR-002, FR-009, FR-011, FR-018, FR-031, FR-047, FR-082; [S5](../security-review.md#s5--reference-and-answer-disclosure-is-not-bounded))
+- [x] CHK008: Pass at analyze (was fail). Are local parsing and reference-check budgets stated for hostile or oversized records, not just malformed arguments? FR-083 bounds bytes, depth, aliases, references and part files, with one named refusal; data-model.md gives the values. (FR-007, FR-040, FR-047, FR-083; [S6](../security-review.md#s6--local-record-parsing-and-reference-work-have-no-budget))
+
+## Notes
+
+Analyze (2026-11-28) re-marked every item: 8 of 8 pass, up from 3 (analyze.md).

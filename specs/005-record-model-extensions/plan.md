@@ -26,11 +26,17 @@ reads it, and its tests:
 6. FreeCAD addon pins and a Python lock in the provider manifest;
 7. design-parameter specs on a part (`bhn-hdy4`);
 8. the project-start questions, their atomic recording and their check;
-9. the annotation set's contract and record rules.
+9. the annotation set's contract and record rules;
+10. FDM print settings and cosmetic faces on a part, with their record rules (`bhn-mntz.1`, `bhn-mntz.2`).
 
 The quantity contract is the deliverable other specs block on, so it lands first and alone. Everything runs as
 library code in `benchhand-core` without the MCP server. The three `project.*` tools that wrap the profile functions
-are Phase 3. All the rest is Phase 2.
+are Phase 3 (B11): this spec declares their descriptors (lead decision 005-Q1) and binds them through spec 011's
+chain. All the rest is Phase 2.
+
+**Analyze decisions (2026-11-28)**: the review findings are applied in [analyze.md](analyze.md). The owner's FDM
+requests go in this spec's Phase 2 as block B12, not in a Phase 4 change with spec 7. Lead decisions 005-Q1 to
+005-Q3 and the owner's 005-Q4 settle the four questions below.
 
 ## Technical Context
 
@@ -144,11 +150,11 @@ contracts/
 ├── record/{assembly,interfaces,manufacturing-guideline,manufacturing-materials,
 │           manufacturing-selection,requirements}.tsp                      # x-dimension only
 ├── provider/manifest.tsp                 # changed
-└── project/profile.tsp                   # new in Phase 3 (B11), if the owner confirms Q1
+└── project/profile.tsp                   # new in Phase 3 (B11, lead decision 005-Q1)
 
 tools/gen/contracts_gen/
 ├── normalise.py                          # x-alias, only if the B1 spike needs it (research R2)
-└── breaking.py                           # the alias rule, if the owner confirms Q2 (research R7)
+└── breaking.py                           # the alias rule (lead decision 005-Q2, research R7)
 
 packages/benchhand-contracts/src/benchhand_contracts/
 ├── quantity.py                           # reads the x-units table from the packaged schema
@@ -160,27 +166,30 @@ packages/benchhand-core/src/benchhand_core/record/
 ├── fidelity.py                           # basis, check
 ├── calibration.py                        # select
 ├── parameters.py                         # the list of a part's parameter specs (FR-068)
+├── print_settings.py                     # the list of a part's FDM print settings (FR-076)
 ├── finding.py                            # + warning()
 ├── errors.py                             # unit finding codes (research R5)
-├── store.py                              # + save_document_text, RecordTransaction
+├── store.py                              # + save_document_text, RecordTransaction, the writer lock and journal
 ├── documents.py                          # + the annotations document
 ├── validate.py                           # joins the new rules
 ├── profile/{__init__,questions,recorder,check,conflicts}.py
-└── rules/{annotations,parameters}.py, rules/decisions.py (manifest hash)
+└── rules/{annotations,parameters,print_settings,urls}.py, rules/decisions.py (manifest hash)
 
 packages/benchhand-core/tests/record/
 ├── test_units.py, test_identity.py, test_fidelity.py, test_calibration_select.py,
-│   test_manifest_hash.py, test_parameters.py, test_annotations.py, test_record_transaction.py
-└── profile/test_questions.py, test_record.py, test_check.py, test_conflicts.py, test_guide_text.py
+│   test_manifest_hash.py, test_parameters.py, test_annotations.py, test_record_transaction.py,
+│   test_save_document_text.py, test_print_settings.py, test_url_credentials.py, test_work_limits.py
+└── profile/test_questions.py, test_record.py, test_check.py, test_conflicts.py
 
 packages/benchhand-contracts/tests/test_validation.py      # x-dimension cases added
 tests/
 ├── test_quantity_contract.py             # unit table one source, round trip, x-dimension everywhere
 ├── test_part_contract.py                 # bought_geometry and parameters examples (exists, extended)
 ├── test_contracts.py                     # examples of the changed contracts (exists, extended)
-└── test_contracts_gen_breaking.py        # the alias rule (Q2)
+├── test_contracts_gen_breaking.py        # the alias rule (005-Q2)
+└── test_record_model_compatibility.py    # the whole-change check against the pre-change base (SC-009, SC-010)
 
-docs/contract/versioning.md               # the version entries, and the alias rule (Q2)
+docs/contract/versioning.md               # the version entries, the alias rule and the FR-060 exception
 docs/architecture/reference-map.yaml      # the profile's home (research R1)
 docs/architecture/capabilities.yaml       # the units-model and design-parameter capabilities (spec A-13)
 ```
@@ -206,9 +215,10 @@ The targets assume this spec's change lands first on each file. Whichever lands 
 2. `contracts/record/annotations.tsp`, namespace `Records.Annotations`, provisional `0.1.0`, roots `AnnotationEdits`
    (the document `hw/annotations.yaml`) and `AnnotationSet` (the derived set), with `group`, `callout`, `material`,
    `finish`, `note`, `weld` and `assembly_step`. Migration note: none; the file is optional.
-3. Phase 3, B11, if the owner confirms Q1: `contracts/project/profile.tsp`, namespace `Project.Profile`, provisional
+3. Phase 3, B11 (lead decision 005-Q1): `contracts/project/profile.tsp`, namespace `Project.Profile`, provisional
    `0.1.0`. It holds the input and payload models of `project.questions`, `project.record_profile` and
-   `project.check_profile`, with their descriptors as `const`s typed by `Tool.Descriptor.ToolDescriptor` (spec 011).
+   `project.check_profile` (spec FR-077), with their descriptors as `const`s typed by
+   `Tool.Descriptor.ToolDescriptor` (spec 011).
    The values, from the catalogue (`docs/architecture/capabilities.yaml:3434`):
 
    | Tool | Access | Stage-gate class | Execution mode | Idempotency key | Phase | Annotations |
@@ -220,20 +230,22 @@ The targets assume this spec's change lands first on each file. Whichever lands 
    `project.questions` takes `Tool.Descriptor.NoArguments`. `project.check_profile`'s payload reuses the shared
    finding (spec 008). No flag.
 
-**Changed** (each a minor bump, with no migration: every record that validates now still validates, FR-046):
+**Changed** (each a minor bump, with no migration: every record that validates now still validates, FR-046, bar the
+one exception of FR-060):
 
 | File | Namespace | Change | Version |
 | --- | --- | --- | --- |
-| `contracts/record/common.tsp` | `Records.Common` | `quantity` and `units` become definitions that refer to `Common.Quantity`; new scalar `line`; `x-dimension` on its quantity fields | 1.1.0 to 1.2.0 |
-| `contracts/record/part.tsp` | `Records.Part` | optional `bought_geometry` (for `buy` only); optional `parameters` map of `parameter_spec`; `x-dimension` | 1.2.0 to 1.3.0 |
-| `contracts/record/product.tsp` | `Records.Product` | optional `identity` with `title`, `maker`, `contact`, `licensor`; `x-dimension` | 1.0.0 to 1.1.0 |
+| `contracts/record/common.tsp` | `Records.Common` | `quantity` and `units` become definitions that refer to `Common.Quantity`; new scalars `line` and `public_url` (https, no userinfo); `x-dimension` on its quantity fields | 1.1.0 to 1.2.0 |
+| `contracts/record/part.tsp` | `Records.Part` | optional `bought_geometry` (for `buy` only), optional `parameters` map of `parameter_spec`, optional `print_settings` on an `fdm` operation, a `cosmetic` critical-surface role with `marked_by`, optional `supports.tradeoffs`, and `x-dimension` | 1.2.0 to 1.3.0 |
+| `contracts/record/product.tsp` | `Records.Product` | optional `identity` with `title`, `maker`, `contact`, `licensor`; `flow.profile.storage_results_in_git` leaves `required` (FR-087); `x-dimension` | 1.0.0 to 1.1.0 |
 | `contracts/record/decision.tsp` | `Records.Decision` | optional `approval.manifest_sha256`; such a gate decision needs `version` | 1.0.0 to 1.1.0 |
 | `contracts/record/manufacturing-capabilities.tsp` | `Records.ManufacturingCapabilities` | `calibration.result.samples` required unless the source is `supplier`; without `samples`, `source.revision` required; `x-dimension` | 1.0.0 to 1.1.0 |
 | `contracts/record/assembly.tsp`, `interfaces.tsp`, `manufacturing-guideline.tsp`, `manufacturing-materials.tsp`, `manufacturing-selection.tsp`, `requirements.tsp` | their `Records.*` | `x-dimension` on each quantity field | each 1.0.0 to 1.1.0 |
-| `contracts/provider/manifest.tsp` | `Provider.Manifest` | `environment` `freecad` branch: optional `addons` and `lock`; new scalar `HttpsUrl` | 1.0.0 to 1.1.0 |
+| `contracts/provider/manifest.tsp` | `Provider.Manifest` | `environment` `freecad` branch: optional `addons` and `lock`, the lock as the named model `EnvironmentLock` (ledger 010-M6); new scalar `HttpsUrl` (no userinfo) | 1.0.0 to 1.1.0 |
 
 The `x-dimension` bump is minor and not patch, because the Python validator then rejects a unit of the wrong
-dimension (research R4, FR-060).
+dimension (research R4, FR-060). That rejection is the one exception to FR-046, and each versioning entry states it.
+The generated TypeScript validators treat `x-dimension` as an annotation (FR-086).
 
 **Not changed here**: `contracts/common/finding.tsp`. Spec 008 adds the structured measured and limit values,
 referring to `Common.Quantity.quantity` (FR-057).
@@ -243,22 +255,24 @@ and the conformance fixtures of every new and changed contract (FR-043, FR-045).
 
 ## Build order and phases
 
-Each block is one feature bead at the tasks step. A block that needs another spec's contract blocks on that spec's
-contract feature only, with a stub swap bead (beads ledger rule).
+Each block is a label on flat tasks under the implement step (tasks step, lead decision). A task that needs another
+spec's work relates to that spec's task with an `external_dependency` note, and gets a stub and a swap task where it
+runs before the producer lands.
 
 | Block | Phase | Waits on | Stub until then, and its swap point |
 | --- | --- | --- | --- |
 | **B1. Quantity contract** (first deliverable) | 2 | nothing | none |
 | **B2. Units behaviour and dimension declarations** | 2 | B1 | none |
 | **B3. Product identity** | 2 | nothing | none |
-| **B4. Bought-part geometry and the fidelity basis** | 2 | nothing; spec 006's `record/part` change only for version order | none. The F3 rule list (spec 001) and the Phase 4 detail gate call `fidelity.check` when they land. |
+| **B4. Bought-part geometry and the fidelity basis** | 2 | nothing; spec 006's `record/part` change only for version order; spec 003's no-follow file helper (`bhn-kumu`), whichever lands first adds it | none. The F3 rule list (spec 001) and the Phase 4 detail gate call `fidelity.check` when they land. |
 | **B5. Supplier calibration** | 2 | B2 | none. The Phase 4 process checks call `calibration.select`. |
-| **B6. Approval manifest hash** | 2 | B3's `record/common` bump only for version order; spec 003's version-snapshot reader | `SealedManifests` returns "unavailable", so every hash is `decision.manifest_unverified`. **Swap**: spec 003's reader once `version.seal` and verify land (spec 003, FR-015); the mismatch tests then run on a sealed fixture. |
+| **B6. Approval manifest hash** | 2 | B3's `record/common` bump only for version order; spec 003's version-snapshot reader | `SealedManifests` returns "absent", so every hash is `decision.manifest_unverified`. **Swap**: spec 003's seal and verification (`bhn-4wby`, `bhn-iiwk`; spec 003, FR-015) once spec 003 defines the manifest's byte hash (M4); the match, mismatch, absent and failed-verification tests then run on a sealed fixture. |
 | **B7. FreeCAD environment pins** | 2 | nothing; spec 010's FR-071 change only for version order | none. The environment builder (spec 010, item 28) consumes it in Phase 4. |
 | **B8. Design-parameter specs** (`bhn-hdy4`) | 2 | B1, B2 | none. Spec 29 compares the record's defaults with `PARAMS`, and spec 36 writes the parameters file. |
-| **B9. Project profile** | 2 | nothing | The decision is written with `store.save_decision`. **Swap**: the approvals spec's decision writer (AP-1, bead `bhn-pu2`), when it lands. Stage placement of the check's findings is spec 001's (M10), with no stub: the check returns findings. |
-| **B10. Annotation set** | 2 | B1; spec 006's contract feature (step ids and kinds, `make_buy: existing`, the purchased-part class, stable identity) | References resolve against the assembly contract as it is now: operation ids, `make` and `buy`, no class. **Swap**: spec 006's contract, and the reference tests rerun with `existing`, the class and its step ids. |
-| **B11. Profile tools' descriptors** | 3 | B9; spec 011's B1 (descriptor contract); spec 24 (registration) | none. Phase 3 only, if the owner confirms Q1. |
+| **B9. Project profile** | 2 | spec 003's storage choice (`bhn-1lo4`) for the storage question | The decision is written with `store.save_decision`. **Swap**: the approvals spec's decision writer (AP-1, bead `bhn-pu2`), when it lands, used inside the record transaction. Stage placement of the check's findings is spec 001's (M10), with no stub: the check returns findings. |
+| **B10. Annotation set** | 2 | B1; spec 006's contract feature (step ids and kinds, `make_buy: existing`, the purchased-part class, stable identity) | References resolve against the assembly contract as it is now: operation ids, `make` and `buy`, no class. **Swap**: spec 006's contract, and the reference tests rerun with `existing`, the class and its step ids. The swap task's hard edges to spec 006's B1, B2 and B4 are a lead-approved exception. |
+| **B11. Profile tools** | 3 | B9; spec 011's descriptor contract (`bhn-py0d`) and chain (`bhn-wksz`, `bhn-56to`) | none. Spec 24 registers the tools after B11's generated descriptors and bindings. |
+| **B12. FDM print settings and cosmetic faces** (`bhn-mntz.1`, `bhn-mntz.2`) | 2 | B1, B2 | none. Specs 7, 9 and 36 read the fields when they land. |
 
 What each block holds:
 
@@ -267,29 +281,33 @@ What each block holds:
   - the `record/common` reference definitions, and the spike of research R2, with the `x-alias` normaliser rule only
     if it is needed;
   - `benchhand_contracts/quantity.py`;
-  - `tests/test_quantity_contract.py`, minus the `x-dimension` sweep;
-  - the breaking check's alias rule and its doc, if Q2 is confirmed;
+  - `tests/test_quantity_contract.py`, minus the `x-dimension` sweep and the conversion round trips, which are B2's;
+  - the uniqueness scan of SC-014: no `quantity` or `units` definition outside `common/quantity`;
+  - the breaking check's alias rule and its doc (lead decision 005-Q2), so that B1 needs no earlier task;
   - the capability entry for the units model (spec A-13).
 
   Specs 008 (FR-012), 011 (FR-003), 006 and 002 refer to the quantity type, so B1 lands alone, first.
 - **B2**:
   - `x-dimension` on every quantity property, in the ten record contracts that hold one;
-  - the validator keyword;
+  - the validator keyword, with the prior-valid wrong-dimension fixture and its Python and TypeScript verdicts
+    (FR-086);
   - the finding codes in `errors.py`;
-  - `record/units.py`;
+  - `record/units.py`, with the comparison outcomes and the SC-011 round trips;
   - the ported unit oracle cases;
-  - the `x-dimension` sweep in `test_quantity_contract.py`.
-- **B3**: `Common.line`, `product.identity`, `record/identity.py`, and the `bhn-d94` contract half.
+  - the `x-dimension` sweep in `test_quantity_contract.py`;
+  - the whole-change compatibility check against the pre-change base (SC-009, SC-010, FR-043, FR-045).
+- **B3**: `Common.line`, `product.identity`, and the `bhn-d94` contract half; then `record/identity.py`.
 - **B4**:
-  - `part.bought_geometry`;
-  - `record/fidelity.py`;
+  - `part.bought_geometry`, with `Common.public_url`;
+  - `record/fidelity.py`, with the decision table of data-model.md;
   - `warning()` in `record/finding.py`;
-  - SC-003's three-part fixture.
-- **B5**: the calibration contract change, `record/calibration.py`, and the supplier labelling test (SC-004).
+  - SC-003's four-part fixture.
+- **B5**: the calibration contract change, `record/calibration.py`, the supplier labelling test (SC-004), and the
+  URL credential rule of FR-082.
 - **B6**:
   - `approval.manifest_sha256`;
-  - the comparison in `record/rules/decisions.py`;
-  - the `SealedManifests` protocol and its stub.
+  - the comparison in `record/rules/decisions.py`, and the approval evidence state (FR-079);
+  - the `SealedManifests` protocol, with its three states, and its stub.
 - **B7**: the manifest change, and its examples and contract tests (SC-007).
 - **B8**:
   - `part.parameters`;
@@ -297,25 +315,44 @@ What each block holds:
   - `record/parameters.py`;
   - SC-015's fixture.
 - **B9**:
+  - the storage contract change of FR-087;
   - `profile/` (questions, applicability, recorder, check, conflicts);
-  - `save_document_text` and `RecordTransaction` in the store;
-  - the guide-text test of FR-010;
+  - `save_document_text` in the store;
+  - `RecordTransaction`, with the writer lock, the journal and recovery (FR-081);
+  - the question-text test of FR-010. The shipped guide prose is spec 008's (`bhn-635k`);
+  - the work bounds of FR-083, shared with B10;
   - the ported oracle cases, with a recorded reason for each case that doesn't apply (SC-001);
   - the reference-map move.
-- **B10**: `record/annotations.tsp`, the document spec, `record/rules/annotations.py`, and SC-008's fixture.
-- **B11**: `contracts/project/profile.tsp` with the three descriptors, and their catalogue entries.
+- **B10**: `record/annotations.tsp` with the edit identity of FR-084, the document spec,
+  `record/rules/annotations.py`, and SC-008's fixture.
+- **B11**:
+  - `contracts/project/profile.tsp` with the three descriptors and their payloads (FR-077), and their catalogue
+    entries;
+  - then the bindings of the three tools to the profile functions through spec 011's chain, with one chain test:
+    success, refusal order, the argument budget refusing before the body, complete input reporting (FR-078), the
+    audit entry, and the outbound path, with a seeded secret that appears in no result (FR-082).
+- **B12**:
+  - `print_settings` on an `fdm` operation, the `cosmetic` critical-surface role with `marked_by`, and
+    `supports.tradeoffs` in `record/part`;
+  - `record/rules/print_settings.py` in `validate()`: the infill range (FR-073), and the cosmetic-face trade-off on
+    an approved pose (FR-075);
+  - `record/print_settings.py`, the per-operation list (FR-076);
+  - SC-016's fixture.
 
 **Later phases, done by other specs over this one**:
 
 - **Phase 3**: spec 24 registers B11's tools. Spec 008 adds structured measured and limit values to the shared
-  finding.
+  finding. The gate packet of spec 16 reads FR-079's approval evidence.
 - **Phase 4**:
   - the detail gate's F3 reading and the BOM and release listing of envelope-only parts (IR-031);
   - the supplier STEP import (RULE-41, with bead `bhn-1fn`);
   - the process checks that consume `calibration.select`;
-  - the FreeCAD environment builder that installs the addons and checks the lock;
+  - the FreeCAD environment builder that installs the addons and checks the lock (spec 28 and spec 010, with the
+    install-time checks of security review S4);
   - the annotation set's derivation and consumers;
-  - the build kernel's `PARAMS` comparison (spec 29) and the bundle's `model/` folder (spec 36).
+  - the build kernel's `PARAMS` comparison (spec 29) and the bundle's `model/` folder (spec 36);
+  - the print-setting recommendation and pose ranking (spec 7), the derating and mass (spec 9) and the print sheet
+    (spec 36) over B12's fields.
 
 ## Spec 011 conformance
 
@@ -331,7 +368,7 @@ tool. The three tools of block B11 are Phase 3, and the answers below cover them
 | 5 | Descriptions say what and the preconditions, not when | Met: they are written to that rule at B11, and reviewed there. |
 | 6 | No validation, stage check, audit, provenance, cache or telemetry of its own; no cutting of results | Met: the record checks are record-rule findings, not middleware. Nothing bounds a result. |
 | 7 | Stage rules come from spec 001 | Met: FR-008 holds no stage table. The fidelity check and the profile check return findings, and spec 001's rules decide when they block (M10). |
-| 8 | Tools report every input file and provider | Met for B11: the profile tools report `product.yaml`, the part files they read and the decision they write. They call no provider. |
+| 8 | Tools report every input file and provider | Met for B11 (FR-078): `product.yaml`, each part file, the cited decision, the requirements, the interfaces, the FEA case files, and each file whose earlier bytes `project.record_profile` reads before rewriting it. They call no provider. |
 | 9 | A job tool's work passes the chain | Not applicable: all three are `sync`. |
 | 10 | A refusal is an envelope | Met: recording's refusals (FR-003, FR-005, FR-006) are findings, returned as `error` by the chain. No function raises to the caller for a user error. |
 | 11 | No audit entry as input | Met: nothing reads the audit. |
@@ -366,7 +403,7 @@ The current text of each spec was read on 2026-11-28 from its branch tip:
 
 | # | Spec | What doesn't fit | Effect | Proposed fix |
 | --- | --- | --- | --- | --- |
-| M1 | 005 and 011 (and 007) | This spec's A-10 says spec 011 owns the descriptors of `project.questions`, `project.record_profile` and `project.check_profile`. Spec 011's plan and checklist item 1 say each owning spec declares its tools' descriptors in Phase 3. Spec 007 says the same as A-10 for `record.validate`, `evidence.assess` and `evidence.digest`. | Nobody declares those descriptors. | Owner decides (Q1). If (a): this spec adds B11 and corrects A-10 at analyze, and spec 007 corrects its Dependencies line. |
+| M1 | 005 and 011 (and 007) | This spec's A-10 says spec 011 owns the descriptors of `project.questions`, `project.record_profile` and `project.check_profile`. Spec 011's plan and checklist item 1 say each owning spec declares its tools' descriptors in Phase 3. Spec 007 says the same as A-10 for `record.validate`, `evidence.assess` and `evidence.digest`. | Nobody declares those descriptors. | Settled by lead decision 005-Q1 (a). A-10 is corrected and FR-077 added at analyze. Spec 007 corrected its line (`b3fd5e6a`). |
 | M2 | 008 | Spec 008 still says the quantity type's owner is this spec "pending the owner's confirmation", and names no contract. | FR-012's quantity fields have no named target. | Spec 008 drops "pending", and refers to `Common.Quantity.quantity` in `contracts/common/quantity.tsp` (owner, 2026-11-28). |
 | M3 | ledger | The epic of this spec (`bhn-h1c3`) blocks the epics of specs 16, 21, 23 and others, but not spec 17's (`bhn-rfso`, spec 008), whose FR-012 needs B1. | Spec 008's quantity task could start before B1. | At the tasks step, spec 008's quantity feature blocks on B1's feature. |
 | M4 | 003 | FR-029 compares an approval's hash with "the sealed manifest's hash for its version". Spec 003, FR-015 seals a version with a manifest, but it defines no single sha256 that identifies the sealed version. Its build digest (FR-054) is a hash of a staged build's canonical JSON, not of the version manifest file. | B6's comparison and the freeze's `manifest_sha256` (`contracts/record/product.tsp:326`) have no defined value. | Spec 003 states that a sealed version's manifest is a file, that its byte sha256 is the version's manifest hash, that a freeze and an approval record that value, and that its reader returns it per version. |
@@ -379,7 +416,12 @@ The current text of each spec was read on 2026-11-28 from its branch tip:
 | M11 | 16, not written | Recording writes a decision (FR-005), and the approvals spec owns the decision writer (AP-1, `bhn-pu2`) and the approval scope (AP-5, `bhn-0mn`) beside which `manifest_sha256` sits. | B9 writes through the store until AP-1 lands. | **Requirement on spec 16**: its writer accepts a design decision with a body, and AP-5 places the scope in `approval` beside `manifest_sha256`. B9's stub swaps to AP-1's writer. |
 | M12 | 002 | Decision bead `bhn-hdy4` gives spec 002 the CEL rules across design parameters. Spec 002 has no requirement for them. | A clash of two in-range parameters goes unchecked. | Spec 002 adds an FR for rule lists over a part's `parameters` (FR-067 here). Its scope generator types `default`, `min` and `max` as quantities. |
 | M13 | 29 and 36, not written | The record's parameter defaults and the script's `PARAMS` must agree (spec A-14). The release's parameters file comes from the record (FR-068). | Without spec 29's comparison, the record and the script can drift. | **Requirement on spec 29**: the build compares `PARAMS` with the record's defaults, and a difference is a finding. **On spec 36**: the parameters file is generated from `record.parameters`. |
-| M14 | 005 | FR-025 cites "the contract's existing `text` rule", but `Common.text` only sets a minimum length of 1 (`contracts/record/common.tsp:102`). The one-line rule is `Records.Decision.title` (`contracts/record/decision.tsp:28`). SC-001 names `test_flow_profile_gate.py` without its folder, `reference/skills/cad-record/tests/`. | A one-line rule that doesn't exist where cited. | B3 adds `Common.line`. This spec fixes both citations at analyze. |
+| M14 | 005 | FR-025 cites "the contract's existing `text` rule", but `Common.text` only sets a minimum length of 1 (`contracts/record/common.tsp:102`). The one-line rule is `Records.Decision.title` (`contracts/record/decision.tsp:28`). SC-001 names `test_flow_profile_gate.py` without its folder, `reference/skills/cad-record/tests/`. | A one-line rule that doesn't exist where cited. | B3 adds `Common.line`. Both citations fixed at analyze. |
+| M15 | 008 | Spec 008's task `bhn-0jw2` refers to `Common.Quantity.Quantity`. This plan names the moved model `Common.Quantity.quantity`, the `$defs` name that `record/common` already publishes. | Two spellings of one name. | This spec keeps `quantity`, so the alias in `record/common` is a bare `$ref` to an entry of the same name. Spec 008 refers to `Common.Quantity.quantity`. |
+| M16 | 002 | Lead decision 002-Q2 puts rules across a part's design parameters in the part record as condition-and-message pairs. No spec names the field. | The pairs have no contract home. | Spec 002 adds the field to `record/part`, beside `parameters`. The second change to land takes the next minor (R17). FR-068 gives each value in its canonical unit, as 002-Q2 needs. |
+| M17 | 003 | FR-081's journal and writer lock live under `.benchhand/`, which spec 003 lays out and partly treats as scratch (`bhn-9rr9`). | A cleanup could delete recovery state. | Spec 003's layout lists `.benchhand/record-txn/` as recovery state that no cleanup removes (`bhn-exmc`). |
+| M18 | 16 and 36, not written | FR-079 gives each approval an evidence state. A freeze, release or gate packet that counted an unverified hash as verified would defeat it. | An approval could pass on a hash nobody verified. | **Requirement on spec 16**: the gate packet and the freeze read the evidence state, and only `verified` counts. **On spec 36**: release does the same. |
+| M19 | 28 and 010 | Security review S4 lists the install-time checks of B7's pins. B7 is contract only. | Nothing checks a pin before it runs. | **Requirement on spec 28 and spec 010**: named negative tests for a lock outside the provider root or not a regular file, a lock whose bytes differ, an unpinned or externally included package, and an addon checkout at another commit; the installer runs with no shell. |
 
 Spec 006's existing-part dimension range has its own basis vocabulary (`measured`, `standard`, `user-declared`,
 `assumed`; spec 006, FR-004). The bought-part dimension source here uses `datasheet`, `measurement` and
@@ -394,7 +436,7 @@ a mismatch.
 | II | Pass | Two new contracts and twelve changed ones, all in TypeSpec. The unit table is `x-units` in the contract, the aliases are bare `$ref`s, and the question defaults are read from the schema. Nothing is hand-written. |
 | III | Pass | The core reads no part script. The manifest pins are shape only, and the provider host checks the lock in Phase 4. |
 | IV | Pass | `fidelity.check` and `check_profile` stay out of `validate()` and hold no stage. The manifest hash goes in the decision record. |
-| V | Pass | `units.compare` gives UNKNOWN across dimensions. The parameter range check gives UNKNOWN on a dimension mismatch. `SealedManifests` defaults to "unavailable", never to "matching". |
+| V | Pass | `units.compare` gives UNKNOWN across dimensions. The parameter range check gives UNKNOWN on a dimension mismatch. `SealedManifests` defaults to "absent", never to "matching", and only a verified match counts as approval evidence (FR-079). |
 | VI | Pass | `AnnotationEdits` is authored and `AnnotationSet` is derived and never stored there. `RecordTransaction` restores every earlier byte on failure. |
 | VII | Not applicable | |
 | VIII | Pass | Oracle cases are ported by file (research R6, R12), and each case that doesn't apply has its reason. |
@@ -403,6 +445,9 @@ a mismatch.
 | Constraints | Pass | Ruff limits are kept by one function per conflict kind and per check. pyright. No flag. |
 
 ## Questions for the owner
+
+All four are settled: Q1 to Q3 by the lead (ledger, 005-Q1 to 005-Q3) and Q4 by the owner (Inbox, 2026-11-28).
+Each took option (a). The options are kept for the record.
 
 1. **Q1, the profile tools' descriptors (M1).**
    - (a) This spec declares them in a Phase 3 block, B11, as spec 011's plan says.
@@ -447,3 +492,4 @@ a mismatch.
 | --- | --- | --- |
 | A validating `x-dimension` keyword, where every other `x-` keyword is an annotation | FR-053 needs a named finding at each field's location, through every `$ref` and `oneOf`, for record documents and tool arguments alike. The validator's walk gives that for free. | A separate walker duplicates reference resolution. One model per dimension multiplies definitions and gives generic schema findings. The breaking check doesn't see the keyword, so each contract that gains it takes a minor bump, and `docs/contract/versioning.md` says so. |
 | `fidelity.check` and `check_profile` outside `validate()` | Their findings depend on the stage, which spec 001 owns. `validate()`'s errors block at every stage. | Putting them in `validate()` would block a concept-stage record for a missing dimension source, or else need a stage table here, which checklist item 7 forbids. |
+| A writer lock and a journal of earlier bytes for `RecordTransaction` | Security review S2: in-memory rollback can't recover a killed process, and two recordings can race on one decision id (FR-081). | Rollback alone leaves a mixed record after a crash. A git commit per recording would make the store depend on git and on a clean tree. |

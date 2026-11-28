@@ -127,6 +127,8 @@ choices the spec leaves to the plan. Four of them wait on the owner (plan, Quest
   - `reference/skills/cad-record/tests/test_schema_manufacturing.py:126`, the `inch` case.
 - **Alternatives**: `decimal.Decimal`. It isn't needed for the stated tolerance, and `rad` has no exact decimal
   factor anyway.
+- **Analyze (2026-11-28)**: the comparison outcomes, the overflow finding and the combined tolerance are in
+  data-model.md, Conversion and comparison (critique C4).
 
 ## R7. The breaking check and the move
 
@@ -166,6 +168,9 @@ choices the spec leaves to the plan. Four of them wait on the owner (plan, Quest
 - **Alternatives**:
   - Widening `Common.source`.
   - A `fidelity` field holding the level, which the owner ruled out (clarification Q3).
+- **Analyze (2026-11-28)**: the basis above needed only one fact. The decision table in data-model.md replaces it:
+  the envelope (`model.py`) and the source are both needed, and a STEP counts only when its artifact is absent or
+  matches (critique C2, FR-085).
 
 ## R9. Supplier calibration and its precedence
 
@@ -184,6 +189,8 @@ choices the spec leaves to the plan. Four of them wait on the owner (plan, Quest
 - **Rationale**: before this change every calibration needed `samples` of at least 1
   (`manufacturing-capabilities.tsp:1477`), so every existing calibration counts as measured. FR-022 fixes the order.
   The contract already ranks a calibration above the guideline sets (`manufacturing-capabilities.tsp:208`).
+- **Analyze (2026-11-28)**: "any source kind other than `supplier`" is narrowed. `estimate` and `calculation` aren't
+  measured, `guideline` ranks as guideline, and the later date wins within a tier (critique C3, FR-022).
 
 ## R10. The approval manifest hash
 
@@ -202,6 +209,8 @@ choices the spec leaves to the plan. Four of them wait on the owner (plan, Quest
     hash is stable. See mismatch M4.
 - **Rationale**: the field goes on `approval` because D-31 puts it beside the approval scope, and AP-5 adds the scope
   to the same place (bead `bhn-0mn`). Neither needs the other to land first.
+- **Analyze (2026-11-28)**: "unavailable" splits into `absent` and `verification_failed`, and only a verified match
+  counts as approval evidence (security review S1, FR-079).
 
 ## R11. FreeCAD addon pins and the Python lock
 
@@ -250,6 +259,8 @@ choices the spec leaves to the plan. Four of them wait on the owner (plan, Quest
   `reference/skills/cad-record/tests/test_flow_profile_gate.py`. The cases that test a stage (`Gate`: "from specify
   on", "a build checks at layout") become spec 001 cases and are recorded so here. The `exits_2` case becomes a
   named-finding case (RULE-08). SC-001 counts both.
+- **Analyze (2026-11-28)**: `RecordTransaction` gains the writer lock, the journal and recovery of FR-081, and the
+  storage question asks spec 003's three-value choice (FR-087).
 
 ## R13. The annotation set
 
@@ -274,6 +285,7 @@ choices the spec leaves to the plan. Four of them wait on the owner (plan, Quest
     reference check.
 - **Alternatives**: a file per part, `parts/<PN>/annotations.yaml`. Rejected, because assembly entries would then
   need a home outside every part.
+- **Analyze (2026-11-28)**: each edit gains an `id` and an `op`, with a key per entry kind (critique C7, FR-084).
 
 ## R14. Design-parameter specs (owner decision, bead `bhn-hdy4`)
 
@@ -307,6 +319,8 @@ choices the spec leaves to the plan. Four of them wait on the owner (plan, Quest
   spec covers.
 - **Effect**: this spec's A-10 says spec 011 owns those descriptors. If the owner confirms Q1, block B11 declares
   them in `contracts/project/profile.tsp` and A-10 is corrected at analyze. See M1.
+- **Analyze (2026-11-28)**: lead decision 005-Q1 chose (a). A-10 is corrected, and FR-077 and FR-078 state the
+  payloads and the input reporting.
 
 ## R16. Flags
 

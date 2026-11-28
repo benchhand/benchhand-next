@@ -51,3 +51,6 @@ SPDX-License-Identifier: MPL-2.0
 - Scope: Out of scope names assembly occurrences, roles and structure (spec 006) and shared-part references
   (Phase 4), with the other boundaries.
 - slopvac, profile `normal`, no rule disabled: see the commit message for the result.
+- Analyze (2026-11-28) re-marked all 16 items against the amended spec: each still passes. The new FRs (FR-069 to FR-087)
+  are testable and carry their sources, the new SC-016 and SC-017 are measurable, and User Story 10 has its
+  acceptance scenarios. Spec 011 conformance is rechecked in the spec's last section.

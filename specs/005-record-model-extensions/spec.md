@@ -24,10 +24,12 @@ count as calibration. The manual and datasheet have no title, maker, contact or 
 cannot name the sealed manifest it saw. The provider manifest cannot pin a FreeCAD addon. The project-start answers
 have a contract but no questions, no writer and no check. The annotation set has no contract at all. Values in the record state units in two ways, a `units` field and a name
 suffix such as `_mm`, and no rule says which units are allowed or how they convert. A part's design parameters exist
-only as defaults in its script, with no unit, no range and no statement of which ones a user may change.
+only as defaults in its script, with no unit, no range and no statement of which ones a user may change. An FDM
+part has no field for its infill, walls and layers, and the record can't say which faces are seen in use.
 
-This spec gives each of the nine a contract change, the record rules that read it, and the tests that prove it.
-Every change is additive. None of them builds a provider, a release step or a document template.
+This spec gives each of the ten a contract change, the record rules that read it, and the tests that prove it.
+Every change is additive, with the one exception FR-060 names. None of them builds a provider, a release step or a
+document template.
 
 Actors:
 
@@ -273,6 +275,38 @@ one finding names the part and the parameter. Give a default in `m` and a range 
 
 ---
 
+### User Story 10 - An FDM part records its print settings and the faces seen in use (Priority: P3)
+
+At DETAIL the agent recommends each FDM part's infill, walls and top and bottom layers, and the user accepts or
+overrides them. Some features need their own settings, such as solid walls around a heat-set insert. The part also
+marks the faces that are visible once it is installed. A print pose that puts supports on one of them needs a
+recorded trade-off. The record holds all of this, so the analysis, the mass and the release print sheet read one
+source.
+
+**Why this priority**: The owner asked for it on 2026-11-28 (beads `bhn-mntz.1`, `bhn-mntz.2`), after a test-project
+trial put support scars on a visible face and found no field for infill (tool issue 75). The recommendation, the
+pose ranking and the derating are later specs. This story gives them the record fields and the one rule that
+holds without them.
+
+**Independent Test**: Validate an FDM part with print settings, one feature modifier and a cosmetic face: valid.
+Approve a pose whose support contact touches the cosmetic face: one finding names the operation and the face. Add
+a trade-off that names the face: no finding.
+
+**Acceptance Scenarios**:
+
+1. **Given** an FDM operation with an infill pattern and percentage, a wall count and top and bottom layer counts,
+   marked as recommended with a rationale, **When** the record is validated, **Then** it is valid.
+2. **Given** settings marked as the user's override with no reason, **When** the record is validated, **Then** they
+   are refused at their location.
+3. **Given** an infill of 120 percent, **When** the record is validated, **Then** an error finding names the
+   operation and the setting.
+4. **Given** an approved orientation whose supports touch a cosmetic face, with no trade-off that names it, **When**
+   the record is validated, **Then** an error finding names the operation, the face and the support region.
+5. **Given** a part with no print settings and no cosmetic face, **When** the record is validated, **Then** it is
+   valid, as before.
+
+---
+
 ### Edge Cases
 
 - A profile answer is `on` or `off` as a bare YAML word where the contract wants a string. The writer quotes every
@@ -301,6 +335,18 @@ one finding names the part and the parameter. Give a default in `m` and a range 
 - A value in inches, or in any unit off the list: a finding that names the unit. It is never read as mm.
 - A field whose name ends in `_mm` holds a bare number in mm. It carries no `units` key, so it cannot state another
   unit.
+- A record that validated before this change carries a listed unit of the wrong dimension, such as a thickness in
+  `N`: it now gives the finding of FR-053. It is the one record this change stops accepting (FR-060, FR-086).
+- Two intervals that touch or overlap, or a value inside an interval: the comparison reports an overlap, never less
+  or greater (FR-056).
+- A STEP that names a committed artifact whose file is missing or differs: it does not count, and the basis is read
+  as if no STEP were recorded (FR-085).
+- Two calibrations of one tier cover one characteristic and scope: the later date wins, and two of the same date
+  give UNKNOWN (FR-022).
+- A recording is interrupted, or a second one starts while the first runs: the next open restores the earlier bytes,
+  and the second is refused (FR-081).
+- A cosmetic face under a support region of a proposed, not yet approved, pose: no finding, because ranking poses
+  is DETAIL's (FR-075).
 
 ## Clarifications
 
@@ -335,6 +381,20 @@ later addition of the units model and its two answers.
   and whether it is `editable` by the user or `derived`. A release bundle ships each part's build123d script with a
   parameters file, so users can change parts themselves. CEL rules across parameters belong to spec 002, a standalone
   `model.py` to spec 29, and the bundle's `model/` folder to spec 36. (FR-062 to FR-068.)
+
+### Session 2026-11-28 (c)
+
+The owner's requests after a test-project trial (beads `bhn-mntz.1` and `bhn-mntz.2`), and the placement analyze
+chose for them (analyze.md):
+
+- Each FDM part records its infill pattern and percentage, its walls and its top and bottom layers, with a rationale,
+  and whether they are the recommendation or the user's override. An override carries a reason. Settings are per
+  part, with modifier regions tied to features, and ironing is a structured field. They are decided at design and
+  build time and never written into the 3MF. (FR-069 to FR-073, FR-076.)
+- The record marks the faces visible in use. A pose that puts supports on one needs a recorded trade-off with its
+  reason. (FR-074, FR-075.)
+- Placement: this spec holds the fields and their record rules in Phase 2, in block B12. DETAIL (spec 7) recommends
+  and ranks, ANALYSIS (spec 9) derates or reports NOT_ASSESSED, and release (spec 36) prints them.
 
 ## Requirements *(mandatory)*
 
@@ -380,19 +440,21 @@ later addition of the units model and its two answers.
   - any off or light answer under a safety-critical service class or regulated rigor.
 
   (Source: the oracle `Conflicts` cases; RULE-05.)
-- **FR-010**: No question or guide text MUST offer calibration or a test print as a way to pass a gate. (Source:
-  IR-171; RULE-03.)
+- **FR-010**: Question text and guide text MUST NOT offer calibration or a test print as a way to pass a gate. This
+  spec tests the question text. Spec 008 tests the shipped guide prose (its B4, bead `bhn-635k`). (Source: IR-171;
+  RULE-03.)
 
 **Bought-part fidelity (User Story 2)**
 
 - **FR-011**: The part contract MUST let a bought part state the source of its dimensions as one of datasheet,
   measurement or customer, with a reference to the document, measurement or statement. (Source: CAD-libraries D-5;
   RULE-40.)
-- **FR-012**: A bought part with an envelope and a recorded dimension source MUST read as `F3-envelope`. The record
-  MUST report it as one finding of severity warning, naming the part and its source, and no finding of severity
-  error. (Source: RULE-40; IR-031.)
-- **FR-013**: A bought part with an envelope and no dimension source MUST NOT clear F3 and MUST give a finding that
-  names the missing source. It MUST NOT count as a pass. (Source: RULE-05; constitution V.)
+- **FR-012**: A bought part whose envelope exists (FR-085) and whose dimension source is recorded, and which has no
+  STEP that counts, MUST read as `F3-envelope`. The record MUST report it as one finding of severity warning, naming
+  the part and its source, and no finding of severity error. (Source: RULE-40; IR-031.)
+- **FR-013**: A bought part that lacks its envelope, its dimension source or both, and has no STEP that counts, MUST
+  NOT clear F3. It MUST give one finding for each missing fact, and MUST NOT count as a pass. A dimension source alone
+  does not clear F3. (Source: RULE-05; constitution V; critique C2.)
 - **FR-014**: A bought part whose record holds a supplier STEP, or a generated STEP that the maker verified, MUST read
   as `F3-as-bought`. The STEP is a frozen artifact with its sha256 and, for a generated one, its provenance.
   (Source: RULE-40; RULE-36.)
@@ -411,8 +473,10 @@ later addition of the units model and its two answers.
 **Supplier calibration (User Story 3)**
 
 - **FR-018**: A calibration whose source kind is supplier MUST validate with no sample count and no measurement
-  uncertainty. It MUST still name the published document by url or frozen artifact, with its revision and date.
-  (Source: CAD-libraries D-25; RULE-45; `contracts/record/manufacturing-capabilities.tsp:1477`.)
+  uncertainty. It MUST still name the published document by url or frozen artifact, and its date. A calibration with
+  no sample count MUST also name the document's revision. A supplier calibration with a sample count, which
+  validates today without a revision, MUST stay valid (FR-046). (Source: CAD-libraries D-25; RULE-45;
+  `contracts/record/manufacturing-capabilities.tsp:1477`; critique C3.)
 - **FR-019**: A supplier calibration MUST be able to turn a check from UNKNOWN into pass or fail for the
   characteristic and scope it covers. (Source: RULE-45.)
 - **FR-020**: A result, finding or packet that relies on a supplier calibration MUST label the figure as supplier data
@@ -420,8 +484,12 @@ later addition of the units model and its two answers.
 - **FR-021**: A supplier figure MUST NOT become a material allowable. The rule that a `supplier_typical` fact is never
   an allowable MUST still hold. (Source: `contracts/record/common.tsp:296`.)
 - **FR-022**: Where a measured calibration and a supplier calibration cover the same characteristic and scope, the
-  measured one MUST win. A supplier calibration MUST win over the shipped guideline. (Source: owner decision,
-  2026-11-28, clarification Q5.)
+  measured one MUST win. A supplier calibration MUST win over the shipped guideline. A calibration counts as measured
+  when it has a sample count and its source kind is none of `supplier`, `estimate`, `calculation` and `guideline`.
+  A calibration whose source is `estimate` or `calculation` MUST NOT be selected, and a finding names it. One whose
+  source is `guideline` ranks with the shipped guideline. Of two candidates in one tier, the later `date` MUST win.
+  Two of one tier and one date MUST give UNKNOWN with a finding that names both. (Source: owner decision, 2026-11-28,
+  clarification Q5; `contracts/record/common.tsp:248`; critique C3.)
 
 **Product identity (User Story 4)**
 
@@ -430,7 +498,9 @@ later addition of the units model and its two answers.
   decision, 2026-11-28, clarification Q2.)
 - **FR-024**: An absent identity field, or an absent `identity` group, MUST mean unknown. Readers MUST report it as
   unknown and MUST NOT write a placeholder value. (Source: IR-233; RULE-05; owner decision, 2026-11-28.)
-- **FR-025**: Each identity field MUST be one non-blank line of text. (Source: the contract's existing `text` rule.)
+- **FR-025**: Each identity field MUST be one non-blank line of text. (Source: the one-line pattern of
+  `Records.Decision.title`, `contracts/record/decision.tsp:28`, which a new scalar `Common.line` shares.
+  `Common.text` only sets a minimum length, `contracts/record/common.tsp:102`.)
 - **FR-026**: The identity fields MUST be separate from the product `id` and from `license`. `license` states the
   terms. The licensor states who grants them. (Source: `contracts/record/product.tsp:17`.)
 
@@ -443,8 +513,9 @@ later addition of the units model and its two answers.
   `contracts/record/product.tsp:326`.)
 - **FR-029**: When the sealed manifest of the decision's version is available, a hash that differs from it MUST give a
   finding of severity error that names both hashes. (Source: D-31; constitution V; Assumption A-7.)
-- **FR-030**: When no sealed manifest is available, the hash MUST be reported as unverified, never as matching.
-  (Source: RULE-05; Assumption A-7.)
+- **FR-030**: When no sealed manifest is available, the hash MUST be reported as unverified, never as matching. A
+  sealed manifest whose verification fails MUST give its own integrity finding, not the unverified one (FR-079).
+  (Source: RULE-05; Assumption A-7; security review S1.)
 
 **FreeCAD environment pins (User Story 6)**
 
@@ -489,11 +560,13 @@ later addition of the units model and its two answers.
   docs regenerated and the tests added in one change. Nobody MUST hand-write a copy of a shape. (Source: ADR-0017;
   constitution II.)
 - **FR-044**: Each changed contract MUST raise its minor version, and the breaking-change check MUST report nothing.
-  (Source: `docs/contract/versioning.md`.)
+  A contract that gains `x-dimension` takes a minor bump, and its versioning entry MUST state the one exception of
+  FR-060. (Source: `docs/contract/versioning.md`; critique C1.)
 - **FR-045**: Each new or changed shape MUST carry examples that validate, and its conformance fixtures MUST be
   generated. (Source: `docs/contract/versioning.md`.)
 - **FR-046**: Every record that validates now MUST validate unchanged after these changes, with no migration step and
-  no change to the record version. (Source: `docs/contract/record-migration.md`.)
+  no change to the record version. The one exception is a quantity whose listed unit has the wrong dimension for its
+  field, which gives the finding of FR-053 (FR-060). (Source: `docs/contract/record-migration.md`; critique C1.)
 - **FR-047**: Every new check MUST report through the shared finding contract, with the location of the offending
   value, and a malformed input MUST give a named finding, never a crash. (Source: RULE-08;
   `contracts/common/finding.tsp`.)
@@ -528,8 +601,16 @@ values to findings and depends on the type defined here.
 - **FR-055**: The record service MUST offer one conversion of a quantity to the canonical unit of its dimension. The
   conversion MUST convert both ends of an interval and MUST keep their order. It MUST NOT rewrite a stored value:
   the record keeps the unit the author stated. (Source: owner decision, 2026-11-28; constitution VI.)
-- **FR-056**: A comparison of two quantities MUST convert both to the canonical unit first. A comparison across
-  dimensions MUST give UNKNOWN with a finding, never pass or fail. (Source: RULE-05; RULE-34.)
+- **FR-056**: A comparison of two quantities MUST convert both to the canonical unit first, and MUST give one of
+  `less`, `equal`, `greater`, `overlap` or UNKNOWN:
+  - two single values compare as less, equal or greater, and they are equal within the tolerance of SC-011;
+  - an interval is less or greater than another quantity only when the two share no value. Intervals that touch or
+    overlap, and a value inside an interval, give `overlap`. Two equal intervals give `equal`;
+  - a check that reads `overlap` MUST NOT report pass from it alone;
+  - quantities of different dimensions MUST give UNKNOWN with a finding, never pass or fail;
+  - a value whose conversion is not a finite number MUST give UNKNOWN with a named finding, never an exception.
+
+  (Source: RULE-05; RULE-34; critique C4.)
 - **FR-057**: Findings MUST use the same quantity type for their measured and limit values. The record's finding
   already does for `measured`. The shared `common/quantity` contract makes the type referable from `common/` without
   a copy, so spec 008 can add structured measured and limit values to the shared finding contract. This spec adds no
@@ -542,7 +623,9 @@ values to findings and depends on the type defined here.
   and when a listed unit lacks a dimension or a factor. (Source: owner decision, 2026-11-28; the oracle's
   `test_units_enum_and_module_units_are_one_list`.)
 - **FR-060**: The units rules MUST NOT reject a quantity that validates now, unless its unit has the wrong dimension
-  for its field. Such a quantity MUST give the finding of FR-053. (Source: FR-046; RULE-08.)
+  for its field. Such a quantity MUST give the finding of FR-053. This is the one exception to FR-046. It is a minor
+  change because such a value was already wrong in meaning, and no release tag yet exists to hold a reader to it
+  (research R7). (Source: FR-046; RULE-08; critique C1.)
 - **FR-061**: The quantity and its unit list MUST be defined once, in a new shared `common/quantity` contract. The
   `quantity` and `units` definitions of `record/common` MUST stay as aliases that refer to it, so every record that
   validates now still validates and every reference to them still resolves. `common/` contracts MUST NOT depend on
@@ -598,9 +681,112 @@ so a release can ship the part's build123d script with a parameters file that a 
   FR-044; FR-046; `bhn-hdy4`.)
 - **FR-067**: Validation MUST check each parameter spec by itself. A rule across parameters, such as a hole that must
   stay clear of a boss, belongs to spec 002's CEL rules. (Source: `bhn-hdy4`.)
-- **FR-068**: The record service MUST return a part's parameter specs as one list of name and spec, so the parameters
-  file of the release (spec 36) and the standalone script (spec 29) read them from the record and copy no shape.
-  (Source: `bhn-hdy4`; ADR-0017.)
+- **FR-068**: The record service MUST return a part's parameter specs as one list of name and spec, with each value
+  also in its canonical unit, so the parameters file of the release (spec 36), the standalone script (spec 29) and
+  spec 002's scope over parameters read them from the record and copy no shape. (Source: `bhn-hdy4`; ADR-0017;
+  lead decision 002-Q2.)
+
+**FDM print settings and visible faces (User Story 10)**
+
+The owner asked for these on 2026-11-28 (beads `bhn-mntz.1`, `bhn-mntz.2`). This spec holds the fields and their
+record rules. DETAIL (spec 7) recommends the settings and ranks print poses, ANALYSIS (spec 9) derates for the
+settings or reports NOT_ASSESSED, and release (spec 36) prints them on the print sheet.
+
+- **FR-069**: An FDM route operation of a part MUST be able to carry print settings: an infill pattern from a closed
+  list, an infill percentage, a wall count, a top layer count and a bottom layer count. The percentage MUST be a
+  single-value quantity of dimension ratio (FR-049, FR-058). The counts are whole numbers. (Source: `bhn-mntz.1`.)
+- **FR-070**: Print settings MUST state whether they are the recommendation or the user's override, and MUST carry a
+  rationale that names at least one requirement or load it serves. An override MUST also carry its reason. (Source:
+  `bhn-mntz.1`.)
+- **FR-071**: Print settings MUST be able to hold modifier regions. Each region has an id, the feature it is tied to
+  as a `Common.target`, a reason, and at least one setting that overrides the operation's own. (Source:
+  `bhn-mntz.1` notes.)
+- **FR-072**: Ironing MUST be a structured setting: whether it is on, and, when it is, the faces it applies to.
+  (Source: `bhn-mntz.1` notes.)
+- **FR-073**: Validation MUST give a finding of severity error that names the operation and the setting when the
+  infill percentage, or a modifier's, lies outside 0 to 100 percent, compared in the canonical unit. (Source:
+  RULE-08.)
+- **FR-074**: A part MUST be able to mark a face as visible in use, as a critical surface of role `cosmetic`, the role
+  that the profile's `cosmetic_faces` answer already names (`contracts/record/product.tsp:287`). The entry MUST state
+  whether the user marked it or a tool derived it. (Source: `bhn-mntz.2`.)
+- **FR-075**: When an FDM operation's orientation is approved, every support contact region on a cosmetic face MUST
+  be named by a trade-off in that operation's supports, with its reason. A missing trade-off MUST give a finding of
+  severity error that names the operation, the face and the region. A trade-off that names no cosmetic face of the
+  part MUST give a finding of severity error. A region lies on a face when both name the same feature and, where
+  both name a region, the same region. A proposed orientation gets no such finding. (Source: `bhn-mntz.2`;
+  constitution V.)
+- **FR-076**: A part with no print settings and no cosmetic face MUST stay valid, and the change is a minor bump. The
+  record service MUST return a part's print settings per operation as one list, for the mass and analysis of spec 9
+  and the print sheet of spec 36. The settings MUST NOT be written into a 3MF. (Source: FR-044; FR-046;
+  `bhn-mntz.1`; `bhn-b4an.1`.)
+
+**Profile tools (Phase 3, block B11)**
+
+- **FR-077**: This spec MUST declare the descriptors of `project.questions`, `project.record_profile` and
+  `project.check_profile`, in the descriptor shape that spec 011 owns (lead decision 005-Q1). Their payloads hold:
+  - `project.questions`: each question's number, field, wording, default and whether it applies, with the reason
+    when it does not;
+  - `project.record_profile`: in its input, for each applicable field, a value or an accepted default, and an
+    optional decision id. Its payload holds the decision id written and each field written with its `asked` entry. A
+    refusal is an `error` whose first finding is the skipped option (FR-004), then one finding per question
+    neither answered nor accepted, or both;
+  - `project.check_profile`: the findings of FR-008 and FR-009, in spec 008's finding order.
+
+  (Source: lead decision 005-Q1; spec 011, FR-002; critique C6.)
+- **FR-078**: Each profile tool MUST report every input file it read through spec 011's chain (spec 011, FR-051):
+  `product.yaml`, each part file, the cited decision, the requirements, the interfaces and the FEA case files.
+  `project.record_profile` MUST also report each file whose earlier bytes it read before rewriting it. (Source:
+  critique C6.)
+
+**Integrity, containment and bounds**
+
+- **FR-079**: The sealed-manifest reader MUST give one of three states for a version: verified, with the sha256 of
+  the bytes it verified; absent; or verification failed. A failed verification MUST give `decision.manifest_integrity`,
+  of severity error. The record service MUST report each approval's evidence as verified only when its hash matches
+  verified bytes. A freeze, a release or a gate packet MUST NOT count an unverified or failed hash as verified
+  approval evidence. A decision without a hash stays valid and has no manifest evidence. (Source: security review
+  S1; constitution V.)
+- **FR-080**: The record store and the artifact reader MUST resolve every target under the record root before they
+  open, replace or restore it, and MUST hold that containment while they use the file. A path whose component is a
+  symlink, or a target that is not a regular file, MUST be refused with a located finding, and no file outside the
+  root MUST be read or changed. (Source: security review S3.)
+- **FR-081**: The store MUST write a record transaction under one writer lock. A second writer MUST be refused with
+  a named finding and MUST NOT interleave. A new decision id MUST be allocated under that lock. Before its first write,
+  the transaction MUST record each target's earlier bytes in a journal under `.benchhand/`, which is recovery state
+  and never a cache. Each file is replaced whole. The next store open after an interruption MUST restore the earlier
+  bytes and report it, or MUST refuse writes with a named finding when it cannot. A reader through the store that finds
+  an open journal MUST report it and MUST NOT report the record valid. (Source: security review S2.)
+- **FR-082**: Findings and refusal text MUST name fields by location, codes and safe labels such as a part number or
+  a decision id. They MUST NOT quote a rejected value, a free-text answer, a raw URL or a host path. A URL field this
+  spec adds MUST refuse userinfo. An existing URL that carries userinfo MUST give a warning that names its location
+  only. A refused recording MUST persist nothing of its input (FR-006). (Source: security review S5; spec 007's safe
+  diagnostic text.)
+- **FR-083**: The profile check and the annotation rules MUST bound their work: the bytes, depth and aliases of each
+  file read, the number of references resolved and the number of part files read. Exhausting a bound MUST give one
+  named refusal finding that names the document and the bound, with no partial pass. (Source: security review S6;
+  specs 003 and 007, work bounds.)
+
+**Annotation edits, envelope evidence, validators and storage**
+
+- **FR-084**: Each annotation edit MUST carry an id unique in its set and an operation: `add`, `replace` or `remove`.
+  A replace or remove MUST name the derived entry it acts on by that entry kind's key: a group's id, a callout's
+  target, a material's body, a finish's target, a weld's joint or a step's id. Notes are added only. An edit whose
+  key or target no longer resolves MUST stay in the file and MUST give one located finding. (Source: critique C7;
+  FR-041.)
+- **FR-085**: A bought part's envelope MUST be its authored geometry, the `model.py` in its part folder, which the
+  core sees as a file and never runs. A STEP MUST count only when it names no artifact, or when its artifact is in
+  the record and matches its sha256. A named artifact that is missing, or whose bytes differ, MUST give a finding of
+  severity error, and the basis MUST be read as if no STEP were recorded. A consumer MUST read the findings with the
+  basis. (Source: critique C2; FR-015; constitution III.)
+- **FR-086**: The record service's validator MUST be the authority for the dimension rule. The generated TypeScript
+  validators MUST treat `x-dimension` as an annotation and accept the value. One prior-valid fixture with a
+  wrong-dimension unit MUST record both verdicts. (Source: critique C1; ADR-0017.)
+- **FR-087**: The storage question MUST ask spec 003's three-value storage choice, `storage.sealed_binaries`
+  (`ignored`, `lfs` or `git`), and recording MUST write it. The boolean `flow.profile.storage_results_in_git` MUST
+  leave `required`, and recording MUST write neither boolean. The check MUST report a product that holds a boolean
+  and no `sealed_binaries` with a warning that names both fields. A future migrate maps `true` to `git` and `false`
+  to `ignored`. This spec builds no migrate apply and removes no field. (Source: spec 003, FR-028; owner 003-Q4;
+  ledger 003-M4.)
 
 ### Key Entities
 
@@ -625,18 +811,26 @@ so a release can ship the part's build123d script with a parameters file that a 
   number.
 - **Design-parameter spec**: one parameter of a part's script: its description, its default, min and max as
   quantities of one dimension, whether it is an integer, and whether it is editable or derived.
+- **Print settings**: an FDM operation's infill pattern and percentage, walls, top and bottom layers and ironing,
+  with their basis (recommendation or override), rationale and modifier regions.
+- **Modifier region**: a feature-tied part of an FDM part that overrides one or more of the operation's settings.
+- **Cosmetic face**: a critical surface visible in use, marked by the user or derived by a tool.
+- **Appearance trade-off**: the recorded reason an approved pose keeps supports on a cosmetic face.
+- **Record transaction**: several file writes under one writer lock, with a journal of earlier bytes that recovers an
+  interrupted write.
 
 ## Success Criteria *(mandatory)*
 
 ### Measurable Outcomes
 
-- **SC-001**: Every case of the two profile oracle files (`test_flow_profile.py` and `test_flow_profile_gate.py`) has a
-  ported test or a recorded reason it does not apply, and all ported tests pass.
+- **SC-001**: Every case of the two profile oracle files (`reference/skills/cad-flow/tests/test_flow_profile.py` and
+  `reference/skills/cad-record/tests/test_flow_profile_gate.py`) has a ported test or a recorded reason it does not
+  apply, and all ported tests pass.
 - **SC-002**: A machining-only product records its profile with 0 printing questions asked or required, and a printing
   product with 1 unanswered printing question is refused with that question named.
-- **SC-003**: Of three bought parts (envelope with a source, supplier STEP, envelope with no source), the first reads as
-  `F3-envelope` with exactly 1 warning, the second as `F3-as-bought` with 0 warnings, and the third as not cleared
-  with 1 finding.
+- **SC-003**: Of four bought parts (envelope with a source, supplier STEP, envelope with no source, source with no
+  envelope), the first reads as `F3-envelope` with exactly 1 warning, the second as `F3-as-bought` with 0 warnings,
+  and the third and fourth as not cleared with 1 finding each.
 - **SC-004**: A check that reports UNKNOWN with no calibration reports pass or fail with a supplier calibration, and
   its result names supplier data in 100% of such cases.
 - **SC-005**: A product with identity fields and one without both validate, and a reader returns 4 values for the
@@ -648,12 +842,13 @@ so a release can ship the part's build123d script with a parameters file that a 
 - **SC-008**: In a fixture assembly, removing 1 part makes the check report one dangling-reference finding for every
   annotation entry that named it, and for none other.
 - **SC-009**: 100% of the records, examples and fixtures that validate before the change validate after it, with 0
-  migrations.
+  migrations. The one exception is a quantity with a listed unit of the wrong dimension, which gives exactly 1
+  `record.unit_dimension_mismatch` (FR-060).
 - **SC-010**: The breaking-change check reports 0 breaking rules across the changed contracts, and each changed contract
   shows one minor version bump.
 - **SC-011**: All 40 listed units have a dimension and a conversion in the table, and the contract's unit list and the
-  table differ in 0 units. Converting a value to the canonical unit and back gives the value within a relative error of
-  1e-12 for every unit.
+  table differ in 0 units. For a fixed vector of finite values per unit, including 0 and a near-zero `deg_C` value,
+  converting to the canonical unit and back gives the value within `1e-12 + 1e-12 × |value|`, in the unit stated.
 - **SC-012**: A field given a unit of the wrong dimension, and a field given an unlisted unit, each give 1 finding with
   its own code and its location, and 0 crashes. A comparison across dimensions gives UNKNOWN in 100% of cases.
 - **SC-013**: 0 fields of the contracts this spec changes carry a new unit suffix, and 0 existing unit-suffixed fields
@@ -664,6 +859,11 @@ so a release can ship the part's build123d script with a parameters file that a 
 - **SC-015**: A part with 3 parameter specs validates. A default 1 unit outside its range, a reversed range and a
   non-integer default of an integer parameter each give 1 error finding that names the parameter. A default in `m`
   against a range in `mm` is compared in mm.
+- **SC-016**: An FDM part with print settings, 1 modifier region and 1 cosmetic face validates. An approved pose whose
+  support contact touches the cosmetic face gives exactly 1 error finding, and 0 once a trade-off names the face. An
+  infill of 120 percent gives exactly 1 error finding.
+- **SC-017**: Of 2 overlapping recordings, 1 is refused. A recording interrupted after its first write leaves every
+  file byte-identical to before once the store next opens.
 
 ## Assumptions
 
@@ -679,14 +879,14 @@ so a release can ship the part's build123d script with a parameters file that a 
   answer belongs to the machine profile (IR-176), a separate capability. The profile neither records it nor blocks on
   it.
 - **A-10**: The check reads the profile and the record through the record store. The tools `project.questions`,
-  `project.record_profile` and `project.check_profile` are Phase 3. Spec 011 owns their descriptors and the
-  middleware chain, and they wrap the functions this spec builds. This spec describes no descriptor and no
-  middleware.
-- **A-11**: The canonical unit of each dimension that the owner did not name is a proposal.
+  `project.record_profile` and `project.check_profile` are Phase 3. This spec declares their descriptors in block
+  B11 (FR-077, lead decision 005-Q1). Spec 011 owns the descriptor shape and the middleware chain, and the tools
+  wrap the functions this spec builds. This spec adds no middleware.
+- **A-11**: The canonical units the owner did not name are a technical choice, recorded here. They set only the unit
+  in which values are compared. The record keeps the unit its author stated (FR-055).
   - Mass is `g`, density `kg_m3`, rotation rate `Hz`, speed `mm_s` and thermal expansion `per_K`.
   - `cycles` and `count` are two separate dimensions.
   - The owner named `mm`, `N`, `N_m`, `MPa`, `deg`, `s` and `K`.
-  - The owner may change the rest when approving the table, before the plan step.
 - **A-12**: The key of the quantity stays `units`, as in the published contract, so no record changes. The unit tokens
   stay as published (`N_m` for N·m, `deg` for the degree sign).
 - **A-13**: The units model has no catalogue capability yet. The tasks step records it against this spec, and the
@@ -724,7 +924,19 @@ so a release can ship the part's build123d script with a parameters file that a 
 - **The existing-equipment dimension range and basis** belongs to the existing-equipment capability. The dimension
   source here applies to bought parts only.
 - **Rules across design parameters** belong to spec 002, **a standalone `model.py`** to spec 29 (the build kernel
-  interface), and **the bundle's `model/` folder**, its parameters file and its rebuild to spec 36 (`bhn-hdy4`).
+  interface), and **the bundle's `model/` folder**, its parameters file and its rebuild to spec 36 (`bhn-hdy4`). The
+  part-record field that holds the condition-and-message pairs of lead decision 002-Q2 is spec 002's to add, beside
+  `parameters`.
+- **Recommending print settings, ranking print poses and deriving cosmetic faces** belong to DETAIL (spec 7).
+  **Derating for infill, or NOT_ASSESSED, and mass from the stated infill** belong to ANALYSIS (spec 9). **The print
+  sheet** belongs to spec 36 (`bhn-mntz.1`, `bhn-mntz.2`, `bhn-b4an.1`).
+- **The FreeCAD install-time checks** belong to the FreeCAD runtime (spec 28) and spec 010, in Phase 4: the lock read
+  as a regular file under the provider root and its bytes verified before install, the addon commit verified after
+  checkout, every package pinned by hash, no external include, and no shell (security review S4).
+- **Removing `storage.results_in_git` and `flow.profile.storage_results_in_git`** waits for a 2.0.0 product contract
+  (FR-087).
+- **A generated TypeScript keyword for `x-dimension`** waits for a UI that validates record documents itself
+  (FR-086).
 
 ## Current state
 
@@ -779,13 +991,12 @@ Open `bhn` beads and register entries that touch this spec, with the requirement
 | IR-165 (applicability of start questions) | FR-004 | Yes, with FR-004 tests. |
 | IR-171 (no test-print offer) | FR-010 | Yes, a guide-text test. |
 | IR-174 (profile writer and flow-style input) | FR-007 | Yes, store tests. |
-| IR-166 (profile read by stage guidance) | none here | No. The flow engine reads the profile (spec 001). |
+| IR-166 (profile read by stage guidance) | none here | No. Spec 008's guide reads the profile (ledger 001-M12). |
 | IR-061, bead `bhn-ice` (key-gates) | none here | No. Spec 001. |
 | IR-176 (no default machine) | none here | No. Machine profile. |
 | IR-031 (F3 as bought) | FR-011 to FR-017 | The record side only. The check and the release listing are Phase 4. |
 | RULE-40 | FR-011 to FR-017 | See IR-031. |
 | RULE-41 | FR-015 | Yes, as part of the supplier STEP naming. |
-| Bead `bhn-1fn` (warn about supplier STEP terms) | FR-015 | Yes. A docs task that states RULE-41 and RULE-42. |
 | RULE-45 | FR-018 to FR-022 | Yes. |
 | Bead `bhn-d94`, IR-233 (fields the schema lacks) | FR-023, FR-024 | The contract fields are here. The build-guide fix is Phase 4. |
 | Bead `bhn-0wy` (okh.toml unknown keys) | FR-024 | No. Phase 4 release writer. |
@@ -793,6 +1004,9 @@ Open `bhn` beads and register entries that touch this spec, with the requirement
 | IR-157 (exploded view from the annotation set) | FR-034 consumer | No. Phase 4. |
 | Units model (owner, 2026-11-28) | FR-049 to FR-061 | No bead exists. Splits into several tasks: the unit table, the conversion, the dimension check, and the contract declaration of expected dimensions. |
 | Decision bead `bhn-hdy4` (parametric output) | FR-062 to FR-068 | No. A decision bead. The record part is one task here; specs 002, 29 and 36 take the rest. |
+| Beads `bhn-mntz.1`, `bhn-mntz.2` (FDM settings, visible faces) | FR-069 to FR-076 | No. Spec 7's beads. The record fields and rules are block B12 here. |
+
+Bead `bhn-1fn` (the warning about supplier STEP terms) stays with the Phase 4 supplier STEP import (ledger 005-M6).
 
 No open bead exists for the fidelity levels, the supplier calibration source, the FreeCAD pins, the manifest hash, the
 annotation set, the units model or the design-parameter specs. The tasks step creates them.
@@ -805,24 +1019,32 @@ quantity type, on 2026-11-28 (see Clarifications).
 Dependencies:
 - The catalogue question `annotation-set-phase` is answered (see Clarifications): Phase 2 publishes the contract.
   The catalogue and `docs/architecture/layers.md:155` still list it as open, and the owner's decision closes it.
-- Spec 011 (`011-tool-contract-middleware`) owns the tool descriptors and the middleware chain (validation, policy,
-  audit, provenance, cache, telemetry). The Phase 3 tools that wrap this spec's functions are its descriptors. This
-  spec depends on it only for that wrapping.
+- Spec 011 (`011-tool-contract-middleware`) owns the descriptor shape and the middleware chain (validation, policy,
+  audit, provenance, cache, telemetry). This spec declares the three profile tools' descriptors in that shape (B11).
 - Spec 006 supplies the occurrence, role and assembly step identifiers that the annotation set refers to.
-- The approvals work supplies the approval scope (AP-5) that the manifest hash sits beside.
-- Version snapshots supply the sealed manifest that the manifest hash is checked against.
+- The approvals work (spec 16) supplies the approval scope (AP-5) that the manifest hash sits beside, and the
+  decision writer (AP-1) that the profile recorder swaps to. Its gate packet reads the approval evidence of FR-079.
+- Version snapshots (spec 003) supply the sealed manifest that the manifest hash is checked against, the three-value
+  storage choice of FR-087, and the no-follow file helper that FR-080 shares.
 - Spec 002 generates the rule scopes from these contracts, so a changed contract reaches the rule lists with no
   extra step.
-- Spec 007 hosts the record validation these checks join.
+- Spec 007 hosts the record validation these checks join, and its work bounds and safe diagnostic text, which
+  FR-082 and FR-083 share.
 - Spec 008 adds structured measured and limit values to findings and depends on the quantity type of FR-049.
+- Specs 7, 9 and 36 consume the print settings and cosmetic faces of FR-069 to FR-076.
 
 ## Conformance with spec 011
 
-Checked against the 12 items of `011-conformance-checklist.md`. This spec owns no tool, so items 1 to 5 and 8 to 12
-have nothing to meet. The three tools named in A-10 are spec 011's descriptors.
+Checked against the 12 items of `011-conformance-checklist.md`. In Phase 2 this spec owns no tool. In Phase 3 it
+owns the three profile tools of block B11, whose descriptors it declares (A-10, FR-077).
 
+- Items 1 to 5, 8, 10 and 12 apply to B11 in Phase 3. FR-077 gives each descriptor, input and payload, and FR-078
+  the complete input reporting. The plan's conformance table checks each item.
 - Item 6 (no validation, stage check, audit, provenance, cache or telemetry requirement of its own): the spec has none.
-  Its record checks are record-rule findings, not middleware.
+  Its record checks are record-rule findings, not middleware. FR-083 bounds the record work of its own functions,
+  not the chain's argument budget.
 - Item 7 (no stage, gate or mode logic of its own): FR-008 held a per-stage blocking table. It now reports findings and
   leaves the stage to spec 001. FR-012 and FR-029 gave a gate or approval effect. They now state a finding severity.
+  FR-075 checks an approved pose only, and holds no stage.
+- Item 9: not applicable, since all three tools are `sync`.
 - Item 11: no requirement uses an audit entry as an input.
