@@ -47,6 +47,9 @@ Actors:
 - Q: Does a declined FreeCAD download stop setup? → A: No. It skips only the steps that need FreeCAD, and the
   rest, such as Chromium, still installs. Drawings, assemblies and FEA stay unavailable until a supported
   FreeCAD is present. (FR-033, FR-035)
+- At sign-off the owner extended the answer: a failed FreeCAD download, from a network error or a wrong
+  SHA-256, also skips only the steps that need FreeCAD, and `doctor` then reports a finding that names the
+  retry, `benchhand setup`. (FR-035, SC-004)
 
 Decided in other specs on 2026-11-28, and applied here:
 
@@ -102,8 +105,8 @@ archive whose SHA-256 doesn't match the list, and run it again with everything a
 
 1. **Given** no FreeCAD on the machine, **When** the user runs `setup` and doesn't agree, **Then** it prints its plan, downloads nothing and changes nothing.
 2. **Given** no FreeCAD, **When** the user agrees, or runs `setup --yes`, **Then** it downloads a supported version for this platform into the managed directory and verifies its SHA-256 before use.
-3. **Given** a download whose SHA-256 doesn't match the list, **When** setup verifies it, **Then** setup refuses it, leaves no usable FreeCAD from it, and runs no later step.
-4. **Given** a FreeCAD step that fails, **When** setup runs, **Then** it stops before any other step and says what remains.
+3. **Given** a download whose SHA-256 doesn't match the list, **When** setup verifies it, **Then** setup refuses it, leaves no usable FreeCAD from it, skips the steps that need FreeCAD and runs the rest.
+4. **Given** a FreeCAD download that fails, **When** setup runs, **Then** it skips the steps that need FreeCAD, runs the rest, and `doctor` then reports a finding that names `benchhand setup` as the retry.
 5. **Given** no FreeCAD, **When** the user agrees to setup but declines the FreeCAD download, **Then** setup skips the FreeCAD download and the steps that need FreeCAD, installs the rest, such as Chromium, and reports that drawings, assemblies and FEA stay unavailable, with the fix.
 6. **Given** a machine where everything is in place, **When** the user runs `setup`, **Then** its plan has no step and it downloads nothing.
 7. **Given** any machine, **When** the user runs `setup`, **Then** it registers no agent host.
@@ -239,6 +242,7 @@ install one whose name matches a core command.
 
 - `setup` runs without a terminal and without `--yes`: it prints its plan, names `--yes`, and downloads nothing.
 - The user declines the FreeCAD download: setup skips it and the steps that need FreeCAD, runs the rest, and names the two ways to add FreeCAD later, `setup` with a yes or a supported FreeCAD through `FREECADCMD`.
+- The FreeCAD download fails, from a network error or a wrong SHA-256: setup skips the steps that need FreeCAD and runs the rest, as for a decline. `doctor` then reports a finding that names the retry, `benchhand setup`.
 - A host FreeCAD has a `deprecated` version: doctor warns and names the supported versions. A `removed` version fails like an unlisted one.
 - `--allow-unsupported` with an unlisted FreeCAD: doctor reports the FreeCAD check as unknown, never as a pass, and says that its results are UNKNOWN.
 - A check whose owning component isn't built or installed yet, such as the FreeCAD provider before Phase 4: unknown with that reason, never a pass and never a crash.
@@ -392,11 +396,12 @@ install one whose name matches a core command.
   D5 names. It MUST verify the SHA-256 from the list before the download is used. A mismatch MUST be refused
   and leave no usable FreeCAD from that download. Spec 28 owns the download and the check. (Source:
   ADR-0005; design plan D5 and Verification, "FreeCAD".)
-- **FR-035**: When the user declines the FreeCAD download, `setup` MUST skip the download and only the steps
-  that need FreeCAD, such as the FreeCAD provider's environment, and MUST run the rest, such as Chromium. It
-  MUST report that drawings, assemblies and FEA stay unavailable until a supported FreeCAD is present, with
-  the fix. When the FreeCAD step fails, `setup` MUST stop before any other step and say what remains.
-  (Source: owner, 2026-11-28, clarify; prototype `test_setup.py:183` and `:193`.)
+- **FR-035**: When the user declines the FreeCAD download, or the download fails from a network error or a
+  wrong SHA-256, `setup` MUST skip the download and only the steps that need FreeCAD, such as the FreeCAD
+  provider's environment, and MUST run the rest, such as Chromium. It MUST report that drawings, assemblies
+  and FEA stay unavailable until a supported FreeCAD is present, with the fix. After a failed download,
+  `doctor` MUST report a finding that names the retry, `benchhand setup`. (Source: owner, 2026-11-28,
+  clarify and sign-off.)
 - **FR-036**: Each failure MUST have its own fix. A failure of uv and a failure of a provider environment
   MUST name different actions. (Source: prototype `test_setup.py:59`.)
 - **FR-037**: `setup` MUST install the Chromium that the render provider needs, in that provider's
@@ -547,8 +552,9 @@ install one whose name matches a core command.
 - **SC-003**: Plain `doctor` writes 0 files other than its audit entry, and makes 0 network requests, in a
   sandbox that records both.
 - **SC-004**: `setup` without consent downloads 0 bytes, and 100% of downloads whose SHA-256 doesn't match
-  the list are refused. With the FreeCAD download declined, setup downloads 0 FreeCAD bytes and still
-  installs every step that doesn't need FreeCAD.
+  the list are refused. With the FreeCAD download declined or failed, setup leaves 0 usable FreeCAD from it
+  and still installs every step that doesn't need FreeCAD. After a failed download, 100% of `doctor` reports
+  carry a finding that names `benchhand setup`.
 - **SC-005**: Across the CLI tests, 0 commands print a traceback on malformed input, and 0 exit 2 for
   anything other than a usage or infrastructure error.
 - **SC-006**: 0 MCP tools change a gate mode, the default or the rigor, and 100% of `policy set` calls that
@@ -577,9 +583,8 @@ install one whose name matches a core command.
 - **Decided at clarify.** The owner answered the five questions on 2026-11-28 (see Clarifications). The
   catalogue's open questions `cli-command-list`, `read-only-cli`, `setup-over-mcp`,
   `container-launcher-phase` and `new-project` are settled for this spec.
-- **A failed FreeCAD step still stops setup.** The owner's answer covers a declined download. A failure,
-  such as a SHA-256 mismatch, stops setup as the prototype did (FR-035). A user who works without FreeCAD
-  can still run `doctor` and the server.
+- **Working without FreeCAD.** A declined or failed FreeCAD download leaves the rest of the setup in place
+  (FR-035). A user who works without FreeCAD can still run `doctor` and the server.
 - **Doctor checks the machine.** It doesn't check a project's policy, rules bundle or managed files. The
   server compiles a project's rule lists itself, and the flow's own refusals name the fix for the rest.
 - **Policy is not a security control.** `policy set` is the one command that changes gate modes. An agent
