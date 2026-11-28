@@ -46,9 +46,9 @@ SPDX-License-Identifier: MPL-2.0
   package, module, file layout or code.
 - Audience: the stakeholder is the project owner, who reads the domain terms (scope, manifest, bundle,
   checker of record). The spec defines each one in its Key Entities.
-- Clarification markers: none. Four open items are recorded in Assumptions: the first profile's
-  extensions, how a scope is declared, where a bundle lives and how a presence-lint flag acts on the load.
-  They go to `/speckit.clarify` as questions for the owner, together with the Phase 3 scope.
+- Clarification markers: none. The owner answered the five clarify questions on 2026-11-28. The answers are in
+  the spec's Clarifications section and amend ADR-0020. After they were applied the checklist was validated
+  again, and every item still passes.
 - Success criteria: SC-009 is the qualitative one. It is checked on the refusal fixtures, because each
   refusal must name the file and the command.
 - Scope: the Assumptions section lists the specs this one depends on and what is out of scope.

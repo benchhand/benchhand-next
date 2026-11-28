@@ -1,6 +1,6 @@
 # ADR-0020: The CEL rule pipeline
 
-Status: accepted. Source: the owner, 2026-11-27, on `research/cel-neutral/REPORT.md` and `research/cel-k8s/REPORT.md`. It supersedes part of [ADR-0014](0014-flow-rules-cel.md): rule lists are cel-policy files compiled before load, not CEL checked at load, and the types "generated from the contracts" are a descriptor set and a profile manifest. It refines section 5 of [the plan](../design-plan.md). Amended 2026-11-27, at the Phase 0 and 1 gate: the owner decided the composition of providers' rule lists ("Open items"), and admitted `explanation` to the restricted profile ("The restricted cel-policy profile"). The supervisor proposed the rules that make it safe, and the owner confirmed them on 2026-11-27.
+Status: accepted. Source: the owner, 2026-11-27, on `research/cel-neutral/REPORT.md` and `research/cel-k8s/REPORT.md`. It supersedes part of [ADR-0014](0014-flow-rules-cel.md): rule lists are cel-policy files compiled before load, not CEL checked at load, and the types "generated from the contracts" are a descriptor set and a profile manifest. It refines section 5 of [the plan](../design-plan.md). Amended 2026-11-27, at the Phase 0 and 1 gate: the owner decided the composition of providers' rule lists ("Open items"), and admitted `explanation` to the restricted profile ("The restricted cel-policy profile"). The supervisor proposed the rules that make it safe, and the owner confirmed them on 2026-11-27. Amended 2026-11-28, at the clarify step of spec 002 (`specs/002-cel-rules-pipeline/spec.md`, "Clarifications"): the owner chose the first profile's extensions ("The environment profile manifest"), one bundle per rule list, and the host's compile of a project's own lists ("Compilation and the rules bundle"). The owner also settled three open items ("Open items").
 
 ## Context
 
@@ -39,6 +39,8 @@ Each rule scope has one environment profile manifest. `contracts_gen` generates 
 - `container` and `manifest_version`.
 
 A profile enables an extension only at a version that both cel-go and cel-expr-python implement. cel-expr-python has no `bindings` version 1, so no profile enables it.
+
+**Amended 2026-11-28: the first profile's extensions.** The owner decided that the first profile enables `math`, `optional`, `lists` and `sets`, each at a version that both engines implement, and that rules use them where they make a rule clearer. `bindings` stays out. An extension that no rule uses is removed later, as a profile change. Before the profile ships, the supported-profile gate proves each enabled extension on both engines. An extension that fails there is a named finding, reported to the owner, and nobody drops it from the profile silently. The presence lint treats an optional read, `a.?b` or a value taken with `orValue`, as guarded.
 
 Each engine's adapter builds its environment from the manifest and keeps its own inventory of the extension versions it implements. Before it builds the environment, it hashes the descriptor-set bytes it loaded and refuses them when the SHA-256 differs from the manifest's. The profile digest covers only the manifest, so without this check a replaced descriptor set would leave the digest and every bundle check unchanged. Both the cel-go tool and the host make the check. At load an adapter also refuses an extension version outside its inventory, or an option it can't set. The inventory is the adapter's, because cel-go passes an unknown extension version through without an error. The generator also writes each scope's cel-go env YAML for tools that read that format. No engine in benchhand reads it.
 
@@ -138,7 +140,7 @@ Each entry also carries the rule list's path, its output type and the SHA-256 of
 Who compiles what:
 
 - **benchhand's own rule lists** are compiled in CI. CI fails when a shipped bundle entry is stale.
-- **A user's own rule lists**, from a project or a policy provider, are compiled by `benchhand rules compile`. It runs the same tool at the same version.
+- **A project's own rule lists** are compiled by the host when their bundle is missing or stale, and **a policy provider's** by its author with `benchhand rules compile`. Both run the same tool at the same version (amended 2026-11-28).
 
 At load the host:
 
@@ -150,6 +152,15 @@ At load the host:
 6. hashes each rule-list source and refuses a list with no entry, or with an entry whose source SHA-256 differs.
 
 A refusal stops the load. It names the file and the command to run, `benchhand rules compile`. After the checks, the host evaluates each CheckedExpr with cel-expr-python without checking it again.
+
+**Amended 2026-11-28: one bundle per rule list, and the host compiles a project's own lists.** The owner decided both at the clarify step of spec 002, and they replace the text above where it differs:
+
+- Each rule list has its own bundle, next to its `.celpolicy` file, in benchhand, in a project and in a provider package. The bundle holds that list's compiled expressions with the identity and the fields above, so a bundle is what the text above calls an entry. The bundle contract names the bundle's file name.
+- When the host loads a project's own list whose bundle is missing or stale, it compiles the list with the pinned tool, writes the bundle next to the list and reports that it did. A bundle whose payload SHA-256 differs is compiled again the same way, because the list's source is the record and the bundle is derived from it. A list that doesn't compile stops the load with the compiler's findings.
+- A provider package ships compiled bundles. The host refuses a provider's missing or stale bundle with the refusal above, and writes nothing into the provider's package. benchhand's own bundles are compiled in CI and are refused the same way.
+- `benchhand rules compile` stays, for authors and CI, and runs the same compile as the host. Spec 009 owns the command, and distribution ships the `benchhand-celcheck` wheel.
+
+This puts the tool on the host's load path for a project's lists, which the first text ruled out ("Compile policy source at load, in the host", under "Alternatives"). It runs only for a list whose bundle is missing or stale, never on every load, and cel-expr-python stays the only evaluator. The wheel's binary is already in every install.
 
 **The tool ships as a platform wheel.** `benchhand-celcheck` is a separate distribution that holds the statically linked tool binary, one wheel per platform benchhand supports. `benchhand` depends on it with an exact pin. A platform wheel and not a managed download like FreeCAD's (ADR-0005), because:
 
@@ -164,7 +175,7 @@ A standalone CEL expression is checked at load by cel-expr-python, against the m
 
 ### Engine roles
 
-- **cel-go**, through the pinned tool, is the reference checker and the checker of record for rule lists. In CI it is also the conformance oracle, and its static cost estimate is reported as an estimate. It runs in CI and under `benchhand rules compile`, never on the host's load path.
+- **cel-go**, through the pinned tool, is the reference checker and the checker of record for rule lists. In CI it is also the conformance oracle, and its static cost estimate is reported as an estimate. It runs in CI, under `benchhand rules compile`, and on the host's load path only to compile a project's own list whose bundle is missing or stale (amended 2026-11-28).
 - **cel-expr-python** is the checker of record for standalone expressions at load, and the only evaluator in benchhand. It sits behind one adapter with five operations: `load`, `check`, `program`, `eval` and `identity`. A rule that fails to evaluate yields a finding with UNKNOWN coverage, never PASS.
 - **No other engine runs in benchhand.** cel-core is the steering's Rust engine, and benchhand doesn't use it. @bufbuild/cel isn't needed, because the browser evaluates no rule. cel-go's `tools/compiler` isn't the checker, because it appends extensions. The `cel-expr` CLI writes no CheckedExpr, so it can't be a checker of record.
 
@@ -192,9 +203,9 @@ The Phase 2 conformance suite must cover both explanation requirements. The Phas
 
 ## Consequences
 
-- benchhand stays Python at runtime. Go joins the CI toolchain, and the tool's binary ships in a wheel. The host doesn't run Go when it loads a flow.
+- benchhand stays Python at runtime. Go joins the CI toolchain, and the tool's binary ships in a wheel. The host runs Go at load only to compile a project's own list whose bundle is missing or stale (amended 2026-11-28).
 - A rule-list edit takes effect only after a compile step.
-- A contract change that alters a scope changes its profile digest, which makes every bundle in that profile stale. CI recompiles benchhand's own. A project or a policy provider runs `benchhand rules compile` after a benchhand upgrade, and the refusal names that command.
+- A contract change that alters a scope changes its profile digest, which makes every bundle in that profile stale. CI recompiles benchhand's own, and the host recompiles a project's at its next load. A policy provider runs `benchhand rules compile` after a benchhand upgrade and ships the new bundles, and the refusal of a stale one names that command (amended 2026-11-28).
 - The release builds a wheel matrix for `benchhand-celcheck`, and every install carries the binary, also when a project has no rules of its own. An install smoke test runs `benchhand rules compile` from the installed wheel on each supported target and in the container image (plan, Phase 3).
 - Rule lists can't use `variables`, `aggregate` or nested rules. A sub-expression that several conditions share is repeated in each.
 - The checker doesn't check enum values. `decision.status == "aproved"` passes the check and is always false.
@@ -232,10 +243,10 @@ The Phase 2 conformance suite must cover both explanation requirements. The Phas
   - rigor is the union of every list's messages, each once, and no list can waive a message.
 
   `contracts/policy/contribution.tsp` and `docs/contract/policy.md` state it as decided. Phase 2 builds the merge.
-- **Where a user's bundle lives.** It sits next to the sources it covers, but its path and file name in a project and in a provider package aren't chosen. Phase 2 picks them with the bundle contract.
-- **How a scope is declared.** It could be a marker in TypeSpec (Kubernetes adopt item 1) or a scope file beside the contracts, as in the research (`scopes.yaml`). Phase 2 picks.
-- **The first profile's extensions.** The research's gate-guard profile enabled `strings` only. The list is chosen with the first rule lists.
+- **Where a user's bundle lives.** It sits next to the sources it covers, but its path and file name in a project and in a provider package aren't chosen. Phase 2 picks them with the bundle contract. **Decided 2026-11-28:** one bundle per rule list, next to its `.celpolicy` file. The bundle contract names the file name.
+- **How a scope is declared.** It could be a marker in TypeSpec (Kubernetes adopt item 1) or a scope file beside the contracts, as in the research (`scopes.yaml`). Phase 2 picks. **Decided 2026-11-28:** a scope file beside the contracts, which points each variable at a schema node and lists the fields the scope leaves out.
+- **The first profile's extensions.** The research's gate-guard profile enabled `strings` only. The list is chosen with the first rule lists. **Decided 2026-11-28:** `math`, `optional`, `lists` and `sets` ("The environment profile manifest").
 - **An enum lint.** The research recommends a load-time lint that compares string literals with the enum of the field they are compared to. It isn't decided.
-- **The presence lint** is specified here, and no code exists for it yet.
+- **The presence lint** is specified here, and no code exists for it yet. **Decided 2026-11-28:** a flag refuses. A flagged standalone expression stops the load, and a flagged rule list fails its compile.
 - **A fallback evaluator** if cel-expr-python stalls. The shipped cel-go binary could evaluate through a subprocess, but that would put Go on the load path. Nothing is chosen.
 - **The wheel's size and build time** are unmeasured.
