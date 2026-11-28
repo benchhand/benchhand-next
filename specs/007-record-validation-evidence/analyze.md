@@ -13,7 +13,8 @@ SPDX-License-Identifier: MPL-2.0
 [task review](task-review.md), the cross-spec ledger's 007 section, and spec 011 at `9fee8f37`. Specs 005 and 006 were
 read at their analyze commits, `601d310d` and `ca40408c`.
 
-The analyze pass fixes every high and medium finding. The four low findings are in one bead, `bhn-otl0.1`, and none
+The analyze pass fixes every high and medium finding. The five low findings (four from the reviews, one from the
+analyze check) are in one bead, `bhn-otl0.1`, and none
 is fixed here (owner severity rule, 2026-11-28).
 
 ## Findings
@@ -52,6 +53,26 @@ is fixed here (owner severity rule, 2026-11-28).
 | Spec 006 at `ca40408c` | Citation | Fixed: FR-017 cites 006 FR-002 (the role resolution order). 006's FR-048 is now the scene file. |
 | Checklist items | see below | Each failed item is fixed through the C or S finding it cites, apart from record-evidence CHK008, which follows C4. |
 
+### Analyze check, pass 2
+
+The GPT-6.2-sol check ([analyze-check.md](analyze-check.md)) read `a0a4430e` and found the pass blocked. Pass 2 fixes
+every high and medium finding. The 007-specific rulings come from the lead: job inputs resolve before the start (S1),
+and `git` is fixed per session from the host `PATH` (S5).
+
+| Check ID | Severity | Disposition |
+| --- | --- | --- |
+| S2 / T1 | High | Fixed: FR-039 defines an unstable read on the one open file (`fstat` before and after, and the byte count), so the parse never reopens the path. Data-model's `evidence.read_changed` row now describes the single read. `bhn-cv54` asserts one `open`, and no credit and no digest for each of the four integrity refusals. |
+| S1 | Medium | Fixed (lead ruling): FR-044 and FR-045. Before a job starts, the body resolves and reports every file the job will open, reading only the ledger and packet manifests. A packet that doesn't resolve refuses with `evidence.inputs_unresolved`, and no job starts. A file outside the reported set is `evidence.input_unreported`. Data-model and plan conformance row 8 updated. `bhn-w38s` tests the completed job's stamp against the files the job opened. |
+| S3 / T7 | Medium | Fixed: FR-040 defines safe comparison text. Each criteria text is masked (paths become `<path>`, URL credentials are dropped, credential-shaped words become `<redacted>`), then cut at 120 characters and escaped. `bhn-i1k9` seeds a secret and a home path inside the quoted span of both texts and checks returned, saved and logged output. Owner question 2. |
+| S5 | Medium | Fixed (lead ruling): FR-042 fixes `git` for the session as the path `shutil.which` finds on the host `PATH` at server start. A later `PATH` change, any other candidate, and that path inside the project are refused. Data-model's git row and State updated. `bhn-d1xj` tests a post-start decoy on `PATH` and a candidate outside that source. |
+| C1 | Medium | Fixed: FR-014 names the input, `stage_outputs`, and data-model names the functions `stage_outputs(flow)` and `shipped_stage_outputs()`. The quickstart's smoke script passes `shipped_stage_outputs()`; the fallback is tested only in the RV-6 test. `bhn-ebea` and `bhn-bnir` updated. |
+| C2 / T6 | Medium | Fixed: `bhn-f9nh` now waits on all of B3 (`bhn-a3bm`, `bhn-i1k9`, `bhn-zbq2`, `bhn-9a1`) and B10 (`bhn-o3te`, `bhn-mol-opew.2`), matching plan B12. `bhn-w38s` reaches them through `bhn-f9nh`. FR-044 gives the digest refusal its next action. `bhn-f9nh` asserts each next action and the 64-level depth limit. `bhn-w38s` asserts one commit for the job and no step or commit on a second `finalise`. |
+| T4 / T8 | Medium | Fixed: data-model gives the matrix pointer rule; `bhn-2lv` asserts the pointer per finding. `bhn-mol-opew.2` asserts no credit as well as no digest. |
+| Deferrals / T2 | Medium | Fixed: `bhn-bnir`, `bhn-924f` and `bhn-1q4` now wait on `bhn-otl0.1` through `blocks` (the three `related` edges were replaced). Both gates' criteria require it closed. |
+| 007-Q3 | Low | Added to `bhn-otl0.1`, with `related` links to `bhn-nbj7` and `bhn-ydu`. |
+| Estimates and citations | note | Fixed: FR-041 marks its values as estimates and gives the 5,000 part folders as this spec's own estimate, separate from 006 FR-055's occurrence cap. 006's stale FR-048 citations are under [For other specs](#for-other-specs). |
+| Owner calls | note | Listed under [Owner questions](#owner-questions). |
+
 ## Checklists
 
 | Checklist | Before | After |
@@ -60,6 +81,10 @@ is fixed here (owner severity rule, 2026-11-28).
 | `record-evidence.md` | 7 pass, 4 fail | 10 pass, 1 fail (CHK008, deferred to `bhn-otl0.1`, Phase 2) |
 | `security.md` | 4 pass, 5 fail | 9 pass |
 | Total | 15 pass, 15 fail | 29 pass, 1 fail with a stated deferral |
+
+Pass 2 re-marked the four items the check sampled as partial or failing: API CHK009 (digest next action) and CHK010
+(job inputs), and security CHK004 (one read) and CHK006 (criteria exposure). Each now cites its pass 2 fix. The counts
+are unchanged.
 
 ## Coverage
 
@@ -96,16 +121,18 @@ is fixed here (owner severity rule, 2026-11-28).
 | FR-042 | `bhn-d1xj` |
 | FR-043 | `bhn-b8i`, `bhn-ko8` |
 | FR-044 | `bhn-dvza`, `bhn-f9nh`, `bhn-w38s` |
-| FR-045 | `bhn-f9nh` |
+| FR-045 | `bhn-f9nh`; the job path `bhn-w38s` |
 
-The Phase 2 gate `bhn-bnir` waits on the 27 Phase 2 tasks, the two swaps included. The final gate `bhn-924f` waits on
-all 31 other tasks. Each gate names its smoke command against a `mktemp -d` copy of the lamp-arm record and of a real
+The Phase 2 gate `bhn-bnir` waits on the 27 Phase 2 tasks, the two swaps included, and on the low-findings bead
+`bhn-otl0.1` (pass 2). The final gate `bhn-924f` waits on all 31 other tasks and on `bhn-otl0.1`. Each gate names its
+smoke command against a `mktemp -d` copy of the lamp-arm record and of a real
 project record.
 
 ## Task graph
 
 New tasks: `bhn-mol-opew.1` (T031, the `record/assembly` contract) and `bhn-mol-opew.2` (T032, the assessment
-bounds). Low findings: `bhn-otl0.1`, under the spec epic, with `related` links to the 14 tasks it touches.
+bounds). Low findings: `bhn-otl0.1`, under the spec epic, with `related` links to the tasks it touches (13 after
+pass 2, which turned three of them into `blocks` edges onto it).
 `bd dep cycles` found no cycle after each batch.
 
 Every cross-spec link is `related`, with an `external_dependency` note. None of the lead-approved `blocks`
@@ -117,6 +144,12 @@ and metadata, and 128 edges. A script checked that the file's edges equal the li
 dependencies, that each node's text equals its bead's, and that `bhn-924f` has 31 `blocks` edges. Against the
 previous file, 5 edges were removed (the T1, T8 and T11 edges) and 51 were added. The added edges are the gate edges,
 the splits, the new `related` links, and the enrollment links that the previous file omitted.
+
+**Pass 2.** Nine `blocks` edges were added and none removed: six from `bhn-f9nh` (C2) and three onto `bhn-otl0.1`
+(deferrals). `tasks.graph.json` was patched from a fresh `bd list --parent bhn-mol-opew --all --json`. Its 20 nodes
+take their bead's live text, and a script checked that its 137 edges equal the live tasks' 137 non-parent
+dependencies. It also checked that `bhn-924f` has 32 `blocks` edges (the 31 other tasks and `bhn-otl0.1`) and that
+`bhn-bnir` covers every Phase 2 child. `bd dep cycles`: no cycles.
 
 ## `needs-011`
 
@@ -131,17 +164,41 @@ Written against spec 011 at `9fee8f37`. The lead reconciles any later change:
   `package` root (011 FR-051, FR-065).
 - The audit job id: no criterion here reads it. `bhn-f9nh` asserts only that each refusal carries the chain's audit
   entry and stamp.
+- `bhn-w38s`, FR-044 and FR-045 (pass 2, S1): the body reports every input of the job before the start, so the
+  per-start finaliser's tool report holds them, and the provenance step stamps them when the job finalises (011
+  FR-051, FR-062). If 011 moves when the stamp hashes its inputs, the lead reconciles.
+
+## For other specs
+
+- **006**: its Dependencies line and plan M1 (at `ca40408c`) still cite its FR-048 for the completeness role filter.
+  Its role resolution is FR-002, and FR-048 is now the scene file. The change: cite FR-002. 006's files were not
+  edited.
 
 ## Notes for the lead
 
-- Spec 006's Dependencies line (at `ca40408c`) still cites its FR-048 for the completeness role filter. Its role
-  resolution is FR-002. 006's files were not edited.
 - Spec 005's FR-082 says it shares spec 007's safe diagnostic text and quotes no free text. FR-040 here allows one
-  bounded quote, FR-004's criteria pair, which US1 already promised. The two agree for 005's rules.
-- The limits in FR-041 and the `pending` threshold in FR-044 are estimates set well above the lamp-arm record. They
-  are technical calls, recorded in the plan's Performance Goals.
+  quote, FR-004's criteria pair, which US1 already promised, now masked before it is cut (pass 2). The two agree for
+  005's rules.
+- The limits in FR-041 and the `pending` threshold in FR-044 are estimates set well above the lamp-arm record. FR-041
+  now says so, and the Phase 2 gate records validate's measured time.
 
 ## Owner questions
 
-None. The lead decisions 007-Q1 to 007-Q5 settled every plan question. No finding changes what a user sees beyond
-the behaviour the spec already states, and none touches the constitution.
+The check asks for owner calls before approval on three things a user sees. Each has a recommendation; none is
+decided here.
+
+1. **Work bounds and their refusals (FR-041, FR-042).** A matrix over 4 MiB or 10,000 rows, a record YAML document
+   over 4 MiB, 64 levels or 1,000 aliases, over 5,000 part folders, or an assessment over 10,000 files or 1 GiB gives
+   one `record.too_large` or `evidence.too_large` and no pass. A `git` that is missing, isn't the session's fixed
+   executable, hangs past 10 s or writes over 1 MiB gives `evidence.git_unavailable`, and the citation stays
+   unmanaged. **Recommendation: accept** the values as estimates. The Phase 2 gate measures against real records, and
+   a limit is a named constant if one must move.
+2. **Criteria text in findings (FR-004, FR-040).** The drift finding quotes both criteria texts, with paths shown as
+   `<path>`, URL credentials dropped and credential-shaped words shown as `<redacted>`, cut at 120 characters.
+   **Recommendation: accept**, since it keeps US1's promise to name both texts. The alternative is to quote nothing
+   and name only the requirement id and the row.
+3. **The `pending` threshold and the refusal actions (FR-044).** Over 200 packets or 256 MiB, `evidence.assess` runs
+   as a job. Each refusal has the next action in data-model's table. On the job path, a cited packet that doesn't
+   resolve before the start refuses the call with `evidence.inputs_unresolved`, with no job, where the sync path
+   reports it as a finding. **Recommendation: accept.** The refusal follows the lead's S1 ruling: the chain can
+   only stamp the inputs that a job reports before it starts.

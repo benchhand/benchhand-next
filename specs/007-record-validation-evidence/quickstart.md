@@ -61,12 +61,16 @@ uv run python - "$work/lamp-arm" <<'EOF'
 import sys
 from pathlib import Path
 from benchhand_core.record.migrate import migrate
+from benchhand_core.record.rules.stage_documents import shipped_stage_outputs
 from benchhand_core.record.validate import validate
 root = Path(sys.argv[1])
 migrate(root, apply=True)
-print([f.code for f in validate(root)])
+print([f.code for f in validate(root, stage_outputs=shipped_stage_outputs())])
 EOF
 ```
+
+The script passes the stage-output map built from the shipped `flow.yaml` (FR-014). The no-map fallback is tested
+only in `test_record_validate.py -k stage`, never here.
 
 Expected: `[]` (SC-007). The record is at the `layout` stage. Then edit the copy to make each of these problems in
 turn, rerun `validate`, and check that it names the problem:

@@ -116,14 +116,20 @@ descriptor values, titles and descriptions are in [plan.md, Tools](plan.md#tools
 | a label with two seals | `refused` | `version.label_collision` (spec 003), naming both | remove the losing claim in git |
 | an unknown `version` | `error` | spec 008's argument finding on `version` | name a sealed version |
 | a digest that can't form | `error` | `evidence.digest_unavailable`, after the findings that stopped it | fix the named findings |
+| on the job path, a cited packet that doesn't resolve before the start; no job starts | `refused` | `evidence.inputs_unresolved`, naming each citation | fix the named citations |
 
 No refusal carries a digest. `evidence.assess` returns `pending` when the version manifest lists over 200 packets or
-256 MiB of declared bytes, before it reads a packet.
+256 MiB of declared bytes. Before the job starts, the body resolves and reports every file the job will open, reading
+only the ledger and the packet manifests (FR-044, FR-045).
 
 ## Rules without a contract of their own
 
 These are validate's and the assessment's rules. Each finding uses `Common.Finding` (spec 008), with its code,
 severity, document path, pointer and subject.
+
+In `verification.csv`, a pointer reads the matrix as a JSON array of row objects keyed by header name, data rows
+counted from 0. A cell finding points at `/<row>/<column>`, such as `/3/criteria`, and a whole-row finding at `/<row>`.
+A header finding carries `line` 1 and no pointer.
 
 ### Verification matrix (FR-001 to FR-008)
 
@@ -162,8 +168,11 @@ existence test. A finding names a path outside the project as outside and doesn'
 
 Validate reads `FlowStage.outputs` from spec 001's flow (FR-014, 001 FR-058), as a named input: a map from record
 document to its producing stage, built from the loaded flow definition by one function that the flow engine and
-`record.validate` both call. With no map, every missing document is reported at every stage. These are the values it
-expects the shipped
+`record.validate` both call: `stage_outputs(flow)` in `record/rules/stage_documents.py`, passed to
+`validate(root, stage_outputs=...)`. `shipped_stage_outputs()` in the same module loads the shipped flow through spec
+001's loader and returns that function's map; the tool body and the real-record smoke script call it. With no map,
+every missing document is reported at every stage, and only the RV-6 fallback test calls validate that way. These
+are the values it expects the shipped
 `flow.yaml` to hold. Each value comes from the "Design-record output" column of the prototype's
 `skills/cad-flow/references/flow.md`, at the reference commit (research R9):
 
@@ -231,13 +240,15 @@ visibility binding's minimum visible fraction defaults to 0.5.
 | a manifest hash or a payload hash doesn't match the bytes read | `evidence.hash_mismatch` | FR-039 |
 | a packet's sealed version or build binding differs from the cited version | `evidence.version_mismatch` | FR-039 |
 | a cited path is a link, or its file isn't regular | `evidence.not_regular` | FR-039 |
-| the bytes changed between two reads of one file | `evidence.read_changed` | FR-039 |
+| the open file's size, modification time or inode differ between the `fstat` before and after its one read, or the bytes read differ in number from that size | `evidence.read_changed` | FR-039 |
+| the job would open a file that wasn't reported before the start | `evidence.input_unreported` | FR-044 |
 | an assessment bound of FR-041 is exhausted | `evidence.too_large` | FR-041 |
-| git is missing, times out, overruns its output or answers for another top level | `evidence.git_unavailable` | FR-042 |
+| git is missing, isn't the session's fixed executable, times out, overruns its output or answers for another top level | `evidence.git_unavailable` | FR-042 |
 
 Each is an error and credits nothing. The assessment forms no digest after any of them.
 
 ## State
 
-Validate and the assessment hold no state. The service-class table is read once per process and cached in memory.
+Validate and the assessment hold no state, apart from the session's fixed `git` path (FR-042). The service-class table
+is read once per process and cached in memory.
 Nothing is written.
