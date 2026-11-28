@@ -278,8 +278,8 @@ in mm and the first is larger. Compare a length with a force: UNKNOWN with a fin
 
 ### Session 2026-11-28
 
-The owner answered the five clarify questions with the recommendation of each. The last entry is the owner's later
-addition of the units model.
+The owner answered the five clarify questions with the recommendation of each. The last three entries are the owner's
+later addition of the units model and its two answers.
 
 - Q: Which phase publishes the annotation set? → A: Phase 2 publishes the contract and the record rules. Phase 4
   builds the derivation and its consumers. (FR-034, FR-041.)
@@ -294,7 +294,11 @@ addition of the units model.
   data is labelled in every result. (FR-020, FR-022.)
 - Q: Who owns the units model? → A: This spec (owner, 2026-11-28). It owns one quantity type: a value or interval
   and a unit from a fixed list, with one canonical unit per dimension. The record and the findings use it, and spec 008
-  adds structured measured and limit values to findings on top of it. (FR-049 to FR-060.)
+  adds structured measured and limit values to findings on top of it. (FR-049 to FR-061.)
+- Q: Do the unit-suffixed fields (`offset_mm`, `angle_deg` and the rest) migrate? → A: No. They stay fixed-unit
+  numbers. Any new or changed field uses the quantity type. (FR-058.)
+- Q: Where does the quantity type live? → A: In a new shared `common/quantity` contract. `record/common` keeps an
+  alias to it. (FR-049, FR-057, FR-061.)
 
 ## Requirements *(mandatory)*
 
@@ -467,8 +471,9 @@ values to findings and depends on the type defined here.
 
 - **FR-049**: The record MUST have one quantity type: a single value, or a closed interval, and a unit from one fixed
   list. It MUST be the type of every dimension, load, tolerance and limit that carries a unit, in the record and in
-  findings. The contracts MUST NOT hold a second quantity type. The type already exists as `quantity` of
-  `contracts/record/common.tsp:178`, with its key `units`. (Source: owner decision, 2026-11-28; Current state.)
+  findings. The contracts MUST NOT hold a second quantity type. The type exists now as `quantity` of
+  `contracts/record/common.tsp:178`, with its key `units`, and moves to `common/quantity` (FR-061). (Source: owner
+  decision, 2026-11-28; Current state.)
 - **FR-050**: The unit list MUST be closed and each unit MUST have exactly one dimension. Each dimension MUST have one
   canonical unit, as in the table below. The 40 units of `contracts/record/common.tsp:124` stay. (Source: owner
   decision, 2026-11-28.)
@@ -490,19 +495,23 @@ values to findings and depends on the type defined here.
 - **FR-056**: A comparison of two quantities MUST convert both to the canonical unit first. A comparison across
   dimensions MUST give UNKNOWN with a finding, never pass or fail. (Source: RULE-05; RULE-34.)
 - **FR-057**: Findings MUST use the same quantity type for their measured and limit values. The record's finding
-  already does for `measured`. The type MUST be referable from contracts outside `record/` without a copy, so spec 008
-  can add structured measured and limit values to the shared finding contract. This spec adds no field to that
-  contract. (Source: owner decision, 2026-11-28; `contracts/common/finding.tsp:14`.)
+  already does for `measured`. The shared `common/quantity` contract makes the type referable from `common/` without
+  a copy, so spec 008 can add structured measured and limit values to the shared finding contract. This spec adds no
+  field to that contract. (Source: owner decision, 2026-11-28; `contracts/common/finding.tsp:14`.)
 - **FR-058**: An existing field that carries its unit in its name (`_mm`, `_deg`, `_n`, `_pct`, `_rad`, `_mm3`) MUST
-  keep its shape in this spec. It is a bare number whose suffix names its unit, and validation MUST NOT read its
-  value as any other unit. A contract this spec changes MUST give a new field the quantity type, not a unit suffix.
-  Whether the existing fields migrate, and with which bump, is a clarify question (Open questions). (Source: owner
-  decision, 2026-11-28; FR-046.)
+  stay a fixed-unit number and MUST NOT migrate. Its suffix names its unit, and validation MUST NOT read its value as
+  any other unit. Any new or changed field in a contract this spec changes MUST use the quantity type, not a unit
+  suffix. (Source: owner decision, 2026-11-28; FR-046.)
 - **FR-059**: The unit table MUST have one source. A test MUST fail when the contract's unit list and the table differ,
   and when a listed unit lacks a dimension or a factor. (Source: owner decision, 2026-11-28; the oracle's
   `test_units_enum_and_module_units_are_one_list`.)
 - **FR-060**: The units rules MUST NOT reject a quantity that validates now, unless its unit has the wrong dimension
   for its field. Such a quantity MUST give the finding of FR-053. (Source: FR-046; RULE-08.)
+- **FR-061**: The quantity and its unit list MUST be defined once, in a new shared `common/quantity` contract. The
+  `quantity` and `units` definitions of `record/common` MUST stay as aliases that refer to it, so every record that
+  validates now still validates and every reference to them still resolves. `common/` contracts MUST NOT depend on
+  `record/`. The moved definitions MUST keep their shape, and the new contract and the changed `record/common` MUST
+  follow `docs/contract/versioning.md`. (Source: owner decision, 2026-11-28; FR-044, FR-046.)
 
 The table of dimensions. The factor multiplies a value in the listed unit to give the canonical unit.
 
@@ -584,7 +593,10 @@ The table of dimensions. The factor multiplies a value in the listed unit to giv
 - **SC-012**: A field given a unit of the wrong dimension, and a field given an unlisted unit, each give 1 finding with
   its own code and its location, and 0 crashes. A comparison across dimensions gives UNKNOWN in 100% of cases.
 - **SC-013**: 0 fields of the contracts this spec changes carry a new unit suffix, and 0 existing unit-suffixed fields
-  change shape before the owner answers the migration question.
+  change shape.
+- **SC-014**: `common/quantity` defines the quantity and the unit list, `record/common` holds only aliases to them, and
+  0 definitions of either exist elsewhere. The records, examples and fixtures that validate before the move validate
+  after it.
 
 ## Assumptions
 
@@ -703,30 +715,15 @@ Open `bhn` beads and register entries that touch this spec, with the requirement
 | Bead `bhn-0wy` (okh.toml unknown keys) | FR-024 | No. Phase 4 release writer. |
 | Bead `bhn-0mn` (AP-5 approval scope) | FR-027 dependency | No. Approvals work. |
 | IR-157 (exploded view from the annotation set) | FR-034 consumer | No. Phase 4. |
-| Units model (owner, 2026-11-28) | FR-049 to FR-060 | No bead exists. Splits into several tasks: the unit table, the conversion, the dimension check, and the contract declaration of expected dimensions. |
+| Units model (owner, 2026-11-28) | FR-049 to FR-061 | No bead exists. Splits into several tasks: the unit table, the conversion, the dimension check, and the contract declaration of expected dimensions. |
 
 No open bead exists for the fidelity levels, the supplier calibration source, the FreeCAD pins, the manifest hash, the
 annotation set or the units model. The tasks step creates them.
 
 ## Open questions and dependencies
 
-Open clarify questions, for the owner, from the units addition:
-
-1. **Do the unit-suffixed fields migrate to the quantity type?** Options:
-   - (a) Keep them as fixed-unit scalars, read by suffix, and use the quantity type for every new field.
-   - (b) Migrate them to quantities. That changes every contract that holds one, raises each by a major version, and
-     needs a record version 4 migration.
-
-   Recommendation: (a). The unit never varies in these fields, so the suffix states it completely and validation
-   checks it. A migration touches every record for no new capability, and it can come later as its own change. One
-   exception to consider is `angular_deflection_rad`, whose radian is not the canonical angle unit.
-2. **Where does the quantity type live?** Options:
-   - (a) It stays in `record/common`, and spec 008 refers to it from `common/finding` across directories.
-   - (b) It moves to a new `common/quantity` contract that both refer to. That removes a `$defs` entry from
-     `record/common`, a major bump there, unless `record/common` keeps an alias.
-
-   Recommendation: (b) with an alias, because `common/` must not depend on `record/`, and no release tag exists yet, so
-   the breaking-change check skips it.
+No clarify question is open. The owner answered the last two, on the unit-suffixed fields and on the home of the
+quantity type, on 2026-11-28 (see Clarifications).
 
 Dependencies:
 - The catalogue question `annotation-set-phase` is answered (see Clarifications): Phase 2 publishes the contract.
