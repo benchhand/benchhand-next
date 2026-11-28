@@ -90,6 +90,16 @@ beyond T14's label, which `bhn-rfso.1` now covers.
 **Checklists re-marked**: CHK009 and CHK010 (`api-contract.md`) and CHK015, CHK016 and CHK019 (`security.md`),
 which the check found partial, pass again with the new FRs cited. Counts are unchanged: 46 pass, 0 fail.
 
+## Re-check of fix pass 2
+
+GPT's re-check of `8524b8b3` was blocked. The lead's rulings (2026-11-28) and their dispositions:
+
+| Re-check item | Disposition |
+| --- | --- |
+| Wire blocker: saved metadata larger than one part | Fixed. New FR-054: after a fallback, the leading parts carry the guidance, reason, next actions, artifacts and stamp, in that fixed order and up to each part's budget. Strings split at character boundaries, lists between items, and the stamp stays whole. Each part before the metadata ends sets `metadata_continues: true`. `RetrievedPart` gains `stamp` and `metadata_continues`. FR-039, FR-053, SC-012, data-model.md (`RetrievedPart`, Joining), research R13, quickstart. Tests: `bhn-bsas` `test_metadata_larger_than_one_part`, `bhn-pmpp` `test_fallback_first_part_returns_saved`, `bhn-nhlq` examples. |
+| Owner questions 1 and 2 | Fixed. Each is now a cross-reference to 001-Q7 and 005-Q7, not a new question. |
+| Owner question 4 | Fixed. The claim that every refusal names the command line is corrected per code, and the re-run is conditional, as FR-040 requires. |
+| Names shared with 011 | Fixed. 008 defines `envelope.handle_not_saved`, `envelope.handle_expired` and the stand-in `envelope.part_unshowable`. The stand-in's `subject` names the item by an RFC 6901 JSON Pointer into the saved whole (`/findings/<index>`, `/payload/<pointer>/<index>`, `/payload/<field>`, `/next_actions/<index>`, `/artifacts/<index>`), and its message gives the item's size in RFC 8785 bytes (FR-049; lead). 011's amendment references these names. |
 ## Checklists
 
 | File | Before | After |
@@ -144,6 +154,7 @@ which the check found partial, pass again with the new FRs cited. Counts are unc
 | FR-051 | `bhn-9l9`, `bhn-gnok` |
 | FR-052 | `bhn-ncvu`, `bhn-itwi`, `bhn-w4kj` |
 | FR-053 | `bhn-nro4`, `bhn-pmpp`, `bhn-bsas`, `bhn-bhj6`, `bhn-9l9` |
+| FR-054 | `bhn-nhlq`, `bhn-bsas`, `bhn-pmpp` |
 
 Every FR has a task. The phase gates `bhn-p6rr`, `bhn-ean7` and `bhn-y7cl` and the final gate `bhn-3lan` carry
 the built-code runs.
@@ -182,25 +193,30 @@ and beads to the lead. Each item names the 011 task that carries it and that tas
 
 Each changes what a user sees, so this pass doesn't decide it.
 
-1. **Spec 001's question 7: does `GateState` get a Phase 2 split?** The guide payload contract `bhn-c1dt`
-   (Phase 2) references `GateState`, which 001's `bhn-p7y1` delivers in Phase 3. Recommended: the split that
-   001 recommends, an additive Phase 2 `GateState` contract task that `bhn-c1dt` relates to. The other choice
-   moves `bhn-c1dt` and `bhn-m4f1` to Phase 3 and out of the Phase 2 gate `bhn-p6rr` into `bhn-ean7`. The graph
-   stays as it is until the owner answers.
-2. **Spec 005's question 7: does a valid warnings-only profile check give `ok` with `pass`?** FR-004 and
-   `bhn-4vc` apply the lead's answer: yes, with the warnings kept in the result. Recommended: confirm.
+1. **Spec 001's question 7** (`GateState` in Phase 2) is 001's question, not a new one. See 001's `analyze.md`,
+   owner question 7. It decides whether `bhn-c1dt` and `bhn-m4f1` stay in Phase 2; the graph stays as it is until
+   it is answered.
+2. **Spec 005's question 7** (a valid warnings-only profile check gives `ok` with `pass`) is 005's question.
+   FR-004 and `bhn-4vc` apply the lead's recommendation until the owner confirms it there.
 3. **Does a cut result's guidance name findings that spec 011 adds after the cut?** Recommended: no. The
    guidance names the findings present at the cut, so the part shown and the saved result agree; the later
    findings still appear in the envelope, after the others.
 4. **The recovery policy of a cut result.** A tool result reaches these limits:
-   - a result over 16 MiB, or one whose save failed, gives a handle that is refused;
-   - at the session limits, the oldest saved results are dropped and their handles refused as expired;
-   - an item too large for any part comes back only on the command line;
-   - after the session ends, a handle offers a re-run of a `read` call, never the saved result. Rows are kept
-     14 days, and at most 1,000 of them.
+   - a result over 16 MiB, or one whose save failed, gives a handle refused with `envelope.handle_not_saved`,
+     whose reason says the command line prints the result whole;
+   - at the session limits, the oldest saved results are dropped, and their handles are refused with
+     `envelope.handle_expired`;
+   - an item too large for any part comes back only on the command line. Its stand-in names it by a JSON
+     Pointer and its size;
+   - after the session ends, `envelope.handle_expired` never returns the saved result. It offers a re-run of
+     the original call only when that tool is still registered for the surface with access `read` and its
+     saved arguments still validate. Otherwise the next action is `flow.guide`: with no row, or for a row older
+     than 14 days or past the newest 1,000 (FR-040);
+   - a handle unknown to the store, or from another project, gets `envelope.handle_unknown` with `flow.guide`
+     and no other recovery.
 
-   Every refusal names the command line as the way to see the whole result. Recommended: accept, because each
-   limit bounds memory or disk use, and the command line always prints the whole result.
+   Recommended: accept, because each limit bounds memory or disk use, and the command line prints the whole
+   result for every call it can run again.
 
 ## For other specs
 
@@ -227,6 +243,10 @@ Each changes what a user sees, so this pass doesn't decide it.
   result's findings (008 FR-036, FR-039; analyze check C6).
 - **Spec 011, guidance on the command line** (`bhn-lplr`): call 008's `refresh_guidance()` after the outbound
   provenance step on `cli`, as `bound()` does on `mcp` (008 FR-036; analyze check C6).
+- **Spec 011, shared names** (FR-063, `bhn-ozek`): use 008's codes `envelope.handle_not_saved`,
+  `envelope.handle_expired` and `envelope.part_unshowable`. Name an item too large to retrieve by 008's JSON
+  Pointer into the saved whole, with its size in RFC 8785 bytes (008 FR-049). A stamp that
+  `chain.provenance.stamp_saved` replaces comes back in `RetrievedPart.stamp` (008 FR-054).
 
 ## Graph-file check
 

@@ -134,16 +134,19 @@ Source: `contracts/envelope/retrieve.tsp`, namespace `Envelope.Retrieve`, new at
 | `part` | the part number; the part shown is 1 | integer of at least 2 |
 | `payload` | the next slice of the original payload | optional; valid against the original tool's payload contract (tested, SC-013) |
 | `lossy` | the part holds a stand-in for an item it can't show | optional boolean, only ever `true` (FR-049) |
-| `guidance` | the saved whole's guidance | optional; only in the first part retrieved after a fallback (FR-053) |
-| `reason` | the saved whole's reason, at its full length | optional; only in the first part after a fallback of a `refused` result |
-| `next_actions` | the saved whole's next actions | optional; only in the first part after a fallback; `Envelope.Envelope.EnvelopeNextAction` items |
-| `artifacts` | the saved whole's artifacts | optional; only in the first part after a fallback; the envelope's artifact items |
+| `guidance` | the saved whole's guidance, or its next piece | optional; only in the leading parts after a fallback (FR-053, FR-054) |
+| `reason` | the saved whole's reason at its full length, or its next piece | optional; only in the leading parts after a fallback of a `refused` result |
+| `next_actions` | the next slice of the saved whole's next actions | optional; only in the leading parts after a fallback; `Envelope.Envelope.EnvelopeNextAction` items |
+| `artifacts` | the next slice of the saved whole's artifacts | optional; only in the leading parts after a fallback; the envelope's artifact items |
+| `stamp` | the saved whole's provenance stamp, whole | optional; only in a leading part after a fallback; `Tool.Provenance.ProvenanceStamp`. The retrieve envelope's own `provenance` stamps the retrieve call, not the whole |
+| `metadata_continues` | more of the saved metadata follows in the next part | optional boolean, only ever `true` (FR-054) |
 
 **Joining** (FR-039): retrieval is exact for every saved item a part shows. The whole result's findings are the
 findings shown followed by each part's `findings`, leaving out every finding with `synthetic: true`. Each
 marked list is the slice shown followed by the slices in each part's `payload`. Each unmarked payload field is
-taken from the first envelope that holds it. After a fallback, the whole's guidance, reason, next actions and
-artifacts are the first retrieved part's fields of those names. The whole result's status and verdict are
+taken from the first envelope that holds it. After a fallback, the whole's guidance and reason are the leading
+parts' pieces of those names concatenated in order, its next actions and artifacts are their slices joined in
+order, and its stamp is the `stamp` field (FR-054). The whole result's status and verdict are
 `whole_status` and `whole_verdict`, never the retrieve envelope's own `ok`. The retrieve envelope's own next
 actions are not part of the whole. When a part has `lossy: true`, the join equals the whole less the items its
 stand-ins name, and the command line prints those items whole. Findings that spec 011's steps add after the
@@ -210,7 +213,7 @@ which points at it with `@extension("x-tool", …)` and at its payload model wit
 | --- | --- | --- | --- |
 | `record.unreadable` (existing) | error | a YAML or CSV file that doesn't parse, now with `line` | FR-035 |
 | `envelope.items_left_out` | warning | a result left out items it was asked to cover; the finding names them and why | FR-005 |
-| `envelope.part_unshowable` | error, or the stood-in finding's severity | an item that can't fit in an empty retrieved part; the finding names it and its size, carries `synthetic: true`, and its part sets `lossy` | FR-049 |
+| `envelope.part_unshowable` | error, or the stood-in finding's severity | an item that can't fit in an empty retrieved part. `subject` is the item's JSON Pointer into the saved whole (`/findings/<index>`, `/payload/<pointer>/<index>`, `/payload/<field>`, `/next_actions/<index>`, `/artifacts/<index>`), and the message gives its RFC 8785 size. It carries `synthetic: true`, and its part sets `lossy` | FR-049 |
 | `envelope.handle_expired` | error, on a `refused` result | a handle from an ended session or from another session of the same project, or one whose result or marker was dropped at the session limits | FR-040, FR-048 |
 | `envelope.handle_unknown` | error, on a `refused` result | a handle that names no saved result, or whose saved row names another project; the same reason and next action in both cases, with no tool name | FR-040 |
 | `envelope.handle_not_saved` | error, on a `refused` result | a handle of a result over the one-result limit, or whose save failed, while its marker is kept | FR-048 |

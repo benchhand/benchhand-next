@@ -194,8 +194,9 @@ Each entry says what this plan decides, why, and which alternatives it weighed. 
   - **When to cut**: against the budget the chain passes, not the bound. A result between the budget and the
     bound is cut, because the later steps can add up to the chain's reserve (analyze check C1).
   - **An item that can't fit in an empty retrieved part**, whether a finding, a marked list item or an unmarked
-    payload: that part shows `envelope.part_unshowable` in its place, with `synthetic: true`, naming the item
-    and its size, sets `lossy: true`, and the next part goes on. Each part advances by at least one item, or is
+    payload: that part shows `envelope.part_unshowable` in its place, with `synthetic: true`. Its `subject` is
+    the item's JSON Pointer into the saved whole and its message the item's RFC 8785 size. The part sets
+    `lossy: true`, and the next part goes on. Each part advances by at least one item, or is
     the last, so retrieval always ends (FR-049). The command line prints the whole result, which is the
     recovery the finding names.
   - **Guidance**: a truncated result's guidance says how many findings it shows and how many errors it left out
@@ -267,9 +268,11 @@ Each entry says what this plan decides, why, and which alternatives it weighed. 
 - **Decision**: `result.retrieve` returns an `ok` envelope with no verdict, because it isn't a check (FR-034).
   - Its findings are the next findings of the saved result.
   - Its payload is a `RetrievedPart`: the original tool's name, the whole result's status and verdict, the part
-    number, and the next slice of the original payload. The first part after a fallback also carries the saved
-    whole's `guidance`, `reason`, `next_actions` and `artifacts` (FR-053; lead, analyze check C2). A part that
-    holds a stand-in sets `lossy: true` (FR-049).
+    number, and the next slice of the original payload. After a fallback, the leading parts first carry the
+    saved whole's `guidance`, `reason`, `next_actions`, `artifacts` and `stamp`, in that order, as much as each
+    part's budget holds. Strings split at character boundaries and lists between items; the stamp stays whole.
+    Each part before the metadata ends sets `metadata_continues: true` (FR-054; lead, re-check of fix pass 2). A
+    part that holds a stand-in sets `lossy: true` (FR-049).
   - When more remains, it is truncated again, with a handle to the next part.
   - Its next actions list the retrieve call for the next part first, if there is one, then the whole result's
     next actions.
