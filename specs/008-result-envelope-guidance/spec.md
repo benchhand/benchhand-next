@@ -46,8 +46,9 @@ Boundary:
 - **The MCP server spec, list item 24, owns** transport, tool registration, and how the instructions and the
   envelope reach the host.
 - **Spec 011 (tool contract and middleware) owns** every tool's descriptor, `flow.guide`'s and the retrieve
-  call's included, and the middleware chain: input validation, audit and the stage check. This spec owns what
-  those tools return.
+  call's included, and the middleware chain: input validation, audit and the stage check. It also owns the
+  provenance stamp and the tool-name scalar, which this spec's envelope references. This spec owns what those
+  tools return.
 
 ## Clarifications
 
@@ -199,6 +200,7 @@ check their length and message. Check that the guide gives a when-to-use note fo
 - A result has warnings and information findings but no error: the first warning comes first.
 - Two errors from different producers: they keep the producers' order after the order rule is applied.
 - A finding line of 0 or below: the contract refuses it.
+- A finding that names both a project file and a tool argument, or neither: the contract refuses it.
 - A check ran in several providers, one warm and one cold: `warm` is false and the reason names the cold provider.
 - A result just under the bound: it is not cut, and it carries no handle.
 - The retrieve call's own part is over the bound: it is cut again, with a handle to the next part.
@@ -280,22 +282,29 @@ check their length and message. Check that the guide gives a when-to-use note fo
 
 **Bounded results**
 
-- **FR-037**: Every tool result MUST stay under one size bound, the same for every tool. A result over it MUST be cut short and set `truncated`. The cut MUST keep these parts whole: status, verdict, `warm`, reason, guidance, next actions and job. It MUST shorten only the findings and the payload. A result under the bound MUST NOT be cut. (Source: owner, 2026-11-28, clarify; capability `bounded-results`; IR-204; design plan §11, client output limits.)
+- **FR-037**: Every tool result MUST stay under one size bound, the same for every tool. A result over it MUST be cut short and set `truncated`. The cut MUST keep these parts whole: status, verdict, `warm`, reason, guidance, next actions and job. It MUST shorten only the findings and the payload. A cut payload MUST still validate against the tool's payload contract. So MUST each part the retrieve call returns. Spec 011's outbound validation (its FR-037) then passes on a cut result. A result under the bound MUST NOT be cut. (Source: owner, 2026-11-28, clarify, capability `bounded-results`; lead, 2026-11-28, spec 011 plan, M3; IR-204; design plan §11, client output limits.)
 - **FR-038**: A truncated result MUST carry an estimate of what it left out: the number of findings left out at each severity, and the size of the payload left out. (Source: owner, 2026-11-28, clarify.)
 - **FR-039**: A truncated result MUST carry a retrieve handle. Its next actions MUST list the retrieve call with the handle filled in and `needs_user` false. The retrieve call MUST only read. It MUST return the next part of the saved result, in its original order, as an envelope under the same bound. When more remains, that envelope MUST be truncated again, with a handle to the next part. The retrieve call's descriptor is spec 011's. (Source: owner, 2026-11-28, clarify; ADR-0018, readable content through a tool.)
 - **FR-040**: A retrieve handle MUST stay valid until the session ends, as a job does (spec 004 FR-001). A client that disconnects while the server still runs MUST still be able to fetch with it. After the session ends, the retrieve call MUST be refused, with a reason and a next action that runs the original call again with its arguments. A handle that names no saved result MUST be refused with a reason. (Source: owner, 2026-11-28, clarify; edit-loop design note Q2.)
 - **FR-041**: The cut MUST NOT change the status or the verdict. Both MUST come from the whole result, never from the part shown, and a truncated result MUST NOT report pass for what it left out. The findings MUST be cut after FR-008 orders them, so the part shown starts with the first actionable finding. When the cut leaves out errors, the guidance MUST say how many. (Source: owner, 2026-11-28, clarify; RULE-05; constitution V.)
 - **FR-042**: When a tool writes its full report as a file, such as the assembly drawing's report, its result MUST list that file as an artifact by absolute path, in the part shown. (Source: IR-204; `docs/contract/envelope.md`, artifacts.)
 
+**Tool arguments and the tool contract**
+
+- **FR-043**: A finding about a tool argument MUST be able to name the argument without a project file. It MUST carry the JSON Pointer of the argument in the call's arguments and the schema path of the rule that failed. A finding MUST name either a project file or a tool argument. This change to the finding contract is a minor version, and it MUST land before spec 011's validation step is built, which blocks on it. (Source: lead, 2026-11-28, spec 011 plan, M1; spec 011 FR-035 and FR-038; RULE-08.)
+- **FR-044**: The project-relative path rule of `Finding.path` MUST be one named path scalar in the finding contract. `Finding.path` and the provenance stamp's input paths MUST both reference it. The change accepts the same instances as before, so it is a patch version. (Source: lead, 2026-11-28, spec 011 plan, M1; spec 011 FR-049.)
+- **FR-045**: The envelope MUST be able to carry an optional `provenance` part, whose shape is spec 011's provenance stamp. This spec places the part, and spec 011 defines the stamp and fills it (its FR-048 to FR-052). It is optional because a failed provenance step gives a warning finding instead. The change is a minor version. (Source: lead, 2026-11-28, spec 011 plan, M2; ADR-0017.)
+- **FR-046**: A next action's tool name MUST reference spec 011's tool-name scalar instead of a pattern of its own. The pattern stays the same, so the change is a patch version. (Source: lead, 2026-11-28, spec 011 plan, M2; ADR-0017, one source per shape.)
+
 ### Key Entities
 
-- **Result envelope**: the one shape every tool returns: status, verdict, `warm`, findings, payload, artifacts, guidance, next actions, the truncation parts and, for a pending result, the job.
+- **Result envelope**: the one shape every tool returns: status, verdict, `warm`, findings, payload, artifacts, guidance, next actions, the truncation parts, an optional provenance stamp and, for a pending result, the job.
 - **Warm report**: whether a result's work ran on a warm path, with the reason when it did not.
-- **Finding**: one problem with a stable code, a severity, a path, an optional pointer and line, a subject, a message and an action. Once spec 005 defines the quantity type, it can also carry the measured value and the limit as quantities.
+- **Finding**: one problem with a stable code, a severity, a subject, a message and an action. Its target is a project file, with an optional pointer and line, or a tool argument, with the argument's pointer and the failing rule's schema path. Once spec 005 defines the quantity type, it can also carry the measured value and the limit as quantities.
 - **Quantity**: a value plus a unit from a fixed list, which spec 005 defines.
 - **Truncation**: the `truncated` mark, the estimate of what was left out, and the retrieve handle.
 - **Retrieve handle**: a session-scoped reference to a saved result, which the retrieve call reads one part at a time.
-- **Next action**: a tool call that makes sense next, with the arguments the server can fill, a reason and whether it needs the user. Spec 001 derives the flow's next actions.
+- **Next action**: a tool call that makes sense next, named by spec 011's tool-name scalar, with the arguments the server can fill, a reason and whether it needs the user. Spec 001 derives the flow's next actions.
 - **Guide**: what `flow.guide` returns for a stage, a role and a unit.
 - **Unit**: one item of the record, such as a part number or a concept variant, that narrows the guide.
 - **Guide fragment**: a Markdown file, or a heading inside one, that holds a stage's steps for one role.
@@ -318,7 +327,8 @@ check their length and message. Check that the guide gives a when-to-use note fo
 - **SC-010**: On the chat-only profile, the golden end-to-end run reaches release with guidance from `flow.guide`, next actions, tool descriptions and the bootstrap text only.
 - **SC-011**: The acceptance tests of the register entries this spec closes pass: IR-078, IR-085 (its envelope part), IR-153, IR-171, IR-175, IR-204, the guide part of IR-166, and the envelope part of IR-200.
 - **SC-012**: 100% of tool results in the tests stay under the bound. For every truncated result, the retrieve calls return the rest in order, and the parts joined equal the whole result.
-- **SC-013**: 0 truncated results in the tests have a status or a verdict that differs from the whole result's.
+- **SC-013**: 0 truncated results in the tests have a status or a verdict that differs from the whole result's, and 100% of cut results and retrieved parts validate against their tool's payload contract.
+- **SC-014**: An argument finding with no project file, an envelope with a provenance stamp, and a next action named by the tool-name scalar each validate against their contracts.
 
 ## Assumptions
 
@@ -326,10 +336,11 @@ check their length and message. Check that the guide gives a when-to-use note fo
   - Phase 2 cuts the guides and builds the guide service and the envelope builder.
   - Phase 3 exposes `flow.guide` and the retrieve call, adds the order rule, `Finding.line` and bounded results, and writes the server instructions with the MCP server.
   - The `warm` field enters the contract with this spec. Real values come in Phase 4, with the resident kernel providers.
+  - The argument finding and the named path scalar (FR-043, FR-044) are the first contract change, because spec 011's validation step blocks on them. The `provenance` part and the tool-name reference (FR-045, FR-046) follow once spec 011's tool contracts exist.
   - The quantity fields on a finding come after spec 005 defines the quantity type.
   - The bootstrap skill and the agent profile bodies ship with the Phase 6 harness install.
 - **The bound.** The plan sets the bound's value. It sits below the smallest client output limit the design plan names, Claude Code's 25k-token default.
-- **The retrieve call's name.** The catalogue names no tool that fetches a saved result. Spec 011's descriptor gives the retrieve call its name.
+- **The retrieve call's name.** Spec 011 names it `result.retrieve` (its FR-058) and gives its descriptor. This spec owns its input and payload contracts.
 - **The guide with no project.** FR-020 follows from the bootstrap text, which tells the agent to call the guide before starting.
 - **Verdict values.** FR-004 adds `not_assessed` to the verdict. With only pass, fail and unknown, a result of passes and not-assessed parts would have to report `unknown`, and RULE-34 asks for `not_assessed`.
 - **The quantity type's owner.** Spec 005 owns it, pending the owner's confirmation. If another spec takes it, FR-012 depends on that spec instead.
@@ -346,7 +357,7 @@ Other specs own these, and this spec depends on them:
 - **Spec 005, record model extensions**: the quantity type that FR-012 uses.
 - **Spec 007, record validation and evidence**: the findings the record service reports, with their file and line.
 - **The MCP server spec, list item 24**: transport, tool registration, the delivery of the server instructions, and how the envelope and its text reach the host.
-- **Spec 011, tool contract and middleware**: the descriptors of `flow.guide`, the retrieve call and every tool this spec names, and the middleware chain with its input validation, audit and stage check.
+- **Spec 011, tool contract and middleware**: the descriptors of `flow.guide`, the retrieve call and every tool this spec names, the middleware chain with its input validation, audit and stage check, the provenance stamp, and the tool-name scalar.
 - **The resident kernel providers** (bead `bhn-6t0`): the `warm` values from a provider, and the kernel's error location that feeds FR-011 (bead `bhn-4vc`, its Phase 4 part).
 - **The drawings provider** (Phase 4): the assembly drawing that IR-204's test runs.
 - **The approvals spec** (bead `bhn-e8i`): the envelope example that still names `flow.record_provisional` changes to `flow.transition`.
@@ -365,8 +376,8 @@ Out of scope:
 On `main` at `bb817137`:
 
 - **Contracts.**
-  - `envelope/envelope` is at 0.1.0, provisional. It has no `warm` and no truncation parts, its verdict is `pass`, `fail` or `unknown`, and one example names the dropped `flow.record_provisional`.
-  - `common/finding` is at 1.0.0, with no `line` and no quantities.
+  - `envelope/envelope` is at 0.1.0, provisional. It has no `warm`, no truncation parts and no provenance, its verdict is `pass`, `fail` or `unknown`, its next-action tool name has a pattern of its own, and one example names the dropped `flow.record_provisional`.
+  - `common/finding` is at 1.0.0, with no `line` and no quantities. Its `path` is required, so a finding can't name a tool argument instead of a file.
   - `flow/flow` gives each stage a `FlowGuides` map with a required `lead` fragment and optional role fragments.
   - Their Python models and TypeScript types are generated.
 - **Docs.** `docs/contract/envelope.md` describes the parts and the long-call rule. It has no order rule.
@@ -392,4 +403,4 @@ On `main` at `bb817137`:
 | `bhn-pfx` | FE-10, next actions from the gate state | none (spec 001 FR-038 to FR-040) | Stays with spec 001. FR-006 and FR-017 depend on it. |
 | `bhn-e8i` | AP-9, the transition request, which renames the envelope example | none | Stays with the approvals spec. |
 
-No bead yet covers bounded results (FR-037 to FR-041), `flow.guide`, the guide content or the bootstrap text.
+No bead yet covers bounded results (FR-037 to FR-041), the tool-contract changes (FR-043 to FR-046), `flow.guide`, the guide content or the bootstrap text.
