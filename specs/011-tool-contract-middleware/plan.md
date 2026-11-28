@@ -228,8 +228,10 @@ models of the four contracts, their TypeScript types and their reference docs.
 
 ## Build order and phases
 
-The order is the one the owner asked for. Each block is one feature bead at the tasks step. A block that needs
-another spec's contract blocks on that spec's contract feature only, with a stub swap bead (beads ledger rule).
+The order is the one the owner asked for. At the tasks step each block is a label (`b1` to `b5`) on the task beads under
+the implement step, and `blocks` edges between those tasks carry the block order. A block that needs another spec's
+contract links to that spec's epic as `related` and names the wait in the task, with a stub swap bead where a stub
+stands in (beads ledger rule).
 
 | Block | Phase | Waits on | Stub until then, and its swap point |
 | --- | --- | --- | --- |
