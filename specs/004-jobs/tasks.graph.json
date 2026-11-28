@@ -1,0 +1,690 @@
+{
+  "nodes": [
+    {
+      "key": "T001",
+      "type": "task",
+      "priority": 1,
+      "title": "Contract: jobs/job 2.0.0 (journal entry, interrupted, idempotency key, own-tool kinds)",
+      "description": "B1, the first deliverable: spec 003's `version.seal` input and spec 011 B4 block on it (plan.md, Contracts and Early deliverables; ledger 003-M6).\n\nIn `contracts/jobs/job.tsp`, namespace `Jobs.Job`, move 1.0.0 to 2.0.0:\n\n- `JobStatus` gains `interrupted` (data-model.md, Job status; FR-011, FR-018).\n- New scalar `IdempotencyKey` (data-model.md, Idempotency key; FR-019, FR-026).\n- New union `OwnToolJobKind` (data-model.md, Jobs that only their own tool starts; FR-048, research R12).\n- New model `JobSettings` with `JobSettings.journal_retention_days` (data-model.md, Job settings; FR-009).\n- New model `JobJournalEntry` with the fields of data-model.md, Job journal entry: `JobJournalEntry.jobId`, `JobJournalEntry.tool` (spec 011's `Tool.Descriptor.ToolName`), `JobJournalEntry.kind`, `JobJournalEntry.arguments`, `JobJournalEntry.idempotencyKey`, `JobJournalEntry.inputsDigest` (`Provider.Protocol.Sha256`), `JobJournalEntry.status`, `JobJournalEntry.host`, `JobJournalEntry.owner`, `JobJournalEntry.process`, `JobJournalEntry.logPath`, `JobJournalEntry.resultPath`, `JobJournalEntry.exitCode`, `JobJournalEntry.error`, `JobJournalEntry.createdAt`, `JobJournalEntry.startedAt`, `JobJournalEntry.finishedAt`.\n- Add `JobJournalEntry.resultSha256`, the RFC 8785 sha256 of the finalised result, null until it is written (security review S1).\n- Remove `JobRecord` (lead decision 004-Q1). The root union becomes `JobJournalEntry | JobHandle`.\n- `JobHandle` gains the required `JobHandle.idempotencyKey` and `JobHandle.inputsDigest` (data-model.md, Job handle; FR-044).\n- Rewrite the examples for the entry and the handle, and add one `interrupted` handle.\n- Add the jobs/job 2.0.0 entry and the migration note of plan.md (Contracts) to `docs/contract/versioning.md`.\n- Regenerate with `just contracts`: the pydantic models, `ui/shared/contracts/jobs/job.ts` and its validator, `docs/contract/generated/`, and the envelope's `job` reference.\n- Retarget the nullable-relation case in `tests/test_contracts_gen_domain.py` from `JobRecord.process` to `JobJournalEntry.process`.\n\nCross-spec: `ToolName` comes from spec 011 B1 (bhn-py0d, FR-001), which waits on nothing. Start after it merges. Related, not blocked.\n\nTests (contract kind, `tests/test_contracts_gen.py` and `tests/test_contracts_gen_domain.py`).\n\nFRs: FR-019, FR-026, FR-043, FR-044, FR-048. Delivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`just contracts` compiles and `just contracts-drift` is clean; `jobs/job.schema.json` has `x-version` 2.0.0, no `JobRecord`, and `interrupted` in `JobStatus`; every example validates, the `interrupted` handle included; an `IdempotencyKey` of 129 characters and one starting with `.` are refused; a `JobHandle` without `idempotencyKey` is refused; `JobJournalEntry.tool` references `Tool.Descriptor.ToolName`; `tests/test_contracts_gen_domain.py` passes against `JobJournalEntry.process`; `docs/contract/versioning.md` lists jobs/job 2.0.0 with its migration note.",
+      "parent_id": "bhn-mol-zg6",
+      "spec_id": "004-jobs",
+      "labels": [
+        "spec-004",
+        "b1",
+        "contract"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "execution_reasoning_effort": "high",
+        "external_dependency": "spec 011 (bhn-pbxi), B1, FR-001: the ToolName scalar (bhn-py0d)"
+      },
+      "notes": "needs-analyze: `JobJournalEntry.resultSha256` (security review S1) is not in data-model.md. Analyze adds the field or names another home for the result digest. Covers: FR-043, plan M11 with lead 004-Q1, ledger 003-M6, S1 (contract part)."
+    },
+    {
+      "key": "T002",
+      "type": "task",
+      "priority": 2,
+      "title": "Doc: docs/contract/jobs.md, the journal, key and staging rules",
+      "description": "B1 (plan.md, B1; FR-038; critique C7). Write `docs/contract/jobs.md` (SPDX header as `docs/design/shared-parts.md`), so that spec 003 and the version store cite one text before B4 lands:\n\n- the journal row rules of data-model.md (Row rules), with the request key and the active claim kept apart (critique C1): the entry keeps the key it was started with, and the table's UNIQUE claim column moves to a fresh run;\n- the key table of research R5, amended for that split;\n- the inputs digest rule: RFC 8785 sha256 of the kind and the arguments, the idempotency key field left out (FR-020, research R4, lead decision 004-Q5);\n- the staging rule as a citation of spec 003's single statement: `.benchhand/staging/<job-id>/`, `build.json` as the complete mark, and only names that match `JobId` judged (ledger 003-M5 and 004-M6; spec 003 research R5). It replaces research R8's `.complete` file and the `.partial-<PID>` name;\n- the order in which the service judges a staging folder, and that the service start does not run spec 003's garbage collection (ledger 003-M5, recommended answer);\n- the finding codes of data-model.md (Finding codes);\n- the `ResultFinaliser` signature agreed with spec 011's bhn-zjg6 (filled by the finaliser seam task).\n\nCross-spec: spec 003 (bhn-zmoz) names the staging folder and mark (its FR-022, FR-058, research R5). Cite it; don't restate it. Related, not blocked.\n\nFRs: FR-020, FR-023, FR-028, FR-033, FR-038. Delivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`docs/contract/jobs.md` exists with an SPDX header; it states the key table with the request key and the active claim kept apart, the digest rule without the key, the row rules and the finding codes; its staging section names `.benchhand/staging/<job-id>/` and `build.json` and links spec 003's statement instead of defining a second rule; no `.partial-` or `.complete` name appears in it; `slopvac lint docs/contract/jobs.md --format json` exits 0 and `mise x -- typos` is clean.",
+      "parent_id": "bhn-mol-zg6",
+      "spec_id": "004-jobs",
+      "labels": [
+        "spec-004",
+        "b1",
+        "docs"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "external_dependency": "spec 003 (bhn-zmoz), B6, FR-022: the single statement of the staging folder and its build.json mark"
+      },
+      "notes": "needs-analyze: critique C1 (request key and active claim split; research R5 and data-model.md row rules) and the `build.json` complete mark (research R8 says `.complete`; ledger 004-M6 and spec 003 research R5 say `build.json`). Covers: FR-038, C7 (publish the shared staging rule before either implementation), lifecycle CHK008, ledger 003-M5."
+    },
+    {
+      "key": "T003",
+      "type": "task",
+      "priority": 2,
+      "title": "Journal: JobJournal over a local state-database stand-in",
+      "description": "B2 (FR-003 to FR-010; research R2, R3, R14, R15; critique C1, C5, C11). Add `packages/benchhand-core/src/benchhand_core/jobs/journal.py`:\n\n- `LocalStateDatabase`, a stand-in that opens `.benchhand/state.sqlite` in WAL with a busy timeout and creates only the `jobs` table. Mark it `# STUB(<id of the 'Swap: LocalStateDatabase' bead>)`.\n- The table: `job_id` primary key, `claim_key` (UNIQUE, nullable, the active claim of a key, critique C1), `status`, `finished_at`, and `entry`, the JSON of one `JobJournalEntry`. One function copies the columns from the validated entry.\n- The row rules of data-model.md (Row rules): the entry validates on write and on read; the columns agree with the entry, where `claim_key` is null or equal to `JobJournalEntry.idempotencyKey`, so an entry keeps its request key after its claim moves (C1); a final status stays final (FR-018). A row that fails a read rule is reported unverifiable and left as written (FR-016).\n- A start transaction: `BEGIN IMMEDIATE` held across a caller-supplied spawn, rolled back when the spawn fails (research R3).\n- Availability, with two kinds of failure (critique C5): a durable one (a folder that can't be created, a read-only or torn file, a schema mismatch) turns the journal off for the session and records why; a transient one (`SQLITE_BUSY` past the busy timeout, one failed write) keeps it on and queues the write for the next call (FR-007, FR-008).\n- Pruning at start by `JobSettings.journal_retention_days`, default 30. Unfinished rows are never pruned (FR-009, research R15).\n- The state file is created mode 0600 in a 0700 folder (security review S3).\n\nCross-spec: spec 003 (bhn-zmoz) owns the database file (its FR-010, FR-043, plan M7); this task runs on the stand-in, and the swap task moves it. Spec 009 (bhn-3muc) composes `JobSettings` into `benchhand.toml` (plan M8). Related, not blocked.\n\nTests (unit, `packages/benchhand-core/tests/test_job_journal.py`). SC-009 is measured as the p95 of 1,000 `status` lookups against 10,000 rows, setup excluded, on the CI runner (critique C11).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`test_job_journal.py` passes: an entry that fails `JobJournalEntry` validation is refused on write and reported unverifiable on read; a row whose `claim_key` is set and differs from its entry's key is refused; a second claim of one key is refused by the UNIQUE column; after a claim moves to a new row, the old row reads back with its final status and its request key; a final status can't be updated to another; a database locked by another connection past the busy timeout leaves the journal available, and the queued write lands on the next call; a read-only file or a folder that can't be created makes it unavailable with a reason; rows finished longer ago than the retention are pruned and unfinished rows never are; the p95 of 1,000 status lookups over 10,000 rows is under 200 ms, with the value printed; the stand-in carries a `STUB(<bead-id>)` marker; the state file is mode 0600. Named spec 009 case: once spec 009 composes `JobSettings` (epic bhn-3muc), a retention set in `benchhand.toml` changes what is pruned; until then the default holds.",
+      "parent_id": "bhn-mol-zg6",
+      "spec_id": "004-jobs",
+      "labels": [
+        "spec-004",
+        "b2"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "execution_reasoning_effort": "high",
+        "external_dependency": "spec 003 (bhn-zmoz), state database, FR-010/FR-043, plan M7; spec 009 (bhn-3muc), JobSettings in benchhand.toml, plan M8"
+      },
+      "notes": "needs-analyze: critique C1 (the claim column; data-model.md row rules), C5 (transient and durable failures; research R14 turns the journal off on any failed write), C11 (SC-009 measurement conditions). Covers: FR-003, FR-005, FR-007 to FR-010, FR-016 (row part), FR-018, FR-023 (constraint), SC-009, C1, C5, C11, lifecycle CHK004, CHK006, S3 (state file permissions)."
+    },
+    {
+      "key": "T004",
+      "type": "task",
+      "priority": 2,
+      "title": "Start transaction: a spawn whose commit fails leaves no live job",
+      "description": "B2 (FR-004, FR-023, FR-024; research R3; critique C2; lifecycle checklist CHK005). In the service's start path over the journal:\n\n- A spawn that fails rolls back: no row, and the key stays free (FR-024; the ported `test_a_program_that_cannot_start_leaves_no_record`).\n- A spawn that succeeds, followed by a failed update or commit: end the spawned group through the supervisor the service holds (TERM, the grace period, KILL) before returning an error outcome. The key is free only once the group is gone.\n- An uncertain commit, where the commit call raises after SQLite may have committed: re-read the row in a new transaction. A committed row means the job runs, and the start returns its handle. No row means the group is ended as above.\n\nTests (unit, `test_job_journal.py` or `test_job_service.py`): failures injected after the spawn and before the commit, and inside the commit after the data reached disk, with two services on one project.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "With a failure injected after the spawn and before the commit, no process of the job survives, no row exists, and a second service's start with the same key then starts exactly one process; with a failure injected in the commit after the data reached disk, the start returns the committed job's handle and no second process starts; a program that can't be launched leaves no row and a free key.",
+      "parent_id": "bhn-mol-zg6",
+      "spec_id": "004-jobs",
+      "labels": [
+        "spec-004",
+        "b2"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      },
+      "notes": "needs-analyze: critique C2. The outcome of a failed or uncertain commit after a spawn is in neither spec.md nor research R3. Covers: FR-004, FR-023, FR-024, C2, lifecycle CHK005."
+    },
+    {
+      "key": "T005",
+      "type": "task",
+      "priority": 3,
+      "title": "Swap: LocalStateDatabase for spec 003's state database",
+      "description": "B2 swap (plan.md, B2; spec 003 FR-010 and FR-043; plan M7). Replace `LocalStateDatabase`, marked `STUB(<this bead's id>)` by the journal task, with spec 003's database object: open it or learn why it is unavailable, register the `jobs` table's definition from `journal.py`, and use spec 003's one schema version. Delete the stand-in.\n\nProducer: spec 003's state database, in epic bhn-zmoz. Related, not blocked on it. When spec 003's tasks step files that task, add `bd dep add <this> <that task>`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`JobJournal` opens through spec 003's database object; the stand-in is gone; `test_job_journal.py` and `test_job_service.py` pass on it, the unavailable cases included; `git grep 'STUB(<this bead id>)'` returns nothing.",
+      "parent_id": "bhn-mol-zg6",
+      "spec_id": "004-jobs",
+      "labels": [
+        "spec-004",
+        "b2",
+        "stub"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "external_dependency": "spec 003 (bhn-zmoz), state database object with table registration and availability, FR-010/FR-043, plan M7"
+      }
+    },
+    {
+      "key": "T006",
+      "type": "task",
+      "priority": 2,
+      "title": "Interrupted: owner judgement, the interrupted answer and the re-run call",
+      "description": "B3 (FR-011 to FR-018; research R6, R7; ADR-0023 section 7). Add `packages/benchhand-core/src/benchhand_core/jobs/recovery.py`:\n\n- `OwnerState`: `owned`, `orphaned`, `gone` or `unverifiable`, read from the entry's `owner`, `process` and `host` (data-model.md, in-process entities).\n- Judge every unfinished entry of this host at start, and judge an entry again when asked. `orphaned` or `gone` becomes `interrupted` with `finishedAt` set, written as final (FR-011, FR-018).\n- `ReRunCall`: the starting tool and the recorded arguments, the key included (FR-012).\n- An entry from another host answers unverifiable and stays as written (FR-016). An id in neither memory nor the journal gives the unknown-job outcome (FR-017). No process is signalled from a journal id (FR-015).\n- `cancel` of an unfinished entry whose owner is gone answers `interrupted` (research R6, behaviour change); the ported test changes with it.\n- `job_support.py` gains a helper that runs a service in a child process, so that a test can kill it with SIGKILL.\n- Port `test_job_recovery.py` to the journal, with the reference cases `reference/skills/cad-flow/tests/test_process_lifecycle.py:293` and `:308` as behaviour.\n\nTests (unit, `test_job_interrupted.py` and the ported `test_job_recovery.py`).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`test_job_interrupted.py` and the ported `test_job_recovery.py` pass: after a service child process is killed with SIGKILL, the next service answers each of its running jobs `interrupted` with a `ReRunCall` whose tool, kind, arguments and key equal the entry's, and making that call starts a job with the same kind and arguments (SC-004); a job of a second live service is never `interrupted` (SC-005); an entry whose pid was reused counts as gone, and nothing is signalled (a patched `os.kill` fails the test on any journal pid); an entry from another host answers unverifiable and its row is byte-identical afterwards; an unknown id gives the unknown-job outcome; once judged `interrupted`, every later answer agrees.",
+      "parent_id": "bhn-mol-zg6",
+      "spec_id": "004-jobs",
+      "labels": [
+        "spec-004",
+        "b3"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      },
+      "notes": "Covers: FR-011 to FR-018, SC-004, SC-005, US2, lifecycle CHK002."
+    },
+    {
+      "key": "T007",
+      "type": "task",
+      "priority": 1,
+      "title": "ResultFinaliser seam: worker output, finalised result and its digest",
+      "description": "B5, an early deliverable for spec 011 (research R10; ledger 004-M3; critique C4, C8; security review S1). Add `packages/benchhand-core/src/benchhand_core/jobs/finalise.py`:\n\n- The `ResultFinaliser` protocol that spec 011's bhn-zjg6 implements. Agree its signature with bhn-zjg6, which names `finalise(job_id, tool_name, envelope)`, while data-model.md names `finalise(finished) -> bytes`. Record the agreed one in `docs/contract/jobs.md`.\n- `KeepOutput`, the stub that keeps the worker output as the result. Mark it `# STUB(<id of the 'Swap: KeepOutput' bead>)`.\n- The service calls the finaliser exactly once when it reaps a job, for every final status with a finished process: `succeeded`, `failed` and `cancelled`, a worker that wrote no output included (critique C4). An `interrupted` job is never finalised.\n- The worker's output (`<jobId>.output.json`, written through `BENCHHAND_JOB_RESULT`) is kept apart from the host-owned finalised result (`<jobId>.result.json` under `.benchhand/logs/jobs/`), which is written by atomic rename. The journal records `resultPath` and `resultSha256` (S1). A caller can't choose where the result goes: `JobSpec.result_path` is no longer taken for kinds started through `jobs.start`.\n\nTests (unit, `test_job_finalise.py`).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`test_job_finalise.py` passes: the finaliser is called once per reaped job with the job id, the tool, the arguments, the exit status and the output, or no output when the worker wrote none; a second reap doesn't call it again; an `interrupted` job is never finalised; the result file sits under `.benchhand/logs/jobs/`, and the journal's `resultSha256` equals the RFC 8785 sha256 of its content; `KeepOutput` carries a `STUB(<bead-id>)` marker; the protocol's signature is the one bhn-zjg6 implements, and `docs/contract/jobs.md` states it.",
+      "parent_id": "bhn-mol-zg6",
+      "spec_id": "004-jobs",
+      "labels": [
+        "spec-004",
+        "b5"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "execution_reasoning_effort": "high"
+      },
+      "notes": "needs-analyze: the finaliser signature differs between data-model.md and bhn-zjg6; finalising `failed`, `cancelled` and no-output jobs (critique C4); `resultSha256` (S1). Lead edge: bhn-zjg6 waits on this task. Covers: FR-049 (seam), C4 (finaliser input), C8 (finaliser ownership), S1 (output and result apart), api CHK008."
+    },
+    {
+      "key": "T008",
+      "type": "task",
+      "priority": 1,
+      "title": "JobKinds registry and the own-tool kind refusal",
+      "description": "B5, an early deliverable for spec 011 B4 (FR-048; research R12, R13; lead decision 004-Q3; security review S4; security checklist CHK003). In `operations.py` and `findings.py`:\n\n- `JobKinds`: host code registers a kind with its argument model, a generated contract model, and a factory from validated arguments to a `JobSpec` or `JobWork`. No tool call can register a kind. Registering a name that is an `OwnToolJobKind` raises.\n- The start checks run before anything is journaled or spawned. An `OwnToolJobKind` gives `Refused` with `jobs.kind_requires_own_tool`, a message that names the kind and the tool (the kind with `/` read as `.`), and a next action that names the tool. An unregistered kind gives an `error` with `jobs.unknown_kind`. Arguments that fail the kind's model are refused before the spawn.\n- A factory's `JobSpec` runs as an argument vector without a shell, in a working folder under the project root, with an environment built from an allowlist plus `BENCHHAND_JOB_ID` and `BENCHHAND_JOB_RESULT` (S4).\n- Phase 2 registers no kind. Tests register synthetic ones.\n\nCross-spec: spec 011's policy slot (bhn-k3n1, its B4 and M4) uses this refusal. Related.\n\nTests (unit, `test_job_kinds.py`).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`test_job_kinds.py` passes: `version/seal` and `release/package` are refused with `jobs.kind_requires_own_tool`, a message naming `version.seal` or `release.package`, and a next action naming that tool, with no journal row and no process afterwards (SC-011, first part); an unregistered kind gives `jobs.unknown_kind` and no row; arguments that fail the kind's model are refused before any row exists; a synthetic kind's command runs without a shell (a `;` in an argument reaches the program literally); a working folder outside the project root is refused; an environment variable that is not on the allowlist doesn't reach the job; registering an `OwnToolJobKind` name raises.",
+      "parent_id": "bhn-mol-zg6",
+      "spec_id": "004-jobs",
+      "labels": [
+        "spec-004",
+        "b5"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      },
+      "notes": "needs-analyze: security review S4. Per-kind argument contracts and the executable, working-folder and environment policy are not in spec.md. Covers: FR-048, SC-011 (refusal), lead 004-Q3, S4, security CHK001, CHK003."
+    },
+    {
+      "key": "T009",
+      "type": "task",
+      "priority": 2,
+      "title": "Operations: start_job, job_status, job_result and cancel_job",
+      "description": "B5 (FR-029 to FR-032, FR-046, FR-047, FR-049; research R7, R11; lead decision 004-Q4; critique C3, C4, C8; security review S1; plan M12). Add the four operations to `operations.py`. Each returns a typed outcome with a code from `findings.py` (data-model.md, Finding codes) and never raises:\n\n- `start_job`: `Started`, `Replayed` or `Refused`. `Replayed` carries the handle's status, so that spec 24 can tell an active job from a terminal replay (C4).\n- `job_status`: the handle by id, `interrupted` with its `ReRunCall` included; the unknown-job and unverifiable outcomes.\n- `job_result`: the `JobResult` payload, with the handle and the kept result unchanged (lead decision 004-Q4). It reads the result only inside `.benchhand/logs/jobs/`, as a regular file, without following links, and compares its RFC 8785 sha256 with the journal's `resultSha256`. A mismatch or an unreadable file is a named non-result and is never served (S1). A succeeded job whose file is gone gives `jobs.result_missing`, with a next action that re-runs the original inputs under a fresh key (C3). A `failed` or `cancelled` job returns its finalised result with its status (C4).\n- `cancel_job`: TERM, the grace period, KILL; the answer is `cancelled`; a job that already ended keeps its status; a job of another live server gives `jobs.owned_elsewhere`; an unknown id gives the unknown-job outcome (FR-047).\n\nCross-spec: spec 24 turns these outcomes into envelopes in Phase 3. The refusal findings need spec 008's argument finding there (bhn-rfso, plan M9); the typed outcomes here don't. Related, not blocked.\n\nTests (API kind, `packages/benchhand-core/tests/api/test_job_operations.py`, in process), with a dropped caller and a second caller fetching the result (US4).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`api/test_job_operations.py` passes: a job whose starting caller's thread was abandoned is reported by id, and a second caller fetches its result (FR-029, FR-030); `cancel_job` twice answers `cancelled` both times; a job of a second live service is refused with `jobs.owned_elsewhere`; the kept result in `job_result` has the RFC 8785 sha256 that the finaliser wrote (SC-011 as reworded by plan M12); a result file whose content changed, or that was replaced by a symlink, gives a named non-result and its content isn't returned; a succeeded job whose result file is gone gives `jobs.result_missing`, with a next action carrying the original kind and arguments and a different key; a failed job returns its finalised result with status `failed`; a replay of a succeeded job gives `Replayed` with status `succeeded`; no operation raises for any case in data-model.md's finding table.",
+      "parent_id": "bhn-mol-zg6",
+      "spec_id": "004-jobs",
+      "labels": [
+        "spec-004",
+        "b5"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "execution_reasoning_effort": "high",
+        "external_dependency": "spec 008 (bhn-rfso), B1, plan M9: the finding about a tool argument (for spec 24's envelopes, Phase 3)"
+      },
+      "notes": "needs-analyze: critique C3 (the recovery action for a missing result), C4 (terminal replay and retrieval of failures), plan M12 (SC-011 wording), S1 (the integrity non-result and its code). Carries bhn-55v's dropped-call and disconnect criteria. Covers: FR-017, FR-029 to FR-032, FR-046, FR-047, FR-049, SC-011, US4, C3, C4, C8, M12, S1, api CHK006 to CHK010, security CHK005."
+    },
+    {
+      "key": "T010",
+      "type": "task",
+      "priority": 3,
+      "title": "Swap: KeepOutput for spec 011's ResultFinaliser",
+      "description": "B5 swap (plan.md, B5; critique C8). Replace `KeepOutput`, marked `STUB(<this bead's id>)` by the finaliser seam task, as the finaliser that `start_job` passes with spec 011's `ResultFinaliser`, and delete `KeepOutput`. `api/test_job_operations.py` reruns with the chain's finaliser.\n\nProducer: spec 011 B2, bhn-zjg6 (FR-023). Related, not blocked on it: bhn-zjg6 itself waits on this spec's finaliser seam.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`start_job` passes spec 011's `ResultFinaliser`; `KeepOutput` is gone; `api/test_job_operations.py` passes with it, the digest equality included; `git grep 'STUB(<this bead id>)'` returns nothing.",
+      "parent_id": "bhn-mol-zg6",
+      "spec_id": "004-jobs",
+      "labels": [
+        "spec-004",
+        "b5",
+        "stub"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "external_dependency": "spec 011 (bhn-pbxi), B2, FR-023: ResultFinaliser (bhn-zjg6)"
+      }
+    },
+    {
+      "key": "T011",
+      "type": "task",
+      "priority": 2,
+      "title": "JobWork seam: the service runs work through a protocol",
+      "description": "B8, unconditional (lead decision 004-Q2; research R18; ledger 010-M1). Add `packages/benchhand-core/src/benchhand_core/jobs/work.py`: the `JobWork` protocol, with an identity, `exited()`, `terminate(grace)` and an exit status. `SupervisedProcess` implements it, and the service uses only the protocol.\n\nSemantics (spec 010 research R15): `exited()` decides that a job is done during a session; several jobs may share one process identity, as with a resident provider; the identity is judged only after a restart and never used to signal.\n\nCross-spec: spec 010 (bhn-cy83) builds the provider-request work of its FR-047 against this protocol in Phase 4. Related.\n\nTests (unit, `test_job_work.py`).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`test_job_work.py` passes: the service runs a synthetic in-process `JobWork` whose `exited()` decides completion, and whose `terminate()` is called with the grace period on cancel; two jobs that share one identity are judged separately after a restart, and neither is signalled; `service.py` doesn't reference `SupervisedProcess`; every existing process-group test passes.",
+      "parent_id": "bhn-mol-zg6",
+      "spec_id": "004-jobs",
+      "labels": [
+        "spec-004",
+        "b8"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      },
+      "notes": "Plan B8 is conditional on owner question Q2; lead decision 004-Q2 made it unconditional, and analyze updates plan.md. Covers: plan M1, lead 004-Q2, ledger 010-M1."
+    },
+    {
+      "key": "T012",
+      "type": "task",
+      "priority": 2,
+      "title": "SupervisedProcess pipes mode",
+      "description": "B8 (ledger 010-M2; critique, Coverage and phases). `SupervisedProcess` gains a mode in which the caller gets stdin, stdout and stderr pipes. The default stays as it is: stdin from `/dev/null` and stderr merged into the log (`process.py:65-67`). The process group, its anchor and the kill rules hold in both modes. Spec 010 B6 uses the mode for the provider host, and the secrets task uses it to filter what reaches the log.\n\nTests (unit, `test_job_process.py`).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`test_job_process.py` gains cases: in pipes mode a child reads a line from stdin and writes separate stdout and stderr lines that the caller reads; ending the owner still ends the group in pipes mode; the default mode's tests pass unchanged.",
+      "parent_id": "bhn-mol-zg6",
+      "spec_id": "004-jobs",
+      "labels": [
+        "spec-004",
+        "b8"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      },
+      "notes": "Covers: ledger 010-M2."
+    },
+    {
+      "key": "T013",
+      "type": "task",
+      "priority": 2,
+      "title": "Secrets stay out of the journal, logs, handles and re-run calls",
+      "description": "Security review S3; security checklist CHK004. The arguments that the journal stores and the re-run call repeats must be safe to keep:\n\n- A kind's argument model holds no secret value. A secret reaches a job only as a reference that the kind's factory resolves in the host at execution, into the environment and never into the argument vector.\n- The host removes resolved secret values from the log, progress messages and error text before they are written or shown (through the pipes mode).\n- Error text, the start report and handles carry no environment values.\n- Log, output, result and state files are mode 0600 in 0700 folders.\n\nTests (unit, `test_job_secrets.py`) with a synthetic canary value.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`test_job_secrets.py` passes: a synthetic kind's factory resolves a canary secret into the job's environment, and the job prints it to stdout and stderr and puts it in its progress message; afterwards the canary string appears in none of the journal row, the handle, the `ReRunCall`, the start report, any error text, the log file or the result file, and never in the argument vector; every file under `.benchhand/logs/jobs/` is mode 0600 and the folder 0700.",
+      "parent_id": "bhn-mol-zg6",
+      "spec_id": "004-jobs",
+      "labels": [
+        "spec-004",
+        "b5",
+        "security"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      },
+      "notes": "needs-analyze: security review S3. spec.md has no secret policy; the secret-reference rule and the log filtering are the reviewer's proposed fix. Covers: S3, security CHK004."
+    },
+    {
+      "key": "T014",
+      "type": "task",
+      "priority": 2,
+      "title": "Limits: admission, argument size, retained rows, log and result size, writer wait",
+      "description": "Security review S5; security checklist CHK007. Bound:\n\n- the number of running jobs per service;\n- the size of a start's arguments;\n- the number of journal rows kept, beside the age limit;\n- the size of a log and of a result file;\n- how long a start holds or waits on the SQLite writer while it spawns.\n\nEach over-limit case is a named outcome: a start is refused before any row exists; a log over its cap is cut with a marker; a result over its cap is a named non-result; a start that waits too long on the writer returns a named error and spawns nothing. The limits are new `JobSettings` fields with defaults, a minor bump of jobs/job with its `docs/contract/versioning.md` entry. Bounding what a result shows stays spec 008's.\n\nTests (unit, `test_job_limits.py`).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`test_job_limits.py` passes: the start past the running-job limit is refused with a named finding and leaves no row; a start whose arguments exceed the cap is refused before any row; pruning keeps at most the configured row count; a job that writes past the log cap leaves a log of at most the cap plus a truncation marker; an oversized result is a named non-result; a start that waits on the writer past its cap returns a named error and spawns nothing; the limits are `JobSettings` fields with defaults, and `just contracts-drift` is clean.",
+      "parent_id": "bhn-mol-zg6",
+      "spec_id": "004-jobs",
+      "labels": [
+        "spec-004",
+        "b5",
+        "security"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      },
+      "notes": "needs-analyze: security review S5. The limits, their defaults, their finding codes and the `JobSettings` fields are in neither spec.md nor data-model.md. Covers: FR-009 (row cap), S5, security CHK007."
+    },
+    {
+      "key": "T015",
+      "type": "task",
+      "priority": 2,
+      "title": "Contract: jobs/tools with the four tool descriptors",
+      "description": "B6 (data-model.md, Tool inputs and payloads, and Tool descriptors; FR-046, FR-047; critique C8, C10). Add `contracts/jobs/tools.tsp`, namespace `Jobs.Tools`, provisional at 0.1.0:\n\n- `JobStartInput` with `JobStartInput.kind`, `JobStartInput.arguments` and `JobStartInput.idempotency_key`; `JobIdInput` with `JobIdInput.job_id`; `JobResult` with `JobResult.job` and `JobResult.result`;\n- the four descriptor consts for `jobs.start`, `jobs.status`, `jobs.result` and `jobs.cancel`, typed by `Tool.Descriptor.ToolDescriptor`, with the values of data-model.md's descriptor table, each attached to its input model with `x-tool` and `x-tool-payload`;\n- `jobs.start`'s phase follows analyze's answer to critique C10. The reviewer's fix: defer it until a registered kind ships (phase 4), and keep `jobs.status`, `jobs.result` and `jobs.cancel` at phase 3 for jobs that their own tools start;\n- import it from `contracts/main.tsp`, add its `docs/contract/versioning.md` entry, and regenerate. The registry entries come from spec 011's tools target.\n\nOwnership (critique C8): this spec declares the descriptors; spec 011 owns the descriptor model, the chain and finalisation; spec 24 registers the tools.\n\nCross-spec: spec 011 B1, the descriptor model (bhn-py0d), the `x-tool` lifting and registry target (bhn-vwkl), and the bundled schemas (bhn-mtfb). Related, not blocked.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`just contracts` writes the four entries into `registry.json` and `just contracts-drift` is clean; spec 011's descriptor checks pass on them; each descriptor's values equal data-model.md's table, apart from `jobs.start`'s phase as analyze settles it; `JobStartInput` refuses an `idempotency_key` outside the `IdempotencyKey` pattern when validated through the published schema (FR-026); `docs/contract/versioning.md` lists jobs/tools 0.1.0 provisional.",
+      "parent_id": "bhn-mol-zg6",
+      "spec_id": "004-jobs",
+      "labels": [
+        "spec-004",
+        "b6"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "external_dependency": "spec 011 (bhn-pbxi), B1, FR-001 to FR-014: descriptor model (bhn-py0d), registry target (bhn-vwkl), bundled schemas (bhn-mtfb)"
+      },
+      "notes": "needs-analyze: critique C10 (`jobs.start` phase) and C8 (FR-046's wording on who declares the descriptors). Covers: FR-026 (pattern), FR-046, FR-047, C8, C10, api CHK002 to CHK004."
+    },
+    {
+      "key": "T016",
+      "type": "task",
+      "priority": 2,
+      "title": "Catalogue and data flow: jobs.* entries, and jobs.cancel planned",
+      "description": "B6 (plan.md, B6). In `docs/architecture/capabilities.yaml`:\n\n- the `jobs.*` entries in the descriptor vocabulary, matching the descriptors;\n- `jobs.cancel` moved from `proposed` to `planned`, and the open question `cancel-tool` closed (clarify 2026-11-28);\n- the `job-journal` capability text moved from `.partial-<PID>` to the staging rule in `docs/contract/jobs.md`.\n\nRun `just capabilities --write`. In `docs/architecture/data-flow.md`, settle the bullet \"Open: the cancel tool\".\n\nCross-spec: start after spec 011's bhn-9rf has moved the catalogue to the descriptor vocabulary; spec 011's registry check (bhn-vwie) then covers these entries. Related, not blocked.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`just capabilities` passes; `jobs.start`, `jobs.status`, `jobs.result` and `jobs.cancel` agree with their descriptors on access, stage-gate class, execution mode, phase and flag, and spec 011's registry check passes on them once it exists; `jobs.cancel` is `planned`; the `cancel-tool` open question is gone; `capabilities.yaml` holds no `.partial-` string; `data-flow.md` has no open cancel-tool bullet; `slopvac lint` on the changed prose exits 0.",
+      "parent_id": "bhn-mol-zg6",
+      "spec_id": "004-jobs",
+      "labels": [
+        "spec-004",
+        "b6",
+        "docs"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "external_dependency": "spec 011 (bhn-pbxi), B1, FR-015 to FR-017: catalogue vocabulary (bhn-9rf) and registry check (bhn-vwie)"
+      },
+      "notes": "Covers: FR-046, FR-047 (catalogue), spec 011 checklist item 12."
+    },
+    {
+      "key": "T017",
+      "type": "task",
+      "priority": 2,
+      "title": "Checkpoints: the interface over a stand-in store",
+      "description": "B7 (FR-039 to FR-042; research R16; A-10). Add `packages/benchhand-core/src/benchhand_core/jobs/checkpoints.py`: the `CheckpointStore` protocol (`get(scope, unit)`, `put(scope, unit, value)`), `CheckpointScope` (the inputs digest and the producing code's digest), `Checkpoints` (`done(unit)`, `record(unit, value)`, `resumed`), and `MemoryCheckpointStore`, marked `# STUB(<id of the 'Swap: MemoryCheckpointStore' bead>)`. Port `reference/skills/cad-motion/tests/test_motion.py:1300` as behaviour over synthetic units.\n\nResearch R16's open question, how a command job in its own process reaches the store, stays a recorded risk for the Phase 4 kind that needs it.\n\nTests (unit, `test_job_checkpoints.py`).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`test_job_checkpoints.py` passes: a ten-unit run interrupted after six re-runs four, reports `resumed` = 6, and its result equals a run from scratch (SC-008); a changed inputs digest or code digest reuses nothing; with the store emptied, every unit runs and the result is equal; `MemoryCheckpointStore` carries a `STUB(<bead-id>)` marker; the ported prototype case is named in its docstring.",
+      "parent_id": "bhn-mol-zg6",
+      "spec_id": "004-jobs",
+      "labels": [
+        "spec-004",
+        "b7"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      },
+      "notes": "Covers: FR-039 to FR-042, SC-008, US6, lifecycle CHK009, CHK010."
+    },
+    {
+      "key": "T018",
+      "type": "task",
+      "priority": 3,
+      "title": "Swap: MemoryCheckpointStore for the fact cache's facts store",
+      "description": "B7 swap (plan.md, B7; ADR-0023 section 5). Replace `MemoryCheckpointStore`, marked `STUB(<this bead's id>)` by the checkpoints task, with the fact cache's `facts` store. `test_job_checkpoints.py` reruns against it.\n\nProducer: the fact cache, Phase 4 (bead bhn-ufw). Related, not blocked.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`Checkpoints` runs on the `facts` store; `test_job_checkpoints.py` passes against it; `MemoryCheckpointStore` is gone or lives only under tests; `git grep 'STUB(<this bead id>)'` returns nothing.",
+      "parent_id": "bhn-mol-zg6",
+      "spec_id": "004-jobs",
+      "labels": [
+        "spec-004",
+        "b7",
+        "stub"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "4",
+        "external_dependency": "fact cache (bead bhn-ufw), Phase 4: the facts store"
+      }
+    },
+    {
+      "key": "T019",
+      "type": "task",
+      "priority": 2,
+      "title": "Spec 004 review-gate run against a copy of a real record",
+      "description": "Integration across B1 to B8 (AGENTS.md, review gate; quickstart.md section 7). Copy a real project record to a temporary folder. From a Python shell in the workspace environment, start a short synthetic job and a long one through the service on the copy, kill the shell with SIGKILL while the long job runs, start a new service on the copy, read its start report, and ask for the long job's status. Run `just check`. This runs the built service outside the test suite.\n\nWrite `docs/phases/phase-2-jobs.md` (named after `phase-2-assembly-kinds.md`) with the commands, their exit codes and output, the start report, the measured SC-009 p95 and the open `stub` beads of this spec, and never the record's content (constitution X). Then stop for the owner's review.\n\nDelivery: an accepted result at the owner's review gate.",
+      "acceptance_criteria": "`docs/phases/phase-2-jobs.md` lists the commands run, their exit codes, the start report and both jobs' answers (the long one `interrupted` with its re-run call, the short one its final status), the SC-009 p95 and the open stub beads, with no record content; the copy's record folder is byte-identical after the run; `just check` exits 0; `slopvac lint docs/phases/phase-2-jobs.md --format json` exits 0.",
+      "parent_id": "bhn-mol-zg6",
+      "spec_id": "004-jobs",
+      "labels": [
+        "spec-004",
+        "review-gate"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      },
+      "notes": "Waits on every task of this spec except the three stub swaps, as spec 011's review gate (bhn-kjc7) does; the phase document lists the open swaps."
+    }
+  ],
+  "edges": [
+    {
+      "from_key": "T002",
+      "to_key": "T001",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T003",
+      "to_key": "T001",
+      "type": "blocks"
+    },
+    {
+      "from_id": "bhn-5qa",
+      "to_key": "T003",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T004",
+      "to_id": "bhn-5qa",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T005",
+      "to_key": "T003",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T006",
+      "to_id": "bhn-5qa",
+      "type": "blocks"
+    },
+    {
+      "from_id": "bhn-55v",
+      "to_key": "T004",
+      "type": "blocks"
+    },
+    {
+      "from_id": "bhn-l9w",
+      "to_key": "T006",
+      "type": "blocks"
+    },
+    {
+      "from_id": "bhn-l9w",
+      "to_key": "T002",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T007",
+      "to_id": "bhn-5qa",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T008",
+      "to_id": "bhn-5qa",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T009",
+      "to_id": "bhn-55v",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T009",
+      "to_key": "T006",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T009",
+      "to_key": "T007",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T009",
+      "to_key": "T008",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T010",
+      "to_key": "T009",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T011",
+      "to_id": "bhn-5qa",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T012",
+      "to_key": "T011",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T013",
+      "to_key": "T008",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T013",
+      "to_key": "T012",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T014",
+      "to_key": "T009",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T014",
+      "to_key": "T012",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T015",
+      "to_key": "T009",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T016",
+      "to_key": "T015",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T017",
+      "to_id": "bhn-5qa",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T018",
+      "to_key": "T017",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T019",
+      "to_key": "T001",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T019",
+      "to_key": "T002",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T019",
+      "to_key": "T003",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T019",
+      "to_key": "T004",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T019",
+      "to_key": "T006",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T019",
+      "to_key": "T007",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T019",
+      "to_key": "T008",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T019",
+      "to_key": "T009",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T019",
+      "to_key": "T011",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T019",
+      "to_key": "T012",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T019",
+      "to_key": "T013",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T019",
+      "to_key": "T014",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T019",
+      "to_key": "T015",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T019",
+      "to_key": "T016",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T019",
+      "to_key": "T017",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T019",
+      "to_id": "bhn-5qa",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T019",
+      "to_id": "bhn-55v",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T019",
+      "to_id": "bhn-l9w",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T019",
+      "to_id": "bhn-98o",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T001",
+      "to_id": "bhn-py0d",
+      "type": "related"
+    },
+    {
+      "from_key": "T002",
+      "to_id": "bhn-zmoz",
+      "type": "related"
+    },
+    {
+      "from_key": "T003",
+      "to_id": "bhn-zmoz",
+      "type": "related"
+    },
+    {
+      "from_key": "T003",
+      "to_id": "bhn-3muc",
+      "type": "related"
+    },
+    {
+      "from_key": "T005",
+      "to_id": "bhn-zmoz",
+      "type": "related"
+    },
+    {
+      "from_key": "T008",
+      "to_id": "bhn-k3n1",
+      "type": "related"
+    },
+    {
+      "from_key": "T009",
+      "to_id": "bhn-rfso",
+      "type": "related"
+    },
+    {
+      "from_key": "T010",
+      "to_id": "bhn-zjg6",
+      "type": "related"
+    },
+    {
+      "from_key": "T011",
+      "to_id": "bhn-cy83",
+      "type": "related"
+    },
+    {
+      "from_key": "T012",
+      "to_id": "bhn-cy83",
+      "type": "related"
+    },
+    {
+      "from_key": "T015",
+      "to_id": "bhn-py0d",
+      "type": "related"
+    },
+    {
+      "from_key": "T015",
+      "to_id": "bhn-vwkl",
+      "type": "related"
+    },
+    {
+      "from_key": "T015",
+      "to_id": "bhn-mtfb",
+      "type": "related"
+    },
+    {
+      "from_key": "T016",
+      "to_id": "bhn-9rf",
+      "type": "related"
+    },
+    {
+      "from_key": "T016",
+      "to_id": "bhn-vwie",
+      "type": "related"
+    },
+    {
+      "from_key": "T018",
+      "to_id": "bhn-ufw",
+      "type": "related"
+    }
+  ]
+}
