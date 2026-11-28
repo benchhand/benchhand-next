@@ -13,9 +13,47 @@ _need tool:
     @command -v {{tool}} >/dev/null || { echo "{{tool}} not found: run \`mise install\`, then \`mise activate\` (or prefix with \`mise x --\`)" >&2; exit 1; }
 
 # Lint, type-check and test everything, and check the generated contract code. The git hooks
-# (.pre-commit-config.yaml) call the same recipes. `audit`, `secrets-history` and `lint-workflows-online`
-# need the network and run in CI.
-check: lint reuse spell lint-toml lint-workflows dead-code typecheck test test-wheel contracts-check reference-map inventory issues capabilities specs
+# (.pre-commit-config.yaml) and CI (.github/workflows/ci.yml) call the same recipes; docs/tooling.md maps each
+# check to where it runs. `audit`, `secrets-history` and `lint-workflows-online` need the network and run in CI.
+# The committed function map, inventory, issue register, catalogue and specs are checked by tests in tests/, so
+# `test` covers `reference-map`, `inventory`, `issues`, `capabilities` and `specs`.
+checks := "test test-wheel contracts-check typecheck reuse lint spell lint-toml lint-workflows dead-code"
+
+# Runs the recipes in `checks` side by side, each into its own log. It prints the log of each recipe that
+# failed, then one line per recipe with its time, and fails if any recipe failed. The tests come first in
+# `checks` because they take longest.
+check:
+    #!/usr/bin/env bash
+    set -uo pipefail
+    logs=$(mktemp -d "${TMPDIR:-/tmp}/benchhand-check.XXXXXX")
+    for recipe in {{checks}}; do
+        (
+            start=$(date +%s)
+            "{{just_executable()}}" "$recipe" > "$logs/$recipe.log" 2>&1
+            echo "$? $(( $(date +%s) - start ))" > "$logs/$recipe.status"
+        ) &
+    done
+    wait
+    failed=""
+    for recipe in {{checks}}; do
+        read -r code _ < "$logs/$recipe.status"
+        if [ "$code" -ne 0 ]; then
+            failed="$failed $recipe"
+            printf '\n==> %s failed (exit %s):\n' "$recipe" "$code"
+            cat "$logs/$recipe.log"
+        fi
+    done
+    echo
+    for recipe in {{checks}}; do
+        read -r code seconds < "$logs/$recipe.status"
+        if [ "$code" -eq 0 ]; then status=ok; else status=FAILED; fi
+        printf '%-16s %-7s %4ss\n' "$recipe" "$status" "$seconds"
+    done
+    if [ -n "$failed" ]; then
+        echo "check failed:$failed (logs in $logs)" >&2
+        exit 1
+    fi
+    rm -rf "$logs"
 
 lint:
     uv run ruff check .
@@ -72,18 +110,19 @@ typecheck-python:
 typecheck-ui:
     pnpm --dir ui typecheck
 
+# The tests, in parallel (pytest-xdist). Each test writes only below its own tmp_path.
 test:
-    uv run pytest
+    uv run pytest -n auto
 
 # The unit and API tests under packages/, in parallel: the pre-push hook's subset. `test` also runs tests/, the
-# contract, diagram and function-map tests, which regenerate and render and take several minutes.
+# contract, diagram and function-map tests, which regenerate and render.
 test-fast:
     uv run pytest packages -n auto
 
-# The tests, with line coverage of packages/ and tools/ ([tool.coverage]). A report, not a gate: there is no
-# threshold. CI puts the table in the job summary.
+# The tests, in parallel, with line coverage of packages/ and tools/ ([tool.coverage]). A report, not a gate:
+# there is no threshold. CI puts the table in the job summary.
 test-coverage:
-    uv run pytest --cov --cov-report=term-missing:skip-covered --cov-report=xml
+    uv run pytest -n auto --cov --cov-report=term-missing:skip-covered --cov-report=xml
 
 # The tests that build a wheel and install it in a fresh venv (docs/testing.md).
 test-wheel:

@@ -2,6 +2,10 @@
 __pycache__/
 *.pyc
 .pytest_cache/
+# pytest-cov's data and report (`just test-coverage`)
+.coverage
+.coverage.*
+coverage.xml
 .ruff_cache/
 .mypy_cache/
 node_modules/
