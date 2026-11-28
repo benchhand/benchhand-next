@@ -61,6 +61,13 @@ Decided in other specs on 2026-11-28, and applied here:
 - Spec 011: it owns the tool descriptors and the chain. Access `admin` means a CLI-only operation, never an
   MCP tool, which still passes the chain. (FR-054 to FR-060)
 
+### Session 2026-11-28 (plan alignment)
+
+- Lead decisions from the plans of specs 001, 003 and 004, applied here: spec 001 declares `policy.set`, and
+  `benchhand policy set` runs it (FR-042, FR-054, FR-056, SC-012). Setup records the project's main line as
+  `storage.main_line` in `design/product.yaml` through project storage (FR-002, FR-039). `benchhand.toml`
+  composes spec 004's job journal retention setting (FR-062).
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - The user checks the machine, and every failed check names its fix (Priority: P1)
@@ -273,8 +280,9 @@ install one whose name matches a core command.
   2026-11-27.
 - **FR-002**: No command MAY move the flow or write a gate decision except through `debug call`, which goes
   through the server's tools. Only `policy set`, `record migrate` and `debug call` MAY write under the
-  project's record folder. `rules compile` MUST write only the bundle of the rule lists it compiles, where
-  spec 002 places it. (Source: ADR-0001; constitution I; spec 002, clarify 2026-11-28.)
+  project's record folder, and `setup` MAY write only the main line of FR-039. `rules compile` MUST write
+  only the bundle of the rule lists it compiles, where spec 002 places it. (Source: ADR-0001; constitution I;
+  spec 002, clarify 2026-11-28; spec 003, plan Q2.)
 - **FR-003**: `mcp [--http] [--project DIR]` MUST start the MCP server of spec 24. `serve [--project DIR]
   [--open]` MUST start the preview host of spec 38. `install --harness X [--user|--project DIR]` MUST write
   the host registration that spec 41 defines, and spec 41 declares its descriptor. For each of the three,
@@ -411,7 +419,10 @@ install one whose name matches a core command.
 - **FR-038**: `setup` MUST NOT register an agent host. `install` does that. (Source: design plan section 7;
   prototype `test_setup.py:66`.)
 - **FR-039**: `setup` run in a project MUST restore the project's managed files through project storage,
-  spec 003, and report each restore. (Source: spec 003 FR-030; ADR-0023.)
+  spec 003, and report each restore. When the record has no main line, `setup` MUST record the current git
+  branch as `storage.main_line` in `design/product.yaml` through project storage, and report it. A recorded
+  main line MUST stay as it is. (Source: spec 003 FR-023 and FR-030; ADR-0023; lead, 2026-11-28, from spec
+  003's plan, Q2.)
 
 **Gate policy**
 
@@ -421,10 +432,11 @@ install one whose name matches a core command.
   spec 001 FR-025.)
 - **FR-041**: A gate's mode, the default mode and the rigor MUST change through `policy set` and nothing
   else. No MCP tool and no other command MAY change them. (Source: owner, 2026-11-28; design plan D3.)
-- **FR-042**: `policy set` MUST make each change through the policy service of spec 001, which writes the
-  decision record. It MUST refuse every change that the service refuses, with the service's reason, write
-  nothing and exit 1. Examples are `auto` on `design_freeze` or `release` and a gate the flow doesn't
-  declare. (Source: spec 001 FR-026, FR-027 and FR-030; constitution IV.)
+- **FR-042**: `policy set` MUST run spec 001's `policy.set` operation, through the chain and the policy
+  service of spec 001, which writes the decision record. It MUST refuse every change that the service
+  refuses, with the service's reason, write nothing and exit 1. Examples are `auto` on `design_freeze` or
+  `release` and a gate the flow doesn't declare. (Source: spec 001 FR-026, FR-027 and FR-030; constitution
+  IV; lead, 2026-11-28, from spec 001's plan, Q3.)
 
 **Rules compile**
 
@@ -487,18 +499,19 @@ install one whose name matches a core command.
   - `env.doctor`: access `read`, phase 3. `benchhand doctor` and the MCP tool both run it;
   - `env.setup`: access `admin`, phase 3, run by `benchhand setup`;
   - `env.warm`: access `admin`, phase 4 with the provider environments, run by `benchhand doctor --warm`;
-  - `policy.set`: access `admin`, phase 3, run by `benchhand policy set`;
   - `rules.compile`: access `admin`, phase 3, run by `benchhand rules compile`, because a policy provider's
     rules change the gate policy.
 
-  The read tool behind `policy get` is spec 001's `policy.get`, and the descriptor of `install` is spec 41's.
-  (Source: spec 011, FR-002, FR-006 to FR-008 and FR-011; owner, 2026-11-28.)
+  The read tool behind `policy get` is spec 001's `policy.get`. The admin operation behind `policy set` is
+  spec 001's `policy.set`, which this spec runs and doesn't declare. The descriptor of `install` is spec 41's.
+  (Source: spec 011, FR-002, FR-006 to FR-008 and FR-011; owner, 2026-11-28; lead, 2026-11-28, from spec
+  001's plan, Q3.)
 - **FR-055**: No `admin` descriptor of FR-054 MAY be registered as an MCP tool. Each MUST run only from its
   command, through the chain of spec 011. (Source: spec 011, FR-007 and FR-022; owner, 2026-11-28.)
 - **FR-056**: Each descriptor's input contract and payload contract MUST live in TypeSpec under
-  `contracts/`. The payloads of `env.doctor`, `env.setup`, `env.warm`, `policy.set` and `rules.compile` are
-  the doctor report of FR-027, the setup plan and its outcome, the warm-up state, the policy change with its
-  decision, and the bundle entries written. The result MUST be the envelope. (Source: spec 011, FR-003,
+  `contracts/`. The payloads of `env.doctor`, `env.setup`, `env.warm` and `rules.compile` are
+  the doctor report of FR-027, the setup plan and its outcome, the warm-up state, and the bundle entries
+  written. The result MUST be the envelope. (Source: spec 011, FR-003,
   FR-009 and FR-010; ADR-0017.)
 - **FR-057**: Each descriptor's description MUST say what the operation does and its preconditions, not when
   to use it. (Source: spec 011, FR-005; design plan section 9.)
@@ -526,10 +539,13 @@ install one whose name matches a core command.
   - the audit retention setting of spec 011 (`AuditSettings`, `retention_days`), whose default is spec
     011's;
   - the provider list and the deadline overrides of spec 010;
+  - the job journal retention setting of spec 004 (`JobSettings`, `journal_retention_days`), whose default
+    is spec 004's;
   - the settings that later specs add, such as the container runtime of distribution (list item 42).
 
-  No spec MAY write a copy of the file's shape. (Source: ADR-0017; constitution II; spec 011, FR-047; spec
-  010, FR-044.)
+  No spec MAY write a copy of the file's shape. (Source: ADR-0017 and constitution II. The
+  tables come from spec 011's FR-047, spec 010's FR-044 and spec 004's FR-009. The lead added spec 004's on
+  2026-11-28, from its plan's M8.)
 - **FR-063**: A `benchhand.toml` that doesn't parse or fails its contract MUST give a named finding with its
   file, its line and the offending value, and `doctor` MUST report it as a failed check with that finding.
   A missing file MUST give every setting its default. (Source: RULE-08; IR-085.)
@@ -590,7 +606,7 @@ install one whose name matches a core command.
 - **SC-010**: On macOS arm64 and Linux x86_64, a user with only uv and an agent host gets a passing
   `doctor` by running only the commands that the fixes name.
 - **SC-011**: The acceptance tests of IR-085 and IR-164 pass.
-- **SC-012**: The five descriptors of FR-054 pass spec 011's descriptor check, 0 `admin` descriptors are
+- **SC-012**: The four descriptors of FR-054 pass spec 011's descriptor check, 0 `admin` descriptors are
   registered as MCP tools, and every run of an `admin` command leaves an audit entry.
 
 ## Assumptions
@@ -634,10 +650,12 @@ Other specs own these, and this spec depends on them:
 - **FreeCAD runtime** (spec 28): the FreeCAD lookup, the supported list, the managed download and its
   SHA-256 check, and version gating.
 - **The flow engine and gate policy** (`001-flow-engine-gate-policy`): the policy service and its refusals,
-  and the `policy.get` read tool.
+  the `policy.get` read tool, and the `policy.set` admin operation with its descriptor and contracts.
 - **The CEL rules pipeline** (`002-cel-rules-pipeline`): the compile operation, the server's compile of a
   project's own lists, the bundle and where it lives.
-- **Project storage** (`003-project-storage`): the managed files that `setup` restores.
+- **Project storage** (`003-project-storage`): the managed files that `setup` restores, and the main line
+  that it records.
+- **Jobs** (`004-jobs`): the job journal retention setting that `benchhand.toml` holds.
 - **The result envelope** (`008-result-envelope-guidance`): the envelope that `--json` prints.
 - **The preview host** (spec 38): `benchhand serve`.
 - **Harness integration** (spec 41): what `install` writes for each host, its descriptor, and where `doctor`

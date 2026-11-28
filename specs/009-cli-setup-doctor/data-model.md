@@ -1,0 +1,180 @@
+<!--
+SPDX-FileCopyrightText: 2026 Sjors Robroek
+
+SPDX-License-Identifier: MPL-2.0
+-->
+
+# Data model: CLI, setup and doctor
+
+**Spec**: [spec.md](spec.md) | **Plan**: [plan.md](plan.md) | **Date**: 2026-11-28
+
+This file describes the entities in prose. Their shapes have one source, the TypeSpec files that
+[plan.md, Contracts](plan.md#contracts-typespec-under-contracts) lists. Nothing here is a schema, and no shape
+may be copied from here into code (ADR-0017). Field names below are the planned TypeSpec names.
+
+## Wire entities, which have contracts
+
+### Configuration file
+
+Source: `contracts/config/benchhand.tsp`, namespace `Config.Benchhand`, model `BenchhandConfig`. One instance is
+the merged content of the user's and the project's `benchhand.toml`.
+
+| Table | Model | Owner | FR |
+| --- | --- | --- | --- |
+| `audit` | `Tool.Audit.AuditSettings`: `retention_days`, default 30 | spec 011 | FR-062 |
+| `jobs` | `Jobs.Job.JobSettings`: `journal_retention_days`, default 30 | spec 004 | FR-062 |
+| `providers` | spec 010's provider settings model: the provider list and the deadline overrides | spec 010 | FR-062 |
+
+Rules:
+
+- Every table is optional. A missing table, or a missing file, gives that owner's defaults (FR-063).
+- The object is closed: an unknown table or key fails the contract, so a typo is a finding.
+- The project's file overrides the user's, per key within a table (FR-061).
+- A later spec adds its table as a minor version, such as spec 42's `container`.
+- Each finding names the file, the line and the offending value (FR-063, research R6).
+
+### Doctor input and report
+
+Source: `contracts/env/doctor.tsp`, namespace `Env.Doctor`.
+
+`DoctorInput`, which carries the `env.doctor` descriptor:
+
+| Field | Meaning | Rule |
+| --- | --- | --- |
+| `allow_unsupported` | accept a FreeCAD that isn't on the supported list | optional boolean, default false; FR-029 |
+
+`DoctorReport`, the payload:
+
+| Field | Meaning | Rule | FR |
+| --- | --- | --- | --- |
+| `status` | `pass`, `fail` or `unknown` | folded from the checks (below) | FR-022 |
+| `checks` | the `DoctorCheck` list | in source order (research R7) | FR-019 |
+| `results_unknown` | the run accepted an unsupported FreeCAD | true only with `allow_unsupported` and an unlisted version | FR-029 |
+| `benchhand_version` | the running version | non-empty | FR-027 |
+| `elapsed_ms` | the run's duration | integer, at least 0 | FR-027 |
+
+`DoctorCheck`:
+
+| Field | Meaning | Rule | FR |
+| --- | --- | --- | --- |
+| `id` | the check's stable id, such as `uv` or `provider.environment.kernel-cadquery` | the finding code's segment pattern | FR-019 |
+| `title` | a short human name | non-empty | FR-026 |
+| `owner` | the component that owns the check | non-empty, such as `provider-runtime` | FR-030 |
+| `required` | whether the check counts toward the report | boolean | FR-020 |
+| `status` | `pass`, `warn`, `fail`, `skip` or `unknown` | `CheckStatus` | FR-020 |
+| `reason` | why it was skipped, or why it couldn't be assessed | required for `skip` and `unknown` | FR-020 |
+| `fix` | the step that resolves it | required for `warn`, `fail` and `unknown`; never names mise | FR-021, FR-010 |
+| `facts` | what the check found, as `{name, value}` text pairs, such as the FreeCAD version, its location and the supported versions | optional | FR-028 |
+| `warm` | the environment's warm-up state, for environment checks | optional; spec 010's state model (plan M6) | FR-024 |
+
+The conditional rules are `if`/`then` branches in the contract, as the envelope's are
+(`contracts/envelope/envelope.tsp:22`).
+
+**The fold** (FR-022): the report is `fail` when a required check fails; otherwise `unknown` when a required check
+is unknown; otherwise `pass`. A required check that is skipped counts as passed, and a warning never fails the
+report. The envelope's verdict is the report's status, so the exit code follows FR-006.
+
+**The envelope**: status `ok`; verdict as above; payload the report; one finding for each check that isn't `pass`
+or `skip`. The finding's code is `doctor.<check id>.<status>`, its severity is `error` for a failed required
+check and `warning` otherwise, and its `action` is the check's fix. Spec 008's builder orders them.
+
+### Setup input and result
+
+Source: `contracts/env/setup.tsp`, namespace `Env.Setup`.
+
+`SetupInput`, which carries the `env.setup` descriptor:
+
+| Field | Meaning | Rule | FR |
+| --- | --- | --- | --- |
+| `apply` | run the plan, not only report it | boolean, default false | FR-032 |
+| `consent` | the user agreed to the plan | boolean, default false; `apply` without it is refused | FR-033 |
+| `download_freecad` | the user agreed to the FreeCAD download | boolean, default false; needs `consent` | FR-033, FR-035 |
+
+`SetupResult`, the payload:
+
+| Field | Meaning | Rule | FR |
+| --- | --- | --- | --- |
+| `applied` | whether any step ran | boolean | FR-032 |
+| `steps` | the `SetupStep` list, in plan order | empty when nothing is missing | FR-032 |
+| `unavailable` | what stays unavailable, such as drawings, assemblies and FEA without FreeCAD | list of text, empty when nothing is | FR-035 |
+
+`SetupStep`:
+
+| Field | Meaning | Rule | FR |
+| --- | --- | --- | --- |
+| `id` | the step's stable id, such as `freecad.download` | segment pattern | FR-032 |
+| `title` | what the step does | non-empty | FR-032 |
+| `reason` | why it is needed | non-empty | FR-032 |
+| `downloads` | what it would fetch: a name, the source host and the size when known | optional list | FR-032 |
+| `kind` | `automatic` or `manual` | a manual step is printed, never run | FR-037 |
+| `needs_freecad` | whether the step needs FreeCAD | boolean | FR-035 |
+| `state` | `planned`, `done`, `skipped` or `failed` | see the state rules below | FR-035 |
+| `skip_reason` | why it was skipped | required for `skipped` | FR-035 |
+| `fix` | what to run next | required for `failed`; distinct per failure kind | FR-036 |
+
+**Step states**: every step starts `planned`. With `apply` and `consent` it moves to `done` or `failed`. A step
+moves to `skipped` when it needs FreeCAD and the download was declined, failed, or refused on its SHA-256, and when
+its precondition doesn't hold, such as the main line step outside a git repository. A `manual` step stays
+`planned`. Without consent, every step stays `planned`.
+
+**The envelope**: `ok` for a plan or a run with no failed step. A declined download adds a warning finding. A
+failed step gives `error` with its finding first. `apply` without `consent` gives `refused` with reason
+`setup.consent_missing` and a next action to `env.setup` with consent, `needs_user: true`.
+
+### Warm-up (Phase 4)
+
+Source: `contracts/env/warm.tsp`, namespace `Env.Warm`. `WarmInput` is `Tool.Descriptor.NoArguments` and carries
+the `env.warm` descriptor. `WarmReport` holds `environments`, one entry per provider environment:
+
+| Field | Meaning | Rule |
+| --- | --- | --- |
+| `environment` | the environment's name | non-empty |
+| `state` | `missing`, `running`, `stopped` or `finished` | spec 010's state model (plan M6) |
+| `progress` | the builds done and the total | optional |
+| `reused` | the call found the warm-up already running | boolean; FR-024 |
+
+### Rules compile
+
+Source: `contracts/rules/compile.tsp`, namespace `Rules.Compile`.
+
+`RulesCompileInput`, which carries the `rules.compile` descriptor:
+
+| Field | Meaning | Rule |
+| --- | --- | --- |
+| `root` | the directory that holds the rule lists: a policy provider's package, or benchhand's own `flow/` | non-empty |
+
+`RulesCompilePayload`:
+
+| Field | Meaning | Rule |
+| --- | --- | --- |
+| `bundles` | one entry per list compiled: `list` and `bundle`, both relative to `root`, and `sha256` of the bundle bytes | sorted by `list`; the digest is `Provider.Protocol.Sha256` |
+
+A list that fails gives a finding and no entry (FR-043). A missing or wrong-version compile tool gives
+`infra.celcheck.missing` or `infra.celcheck.version` (research R9).
+
+### Descriptors
+
+Each input model carries its descriptor as a `const` typed by `Tool.Descriptor.ToolDescriptor`, with
+`@extension("x-tool", …)` and `@extension("x-tool-payload", …)` (spec 011, R2). The values are in
+[plan.md, Spec 011 conformance](plan.md#spec-011-conformance).
+
+## Runtime entities, which have no contract
+
+| Entity | What it holds | Rule |
+| --- | --- | --- |
+| `Edge` | the flag decisions, the loaded configuration, the project root or none, the registry and the chain | built once in `main()`, before any command runs; FR-013 |
+| Command table | each fixed command with its role: launcher, admin, read-only, provider or dev | the names of FR-001; provider names that collide are refused; FR-053 |
+| `READ_ONLY_COMMANDS` | the command words of FR-049 and the tool name of each | names only; checked against the catalogue and the registry; research R3 |
+| Exit mapping | an envelope to 0, 1 or 2 | one function, documented in `docs/cli.md`; research R4 |
+| `CheckSource` | one owner's doctor checks | returns `DoctorCheck` results; never raises; an error inside it becomes `unknown` with the reason; FR-030 |
+| `StepSource` | one owner's setup steps | plans and runs its steps; reports each file it writes |
+| Consent | the answers at the prompt, or `--yes` | not stored; passed as `consent` and `download_freecad` |
+
+Every body reports the files it reads and the providers it calls to spec 011's `ToolReport` (FR-058):
+
+- `env.doctor`: `benchhand.toml`, the provider manifests, the supported FreeCAD list, the host configurations, and
+  `product.yaml` for the FEA gate;
+- `env.setup`: the same, plus the managed files and `product.yaml` that it writes through spec 003;
+- `rules.compile`: each rule list and the environment profile manifest.
+
+Spec 011's stamp has no form yet for a file outside the project, such as the user's `benchhand.toml`; see plan M2.
