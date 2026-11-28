@@ -47,10 +47,11 @@ Each entry states what was decided, why, and what else was weighed. The plan has
 
 ## R5. Finding codes for host diagnostics
 
-- **Decision**: a host diagnostic keeps its protocol §10 name, such as `provider-timeout`, as its diagnostic code. The envelope finding that the calling tool makes from it has the code `provider.<name>`, with the `provider-` prefix dropped and `-` read as `_`:
-  - `provider.timeout`, `provider.exited`, `provider.protocol_violation`, `provider.output_invalid`, `provider.spawn_failed`, `provider.declaration_mismatch` and `provider.environment_failed`;
+- **Decision**: a host diagnostic keeps its protocol §10 name, such as `provider-timeout`, as its diagnostic code. The envelope finding that the calling tool makes from it drops the `provider-` prefix and reads `-` as `_`. A start or transport failure is under `infra.`, so spec 009's exit table gives it 2 (analyze, critique C3; lead decision 009-Q2):
+  - `infra.provider.timeout`, `infra.provider.exited`, `infra.provider.protocol_violation`, `infra.provider.output_invalid`, `infra.provider.spawn_failed`, `infra.provider.declaration_mismatch` and `infra.provider.environment_failed`;
+  - the refusals at load: `infra.provider.manifest_invalid`, `infra.provider.manifest_changed`, `infra.provider.version_unsupported`, `infra.provider.feature_missing`, `infra.provider.platform_unsupported` and `infra.provider.unauthorized`;
   - for a provider's own errors, `provider.` plus its `data.code`, such as `provider.external_missing` and `provider.input_unsupported`;
-  - the host's own UNKNOWN reasons: `provider.hook_missing`, `provider.unavailable`, `provider.version_unsupported`, `provider.feature_missing`, `provider.manifest_invalid`, `provider.name_collision`, `provider.cli_name_taken`, `provider.cli_access_mismatch` and `provider.platform_unsupported`.
+  - the host's other UNKNOWN reasons and refusals: `provider.hook_missing`, `provider.unavailable`, `provider.name_collision`, `provider.cli_name_taken`, `provider.cli_access_mismatch` and `provider.cli_admin_shared_env`.
 
   The codes are constants in `benchhand_core.providers.diagnostics`, which is how spec 011 keeps its chain codes (spec 011, research R7).
 - **Rationale**: `Finding.code` must match `^[a-z][a-z0-9]*(\.[a-z0-9_]+)+$` (`contracts/common/finding.tsp:18`), and `provider-timeout` doesn't. FR-065's "the diagnostic code as the finding's code" can't hold as written. Analyze rewords it (plan, fix S1).
@@ -65,7 +66,7 @@ Each entry states what was decided, why, and what else was weighed. The plan has
     3. the manifest's `timeouts`;
     4. the protocol §8 default.
   - The cancel grace, shutdown and exit timers are the protocol's and aren't configurable.
-  - The deadline starts when the request is written. Waiting for a `maxInFlight` slot counts against the deadline (edge case). Waiting for an environment build doesn't (FR-037, A-8).
+  - The deadline starts once the provider's environment is ready, before the wait for a `maxInFlight` slot. The slot wait counts against the deadline (edge case), and the environment wait doesn't (FR-037, A-8). A deadline that passes before dispatch fails the request unsent. A reply during the cancel grace ends the request with that reply. A kill fails the other requests in flight with `provider-exited` (analyze, critique C2; FR-019, FR-020, FR-023).
 - **Rationale**: FR-019, with the project's override above the provider's own value. `ProviderSettings` carries the overrides (data model).
 - **Alternatives**: one global override. A project that needs a longer `solver/solve` would then lengthen every hook.
 
@@ -90,11 +91,12 @@ Each entry states what was decided, why, and what else was weighed. The plan has
 
 - **Decision**:
   - **Resolution.** The builder resolves a manifest's `requires-python` and `dependencies` with `uv pip compile` into a resolved set: one exact pin per line, sorted. It finds the interpreter with `uv python find`.
-  - **The key** is the sha256 of the RFC 8785 JSON of the interpreter's exact version, the platform tag and the resolved set. Two providers whose resolved sets are equal get one key and one environment (FR-030, SC-005). Sets that conflict get two (FR-031).
+  - **The key** is the sha256 of the RFC 8785 JSON of the interpreter's exact version, the platform tag, the resolved set, and each pinned file's name and sha256. Two providers whose keys are equal get one environment (FR-030, SC-005). Sets that conflict, or pinned files that differ, get two (FR-031; analyze, security review S4).
   - **A shipped lock.** A manifest may name a lock of the resolved set, which the builder uses in place of a resolution (question Q2). Every built-in provider ships one, generated in CI and kept current by the drift check. Without a lock, the builder resolves once and keeps the resolved set in the cache under the sha256 of the declared dependencies.
   - **The build.** `uv venv` and `uv pip sync` build the environment into `<cache>/envs/<key>.partial-<random>`. The finished folder is renamed to `<cache>/envs/<key>`. A marker file written last records the key.
   - **One build per key across servers.** The builder holds `fcntl.flock` on `<cache>/envs/<key>.lock` while it builds. A second caller, in the same server or another, waits for the lock and then finds the finished folder (FR-038). On the next build, a partial folder whose lock is free is removed (edge case: the server killed mid-build).
-  - **Prebuilt environments.** The builder looks for `<key>` first under `BENCHHAND_PREBUILT_ENVS`, which the container image sets to a read-only folder, and uses it if its marker matches (FR-039).
+  - **Prebuilt environments.** The builder looks for `<key>` first under `BENCHHAND_PREBUILT_ENVS`, which the container image sets to a read-only folder. It uses that folder, or a ready one in the cache, only when its marker records the complete key and each pinned file's sha256 matches again before launch. A shared or prebuilt environment takes no `admin` subcommand (FR-039).
+  - **Bounds.** One build, the lock wait and each download have a time limit, a download has a byte cap, and the warm-up pool has a size. The starting values are estimates, constants in the host, measured at the Phase 4 gate: a build 15 minutes, the lock wait 15 minutes, a download 10 minutes and 2 GiB, and a pool of 4 builds (FR-075).
   - **The cache root** is `BENCHHAND_CACHE_DIR`, or else the platform's user cache folder. It is per user and outside every project (A-3, FR-034). Nothing lists or deletes environments, and deleting one costs a rebuild.
 - **Rationale**: FR-030 to FR-039. A lock makes a rebuild after a delete give the same set, which is what FR-034 needs. Without one, a newer transitive version could be resolved.
 - **Alternatives**:
@@ -117,7 +119,7 @@ Each entry states what was decided, why, and what else was weighed. The plan has
 
 ## R12. Warm-up and its state
 
-- **Decision**: when the server starts, the host's `EnvironmentWarmer` finds the missing environment keys of the discovered providers and builds them on a thread pool, one build per key. It returns at once (FR-036). Each key's `EnvironmentState` is `ready`, `missing`, `building` (with the build tool's last output line as progress), `failed` (with the end of the output) or `prebuilt`. The inspection of R13 reads it, and spec 009's `env.doctor` and `env.warm` present it. A lease on a provider whose build is running waits for that build (FR-037).
+- **Decision**: when the server starts, the host's `EnvironmentWarmer` finds the missing environment keys of the discovered, authorized providers and builds them on a bounded thread pool, one build per key. It returns at once (FR-036). Each key's warm-up state is `missing`, `running` (with the build tool's last output line, filtered, as progress), `stopped` or `finished`, spec 009's four values. Availability (`ready`, `prebuilt` or `unavailable`) and the failure with its filtered output tail are reported apart. A warm-up start reports whether it reused a running one. The inspection of R13 reads it, and spec 009's `env.doctor` and `env.warm` present it. A lease on a provider whose build is running waits for that build (FR-037).
 - **Rationale**: IR-209 and SC-006: the builds overlap, so a cold start costs about the slowest build.
 - **Alternatives**: building on first use only. The first tool call would then wait minutes.
 
@@ -126,9 +128,10 @@ Each entry states what was decided, why, and what else was weighed. The plan has
 - **Decision**:
   - **Built-in providers**: their manifests ship as package data of `benchhand_core.providers.builtin`. The provider code itself is installed into its environment from the manifest's `dependencies`.
   - **Providers listed in `benchhand.toml`**: `ProviderSettings.manifests`, paths to manifest files, relative to the file that lists them.
-  - **Providers that installed packages register**: the entry-point group `benchhand.providers`. Each entry point names a top-level package. The host finds the package's folder with `importlib.util.find_spec`, which doesn't run the package, and reads `benchhand-provider.toml` there. The host never loads the entry point (FR-040).
-  - **Collisions**: the built-in provider wins, then `benchhand.toml`, then an entry point. Every other provider of that name is refused with `provider.name_collision`, which names both sources (FR-043, A-7).
-  - **A `cli` entry named like a built-in `benchhand` subcommand** is refused with `provider.cli_name_taken`. The provider's other entries stay (FR-053, spec 009 FR-053).
+  - **Providers that installed packages register**: the entry-point group `benchhand.providers`. The host finds the entry point's distribution with `importlib.metadata` and reads `benchhand-provider.toml` from the distribution's installed files (`Distribution.locate_file`). It imports nothing, so a dotted entry point can't import its parent package, which `importlib.util.find_spec` would. The host never loads the entry point (FR-040, FR-042).
+  - **Collisions**: the built-in provider wins, then `benchhand.toml`, then an entry point. Every other provider of that name is refused with `provider.name_collision`, which names both sources. A tie inside the winning class refuses every tied provider, and the finding names each source (FR-043, A-7).
+  - **Authority**: built-in and package-registered providers are authorized. A listed manifest location is authorized only when the user's file names it, which spec 009's loader decides. Discovery resolves each location again at launch under its root, and refuses `..` or a link out (FR-074; spec 009 FR-061).
+  - **`cli` entry names** repeated within one manifest are refused with `provider.cli_name_taken`. The provider's other entries stay (FR-053). A provider named like a core command is spec 009's rule.
   - **Inspection**: `ProviderHost.inspect()` reads and validates every manifest and reports each provider's source, kinds, hooks, environment state, external needs and CLI entries, with the findings. It starts no process (FR-045, SC-009).
 - **Rationale**: ADR-0006 asks for addable providers. Reading a file by package location keeps third-party code out of the host's process.
 - **Alternatives**: `ep.load()`. It imports the provider's package into the server.
@@ -159,8 +162,8 @@ Each entry states what was decided, why, and what else was weighed. The plan has
   - At start, the CLI reads the inspection of R13 and mounts each accepted `cli` entry as `benchhand <provider> <name>`, with its summary as the help text (FR-051).
   - Running an entry builds the arguments `{provider, command, args}` and calls `Chain.call` (spec 011) with the descriptor for the entry's access: `provider.cli` for `read`, `provider.cli_admin` for `admin` (A-15).
   - The tool body takes a lease, makes a fresh `outDir` under the user cache folder (`<cache>/cli/<random>`), and calls `cli/run` with `input: {command, args}`. It accepts no artifact into the record (FR-053).
-  - The CLI prints the envelope with spec 009's printer. The exit status is 0 for a pass, and 1 for a fail or UNKNOWN. It is 2 when the first finding says the provider couldn't start or answer: `provider.spawn_failed`, `provider.environment_failed`, `provider.manifest_invalid`, `provider.declaration_mismatch`, `provider.version_unsupported`, `provider.feature_missing`, `provider.platform_unsupported`, `provider.timeout` or `provider.protocol_violation` (FR-054; mismatch M4).
-- **Rationale**: FR-051 to FR-054. The input contract is the user's arguments, not the `cli/run` params, because `projectRoot` and `outDir` are the host's to choose (FR-013, FR-053). This differs from FR-053's wording and waits on question Q1.
+  - The CLI prints the envelope with spec 009's printer, and the exit status comes from spec 009's table (its FR-006). A start or transport failure gives `error` with an `infra.provider.*` finding first, so it exits 2 (R5). A fail, and an UNKNOWN that isn't an infrastructure failure, exit 1 (FR-054; mismatch M4; analyze, critique C3).
+- **Rationale**: FR-051 to FR-054. The input contract is the user's arguments, not the `cli/run` params, because `projectRoot` and `outDir` are the host's to choose (FR-013, FR-053, lead decision 010-Q1).
 - **Alternatives**: one descriptor per provider entry. The registry would then change with the installed providers, which spec 011's generated registry can't do.
 
 ## R17. The provider's environment variables
@@ -169,7 +172,7 @@ Each entry states what was decided, why, and what else was weighed. The plan has
   - `PATH`, `HOME`, `LANG`, `LC_ALL`, `LC_CTYPE`, `TZ` and `TMPDIR`, when set;
   - the variables the host sets: `BENCHHAND_ENV_KEY`, `BENCHHAND_PROVIDER_FILES` when the environment has files, `FREECADCMD` for a `freecad` environment, and `QT_QPA_PLATFORM=offscreen` inside the container (design plan §8).
 
-  No proxy variable and no secret is passed. The environment builder runs with the server's own environment, so a download behind a proxy still works.
+  No proxy variable and no secret is passed. The environment builder's subprocesses get an allowlist of their own, the provider's plus the `uv` cache and index settings, and a proxy setting reaches only the downloader (analyze, security review S5; FR-076).
 - **Rationale**: it answers the specify reviewer's question 4. `FREECADCMD` is a host-set variable, so A-4 stays as written. Proxy URLs can carry credentials (constitution X).
 - **Alternatives**: a manifest field that asks for variables. It would be a new trust decision, which ADR-0003 avoids.
 

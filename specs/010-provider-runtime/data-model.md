@@ -35,7 +35,7 @@ Source: `contracts/provider/manifest.tsp`, namespace `Provider.Manifest`. It is 
 | `PinnedFile.name` | the file's name in the environment's `files` folder | `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`; unique within the list | FR-071 |
 | `PinnedFile.url` | where the builder downloads it | spec 005's `HttpsUrl` | FR-071, 005-M7 |
 | `PinnedFile.sha256` | the digest of exactly the file's bytes | `Provider.Protocol.Sha256` | FR-071, 005-M7 |
-| `environment.lock`, on the `uv` branch | a lock of the resolved dependency set | optional; spec 005's lock shape, `path` and `sha256` (question Q2) | FR-030, FR-034 |
+| `environment.lock`, on the `uv` branch | a lock of the resolved dependency set | optional; spec 005's named `EnvironmentLock`, `path` and `sha256`, by reference (lead decision 010-Q2, ledger 010-M6); required for a built-in provider (FR-034) | FR-030, FR-034, FR-076 |
 
 The schema can't say that two `PinnedFile` entries have different names. The manifest check does, as a finding that names the manifest (FR-001).
 
@@ -64,7 +64,7 @@ Source: `contracts/provider/cli.tsp`, namespace `Provider.Cli`. It is new and pr
 | `command` | the entry's name | `Provider.Protocol.CliCommandName` |
 | `args` | the words after the entry's name | optional list of strings; default empty |
 
-This input contract waits on question Q1. The spec's FR-053 names the `cli/run` params as the input.
+This input contract follows the lead's decision 010-Q1: the caller gives `{provider, command, args}`, and the host chooses `projectRoot` and the output folder (FR-053).
 
 The two descriptors are TypeSpec `const`s typed by `Tool.Descriptor.ToolDescriptor`. Each sits on its input model through `@extension("x-tool", …)`, with `@extension("x-tool-payload", Provider.Protocol.CliRunResult)`.
 
@@ -101,12 +101,14 @@ These are Python types. They cross no process boundary as data, and aren't writt
 | `PendingCall` | one request in flight | `result()`, `cancel()` and a progress callback |
 | `HookOutcome` | the validated result, its coverage and its verified artifacts, or a `ProviderFailure` | never raised to the transport (FR-065) |
 | `ProviderFailure` | the diagnostic code, a message, the stderr tail (last 4 KiB), the schema path for a contract violation, and `data.fix` for `external-missing` | the calling tool turns it into a finding with a `provider.*` code (R5) |
-| `ProviderUse` | name, version, code digest or none, and `started` | one per provider a call used; for spec 011's provenance step and spec 008's builder (FR-066, R8) |
+| `ProviderUse` | name and version from the registered manifest, code digest or none, and `started` | one per provider a call used; for spec 011's provenance step and spec 008's builder (FR-066, R8) |
+| `ProviderFileRead` | a settings or manifest file the host read: a project path, or a named root (`user-config`, `package`, `provider`) and a path under it, and the sha256 of the bytes discovery validated | the tool reports each through spec 011's step interface; differing bytes give `infra.provider.manifest_changed` (FR-066) |
 | `Connection` | the process, the negotiated version, hooks, features and limits, the code digest, the requests in flight and their ids | one provider process from `initialize` to `exit` |
 | `ProviderProcess` | the supervisor and its three pipes, and the stderr ring of 64 KiB | signals only its own supervisor (FR-025, R3) |
 | `Deadlines` | the timer values for one provider | from `ProviderSettings`, the manifest and protocol §8, in R6's order |
-| `EnvironmentKey` | the sha256 of the interpreter version, the platform tag and the resolved set | R9 |
-| `EnvironmentState` | `ready`, `prebuilt`, `missing`, `building` with its progress line, or `failed` with its output tail | read by the inspection (FR-036) |
+| `EnvironmentKey` | the sha256 of the interpreter version, the platform tag, the resolved set, and each pinned file's name and sha256 | R9; FR-030 |
+| `EnvironmentState` | the warm-up state, one of `missing`, `running` with its progress line, `stopped` or `finished`; apart from it, availability (`ready`, `prebuilt`, `unavailable`) and the failure with its filtered output tail | read by the inspection; the four warm-up values are spec 009's (FR-036, ledger 009-M6) |
+| `WarmStart` | whether a warm-up start reused one that was running | `env.warm` and `doctor --warm` read it (FR-036) |
 | `EnvironmentBuilder` | builds one key under its lock, downloads and checks the pinned files | R9, R11 |
 | `EnvironmentWarmer` | the background build of every missing key at start | R12 |
 | `FreeCADPython` | a protocol: `find() -> interpreter or reason` | the FreeCAD runtime (item 28) implements it; the stub finds nothing (R10) |
@@ -134,11 +136,13 @@ spawned ─ initializing ─┬─ refused (version, feature or declaration) ─
                         ├─ initialize timer (60 s) ─ killed ─ provider-timeout
                         └─ ready ─┬─ shutdown ─ exit ─ exited, or killed after 2 s
                                   ├─ framing error or stray byte ─ killed ─ provider-protocol-violation
-                                  ├─ deadline ─ cancel ─ grace (5 s) ─ killed ─ provider-timeout
+                                  ├─ deadline before dispatch ─ failed unsent ─ provider-timeout
+                                  ├─ deadline ─ cancel ─ grace (5 s) ─┬─ reply in the grace ─ that reply
+                                  │                                 └─ no reply ─ killed ─ provider-timeout
                                   └─ exit it didn't ask for ─ provider-exited
 ```
 
-Every way to `killed` or `provider-exited` fails all the requests in flight with that diagnostic and the stderr tail (FR-003, FR-020, FR-023).
+A kill for one request's timeout or cancel ends that request with its own outcome, and fails every other request in flight with `provider-exited`. Every other way to `killed` or `provider-exited` fails all the requests in flight with that diagnostic and the filtered stderr tail (FR-003, FR-020, FR-023, FR-073).
 
 ### A resident provider in one session
 
@@ -150,22 +154,28 @@ A process-group kill after a timeout or a cancel counts as a crash (R7).
 
 ### An environment key
 
+The warm-up state, which spec 009's doctor reads:
+
 ```text
-missing ─ building ─┬─ ready
-                    └─ failed (provider-environment-failed; hooks give UNKNOWN)
-prebuilt (found under BENCHHAND_PREBUILT_ENVS, used as it is)
+missing ─ running ─┬─ finished (available: ready)
+                   ├─ finished (failed: provider-environment-failed; hooks give UNKNOWN)
+                   └─ stopped (a bound of FR-075 passed, or the server ended; partial files removed)
+finished (available: prebuilt, found under BENCHHAND_PREBUILT_ENVS with a matching marker)
 ```
 
-A partial build left by a killed server is `missing` again on the next start (R9).
+A partial build left by a killed server is `missing` again on the next start (R9). A ready or prebuilt environment is used only when its marker records the complete key and each pinned file's sha256 matches again (FR-039).
 
 ## Validation rules beyond the schemas
 
 | Rule | Where | FR |
 | --- | --- | --- |
 | The `initialize` reply agrees with the manifest: same kinds, no unlisted hook, same needs | `Connection` | FR-007 |
-| Each artifact lies under `outDir`, exists, and has the stated size and sha256 | `HookOutcome` | FR-014 |
+| Each artifact is a regular file opened beneath `outDir` through no link, with the stated size and sha256, checked while it is copied; the caller gets the copy | `HookOutcome` | FR-014, FR-015 |
 | No pinned file name repeats | the manifest check | FR-071 |
-| A `cli` entry's name isn't a built-in `benchhand` subcommand | discovery | FR-053 |
+| A `cli` entry's name appears once in its manifest | discovery | FR-053 |
 | A `cli` entry's access matches the descriptor it runs under | the mount's tool body | FR-053 |
-| A provider name appears once after precedence | discovery | FR-043 |
+| An `admin` entry doesn't run on a shared or prebuilt environment | the mount's tool body | FR-039 |
+| A provider name appears once after precedence, and a tie inside one class refuses every tied provider | discovery | FR-043 |
+| A manifest location is authorized by the user's file and resolves under its root at launch | discovery | FR-074 |
+| A lock path is relative, contained and a regular file, and its bytes match its sha256 | the builder | FR-076 |
 | `maxInFlight` is at most 16 | `Connection` | FR-010 |

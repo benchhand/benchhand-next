@@ -239,9 +239,9 @@ Each block is one feature bead at the tasks step. A block that needs another spe
 | **B3. Protocol and manifest contracts** (early deliverable for items 28, 29, 30 and spec 011's provenance) | 4, first | spec 005 B7 (manifest `1.1.0`, `HttpsUrl` and the lock shape); questions Q1 and Q2 | none |
 | **B4. Runtime package** | 4 | B3 | none |
 | **B5. Kit, provider half, and the reference provider** | 4 | B4 | none |
-| **B6. Host core and the kit's host half** | 4 | B3, B4; spec 004's pipes mode (M2); spec 008 B1 and the locator of M3; spec 011 B1 or B2 for `digest.py` | `ProviderProcess` starts the supervisor script itself; **swap** to `SupervisedProcess` with pipes when spec 004 adds it. |
+| **B6. Host core and the kit's host half** | 4 | B3, B4. Only the swap waits on spec 004's pipes mode (M2). The findings wait on spec 008 B1 and the locator of M3 (related) | `ProviderProcess` starts the supervisor script itself; **swap** to `SupervisedProcess` with pipes when spec 004 adds it. |
 | **B7. Residency and the provider report** | 4 | B6 | none. Spec 008's builder **swaps** its empty provider uses for `ProviderUse` (its M10), and spec 011's stamp fills its provider list. |
-| **B8. Environments** | 4 | B3, B6; item 28's FreeCAD locator | `FreeCADPython` finds nothing, so `freecad` providers give UNKNOWN; **swap** to item 28's locator. |
+| **B8. Environments** | 4 | B3, B6; spec 011 B1 or B2 for `digest.py` (related). Only the swap waits on item 28's FreeCAD locator, and the locator protocol is an early task of its own | `FreeCADPython` finds nothing, so `freecad` providers give UNKNOWN; **swap** to item 28's locator. |
 | **B9. Discovery and inspection** | 4 | B2, B3, B8; spec 009's `benchhand.toml` reader | `discover()` takes a `ProviderSettings` value; **swap** to spec 009's reader, which merges the user's and the project's file. |
 | **B10. Provider-backed jobs** | 4 | B7; spec 004 B8 (`JobWork`) and B5 (`ResultFinaliser`) | none |
 | **B11. CLI mount and its descriptors** | 4 | B7, B9; spec 011 B1 (descriptor contract) and B2 (`Chain.call`); spec 009's CLI app and printer; question Q1 | none |
@@ -281,9 +281,9 @@ What each block holds:
 
 **Phases**:
 
-- **Phase 2**: B1 only, a catalogue edit. No code of this spec merges in Phase 2.
-- **Phase 3**: B2, because spec 009's `benchhand.toml` contract composes it. `env.doctor` reports the provider checks as UNKNOWN with the reason that the host isn't built yet (spec 009's edge case), until B9 lands.
-- **Phase 4**: B3 to B11. B3 comes first, because items 28, 29 and 30 write their hooks and providers against it, and spec 011's stamp needs `codeDigest`.
+- **Phase 2**: B1 only, a catalogue edit. No code of this spec merges in Phase 2. Its review gate runs `just capabilities` and the read-only `benchhand record migrate <copy>/hw` dry run on a mktemp copy of a real record.
+- **Phase 3**: B2, because spec 009's `benchhand.toml` contract composes it. `env.doctor` reports the provider checks as UNKNOWN with the reason that the host isn't built yet (spec 009's edge case), until B9 lands. Its review gate validates a `benchhand.toml` with a `providers` table against the published schema, beside a mktemp copy of a real record.
+- **Phase 4**: B3 to B11. B3 comes first, because items 28, 29 and 30 write their hooks and providers against it, and spec 011's stamp needs `codeDigest`. Its review gate waits on every task of the spec, the swaps and the two earlier gates included.
 
 **Other specs' work that builds on this one**:
 
@@ -306,7 +306,7 @@ The checklist (spec 011's conformance items), item by item:
 | 5 | Descriptions say what and the preconditions | Pass | Both descriptions name the action, what it never changes, and what must hold first. Neither says when to use it. |
 | 6 | No validation, stage, audit, provenance, cache or telemetry of its own; no cutting | Pass | FR-070. The host's message validation is the provider protocol's own (FR-009), not argument validation. The access check and the name refusal are tool-specific rules. Long output goes through spec 008's builder. |
 | 7 | Stage rules come from spec 001 | Pass | No stage, gate or mode logic anywhere in the host or the mount. |
-| 8 | Every input file and provider is reported | Pass | Every call reports its providers through `ProviderUse` (FR-066). The mount reports `benchhand.toml` and a project-listed manifest as input files when it reads them. A built-in manifest is package data, which the stamp's `benchhand_version` covers. No tool here seals, freezes or releases. |
+| 8 | Every input file and provider is reported | Pass | Every call reports its providers through `ProviderUse`, with the name and version of the registered manifest (FR-066, spec 011 FR-066). The tool body reports every settings and manifest file the host read, built-in manifests included under the `package` root, through spec 011's step interface, and a call that fails before negotiation reports the files read so far (FR-066, spec 011 FR-065; analyze, critique C4). No tool here seals, freezes or releases. |
 | 9 | A job's work passes the chain with its tool's descriptor; the key follows spec 004 | Pass | The mount is `sync`. A provider-backed job is started from the body of the tool that owns it, inside the chain, with that tool's key (FR-047, research R15). |
 | 10 | A refusal is an envelope; the first actionable finding first; the chain stamps and audits | Pass | A `ProviderFailure` is a value that the tool turns into findings, never an exception to the transport (FR-065). The order is spec 008's builder's. |
 | 11 | No audit entry as an input | Pass | The host reads no audit. |
@@ -354,7 +354,7 @@ The current text of each spec was read on 2026-11-28 from its branch tip:
 | M7 | 24, not written | The host is synchronous (research R2). FR-012 sends `$/log` to MCP logging only when the client asked. FR-024's clean path needs the server to close the host on end of input and on SIGTERM. | Without these the host can't serve the server, and a clean exit would rely on the supervisor's kill. | **Requirements on spec 24**: wait on `PendingCall` from a worker thread, hand the host the client's logging level, and call `ProviderHost.close()` before it exits. |
 | M8 | 28, not written | The `freecad` kind needs a `FreeCADPython` locator (research R10). | `freecad` providers give UNKNOWN until it exists. | **Requirement on item 28**: implement `FreeCADPython.find()`, which returns the interpreter of a supported FreeCAD or the reason it can't, with the fix. |
 
-**Fixes to this spec, for its analyze step**:
+**Fixes to this spec, for its analyze step** (all applied at analyze, `analyze.md`):
 
 | # | Where | Fix |
 | --- | --- | --- |
@@ -383,6 +383,8 @@ The current text of each spec was read on 2026-11-28 from its branch tip:
 | Constraints | Pass | The read loop dispatches through a table, and requests are one value, for the ruff limits. No Rust and no flag. |
 
 ## Questions
+
+The lead settled all three on 2026-11-28 (cross-spec ledger): Q1 as (a), Q2 as (a) with spec 005's named `EnvironmentLock`, and Q3 as (a). The analyze step applied them (FR-053, FR-034, FR-065).
 
 1. **Q1, the mount's input contract (S3).** FR-053 names the `cli/run` params as the mount's input, but `projectRoot` and `outDir` are the host's to choose (FR-013), and the params don't name the provider.
    - (a) The input is `{provider, command, args}`. The host picks `projectRoot` and an outDir in the cache, and sends `cli/run` with `input: {command, args}`.
