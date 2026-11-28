@@ -102,7 +102,7 @@ A replayed start returns the handle of the job that ran: the same `jobId`, with 
 | `writer_wait_ms` | 5,000 | `jobs.journal_busy`, nothing spawned |
 | `writer_hold_ms` | 2,000 for the spawn inside the start transaction | a trigger, not a deadline: the service starts ending the group (FR-050) and keeps the transaction until the group is gone, at most this value plus the grace period plus the KILL wait; then `jobs.journal_busy` |
 
-Spec 009 composes it into `benchhand.toml` (plan M8). The defaults are unvalidated estimates until Phase 2 measures them (owner question OQ1 in [analyze.md](analyze.md)).
+Spec 009 composes it into `benchhand.toml` (plan M8). The defaults are unvalidated estimates, measured at the Phase 2 review gate (lead decision LD1 in [analyze.md](analyze.md)).
 
 ### Tool inputs and payloads
 
@@ -127,7 +127,7 @@ Source: `contracts/jobs/tools.tsp`. Each is a TypeSpec `const` typed by `Tool.De
 | `stage_gate_class` | `none` | `none` | `none` | `none` |
 | `execution_mode` | `job` | `sync` | `sync` | `sync` |
 | `idempotency_key` | `idempotency_key` | absent | absent | absent |
-| `phase` | 3 | 3 | 3 | 3 |
+| `phase` | 4, when the first registered kind ships (lead decision LD2) | 3 | 3 | 3 |
 | `flag` | absent | absent | absent | absent |
 | input contract | `JobStartInput` | `JobStatusInput` | `JobResultInput` | `JobCancelInput` |
 | payload contract | `NoPayload` | `JobHandle` | `JobResult` | `JobHandle` |

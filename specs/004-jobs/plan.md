@@ -265,7 +265,7 @@ What each block holds:
 
 **Later phases, done by other specs over this one**:
 
-- **Phase 3, spec 24** registers the four tools, turns each typed outcome into an envelope with spec 008's builder, and adds the MCP-level tests of a dropped call and a reconnect (US4). Its tool bodies take `call.job_finaliser()` from spec 011's chain and pass it in each `JobStart`. The key reaches agents then (A-13).
+- **Phase 3, spec 24** registers `jobs.status`, `jobs.result` and `jobs.cancel`, and `jobs.start` in Phase 4 with the first registered kind (lead decision LD2). It turns each typed outcome into an envelope with spec 008's builder, and adds the MCP-level tests of a dropped call and a reconnect (US4). Its tool bodies take `call.job_finaliser()` from spec 011's chain and pass it in each `JobStart`. The key reaches agents then (A-13).
 - **Phase 4, the fact cache** stores checkpoints in `facts`.
 - **Phase 4, spec 010** builds the provider-request job work and registers its kind (if Q2 is yes).
 - **Phase 4**: the first job kinds, such as sweeps and solver runs, register with `JobKinds` and use checkpoints.
