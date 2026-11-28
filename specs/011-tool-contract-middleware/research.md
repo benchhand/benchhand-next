@@ -191,7 +191,8 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
   Each matches the finding code pattern (`contracts/common/finding.tsp:18`). Steps add their findings through the
   ordering function of spec 008's envelope builder: errors first, the producer's order kept within a severity
   (spec 008, FR-008). Until that builder lands, the chain applies the same stable severity sort, and the swap
-  removes it.
+  removes it. A finding added after the cut, or on the command line after `refresh_guidance()`, is appended
+  after the part shown in step order, and nothing re-sorts it; outbound validation's error goes first (FR-028).
 - **Rationale**: FR-028 and FR-029. A stable sort by severity keeps the first actionable finding first and drops
   nothing.
 
@@ -351,15 +352,17 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
   each step after the cut, at its longest serialised size: the outbound audit warning, the outbound policy warning,
   the outbound validation finding, and the commit's `chain.audit.not_written`. The chain's messages are fixed
   strings in `findings.py`, so a test computes the reserve from them, and the constant must be at least that.
-- **The fallback**: when the parts spec 008 keeps whole don't fit the budget, the chain sends the status, the
-  verdict, `truncated`, the handle and its retrieve next action, the stamp, and one `chain.result.over_bound`
-  finding that counts the left-out findings by severity, an error when a left-out finding is one. Everything
-  else stays in the saved result, in order, so FR-029 holds.
+- **The fallback**: the chain sends it when the parts spec 008 keeps whole don't fit the budget, or when an
+  `error` result's first finding doesn't fit beside them. It holds the status, the verdict, `warm` and
+  `warm_reason`, `truncated`, the handle and its retrieve next action, and the stamp. Its one
+  `chain.result.over_bound` finding has `synthetic: true` and counts the left-out findings by severity. It is an
+  error when a left-out finding is one. Everything else stays in the saved result, in order, so FR-029 holds.
 - **Fields the status requires** (verify 2026-11-28; `contracts/envelope/envelope.tsp:25-34`):
   - `refused` needs `reason` and at least one next action. The retrieve action is the next action. The tool's
     reason stays when its serialised size is at most `FALLBACK_REASON_BYTES`, an estimate of 1 KiB. A longer
     reason stays in the saved result, and the fallback carries the fixed `FALLBACK_REASON` from `findings.py`;
-  - `pending` needs `job`, kept whole. Its largest schema-valid form must fit `JOB_HANDLE_MAX_BYTES`, an
+  - `pending` needs `job`, kept whole, and keeps the job follow-up call among its next actions (spec 008
+    FR-006). Its largest schema-valid form must fit `JOB_HANDLE_MAX_BYTES`, an
     estimate of 11 KiB. Today it has no largest form: a re-verify built a schema-valid pending envelope of
     20,288 bytes against the 20,000-byte bound, because `Timestamp` (`contracts/jobs/job.tsp:62`) accepts any
     number of fractional digits. The bound needs the contract change of plan A8 (spec 004's contract):
@@ -373,6 +376,25 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
   warning. When the stamp keeps the fallback over the budget, the stamp stays in the saved result and
   `chain.provenance.stamp_saved` takes its place (FR-048). A test computes both values from `findings.py` and
   the contracts' bounds, and checks that `FALLBACK_BYTES` plus the reserve is under spec 008's bound.
+- **The budget, rechecked** (lead amendment for 008, after the approval packet). The fallback also carries
+  `warm` and `warm_reason`, the `synthetic` flag, and on `pending` the job follow-up call. The largest fallback
+  is the `pending` one. Its parts, in RFC 8785 bytes (estimates; T025 measures them):
+
+  | Part | Bytes |
+  | --- | --- |
+  | the job handle, `JOB_HANDLE_MAX_BYTES` (spec 004) | 11,264 |
+  | `warm` and `warm_reason`: 200 characters, each at most 6 bytes as a `\u00XX` escape | about 1,230 |
+  | the `chain.result.over_bound` finding: fixed message and action, the counts, `synthetic: true` | about 600 |
+  | the `chain.provenance.stamp_saved` warning, in place of a stamp that doesn't fit | about 400 |
+  | the retrieve action: `result.retrieve` and the 32-character handle (FR-058) | about 200 |
+  | the job follow-up action: `jobs.status` or `jobs.result` and a job id of at most 64 characters | about 200 |
+  | `truncated` with its counts and payload size, the status, the verdict and the keys | about 250 |
+  | `FALLBACK_BYTES`, `pending` | about 14,150 |
+  | `CHAIN_RESERVE_BYTES`: four fixed findings of about 400 each | about 1,600 |
+  | total, against spec 008's 20,000-byte bound | about 15,750 |
+
+  A `refused` fallback holds `FALLBACK_REASON_BYTES` (1 KiB) in place of the job handle and its follow-up
+  action, so it is about 10 KB smaller.
 - **The largest handle is built, not assumed**: T025 generates it from the bundled `jobs/job` schema. Each
   string is filled to its `maxLength` with the character whose RFC 8785 form is longest among those its
   pattern accepts. Each timestamp takes the longest form its pattern accepts, and each nullable field takes its
@@ -380,7 +402,11 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
 - **Until spec 008's B6 lands**, `bounding.py` is an identity and the seam test is marked to wait for it.
 - **One seam test** (`test_cut_seam.py`) covers both the ordinary cut and the fallback. For each it checks the
   schema, the measured bytes after every later step has added its finding, the status, the verdict, and a handle
-  that `result.retrieve` follows to the rest.
+  that `result.retrieve` follows to the rest. It also checks the handle's other outcomes (FR-029):
+  `envelope.handle_not_saved` after a cut whose save fails, and `envelope.handle_expired` after a drop at the
+  session limits. It checks the order of later findings (FR-028). A later warning comes after the part shown,
+  and an outbound validation error comes first. A part that shows no findings keeps guidance that names the
+  saved result's first finding.
 - **Rationale**: validating before the cut would check an envelope that is never sent, and cutting after
   validation would send an unchecked envelope (analyze C4).
 

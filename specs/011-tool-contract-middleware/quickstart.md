@@ -241,7 +241,8 @@ Expected:
 - the audit folder stays under its byte budget while every tool outcome stays (SC-011);
 - after spec 008's B6, an oversized result validates, fits under the bound after every later step's finding, keeps
   the verdict and returns the rest through `result.retrieve` (SC-012). The fallback does the same, with its
-  measured size under the bound.
+  measured size under the bound. A handle whose save failed answers `envelope.handle_not_saved`, and one dropped
+  at the session limits answers `envelope.handle_expired`.
 
 ## 14. Everything together
 

@@ -173,7 +173,7 @@ received ─ dispatch ─┬─ refused: unknown tool, admin on mcp or debug, ov
                                                └─ audit ─ provenance ─ cache ─┬─ hit (Phase 4) ─┤
                                                                               └─ tool body ─────┤
                                                                                                 ▼
-   outbound, in reverse order: telemetry ─ cache ─ provenance ─ cut (MCP only) ─ audit ─ policy ─ validation
+   outbound, in reverse order: telemetry ─ cache ─ provenance ─ cut (MCP) or refresh_guidance() (cli) ─ audit ─ policy ─ validation
                                                                                                 ▼
                                      commit: the audit writes its line; telemetry sees the final envelope
                                                                                                 ▼
@@ -189,7 +189,10 @@ job ends ─ ResultFinaliser.finalise, once per job ─ outbound steps and commi
   (FR-024).
 - The inbound audit and provenance steps only start their records.
 - The cut runs after provenance and before validation's outbound check, with room for the commit's warning
-  (FR-063). It is an identity until spec 008's B6.
+  (FR-063). It is an identity until spec 008's B6. On `cli`, spec 008's `refresh_guidance()` runs at the same
+  point, and nothing is cut.
+- A finding added after the cut or the refresh is appended after the part shown, and outbound validation's
+  error goes first (FR-028). It isn't in the saved result.
 - On the way out, validation checks the envelope last, so no step can add an invalid part (FR-037).
 - The commit phase runs after validation, so the audit entry carries the final status (research R6).
 - A `pending` result returns through the same outbound pass. The job's final envelope passes the outbound steps

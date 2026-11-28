@@ -58,3 +58,20 @@ The consumer has no direct or transitive `blocks` path to the prerequisite in ea
 | T024 | T012, T013, and T015, if it uses real steps | B2 precedes these B3 steps, but T024 claims real output validation, stamping, and an audit write. If it uses stand-ins, say so and require the real assertions in T030. |
 
 Cross-spec `related` links do not enforce readiness. T013/T012 explicitly wait for spec 008's finding/provenance changes (M1/M2), and T025 needs its B6 cut and retrieval work. T015 needs spec 009's loaded-configuration case, and T024 calls for a spec 004 B5 dependency when that consumer task exists. Track these at task level once the producer or consumer tasks exist, without blocking on entire epics. The 004 (`d1f45543`), 008 (`b3ad71e7`), and 009 (`1c5a9e04`) branch tips were checked for the relevant requirements, not for completed implementation.
+
+## Lead amendment for 008, after the approval packet
+
+Spec 008's analyze (at `8524b8b3`, `analyze.md` For other specs and `analyze-check.md`) found that this spec
+promised more than spec 008 can keep. The owner's approval of this spec was pending, so the lead made one
+narrow change on top of `9fee8f37`:
+
+- FR-029, FR-063 and SC-012: the handle returns the saved result while spec 008's store keeps it. Its other
+  outcomes are spec 008's `envelope.handle_not_saved`, `envelope.handle_expired` and `envelope.part_unshowable`.
+  The fallback always carries the handle.
+- FR-028: findings added after the cut, or after `refresh_guidance()` on the command line, are appended.
+  Outbound validation's error goes first, and no later finding comes before a more severe one.
+- FR-063: the `error` fallback trigger, `warm` and `warm_reason`, `synthetic: true` on `chain.result.over_bound`,
+  the pending job follow-up call, and the `cli` call to `refresh_guidance()`. Research R17 rechecks the byte
+  budget. The estimated largest fallback plus the reserve is about 15,750 bytes, against the 20,000-byte bound.
+- Beads: `bhn-ozek`, whose seam test asserts both refusals and the later-finding order, and `bhn-lplr`, which
+  adds the `cli` refresh.

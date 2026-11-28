@@ -289,7 +289,8 @@ What each block holds:
     FR-069);
   - the failure table (FR-061);
   - `parse.py`, the strict parser, with the size and depth budget (FR-067, FR-069);
-  - `bounding.py`, the cut call site, an identity until spec 008's B6 (FR-063);
+  - `bounding.py`, the cut call site, an identity until spec 008's B6 (FR-063). On `cli` it calls
+    `refresh_guidance()` once the finding-order swap lands;
   - the startup integrity check and the installed-package smoke test (FR-070);
   - the call-path import rule and the Phase 2 entry check (FR-060);
   - the wiring test with recording steps and synthetic tools (FR-056).
@@ -301,7 +302,9 @@ What each block holds:
   - the output allowlists and the seeded-secret test (FR-066);
   - the audit byte budget and rotation (FR-071);
   - `finaliser.py`, the chain's implementation of spec 004's `ResultFinaliser`, over the real steps (FR-062);
-  - the cut-seam test, which waits on spec 008's B6 (FR-063, SC-012).
+  - the cut-seam test, which waits on spec 008's B6 (FR-063, SC-012). It also checks the handle's
+    `envelope.handle_not_saved` and `envelope.handle_expired` outcomes (FR-029) and the order of later findings
+    (FR-028).
 - **B4**: `policy.py`, with the `StageCheck` protocol, the `StageCheckUnavailable` default, the refusal in spec
   001's FR-010 shape, and the job start through the same slot (FR-023).
 - **B5**: `cache.py` and `telemetry.py` as pass-throughs, and the US7 envelope-equality test.
@@ -464,7 +467,7 @@ This pass doesn't edit other specs. Each change goes to the owning spec's analyz
 | A4 | 004 | FR-049 says "MUST NOT run the chain again" of the kept result only. The `jobs.result` call's own envelope passes the chain, with its own audit entry and stamp (lead decision 004-Q4). | The verify found the text reads as if the lookup call itself skipped the chain. |
 | A5 | 004 | A test in spec 004 shows the kept bytes survive a restart, and that repeated `jobs.result` lookups return them unchanged. | FR-062's lookup moment relies on it; the finaliser can't test persistence. |
 | A6 | 008 | FR-037 says what happens when the parts it keeps whole don't fit the bound: spec 011's fallback (FR-063). The fallback keeps the fields each status requires, and moves a reason over `FALLBACK_REASON_BYTES` and the guidance to the saved result. | Today FR-037 assumes they always fit, and keeps the reason and guidance whole. |
-| A7 | 008 | A retrieve handle is bound to the call's project as well as its session. The saved results have byte and count limits, and a defined refusal when they're full. | FR-069 passes the project and session; the limits and refusals are spec 008's (analyze S6). |
+| A7 | 008 | A retrieve handle is bound to the call's project as well as its session. The saved results have byte and count limits, and a defined refusal when they're full. | FR-069 passes the project and session; the limits and refusals are spec 008's (analyze S6). Spec 008 applied this at `8524b8b3` (FR-048), and FR-029 names its outcomes (lead amendment for 008, after the approval packet). |
 | A8 | 004 | A `contracts/jobs/job.tsp` change, so that a job handle has a largest serialised form: `Timestamp` and `OptionalTimestamp` take UTC only, `Z` with at most three fractional digits. `logPath` and `resultPath` get `maxLength` 512 and a pattern with no control characters. `error` gets `maxLength` 500, and `progress.message` keeps 500. `ExitCode` gets a numeric bound inside the I-JSON safe-integer range; today it is unconstrained, and the validator accepts 9007199254740993, which doesn't round-trip through binary64. Every other string or number in the handle gets an explicit bound. The limits are proposals for 004 to set. A narrower timestamp refuses instances it accepts today, so 004 chooses the version step. Spec 004 task `bhn-mol-zg6.2` carries the change. | FR-063's pending fallback keeps the handle whole within `JOB_HANDLE_MAX_BYTES`. A re-verify measured a schema-valid pending envelope at 20,288 bytes through the fractional digits alone. T025 waits on `bhn-mol-zg6.2` through a `blocks` edge (a 011 leaf-swap exception). |
 
 ## Extension hooks

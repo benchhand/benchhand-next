@@ -131,6 +131,20 @@ Cross-spec ledger items applied in the same pass:
 - A value outside the JSON domain has a defined finding (008-M7). Applied in FR-067.
 - `payload` stays optional in the bundled output schemas (008-M8). Applied in FR-010.
 
+### Session 2026-11-28 (lead amendment for 008, after the approval packet)
+
+Spec 008's analyze (`analyze.md`, For other specs; `analyze-check.md` C1, C2, S4 and C6) found that this spec
+promised more than spec 008 can keep. The lead amended it while the owner's approval of the packet was pending:
+
+- S4: a handle returns the saved result while spec 008's store keeps it. Otherwise its outcomes are spec 008's
+  `envelope.handle_not_saved`, `envelope.handle_expired` and `envelope.part_unshowable`. Applied in FR-029,
+  FR-063 and SC-012.
+- C6: findings added after the cut are appended after the part shown, except outbound validation's error, which
+  goes first. The command line calls `refresh_guidance()` where MCP cuts. Applied in FR-028 and FR-063.
+- C1 and C2: an `error` result whose first finding doesn't fit gets the fallback. The fallback carries `warm`
+  and `warm_reason`, a `chain.result.over_bound` finding with `synthetic: true`, and on `pending` the job
+  follow-up call. Its byte budget was rechecked (research R17). Applied in FR-063.
+
 ### Session 2026-11-28 (second verify fix pass)
 
 The second verification (`ff12064f`) found that the fallback could break the envelope contract. Two
@@ -372,6 +386,8 @@ their calls, and compare the envelopes.
 - A read tool that writes machine data such as a cache entry or a log: it stays `read`, because `read` means it
   changes nothing in the record, the sealed output or the flow state.
 - Two steps adding findings: the first actionable finding stays first.
+- A step adding a finding after the cut: a warning is appended after the part shown, and an outbound validation
+  error goes first (FR-028).
 - A flag that turns off at the next run: the tool disappears from the list, and a next action that names it is
   not offered.
 - An audit file that can't be written, such as a read-only project: the call keeps its outcome and gets a
@@ -526,11 +542,28 @@ their calls, and compare the envelopes.
   other parts the envelope defines for the chain. A step MUST NOT change the tool's payload, status or verdict,
   except as FR-037 allows. (Source: constitution V.)
 - **FR-028**: After every step has added its findings, the envelope's first finding MUST still be its first
-  actionable one. A warning a step adds MUST NOT come before a blocking finding. (Source: constitution V; spec
-  001, FR-041; bead `bhn-4vc`.)
+  actionable one. A warning a step adds MUST NOT come before a blocking finding. Findings that a step adds after
+  spec 008's cut (FR-063), or on the command line after `refresh_guidance()`, MUST be appended after the part
+  shown in step order, and MUST NOT reorder it. The one exception is outbound validation's error (FR-037,
+  FR-061), which goes first, because it reports on the result as sent. The invariant is that no finding added
+  after the cut comes before a more severe one. When the part shows no findings (spec 008 FR-041), a later
+  warning can be the first finding shown, and the guidance still names the saved result's first finding (spec
+  008 FR-036). Findings added after the cut aren't in the saved result. (Source: constitution V; spec 001
+  FR-041, bead `bhn-4vc` and spec 008 FR-036; lead amendment for 008, after the approval packet.)
 - **FR-029**: A step MUST NOT drop a finding that the tool or an earlier step added. A finding that spec 008's
   cut leaves out of the part shown (FR-063) isn't dropped: it stays in the saved result, in its order, and the
-  retrieve handle returns it. (Source: RULE-05; spec 008, FR-039.)
+  retrieve handle returns it while spec 008's store keeps that result. Spec 008's outcomes define the handle in
+  every other case, and the command line prints the whole result in each (spec 008 FR-048, FR-049):
+  - `envelope.handle_not_saved`: the save failed or the result was over the one-result limit, and the store
+    keeps the handle's marker;
+  - `envelope.handle_expired`: the session ended, or the result or its marker was dropped at the session
+    limits;
+  - `envelope.part_unshowable`: an item too large for any retrieved part. Its stand-in finding has `synthetic:
+    true` and names the item by a JSON Pointer into the saved whole (`/findings/<index>`,
+    `/payload/<pointer>/<index>`, `/payload/<field>`, `/next_actions/<index>`, `/artifacts/<index>`) and its
+    RFC 8785 size, and the part sets `lossy`. The item can't be retrieved through MCP.
+
+  (Source: RULE-05; spec 008, FR-039, FR-048 and FR-049; lead amendment for 008, after the approval packet.)
 - **FR-030**: The step list MUST be fixed. A tool MUST NOT add, remove or reorder steps for itself. A slot whose
   step isn't built MUST pass the call through and add nothing. (Source: owner, 2026-11-28.)
 
@@ -753,29 +786,41 @@ their calls, and compare the envelopes.
   008's bound less a fixed reserve. The reserve holds the most the later steps can add: one finding from each of
   the outbound audit, policy and validation steps, and the commit's audit warning. The chain's finding messages
   are fixed strings, so the reserve is a constant. A cut result MUST validate, keep its status and the verdict of
-  the whole result, and carry a usable retrieve handle.
+  the whole result, and carry a retrieve handle whose outcomes FR-029 defines. On the command line, where
+  nothing is cut, the chain MUST call spec 008's `refresh_guidance()` at the same point, after the outbound
+  provenance step (spec 008 FR-036).
 
-  When the parts spec 008 keeps whole don't fit the budget, the chain MUST send a fallback. It holds the status,
-  the verdict, `truncated`, the retrieve handle and its next action, the stamp, and one `chain.result.over_bound`
-  finding that counts the left-out findings by severity. That finding is an error when a left-out finding is
-  one. The rest stays in the saved result that the handle returns, so no finding is dropped (FR-029).
+  When the parts spec 008 keeps whole don't fit the budget, or an `error` result's first finding doesn't fit
+  beside them, the chain MUST send a fallback. It holds the status, the verdict, `warm` and `warm_reason`,
+  `truncated`, the retrieve handle and its next action, the stamp, and one `chain.result.over_bound` finding
+  that counts the left-out findings by severity. That finding is an error when a left-out finding is one. It
+  carries `synthetic: true`, and its action names the retrieve call, so spec 008's join leaves it out (spec 008
+  FR-039). The fallback always carries the handle. When the save failed, the retrieve call answers as FR-029
+  says. The rest stays in the saved result that the handle returns, so no finding is dropped (FR-029).
 
   The fallback MUST also carry every field that the envelope contract requires for its status, so that it always
   validates:
   - `refused`: a reason and at least one next action. The retrieve action is the next action. The tool's reason
     is kept when it fits `FALLBACK_REASON_BYTES`. A longer one stays in the saved result, and the fallback carries
     a fixed reason that points to the retrieve action;
-  - `pending`: the job handle, kept whole. The largest job handle the job contract accepts MUST serialise to at
-    most `JOB_HANDLE_MAX_BYTES` in RFC 8785 form, an estimate of 11 KiB. That holds only once the contract
-    bounds every string and timestamp in the handle (plan, A8). Its timestamps must be UTC, with `Z` and at most
-    three fractional digits, and each string needs a maximum length. Today a timestamp accepts any number of
-    fractional digits, so no allowance holds, and the bounded pending fallback waits on that contract change;
-  - `error`: at least one finding. The `chain.result.over_bound` finding is that finding.
+  - `pending`: the job handle, kept whole, and the job follow-up call (`jobs.status` or `jobs.result` with the
+    job id, `needs_user` false) among the next actions (spec 008 FR-006). The largest job handle the job
+    contract accepts MUST serialise to at most `JOB_HANDLE_MAX_BYTES` in RFC 8785 form, an estimate of 11 KiB.
+    That holds only once the contract bounds every string and timestamp in the handle (plan, A8). Its timestamps
+    must be UTC, with `Z` and at most three fractional digits, and each string needs a maximum length. Today a
+    timestamp accepts any number of fractional digits, so no allowance holds, and the bounded pending fallback
+    waits on that contract change;
+  - `error`: at least one finding. The `chain.result.over_bound` finding is that finding, so an `error` result
+    never shows zero findings.
 
   When the stamp keeps the fallback over the budget, the stamp also stays in the saved result, and the fallback
   carries the warning `chain.provenance.stamp_saved` in its place (FR-048). Each part the fallback holds is then
-  fixed or has a stated maximum. The reserve counts those maxima, so the fallback always fits. The command line prints the whole result (spec 008, owner 008-Q3). (Source: spec
-  008, FR-037 to FR-041; lead decision 008-Q2; analyze C4; verify 2026-11-28.)
+  fixed or has a stated maximum: `warm_reason` is at most 200 characters (spec 008 FR-003), the retrieve action
+  holds the 32-character handle of FR-058's input contract, and the job follow-up action holds the job id of at
+  most 64 characters. The reserve counts those maxima, so the fallback always fits (research R17). The command
+  line prints the whole result (spec 008, owner 008-Q3). (Source: spec 008, FR-003, FR-006 and FR-037 to
+  FR-053; lead decision 008-Q2, analyze C4 and verify 2026-11-28; lead amendment for 008, after the approval
+  packet.)
 
 **Added at analyze: security of the call path**
 
@@ -917,7 +962,9 @@ their calls, and compare the envelopes.
 - **SC-011**: In a long-lived run that writes more than the audit byte budget, the audit folder stays under it,
   and 100% of tool outcomes are unchanged.
 - **SC-012**: In the cut-seam test, 100% of oversized results validate, fit under spec 008's bound after the
-  chain's additions, keep the whole result's verdict and return the rest through `result.retrieve`.
+  chain's additions, keep the whole result's verdict and return the rest through `result.retrieve`. A handle
+  whose save failed answers `envelope.handle_not_saved`, and one dropped at the session limits answers
+  `envelope.handle_expired`.
 
 ## Assumptions
 
