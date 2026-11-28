@@ -25,6 +25,9 @@ checks := "test test-wheel contracts-check typecheck reuse lint spell lint-toml 
 check:
     #!/usr/bin/env bash
     set -uo pipefail
+    # The recipes run side by side, so reuse must not see bytecode the tests write mid-scan: its ignore list
+    # is read once at the start, and a .pyc created after it counts as an unlicensed file.
+    export PYTHONDONTWRITEBYTECODE=1
     logs=$(mktemp -d "${TMPDIR:-/tmp}/benchhand-check.XXXXXX")
     for recipe in {{checks}}; do
         (
