@@ -563,8 +563,9 @@ their calls, and compare the envelopes.
     limits;
   - `envelope.part_unshowable`: an item too large for any retrieved part. Its stand-in finding has `synthetic:
     true` and names the item by a JSON Pointer into the saved whole (`/findings/<index>`,
-    `/payload/<pointer>/<index>`, `/payload/<field>`, `/next_actions/<index>`, `/artifacts/<index>`) and its
-    RFC 8785 size, and the part sets `lossy`. The item can't be retrieved through MCP.
+    `/payload/<pointer>/<index>`, `/payload/<field>`, `/next_actions/<index>`, `/artifacts/<index>`, or `/stamp`
+    for an oversized saved stamp, per spec 008 FR-049 at `3d23f5df`) and its RFC 8785 size, and the part sets
+    `lossy`. The item can't be retrieved through MCP.
 
   (Source: RULE-05; spec 008, FR-039, FR-048 and FR-049; lead amendment for 008, after the approval packet.)
 - **FR-030**: The step list MUST be fixed. A tool MUST NOT add, remove or reorder steps for itself. A slot whose
