@@ -46,14 +46,15 @@ SPDX-License-Identifier: MPL-2.0
   owner's brief asks for it.
 - Audience: the stakeholder is the project owner, who reads the domain terms (version, seal, freeze, work
   unit). The Key Entities section defines each one.
-- Clarification markers: none. Five open choices are written so that the FRs stay testable whatever the
-  answer. They go to `/speckit.clarify` as questions for the owner:
-  - where a finished job's result is kept;
-  - whether leases replace the migrate owner file;
-  - the default storage choice for binaries;
-  - how `BENCHHAND_STATE_DIR` holds several projects;
-  - how the main line is detected.
+- Clarification markers: none. The owner answered the five clarify questions and the seal question on
+  2026-11-28, and the spec applies them. The seal answer (B, a separate `version.seal`) added FR-054 to FR-058:
+  the staged build's identity, carry-forward of its checks, and the cleanup of staging after a seal. They
+  take new numbers so that earlier references to FR-001 to FR-053 stay valid.
+- Spec 011 conformance: FR-050 to FR-053 describe the tools as descriptors, report inputs and providers, give
+  every refusal as an envelope and leave the chain's steps to spec 011. FR-043 and FR-044 keep the audit in
+  log files under `.benchhand/logs/` and out of the state database, as spec 011 FR-045 says.
 - Success criteria: SC-001 and SC-005 count files and objects. SC-003 counts bytes. SC-007 and SC-008 count
-  outcomes over 20 runs. None names a library or a timing that depends on one machine.
-- Scope: the Assumptions section lists the specs this one depends on (001, 004, 005 and 007) and what is out
-  of scope.
+  outcomes over 20 runs. SC-011 and SC-012 count carried checks and staged builds. None names a library or a
+  timing that depends on one machine.
+- Scope: the Assumptions section lists the specs this one depends on (001, 004, 005, 007 and 011) and what is
+  out of scope.

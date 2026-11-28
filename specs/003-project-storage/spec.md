@@ -29,6 +29,26 @@ Actors:
 - **A reviewer** reads a project's history in git, including the sealed text of every version.
 - **A maintainer** of benchhand writes the services that build and read the layout.
 
+## Clarifications
+
+### Session 2026-11-28
+
+- Q: Where is a finished job's result kept once the per-job files go? → A: It stays the file the job wrote,
+  and the journal holds its path. If the file is gone, the answer names the re-run call (spec 004). The
+  version store names staging folders by job id, and the job service removes stale ones when it starts.
+- Q: Do leases replace the migrate lock files? → A: A lease replaces the migrate owner file. The recovery
+  lock stays a file, moved to `.benchhand/migrate-backups/`.
+- Q: Are sealed binaries ignored by git by default, and where is the choice recorded? → A: Ignored by
+  default, recorded as a project setting in `design/`.
+- Q: How does one `BENCHHAND_STATE_DIR` hold several projects? → A: One subfolder per project, named by a
+  hash of the project's path, with a file that records the path.
+- Q: How is the main line detected? → A: It is the branch recorded at setup. A project outside git is always
+  on the main line. Sealing on any other branch is refused.
+- Q: Which tool seals a version? → A: A separate `version.seal`, a write tool that is stage-checked as a seal.
+  It snapshots the record and the latest build outputs into `.benchhand/sealed/versions/<V>/`. A build writes
+  only to staging, and checks before a seal cite the staged build. This spec adds the staged build's identity,
+  carry-forward of its checks, and the cleanup of staging after a seal (FR-054 to FR-058).
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - The authored record holds only what people write (Priority: P1)
@@ -57,21 +77,27 @@ stay readable in two places.
 
 ### User Story 2 - Seal a version and verify it later (Priority: P1)
 
-The agent seals a version `vN`: a snapshot of the whole authored record and its build outputs. Later, any
-session verifies that version against its seal, even after the record and the rules have moved on. The freeze
-and the `--since-version` baselines compare against sealed versions only.
+A build writes only to staging, as a staged build with its own identity, and checks run against it. The agent
+then seals a version `vN` with `version.seal`: a snapshot of the whole authored record and the latest staged
+build, which takes the build's check results with it. Later, any session verifies that version against its
+seal, even after the record and the rules have moved on. The freeze and the `--since-version` baselines
+compare against sealed versions only.
 
 **Why this priority**: The design freeze (spec 001) and every drift comparison need a version that can't
 change. Without one, a freeze means nothing.
 
-**Independent Test**: Seal a version, change the record, then verify the version. Plant OS junk in the
-record and in the sealed folder. Change a sealed byte. Edit the record while a seal is running.
+**Independent Test**: Build, check the staged build, and seal. Then change the record and verify the version.
+Plant OS junk in the record and in the sealed folder. Change a sealed byte. Edit the record between the build
+and the seal.
 
 **Acceptance Scenarios**:
 
-1. **Given** a built record, **When** the agent seals it, **Then** `.benchhand/sealed/versions/<V>/` holds
-   the record snapshot, the build's text outputs and links to its binaries, and a manifest with the sha256 of
-   every file.
+1. **Given** a staged build, **When** the agent seals, **Then** `.benchhand/sealed/versions/<V>/` holds the
+   record snapshot, the build's text outputs and links to its binaries. Its manifest lists the sha256 of
+   every file and the staged build's digest.
+2. **Given** two checks of the latest staged build and one of an older build, **When** the agent seals,
+   **Then** the two are sealed byte for byte under the new version. The result lists the third as not
+   carried.
 2. **Given** a sealed version, **When** the record and the rules change and the version is verified,
    **Then** it verifies against its own sealed bytes, and the successor change validates under the
    current rules.
@@ -80,9 +106,12 @@ record and in the sealed folder. Change a sealed byte. Edit the record while a s
    verified, **Then** it still verifies.
 4. **Given** a sealed file whose bytes changed, **When** the version is verified, **Then** verification
    names the file as changed.
-5. **Given** a record file edited while the version is built, **When** the seal would publish, **Then** it
-   is refused, and the refusal names each changed path and the record root.
-6. **Given** a project with no freeze, **When** the agent compares the record with the freeze, **Then** the
+5. **Given** a record file edited after the build or while the seal runs, **When** the seal would publish,
+   **Then** it is refused. The refusal names each changed path and the record root, and its next action is a
+   rebuild.
+6. **Given** a successful seal, **When** it ends, **Then** the sealed staged build and every older one are
+   gone. Every object that the version cites is still in the object store.
+7. **Given** a project with no freeze, **When** the agent compares the record with the freeze, **Then** the
    result says that no freeze exists, and reports no drift against the latest build.
 
 ---
@@ -178,8 +207,9 @@ corrupt the file and start again. Then set `BENCHHAND_STATE_DIR` for two project
    next tool runs, **Then** every version verifies, every decision reads back, and the tool succeeds.
 2. **Given** a database file that is torn or written by an unknown schema version, **When** benchhand opens
    it, **Then** benchhand starts a fresh database and reports it as information, with no crash.
-3. **Given** `BENCHHAND_STATE_DIR` set for two projects, **When** both run, **Then** neither project writes a
-   database inside its own folder, and neither reads the other's state.
+3. **Given** `BENCHHAND_STATE_DIR` set for two projects, **When** both run, **Then** the directory holds one
+   subfolder for each project, each recording its project's path. Neither project writes a database inside
+   its own folder, and neither reads the other's state.
 
 ---
 
@@ -196,12 +226,12 @@ again.
 
 **Acceptance Scenarios**:
 
-1. **Given** a build that holds the lease on a version, **When** a second process asks to seal that version,
-   **Then** it is refused, and the refusal names the holder and its start time.
+1. **Given** a seal that holds the lease on the label it will publish, **When** a second process asks to
+   seal, **Then** it is refused, and the refusal names the holder and its start time.
 2. **Given** a lease whose holder's process is gone, **When** another process asks for it, **Then** it takes
    the lease over and reports the takeover.
-3. **Given** a build killed while staging its version, **When** the service starts again, **Then** the
-   staging folder is collected, the latest version is unchanged, and garbage collection runs.
+3. **Given** a build killed while staging its version, **When** the job service starts again, **Then** the
+   staging folder is removed, the latest version is unchanged, and garbage collection runs.
 4. **Given** a staging folder of a job that is still running, **When** another start collects leftovers,
    **Then** that folder is kept.
 
@@ -220,8 +250,9 @@ seal the same label, merge them, and validate.
 
 **Acceptance Scenarios**:
 
-1. **Given** a project off its main line, **When** the agent seals, **Then** the seal is refused and the
-   refusal names the main line.
+1. **Given** a project in git on a branch other than the one recorded at setup, **When** the agent seals,
+   **Then** the seal is refused and the refusal names the recorded branch. **Given** a project outside git,
+   **When** the agent seals, **Then** the seal is allowed.
 2. **Given** two clones that each sealed `v4` with different content, **When** they are merged and
    validation runs, **Then** validation reports the collision and names both seals. The next seal or freeze
    is refused until the collision is resolved.
@@ -252,6 +283,12 @@ seal the same label, merge them, and validate.
   Geometry checks, the freeze and the release wait until the bytes are fetched or rebuilt.
 - A rebuilt STEP differs from its seal only in its header timestamp, until Phase 4 fixes the timestamp in
   kernel export. Verification compares the sealed bytes, not a rebuild.
+- A build completes while a seal runs. The seal seals the build that was latest when it took its lease, and
+  the newer staged build stays.
+- A check read a record file that changed after the check ran. The seal doesn't carry it, and its result
+  names the changed input.
+- The agent calls `version.seal` with no completed staged build. The seal is refused, and its next action is
+  a build.
 
 ## Requirements *(mandatory)*
 
@@ -266,8 +303,9 @@ seal the same label, merge them, and validate.
 - **FR-002**: No benchhand code path MAY write under `hw/`. With the `record-migration` flag on, a prototype
   record under `hw/` MUST still be read. (Source: ADR-0023 Consequences; bead `bhn-aef`.)
 - **FR-003**: benchhand MUST write machine data only under `.benchhand/`, to these places: `sealed/<kind>/`,
-  `objects/sha256/`, the state database, `work/<unit>/`, `logs/`, `migrate-backups/` and the two managed
-  files. (Source: ADR-0023 Decision 1.)
+  `objects/sha256/`, the state database, a staging area outside `sealed/`, `work/<unit>/`, `logs/`,
+  `migrate-backups/` and the two managed files. (Source: ADR-0023 Decision 1; owner decision, 2026-11-28,
+  the separate seal.)
 - **FR-004**: A release MUST go to `releases/<REV>/` at the project root, sealed by its `manifest.json`, which
   names its source version `vN`. Release packaging itself is built in Phase 4. (Source: ADR-0023 Decisions 1
   and 2; design plan, Steps, Phase 4.)
@@ -312,9 +350,10 @@ seal the same label, merge them, and validate.
 
 **Version snapshots**
 
-- **FR-015**: Sealing a version MUST capture the whole authored record and the version's build outputs under
-  `.benchhand/sealed/versions/<V>/`, with its binaries in the object store. (Source: ADR-0023 Decision 2;
-  capability `version-snapshots`.)
+- **FR-015**: `version.seal` MUST capture the whole authored record and the latest staged build's outputs
+  under `.benchhand/sealed/versions/<V>/`, with its binaries in the object store. The version's manifest MUST
+  name the digest of the staged build it sealed. A build MUST NOT write under `.benchhand/sealed/`. (Source:
+  owner decision, 2026-11-28, the separate seal; ADR-0023 Decision 2; capability `version-snapshots`.)
 - **FR-016**: Each new version label MUST be one more than the highest label on the main line, and a label
   MUST never be reused. (Source: ADR-0023 Decision 11.)
 - **FR-017**: Snapshot, seal, verify and every copy of the record MUST skip OS and tool junk by one fixed rule
@@ -322,23 +361,54 @@ seal the same label, merge them, and validate.
   outside git MUST give the same snapshot. (Source: IR-012.)
 - **FR-018**: Junk written into a sealed folder after sealing MUST NOT stale the version. A version sealed
   before a change to the junk rule set MUST still verify. (Source: IR-012.)
-- **FR-019**: When a record file changes while a version is built, the seal MUST be refused. The refusal MUST
-  name each changed path and the record root. (Source: bead `bhn-dap`, from prototype bead `benchhand-ovek`.)
+- **FR-019**: The seal MUST be refused when a record file differs from the record inputs that the staged
+  build recorded, or changes while the seal runs. The refusal MUST name each changed path and the record
+  root, and its next action MUST be a rebuild. A build during which a record file changes MUST fail and name
+  the same. (Source: bead `bhn-dap`, from prototype bead `benchhand-ovek`; owner decision, 2026-11-28, the
+  separate seal.)
 - **FR-020**: A sealed version MUST verify against its own sealed bytes after any later change to the record
   or the rules. The change that follows a release MUST be validated at its reopened stage under the current
   rules. (Source: IR-051.)
 - **FR-021**: A comparison with a baseline, the freeze or `--since-version`, MUST compare only with a sealed
   version. When the project has no freeze, a comparison with the freeze MUST say so, and MUST NOT report drift
   against the latest build. (Source: IR-086; design plan, Steps, Phase 2.)
-- **FR-022**: A build MUST stage its version in a folder named by its job id. The version store MUST collect a
-  staging folder whose job has ended, judged by the job's process identity, and MUST keep a staging folder of
-  a running job. A leftover staging folder MUST NOT block garbage collection. (Source: IR-202; edit-loop
-  design note, gain 5; beads `bhn-l9w` and `bhn-98o`.)
+- **FR-022**: A build MUST assemble its outputs in a staging folder named by its job id. While the folder is
+  incomplete, the job service removes it when its job has ended (spec 004, FR-033 to FR-038). A completed
+  staged build MUST be marked complete. It is not a stale staging folder, and it stays until a seal removes
+  it (FR-058). A leftover staging folder MUST NOT block garbage collection. (Source: owner decision, clarify
+  2026-11-28; IR-202; edit-loop design note, gain 5; beads `bhn-l9w` and `bhn-98o`.)
+
+**Staged builds and the seal**
+
+- **FR-054**: A completed staged build MUST have a manifest that maps each record input it read and each
+  output it wrote to its sha256. Its identity MUST be its build digest: the sha256 of that manifest in RFC 8785
+  canonical JSON. A staged build has no version label. (Source: owner decision, 2026-11-28, "checks before a
+  seal cite the staged build"; design plan §5, the JCS rule.)
+- **FR-055**: A check of a staged build MUST record the build digest it ran against and the sha256 of each
+  other input it read. It MUST name artifacts by sha256, never by a staging path, and MUST write its result to
+  staging beside the build, outside `sealed/`. Until a seal carries it, a staged check result is scratch for
+  the evidence reader (FR-012). (Source: owner decision, 2026-11-28; ADR-0023 Context, "A sealed path is part
+  of the seal".)
+- **FR-056**: The seal MUST carry forward each staged check result that meets three conditions, and MUST NOT
+  rerun any check. The conditions: its build digest is the sealed build's, its staged manifest verifies, and
+  each input it recorded matches the snapshot's bytes. Each carried result MUST be sealed byte for byte under
+  `.benchhand/sealed/<kind>/<V>/<S>/`, with a manifest that names its sealed path and the build digest.
+  (Source: owner decision, 2026-11-28; the reasons are in the Assumptions.)
+- **FR-057**: The seal's result MUST list each carried check with its staged identity and its sealed path. It
+  MUST also list each staged check it didn't carry, with its reason: another build, a changed input, or a
+  manifest that doesn't verify. Spec 007 decides how the ledger cites a carried check. (Source: constitution
+  V, RULE-05.)
+- **FR-058**: After the version publishes, the seal MUST remove the staged build it sealed and every staged
+  build that completed before it, with their staged check results. It MUST keep a staged build that completed
+  after it, and the staging folder of a running job. A refused or failed seal MUST leave staging unchanged.
+  Objects that the version cites stay in the object store (FR-035). (Source: owner decision, 2026-11-28.)
 
 **The main line and merges**
 
-- **FR-023**: A version MUST be sealed only on the project's main line. A seal off the main line MUST be
-  refused with a reason that names the main line. (Source: ADR-0023 Decision 11; constitution VI.)
+- **FR-023**: A version MUST be sealed only on the project's main line: the git branch recorded at setup. A
+  project outside git MUST always count as on the main line. A seal on any other branch MUST be refused with
+  a reason that names the recorded branch. (Source: owner decision, clarify 2026-11-28; ADR-0023 Decision 11;
+  constitution VI.)
 - **FR-024**: When a merge brings two different seals of one label, validation MUST report the collision and
   name both seals. The next seal and the next freeze MUST be refused until the collision is resolved.
   (Source: ADR-0023 Decision 11 and Consequences.)
@@ -355,7 +425,9 @@ seal the same label, merge them, and validate.
   machine-local file needs no new rule. It MUST un-ignore the sealed text: `*.json`, `*.yaml`, `*.csv` and
   `*.md` under `sealed/`. (Source: ADR-0023 Decisions 3 and 4.)
 - **FR-028**: The sealed binaries MUST follow the project's storage choice: ignored, git LFS, or plain git.
-  Ignored MUST be the default. (Source: ADR-0023 Decision 4.)
+  Ignored MUST be the default. The choice MUST be recorded as a project setting in `design/`, so that a clone
+  knows which bytes to expect absent. The setting's shape MUST have one source in `contracts/`. (Source: owner
+  decision, clarify 2026-11-28; ADR-0023 Decision 4; ADR-0017.)
 - **FR-029**: The managed `.gitattributes` MUST mark the sealed folders `linguist-generated -diff`. Under the
   git LFS choice, it MUST also route the sealed binaries to LFS. (Source: ADR-0023 Decisions 3 and 4.)
 - **FR-030**: Setup and every seal MUST restore the two managed files to their managed content, and MUST
@@ -372,9 +444,9 @@ seal the same label, merge them, and validate.
   as with a link. (Source: ADR-0023 Decision 8; the fallback is an assumption below.)
 - **FR-034**: An object MUST be complete, and its bytes MUST match its name, before any bundle names it.
   (Source: constitution VI.)
-- **FR-035**: Garbage collection MUST NOT remove an object that a sealed manifest, a live staging folder or a
-  borrowed part names. It MUST work from the manifests, not from the object index alone. (Source: ADR-0023
-  Decision 5, `objects_index` is derivable; IR-202.)
+- **FR-035**: Garbage collection MUST NOT remove an object that a sealed manifest, a staged build, a staging
+  folder of a running job or a borrowed part names. It MUST work from the manifests, not from the object index
+  alone. (Source: ADR-0023 Decision 5, `objects_index` is derivable; IR-202.)
 - **FR-036**: The object store MUST belong to one project and sit inside it, so that copying the project
   folder copies every object. (Source: ADR-0023 Decision 8.)
 - **FR-037**: A freeze or a release MUST be refused while a cited artifact's bytes are absent, and the refusal
@@ -393,27 +465,65 @@ seal the same label, merge them, and validate.
 - **FR-041**: A database that can't be opened, fails its integrity check, or has a schema version this
   benchhand doesn't know MUST NOT be read. benchhand MUST start a fresh one and report it as information,
   with no crash and no exit 2. (Source: ADR-0023 Consequences; RULE-08.)
-- **FR-042**: `BENCHHAND_STATE_DIR` MUST move the database out of the project. With it set, benchhand MUST
-  write no database inside the project, and two projects that share the directory MUST never read each
-  other's state. (Source: ADR-0023 Decision 5 and Consequences.)
-- **FR-043**: Phase 2 MUST build the database with the `jobs`, `objects_index` and `leases` tables. Spec 004
-  owns the content of `jobs`. Each later table lands with the capability that fills it. (Source: ADR-0023
+- **FR-042**: `BENCHHAND_STATE_DIR` MUST move the database out of the project. The directory MUST hold one
+  subfolder per project, named by a hash of the project's absolute path, with a file in it that records that
+  path. With the variable set, benchhand MUST write no database inside the project. It MUST NOT read a
+  subfolder whose recorded path differs from the project's path, so two projects that share the directory
+  never read each other's state. (Source: owner decision, clarify 2026-11-28; ADR-0023 Decision 5 and
   Consequences.)
+- **FR-043**: Phase 2 MUST build the database with the `jobs`, `objects_index` and `leases` tables. Spec 004
+  owns the shape and lifecycle of `jobs`. Its journal holds the path of each finished job's result file, and
+  the result stays the file the job wrote. The database MUST hold no audit table. Each later table lands
+  with the capability that fills it. (Source: owner decision, clarify 2026-11-28; spec 004, FR-010 and
+  FR-032; spec 011, FR-045; ADR-0023 Consequences.)
 - **FR-044**: Logs MUST stay files under `.benchhand/logs/` that can be read with `tail` while they are
-  written. (Source: ADR-0023 Decisions 6 and 7.)
+  written. The audit entries of spec 011 MUST be log files there. The managed ignores MUST keep them out of
+  git, and deleting them MUST cost only their history. (Source: ADR-0023 Decisions 6 and 7; spec 011, FR-045
+  and FR-047.)
 
 **Run leases**
 
-- **FR-045**: A process that builds or seals a version MUST hold a lease on it in the `leases` table, naming
-  its process identity, and MUST renew the lease's heartbeat while it works. (Source: ADR-0023 Decision 5.)
+- **FR-045**: A process that builds, seals or migrates MUST hold a lease in the `leases` table. A build holds
+  it on its staged build, a seal on the label it will publish, and a migration on the record. The
+  lease MUST name its process identity, and the process MUST renew its heartbeat while it works. (Source:
+  ADR-0023 Decision 5; owner decision, clarify 2026-11-28.)
 - **FR-046**: A request for a lease that another live process holds MUST be refused. The refusal MUST name the
   holder and its start time, with a next action. (Source: ADR-0023 Decision 5; constitution V.)
 - **FR-047**: A lease whose holder's process is gone, or whose heartbeat has expired, MUST count as stale. A
   new request MUST take it over and report the takeover. (Source: ADR-0023 Decision 5.)
 - **FR-048**: Losing the `leases` table MUST NOT allow a duplicate or corrupt version: FR-008 and FR-016 MUST
   hold without it. (Source: ADR-0023 Decision 5, the disposable rule.)
-- **FR-049**: Builds and seals MUST NOT use lock files or PID files as their run guard. (Source: ADR-0023
-  Decision 5.)
+- **FR-049**: Builds, seals and migrations MUST NOT use lock files or PID files as their run guard. A lease
+  MUST replace the migrate owner file. The migrate recovery lock, which names the backup to resume or undo,
+  MUST stay a file and MUST move to `.benchhand/migrate-backups/`. (Source: owner decision, clarify
+  2026-11-28; ADR-0023 Decision 5.)
+
+**Tools**
+
+- **FR-050**: Each tool this spec owns MUST be declared by a spec 011 tool descriptor, with its input and
+  payload contracts in TypeSpec under `contracts/`. Its result MUST be the envelope. This spec owns:
+  - `version.parts`: read the parts of a sealed version. Access `read`, class `none`, mode `sync`, no
+    idempotency key, phase 3, no flag. Its annotations are read-only, idempotent, not destructive and not
+    open-world. Its precondition is a sealed version;
+  - `version.seal`: seal the latest staged build and the authored record as a new version `vN` (FR-016),
+    carrying forward that build's check results. Its preconditions are a completed staged build whose
+    recorded record inputs match the record, the main line (FR-023) and no unresolved label collision
+    (FR-024). Access `write`, class `seal`, mode `sync-or-job`, idempotency key field `idempotency_key` with
+    spec 004's replay and conflict rules. The service lands in Phase 2 for the freeze, and the MCP tool in
+    phase 3, with no flag. Its annotations set the read-only, destructive, idempotent and open-world hints
+    all to false.
+
+  (Source: spec 011, FR-001 to FR-017 and FR-057; owner decision, 2026-11-28, the separate seal; the
+  catalogue's `version.parts` entry; edit-loop design note, gain 5, for the key's field name.)
+- **FR-051**: A tool that this spec owns MUST report to the chain each input file it read and each provider it
+  called. A tool that seals MUST hash the bytes of every input (FR-009). (Source: spec 011, FR-051.)
+- **FR-052**: Every refusal in this spec MUST be an envelope: `refused` with a reason and a next action, or
+  `error` with named findings, the first actionable one first. None MAY be a raised error. (Source: spec 011;
+  constitution V; RULE-08.)
+- **FR-053**: This spec MUST NOT define validation, stage-check, audit, provenance, cache or telemetry steps of
+  its own: they belong to spec 011's chain. The stage rules for sealing come from spec 001 through that
+  chain's policy step. No requirement here MAY read the audit to decide anything. (Source: spec 011, FR-039,
+  FR-046 and FR-057; spec 001, FR-044 to FR-046.)
 
 ### Key Entities
 
@@ -428,15 +538,25 @@ seal the same label, merge them, and validate.
   results, analyses, motion runs, drawings, renders, captures, concepts and docsets are bundles.
 - **Manifest**: a bundle's map from each file to its sha256, with the bundle's own project-relative path.
 - **Object**: one binary file's bytes under `.benchhand/objects/sha256/`, named by its sha256.
-- **Storage choice**: the project's setting for the sealed binaries: ignored, git LFS or plain git.
+- **Storage choice**: the project's setting for the sealed binaries: ignored, git LFS or plain git. It is
+  recorded in `design/`, and ignored is the default.
 - **Managed files**: `.benchhand/.gitignore` and `.benchhand/.gitattributes`.
-- **State database**: `.benchhand/state.sqlite`, or its place under `BENCHHAND_STATE_DIR`. It holds only
-  derivable or disposable tables.
-- **Lease**: a row that says which process holds which version or build, with its heartbeat.
-- **Staging folder**: the folder where a build assembles a version before publishing it, named by its job id.
+- **State database**: `.benchhand/state.sqlite`, or the project's subfolder under `BENCHHAND_STATE_DIR`. It
+  holds only derivable or disposable tables, and no audit.
+- **Lease**: a row that says which process holds which version, build or migration, with its heartbeat.
+- **Staging folder**: the folder where a build assembles its outputs, named by the id of the job that makes
+  it. Incomplete while the build runs.
+- **Staged build**: a completed staging folder with its manifest. The build digest identifies it, and it has
+  no version label. Checks bind to it, and a seal removes it.
+- **Build digest**: the sha256 of a staged build's manifest in canonical JSON.
+- **Staged check result**: a check's result on a staged build, kept in staging until a seal carries it into
+  the version's sealed bundles.
 - **Work unit folder**: `.benchhand/work/<unit>/`, a parallel work unit's scratch copy of the record, with its
   reserved record-ID block.
-- **Main line**: the line of history on which versions are sealed.
+- **Main line**: the git branch recorded at setup, on which versions are sealed. A project outside git is
+  always on it.
+- **Audit log**: spec 011's log files of tool calls, under `.benchhand/logs/`. They are disposable and never
+  an input to a decision.
 
 ## Success Criteria *(mandatory)*
 
@@ -462,6 +582,10 @@ seal the same label, merge them, and validate.
   every time, and 0 versions are overwritten.
 - **SC-010**: A garbage collection run with the object index deleted removes 0 objects that a sealed manifest
   names.
+- **SC-011**: When the agent seals after N checks of the latest staged build, all N are sealed byte for byte,
+  0 checks are rerun, and 0 checks of another build are carried.
+- **SC-012**: After a successful seal, 0 staged builds that completed at or before the sealed one remain, and
+  every staged build that completed after it remains.
 
 ## Assumptions
 
@@ -477,8 +601,28 @@ seal the same label, merge them, and validate.
   the project, so this holds except on unusual mounts, where FR-033's copy applies.
 - **Lease timing.** A heartbeat interval of seconds and an expiry of a few intervals is enough. A seal is
   short next to a build, and FR-048 keeps the history correct even when a lease is lost.
-- **A seal is checked against the stage.** A tool that seals MUST pass the stage check of spec 001 (its
-  FR-044). This spec doesn't decide at which stages sealing is allowed.
+- **Carry forward, not rerun.** The seal carries a staged check forward and never reruns it (FR-056):
+  - the check is bound by digest to the exact bytes the version seals, and the seal verifies its other inputs
+    against the snapshot. A rerun on the same bytes and code would give the same result and cost only time;
+  - checks take seconds to minutes (FEA, sweeps), and the seal is a stage-checked step that the user waits
+    on;
+  - running checks belongs to the check tools and check orchestration, which run at any stage. A seal that
+    ran checks would duplicate them;
+  - a check the seal can't carry is missing from the version, so the evidence assessment reports it as not
+    assessed, never as pass (RULE-34).
+
+  A carried check keeps the checker code it ran with, and its provenance stamp names that code. Whether a
+  changed checker makes it stale is the evidence assessment's call (spec 007).
+- **Staged builds between seals.** Every completed staged build stays until the next seal. A project seals
+  often enough that this costs disk only. The objects are shared, so most of that cost is text.
+- **A seal is checked against the stage.** `version.seal` has class `seal`. Spec 011's policy step applies
+  spec 001's stage check to it (its FR-044). This spec doesn't decide at which stages sealing is allowed.
+- **The main line.** Setup records the current branch as the main line. Renaming or deleting that branch
+  makes every seal refuse until setup records a branch again.
+- **The state folder of a moved project.** With `BENCHHAND_STATE_DIR` set, a project that moves gets a new
+  subfolder, because its path hash changes. The old subfolder is orphaned, which costs time only.
+- **The storage choice.** Changing the setting changes the managed files at the next seal. It doesn't rewrite
+  git history.
 - **STEP headers.** Until Phase 4 fixes the STEP `FILE_NAME` timestamp in kernel export, a rebuilt STEP is a
   new object. Verification compares sealed bytes, so it is unaffected.
 - **Measurements.** The storage study measured on one Apple M4 Pro with APFS. STEP byte equality across
@@ -490,13 +634,20 @@ Other specs own these, and this spec depends on them:
 - **Spec 001, flow engine and gate policy**: the frozen marker, the freeze approval (its FR-047 and FR-048)
   and the stage check of seal and release tools. This spec supplies the sealed version, the comparison with
   the freeze and the presence check of FR-037.
-- **Spec 004, jobs**: the job id that names a staging folder and the job's process identity that FR-022
-  judges. Also the content of the `jobs` table, idempotency keys, the `interrupted` answer and where a
-  finished job's result is kept. This spec supplies the database file, `logs/` and the staging folders.
+- **Spec 004, jobs**: the job id that names a staging folder, and the removal of stale staging folders when
+  the job service starts (its FR-033 to FR-038). That removal MUST spare a staged build marked complete
+  (FR-022), whose job has ended by design. Also the shape of the `jobs` table, idempotency keys, the
+  `interrupted` answer and the result file that the journal names (its FR-032). This spec supplies the
+  database file, its location override, its WAL mode, its schema versioning, its delete-and-rebuild rule,
+  `logs/` and the staging folders (spec 004, FR-010).
+- **Spec 011, tool contract and middleware**: the tool descriptors of FR-050, and the chain's validation,
+  policy, audit, provenance, cache and telemetry steps. This spec supplies `logs/`, where the audit lives,
+  and keeps it out of git and out of the state database.
 - **Spec 005, record model extensions**: a part's `rev` field and any other record field that the layout
   names.
-- **Spec 007, record validation and evidence**: the evidence assessment and the validation findings. This spec
-  supplies the sealed paths that the reader accepts (FR-012) and the collision finding (FR-024).
+- **Spec 007, record validation and evidence**: the evidence assessment and the validation findings, how the
+  ledger cites a carried check (FR-057), and whether a gate before the seal reads staged check results. This
+  spec supplies the sealed paths that the reader accepts (FR-012) and the collision finding (FR-024).
 
 Out of scope:
 
@@ -533,6 +684,6 @@ On `main` at `bb817137`:
   migration out, and a lock file under `hw/` names the backup to resume or undo
   (`packages/benchhand-core/src/benchhand_core/record/migrate/recovery.py:14-18`).
 - **Flag.** `record-migration` is off by default (`packages/benchhand/src/benchhand/flags.yaml:11`).
-- **Not built.** The `design/` rename, version snapshots and seal, `.benchhand/sealed/`, the object store, the
-  managed files, the state database, the leases, the staging collection, the main-line check and the
-  collision finding.
+- **Not built.** The `design/` rename, staged builds, `version.seal`, `.benchhand/sealed/`, the object store,
+  the managed files, the state database, the leases, the staging collection, the main-line check and the
+  collision finding. The catalogue has no `version.seal` entry yet.
