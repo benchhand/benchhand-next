@@ -62,7 +62,7 @@ Source: `contracts/cel/bundle.tsp`, namespace `Cel.Bundle`, root `RulesBundle`. 
 | `RulesBundle` | `profile_sha256`, `checker` (a `Cel.Profile.Checker`), `rule_list`, `output` and an optional `explanation` | sealed. Its identity is `profile_sha256`, `checker` and each payload's `sha256` | FR-012, FR-020 |
 | `CompiledRuleList` | `file` (the list's file name in the bundle's folder), `source_sha256` (over the list's exact bytes), `scope` (a `Cel.Scope.ScopeName`), `kind` (one of the four kinds of `flow/rules`) and `output_type` (`string` or `list(string)`) | `output_type` is the kind's slot type | FR-012, FR-018 |
 | `CompiledExpression` | `payload`, base64 bytes of a `google.protobuf.Any` holding a `cel.expr.CheckedExpr`; `sha256`, over the decoded bytes | `explanation` is present exactly when every choice of the list has one, and its checked type is `string` | FR-012, FR-019, FR-029 |
-| `RuleListCompile` | `file`, the list compiled; `reason`, one of `missing`, `profile_changed`, `checker_changed`, `source_changed`, `payload_mismatch` and `requested`; `bundle`, the file written | one per compile: the host's during a load, or one that `benchhand rules compile` asked for (`requested`) | FR-040, SC-010; spec 009, FR-056 |
+| `RuleListCompile` | `file`, the list compiled; `reason`, one of `missing`, `profile_changed`, `checker_changed`, `source_changed`, `payload_mismatch` and `requested`; `bundle`, the file written; `sha256`, over the bundle's bytes | one per compile: the host's during a load, or one that `benchhand rules compile` asked for (`requested`) | FR-040, SC-010; spec 009, FR-056 |
 
 **How the host judges a bundle** (FR-024, research R12):
 
@@ -109,7 +109,7 @@ file, and the line and column where they apply (SC-009).
 | `cel.presence.unguarded` and `cel.presence.has_on_required` | the two refusals of the presence lint | FR-031 |
 | `cel.policy.excluded_feature`, `cel.policy.slot_type` and `cel.policy.explanation` | the compile tool's profile refusals | FR-017 to FR-019 |
 | `cel.bundle.missing`, `cel.bundle.stale` and `cel.bundle.payload_mismatch` | a bundle refused at load; the action names `benchhand rules compile` | FR-024 |
-| `cel.compile.tool_missing` and `cel.compile.tool_not_of_record` | the host can't run the pinned tool | FR-040 |
+| `infra.celcheck.missing` and `infra.celcheck.version` | the pinned tool isn't installed, or its version isn't a checker of record; the codes are spec 009's (its research R9) | FR-040; spec 009, FR-045 |
 | `cel.compile.failed` | a project list that doesn't compile | FR-040 |
 | `cel.activation.invalid` | an activation that its schema refuses | FR-027 |
 | `cel.eval.unknown` | an evaluation that failed; coverage UNKNOWN | FR-028 |

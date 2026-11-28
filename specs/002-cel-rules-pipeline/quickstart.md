@@ -81,8 +81,8 @@ Expected:
   (SC-003, FR-039).
 - For a synthetic project folder: a list with no bundle, and one with each kind of stale or corrupt bundle, loads
   after one compile. The report holds one `RuleListCompile` with its reason for each (SC-010).
-- With `BENCHHAND_CELCHECK` pointing at a missing file, the project list stops the load with
-  `cel.compile.tool_missing`, and a list whose bundle verifies still loads.
+- With the binary's path given as a file that doesn't exist, the project list stops the load with
+  `infra.celcheck.missing`, and a list whose bundle verifies still loads.
 
 ## 7. A rule that can't decide never passes (B3, B6)
 

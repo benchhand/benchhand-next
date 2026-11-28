@@ -194,10 +194,14 @@ decision that rests on a probe made for this plan says so, with the command's re
   - CI runs the same binary through `just cel-bundles`, which compiles benchhand's lists, and
     `just cel-bundles-check`, which runs `verify` on each and fails on a stale one. Spec 009's `rules compile`
     calls `compile_rule_list`.
-- **Stub**: in Phase 2 the binary is the one `just cel-tool` builds from `tools/celcheck/`, found through
-  `BENCHHAND_CELCHECK` or the repository's build path. A missing binary gives the finding `cel.compile.tool_missing`
-  and stops the load (FR-040). **Swap**: distribution (list item 42) ships the `benchhand-celcheck` wheel, and the
-  locator takes the wheel's binary first.
+- **Lookup and codes** (spec 009's research R9, ledger item 009-M9): `benchhand_core.cel.compile.find_celcheck()`
+  looks for the `benchhand-celcheck` wheel's binary first, then the binary that `just cel-tool` builds from
+  `tools/celcheck/` in a repository checkout. A missing binary gives `infra.celcheck.missing`, and one whose
+  `version` isn't a checker of record gives `infra.celcheck.version`. Either stops the load of a project list
+  that needs compiling (FR-040), and spec 009's command exits 2 on them. Tests pass the binary's path to
+  `compile_rule_list` instead of searching.
+- **Stub**: in Phase 2 no wheel exists, so the search finds the repository build. **Swap**: none in this spec.
+  Distribution (list item 42) ships the wheel, and the same search then finds it first.
 
 ## R12. Judging a bundle, by origin
 
@@ -221,8 +225,9 @@ decision that rests on a probe made for this plan says so, with the command's re
   rule isn't evaluated (FR-027). Spec 001 validates each record it reads (its FR-007) before it builds the
   activation from them.
 - **Rationale**: what enters a rule is the activation, a `Flow.Activation` instance built by spec 001 (its research
-  R2). Validating it catches a forbidden `null` and a builder fault. Validating the records is spec 001's. The
-  validator is the Phase 1 one in `benchhand-contracts`, not spec 007's validate rules (M8).
+  R2). Validating it catches a forbidden `null` and a builder fault. Validating the records is spec 001's, and the
+  record store already does it on each read (`record/store.py`, `read_record`). The validator is the Phase 1 one in
+  `benchhand-contracts`, not spec 007's validate rules (M8).
 
 ## R14. Results that can't decide
 
