@@ -32,6 +32,16 @@ What exists:
 
 What does not exist: the state database, the `jobs` table, idempotency keys, the `interrupted` answer, checkpoints, the collection of stale staging folders, the `jobs.*` MCP tools and a `jobs.cancel` tool.
 
+## Clarifications
+
+### Session 2026-11-28
+
+- Q: Does `jobs.cancel` exist as an MCP tool next to `jobs.start`, `jobs.status` and `jobs.result`? → A: Yes, and this spec specifies it (FR-047). Spec 011 describes it as a descriptor.
+- Q: After a restart, where is a finished job's result kept and fetched? → A: It stays the file the job wrote, and the journal holds its path. When the file is gone, the answer names the re-run call (FR-032).
+- Q: What does a key do when its job ended `failed`, `cancelled` or `interrupted`? → A: The same key with the same inputs starts a fresh run. Only a running or succeeded job replays (FR-021, FR-028).
+- Q: Is the checkpoint interface built in this spec, with the `facts` table coming later? → A: Yes. This spec specifies and tests checkpoints against a stand-in store, and the fact cache stores them in Phase 4 (FR-039 to FR-042).
+- Q: Who removes stale staging folders, and how are they named? → A: The job service removes them when it starts. The version store names its staging folders by job id (FR-033, FR-038).
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - A job leaves a journal entry, and no per-job files (Priority: P1)
@@ -99,6 +109,7 @@ The agent's tool call times out or the client disconnects while the server still
 1. **Given** a job started by a call that was dropped, **When** `status` is asked by id, **Then** the job is reported.
 2. **Given** a job that succeeded while no client was connected, **When** a new connection asks for the result, **Then** it gets the result.
 3. **Given** the server ends, **When** the session closes, **Then** no job process survives.
+4. **Given** a running job, **When** `jobs.cancel` is called by its id, **Then** the job ends with status `cancelled`, and a second call returns the same status.
 
 ---
 
@@ -185,7 +196,7 @@ A sweep or a solver run records each finished pair, sample or case. After an int
 - **FR-023**: The journal MUST enforce that a key is unique, so that two concurrent starts with the same key start one job (ADR-0023 §5, UNIQUE constraint).
 - **FR-024**: A start that fails to launch its program MUST leave no journal entry, and MUST leave its key free (built behaviour, `test_a_program_that_cannot_start_leaves_no_record`).
 - **FR-025**: A keyed start MUST be refused when the journal is unavailable, with a reason that says why. An unkeyed start MUST still run (assumption A-5).
-- **FR-026**: A malformed key MUST give a named finding that says which rule it broke (Constitution V, RULE-08).
+- **FR-026**: The job contract MUST define the accepted form of an idempotency key. A key outside that form MUST be refused with a named finding that says which rule it broke (Constitution V, RULE-08). Spec 011 runs the input check.
 - **FR-027**: A key that has no entry in the journal, whether it was pruned or its database was deleted, MUST start a new job. This costs a duplicate run at most, never a wrong result (ADR-0023 §5).
 - **FR-028**: A start with a key whose job ended `failed`, `cancelled` or `interrupted`, and the same inputs digest, MUST start a fresh run under that key, so that the `interrupted` re-run call, which carries the key, works (assumption A-3).
 
@@ -194,7 +205,7 @@ A sweep or a solver run records each finished pair, sample or case. After an int
 - **FR-029**: A job MUST keep running when its starting call is dropped or its client disconnects while the server runs (ADR-0018, edit-loop gain 5 item 2 and Q2).
 - **FR-030**: A new connection MUST fetch that job's status and result by job id (edit-loop gain 5 measurement).
 - **FR-031**: A job MUST NOT outlive the server. When the server ends, every job's process group MUST end (ADR-0004, edit-loop Q2, built behaviour).
-- **FR-032**: After a restart, a job that finished before it MUST answer its recorded final status. It MUST return its result only while the result file still exists, and otherwise MUST name the re-run call (assumption A-6).
+- **FR-032**: After a restart, a job that finished before it MUST answer its recorded final status. The journal MUST hold the path of the result file that the job wrote. The service MUST return the result while that file exists, and otherwise MUST name the re-run call (owner decision, clarify 2026-11-28).
 
 **Staging folders**
 
@@ -203,11 +214,11 @@ A sweep or a solver run records each finished pair, sample or case. After an int
 - **FR-035**: It MUST keep the staging folder of a job that runs, and any folder it can't judge, and MUST name the second kind in its start report (IR-202 acceptance, built `Recovery` behaviour).
 - **FR-036**: The removal MUST touch only staging folders and MUST leave every sealed version unchanged (IR-202 acceptance).
 - **FR-037**: After the removal, the store's garbage collection MUST NOT be blocked by a leftover staging folder (bead bhn-l9w acceptance).
-- **FR-038**: The job service MUST state how a staging folder is named and how its job is told. The version store (the `version-snapshots` spec) can then name its staging folders by job id without a second rule (edit-loop gain 5 item 1).
+- **FR-038**: The version store MUST name its staging folders by job id. The job service MUST state how a staging folder is named and how its job is told, so that the version store (the `version-snapshots` spec) and the service use one rule (owner decision, clarify 2026-11-28; edit-loop gain 5 item 1).
 
 **Checkpoints**
 
-- **FR-039**: A long job MUST be able to record each finished unit (a pair, a sample or a case) as a checkpoint, and a re-run of the same inputs MUST skip the recorded units (ADR-0023 §5 and §7).
+- **FR-039**: A long job MUST be able to record each finished unit (a pair, a sample or a case) as a checkpoint, and a re-run of the same inputs MUST skip the recorded units. This spec MUST specify and test the checkpoint interface against a stand-in store. The fact cache stores checkpoints in `facts` in Phase 4 (ADR-0023 §5 and §7, owner decision, clarify 2026-11-28).
 - **FR-040**: A checkpoint MUST be valid only for the same inputs digest and the same producing code. A mismatch MUST mean the unit runs again (ADR-0023 §5, the `facts` key rule).
 - **FR-041**: A checkpoint MUST be derivable. A missing or deleted checkpoint MUST cost time and MUST NOT change the result (Constitution VI).
 - **FR-042**: A re-run MUST report how many units it resumed (Constitution V).
@@ -224,7 +235,8 @@ A sweep or a solver run records each finished pair, sample or case. After an int
   - the identity rules.
 
   The existing tests MUST pass, ported to the journal where they read the per-job files (Constitution VIII, Current state).
-- **FR-046**: The service operations behind `jobs.start`, `jobs.status`, `jobs.result` and `jobs.cancel` MUST return everything those tools need to answer: the handle, the refusal reason and the re-run call. The MCP tools and their envelope wiring belong to the MCP server spec (dependency).
+- **FR-046**: The service operations behind `jobs.start`, `jobs.status`, `jobs.result` and `jobs.cancel` MUST return everything those tools need to answer: the handle, the refusal reason and the re-run call. The tool descriptors, and the validation, policy, audit, provenance, cache and telemetry steps around each call, belong to spec 011 (`011-tool-contract-middleware`). The envelope wiring belongs to the MCP server spec. This spec specifies what each job tool does, and nothing about how a call is checked or recorded.
+- **FR-047**: `jobs.cancel` MUST exist as a tool. Its service operation MUST stop a running job (TERM to its group, the grace period, then KILL), MUST answer the job's handle with status `cancelled`, and MUST leave a job that already ended with its recorded status. It MUST be refused with a reason when another live server owns the job, and MUST give an unknown-job answer for an unknown id (owner decision, clarify 2026-11-28; built `cancel`).
 
 ### Key Entities
 
@@ -255,16 +267,17 @@ A sweep or a solver run records each finished pair, sample or case. After an int
 
 ## Assumptions
 
-- **A-1**: This spec covers the job service and its journal. It doesn't build the `jobs.*` MCP tools, the envelope that carries `pending` and `refused`, the `facts` table, the version store or the state database file. Those belong to the MCP server spec, the fact-cache spec, the `version-snapshots` spec and spec 003.
+- **A-1**: This spec covers the job service, its journal and the behaviour of the `jobs.*` tools. It doesn't build the tool descriptors and the middleware chain (spec 011), the envelope that carries `pending` and `refused`, the `facts` table, the version store or the state database file. Those belong to spec 011, the MCP server spec, the fact-cache spec, the `version-snapshots` spec and spec 003.
 - **A-2**: Scoped run claims, the stray-run report (`jobs.strays`) and the leases table (`run-leases`) are out of scope. The catalogue leaves the first two to Phase 4, and the run guard is a separate capability. How a provider request becomes a job (`provider-job`) is also out of scope.
-- **A-3**: A key whose job ended without success (`failed`, `cancelled` or `interrupted`) starts a fresh run when it is sent again with the same inputs. Only a job that runs, or one that succeeded, replays. This keeps the re-run call useful. The clarify step asks the owner to confirm it.
+- **A-3**: A key whose job ended without success (`failed`, `cancelled` or `interrupted`) starts a fresh run when it is sent again with the same inputs. Only a job that runs, or one that succeeded, replays. This keeps the re-run call useful. The owner confirmed it on 2026-11-28.
 - **A-4**: Finished journal entries are pruned after 30 days. The age limit is a setting, and the number is an estimate.
 - **A-5**: A keyed start refuses when the journal is unavailable, because replay is the point of a key. An unkeyed start works without the journal.
-- **A-6**: A finished job's result stays in a file that the job wrote, and the journal holds only its path. After a restart the result is served while the file exists. The clarify step asks the owner where a finished result is kept (ADR-0023 leaves this open).
+- **A-6**: A finished job's result stays in a file that the job wrote, and the journal holds only its path. After a restart the result is served while the file exists. (ADR-0023 left this open; the owner decided it on 2026-11-28).
 - **A-7**: Job progress stays in memory. The journal doesn't record each progress report.
 - **A-8**: The `interrupted` answer needs no signal to any process. The supervisor already ends a job's group when its owner ends, so an unfinished entry with a gone owner has no live process.
 - **A-9**: The key is optional on `jobs.start`. Without one, nothing replays and the journal still records the job.
-- **A-10**: The checkpoint interface is part of this spec, and the `facts` table that stores checkpoints arrives with the fact cache in Phase 4 (ADR-0023, Consequences). Until then, the interface is tested against a stand-in store. The clarify step asks the owner to confirm this boundary.
+- **A-10**: The checkpoint interface is part of this spec, and the `facts` table that stores checkpoints arrives with the fact cache in Phase 4 (ADR-0023, Consequences). Until then, the interface is tested against a stand-in store. The owner confirmed this boundary on 2026-11-28.
 - **A-11**: Nothing needs a migration from the old per-job files. Jobs end with the session, so no file from an earlier run describes a job that can still run.
 - **A-12**: The platform stays POSIX only. A Windows host gets the same `Unsupported` answer as now.
 - **A-13**: This spec lands in Phase 2 with the state database. The tool parameter for the key arrives in Phase 3 with the `jobs.*` tools (edit-loop gain 5, phase).
+- **A-14**: This spec depends on spec 011 (`011-tool-contract-middleware`) for the descriptors of `jobs.start`, `jobs.status`, `jobs.result` and `jobs.cancel`, and for the middleware chain. It also depends on spec 003 for the state database file.
