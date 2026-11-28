@@ -47,11 +47,14 @@ SPDX-License-Identifier: MPL-2.0
   skill. It names no package, module, file layout or library.
 - Audience: the project owner, who reads the domain terms (envelope, finding, gate, stage). The Key Entities
   section defines each one.
-- Clarification markers: none. The open choices are recorded as assumptions and go to `/speckit.clarify`:
+- Clarification markers: none. The clarify session of 2026-11-28 answered five questions, recorded under
+  Clarifications in the spec:
   - the split with spec 001;
   - `warm` without a provider;
   - bounded results;
   - the value and limit in findings;
   - the meaning of `unit`.
+
+  The checklist ran again after the answers were applied, and every item still passes.
 - Scope: the intro's Boundary list and the Assumptions section name the specs this one depends on and what is
   out of scope.

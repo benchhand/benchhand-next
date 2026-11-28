@@ -13,8 +13,8 @@ SPDX-License-Identifier: MPL-2.0
 **Status**: Draft
 
 **Input**: User description: "Platform spec 17 of the owner's list, Result envelope and guidance. It covers the
-`result-envelope` and `guide-service` capabilities, the `flow.guide` tool, the guide content, the server
-instructions text and the bootstrap skill."
+`result-envelope`, `bounded-results` and `guide-service` capabilities, the `flow.guide` tool, the guide content,
+the server instructions text and the bootstrap skill."
 
 Every benchhand tool returns one result envelope, and the agent reads it to decide what to do next. The server
 also reports where the project is in the process. `flow.guide` returns the stage, its steps and the next action,
@@ -32,24 +32,32 @@ Actors:
 Boundary:
 
 - **This spec owns:**
-  - the envelope's shape;
-  - the finding shape and the order rule for every tool;
+  - the envelope's shape and the envelope builder, with the status rules;
+  - the finding shape, the order rule for every tool, and the first-actionable rule;
+  - the finding for malformed input, such as a YAML error;
+  - bounded results: the cut, the estimate, the retrieve handle and its lifetime;
   - the next actions an envelope needs for its status;
   - the guidance text and `flow.guide`;
   - the stage guide content;
   - the text of the server instructions, the bootstrap skill and the agent profile bodies.
-- **Spec 001 (flow engine and gate policy) owns:**
-  - the status rules, FR-037;
-  - the next actions derived from the gate state, FR-038 to FR-040 and bead `bhn-pfx`;
-  - the first-actionable-finding rule as the engine applies it, FR-041;
-  - the YAML-error finding, FR-042;
-  - the transition call, FR-008 to FR-010.
-
-  This spec refers to those FRs and doesn't restate them.
+- **Spec 001 (flow engine and gate policy) owns** the next actions it derives from the gate state (its FR-038 to
+  FR-040, bead `bhn-pfx`) and the transition call. Its FR-037, FR-041 and FR-042 move to this spec (owner,
+  2026-11-28).
 - **The MCP server spec, list item 24, owns** transport, tool registration, and how the instructions and the
   envelope reach the host.
-- **Spec 011 (tool contract and middleware) owns** every tool's descriptor, `flow.guide`'s included, and the
-  middleware chain: input validation, audit and the stage check. This spec owns what `flow.guide` returns.
+- **Spec 011 (tool contract and middleware) owns** every tool's descriptor, `flow.guide`'s and the retrieve
+  call's included, and the middleware chain: input validation, audit and the stage check. This spec owns what
+  those tools return.
+
+## Clarifications
+
+### Session 2026-11-28
+
+- Q: Who owns the envelope builder, spec 001 or spec 008? → A: Spec 008 owns the envelope builder and the finding order. Spec 001 keeps only the next actions it derives from the gate state. Bead `bhn-9l9` moves here at the tasks step.
+- Q: What `warm` does a result report when no provider ran, or when several did? → A: `true`, with the reason "no provider ran", when no provider ran. `false` if any provider started cold, naming it.
+- Q: Does this spec take on bounded results? → A: Yes. A result can be cut short, with `truncated`, an estimate of what was left out and a handle to fetch the rest. The spec states how the handle is fetched and how long it stays valid, tied to the session as jobs are. What a truncated result leaves out never counts as pass (RULE-05). IR-204 maps here.
+- Q: Should a finding carry the measured value and the limit as structured fields? → A: Yes, as quantities once spec 005 defines a quantity type: a value plus a unit from a fixed list. The message text stays as well. Bead `bhn-yft` maps here. The owner has yet to confirm that spec 005 owns the type.
+- Q: What does `unit` in `flow.guide(role, unit)` mean? → A: One item of the record, such as a part number or a concept variant. The guide narrows its gates, findings and next action to that item.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -64,15 +72,16 @@ overlap volume for an interference, the subject, the measured value and the limi
 (IR-200, edit-loop design note, gain 4).
 
 **Independent Test**: Build envelopes from a synthetic interference result, a build error with a file and line,
-a form check that exceeds a limit, and a result with information, warning and error findings mixed. Check the
-order and the first finding's subject, location and values.
+a form check that exceeds a limit, a YAML error, and a result with information, warning and error findings
+mixed. Check the order and the first finding's subject, location and values.
 
 **Acceptance Scenarios**:
 
-1. **Given** a result with an information finding, a warning and an error, in that order, **When** the envelope is built, **Then** the error comes first, then the warning, then the information finding.
+1. **Given** a result with an information finding, a warning and an error, in that order, **When** the envelope is built, **Then** the error comes first, then the warning, then the information finding. The guidance names the error's subject and `path:line`.
 2. **Given** an undeclared overlap between two parts, **When** the check result is built, **Then** the first finding's subject is the first part number. Its message names both part numbers and the overlap volume in mm³.
 3. **Given** a build that fails at a line of a part's model file, **When** the result is built, **Then** the first finding has the part number as its subject. Its path is the model file and its line is the 1-based failing line.
-4. **Given** a wall thinner than its guideline, **When** the result is built, **Then** the finding names the part, the measured thickness and the limit.
+4. **Given** a wall thinner than its guideline, **When** the result is built, **Then** the finding's message names the part, the measured thickness and the limit. Once spec 005 defines the quantity type, the finding also carries both as quantities.
+5. **Given** a YAML error in a record, **When** it is read, **Then** the result has status `error` and a finding with the file, the line and the offending value.
 
 ---
 
@@ -90,8 +99,8 @@ Check `warm`, the verdict and the findings against the contract.
 
 **Acceptance Scenarios**:
 
-1. **Given** a result from a provider that took the cold path, **When** the envelope is built, **Then** it carries `warm: false` with the reason.
-2. **Given** a tool whose work ran in no provider, **When** the envelope is built, **Then** it still carries `warm`.
+1. **Given** a result from a provider that took the cold path, **When** the envelope is built, **Then** it carries `warm: false` with a reason that names that provider.
+2. **Given** a tool whose work ran in no provider, **When** the envelope is built, **Then** it carries `warm: true` with the reason "no provider ran".
 3. **Given** a check whose parts are pass and not assessed, **When** the envelope is built, **Then** the verdict is `not_assessed`, never `pass`.
 4. **Given** a check with one unknown part and the rest passing, **When** the envelope is built, **Then** the verdict is `unknown`.
 5. **Given** a sweep that leaves out the joint pairs, **When** the envelope is built, **Then** a finding names the pairs it left out and why, and the verdict is not `pass`.
@@ -99,7 +108,29 @@ Check `warm`, the verdict and the findings against the contract.
 
 ---
 
-### User Story 3 - `flow.guide` tells the agent where it is and what to do next (Priority: P2)
+### User Story 3 - A large result is cut short, with a handle to the rest (Priority: P2)
+
+A result too large for the host comes back cut short. It says so, estimates what it left out, and hands the agent
+a call that fetches the rest. The part it shows still starts with the first actionable finding, and its verdict
+covers the whole result.
+
+**Why this priority**: Hosts cap tool output, and the prototype's assembly drawing printed about 24 KB of JSON
+instead of a short summary (IR-204; design plan §11).
+
+**Independent Test**: Build a check result with more findings than the bound allows, fetch the rest through the
+handle, and compare the parts with the whole result. Fetch with a handle from an ended session.
+
+**Acceptance Scenarios**:
+
+1. **Given** a check result whose findings exceed the bound, **When** the envelope is built, **Then** it sets `truncated`, shows the first error first, and estimates the findings it left out by severity. Its next actions list the retrieve call with the handle filled in.
+2. **Given** a handle, **When** the agent makes the retrieve call, **Then** it gets the next part of the result in its original order, with another handle if more remains.
+3. **Given** a failing result whose shown part leaves out some errors, **When** the envelope is built, **Then** the verdict is `fail`, and the estimate counts the errors left out.
+4. **Given** a handle from a session that has ended, **When** the agent makes the retrieve call, **Then** it is refused with a reason and a next action that runs the original call again.
+5. **Given** an assembly drawing with a large report, **When** the drawing tool returns, **Then** its result stays under the bound and lists the full report as an artifact.
+
+---
+
+### User Story 4 - `flow.guide` tells the agent where it is and what to do next (Priority: P2)
 
 At any point the agent calls `flow.guide`, with a role and a unit if it is a subagent. The guide returns the stage
 and its goal, the steps for that role, the tools that matter now and when to use them, the open gates and what
@@ -114,7 +145,7 @@ state.
 
 **Acceptance Scenarios**:
 
-1. **Given** a record at `parts`, **When** the part designer calls the guide for one part, **Then** it gets the part-unit steps, the tools relevant now and the next action for that part.
+1. **Given** a record at `parts`, **When** the part designer calls the guide for one part, **Then** it gets the part-unit steps, the tools relevant now, and that part's gates, findings and next action only.
 2. **Given** a role that has no fragment at the stage, **When** it calls the guide, **Then** it gets the lead's fragment.
 3. **Given** a record with an open human gate, **When** the lead calls the guide, **Then** the gate is listed with what it needs. The next action is the first one a transition result in that state lists.
 4. **Given** an approved profile with FEA and stack-up off, **When** the guide lists the tools relevant now, **Then** neither check is in the list or in the next action.
@@ -122,7 +153,7 @@ state.
 
 ---
 
-### User Story 4 - The guide content is reviewed and tested like code (Priority: P2)
+### User Story 5 - The guide content is reviewed and tested like code (Priority: P2)
 
 The stage guides are the main prose asset (ADR-0011). Each stage and role resolves to a fragment, every embedded
 example validates, and register entries that the prototype's prose got wrong have tests.
@@ -142,7 +173,7 @@ prose lint and the content cases from the register.
 
 ---
 
-### User Story 5 - A new session finds benchhand from one short text (Priority: P3)
+### User Story 6 - A new session finds benchhand from one short text (Priority: P3)
 
 The server instructions and the bootstrap skill say the same short thing: this project uses benchhand, call
 `flow.guide` first and whenever unsure, follow its next action, and ask the user at gates. Agent profiles keep
@@ -169,6 +200,10 @@ check their length and message. Check that the guide gives a when-to-use note fo
 - Two errors from different producers: they keep the producers' order after the order rule is applied.
 - A finding line of 0 or below: the contract refuses it.
 - A check ran in several providers, one warm and one cold: `warm` is false and the reason names the cold provider.
+- A result just under the bound: it is not cut, and it carries no handle.
+- The retrieve call's own part is over the bound: it is cut again, with a handle to the next part.
+- A handle that names no saved result: the retrieve call is refused with a reason.
+- A client disconnects and reconnects while the server runs: its handles still work.
 - `flow.guide` with a role that is not an agent profile the flow knows: refused with a reason, and a next action that calls the guide as the lead.
 - `flow.guide` with a unit the record doesn't have: refused with a reason that names the unit, and a next action that calls the guide without it.
 - A guide fragment names an anchor that the file doesn't have: the guide test fails.
@@ -181,21 +216,21 @@ check their length and message. Check that the guide gives a when-to-use note fo
 
 **The envelope**
 
-- **FR-001**: The envelope contract MUST stay the one source of the result shape. Each change to it MUST follow the contract versioning rules, with a version bump and a migration note. The status rules are spec 001 FR-037. (Source: ADR-0017; constitution II; `docs/contract/versioning.md`.)
+- **FR-001**: The envelope contract MUST stay the one source of the result shape. Each change to it MUST follow the contract versioning rules, with a version bump and a migration note. (Source: ADR-0017; constitution II; `docs/contract/versioning.md`.)
 - **FR-002**: Every tool result MUST carry `warm` at the envelope's top level: whether the work ran on a warm path, with a reason that is required when it did not. (Source: owner, 2026-11-27, edit-loop design note Q5 and gain 2.)
-- **FR-003**: A result whose work ran in no provider MUST still carry `warm`, as `true` with the reason that no provider ran. A result whose work ran in several providers MUST report `false` when any of them ran cold, with a reason that names that provider. (Source: edit-loop design note, gain 2, "A tool whose work ran in no provider still carries it"; the values are an assumption, see Assumptions.)
+- **FR-003**: A result whose work ran in no provider MUST carry `warm: true` with the reason "no provider ran". A result MUST carry `warm: false` if any provider it used started cold, with a reason that names that provider. (Source: owner, 2026-11-28, clarify; edit-loop design note, gain 2.)
 - **FR-004**: The verdict MUST be able to say `not_assessed`, and MUST NOT be stronger than the result's weakest assessed part, in the order fail, unknown, not_assessed, pass. A result of passes and not-assessed parts MUST give `not_assessed`. Spec 001 FR-021 applies the same order at the gate. (Source: RULE-34; IR-078; constitution V.)
 - **FR-005**: Some results leave out items they were asked to cover, such as pairs of a sweep or checks of a run. Such a result MUST carry a finding that names what it left out and why, and its verdict MUST NOT be `pass`. (Source: IR-078; RULE-05.)
 - **FR-006**: A `pending` result MUST list the job follow-up call, `jobs.status` or `jobs.result`, among its next actions, with the job id filled in and `needs_user` false. (Source: `docs/contract/envelope.md`, "Long calls"; ADR-0018.)
 
 **Findings**
 
-- **FR-007**: The finding contract MUST carry the optional 1-based `line` that spec 001 FR-041 needs. (Source: edit-loop design note, gain 4; bead `bhn-4vc`; IR-085.)
-- **FR-008**: Every tool MUST order its findings by severity: errors first, then warnings, then information findings. Within a severity the producer's order stays. The first finding is then the first actionable one, as constitution V and spec 001 FR-041 require. (Source: owner, 2026-11-28; edit-loop design note, gain 4; the prototype's `emit.py` `blocking_of`.)
+- **FR-007**: The finding contract MUST carry the optional 1-based `line` that FR-036 needs. (Source: edit-loop design note, gain 4; bead `bhn-4vc`; IR-085.)
+- **FR-008**: Every tool MUST order its findings by severity: errors first, then warnings, then information findings. Within a severity the producer's order stays. The first finding is then the first actionable one, as constitution V and FR-036 require. (Source: owner, 2026-11-28; edit-loop design note, gain 4; the prototype's `emit.py` `blocking_of`.)
 - **FR-009**: The envelope's reference documentation MUST state the order rule of FR-008. (Source: edit-loop design note, gain 4.)
 - **FR-010**: An interference finding MUST set its subject to the first part number, and its message MUST name both part numbers and the overlap volume in mm³. (Source: edit-loop design note, gain 4; IR-200.)
 - **FR-011**: A build-error finding MUST set its subject to the part number, its path to the model file and its line to the failing line, when the kernel reports them. (Source: IR-200; edit-loop design note, gain 4.)
-- **FR-012**: A finding about a measured quantity MUST name its subject, the measured value with its unit and the limit it was judged against, in its message. (Source: bead `bhn-yft`; prototype bead `benchhand-u9o7`.)
+- **FR-012**: A finding about a measured quantity MUST name its subject, the measured value with its unit and the limit it was judged against, in its message. Once spec 005 defines the quantity type, the finding contract MUST also be able to carry the measured value and the limit as quantities. A finding that carries them MUST still name both in its message. (Source: owner, 2026-11-28, clarify; bead `bhn-yft`; prototype bead `benchhand-u9o7`.)
 
 **Guidance text in results**
 
@@ -212,7 +247,7 @@ check their length and message. Check that the guide gives a when-to-use note fo
 
   (Source: ADR-0011; design plan §9.)
 - **FR-015**: A role with no fragment at the current stage MUST get the lead's fragment. A role that the flow doesn't name MUST be refused, with a reason and a next action that calls the guide as the lead. (Source: `docs/contract/flow.md`, `FlowGuides`; `docs/contract/envelope.md`, the `refused` status.)
-- **FR-016**: A unit MUST name one item of work the record holds, such as a part number or a concept variant. The guide MUST then return that item's open gates, findings and next action. A unit that the record doesn't hold MUST be refused, with a reason that names it and a next action that calls the guide without it. (Source: design plan §9, `flow.guide(role?, unit?)`; the fixture flow's unit anchors; the meaning is an assumption, see Assumptions.)
+- **FR-016**: A unit MUST name one item of the record, such as a part number or a concept variant. The guide MUST then narrow its open gates, findings and next action to that item. A unit that the record doesn't hold MUST be refused, with a reason that names it and a next action that calls the guide without it. (Source: owner, 2026-11-28, clarify; design plan §9, `flow.guide(role?, unit?)`.)
 - **FR-017**: The guide's open gates and next action MUST come from the flow engine's state and next actions, the same ones a transition result in that state would carry (spec 001 FR-038 to FR-040). The guide MUST NOT derive them a second way. (Source: ADR-0011; design plan §9.)
 - **FR-018**: The tools relevant now MUST leave out any check that the approved profile or the policy turns off. The checks listed MUST come from the flow's checks-by-iteration rule list, not from the guide prose. (Source: IR-166; ADR-0014.)
 - **FR-019**: `flow.guide` MUST NOT write the record or move the stage, and it MUST return synchronously within the host's call budget. Its descriptor, with its access class and input schema, is spec 011's. (Source: capability catalogue, `flow.guide` `access: read`, `envelope: sync`; constitution IV; ADR-0018; owner, 2026-11-28, spec 011 owns the tool descriptors.)
@@ -237,13 +272,32 @@ check their length and message. Check that the guide gives a when-to-use note fo
 - **FR-032**: Every tool the guide lists MUST carry the guide's note on when to use it. A tool's descriptor in spec 011 then needs to say only what the tool does and its preconditions. (Source: design plan §9; owner, 2026-11-28, spec 011 owns the tool descriptors.)
 - **FR-033**: Every guidance path MUST work on the baseline host, which has plain tool calls and text results only. No guidance may depend on prompts, resources or Apps reaching the model. (Source: ADR-0018; constitution I.)
 
+**The envelope builder**
+
+- **FR-034**: One envelope builder MUST make every tool's result. Each result MUST have status `ok`, `refused`, `pending` or `error`, with the parts each status requires. A verdict MUST be set only by a check, and only on an `ok` result. (Source: owner, 2026-11-28, clarify; spec 001 FR-037; ADR-0011; `docs/contract/envelope.md`.)
+- **FR-035**: Malformed input MUST give status `error` with findings, never a crash. A YAML error MUST be a finding with its file, its line and the offending value. (Source: owner, 2026-11-28, clarify; spec 001 FR-042; IR-085; RULE-08.)
+- **FR-036**: A result's first finding MUST be its first actionable one, and its guidance MUST name that finding with its subject and `path:line`. Examples are a build error's part number and file line, or a blocking pair and its overlap volume. (Source: owner, 2026-11-28, clarify; spec 001 FR-041; constitution V; edit-loop design note, gain 4.)
+
+**Bounded results**
+
+- **FR-037**: Every tool result MUST stay under one size bound, the same for every tool. A result over it MUST be cut short and set `truncated`. The cut MUST keep these parts whole: status, verdict, `warm`, reason, guidance, next actions and job. It MUST shorten only the findings and the payload. A result under the bound MUST NOT be cut. (Source: owner, 2026-11-28, clarify; capability `bounded-results`; IR-204; design plan §11, client output limits.)
+- **FR-038**: A truncated result MUST carry an estimate of what it left out: the number of findings left out at each severity, and the size of the payload left out. (Source: owner, 2026-11-28, clarify.)
+- **FR-039**: A truncated result MUST carry a retrieve handle. Its next actions MUST list the retrieve call with the handle filled in and `needs_user` false. The retrieve call MUST only read. It MUST return the next part of the saved result, in its original order, as an envelope under the same bound. When more remains, that envelope MUST be truncated again, with a handle to the next part. The retrieve call's descriptor is spec 011's. (Source: owner, 2026-11-28, clarify; ADR-0018, readable content through a tool.)
+- **FR-040**: A retrieve handle MUST stay valid until the session ends, as a job does (spec 004 FR-001). A client that disconnects while the server still runs MUST still be able to fetch with it. After the session ends, the retrieve call MUST be refused, with a reason and a next action that runs the original call again with its arguments. A handle that names no saved result MUST be refused with a reason. (Source: owner, 2026-11-28, clarify; edit-loop design note Q2.)
+- **FR-041**: The cut MUST NOT change the status or the verdict. Both MUST come from the whole result, never from the part shown, and a truncated result MUST NOT report pass for what it left out. The findings MUST be cut after FR-008 orders them, so the part shown starts with the first actionable finding. When the cut leaves out errors, the guidance MUST say how many. (Source: owner, 2026-11-28, clarify; RULE-05; constitution V.)
+- **FR-042**: When a tool writes its full report as a file, such as the assembly drawing's report, its result MUST list that file as an artifact by absolute path, in the part shown. (Source: IR-204; `docs/contract/envelope.md`, artifacts.)
+
 ### Key Entities
 
-- **Result envelope**: the one shape every tool returns: status, verdict, `warm`, findings, payload, artifacts, guidance, next actions and, for a pending result, the job.
+- **Result envelope**: the one shape every tool returns: status, verdict, `warm`, findings, payload, artifacts, guidance, next actions, the truncation parts and, for a pending result, the job.
 - **Warm report**: whether a result's work ran on a warm path, with the reason when it did not.
-- **Finding**: one problem with a stable code, a severity, a path, an optional pointer and line, a subject, a message and an action.
+- **Finding**: one problem with a stable code, a severity, a path, an optional pointer and line, a subject, a message and an action. Once spec 005 defines the quantity type, it can also carry the measured value and the limit as quantities.
+- **Quantity**: a value plus a unit from a fixed list, which spec 005 defines.
+- **Truncation**: the `truncated` mark, the estimate of what was left out, and the retrieve handle.
+- **Retrieve handle**: a session-scoped reference to a saved result, which the retrieve call reads one part at a time.
 - **Next action**: a tool call that makes sense next, with the arguments the server can fill, a reason and whether it needs the user. Spec 001 derives the flow's next actions.
 - **Guide**: what `flow.guide` returns for a stage, a role and a unit.
+- **Unit**: one item of the record, such as a part number or a concept variant, that narrows the guide.
 - **Guide fragment**: a Markdown file, or a heading inside one, that holds a stage's steps for one role.
 - **Bootstrap text**: the server instructions and the bootstrap skill, which carry one message.
 - **Agent profile body**: a subagent's role and its call to `flow.guide`.
@@ -262,41 +316,46 @@ check their length and message. Check that the guide gives a when-to-use note fo
 - **SC-008**: The first 512 characters of the server instructions hold the whole bootstrap message, and the bootstrap skill is at most 25 lines.
 - **SC-009**: Every example in the shipped guides validates, and the prose lint passes on every guide.
 - **SC-010**: On the chat-only profile, the golden end-to-end run reaches release with guidance from `flow.guide`, next actions, tool descriptions and the bootstrap text only.
-- **SC-011**: The acceptance tests of the register entries this spec closes pass: IR-078, IR-153, IR-171, IR-175, the guide part of IR-166, and the envelope part of IR-200.
+- **SC-011**: The acceptance tests of the register entries this spec closes pass: IR-078, IR-085 (its envelope part), IR-153, IR-171, IR-175, IR-204, the guide part of IR-166, and the envelope part of IR-200.
+- **SC-012**: 100% of tool results in the tests stay under the bound. For every truncated result, the retrieve calls return the rest in order, and the parts joined equal the whole result.
+- **SC-013**: 0 truncated results in the tests have a status or a verdict that differs from the whole result's.
 
 ## Assumptions
 
 - **Phases.**
-  - Phase 2 cuts the guides and builds the guide service.
-  - Phase 3 exposes `flow.guide`, adds the order rule and `Finding.line`, and writes the server instructions with the MCP server.
+  - Phase 2 cuts the guides and builds the guide service and the envelope builder.
+  - Phase 3 exposes `flow.guide` and the retrieve call, adds the order rule, `Finding.line` and bounded results, and writes the server instructions with the MCP server.
   - The `warm` field enters the contract with this spec. Real values come in Phase 4, with the resident kernel providers.
+  - The quantity fields on a finding come after spec 005 defines the quantity type.
   - The bootstrap skill and the agent profile bodies ship with the Phase 6 harness install.
-- **`warm` values without a provider.** The design note leaves the value for a no-provider result to bead `bhn-6t0`. FR-003's values are a default, made to keep `false` for a cold path the user could act on. The owner reviews them at clarify.
-- **The unit argument.** The plan names `unit` without defining it. FR-016 reads it as one item the record holds, after the fixture flow's anchors `#part-unit`, `#variant-unit` and `#sourcing-unit`.
+- **The bound.** The plan sets the bound's value. It sits below the smallest client output limit the design plan names, Claude Code's 25k-token default.
+- **The retrieve call's name.** The catalogue names no tool that fetches a saved result. Spec 011's descriptor gives the retrieve call its name.
 - **The guide with no project.** FR-020 follows from the bootstrap text, which tells the agent to call the guide before starting.
-- **Measured values in findings.** FR-012 puts the value and the limit in the message, as gain 4 does for the overlap volume. Structured fields would be a contract addition, which the owner reviews at clarify.
 - **Verdict values.** FR-004 adds `not_assessed` to the verdict. With only pass, fail and unknown, a result of passes and not-assessed parts would have to report `unknown`, and RULE-34 asks for `not_assessed`.
+- **The quantity type's owner.** Spec 005 owns it, pending the owner's confirmation. If another spec takes it, FR-012 depends on that spec instead.
 
 Other specs own these, and this spec depends on them:
 
 - **Spec 001, flow engine and gate policy**:
-  - the status rules (FR-037);
   - the next actions from the gate state (FR-038 to FR-040);
-  - the engine's first-actionable rule (FR-041) and the YAML-error finding (FR-042);
   - the transition call;
   - the evaluation of the checks-by-iteration rule list.
-- **Spec 004, jobs**: the job handle, `jobs.status`, `jobs.result` and the re-run call of an interrupted job (its FR-012).
+
+  Its FR-037, FR-041 and FR-042 move here as FR-034, FR-036 and FR-035.
+- **Spec 004, jobs**: the job handle, `jobs.status`, `jobs.result`, the session lifetime that FR-040 follows (its FR-001 and FR-029), the re-run call of an interrupted job (its FR-012), and idempotency keys on `jobs.start` (its FR-022).
+- **Spec 005, record model extensions**: the quantity type that FR-012 uses.
 - **Spec 007, record validation and evidence**: the findings the record service reports, with their file and line.
 - **The MCP server spec, list item 24**: transport, tool registration, the delivery of the server instructions, and how the envelope and its text reach the host.
-- **Spec 011, tool contract and middleware**: the descriptor of `flow.guide` and of every tool this spec names, and the middleware chain with its input validation, audit and stage check.
+- **Spec 011, tool contract and middleware**: the descriptors of `flow.guide`, the retrieve call and every tool this spec names, and the middleware chain with its input validation, audit and stage check.
 - **The resident kernel providers** (bead `bhn-6t0`): the `warm` values from a provider, and the kernel's error location that feeds FR-011 (bead `bhn-4vc`, its Phase 4 part).
+- **The drawings provider** (Phase 4): the assembly drawing that IR-204's test runs.
 - **The approvals spec** (bead `bhn-e8i`): the envelope example that still names `flow.record_provisional` changes to `flow.transition`.
 - **The interaction layer** (`interaction-chat-fallbacks`, design plan §11): which channel a gate uses. This spec writes only the chat baseline's guidance.
 - **Harness install, Phase 6**: writing the bootstrap skill and the generated agent profiles into each host.
 
 Out of scope:
 
-- The bounded envelope with `truncated`, an estimate and a retrieve handle, which waits on the blocking question `bounded-results`.
+- Idempotency keys on `model.build` and `jobs.start`, the other half of the `bounded-results` capability. Spec 004 owns the `jobs.start` keys.
 - SARIF export of findings (open question `sarif-export`).
 - The kernel's error-location contract (Phase 4).
 - The MCP prompts, the `guide://` resources and Skills over MCP as delivery mechanisms.
@@ -306,8 +365,8 @@ Out of scope:
 On `main` at `bb817137`:
 
 - **Contracts.**
-  - `envelope/envelope` is at 0.1.0, provisional. It has no `warm`, its verdict is `pass`, `fail` or `unknown`, and one example names the dropped `flow.record_provisional`.
-  - `common/finding` is at 1.0.0, with no `line`.
+  - `envelope/envelope` is at 0.1.0, provisional. It has no `warm` and no truncation parts, its verdict is `pass`, `fail` or `unknown`, and one example names the dropped `flow.record_provisional`.
+  - `common/finding` is at 1.0.0, with no `line` and no quantities.
   - `flow/flow` gives each stage a `FlowGuides` map with a required `lead` fragment and optional role fragments.
   - Their Python models and TypeScript types are generated.
 - **Docs.** `docs/contract/envelope.md` describes the parts and the long-call rule. It has no order rule.
@@ -317,18 +376,20 @@ On `main` at `bb817137`:
   - `result-envelope` is partial, Phase 2.
   - `guide-service` is planned, Phase 2.
   - `flow.guide` is planned, Phase 3, with its input and output not yet defined.
-  - `bounded-results` is proposed and deferred, with a blocking question.
-- **Not built.** The envelope builder, `flow.guide`, the guide files, the server instructions, the bootstrap skill and the agent profile bodies.
+  - `bounded-results` is proposed and deferred, with the blocking question `bounded-results`. The owner answered it on 2026-11-28 (Clarifications), and the catalogue doesn't record the answer yet.
+- **Not built.** The envelope builder, bounded results, `flow.guide`, the guide files, the server instructions, the bootstrap skill and the agent profile bodies.
 
 ## Existing beads
 
 | Bead | What it holds | FRs here | One task? |
 |---|---|---|---|
+| `bhn-9l9` | FE-3, the envelope builder | FR-034 to FR-036, FR-008 | Yes. It moves here at the tasks step. Its order test overlaps `bhn-4vc`, so one of the two owns the order rule. |
 | `bhn-4vc` | The first actionable finding: `Finding.line`, the order rule, the interference convention, and the kernel's error location | FR-007 to FR-011 | No. The envelope part fits one task. The kernel's error location is Phase 4 and belongs with the kernel providers. |
 | `bhn-9mh` | Port IR-200, delivered with `bhn-4vc` | FR-008, FR-010, FR-011 | Yes, it closes with the `bhn-4vc` tests. |
-| `bhn-yft` | The summary names subject, value and limit | FR-012 | Yes. |
+| `bhn-yft` | The summary names subject, value and limit | FR-012 | Yes for the message. The quantity fields wait on spec 005. |
+| `bhn-1et` | Port IR-204, the drawing under the envelope bound | FR-037, FR-042 | Yes, as a task blocked by the bounded-results task and the drawings provider. |
 | `bhn-6t0` | Resident kernels and `warm` in results | FR-002, FR-003 | No. The envelope field fits here. The providers belong with the resident kernel work. |
 | `bhn-pfx` | FE-10, next actions from the gate state | none (spec 001 FR-038 to FR-040) | Stays with spec 001. FR-006 and FR-017 depend on it. |
-| `bhn-9l9` | FE-3, the envelope in core | none (spec 001 FR-037, FR-041, FR-042) | Stays with spec 001. FR-007 to FR-009 overlap it. |
-| `bhn-1et` | Port IR-204, the drawing under the envelope bound | none | No. It waits on `bounded-results` and the drawings provider. |
 | `bhn-e8i` | AP-9, the transition request, which renames the envelope example | none | Stays with the approvals spec. |
+
+No bead yet covers bounded results (FR-037 to FR-041), `flow.guide`, the guide content or the bootstrap text.
