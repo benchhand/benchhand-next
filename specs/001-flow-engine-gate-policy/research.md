@@ -233,9 +233,13 @@ relies on, in the form decision, rationale, alternatives.
 
 ## R17. The write boundary (added at analyze, revised at the analyze check)
 
-- **Decision**: `boundary.py` writes one commit per decision, numbered by the decision id:
+- **Decision**: `boundary.py` writes one commit per decision, numbered by the decision id. Steps 1 to 5 run
+  under an advisory `fcntl.flock` on `.benchhand/flow/.lock`, held from the read of the parent through `.done`.
+  The in-process record tools that write `product.yaml`, `policy.yaml` or `decisions/` take the same flock, so
+  between benchhand writers the hash check and the replace are one critical section:
   1. **Recover.** Before the call validates its own step, it settles the newest commit if that one is neither
-     done nor superseded (step 5), and reports what it did apart from its own outcome.
+     done nor superseded (step 5), and reports what it did apart from its own outcome. A leftover
+     `<target>.flow-prev-<DR-NNN>` file is a crash mid-swap, resolved by step 5's hash rule.
   2. **Read.** The call reads its record files and keeps the sha256 of each. It notes `parent`, the last settled
      commit (done or superseded), and the base sha256 of each effect target, a decision file's base being absent.
   3. **Assemble.** The decision id is the parent's number plus one, or, before the first commit, one more than
@@ -250,11 +254,18 @@ relies on, in the form decision, rationale, alternatives.
      won, or that the caller is stale and its derived id is already taken. Either way the call is refused with
      `flow.write.conflict`, its files unchanged. A stale caller can't take a newer id, because its id comes from
      its parent. The publish is the commit point.
-  5. **Complete.** The boundary writes the decision file, then each effect file, each through a temporary file
-     and a rename in the same folder, and then creates `<DR-NNN>.done` beside the commit. Before each write it
-     checks that the target holds its base hash or the commit's own text. When a target holds anything else, it
-     creates `<DR-NNN>.superseded`, writes nothing more, and the call returns `flow.write.conflict` naming the
-     file. Completing is idempotent, so two calls that complete one commit write the same bytes.
+  5. **Complete.** The boundary writes the decision file, then each effect file, then creates `<DR-NNN>.done`
+     beside the commit. Each target is swapped, never replaced blind:
+     - rename the target aside to `<target>.flow-prev-<DR-NNN>`;
+     - put the new bytes in place by the no-replace rename, from a temporary file in the same folder;
+     - hash the set-aside file.
+
+     When the set-aside file holds neither the base hash nor the commit's text, it goes back over the target, and
+     when the no-replace rename finds that a save re-created the target, the save stays and the set-aside file
+     stays beside it. Either way the boundary creates `<DR-NNN>.superseded`, writes nothing more, and the call
+     returns `flow.write.conflict` naming the file. The set-aside files are deleted after `.done`, each hashed
+     again first and kept, with a finding, when it changed. Completing is idempotent, so two calls that complete
+     one commit write the same bytes.
 
   A commit is effective once it is done or every effect target holds its text, and pending until then. A
   superseded commit is never effective, and its decision, if written, is ignored by readers and reported by
@@ -269,21 +280,22 @@ relies on, in the form decision, rationale, alternatives.
   decision is pending, the old state in force); after the decision write (the same); after the effect write,
   before the done mark (the write in force). After each, the next call's recovery settles the commit with
   exactly one decision, or marks it superseded when a target changed in between.
-- **Rationale**: security review S1 and the analyze check S1/T4. A hash check followed by two renames lets two
-  calls that read the same state both write; the no-replace rename of one name per id lets exactly one
-  through, with no lock and no database, as spec 003's publish does (003, FR-048). One person may run
-  `benchhand policy set` while an agent calls `flow.transition`. Spec 003 bans lock and PID files for builds
-  and seals (003, FR-049), not for flow writes, and this spec follows the ban by choice. A lease in
-  `state.sqlite` would not survive the deletion SC-009 allows. The commits live in `.benchhand/`, which is
-  machine data, never a cache, so SC-009's deletion doesn't touch them.
-- **Limits**: the boundary covers the engine's writes only. Recovery never overwrites a file, but a write
-  outside the boundary, such as a record tool's save of `product.yaml`, that lands in the instant between a
-  target's base-hash check and its rename is lost to the whole-file replace. A decision that a tool writes outside
-  the boundary at the next derived id refuses every engine write, naming the file, until that tool takes its ids
-  from the boundary (analyze, For other specs).
+- **Rationale**: security review S1, the analyze check S1/T4 and its re-checks. A hash check followed by a
+  rename lets a paused writer overwrite. The flock makes the check and the replace one step between benchhand
+  writers, and the swap keeps any save from a writer that doesn't take it. The no-replace rename of one name per
+  id gives one winner without a database, as spec 003's publish does (003, FR-048). One person may run
+  `benchhand policy set` while an agent calls `flow.transition`. Spec 003 bans lock and PID files as run guards
+  for builds and seals (003, FR-049). The flock is neither: it holds no owner and goes away when its process
+  exits, so a crash leaves nothing to clear. A lease in `state.sqlite` would not survive the deletion SC-009
+  allows. The commits live in `.benchhand/`, which is machine data, never a cache, so SC-009's deletion doesn't
+  touch them.
+- **Limits**: the boundary covers the engine's writes and the record tools' saves of flow-effect targets.
+  During a swap, a reader that doesn't take the flock may find the target absent and get a read finding, which
+  a retry clears. A decision that a tool writes outside the boundary at the next derived id refuses every engine
+  write, naming the file, until that tool takes its ids from the boundary (analyze, For other specs).
 - **Alternatives**:
-  - a project lock file (rejected: a held lock outlives a crash, and the no-replace rename gives one winner
-    without one);
+  - a project lock file with an owner (rejected: a held lock outlives a crash, and 003 FR-049 bans it for
+    builds and seals);
   - a hash recheck alone (rejected by the analyze check: it doesn't give one winner);
   - writing the effect first (rejected: a stage move or a relaxation without its decision is what S1
     forbids);

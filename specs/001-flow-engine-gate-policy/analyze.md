@@ -138,6 +138,7 @@ Source: GPT-6.2-sol's re-check, two blockers, applied by the lead's rulings.
 | S1/T4, recovery overwrites (blocker) | Fixed by lead ruling: recovery settles only the newest commit, and completes it only while each target holds its base hash or the commit's text. Otherwise the commit is marked `superseded`, nothing is written, and the call returns `flow.write.conflict` naming the file. Spec FR-061 and SC-012; research R17 Limits. Tests: `bhn-v4jn` `test_recovery_after_newer_commit`, `test_target_changed_before_recovery` |
 | C6, refused call and recovery | Fixed by lead ruling: spec FR-017 and FR-061 say a refused call makes no write of its own, and that recovery runs before validation and is reported apart. Data-model, frozen marker: a crash after the effect write and before `.done` leaves the marker effective. Test: `bhn-v4jn` `test_refused_call_completes_pending_commit`; `bhn-bq8` reworded |
 | Q6 | Updated by lead ruling: recovery never overwrites, so the question covers only the limits, excerpts and conflict reporting |
+| S1/T4, paused recovery overwrites (re-check of `a55a49a0`, blocker) | Fixed by lead ruling. Engine against engine: an advisory `fcntl.flock` on `.benchhand/flow/.lock` from the parent read through `.done`, also taken by the record tools that write flow-effect targets. Against outside saves: the swap renames the target aside, places the new bytes by the no-replace rename, hashes the set-aside file, and restores it and supersedes the commit when it changed. Spec FR-061; research R17, with the race sentence removed. Tests: `bhn-v4jn` `test_paused_recovery_engine_settle`, `test_paused_recovery_external_save`, `test_leftover_set_aside_recovery`; `bhn-sbmn` takes the flock in `record.store`'s saves of flow-effect targets |
 
 ## Decisions made at analyze
 
@@ -152,8 +153,12 @@ These are technical and ownership calls, recorded here and in research R17 and R
   point. A commit names its parent, the last settled commit its caller read, and its id is the parent's plus one,
   so a stale caller collides. Then the decision, the effect and a done mark. Recovery settles only the newest
   commit, and marks it superseded instead of overwriting a changed target. A decision is pending until its
-  commit is done or every target holds the commit's text, and readers ignore a pending or superseded one. No lock
-  file and no lease: spec 003's ban covers builds and seals, and this spec follows it by choice.
+  commit is done or every target holds the commit's text, and readers ignore a pending or superseded one. Every
+  write and recovery holds an advisory `fcntl.flock` on `.benchhand/flow/.lock` from the parent read through
+  `.done`, and so do the record tools' saves of flow-effect targets. Each target is swapped: renamed aside, the
+  new bytes put in place by the no-replace rename, and the set-aside file hashed, so a racing outside save is
+  kept and the commit superseded. The flock is not a lock file of the kind 003 FR-049 bans, and it goes away
+  when its process exits. No lease.
 - **Bounds (FR-063).** 1 MiB and 64 levels, as spec 011's arguments; 100 issues per load; 10,000 entries per
   activation list.
 - **Excerpts (FR-064).** One line of the located expression, at most 200 characters, never a non-expression value
@@ -324,9 +329,9 @@ Lines for the lead. This pass edits no other spec's files or beads.
    An absent fact never passes (RULE-05), and `bhn-e3aj` and `bhn-atn9` hold the swap.
 6. **Limits, excerpts and conflict reporting a user sees.** The limits are 1 MiB and 64 levels per file, 100
    issues per load and 10,000 entries per list. Excerpts are one line of at most 200 characters, with string
-   literals elided. When a file changed under an engine write, by a hand edit or another tool's save, the write
-   is refused with `flow.write.conflict` naming the file, and recovery never overwrites the change. Recommended:
-   accept, and measure the limits in Phase 2.
+   literals elided. Recovery and engine writes never lose a save: a save that races a commit is kept, and the
+   commit is superseded and reported as `flow.write.conflict` naming the file. Recommended: accept, and measure
+   the limits in Phase 2.
 7. **`GateState` lands in Phase 2 (analyze check, cross-spec phase).** Spec 008's Phase 2 guide payload
    (`bhn-c1dt`) references `GateState`, which `bhn-p7y1` delivers in Phase 3. Recommended: split `GateState` into
    its own additive Phase 2 contract task, which `bhn-c1dt` relates to, and leave the rest of `bhn-p7y1` in
@@ -352,3 +357,7 @@ phase gates still wait on the same tasks.
 Fix pass 3 changed the text of `bhn-sbmn`, `bhn-v4jn` and the enrolled `bhn-bq8`, and no edges. The nodes of
 the first two were patched from the live beads. A fresh comparison found every node equal to its live bead and
 the 227 edges equal to the live set, and `bd dep cycles` found no cycle.
+
+Fix pass 4 (the flock and the swap) changed the text of `bhn-sbmn` and `bhn-v4jn` and no edges. Their nodes were
+patched from the live beads, a fresh comparison again found 43 tasks and 227 edges equal to the live set, and
+`bd dep cycles` found no cycle.
