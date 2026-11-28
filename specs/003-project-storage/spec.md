@@ -370,7 +370,8 @@ seal the same label, merge them, and validate.
   ADR-0017; `contracts/record/bundle-manifest.tsp:13`.)
 - **FR-008**: A bundle MUST be published whole or not at all. No reader MAY see a partly written bundle, and
   publishing MUST NOT replace anything at its target: an existing bundle, an empty folder or any other entry
-  there MUST refuse the publish and stay as it is. The publish MUST be one atomic no-replace rename. Where the
+  there MUST refuse the publish and stay as it is. The publish MUST be one atomic no-replace rename relative to
+  folder handles: `renameatx_np(RENAME_EXCL)` on macOS and `renameat2(RENAME_NOREPLACE)` on Linux. Where the
   file system offers no such rename, the publish MUST be refused with `storage.publish_unsupported`, naming the
   file system, and MUST NOT fall back to a check followed by a plain rename. The no-replace rename MUST be a
   public primitive that takes two folder handles from FR-063's walk and a name, under any allowed root, so
@@ -633,19 +634,26 @@ seal the same label, merge them, and validate.
   `manifest.json`. A carried result's `version_manifest_sha256`, the label claim, the tool payloads, the frozen
   marker and `approval.manifest_sha256` MUST all use it. It is a different value from the build digest
   (FR-054), which hashes the staged build manifest in canonical JSON. (Source: plan-review C7; ledger 005-M4.)
-- **FR-060**: A seal MUST check its policy before it writes anything: the main line (FR-023), no unresolved
-  label collision (FR-024) and a completed staged build. A refusal there MUST leave `sealed/`, staging, the
-  managed files and any interrupted earlier seal unchanged. The seal MUST then complete an interrupted seal
-  (below), and publish in this order, each step atomic:
-  1. its seal intent, `staging/<job-id>/seal.json`, written by an atomic rename: the label, the version
-     digest, the build digest, and the carried checks it chose, each by kind, subject and the sha256 of its
-     staged manifest;
+- **FR-060**: A seal MUST check its policy before it writes anything: the main line (FR-023) and no unresolved
+  label collision (FR-024). A refusal there MUST leave `sealed/`, staging, the managed files and any
+  interrupted earlier seal unchanged. The seal MUST then complete any interrupted seal (below). It then needs a
+  completed staged build whose build digest no label claim names. Without one, a call that completed an
+  interrupted seal answers with that version and `version.recovered`, so a retry needs no new build, and any
+  other call answers `version.no_staged_build`. It publishes in this order, each step atomic:
+  1. its seal intent, `staging/<job-id>/seal.json`: the label, the version digest, the build digest, and the
+     carried checks it chose, each by kind, subject and the sha256 of its staged manifest. Before it writes
+     the intent, the seal MUST take the staged build's fence exclusively (FR-069) and hold it until its
+     staging cleanup ends. The intent MUST be written to a temporary file, synced, renamed into place, and its
+     folder synced, all before the commit point;
   2. the version folder, `sealed/versions/<V>/`, which is the commit point: before it, no reader sees the
-     version; after it, the version stands and is immutable;
+     version; after it, the version stands and is immutable. `sealed/versions/` MUST be synced after the
+     publishing rename;
   3. its label claim, which is derived from the version folder;
   4. each carried check that the intent lists, one bundle at a time;
   5. the managed files;
-  6. the cleanup of staging (FR-058), which removes the intent last, and garbage collection (FR-068).
+  6. the cleanup of staging (FR-058), which removes the intent before the build, then garbage collection
+     (FR-068). A staging cleanup failure MUST be the warning `storage.cleanup_failed`, reported apart from a
+     collection failure, and MUST NOT fail the seal.
 
   A reader MAY use a version once its folder is published. A missing claim or carried check is not assessed
   until it lands, never pass. Before the commit point, a failure, a full disk or a cancellation MUST leave the
@@ -653,14 +661,22 @@ seal the same label, merge them, and validate.
   and the seal MUST NOT stop for a cancellation before step 5 ends. A failure after the commit point, a full disk
   included, MUST answer `version.seal_incomplete`, naming the version, which stands, and the steps left.
 
-  The next seal, after its own policy check, MUST complete an interrupted seal from its intent alone before it
-  takes its own label. It writes the claim, carries exactly the listed checks whose staged manifest still has
-  the listed sha256, reports any other listed check as `version.carry_lost`, not assessed, and cleans up,
-  with `version.recovered`. It MUST NOT judge carry-forward again and MUST NOT need the state database. A
-  version with no claim and no intent, because staging was deleted, gets its claim, and its missing checks
-  stay not assessed until a check of the sealed version adds them (FR-067). An intent whose version folder
-  isn't published comes from a seal interrupted before its commit point, and is removed with the hand-back.
-  (Source: plan-review C1; analyze check C1, T2 and S4; constitution VI.)
+  Recovery MUST take each intent's fence without waiting. A held fence means the seal that wrote the intent
+  is still running: recovery refuses with `version.seal_busy`, naming the label. A free fence means that
+  seal is abandoned, since the lock ends with its process, so this holds without the state database. An
+  abandoned intent is eligible for completion when its version folder and that folder's `manifest.json`
+  exist. Completion MUST hash the version's files against its manifest and write the claim. For each listed
+  check it MUST hash every file of the staged result against its staged manifest, and that manifest against
+  the listed sha256; a match is carried, and anything else is `version.carry_lost`, not assessed. A check
+  already at its target with the same bytes is accepted; with other bytes, recovery refuses with
+  `version.check_conflict`, naming the path. Completion then restores the managed files and cleans up, with
+  `version.recovered`. It MUST NOT judge carry-forward again and MUST NOT need the state database. An
+  abandoned intent with no version published and its staged build still complete comes from a seal stopped
+  before its commit point; it is removed with the hand-back. One with no version published and its build gone
+  is cleaned up, and the seal answers `version.seal_incomplete`, whose next action is a new build. A version
+  with no claim and no intent, because staging was deleted, gets its claim once its files match its manifest,
+  and its missing checks stay not assessed until a check of the sealed version adds them (FR-067). (Source:
+  plan-review C1; analyze check C1, T2 and S4; re-check of `214c601c`, lead rulings 1 to 3; constitution VI.)
 - **FR-061**: Staged builds MUST be ordered by their completion time, then by job id, and that one order MUST
   serve the seal's choice of the latest build and its cleanup (FR-058). The seal MUST take the chosen build's
   staged check results in one atomic step. A result published before that step is judged for carry-forward. A
@@ -700,9 +716,14 @@ seal the same label, merge them, and validate.
 
   `.benchhand/rules/`, `.benchhand/work/` and `releases/` belong to the specs that produce them, which use
   the same walk. Two roots lie outside the project anchor, each with its own anchor. The git metadata of
-  FR-023 is read only, from the `.git` entry and from the supported `gitdir:` target. In the state subfolder
-  of FR-042, SQLite opens the database by path only after the walk has found each part a real folder
-  or a regular file. A manifest key or path MUST be relative, with no `..`, no empty part and no absolute part.
+  FR-023 is read only, from the `.git` entry and from the supported `gitdir:` target. The other is the
+  state subfolder of FR-042. The database is the one storage file that is not opened through a folder
+  handle, because SQLite opens it by path. The rule for it is explicit: the allowed names are `state.sqlite`
+  and its `-wal`, `-shm` and `-journal` sidecars, in the state subfolder or in `.benchhand/`. The walk first
+  finds each part a real folder and the database a regular file or absent, and records its device and inode.
+  SQLite then opens it by path, and the service MUST `fstat` the open file and compare its device and inode
+  with the walk's. A mismatch, or a sidecar that the walk finds to be anything but a regular file, MUST
+  refuse with `storage.path_refused` and close the database. A manifest key or path MUST be relative, with no `..`, no empty part and no absolute part.
   Each part MUST be opened from its parent folder's handle without following a link, and only regular files
   and folders MUST be accepted, so that a path replaced during the work can't move a read, write, link or
   removal outside its root. A path that breaks the rule MUST give a named finding, never an exception. This
@@ -741,8 +762,9 @@ seal the same label, merge them, and validate.
   - the object store, `objects/`: shared by a writer from its first `put` to the removal of its pins, and
     exclusive for a collection's scan and removals (FR-035);
   - a staged build, `staging/<job-id>/`: shared by the staged-result writer for each admission, and exclusive
-    for the seal's take (FR-061), for the build's final renew and its `build.json` write, and for a takeover
-    of its `build:` lease (FR-047);
+    for the seal's take (FR-061), for a seal from its intent until its staging cleanup ends, taken without
+    waiting by recovery to tell a live seal from an abandoned one (FR-060), for the build's final renew and
+    its `build.json` write, and for a takeover of its `build:` lease (FR-047);
   - `sealed/versions/`: exclusive for a seal's final renew and publish, and for a takeover of a `seal:`
     lease (FR-047).
 

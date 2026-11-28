@@ -117,8 +117,10 @@ A claim is derived from its version folder. A version folder without its claim i
 ### Seal intent (new, analyze check C1)
 
 Source: `contracts/record/seal-intent.tsp`, namespace `Records.SealIntent`, model `SealIntent`. It is
-`staging/<job-id>/seal.json`, written by an atomic rename before the seal's commit point and removed last by
-its cleanup (FR-060, research R6). It is never sealed and never cited.
+`staging/<job-id>/seal.json`. The seal writes it under the build's exclusive fence, which it holds until its
+staging cleanup ends: to a temporary file, synced, renamed into place, with the folder synced, all before the
+commit point. The cleanup removes it before the build (FR-060, research R6). It is never sealed and never
+cited.
 
 | Field | Meaning | Rule | FR |
 | --- | --- | --- | --- |
@@ -127,8 +129,11 @@ its cleanup (FR-060, research R6). It is never sealed and never cited.
 | `build_digest` | the staged build it seals | `Common.sha256` | FR-054 |
 | `carried[]` | each check it chose to carry: `kind`, `subject` and `staged_manifest_sha256` | sorted by `kind`, then `subject` | FR-057, FR-060 |
 
-Recovery carries exactly `carried[]`, each only when its staged manifest still has the listed sha256, and
-reads no table to do so.
+Recovery takes the build's fence without waiting, and refuses with `version.seal_busy` while it is held. An
+abandoned intent is completed when its version folder and `manifest.json` exist. Completion hashes the
+version's files against that manifest and carries exactly `carried[]`. A check is carried only when every
+file of its staged result matches its staged manifest and that manifest has the listed sha256. It reads no
+table to do so.
 
 ### The storage settings (changed)
 
@@ -234,7 +239,9 @@ V). Every path in a message is project-relative or shown with `~`, with control 
 | `version.label_collision` | error | validation, seal and freeze; names both seals | FR-024 |
 | `version.label_taken` | error | a publish that lost the race for a label, or found any entry at its target | FR-008, FR-048 |
 | `version.recovered` | info | a seal that first completed an interrupted seal's claim, carried checks or cleanup | FR-060 |
-| `version.seal_incomplete` | error | a seal that failed after its commit point; names the version, which stands, and the steps left | FR-060 |
+| `version.seal_busy` | refused reason | recovery that found an intent's fence held by a live seal; names the label | FR-060 |
+| `version.check_conflict` | error | recovery that found other bytes at a listed check's target; names the path | FR-060 |
+| `version.seal_incomplete` | error | a seal that failed after its commit point, naming the version, which stands, and the steps left; or recovery of an uncommitted intent whose build is gone, with a new build as next action | FR-060 |
 | `version.carry_lost` | warning | recovery of a check the intent lists whose staged manifest is gone or changed; not assessed | FR-060 |
 | `version.file_changed`, `version.file_missing`, `version.file_unlisted`, `version.symlink` | error | verification; `file_changed` also for a malformed or mismatched LFS pointer | FR-010, FR-011 |
 | `version.bytes_absent` | info | verification of a binary that the storage choice keeps out; the entry is not assessed | FR-011 |
@@ -249,6 +256,7 @@ V). Every path in a message is project-relative or shown with `~`, with control 
 | `storage.fence_busy` | error | a step whose fence stayed held past its bounded wait; names the fence | FR-069 |
 | `storage.fence_unsupported` | error | a step on a file system without the advisory lock; nothing done | FR-069 |
 | `storage.collect_deferred` | info | a collection that found a writer holding the object store's fence; removes nothing | FR-035, FR-069 |
+| `storage.cleanup_failed` | warning | a seal's staging cleanup that failed after the commit point; reported apart from a collection failure | FR-060 |
 | `objects.changed` | error | an object whose bytes don't match its name; names every bundle that names it | edge cases |
 | `objects.absent` | error | the presence check before a freeze or release; names each artifact | FR-037 |
 | `objects.manifest_unreadable` | error | garbage collection, which then removes nothing | FR-035 |
@@ -307,7 +315,7 @@ above.
 created by a build (incomplete) ─┬─ build fails or is killed ─ job ended ─ removed at job-service start (spec 004)
                                  └─ build.json written (complete) ─┬─ results taken by a seal ─┬─ seal refused ─ results handed back
                                                                    │                           ├─ intent written ─ killed before commit ─ intent removed, results handed back
-                                                                   │                           └─ version published ─ removed by the seal, intent last
+                                                                   │                           └─ version published ─ removed by the seal, intent first
                                                                    ├─ before the sealed one in the order ─ removed by the seal
                                                                    └─ after the sealed one in the order ─ kept for a later seal
 ```

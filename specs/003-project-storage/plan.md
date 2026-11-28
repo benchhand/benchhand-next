@@ -41,7 +41,7 @@ rename is the seal's commit point, and the next seal completes an interrupted on
 - `benchhand-contracts`: the generated models and the validator for the changed and new contracts.
 - The standard library: `sqlite3` (WAL), `hashlib.file_digest`, `os.link`, `os.open` with `dir_fd` and
   `O_NOFOLLOW`, and `os.fsync`. The no-replace rename is `renameat2(RENAME_NOREPLACE)` on Linux and
-  `renamex_np(RENAME_EXCL)` on macOS, called through `ctypes` (research R2).
+  `renameatx_np(RENAME_EXCL)` on macOS, called through `ctypes` relative to folder handles (research R2).
 - Spec 011's `benchhand_core.middleware.digest` for the RFC 8785 build digest. It brings in `rfc8785`, which
   spec 011 adds.
 - `platformdirs` for the user state and cache folders, which spec 011 adds for its audit (FR-042).
@@ -302,7 +302,7 @@ What each block holds:
 - **B3**: `state.py`, with the location, the `BENCHHAND_STATE_DIR` subfolders and their `project` file, the user
   state and cache folders, WAL, the reset rule, the unavailable state and the table registry (FR-039 to FR-043),
   and the private modes of FR-065. The state subfolder is reached by B5's no-follow walk from the state folder,
-  and SQLite opens the database by path only after that walk (FR-063).
+  and SQLite opens the database by path only after that walk, then checked by `fstat` against it (FR-063).
 - **B4**: `leases.py` (FR-045 to FR-049), with the acquisition token and the stale holder's stop (FR-047), and
   the takeover that shares the publish fence (FR-069).
 - **B5**:

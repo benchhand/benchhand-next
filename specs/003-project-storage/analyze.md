@@ -126,6 +126,22 @@ Spec 001's commit `a55a49a0` needs three things from this spec. Its consumer is 
 T014, T017 and T046 are `related` to `bhn-sbmn`, with an `external_dependency` note on T017 and T046. No
 `blocks` edge was added.
 
+### Re-check of `214c601c` (GPT), lead rulings
+
+The re-check found four blockers. The lead ruled on each, and on owner question 4. These are lead technical
+decisions.
+
+| Source | Disposition |
+|---|---|
+| Blocker 1, live seal against recovery | Fixed by ruling 1. spec.md FR-060 and FR-069: a seal holds its build's fence exclusively from its intent until its staging cleanup ends. Recovery takes that fence without waiting, refusing with `version.seal_busy` while it is held; a free fence means the seal is abandoned, which holds without the database. Research R6 steps 1 and 8. T042 `bhn-mol-9jv.3` races a live seal before and after its commit point; T046 `bhn-4npe` tests the non-blocking probe and `O_CLOEXEC`. |
+| Blocker 2, eligibility and order | Fixed by ruling 2. FR-060: the cleanup removes the intent before the build. An abandoned intent is completed when its version folder and `manifest.json` exist. With no commit and the build gone, the seal is cleaned up and answers `version.seal_incomplete`, whose next action is a new build. A staging cleanup failure is the warning `storage.cleanup_failed`, apart from a collection failure (T029 `bhn-5tze`). The policy check no longer needs a staged build, and a build that a label claim names is never sealed twice, so a retry with no new build answers `version.recovered` (T042, T027 `bhn-4wby`). |
+| Blocker 3, bytes and durability | Fixed by ruling 3. FR-060: completion hashes the version's files against its manifest, and every file of each listed check against its staged manifest. A check already at its target is accepted with the same bytes and refused with `version.check_conflict` with other bytes. The intent file and its folder are synced before the commit, and `sealed/versions/` after the publishing rename. data-model.md, Seal intent; T042 checks the syncs with a spy. |
+| Blocker 4, the anchor's exceptions | Fixed by ruling 4. FR-063 and research R16: SQLite opens `state.sqlite` by path, the one named exception with its `-wal`, `-shm` and `-journal` sidecars. The service then `fstat`s the open file and refuses on a device or inode mismatch (T008 `bhn-n5h2`). FR-008 and research R2: the rename is `renameatx_np(RENAME_EXCL)` on macOS and `renameat2(RENAME_NOREPLACE)` on Linux, relative to folder handles (T017 `bhn-q6ve`). T014 `bhn-kumu` and T017 test a path replaced at open and at rename. |
+| Owner question 4 | Amended by ruling 5: the object store's shared fence spans `put` through pin removal, and collection defers while any writer holds it. |
+
+The graph file was regenerated from the live beads: 43 nodes, 241 edges, none added or removed by this
+change. `bd dep cycles` found no cycle.
+
 ## Checklists
 
 | Checklist | Before | After pass 1 | After the check's sample | After pass 2 |
@@ -296,9 +312,13 @@ follows each recommendation, and would change if the owner answers otherwise.
      FR-023).
    - A manifest or walk past research R17's budgets (`storage.budget_exceeded`, FR-064). Its numbers are
      unvalidated estimates, to be measured in Phase 2.
-4. **Short folder locks beside the owner's "no lock files" rule** (FR-049, FR-069). The fixes for C4, S2, S3
-   and S8 use an advisory lock on a folder that already exists, held for one step. It creates no file, and
-   the lease stays the run guard that names its holder. Recommendation: accept it as compatible with FR-049.
+4. **Folder locks beside the owner's "no lock files" rule** (FR-049, FR-069). The fixes for C4, S2, S3 and
+   S8, and the live-seal check, use an advisory lock on a folder that already exists. Most are held for one
+   step. Two last longer: a seal holds its build's fence from its intent to the end of its staging cleanup,
+   and the object store's shared fence spans each writer's `put` through its pin removal, with collection
+   deferring while any writer holds it. No lock creates a file, and the lease stays the run guard that names
+   its holder. Recommendation: accept them as compatible with FR-049. (Amended by the lead's ruling 5 on the
+   re-check of `214c601c`.)
 
 ## Graph file
 

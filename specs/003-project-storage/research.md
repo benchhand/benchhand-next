@@ -31,7 +31,8 @@ carried them name the answer. R16 and R17 were added at analyze, for plan-review
 - **Decision**: a bundle is assembled in a folder under `.benchhand/staging/`, on the same file system as
   `sealed/`. Every file and the folder are synced, and the manifest is written last. The folder is then
   renamed onto its target with a no-replace rename, and the parent is synced: `renameat2(RENAME_NOREPLACE)` on
-  Linux and `renamex_np(RENAME_EXCL)` on macOS, through `ctypes`. Any entry at the target, an empty folder
+  Linux and `renameatx_np(RENAME_EXCL)` on macOS, through `ctypes`, both relative to folder handles from R16's
+  walk, never by path. Any entry at the target, an empty folder
   included, makes the rename fail with `EEXIST`, and the publish is refused as `version.label_taken` or
   `bundle.exists`. The entry stays as it is. Where the file system doesn't support the call (`EINVAL` or
   `ENOTSUP`), the publish is refused with `storage.publish_unsupported`, naming the file system. There is no
@@ -174,18 +175,31 @@ carried them name the answer. R16 and R17 were added at analyze, for plan-review
 - **Decision**: `version.seal`'s service runs these steps. A failure before step 9 leaves staging and
   `sealed/` unchanged (FR-058), and a cancellation or a full disk is a failure (FR-064). Step 9 is the commit
   point (FR-060):
-  0. Check the tool rules: the main line (R8), no unresolved label collision (R9), and a completed staged
-     build. A refusal here writes nothing, so an interrupted earlier seal also stays as it was (analyze check
-     C1). The stage check isn't here: spec 011's chain applies spec 001's stage check to class `seal`.
-  1. Recover, from the seal intents alone, with no database (FR-060). For each `staging/<job-id>/seal.json`
-     whose version folder is published with the intent's version digest, take the lease `seal:<V>`, write the
-     missing claim, carry each listed check whose staged manifest in `results.taken/` still has the listed
-     sha256, report any other listed check as `version.carry_lost`, restore the managed files and clean up. An
-     intent whose version folder isn't published is removed, and its results are handed back. A version folder
-     with neither a claim nor an intent gets its claim. Each completion reports `version.recovered`.
-     Carry-forward isn't judged again.
-  2. Take the latest completed staged build in the order `(completed_at, job_id)`, and compute the next label
-     (R8).
+  0. Check the tool rules: the main line (R8) and no unresolved label collision (R9). A refusal here writes
+     nothing, so an interrupted earlier seal also stays as it was (analyze check C1). The stage check isn't
+     here: spec 011's chain applies spec 001's stage check to class `seal`.
+  1. Recover, from the seal intents alone, with no database (FR-060). For each `staging/<job-id>/seal.json`,
+     take the build's fence with `flock(LOCK_EX | LOCK_NB)`. A held fence means a live seal wrote the intent,
+     and the call refuses with `version.seal_busy`, naming the label. A free fence means that seal's process
+     is gone, because the lock ends with its process. For an abandoned intent:
+     - **committed**, its version folder and that folder's `manifest.json` published: take the lease
+       `seal:<V>`, hash the version's files against its manifest, and write the missing claim. For each
+       listed check, hash every file of its staged result in `results.taken/` against the staged manifest,
+       and that manifest against the listed sha256. A match is carried and anything else is
+       `version.carry_lost`. A check already at its target with the same bytes is accepted; with other bytes
+       the call refuses with `version.check_conflict`, naming the path. Then restore the managed files and
+       clean up as step 13 does;
+     - **not committed, build still complete**: remove the intent and hand the results back;
+     - **not committed, build gone**: remove what is left of the folder and answer `version.seal_incomplete`,
+       whose next action is a new build.
+
+     A version folder with neither a claim nor an intent gets its claim once its files hash to its manifest.
+     Each completion reports `version.recovered`. Carry-forward isn't judged again.
+  2. Take the latest completed staged build in the order `(completed_at, job_id)` whose build digest no label
+     claim names, and compute the next label (R8). A build that a claim names was sealed already and is
+     cleaned up, never sealed twice. With no such build, a call that completed a recovery answers with that
+     version and `version.recovered`, so a retry needs no new build; otherwise it answers
+     `version.no_staged_build`.
   3. Take the lease `seal:<label>` (R12). A second seal of the same label is refused, naming the holder. Then
      take the build's results under its fence, `flock(LOCK_EX)` on `staging/<job-id>/` (FR-069): rename
      `results/` to `results.taken/` and list what it holds. That rename is the cutoff of FR-061. The list is
@@ -199,23 +213,28 @@ carried them name the answer. R16 and R17 were added at analyze, for plan-review
      with `version.build_changed` (FR-062).
   6. Judge each listed staged result for carry-forward (R7).
   7. Hash the record again. Any change since step 4 refuses the seal the same way (FR-019).
-  8. Write the manifest from the hashes of steps 4 and 5 into the assembly folder. Then write the seal intent,
-     `staging/<job-id>/seal.json`, by an atomic rename: the label, the version digest, the build digest and
-     each carried check by kind, subject and staged manifest sha256 (data-model.md, Seal intent).
+  8. Write the manifest from the hashes of steps 4 and 5 into the assembly folder. Take the build's fence,
+     `flock(LOCK_EX)` on `staging/<job-id>/`, and hold it until step 13's staging cleanup ends. Write the seal
+     intent to a temporary file, `fsync` it, rename it to `staging/<job-id>/seal.json`, and `fsync` the
+     folder: the label, the version digest, the build digest and each carried check by kind, subject and
+     staged manifest sha256 (data-model.md, Seal intent). The intent is durable before the commit point.
   9. Under the fence of `sealed/versions/`, `flock(LOCK_EX)`, renew the lease, stop on `lease.lost`
-     (FR-047), and publish `sealed/versions/<V>/` by the no-replace rename (R2). This is the commit point
-     (FR-060). Then remove the seal's pins and drop its share of the object store's fence.
+     (FR-047), and publish `sealed/versions/<V>/` by the no-replace rename (R2), then `fsync`
+     `sealed/versions/`. This is the commit point (FR-060). Then remove the seal's pins and drop its share
+     of the object store's fence.
   10. Write its label claim (R9), by an atomic rename.
   11. Publish each carried result the intent lists as `sealed/<kind>/<V>/<S>/`, one bundle at a time.
   12. Restore the managed files and report any restore (FR-030).
-  13. Remove every staged build before the sealed one in the order, with its results. Then remove the sealed
-      build's results and outputs, and its intent last. Then run garbage collection (FR-068), refresh
-      `objects_index`, report the bytes staging still holds, and release the lease.
+  13. Remove every staged build before the sealed one in the order, with its results, and every staged build
+      that a label claim names. Then remove the sealed build's intent, and only then its results, outputs and
+      folder. Release the build's fence. Then run garbage collection (FR-068), refresh `objects_index`, report
+      the bytes staging still holds, and release the lease.
 
   On a refusal before step 9, the seal removes its intent if it wrote one and renames `results.taken/` back to
   `results/` before it answers, so staging is as it was. From step 9 on, a cancellation is honoured only
-  after step 12, and a failure answers `version.seal_incomplete` with the version and the steps left. A
-  failure in step 13 is a warning in the seal's result, as FR-068 says.
+  after step 12, and a failure answers `version.seal_incomplete` with the version and the steps left. In step
+  13, a staging cleanup failure is the warning `storage.cleanup_failed` and a collection failure is a
+  collection warning (FR-068); neither fails the seal.
 - **The seal's assembly folder** is `.benchhand/staging/.seal-<pid>-<identity>/`. The dot keeps it outside the
   job-id pattern, so spec 004's start-up removal never judges it. The next seal removes such a folder when its
   process identity is gone (spec 004, FR-034; `benchhand_core.jobs.identity`). If that dead seal had taken a
@@ -229,7 +248,10 @@ carried them name the answer. R16 and R17 were added at analyze, for plan-review
   | step 9 | the version; no claim yet | writes the claim and carries the listed checks (step 1) |
   | step 10, or during step 11 | the version and its claim; some carried checks | carries the rest the intent lists |
   | step 11 or 12 | the version, claim and carried checks | restores the managed files and cleans up |
-  | during step 13 | the same | finishes the cleanup |
+  | during step 13, after the intent's removal | the same | removes the build as one that a claim names (step 2) |
+
+  While the seal that wrote an intent still runs, at any of these points, its fence is held and a second seal
+  refuses with `version.seal_busy` instead of recovering it.
 
   A carried check that hasn't landed is not assessed by the evidence assessment, never pass (RULE-34). If the
   staged build is gone, for example because someone deleted staging, the missing checks stay missing, and a
@@ -240,8 +262,13 @@ carried them name the answer. R16 and R17 were added at analyze, for plan-review
   use the version or how a kill is completed. The analyze check (C1, T2, S4) then found that recovery wrote
   before the policy check, that a failure after the commit point had no defined outcome, and that recovery
   judged carry-forward again from staging and the database. The intent records what the seal committed to
-  carry, so recovery doesn't depend on either.
+  carry, so recovery doesn't depend on either. The re-check of `214c601c` then found that recovery could take
+  over a live seal's intent, that a retry needed a new build, and that recovery trusted a manifest digest
+  without hashing the files. The fence held from the intent to the cleanup tells a live seal from an abandoned
+  one without the database, and recovery hashes every listed file.
 - **Alternatives**:
+  - Telling a live seal from a dead one by the `seal:<V>` lease or the process identity in the intent.
+    Rejected: the lease is gone with the database, and a pid can be reused.
   - Recording the carried checks in the version's own manifest. Rejected: the version digest would then
     depend on the carry-forward judgement, and the claim and approvals cite that digest (FR-059).
   - Re-judging carry-forward at recovery. Rejected: the `staged_results` rows may be gone, which would turn a
@@ -503,7 +530,10 @@ carried them name the answer. R16 and R17 were added at analyze, for plan-review
   under `.benchhand/` (read and write), `.benchhand/flow/` for spec 001 (FR-070), `.benchhand/logs/`, the two managed files, `.benchhand/` itself (create the folders only), and `hw/` only
   with `legacy_record`. Two roots have their own anchor: the git read (R8) opens the `.git` entry from the
   project anchor and the supported `gitdir:` target from its own path, then walks the same way; and the state
-  subfolder (R11) is walked from the state folder, after which SQLite opens the database by path. Every open,
+  subfolder (R11) is walked from the state folder. SQLite opens the database by path, the one exception, so
+  the service then `fstat`s the open file and compares its device and inode with the walk's, refusing on a
+  mismatch; the allowed names are `state.sqlite` and its `-wal`, `-shm` and `-journal` sidecars, in the
+  state subfolder or `.benchhand/`, and each sidecar present must be a regular file (FR-063). Every open,
   create, link, rename and removal is relative to a folder handle, one path part at a time, with `dir_fd` and
   `O_NOFOLLOW`. A path is a relative POSIX path with no `..`, no empty part, no absolute part and no NUL.
   Only regular files and folders
