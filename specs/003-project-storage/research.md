@@ -182,7 +182,9 @@ carried them name the answer. R16 and R17 were added at analyze, for plan-review
      take the build's fence with `flock(LOCK_EX | LOCK_NB)`. A held fence means a live seal wrote the intent,
      and the call refuses with `version.seal_busy`, naming the label. A free fence means that seal's process
      is gone, because the lock ends with its process. For an abandoned intent:
-     - **committed**, its version folder and that folder's `manifest.json` published: take the lease
+     - **committed**, its version folder and that folder's `manifest.json` published: first compare the
+       sha256 of that `manifest.json` with the version digest in the intent; a difference answers
+       `version.check_conflict`, naming the version, and changes nothing. Then take the lease
        `seal:<V>`, hash the version's files against its manifest, and write the missing claim. For each
        listed check, hash every file of its staged result in `results.taken/` against the staged manifest,
        and that manifest against the listed sha256. A match is carried and anything else is
@@ -219,14 +221,18 @@ carried them name the answer. R16 and R17 were added at analyze, for plan-review
      folder: the label, the version digest, the build digest and each carried check by kind, subject and
      staged manifest sha256 (data-model.md, Seal intent). The intent is durable before the commit point.
   9. Under the fence of `sealed/versions/`, `flock(LOCK_EX)`, renew the lease, stop on `lease.lost`
-     (FR-047), and publish `sealed/versions/<V>/` by the no-replace rename (R2), then `fsync`
-     `sealed/versions/`. This is the commit point (FR-060). Then remove the seal's pins and drop its share
-     of the object store's fence.
+     (FR-047), and publish `sealed/versions/<V>/` by the no-replace rename (R2). This is the commit point
+     (FR-060): once the rename succeeds the version counts as published. Then `fsync` `sealed/versions/`; a
+     failed `fsync` doesn't undo the commit, and the seal goes on and answers success with the warning
+     `storage.durability_unconfirmed`. Then remove the seal's pins and drop its share of the object store's
+     fence.
   10. Write its label claim (R9), by an atomic rename.
   11. Publish each carried result the intent lists as `sealed/<kind>/<V>/<S>/`, one bundle at a time.
-  12. Restore the managed files and report any restore (FR-030).
+  12. Restore the managed files and report any restore (FR-030). Then `fsync` the claim, its folder, each
+      carried bundle and its folder, so they are durable before step 13 discards the intent.
   13. Remove every staged build before the sealed one in the order, with its results, and every staged build
-      that a label claim names. Then remove the sealed build's intent, and only then its results, outputs and
+      that a label claim names, always excluding the build that holds this seal's intent. Then remove the
+      sealed build's intent, and only then its results, outputs and
       folder. Release the build's fence. Then run garbage collection (FR-068), refresh `objects_index`, report
       the bytes staging still holds, and release the lease.
 
@@ -530,10 +536,13 @@ carried them name the answer. R16 and R17 were added at analyze, for plan-review
   under `.benchhand/` (read and write), `.benchhand/flow/` for spec 001 (FR-070), `.benchhand/logs/`, the two managed files, `.benchhand/` itself (create the folders only), and `hw/` only
   with `legacy_record`. Two roots have their own anchor: the git read (R8) opens the `.git` entry from the
   project anchor and the supported `gitdir:` target from its own path, then walks the same way; and the state
-  subfolder (R11) is walked from the state folder. SQLite opens the database by path, the one exception, so
-  the service then `fstat`s the open file and compares its device and inode with the walk's, refusing on a
-  mismatch; the allowed names are `state.sqlite` and its `-wal`, `-shm` and `-journal` sidecars, in the
-  state subfolder or `.benchhand/`, and each sidecar present must be a regular file (FR-063). Every open,
+  subfolder (R11) is walked from the state folder. The database is the one exception, because stdlib
+  `sqlite3` takes a path, not a handle. Before the open, the walk checks the database's folder a real folder
+  and `state.sqlite` a regular file by `fstatat(AT_SYMLINK_NOFOLLOW)`, creating the file with `O_EXCL`
+  through the folder handle when absent, and records both devices and inodes. The service opens the anchored
+  absolute path, `os.stat`s it again and refuses on a changed device or inode, and checks that `PRAGMA
+  database_list` names the same path. SQLite opens its `-wal`, `-shm` and `-journal` sidecars by path inside
+  that checked folder (FR-063). Every open,
   create, link, rename and removal is relative to a folder handle, one path part at a time, with `dir_fd` and
   `O_NOFOLLOW`. A path is a relative POSIX path with no `..`, no empty part, no absolute part and no NUL.
   Only regular files and folders
@@ -546,7 +555,10 @@ carried them name the answer. R16 and R17 were added at analyze, for plan-review
   open folder handle without following links means a swapped part fails the open instead of leaving the root.
   The analyze check (S1) then found that the list left out the git metadata, the managed files, the logs and
   the state folder, and that opening a root with `O_NOFOLLOW` on its last part alone left its ancestors
-  open. The anchor closes both.
+  open. The anchor closes both. The database's boundary is narrower: a swap by another process of the same
+  user between the second check and SQLite's own later opens isn't caught. That is outside the
+  constitution's single-user threat model, and the second check catches any swap made before the open
+  returns (re-check of `e1dfc952`, lead ruling 1).
   Spec 011's FR-065 applies the same walk to the files a tool reports; whether one module serves both is a
   `needs-011` item in analyze.md.
 - **Alternatives**: `os.path.realpath` followed by a prefix check. Rejected: it is the check-then-use race.

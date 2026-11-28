@@ -142,6 +142,17 @@ decisions.
 The graph file was regenerated from the live beads: 43 nodes, 241 edges, none added or removed by this
 change. `bd dep cycles` found no cycle.
 
+### Re-check of `e1dfc952` (GPT), lead rulings
+
+| Source | Disposition |
+|---|---|
+| Gap 1, the SQLite boundary | Fixed by ruling 1. spec.md FR-063 and research R16: stdlib `sqlite3` takes a path, so before the open the walk checks the database's folder and `state.sqlite` with `fstatat(AT_SYMLINK_NOFOLLOW)` and records both devices and inodes. The service opens the anchored absolute path, `os.stat`s it again, and checks `PRAGMA database_list`. SQLite opens the sidecars by path inside that folder. A swap by another process of the same user after the second check is outside the constitution's single-user threat model, and both texts say so. T008 `bhn-n5h2` tests a link at `.benchhand/`, a link at `state.sqlite`, and a swap between the check and the open. |
+| Gap 2, recovery identity and cleanup | Fixed by ruling 2. FR-060 and research R6 step 1: before replay, the published manifest's sha256 must equal the intent's version digest; otherwise recovery answers `version.check_conflict` and changes nothing. Step 13 and FR-060 item 6: removing claim-named builds always excludes the build holding the current intent. T042 `bhn-mol-9jv.3` and T029 `bhn-5tze` test both. |
+| Gap 3, commit and durability | Fixed by ruling 3. FR-060 item 2 and R6 step 9: once the publishing rename succeeds the version is published; a failed `fsync` of `sealed/versions/` gives success with the warning `storage.durability_unconfirmed`, and recovery treats the visible version as committed. R6 step 12 and FR-060 item 6: the claim, each carried bundle and their folders are synced before the intent is discarded. T042 injects the `fsync` failure after the rename; T029 checks the syncs with a spy. |
+
+The graph file was regenerated again: 43 nodes, 241 edges, none added or removed; T008, T029 and T042
+carry the new criteria. `bd dep cycles` found no cycle.
+
 ## Checklists
 
 | Checklist | Before | After pass 1 | After the check's sample | After pass 2 |

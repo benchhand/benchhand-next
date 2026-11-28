@@ -240,7 +240,7 @@ V). Every path in a message is project-relative or shown with `~`, with control 
 | `version.label_taken` | error | a publish that lost the race for a label, or found any entry at its target | FR-008, FR-048 |
 | `version.recovered` | info | a seal that first completed an interrupted seal's claim, carried checks or cleanup | FR-060 |
 | `version.seal_busy` | refused reason | recovery that found an intent's fence held by a live seal; names the label | FR-060 |
-| `version.check_conflict` | error | recovery that found other bytes at a listed check's target; names the path | FR-060 |
+| `version.check_conflict` | error | recovery that found other bytes at a listed check's target, naming the path, or a published manifest whose digest differs from the intent's, naming the version; changes nothing | FR-060 |
 | `version.seal_incomplete` | error | a seal that failed after its commit point, naming the version, which stands, and the steps left; or recovery of an uncommitted intent whose build is gone, with a new build as next action | FR-060 |
 | `version.carry_lost` | warning | recovery of a check the intent lists whose staged manifest is gone or changed; not assessed | FR-060 |
 | `version.file_changed`, `version.file_missing`, `version.file_unlisted`, `version.symlink` | error | verification; `file_changed` also for a malformed or mismatched LFS pointer | FR-010, FR-011 |
@@ -257,6 +257,7 @@ V). Every path in a message is project-relative or shown with `~`, with control 
 | `storage.fence_unsupported` | error | a step on a file system without the advisory lock; nothing done | FR-069 |
 | `storage.collect_deferred` | info | a collection that found a writer holding the object store's fence; removes nothing | FR-035, FR-069 |
 | `storage.cleanup_failed` | warning | a seal's staging cleanup that failed after the commit point; reported apart from a collection failure | FR-060 |
+| `storage.durability_unconfirmed` | warning | a seal whose `fsync` of `sealed/versions/` failed after the publishing rename; the version counts as published | FR-060 |
 | `objects.changed` | error | an object whose bytes don't match its name; names every bundle that names it | edge cases |
 | `objects.absent` | error | the presence check before a freeze or release; names each artifact | FR-037 |
 | `objects.manifest_unreadable` | error | garbage collection, which then removes nothing | FR-035 |

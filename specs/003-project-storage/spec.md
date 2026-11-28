@@ -646,14 +646,18 @@ seal the same label, merge them, and validate.
      staging cleanup ends. The intent MUST be written to a temporary file, synced, renamed into place, and its
      folder synced, all before the commit point;
   2. the version folder, `sealed/versions/<V>/`, which is the commit point: before it, no reader sees the
-     version; after it, the version stands and is immutable. `sealed/versions/` MUST be synced after the
-     publishing rename;
+     version; after it, the version stands and is immutable. Once the publishing rename succeeds, the
+     version counts as published. `sealed/versions/` MUST then be synced; if that `fsync` fails, the seal
+     still succeeds, with the warning `storage.durability_unconfirmed`, and recovery treats the visible
+     version as committed;
   3. its label claim, which is derived from the version folder;
   4. each carried check that the intent lists, one bundle at a time;
   5. the managed files;
-  6. the cleanup of staging (FR-058), which removes the intent before the build, then garbage collection
-     (FR-068). A staging cleanup failure MUST be the warning `storage.cleanup_failed`, reported apart from a
-     collection failure, and MUST NOT fail the seal.
+  6. the cleanup of staging (FR-058), then garbage collection (FR-068). Before the cleanup discards the
+     intent, the claim and each carried bundle MUST be synced, with their folders. The cleanup removes the
+     staged builds before the sealed one and those that a label claim names, always excluding the build that
+     holds the current intent, and then removes that intent before its build. A staging cleanup failure MUST be the warning `storage.cleanup_failed`,
+     reported apart from a collection failure, and MUST NOT fail the seal.
 
   A reader MAY use a version once its folder is published. A missing claim or carried check is not assessed
   until it lands, never pass. Before the commit point, a failure, a full disk or a cancellation MUST leave the
@@ -665,7 +669,9 @@ seal the same label, merge them, and validate.
   is still running: recovery refuses with `version.seal_busy`, naming the label. A free fence means that
   seal is abandoned, since the lock ends with its process, so this holds without the state database. An
   abandoned intent is eligible for completion when its version folder and that folder's `manifest.json`
-  exist. Completion MUST hash the version's files against its manifest and write the claim. For each listed
+  exist. Before any replay, the sha256 of that published `manifest.json` MUST equal the version digest the
+  intent records; otherwise recovery answers `version.check_conflict`, naming the version, and changes
+  nothing. Completion MUST hash the version's files against its manifest and write the claim. For each listed
   check it MUST hash every file of the staged result against its staged manifest, and that manifest against
   the listed sha256; a match is carried, and anything else is `version.carry_lost`, not assessed. A check
   already at its target with the same bytes is accepted; with other bytes, recovery refuses with
@@ -718,12 +724,20 @@ seal the same label, merge them, and validate.
   the same walk. Two roots lie outside the project anchor, each with its own anchor. The git metadata of
   FR-023 is read only, from the `.git` entry and from the supported `gitdir:` target. The other is the
   state subfolder of FR-042. The database is the one storage file that is not opened through a folder
-  handle, because SQLite opens it by path. The rule for it is explicit: the allowed names are `state.sqlite`
-  and its `-wal`, `-shm` and `-journal` sidecars, in the state subfolder or in `.benchhand/`. The walk first
-  finds each part a real folder and the database a regular file or absent, and records its device and inode.
-  SQLite then opens it by path, and the service MUST `fstat` the open file and compare its device and inode
-  with the walk's. A mismatch, or a sidecar that the walk finds to be anything but a regular file, MUST
-  refuse with `storage.path_refused` and close the database. A manifest key or path MUST be relative, with no `..`, no empty part and no absolute part.
+  handle, because stdlib `sqlite3` takes a path. Its boundary MUST be the one that can be enforced:
+  - before the open, the walk from the anchor, with folder handles, finds the database's folder (`.benchhand/`
+    or the state subfolder) a real folder and `state.sqlite` a regular file, neither a link, by
+    `fstatat(AT_SYMLINK_NOFOLLOW)`, creating the file through the folder handle with `O_EXCL` when it is
+    absent, and records the device and inode of both;
+  - the service opens the database by that folder's anchored absolute path, then `os.stat`s the path again
+    and checks that `PRAGMA database_list` names the same path. A changed device or inode of the folder or
+    the file, or another path, MUST refuse with `storage.path_refused` and close the database;
+  - SQLite opens the `-wal`, `-shm` and `-journal` sidecars itself, by path, inside that checked folder; they
+    and `state.sqlite` are the only names allowed there.
+
+  What remains is a swap made by another process of the same user between the second check and SQLite's own
+  later opens. That is outside the constitution's single-user threat model, and this spec doesn't guard
+  against it. A manifest key or path MUST be relative, with no `..`, no empty part and no absolute part.
   Each part MUST be opened from its parent folder's handle without following a link, and only regular files
   and folders MUST be accepted, so that a path replaced during the work can't move a read, write, link or
   removal outside its root. A path that breaks the rule MUST give a named finding, never an exception. This
