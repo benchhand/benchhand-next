@@ -45,7 +45,9 @@ SPDX-License-Identifier: MPL-2.0
   design.
 - "Current state" names files on `main`, because the spec template of this project asks for what is
   already built.
-- Five defaults in Assumptions wait for the owner at the clarify step: the read-only list, setup over MCP,
-  the container launcher, new-project creation and the stop on a declined FreeCAD download. They are not
-  marked as clarification markers, because the spec reads correctly with each default.
-- Validation ran once. Every item passed after three wording fixes that slopvac asked for.
+- The owner answered the five clarify questions on 2026-11-28. The spec records them under Clarifications,
+  with the decisions of specs 002, 010 and 011 that it applies.
+- Checked against spec 011's conformance checklist: the five descriptors of FR-054 to FR-060 meet items 1
+  to 11. Item 12 is a catalogue edit that FR-060 requires at implementation. `record migrate` has no
+  descriptor yet; spec 46 declares it (FR-018).
+- Validation ran twice. Every item passed after wording fixes that slopvac asked for.

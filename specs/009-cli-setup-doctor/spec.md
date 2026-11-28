@@ -19,8 +19,8 @@ catalogue's 30 CLI commands."
 
 benchhand runs the design workflow only through its MCP server (ADR-0001). The `benchhand` command is a
 thin launcher and admin tool beside it. It starts the server, checks and prepares the machine, changes the
-gate modes, compiles a user's rule lists, calls a tool for development, and reads a project for a host
-whose model can't see MCP tools. The prototype instead had 15 skills of `uv run --script` commands that the
+gate modes, compiles a policy provider's rule lists, calls a tool for development, and reads a project for a
+host whose model can't see MCP tools. The prototype instead had 15 skills of `uv run --script` commands that the
 agent typed from prose, plus a clone, an installer, environment variables, setup and a warm-up (ADR-0002).
 
 Actors:
@@ -28,8 +28,35 @@ Actors:
 - **The user** installs benchhand through `uvx`, runs `setup` and `doctor`, and changes the gate modes.
   The user has uv and an agent host, and doesn't have mise.
 - **The agent** reads the same doctor report through the `env.doctor` tool, and follows its fixes.
-- **A developer or a CI script** calls a tool with `debug call` and compiles rule lists.
+- **A developer or a CI script** calls a tool with `debug call`.
+- **A policy-provider author** and CI compile rule lists with `rules compile`.
 - **A provider author** adds subcommands through the provider manifest.
+
+## Clarifications
+
+### Session 2026-11-28
+
+- Q: Which read-only subcommands does the CLI carry? → A: All 13 that the catalogue proposes. Each arrives with
+  its tool and is generated from its contract. (FR-049)
+- Q: Is the container launcher part of this spec? → A: No. `mcp --container`, `install --container`, `doctor
+  --clean` and doctor's container checks go to distribution (list item 42), with the image. (Out of scope)
+- Q: Can the agent run setup over MCP? → A: No. `setup` stays a CLI command, and `env.doctor` names `benchhand
+  setup` as the fix. (FR-031, FR-054)
+- Q: What creates a new project's record? → A: An MCP `project.*` tool, in spec 24 or the GROUND spec, not
+  the CLI. (Out of scope)
+- Q: Does a declined FreeCAD download stop setup? → A: No. It skips only the steps that need FreeCAD, and the
+  rest, such as Chromium, still installs. Drawings, assemblies and FEA stay unavailable until a supported
+  FreeCAD is present. (FR-033, FR-035)
+
+Decided in other specs on 2026-11-28, and applied here:
+
+- Spec 002: the server compiles a project's own rule lists itself. `benchhand rules compile` stays for
+  policy-provider authors and CI. This spec owns the command, and distribution (list item 42) ships the
+  `benchhand-celcheck` wheel. (FR-002, FR-043 to FR-045)
+- Spec 010: a provider's CLI subcommand only diagnoses, or administers that provider's own environment.
+  (FR-052)
+- Spec 011: it owns the tool descriptors and the chain. Access `admin` means a CLI-only operation, never an
+  MCP tool, which still passes the chain. (FR-054 to FR-060)
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -68,8 +95,8 @@ shipped supported list, and checks its SHA-256 before using it.
 The download needs consent, and an unlisted or tampered FreeCAD must never be used (ADR-0005).
 
 **Independent Test**: With a local stand-in for the download site, run `setup` without an answer, with a
-"no", with a "yes" and with `--yes`. Then serve an archive whose SHA-256 doesn't match the list, and run it
-again with everything already in place.
+"no", with a "yes", with a "yes" that declines only the FreeCAD download, and with `--yes`. Then serve an
+archive whose SHA-256 doesn't match the list, and run it again with everything already in place.
 
 **Acceptance Scenarios**:
 
@@ -77,8 +104,9 @@ again with everything already in place.
 2. **Given** no FreeCAD, **When** the user agrees, or runs `setup --yes`, **Then** it downloads a supported version for this platform into the managed directory and verifies its SHA-256 before use.
 3. **Given** a download whose SHA-256 doesn't match the list, **When** setup verifies it, **Then** setup refuses it, leaves no usable FreeCAD from it, and runs no later step.
 4. **Given** a FreeCAD step that fails, **When** setup runs, **Then** it stops before any other step and says what remains.
-5. **Given** a machine where everything is in place, **When** the user runs `setup`, **Then** its plan has no step and it downloads nothing.
-6. **Given** any machine, **When** the user runs `setup`, **Then** it registers no agent host.
+5. **Given** no FreeCAD, **When** the user agrees to setup but declines the FreeCAD download, **Then** setup skips the FreeCAD download and the steps that need FreeCAD, installs the rest, such as Chromium, and reports that drawings, assemblies and FEA stay unavailable, with the fix.
+6. **Given** a machine where everything is in place, **When** the user runs `setup`, **Then** its plan has no step and it downloads nothing.
+7. **Given** any machine, **When** the user runs `setup`, **Then** it registers no agent host.
 
 ---
 
@@ -146,24 +174,26 @@ doesn't parse, and input that fails the tool's schema.
 
 ---
 
-### User Story 6 - The user recompiles rule lists with `rules compile` after an upgrade (Priority: P2)
+### User Story 6 - A policy-provider author recompiles rule lists with `rules compile` (Priority: P2)
 
-When the flow refuses a stale or missing bundle entry, the refusal names `benchhand rules compile`. The user
-runs it. It compiles the project's or a policy provider's rule lists with the pinned tool that the
-installed `benchhand-celcheck` wheel carries, with no download and no Go on the machine.
+When the host refuses a policy provider's stale or missing bundle, the refusal names `benchhand rules
+compile`. The author runs it, and CI runs it for benchhand's own lists. It compiles the rule lists with the
+same pinned tool the server uses, with no download and no Go on the machine. A project's own rule lists need
+no command: the server compiles them itself (spec 002).
 
-**Why this priority**: A benchhand upgrade that changes a scope makes every user bundle stale, and the
-refusal sends the user here (ADR-0020). Without the command a project with its own rules can't load.
+**Why this priority**: A benchhand upgrade that changes a scope makes every provider bundle stale, and the
+refusal sends the author here (ADR-0020, amended 2026-11-28). Without the command a policy provider can't
+ship a bundle that loads.
 
-**Independent Test**: Install benchhand from built wheels into a fresh environment on each supported
-target, compile a sample project's rule lists, and load the bundle. Then compile a rule list with a type
-error.
+**Independent Test**: On a synthetic policy provider, compile its rule lists and load the bundle. Then
+compile a rule list with a type error, and run the command with the pinned tool missing.
 
 **Acceptance Scenarios**:
 
-1. **Given** a project with its own rule lists, **When** the user runs `rules compile --project DIR`, **Then** the bundle is written and the flow loads it.
-2. **Given** a rule list with a type error, **When** the user runs `rules compile`, **Then** it reports the file, line and column, writes no entry for that list, and exits 1.
-3. **Given** a fresh environment with benchhand installed from wheels, **When** `rules compile` runs, **Then** it uses the installed tool binary and downloads nothing.
+1. **Given** a policy provider with rule lists, **When** the author runs `rules compile`, **Then** the bundle is written and the host loads it.
+2. **Given** a rule list with a type error, **When** the author runs `rules compile`, **Then** it reports the file, line and column, writes no entry for that list, and exits 1.
+3. **Given** an install that carries the pinned tool, **When** `rules compile` runs, **Then** it uses that tool and downloads nothing.
+4. **Given** a project with its own rule lists and no bundle, **When** the server loads the flow, **Then** the server compiles them, and the user runs no command.
 
 ---
 
@@ -192,8 +222,8 @@ record and `.benchhand/` are unchanged.
 A provider manifest declares `[cli]` subcommands, and the user runs them as `benchhand <provider> <name>`,
 for example `benchhand freecad probe`. They run through the provider protocol.
 
-**Why this priority**: Provider authors need a way to ship diagnostics without changing benchhand. Few
-providers need it.
+**Why this priority**: Provider authors need a way to ship diagnostics and environment admin without
+changing benchhand. Few providers need it.
 
 **Independent Test**: Install a fake provider whose manifest declares one subcommand, and run it. Then
 install one whose name matches a core command.
@@ -208,16 +238,16 @@ install one whose name matches a core command.
 ### Edge Cases
 
 - `setup` runs without a terminal and without `--yes`: it prints its plan, names `--yes`, and downloads nothing.
-- The user declines the FreeCAD download: setup stops, as for a failed FreeCAD step, and names the two ways on, `--yes` or a supported FreeCAD through `FREECADCMD`.
+- The user declines the FreeCAD download: setup skips it and the steps that need FreeCAD, runs the rest, and names the two ways to add FreeCAD later, `setup` with a yes or a supported FreeCAD through `FREECADCMD`.
 - A host FreeCAD has a `deprecated` version: doctor warns and names the supported versions. A `removed` version fails like an unlisted one.
 - `--allow-unsupported` with an unlisted FreeCAD: doctor reports the FreeCAD check as unknown, never as a pass, and says that its results are UNKNOWN.
 - A check whose owning component isn't built or installed yet, such as the FreeCAD provider before Phase 4: unknown with that reason, never a pass and never a crash.
 - The flags file is missing, unreadable, or lacks a flag: each flag gets its default.
 - `doctor --warm` while a warm-up already runs: the running one is reused, and no second one starts.
-- `rules compile` on a project with no rule lists of its own: it reports that there is nothing to compile and exits 0.
+- `rules compile` on a directory with no rule lists: it reports that there is nothing to compile and exits 0.
 - `policy set` with a gate the flow doesn't declare: refused by the policy service, with its reason, and nothing is written.
 - A command that needs a project runs outside one: it refuses with a fix that names `--project`.
-- A provider's name matches a core command: the core command keeps the name, and doctor reports the collision as a failed check of that provider's manifest.
+- A provider's subcommand has the name of a core command: the provider's entry is refused with a finding (spec 010), the core command keeps the name, and doctor reports the refusal in that provider's manifest check.
 - `debug call` on a tool that returns a job: it prints the `pending` envelope with the job handle and exits 0.
 
 ## Requirements *(mandatory)*
@@ -238,13 +268,15 @@ install one whose name matches a core command.
   design plan D1 and section 7; ADR-0020; the catalogue's `cli` list.) The owner kept `record migrate` on
   2026-11-27.
 - **FR-002**: No command MAY move the flow or write a gate decision except through `debug call`, which goes
-  through the server's tools. Only `policy set`, `record migrate`, `debug call` and `rules compile` MAY
-  write under the project's record folder, and `rules compile` only the bundle, where spec 002 places it.
-  (Source: ADR-0001; constitution I.)
+  through the server's tools. Only `policy set`, `record migrate` and `debug call` MAY write under the
+  project's record folder. `rules compile` MUST write only the bundle of the rule lists it compiles, where
+  spec 002 places it. (Source: ADR-0001; constitution I; spec 002, clarify 2026-11-28.)
 - **FR-003**: `mcp [--http] [--project DIR]` MUST start the MCP server of spec 24. `serve [--project DIR]
   [--open]` MUST start the preview host of spec 38. `install --harness X [--user|--project DIR]` MUST write
-  the host registration that spec 41 defines. For each of the three, the CLI MUST only parse the arguments,
-  decide the flags and hand over. (Source: design plan D1, D4, D10 and sections 7 and 10.)
+  the host registration that spec 41 defines, and spec 41 declares its descriptor. For each of the three,
+  the CLI MUST only parse the arguments, decide the flags and hand over. The container options of `mcp`
+  and `install` are distribution's (list item 42). (Source: design plan D1, D4, D10 and sections 7 and 10;
+  owner, 2026-11-28, clarify.)
 - **FR-004**: `version` MUST print the installed benchhand version. (Source: `cli.py:28` on `main`.)
 
 **Shared behaviour**
@@ -260,7 +292,8 @@ install one whose name matches a core command.
   A result MUST carry the code it exits with. (Source: IR-085 acceptance; envelope contract.)
 - **FR-007**: Malformed input MUST give a named finding with its file, its line and the offending value,
   and exit 1. Examples are an unreadable file, JSON that doesn't parse, and a record that fails its schema.
-  It MUST never print a traceback. (Source: RULE-08; IR-085.)
+  It MUST never print a traceback. For a command that runs a tool, the validation step of spec 011 gives
+  that finding, and the CLI adds no validation of its own. (Source: RULE-08; IR-085; spec 011.)
 - **FR-008**: `doctor`, `setup`, `policy get`, `policy set`, `rules compile`, `debug call` and the
   read-only subcommands MUST offer `--json`. With it, stdout MUST hold exactly one result envelope in the
   envelope contract of spec 008, and progress and logs MUST go to stderr. (Source: design plan section 7;
@@ -294,8 +327,9 @@ install one whose name matches a core command.
   protobuf, its measured install cost, and when to switch to it. The in-repo provider's docstring MUST link
   that record. (Source: owner, 2026-11-27; bead `bhn-2dm`.)
 - **FR-018**: `record migrate` MUST stay behind the `record-migration` flag, off by default, with its dry
-  run, `--apply`, `--resume` and `--undo`. Spec 46 owns the migration it runs. (Source: owner, 2026-11-27;
-  capability `record-migrate`.)
+  run, `--apply`, `--resume` and `--undo`. Spec 46 owns the migration it runs, and declares the
+  migration's descriptor and access when it builds the migration over the chain. Until then the command keeps
+  its form on `main`. (Source: owner, 2026-11-27; capability `record-migrate`; spec 011.)
 
 **Doctor**
 
@@ -317,8 +351,9 @@ install one whose name matches a core command.
   required check is unknown, and pass only when every required check passes or is skipped. A warning MUST
   NOT fail it. `doctor` MUST exit by the mapping of FR-006. (Source: RULE-05; prototype
   `test_preflight.py:70`.)
-- **FR-023**: Plain `doctor` MUST install, download, build and start nothing, and MUST write no file.
-  (Source: prototype `test_preflight.py:280`; the catalogue marks `doctor` read.)
+- **FR-023**: Plain `doctor` MUST install, download, build and start nothing, and MUST write no file other
+  than the audit entry that the chain of spec 011 writes for every call. (Source: prototype
+  `test_preflight.py:280`; the catalogue marks `doctor` read; spec 011, FR-043.)
 - **FR-024**: `doctor --warm` MUST start the background warm-up of the provider environments that spec 010
   owns, and return once the warm-up runs. A warm-up that already runs MUST be reused. The report MUST show
   each environment's warm-up state (missing, running, stopped or finished) and its progress. (Source:
@@ -340,24 +375,28 @@ install one whose name matches a core command.
 - **FR-030**: A check whose owning component isn't built or installed MUST report `unknown` with that
   reason, and MUST NOT crash `doctor`. (Source: constitution V.)
 - **FR-031**: The `env.doctor` fix for a missing prerequisite MUST name `benchhand setup`. No MCP tool MAY
-  install or download a prerequisite. (Source: design plan section 7; capability `setup`, "no tool"; open
-  question `setup-over-mcp`, see Assumptions.)
+  install or download a prerequisite. (Source: design plan section 7; capability `setup`, "no tool"; owner,
+  2026-11-28, clarify.)
 
 **Setup**
 
 - **FR-032**: `setup` without consent MUST print its plan and change nothing. The plan lists each step, why
   it is needed and what it would download. With nothing missing, the plan MUST have no step. (Source:
   capability `setup`; design plan D5.)
-- **FR-033**: `setup` MUST download FreeCAD only after consent: the user's yes at the prompt, or `--yes`.
-  Without a terminal and without `--yes` it MUST NOT download. (Source: design plan D5, "with your
-  consent"; ADR-0005.)
+- **FR-033**: `setup` MUST download FreeCAD only after consent: the user's yes to the download at the prompt,
+  or `--yes`. The user MUST be able to decline the download and still agree to the rest of the plan. Without
+  a terminal and without `--yes` it MUST NOT download. (Source: design plan D5, "with your consent";
+  ADR-0005; owner, 2026-11-28, clarify.)
 - **FR-034**: The managed download MUST offer only versions whose status is `supported` on the shipped
   list for this platform, and MUST install each into its own directory under the user data directory that
   D5 names. It MUST verify the SHA-256 from the list before the download is used. A mismatch MUST be refused
   and leave no usable FreeCAD from that download. Spec 28 owns the download and the check. (Source:
   ADR-0005; design plan D5 and Verification, "FreeCAD".)
-- **FR-035**: When the FreeCAD step fails or is declined, `setup` MUST stop before any other step and say
-  what remains. (Source: prototype `test_setup.py:141` and `:193`.)
+- **FR-035**: When the user declines the FreeCAD download, `setup` MUST skip the download and only the steps
+  that need FreeCAD, such as the FreeCAD provider's environment, and MUST run the rest, such as Chromium. It
+  MUST report that drawings, assemblies and FEA stay unavailable until a supported FreeCAD is present, with
+  the fix. When the FreeCAD step fails, `setup` MUST stop before any other step and say what remains.
+  (Source: owner, 2026-11-28, clarify; prototype `test_setup.py:183` and `:193`.)
 - **FR-036**: Each failure MUST have its own fix. A failure of uv and a failure of a provider environment
   MUST name different actions. (Source: prototype `test_setup.py:59`.)
 - **FR-037**: `setup` MUST install the Chromium that the render provider needs, in that provider's
@@ -384,22 +423,24 @@ install one whose name matches a core command.
 
 **Rules compile**
 
-- **FR-043**: `rules compile [--project DIR]` MUST compile the rule lists of a project or a policy provider
-  into their rules bundle through the pipeline of spec 002, and MUST report each refusal with its file, line
-  and column. (Source: ADR-0020; design plan section 7.)
-- **FR-044**: `rules compile` MUST run the tool binary from the installed `benchhand-celcheck`
-  distribution, which `benchhand` pins exactly. It MUST NOT download anything or need Go. (Source: ADR-0020,
-  "The tool ships as a platform wheel".)
-- **FR-045**: An install smoke test MUST, on each supported target, install `benchhand` from the built
-  wheels into a fresh environment, compile a sample project's rule lists with the installed tool, and load
-  the bundle. (Source: design plan Phase 3 and Verification, "Install smoke"; ADR-0020, Consequences.)
+- **FR-043**: `rules compile` MUST compile the rule lists of a policy provider, or benchhand's own in CI,
+  into their rules bundle through the one compile operation of spec 002, and MUST report each refusal with
+  its file, line and column. A project's own rule lists MUST need no command, because the server compiles
+  them (spec 002). (Source: ADR-0020, amended 2026-11-28; spec 002, FR-040 and FR-041.)
+- **FR-044**: `rules compile` MUST run the same pinned tool at the same version as the server's compile. The
+  `benchhand-celcheck` wheel that distribution (list item 42) ships carries it; until that wheel exists, the
+  tool built from the repository. It MUST NOT download anything or need Go. (Source: ADR-0020, "The tool
+  ships as a platform wheel"; spec 002, FR-041 and Assumptions.)
+- **FR-045**: When the pinned tool is missing or isn't the pinned version, `rules compile` MUST refuse with a
+  named finding and a fix, write no bundle, and exit 2, as an infrastructure error. (Source: RULE-08;
+  ADR-0020.)
 
 **Debug call**
 
-- **FR-046**: `debug call <tool> [json]` MUST call the tool through the same path as an MCP call: input
-  validation, the middleware chain, the tool and output validation. It MUST print the tool's envelope. It
-  MUST need no host and no MCP client. (Source: ADR-0001; design plan D1 and section 7; capability
-  `mcp-server`.)
+- **FR-046**: `debug call <tool> [json]` MUST call the tool through the same path as an MCP call, the chain
+  of spec 011 that the server of spec 24 hosts. It MUST print the tool's envelope. It MUST need no host and
+  no MCP client, and MUST NOT reach an `admin` descriptor, which runs only from its own command. (Source:
+  ADR-0001; design plan D1 and section 7; capability `mcp-server`; spec 011, FR-007 and FR-022.)
 - **FR-047**: `debug call` MUST read its input from the argument, or from stdin when the argument is `-`.
   An unknown tool name MUST exit 2 and list the tool names. Input that doesn't parse or fails the tool's
   input schema MUST give a named finding and exit 1. (Source: RULE-08.)
@@ -411,11 +452,12 @@ install one whose name matches a core command.
 - **FR-049**: The CLI MUST carry one read-only subcommand for each read-only adapter in the catalogue's
   `cli` list: `inspect`, `measure`, `parts list`, `parts show`, `diff`, `view`, `docs`, `standards
   search`, `standards show`, `docset list`, `docset show`, `docset unknowns` and `docset preview`. Each
-  MUST arrive with its tool. (Source: ADR-0001 amendment; CAD-libraries decision D-28; open question
-  `read-only-cli`, see Assumptions.)
-- **FR-050**: Each read-only subcommand MUST be generated from its tool's contract, with the tool's input
-  fields as its arguments and options and the tool's envelope as its `--json` output. No subcommand MAY
-  hand-write a copy of a shape. (Source: ADR-0001 amendment; ADR-0017; constitution II.)
+  MUST arrive with its tool. (Source: ADR-0001 amendment; CAD-libraries decision D-28; owner, 2026-11-28,
+  clarify.)
+- **FR-050**: Each read-only subcommand MUST be generated from its tool's descriptor and contracts, with the
+  tool's input fields as its arguments and options and the tool's envelope as its `--json` output, and MUST
+  run its tool through the chain of spec 011. No subcommand MAY hand-write a copy of a shape. (Source:
+  ADR-0001 amendment; ADR-0017; constitution II; spec 011, FR-022.)
 - **FR-051**: A read-only subcommand MUST only read. It MUST be generated only for a tool that the
   catalogue marks `read`, and MUST write no record file, decision or sealed version. `docset preview` MUST
   write only to a directory outside the record. (Source: ADR-0001 amendment; the catalogue's note on
@@ -427,7 +469,45 @@ install one whose name matches a core command.
   MUST be listed in the help with its summary, and MUST run through the provider protocol's `cli/run`. Its
   exit code MUST follow the mapping of FR-006. Spec 010 owns running it. (Source: design plan section 7;
   provider protocol, sections 5 and 7; capability `provider-cli`.)
-- **FR-053**: A provider subcommand MUST NOT replace a core command of FR-001. (Source: ADR-0001; FR-001.)
+- **FR-053**: A provider subcommand MUST only diagnose, or administer that provider's own environment. It
+  MUST NOT change the record, the sealed output or the flow state. A provider's entry with the name of a core
+  command of FR-001 MUST be refused with a finding, as spec 010 says, and the core command keeps the name.
+  (Source: spec 010, clarify 2026-11-28, and its FR-053; ADR-0001.)
+
+**Tool descriptors and the chain**
+
+- **FR-054**: This spec MUST declare one descriptor in the form of spec 011 for each operation it owns, each
+  with its title, its description and the annotations generated from it, stage-gate class `none`, execution
+  mode `sync`, no idempotency key and no flag:
+  - `env.doctor`: access `read`, phase 3. `benchhand doctor` and the MCP tool both run it;
+  - `env.setup`: access `admin`, phase 3, run by `benchhand setup`;
+  - `env.warm`: access `admin`, phase 4 with the provider environments, run by `benchhand doctor --warm`;
+  - `policy.set`: access `admin`, phase 3, run by `benchhand policy set`;
+  - `rules.compile`: access `admin`, phase 3, run by `benchhand rules compile`, because a policy provider's
+    rules change the gate policy.
+
+  The read tool behind `policy get` is spec 001's `policy.get`, and the descriptor of `install` is spec 41's.
+  (Source: spec 011, FR-002, FR-006 to FR-008 and FR-011; owner, 2026-11-28.)
+- **FR-055**: No `admin` descriptor of FR-054 MAY be registered as an MCP tool. Each MUST run only from its
+  command, through the chain of spec 011. (Source: spec 011, FR-007 and FR-022; owner, 2026-11-28.)
+- **FR-056**: Each descriptor's input contract and payload contract MUST live in TypeSpec under
+  `contracts/`. The payloads of `env.doctor`, `env.setup`, `env.warm`, `policy.set` and `rules.compile` are
+  the doctor report of FR-027, the setup plan and its outcome, the warm-up state, the policy change with its
+  decision, and the bundle entries written. The result MUST be the envelope. (Source: spec 011, FR-003,
+  FR-009 and FR-010; ADR-0017.)
+- **FR-057**: Each descriptor's description MUST say what the operation does and its preconditions, not when
+  to use it. (Source: spec 011, FR-005; design plan section 9.)
+- **FR-058**: Each operation MUST report every input file it reads and every provider it calls, for the
+  provenance step of spec 011: the provider manifests, the supported FreeCAD list, the host configurations,
+  the policy file and the rule lists. This spec MUST add no validation, stage check, audit, provenance,
+  cache or telemetry of its own. (Source: spec 011, conformance items 6 and 8.)
+- **FR-059**: A refusal of any operation of FR-054 MUST be an envelope, `error` with findings or `refused`
+  with a reason and a next action, never a raised error. No operation MAY use an audit entry as an input.
+  (Source: spec 011, conformance items 10 and 11.)
+- **FR-060**: The catalogue entries of this spec's commands MUST use the descriptor vocabularies: `setup`,
+  `doctor --warm`, `policy set` and `rules compile` access `admin`, and `doctor` access `read`. `mcp
+  --container`, `install --container` and `doctor --clean` MUST move to the distribution capability. (Source:
+  spec 011, FR-016; owner, 2026-11-28, clarify.)
 
 ### Key Entities
 
@@ -444,13 +524,17 @@ install one whose name matches a core command.
   skip or an unknown, and its fix.
 - **Fix**: the step that resolves a failed, warned or unknown check, which a user with uv can run.
 - **Setup plan**: the ordered steps that setup would take, each with its reason and what it downloads.
-- **Consent**: the user's yes at the prompt, or `--yes`. Without it, setup changes nothing.
+- **Consent**: the user's yes at the prompt, or `--yes`. Without it, setup changes nothing. The FreeCAD
+  download has its own yes, which the user can decline.
 - **Supported FreeCAD entry**: a version on the shipped list, with its platforms, download URLs, SHA-256
   and status (`supported`, `deprecated` or `removed`).
 - **Policy change**: a new mode for a gate or the default, or a new rigor, made through the policy service,
   with the decision record that the service writes.
-- **Read-only subcommand**: a CLI adapter generated from one read tool's contract.
-- **Provider subcommand**: a `[cli]` entry of a provider manifest, mounted under the provider's name.
+- **Read-only subcommand**: a CLI adapter generated from one read tool's descriptor and contracts.
+- **Provider subcommand**: a `[cli]` entry of a provider manifest, mounted under the provider's name. It
+  diagnoses, or administers the provider's own environment.
+- **Tool descriptor**: spec 011's declaration of one operation: its name, access, stage-gate class,
+  contracts, execution mode, phase and flag.
 
 ## Success Criteria *(mandatory)*
 
@@ -460,22 +544,26 @@ install one whose name matches a core command.
   all commands name mise.
 - **SC-002**: For the same machine state, `doctor --json` and `env.doctor` give the same checks, statuses
   and fixes in 100% of the doctor tests.
-- **SC-003**: Plain `doctor` writes 0 files and makes 0 network requests in a sandbox that records both.
+- **SC-003**: Plain `doctor` writes 0 files other than its audit entry, and makes 0 network requests, in a
+  sandbox that records both.
 - **SC-004**: `setup` without consent downloads 0 bytes, and 100% of downloads whose SHA-256 doesn't match
-  the list are refused.
+  the list are refused. With the FreeCAD download declined, setup downloads 0 FreeCAD bytes and still
+  installs every step that doesn't need FreeCAD.
 - **SC-005**: Across the CLI tests, 0 commands print a traceback on malformed input, and 0 exit 2 for
   anything other than a usage or infrastructure error.
 - **SC-006**: 0 MCP tools change a gate mode, the default or the rigor, and 100% of `policy set` calls that
   set `design_freeze` or `release` to `auto` are refused with nothing written.
 - **SC-007**: For every tool of Phase 3, `debug call` and a scripted MCP client give the same envelope for
   the same input and project state.
-- **SC-008**: On each supported target, `rules compile` from the installed wheel compiles the sample
-  project's rule lists, and the host loads the bundle.
+- **SC-008**: `rules compile` compiles a synthetic policy provider's rule lists, and the host loads the bundle
+  with 0 refusals. A project's own rule lists load with 0 runs of the command.
 - **SC-009**: 0 read-only subcommands write a record file, decision or sealed version, and the drift check
   between each subcommand and its tool's contract is clean.
 - **SC-010**: On macOS arm64 and Linux x86_64, a user with only uv and an agent host gets a passing
   `doctor` by running only the commands that the fixes name.
 - **SC-011**: The acceptance tests of IR-085 and IR-164 pass.
+- **SC-012**: The five descriptors of FR-054 pass spec 011's descriptor check, 0 `admin` descriptors are
+  registered as MCP tools, and every run of an `admin` command leaves an audit entry.
 
 ## Assumptions
 
@@ -486,53 +574,61 @@ install one whose name matches a core command.
   (FR-030).
 - **The record folder.** ADR-0023 renames the authored folder from `hw/` to `design/`. Until bead `bhn-aef`
   lands, the code reads and writes `hw/`.
-- **Defaults that wait for clarify.** The spec reads correctly with these defaults, which are not marked as
-  clarification markers:
-  - the read-only list of FR-049 is the catalogue's 13 proposed adapters (open question `read-only-cli`);
-  - `setup` stays a CLI command, and `env.doctor` points to it (FR-031; open question `setup-over-mcp`);
-  - the container launcher is outside this spec (open question `container-launcher-phase`);
-  - creating a new project's record is outside this spec (open question `new-project`);
-  - a declined FreeCAD download stops setup, like the prototype's missing CAD tool did (FR-035). A user who
-    works without FreeCAD can still run `doctor` and the server.
+- **Decided at clarify.** The owner answered the five questions on 2026-11-28 (see Clarifications). The
+  catalogue's open questions `cli-command-list`, `read-only-cli`, `setup-over-mcp`,
+  `container-launcher-phase` and `new-project` are settled for this spec.
+- **A failed FreeCAD step still stops setup.** The owner's answer covers a declined download. A failure,
+  such as a SHA-256 mismatch, stops setup as the prototype did (FR-035). A user who works without FreeCAD
+  can still run `doctor` and the server.
 - **Doctor checks the machine.** It doesn't check a project's policy, rules bundle or managed files. The
-  flow's own refusals name the fix for those, such as `benchhand rules compile`.
+  server compiles a project's rule lists itself, and the flow's own refusals name the fix for the rest.
 - **Policy is not a security control.** `policy set` is the one command that changes gate modes. An agent
   with a shell could run it, and benchhand doesn't prevent that (ADR-0003).
-- **`debug call` is a development path.** It reaches every tool, the transition tool included, under the
-  same rules as an MCP call. It adds no rights of its own.
+- **`debug call` is a development path.** It reaches every tool except the `admin` descriptors, the
+  transition tool included, under the same rules as an MCP call. It adds no rights of its own.
 - **The flags file is a release switch.** It ships inside the package. A user of a release doesn't toggle a
   flag. Turning one on is for developers of benchhand.
-- **Building the celcheck wheels.** CI builds the `benchhand-celcheck` wheels in Phase 3 for the smoke test
-  of FR-045 (design plan, Phase 3). Publishing them is spec 42.
+- **The celcheck wheel.** Distribution (list item 42) builds, ships and publishes the `benchhand-celcheck`
+  wheel, and runs the install smoke test of `rules compile` from it. Until then the command uses the tool
+  built from the repository (spec 002).
 
 Other specs own these, and this spec depends on them:
 
-- **The MCP server** (spec 24, not yet written): `benchhand mcp`, the tools, the `env.doctor` and `policy`
-  read tools, the middleware chain that `debug call` goes through, and project resolution.
+- **Tool descriptors and the chain** (`011-tool-contract-middleware`): the descriptor form, the meaning of
+  `admin`, the six steps every operation passes, and the audit entry of every call.
+- **The MCP server** (spec 24, not yet written): `benchhand mcp`, the tools, registering descriptors as MCP
+  tools, hosting the chain that `debug call` goes through, project resolution, and the `project.*` tool that
+  creates a new project's record (or the GROUND spec).
 - **Provider runtime** (`010-provider-runtime`): provider environments, their warm-up and its progress,
-  manifests, workers, and running a provider's subcommand. `doctor` reports on them.
+  manifests, workers, and running a provider's subcommand, which only diagnoses or administers the
+  provider's own environment. `doctor` reports on them.
 - **FreeCAD runtime** (spec 28): the FreeCAD lookup, the supported list, the managed download and its
   SHA-256 check, and version gating.
-- **The flow engine and gate policy** (`001-flow-engine-gate-policy`): the policy service and its refusals.
-- **The CEL rules pipeline** (`002-cel-rules-pipeline`): compilation, the bundle and where it lives.
+- **The flow engine and gate policy** (`001-flow-engine-gate-policy`): the policy service and its refusals,
+  and the `policy.get` read tool.
+- **The CEL rules pipeline** (`002-cel-rules-pipeline`): the compile operation, the server's compile of a
+  project's own lists, the bundle and where it lives.
 - **Project storage** (`003-project-storage`): the managed files that `setup` restores.
 - **The result envelope** (`008-result-envelope-guidance`): the envelope that `--json` prints.
 - **The preview host** (spec 38): `benchhand serve`.
-- **Harness integration** (spec 41): what `install` writes for each host, and where `doctor` finds it.
-- **Record migration** (spec 46): the migration behind `record migrate`.
-- **Distribution** (spec 42): publishing the wheels and building the release.
+- **Harness integration** (spec 41): what `install` writes for each host, its descriptor, and where `doctor`
+  finds it.
+- **Record migration** (spec 46): the migration behind `record migrate`, and its descriptor.
+- **Distribution** (spec 42): the `benchhand-celcheck` wheel and its install smoke test, the container
+  launcher and image, publishing the wheels and building the release.
 
 Out of scope:
 
 - `benchhand mcp --container`, `install --container` and `doctor --clean`, and doctor's container checks,
-  until the owner places the container launcher (open question `container-launcher-phase`).
-- Creating a new project's record (open question `new-project`).
+  which go to distribution (list item 42) with the image (owner, 2026-11-28, clarify).
+- Creating a new project's record, which an MCP `project.*` tool does, in spec 24 or the GROUND spec (owner,
+  2026-11-28, clarify).
 - Qualifying a new FreeCAD version, which is a release task in CI (design plan section 8).
 - The capability probe, which is a development tool and isn't shipped (ADR-0016).
 
 ## Current state
 
-On `main` at `bb817137`:
+On `main` at `9836b3ac`, which changed nothing in the CLI since `bb817137`:
 
 - **The CLI.** `packages/benchhand` has a Typer app with two commands:
   - `version` prints the package version;
@@ -553,7 +649,7 @@ On `main` at `bb817137`:
 - **Built elsewhere.** The provider runtime and the FreeCAD provider, with `freecad-versions.toml` and the
   managed install, sit on unmerged branches (`docs/phases/phase-0-1.md`, Phase 4 work).
 - **Not built.** `mcp`, `serve`, `install`, `doctor`, `setup`, `policy`, `rules compile`, `debug call`, the
-  read-only and provider subcommands, `env.doctor`, the celcheck wheel and the install smoke test.
-- **Catalogue.** It lists 30 CLI commands: 2 built, 15 planned and 13 proposed read-only adapters. Open
-  questions `cli-command-list`, `setup-over-mcp`, `container-launcher-phase` and `new-project` are
-  blocking, and `read-only-cli` is not.
+  read-only and provider subcommands, `env.doctor` and the descriptors of FR-054.
+- **Catalogue.** It lists 30 CLI commands: 2 built, 15 planned and 13 proposed read-only adapters. Its open
+  questions `cli-command-list`, `setup-over-mcp`, `container-launcher-phase`, `new-project` and
+  `read-only-cli` are still open there; the owner settled them for this spec on 2026-11-28.
