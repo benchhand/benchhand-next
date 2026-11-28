@@ -132,6 +132,10 @@ export default defineConfig({
           ],
         },
         {
+          label: "Showcases",
+          items: [{ autogenerate: { directory: "showcases" } }],
+        },
+        {
           label: "Concepts",
           items: [
             { label: "The design process", collapsed: true, items: [{ autogenerate: { directory: "concepts/process" } }] },

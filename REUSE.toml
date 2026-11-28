@@ -66,6 +66,14 @@ precedence = "closest"
 SPDX-FileCopyrightText = "2026 Sjors Robroek"
 SPDX-License-Identifier = "MPL-2.0"
 
+# The showcase assets: images, a GIF and drawing PDFs copied from a design's record for the docs site
+# (site/src/content/docs/showcases/). They cannot carry a comment. Add each showcase's folder here with its licence.
+[[annotations]]
+path = "site/public/showcases/gem-harness-anchor/**"
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 Sjors Robroek"
+SPDX-License-Identifier = "MPL-2.0"
+
 # Third-party files keep their own copyright and licence (NOTICE). Later tables win.
 [[annotations]]
 path = [
