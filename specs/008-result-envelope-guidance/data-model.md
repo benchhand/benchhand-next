@@ -33,6 +33,7 @@ Source: `contracts/common/finding.tsp`, namespace `Common.Finding`, model `Findi
 | `subject` | a part number, a document id, or the machine or tool a host diagnostic is about | unchanged; required when neither `path` nor `argument` is present | FR-010, FR-011, FR-036, FR-043 | B1 |
 | `measured` | the measured value | optional; spec 005's `Common.Quantity.quantity` | FR-012 | B8 |
 | `limit` | the limit the value was judged against | optional; the same quantity type | FR-012 | B8 |
+| `synthetic` | the finding stands in for saved items that the part doesn't show | optional boolean, only ever `true`; on `envelope.part_unshowable` and spec 011's `chain.result.over_bound` | FR-039, FR-049, FR-053 | B1 |
 
 **Rules beyond the fields**:
 
@@ -64,7 +65,7 @@ provisional.
 | `status` | `ok`, `refused`, `pending` or `error` | unchanged conditionals | FR-034 | |
 | `verdict` | a check's outcome | adds `not_assessed`; still only on `ok` | FR-004 | B2 |
 | `warm` | whether the work ran on a warm path | required boolean | FR-002, FR-003 | B2 |
-| `warm_reason` | why the work was not warm, or "no provider ran" | non-empty; required when `warm` is false | FR-002, FR-003 | B2 |
+| `warm_reason` | why the work was not warm, or "no provider ran" | non-empty, at most 200 characters; required when `warm` is false | FR-002, FR-003 | B2 |
 | `reason` | why a call was refused | unchanged | | |
 | `payload` | the tool's own result | unchanged; each tool's payload contract narrows it | | |
 | `findings` | ordered errors, then warnings, then info | the builder sorts them; the schema doesn't check the order | FR-008 | |
@@ -94,7 +95,9 @@ it to the project, the session, the result and the part.
 - With no error finding, guidance says that nothing blocks, and names the first warning if there is one.
 - Record values, provider text and parser excerpts appear only as quoted data, one line of at most 200
   characters each, and never become steps or next actions (FR-051).
-- `bound()` re-derives the order and this guidance from the findings present when it runs (FR-036).
+- `bound()` re-derives the order and this guidance from the findings present when it runs, through the
+  builder's `refresh_guidance()`, on every MCP result, cut or not. On the command line, spec 011's chain calls
+  `refresh_guidance()` at the same point (FR-036).
 - When a next action has `needs_user` true, the guidance gives the chat steps of FR-013.
 - A truncated result's guidance says how many findings it shows and how many errors it leaves out (FR-041).
 
@@ -130,12 +133,21 @@ Source: `contracts/envelope/retrieve.tsp`, namespace `Envelope.Retrieve`, new at
 | `whole_verdict` | the whole result's verdict, when it has one | the envelope's verdict values |
 | `part` | the part number; the part shown is 1 | integer of at least 2 |
 | `payload` | the next slice of the original payload | optional; valid against the original tool's payload contract (tested, SC-013) |
+| `lossy` | the part holds a stand-in for an item it can't show | optional boolean, only ever `true` (FR-049) |
+| `guidance` | the saved whole's guidance | optional; only in the first part retrieved after a fallback (FR-053) |
+| `reason` | the saved whole's reason, at its full length | optional; only in the first part after a fallback of a `refused` result |
+| `next_actions` | the saved whole's next actions | optional; only in the first part after a fallback; `Envelope.Envelope.EnvelopeNextAction` items |
+| `artifacts` | the saved whole's artifacts | optional; only in the first part after a fallback; the envelope's artifact items |
 
-**Joining** (FR-039): the whole result's findings are the findings shown followed by each part's `findings`. Each
+**Joining** (FR-039): retrieval is exact for every saved item a part shows. The whole result's findings are the
+findings shown followed by each part's `findings`, leaving out every finding with `synthetic: true`. Each
 marked list is the slice shown followed by the slices in each part's `payload`. Each unmarked payload field is
-taken from the first envelope that holds it. The whole result's status and verdict are `whole_status` and
-`whole_verdict`, never the retrieve envelope's own `ok`. The retrieve envelope's next actions are not part of the
-whole.
+taken from the first envelope that holds it. After a fallback, the whole's guidance, reason, next actions and
+artifacts are the first retrieved part's fields of those names. The whole result's status and verdict are
+`whole_status` and `whole_verdict`, never the retrieve envelope's own `ok`. The retrieve envelope's own next
+actions are not part of the whole. When a part has `lossy: true`, the join equals the whole less the items its
+stand-ins name, and the command line prints those items whole. Findings that spec 011's steps add after the
+cut are not in the saved result; where they go is needs-011 item 3.
 
 ### Guide request and guide payload (lead 001-Q2 / 008-Q1)
 
@@ -198,18 +210,18 @@ which points at it with `@extension("x-tool", …)` and at its payload model wit
 | --- | --- | --- | --- |
 | `record.unreadable` (existing) | error | a YAML or CSV file that doesn't parse, now with `line` | FR-035 |
 | `envelope.items_left_out` | warning | a result left out items it was asked to cover; the finding names them and why | FR-005 |
-| `envelope.part_unshowable` | error, or the stood-in finding's severity | an item that can't fit in an empty retrieved part; the finding names it and its size | FR-049 |
-| `envelope.handle_expired` | error, on a `refused` result | a handle from an ended session, or one whose result was dropped at the session limits | FR-040, FR-048 |
-| `envelope.handle_unknown` | error, on a `refused` result | a handle that names no saved result, or one from another project | FR-040 |
-| `envelope.handle_not_saved` | error, on a `refused` result | a handle of a result over the one-result limit, or whose save failed | FR-048 |
+| `envelope.part_unshowable` | error, or the stood-in finding's severity | an item that can't fit in an empty retrieved part; the finding names it and its size, carries `synthetic: true`, and its part sets `lossy` | FR-049 |
+| `envelope.handle_expired` | error, on a `refused` result | a handle from an ended session or from another session of the same project, or one whose result or marker was dropped at the session limits | FR-040, FR-048 |
+| `envelope.handle_unknown` | error, on a `refused` result | a handle that names no saved result, or whose saved row names another project; the same reason and next action in both cases, with no tool name | FR-040 |
+| `envelope.handle_not_saved` | error, on a `refused` result | a handle of a result over the one-result limit, or whose save failed, while its marker is kept | FR-048 |
 | `guide.unit_ambiguous` | error, on a `refused` result | a unit that names two items of the record | FR-016 |
 | `guide.fragment_invalid` | error, on an `error` result | a fragment or tool-notes path outside the guide folder, or a heading the file lacks | FR-050 |
 | `guide.role_unknown` | error, on a `refused` result | a role that the flow doesn't name | FR-015 |
 | `guide.unit_unknown` | error, on a `refused` result | a unit that the record doesn't hold | FR-016 |
 
 Each refusal also carries its `reason` and the next action that its FR names. When the parts the cut keeps whole
-don't fit, spec 011's chain sends its fallback with its own `chain.result.over_bound` finding (its FR-063). This
-spec adds no code for that case.
+don't fit, or an `error` result's first finding doesn't fit beside them, spec 011's chain sends its fallback with
+its own `chain.result.over_bound` finding (its FR-063; FR-053 here). This spec adds no code for that case.
 
 ## In-process entities, which are not wire shapes
 
@@ -219,10 +231,10 @@ so ADR-0017 doesn't apply to them. What reaches the wire goes through a contract
 | Entity | Holds | Notes |
 | --- | --- | --- |
 | `ProviderUse` | a provider's name and whether it started cold for this call | the builder's input for `warm`; filled from spec 010's host report |
-| `EnvelopeBuilder` / `build()` | status, findings, payload, artifacts, next actions, job, provider uses | makes every tool's envelope; applies the order, verdict, warm and guidance rules; doesn't cut |
-| `bound(envelope, context, budget)` | the whole envelope, spec 011's call context and the budget the chain passes | the one cut, called by spec 011's chain after the outbound provenance step, on the `mcp` surface only (lead 008-Q2, owner 008-Q3, spec 011 FR-063); says when the kept parts don't fit, so the chain sends its fallback |
-| `ResultStore` | the session's saved whole results, by handle, each with its project and session | in memory for the server session; limits `STORE_RESULT_MAX_BYTES` (16 MiB), `STORE_SESSION_MAX_BYTES` (64 MiB) and `STORE_SESSION_MAX_RESULTS` (256), oldest dropped first; a save is whole or nothing (FR-048, research R12) |
-| `result_handles` row | project id, session token, handle, tool, allowed arguments or none, time written | in `.benchhand/state.sqlite` when a project is open. Disposable and private. Rows older than 14 days, or past the newest 1,000, are removed at each write. Used only for the re-run call of FR-040. |
+| `EnvelopeBuilder` / `build()` / `refresh_guidance()` | status, findings, payload, artifacts, next actions, job, provider uses | makes every tool's envelope; applies the order, verdict, warm and guidance rules; doesn't cut. `refresh_guidance()` re-derives the order and the guidance from the findings present; `bound()` calls it on `mcp`, and spec 011's chain on `cli` (FR-036) |
+| `bound(envelope, context, budget)` | the whole envelope, spec 011's call context and the budget the chain passes | the one cut. Spec 011's chain calls it after the outbound provenance step, on the `mcp` surface only (lead 008-Q2, owner 008-Q3, spec 011 FR-063). It cuts when the envelope is over `budget`, not over the bound. It says when the result doesn't fit, so the chain sends its fallback (FR-053) |
+| `ResultStore` | the session's saved whole results, by handle, each with its project and session, and a marker for each handle whose result wasn't kept | in memory for the server session. Limits: `STORE_RESULT_MAX_BYTES` (16 MiB), `STORE_SESSION_MAX_BYTES` (64 MiB) and `STORE_SESSION_MAX_RESULTS` (256), oldest dropped first. A save is whole or nothing. A marker holds only the handle, project and session, and counts toward both session limits at a fixed size (FR-048, research R12) |
+| `result_handles` row | project id, session token, handle, tool, allowed arguments or none, time written | in `.benchhand/state.sqlite` when a project is open. Disposable and private. Rows older than 14 days, or past the newest 1,000, are removed at each write, and a lookup treats such a row as no row. Used only for the re-run call of FR-040. |
 | `GuideService` | the flow, the guide content, spec 001's engine, the record service | builds the guide payload and its next actions |
 | Guide fragment | a Markdown file under `guides/`, or the section under one of its headings | resolved from `FlowGuides`; the anchor is the heading's slug |
 | Tool notes | `guides/tools.md`, one heading per tool name | the note of FR-032 |
@@ -237,14 +249,17 @@ tool body ─ build(): order findings, verdict, warm, guidance ─ whole envelop
 spec 011's outbound provenance step adds the stamp
    │
    ▼
-bound(envelope, context, budget): surface is mcp and size > RESULT_BOUND_BYTES?
+bound(envelope, context, budget): refresh_guidance(): re-derive the order and the guidance
+   │   (on cli the chain calls refresh_guidance() here instead, and nothing is cut)
+   ▼
+size > budget? (budget = RESULT_BOUND_BYTES less spec 011's reserve)
    ├─ no ─────────────────────────────────────────────────────────────────┐
-   └─ yes ─ re-derive the order and the first-finding guidance            │
-            ─ save the whole in ResultStore (and a result_handles row);   │
-              a failed or oversized save keeps nothing (FR-048)           │
+   └─ yes ─ save the whole in ResultStore (and a result_handles row);     │
+              a failed or oversized save keeps a marker only (FR-048)     │
             ─ keep status, verdict, warm, reason, guidance, next actions, │
               job, artifacts, provenance                                  │
-            ├─ kept parts over the budget ─ spec 011's fallback (FR-063) ─┤
+            ├─ kept parts over the budget, or an error result whose       │
+            │  first finding doesn't fit ─ spec 011's fallback (FR-053) ──┤
             └─ otherwise                                                  │
                ─ keep the longest prefix of findings, then of each        │
                  x-bounded payload list                                   │
@@ -252,7 +267,8 @@ bound(envelope, context, budget): surface is mcp and size > RESULT_BOUND_BYTES?
                ─ add the result.retrieve call to next_actions             │
             ──────────────────────────────────────────────────────────────┤
                                                                           ▼
-          spec 011's outbound audit, policy and validation steps, then the commit
+          spec 011's outbound audit, policy and validation steps, then the commit;
+          the final wire size is at most RESULT_BOUND_BYTES
 ```
 
 A `result.retrieve` call reads the saved whole for the call's project and session, and returns the next part by

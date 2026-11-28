@@ -184,16 +184,20 @@ Each entry says what this plan decides, why, and which alternatives it weighed. 
     retrieved part. The bundled output schema keeps `payload` optional, which mismatch M8 confirms with spec
     011.
   - **Kept parts that pass the budget on their own**: `bound()` saves the whole and issues the handle, then
-    reports that the kept parts don't fit. Spec 011's chain sends its fallback, with the status, the verdict,
-    `truncated`, the handle, the stamp, the fields the status requires and one `chain.result.over_bound`
-    finding (its FR-063; lead, spec 011 plan A6). The status and verdict stay the original's. The earlier
-    `envelope.bound_exceeded` error is dropped, so one wire behaviour holds (task review T1).
-  - **The first finding doesn't fit** beside the kept parts: the part shown holds no findings, the guidance still
-    names the first finding, and the first retrieved part starts with it (FR-041).
+    reports that the result doesn't fit. Spec 011's chain sends its fallback, whose fields and overrides FR-053
+    lists per status (its FR-063; lead, spec 011 plan A6). The status and verdict stay the original's. The
+    earlier `envelope.bound_exceeded` error is dropped, so one wire behaviour holds (task review T1).
+  - **The first finding doesn't fit** beside the kept parts: an `ok`, `refused` or `pending` result shows no
+    findings, the guidance still names the first finding, and the first retrieved part starts with it. An
+    `error` result needs at least one finding, so it gets the fallback, whose `chain.result.over_bound` finding
+    points to the saved result (FR-041, FR-053; lead, analyze check C1).
+  - **When to cut**: against the budget the chain passes, not the bound. A result between the budget and the
+    bound is cut, because the later steps can add up to the chain's reserve (analyze check C1).
   - **An item that can't fit in an empty retrieved part**, whether a finding, a marked list item or an unmarked
-    payload: that part shows `envelope.part_unshowable` in its place, naming the item and its size, and the
-    next part goes on. Each part advances by at least one item, or is the last, so retrieval always ends
-    (FR-049). The command line prints the whole result, which is the recovery the finding names.
+    payload: that part shows `envelope.part_unshowable` in its place, with `synthetic: true`, naming the item
+    and its size, sets `lossy: true`, and the next part goes on. Each part advances by at least one item, or is
+    the last, so retrieval always ends (FR-049). The command line prints the whole result, which is the
+    recovery the finding names.
   - **Guidance**: a truncated result's guidance says how many findings it shows and how many errors it left out
     (FR-041).
 - **Rationale**: a prefix of a marked list validates against the resolved contract when the list has no
@@ -224,24 +228,28 @@ Each entry says what this plan decides, why, and which alternatives it weighed. 
   - Limits (FR-048; security review S4): one result at most `STORE_RESULT_MAX_BYTES`, 16 MiB; one session at
     most `STORE_SESSION_MAX_BYTES`, 64 MiB, and `STORE_SESSION_MAX_RESULTS`, 256 results (estimates, measured in
     the phase doc). A new result that would pass a session limit drops the oldest saved results first. A save is
-    whole or nothing: a result over the one-result limit, or a failed save, keeps nothing.
+    whole or nothing: a result over the one-result limit, or a failed save, keeps only a marker of the handle,
+    project and session, which counts toward both session limits at a fixed size and is dropped oldest first.
+    The refusal state is therefore bounded (analyze check S4).
   - When a project is open, the store also writes one row per cut result to a `result_handles` table in
     `.benchhand/state.sqlite`: the project id, the session token, the handle, the original tool, the allowed
     arguments and the time. The arguments are kept only for a `read` tool whose arguments hold no value that
     matches FR-035's sensitive pattern (security review S2). Rows older than 14 days, or past the newest 1,000,
-    are removed at each write. The database and its `-wal` and `-shm` files are private to the user, through
+    are removed at each write, and a lookup treats such a row as no row, so an idle project can't replay an older
+    one (analyze check S2). The database and its `-wal` and `-shm` files are private to the user, through
     spec 003's state database. Spec 003 FR-043 lets a later table land with the capability that fills it, and
     losing the table only weakens a refusal (spec 003 FR-040).
   - Refusals:
-    - a handle of an ended session, or of a result dropped at the limits, is refused with
-      `envelope.handle_expired`. Its next action runs the original call with its arguments only when the row
-      names the current project, the tool is still registered for the surface with access `read`, and the
-      arguments validate against its current input contract. Otherwise the next action is `flow.guide`, and the
-      reason names the tool (security review S5). With no row, the next action is `flow.guide` (critique C4);
-    - a handle that names no saved result, or one from another project, is refused with
-      `envelope.handle_unknown` and the next action `flow.guide`, with no replay data;
-    - a handle of a result that wasn't kept is refused with `envelope.handle_not_saved`. Its reason says the
-      command line prints the result whole.
+    - a handle of an ended session is refused with `envelope.handle_expired`, and so is one from another session
+      in the same project or of a result dropped at the limits. Its next action runs the original call with its
+      arguments only when the tool is still registered for the surface with access `read`, and the arguments
+      validate against its current input contract. Otherwise the next action is `flow.guide`, and the reason
+      names the tool (security review S5). With no row, the next action is `flow.guide` (critique C4);
+    - a handle that names no saved result, or whose row names another project, is refused with
+      `envelope.handle_unknown` and the next action `flow.guide`. It carries no replay data and no tool name,
+      whether its session is live or ended (analyze check S1);
+    - a handle of a result that wasn't kept is refused with `envelope.handle_not_saved` while its marker is
+      kept. Its reason says the command line prints the result whole.
   - A client that disconnects and reconnects to the same server process keeps its handles. Benchhand serves one
     person (owner, 003-Q1), so the session is the caller: another session in the same project reads an ended
     session's handle and gets the expired refusal, with the re-run call when the checks pass.
@@ -259,15 +267,19 @@ Each entry says what this plan decides, why, and which alternatives it weighed. 
 - **Decision**: `result.retrieve` returns an `ok` envelope with no verdict, because it isn't a check (FR-034).
   - Its findings are the next findings of the saved result.
   - Its payload is a `RetrievedPart`: the original tool's name, the whole result's status and verdict, the part
-    number, and the next slice of the original payload.
+    number, and the next slice of the original payload. The first part after a fallback also carries the saved
+    whole's `guidance`, `reason`, `next_actions` and `artifacts` (FR-053; lead, analyze check C2). A part that
+    holds a stand-in sets `lossy: true` (FR-049).
   - When more remains, it is truncated again, with a handle to the next part.
   - Its next actions list the retrieve call for the next part first, if there is one, then the whole result's
     next actions.
-- **Joining**: the findings shown, followed by each part's findings, equal the whole result's findings. Each
-  marked payload list joins the same way, and each unmarked payload field is taken from the first envelope that
-  holds it (SC-012). The whole result's outcome is `whole_status` and `whole_verdict`, never the retrieve
-  envelope's own `ok`, so a cut `refused` or `error` result reads back as that status (critique C2). The
-  retrieve envelope's own next actions aren't part of the whole.
+- **Joining**: retrieval is exact for the saved items it shows. The findings shown, followed by each part's
+  findings, less every finding with `synthetic: true`, equal the whole result's findings. Each marked payload
+  list joins the same way, and each unmarked payload field is taken from the first envelope that holds it
+  (SC-012). With a lossy part, the join equals the whole less the items the stand-ins name; MCP can't return
+  those items, and the command line prints them. The whole result's outcome is `whole_status` and
+  `whole_verdict`, never the retrieve envelope's own `ok`, so a cut `refused` or `error` result reads back as
+  that status (critique C2). The retrieve envelope's own next actions aren't part of the whole.
 - **Rationale**: FR-039 and FR-041. Status and verdict come from the whole result and never change. A retrieved
   part carries them in its payload, so FR-034 still holds for the retrieve call.
 - **Alternatives**: returning each part with the original status and verdict. A read tool's result would then

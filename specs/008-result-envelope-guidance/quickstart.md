@@ -135,24 +135,29 @@ uv run pytest packages/benchhand-core/tests/api/test_result_retrieve.py    # Pha
 
 Expected:
 
-- A result just under 20,000 bytes isn't cut and has no handle.
+- A result just under the chain's budget isn't cut and has no handle. One between the budget and 20,000 bytes is
+  cut, and after every later step adds its largest finding the sent result is still at most 20,000 bytes.
 - A failing check with more findings than fit has the following:
   - `truncated`, with counts by severity and the payload bytes left out;
   - the first error first, and the verdict `fail`;
   - guidance that counts the errors left out;
   - the retrieve call, with its handle, in the next actions.
-- The retrieve calls return the rest in order, and the findings and payload joined by FR-039's rule equal the
-  whole's, also for a cut `refused` or `error` result.
+- The retrieve calls return the rest in order, and the findings and payload joined by FR-039's rule, less the
+  `synthetic: true` findings, equal the whole's, also for a cut `refused` or `error` result. After a fallback,
+  the first part returns the saved guidance, reason, next actions and artifacts.
 - Every cut result and every part validates against its payload contract, and stays under the bound.
 - The same call on the `cli` surface is printed whole, with no handle.
-- Kept parts over the budget give spec 011's fallback, with the original status and verdict. A first finding
-  that doesn't fit leaves the part shown without findings, and the first part starts with it. An item too large
-  for an empty part gives `envelope.part_unshowable`, and every retrieval ends.
-- A handle from an ended session is refused, with the original call and its arguments as the next action when
-  the row names this project and the `read` tool and its arguments still check out. Otherwise, and with no row
-  (no project, a deleted table, an unavailable database), the next action is `flow.guide`.
-- A handle that names no saved result, and a handle from another project, get the same refusal, with no re-run
-  call.
+- Kept parts over the budget give spec 011's fallback, with the original status and verdict and the fields of
+  FR-053 for each status. A first finding that doesn't fit leaves an `ok`, `refused` or `pending` part shown
+  without findings, and the first part starts with it; an `error` result gets the fallback and its one
+  `chain.result.over_bound` finding. An item too large for an empty part gives `envelope.part_unshowable`, its
+  part is `lossy`, and every retrieval ends.
+- A handle from an ended session, or from another session of this project, is refused. Its next action is the
+  original call and its arguments when the `read` tool and its arguments still check out. Otherwise, and
+  with no row (no project, a deleted table, a row past the retention with no write since, an unavailable
+  database), the next action is `flow.guide`.
+- A handle that names no saved result, and a handle whose row names another project, get the same refusal,
+  with no re-run call and no tool name.
 - At the session limits the oldest results are dropped, their handles are refused as expired, and the other
   handles still work.
 - A seeded secret-like value is absent from every finding, saved row and captured log.

@@ -12,7 +12,8 @@ at `7640b579`.
 
 This pass fixes every high and medium finding from the plan-level and task-level reviews, applies the cross-spec
 ledger's 008 section, and applies the handoffs that specs 001 and 005 left for this spec. The one low finding
-goes to bead `bhn-rfso.1`.
+goes to bead `bhn-rfso.1`. Fix pass 2 applies the analyze check (`analyze-check.md`, GPT-6.2-sol) and the lead's
+rulings on it; see "Analyze check, fix pass 2".
 
 ## Findings
 
@@ -60,6 +61,34 @@ goes to bead `bhn-rfso.1`.
 | Handoff 005 Q7 | Fixed. FR-004: warnings never lower a verdict, and a warnings-only check passes. Tests in `bhn-4vc` and `bhn-9l9`. |
 
 **Counts**: 58 sources (the CHK and ledger rows group several). Fixed 57, low collected 1, deferred 0, rejected 0.
+
+## Analyze check, fix pass 2
+
+The check found the spec blocked at `ffc7c824`. The lead ruled on C1, C2 and S1 (2026-11-28). Spec 011's fallback
+is the one over-bound shape. Retrieval is exact for saved items and flagged when lossy. A wrong-project row gets
+the unknown-handle refusal. Spec 011 owns the fallback shape, so where a fix needs 011 to change, the line is
+under "For other specs" and this spec doesn't contradict 011's text at `9fee8f37`.
+
+| Check finding | Disposition |
+| --- | --- |
+| C1 / T1 / 011-A6 (high), fallback per status | Fixed. New FR-053 is the one table of what the fallback carries and which ordinary guarantees it overrides, per status. It places `warm`, `truncated`'s counts and payload size, the stamp or `chain.provenance.stamp_saved`, the artifacts and the pending job follow-up. FR-041: an `error` result whose first finding doesn't fit gets the fallback and its one `chain.result.over_bound` finding, never zero findings. FR-003: `warm_reason` is at most 200 characters, so the fallback has a fixed maximum. Edge cases, research R11, data-model.md (codes, life of one result). Tests: `bhn-pmpp` `test_fallback_per_status`; `bhn-nro4` `test_error_first_finding_too_large_reports_fallback`; `bhn-bhj6` and `bhn-9l9` for the reason's length. |
+| C1 / T1 (high), admission below the bound | Fixed. FR-037: the cut is decided against the budget the chain passes, the bound less 011's reserve, and a result between the two is cut. Data-model.md, `bound()` and the life of one result; research R11; quickstart. Tests: `bhn-nro4` `test_just_under_budget_not_cut` and `test_between_budget_and_bound_cut`; `bhn-pmpp` `test_budget_boundary_with_later_findings` (at, one over, and one under the bound, with every later addition singly and together). |
+| C2 / T2 (high), exact or lossy retrieval | Fixed. FR-039: exact for every saved item a part shows; the join leaves out `synthetic: true` findings; a lossy part says so. FR-049: the stand-in carries `synthetic: true`, its part `lossy: true`. `Finding.synthetic` (B1) and `RetrievedPart.lossy`, `guidance`, `reason`, `next_actions` and `artifacts` (B6), the last four only in the first part after a fallback (lead, on this pass's question). SC-012; data-model.md, Joining; research R13. Tests: `bhn-ivuq`, `bhn-nhlq`, `bhn-bsas` `test_lossy_join` and `test_fallback_first_part_saved_fields`, `bhn-pmpp` `test_fallback_first_part_returns_saved`. |
+| S1 / T3 (high), wrong-project rows | Fixed. FR-040: a row naming another project gets the unknown-handle refusal, with no replay data and no tool name, live or ended; the "row names the current project" replay condition is removed. Another session of the same project gets the expired refusal. SC-015; research R12; data-model.md codes. Tests: `bhn-z864` `test_other_project_row_unknown` (and `test_replay_checks` names no tool for it); `bhn-bsas` asserts no tool name; `bhn-q0xm` tests both context fields through the chain. |
+| S4 / T4 / 011-A7 (high), eviction and failed saves | Fixed on this side. FR-048: a result that isn't kept leaves a fixed-size marker of handle, project and session. Markers count toward both session limits and are dropped oldest first, so the refusal state is bounded. A handle is usable while the store keeps its result. Research R12; data-model.md, `ResultStore`. Test: `bhn-4zxb` `test_not_saved_markers_bounded`. 011's usable-handle and no-dropped-finding wording and its seam test: For other specs, needs-011 item 2. The policy a user sees: owner question 4. |
+| S2 / T5 (high), retention at lookup | Fixed. FR-040: the lookup applies the retention itself; a row past it counts as no row. Research R12; data-model.md, `result_handles`; quickstart. Test: `bhn-z864` `test_retention_at_lookup`. |
+| C6 (medium), seam for uncut results; later findings | Fixed on this side. FR-036 names `refresh_guidance()`, the seam `bhn-f1ap` already described: `bound()` calls it on every MCP result, cut or not, and 011's chain calls it on the command line. Findings added after the cut don't change the part shown's order or guidance. Tests: `bhn-f1ap` `test_cli_surface_refreshed` and `test_uncut_mcp_refreshed`; `bhn-nro4`. 011's call on `cli` and the later findings' place: needs-011 items 3 and 7; whether guidance names them: owner question 3. |
+| 001-Q7 (medium), `GateState` in Phase 2 | Owner question 1, open. Either answer moves work between phases, so the graph stays as it is until the owner answers. |
+| Deferrals: needs-011 without a home | Fixed. Each needs-011 item names its 011 task and phase. |
+| Deferrals: T14 bead's phase label | Fixed. `bhn-rfso.1` loses `phase-2` and says each line runs in its task's phase: 2, 3 or 7. |
+| Owner calls: 005-Q7, recovery policy, later findings | Owner questions 2, 3 and 4. 008-Q3 is not reopened. |
+
+**Counts**: 11 check findings. Fixed 9; for C1, C2, S4 and C6 the 011 side is under For other specs. Owner
+question 1, and the owner-calls row as questions 2 to 4. Deferred 0, rejected 0. The check had no low findings
+beyond T14's label, which `bhn-rfso.1` now covers.
+
+**Checklists re-marked**: CHK009 and CHK010 (`api-contract.md`) and CHK015, CHK016 and CHK019 (`security.md`),
+which the check found partial, pass again with the new FRs cited. Counts are unchanged: 46 pass, 0 fail.
 
 ## Checklists
 
@@ -114,34 +143,64 @@ goes to bead `bhn-rfso.1`.
 | FR-050 | `bhn-ncvu` |
 | FR-051 | `bhn-9l9`, `bhn-gnok` |
 | FR-052 | `bhn-ncvu`, `bhn-itwi`, `bhn-w4kj` |
+| FR-053 | `bhn-nro4`, `bhn-pmpp`, `bhn-bsas`, `bhn-bhj6`, `bhn-9l9` |
 
 Every FR has a task. The phase gates `bhn-p6rr`, `bhn-ean7` and `bhn-y7cl` and the final gate `bhn-3lan` carry
 the built-code runs.
 
 ## needs-011
 
-These meet spec 011's current FRs at `9fee8f37`. The lead reconciles them; this pass edits no spec 011 file.
+These meet spec 011's current FRs at `9fee8f37`. The lead reconciles them, and this pass leaves spec 011's files
+and beads to the lead. Each item names the 011 task that carries it and that task's phase.
 
 1. **The cut's signature.** This spec writes `bound(envelope, context, budget)`, which saves the whole, issues the
-   handle and reports when the kept parts don't fit, so that the chain sends its fallback (011 FR-063). 011's
-   seam test `bhn-ozek` should call that signature.
-2. **A handle that can't be used.** 011 FR-063 asks every cut result to carry a usable handle. This spec's FR-048
-   keeps nothing for a result over 16 MiB, or for a failed save, and refuses its handle with
-   `envelope.handle_not_saved`. 011 should accept that refusal as the handle's defined outcome.
-3. **Findings after the cut.** FR-036 orders and names the findings present at the cut. The outbound audit,
-   policy and validation steps add theirs later (011 FR-063's reserve). 011 should place them with
-   `order_findings` and say whether the guidance names them.
+   handle and reports when the result doesn't fit, so that the chain sends its fallback (011 FR-063). Task:
+   011's swap `bhn-ozek`, which lands with 008's B6 in Phase 3.
+2. **A handle that can't be used.** 011 FR-063 asks every cut result to carry a usable handle, and FR-029 that no
+   finding is dropped. This spec's FR-048 refuses a handle whose result wasn't kept (`envelope.handle_not_saved`,
+   with a bounded marker) or was dropped at the session limits (`envelope.handle_expired`). The command line
+   prints the whole. 011 should accept those refusals as the handle's defined outcomes, and `bhn-ozek`'s seam
+   test should assert them. Task: `bhn-ozek`, Phase 3.
+3. **Findings after the cut.** FR-036 orders and names the findings present at the cut, and later findings
+   don't change the part shown. The outbound audit, policy and validation steps add theirs later (011 FR-063's
+   reserve). 011 should place them, after the cut's findings or through `order_findings`, and keep them
+   distinguishable from saved findings for FR-039's join. Tasks: `bhn-lplr` (order, Phase 2) and `bhn-ozek`
+   (Phase 3). Whether guidance names them is owner question 3.
 4. **The stand-in finding.** FR-049 shows `envelope.part_unshowable` in place of an item too large for any part.
-   The item stays in the saved result, so it isn't dropped under 011 FR-029, and 011's wording should allow it.
+   The item stays in the saved result and the command line prints it, so it isn't dropped under 011 FR-029, and
+   011's wording should allow it. Task: `bhn-ozek`, Phase 3.
 5. **The session as the caller.** FR-040 binds a handle to the project and session that 011 FR-069 passes. No
-   per-client identity exists below the session. 011 needs no change if the lead accepts that.
+   per-client identity exists below the session. 011 needs no change if the lead accepts that. Task: 011's chain
+   core `bhn-wksz` (the call context), Phase 2; 008's `bhn-q0xm` tests both fields.
+6. **The fallback's trigger and finding.** FR-053 sends the fallback also when an `error` result's first
+   finding doesn't fit, and expects its `chain.result.over_bound` finding to carry `synthetic: true` and an
+   action that names the retrieve call. Task: `bhn-ozek`, Phase 3.
+7. **`refresh_guidance()` on the command line.** FR-036 asks 011's chain to call it after the outbound
+   provenance step on `cli`, where it never calls the cut. Task: `bhn-lplr`, Phase 2.
 
 ## Owner questions
 
-None new. The pass decided every technical and ownership call, as recorded in the findings and in the spec's
-"Decisions applied at analyze". One open question elsewhere affects this spec: spec 001's owner question 7,
-whether `GateState` gets a Phase 2 split. If it doesn't, `bhn-c1dt` and `bhn-m4f1` move to Phase 3 and leave the
-Phase 2 gate `bhn-p6rr`.
+Each changes what a user sees, so this pass doesn't decide it.
+
+1. **Spec 001's question 7: does `GateState` get a Phase 2 split?** The guide payload contract `bhn-c1dt`
+   (Phase 2) references `GateState`, which 001's `bhn-p7y1` delivers in Phase 3. Recommended: the split that
+   001 recommends, an additive Phase 2 `GateState` contract task that `bhn-c1dt` relates to. The other choice
+   moves `bhn-c1dt` and `bhn-m4f1` to Phase 3 and out of the Phase 2 gate `bhn-p6rr` into `bhn-ean7`. The graph
+   stays as it is until the owner answers.
+2. **Spec 005's question 7: does a valid warnings-only profile check give `ok` with `pass`?** FR-004 and
+   `bhn-4vc` apply the lead's answer: yes, with the warnings kept in the result. Recommended: confirm.
+3. **Does a cut result's guidance name findings that spec 011 adds after the cut?** Recommended: no. The
+   guidance names the findings present at the cut, so the part shown and the saved result agree; the later
+   findings still appear in the envelope, after the others.
+4. **The recovery policy of a cut result.** A tool result reaches these limits:
+   - a result over 16 MiB, or one whose save failed, gives a handle that is refused;
+   - at the session limits, the oldest saved results are dropped and their handles refused as expired;
+   - an item too large for any part comes back only on the command line;
+   - after the session ends, a handle offers a re-run of a `read` call, never the saved result. Rows are kept
+     14 days, and at most 1,000 of them.
+
+   Every refusal names the command line as the way to see the whole result. Recommended: accept, because each
+   limit bounds memory or disk use, and the command line always prints the whole result.
 
 ## For other specs
 
@@ -149,6 +208,25 @@ Phase 2 gate `bhn-p6rr`.
   (FR-016, FR-017; `bhn-78ka`, `bhn-zpzs`). `bhn-pfx` and `bhn-bmzl` are the producers.
 - **Spec 003**: `result_handles` relies on the private permissions of `state.sqlite` and its `-wal` and `-shm`
   files (`bhn-4upx`).
+- **Spec 011, fallback trigger** (FR-063, `bhn-ozek`): send the fallback also when `bound()` reports that an
+  `error` result's first finding doesn't fit beside the kept parts, so no `error` result shows zero findings
+  (008 FR-041, FR-053). Lead ruling, analyze check C1.
+- **Spec 011, fallback fields** (FR-063, `bhn-ozek`): name `warm` and `warm_reason` among the fields the status
+  requires, and count `warm_reason`'s 200-character maximum in the fallback's size (008 FR-003). Give the
+  `chain.result.over_bound` finding `synthetic: true` and an action that names the retrieve call, so FR-039's
+  join can leave it out (analyze check C2).
+- **Spec 011, pending fallback** (FR-063, `bhn-ozek`): keep the job follow-up call (`jobs.status` or
+  `jobs.result` with the job id) in a `pending` fallback, so 008's FR-006 holds there too. Until then, FR-053
+  places it in the saved result (lead, 2026-11-28).
+- **Spec 011, usable handle** (FR-063 and FR-029, `bhn-ozek`): a handle is usable while spec 008's store keeps
+  its result. `envelope.handle_not_saved` and `envelope.handle_expired` (008 FR-048) are the defined outcomes
+  otherwise, with the command line as the recovery. The seam test should assert both refusals after a cut whose
+  save fails and after a drop at the session limits (analyze check S4).
+- **Spec 011, later findings** (FR-063, `bhn-lplr` and `bhn-ozek`): place the findings that the outbound audit,
+  policy and validation steps and the commit add after the cut, and keep them distinguishable from the saved
+  result's findings (008 FR-036, FR-039; analyze check C6).
+- **Spec 011, guidance on the command line** (`bhn-lplr`): call 008's `refresh_guidance()` after the outbound
+  provenance step on `cli`, as `bound()` does on `mcp` (008 FR-036; analyze check C6).
 
 ## Graph-file check
 
@@ -163,5 +241,11 @@ confirmed that:
 - no 008 task has an outgoing cross-spec `blocks` edge, and the incoming ones are the approved `bhn-ozek` (on
   `bhn-nro4` and `bhn-bsas`), `bhn-8uoz` and `bhn-prte` (on `bhn-ivuq`);
 - no task keeps the `needs-analyze` label.
+
+Fix pass 2 changed the acceptance and notes of `bhn-ivuq`, `bhn-bhj6`, `bhn-f1ap`, `bhn-nhlq`, `bhn-nro4`,
+`bhn-bsas`, `bhn-z864`, `bhn-pmpp`, `bhn-4zxb` and `bhn-q0xm`, and patched the same fields in the file. The
+enrolled `bhn-9l9` gained the reason-length test, and `bhn-rfso.1` lost its `phase-2` label; neither is a node
+in the file. No edge changed. A script then compared every node's acceptance, notes, description and labels
+with its live bead, and the edges again: all equal, 192 edges.
 
 `bd dep cycles` found no cycle.
