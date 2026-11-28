@@ -4,8 +4,8 @@ SPDX-License-Identifier: MPL-2.0
 -->
 # API and contract checklist: Jobs
 
-**Purpose**: Review the written tool and journal contracts.  
-**Created**: 2026-11-28  
+**Purpose**: Review the written tool and journal contracts.
+**Created**: 2026-11-28
 **Feature**: [Jobs](../spec.md)
 
 Reviewer-owned. Pass (`[x]`) means the requirement is clear and complete, not that it is implemented. Fail (`[ ]`) identifies a gap for analyze.

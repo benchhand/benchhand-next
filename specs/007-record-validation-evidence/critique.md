@@ -6,8 +6,8 @@ SPDX-License-Identifier: MPL-2.0
 
 # Critique: Record validation and evidence
 
-**Date:** 2026-11-28  
-**Feature:** [Specification](spec.md) · [Plan](plan.md)  
+**Date:** 2026-11-28
+**Feature:** [Specification](spec.md) · [Plan](plan.md)
 **Verdict:** Proceed with updates. This is a plan-level review. No task beads exist under the implement step yet.
 
 ## Executive summary

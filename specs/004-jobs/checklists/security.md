@@ -4,8 +4,8 @@ SPDX-License-Identifier: MPL-2.0
 -->
 # Security checklist: Jobs
 
-**Purpose**: Review the security requirements at the caller, worker and storage boundaries.  
-**Created**: 2026-11-28  
+**Purpose**: Review the security requirements at the caller, worker and storage boundaries.
+**Created**: 2026-11-28
 **Feature**: [Jobs](../spec.md)
 
 Reviewer-owned. Pass (`[x]`) means the requirement is clear and complete, not that it is implemented. Fail (`[ ]`) identifies a gap for analyze.

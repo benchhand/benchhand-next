@@ -5,8 +5,8 @@ SPDX-License-Identifier: MPL-2.0
 
 # API and contract checklist: Record model extensions
 
-**Purpose**: Review contract and tool requirements before analyze.  
-**Created**: 2026-11-28  
+**Purpose**: Review contract and tool requirements before analyze.
+**Created**: 2026-11-28
 **Feature**: [Spec 005](../spec.md)
 
 The reviewer marks `[x]` for pass and `[ ]` for fail. A pass is about the requirement, not the implementation.

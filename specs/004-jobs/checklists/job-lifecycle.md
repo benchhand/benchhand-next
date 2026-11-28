@@ -4,8 +4,8 @@ SPDX-License-Identifier: MPL-2.0
 -->
 # Job lifecycle checklist: Jobs
 
-**Purpose**: Review job state, retry, restart and staging requirements.  
-**Created**: 2026-11-28  
+**Purpose**: Review job state, retry, restart and staging requirements.
+**Created**: 2026-11-28
 **Feature**: [Jobs](../spec.md)
 
 Reviewer-owned. Pass (`[x]`) means the requirement is clear and complete, not that it is implemented. Fail (`[ ]`) identifies a gap for analyze.

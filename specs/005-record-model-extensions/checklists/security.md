@@ -5,8 +5,8 @@ SPDX-License-Identifier: MPL-2.0
 
 # Security checklist: Record model extensions
 
-**Purpose**: Review safety and integrity requirements at file, tool and provider boundaries.  
-**Created**: 2026-11-28  
+**Purpose**: Review safety and integrity requirements at file, tool and provider boundaries.
+**Created**: 2026-11-28
 **Feature**: [Spec 005](../spec.md)
 
 The reviewer marks `[x]` for pass and `[ ]` for fail. A pass is about the requirement, not the implementation.
