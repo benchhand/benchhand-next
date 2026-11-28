@@ -180,5 +180,5 @@ A partial build left by a killed server is `missing` again on the next start (R9
 | A manifest location is authorized by the user's file and resolves under its root at launch | discovery | FR-074 |
 | A location on spec 009's unauthorized list is never read, built or started | discovery | FR-074 |
 | A lock path is relative, contained, reached through no link and a regular file, and its bytes match its sha256 | the builder | FR-076 |
-| A provider's waiting requests stay within its queue bound, and the pool's queue holds one entry per key | the host | FR-075 |
+| A provider's waiting requests stay within its queue bound, and the pool's queue holds one entry per key, at most 16 keys | the host | FR-075 |
 | `maxInFlight` is at most 16 | `Connection` | FR-010 |
