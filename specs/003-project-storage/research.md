@@ -539,8 +539,10 @@ carried them name the answer. R16 and R17 were added at analyze, for plan-review
   part at a time with `dir_fd` and `O_NOFOLLOW`, so `.benchhand` or `design` replaced by a link is refused
   like any deeper part. The roots and their access are FR-063's list: `design/` (read, and the setup's write
   of `design/product.yaml`, and spec 001's swap of its effect targets), `sealed/`, `staging/` and `objects/`
-  under `.benchhand/` (read and write), `.benchhand/flow/` for spec 001 (FR-070), `.benchhand/logs/`, the two managed files, `.benchhand/` itself (create the folders only), and `hw/` only
-  with `legacy_record`. Two roots have their own anchor: the git read (R8) opens the `.git` entry from the
+  under `.benchhand/` (read and write), `.benchhand/flow/` for spec 001 (FR-070), `.benchhand/jobs/` for
+  spec 004, `.benchhand/logs/`, the two managed files, `.benchhand/` itself (create the folders only), and
+  `hw/` only with `legacy_record`. Spec 004's `jobs/<job-id>.fence` files are FR-069 fences, kept out of git
+  and collection. Two roots have their own anchor: the git read (R8) opens the `.git` entry from the
   project anchor and the supported `gitdir:` target from its own path, then walks the same way; and the state
   subfolder (R11) is walked from the state folder. The database is the one exception, because stdlib
   `sqlite3` takes a path, not a handle. Before the open, the walk checks the database's folder a real folder

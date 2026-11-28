@@ -169,6 +169,12 @@ changed; 43 nodes and 241 edges match the live beads. `bd dep cycles` found no c
 |---|---|
 | Sidecar no-follow check | Fixed. spec.md FR-063 and research R16: before the open, each existing `state.sqlite-wal`, `-shm` and `-journal` must pass `fstatat(AT_SYMLINK_NOFOLLOW)` relative to the anchored folder handle; a link or a non-regular file refuses with `storage.state_unsafe` (data-model.md, Finding codes). T008 `bhn-n5h2` has one refusal case per sidecar placed as a link before the open; the graph file carries its criteria. |
 
+### Spec 004's jobs fence root (`6ff18a37`)
+
+| Source | Disposition |
+|---|---|
+| 004, `.benchhand/jobs/` | Fixed. spec.md FR-063 adds `.benchhand/jobs/`, owned by spec 004, which holds the per-job `fcntl.flock` fence files `<job-id>.fence` under FR-069's rules. Like `flow/` (FR-070), it stays out of git and outside garbage collection. FR-003, research R16 and the data-model layout follow. Criteria: T014 `bhn-kumu` (a link at the root or at a fence file), T019 `bhn-xgdg` (not read or removed), T025 `bhn-lzm6` (`git check-ignore`) and T005 `bhn-w6h0` (the layout); the graph file carries them. |
+
 ## Checklists
 
 | Checklist | Before | After pass 1 | After the check's sample | After pass 2 |
