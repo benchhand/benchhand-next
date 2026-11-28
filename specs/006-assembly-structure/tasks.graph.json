@@ -1,0 +1,736 @@
+{
+  "nodes": [
+    {
+      "key": "T001",
+      "type": "task",
+      "priority": 1,
+      "title": "Contract: record/part existing and purchased_class; record/assembly roles, groups and nesting",
+      "description": "B1, the first deliverable (plan.md, Contracts, B1 rows; research R2, R3). Spec 005's swap bhn-0hfs waits on it for `existing` and the purchased-part class.\n\nIn `contracts/record/part.tsp` (`Records.Part`):\n- `PartMakeBuy` gains `existing` (data-model.md, Part: `make_buy`);\n- optional `existing` with `dimensions` in #333's form, merge `2ef059f8` (data-model.md, Part: `existing`, `existing.dimensions`, each range's `basis` and sources);\n- optional `purchased_class`, a new union of seven values, allowed with `buy` only (data-model.md, Part: `purchased_class`);\n- conditionals: with `make_buy: existing`, `existing` is required and `supplier`, `procurement`, `manufacture` and `intent` are forbidden; `existing` is allowed only with `make_buy: existing`.\n\nIn `contracts/record/assembly.tsp` (`Records.Assembly`):\n- new unions `role` and `context_group`, each defined once;\n- occurrence gains optional `role` and `context_group` (data-model.md, Assembly occurrence: `role`, `context_group`);\n- subassembly gains optional `role`, `context_group`, `parent`, `placement` and `final_assembly` (data-model.md, Subassembly: `role`, `context_group`, `parent`, `placement`, `final_assembly`).\n\nReuse `Records.Common.quantity`, `source` and `placement`. Examples: an existing part, a nested subassembly with a role and a placement, a final assembly, a kit occurrence. Regenerate with `just contracts`. Each file takes the next minor when it lands. Add the `docs/contract/versioning.md` entries with research R2's breaking-check arguments (enum widening; conditionals gated on the new value).\n\nTests (contract kind): extend `tests/test_part_contract.py` and add `tests/test_assembly_contract.py`, with quickstart.md scenario 1's cases for these fields.\n\nCross-spec, version order only (not a wait): spec 005's bhn-2mse and bhn-e3i7 bump `record/part`, and spec 007 (epic bhn-otl0, its FR-020) bumps `record/assembly`. The second change to land takes the next minor. Ledger 006-M4: whichever of this task and spec 005's bhn-o2v1 lands second puts `x-dimension` on the other's quantity fields (the existing-part ranges here).\n\nFRs: FR-001, FR-004, FR-011 to FR-013 (shape), FR-033, FR-037 and FR-042 (shape). SC-007. Delivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`just contracts`, `just contracts-drift` and `just contracts-check` exit 0; the published `record/part` and `record/assembly` schemas each carry one minor `x-version` bump; `uv run pytest tests/test_part_contract.py tests/test_assembly_contract.py` passes and shows: an existing part with a dimension range, basis and sources accepted; an existing part with `supplier`, `procurement`, `manufacture` or `intent` refused; a `purchased_class` on a `make` part refused; an unknown `role` or `context_group` value refused; the four examples valid. `docs/contract/versioning.md` lists both bumps as minor, with their breaking-check arguments.",
+      "parent_id": "bhn-mol-592",
+      "spec_id": "006-assembly-structure",
+      "labels": [
+        "spec-006",
+        "b1",
+        "contract"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "execution_reasoning_effort": "high",
+        "external_dependency": "version order only: spec 005 (bhn-h1c3) bhn-2mse, bhn-e3i7 bump record/part; spec 007 (bhn-otl0) FR-020 bumps record/assembly; x-dimension with spec 005 bhn-o2v1 (ledger 006-M4)"
+      }
+    },
+    {
+      "key": "T002",
+      "type": "task",
+      "priority": 1,
+      "title": "Inventory: subassembly nesting, cycle check, composed placement and the final-assembly marker",
+      "description": "B2 (plan.md, B2; research R4). In `record/rules/assembly.py`, the inventory reads the new subassembly fields (data-model.md, Subassembly: `parent`, `placement`, `final_assembly`):\n- nesting, with `assembly.subassembly_parent_unknown` and `assembly.subassembly_cycle` (FR-011);\n- each member's composed placement: the parents' placements from the outermost in, then the member's own (FR-012);\n- at most one `final_assembly`, else `assembly.final_assembly_repeated` (FR-013). Each occurrence stays in exactly one subassembly, and a subassembly's members don't include its children's;\n- context, tooling and kit occurrences stay in the inventory that the checks read (FR-010, Phase 2 half).\n\nCritique C3 (assembly CHK006; needs-analyze): a `final_assembly` marker on a nested subassembly leaves its membership and composed placement unchanged. Written against the reviewer's fix; analyze states the final node's position and child handling in spec.md.\n\nSecurity S2 (security CHK004; needs-analyze): the nesting walk is iterative, and a tree deeper than the limit analyze sets gives a named refusal before any path is built. Written against the reviewer's fix.\n\nTests (unit, `packages/benchhand-core/tests/record/test_assembly_structure.py`): an unknown parent, a self cycle and a two-node cycle, a three-deep composed placement, a second final marker, a nested final marker, and a deep acyclic tree at the limit and one past it.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/record/test_assembly_structure.py` passes: an unknown `parent` gives `assembly.subassembly_parent_unknown`; a self cycle and a two-node cycle each give `assembly.subassembly_cycle`; a second `final_assembly` gives `assembly.final_assembly_repeated`; a member of a three-deep nested subassembly gets the placements composed outermost first; a nested final marker leaves membership and composed placement unchanged; a tree at the depth limit resolves and one level past it gives its named refusal with no traceback; context, tooling and kit occurrences are in the inventory. `just lint` passes with the ruff limits unchanged.",
+      "parent_id": "bhn-mol-592",
+      "spec_id": "006-assembly-structure",
+      "labels": [
+        "spec-006",
+        "b2",
+        "needs-analyze"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      },
+      "notes": "needs-analyze: C3 (nested final-assembly position) and S2 (depth limit and its refusal code) need spec.md text at analyze. Written against the reviewers' proposed fixes."
+    },
+    {
+      "key": "T003",
+      "type": "task",
+      "priority": 1,
+      "title": "Resolver: ResolvedOccurrence in record/rules/roles.py (role, groups, category, tree paths, identity)",
+      "description": "B2, the resolver every reader calls (plan.md, B2; research R4, R5, R11; data-model.md, In-process entities, `ResolvedOccurrence`). Spec 005's swap bhn-0hfs waits on its stable identity. Spec 007's FR-017 (epic bhn-otl0, ledger 006-M1) counts only occurrences it resolves to `product` or `kit`.\n\nNew `record/rules/roles.py` with the frozen `ResolvedOccurrence`:\n- role: the occurrence's own `role`, then the nearest subassembly that states one, then the part default: `existing` gives `context`, anything else `product` (FR-002; data-model.md, Assembly occurrence: `role`; Subassembly: `role`);\n- context group, resolved the same way; the defaults are `existing` for an existing part and `reference` otherwise (FR-042; data-model.md, Assembly occurrence: `context_group`; Subassembly: `context_group`);\n- sourcing group and purchased-part class, an absent class read as `other` (FR-037; data-model.md, Part: `purchased_class`);\n- filter category by the settled 006-Q2 table: existing and external covers `[Existing]` and `[Reference]`, and `[Mounting]` and `[Neighbours]` are categories of their own (FR-051; research R5);\n- product-tree path (none for context and tooling) and scene-tree path, as tuples of group names: subassemblies nested as the record nests them, `[Made]` then `[Purchased]` and its subgroups, `[Final assembly]` and the kit (FR-035 to FR-042; research R11);\n- identity: `PN@occurrence`, or the PN for an implicit occurrence (FR-052, resolver half).\nValues are the contract's unions, never a second spelling.\n\nCritique C3 (assembly CHK006; needs-analyze): paths carry stable group keys separate from display labels, so two subassemblies with one title, or a title equal to a reserved label such as `[Made]`, stay distinct. Written against the reviewer's fix.\n\nCritique C8: use the settled 006-Q1 and 006-Q2 answers; don't reopen them.\n\nBead bhn-z5p2 (stowed kit tools) is cited, not enrolled: `role: kit` records a stowed tool. Its check skips stay with Phase 4.\n\nTests (unit, `packages/benchhand-core/tests/record/test_assembly_roles.py`): quickstart.md scenario 2's resolution cases; one case per category row; a single printed part with two heat-set inserts (US6, resolver half); two resolutions of an unchanged record (SC-009, resolver half).\n\nFRs: FR-002, FR-035 to FR-042 (resolver), FR-051, FR-052 (resolver half). Delivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/record/test_assembly_roles.py` passes: a made part's occurrence with no role resolves to `product` and an existing part's to `context`; an occurrence's own `role: tooling` wins over its part's default; a nested subassembly with no role takes its nearest stated parent's; each of research R5's seven rows maps to exactly one category; a bought part with no class is under `[Purchased]`, `[Other]`; a subassembly with no bought part still has `[Made]` then `[Purchased]` in its path set; repeated subassembly titles and a title equal to `[Made]` give distinct group keys; the single part's inserts are under `[Purchased]`, `[Inserts]`; two resolutions give equal identities for every occurrence. `just typecheck` reports no errors.",
+      "parent_id": "bhn-mol-592",
+      "spec_id": "006-assembly-structure",
+      "labels": [
+        "spec-006",
+        "b2",
+        "needs-analyze"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "execution_reasoning_effort": "high"
+      },
+      "notes": "needs-analyze: C3 (group keys separate from labels; final node position) needs spec.md text at analyze."
+    },
+    {
+      "key": "T004",
+      "type": "task",
+      "priority": 2,
+      "title": "Validate: role conflict, context-group rules, category check and the BOM quantity rule",
+      "description": "B2 validation (plan.md, B2; research R10). Wire into `record/validate.py`, reading T003's resolver:\n- `assembly.role_conflict`: an existing part's occurrence that resolves to `product` or `kit` (FR-003);\n- `assembly.context_group_without_context`: a `context_group` on an occurrence that doesn't resolve to `context` (FR-042; data-model.md, Assembly occurrence: `context_group`);\n- `assembly.category_ambiguous`: an occurrence that maps to no category or to two (FR-051);\n- `rules/bom.py` `_quantities` counts only occurrences that resolve to `product` or `kit` (FR-048, BOM half; research R10).\n\nCritique C4 (assembly CHK009; needs-analyze): customer-furnished equipment (an existing part) whose context group resolves to `mounting` or `neighbours`, directly or through its subassembly, gives a named finding (proposed `assembly.customer_group`; analyze names it in FR-042). Written against the reviewer's fix.\n\nTests: unit cases in `packages/benchhand-core/tests/record/test_assembly_roles.py`; one `validate()` path for US1 in `packages/benchhand-core/tests/record/test_record_validate.py`, on a synthetic project in a temporary folder with one existing part, one tooling occurrence and one kit occurrence (US1 scenarios 1 to 4).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/record/test_assembly_roles.py packages/benchhand-core/tests/record/test_record_validate.py` passes: the US1 `validate()` path gives no finding for the valid record and `assembly.role_conflict` for `role: product` and for `role: kit` on the existing occurrence; a `context_group` on a product occurrence gives `assembly.context_group_without_context`; an existing part grouped `mounting` directly and one grouped through its subassembly each give the customer-group finding; a placed existing part with no BOM row gives no `bom.quantity`; `test_the_lamp_arm_record_validates_with_no_findings` still passes.",
+      "parent_id": "bhn-mol-592",
+      "spec_id": "006-assembly-structure",
+      "labels": [
+        "spec-006",
+        "b2",
+        "needs-analyze"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      },
+      "notes": "needs-analyze: C4 (finding code for customer-furnished equipment in [Mounting] or [Neighbours]) needs FR-042 text at analyze."
+    },
+    {
+      "key": "T005",
+      "type": "task",
+      "priority": 2,
+      "title": "Port #333's existing.interface_missing guard into record/rules/interfaces.py",
+      "description": "B2, #333's guard (FR-009; port survey #333). Port `existing.interface_missing` into `record/rules/interfaces.py`, resolving `@occurrence` references through the assembly inventory. Port #333's guard cases from merge `2ef059f8`, rewritten where the plan diverges (research R13).\n\nSecurity S5 (security CHK008): the test module names the merge commit it ports from; only reviewed case data is copied, after the license and privacy check; no test fetches or runs prototype code.\n\nTests (unit, `packages/benchhand-core/tests/record/test_existing_parts.py`).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/record/test_existing_parts.py -k interface_missing` passes with every ported #333 guard case; the test module names `2ef059f8`; an `@occurrence` reference to an existing occurrence resolves through the inventory; validate gives `existing.interface_missing` in #333's failing cases and nothing in its passing ones.",
+      "parent_id": "bhn-mol-592",
+      "spec_id": "006-assembly-structure",
+      "labels": [
+        "spec-006",
+        "b2"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      }
+    },
+    {
+      "key": "T006",
+      "type": "task",
+      "priority": 2,
+      "title": "Existing-part evidence: record-decided not_applicable rows and the existing-part fingerprint",
+      "description": "B2 evidence (plan.md, B2; research R7, R8; data-model.md, Evidence rows).\n- New `record/evidence/record_decided.py`: the outcomes the record decides as `not_applicable`, keyed by obligation id, each with its reason. For an existing part: `existing.purchase`, `.route`, `.process`, `.form` and `.manufacture` at its PN, each with a reason naming the role `context` (FR-005). Its interface, clearance, sweep and access obligations stay.\n- `obligations.py` writes those rows. `assess.py` adds the record-decided ids as record candidates, and the staleness check in `packets.py` skips them as it skips `RECORD_FAMILIES`.\n- `fingerprints.py`: `existing.dimensions` joins the part's `geometry` values and its cited sources join `source` (FR-006; data-model.md, Part: `existing`). A part without `existing` keeps its digest.\nPort #333's evidence cases from `2ef059f8`, rewritten so an existing part gets `not_applicable` rows, not none (research R13).\n\nSecurity S5 (security CHK008): the test module names the merge commit it ports from; only reviewed case data is copied, after the license and privacy check; no test fetches or runs prototype code.\n\nTests (unit, `packages/benchhand-core/tests/record/test_existing_parts.py`): US1 scenarios 5 and 6.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/record/test_existing_parts.py packages/benchhand-core/tests/record/evidence/` passes: the existing part's five rows are `not_applicable`, each with a reason that names the role; its interface, clearance, sweep and access obligations are present; after a dimension-range change its geometry, interface and clearance evidence is stale and its five rows and purchase evidence are not; the lamp-arm digests are unchanged.",
+      "parent_id": "bhn-mol-592",
+      "spec_id": "006-assembly-structure",
+      "labels": [
+        "spec-006",
+        "b2"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      }
+    },
+    {
+      "key": "T007",
+      "type": "task",
+      "priority": 1,
+      "title": "Port the pin's assembly order checks unchanged into record/rules/assembly_steps.py",
+      "description": "B3 (FR-014; plan.md, B3; research R6). Port the pin's `check_order` (`reference/skills/cad-record/scripts/assembly_operations.py` at `412b5d9`) unchanged into new `record/rules/assembly_steps.py`. It returns an `OrderReport` (data-model.md, In-process entities) of producer findings and `record/common` obligation outcomes. `validate()` turns each finding into a validator finding, with `assembly.yaml` and the step's pointer as its path. Split into one function per rule where the ruff limits need it, without changing behaviour.\n\nPort `NormalizeTests` (`:44`), `NeverInstalledTests` (`:278`), `NeverInstalledPacketTests` (`:365`) and `SchemaParity` (`:402`, against the published `record/assembly` schema) from `reference/skills/cad-record/tests/test_assembly_operations.py` into `packages/benchhand-core/tests/record/test_assembly_order.py`, with their original assertions. `JointTests` stay covered by `evidence/joints.py`. Move the `assembly_operations.py` home in `docs/architecture/reference-map.yaml` to `rules/assembly_steps.py`. Don't edit `reference/`.\n\nReads the current contract, so it waits on nothing. Delivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/record/test_assembly_order.py` passes with the four ported classes and their original assertions; `test_the_lamp_arm_record_validates_with_no_findings` still passes; `docs/architecture/reference-map.yaml` gives `assembly_operations.py` the home `rules/assembly_steps.py` and the map check in `just check` passes; `git diff main -- reference/` is empty.",
+      "parent_id": "bhn-mol-592",
+      "spec_id": "006-assembly-structure",
+      "labels": [
+        "spec-006",
+        "b3"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "execution_reasoning_effort": "high"
+      }
+    },
+    {
+      "key": "T008",
+      "type": "task",
+      "priority": 1,
+      "title": "Contract: record/assembly step kinds place, bench and hold, with sub_build, retained_by and instructions",
+      "description": "B4, the second `record/assembly` change (plan.md, Contracts, B4 row; research R2, R3). Spec 005's swap bhn-0hfs waits on it for the step kinds and step ids. It lands after the pin's order checks (T007, FR-014).\n\nIn `contracts/record/assembly.tsp`:\n- `assembly_operation.kind` gains `place`, `bench` and `hold`, 13 kinds (FR-015; data-model.md, Assembly step: `kind`);\n- `part` accepts a sub-build id beside `part_ref` (FR-024; data-model.md, Assembly step: `part`);\n- new optional `sub_build`, `retained_by` (a list of at least one unique step id, or `Records.Common.fact_open`) and `instructions` (at least one non-blank string) (data-model.md, Assembly step: `sub_build`, `retained_by`, `instructions`);\n- the hold fields `duration`, `fixture`, `orientation` and `cure`, in #334's form, merge `95999a32` (data-model.md, Assembly step: hold fields);\n- the per-kind conditionals of data-model.md, Assembly step, Per-kind rules. The schema never requires `retained_by` (FR-019);\n- `direction`'s description states the receiving part's model frame (FR-028).\n\nAdd the `docs/contract/versioning.md` entry with research R2's arguments, including the disjoint `part` branch. Ledger 006-M4: whichever of this task and spec 005's bhn-o2v1 lands second puts `x-dimension` on the other's quantity fields (the hold duration and cure here). Version order with spec 007 (bhn-otl0) as in T001.\n\nTests (contract kind, `tests/test_assembly_contract.py`): quickstart.md scenario 1's step cases. One `validate()` path for US8 scenario 1 in `packages/benchhand-core/tests/record/test_record_validate.py`.\n\nFRs: FR-015 to FR-017, FR-019 (schema), FR-024, FR-025 and FR-027 (shape), FR-028 (description), FR-033. SC-007. Delivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`just contracts`, `just contracts-drift` and `just contracts-check` exit 0 with one more minor bump of `record/assembly`; `uv run pytest tests/test_assembly_contract.py` passes and shows: a `place` with `torque`, a `bench` with `into`, a `hold` with `retained_by` and a `retained_by` on a `fasten` each refused; a `place` with no `retained_by` accepted; an empty `instructions` list and a blank instruction refused; a sub-build id accepted as a `place`'s `part`. The US8 `validate()` path gives no finding for `instructions: [\"hold the collar\"]`. `docs/contract/versioning.md` records the bump as minor with its arguments.",
+      "parent_id": "bhn-mol-592",
+      "spec_id": "006-assembly-structure",
+      "labels": [
+        "spec-006",
+        "b4",
+        "contract"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "execution_reasoning_effort": "high",
+        "external_dependency": "version order only: spec 007 (bhn-otl0) FR-020 bumps record/assembly; x-dimension with spec 005 bhn-o2v1 (ledger 006-M4)"
+      }
+    },
+    {
+      "key": "T009",
+      "type": "task",
+      "priority": 2,
+      "title": "Per-build order rules: bench, sub-builds, a sub-build id as part, and existing equipment in builds",
+      "description": "B4, #334's order rules per build (plan.md, B4; data-model.md, In-process entities `Build`, and State over a step list). In `record/rules/assembly_steps.py`, one function per finding rule over a per-build `Build` state, so no function exceeds the ruff limits:\n- `bench` opens a sub-build and names its base: one per sub-build, first in it, its part not installed in that build and resolving to `product`, else `assembly.bench_misplaced`; its `sub_build` names a record subassembly, else `assembly.bench_subassembly_unknown` (FR-021; data-model.md, Assembly step: `sub_build`);\n- the main build keeps the pin's inferred base (FR-022);\n- every unit step carries its `sub_build`; #334's `assembly.sub_build_unfinished`, `_shared`, `_unknown`, `_not_installed`, `assembly.installed_twice`, `assembly.closed_before_install` and `assembly.never_installed` per build; a unit installed into another open sub-build gives `assembly.sub_build_nested` (FR-023);\n- a sub-build id as `part` only on `place` and the joining kinds, else `assembly.sub_build_part_kind`; on a joining step the joint's part end is the unit's base occurrence (FR-024; data-model.md, Assembly step: `part`);\n- existing occurrences are present from the start, never a base (`existing.base`) or a sub-build member (`existing.sub_build_member`) (FR-007). They may be the `part` of `place` or `disassemble` only: a `place` needs an earlier `disassemble` in the same build, else `assembly.installed_twice`, and a joining kind, `close` or `bench` gives `existing.installed` (FR-008).\nKeep a prototype code wherever #334 has one for the same rule.\n\nPort #334's order cases from merge `95999a32`, with `install` as `place` (research R13).\n\nSecurity S5 (security CHK008): the test module names the merge commit it ports from; only reviewed case data is copied, after the license and privacy check; no test fetches or runs prototype code.\n\nTests: unit cases in `packages/benchhand-core/tests/record/test_assembly_steps.py`; one `validate()` path for US4 scenarios 1, 2, 3 and 5 in `packages/benchhand-core/tests/record/test_record_validate.py`. Measure validate on a synthetic 100-step fixture in the test and keep the figure for the phase doc (plan.md, Performance Goals).\n\nFRs: FR-007, FR-008, FR-015, FR-021 to FR-024. Delivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/record/test_assembly_steps.py packages/benchhand-core/tests/record/test_record_validate.py packages/benchhand-core/tests/record/test_assembly_order.py` passes: every ported #334 order case; two `bench` steps for one unit and a `bench` that isn't first each give `assembly.bench_misplaced`; an uninstalled unit gives `assembly.sub_build_not_installed`; a unit installed into another open sub-build gives `assembly.sub_build_nested`; an existing part as a `bench` or `fasten` part gives `existing.installed`; a `place` of an existing part with no earlier `disassemble` gives `assembly.installed_twice`; the US4 valid record gives no finding; the 100-step fixture's validate time is printed by the test. `just lint` passes with the ruff limits unchanged.",
+      "parent_id": "bhn-mol-592",
+      "spec_id": "006-assembly-structure",
+      "labels": [
+        "spec-006",
+        "b4"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "execution_reasoning_effort": "high"
+      }
+    },
+    {
+      "key": "T010",
+      "type": "task",
+      "priority": 2,
+      "title": "Place and retained_by rules, with place_unretained and the retention order checks",
+      "description": "B4, `place` and `retained_by` (plan.md, B4; data-model.md, Assembly step: `retained_by`, and Per-kind rules, `place`).\n- A `place` installs its part without a joint. An interface it cites has the placed part at one end, else `assembly.place_interface_end` (FR-016).\n- Each `retained_by` id names a joining step of the same build, later in record order. A step in a sub-build is retained before its unit is installed. An id that names no step gives `assembly.retained_by_unknown`, and any other breach `assembly.retained_by_not_joining` (FR-018).\n- `retained_by` is required on a `place` whose part resolves to `product` and on a `place` of a unit, with `assembly.place_unretained`, and not for `context`, `tooling` or `kit` (FR-019). An open fact (`unknown` or `not_applicable` with a reason) satisfies it and stays visible (FR-017).\n\nSecurity S2 (security CHK004; needs-analyze): the retention check stays linear in steps times ids, and a reference count past the budget analyze sets gives a named refusal before the checks run. Written against the reviewer's fix.\n\nTests: unit cases in `packages/benchhand-core/tests/record/test_assembly_steps.py`; one `validate()` path for US2 scenarios 1 to 4 in `packages/benchhand-core/tests/record/test_record_validate.py`; a large valid reference set inside the budget and one past it.\n\nFRs: FR-016 to FR-019. Delivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/record/test_assembly_steps.py packages/benchhand-core/tests/record/test_record_validate.py` passes: a `place` of a product part with no `retained_by` gives `assembly.place_unretained`; one retained by a later `fasten` in the same build gives no finding; an earlier step, a step of another build and an `inspect` step each give `assembly.retained_by_not_joining`; an unknown id gives `assembly.retained_by_unknown`; a placed context part and a kit item with no `retained_by` give none; an `unknown` open fact with a reason gives none; a cited interface without the placed part gives `assembly.place_interface_end`; the large set inside the budget gives no finding and the over-budget set gives its named refusal.",
+      "parent_id": "bhn-mol-592",
+      "spec_id": "006-assembly-structure",
+      "labels": [
+        "spec-006",
+        "b4",
+        "needs-analyze"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      },
+      "notes": "needs-analyze: S2 (retention reference budget and its refusal code) needs spec.md text at analyze."
+    },
+    {
+      "key": "T011",
+      "type": "task",
+      "priority": 2,
+      "title": "Interference declarations: declared_interference for heat_set pairs only",
+      "description": "B4 (FR-030; research R15). `assembly_steps.declared_interference(assembly, inventory)` returns the occurrence pairs whose interference a step declares: each `heat_set` step's `part` and `into`, resolved to occurrences. `place`, `bench` and `hold` declare none; a placed part's fit comes from the interface it cites. The Phase 4 interference check (spec 31, through the T019 handoff) reads the pairs beside the interface fits (RULE-39).\n\nTests (unit, `packages/benchhand-core/tests/record/test_assembly_steps.py`).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/record/test_assembly_steps.py -k declared_interference` passes: a `heat_set` declares exactly its `(part, into)` occurrence pair; `place`, `bench`, `hold` and `fasten` steps declare none; a sub-build id as a `heat_set`'s `part` resolves to the unit's base occurrence.",
+      "parent_id": "bhn-mol-592",
+      "spec_id": "006-assembly-structure",
+      "labels": [
+        "spec-006",
+        "b4"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      }
+    },
+    {
+      "key": "T012",
+      "type": "task",
+      "priority": 2,
+      "title": "Hold rules: cure_unsourced, and a non-positive hold time stays unknown",
+      "description": "B4, the `hold` rules that need no units table (FR-025; data-model.md, Assembly step: hold fields `duration`, `fixture`, `orientation`, `cure`). A cure figure counts only as a known fact with a datasheet source, else `assembly.cure_unsourced`. A hold time that isn't a positive time stays `unknown`. The schema already refuses a one-bound interval (research R9). Port #334's hold cases from `95999a32`, except `hold_short`, which is T013.\n\nSecurity S5 (security CHK008): the test module names the merge commit it ports from; only reviewed case data is copied, after the license and privacy check; no test fetches or runs prototype code.\n\nTests: unit cases in `packages/benchhand-core/tests/record/test_assembly_steps.py`; US4 scenario 4 on the `validate()` path in `packages/benchhand-core/tests/record/test_record_validate.py`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/record/test_assembly_steps.py packages/benchhand-core/tests/record/test_record_validate.py` passes: a cure temperature with no datasheet source gives `assembly.cure_unsourced` and one with a datasheet source gives none; a zero or negative hold time is read as `unknown`; a one-bound cure interval is refused by the schema; every ported #334 hold case except `hold_short` passes.",
+      "parent_id": "bhn-mol-592",
+      "spec_id": "006-assembly-structure",
+      "labels": [
+        "spec-006",
+        "b4"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      }
+    },
+    {
+      "key": "T013",
+      "type": "task",
+      "priority": 2,
+      "title": "Hold check: assembly.hold_short through spec 005's record/units.py compare",
+      "description": "B4, `assembly.hold_short` (FR-025; research R9; ledger 006-M4). Compare hold and cure times through spec 005's `record/units.py` (`to_canonical`, `compare`). Don't port #334's `quantities.py`; at the pin move it maps to `record/units.py`. Give #334's `hold_short` in #334's cases from `95999a32`.\n\nProducer: spec 005 B2, bead bhn-zgcd (epic bhn-h1c3). Related, not blocked on it: start when bhn-zgcd closes. No stub: the rest of B4 doesn't wait (plan.md, Build order).\n\nSecurity S5 (security CHK008): the test module names the merge commit it ports from; only reviewed case data is copied, after the license and privacy check; no test fetches or runs prototype code.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/record/test_assembly_steps.py -k hold_short` passes with #334's `hold_short` cases, including one that compares a duration in minutes with a cure time in hours; the comparison imports `benchhand_core.record.units`; `git grep -n 'def to_canonical' packages/benchhand-core/src` finds only `record/units.py`.",
+      "parent_id": "bhn-mol-592",
+      "spec_id": "006-assembly-structure",
+      "labels": [
+        "spec-006",
+        "b4",
+        "soft-blocked"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "external_dependency": "spec 005 (bhn-h1c3) B2, bhn-zgcd: record/units.py compare and to_canonical (research R9, ledger 006-M4)"
+      }
+    },
+    {
+      "key": "T014",
+      "type": "task",
+      "priority": 2,
+      "title": "Step evidence rows: place joint, bench and tool-free hold access not_applicable, retaining-joint coverage",
+      "description": "B5 (plan.md, B5; research R7; data-model.md, Evidence rows). In `record/evidence/record_decided.py` and `obligations.py`:\n- `assembly.order` and `assembly.access` for every step, and `assembly.joint` for every joining step (FR-029);\n- a `place`'s `assembly.joint@op:<id>` is `not_applicable` (FR-020);\n- a `bench`'s `assembly.access` is `not_applicable` with the reason \"a bench step moves nothing\" (FR-021);\n- a `hold`'s `assembly.access` is `not_applicable` when it names no tool; a hold with tools gets no row here (FR-026);\n- a retaining joining step's `assembly.joint` coverage names the parts its `place` steps hold (FR-020).\n\nCritique C5 (assembly CHK003; needs-analyze): a `place`'s reason takes one of three forms: it names the known retaining step ids; it names an open fact and its reason, which stays visible; or it states an exempt placement (context, tooling or kit) with no retainer. A joint's coverage names a held part only when valid joining-step ids exist. Written against the reviewer's fix; analyze words FR-020.\n\nPort #337's evidence-side cases from `2e840b64`.\n\nSecurity S5 (security CHK008): the test module names the merge commit it ports from; only reviewed case data is copied, after the license and privacy check; no test fetches or runs prototype code.\n\nTests (unit, `packages/benchhand-core/tests/record/evidence/test_assembly_evidence.py`): one case per reason branch, and the bench and tool-free hold rows.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/record/evidence/test_assembly_evidence.py` passes: a `place` retained by a later `fasten` has `assembly.joint` `not_applicable` with a reason naming that step, and the `fasten`'s coverage names the placed part; a `place` with an `unknown` open fact has a reason naming the open fact, and no joint's coverage names it; a kit `place` with no `retained_by` has the exempt reason; a `bench`'s access row is `not_applicable` with \"a bench step moves nothing\"; a tool-free `hold`'s access row is `not_applicable` and a `hold` with tools has none from this module; every step has `assembly.order` and `assembly.access`.",
+      "parent_id": "bhn-mol-592",
+      "spec_id": "006-assembly-structure",
+      "labels": [
+        "spec-006",
+        "b5",
+        "needs-analyze"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      },
+      "notes": "needs-analyze: C5 (three reason forms for a place's joint row) needs FR-020 text at analyze."
+    },
+    {
+      "key": "T015",
+      "type": "task",
+      "priority": 2,
+      "title": "Fingerprints: instructions out of every domain, retaining steps in the placed part's values",
+      "description": "B5 (FR-020, FR-027; research R8). In `record/evidence/fingerprints.py`:\n- remove `instructions` from every step before it enters any domain value (data-model.md, Assembly step: `instructions`);\n- the members of `op:<place>` include the `part` and `into` of each step its `retained_by` names, and the `place` step's values include those steps.\n\nCritique C6 (api CHK008): this task holds the Phase 2 negative check. The document-freshness half goes to the documentation-set handoff (T019).\n\nTests (unit, `packages/benchhand-core/tests/record/evidence/test_assembly_evidence.py`): US2 scenario 5 and US8 scenario 2.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/record/evidence/test_assembly_evidence.py` passes: a change to a retaining `fasten` makes the placed part's order and access evidence stale; a change to a step's `instructions` only changes no fingerprint digest; the lamp-arm digests are unchanged.",
+      "parent_id": "bhn-mol-592",
+      "spec_id": "006-assembly-structure",
+      "labels": [
+        "spec-006",
+        "b5"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      }
+    },
+    {
+      "key": "T016",
+      "type": "task",
+      "priority": 2,
+      "title": "Obligation cad.product_exports at release, fingerprinted on geometry and occurrences",
+      "description": "B5 (FR-049; research R8, R17; prototype #337 at `2e840b64`). Add the product-level obligation `cad.product_exports@product` at level `cad_valid`, stage `release`, and `(\"cad.product_exports\", {\"geometry\", \"occurrences\"})` in `FAMILY_DOMAINS`, as `cad.glb_step_agreement` has it. No Phase 2 producer decides it. `lamp_arm_obligations.412b5d9.json` gains exactly this row and `lamp_arm_acceptance.412b5d9.json` its open status; the tests that compare with them state that one difference and its reason.\n\nSecurity S5 (security CHK008): the test module names the merge commit it ports from; only reviewed case data is copied, after the license and privacy check; no test fetches or runs prototype code.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/record/evidence/` passes: the obligations include `cad.product_exports@product` at `cad_valid`, stage `release`, with status open; moving a product occurrence makes it stale; `git diff main -- packages/benchhand-core/tests/record/evidence/lamp_arm_obligations.412b5d9.json` adds that one row and changes nothing else.",
+      "parent_id": "bhn-mol-592",
+      "spec_id": "006-assembly-structure",
+      "labels": [
+        "spec-006",
+        "b5"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      }
+    },
+    {
+      "key": "T017",
+      "type": "task",
+      "priority": 2,
+      "title": "Sealed compatibility: every sealed snapshot still reads, read-only, after the contract bumps",
+      "description": "B6, reworked by critique C1 (api CHK005; needs-analyze) and security S4 (security CHK007; needs-analyze). Owner decision 003-Q4 deprecates migrate, so this spec builds no migrate row and no YAML splice (T018 records them). What stays is read-only compatibility (FR-033, FR-019):\n- every sealed snapshot fixture still reads through the in-memory upgrade (`record/migrate/sealed.py`) after the `record/part` bump and both `record/assembly` bumps;\n- a sealed assembly with a `place` and no `retained_by` reads, because the schema never requires it;\n- the upgrade stays a transformation of supplied text. This spec adds no path opening to it; the rooted read boundary (out-of-root and symlink refusal) stays with spec 003's storage path controls (epic bhn-zmoz).\nWritten against the reviewers' fixes.\n\nTests: extend `packages/benchhand-core/tests/record/evidence/test_evidence_upgrade.py`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/record/evidence/test_evidence_upgrade.py` passes: every sealed snapshot fixture reads after the bumps; a sealed assembly with a `place` and no `retained_by` reads with no error; each fixture's sha256 is the same before and after the read; `git diff main -- packages/benchhand-core/src/benchhand_core/record/migrate/sealed.py` adds no `open(`, `read_text` or `Path(` call.",
+      "parent_id": "bhn-mol-592",
+      "spec_id": "006-assembly-structure",
+      "labels": [
+        "spec-006",
+        "b6",
+        "needs-analyze"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "external_dependency": "spec 003 (bhn-zmoz): storage path controls own the rooted read boundary (security S4); not a wait"
+      },
+      "notes": "needs-analyze: C1 removes migrate apply from FR-031, FR-032, US7 and SC-006; S4 assigns the rooted read boundary. Both need spec.md text at analyze."
+    },
+    {
+      "key": "T018",
+      "type": "task",
+      "priority": 3,
+      "title": "Record the three assembly migrate rows and two YAML splices as follow-up for a future apply",
+      "description": "B6, reworked by critique C1 (api CHK005; needs-analyze). Owner decision 003-Q4: migrate is deprecated and nothing is built for it now. Record the transformations of FR-031 and the splices of FR-032 for a future apply that copies `hw/` into `design/` and leaves `hw/` untouched:\n- `assembly-bench-sub-build`, with the kinds design's membership rule and its refusals `migrate.sub_build_nested` and `migrate.sub_build_id_taken`; `assembly-place-retained-by`; and `assembly-install-place`, as data-model.md, Migrate rows gives them;\n- the two YAML editor splices: a key added to a block mapping, and a flow sequence put where a scalar was.\nAppend them to the notes of the record-migration spec's epic, bhn-m2vc (spec 46), citing ADR-0021 §9 and FR-031 and FR-032. Add no row to `migrate/rules.py` `RULES` and no splice to `yaml_edit.py`.\n\nDelivery: the epic's notes, checked at the review gate.",
+      "acceptance_criteria": "`bd show bhn-m2vc` notes list the three rows with their document, change and refusals, and the two splices, each citing ADR-0021 §9 and FR-031 or FR-032, and state that a future apply copies `hw/` into `design/` and leaves `hw/` untouched; `git grep -n -e assembly-bench-sub-build -e assembly-place-retained-by -e assembly-install-place packages/` returns nothing.",
+      "parent_id": "bhn-mol-592",
+      "spec_id": "006-assembly-structure",
+      "labels": [
+        "spec-006",
+        "b6",
+        "needs-analyze"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "external_dependency": "spec 46 record migration (bhn-m2vc): consumer of the recorded rows; not a wait"
+      },
+      "notes": "needs-analyze: C1 (migrate apply deprecated, owner 003-Q4) changes FR-031, FR-032 and US7 at analyze."
+    },
+    {
+      "key": "T019",
+      "type": "task",
+      "priority": 2,
+      "title": "Phase 4 handoff: trace the export, release, check, document and viewer acceptance to its owner specs",
+      "description": "Critique C2 (api CHK007; needs-analyze). The 006 implement step covers Phase 2 only, so plan B7's export acceptance is not a task here. Append a spec 006 handoff note to each Phase 4 owner's epic, with no blocking edge from Phase 2:\n- Build kernel, spec 29 (bhn-ktmb): FR-034 to FR-047 and FR-052's file half; SC-002 to SC-005 and SC-009's file half; both trees written from T003's resolver (ledger 006-M6); the automated FreeCAD hidden-flag test (FR-046). Critique C7 (assembly CHK010): for each fixture and file, list what is visible, hidden and absent, since most hidden groups are scene-only and absent from the product; importer hand checks start at the first phase review that produces files, recorded by application and version. Bead bhn-cpd belongs here.\n- Checks, spec 31 (bhn-bqja): FR-010 and FR-012's application to the pose and static checks, with critique C4's criteria on a transformed nested assembly holding all four roles; T011's interference pairs (RULE-39); a sub-build swept as one body (IR-088); a hold's cited tool measured (FR-026); clearance and sweeps at both ends of an existing part's range; the `cad.product_exports` producer (FR-049).\n- BOM and release packaging, spec 36 (bhn-b4an): the kit section in `record/bom-row` (FR-039); the customer-furnished equipment table; the release ships `product.step` only and refuses a missing or contaminated one (FR-048, FR-050); `mates_with`. Security S1 (security CHK002): verify the exact release input through spec 003's sealed manifest and byte hash, reconcile its read-back contents with the expected shipping occurrences of the same sealed record, refuse an absent, substituted or incomplete product and any scene-only content, hidden or visible, and never attach the scene.\n- Product documentation, spec 37 (bhn-svnu): the build guide prints `instructions`, `bench` and `hold` steps; context parts in phantom lines. Critique C6 (api CHK008): an instructions-only edit marks the guide and the assembly sheets for rebuilding, with a before-and-after case for both and an unchanged engineering check. Bead bhn-974 belongs here.\n- Viewer, spec 39 (bhn-u6x1): FR-043's finding links, FR-051's categories and FR-052's identities.\n- Security S3 (security CHK006), on specs 29, 36, 37 and 39: output-specific encoding and plain text for instructions, labels and finding text; source references are data; no raw instructions, credential-bearing references or host paths in shared logs or public manifests; reuse spec 011's logging and finding boundaries.\nWritten against the reviewers' fixes.\n\nDelivery: the epic notes, checked at the review gate.",
+      "acceptance_criteria": "`bd show` on bhn-ktmb, bhn-bqja, bhn-b4an, bhn-svnu and bhn-u6x1 shows a spec 006 handoff note on each; together the notes name an owner for every one of FR-034 to FR-048, FR-050, FR-052's file half, SC-002 to SC-005 and SC-009's file half, and carry S1, S3, C4's downstream half, C6's freshness half and C7; no child of bhn-mol-592 has a `blocks` edge to a Phase 4 epic.",
+      "parent_id": "bhn-mol-592",
+      "spec_id": "006-assembly-structure",
+      "labels": [
+        "spec-006",
+        "handoff",
+        "needs-analyze"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "external_dependency": "Phase 4 owners: spec 29 (bhn-ktmb), 31 (bhn-bqja), 36 (bhn-b4an), 37 (bhn-svnu), 39 (bhn-u6x1); not a wait"
+      },
+      "notes": "needs-analyze: C2 limits the implement step to Phase 2 and moves B7 out; analyze updates plan.md and the spec's Phases assumption."
+    },
+    {
+      "key": "T020",
+      "type": "task",
+      "priority": 2,
+      "title": "Spec 006 review-gate run against a copy of a real record",
+      "description": "Integration across B1 to B6 (AGENTS.md, review gate; quickstart.md; SC-006). Copy the test project's record to a temporary folder outside the repository. On the copy only, apply the documented hand edits (`docs/phases/phase-2-assembly-kinds.md`, \"Test project outcome\"). With T017 and T018 there is no migrate row, so its three conversions are hand edits on the copy too (critique C1, needs-analyze). Run `benchhand_core.record.validate.validate` on the copy, and run `just check`. Check that the original record's tree hash is unchanged (security S4).\n\nWrite `docs/phases/phase-2-assembly-structure.md`, named after `phase-2-assembly-kinds.md`, with:\n- the commands and their exit codes, and the assembly error count on the edited copy;\n- the 100-step validate time from T009, marked an estimate if not measured;\n- the lamp-arm result;\n- the reference-map entries this spec supplies for the lead's pin move (006-Q1): `sourcing.py` to `rules/roles.py`, and `quantities.py` to spec 005's `record/units.py`;\n- T019's FR and SC owner trace;\n- the Fusion and Onshape hand checks as not applicable in Phase 2, because no file exists (critique C7);\n- the open `soft-blocked` and `needs-analyze` beads.\nNo record content and no test-project counts (constitution X, critique C9). Then stop for the owner's review.\n\nDelivery: an accepted result at the owner's review gate.",
+      "acceptance_criteria": "`docs/phases/phase-2-assembly-structure.md` lists the commands, their exit codes, 0 assembly errors on the edited copy, the 100-step validate time, the pin-move map entries and the FR and SC owner trace, and holds no record content; the original record's tree hash matches before and after; `just check` exits 0; `slopvac lint docs/phases/phase-2-assembly-structure.md` exits 0.",
+      "parent_id": "bhn-mol-592",
+      "spec_id": "006-assembly-structure",
+      "labels": [
+        "spec-006",
+        "review-gate"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from_key": "T002",
+      "to_key": "T001",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T003",
+      "to_key": "T001",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T003",
+      "to_key": "T002",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T004",
+      "to_key": "T003",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T005",
+      "to_key": "T001",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T005",
+      "to_key": "T002",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T006",
+      "to_key": "T001",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T006",
+      "to_key": "T003",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T008",
+      "to_key": "T001",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T008",
+      "to_key": "T007",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T009",
+      "to_key": "T003",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T009",
+      "to_key": "T007",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T009",
+      "to_key": "T008",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T010",
+      "to_key": "T009",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T011",
+      "to_key": "T002",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T011",
+      "to_key": "T008",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T012",
+      "to_key": "T008",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T013",
+      "to_key": "T008",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T014",
+      "to_key": "T006",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T014",
+      "to_key": "T009",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T014",
+      "to_key": "T010",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T015",
+      "to_key": "T008",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T015",
+      "to_key": "T010",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T017",
+      "to_key": "T001",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T017",
+      "to_key": "T008",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T020",
+      "to_key": "T001",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T020",
+      "to_key": "T002",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T020",
+      "to_key": "T003",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T020",
+      "to_key": "T004",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T020",
+      "to_key": "T005",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T020",
+      "to_key": "T006",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T020",
+      "to_key": "T007",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T020",
+      "to_key": "T008",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T020",
+      "to_key": "T009",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T020",
+      "to_key": "T010",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T020",
+      "to_key": "T011",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T020",
+      "to_key": "T012",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T020",
+      "to_key": "T013",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T020",
+      "to_key": "T014",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T020",
+      "to_key": "T015",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T020",
+      "to_key": "T016",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T020",
+      "to_key": "T017",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T020",
+      "to_key": "T018",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T020",
+      "to_key": "T019",
+      "type": "blocks"
+    },
+    {
+      "from_id": "bhn-ghx",
+      "to_key": "T002",
+      "type": "blocks"
+    },
+    {
+      "from_id": "bhn-ghx",
+      "to_key": "T008",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T020",
+      "to_id": "bhn-ghx",
+      "type": "blocks"
+    },
+    {
+      "from_id": "bhn-0hfs",
+      "to_key": "T001",
+      "type": "blocks"
+    },
+    {
+      "from_id": "bhn-0hfs",
+      "to_key": "T003",
+      "type": "blocks"
+    },
+    {
+      "from_id": "bhn-0hfs",
+      "to_key": "T008",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T001",
+      "to_id": "bhn-2mse",
+      "type": "related"
+    },
+    {
+      "from_key": "T001",
+      "to_id": "bhn-e3i7",
+      "type": "related"
+    },
+    {
+      "from_key": "T001",
+      "to_id": "bhn-o2v1",
+      "type": "related"
+    },
+    {
+      "from_key": "T001",
+      "to_id": "bhn-otl0",
+      "type": "related"
+    },
+    {
+      "from_key": "T003",
+      "to_id": "bhn-otl0",
+      "type": "related"
+    },
+    {
+      "from_key": "T003",
+      "to_id": "bhn-z5p2",
+      "type": "related"
+    },
+    {
+      "from_key": "T008",
+      "to_id": "bhn-o2v1",
+      "type": "related"
+    },
+    {
+      "from_key": "T008",
+      "to_id": "bhn-otl0",
+      "type": "related"
+    },
+    {
+      "from_key": "T013",
+      "to_id": "bhn-zgcd",
+      "type": "related"
+    },
+    {
+      "from_key": "T017",
+      "to_id": "bhn-zmoz",
+      "type": "related"
+    },
+    {
+      "from_key": "T018",
+      "to_id": "bhn-m2vc",
+      "type": "related"
+    },
+    {
+      "from_key": "T019",
+      "to_id": "bhn-ktmb",
+      "type": "related"
+    },
+    {
+      "from_key": "T019",
+      "to_id": "bhn-bqja",
+      "type": "related"
+    },
+    {
+      "from_key": "T019",
+      "to_id": "bhn-b4an",
+      "type": "related"
+    },
+    {
+      "from_key": "T019",
+      "to_id": "bhn-svnu",
+      "type": "related"
+    },
+    {
+      "from_key": "T019",
+      "to_id": "bhn-u6x1",
+      "type": "related"
+    },
+    {
+      "from_key": "T019",
+      "to_id": "bhn-cpd",
+      "type": "related"
+    },
+    {
+      "from_key": "T019",
+      "to_id": "bhn-974",
+      "type": "related"
+    }
+  ]
+}
