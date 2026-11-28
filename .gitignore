@@ -22,3 +22,7 @@ tools/issues/private-patterns.txt
 
 # speckit-beads: a generated per-spec status page
 specs/**/spec-status.md
+
+# Spec Kit's extension catalogue cache, and Playwright MCP page snapshots
+.specify/extensions/.cache/
+.playwright-mcp/
