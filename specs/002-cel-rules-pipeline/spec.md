@@ -57,6 +57,13 @@ Actors:
   (list item 42) ships the `benchhand-celcheck` wheel. This amends ADR-0020. (FR-022, FR-024, FR-039, FR-040,
   FR-041)
 
+### Session 2026-11-28 (plan alignment)
+
+- The plans of specs 001 and 005 found four gaps, and the lead applied them here: the stage-check conditions
+  get a scope and `when` is dropped, because the flow contract has no `when` field (FR-002); spec 001 writes
+  the `Flow.Activation` models that the flow scopes point at (Assumptions); and the rules across a part's
+  design parameters get a scope (FR-044).
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - A rule is typed from the contracts, so a typo fails before it runs (Priority: P1)
@@ -307,8 +314,13 @@ A source given as a quoted section name alone, such as "Structural scopes", is t
   contract schema. A scope MAY omit fields, and a rule that reads an omitted field MUST fail the check.
   (Source: "Structural scopes"; ADR-0017.)
 - **FR-002**: Scopes MUST exist for every standalone-expression slot of the flow (gate requirements, edge guards,
-  `when`, the VOID scope and the approval-scope selector) and for each of the four rule-list kinds. (Source:
-  "Standalone expressions"; design plan, Phase 2.)
+  the VOID scope, the stage-check conditions and the approval-scope selector) and for each of the four
+  rule-list kinds. (Source: "Standalone expressions"; design plan, Phase 2; spec 001, FR-045.)
+- **FR-044**: A scope MUST exist for rules across one part's design parameters, over that part's `parameters`,
+  with each parameter's `default`, `min` and `max` typed as the quantity of spec 005. A rule across parameters,
+  such as a hole that must stay clear of a boss, MUST be checked and evaluated by this pipeline like every
+  other rule, and one that can't decide MUST give UNKNOWN (FR-028). (Source: decision bead `bhn-hdy4`; spec
+  005, FR-067.)
 - **FR-003**: The generator MUST refuse a scope that reaches a node with more than one shape, and report the
   path and the reason. It refuses a `oneOf` or `anyOf` whose branches carry shapes, an `allOf` that merges
   shapes, an untyped node, an unsealed object with properties, a map of lists, a nullable message, and a field
@@ -557,7 +569,8 @@ A source given as a quoted section name alone, such as "Structural scopes", is t
   service, which Phase 1 built. The adapter calls that validation and doesn't re-implement it.
 - **The flow's variables.** The variables that each flow slot sees, such as the version, the full check, the
   previous human gate, the policy and the answer, follow the flow definition of spec 001 and the prototype
-  fixture. This spec types them, and spec 001 decides what they are.
+  fixture. Spec 001 writes them as the `Flow.Activation` contract models, and the scopes of the flow slots and
+  the rule-list kinds point at those models. This spec types them, and spec 001 decides what they are.
 - **No feature flag.** Nothing on `main` loads a flow yet, so the pipeline has no user surface until spec
   001's loader calls it.
 - **Out of scope.** The following stay outside this spec:
@@ -577,6 +590,8 @@ A source given as a quoted section name alone, such as "Structural scopes", is t
   - The spec that owns scoped re-approval (ADR-0019) defines the approval-scope selector, which FR-002 gives a
     scope.
   - Spec 007 (record validation and evidence) owns the record validation that FR-027 calls.
+  - Spec 005 (record model extensions) owns the quantity type and a part's design parameters, which FR-044's
+    scope types.
 
 ## Current state
 
@@ -637,3 +652,4 @@ Each FR against the block and requirement of `docs/specs/cel-pipeline.md` it cam
 | FR-041 | CP-6 to CP-8 | new: owner, 2026-11-28 |
 | FR-042 | CP-13 | new: owner, 2026-11-28 |
 | FR-043 | CP-1, CP-2 | new: owner, 2026-11-28 |
+| FR-044 | none | new: decision bead `bhn-hdy4`, 2026-11-28 |
