@@ -22,7 +22,7 @@ SPDX-License-Identifier: MPL-2.0
 ## Requirement Completeness
 
 - [x] No [NEEDS CLARIFICATION] markers remain. **Pass:** none in FR-001 to FR-071; the Clarifications sessions record every answer.
-- [x] Requirements are testable and unambiguous. **Pass, by count (2026-11-28):** 67 of the 71 FRs are cited by a task in `tasks.graph.json`, and every task has acceptance criteria. Bead `bhn-9rf` covers FR-016. FR-038 and FR-042 are delegated, and FR-055 is a phasing rule. Whether each is unambiguous is a review judgement: the analyze and verify passes are its evidence.
+- [x] Requirements are testable and unambiguous. **Pass, scoped (2026-11-28):** the count shows coverage: 67 of the 71 FRs are cited by a task in `tasks.graph.json`, and every task has acceptance criteria. Bead `bhn-9rf` covers FR-016. FR-038 and FR-042 are delegated, and FR-055 is a phasing rule. A count doesn't show that each FR can be tested. The re-verify of `727103d1` found two that couldn't: the pending fallback's size (FR-063) and the idempotency key in the body (FR-067). This pass makes both testable in T025 and T013. Whether each FR is unambiguous is a review judgement, and the next verify is its evidence.
 - [x] Success criteria are measurable. **Pass:** SC-001 to SC-012 each give a count or a percentage.
 - [x] Success criteria are technology-agnostic (no implementation details). **Pass:** SC-001 to SC-012 name outcomes and tools, and no library.
 - [x] All acceptance scenarios are defined. **Pass, by count:** each of the 7 user stories has an Acceptance Scenarios list, 25 Given/When/Then scenarios in all. FR-061 and FR-062 add the failure and job cases.
@@ -32,7 +32,7 @@ SPDX-License-Identifier: MPL-2.0
 
 ## Feature Readiness
 
-- [x] All functional requirements have clear acceptance criteria. **Pass, by count (2026-11-28):** 67 of the 71 FRs are cited by a task whose acceptance criteria test them. Bead `bhn-9rf` covers FR-016. FR-038 and FR-042 are delegated to specs 008, 009 and 001, and FR-055 is a phasing rule with no test of its own.
+- [x] All functional requirements have clear acceptance criteria. **Pass, scoped (2026-11-28):** 67 of the 71 FRs are cited by a task whose acceptance criteria test them. Bead `bhn-9rf` covers FR-016. FR-038 and FR-042 are delegated to specs 008, 009 and 001, and FR-055 is a phasing rule with no test of its own. The count doesn't show that each criterion can pass: the two gaps the re-verify of `727103d1` found are now criteria in T025 and T013. T025's pending case also waits on spec 004's contract change (plan, A8).
 - [x] User scenarios cover primary flows. **Pass:** US1 to US7 cover declaring, validating, refusing, stage checks, provenance, audit and slots (FR-001 to FR-054).
 - [x] Feature meets measurable outcomes defined in Success Criteria. **Pass:** SC-001 to SC-012 each map to tasks and to FR-055 and FR-056's conformance.
 - [x] No implementation details leak into specification. **Pass:** as the first item: FR-062's signature is the one agreed seam name.

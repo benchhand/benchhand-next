@@ -88,8 +88,11 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
     value before anything else reads it.
   - Each `ContractViolation` becomes one finding with `pointer` and `schema_path`.
   - The tool body gets the validated arguments as the generated pydantic model, built with
-    `model_validate_json(canonical, strict=True)` from the RFC 8785 bytes the digest covers. The model and the
-    digest then come from the same bytes. Strict JSON mode takes an enum's string, and refuses a coercion such
+    `model_validate_json(rfc8785.dumps(arguments), strict=True)` from the whole validated object, the
+    idempotency key field included. The digest is of a different serialisation: the RFC 8785 bytes of the
+    object less that field (R5, FR-049). Both come from the one validated object, so they can't disagree on any
+    other field. A test gives a call an idempotency key and checks the body's model holds it. It checks that two
+    calls differing only in the key have equal digests. Strict JSON mode takes an enum's string, and refuses a coercion such
     as `"false"` for a boolean.
   - The outbound pass validates the whole envelope against the tool's bundled output schema.
 - **Rationale**: `violations()` already returns every violation, each with its JSON Pointer and its schema path
@@ -356,15 +359,24 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
   - `refused` needs `reason` and at least one next action. The retrieve action is the next action. The tool's
     reason stays when its serialised size is at most `FALLBACK_REASON_BYTES`, an estimate of 1 KiB. A longer
     reason stays in the saved result, and the fallback carries the fixed `FALLBACK_REASON` from `findings.py`;
-  - `pending` needs `job`, kept whole. Its contract bounds `jobId`, `kind`, `progress.message` (500
-    characters) and the enums. `logPath` has no bound yet, so the allowance assumes at most 4096 bytes until
-    spec 004 bounds it (plan, A8);
+  - `pending` needs `job`, kept whole. Its largest schema-valid form must fit `JOB_HANDLE_MAX_BYTES`, an
+    estimate of 11 KiB. Today it has no largest form: a re-verify built a schema-valid pending envelope of
+    20,288 bytes against the 20,000-byte bound, because `Timestamp` (`contracts/jobs/job.tsp:62`) accepts any
+    number of fractional digits. The bound needs the contract change of plan A8 (spec 004's contract):
+    timestamps in UTC with `Z` and at most three fractional digits, and a maximum length on every string.
+    With A8's proposed limits, the largest handle is about 10.6 KB: 3,000 bytes each for `progress.message` and
+    `error`, whose control characters escape to 6 bytes, 2,048 bytes each for the two paths, and about 500 for
+    the rest (estimate; T025 measures it);
   - `error` needs one finding, and `chain.result.over_bound` is it.
 - **The reserve's size**: `CHAIN_RESERVE_BYTES` is the most the later steps add. `FALLBACK_BYTES` is the largest
   fallback: its fixed parts, the reason or job allowance, and the larger of the stamp and the stamp-saved
   warning. When the stamp keeps the fallback over the budget, the stamp stays in the saved result and
   `chain.provenance.stamp_saved` takes its place (FR-048). A test computes both values from `findings.py` and
   the contracts' bounds, and checks that `FALLBACK_BYTES` plus the reserve is under spec 008's bound.
+- **The largest handle is built, not assumed**: T025 generates it from the bundled `jobs/job` schema. Each
+  string is filled to its `maxLength` with the character whose RFC 8785 form is longest among those its
+  pattern accepts. Each timestamp takes the longest form its pattern accepts, and each nullable field takes its
+  longer branch. The test checks that the handle validates, then measures it.
 - **Until spec 008's B6 lands**, `bounding.py` is an identity and the seam test is marked to wait for it.
 - **One seam test** (`test_cut_seam.py`) covers both the ordinary cut and the fallback. For each it checks the
   schema, the measured bytes after every later step has added its finding, the status, the verdict, and a handle

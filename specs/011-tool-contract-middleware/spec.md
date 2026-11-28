@@ -150,6 +150,14 @@ open. This pass closes those findings and five smaller ones:
 - C9: the host timeouts are 60 s, and the hit and miss difference is stated. Applied in FR-011, FR-050 and
   SC-005.
 
+A third re-verify (`727103d1`) found two more gaps and one partial fix, closed in the same session:
+
+- C4: the job handle needs a largest serialised form. Applied in FR-063 and plan A8, a change to spec 004's
+  job contract that T025 waits on.
+- S4: the body's model comes from the whole object, and the digest from the object less the idempotency key.
+  Applied in FR-067.
+- S3: the secret test also seeds the sources around the metadata the allowlists copy. Applied in FR-066.
+
 ### Session 2026-11-28 (verify fix pass)
 
 The verification of the analysis fixes (`analyze-verify.md`) found eleven findings partly resolved. This pass
@@ -757,9 +765,11 @@ their calls, and compare the envelopes.
   - `refused`: a reason and at least one next action. The retrieve action is the next action. The tool's reason
     is kept when it fits `FALLBACK_REASON_BYTES`. A longer one stays in the saved result, and the fallback carries
     a fixed reason that points to the retrieve action;
-  - `pending`: the job handle, kept whole. The job handle's contract bounds its strings except `logPath`. Until
-    spec 004 bounds that too (plan, A8), the allowance assumes a `logPath` of at most 4096 bytes, the Linux path
-    limit;
+  - `pending`: the job handle, kept whole. The largest job handle the job contract accepts MUST serialise to at
+    most `JOB_HANDLE_MAX_BYTES` in RFC 8785 form, an estimate of 11 KiB. That holds only once the contract
+    bounds every string and timestamp in the handle (plan, A8). Its timestamps must be UTC, with `Z` and at most
+    three fractional digits, and each string needs a maximum length. Today a timestamp accepts any number of
+    fractional digits, so no allowance holds, and the bounded pending fallback waits on that contract change;
   - `error`: at least one finding. The `chain.result.over_bound` finding is that finding.
 
   When the stamp keeps the fallback over the budget, the stamp also stays in the saved result, and the fallback
@@ -808,14 +818,22 @@ their calls, and compare the envelopes.
   case MUST seed a secret in sources whose values the chain does handle, each value valid where it's sent:
   an argument value that its input contract accepts, an unknown tool name that matches the tool-name pattern, a
   refusal's message and reason, and the content of an input file the body reads. The secret MUST appear in none
-  of the three outputs. (Source: constitution X; analyze S3; CWE-532.)
+  of the three outputs. The metadata the allowlists emit is copied as it is: a contained relative path, a named
+  root's name, and a registered provider's name and version. So the case MUST also seed a valid secret in the
+  sources around that metadata: the absolute folder above the project and above a named root, and a provider
+  manifest field that isn't on the allowlist. That secret MUST appear in none of the three outputs, while the
+  emitted metadata appears unchanged. (Source: constitution X; analyze S3; CWE-532.)
 - **FR-067**: The chain MUST accept arguments only as a JSON object in the I-JSON domain (RFC 7493): no
   duplicate keys, no NaN or infinity, integers within ±2^53, and valid Unicode strings. The chain MUST provide
   the one strict parser, and every edge MUST use it to parse a request's arguments once. The parser returns
   plain JSON objects and arrays, the form the contract validator checks. The validated arguments are that value.
-  The policy step gets that same object, and the digest is of its RFC 8785 bytes. No step MAY change it after
-  validation. The body gets a typed model built in strict JSON mode from those canonical bytes, so the model and
-  the digest come from the same bytes, and the model adds and converts no value. A value
+  The policy step gets that same object, and no step MAY change it after validation. Two serialisations come
+  from it:
+  - the body's typed model is built in strict JSON mode from the RFC 8785 bytes of the whole object, the
+    idempotency key field included, so the model adds, drops and converts no value;
+  - the digest is the sha256 of the RFC 8785 bytes of the object less the idempotency key field (FR-049).
+
+  A call with an idempotency key MUST give the body that key. A value
   outside the domain MUST give `chain.validation.argument_not_json`, with the pointer of the value and the input
   contract's `$id` as its schema path. (Source: analyze S4; ledger 008-M7; RFC 8785.)
 - **FR-068**: The audit MUST be stated, in the docs and the phase doc, as best-effort local history that isn't
