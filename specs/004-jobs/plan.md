@@ -147,6 +147,7 @@ packages/benchhand-core/src/benchhand_core/jobs/
 ├── operations.py                    # start_job, job_status, job_result, cancel_job; JobKinds
 ├── checkpoints.py                   # CheckpointStore, Checkpoints, MemoryCheckpointStore
 ├── findings.py                      # the stable finding codes of data-model.md
+├── limits.py                        # JOB_HANDLE_MAX_BYTES, the handle's budget (FR-058)
 ├── work.py                          # JobWork protocol (only if owner question Q2 is yes)
 ├── errors.py, identity.py, process.py, supervisor.py   # kept
 
@@ -173,7 +174,7 @@ The fields are in [data-model.md](data-model.md). This section lists the models 
 **Changed**: `contracts/jobs/job.tsp`, namespace `Jobs.Job`, from `1.0.0` in three steps, so that each merges on its own (amended at analyze, task-level review T1, rule 6; spec 011 A8):
 
 - **1.1.0**, the first deliverable (`bhn-vtvb`): the additive rows below, with the handle's two new fields optional.
-- **2.0.0** (`bhn-mol-zg6.2`): the bounds of FR-058. A narrower timestamp refuses instances 1.0.0 accepts, so it is a major step. The service already writes whole-second UTC timestamps (`service.py:92`), so no producer changes.
+- **2.0.0** (`bhn-mol-zg6.2`): the bounds of FR-058, and the handle's budget `JOB_HANDLE_MAX_BYTES` in `benchhand_core.jobs.limits`, which spec 011's cut imports. A narrower timestamp refuses instances 1.0.0 accepts, so it is a major step. The service already writes whole-second UTC timestamps (`service.py:92`), so no producer changes.
 - **3.0.0**, with the service cutover (`bhn-5qa`): `JobRecord` removed, the root union narrowed, and the handle's two fields required.
 
 | Model | Change | Kind of change |
@@ -182,7 +183,8 @@ The fields are in [data-model.md](data-model.md). This section lists the models 
 | `IdempotencyKey` | new scalar, `^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$` | additive (1.1.0) |
 | `OwnToolJobKind` | new union, `"version/seal"` and `"release/package"` | additive (1.1.0) |
 | `JobSettings` | new model with the fields and defaults of data-model.md | additive (1.1.0) |
-| `JobJournalEntry` | new model: `jobId`, `tool` (`Tool.Descriptor.ToolName`), `kind`, `arguments`, `idempotencyKey`, `inputsDigest` (`Provider.Protocol.Sha256`), `status`, `host`, `owner`, `process`, `logPath`, `resultPath`, `resultSha256`, `exitCode`, `error`, `createdAt`, `startedAt`, `finishedAt` | additive (1.1.0) |
+| `JobJournalEntry` | new model: `jobId`, `tool` (`Tool.Descriptor.ToolName`), `kind`, `arguments`, `idempotencyKey`, `inputsDigest` (`Provider.Protocol.Sha256`), `status`, `host`, `owner`, `process`, `logPath`, `resultPath`, `resultSha256`, `recoveryAction`, `exitCode`, `error`, `createdAt`, `startedAt`, `finishedAt` | additive (1.1.0) |
+| `ReRunCall` | new model: `tool` and `arguments`, the entry's `recoveryAction` (FR-032) | additive (1.1.0) |
 | `Timestamp`, `OptionalTimestamp`, `ExitCode`, path, error and message strings | bounded (FR-058) | breaking (2.0.0) |
 | `JobRecord` | removed | breaking (3.0.0) |
 | `Job` (the root union) | becomes `JobJournalEntry \| JobHandle` | breaking (3.0.0) |
@@ -211,10 +213,10 @@ Each block is one feature bead at the tasks step. A block that needs another spe
 | Block | Phase | Waits on | Stub until then, and its swap point |
 | --- | --- | --- | --- |
 | **B1. Job contract 2.0.0** (early deliverable) | 2 | spec 011 B1, for `ToolName` | none. Spec 011 B1 is that spec's first deliverable, and it waits on nothing. |
-| **B2. The journal, and the service on it** | 2 | B1; spec 003's state database | `LocalStateDatabase` opens `.benchhand/state.sqlite` in WAL with only the `jobs` table and no schema versioning. **Swap**: `JobJournal` takes spec 003's database object; the stand-in is deleted, and `test_job_journal.py` reruns. |
-| **B3. Keys and the `interrupted` answer** | 2 | B2; spec 011's `digest.py`, now in its B1 (`bhn-9rut`, related) | none: the digest has one home. |
+| **B2. The journal, and the service on it** | 2 | B1; spec 003's state database; spec 011's `digest.py` (B1, `bhn-9rut`, related), because the first row the service writes holds the inputs digest | `LocalStateDatabase` opens `.benchhand/state.sqlite` in WAL with only the `jobs` table and no schema versioning. **Swap**: `JobJournal` takes spec 003's database object; the stand-in is deleted, and `test_job_journal.py` reruns. |
+| **B3. Keys and the `interrupted` answer** | 2 | B2, which brings the digest | none: the digest has one home. |
 | **B4. Staging rule and removal** | 2 | B3, for the owner judgement; the rule text in B1's `docs/contract/jobs.md`, which cites spec 003's statement (related, not blocking; ledger 003-M5) | none. **Consumers**: the version store creates the folders and `build.json`, and spec 003's garbage collection calls `staging_state()`. |
-| **B5. Operations, finaliser seam and seal-kind refusal** (the refusal and the `ResultFinaliser` protocol are early deliverables) | 2 | B3; spec 011 B2 for the finaliser (M3) | `KeepOutput` keeps the job's output as its result. **Swap**: each tool body passes the chain's finaliser; the API test reruns with it. |
+| **B5. Operations, finaliser seam and seal-kind refusal** (the refusal and the `ResultFinaliser` protocol are early deliverables) | 2 | B3; spec 011 B3's `CallState.job_finaliser()` (`bhn-zjg6`, Phase 2) for the swap | `KeepOutput` keeps the job's status and output as a stub result. **Swap** (Phase 2, `bhn-3rzy`): `start_job` takes the chain's finaliser in process, and the API tests rerun with it. Phase 3 registration is spec 24's. |
 | **B6. The four tool descriptors** | 2 | B1, B5; spec 011 B1 | none. Spec 24 registers them in Phase 3. |
 | **B7. Checkpoints** | 2 | B3, for the digest | `MemoryCheckpointStore`. **Swap**: the fact cache's `facts` store in Phase 4. The tests rerun against it. |
 | **B8. The `JobWork` seam** (early deliverable for spec 010; lead decision 004-Q2) | 2 | B2 | none. Spec 010 builds the provider-request work against it in Phase 4. |
@@ -263,8 +265,7 @@ What each block holds:
 
 **Later phases, done by other specs over this one**:
 
-- **Phase 3, spec 24** registers the four tools, turns each typed outcome into an envelope with spec 008's builder, and adds the MCP-level tests of a dropped call and a reconnect (US4). The key reaches agents then (A-13).
-- **Phase 3, spec 011's chain** passes its finaliser to every job start, in place of `KeepOutput`.
+- **Phase 3, spec 24** registers the four tools, turns each typed outcome into an envelope with spec 008's builder, and adds the MCP-level tests of a dropped call and a reconnect (US4). Its tool bodies take `call.job_finaliser()` from spec 011's chain and pass it in each `JobStart`. The key reaches agents then (A-13).
 - **Phase 4, the fact cache** stores checkpoints in `facts`.
 - **Phase 4, spec 010** builds the provider-request job work and registers its kind (if Q2 is yes).
 - **Phase 4**: the first job kinds, such as sweeps and solver runs, register with `JobKinds` and use checkpoints.
@@ -395,6 +396,7 @@ The analyze pass (2026-11-28, [analyze.md](analyze.md)) applied the plan-level a
 - **M3 and M4** are settled: spec 011 names `CallState.job_finaliser()` and moved `digest.py` into its B1.
 - **Limits**: the `JobSettings` defaults and finding codes of data-model.md (S5, T12).
 - **`jobs.result`** serves `succeeded`, `failed` and `cancelled` jobs, and refuses others with `jobs.not_finalised` (C4).
+- **Second fix pass** (the analyze check, [analyze-check.md](analyze-check.md)): this spec owns `JOB_HANDLE_MAX_BYTES` (A8). The recovery action is journaled (C3). The claim moves in a fixed transaction order (C1, C2). The staging removal claims a folder by rename (S2). The worker output is redacted and deleted at reap (S3). A `JobWork` names its approved provider (S4). The limits hold within a session (S5).
 
 ## Extension hooks
 

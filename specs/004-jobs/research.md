@@ -28,7 +28,7 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
   - `job_id` (primary key), `claim_key` (UNIQUE, nullable: the active claim of a key, critique C1), `status` and `finished_at`. These are the columns that SQL must index or constrain;
   - `entry`, the JSON of one `JobJournalEntry` from `contracts/jobs/job.tsp`. Every write validates the entry against the contract, and every read validates it again, as `store.py` does for a run record today (`store.py:77-90`).
 
-  The key columns are copied from the entry on every write, in one function, and a read refuses a row whose columns disagree with its entry. A refused row counts as an unverifiable entry and is reported.
+  `job_id`, `status` and `finished_at` are copied from the entry on every write, in one function. `claim_key` is not a copy: it takes the entry's `idempotencyKey` when the row takes the key's claim, and is cleared when the claim moves to a fresh run (R5). A read refuses a row whose copied columns disagree with its entry, or whose `claim_key` is set and differs from its `idempotencyKey`. A refused row counts as an unverifiable entry and is reported.
 - **Rationale**: ADR-0017 allows one source of a record shape. A column per field would make the DDL a second copy of `JobJournalEntry`. A single JSON column couldn't carry the UNIQUE constraint that ADR-0023 §5 requires.
 - **Alternatives**:
   - a column per field, rejected for the duplicate shape;
@@ -60,7 +60,7 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
   | `queued`, `running` or `succeeded` | replay: return that job's handle; start nothing | refuse with `jobs.key_conflict` |
   | `failed`, `cancelled` or `interrupted` | start fresh; move the claim column from the old row to the new one, which also holds the key in its entry | refuse with `jobs.key_conflict` |
 
-  The old row keeps its entry and its request key, so its id still answers its final status with the key it ran under. Only the `claim_key` column moves (critique C1). A fresh run that fails to launch rolls back, so the claim stays with the old row. The key's accepted form is the scalar `IdempotencyKey`: `^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`.
+  The old row keeps its entry and its request key, so its id still answers its final status with the key it ran under. Only the `claim_key` column moves (critique C1). In the start transaction the old row's claim is cleared first and the new row inserted with it second, because SQLite checks the UNIQUE column per statement; then the spawn, the update to `running` and the commit follow. A fresh run that fails to launch rolls back both writes, so the claim is back on the old row and its kept result is untouched (FR-024, FR-028). A commit whose outcome the service can't learn, even by a reread, ends the group and answers `jobs.start_undetermined` (FR-050). The key's accepted form is the scalar `IdempotencyKey`: `^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`.
 - **Rationale**: FR-021, FR-022, FR-027 and FR-028. The UNIQUE column holds one live key, and clearing it on the old row keeps a fresh run legal under the constraint. The pattern allows UUIDs, ULIDs and the `tool:hash` keys that agents tend to build. It keeps keys out of paths and logs safely, and it is short enough for an index.
 - **Alternatives**: delete the old row on a fresh run. It was rejected because the old job's id would then answer unknown.
 
@@ -94,6 +94,7 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
     4. `owned` or `orphaned`: keep it;
     5. no entry, journal unavailable, `unverifiable`, or a name that isn't a `JobId`: keep it, and name it in the start report.
   - **Removal**: only direct children of `.benchhand/staging/`, anchored at a project-root handle opened without following links; each candidate's device, inode and missing `build.json` are checked again just before removal (FR-052). `.benchhand/sealed/` is never touched (FR-036). The service start doesn't run spec 003's garbage collection.
+  - **Coordination with the writer** (FR-052, shared with spec 003's staging writer): the writer works only inside a running job, writes `build.json` last by rename, and never creates its folder again once the build started, so a rename into a removed folder fails the build. The service claims a removable folder by renaming it to `.benchhand/staging/.removing-<jobId>`, then looks for `build.json` in the claimed folder. A mark there means the build completed in the overlap, and the folder is renamed back and kept. A `.removing-` folder left by a killed start is removed at the next start.
   - `staging_state(job_id)` is exported, so spec 003's garbage collection judges a folder by the same rule (FR-038).
 - **Rationale**: the owner named the folder by job id (clarify 2026-11-28) and spared completed builds (spec 003 FR-022, FR-058). A mark written last by rename can't be half present. Judging by the journal's owner identity, never a bare pid, is FR-034.
 - **Alternatives**:
@@ -104,12 +105,13 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
 ## R9. Where logs and results live
 
 - **Decision**: a caller may not choose the output path for a kind started through `jobs.start` (FR-051). `.benchhand/logs/jobs/<jobId>.log` holds the log, `<jobId>.output.json` what the job writes to `BENCHHAND_JOB_RESULT`, and `<jobId>.result.json` the host-owned kept result (R10). The journal holds the log path, the result path and the result's sha256.
+- **The worker output's lifecycle** (FR-053, security review S3): the host creates `<jobId>.output.json` empty, mode 0600, before the spawn. At reap it reads the file once, unless it is over `result_max_bytes` (FR-055). It parses the file as JSON and replaces each resolved secret value in every string, keys included, with `[redacted]`. It passes the redacted value to the finaliser, and deletes the raw file. An output that isn't JSON reaches the finaliser as none. The next start deletes the output file of an `interrupted` job. The raw output is never served, journaled or kept.
 - **Rationale**: FR-006 puts logs under `.benchhand/logs/`. `.benchhand/runs/` goes, and spec 003 FR-003 lists no other place for machine data. Results are disposable: a missing result file names the re-run call (FR-032).
 - **Mismatch**: spec 003 FR-003 lists `logs/` but no place for job results. See plan M5.
 
 ## R10. Finalising a job's result
 
-- **Decision**: each start passes a `ResultFinaliser`, a protocol with one method, `finalise(finished: FinishedJob) -> bytes` (spec 011 FR-062). `FinishedJob` holds the job id, the tool, the validated call arguments, the final status and the worker's output or none. The returned bytes are RFC 8785 canonical JSON of the finalised envelope. The service calls it once, when it reaps a `succeeded`, `failed` or `cancelled` job, writes the bytes to `<jobId>.result.json` by atomic rename, records their sha256 as `resultSha256`, then writes the journal's finish. An `interrupted` job is never finalised. The Phase 2 stub, `KeepOutput`, wraps the output bytes unchanged. Spec 011's `CallState.job_finaliser()` supplies the real finaliser, which runs the outbound steps with the starting tool's descriptor (spec 011 FR-023, research R11).
+- **Decision**: each start passes a `ResultFinaliser`, a protocol with one method, `finalise(finished: FinishedJob) -> bytes` (spec 011 FR-062). `FinishedJob` holds the job id, the tool, the validated call arguments, the final status and the worker's output or none. The returned bytes are RFC 8785 canonical JSON of the finalised envelope. The service calls it once, when it reaps a `succeeded`, `failed` or `cancelled` job, writes the bytes to `<jobId>.result.json` by atomic rename, records their sha256 as `resultSha256`, then writes the journal's finish. An `interrupted` job is never finalised. The Phase 2 stub, `KeepOutput`, returns the RFC 8785 JSON of an object that holds the final status and the redacted output, null when there is none. It isn't an envelope, and nothing outside the tests reads it. Spec 011's `CallState.job_finaliser()` (its B3, `bhn-zjg6`, Phase 2) supplies the real finaliser, which runs the outbound steps with the starting tool's descriptor (spec 011 FR-023, research R11). The swap `bhn-3rzy` puts it in place in Phase 2, in process. In Phase 3 spec 24's tool bodies take it from each call's `CallState` and pass it in `JobStart`.
 - **Rationale**: FR-049 keeps the chain's work out of this spec. The protocol is the whole seam, so spec 011 needs nothing else from the service.
 - **Mismatch**: settled. Spec 011 names the entry point (its FR-062, `bhn-zjg6`), which waits on this spec's protocol task.
 
@@ -133,18 +135,18 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
 
 ## R14. When the journal is unavailable
 
-- **Decision**: `JobJournal` opens the database through spec 003. A durable failure (a missing folder that can't be created, a read-only or torn file, a schema mismatch) switches it to unavailable for the rest of the session and records why. A transient failure (`SQLITE_BUSY` past `writer_wait_ms`, one failed write) keeps it available and queues the write for the next call (critique C5). Unavailable means:
+- **Decision**: `JobJournal` opens the database through spec 003. A durable failure (a missing folder that can't be created, a read-only or torn file, a schema mismatch) switches it to unavailable for the rest of the session and records why. A transient failure (`SQLITE_BUSY` or a lock past `writer_wait_ms`, one failed write) keeps it available and queues the write for the next call (critique C5). A lock is contention, never unavailability. Unavailable means:
   - an unkeyed start runs from memory (FR-007);
   - a keyed start is refused with `jobs.journal_unavailable` (FR-025);
   - `status`, `result` and `cancel` answer from memory;
   - the start report says so.
 
   A failed final write keeps the outcome in memory and writes it again on the next call, as `_pending` does today (`service.py:282-291`, FR-008).
-- **Rationale**: constitution VI and spec 003 FR-040. Spec 003 FR-041 starts a fresh database when the file is unreadable. So "unavailable" mostly means locked or read-only.
+- **Rationale**: constitution VI and spec 003 FR-040. Spec 003 FR-041 starts a fresh database when the file is unreadable. So "unavailable" mostly means read-only, or a folder that can't be created.
 
 ## R15. Pruning
 
-- **Decision**: at start, the service deletes rows whose `finished_at` is older than the retention, 30 days by default. The setting is `JobSettings.journal_retention_days` in `contracts/jobs/job.tsp`. Spec 009 composes it into `benchhand.toml`; until then the default holds. Unfinished rows are never pruned.
+- **Decision**: at start, and again after each final write, the service deletes rows whose `finished_at` is older than the retention, 30 days by default, and the oldest finished rows past `journal_max_rows`, with their files. A long session stays bounded this way (FR-055). The setting is `JobSettings.journal_retention_days` in `contracts/jobs/job.tsp`. Spec 009 composes it into `benchhand.toml`; until then the default holds. Unfinished rows are never pruned.
 - **Rationale**: FR-009 and A-4. The setting follows spec 011's `AuditSettings` pattern (spec 011 plan, M9).
 
 ## R16. Checkpoints
@@ -167,7 +169,7 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
 
 ## R18. Job work that isn't a command (owner question Q2)
 
-- **Decision, recommended**: the service runs a `JobWork`, a protocol with what it needs from `SupervisedProcess` today: an identity, `exited()`, `terminate(grace)` and an exit status. `SupervisedProcess` is the one implementation this spec builds. Spec 010 builds the provider-request work of its FR-047 to FR-049 against the protocol.
+- **Decision, recommended**: the service runs a `JobWork`, a protocol with what it needs from `SupervisedProcess` today: an identity, `exited()`, `terminate(grace)` and an exit status, plus a provider id or none, which the kind's registration approves (FR-054). `SupervisedProcess` is the one implementation this spec builds. Spec 010 builds the provider-request work of its FR-047 to FR-049 against the protocol.
 - **Rationale**: spec 010 FR-047 says "Spec 004 gains that job kind". This spec's A-2 puts it out of scope. A protocol costs one module and keeps the provider host out of this spec.
 - **Alternatives**: leave the kind out, as A-2 says. Spec 010's long provider calls then have no job to run in.
 

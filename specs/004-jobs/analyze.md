@@ -9,6 +9,8 @@ The analyze pass for 2026-11-28. It applies the plan-level critique and security
 
 Every high and medium finding is fixed. The three low findings sit in one bead, `bhn-mol-zg6.8` (lead ruling 0).
 
+A second fix pass followed the analyze check ([analyze-check.md](analyze-check.md), GPT-6.2-sol, verdict "blocked"). Its findings and their dispositions are in [Fix pass 2](#fix-pass-2-the-analyze-check). The first pass's table below stays as the record; where pass 2 changed a disposition, its row says so.
+
 ## Findings
 
 | Source | Sev. | Disposition |
@@ -31,7 +33,7 @@ Every high and medium finding is fixed. The three low findings sit in one bead, 
 | S5 | Medium | Fixed: new FR-055; data-model.md Job settings (defaults and outcomes); `bhn-vtvb` (fields), `bhn-bfou` (admission, writer), `bhn-mol-zg6.6` (storage) |
 | S6 | Medium | Fixed: FR-025; data-model.md `jobs.journal_unavailable`; `bhn-55v` |
 | T1 | High | Fixed: plan Contracts, three steps 1.1.0, 2.0.0, 3.0.0; FR-043; `bhn-vtvb` is additive, `bhn-5qa` carries the removal |
-| T2 | High | Fixed on the 004 side: the graph file is regenerated from the live beads; `bhn-mol-zg6.1` relates to `bhn-l9w` and `bhn-98o` with notes. Cross-spec request below for `bhn-98o` |
+| T2 | High | Fixed on the 004 side: the graph file is regenerated from the live beads; `bhn-mol-zg6.1` relates to `bhn-l9w` and `bhn-98o` with notes. Cross-spec line for `bhn-98o` under For other specs |
 | T3 | High | Fixed: `bhn-f2xh` is the Phase 2 gate and waits on both Phase 2 swaps; new Phase 4 gate `bhn-mol-zg6.7` waits on `bhn-07n7` and `bhn-f2xh` |
 | T4 | High | Fixed: data-model.md per-tool input anchors; `bhn-1i5p` |
 | T5 | High | Fixed: `bhn-dpom` is the protocol only (FR-057), and `bhn-mol-zg6.3` the reap-time consumer; `bhn-3rzy` tests the descriptor and the completion audit |
@@ -56,7 +58,29 @@ Every high and medium finding is fixed. The three low findings sit in one bead, 
 | 011 A5 | (none) | Fixed: new FR-059; `bhn-mol-zg6.4` |
 | 011 A8 | (none) | Fixed: new FR-058; data-model.md bounds; `bhn-mol-zg6.2` (2.0.0, after `bhn-vtvb`; `bhn-ozek` waits on it, a lead-approved exception) |
 
-Counts: 58 fixed (9 C, 6 S, 13 T, 16 CHK, 14 ledger and 011 rows), 3 low in the bead, none deferred, none rejected.
+Counts: 58 fixed (9 C, 6 S, 13 T, 16 CHK, 14 ledger and 011 rows), 3 low in the bead, none deferred, none rejected. The analyze check reopened 11 of them as partial; pass 2 below fixes each.
+
+## Fix pass 2: the analyze check
+
+| Check finding | Sev. | Disposition |
+| --- | --- | --- |
+| A8 | High | Fixed: this spec owns the budget. FR-058 and data-model.md (Job handle) define `JOB_HANDLE_MAX_BYTES`, 11,264 bytes, in `benchhand_core.jobs.limits`; `bhn-mol-zg6.2` defines it and imports nothing from spec 011, so the build order runs 004 then 011's `bhn-ozek`. The size proof covers `JobHandle` only, as FR-058 and 011 A8 do. The exit range is pinned at both ends (-255, 255 pass; -256, 256 fail), and a `JobWork` that isn't a POSIX process reports 0 or 1. Spec 011 side under [For other specs](#for-other-specs) |
+| C1/C2/T7 | High | Fixed in five places. Research R2: `claim_key` is set and cleared, not copied. FR-024: the claim stays where it was, not "free". FR-028 and the keyed-start diagram: clear the old claim, then insert the new row with it, then spawn, update, commit. FR-050: a failed reread gives `jobs.start_undetermined`, the group ended, the job held `failed`, the final write queued as an update only. The finding code is added. `bhn-10c0` tests each branch and the retry after it, and checks the old row's kept result by its file and digest. `bhn-mol-zg6.4` checks through `job_result` that the old job's result is still served. `bhn-7bs9` states the claim rule |
+| C3 | High | Fixed: FR-032 and data-model.md: the entry gains `recoveryAction` (`ReRunCall` or null), recorded at start, so a fresh service answers without `JobStart`. `ReRunCall` becomes a contract model. `bhn-vtvb` adds both in 1.1.0, `bhn-5qa` checks the start row holds it, and `bhn-mol-zg6.4` tests the non-repeatable branch with a fresh service |
+| S2/T11 | High / Medium | Fixed on the 004 side: FR-052 states the coordination rule shared with spec 003's staging writer. The service claims a folder by renaming it to `.removing-<jobId>`, renames it back when `build.json` is inside, and removes a leftover claim at the next start. The writer never creates its folder again, so a late mark rename fails the build. Research R8. `bhn-mol-zg6.1` tests the overlap with a synthetic writer. `bhn-sehm` writes the rule into `docs/contract/jobs.md`. Spec 003's side is under For other specs |
+| S3/T12 | High / Medium | Fixed: FR-053 and research R9 define the worker-output boundary. The host creates the raw output file at 0600 and reads it once at reap. It redacts every resolved secret in every string, keys included, and passes only the redacted value. Then it deletes the raw file, and the next start deletes an interrupted job's file. `bhn-g0wh` tests the canary in the raw output, its deletion and the kill path. It now waits on `bhn-mol-zg6.3`, which builds `FinishedJob` at reap |
+| T2/C9 | High / Medium | Cross-spec, spec 003's bead: `bhn-98o` should call collection after this spec's removal. Line under For other specs. The 004 side stands: FR-033, FR-037 and `bhn-mol-zg6.1`'s end-to-end criterion |
+| C4/C8/T5/T6 | High / Medium | Fixed: the keyed-start diagram splits succeeded replay (`ok`, a `jobs.result` next action) from queued or running (`pending`). Plan B5 and research R10 place spec 011's finaliser in its B3, Phase 2, swapped in by `bhn-3rzy` in process. Spec 24's Phase 3 tool bodies pass `call.job_finaliser()`. `KeepOutput` returns RFC 8785 JSON of `{status, output}`, not an envelope (`bhn-dpom`). `bhn-3rzy` asserts the completion audit entry's job id. It also asserts that lookups, before and after a restart, call the finaliser zero more times |
+| C5/C6/C7 | Medium | Fixed: FR-007 separates a durable failure, contention (a lock keeps the journal on) and an admission refusal (the journal untouched). The edge case on a locked database and research R14 agree. SC-007 holds within FR-055's admission limits. Plan B2 names the digest (`bhn-9rut`, related) as the first writer's need, and `bhn-5qa` already relates to it. `bhn-bfou` checks the journal stays available after a refusal and after a busy writer |
+| S4/T12 | Medium | Fixed: FR-054 and data-model.md (`JobKinds`, `JobWork`, `jobs.provider_not_approved`): a `JobWork` kind's registration names its approved provider ids, and which providers the host starts stays spec 010's rule. `bhn-hnix` tests both branches and now waits on `bhn-16jl`, which adds the provider id to `JobWork` |
+| S5/T12 | Medium | Fixed: FR-055, FR-049, data-model.md Job settings and research R15. The row and age limits apply after each final write too. An oversized worker output fails the job, which is still finalised. An oversized finalised result is durable: `resultSha256` set and `resultPath` null mean `jobs.result_too_large` after a restart. `writer_hold_ms` is a trigger, and the claim is held through the cleanup. Tests: `bhn-mol-zg6.6` (now waits on `bhn-mol-zg6.4`), `bhn-bfou` and `bhn-mol-zg6.4` |
+| S6/T8 | Medium | Fixed: `bhn-55v` asserts the restore advice: the same keyed start, whose description names the database path and the reason. It also asserts the `jobs.status` action when this session holds a job with the key, and the keyless start only as a named choice. `bhn-3rzy` compares the journal row's `inputsDigest` with the audit entry's `arguments_sha256` from the same call |
+| 011 check: exit range | (none) | Fixed with A8: both endpoints pinned in `bhn-mol-zg6.2`; non-POSIX producers in FR-058 and `bhn-16jl` |
+| Checklist sample | (none) | Fixed: A-1 now says this spec declares the descriptors (API CHK002); the other six items follow the fixes above. Each is re-marked with its pass-2 citation |
+| Graph: ADR edge | (none) | Fixed: the text below now says the edge `bhn-5qa` → `bhn-eua` is in `tasks.graph.json`, not live-only |
+| Owner calls | (none) | Listed as owner questions OQ1 and OQ2 below |
+
+Pass 2 counts: 11 check findings fixed (one, T2/C9, on the 004 side with a line for spec 003), 4 review notes fixed, none deferred, none rejected. The check raised no new low finding.
 
 ## Checklists
 
@@ -66,6 +90,8 @@ Counts: 58 fixed (9 C, 6 S, 13 T, 16 CHK, 14 ledger and 011 rows), 3 low in the 
 | `job-lifecycle.md` | 5 / 5 | 10 / 0 |
 | `security.md` | 2 / 6 | 8 / 0 |
 | `requirements.md` | 16 / 0 | 16 / 0 |
+
+Pass 2 changed no count. It re-marked seven items with a pass-2 citation: API CHK002 and CHK007, lifecycle CHK005 and CHK006, security CHK003, CHK004 and CHK007. The check had marked them partial.
 
 ## Coverage
 
@@ -80,24 +106,25 @@ Counts: 58 fixed (9 C, 6 S, 13 T, 16 CHK, 14 ledger and 011 rows), 3 low in the 
 | FR-020 | `bhn-5qa`, `bhn-sehm` |
 | FR-021, FR-022, FR-025, FR-027 | `bhn-55v` |
 | FR-023, FR-028 | `bhn-7bs9`, `bhn-55v` |
-| FR-024, FR-050 | `bhn-10c0` |
+| FR-024, FR-050 | `bhn-10c0`, `bhn-bfou` (the hold trigger) |
 | FR-026 | `bhn-vtvb`, `bhn-1i5p` |
 | FR-029, FR-030 | `bhn-rgjg`, `bhn-3ca0.1` (Phase 3) |
-| FR-032 | `bhn-rgjg`, `bhn-mol-zg6.4` |
-| FR-033 to FR-037, FR-052 | `bhn-mol-zg6.1` |
+| FR-032 | `bhn-vtvb` (`recoveryAction`), `bhn-5qa`, `bhn-rgjg`, `bhn-mol-zg6.4` |
+| FR-033 to FR-037, FR-052 | `bhn-mol-zg6.1`; FR-052's shared rule also `bhn-sehm` |
 | FR-038 | `bhn-sehm`, `bhn-mol-zg6.1` |
 | FR-039 to FR-042 | `bhn-kzf4`, `bhn-07n7` (Phase 4) |
 | FR-043 | `bhn-vtvb`, `bhn-mol-zg6.2`, `bhn-5qa` |
 | FR-046 | `bhn-1i5p`, `bhn-rgjg`, `bhn-3ca0.1` |
 | FR-047 | `bhn-rgjg`, `bhn-hinx` |
-| FR-048, FR-054 | `bhn-hnix` |
-| FR-049 | `bhn-mol-zg6.4`, `bhn-3rzy` |
+| FR-048 | `bhn-hnix` |
+| FR-054 | `bhn-hnix`, `bhn-16jl` (the provider id) |
+| FR-049 | `bhn-mol-zg6.4`, `bhn-3rzy`, `bhn-mol-zg6.6` (the oversized result) |
 | FR-051 | `bhn-mol-zg6.3`, `bhn-mol-zg6.4` |
 | FR-053 | `bhn-g0wh` |
-| FR-055 | `bhn-vtvb`, `bhn-bfou`, `bhn-mol-zg6.6` |
+| FR-055 | `bhn-vtvb`, `bhn-bfou`, `bhn-mol-zg6.6`, `bhn-mol-zg6.4` |
 | FR-056 | `bhn-16jl`, `bhn-vkwi` |
 | FR-057 | `bhn-dpom`, `bhn-mol-zg6.3`, `bhn-3rzy` |
-| FR-058 | `bhn-mol-zg6.2` |
+| FR-058 | `bhn-mol-zg6.2`, `bhn-16jl` (exit status of non-POSIX work) |
 | FR-059 | `bhn-mol-zg6.4` |
 
 Every SC has a task:
@@ -116,19 +143,30 @@ Every SC has a task:
 ## The graph
 
 - Review gates: `bhn-f2xh` (Phase 2) waits on all 26 Phase 2 tasks, the swaps `bhn-3hdo` and `bhn-3rzy` and the low bead included. `bhn-mol-zg6.7` (Phase 4) waits on `bhn-07n7` and `bhn-f2xh`.
-- Cross-spec `blocks` edges: only `bhn-zjg6` → `bhn-dpom` and `bhn-ozek` → `bhn-mol-zg6.2`, both lead-approved exceptions. The live-only edge `bhn-5qa` → `bhn-eua` (a closed ADR bead) is T14 in the low bead.
+- Cross-spec `blocks` edges: only `bhn-zjg6` → `bhn-dpom` and `bhn-ozek` → `bhn-mol-zg6.2`, both lead-approved exceptions. With pass 2, `bhn-mol-zg6.2` no longer reads anything from `bhn-ozek`, so the edge runs one way in the build order too. The edge `bhn-5qa` → `bhn-eua` (a closed ADR bead) is live and in `tasks.graph.json`; its removal is T14 in the low bead.
+- Pass 2 added three `blocks` edges, each a dependency the new criteria create: `bhn-g0wh` → `bhn-mol-zg6.3` (the redacted output reaches `FinishedJob` at reap), `bhn-hnix` → `bhn-16jl` (the provider id on `JobWork`), `bhn-mol-zg6.6` → `bhn-mol-zg6.4` (the durable oversize answer is `job_result`'s).
 - `bd dep cycles`: none.
-- `tasks.graph.json` is regenerated from the live beads, not hand-edited. Its nodes are `bd list --parent bhn-mol-zg6 --all --json` (29). Its edges are each node's non-parent dependencies plus every inbound edge from `bd dep list <id> --direction up` (112). Nodes use the live id as their key.
+- `tasks.graph.json` is regenerated from the live beads, not hand-edited. Its nodes are `bd list --parent bhn-mol-zg6 --all --json` (29). Its edges are each node's non-parent dependencies plus every inbound edge from `bd dep list <id> --direction up` (115). Nodes use the live id as their key.
 
 ## needs-011
 
-- FR-058's test compares against spec 011's `JOB_HANDLE_MAX_BYTES`. The constant's module isn't named in spec 011's plan; `bhn-mol-zg6.2` imports it from wherever `bhn-ozek` defines it.
 - `bhn-3rzy` expects the completion audit entry to carry the job id from `FinishedJob.job_id` (the audit job id of spec 011's second pass).
+- `bhn-3rzy` compares the journal's `inputsDigest` with the same call's audit `arguments_sha256`. That holds only while spec 011 leaves the descriptor's key field out of the digest (lead decision 004-Q5).
+- The `JOB_HANDLE_MAX_BYTES` item of pass 1 is gone: this spec now defines the constant (A8), and spec 011's side is a line below.
 
-## Cross-spec requests
+## For other specs
 
-- **Spec 003, `bhn-98o`**: it expects the job service's start to run garbage collection. This spec's start doesn't (FR-033, ledger 003-M5). Its acceptance should run spec 003's collection itself, and prove that a known-stale staging folder removed by this service doesn't block it (task-level review T2). The ledger's 004 section asked for this decision; spec 003 owns the bead.
+- **Spec 011, T025 `bhn-ozek`**: import `JOB_HANDLE_MAX_BYTES` from `benchhand_core.jobs.limits`, defined by this spec's `bhn-mol-zg6.2` at 11,264 bytes, and don't define it in spec 011. Its "estimate of 11 KiB" becomes this spec's value. The existing `blocks` edge on `bhn-mol-zg6.2` stays, and now matches the build order: 004 publishes the budget first, so no task waits on the other both ways (A8). Its largest-handle generator can reuse the rule of `tests/test_contracts_job_handle_bounds.py`. The exit range is -255 to 255, both ends included.
+- **Spec 003, staging writer `bhn-l9w`** (S2, T11): the coordination rule is FR-052 here, and `docs/contract/jobs.md` states it (`bhn-sehm`). The writer works only inside a running job, writes `build.json` last by rename, and never creates its staging folder again after the build started. A `build.json` rename that finds the folder gone fails the build, and the test should show it. Spec 003's collection and its use of `staging_state()` treat a `.removing-<jobId>` folder as `stale`. The rule is shared, so spec 003 should cite it, not restate it.
+- **Spec 003, `bhn-98o`** (T2, C9): its test runs `storage.collect(layout)` with the leftover folder still present, so it doesn't prove collection after this spec's removal, which the staging task claims. Spec 003 should either run its collection after a fresh job-service start has removed the folder, or name its real caller, and assert the agreed outcome. That wait on `bhn-mol-zg6.1` would be related, or a lead-approved `blocks`. This spec's start still runs no collection (FR-033, ledger 003-M5). The lead's brief settles it on the 003 side.
+- **Spec 010, provider-request work `bhn-cy83`** (S4): its `JobWork` names its provider id through the protocol (`bhn-16jl`), and its kind registration lists the provider ids it may use (FR-054). It reports exit status 0 or 1 (FR-058).
+- **Spec 24, handoff `bhn-3ca0.1`**: its tool bodies take `call.job_finaliser()` from spec 011's `CallState` and pass it in each `JobStart`. The Phase 2 swap `bhn-3rzy` already runs the real finaliser in process. Not edited here: the bead sits under spec 24's epic.
 
 ## Owner questions
 
-None. Each call here is technical, ownership or wording: the version steps, the limit defaults, the recovery branch and the finding codes. None changes what a user sees beyond the specified tools.
+Two calls change what a user sees, so they wait on the owner. The analyze check asked for both.
+
+1. **OQ1, the job limits' defaults** (data-model.md, Job settings; FR-055). The defaults are 20,000 finished rows, 8 running jobs per service, 64 KiB of canonical arguments, 16 MiB logs, 8 MiB results, a 5 s writer wait and a 2 s writer hold. They decide when a start is refused, how long history is kept and which results can be fetched. Pass 2 adds one visible effect: a job whose output is over 8 MiB ends `failed`. The 30-day retention is already A-4. Spec 011's 1 MiB and 64-level request budget and the 11 KiB handle budget are separate.
+   **Recommended**: keep the numbers as defaults, settable through `JobSettings` in `benchhand.toml` (spec 009), and mark them unvalidated estimates to be measured in Phase 2. That is the lead's ruling for spec 002's limits.
+2. **OQ2, when `jobs.start` appears** (low bead `bhn-mol-zg6.8`, C10). Phase 2 registers no job kind; the first kinds arrive in Phase 4. A `jobs.start` registered in Phase 3 would refuse every call with `jobs.unknown_kind`, while `jobs.status`, `jobs.result` and `jobs.cancel` serve jobs that their own tools start.
+   **Recommended**: give `jobs.start` phase 4 in its descriptor and catalogue entry, and keep the other three at phase 3. The low bead's C10 line waits on this answer.
