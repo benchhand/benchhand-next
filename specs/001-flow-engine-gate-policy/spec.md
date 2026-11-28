@@ -77,13 +77,15 @@ its path in the file, its line, its column and a caret, before any flow runs.
 has approved earlier gates. Every other story depends on a flow that loads.
 
 **Independent Test**: Load the prototype fixture flow, which must load clean. Then load copies seeded with
-each refusal case, and one copy with a guard typo and a non-boolean requirement together.
+each refusal case, one copy with a guard typo and a non-boolean requirement together, and one copy that isn't
+parseable YAML.
 
 **Acceptance Scenarios**:
 
 1. **Given** a flow with a duplicate key, two gates with one id, an edge naming an undeclared gate, or a literal `"none"` in the flow's own fidelity list, **When** it loads, **Then** each case is refused with its location.
 2. **Given** a flow with a typo in one guard and a requirement that gives a number, **When** it loads, **Then** both issues are reported together, each with its path, line, column and caret.
 3. **Given** the shipped flow, **When** it loads, **Then** it reports no issue, and every edge of the prototype flow at the reference commit is in it.
+4. **Given** a flow file that can't be parsed into YAML nodes, **When** it loads, **Then** one structural finding with its line is reported, and nothing else is checked.
 
 ---
 
@@ -105,7 +107,8 @@ reopen.
 1. **Given** a version whose fast checks all passed and are current, **When** the agent asks for the provisional step with that version, **Then** the engine records the provisional decision itself and the edge advances.
 2. **Given** a fast check that failed or is stale for that version, **When** the agent asks for the provisional step, **Then** the call is refused.
 3. **Given** a provisional gate, **When** a full check on another version is offered, **Then** it does not count for the gate.
-4. **Given** a failing full check on the provisional version, **When** it is recorded, **Then** the engine records one VOID for that gate. The voided stage and the stages the VOID scope selects reopen, and earlier stages keep their state.
+4. **Given** a failing full check on the provisional version, **When** the next transition call for the project processes it, **Then** the engine records one VOID for that gate. The voided stage and the stages the VOID scope selects reopen, earlier stages keep their state, and the stage moves back to the voided stage.
+5. **Given** a failing full check that already gave its VOID, **When** it is offered again, **Then** no second VOID is written.
 
 ---
 
@@ -147,7 +150,7 @@ without its decision, with `auto` on design freeze, and with `default: auto`. Th
 1. **Given** no policy file, **When** any gate is reached, **Then** it asks, and the rigor is `standard`.
 2. **Given** a mode other than `ask` without the decision that records it, **When** the policy loads, **Then** it is refused.
 3. **Given** a policy that sets the design-freeze or release gate to `auto`, **When** it loads, **Then** it is refused.
-4. **Given** `default: auto`, **When** the gates run, **Then** design freeze and release still ask and every other gate closes under `auto`.
+4. **Given** `default: auto` with its decision, **When** the policy loads and the gates run, **Then** it is accepted, design freeze and release still ask, and every other gate closes under `auto`.
 5. **Given** a key-gates policy, **When** the detail gate's full check passes, **Then** the gate closes without the user, and its decision cites the relaxation decision and the full-check packet.
 6. **Given** a change made with `benchhand policy set`, **When** it is saved, **Then** a decision record holds it.
 7. **Given** any policy, **When** the agent reads it with `policy.get`, **Then** it gets every gate's effective mode and the rigor, and no MCP tool can change them.
@@ -193,6 +196,7 @@ with a passing assessment and with a refusing one.
 2. **Given** a stage before design freeze, **When** the stage check is asked about a freeze or a release, **Then** it refuses with a reason and a next action.
 3. **Given** the design-freeze approval and an assessment that passes, **When** the freeze is recorded, **Then** the frozen marker names the sealed version and carries the evidence digest.
 4. **Given** an assessment that refuses, **When** the freeze is asked for, **Then** it is refused, names the refusal, and records no frozen marker.
+5. **Given** a record at `release` without the release gate's approval, **When** the stage check is asked about a release, **Then** it refuses, and the first next action is the release gate's transition with `needs_user` true. After the user approves through that transition, the stage stays `release` and the same ask is allowed.
 
 ---
 
@@ -244,7 +248,11 @@ frozen version, through the services only.
 - The state database and caches are deleted mid-flow: the stage, the decisions and the policy survive, because they live in the record.
 - The stage check can't evaluate its condition for a seal, a freeze or a release: it refuses, never allows.
 - Evidence stamped as a concept overlay is offered to a gate: it never counts as record geometry.
-
+- A fact the shipped flow reads has no producer yet, such as a light review: the requirement that reads it fails, so the gate doesn't pass.
+- A flow, policy or contribution file is over a size or depth bound: refused at load, naming the bound.
+- A write fails after the decision and before its effect: the decision relaxes nothing, and the next call for the same step completes the effect without a second decision.
+- Two calls write the same project at once, such as `benchhand policy set` and an agent's transition: one commits, and the other is refused with a conflict and changes nothing.
+- A cited file changes between the freeze's assessment and its marker: the freeze is refused, and no marker is written.
 ## Requirements *(mandatory)*
 
 ### Functional Requirements
@@ -267,13 +275,13 @@ frozen version, through the services only.
   - an output of the flow's own fidelity list that is the literal `"none"`.
 
   (Source: `docs/contract/flow.md`, "Stages, gates and edges" and "Reserved values".)
-- **FR-004**: Loading MUST check every standalone expression (gate requirements, edge guards, `when`, the VOID scope and the approval-scope selector) once, against its scope, and MUST report every issue in one pass with the expression's path in the file, its line, its column and a caret. Requirements, guards and `when` MUST give a boolean. (Source: ADR-0020, "Standalone expressions"; design plan §5.)
+- **FR-004**: Loading MUST check every standalone expression (gate requirements, edge guards, the VOID scope, the stage-check conditions of FR-045 and the approval-scope selector) once, against its scope. Requirements, guards and stage-check conditions MUST give a boolean. The approval-scope selector's scope is the approvals spec's (ledger 002-M11); until it exists, a flow that sets the selector MUST be refused. A file that can't be parsed into YAML nodes MUST give one structural finding with its line, and loading MUST stop there. Over a parseable file, loading MUST report every independent issue in one pass, each refusal of FR-003 and FR-006 and each expression issue, each with the expression's path in the file, its line, its column and a caret. The flow contract has no `when` field, so there is no `when` slot (ledger 001-M4). (Source: ADR-0020, "Standalone expressions"; design plan §5; critique C5.)
 - **FR-005**: The engine MUST evaluate rule lists only from the rules bundle that the CEL pipeline verified, and MUST NOT run a list the pipeline refused. (Source: ADR-0020, "Compilation and the rules bundle".)
 - **FR-006**: Loading MUST refuse a contributed rule list whose last choice is not its kind's no-match value, and a contributed requirement for a gate the flow does not declare or a step that gate does not have. (Source: ADR-0020, "Open items", decided 2026-11-27; `docs/contract/policy.md`, "Provider contributions".)
 
 **Records and transitions**
 
-- **FR-007**: Every record MUST be validated against its schema before it enters an evaluation, and a malformed record MUST give findings, never a crash. Spec 008 defines how a result carries them. (Source: design plan §5; ADR-0020, "Presence semantics"; RULE-08.)
+- **FR-007**: Every record file the engine reads MUST be validated against its schema, through the record store's contract read (`record/store.py`, `read_record`), before the engine builds an activation from it. A malformed record MUST give findings, never a crash. Spec 002's `eval` validates each activation against its scope's schema (002, FR-027). Spec 008 defines how a result carries the findings. (Source: design plan §5; ADR-0020, "Presence semantics"; RULE-08; ledger 002-M4.)
 - **FR-008**: One transition call, with an optional target, version, decision and approval, MUST be the only way the flow moves. It replaces the dropped `flow.advance`, `flow.record_decision` and `flow.record_provisional`. (Source: owner, 2026-11-27, `docs/contract/flow.md`, "Decided 2026-11-27: one transition tool".)
 - **FR-009**: Which steps need an approval MUST come from the gate's kind in the flow and its mode in the policy. A plain edge MUST need no approval. (Source: owner, 2026-11-27.)
 - **FR-010**: An out-of-order transition MUST be refused with status `refused`, a reason and at least one next action that names the missing step or approval. The stage MUST NOT move. (Source: ADR-0003; `docs/contract/envelope.md`; design plan, Verification.)
@@ -283,13 +291,13 @@ frozen version, through the services only.
 - **FR-014**: The provisional step of a staged gate MUST name its version and MUST be refused unless every fast check for that version passed and is current, its fingerprints matching. The engine MUST record the provisional decision itself with channel `auto`, through the approvals spec's decision writer. The step MUST be idempotent per gate and version, MUST never take an approval, and the edge MUST advance there. (Source: owner, 2026-11-27.)
 - **FR-015**: The full check of a staged gate MUST run on the provisional version, and a full check on another version MUST NOT count for the gate. The human step MUST open only after the full check passes. (Source: `docs/contract/flow.md`, "Stages, gates and edges".)
 - **FR-016**: A staged gate's human step MUST require that the full sweep left no unproved between-sample intervals, or that a decision on the same version accepts them. What the human decision cites is the approvals spec's. (Source: owner, 2026-11-27, `docs/contract/flow.md`, "Gate decisions" and "The prototype fixture".)
-- **FR-017**: A VOID MUST reopen the voided stage and every later stage the VOID scope selects, and MUST leave earlier stages as they are. A VOID the user names MUST come as a transition with decision `void` and an approval. After a failing full check or a MAJOR light-review finding, the engine MUST record one VOID itself. What a VOID decision cites is the approvals spec's. (Source: `docs/contract/flow.md`; ADR-0019, decision 5; design plan, Verification.)
-- **FR-018**: The engine MUST be the normal writer of the stage and the gate decisions, and MUST write decisions through the approvals spec's decision writer (item 16, AP-1). A stage advance MUST be approved only by its gate's decision record, which names the transition it approves. A direct edit of the record MUST NOT be prevented; validation reports it. (Source: RULE-35; ADR-0003; design plan §5.)
+- **FR-017**: A VOID MUST reopen the voided stage and every later stage the VOID scope selects, and MUST leave earlier stages as they are. When `flow.stage` is later than the voided stage, the VOID MUST move it back to the voided stage, and the first next action MUST be the reopened gate's first step. A VOID the user names MUST come as a transition with decision `void` and an approval. A failing full check or a MAJOR light-review finding on a gate's provisional version MUST give one VOID that the engine records itself. The transition service, the one writer, processes it at the next transition call for the project, before that call's own step, and evaluates the step against the reopened state. The check that produced the result writes nothing. Offering the same result again MUST write no second VOID. What a VOID decision cites is the approvals spec's. (Source: `docs/contract/flow.md`; ADR-0019, decision 5; design plan, Verification; critique C6.)
+- **FR-018**: The engine MUST be the normal writer of the stage and the gate decisions, and MUST write decisions through the approvals spec's decision writer (item 16, AP-1), inside the write boundary of FR-061. A stage advance MUST be approved only by its gate's decision record, which names the transition it approves. A direct edit of the record MUST NOT be prevented; validation reports it. (Source: RULE-35; ADR-0003; design plan §5.)
 
 **Gate obligations**
 
 - **FR-019**: A gate MUST judge each obligation from the evidence assessment, which applies approved and scoped dispositions, and never from the raw packet outcomes. (Source: IR-001.)
-- **FR-020**: The gates MUST apply the service-class scope at every stage, from the one contract-defined table of classes and rule dispositions, and MUST keep no class list of their own. An out-of-scope obligation MUST show as an information finding that names the rule and the class, its result MUST NOT be rewritten, and a known fail out of scope MUST block no gate. (Source: IR-048; IR-049; RULE-27.)
+- **FR-020**: The gates MUST apply the service-class scope at every stage, through spec 007's `scope.in_scope()` over its one service-class table (007, FR-032 and FR-033), and MUST keep no class list of their own. An unknown or absent class MUST keep every obligation in scope. An out-of-scope obligation MUST show as an information finding that names the rule and the class. Its result MUST NOT be rewritten, and a known fail out of scope MUST block no gate. (Source: IR-048, IR-049, RULE-27; lead 001-Q4; ledger 007-M6.)
 - **FR-021**: Unknown MUST never count as pass, and a gate MUST NOT drop an obligation without a finding. An aggregate of passes and not-assessed checks MUST report not_assessed. Results MUST order fail, unknown, not_assessed, pass. (Source: RULE-05; RULE-34; constitution V.)
 - **FR-022**: A merged fidelity outside `F0` to `F3`, a dispatch handler id that no handler has, or a computed `"none"` from the flow's own fidelity list MUST give UNKNOWN with a finding that names the value, never a pass. (Source: `docs/contract/flow.md`, "Rule lists"; RULE-05.)
 - **FR-023**: Evidence stamped as a concept overlay MUST never count as record geometry toward a gate obligation. (Source: RULE-47.)
@@ -302,10 +310,10 @@ frozen version, through the services only.
 - **FR-027**: The design-freeze and release gates MUST always need the user's explicit approval. A policy that sets either gate to `auto` MUST be refused at load, and `default: auto` MUST leave both at `ask`. Any other gate MAY be `auto` when the policy cites the decision that set it. (Source: owner, 2026-11-28; constitution IV.)
 - **FR-028**: A test MUST set a gate mode through a test-only override that the engine's caller passes in. The policy file MUST have no such field. (Source: owner, 2026-11-28.)
 - **FR-029**: A gate's requirements MUST be able to read the gate's mode. (Source: design plan §5; `docs/contract/policy.md`.)
-- **FR-030**: Every policy change MUST write a decision record, through one policy service and the approvals spec's decision writer. `benchhand policy set` MUST be that service's only caller outside tests, and no MCP tool MAY change the policy. (Source: design plan D3 and Verification; ADR-0003; owner, 2026-11-28.)
+- **FR-030**: Every policy change MUST write a decision record, through one policy service and the approvals spec's decision writer, inside the write boundary of FR-061. The admin tool `policy.set`, which the user runs as `benchhand policy set`, MUST be that service's only caller outside tests, and no MCP tool MAY change the policy. (Source: design plan D3 and Verification; ADR-0003; owner, 2026-11-28; lead 001-Q3.)
 - **FR-031**: Under `regulated`, the rigor lists' requirements MUST apply as well as each gate's own. Rigor MUST be the union of every list's messages, each once, in the order first given, and MUST hold only when that union is empty. No list MAY waive a message. (Source: owner, 2026-11-27; `docs/contract/policy.md`.)
 - **FR-032**: Under a key-gates policy, a middle gate whose mode is `auto` MUST close without the user when its full check passes, and its decision MUST cite the relaxation decision and the full-check packet. The key gates, `intent`, `variant`, `design_freeze` and `release`, MUST still need the user, and in that profile the variant gate means CONCEPT. (Source: IR-061; RULE-14; owner, 2026-11-28.)
-- **FR-033**: A migrated project MUST ask at every gate until someone adds a policy, and the migration report MUST tell a project that used the prototype's key-gates profile how to set its policy. (Source: `docs/contract/policy.md`; `docs/contract/record-migration.md`.)
+- **FR-033**: A migrated project MUST ask at every gate until someone adds a policy, and the migration report MUST tell a project that used the prototype's key-gates profile how to set its policy. This is met on `main`. Migrate is deprecated (owner, 003-Q4), so this spec builds nothing for it and keeps a regression case only. (Source: `docs/contract/policy.md`; `docs/contract/record-migration.md`.)
 - **FR-034**: Validation MUST report a gate decision with channel `auto` on the design-freeze or release gate as a finding, whatever the policy says. (Source: owner, 2026-11-28; ADR-0003.)
 
 **Policy-provider contributions**
@@ -320,51 +328,73 @@ frozen version, through the services only.
 - **FR-039**: A refused transition MUST name the missing step or approval as a transition call. The call MUST carry the target and the version that the record gives, and `needs_user` true when the step needs an approval. (Source: `docs/contract/flow.md`, "Gate decisions"; owner, 2026-11-27.)
 - **FR-040**: A result that leaves a human gate open, such as a passing full check, MUST list that gate's transition call with `needs_user` true. A result with passing fast checks on a staged gate MUST list the provisional step with its version and `needs_user` false. (Source: owner, 2026-11-28.)
 - **FR-041**: Spec 008 owns the finding order and the guidance that names the first actionable finding. The engine's findings MUST carry the subject and the `path:line` that the order reads. (Source: owner, 2026-11-28; constitution V.)
-- **FR-042**: Spec 008 owns how a YAML error becomes a finding with its file, its line and the offending value (IR-085). The engine MUST report its parse errors through it. (Source: owner, 2026-11-28; RULE-08.)
+- **FR-042**: Spec 008 owns how a YAML error becomes a finding with its file, its line and the offending value (IR-085; 008, FR-035). The loader MUST report its parse errors through it. (Source: owner, 2026-11-28; RULE-08; critique C5.)
 
 **The stage check**
 
 - **FR-043**: The engine MUST give the stage check's decision that spec 011's policy step asks for a tool of class `seal`, `freeze` or `release`: allowed, or refused with a reason and a next action in the shape of FR-010. It MUST hold no stage rule for a tool of class `none`, so building, checking, analysis, drawing, rendering and record operations run at any stage. (Source: owner, 2026-11-28; constitution IV.)
-- **FR-044**: Only the version seal, the design freeze and release packaging MUST be stage-checked. A tool that writes a sealed check, drawing, render, capture or docset bundle is building or checking, of class `none`. (Source: owner, 2026-11-28.)
+- **FR-044**: Only the version seal, the design freeze and release packaging MUST be stage-checked. A tool that writes a sealed check, drawing, render, capture or docset bundle is building or checking, of class `none`. That includes a check of an already-sealed version, which publishes its own version-bound bundle (spec 003, ledger 003-M2). (Source: owner, 2026-11-28.)
 - **FR-045**: The stages at which each of `seal`, `freeze` and `release` may run MUST be data in the flow definition, a condition that loading checks like every standalone expression (FR-004). A condition that can't be evaluated MUST refuse, never allow. (Source: constitution IV; ADR-0014; RULE-05.)
-- **FR-046**: The shipped flow MUST allow `freeze` only at `design_freeze`, `release` only at `release`, and `seal` at `layout` and every later stage. Recording the freeze through the design-freeze gate is a transition, ordered by the gate graph (FR-047). (Source: owner, 2026-11-28; the prototype fixture at `412b5d9`.)
+- **FR-046**: The shipped flow MUST allow `freeze` only at `design_freeze`, `release` only at `release` once the release gate's decision approves it (FR-057), and `seal` at `layout` and every later stage. Recording the freeze through the design-freeze gate is a transition, ordered by the gate graph (FR-047), and no catalogue tool has class `freeze` (spec 011, FR-017). The `freeze` rule stays because the class exists. (Source: owner, 2026-11-28; the prototype fixture at `412b5d9`.)
 
 **The design freeze**
 
-- **FR-047**: The design-freeze approval MUST record the frozen marker on a sealed version with the evidence digest of its assessment. A freeze MUST require the evidence digest, and MUST be refused when the evidence assessment refuses, naming the refusal and recording no frozen marker. The digest MUST hash the cited files' bytes, never a fingerprint memo. (Source: owner, 2026-11-28; constitution V; ADR-0023 §5, IR-191.)
+- **FR-047**: The design-freeze approval MUST record the frozen marker on a sealed version with the evidence digest of its assessment. A freeze MUST require the evidence digest, and MUST be refused, naming the refusal and recording no frozen marker, when:
+  - the evidence assessment refuses;
+  - a cited file's bytes are absent, by spec 003's presence check (003, FR-037);
+  - the version's label collides, by spec 003's collision check (003, FR-024).
+
+  The digest MUST hash the cited files' bytes, never a fingerprint memo. This spec owns the frozen-marker reader, which returns the frozen version's label, and spec 003's baselines read it (003, FR-021; ledger 003-M1). (Source: owner, 2026-11-28; constitution V; ADR-0023 §5, IR-191.)
 - **FR-048**: Before the design-freeze approval, the frozen marker MUST be unset, and no built version MAY stand in for a freeze. (Source: IR-086.)
 - **FR-049**: Only the user's approval MAY freeze a version, including a version that went through a provisional step and a VOID. (Source: constitution IV; prototype `test_validate.py:454`.)
 
 **The flow tools, as spec 011 descriptors**
 
-- **FR-050**: The agent MUST read the gate modes and the rigor with `policy.get`. They MUST change only through `benchhand policy set`, an admin operation that the user runs from the command line. No MCP tool MAY change them, and the catalogue's `policy.set` MCP entry MUST be dropped. `benchhand policy get` MUST run the `policy.get` descriptor. (Source: owner, 2026-11-28; spec 011, FR-007 and FR-018.)
+- **FR-050**: The agent MUST read the gate modes and the rigor with `policy.get`. They MUST change only through the admin tool `policy.set`, which the user runs from the command line as `benchhand policy set`. No MCP tool MAY change them, `policy.set` MUST never be registered on MCP, and its catalogue entry MUST have access `admin` and no MCP entry. `benchhand policy get` MUST run the `policy.get` descriptor. (Source: owner, 2026-11-28; lead 001-Q3; spec 011, FR-007 and FR-018.)
 - **FR-051**: A flow test MUST advance a stage, write its decision record and refresh the selection digest through the services, with no hand edit of the record. (Source: IR-083.)
 - **FR-052**: Each flow tool MUST declare one spec 011 descriptor with these values:
 
-  | Field | `flow.transition` | `flow.guide` | `policy.get` | `benchhand policy set` |
-  |---|---|---|---|---|
-  | Title | Move the flow | Guide for the current stage | Read the gate policy | Change the gate policy |
-  | Description | Moves the flow along one edge or gate step and records the decision the step needs. Needs a valid record. A human step needs the user's approval unless the gate's mode is `auto`. A provisional step needs a version whose fast checks passed and are current. | Returns the current stage and its goal, the steps for a role, the tools relevant now, the open gates with what each needs, and the next action. Needs a valid record. | Returns each gate's effective mode, the decision each relaxation cites, and the rigor. Without a policy file, every gate reads `ask` and the rigor `standard`. | Sets one gate's mode, the default or the rigor, and records the decision that holds the change. Refuses `auto` on `design_freeze` and `release`. |
-  | Access | `write` | `read` | `read` | `admin` |
-  | Stage-gate class | `none` | `none` | `none` | `none` |
-  | Input contract | the transition request in `flow/flow`, which the approvals spec defines (AP-9) | a guide request with an optional role and unit | an empty object | a policy-change request |
-  | Payload contract | a transition payload: the stage after the call, the gate state and the decisions written | a guide payload | the effective policy | the effective policy and the decision written |
-  | Execution mode | `sync` | `sync` | `sync` | `sync` |
-  | Idempotency key | none | none | none | none |
-  | Phase | 3 | 3 | 3 | 3 |
-  | Flag | none | none | none | none |
-  | Annotations | not read-only, not destructive, not idempotent, closed world | read-only, not destructive, idempotent, closed world | read-only, not destructive, idempotent, closed world | not read-only, not destructive, not idempotent, closed world |
+  | Field | `flow.transition` | `policy.get` | `policy.set` |
+  |---|---|---|---|
+  | Title | Move the flow | Read the gate policy | Change the gate policy |
+  | Description | Moves the flow along one edge or gate step, or records the release gate's approval, and records the decision the step needs. Needs a valid record. A human step needs the user's approval unless the gate's mode is `auto`. A provisional step needs a version whose fast checks passed and are current. | Returns each gate's effective mode, the decision each relaxation cites, and the rigor. Without a policy file, every gate reads `ask` and the rigor `standard`. | Sets one gate's mode, the default or the rigor, and records the decision that holds the change. Refuses `auto` on `design_freeze` and `release`. |
+  | Access | `write` | `read` | `admin` |
+  | Stage-gate class | `none` | `none` | `none` |
+  | Input contract | the transition request in `flow/flow`, which the approvals spec defines (AP-9) | an empty object | a policy-change request |
+  | Payload contract | a transition payload: the stage after the call, the gate state and the decisions written | the effective policy | the effective policy and the decision written |
+  | Execution mode | `sync` | `sync` | `sync` |
+  | Idempotency key | none | none | none |
+  | Phase | 3 | 3 | 3 |
+  | Flag | none | none | none |
+  | Annotations | not read-only, not destructive, not idempotent, closed world | read-only, not destructive, idempotent, closed world | not read-only, not destructive, not idempotent, closed world |
 
-  `benchhand policy set` is never registered as an MCP tool. (Source: owner, 2026-11-28; spec 011, FR-002, FR-006 to FR-008 and FR-017.)
-- **FR-053**: Each flow tool's input and payload contracts MUST have one source in TypeSpec under `contracts/`. This spec adds the guide request, the guide payload, the transition payload, the effective policy and the policy-change request. The transition request is the approvals spec's. (Source: ADR-0017; constitution II; spec 011, FR-003.)
-- **FR-054**: Each flow tool MUST report to spec 011's chain every record file and policy-provider contribution file it read. The flow tools call no provider. A flow tool MUST refuse by returning an envelope, never by raising an error. (Source: spec 011, FR-026 and FR-051.)
+  `policy.set` is never registered as an MCP tool. Spec 008 owns `flow.guide`: its request, payload and descriptor (lead 001-Q2). In Phase 3 this spec binds each tool's body through spec 011's chain. Spec 009's `benchhand policy` commands and spec 24's MCP registration run those bindings, downstream of them. (Source: owner, 2026-11-28; lead 001-Q2 and 001-Q3; spec 011, FR-002, FR-006 to FR-008 and FR-017; critique C3.)
+- **FR-053**: Each flow tool's input and payload contracts MUST have one source in TypeSpec under `contracts/`. This spec adds the transition payload with its gate entry model, the effective policy and the policy-change request. Spec 008's guide payload references that gate entry model for its open gates. The transition request is the approvals spec's. (Source: ADR-0017; constitution II; spec 011, FR-003.)
+- **FR-054**: Each flow tool MUST report to spec 011's chain every record file and policy file it read as an input. It MUST report each policy-provider contribution it used as a provider, with the provider's name and version and the sha256 of its contribution files. The flow tools call no provider process. A flow tool MUST refuse by returning an envelope, never by raising an error. (Source: spec 011, FR-026 and FR-051; ledger 001-M10.)
 - **FR-055**: The flow tools MUST specify no argument validation, audit, provenance, caching or telemetry of their own, which spec 011 owns. No engine decision MAY read the audit. (Source: spec 011, FR-046 and FR-057.)
-- **FR-056**: The flow tools' catalogue entries MUST use spec 011's vocabularies: `flow.transition` and `policy.get` have class `none`, and `requests-transition` and `records-policy-change` are retired for them. (Source: spec 011, FR-016 and FR-017.)
+- **FR-056**: The flow tools' catalogue entries MUST use spec 011's vocabularies: `flow.transition`, `policy.get` and `policy.set` have class `none`, and `requests-transition` and `records-policy-change` are retired for them. (Source: spec 011, FR-016 and FR-017.)
+
+**Added at analyze**
+
+- **FR-057**: The release gate, which sits on no edge, MUST be approved by a `flow.transition` step at stage `release` that records the release gate's human decision and leaves the stage at `release`. The shipped `release` stage-check condition MUST hold only at stage `release` with that decision approved. Without it, the stage check MUST refuse a `release` ask with the release gate's transition call, `needs_user` true, as the first next action. `auto` MUST never apply to the release gate (FR-027). The packaging tool stays with its own spec. (Source: critique C1; constitution IV.)
+- **FR-058**: A stage of the flow definition MAY list the record documents it produces, which spec 007's validation reads (007, FR-014). The shipped flow MUST list `product.yaml` for `ground`; `requirements.yaml`, `interfaces.yaml` and `verification.csv` for `specify`; and `assembly.yaml`, `bom.csv` and `parts/` for `layout`. (Source: lead 001-Q5; ledger 007-M3; spec 007 data model, "Stage outputs".)
+- **FR-059**: The shipped flow MUST place spec 005's profile-check findings at a stage: an open profile finding MUST block the edge out of `specify` and every gate after it, and MUST block nothing earlier. The profile that stage guidance reads (IR-166) is spec 008's. (Source: ledger 005-M10 and 001-M12; spec 005, FR-008, "from specify on".)
+- **FR-060**: A fact that the shipped flow reads and whose producer lands after Phase 2 MUST be an optional field of its activation model, and the shipped requirement that reads it MUST guard it with `has()`, so an absent fact fails the requirement and never passes it. The engine MUST read each such fact through one named read interface: the concept handoff, the light reviews of a version, and the critique verdicts. The concept selection's decision MUST be read from the manufacturing-selection record on `main`. (Source: ledger 002-M3; critique C7; RULE-05.)
+- **FR-061**: Every engine write that pairs a decision with its effect (a stage move, a policy change or a frozen marker) MUST go through one project write boundary:
+  - the decision is written first, then its effect, and each file is replaced whole;
+  - after a failure between the two, the decision relaxes nothing: the old modes stay in force, the stage stays where it was, and the version stays unfrozen. The next call for the same step MUST complete the effect from that decision without writing a second one;
+  - a call whose record files changed since it read them, such as `benchhand policy set` overlapping an agent's transition, MUST be refused with `flow.write.conflict` and change nothing.
+
+  No lock or PID file guards the boundary (spec 003, FR-049). (Source: security review S1; owner, 003-Q1, single user.)
+- **FR-062**: The engine MUST open a project file only inside the project folder, and a contribution file only inside its provider's package folder, and only when it is a regular file. A path that resolves outside its root, passes through a symbolic link, or names a non-regular file MUST be refused before it is read, with `flow.file.outside_root` or `flow.file.not_regular`. A write MUST resolve its parent folder inside the project without following a link, and MUST never replace a file through a link. The roots are spec 011's (011, FR-065). (Source: security review S2.)
+- **FR-063**: Loading MUST refuse a flow, policy or contribution file over 1 MiB, or nested deeper than 64 levels, with `flow.load.limit_exceeded` naming the bound. One load MUST report at most 100 issues, then one finding with the count of the rest. A list the engine puts into an activation MUST hold at most 10,000 entries, and a larger one MUST refuse the evaluation with `flow.eval.limit_exceeded` before any write. The shipped flow MUST fit every bound. A CEL cost budget is deferred with spec 002 (002, Assumptions). (Source: security review S3; spec 011, FR-069, for the matching argument bounds.)
+- **FR-064**: A finding the engine returns MUST name a file by its project-relative path, or by a named root (`package`, `provider`) and a path relative to it, never by a host path. Its excerpt MUST be the one source line of the expression it locates, cut to 200 characters around the column, with the caret. It MUST NOT carry the value of a field that is not a standalone expression, or an approval's quote. Raw parser exceptions and source lines MUST NOT reach a log. A read error goes through spec 008's finding, which redacts a value that matches a sensitive pattern (FR-042). (Source: security review S4; ledger 009-M2, 010-Q3.)
+- **FR-065**: The freeze MUST bind its assessment, the sealed version's manifest sha256 and the evidence digest to one verified read. Just before it writes the marker, it MUST verify the manifest identity and the cited files' bytes again, and MUST refuse with `flow.freeze.changed`, writing no marker, when either changed since the assessment. (Source: security review S5; spec 003, FR-009.)
 
 ### Key Entities
 
 - **Flow definition**: the stage and gate graph as data. It holds the stages, the gates, the edges, the VOID scope and references to one rule list of each kind.
-- **Stage**: a step of the process, from `ground` to `release`. The record holds the current stage.
+- **Stage**: a step of the process, from `ground` to `release`, with the record documents it produces. The record holds the current stage.
 - **Gate**: a checkpoint between stages, with a kind (`single-human` or `provisional+full+human`) that sets its steps, and requirements for each step.
 - **Edge**: a transition between two stages, optionally through a gate, with a guard that must hold.
 - **VOID scope**: the rule that selects which later stages a VOID reopens.
@@ -379,7 +409,9 @@ frozen version, through the services only.
 - **Tool descriptor** (spec 011): what a tool declares to the chain: its access, its stage-gate class, its contracts, its execution mode, its phase, its flag and its annotations.
 - **Result envelope** (spec 008): the one shape every tool returns.
 - **Next action**: a tool call that makes sense next, with the arguments the record fills, a reason and whether it needs the user.
-- **Frozen marker**: the record's statement that a sealed version is frozen, with its manifest digest, its decision and its evidence digest.
+- **Frozen marker**: the record's statement that a sealed version is frozen, with its manifest digest, its decision and its evidence digest. This spec writes it and owns its reader.
+- **Write boundary**: the one path by which the engine writes a decision and its effect, with its failure and conflict outcomes (FR-061).
+- **Late fact**: a fact the shipped flow reads whose producer lands after Phase 2, read through one named interface and absent until then (FR-060).
 
 ## Success Criteria *(mandatory)*
 
@@ -387,20 +419,21 @@ frozen version, through the services only.
 
 - **SC-001**: Across the flow tests, 100% of out-of-order transitions are refused with a reason and at least one next action, and none of them moves the stage.
 - **SC-002**: The shipped flow loads with 0 issues, and 100% of the prototype flow's edges at the reference commit are present in it.
-- **SC-003**: A flow file seeded with several independent errors reports every one of them in a single load, each with its location.
+- **SC-003**: A parseable flow file seeded with several independent errors reports every one of them in a single load, each with its location. A file that can't be parsed gives exactly one structural finding.
 - **SC-004**: Across the gate tests, 0 gates pass on an unknown obligation, and 100% of aggregates of passes and not-assessed checks report not_assessed.
-- **SC-005**: 0 policies that set the design-freeze or release gate to `auto`, per gate or through the default, load.
-- **SC-006**: A synthetic project goes from `ground` to a frozen version with 0 hand edits of the record.
+- **SC-005**: 0 policies that set the design-freeze or release gate to `auto` in their own entry load. A policy with a cited `default: auto` loads, and under it both gates need the user's approval in 100% of the gate tests.
+- **SC-006**: A synthetic project goes from `ground` to a frozen version with 0 hand edits of the record, under the shipped rules on spec 002's adapter, with each late fact fed through its read interface.
 - **SC-007**: In every flow test that leaves a step open, the first next action is that step's call, with `needs_user` true exactly when the step needs the user.
-- **SC-008**: Across all 13 stages, the stage check allows `seal`, `freeze` and `release` only at the stages the flow allows, refuses 100% of the other asks, and holds 0 rules for class `none`.
+- **SC-008**: Across all 13 stages, with the release gate approved, the stage check allows `seal`, `freeze` and `release` only at the stages the flow allows, refuses 100% of the other asks, and holds 0 rules for class `none`. At `release` without the release gate's approval, it refuses every `release` ask.
 - **SC-009**: After the state database and every cache are deleted, the stage, every gate decision and the policy read back unchanged.
 - **SC-010**: Every flow tool's descriptor passes spec 011's descriptor check, and 0 MCP tools change the gate policy.
 - **SC-011**: The acceptance test of each register entry this spec closes (IR-001, IR-048, IR-061, IR-083) passes.
+- **SC-012**: Across the write-boundary tests, 0 failures between a decision and its effect leave a relaxation, a stage move or a frozen marker in force without its decision, and 0 overlapping writes commit twice.
 
 ## Assumptions
 
 - **The record folder.** The spec says "the record" and "the policy". ADR-0023 renames the authored folder from `hw/` to `design/`. Until bead `bhn-aef` lands, the code writes `hw/`.
-- **Phases.** Phase 2 builds the services: loader, interpreter, policy, merge, next actions and the stage check. Phase 3 exposes the flow tools and the `benchhand policy` commands.
+- **Phases.** Phase 2 builds the services: loader, interpreter, policy, merge, next actions and the stage check. Phase 3 binds the flow tools through spec 011's chain. Phase 4 swaps in the producers of the late facts (FR-060) when check orchestration and the concept and critique work land.
 - **The seal stages.** FR-046 lets a version be sealed from `layout` on, the first stage whose gate approves a built version. The version-snapshots spec may narrow it.
 - **No flag.** The flow tools ship with the Phase 3 server and carry no flag of their own.
 - **`flow.transition` annotations.** A transition appends decisions and moves the stage, and removes no history, so it is marked not destructive.
@@ -410,15 +443,15 @@ frozen version, through the services only.
 
 Other specs own these, and this spec depends on them:
 
-- **Spec 011, tool contract and middleware**: the tool descriptor, the chain and its validation, policy, audit, provenance, cache and telemetry steps. Its policy step calls this spec's stage check (FR-043 to FR-046).
-- **Spec 008, result envelope**: the envelope builder, the finding order, the next-action shape and a finding's line (bead `bhn-9l9`, FR-037, FR-041 and FR-042).
-- **The approvals spec, item 16 of the owner's list**: decision records, the transition request, provisional recording, approval scopes, changed since approval and confirmation of migrated decisions (AP-1 to AP-9).
-- **The CEL pipeline** (scopes, descriptor sets, the pinned compiler, the rules bundle and the host adapter): the `cel-pipeline` spec, blocks CP-9 and CP-11 in particular.
-- **The evidence assessment** and its one service-class table (IR-049).
-- **Version snapshots** (sealing, verifying, comparing with a freeze; IR-086), and the tool of class `seal`.
-- **The selection digest** (`selection-assessment`), which FR-051 refreshes.
-- **The guide service**: the stage guides that `flow.guide` returns (IR-166, IR-175).
-- **Check orchestration** (running the checks a gate reads; Phase 4).
+- **Spec 011, tool contract and middleware**: the tool descriptor, the chain and its validation, policy, audit, provenance, cache and telemetry steps, and the allowed file roots (011, FR-065). Its policy step calls this spec's stage check (FR-043 to FR-046).
+- **Spec 008, result envelope**: the envelope builder, the finding order, the next-action shape, a finding's line and the read-error finding (bead `bhn-9l9`, FR-037, FR-041 and FR-042). Spec 008 also owns `flow.guide`, its request, payload and descriptor, and the stage guides (IR-166, IR-175). This spec publishes the guide fragment names and the gate entry model that the guide reads.
+- **The approvals spec, item 16 of the owner's list**: decision records, the transition request, provisional recording, approval scopes, changed since approval and confirmation of migrated decisions (AP-1 to AP-9). Its contract feature lands first, and this spec runs on a stub writer until then (lead 001-Q1).
+- **Spec 002, the CEL pipeline** (scopes, descriptor sets, the pinned compiler, the rules bundle and the host adapter with `check` and `eval`). Its B8 writes the four shipped rule lists and their bundles at this spec's `flow/data/` path (ledger 002-M1).
+- **Spec 007, the evidence assessment**, its one service-class table and `scope.in_scope()` (IR-049; lead 001-Q4). It reads this spec's stage outputs (FR-058).
+- **Spec 005, the project profile check**, whose findings this spec's shipped flow places at a stage (FR-059).
+- **Spec 003, version snapshots**: the sealed version and its manifest, the presence check (003, FR-037) and the collision check (003, FR-024), and the tool of class `seal`. Its baselines read this spec's frozen-marker reader.
+- **The selection digest** (spec 22, `selection-assessment`), whose refresh FR-051 calls. Spec 22 delivers it as an early feature (lead 001-Q6).
+- **Check orchestration** (running the checks a gate reads; Phase 4), which produces the light reviews and the full checks.
 
 Out of scope:
 
@@ -500,3 +533,12 @@ Each FR against the block of `docs/specs/flow-engine.md` it came from. "New" mar
 | FR-054 | none (Phase 3 tools) | new, spec 011 descriptors |
 | FR-055 | none (Phase 3 tools) | new, spec 011 descriptors |
 | FR-056 | none (Phase 3 tools) | new, spec 011 descriptors |
+| FR-057 | FE-11 | new, analyze (critique C1) |
+| FR-058 | none | new, analyze (lead 001-Q5) |
+| FR-059 | none | new, analyze (ledger 005-M10) |
+| FR-060 | none | new, analyze (critique C7, ledger 002-M3) |
+| FR-061 | FE-4, FE-7, FE-12 | new, analyze (security review S1) |
+| FR-062 | none | new, analyze (security review S2) |
+| FR-063 | FE-1 | new, analyze (security review S3) |
+| FR-064 | FE-1, FE-3 | new, analyze (security review S4) |
+| FR-065 | FE-12 | new, analyze (security review S5) |

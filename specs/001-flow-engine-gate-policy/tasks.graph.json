@@ -5,19 +5,20 @@
       "type": "task",
       "priority": 1,
       "title": "Contract: flow/activation 0.1.0, the variables of every flow slot and rule-list kind",
-      "description": "B1, the first deliverable: spec 002's flow and rule-list scopes point at these models (plan.md, Contracts 3 and M3; research R2; spec 002 FR-002 and FR-014; ledger 001-M3).\n\nAdd `contracts/flow/activation.tsp`, namespace `Flow.Activation`, provisional 0.1.0, imported from `contracts/main.tsp`. Sealed models, one shape per node (ADR-0020, structural scopes), as data-model.md, Flow activation:\n- `GateActivation`: data-model.md `GateActivation.gate`, `.version`, `.full_check`, `.light_review`, `.prev_human_gate`, `.policy`, `.answer`, `.provisional`, `.decisions`, `.gates`, `.record`;\n- `RecordFacts`: every field of data-model.md `RecordFacts`;\n- `EdgeActivation` (`EdgeActivation.record`, `EdgeActivation.critique`), `VoidScopeActivation` (`VoidScopeActivation.stage`, `VoidScopeActivation.voided`), `StageCheckActivation` (`StageCheckActivation.stage`);\n- `ChecksByIterationActivation`, `DispatchActivation` (its `obligation` references the record's obligation node, never a copy), `FidelityActivation`, `RigorActivation`.\n\nA fact with no Phase 2 producer (light review, critique, selection, concept handoff) is an optional message, so the shipped flow guards it with `has()` (ledger 002-M3; critique C7). No `when` slot (plan M4, ledger 001-M4) and no approval-scope selector scope (spec 002, Assumptions). Add the versioning entry to `docs/contract/versioning.md` and a section to `docs/contract/flow.md`. Regenerate with `just contracts`.\n\nTests (contract kind): `tests/test_flow_activation_contract.py`.\n\nFRs: FR-001, FR-004 (the scope side), FR-045.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`just contracts` compiles `flow/activation` and `just contracts-drift` is clean; `flow/activation.schema.json` is published at 0.1.0 provisional and listed in `docs/contract/versioning.md`; `tests/test_flow_activation_contract.py` passes: every variable that the expressions and the four rule lists of `tests/fixtures/flow/prototype-412b5d9/` read resolves to a declared field, each model refuses an extra property, no model holds a `oneOf` with shaped branches, and the facts without a Phase 2 producer are optional; no model declares a `when` or approval-scope slot.",
+      "description": "B1, the first deliverable: spec 002's flow and rule-list scopes point at these models (plan.md, Contracts 3 and M3; research R2; spec 002 FR-002 and FR-014; ledger 001-M3).\n\nAdd `contracts/flow/activation.tsp`, namespace `Flow.Activation`, provisional 0.1.0, imported from `contracts/main.tsp`. Sealed models, one shape per node (ADR-0020, structural scopes), as data-model.md, Flow activation:\n- `GateActivation`: data-model.md `GateActivation.gate`, `.version`, `.full_check`, `.light_review`, `.prev_human_gate`, `.policy`, `.answer`, `.provisional`, `.decisions`, `.gates`, `.record`;\n- `RecordFacts`: every field of data-model.md `RecordFacts`, `RecordFacts.profile.findings` included (FR-059);\n- `EdgeActivation` (`EdgeActivation.record`, `EdgeActivation.critique`), `VoidScopeActivation` (`VoidScopeActivation.stage`, `VoidScopeActivation.voided`), `StageCheckActivation` (`StageCheckActivation.stage`, and `StageCheckActivation.gates` for the release check of FR-057);\n- `ChecksByIterationActivation`, `DispatchActivation` (its `obligation` references the record's obligation node, never a copy), `FidelityActivation`, `RigorActivation`.\n\nA late fact, one with no Phase 2 producer (the light reviews, the critique verdicts, the concept handoff), is an optional message, so the shipped flow guards it with `has()` (FR-060; ledger 002-M3; critique C7). The concept selection's decision comes from the manufacturing-selection record on `main`. No `when` slot (plan M4, ledger 001-M4) and no approval-scope selector scope (spec 002, Assumptions). Add the versioning entry to `docs/contract/versioning.md` and a section to `docs/contract/flow.md`. Regenerate with `just contracts`.\n\nTests (contract kind): `tests/test_flow_activation_contract.py`.\n\nFRs: FR-001, FR-004 (the scope side), FR-045, FR-057, FR-059, FR-060.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`just contracts` compiles `flow/activation` and `just contracts-drift` is clean; `flow/activation.schema.json` is published at 0.1.0 provisional and listed in `docs/contract/versioning.md`; `tests/test_flow_activation_contract.py` passes: every variable that the expressions and the four rule lists of `tests/fixtures/flow/prototype-412b5d9/` read resolves to a declared field, each model refuses an extra property, no model holds a `oneOf` with shaped branches, the late facts of FR-060 (`light_review`, `critique`, `record.concept.handoff`) are optional, and `StageCheckActivation.gates` and `RecordFacts.profile.findings` are declared; no model declares a `when` or approval-scope slot.",
       "parent_id": "bhn-mol-g7o",
       "spec_id": "001-flow-engine-gate-policy",
       "labels": [
-        "spec-001",
         "b1",
         "contract",
-        "first-deliverable"
+        "first-deliverable",
+        "spec-001"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "2",
+        "external_dependency": "spec 002 (bhn-r94l): consumer of these models, the flow and rule-list scopes (002 FR-002, FR-014; bead bhn-eosu)",
+        "execution_agent_type": "worker",
         "execution_reasoning_effort": "high"
       }
     },
@@ -26,21 +27,20 @@
       "type": "task",
       "priority": 1,
       "title": "Contract: flow/flow 0.2.0 with stage_checks and FlowStage.outputs",
-      "description": "B1 (plan.md, Contracts 1; data-model.md, Flow definition). In `contracts/flow/flow.tsp`:\n- the optional `stage_checks`, data-model.md `Flow.stage_checks.seal`, `Flow.stage_checks.freeze` and `Flow.stage_checks.release`, each a `Common.Cel.CelExpression` evaluated against `Flow.Activation.StageCheckActivation` (FR-045);\n- the optional `FlowStage.outputs`, data-model.md `stages.<id>.outputs`, the record documents the stage produces, which spec 007 reads (lead 001-Q5; ledger 007-M3, 005-M10).\n\nAdditive, so 0.1.0 to 0.2.0, still provisional; the prototype fixture stays valid. Record the bump in `docs/contract/versioning.md` and describe both fields in `docs/contract/flow.md`. Drop the `when` slot from ADR-0020, \"Standalone expressions\", and `docs/design-plan.md:161` (ledger 002-M12 with 001-M4).\n\nTests (contract kind): `tests/test_flow_contract.py`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "description": "B1 (plan.md, Contracts 1; data-model.md, Flow definition). In `contracts/flow/flow.tsp`:\n- the optional `stage_checks`, data-model.md `Flow.stage_checks.seal`, `Flow.stage_checks.freeze` and `Flow.stage_checks.release`, each a `Common.Cel.CelExpression` evaluated against `Flow.Activation.StageCheckActivation` (FR-045);\n- the optional `FlowStage.outputs`, data-model.md `stages.<id>.outputs`, the record documents the stage produces, which spec 007 reads (FR-058; lead 001-Q5; ledger 007-M3).\n\nAdditive, so 0.1.0 to 0.2.0, still provisional; the prototype fixture stays valid. Record the bump in `docs/contract/versioning.md` and describe both fields in `docs/contract/flow.md`. Drop the `when` slot from ADR-0020, \"Standalone expressions\", and `docs/design-plan.md:161` (ledger 002-M12 with 001-M4).\n\nTests (contract kind): `tests/test_flow_contract.py`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
       "acceptance_criteria": "`flow/flow.schema.json` is 0.2.0 with the optional `stage_checks` (`seal`, `freeze`, `release`) and the optional `FlowStage.outputs`; `tests/test_flow_contract.py` validates the prototype fixture, a flow with `stage_checks` and `outputs`, and refuses an unknown stage-check class; `docs/contract/versioning.md` records the minor bump; ADR-0020 and `docs/design-plan.md` no longer name a `when` slot; `just contracts-drift` is clean.",
+      "notes": "analyze (2026-11-28): FR-058 holds `FlowStage.outputs`. FR-059 places the profile findings, which the shipped flow (bhn-cqv) and bhn-3srt carry.",
       "parent_id": "bhn-mol-g7o",
       "spec_id": "001-flow-engine-gate-policy",
       "labels": [
-        "spec-001",
         "b1",
         "contract",
-        "needs-analyze"
+        "spec-001"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
-        "phase": "2"
-      },
-      "notes": "needs-analyze: `FlowStage.outputs` has no FR yet. Analyze adds it (plan Q5 and M7, lead 001-Q5) and assigns the profile findings to a stage (ledger 005-M10). This task follows the reviewer's proposed fix (critique, settled corrections, 001-Q5)."
+        "phase": "2",
+        "execution_agent_type": "worker"
+      }
     },
     {
       "key": "T003",
@@ -49,19 +49,18 @@
       "title": "Contract: record/policy 2.0.0 refuses auto on design_freeze and release",
       "description": "B1 (plan.md, Contracts 2; research R3; data-model.md, Gate policy). In `contracts/record/policy.tsp`, data-model.md `Policy.gates.design_freeze.mode` and `Policy.gates.release.mode` refuse `auto` (FR-027); `Policy.default` `auto` stays valid (the policy service reads it as `ask` for those gates). The description states the key-gate rule. No field sets a mode for tests (FR-028).\n\nA major bump, 1.1.0 to 2.0.0, with its migration note in `docs/contract/versioning.md` and `docs/contract/policy.md` (plan.md, Contracts 2).\n\nCritique C4: SC-005 splits into a refused explicit per-gate `auto` on either key gate and an accepted, cited `default: auto`.\n\nTests (contract kind): `tests/test_policy_contract.py`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
       "acceptance_criteria": "`record/policy.schema.json` is 2.0.0; `tests/test_policy_contract.py` refuses `gates.design_freeze.mode: auto` and `gates.release.mode: auto` and accepts `default: auto` with its decision; a test asserts that the schema has no test-only mode field; `docs/contract/versioning.md` has the major bump and its migration note; `just contracts-drift` is clean.",
+      "notes": "analyze (2026-11-28): SC-005 is split as critique C4 proposed; this acceptance matches the split.",
       "parent_id": "bhn-mol-g7o",
       "spec_id": "001-flow-engine-gate-policy",
       "labels": [
-        "spec-001",
         "b1",
         "contract",
-        "needs-analyze"
+        "spec-001"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
-        "phase": "2"
-      },
-      "notes": "needs-analyze: SC-005 still refuses `default: auto`, against FR-027. Analyze splits it as critique C4 proposes; this task's acceptance follows the split."
+        "phase": "2",
+        "execution_agent_type": "worker"
+      }
     },
     {
       "key": "T004",
@@ -73,12 +72,12 @@
       "parent_id": "bhn-mol-g7o",
       "spec_id": "001-flow-engine-gate-policy",
       "labels": [
-        "spec-001",
-        "b2"
+        "b2",
+        "spec-001"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
-        "phase": "2"
+        "phase": "2",
+        "execution_agent_type": "worker"
       }
     },
     {
@@ -86,60 +85,58 @@
       "type": "task",
       "priority": 2,
       "title": "Loader bounds: input size, YAML depth, diagnostics and CEL cost",
-      "description": "B2 (security review S3; checklist security CHK005). Set bounds on the flow file's size, its YAML nesting depth, the number of diagnostics one load reports and the aggregate CEL work of one evaluation. Cite spec 002 for the bounds its adapter enforces, and don't duplicate them. Exceeding a bound refuses with a named code, such as `flow.load.limit_exceeded`, that names the bound, before any state changes. The bounds are constants in one module, and the shipped flow fits within them.\n\nTests: `packages/benchhand-core/tests/flow/test_loader.py`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`test_loader.py` passes: a flow file over the size bound and one nested past the depth bound each refuse with the named code and the bound; a file with more issues than the diagnostics cap reports the first ones and the count of the rest; an evaluation over the CEL work bound refuses before any write; the shipped flow loads within every bound.",
+      "description": "B2 (FR-063; research R18; security review S3; checklist security CHK005). `limits.py` holds the bounds as constants: a flow, policy or contribution file of at most 1 MiB and 64 levels of YAML nesting, the same as spec 011's argument bounds (011 FR-069); at most 100 issues per load, then one finding with the count of the rest; at most 10,000 entries in any list the engine puts into an activation. Spec 002 sets no CEL cost budget (002, Assumptions), so the list bound caps a comprehension's work. A file over a bound refuses with `flow.load.limit_exceeded`, naming the bound, before it is parsed further. An activation list over its bound refuses with `flow.eval.limit_exceeded` before any write. The shipped flow fits every bound.\n\nTests: `packages/benchhand-core/tests/flow/test_loader.py`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`test_loader.py` passes, each case on a fixture just over its bound: `test_flow_file_over_size_bound` (1 MiB plus one byte) and `test_flow_file_over_depth_bound` (65 levels) each refuse with `flow.load.limit_exceeded` naming the bound; `test_policy_file_over_size_bound` does the same for a policy file; `test_diagnostics_cap` with 101 issues reports 100 and one finding with code `flow.load.too_many_issues` and the count; `test_activation_list_over_bound` with 10,001 entries refuses with `flow.eval.limit_exceeded`, and the record files are byte-identical afterwards; `test_shipped_flow_within_bounds` loads the shipped flow under every bound.",
+      "notes": "analyze (2026-11-28): FR-063 holds the bounds and the codes (task review T13).",
       "parent_id": "bhn-mol-g7o",
       "spec_id": "001-flow-engine-gate-policy",
       "labels": [
-        "spec-001",
         "b2",
-        "needs-analyze"
+        "spec-001"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
-        "phase": "2"
-      },
-      "notes": "needs-analyze: the spec has no FR for these bounds. Analyze adds one as security review S3 proposes; this task follows that fix."
+        "phase": "2",
+        "execution_agent_type": "worker"
+      }
     },
     {
       "key": "T006",
       "type": "task",
       "priority": 2,
       "title": "Diagnostic disclosure: bounded location excerpts, and no source text in logs",
-      "description": "B2 (security review S4; checklist security CHK004). Agree with spec 008 the rule for a location finding: a project-relative path or a named root (`package`, `provider`) and a path relative to it, never a host path (ledger 009-M2, 010-Q3); an excerpt of at most one source line of bounded length, with the caret; the offending value redacted where it is an approval quote. Keep raw parser exceptions and source lines out of logs.\n\nTests: `packages/benchhand-core/tests/flow/test_loader.py`, with a synthetic sensitive value.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`test_loader.py` passes: with a synthetic sensitive value in a flow file, no finding holds an absolute host path, each excerpt is one line within the bound, and the captured logs hold no source line, offending value or raw parser exception text.",
+      "description": "B2 (FR-064; research R18; security review S4; checklist security CHK004; task review T9). Every finding the engine returns names a file by its project-relative path, or by a named root (`package`, `provider`) and a path relative to it, never a host path (ledger 009-M2, 010-Q3). Its excerpt is the one source line of the expression it locates, cut to 200 characters around the column, with the caret. It never carries the value of a non-expression field or an approval's quote. Raw parser exceptions and source lines stay out of logs. A read error goes through spec 008's finding, which redacts a value that matches a sensitive pattern (008 bead bhn-hzwe); the swap bhn-8y9r reruns these cases on it.\n\nTests: `packages/benchhand-core/tests/flow/test_loader.py`, with a synthetic sensitive value.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`test_loader.py` passes, with a synthetic sensitive value in a non-expression field next to a located error and in a decision record's quote: `test_finding_paths_not_host_paths`: no finding holds an absolute host path; `test_excerpt_bounds`: each excerpt is one line of at most 200 characters with the caret; `test_excerpt_omits_sensitive_value`: no returned finding's message or excerpt holds the sensitive value or the quote; `test_logs_hold_no_source`: the captured logs hold no source line, offending value or raw parser exception text.",
+      "notes": "analyze (2026-11-28): FR-064 holds the rule.",
       "parent_id": "bhn-mol-g7o",
       "spec_id": "001-flow-engine-gate-policy",
       "labels": [
-        "spec-001",
         "b2",
-        "needs-analyze"
+        "spec-001"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "2",
-        "external_dependency": "spec 008 (bhn-rfso): Finding path forms, `host_path` and `column` (008 B1; ledger 010-Q3, 009-M1, 002-M6)"
-      },
-      "notes": "needs-analyze: the spec has no FR for the excerpt and log rule. Analyze adds one with spec 008, as security review S4 proposes."
+        "external_dependency": "spec 008 (bhn-rfso): Finding path forms, `host_path` and `column` (008 B1; ledger 010-Q3, 009-M1, 002-M6)",
+        "execution_agent_type": "worker"
+      }
     },
     {
       "key": "T007",
       "type": "task",
       "priority": 3,
       "title": "Swap: CelHostUnavailable and the CEL stand-in for spec 002's host adapter and shipped bundles",
-      "description": "B2 and B3 swap (research R6, swap point; plan.md, B2 and B3). Pass spec 002's `CelHost` as the default `FlowCel` of `load_flow` in place of `CelHostUnavailable` (marked `STUB(<this bead's id>)` by the loader task bhn-5xx). Load the shipped flow with the four rule lists and bundles that spec 002's B8 writes under `flow/data/` (ledger 002-M1). Unskip the type-check cases: a requirement that gives a number, and a field the scope lacks.\n\nProducers: spec 002, CP-9 (bhn-2f3, the host adapter `check` and `eval` and bundle verification; 002 FR-022, FR-024, FR-026, FR-039) and CP-11 (bhn-6dy, the shipped lists and their bundles; 002 FR-021). Related, not blocked on them. When spec 002's tasks step files them, add `bd dep add <this> <that task>`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`load_flow` defaults to spec 002's adapter; `test_loader.py` runs the number-requirement and missing-field cases unskipped, and they report together with a guard typo in one load, each located (SC-003); `test_shipped_flow.py` loads the shipped flow with its real bundles; `test_merge.py` passes on compiled bundles; `git grep 'STUB(<this bead id>)'` returns nothing.",
+      "description": "B2 and B3 swap (research R6, swap point; plan.md, B2 and B3). Pass spec 002's `CelHost` as the default `FlowCel` of `load_flow` in place of `CelHostUnavailable` (marked `STUB(<this bead's id>)` by the loader task bhn-5xx). Load the shipped flow with the four rule lists and bundles that spec 002's B8 writes under `flow/data/` (ledger 002-M1). Unskip the type-check cases: a requirement that gives a number, and a field the scope lacks.\n\nProducers: spec 002, CP-9 (bhn-2f3, the host adapter `check` and `eval` and bundle verification; 002 FR-022, FR-024, FR-026, FR-039) and CP-11 (bhn-6dy, the shipped lists and their bundles; 002 FR-021). Also the rule-list host bhn-jyf5 (002 B6). Related links with an `external_dependency` note, never blocks edges. Rerun `test_end_to_end.py` on the adapter with the shipped rules: that run is the final SC-006 evidence.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`load_flow` defaults to spec 002's `CelHost` from bhn-2f3; `test_loader.py` runs the number-requirement and missing-field cases unskipped, which only a type-checking host can report, and they report together with a guard typo in one load, each located (SC-003); `test_shipped_flow.py` loads the shipped flow with its real bundles from bhn-6dy; `test_merge.py` passes on compiled bundles through bhn-jyf5; `test_end_to_end.py` passes on the adapter with the shipped rules (SC-006); `git grep 'STUB(<this bead id>)'` returns nothing.",
       "parent_id": "bhn-mol-g7o",
       "spec_id": "001-flow-engine-gate-policy",
       "labels": [
-        "spec-001",
         "b2",
+        "spec-001",
         "stub"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "2",
-        "external_dependency": "spec 002 (bhn-r94l): CP-9 host adapter and bundle verification (FR-022, FR-024, FR-026, FR-039); CP-11 shipped rule lists and bundles (FR-021)"
+        "external_dependency": "spec 002 (bhn-r94l): CP-9 host adapter and bundle verification bhn-2f3 (FR-022, FR-024, FR-026, FR-039); CP-11 shipped rule lists and bundles bhn-6dy (FR-021); rule-list host bhn-jyf5",
+        "execution_agent_type": "worker"
       }
     },
     {
@@ -147,19 +144,19 @@
       "type": "task",
       "priority": 3,
       "title": "Swap: record.formats.FormatError for spec 008's YAML-error finding",
-      "description": "B2 swap (FR-042; plan.md, B2). Report the loader's YAML errors through spec 008's YAML-error finding (008 FR-035, IR-085) in place of `record.formats.FormatError` (marked `STUB(<this bead's id>)` by bhn-5xx).\n\nProducer: spec 008 (bhn-rfso), which also takes bhn-9l9 (the IR-085 test). Related, not blocked on it. When spec 008's tasks step files the YAML finding task, add `bd dep add <this> <that task>`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "A flow file with a YAML error gives spec 008's finding with its file, line and the offending value; the IR-085 case passes on a flow file; `git grep 'STUB(<this bead id>)'` returns nothing.",
+      "description": "B2 swap (FR-042; plan.md, B2). Report the loader's YAML errors through spec 008's YAML-error finding (008 FR-035, IR-085) in place of `record.formats.FormatError` (marked `STUB(<this bead's id>)` by bhn-5xx).\n\nProducer: spec 008's read-error finding, bead bhn-hzwe (008 FR-035, IR-085), through a related link with an `external_dependency` note, never a blocks edge. Rerun the disclosure cases of bhn-zmw6 on it (FR-064).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`test_loader.py::test_yaml_error_uses_read_error_finding`: a flow file with a YAML error gives spec 008's `record.unreadable` finding from bhn-hzwe, with its file, line and offending value; `test_loader.py::test_ir085_flow_file` passes the IR-085 case on a flow file; the bhn-zmw6 disclosure tests pass on the new finding, so no excerpt or message holds the synthetic sensitive value; `git grep 'STUB(<this bead id>)'` returns nothing.",
       "parent_id": "bhn-mol-g7o",
       "spec_id": "001-flow-engine-gate-policy",
       "labels": [
-        "spec-001",
         "b2",
+        "spec-001",
         "stub"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "2",
-        "external_dependency": "spec 008 (bhn-rfso): YAML-error finding, FR-035 (IR-085)"
+        "external_dependency": "spec 008 (bhn-rfso): read-error finding bhn-hzwe, FR-035 (IR-085)",
+        "execution_agent_type": "worker"
       }
     },
     {
@@ -167,42 +164,41 @@
       "type": "task",
       "priority": 3,
       "title": "Swap: the guide-name pattern check for a file check on spec 008's guide files",
-      "description": "B3 swap (critique C2). The shipped flow publishes its guide fragment names, checked only against `FlowGuideFragment`'s pattern (bhn-cqv), so spec 008 can write the files. Once those files exist, add the check that every fragment the shipped flow names resolves to a packaged guide file.\n\nProducer: spec 008 (bhn-rfso), the guide files of 008 FR-021. Related, not blocked on it. When spec 008's tasks step files that task, add `bd dep add <this> <that task>`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`test_shipped_flow.py` resolves every guide fragment the shipped flow names to a file in the installed package, and fails naming any missing fragment; `just test-wheel` passes.",
+      "description": "B3 swap (critique C2). The shipped flow publishes its guide fragment names, checked only against `FlowGuideFragment`'s pattern (bhn-cqv), so spec 008 can write the files. Once those files exist, add the check that every fragment the shipped flow names resolves to a packaged guide file.\n\nProducer: spec 008's guide content, bead bhn-635k (008 FR-021), through a related link with an `external_dependency` note, never a blocks edge.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`test_shipped_flow.py::test_guide_fragments_resolve` resolves every guide fragment the shipped flow names to a file that bhn-635k ships in the installed package, and fails naming any missing fragment; `just test-wheel` passes.",
       "parent_id": "bhn-mol-g7o",
       "spec_id": "001-flow-engine-gate-policy",
       "labels": [
-        "spec-001",
         "b3",
+        "spec-001",
         "stub"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "2",
-        "external_dependency": "spec 008 (bhn-rfso): guide files, FR-021"
+        "external_dependency": "spec 008 (bhn-rfso): guide content bhn-635k, FR-021",
+        "execution_agent_type": "worker"
       }
     },
     {
       "key": "T010",
       "type": "task",
       "priority": 2,
-      "title": "Flow write boundary: the DecisionWriter seam, confined files and recovery across writes",
-      "description": "B4 (research R8; security review S1 and S2; checklist security CHK003 and CHK008). In `packages/benchhand-core/src/benchhand_core/flow/decisions.py`:\n- `DecisionWriter`, a protocol with one method that takes a generated `record/decision` model and writes it; the default writes through `record.store.save_decision`, which refuses a duplicate, with the next free `DR-NNN`; mark the default `# STUB(<id of the 'Swap: DecisionWriter' bead>)`.\n- One write boundary for every engine write: a decision with the stage, a decision with the frozen marker, a decision with the policy. Reads and writes go through the record service's confined file access: a path outside the project root, a non-regular file and a symlinked target are refused; a write resolves its parent safely and never replaces a file through a symlink (S2).\n- The decision is written before the change it records, so a failure between the writes never leaves an effective relaxation, a stage move or a frozen marker without its decision. An overlapping call on the same project refuses with a named conflict code (S1). Benchhand serves a single user for now (owner, 003-Q1).\n\nAgree the boundary with spec 003 (storage) and spec 16 (approvals).\n\nTests: `packages/benchhand-core/tests/flow/test_write_boundary.py`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`test_write_boundary.py` passes: the default writer writes a decision through `record.store.save_decision` and refuses a duplicate id; a read through a path that escapes the project root and a write whose target is a symlink are refused with named codes and change no file; an injected failure after the decision write leaves no stage move, policy change or frozen marker without its decision; two overlapping writes give one success and one named conflict refusal; the default writer carries a `STUB(<bead-id>)` marker.",
+      "title": "Flow write boundary and confined files: the DecisionWriter seam, the boundary and its outcomes",
+      "description": "B4 (FR-061, FR-062; research R8, R17; security review S1 and S2; checklist security CHK003 and CHK008; task review T4, T9). In `packages/benchhand-core/src/benchhand_core/flow/`:\n- `decisions.py`: `DecisionWriter`, a protocol with one method that takes a generated `record/decision` model and writes it. The default writes through `record.store.save_decision`, which refuses a duplicate, with the next free `DR-NNN`. Mark the default `# STUB(bhn-6en6)`.\n- `boundary.py`, the one write boundary: a call records the sha256 of each record file it read. The boundary writes the decision, then its effect, each file replaced whole through a temporary file and a rename in the same folder. Before it writes, it hashes the read files again and refuses with `flow.write.conflict` when one changed. After a failure between the two writes, the decision stands and the effect is absent, and a retry of the same step writes only the effect. No lock or PID file (spec 003, FR-049).\n- Confined file access (FR-062): a project file only inside the project folder, a contribution file only inside its provider's package folder, and regular files only. A path that resolves outside its root or passes through a symbolic link is refused with `flow.file.outside_root`, and a non-regular file with `flow.file.not_regular`. A write resolves its parent inside the project without following a link, and never replaces a file through a link. The roots are spec 011's (011, FR-065).\n\nThe consumers' failure, retry and overlap tests are bhn-v4jn. Benchhand serves a single user for now (owner, 003-Q1).\n\nTests: `packages/benchhand-core/tests/flow/test_write_boundary.py`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`test_write_boundary.py` passes: the default writer writes a decision through `record.store.save_decision` and refuses a duplicate id; `test_boundary_conflict`: a read file changed before the write refuses with `flow.write.conflict` and writes nothing; `test_boundary_failure_between_writes`: a failure after the decision write leaves the decision and no effect, and a retry writes only the effect; `test_read_escapes_project_root`, `test_read_escapes_provider_package`, `test_read_through_symlinked_parent`, `test_read_non_regular_file` and `test_write_to_symlink_target` each refuse with their named code and change no file; the default writer carries a `STUB(<bead-id>)` marker; ruff and `just typecheck` pass.",
+      "notes": "analyze (2026-11-28): FR-061 and FR-062 hold the boundary and its outcomes; content hashing stands in for a lock (research R17). The consumers are tested in bhn-v4jn.\nSTUB marker for the default DecisionWriter: STUB(bhn-6en6).",
       "parent_id": "bhn-mol-g7o",
       "spec_id": "001-flow-engine-gate-policy",
       "labels": [
-        "spec-001",
         "b4",
-        "needs-analyze"
+        "spec-001"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "2",
         "external_dependency": "spec 003 (bhn-zmoz): confined project file access; spec 16 (bhn-px53): decision writer AP-1",
+        "execution_agent_type": "worker",
         "execution_reasoning_effort": "high"
-      },
-      "notes": "needs-analyze: the spec has no FR for the write boundary or its failure outcomes. Analyze adds them with specs 003 and 16, as security review S1 and S2 propose."
+      }
     },
     {
       "key": "T011",
@@ -214,12 +210,12 @@
       "parent_id": "bhn-mol-g7o",
       "spec_id": "001-flow-engine-gate-policy",
       "labels": [
-        "spec-001",
-        "b4"
+        "b4",
+        "spec-001"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
-        "phase": "2"
+        "phase": "2",
+        "execution_agent_type": "worker"
       }
     },
     {
@@ -227,19 +223,19 @@
       "type": "task",
       "priority": 3,
       "title": "Swap: the record-store DecisionWriter for spec 16's decision writer",
-      "description": "B4 swap (research R8, swap point; plan M1; lead 001-Q1). Pass spec 16's decision writer (AP-1) as the engine's `DecisionWriter` in place of the record-store default (marked `STUB(<this bead's id>)` by the write-boundary task), and rerun the policy, transition and freeze tests.\n\nProducer: spec 16's contract feature (epic bhn-px53; AP-1, bead bhn-pu2). Related, not blocked on it. When spec 16's tasks step files the writer task, add `bd dep add <this> <that task>`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "The engine's default `DecisionWriter` is spec 16's; `test_policy.py`, `test_transition.py` and `test_freeze.py` pass against it; `git grep 'STUB(<this bead id>)'` returns nothing.",
+      "description": "B4 swap (research R8, swap point; plan M1; lead 001-Q1). Pass spec 16's decision writer (AP-1) as the engine's `DecisionWriter` in place of the record-store default (marked `STUB(<this bead's id>)` by the write-boundary task), and rerun the policy, transition and freeze tests.\n\nProducer: spec 16's contract feature, the decision writer AP-1, bead bhn-pu2 (epic bhn-px53), through a related link with an `external_dependency` note, never a blocks edge.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "The engine's default `DecisionWriter` is spec 16's writer from bhn-pu2; `test_write_boundary.py::test_default_writer_is_approvals_writer` writes a decision through the default and finds spec 16's fields on it; `test_policy.py`, `test_transition.py`, `test_freeze.py` and `test_write_boundary.py` pass against it; `git grep 'STUB(<this bead id>)'` returns nothing.",
       "parent_id": "bhn-mol-g7o",
       "spec_id": "001-flow-engine-gate-policy",
       "labels": [
-        "spec-001",
         "b4",
+        "spec-001",
         "stub"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "2",
-        "external_dependency": "spec 16 (bhn-px53): decision writer, AP-1 (bhn-pu2)"
+        "external_dependency": "spec 16 (bhn-px53): decision writer, AP-1 (bhn-pu2)",
+        "execution_agent_type": "worker"
       }
     },
     {
@@ -247,17 +243,18 @@
       "type": "task",
       "priority": 2,
       "title": "Gate state and activations: gates.py and activation.py",
-      "description": "B5 (research R2, R10; data-model.md, Flow activation and State transitions). In `packages/benchhand-core/src/benchhand_core/flow/`:\n- `activation.py` builds the `Flow.Activation` instance for each slot from the validated record, the decision records, the evidence assessment and the effective policy. data-model.md `GateActivation.answer`: an empty, blank or declined answer reads `approved: false` (FR-012). data-model.md `GateActivation.version`: `current` is derived from the fingerprints. A fact with no producer is absent.\n- `gates.py` derives each gate's state (`open`, `provisional`, `full_passed`, `approved`, `void`) from the decision records on every call, and the stages a VOID reopens from `void_scope`. Nothing is cached (SC-009).\n- Versions are read as the evidence service reads them on `main` (`record/evidence/reader.py`), marked `# STUB(<id of the 'Swap: sealed-version reader' bead>)`.\n- Lead 007-Q1: a gate before a seal never reads staged check results.\n\nTests: `packages/benchhand-core/tests/flow/test_transition.py`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`test_transition.py` passes: the gate state derived from synthetic decision records is right for each of `open`, `provisional`, `full_passed`, `approved` and `void`; deleting `state.sqlite` and every cache changes no derived state; each built activation validates against `flow/activation`; an empty, blank or declined answer gives `answer.approved` false; staged check results that no seal carries don't count; the version reader carries a `STUB(<bead-id>)` marker.",
+      "description": "B5 (research R2, R10; data-model.md, Flow activation and State transitions). In `packages/benchhand-core/src/benchhand_core/flow/`:\n- `activation.py` builds the `Flow.Activation` instance for each slot from the validated record, the decision records, the evidence assessment and the effective policy. data-model.md `GateActivation.answer`: an empty, blank or declined answer reads `approved: false` (FR-012). data-model.md `GateActivation.version`: `current` is derived from the fingerprints. A fact with no producer is absent.\n- `gates.py` derives each gate's state (`open`, `provisional`, `full_passed`, `approved`, `void`) from the decision records on every call, and the stages a VOID reopens from `void_scope`. Nothing is cached (SC-009).\n- Versions are read as the evidence service reads them on `main` (`record/evidence/reader.py`), marked `# STUB(<id of the 'Swap: sealed-version reader' bead>)`.\n- Lead 007-Q1: a gate before a seal never reads staged check results.\n- `facts.py`: `FactReader`, the late facts' read interface (FR-060): `concept_handoff()`, `light_reviews(version)` and `critique()`, each giving the generated `Flow.Activation` part or none. The default gives none, marked `# STUB(bhn-e3aj)`. The concept selection's decision is read from the manufacturing-selection record (`record/manufacturing-selection`) on `main`.\n\nTests: `packages/benchhand-core/tests/flow/test_transition.py`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`test_transition.py` passes: the gate state derived from synthetic decision records is right for each of `open`, `provisional`, `full_passed`, `approved` and `void`; deleting `state.sqlite` and every cache changes no derived state; each built activation validates against `flow/activation`; an empty, blank or declined answer gives `answer.approved` false; staged check results that no seal carries don't count; the version reader carries a `STUB(<bead-id>)` marker; `FactReader`'s default gives none for each late fact and carries its `STUB(<bead-id>)` marker, and a gate whose requirement reads an absent late fact doesn't pass; a `FactReader` given schema-valid synthetic parts puts them into the activation.",
+      "notes": "STUB marker for the evidence-reader version read: STUB(bhn-2pbd).\nSTUB marker for the FactReader default: STUB(bhn-e3aj).",
       "parent_id": "bhn-mol-g7o",
       "spec_id": "001-flow-engine-gate-policy",
       "labels": [
-        "spec-001",
-        "b5"
+        "b5",
+        "spec-001"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
-        "phase": "2"
+        "phase": "2",
+        "execution_agent_type": "worker"
       }
     },
     {
@@ -270,12 +267,12 @@
       "parent_id": "bhn-mol-g7o",
       "spec_id": "001-flow-engine-gate-policy",
       "labels": [
-        "spec-001",
-        "b5"
+        "b5",
+        "spec-001"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
-        "phase": "2"
+        "phase": "2",
+        "execution_agent_type": "worker"
       }
     },
     {
@@ -283,19 +280,19 @@
       "type": "task",
       "priority": 3,
       "title": "Swap: GateDecisionRequest and the one-edge rule for spec 16's transition request and gate-decision fields",
-      "description": "B5 swap (research R7 and R8, swap points; plan M1; lead 001-Q1). When spec 16's contract feature lands:\n- the transition service takes `TransitionRequest` (AP-9) whole, in place of `GateDecisionRequest`;\n- each gate decision names the transition it approves (AP-2), in place of the one-edge rule;\n- the key-gates decision cites the relaxation decision and the full-check packet, and a decision that accepts unproved intervals is read (AP-1 fields; FR-016, FR-032).\nRemove the `STUB(<this bead's id>)` markers that bhn-fcc and bhn-ice leave.\n\nProducer: spec 16 (epic bhn-px53; AP-9 bhn-e8i, AP-2 bhn-ej4, AP-1 bhn-pu2). Related, not blocked on it. When spec 16's tasks step files them, add `bd dep add <this> <that task>`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "The transition service takes spec 16's `TransitionRequest`; each gate decision written names its `from` and `to`; a key-gates decision cites the relaxation decision and the full-check packet in spec 16's fields; a same-version decision that accepts unproved intervals opens the human step; `test_transition.py` passes; `git grep 'STUB(<this bead id>)'` returns nothing.",
+      "description": "B5 swap (research R7 and R8, swap points; plan M1; lead 001-Q1). When spec 16's contract feature lands:\n- the transition service takes `TransitionRequest` (AP-9) whole, in place of `GateDecisionRequest`;\n- each gate decision names the transition it approves (AP-2), in place of the one-edge rule;\n- the key-gates decision cites the relaxation decision and the full-check packet, and a decision that accepts unproved intervals is read (AP-1 fields; FR-016, FR-032).\nRemove the `STUB(<this bead's id>)` markers that bhn-fcc and bhn-ice leave.\n\nProducers: spec 16's contract feature (epic bhn-px53): AP-9 bead bhn-e8i, AP-2 bead bhn-ej4 and AP-1 bead bhn-pu2, through related links with an `external_dependency` note, never blocks edges.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "The transition service takes spec 16's `TransitionRequest` from bhn-e8i; `test_transition.py::test_decision_names_transition` finds `from` and `to` (bhn-ej4) on each gate decision written; a key-gates decision cites the relaxation decision and the full-check packet in spec 16's fields (bhn-pu2); a same-version decision that accepts unproved intervals opens the human step; `test_transition.py` passes; `git grep 'STUB(<this bead id>)'` returns nothing.",
       "parent_id": "bhn-mol-g7o",
       "spec_id": "001-flow-engine-gate-policy",
       "labels": [
-        "spec-001",
         "b5",
+        "spec-001",
         "stub"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "2",
-        "external_dependency": "spec 16 (bhn-px53): TransitionRequest AP-9 (bhn-e8i), gate-decision transition AP-2 (bhn-ej4), decision citations AP-1 (bhn-pu2)"
+        "external_dependency": "spec 16 (bhn-px53): TransitionRequest AP-9 (bhn-e8i), gate-decision transition AP-2 (bhn-ej4), decision citations AP-1 (bhn-pu2)",
+        "execution_agent_type": "worker"
       }
     },
     {
@@ -303,19 +300,19 @@
       "type": "task",
       "priority": 3,
       "title": "Swap: the evidence reader for spec 003's sealed-version reader",
-      "description": "B5 and B9 swap (plan.md, B5 and B9; ledger 003-M1). Read versions, their manifest sha256 and the frozen marker through spec 003's sealed-version reader (003 FR-016, Phase 2 seal service) in place of the evidence reader (marked `STUB(<this bead's id>)` by the gate-state task).\n\nProducer: spec 003 (bhn-zmoz). Related, not blocked on it. When spec 003's tasks step files the reader task, add `bd dep add <this> <that task>`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "The gate state and the freeze read versions through spec 003's reader; `test_transition.py` and `test_freeze.py` pass against it; `git grep 'STUB(<this bead id>)'` returns nothing.",
+      "description": "B5 and B9 swap (plan.md, B5 and B9; ledger 003-M1). Read versions, their manifest sha256 and the frozen marker through spec 003's sealed-version reader (003 FR-016, Phase 2 seal service) in place of the evidence reader (marked `STUB(<this bead's id>)` by the gate-state task).\n\nProducer: spec 003's seal service and sealed-version reader, bead bhn-4wby (003 FR-016), through a related link with an `external_dependency` note, never a blocks edge.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "The gate state and the freeze read versions through spec 003's reader from bhn-4wby; `test_transition.py::test_versions_from_sealed_reader` shows a version published only under `.benchhand/sealed/versions/` read, and a staged-only version not credited; `test_transition.py` and `test_freeze.py` pass against it; `git grep 'STUB(<this bead id>)'` returns nothing.",
       "parent_id": "bhn-mol-g7o",
       "spec_id": "001-flow-engine-gate-policy",
       "labels": [
-        "spec-001",
         "b5",
+        "spec-001",
         "stub"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "2",
-        "external_dependency": "spec 003 (bhn-zmoz): sealed-version reader and manifest, FR-016"
+        "external_dependency": "spec 003 (bhn-zmoz): seal service and sealed-version reader bhn-4wby, FR-016",
+        "execution_agent_type": "worker"
       }
     },
     {
@@ -323,59 +320,58 @@
       "type": "task",
       "priority": 3,
       "title": "Swap: the IR-049 scope stub for spec 007's scope.in_scope()",
-      "description": "B6 swap (research R12, swap point; lead 001-Q4; ledger 007-M6). Replace the scope function in `obligations.py` (marked `STUB(<this bead's id>)` by bhn-5yn) with spec 007's `scope.in_scope()` over its one service-class table (007 FR-032, FR-033). An unknown class keeps every obligation in scope. An out-of-scope obligation becomes an information finding that names the rule and the class, and its result isn't rewritten (FR-020).\n\nProducer: spec 007's B1 (epic bhn-otl0). Related, not blocked on it. When spec 007's tasks step files its B1 task, add `bd dep add <this> <that task>`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`test_obligations.py` passes: a `fit_assembly` design with unknown strength shows an information finding naming the rule and the class at analysis and design freeze and blocks no gate, while a production design with the same gap blocks (US4 scenario 2; IR-048); an unknown service class keeps every obligation in scope; `git grep 'STUB(<this bead id>)'` returns nothing.",
+      "description": "B6 swap (research R12, swap point; lead 001-Q4; ledger 007-M6). Replace the scope function in `obligations.py` (marked `STUB(<this bead's id>)` by bhn-5yn) with spec 007's `scope.in_scope()` over its one service-class table (007 FR-032, FR-033). An unknown class keeps every obligation in scope. An out-of-scope obligation becomes an information finding that names the rule and the class, and its result isn't rewritten (FR-020).\n\nProducer: spec 007's B1, bead bhn-vmhn (007 FR-032, FR-033), which already links here through a related link, never a blocks edge.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`test_obligations.py` passes on bhn-vmhn's `scope.in_scope()`: `test_fit_assembly_out_of_scope` shows a `fit_assembly` design with unknown strength giving an information finding that names the rule and the class at analysis and design freeze and blocking no gate, while a production design with the same gap blocks (US4 scenario 2; IR-048); an unknown service class keeps every obligation in scope; `git grep 'STUB(<this bead id>)'` returns nothing.",
       "parent_id": "bhn-mol-g7o",
       "spec_id": "001-flow-engine-gate-policy",
       "labels": [
-        "spec-001",
         "b6",
+        "spec-001",
         "stub"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "2",
-        "external_dependency": "spec 007 (bhn-otl0): service-class table and scope.in_scope(), B1 (FR-032, FR-033)"
+        "external_dependency": "spec 007 (bhn-otl0): service-class table and scope.in_scope(), bead bhn-vmhn (B1; FR-032, FR-033)",
+        "execution_agent_type": "worker"
       }
     },
     {
       "key": "T018",
       "type": "task",
       "priority": 2,
-      "title": "The release gate's approval step and the release stage check",
-      "description": "B8, with B5 (critique C1; checklist security CHK009). The `release` gate sits on no edge (research R8). Define its approval as a `flow.transition` step that records the release gate's human decision without moving the stage. The `release` stage check reads that decision: without it, the check refuses with the release gate's transition call, `needs_user` true, as the first next action. `auto` never applies to it (FR-027). The packaging tool stays in its later spec.\n\nTests: `test_stage_check.py` and `test_transition.py`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "On a synthetic record at `release` with no release approval, a `release` class ask is refused, and its first next action is the release gate's `flow.transition` call with `needs_user` true; a transition with a valid user approval records the release gate decision and leaves the stage at `release`; the same ask is then allowed; a policy or override `auto` on release is never applied.",
+      "title": "The release gate's approval step",
+      "description": "B5 (FR-057; critique C1; checklist security CHK009). The `release` gate sits on no edge (research R8). In `transition.py`, add its approval as a `flow.transition` step at stage `release`. With a valid user approval it records the release gate's human decision through the `DecisionWriter` and leaves the stage at `release`. Without one it is refused with the release gate's transition call, `needs_user` true, as the first next action. `auto` never applies to it, whatever the policy or the test-only override says (FR-027). The `release` stage check that reads this decision is bhn-ixp, which waits on this task. The packaging tool stays with its own spec.\n\nTests: `packages/benchhand-core/tests/flow/test_transition.py`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`test_transition.py` passes: at stage `release`, a transition with a valid user approval for the release gate records one release gate decision and leaves the stage at `release`; without an approval it is refused, and its first next action is the release gate's `flow.transition` call with `needs_user` true; an empty, blank or declined answer records nothing; a policy or override `auto` on release is never applied; asked before stage `release`, the step is refused naming the next valid call.",
+      "notes": "analyze (2026-11-28): FR-057 defines the step. The stage-check half moved to bhn-ixp, which now waits on this task (task review T6).",
       "parent_id": "bhn-mol-g7o",
       "spec_id": "001-flow-engine-gate-policy",
       "labels": [
-        "spec-001",
         "b8",
-        "needs-analyze"
+        "spec-001"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
-        "phase": "2"
-      },
-      "notes": "needs-analyze: the spec names no step that approves the release gate. Analyze defines it as critique C1 proposes; this task follows that fix."
+        "phase": "2",
+        "execution_agent_type": "worker"
+      }
     },
     {
       "key": "T019",
       "type": "task",
       "priority": 3,
       "title": "Swap: the selection-digest hook for spec 22's refresh service",
-      "description": "B10 swap (FR-051; plan M9; lead 001-Q6). Replace the selection-digest hook in the end-to-end flow (marked `STUB(<this bead's id>)` by bhn-lnu) with spec 22's refresh service, delivered as its early feature. IR-083's acceptance (SC-011) completes here.\n\nProducer: spec 22 (bhn-h0b4). Related, not blocked on it. When spec 22's tasks step files the refresh task, add `bd dep add <this> <that task>`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`test_end_to_end.py` refreshes the selection digest through spec 22's service at each stage advance, and the IR-083 acceptance test passes (SC-011); `git grep 'STUB(<this bead id>)'` returns nothing.",
+      "description": "B10 swap (FR-051; plan M9; lead 001-Q6). Replace the selection-digest hook in the end-to-end flow (marked `STUB(<this bead's id>)` by bhn-lnu) with spec 22's refresh service, delivered as its early feature. IR-083's acceptance (SC-011) completes here.\n\nProducer: spec 22's early refresh feature (epic bhn-h0b4), not yet filed. This bead keeps a note, not an edge. When the refresh task exists, link it with `related` and an `external_dependency` entry naming its spec, task and FR, never a blocks edge.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`test_end_to_end.py::test_selection_digest_refreshed` shows the record's selection digest changed by spec 22's refresh service at each stage advance; the IR-083 acceptance test passes (SC-011); `git grep 'STUB(<this bead id>)'` returns nothing.",
       "parent_id": "bhn-mol-g7o",
       "spec_id": "001-flow-engine-gate-policy",
       "labels": [
-        "spec-001",
         "b10",
+        "spec-001",
         "stub"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "2",
-        "external_dependency": "spec 22 (bhn-h0b4): selection-digest refresh, early feature"
+        "external_dependency": "spec 22 (bhn-h0b4): selection-digest refresh, early feature",
+        "execution_agent_type": "worker"
       }
     },
     {
@@ -383,18 +379,18 @@
       "type": "task",
       "priority": 2,
       "title": "Spec 001 Phase 2 review gate: the engine run against a copy of a real record",
-      "description": "The Phase 2 review gate (AGENTS.md, review gate; quickstart.md scenario 11). Copy a real project record into a scratch folder (`mktemp -d`), never into the repository, and run the built engine on it: load the shipped flow, read the effective policy, ask the stage check about `seal`, `freeze` and `release` at the record's stage, and derive the next actions from its gate state. Run `just check`.\n\nWrite `docs/phases/phase-2-flow-engine.md` (named after `phase-2-assembly-kinds.md`) with the commands, their results, the measured flow load and transition times against the plan's estimates (1 s, 100 ms), the SC results, the register entries closed and those waiting on a swap (IR-048, IR-083), and the open `stub` beads of this spec, never the record's content (constitution X). Then stop for the owner's review.\n\nDelivery: an accepted result at the owner's review gate.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`docs/phases/phase-2-flow-engine.md` lists the commands run on a scratch copy of a real record, their exit codes, the measured load and transition times, the SC results and the open stub beads, and holds no record content; the run raises no exception, every refusal carries a reason and a next action, and the copy's record files are byte-identical when no transition was asked for; `just check` exits 0.",
+      "description": "The Phase 2 review gate (AGENTS.md, review gate; quickstart.md scenario 11). It waits on every Phase 2 task of this spec, the swaps included (lead ruling: one gate per phase). The only swap deferred past Phase 2 is the Phase 4 swap bhn-e3aj.\n\nAdd the dev tool `tools/flow_run/`, not packaged, like spec 011's `tools/chain_run/`: it loads the shipped flow from the installed packages on spec 002's adapter, runs the engine on a record copy, and writes its results to a temp folder. Copy a real project record into a scratch folder (`mktemp -d`), never into the repository, and run `uv run python -m flow_run --record-copy <copy>`: load the shipped flow, read the effective policy, ask the stage check about `seal`, `freeze` and `release` at the record's stage, and derive the next actions from its gate state. Run `just check`.\n\nWrite `docs/phases/phase-2-flow-engine.md` (named after `phase-2-assembly-kinds.md`) with the commands, their results, the measured flow load and transition times against the plan's estimates (1 s, 100 ms), the SC results, the register entries closed (IR-001, IR-048, IR-061, IR-083), and the open `stub` beads of this spec, never the record's content (constitution X). Then stop for the owner's review.\n\nDelivery: an accepted result at the owner's review gate.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`docs/phases/phase-2-flow-engine.md` lists the commands run on a scratch copy of a real record, `uv run python -m flow_run --record-copy <copy>` among them, their exit codes, the measured load and transition times, the SC results and the open stub beads (only bhn-e3aj), and holds no record content; the run uses spec 002's adapter, raises no exception, every refusal carries a reason and a next action, and the copy's record files are byte-identical when no transition was asked for; `just check` exits 0.",
       "parent_id": "bhn-mol-g7o",
       "spec_id": "001-flow-engine-gate-policy",
       "labels": [
-        "spec-001",
         "b10",
-        "review-gate"
+        "review-gate",
+        "spec-001"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
-        "phase": "2"
+        "phase": "2",
+        "execution_agent_type": "worker"
       }
     },
     {
@@ -402,61 +398,60 @@
       "type": "task",
       "priority": 2,
       "title": "Contracts: flow/transition and policy/effective, with the flow tools' descriptors",
-      "description": "B11, Phase 3 (plan.md, Contracts 4 and 5; data-model.md, Transition tool contracts, Policy tool contracts and Descriptors; FR-052, FR-053). Add, provisional 0.1.0:\n- `contracts/flow/transition.tsp`: `TransitionInput is Flow.Flow.TransitionRequest` (spec 16, AP-9); data-model.md `TransitionPayload.stage_before`, `TransitionPayload.stage`, `TransitionPayload.gates`, `TransitionPayload.decisions_written`; `GateState.gate`, `GateState.state`, `GateState.version`;\n- `contracts/policy/effective.tsp`: `PolicyGetInput is Tool.Descriptor.NoArguments`; data-model.md `EffectivePolicy.gates`, `EffectivePolicy.gates.<id>.source`, `EffectivePolicy.default`, `EffectivePolicy.rigor`; `PolicyChangeRequest` (exactly one change; `PolicyChangeRequest.decision`, `PolicyChangeRequest.quote`); `PolicyChangePayload.policy`, `PolicyChangePayload.decision`;\n- the descriptor `const`s with the values of FR-052 for `flow.transition`, `policy.get` and `policy.set`, the tool name of the admin operation that `benchhand policy set` runs (lead 001-Q3).\n\n`flow.guide` and its contracts are spec 008's (lead 001-Q2), so this spec writes none. Each contract goes to 1.0.0 when spec 24 registers the tools.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`just contracts` compiles `flow/transition` and `policy/effective` and `just contracts-drift` is clean; the `flow.transition`, `policy.get` and `policy.set` descriptors pass spec 011's descriptor check with the FR-052 values, `policy.set` with access `admin` (SC-010); no `flow.guide` contract is in this spec's files; contract tests validate an example of each payload and refuse a `PolicyChangeRequest` with two changes or a non-`ask` mode without its decision; `docs/contract/versioning.md` lists both at 0.1.0 provisional.",
+      "description": "B11, Phase 3 (plan.md, Contracts 4 and 5; data-model.md, Transition tool contracts, Policy tool contracts and Descriptors; FR-052, FR-053). Add, provisional 0.1.0:\n- `contracts/flow/transition.tsp`: `TransitionInput is Flow.Flow.TransitionRequest` (spec 16, AP-9); data-model.md `TransitionPayload.stage_before`, `TransitionPayload.stage`, `TransitionPayload.gates`, `TransitionPayload.decisions_written`; `GateState.gate`, `GateState.state`, `GateState.version`, the gate entry model that spec 008's `GuidePayload.open_gates` references (008 bead bhn-c1dt);\n- `contracts/policy/effective.tsp`: `PolicyGetInput is Tool.Descriptor.NoArguments`; data-model.md `EffectivePolicy.gates`, `EffectivePolicy.gates.<id>.source`, `EffectivePolicy.default`, `EffectivePolicy.rigor`; `PolicyChangeRequest` (exactly one change; `PolicyChangeRequest.decision`, `PolicyChangeRequest.quote`); `PolicyChangePayload.policy`, `PolicyChangePayload.decision`;\n- the descriptor `const`s with the values of FR-052 for `flow.transition`, `policy.get` and `policy.set`, the tool name of the admin operation that `benchhand policy set` runs (lead 001-Q3).\n\n`flow.guide` and its contracts are spec 008's (lead 001-Q2), so this spec writes none. Each contract goes to 1.0.0 when spec 24 registers the tools.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`just contracts` compiles `flow/transition` and `policy/effective` and `just contracts-drift` is clean; the `flow.transition`, `policy.get` and `policy.set` descriptors pass spec 011's descriptor check with the FR-052 values, `policy.set` with access `admin` (SC-010); no `flow.guide` contract is in this spec's files; contract tests validate an example of each payload and refuse a `PolicyChangeRequest` with two changes or a non-`ask` mode without its decision; `docs/contract/versioning.md` lists both at 0.1.0 provisional; `GateState` has its own `$id`, so spec 008's guide payload can reference it.",
+      "notes": "analyze (2026-11-28): FR-052 and FR-053 drop `flow.guide` and name the admin tool `policy.set` (lead 001-Q2, 001-Q3).",
       "parent_id": "bhn-mol-g7o",
       "spec_id": "001-flow-engine-gate-policy",
       "labels": [
-        "spec-001",
         "b11",
         "contract",
-        "needs-analyze"
+        "spec-001"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "3",
-        "external_dependency": "spec 011 (bhn-pbxi): tool/descriptor contract (bhn-py0d); spec 16 (bhn-px53): TransitionRequest AP-9 (bhn-e8i)"
-      },
-      "notes": "needs-analyze: FR-052 and FR-053 still declare `flow.guide` and spell the admin column `benchhand policy set`. Analyze drops `flow.guide` and names the tool `policy.set` (lead 001-Q2, 001-Q3; checklist api CHK002)."
+        "external_dependency": "spec 011 (bhn-pbxi): tool/descriptor contract (bhn-py0d); spec 16 (bhn-px53): TransitionRequest AP-9 (bhn-e8i); spec 008 (bhn-rfso): consumer bhn-c1dt, the guide payload's open gates",
+        "execution_agent_type": "worker"
+      }
     },
     {
       "key": "T022",
       "type": "task",
       "priority": 2,
       "title": "Bind flow.transition's body through spec 011's chain",
-      "description": "B11, Phase 3 (critique C3 and C8; FR-037, FR-054, FR-055; checklist api CHK005, CHK009). Bind the transition service as the `flow.transition` body, independent of MCP registration (spec 24) and the CLI (spec 009):\n- the result goes through spec 008's envelope builder (FR-037);\n- the body reports every record file it read; each policy contribution is stamped under `providers`, with the provider's name and version and the sha256 of its contribution files (plan M10, ledger 001-M10);\n- a refusal is an envelope, never a raised error;\n- no validation, audit, provenance, cache or telemetry of its own, and no engine decision reads the audit (FR-055).\n\nTests: `packages/benchhand-core/tests/api/test_flow_tools.py`, through spec 011's chain.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`test_flow_tools.py` passes through spec 011's chain: a refused transition returns an envelope with status `refused`, a reason and a next action, and no exception escapes; the provenance stamp lists every record file the call read and each contribution under `providers` with its name, version and sha256; the envelope comes from spec 008's builder; the same transition with the audit file absent gives the same decision and stage; the test registers no MCP tool.",
+      "description": "B11, Phase 3 (critique C3 and C8; FR-037, FR-054, FR-055; checklist api CHK005, CHK009). Bind the transition service as the `flow.transition` body, independent of MCP registration (spec 24) and the CLI (spec 009):\n- the result goes through spec 008's envelope builder (FR-037);\n- the body reports every record file it read; each policy contribution is stamped under `providers`, with the provider's name and version and the sha256 of its contribution files (plan M10, ledger 001-M10);\n- a refusal is an envelope, never a raised error;\n- no validation, audit, provenance, cache or telemetry of its own, and no engine decision reads the audit (FR-055);\n- it takes spec 16's `TransitionRequest` and decision writer, after the swaps bhn-bnny and bhn-6en6;\n- spec 011's job `ResultFinaliser` (011 FR-062) doesn't apply: the tool is `sync`.\n\nTests: `packages/benchhand-core/tests/api/test_flow_tools.py`, through spec 011's chain.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`test_flow_tools.py` passes through spec 011's chain: `test_transition_refusal_is_envelope`: a refused transition returns an envelope with status `refused`, a reason and a next action, and no exception escapes; `test_transition_arguments_over_budget`: arguments over spec 011's 1 MiB or 64-level bound are refused with `chain.validation.arguments_too_large` before the body runs (011 FR-069); `test_transition_outbound`: a success and a refusal each pass outbound validation and the commit, and each gets one audit entry and a provenance stamp; the stamp lists every record and policy file the call read as inputs, and each contribution under `providers` with its name, version and sha256 (FR-054); the envelope comes from spec 008's builder; `test_transition_without_audit`: the same transition with the audit file absent gives the same decision and stage (FR-055); the request is spec 16's `TransitionRequest`; the test registers no MCP tool.",
+      "notes": "analyze (2026-11-28): FR-054 reports contributions as providers (ledger 001-M10).\nneeds-011: the argument bound (011 FR-069, `chain.validation.arguments_too_large`) and the audit entry (011 FR-043) follow 011's current FRs. Spec 011's second fix pass may change them; the lead reconciles.",
       "parent_id": "bhn-mol-g7o",
       "spec_id": "001-flow-engine-gate-policy",
       "labels": [
-        "spec-001",
         "b11",
-        "needs-analyze"
+        "spec-001"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "3",
-        "external_dependency": "spec 011 (bhn-pbxi): chain core (bhn-wksz), provenance step (bhn-r4e5); spec 008 (bhn-rfso): envelope builder FR-034"
-      },
-      "notes": "needs-analyze: FR-054 still says contribution files are inputs. Analyze rewords it to `providers` (plan M10, ledger 001-M10)."
+        "external_dependency": "spec 011 (bhn-pbxi): chain core (bhn-wksz), provenance step (bhn-r4e5); spec 008 (bhn-rfso): envelope builder FR-034",
+        "execution_agent_type": "worker"
+      }
     },
     {
       "key": "T023",
       "type": "task",
       "priority": 2,
       "title": "Bind policy.get and policy.set through spec 011's chain, policy.set admin only",
-      "description": "B11, Phase 3 (FR-030, FR-050; critique C3). Bind the policy service as the bodies of `policy.get` and `policy.set`. `policy.set` has access `admin`, so the runtime registry offers it on the `cli` surface only, never `mcp` or `debug` (spec 011, ledger 009-M7). Spec 009 builds `benchhand policy get` and `benchhand policy set` over these (009 FR-040 to FR-042), and spec 24 registers the MCP tools; both are downstream.\n\nTests: `packages/benchhand-core/tests/api/test_flow_tools.py`, through spec 011's chain.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`test_flow_tools.py` passes: `policy.get` returns every gate's effective mode with its source and the rigor; `policy.set` on the `cli` surface writes the policy and one decision and returns both; the `mcp` and `debug` registry lookups don't offer `policy.set`, and no tool they offer writes `hw/policy.yaml` (SC-010); `policy.set` refuses `auto` on `design_freeze` and `release` with an envelope.",
+      "description": "B11, Phase 3 (FR-030, FR-050; critique C3). Bind the policy service as the bodies of `policy.get` and `policy.set`. `policy.set` has access `admin`, so the runtime registry offers it on the `cli` surface only, never `mcp` or `debug` (spec 011, ledger 009-M7). Spec 009 builds `benchhand policy get` and `benchhand policy set` over these (009 FR-040 to FR-042; bead bhn-xooa, which asserts that `benchhand policy get` runs the `policy.get` descriptor), and spec 24 registers the MCP tools; both are downstream. Both tools take spec 16's decision writer, after the swap bhn-6en6. Spec 011's job `ResultFinaliser` doesn't apply: both are `sync`.\n\nTests: `packages/benchhand-core/tests/api/test_flow_tools.py`, through spec 011's chain.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`test_flow_tools.py` passes through spec 011's chain: `test_policy_get`: `policy.get` returns every gate's effective mode with its source and the rigor, and leaves every record file byte-identical; `test_policy_set_cli`: `policy.set` on the `cli` surface writes the policy and one decision and returns both; `test_policy_set_not_on_mcp`: the `mcp` and `debug` registry lookups don't offer `policy.set`, and no tool they offer writes `hw/policy.yaml` (SC-010); `test_policy_set_refuses_key_gate_auto`: `auto` on `design_freeze` and `release` is refused with an envelope; `test_policy_outbound`: each call, refusals included, passes outbound validation and the commit and gets one audit entry and a provenance stamp that lists the policy file as an input; `test_policy_without_audit`: with the audit file absent, `policy.get` and `policy.set` give the same results.",
+      "notes": "needs-011: the audit entry and the outbound commit follow 011 FR-043 and FR-063 as they stand; the lead reconciles any change from 011's second fix pass.",
       "parent_id": "bhn-mol-g7o",
       "spec_id": "001-flow-engine-gate-policy",
       "labels": [
-        "spec-001",
-        "b11"
+        "b11",
+        "spec-001"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "3",
-        "external_dependency": "spec 011 (bhn-pbxi): runtime registry surfaces (bhn-hrzx); spec 009 (bhn-3muc) consumes it"
+        "external_dependency": "spec 011 (bhn-pbxi): runtime registry surfaces (bhn-hrzx); spec 009 (bhn-3muc): consumer bhn-xooa, which asserts the `benchhand policy get` route",
+        "execution_agent_type": "worker"
       }
     },
     {
@@ -465,17 +460,17 @@
       "priority": 2,
       "title": "Catalogue entries for flow.transition, policy.get and policy.set",
       "description": "B11, Phase 3 (FR-050, FR-056). In the capability catalogue: `flow.transition` and `policy.get` have class `none`; `policy.set` has access `admin` and no MCP entry; `requests-transition` and `records-policy-change` are gone from these tools (spec 011's vocabulary change is bhn-9rf); the `flow.guide` entry names spec 008 as its owner.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "The catalogue lists `flow.transition` and `policy.get` with class `none`, and `policy.set` with access `admin` and no MCP entry; no flow tool carries `requests-transition` or `records-policy-change`; `just capabilities` passes.",
+      "acceptance_criteria": "The catalogue lists `flow.transition`, `policy.get` and `policy.set` with class `none`, and `policy.set` with access `admin` and no MCP entry (FR-050, FR-056); no flow tool carries `requests-transition` or `records-policy-change`; `just capabilities` passes.",
       "parent_id": "bhn-mol-g7o",
       "spec_id": "001-flow-engine-gate-policy",
       "labels": [
-        "spec-001",
-        "b11"
+        "b11",
+        "spec-001"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "3",
-        "external_dependency": "spec 011 (bhn-pbxi): catalogue vocabulary bhn-9rf"
+        "external_dependency": "spec 011 (bhn-pbxi): catalogue vocabulary bhn-9rf",
+        "execution_agent_type": "worker"
       }
     },
     {
@@ -483,22 +478,121 @@
       "type": "task",
       "priority": 2,
       "title": "Spec 001 Phase 3 review gate: the flow tools through the chain on a copy of a real record",
-      "description": "The Phase 3 review gate (AGENTS.md, review gate; quickstart.md scenario 12). On a scratch copy of a real record, call `flow.transition`, `policy.get` and `policy.set` through spec 011's chain, and run `just capabilities` and `just check`. Write `docs/phases/phase-3-flow-tools.md` with the commands, their results and the open `stub` beads, never the record's content. Then stop for the owner's review.\n\nDelivery: an accepted result at the owner's review gate.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`docs/phases/phase-3-flow-tools.md` lists the commands run on a scratch copy of a real record, their exit codes and the open stub beads, and holds no record content; every envelope validates; `policy.set` is reachable only on the `cli` surface; `just check` exits 0.",
+      "description": "The Phase 3 review gate (AGENTS.md, review gate; quickstart.md scenario 12). It waits on every Phase 2 and Phase 3 task of this spec, the swaps included, through the Phase 2 gate bhn-ur0w and the Phase 3 tasks (lead ruling: one gate per phase). The Phase 4 swap bhn-e3aj stays open for the Phase 4 gate bhn-atn9.\n\nOn a scratch copy (`mktemp -d`) of a real record, run `uv run python -m flow_run --record-copy <copy> --through-chain`, which calls `flow.transition`, `policy.get` and `policy.set` through spec 011's chain with the bound bodies, and run `just capabilities` and `just check`. Write `docs/phases/phase-3-flow-tools.md` with the commands, their results and the open `stub` beads, never the record's content. Then stop for the owner's review.\n\nDelivery: an accepted result at the owner's review gate.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`docs/phases/phase-3-flow-tools.md` lists the commands run on a scratch copy of a real record, `uv run python -m flow_run --record-copy <copy> --through-chain` among them, their exit codes and the open stub beads (only bhn-e3aj), and holds no record content; the run validates every envelope it prints against the `envelope/envelope` schema and exits 0; `policy.set` is reachable only on the `cli` surface; `just check` exits 0.",
       "parent_id": "bhn-mol-g7o",
       "spec_id": "001-flow-engine-gate-policy",
       "labels": [
-        "spec-001",
         "b11",
-        "review-gate"
+        "review-gate",
+        "spec-001"
       ],
       "metadata": {
+        "phase": "3",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T026",
+      "type": "task",
+      "priority": 1,
+      "title": "Write-boundary consumers: failure, retry and overlapping calls through policy, transition and freeze",
+      "description": "B4 integration (FR-061, SC-012; security review S1; task review T4). The shared writer and the boundary are bhn-sbmn. This task proves that every consumer uses them: the policy service's `set()` (bhn-et3), the transition service (bhn-fcc) and the freeze (bhn-u6w).\n\n- Failure: inject a failure after the decision write and before its effect on each path. A fresh read then shows the decision and no effect in force: the old modes stand, the stage hasn't moved, `flow.frozen` is unset. Retrying the same call writes the effect and no second decision.\n- Overlap: the CLI's `benchhand policy set` and an agent's `flow.transition` are run on one project as two processes, through the services, since Phase 2 has no surface. Exactly one commits. The other is refused with `flow.write.conflict`, and its files are byte-identical to before.\n\nTests: `packages/benchhand-core/tests/flow/test_write_boundary.py`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`test_write_boundary.py` passes: `test_policy_set_failure_then_retry`, `test_transition_failure_then_retry` and `test_freeze_failure_then_retry` each inject a failure after the decision write, show on a fresh read the decision with no effect in force, and on retry the effect with exactly one decision; `test_overlapping_policy_set_and_transition` runs both in two processes on one project and gets one commit and one `flow.write.conflict` refusal that leaves its files byte-identical (SC-012); ruff and `just typecheck` pass.",
+      "parent_id": "bhn-mol-g7o",
+      "spec_id": "001-flow-engine-gate-policy",
+      "labels": [
+        "b4",
+        "spec-001"
+      ],
+      "metadata": {
+        "phase": "2",
         "execution_agent_type": "worker",
-        "phase": "3"
+        "execution_reasoning_effort": "high"
+      }
+    },
+    {
+      "key": "T027",
+      "type": "task",
+      "priority": 1,
+      "title": "Transition integration: the public transition over next actions, obligations and the merge",
+      "description": "B10 integration (task review T3; FR-010, FR-019 to FR-021, FR-035, FR-036, FR-038 to FR-040). The transition core (bhn-fcc) runs the step functions. This task wires the finished producers into the public `transition()`: next actions (bhn-pfx), gate obligations (bhn-5yn), the rule-list merge (bhn-crd), the staged and key-gates steps (bhn-glzn, bhn-ice), VOIDs (bhn-bq8) and the release step (bhn-9fbb). The existing edges stay as they are, so no cycle forms.\n\nTests: `packages/benchhand-core/tests/flow/test_transition_integration.py`, on synthetic records.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`test_transition_integration.py` passes: a transition refused past a missing step returns, from the public `transition()`, that step's `flow.transition` call as its first next action, with the record's `to` and `version` and `needs_user` true exactly when it needs an approval; an assessed obligation that fails turns an otherwise passing gate step into a refusal that names it, and an approved waiver bound to its bundle lets the step pass; a contributed requirement that fails refuses a step the flow's own requirements allow; after an automatic VOID the first next action is the reopened gate's first step; each next action validates as `EnvelopeNextAction`.",
+      "parent_id": "bhn-mol-g7o",
+      "spec_id": "001-flow-engine-gate-policy",
+      "labels": [
+        "b10",
+        "spec-001"
+      ],
+      "metadata": {
+        "phase": "2",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T028",
+      "type": "task",
+      "priority": 2,
+      "title": "Profile findings at their stage: the activation reads spec 005's profile check",
+      "description": "B5 (FR-059; ledger 005-M10). `activation.py` fills `RecordFacts.profile.findings` with the open findings of spec 005's profile check, and the shipped flow (bhn-cqv) blocks the `specify` to `concept` edge and every later gate on them. Nothing earlier is blocked. IR-166 stays with spec 008's guide.\n\nProducer: spec 005's profile check, bead bhn-lmoa (005 FR-008, B9), through a related link with an `external_dependency` note, never a blocks edge. Don't start before it lands; check with `bd show bhn-lmoa`.\n\nTests: `packages/benchhand-core/tests/flow/test_transition.py`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`test_transition.py::test_profile_findings_block_from_specify` passes: with one open profile finding, the `specify` to `concept` edge and the `variant` gate are refused naming the finding, while the `ground` to `intent` edge and the `intent` gate are not; with none, they pass; `RecordFacts.profile.findings` comes from spec 005's profile check, not a test double.",
+      "parent_id": "bhn-mol-g7o",
+      "spec_id": "001-flow-engine-gate-policy",
+      "labels": [
+        "b5",
+        "spec-001"
+      ],
+      "metadata": {
+        "phase": "2",
+        "external_dependency": "spec 005: profile check bhn-lmoa (005 FR-008, B9)",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T029",
+      "type": "task",
+      "priority": 3,
+      "title": "Swap: FactReader's empty default for the producers of the late facts",
+      "description": "B5 swap, Phase 4 (FR-060; critique C7; research R2). `facts.py`'s `FactReader` default gives no concept handoff, light review or critique, marked `STUB(<this bead's id>)` by bhn-bmzl, so every shipped requirement that reads one fails. Swap each method to its producer when it lands:\n- `light_reviews(version)`: check orchestration's light reviews (Phase 4);\n- `critique()`: the critique verdicts and their finding dispositions;\n- `concept_handoff()`: the concept handoff check of IR-172's owning spec.\n\nProducers: not yet filed. This bead keeps a note, not an edge. When each producer task exists, link it with `related` and an `external_dependency` entry naming its spec, task and FR, never a blocks edge.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`test_facts.py::test_reader_uses_producers` shows each `FactReader` method returning its producer's model for a record that holds it; `test_end_to_end.py` passes with each late fact read from its producer, with no synthetic part; `git grep 'STUB(<this bead id>)'` returns nothing.",
+      "parent_id": "bhn-mol-g7o",
+      "spec_id": "001-flow-engine-gate-policy",
+      "labels": [
+        "b5",
+        "spec-001",
+        "stub"
+      ],
+      "metadata": {
+        "phase": "4",
+        "external_dependency": "producers not yet filed: check orchestration (light reviews, Phase 4), the critique verdicts, IR-172's concept handoff",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T030",
+      "type": "task",
+      "priority": 3,
+      "title": "Spec 001 Phase 4 review gate: the late facts from their producers on a copy of a real record",
+      "description": "The Phase 4 review gate and this spec's final gate (AGENTS.md, review gate; lead ruling: one gate per phase). It waits on every task of the spec, the swaps included. On a scratch copy (`mktemp -d`) of a real record, run `uv run python -m flow_run --record-copy <copy> --facts producers`, which loads the shipped flow on spec 002's adapter and reads the late facts through their producers, and run `just check`. Write `docs/phases/phase-4-flow-facts.md` with the commands, their results and any open `stub` beads, never the record's content. Then stop for the owner's review.\n\nDelivery: an accepted result at the owner's review gate.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`docs/phases/phase-4-flow-facts.md` lists the commands run on a scratch copy of a real record, `uv run python -m flow_run --record-copy <copy> --facts producers` among them, and their exit codes, names no open stub bead of this spec, and holds no record content; the run raises no exception and every refusal carries a reason and a next action; `just check` exits 0.",
+      "parent_id": "bhn-mol-g7o",
+      "spec_id": "001-flow-engine-gate-policy",
+      "labels": [
+        "review-gate",
+        "spec-001"
+      ],
+      "metadata": {
+        "phase": "4",
+        "execution_agent_type": "worker"
       }
     }
   ],
   "edges": [
+    {
+      "type": "related",
+      "from_key": "T001",
+      "to_id": "bhn-r94l"
+    },
     {
       "type": "blocks",
       "from_key": "T004",
@@ -515,9 +609,9 @@
       "to_id": "bhn-5xx"
     },
     {
-      "type": "blocks",
-      "from_key": "T008",
-      "to_id": "bhn-5xx"
+      "type": "related",
+      "from_key": "T006",
+      "to_id": "bhn-rfso"
     },
     {
       "type": "blocks",
@@ -535,6 +629,11 @@
       "to_id": "bhn-crd"
     },
     {
+      "type": "blocks",
+      "from_key": "T007",
+      "to_id": "bhn-lnu"
+    },
+    {
       "type": "related",
       "from_key": "T007",
       "to_id": "bhn-2f3"
@@ -546,8 +645,18 @@
     },
     {
       "type": "related",
+      "from_key": "T007",
+      "to_id": "bhn-jyf5"
+    },
+    {
+      "type": "blocks",
       "from_key": "T008",
-      "to_id": "bhn-rfso"
+      "to_key": "T006"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T008",
+      "to_id": "bhn-5xx"
     },
     {
       "type": "related",
@@ -556,18 +665,13 @@
     },
     {
       "type": "related",
-      "from_key": "T006",
+      "from_key": "T008",
+      "to_id": "bhn-hzwe"
+    },
+    {
+      "type": "related",
+      "from_key": "T008",
       "to_id": "bhn-rfso"
-    },
-    {
-      "type": "blocks",
-      "from_id": "bhn-cqv",
-      "to_key": "T001"
-    },
-    {
-      "type": "blocks",
-      "from_id": "bhn-cqv",
-      "to_key": "T002"
     },
     {
       "type": "blocks",
@@ -577,27 +681,22 @@
     {
       "type": "related",
       "from_key": "T009",
-      "to_id": "bhn-rfso"
-    },
-    {
-      "type": "blocks",
-      "from_id": "bhn-et3",
-      "to_key": "T003"
-    },
-    {
-      "type": "blocks",
-      "from_id": "bhn-et3",
-      "to_key": "T010"
+      "to_id": "bhn-635k"
     },
     {
       "type": "related",
-      "from_key": "T010",
-      "to_id": "bhn-zmoz"
+      "from_key": "T009",
+      "to_id": "bhn-rfso"
     },
     {
       "type": "related",
       "from_key": "T010",
       "to_id": "bhn-px53"
+    },
+    {
+      "type": "related",
+      "from_key": "T010",
+      "to_id": "bhn-zmoz"
     },
     {
       "type": "blocks",
@@ -641,28 +740,18 @@
     },
     {
       "type": "blocks",
-      "from_id": "bhn-fcc",
-      "to_key": "T013"
-    },
-    {
-      "type": "blocks",
-      "from_id": "bhn-fcc",
-      "to_key": "T010"
-    },
-    {
-      "type": "blocks",
       "from_key": "T014",
       "to_id": "bhn-fcc"
     },
     {
       "type": "blocks",
-      "from_id": "bhn-bq8",
+      "from_key": "T015",
       "to_key": "T014"
     },
     {
       "type": "blocks",
-      "from_id": "bhn-ice",
-      "to_key": "T014"
+      "from_key": "T015",
+      "to_id": "bhn-bq8"
     },
     {
       "type": "blocks",
@@ -672,17 +761,7 @@
     {
       "type": "blocks",
       "from_key": "T015",
-      "to_key": "T014"
-    },
-    {
-      "type": "blocks",
-      "from_key": "T015",
       "to_id": "bhn-ice"
-    },
-    {
-      "type": "blocks",
-      "from_key": "T015",
-      "to_id": "bhn-bq8"
     },
     {
       "type": "related",
@@ -712,12 +791,12 @@
     {
       "type": "related",
       "from_key": "T016",
-      "to_id": "bhn-zmoz"
+      "to_id": "bhn-4wby"
     },
     {
-      "type": "blocks",
-      "from_id": "bhn-crd",
-      "to_key": "T004"
+      "type": "related",
+      "from_key": "T016",
+      "to_id": "bhn-zmoz"
     },
     {
       "type": "blocks",
@@ -730,29 +809,14 @@
       "to_id": "bhn-otl0"
     },
     {
-      "type": "blocks",
-      "from_id": "bhn-pfx",
-      "to_key": "T014"
-    },
-    {
-      "type": "blocks",
-      "from_key": "T018",
-      "to_id": "bhn-ixp"
+      "type": "related",
+      "from_key": "T017",
+      "to_id": "bhn-vmhn"
     },
     {
       "type": "blocks",
       "from_key": "T018",
       "to_id": "bhn-fcc"
-    },
-    {
-      "type": "blocks",
-      "from_id": "bhn-u6w",
-      "to_key": "T010"
-    },
-    {
-      "type": "blocks",
-      "from_id": "bhn-lnu",
-      "to_key": "T014"
     },
     {
       "type": "blocks",
@@ -797,12 +861,32 @@
     {
       "type": "blocks",
       "from_key": "T020",
+      "to_key": "T007"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T020",
+      "to_key": "T008"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T020",
+      "to_key": "T009"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T020",
       "to_key": "T010"
     },
     {
       "type": "blocks",
       "from_key": "T020",
       "to_key": "T011"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T020",
+      "to_key": "T012"
     },
     {
       "type": "blocks",
@@ -817,7 +901,42 @@
     {
       "type": "blocks",
       "from_key": "T020",
+      "to_key": "T015"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T020",
+      "to_key": "T016"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T020",
+      "to_key": "T017"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T020",
       "to_key": "T018"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T020",
+      "to_key": "T019"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T020",
+      "to_key": "T026"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T020",
+      "to_key": "T027"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T020",
+      "to_key": "T028"
     },
     {
       "type": "blocks",
@@ -827,7 +946,22 @@
     {
       "type": "blocks",
       "from_key": "T020",
+      "to_id": "bhn-5yn"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T020",
+      "to_id": "bhn-bq8"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T020",
       "to_id": "bhn-cqv"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T020",
+      "to_id": "bhn-crd"
     },
     {
       "type": "blocks",
@@ -842,7 +976,7 @@
     {
       "type": "blocks",
       "from_key": "T020",
-      "to_id": "bhn-bq8"
+      "to_id": "bhn-g9x"
     },
     {
       "type": "blocks",
@@ -852,12 +986,12 @@
     {
       "type": "blocks",
       "from_key": "T020",
-      "to_id": "bhn-5yn"
+      "to_id": "bhn-ixp"
     },
     {
       "type": "blocks",
       "from_key": "T020",
-      "to_id": "bhn-crd"
+      "to_id": "bhn-lnu"
     },
     {
       "type": "blocks",
@@ -867,22 +1001,7 @@
     {
       "type": "blocks",
       "from_key": "T020",
-      "to_id": "bhn-ixp"
-    },
-    {
-      "type": "blocks",
-      "from_key": "T020",
       "to_id": "bhn-u6w"
-    },
-    {
-      "type": "blocks",
-      "from_key": "T020",
-      "to_id": "bhn-g9x"
-    },
-    {
-      "type": "blocks",
-      "from_key": "T020",
-      "to_id": "bhn-lnu"
     },
     {
       "type": "blocks",
@@ -892,7 +1011,7 @@
     {
       "type": "related",
       "from_key": "T021",
-      "to_id": "bhn-py0d"
+      "to_id": "bhn-c1dt"
     },
     {
       "type": "related",
@@ -900,24 +1019,24 @@
       "to_id": "bhn-e8i"
     },
     {
-      "type": "blocks",
-      "from_key": "T022",
-      "to_key": "T021"
-    },
-    {
-      "type": "blocks",
-      "from_key": "T023",
-      "to_key": "T021"
-    },
-    {
-      "type": "blocks",
-      "from_key": "T024",
-      "to_key": "T021"
-    },
-    {
       "type": "related",
+      "from_key": "T021",
+      "to_id": "bhn-py0d"
+    },
+    {
+      "type": "blocks",
       "from_key": "T022",
-      "to_id": "bhn-wksz"
+      "to_key": "T012"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T022",
+      "to_key": "T015"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T022",
+      "to_key": "T021"
     },
     {
       "type": "related",
@@ -931,8 +1050,18 @@
     },
     {
       "type": "related",
+      "from_key": "T022",
+      "to_id": "bhn-wksz"
+    },
+    {
+      "type": "blocks",
       "from_key": "T023",
-      "to_id": "bhn-hrzx"
+      "to_key": "T012"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T023",
+      "to_key": "T021"
     },
     {
       "type": "related",
@@ -941,8 +1070,28 @@
     },
     {
       "type": "related",
+      "from_key": "T023",
+      "to_id": "bhn-hrzx"
+    },
+    {
+      "type": "related",
+      "from_key": "T023",
+      "to_id": "bhn-xooa"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T024",
+      "to_key": "T021"
+    },
+    {
+      "type": "related",
       "from_key": "T024",
       "to_id": "bhn-9rf"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T025",
+      "to_key": "T020"
     },
     {
       "type": "blocks",
@@ -963,6 +1112,606 @@
       "type": "blocks",
       "from_key": "T025",
       "to_key": "T024"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T026",
+      "to_key": "T010"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T026",
+      "to_id": "bhn-et3"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T026",
+      "to_id": "bhn-fcc"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T026",
+      "to_id": "bhn-u6w"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T027",
+      "to_key": "T014"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T027",
+      "to_key": "T018"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T027",
+      "to_id": "bhn-5yn"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T027",
+      "to_id": "bhn-bq8"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T027",
+      "to_id": "bhn-crd"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T027",
+      "to_id": "bhn-fcc"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T027",
+      "to_id": "bhn-ice"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T027",
+      "to_id": "bhn-pfx"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T028",
+      "to_key": "T013"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T028",
+      "to_id": "bhn-cqv"
+    },
+    {
+      "type": "related",
+      "from_key": "T028",
+      "to_id": "bhn-lmoa"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T029",
+      "to_key": "T013"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T029",
+      "to_id": "bhn-lnu"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_key": "T001"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_key": "T002"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_key": "T003"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_key": "T004"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_key": "T005"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_key": "T006"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_key": "T007"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_key": "T008"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_key": "T009"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_key": "T010"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_key": "T011"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_key": "T012"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_key": "T013"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_key": "T014"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_key": "T015"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_key": "T016"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_key": "T017"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_key": "T018"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_key": "T019"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_key": "T020"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_key": "T021"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_key": "T022"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_key": "T023"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_key": "T024"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_key": "T025"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_key": "T026"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_key": "T027"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_key": "T028"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_key": "T029"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_id": "bhn-5xx"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_id": "bhn-5yn"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_id": "bhn-bq8"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_id": "bhn-cqv"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_id": "bhn-crd"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_id": "bhn-et3"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_id": "bhn-fcc"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_id": "bhn-g9x"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_id": "bhn-ice"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_id": "bhn-ixp"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_id": "bhn-lnu"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_id": "bhn-pfx"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_id": "bhn-u6w"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-5xx",
+      "to_key": "T001"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-5xx",
+      "to_key": "T002"
+    },
+    {
+      "type": "related",
+      "from_id": "bhn-5xx",
+      "to_id": "bhn-2f3"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-5yn",
+      "to_id": "bhn-fcc"
+    },
+    {
+      "type": "related",
+      "from_id": "bhn-5yn",
+      "to_id": "bhn-otl0"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-bq8",
+      "to_key": "T014"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-bq8",
+      "to_id": "bhn-fcc"
+    },
+    {
+      "type": "related",
+      "from_id": "bhn-bq8",
+      "to_id": "bhn-pu2"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-cqv",
+      "to_key": "T001"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-cqv",
+      "to_key": "T002"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-cqv",
+      "to_id": "bhn-5xx"
+    },
+    {
+      "type": "related",
+      "from_id": "bhn-cqv",
+      "to_id": "bhn-6dy"
+    },
+    {
+      "type": "related",
+      "from_id": "bhn-cqv",
+      "to_id": "bhn-rfso"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-crd",
+      "to_key": "T004"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-crd",
+      "to_id": "bhn-5xx"
+    },
+    {
+      "type": "related",
+      "from_id": "bhn-crd",
+      "to_id": "bhn-6dy"
+    },
+    {
+      "type": "related",
+      "from_id": "bhn-crd",
+      "to_id": "bhn-jyf5"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-et3",
+      "to_key": "T003"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-et3",
+      "to_key": "T010"
+    },
+    {
+      "type": "related",
+      "from_id": "bhn-et3",
+      "to_id": "bhn-pu2"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-fcc",
+      "to_key": "T010"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-fcc",
+      "to_key": "T013"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-fcc",
+      "to_id": "bhn-cqv"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-fcc",
+      "to_id": "bhn-et3"
+    },
+    {
+      "type": "related",
+      "from_id": "bhn-fcc",
+      "to_id": "bhn-9l9"
+    },
+    {
+      "type": "related",
+      "from_id": "bhn-fcc",
+      "to_id": "bhn-pu2"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-g9x",
+      "to_id": "bhn-bq8"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-g9x",
+      "to_id": "bhn-u6w"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-ice",
+      "to_key": "T014"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-ice",
+      "to_id": "bhn-et3"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-ixp",
+      "to_key": "T018"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-ixp",
+      "to_id": "bhn-cqv"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-ixp",
+      "to_id": "bhn-fcc"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-ixp",
+      "to_id": "bhn-pfx"
+    },
+    {
+      "type": "related",
+      "from_id": "bhn-ixp",
+      "to_id": "bhn-k3n1"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-lnu",
+      "to_key": "T014"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-lnu",
+      "to_key": "T027"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-lnu",
+      "to_key": "T028"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-lnu",
+      "to_id": "bhn-5yn"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-lnu",
+      "to_id": "bhn-bq8"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-lnu",
+      "to_id": "bhn-crd"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-lnu",
+      "to_id": "bhn-et3"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-lnu",
+      "to_id": "bhn-g9x"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-lnu",
+      "to_id": "bhn-ice"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-lnu",
+      "to_id": "bhn-ixp"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-lnu",
+      "to_id": "bhn-pfx"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-lnu",
+      "to_id": "bhn-u6w"
+    },
+    {
+      "type": "related",
+      "from_id": "bhn-lnu",
+      "to_id": "bhn-h0b4"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-pfx",
+      "to_key": "T014"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-pfx",
+      "to_id": "bhn-bq8"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-pfx",
+      "to_id": "bhn-fcc"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-u6w",
+      "to_key": "T010"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-u6w",
+      "to_id": "bhn-5yn"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-u6w",
+      "to_id": "bhn-fcc"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-u6w",
+      "to_id": "bhn-ixp"
+    },
+    {
+      "type": "related",
+      "from_id": "bhn-u6w",
+      "to_id": "bhn-4wby"
+    },
+    {
+      "type": "related",
+      "from_id": "bhn-u6w",
+      "to_id": "bhn-csex"
+    },
+    {
+      "type": "related",
+      "from_id": "bhn-u6w",
+      "to_id": "bhn-h9md"
+    },
+    {
+      "type": "related",
+      "from_id": "bhn-u6w",
+      "to_id": "bhn-otl0"
+    },
+    {
+      "type": "related",
+      "from_id": "bhn-u6w",
+      "to_id": "bhn-psgd"
+    },
+    {
+      "type": "related",
+      "from_id": "bhn-u6w",
+      "to_id": "bhn-zmoz"
     }
   ]
 }

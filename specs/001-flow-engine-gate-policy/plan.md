@@ -27,11 +27,12 @@ it in this order:
 6. The end-to-end flow test, from `ground` to a frozen version with no hand edit.
 
 All of that is Phase 2, as services in `benchhand_core.flow`, with no MCP tool (spec assumption "Phases").
-Phase 3 declares the four flow tools as spec 011 descriptors and adds their contracts (B11).
+Phase 3 declares the three flow tools as spec 011 descriptors, adds their contracts and binds their bodies
+through spec 011's chain (B11). Phase 4 swaps in the producers of the late facts (FR-060).
 
 Two unwritten specs sit on the path: the approvals spec (list item 16) and the selection spec (list item 22).
-Both depend on this one, and this one needs a piece of each, so the plan stubs those pieces and names the swap
-points (M1, M9, Q1, Q6).
+Both depend on this one, and this one needs a piece of each. The lead settled both (001-Q1, 001-Q6): each
+delivers its piece as an early feature, and this plan stubs those pieces and names the swap points (M1, M9).
 
 ## Technical Context
 
@@ -47,6 +48,7 @@ points (M1, M9, Q1, Q6).
   already refuses a duplicate key with its line (`formats.py:43`).
 - Spec 002's CEL host adapter (`load`, `check`, `program`, `eval`, `identity`) on `cel-expr-python`, its rules
   bundles and its scope files. `cel-expr-python` is a dev dependency on `main` at `bb817137`, and spec 002 makes it a runtime one.
+  Spec 002 sets no CEL cost budget (002, Assumptions), so FR-063 bounds the activation lists instead.
 - The record service on `main`: `record.store` (read, write, `save_decision`), `record.evidence.assess`, the
   acceptance digest in `record.evidence.digest` and the fingerprints in `record.evidence.fingerprints`.
 - Spec 011's `StageCheck` protocol in `benchhand_core.middleware.policy` (its B4).
@@ -105,7 +107,7 @@ synchronous"). Both are estimates, measured in the tests and reported in the pha
 - A stage check that can't evaluate refuses, and so does a loader without a CEL host (constitution V).
 
 **Scale/Scope**: 13 stages, 8 gates and 12 edges in the shipped flow; four rule lists; a project holds tens of
-gate decisions. Four tools in Phase 3.
+gate decisions. Three tools in Phase 3.
 
 ## Constitution Check (before design)
 
@@ -150,10 +152,9 @@ There is no `contracts/` folder under the spec. Shapes have one source, `contrac
 contracts/
 ├── main.tsp                         # imports the new files
 ├── flow/
-│   ├── flow.tsp                     # changed (B1): stage_checks; FlowStage.outputs if Q5 is yes
+│   ├── flow.tsp                     # changed (B1): stage_checks and FlowStage.outputs
 │   ├── activation.tsp               # new (B1): Flow.Activation, the variables of every flow slot and list kind
-│   ├── transition.tsp               # new (B11): Flow.Transition, the transition tool's input and payload
-│   └── guide.tsp                    # new (B11), only if Q2 keeps flow.guide here
+│   └── transition.tsp               # new (B11): Flow.Transition, the transition tool's input and payload
 ├── policy/
 │   └── effective.tsp                # new (B11): Policy.Effective, the policy.get and policy.set contracts
 └── record/
@@ -162,12 +163,15 @@ contracts/
 packages/benchhand-core/src/benchhand_core/flow/
 ├── __init__.py                      # FlowEngine, load_flow, the public names
 ├── data/                            # the shipped flow: flow.yaml, four .celpolicy lists and their bundles
-├── cel.py                           # FlowCel protocol, CelHostUnavailable (swap: spec 002's adapter)
+├── cel.py                           # FlowCel protocol (check, eval), CelHostUnavailable (swap: spec 002's adapter)
 ├── locate.py                        # YAML node marks: path, line, column and caret of a value
+├── limits.py                        # the FR-063 bounds, one module of constants
 ├── loader.py                        # structure, cross-references, standalone checks, contributions
 ├── definition.py                    # LoadedFlow, the checked in-process view of one flow
+├── boundary.py                      # the write boundary and confined file access (FR-061, FR-062)
 ├── policy.py                        # PolicyService: effective modes, the key-gate rule, set()
 ├── decisions.py                     # DecisionWriter protocol and the record-service writer (swap: spec 16)
+├── facts.py                         # FactReader: the late facts' read interface (FR-060; swap: Phase 4)
 ├── activation.py                    # builds the Flow.Activation instance for each slot
 ├── gates.py                         # gate state from decision records, the VOID scope
 ├── obligations.py                   # gate obligations from the evidence assessment
@@ -175,7 +179,7 @@ packages/benchhand-core/src/benchhand_core/flow/
 ├── transition.py                    # the transition service
 ├── next_actions.py                  # next actions from the gate state
 ├── stage_check.py                   # FlowStageCheck, spec 011's StageCheck
-├── freeze.py                        # the frozen marker and its evidence digest
+├── freeze.py                        # the frozen marker, its reader and its evidence digest
 └── findings.py                      # the engine's stable finding codes
 
 packages/benchhand-core/src/benchhand_core/record/rules/decisions.py   # FR-034: auto on a key gate
@@ -185,7 +189,9 @@ packages/benchhand-core/tests/flow/
 ├── test_loader.py                   # US2
 ├── test_shipped_flow.py             # FR-002, SC-002
 ├── test_policy.py                   # US5
+├── test_write_boundary.py           # FR-061, FR-062, SC-012
 ├── test_transition.py               # US1, US3
+├── test_transition_integration.py   # the public transition over next actions, obligations and the merge
 ├── test_obligations.py              # US4
 ├── test_merge.py                    # US8, the cases moved from tests/test_policy_contract.py
 ├── test_next_actions.py             # US6
@@ -193,6 +199,7 @@ packages/benchhand-core/tests/flow/
 ├── test_freeze.py                   # US7, FR-047 to FR-049
 └── test_end_to_end.py               # US9, SC-006, SC-009
 packages/benchhand-core/tests/api/test_flow_tools.py      # Phase 3, through spec 011's chain
+tools/flow_run/                                           # dev tool, not packaged: the phase gates' record-copy run
 
 tests/test_flow_contract.py, test_policy_contract.py, test_flow_activation_contract.py
 docs/contract/flow.md, policy.md, versioning.md          # the contract changes and their notes
@@ -214,8 +221,8 @@ The fields are in [data-model.md](data-model.md); this section lists the models,
      evaluated against `Flow.Activation.StageCheckActivation` and says whether a tool of that class may run at
      the current stage (FR-045). The field is optional so that the prototype fixture stays valid. A flow without
      it refuses every seal, freeze and release.
-   - If Q5 is answered yes, add the optional `outputs` to `FlowStage`: the record documents the stage produces,
-     which spec 007's validate reads (M7).
+   - Add the optional `outputs` to `FlowStage`: the record documents the stage produces, which spec 007's
+     validate reads (FR-058, lead 001-Q5).
    - Additive, so a minor bump. **Migration note**: none. No flow file exists outside this repository, and the
      fixture stays valid.
 2. `contracts/record/policy.tsp`, namespace `Records.Policy`, root `Policy`: `1.1.0` to `2.0.0`.
@@ -235,10 +242,14 @@ The fields are in [data-model.md](data-model.md); this section lists the models,
    - `GateActivation` for gate requirements;
    - `EdgeActivation` for edge guards;
    - `VoidScopeActivation` for the VOID scope;
-   - `StageCheckActivation` for the stage checks;
+   - `StageCheckActivation` for the stage checks, with the gate state so the release check reads the release
+     gate's approval (FR-057);
    - `ChecksByIterationActivation`, `DispatchActivation`, `FidelityActivation` and `RigorActivation` for the
      four rule-list kinds;
-   - `RecordFacts`, the record facts the shipped flow reads.
+   - `RecordFacts`, the record facts the shipped flow reads, with the profile-check findings (FR-059).
+
+   A late fact (the concept handoff, the light reviews and the critique verdicts) is an optional field, and the
+   shipped flow guards it with `has()` (FR-060; ledger 002-M3).
 
    The approval-scope selector's scope belongs to the spec that owns scoped re-approval (002, Assumptions), so it
    is not here. Every model is sealed and has one shape per node, as ADR-0020's structural scopes require.
@@ -249,18 +260,17 @@ The fields are in [data-model.md](data-model.md); this section lists the models,
      `x-tool` descriptor `const` for `flow.transition`.
    - `TransitionPayload`: `stage_before`, `stage`, `gates` (a list of `GateState`) and `decisions_written`.
    - `GateState`: `gate`, `state`, which is one of `open`, `provisional`, `full_passed`, `approved` and `void`,
-     and the optional `version`.
+     and the optional `version`. Spec 008's `GuidePayload.open_gates` references it (008 bead `bhn-c1dt`).
 5. `contracts/policy/effective.tsp`, namespace `Policy.Effective`, provisional `0.1.0` (B11, Phase 3).
    - `PolicyGetInput is Tool.Descriptor.NoArguments`, carrying the `policy.get` descriptor.
    - `EffectivePolicy`: `gates`, a map from gate id to `{mode, source, decision?}`, where `source` is `gate`,
      `default`, `key_gate` or `no_policy`; `default`; `rigor`.
    - `PolicyChangeRequest` holds exactly one change: a gate and its mode, the default mode, or the rigor. It also
      holds the decision that records a relaxation, and the user's words, which the decision record quotes. It
-     carries the `policy.set` descriptor, if Q3 keeps that descriptor here.
+     carries the `policy.set` descriptor (lead 001-Q3).
    - `PolicyChangePayload`: `policy`, the `EffectivePolicy` after the change, and `decision`, the id written.
-6. `contracts/flow/guide.tsp`, namespace `Flow.Guide`, provisional `0.1.0` (B11), only if Q2 keeps `flow.guide`
-   in this spec: `GuideRequest {role?, unit?}` with the `flow.guide` descriptor, and `GuidePayload` with the
-   fields of spec 008, FR-014.
+
+Spec 008 owns `flow.guide` and `contracts/flow/guide.tsp` (lead 001-Q2), so this plan adds no guide contract.
 
 Each provisional contract goes to `1.0.0` when spec 24 registers the tools in Phase 3, as spec 011 does for its
 own.
@@ -272,58 +282,66 @@ own.
 | `contracts/flow/flow.tsp` | `TransitionRequest {to?, version?, decision?, approval?}` replaces `GateDecisionRequest` | approvals spec, item 16 (AP-9) | minor, provisional |
 | `contracts/record/decision.tsp` | a gate decision names the transition it approves (`from`, `to`), and cites the relaxation decision, the full-check packet and the decision that accepts unproved intervals | approvals spec, item 16 (AP-1) | minor |
 | `contracts/record/decision.tsp` or a new file | a decision kind for a policy change (FR-030) | approvals spec, item 16 | minor |
-| the IR-049 service-class table | one contract-defined table of classes and rule dispositions | Q4 (spec 007 recommended) | new |
+| the IR-049 service-class table | one contract-defined table of classes and rule dispositions, read through `scope.in_scope()` | spec 007 (lead 001-Q4; 007 FR-032, FR-033) | new |
 
 **Generated** (never written): the pydantic models and TypeScript types of every file above, their reference
 pages and, once spec 011's tools target exists, the registry entries and bundled tool schemas.
 
 ## Build order and phases
 
-Each block is one feature bead at the tasks step. A block that needs another spec's contract blocks on that spec's
-contract feature only, with a stub swap bead (beads ledger rule).
+Each block is a label on its task beads at the tasks step. A block that needs another spec's piece waits on it
+through a `related` link with a stub and a swap bead (beads ledger rule); the one hard cross-spec edge is spec
+011's stage-check swap `bhn-ibwg` on B8.
 
 | Block | Phase | Waits on | Stub until then, and its swap point |
 | --- | --- | --- | --- |
 | **B1. Flow contracts** (first deliverable) | 2 | nothing | none |
-| **B2. Loader** | 2 | B1; spec 002's adapter `check` (002, FR-026) and bundle verification (002, FR-024, FR-039); spec 008's YAML finding (008, FR-035) | `CelHostUnavailable` refuses every load with `flow.load.cel_unavailable`. Tests use a test-only stand-in that checks syntax only. **Swap**: `FlowCel` takes spec 002's adapter; the type-check cases, such as a requirement that gives a number, run from then on. YAML errors use `record.formats.FormatError` as a finding; **swap** to spec 008's YAML finding. |
-| **B3. Shipped flow** | 2 | B1, B2; spec 002's CI compile of the shipped lists (002, FR-021); spec 008's guide files (008, FR-021) | Without shipped bundles, the loader refuses in production; tests load with the stand-in. The guide references are checked against `FlowGuideFragment`'s pattern, and spec 008's FR-021 test checks that the files exist. |
-| **B4. Policy service** | 2 | B1, B2; the approvals spec's decision writer (AP-1, Q1) | `DecisionWriter`'s default writes the decision through `record.store.save_decision`. **Swap**: spec 16's writer. |
-| **B5. Transitions and VOID** | 2 | B2 to B4; the approvals spec's gate-decision fields (M1, Q1); spec 003's version snapshots (003, FR-016, Phase 2 service) | A gate decision's transition is the one edge through its gate, until spec 16 adds the field. Versions are read as the evidence service reads them on `main` (`record/evidence/reader.py`, into `built.py`'s types); **swap** to spec 003's sealed-version reader. |
-| **B6. Gate obligations and merge** | 2 | B5; spec 002's `eval` and bundles; the IR-049 table (M8, Q4) | Without the table, no obligation is out of scope. FR-020's information row isn't produced, IR-048 stays open, and nothing passes that shouldn't. **Swap**: read the table. |
+| **B2. Loader** | 2 | B1; spec 002's adapter `check` (002, FR-026) and bundle verification (002, FR-024, FR-039); spec 008's read-error finding (008, FR-035) | `CelHostUnavailable` refuses every load with `flow.load.cel_unavailable`. Tests use a test-only stand-in that checks syntax only. **Swap**: `FlowCel` takes spec 002's adapter; the type-check cases, such as a requirement that gives a number, run from then on. YAML errors use `record.formats.FormatError` as a finding; **swap** to spec 008's read-error finding, and the disclosure cases of FR-064 rerun on it. |
+| **B3. Shipped flow** | 2 | B1, B2; spec 002's B8, which writes the shipped lists and bundles (002, FR-021; ledger 002-M1) | Without shipped bundles, the loader refuses in production; tests load with the stand-in. B3 publishes the guide fragment names, checked against `FlowGuideFragment`'s pattern, so spec 008 can write the files (critique C2). **Swap**: once spec 008's guide files land, a test resolves every fragment to a packaged file. |
+| **B4. Policy service and write boundary** | 2 | B1, B2; the approvals spec's contract feature, for its decision writer (AP-1; lead 001-Q1) | `DecisionWriter`'s default writes the decision through `record.store.save_decision`. **Swap**: spec 16's writer. |
+| **B5. Transitions and VOID** | 2 | B2 to B4; the approvals spec's contract feature, for the gate-decision fields (M1; lead 001-Q1); spec 003's version snapshots (003, FR-016, Phase 2 service) | A gate decision's transition is the one edge through its gate, until spec 16 adds the field. Versions are read as the evidence service reads them on `main` (`record/evidence/reader.py`, into `built.py`'s types); **swap** to spec 003's sealed-version reader. The late facts come through `FactReader`, which reads none until Phase 4; **swap** to their producers. |
+| **B6. Gate obligations and merge** | 2 | B5; spec 002's `eval` and bundles; spec 007's B1, the IR-049 table and `scope.in_scope()` (lead 001-Q4) | Without the table, no obligation is out of scope. FR-020's information row isn't produced, IR-048 stays open, and nothing passes that shouldn't. **Swap**: `scope.in_scope()`. |
 | **B7. Next actions** | 2 | B5 | none. The shape is `EnvelopeNextAction` on `main`. |
-| **B8. Stage check** (early deliverable for spec 011) | 2 | B3, B7; spec 011's `StageCheck` protocol (011, B4) | If spec 011's B4 hasn't merged, the check is a function with the protocol's signature. **Swap**: `ChainSlots.stage_check` takes `FlowStageCheck`, and spec 011's policy-step tests rerun against it. |
-| **B9. Design freeze** | 2 | B5, B8; spec 003's seal service and manifest | as in B5 |
-| **B10. End-to-end flow test** | 2 | B4 to B9; the selection spec's digest refresh (M9, Q6) | The refresh is a hook that the test sees called. IR-083's acceptance (SC-011) completes when spec 22's refresh lands. |
-| **B11. Flow tools** | 3 | spec 011's B1 to B4; the approvals spec's `TransitionRequest` (AP-9); spec 008's envelope builder (008, FR-034); spec 24's registration. Also Q2 and Q3. | none: Phase 3 starts after these. |
+| **B8. Stage check** (early deliverable for spec 011) | 2 | B3, B5's release step, B7; spec 011's `StageCheck` protocol (011, B4) | If spec 011's B4 hasn't merged, the check is a function with the protocol's declared signature (critique C2). **Swap**, in spec 011's bead `bhn-ibwg`: `ChainSlots.stage_check` takes `FlowStageCheck`, and spec 011's policy-step tests rerun against it. |
+| **B9. Design freeze** | 2 | B5, B8; spec 003's seal service, presence check and collision check | as in B5 |
+| **B10. Integration and end to end** | 2 | B4 to B9; the selection spec's early digest refresh (M9; lead 001-Q6) | The refresh is a hook that the test sees called. IR-083's acceptance (SC-011) completes when spec 22's refresh lands. |
+| **B11. Flow tools** | 3 | spec 011's B1 to B4; the approvals spec's `TransitionRequest` (AP-9); spec 008's envelope builder (008, FR-034) | none: Phase 3 starts after these. Spec 009's commands and spec 24's registration are downstream of B11 (critique C3). |
 
 What each block holds:
 
 - **B1**:
-  - `flow/flow` 0.2.0 with `stage_checks`, and `FlowStage.outputs` if Q5 is yes;
+  - `flow/flow` 0.2.0 with `stage_checks` and `FlowStage.outputs`;
   - `flow/activation` 0.1.0;
   - `record/policy` 2.0.0;
   - the contract tests, `docs/contract/flow.md`, `policy.md` and `versioning.md`'s entries.
 - **B2**:
-  - `locate.py`, `cel.py`, `loader.py` and `definition.py`;
+  - `locate.py`, `limits.py`, `cel.py`, `loader.py` and `definition.py`;
   - the refusals of FR-003 and FR-006;
-  - the one-pass report of FR-004, with path, line, column and caret;
+  - the one-pass report of FR-004, with path, line, column and caret, after one structural finding stops an
+    unparsable file;
   - rule lists only from verified bundles (FR-005);
-  - every record validated before it enters an evaluation (FR-007), through the record service.
+  - every record validated before it enters an evaluation (FR-007), through the record service;
+  - the bounds of FR-063 and the disclosure rule of FR-064.
 - **B3**:
   - `flow/data/flow.yaml`, with every stage, gate, edge and the VOID scope of the fixture;
   - human requirements that read `policy.mode` (FR-002);
-  - the shipped stage checks of FR-046;
-  - the four prototype rule lists and their bundles;
+  - the shipped stage checks of FR-046 and FR-057;
+  - the stage outputs of FR-058 and the profile placement of FR-059;
+  - the `has()` guards of FR-060;
+  - the `rules` entries that name spec 002's four lists and bundles, which B3 doesn't author;
   - `test_shipped_flow.py` and the wheel check.
 - **B4**:
-  - `policy.py` and `decisions.py`;
+  - `boundary.py`, `policy.py` and `decisions.py`;
   - FR-025 to FR-031: modes, the default, rigor, relaxation citations, the key gates and the test-only override;
   - `set()` writing its decision record;
+  - the write boundary of FR-061 and the confined file access of FR-062, with their consumer tests once B5 and B9
+    land;
   - FR-034's validation rule in `record/rules/decisions.py`.
 - **B5**:
-  - `activation.py`, `gates.py` and `transition.py`;
+  - `activation.py`, `facts.py`, `gates.py` and `transition.py`;
   - FR-008 to FR-018: plain edges, single human gates, the three steps of a staged gate, the empty-answer
-    refusal and VOIDs;
+    refusal and VOIDs, with the VOID's timing and stage of FR-017;
+  - the release gate's approval step of FR-057;
   - the key-gates profile of FR-032.
 - **B6**:
   - `obligations.py` and `merge.py`;
@@ -333,28 +351,39 @@ What each block holds:
   - the merge cases moved from `tests/test_policy_contract.py`.
 - **B7**: `next_actions.py`, FR-038 to FR-041, for transition results and for results that change what the gate
   state allows, such as a check.
-- **B8**: `stage_check.py`, FR-043 to FR-046. Class `none` has no rule, and a condition that can't be evaluated
-  refuses.
-- **B9**: `freeze.py`, FR-047 to FR-049. The design-freeze approval writes `flow.frozen` on a sealed version, with
-  the evidence digest of its assessment, and refuses when the assessment refuses.
-- **B10**: `test_end_to_end.py`: `ground` to `layout` to a frozen version through a provisional and VOID cycle,
-  through the services only; the state database and caches deleted mid-flow (SC-009).
+- **B8**: `stage_check.py`, FR-043 to FR-046 and the release check of FR-057. Class `none` has no rule, and a
+  condition that can't be evaluated refuses.
+- **B9**: `freeze.py`, FR-047 to FR-049 and FR-065. The design-freeze approval writes `flow.frozen` on a sealed
+  version, with the evidence digest of its assessment, and refuses when the assessment refuses, when cited bytes
+  are absent, when the label collides, or when the version or its bytes change before the marker. `freeze.py`
+  also holds the frozen-marker reader that spec 003's baselines read.
+- **B10**:
+  - `test_transition_integration.py`: the public transition over the finished next actions, obligations and
+    merge;
+  - `test_end_to_end.py`: `ground` to `layout` to a frozen version through a provisional and VOID cycle, through
+    the services only, with each late fact fed through `FactReader`; the state database and caches deleted
+    mid-flow (SC-009);
+  - `tools/flow_run/`, the dev tool each phase gate runs on a record copy:
+    `uv run python -m flow_run --record-copy <copy>`.
 - **B11**:
-  - `flow/transition.tsp` and `policy/effective.tsp`, and `flow/guide.tsp` if Q2 keeps it;
+  - `flow/transition.tsp` and `policy/effective.tsp`;
   - the descriptor `const`s of FR-052;
+  - the bindings of `flow.transition`, `policy.get` and `policy.set` through spec 011's chain;
   - the catalogue edits of FR-050 and FR-056;
   - the reports of FR-054;
   - `tests/api/test_flow_tools.py` through the chain.
 
-  Spec 009 builds `benchhand policy get` and `set` over `policy.get` and the policy service (009, FR-040 to
-  FR-042).
+  Spec 009 builds `benchhand policy get` and `set` over `policy.get`, `policy.set` and the policy service (009,
+  FR-040 to FR-042; bead `bhn-xooa`), and spec 24 registers the MCP tools. Both are downstream of the bindings.
 
 **Early deliverables other specs block on**:
 
 - B1's `flow/activation`, for spec 002's flow and rule-list scopes (002, FR-002 and FR-014).
-- B1's `FlowStage.outputs`, for spec 007's FR-014, if Q5 is yes.
+- B1's `FlowStage.outputs`, for spec 007's FR-014.
 - B8's `FlowStageCheck`, for spec 011's B4 swap.
 - B4's policy service, for spec 009's `policy get` and `policy set` in Phase 3.
+- B9's frozen-marker reader, for spec 003's baselines (003 bead `bhn-psgd`).
+- B11's `GateState`, for spec 008's guide payload (008 bead `bhn-c1dt`).
 
 Spec 011's B1, the descriptor contract, is needed only by B11.
 
@@ -421,21 +450,34 @@ The approvals spec (item 16) and the selection spec (item 22) aren't written. Th
 | M12 | 005 | 005's table gives IR-166, the profile read by stage guidance, to this spec (line 706). Spec 008's FR-018 owns it. | Wrong owner in the table. | Spec 005 points IR-166 at spec 008. |
 | M13 | 010 | The protocol has a `policy` kind and a `policy/evaluate` hook (`contracts/provider/protocol.tsp:53`, `:443`), but no manifest field or hook names a policy provider's contribution file. 002's FR-039 reads bundles from the provider package. | The host can't find a contribution. No policy provider has a phase, so this doesn't block Phase 2. | Spec 010 adds the manifest field when the first policy provider is planned. Until then the engine takes contributions as loaded inputs (research R15). |
 
+**Resolved at analyze (2026-11-28)**, from the lead's decisions in the cross-spec ledger:
+
+- M1: spec 16 delivers its contract feature first (001-Q1). B4 and B5 run on the stub writer, with swap beads.
+- M2, M3, M4: spec 002 applied them (ledger, 002 section). FR-004 drops `when` and names the stage-check slot.
+- M5: spec 008 owns `flow.guide` (001-Q2). FR-052 and FR-053 drop it.
+- M6: this spec declares `policy.set` under that name (001-Q3), and spec 009 cites it.
+- M7: FR-058 adds `FlowStage.outputs` (001-Q5).
+- M8: spec 007 owns the IR-049 table and `scope.in_scope()` (001-Q4).
+- M9: spec 22 delivers its refresh as an early feature (001-Q6).
+- M10: FR-054 reports contributions as providers; spec 011 applied the stamp side.
+- M11, M12, M13: the owning specs apply them. M12's IR-166 goes to spec 008, and FR-059 places the profile
+  findings that 005-M10 asked for.
+
 ## Spec 011 conformance
 
 Each item of the checklist, for the tools this spec owns:
 
 | # | Item | Result | Evidence |
 | --- | --- | --- | --- |
-| 1 | Each tool is a descriptor | Pass, with M5 and M6 | FR-052 gives all fields for `flow.transition`, `flow.guide`, `policy.get` and `policy.set`. B11 writes them as `const`s typed by `ToolDescriptor` on each input model. The admin command's name becomes `policy.set` (M6). |
-| 2 | Classes | Pass | All four are `none` (FR-056). `flow.transition` is `none`, because the engine's transition rules order the freeze (FR-046). |
-| 3 | Read and admin | Pass | `flow.guide` and `policy.get` change nothing. `policy.set` is `admin`, run only by `benchhand policy set`, through the chain (FR-050, 011 FR-042). |
+| 1 | Each tool is a descriptor | Pass | FR-052 gives all fields for `flow.transition`, `policy.get` and `policy.set`. B11 writes them as `const`s typed by `ToolDescriptor` on each input model. Spec 008 owns `flow.guide`'s descriptor. |
+| 2 | Classes | Pass | All three are `none` (FR-056). `flow.transition` is `none`, because the engine's transition rules order the freeze (FR-046). |
+| 3 | Read and admin | Pass | `policy.get` changes nothing. `policy.set` is `admin`, run only by `benchhand policy set`, through the chain (FR-050, 011 FR-042). |
 | 4 | Envelope and contracts | Pass | Each tool names only a payload contract. Next actions reuse `EnvelopeNextAction`, and findings reuse `Common.Finding`. No hand-written schema. |
-| 5 | Descriptions | Pass, with M5 | The descriptions say what each tool does and its preconditions. `flow.guide`'s precondition disagrees with 008's FR-020 (M5). |
+| 5 | Descriptions | Pass | The descriptions say what each tool does and its preconditions. |
 | 6 | No middleware of its own | Pass | FR-055: no validation, audit, provenance, cache or telemetry, and no cut of its own results. The engine's own rules, such as an empty answer, are tool-specific rules beyond schema validation. |
-| 7 | Stage rules from spec 001 | Pass | This spec is their source (FR-043 to FR-046). B8 serves them to spec 011's policy step. |
-| 8 | Report inputs and providers | Pass, with M10 | FR-054 reports every record file read. The freeze hashes file bytes (FR-047). Contributions are reported as providers (M10). |
-| 9 | Job tools | Not applicable | All four are `sync` (spec assumption). |
+| 7 | Stage rules from spec 001 | Pass | This spec is their source (FR-043 to FR-046, FR-057). B8 serves them to spec 011's policy step. |
+| 8 | Report inputs and providers | Pass | FR-054 reports every record and policy file read, and each contribution as a provider. The freeze hashes file bytes (FR-047). |
+| 9 | Job tools | Not applicable | All three are `sync` (spec assumption), so spec 011's job `ResultFinaliser` (011, FR-062) doesn't apply. |
 | 10 | Refusals are envelopes | Pass | FR-054. A refusal is `refused` with a reason and a next action (FR-010), or `error` with findings. |
 | 11 | No audit as input | Pass | FR-055. |
 | 12 | Catalogue vocabularies | Pass | FR-056 retires `requests-transition` and `records-policy-change`. FR-050 drops the `policy.set` MCP entry. |
@@ -445,7 +487,7 @@ Each item of the checklist, for the tools this spec owns:
 | Principle | Result | What the design added |
 | --- | --- | --- |
 | I | Pass | Next actions name the transition call, so the agent needs no guide reread. The policy changes only through the policy service, which only `benchhand policy set` calls outside tests. |
-| II | Pass | Four new contracts and two changed ones. The scopes point at `Flow.Activation`, and the Phase 2 service takes generated models only (research R7). |
+| II | Pass | Three new contracts and two changed ones. The scopes point at `Flow.Activation`, and the Phase 2 service takes generated models only (research R7). |
 | III | Pass | Contributions arrive as loaded inputs from spec 002's host. The engine calls no provider. |
 | IV | Pass | The stage checks are CEL in `flow.yaml`. The key-gate rule holds in the schema, at load and in validation (research R3). VOIDs reopen only what the VOID scope selects. |
 | V | Pass | `CelHostUnavailable`, an unevaluable stage check and a missing `stage_checks` all refuse. The IR-049 stub keeps every obligation in scope, so it can fail a gate wrongly but never pass one. |
@@ -457,6 +499,18 @@ Each item of the checklist, for the tools this spec owns:
 | Constraints | Pass | One state object per step function (research R9). No flag. |
 
 ## Questions for the owner
+
+The lead settled all six as ownership and technical calls (cross-spec ledger, 2026-11-28), each as recommended,
+and analyze applied them. None goes to the owner. The questions stay below as the record of the options.
+
+| Q | Decision | Where it landed |
+| --- | --- | --- |
+| Q1, approvals (M1) | (a) Spec 16 delivers its contract feature first. B4 and B5 run on the stub writer. | B4, B5 and their swap beads |
+| Q2, `flow.guide` (M5) | (a) Spec 008 owns it whole. | FR-052, FR-053 |
+| Q3, `policy.set` (M6) | (a) This spec declares `policy.set`, which `benchhand policy set` runs. Spec 009 cites it. | FR-030, FR-050, FR-052 |
+| Q4, the IR-049 table (M8) | (a) Spec 007 owns it, with `scope.in_scope()`. | FR-020, B6's swap bead |
+| Q5, stage outputs (M7) | (a) This spec adds `FlowStage.outputs`. | FR-058, B1, B3 |
+| Q6, the selection digest (M9) | (a) Spec 22 delivers its refresh as an early feature. | FR-051, B10's swap bead |
 
 1. **Q1, the approvals spec (M1)**: how does this spec get its decision writer, transition request and gate-decision
    fields while spec 16 waits on this one?

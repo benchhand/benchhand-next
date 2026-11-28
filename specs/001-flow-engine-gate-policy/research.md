@@ -41,9 +41,15 @@ relies on, in the form decision, rationale, alternatives.
     (FR-004).
   - Spec 002 says it types the variables and this spec decides what they are (002, Assumptions), which needs a
     contract node for each (M3).
-- **Facts with no producer yet**: a fact whose producer comes later, such as `light_review` (check orchestration,
-  Phase 4), is absent from the activation until then. A requirement that reads it fails, so the gate doesn't pass.
-  That is honest, and it matches RULE-05.
+- **Facts with no producer yet** (ledger 002-M3; critique C7): a late fact, one whose producer lands after
+  Phase 2, is an optional field of its activation model, and the shipped requirement guards it with `has()`.
+  An absent fact fails the requirement, so the gate doesn't pass, which matches RULE-05. A field left out of a
+  sealed model instead would fail the type check and refuse the whole flow. Each fact the shipped flow needs
+  before the freeze has one source:
+  - `record.selection.decision`: the manufacturing-selection record's `decision`, on `main`;
+  - `record.concept.handoff`, `light_review` and `critique`: `FactReader` in `facts.py`, one method each,
+    giving the generated activation part or none. The Phase 2 default gives none. The end-to-end test feeds
+    schema-valid synthetic parts through it, and a Phase 4 swap bead connects the producers.
 - **Alternatives**:
   - scope the record contracts directly (rejected: the `oneOf` unions above);
   - untyped maps (rejected: ADR-0020 forbids `dyn`);
@@ -88,8 +94,8 @@ relies on, in the form decision, rationale, alternatives.
 ## R6. The CEL seam and the stub
 
 - **Decision**: `cel.py` defines `FlowCel`, a protocol with two operations: `check(scope, expression)`, which
-  returns the issues with their offsets and the output type, and `evaluate(program, activation)`. Spec 002's
-  adapter implements it. Until that adapter lands, the default is `CelHostUnavailable`, which refuses every load
+  returns the issues with their offsets and the output type, and `eval(program, activation)`, the name ADR-0020
+  and 002's FR-022 use (ledger 002-M2). Spec 002's `CelHost` implements it as it is. Until that adapter lands, the default is `CelHostUnavailable`, which refuses every load
   with the finding `flow.load.cel_unavailable` and names spec 002's adapter. Tests use a stand-in on
   `cel-expr-python`, which checks syntax with every variable untyped, the way `tests/rule_lists.py` does on `main`.
 - **Rationale**: FR-004 and FR-005 forbid running anything spec 002 didn't check or verify. A stub that skipped
@@ -118,7 +124,7 @@ relies on, in the form decision, rationale, alternatives.
 - **Until spec 16 adds the fields** (M1): a gate decision names its gate, stage and version. The transition it
   approves is the one edge through that gate. In the shipped flow each gate sits on at most one edge, and
   `test_shipped_flow.py` checks that; the loader adds no rule for it. The `release` gate sits on no edge and
-  approves no transition.
+  approves no transition: its approval is a step at stage `release` that leaves the stage there (FR-057).
 - **Swap point**: the engine's `DecisionWriter` argument. Spec 16's writer replaces the default, and the
   transition tests rerun.
 
@@ -138,8 +144,9 @@ relies on, in the form decision, rationale, alternatives.
   - minus any approval that a later VOID reopens: a VOID on gate G reopens G's stage and every later stage for
     which `void_scope` holds, which in the shipped flow are the stages built on the voided version.
 
-  When the record's `flow.stage` is later than the voided stage, the VOID moves it back there. That is this plan's
-  reading of "reopen" in FR-017, and analyze should confirm it. Nothing is cached.
+  When the record's `flow.stage` is later than the voided stage, the VOID moves it back there. Analyze confirmed
+  this reading of "reopen" in FR-017, which also fixes when the engine processes an automatic VOID: at the next
+  transition call, before that call's step. Nothing is cached.
 - **Rationale**: constitution VI and SC-009. FR-017 asks for one VOID for the gate, not one per reopened stage,
   so the reopening has to be derived.
 - **Alternatives**: a VOID decision per reopened gate (rejected: FR-017 records one VOID); a gate-state table in
@@ -154,10 +161,10 @@ relies on, in the form decision, rationale, alternatives.
 
 ## R12. Service-class scope without its table
 
-- **Decision**: `obligations.py` reads service-class scope through one function. Until the IR-049 table exists
-  (M8, Q4), that function says every obligation is in scope. Once the table exists, it reads the class from the
-  record's use case and the disposition from the table, and an out-of-scope obligation becomes an information
-  finding that names the rule and the class (FR-020).
+- **Decision**: `obligations.py` reads service-class scope through one function. Until spec 007's table and
+  `scope.in_scope()` land (007, FR-032 and FR-033; lead 001-Q4), that function says every obligation is in scope.
+  Then it calls `scope.in_scope()`, where an unknown or absent class keeps every obligation in scope, and an
+  out-of-scope obligation becomes an information finding that names the rule and the class (FR-020).
 - **Rationale**: a stub that guessed a scope would rewrite results without a source. Keeping everything in scope
   can block a fit-only prototype wrongly (IR-048 stays open) but never passes an unproved one (RULE-05).
 - **Swap point**: that one function.
@@ -179,9 +186,10 @@ relies on, in the form decision, rationale, alternatives.
   where the class runs. It refuses with `flow.stage_check.unknown` when the record can't be read, the flow has no
   `stage_checks`, or the condition fails to evaluate. Class `none` never reaches it (011, FR-040), and it holds
   no rule for `none`.
-- **The shipped conditions** (FR-046): `seal` at `layout` and every later stage, `freeze` at `design_freeze`, and
-  `release` at `release`. They are written against `stage.index` and the stage ids, so a reordering of the stage
-  enum shows up as a check failure, not a silent change.
+- **The shipped conditions** (FR-046, FR-057): `seal` at `layout` and every later stage, `freeze` at
+  `design_freeze`, and `release` at `release` with the release gate approved in `gates`. They are written against
+  `stage.index` and the stage ids, so a reordering of the stage enum shows up as a check failure, not a silent
+  change. A `release` ask refused for want of the approval names the release gate's transition first.
 
 ## R15. Policy-provider contributions as inputs
 
@@ -198,9 +206,37 @@ relies on, in the form decision, rationale, alternatives.
   1. reads the sealed version and its manifest sha256 through spec 003's seal service (until then, the evidence
      reader);
   2. runs `record.evidence.assess` on it;
-  3. refuses, naming the refusal, when the acceptance is refused;
-  4. otherwise writes `flow.frozen {version, manifest_sha256, decision, evidence_sha256}`.
+  3. refuses, naming the refusal, when the acceptance is refused, when spec 003's presence check finds cited bytes
+     absent, or when its collision check finds the label collided (ledger 003-M1);
+  4. verifies the manifest sha256 and the cited bytes again, and refuses with `flow.freeze.changed` when either
+     changed since step 1 (FR-065);
+  5. otherwise writes `flow.frozen {version, manifest_sha256, decision, evidence_sha256}` through the write
+     boundary (FR-061).
 
   The digest is the acceptance digest in `record/evidence/digest.py`, which hashes the cited files' bytes.
+  `freeze.py` also holds the frozen-marker reader, which spec 003's baselines read (003 bead `bhn-psgd`).
 - **Rationale**: FR-047 to FR-049. The assessment and the digest exist on `main`, so the freeze adds no second
   way to judge evidence.
+
+## R17. The write boundary (added at analyze)
+
+- **Decision**: `boundary.py` writes a decision and its effect in that order, each file replaced whole (a temporary
+  file, then a rename in the same folder). A call records the sha256 of each record file it read; before it writes,
+  the boundary hashes them again and refuses with `flow.write.conflict` when one changed. After a failure between
+  the two writes, the decision stands and the effect is absent. The decision relaxes nothing on its own, because
+  the modes come from the policy file, the stage from the product record and the frozen state from `flow.frozen`.
+  The next call for the same step finds the decision and writes only the effect (FR-061).
+- **Rationale**: security review S1. One person may run `benchhand policy set` while an agent calls
+  `flow.transition`. Spec 003 forbids lock and PID files as run guards (003, FR-049), and a lease in
+  `state.sqlite` would not survive the deletion SC-009 allows, so the check compares content instead.
+- **Alternatives**: a project lock file (rejected: 003 FR-049); writing the effect first (rejected: a stage move
+  or a relaxation without its decision is what S1 forbids).
+
+## R18. Bounds and disclosure (added at analyze)
+
+- **Decision**: `limits.py` holds the FR-063 constants: 1 MiB and 64 levels per file, the same bounds spec 011
+  sets on arguments (011, FR-069); 100 issues per load; 10,000 entries per activation list. A CEL cost budget
+  stays with spec 002, which defers it, so the list bound is what caps a comprehension's work. Findings follow
+  FR-064: project-relative or named-root paths, a one-line excerpt of the expression only, and no raw parser text
+  in a log.
+- **Rationale**: security reviews S3 and S4. The shipped flow is about 220 lines, far inside every bound.

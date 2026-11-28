@@ -106,8 +106,8 @@ Expected:
 
 - A fail settled by an approved waiver doesn't block, and the same fail without it does.
 - An unknown obligation never passes, and passes with not-assessed checks aggregate to not_assessed.
-- The out-of-scope information row appears only once the IR-049 table exists. Until then the test is skipped
-  with a reason that names Q4.
+- The out-of-scope information row appears only once spec 007's `scope.in_scope()` lands. Until then the test is
+  skipped with a reason that names spec 007's B1.
 - Contributed lists run in ascending provider name, then the flow's list. Rigor is the union, and no contribution
   waives a flow message.
 
@@ -129,8 +129,10 @@ uv run pytest packages/benchhand-core/tests/flow/test_stage_check.py packages/be
 
 Expected:
 
-- Across all 13 stages, `seal` is allowed from `layout` on, `freeze` only at `design_freeze` and `release` only at
-  `release`. Every other ask is refused with a reason and a next action.
+- With the release gate approved, across all 13 stages `seal` is allowed from `layout` on, `freeze` only at
+  `design_freeze` and `release` only at `release`. Every other ask is refused with a reason and a next action.
+- At `release` without the release gate's approval, a `release` ask is refused, and the first next action is the
+  release gate's transition with `needs_user` true (FR-057).
 - There is no rule for class `none`.
 - An unreadable record or an absent `stage_checks` refuses.
 - Spec 011's policy-step tests pass with `FlowStageCheck` in the slot.
@@ -166,14 +168,21 @@ Expected:
 ## 11. The phase gate: a copy of a real record
 
 Copy the public lamp-arm record into a scratch directory (`mktemp -d`), never into the repository, and run the
-engine on it:
+engine on it with the dev tool:
+
+```sh
+uv run python -m flow_run --record-copy "$copy"
+```
+
+It does the following:
 
 - load the shipped flow and read the effective policy;
 - ask the stage check about `seal`, `freeze` and `release` at the record's stage;
 - derive the next actions from its gate state.
 
 Expected: no exception, every refusal carries a reason and a next action, and the record's files are unchanged
-unless a transition was asked for. The output goes into `docs/phases/phase-2.md`.
+unless a transition was asked for. The output goes into `docs/phases/phase-2-flow-engine.md`. Phase 3 runs the
+same tool with `--through-chain`, and Phase 4 with the late facts' producers.
 
 ## 12. Phase 3: the flow tools through the chain (B11)
 

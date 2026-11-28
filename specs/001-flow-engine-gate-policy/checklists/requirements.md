@@ -40,6 +40,9 @@ SPDX-License-Identifier: MPL-2.0
 ## Notes
 
 - Validation ran once, on 2026-11-28, and every item passed.
+- Re-marked at analyze, 2026-11-28: every item still passes. FR-057 to FR-065 and SC-012, added at analyze,
+  each carry their source and add no clarification marker. Their codes and bounds are product behaviour that the
+  security review asked for, not a module or library choice.
 - Implementation details: the spec names only product surfaces that the project's binding decisions fix: the
   flow definition, CEL, `flow.transition`, the `benchhand policy` commands and the result envelope. It names
   no package, module, file layout or library.
