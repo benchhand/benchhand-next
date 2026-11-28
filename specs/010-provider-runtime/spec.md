@@ -1,0 +1,385 @@
+<!--
+SPDX-FileCopyrightText: 2026 Sjors Robroek
+SPDX-License-Identifier: MPL-2.0
+-->
+# Feature Specification: Provider runtime
+
+**Feature Branch**: `specs/010-provider-runtime`
+
+**Created**: 2026-11-28
+
+**Status**: Draft
+
+**Owner's spec list**: item 27, "Provider runtime"
+
+**Capabilities**: `provider-runtime`, `provider-environments` and `provider-cli` (planned, Phase 4), and `provider-host` (planned, no phase yet)
+
+**Input**: User description: "Provider runtime: the generic runtime that every provider is built on, and the host side that speaks to it. It covers the provider environments and the protocol behaviour of `docs/contract/provider-protocol.md` (protocol 1, contract 1.1.0). Long provider calls run as jobs of spec 004. A kernel's methods (item 29) and the FreeCAD runtime (item 28) are not part of it."
+
+## Current state
+
+**On `main`:**
+
+- **The contract.** `contracts/provider/protocol.tsp` is at contract version 1.1.0, protocol version 1. `contracts/provider/manifest.tsp` is at 1.0.0. Both have published schemas and generated models in `benchhand-contracts`. The prose rules are in `docs/contract/provider-protocol.md`. The catalogue marks `provider-protocol-contract` as built.
+- **The runtime package.** `packages/benchhand-provider` exists as a stub that holds only a docstring.
+- **The host.** `benchhand-core` has no provider host. It has the job service (`benchhand_core/jobs/`), which runs a command under a supervisor in a process group of its own. Spec 004 changes that service.
+- **The docs.** The user docs site already has a "Writing a provider" guide. It describes the runtime and the conformance kit as they will be at the first release.
+- **Nothing else.** No environment builder, provider discovery, CLI mount, resident provider or code digest exists.
+
+**Prior work, not merged.** Branch `pi-subagents/task-4-a307ae9-5a16-s0-t0`, tip `92099ba4a2887e449b60cbe6283b77b73b2344cb`, holds 7 commits on `b3fab8dd528b12dd1ee5c5faf35d43627539bea0`, which is now 283 commits behind `main`. It was built before this spec, and `docs/phases/phase-0-1.md` lists it as an unmerged branch for Phase 4. It contains:
+
+- **A provider-side runtime.** It covers framing, `initialize` negotiation, typed hook registration and dispatch validated in both directions, cancellation, progress, artifacts and protocol errors. It also has a guard that keeps stray writes off standard output.
+- **The provider half of the conformance kit.** `benchhand-provider conformance -- <command>` drives any provider command as a fake host would, in 21 cases. It exits 0, 1 or 2 for pass, fail and incomplete.
+- **A reference echo provider** with its manifest, and test fixtures that break the protocol on purpose, each of which fails the kit.
+- **A Rust echo provider** under `research/`. It shows that a provider written without the runtime package passes the kit.
+- **Two prose amendments to the protocol.** Section 8 says `request-cancelled` means the work has stopped. Section 9 says that a receiver drops the properties a schema doesn't define before it validates the rest.
+
+The branch has no host side, no host half of the kit, no environments, no discovery, no CLI mount and no code digest.
+
+## User Scenarios & Testing *(mandatory)*
+
+### User Story 1 - A tool call reaches a provider and gets an honest result (Priority: P1)
+
+A tool asks the host to run a hook, for example a kernel build. The host finds the provider that declares the hook, starts it from its manifest in its own environment and negotiates the protocol. It sends the request and checks the reply against the contract. It also checks the files that the reply lists. The caller gets the result, its coverage and the verified artifacts. When no provider declares the hook, the caller gets UNKNOWN coverage, never a pass.
+
+**Why this priority**: Every Phase 4 capability reaches its integration this way (ADR-0006). Without it, no kernel, check, solver or renderer runs.
+
+**Independent Test**: Install a synthetic provider, call one of its hooks through the host, and read the result and the verified artifact. Then call a hook that no provider declares, and read the UNKNOWN coverage.
+
+**Acceptance Scenarios**:
+
+1. **Given** a provider whose manifest declares `kernel/build`, **When** the host is asked to run that hook, **Then** the host starts the provider, completes `initialize` and `initialized`, sends the request and returns the provider's result.
+2. **Given** a reply that lists an artifact, **When** the file exists under the request's `outDir` with the stated size and digest, **Then** the artifact is accepted. **When** the path, size or digest differs, **Then** the call fails with `provider-output-invalid`.
+3. **Given** no provider that declares a hook, **When** the hook is asked for, **Then** the result is UNKNOWN coverage with a reason that names the missing hook.
+4. **Given** a provider's `initialize` reply that declares a hook its manifest doesn't list, **When** it loads, **Then** the provider isn't used and the diagnostic is `provider-declaration-mismatch`.
+5. **Given** a reply that doesn't match the contract, **When** the host reads it, **Then** the call fails with a typed error that carries the schema path, and no value is coerced.
+
+---
+
+### User Story 2 - A provider that misbehaves can't hang or corrupt the server (Priority: P1)
+
+A provider hangs, prints to standard output, ignores a cancel, crashes in the middle of a request or leaves children behind. The server stays up. Each pending call fails with a named diagnostic and the end of the provider's log. No provider process, and no child of one, outlives the server, however the server ends.
+
+**Why this priority**: The server is the runner for the whole harness session (ADR-0004). A provider fault that takes down the session or leaves FreeCAD or Chromium running is the failure the prototype's separate servers had.
+
+**Independent Test**: Run the host half of the conformance kit. Its fake provider commits each fault in turn, and the host's reaction is checked against the protocol. Then kill the server outright while a fake provider hangs, and count the processes left.
+
+**Acceptance Scenarios**:
+
+1. **Given** a provider that writes bytes outside a frame to standard output, **When** the host reads them, **Then** the host kills the provider's process group and fails every pending request with `provider-protocol-violation`.
+2. **Given** a hook that runs past its deadline, **When** the deadline passes, **Then** the host sends `$/cancelRequest`, waits the cancel grace period, kills the process group and fails the request with `provider-timeout`.
+3. **Given** a provider that exits during a request, **When** the host sees it exit, **Then** the request fails with `provider-exited`, and the diagnostic shows the last 4 KiB of the provider's standard error.
+4. **Given** a provider that never answers `initialize`, **When** 60 s pass, **Then** the host kills it and reports `provider-timeout`.
+5. **Given** a provider that hangs, doesn't read its input and has started a child process, **When** the server process is killed outright, **Then** the provider and its child have both ended 10 s later.
+
+---
+
+### User Story 3 - A provider author proves a provider with the conformance kit (Priority: P1)
+
+An author writes a provider on the runtime package, or in another language. They run the conformance kit against the provider's command. The kit plays the host. It sends early requests, unknown methods, invalid params, a version range with no overlap, a cancel and the contract's own example messages. It checks every reply against the schema and the manifest, and reports each case as pass, fail, incomplete or not applicable.
+
+**Why this priority**: Kernels, process checks and policy get full docs and conformance kits first (ADR-0006). The kit is how a built-in provider proves itself in CI, and how a third party proves theirs.
+
+**Independent Test**: Run the kit against the reference provider (every case passes or doesn't apply, exit 0). Then run it against each deliberately faulty fixture (each fails the case it targets, exit 1).
+
+**Acceptance Scenarios**:
+
+1. **Given** the reference provider, **When** the kit runs, **Then** every case passes or doesn't apply, and the exit status is 0.
+2. **Given** a provider that answers a request before `initialize` with anything but `not-initialized`, **When** the kit runs, **Then** that case fails and the exit status is 1.
+3. **Given** a kit run with no manifest or no hook inputs, **When** a case needs them, **Then** the case is reported incomplete and the exit status is 2.
+4. **Given** a provider written without the runtime package, **When** the kit runs against its command, **Then** it is judged by the same cases.
+5. **Given** a change to the schema's examples, **When** the kit is rebuilt, **Then** its valid and invalid messages follow the change, and nobody edits them by hand.
+
+---
+
+### User Story 4 - Each provider runs in its own environment, built once and shared (Priority: P2)
+
+Two kernel providers pin incompatible versions of the same geometry library. Each gets its own environment, built from its manifest, and the two never share a process. Two providers with the same dependency set share one environment. On the first start, the host builds every missing environment in the background and in parallel. The server answers its client before the builds finish. A failed build names the provider and shows the build tool's output, and only that provider's hooks become UNKNOWN.
+
+**Why this priority**: Isolation is the reason providers are processes (ADR-0013). A cold first start took about 4 minutes in the prototype because the environments were built one after the other (IR-209).
+
+**Independent Test**: Install two synthetic providers whose pins conflict, and a third that has the same set as the first. Start cold. Check that two environments are built, that their builds overlap in time, that each provider reports its own pinned version, and that one failed build leaves the other providers working.
+
+**Acceptance Scenarios**:
+
+1. **Given** two providers whose dependency sets differ, **When** both run in one session, **Then** each runs in its own environment and process, and each reports the versions it pinned.
+2. **Given** two providers whose resolved dependency sets are equal, **When** their environments are prepared, **Then** one environment is built and both use it.
+3. **Given** a cold start with several missing environments, **When** the host warms them, **Then** the builds run in parallel, the server's own start doesn't wait for them, and each build's progress can be read.
+4. **Given** an environment whose build fails, **When** one of its hooks is asked for, **Then** the result is UNKNOWN coverage, the diagnostic is `provider-environment-failed` with the build output, and the other providers still work.
+5. **Given** a deleted environment, **When** its provider is next needed, **Then** the environment is rebuilt, and the results are the same as before.
+
+---
+
+### User Story 5 - A resident provider stays warm for the session (Priority: P2)
+
+A renderer, or a kernel that imports its library once, declares itself resident. It starts once and serves every request of the session. When it crashes, the host restarts it once. When it crashes a second time, the host marks it unavailable and its hooks report UNKNOWN. Each provider process reports its code digest once, at start, and the host keeps that value for the session.
+
+**Why this priority**: The prototype paid about 3 s of import per build (IR-207) and 2.61 s of code hashing per check (IR-206). The fast edit loop (item 30) depends on both being paid once.
+
+**Independent Test**: Call a resident synthetic provider five times and count its process starts and its code-digest computations. Kill it twice and read the state of its hooks after each kill.
+
+**Acceptance Scenarios**:
+
+1. **Given** a resident provider, **When** five requests run in a session, **Then** the provider process starts once.
+2. **Given** a resident provider that crashes once, **When** its next request arrives, **Then** the host restarts it and the request runs.
+3. **Given** a resident provider that crashes a second time in the session, **When** its hooks are asked for, **Then** they report UNKNOWN coverage with a reason that says the provider is unavailable.
+4. **Given** a provider process, **When** it serves several requests, **Then** its code digest is computed once and appears in its `initialize` reply.
+5. **Given** a non-resident provider, **When** its work ends, **Then** the host shuts it down through `shutdown` and `exit`.
+
+---
+
+### User Story 6 - A long provider call runs as a job (Priority: P2)
+
+A solver run or a sweep can take minutes. The tool returns a job handle from the job service (spec 004), and the provider request keeps running under the protocol's own timers. The provider's `$/progress` notifications show as job progress. Cancelling the job cancels the request, and kills the provider when it doesn't stop within the grace period.
+
+**Why this priority**: Work that can run past about 30 s must return a job handle (ADR-0018). Spec 004 owns the job lifecycle, and this story is the bridge from a provider request to it.
+
+**Independent Test**: Start a slow call on a synthetic provider through a job, read its progress, cancel it, and check that the provider got `$/cancelRequest` and that the job ends `cancelled`. Repeat with a provider that ignores the cancel, and check that its process group is killed when the grace period ends.
+
+**Acceptance Scenarios**:
+
+1. **Given** a hook whose work can run past about 30 s, **When** a tool runs it, **Then** the tool returns a job handle, and the request keeps running.
+2. **Given** a running provider-backed job, **When** the provider sends `$/progress` with a fraction, **Then** the job's status shows that fraction and message.
+3. **Given** a running provider-backed job, **When** the job is cancelled, **Then** the host sends `$/cancelRequest`, and the job ends `cancelled` once the provider stops or the grace period ends.
+4. **Given** the client that started the job disconnects, **When** the server still runs, **Then** the provider request keeps running.
+
+---
+
+### User Story 7 - A third-party provider is found and checked without starting it (Priority: P3)
+
+A user adds a provider by listing it in `benchhand.toml`, or by installing a package that registers it. The host finds it with the built-in providers. `benchhand doctor` reads every manifest, validates it and reports each provider's kinds, hooks, environment state and external needs, without starting any provider.
+
+**Why this priority**: Built-in providers come first, but integrations must be swappable and addable without touching the core (ADR-0006).
+
+**Independent Test**: List a synthetic third-party provider in a project's `benchhand.toml`, run the manifest inspection and count the processes started. Add a second provider with the same name as a built-in, and read the finding.
+
+**Acceptance Scenarios**:
+
+1. **Given** a provider listed in `benchhand.toml`, **When** the host loads its providers, **Then** that provider is available beside the built-in ones.
+2. **Given** an invalid manifest, **When** it is read, **Then** the provider isn't used, and the finding names the manifest and the schema path that failed.
+3. **Given** any set of providers, **When** the manifests are inspected, **Then** no provider process is started.
+4. **Given** two providers with the same name, **When** they are loaded, **Then** only one is used, and a finding names both sources.
+
+---
+
+### User Story 8 - A provider adds a CLI subcommand (Priority: P3)
+
+A provider's manifest declares a subcommand, for example `probe`. `benchhand <provider> probe` appears in the CLI help with its summary. Running it starts the provider and calls its `cli/run` hook through the protocol, and the exit status follows the result.
+
+**Why this priority**: The design plan puts provider-declared subcommands in Phase 4. The FreeCAD probe (item 28) is the first user.
+
+**Independent Test**: Install a synthetic provider that declares one subcommand, read the CLI help, run the subcommand, and check its output and exit status.
+
+**Acceptance Scenarios**:
+
+1. **Given** a manifest that declares a `cli` entry, **When** the CLI's help is shown, **Then** the entry is listed under the provider's name with its summary.
+2. **Given** that subcommand, **When** it runs, **Then** the provider is started in its environment and its `cli/run` hook is called through the protocol.
+3. **Given** a provider that can't start, **When** its subcommand runs, **Then** the command exits 2 and prints the diagnostic code and the end of the provider's log.
+
+---
+
+### Edge Cases
+
+- A provider prints a banner to standard output during its imports, before its first frame. That is a framing error. The runtime package offers a way to claim standard output before the imports run.
+- A provider sends `$/progress` for an id that isn't in flight, or with a fraction lower than the last one. The host drops it and logs it, and the request goes on.
+- A provider answers a request id that was never sent. The host ignores the answer and logs it.
+- A provider declares `maxInFlight` above 16. The host caps it at 16.
+- The host and the provider share no protocol version. The provider answers `protocol-version-unsupported` with its own range, and the host reports the provider as incompatible and names both ranges.
+- A provider requires a feature that the host doesn't offer. The load stops with `required-feature-missing`.
+- A provider writes a file outside its `outDir`, or a file in `outDir` that its reply doesn't list. The host doesn't accept it.
+- A resident provider is busy at its `maxInFlight` when a new request arrives. The request waits for a slot, and the wait counts against its deadline.
+- An environment build is still running when a request for that provider arrives. The request waits for the build.
+- Two servers on the same machine need the same environment at the same time. It is built once, and the second server waits for that build.
+- The server is killed while an environment build runs. The next start finds the partial environment and builds it again.
+- A FreeCAD provider runs where no supported FreeCAD is installed. Its hooks answer `external-missing` with the fix that the FreeCAD runtime gives (item 28).
+- A `system` provider's command isn't on the path. The start fails with `provider-spawn-failed`, and the diagnostic names the command.
+- A provider-declared subcommand has the same name as a built-in subcommand of `benchhand`. The provider's entry is refused.
+- A provider's stderr fills faster than the host reads it. The host keeps the last 64 KiB, and the provider never blocks on a full pipe.
+
+## Requirements *(mandatory)*
+
+### Functional Requirements
+
+**Starting a provider and negotiating**
+
+- **FR-001**: The host MUST read and validate a provider's manifest against the published manifest schema before it starts anything. A manifest that fails validation MUST keep the provider out of use, with a finding that names the manifest and the schema path (protocol §7, ADR-0017, Constitution V).
+- **FR-002**: The host MUST start each provider as a separate process in a new process group. The working directory MUST be the project root, and the environment MUST be an allowlist (protocol §2 step 1).
+- **FR-003**: The host MUST read frames as protocol §1 defines them, including the limits on headers, message size, nesting depth, duplicate keys and integers, and the 1 MiB limit before `initialize`. Any framing error, and any byte outside a frame on standard output, MUST be fatal: the host kills the provider's process group and fails its pending requests with `provider-protocol-violation` (protocol §1).
+- **FR-004**: The host MUST read the provider's standard error continuously and keep the last 64 KiB. It MUST show the last 4 KiB when the provider fails, and MUST NOT parse standard error as data (protocol §1).
+- **FR-005**: The host MUST send `initialize` first, with its version range, its hook kinds, its features and its limits. It MUST then send `initialized`, and MUST NOT send a hook request before both have completed (protocol §2, §3).
+- **FR-006**: The host MUST stop a load on `protocol-version-unsupported` or `required-feature-missing`, and MUST report the reason, with both version ranges where they apply. It MUST skip a missing optional feature silently (protocol §3).
+- **FR-007**: The host MUST check the `initialize` reply against the manifest: the same kinds, no hook that the manifest doesn't list, and the same external needs. A mismatch MUST keep the provider out of use, with `provider-declaration-mismatch` (protocol §3).
+- **FR-008**: The host MUST call only the hooks that a provider declared, and MUST name them in diagnostics as `<provider>:<kind>/<id>` (protocol §3).
+- **FR-009**: The host MUST validate every message that it sends and receives against the published protocol schema. A receiver MUST drop properties that the schema doesn't define before it validates the rest. A violation MUST give a typed error with the schema path, and MUST NOT be coerced (protocol §9, design plan §6a, ADR-0017; the section 9 wording of the prior work).
+- **FR-010**: Request ids MUST be integers that count up from 1 and are never reused on a connection. The host MUST ignore and log a response to an unknown id. It MUST keep at most the provider's `maxInFlight` requests pending, capped at 16 (protocol §8).
+
+**Notifications, results and artifacts**
+
+- **FR-011**: The host MUST pass `$/progress` about an in-flight request to that request's caller. It MUST drop and log a progress notification for an id that isn't in flight, or one whose fraction decreases, and the request MUST go on. Progress MUST NOT extend a deadline (protocol §5, assumption A-5).
+- **FR-012**: The host MUST write `$/log` notifications to its own log, and MUST NOT send them on the MCP stream unless the client asked for logging. It MUST drop any other notification method from a provider and log it once. It MUST answer a request from a provider with `invalid-request` (protocol §5).
+- **FR-013**: Every path in a request MUST be absolute. Each request MUST name its own `outDir` (protocol §4, §6).
+- **FR-014**: The host MUST check each listed artifact: its path exists under the request's `outDir`, and its size and sha256 match. A mismatch MUST fail the call with `provider-output-invalid`. The host MUST NOT accept a file outside `outDir`, or a file that the result doesn't list (protocol §6).
+- **FR-015**: The provider host MUST hand the verified artifacts to its caller inside the server. The server stays the only writer of the record (protocol §6). Which of its components places the artifacts is decided outside this spec (catalogue open question `artifact-placement`; ADR-0023 "Two open items"; assumption A-9).
+- **FR-016**: A result with `status: "unknown"`, or the error `input-unsupported`, MUST become UNKNOWN coverage with its reason. A hook that no available provider declares MUST give UNKNOWN coverage, which the host reports itself. These results MUST NOT count as pass (protocol §4, design plan §6, RULE-05, Constitution V).
+- **FR-017**: The error `external-missing` MUST reach the caller as a finding that carries the provider's `data.fix` (protocol §10).
+- **FR-018**: The host MUST raise its own diagnostics with the codes that protocol §10 names: `provider-timeout`, `provider-exited`, `provider-protocol-violation`, `provider-output-invalid`, `provider-spawn-failed`, `provider-declaration-mismatch` and `provider-environment-failed`. The host MUST NOT put them in a protocol message (protocol §10).
+
+**Timeouts, cancellation, shutdown and crashes**
+
+- **FR-019**: The host MUST own every timer, with the defaults of protocol §8. A hook's deadline MUST come from the manifest's `timeouts` entry for its method, or else from the default. A project MUST be able to override a deadline in `benchhand.toml` (protocol §8).
+- **FR-020**: When a hook passes its deadline, the host MUST send `$/cancelRequest`, wait the cancel grace period (5 s by default), then kill the provider's process group and fail the request with `provider-timeout` (protocol §8).
+- **FR-021**: A provider MUST send `request-cancelled` only once its work has ended, and MUST send nothing more about that request. A provider that can't stop MUST leave the request pending, and the host kills the process group when the grace period ends (protocol §8; the section 8 wording of the prior work).
+- **FR-022**: Shutdown MUST follow protocol §2: `shutdown` with a 5 s reply timer, then `exit`, then a kill of the process group if the provider hasn't exited after 2 s. A provider MUST exit as soon as its standard input closes (protocol §2, §8).
+- **FR-023**: When a provider exits, the host MUST fail its pending requests with `provider-exited`, and the diagnostic MUST carry the end of its standard error (protocol §1, §2).
+- **FR-024**: A provider process, and every descendant in its process group, MUST NOT outlive the server, whether the server exits cleanly, is signalled or is killed outright. This MUST hold for a provider that hangs and doesn't read its input (protocol §2, ADR-0004, design plan §8 "Inside the container").
+- **FR-025**: The host MUST signal only process groups that it started and still holds. It MUST NOT signal a process by a recorded process id (the job service's identity rules; spec 004 FR-015).
+
+**Residency and lifetimes**
+
+- **FR-026**: A provider declared `resident = true` MUST stay up for the host's whole session. A provider that isn't resident MUST be shut down once it has no request in flight and the work that needed it has ended (protocol §2, assumption A-6).
+- **FR-027**: The host MUST restart a resident provider at most once per session. A second crash MUST mark it unavailable, and its hooks MUST then report UNKNOWN coverage with a reason (protocol §2).
+- **FR-028**: The restart rule MUST count crashes of the provider process only. Child processes that a resident provider starts for its own work are the provider's concern, and the process-group kill of FR-024 MUST reach them (edit-loop note, gain 2; bead bhn-s57).
+- **FR-029**: The runtime MUST compute a provider's code digest once per provider process and report it in the `initialize` reply. The host MUST keep it for that process and give it to its consumers, such as the fact cache. The contract gains the field as a minor change (IR-206, bead bhn-4d2, edit-loop note gain 1, protocol §9).
+
+**Environments**
+
+- **FR-030**: For `environment.kind = "uv"`, the host MUST build the provider's environment from `requires-python` and `dependencies`, keyed by the resolved dependency set. Providers whose resolved sets are equal MUST share one environment (protocol §7, design plan §6).
+- **FR-031**: Providers whose dependency sets conflict MUST run in separate environments and separate processes, and MUST never share an interpreter (ADR-0013, protocol §7).
+- **FR-032**: For `environment.kind = "freecad"`, the host MUST run the provider under the Python of a supported FreeCAD. Finding FreeCAD, gating its version, the managed install and the addons belong to the FreeCAD runtime (item 28). The manifest's addon shape belongs to spec 005 (protocol §7, ADR-0005, spec 005 FR-031).
+- **FR-033**: For `environment.kind = "system"`, the host MUST run the manifest's command as found, and MUST build no environment. A command that can't be started MUST give `provider-spawn-failed`, and the diagnostic MUST name the command (protocol §7, §10).
+- **FR-034**: Environments MUST be disposable caches outside the design record. Deleting one MUST cost a rebuild and MUST NOT change any result (Constitution VI; catalogue `provider-environments`, which retires the prototype's `clean_envs.py`).
+- **FR-035**: A failed build MUST give `provider-environment-failed` with the end of the build tool's output. That provider's hooks MUST report UNKNOWN coverage, and the other providers MUST keep working (protocol §10, RULE-05).
+- **FR-036**: On the first start, the host MUST warm the missing environments in the background and in parallel. The server MUST answer its client before the warm-up ends. Each build's state and progress MUST be readable by the doctor report (design plan §8 "First start", IR-209, edit-loop note gain 6, bead bhn-wav).
+- **FR-037**: A request for a provider whose environment build hasn't finished MUST wait for that build. The wait MUST NOT be charged to the hook's deadline (assumption A-8).
+- **FR-038**: Only one build of an environment key MUST run at a time, across the servers on one machine. A second caller MUST wait for that build and then use it (FR-030; edge case).
+- **FR-039**: The host MUST use a prebuilt environment, such as one in the container image, when its key matches (design plan D2 and §8).
+
+**The process boundary for GPL tools**
+
+- **FR-040**: The host and the core MUST NOT import a provider's code or any package of a provider's environment. A test MUST fail when the core's imports reach a CAD kernel, FreeCAD or a provider environment (Constitution III).
+- **FR-041**: GPL and AGPL tools MUST run only inside a provider's process or a container, never in the host's process. The runtime MUST offer no way to load a provider in process (RULE-44, CAD-libraries D-17).
+
+**Discovery and inspection**
+
+- **FR-042**: The host MUST find the built-in providers that ship with the package, the providers listed in `benchhand.toml` and the providers that installed packages register (design plan §6).
+- **FR-043**: When two providers have the same name, the host MUST use one of them by a stated precedence, and MUST give a finding that names both sources (assumption A-7).
+- **FR-044**: The provider settings of `benchhand.toml`, which are the provider list and the deadline overrides, MUST have one contract source in `contracts/`, with generated models (Constitution II, ADR-0017).
+- **FR-045**: The host MUST offer an inspection that reads and validates every discovered manifest. It reports each provider's kinds, hooks, environment state and external needs, and starts no provider process. The doctor report (item 25) presents it (protocol §7, design plan §8).
+- **FR-046**: The host MUST NOT verify a provider's content hash before it runs the provider. The protocol has no trust step (ADR-0013, ADR-0003).
+
+**Long provider calls as jobs**
+
+- **FR-047**: A provider call whose work can run past about 30 s MUST run as a job of the job service, and the tool MUST return the job's handle (ADR-0018, protocol §8, spec 004).
+- **FR-048**: A provider-backed job's progress MUST come from the request's `$/progress` notifications (protocol §5, `docs/architecture/data-flow.md` sequence b).
+- **FR-049**: Cancelling a provider-backed job MUST send `$/cancelRequest` for its request, then apply FR-020's grace period and kill. The job MUST end `cancelled` (protocol §8, spec 004 FR-047).
+- **FR-050**: A provider request MUST keep running under the protocol's timers when the starting call is dropped or the client disconnects, and MUST end when the server ends (protocol §8, spec 004 FR-029 and FR-031).
+
+**Provider-declared CLI subcommands**
+
+- **FR-051**: Each `cli` entry of a manifest MUST be mounted as `benchhand <provider> <name>`, and MUST be listed in the CLI help with its summary (protocol §7, design plan §7, ADR-0001).
+- **FR-052**: Running such a subcommand MUST start the provider in its environment and call its `cli/run` hook through the protocol. It MUST NOT call provider code in the CLI's own process (design plan §7, RULE-44).
+- **FR-053**: A provider's entry whose name equals a built-in `benchhand` subcommand MUST be refused with a finding (assumption A-7).
+- **FR-054**: A subcommand MUST exit 0 only when its result passes. A provider that can't start, a timeout and a protocol error MUST exit 2 and print the diagnostic code. A failing or UNKNOWN result MUST exit non-zero (RULE-08, RULE-05).
+
+**The runtime package and the conformance kit**
+
+- **FR-055**: The runtime package MUST give a provider author these parts (catalogue `provider-runtime`; the prior work):
+  - framing and `initialize` negotiation;
+  - typed hook registration and dispatch, validated in both directions;
+  - a cancellation signal, progress and logs;
+  - artifacts with their digests;
+  - the protocol errors;
+  - a guard for standard output.
+- **FR-056**: The runtime package MUST enforce the provider's side of the protocol:
+  - no notification before `initialized`;
+  - progress only for an in-flight request, with a fraction that doesn't decrease;
+  - exactly one answer per request;
+  - `request-cancelled` only after the work has stopped;
+  - writes only under the request's `outDir`.
+
+  (Protocol §2, §4, §5, §8.)
+- **FR-057**: The kit's provider half MUST drive any provider command as a fake host. It MUST send the requests that protocol §11 lists and check every reply against the schema and the manifest. It MUST report each case as pass, fail, incomplete or not applicable, and exit 0, 1 or 2 (protocol §11; the prior work).
+- **FR-058**: The kit's host half MUST be a fake provider that commits each fault that protocol §11 lists:
+  - each malformed frame;
+  - stray bytes on standard output;
+  - a hang on `initialize` and a hang on a hook;
+  - an ignored cancel;
+  - an exit in the middle of a request;
+  - progress for an unknown id.
+
+  A test MUST check that the host reacts as protocol §1, §2 and §8 say (protocol §11).
+- **FR-059**: The kit's valid and invalid messages MUST be generated from the `examples` in the published schema (protocol §11, design plan §6a).
+- **FR-060**: Every built-in provider MUST pass the kit in CI. A provider's own conformance test MAY run outside the end-to-end tests (design plan, Verification; Constitution IX).
+- **FR-061**: A reference provider that passes the kit MUST ship as the example for provider authors (the "Writing a provider" guide; the prior work).
+- **FR-062**: A change to the protocol or manifest contract MUST follow `docs/contract/versioning.md`. A new hook, feature, optional field or error code is a minor change, and a removal or retype needs a new major protocol version (protocol §9, Constitution II).
+
+**Boundaries with the specs that use the runtime**
+
+- **FR-063**: The host MUST carry each kind's hook params and results as the contract defines them, and this spec MUST NOT define the params or results of any kind. The kernel interface (item 29), the FreeCAD runtime (item 28) and the other kinds' specs define them (the owner's boundary for this spec).
+- **FR-064**: The runtime MUST give a resident kernel what the fast edit loop (item 30) needs, and nothing kernel-specific:
+  - session residency;
+  - the process-group kill that reaches the provider's children;
+  - the 60 s `initialize` timer for slow first imports;
+  - the code digest.
+
+  A per-job worker, the `warm` field and the protocol amendments of bead bhn-s57 belong to item 30 (edit-loop note, gain 2 and Q1).
+
+### Key Entities
+
+- **Provider**: A separate program that serves one or more hook kinds over the protocol, in its own environment.
+- **Provider manifest**: The `benchhand-provider.toml` file of a provider. It holds the provider's name, version, protocol range, kinds, hooks, residency, command, deadlines, environment, external needs and CLI entries. The host reads it before it starts anything.
+- **Provider host**: The part of the server that finds, starts, negotiates with, calls, times, cancels and stops providers, and checks their messages and artifacts.
+- **Provider runtime**: The package that a provider is built on. It covers the provider's side of the protocol.
+- **Connection**: One provider process and its protocol session, from `initialize` to `exit`. It holds the negotiated version, hooks, features and limits, the code digest and the requests in flight.
+- **Hook**: One request method, `<kind>/<id>`, that a provider declares and the host may call.
+- **Environment**: The interpreter and packages that a provider runs in. Its kind is `uv`, `freecad` or `system`. A `uv` environment is keyed by its resolved dependency set.
+- **Resident provider**: A provider that stays up for the whole session and is restarted at most once.
+- **Artifact**: A file that a result lists, with its path under `outDir`, media type, role, size and sha256.
+- **Coverage**: A result's pass, fail or UNKNOWN, with a reason when it is UNKNOWN.
+- **Code digest**: The digest of a provider's code, computed once per process and reported in `initialize`.
+- **Host diagnostic**: A named failure that the host raises, such as `provider-timeout`, and that no message carries.
+- **Conformance kit**: Two test halves. The provider half is a fake host that judges a provider, and the host half is a fake provider that judges the host.
+- **Provider-backed job**: A job of the job service whose work is one provider request.
+- **Provider subcommand**: A `benchhand <provider> <name>` command that a manifest declares and the `cli/run` hook serves.
+
+## Success Criteria *(mandatory)*
+
+### Measurable Outcomes
+
+- **SC-001**: Every built-in provider and the reference provider pass every case of the kit's provider half, or the case doesn't apply, in 100% of CI runs.
+- **SC-002**: For each fault in the kit's host half, the host reaches the reaction that the protocol states within the fault's timer plus 1 s, and the server stays up.
+- **SC-003**: When the server is killed outright with a hung provider that has a child process, zero processes of that provider's group are still running 10 s later, over 20 runs.
+- **SC-004**: Two providers whose pinned dependencies conflict both answer in one session, and each reports its own pinned version.
+- **SC-005**: Two providers with equal resolved dependency sets cause exactly one environment build.
+- **SC-006**: A cold start that builds several environments takes at most the time of the slowest single build plus 20%.
+- **SC-007**: Over five or more requests, a provider process computes its code digest exactly once, and a resident provider process starts exactly once.
+- **SC-008**: A hook with no provider, with a provider that is unavailable or with an environment that failed gives UNKNOWN coverage in 100% of cases, and never a pass.
+- **SC-009**: Inspecting the manifests of every installed provider starts zero provider processes.
+- **SC-010**: Cancelling a provider-backed job ends it `cancelled` within the cancel grace period plus 1 s, both when the provider honours the cancel and when it ignores it.
+- **SC-011**: A provider that is written without the runtime package passes the same kit cases as the reference provider.
+- **SC-012**: A message that breaks the schema, in either direction, is refused with its schema path in 100% of the kit's invalid examples.
+
+## Assumptions
+
+- **A-1**: This spec covers both sides of the protocol: the runtime package that providers use and the provider host in the server. The catalogue gives the provider host no phase (open question `no-phase`). This spec places it in Phase 4, beside the runtime it speaks to. The clarify step asks the owner to confirm this.
+- **A-2**: The platform is POSIX, as for the job service (spec 004 A-12). The protocol's paths are POSIX absolute paths (`AbsPath` in the contract). The clarify step asks whether Windows needs native support here.
+- **A-3**: Environments live in a cache for each user, outside every project, and are shared across projects. No tool lists or deletes them (catalogue, `clean_envs.py` retired).
+- **A-4**: The environment allowlist for a provider is a fixed set: the path, home, locale and temporary-directory variables, plus the variables the host sets for the request. No secret is passed by default (Constitution X).
+- **A-5**: A `$/progress` for an id that isn't in flight, or one whose fraction decreases, is dropped and logged. The protocol says such a notification must not be sent, but doesn't say how the host reacts.
+- **A-6**: A provider that isn't resident is started when it is first needed and shut down once it is idle and the work that needed it has ended. It isn't kept warm between jobs.
+- **A-7**: A name collision between providers keeps the built-in provider, then the one listed in `benchhand.toml`, then the one a package registers, and refuses the rest with a finding. A provider subcommand can't shadow a built-in `benchhand` subcommand.
+- **A-8**: Building an environment doesn't count against a hook's deadline. A tool whose call could wait on a build for more than about 30 s returns a job handle, as any long call does.
+- **A-9**: The host verifies artifacts and hands them over. Who moves them into the record or the object store is the open question `artifact-placement`, which spec 003 also lists. This spec doesn't decide it.
+- **A-10**: The provider settings of `benchhand.toml` are specified here, because no other spec owns them. If the CLI spec (item 25) takes on the whole file, this spec contributes the provider part.
+- **A-11**: The prior work is the starting point for the runtime package and the provider half of the kit. It is rebased onto `main`, and its behaviour is kept where it matches the contract. The Rust echo provider is research. The constitution rules out Rust in the product (ADR-0012), so the plan decides whether that provider stays under `research/`.
+- **A-12**: The protocol is not a security boundary (ADR-0003). A provider's declared needs, such as the network, are reported and checked for presence, and not enforced.
+- **A-13**: The tool middleware chain sits between a tool and the host, and is out of scope. Spec 004 cites it as spec 011.
+- **A-14**: Dependencies:
+  - spec 004, for the job lifecycle;
+  - spec 003, for `artifact-placement`;
+  - spec 005, for the manifest's FreeCAD addon shape;
+  - item 25, for the doctor report;
+  - item 24, for the MCP job handle and logging;
+  - item 28, for the FreeCAD environment;
+  - item 29, for the kernel hooks;
+  - item 30, for the resident kernel and its ADR.
