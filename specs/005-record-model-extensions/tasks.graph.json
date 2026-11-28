@@ -1,0 +1,960 @@
+{
+  "nodes": [
+    {
+      "key": "T001",
+      "type": "task",
+      "priority": 1,
+      "title": "Contract: common/quantity (Common.Quantity) with the unit table, and record/common's references",
+      "description": "B1, the first deliverable. Specs 008 (FR-012), 011 (FR-003), 006 and 002 refer to the quantity type, so it lands alone and first (plan.md, Contracts 1 and block B1; research R2, R3; FR-049 to FR-051, FR-059, FR-061).\n\n- Add `contracts/common/quantity.tsp`, namespace `Common.Quantity`, version 1.0.0, imported from `contracts/main.tsp`:\n  - `quantity`, moved from `record/common` unchanged: `value`, or `lower` and `upper`, and `units`;\n  - `units`, the 40 names unchanged, carrying the `x-units` table: per unit its `dimension`, `factor` and, for `deg_C` only, `offset`; per dimension its canonical unit;\n  - `dimension`, a closed union of the 22 dimensions of the spec's table.\n- In `record/common`, `quantity` and `units` stay as `$defs` entries that hold only a `$ref` to `common/quantity` (FR-061, SC-014), so every existing `$ref` still resolves. Start with research R2's spike on the TypeSpec spelling. Add the `x-alias` rule to `tools/gen/contracts_gen/normalise.py`, with a case in `tests/test_contracts_gen_normalise.py`, only if the emitter can't write a bare-`$ref` definition.\n- `record/common` 1.1.0 to 1.2.0. T005 and T009 change the same file in this release; the first to land takes the bump (research R17). Add the `docs/contract/versioning.md` entries.\n- Regenerate (`just contracts`).\n\nTests (contract kind, `tests/test_quantity_contract.py`; T005 adds the `x-dimension` sweep): the `units` values equal the `x-units` keys; each unit has a listed dimension and a factor above 0; every canonical unit is a listed unit; every record example and conformance fixture that validated on main still validates.\n\nCritique C4 (needs-analyze): SC-011's round trip \"within 1e-12\" is relative and undefined at zero. Write the round-trip test against the reviewer's fix: finite conformance vectors per unit, including 0 and a near-zero `deg_C` value, checked with a combined absolute and relative tolerance.\n\nCross-spec (ledger 005-M3): spec 008's quantity work waits on this task. When spec 008's tasks step files that task, add `bd dep add <008 task> <this bead>`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-mol-t0l",
+      "spec_id": "005-record-model-extensions",
+      "acceptance_criteria": "`just contracts-drift` passes. `common/quantity.schema.json` defines `quantity`, `units`, `dimension` and `x-units`, and `record/common.schema.json` `$defs/quantity` and `$defs/units` each hold only a `$ref` to it. `uv run pytest tests/test_quantity_contract.py tests/test_contracts.py` passes, including the 40-unit table equality and the per-unit round-trip vectors under the combined tolerance. `PYTHONPATH=tools/gen uv run python -m contracts_gen breaking --base main` reports no breaking rule.",
+      "labels": [
+        "spec-005",
+        "b1",
+        "contract",
+        "first-deliverable"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "execution_reasoning_effort": "high"
+      },
+      "notes": "needs-analyze: critique C4 (round-trip tolerance undefined at zero; SC-011). Written against the reviewer's fix."
+    },
+    {
+      "key": "T002",
+      "type": "task",
+      "priority": 1,
+      "title": "Runtime: benchhand_contracts.quantity reads the unit table from the packaged schema",
+      "description": "B1 (plan.md, Structure; research R3; FR-059). Add `packages/benchhand-contracts/src/benchhand_contracts/quantity.py`. It loads `x-units` from the packaged `common/quantity` schema, as `benchhand_core/record/contracts.py:27` reads a schema, and returns a unit's dimension, factor and offset, and a dimension's canonical unit. Python holds no copy of the table (constitution II).\n\nTests (unit kind): `packages/benchhand-contracts/tests/test_quantity.py`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-mol-t0l",
+      "spec_id": "005-record-model-extensions",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-contracts/tests/test_quantity.py` passes: every listed unit returns its dimension and factor from the packaged schema, `deg_C` returns its offset, and an unlisted unit returns none. `git grep -n 57.29577951308232 -- 'packages/*/src/**/*.py'` matches no hand-written file.",
+      "labels": [
+        "spec-005",
+        "b1"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      }
+    },
+    {
+      "key": "T003",
+      "type": "task",
+      "priority": 1,
+      "title": "Breaking check: a definition replaced by a bare $ref to an equal definition is unchanged (005-Q2)",
+      "description": "B1 (lead decision 005-Q2; research R7; FR-044, SC-010). Teach `tools/gen/contracts_gen/breaking.py` one provable rule: a definition replaced by a bare `$ref` to a definition equal to the old one reports no change. Every other difference still reports. Document the rule in `docs/contract/versioning.md`.\n\nTests (`tests/test_contracts_gen_breaking.py`, synthetic schemas): an equal target reports nothing, a target that differs in one keyword is reported, and a dangling `$ref` is reported.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-mol-t0l",
+      "spec_id": "005-record-model-extensions",
+      "acceptance_criteria": "`uv run pytest tests/test_contracts_gen_breaking.py` passes with the equal-target, one-keyword-difference and dangling-`$ref` cases. `docs/contract/versioning.md` states the rule.",
+      "labels": [
+        "spec-005",
+        "b1"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "execution_reasoning_effort": "high"
+      }
+    },
+    {
+      "key": "T004",
+      "type": "task",
+      "priority": 2,
+      "title": "Catalogue: the units-model capability (spec A-13)",
+      "description": "B1 (plan.md, Structure; spec A-13). Add the units-model capability to `docs/architecture/capabilities.yaml`. It names `common/quantity`, `benchhand_contracts.quantity`, `record/units.py` and the unit finding codes. T018 adds the design-parameter capability.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-mol-t0l",
+      "spec_id": "005-record-model-extensions",
+      "acceptance_criteria": "`docs/architecture/capabilities.yaml` has a units-model entry naming the contract, the two modules and the finding codes, and the catalogue check in `just check` passes.",
+      "labels": [
+        "spec-005",
+        "b1",
+        "docs"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      }
+    },
+    {
+      "key": "T005",
+      "type": "task",
+      "priority": 2,
+      "title": "x-dimension on every quantity property of the ten record contracts (005-Q3)",
+      "description": "B2 (plan.md, block B2 and the Changed table; research R4; FR-053, FR-058, FR-060; lead decision 005-Q3).\n\n- Declare `x-dimension` on every property that holds `Common.quantity`, `quantity_fact` or `Common.load` (about 50) in `record/common`, `part`, `product`, `manufacturing-capabilities`, `assembly`, `interfaces`, `manufacturing-guideline`, `manufacturing-materials`, `manufacturing-selection` and `requirements`. The value is one dimension, a list of them, or `any`.\n- Unit-suffixed scalars take none (FR-058).\n- Each contract takes its minor bump from the plan's table. Its `docs/contract/versioning.md` entry says that the Python validator now rejects a unit of the wrong dimension.\n- Add the sweep to `tests/test_quantity_contract.py`: no quantity-typed property lacks `x-dimension`; each value is a listed dimension, a list of them, or `any`; no new unit-suffixed field exists, and none of the 34 existing ones changed (SC-013).\n\nCross-spec (ledger 006-M4): whichever of this task and spec 006's B1 and B4 lands second puts `x-dimension` on the other's new quantity fields.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-mol-t0l",
+      "spec_id": "005-record-model-extensions",
+      "acceptance_criteria": "`just contracts-drift` passes. `uv run pytest tests/test_quantity_contract.py -k x_dimension` passes with 0 undeclared quantity properties and 0 new or changed unit-suffixed fields. Each of the ten contracts is one minor version above main and has a `docs/contract/versioning.md` entry.",
+      "labels": [
+        "spec-005",
+        "b2"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "execution_reasoning_effort": "high"
+      }
+    },
+    {
+      "key": "T006",
+      "type": "task",
+      "priority": 2,
+      "title": "Validator keyword x-dimension and the unit finding codes",
+      "description": "B2 (research R4, R5; FR-047, FR-053, FR-054, FR-060; SC-012). Add the `x-dimension` keyword to `packages/benchhand-contracts/src/benchhand_contracts/validation.py`, reading T002's table:\n\n- a listed unit outside the declared dimension gives `record.unit_dimension_mismatch`, naming the pointer, the unit and the expected dimension;\n- an unlisted unit gives `record.unit_unknown`;\n- neither also gives a `record.schema` finding at the same pointer.\n\nThe keyword applies through every `$ref` and `oneOf`, for record documents and tool arguments alike. Add the codes to `benchhand_core/record/errors.py`.\n\nTests: synthetic schemas in `packages/benchhand-contracts/tests/test_validation.py`, and a record case through `validate()`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-mol-t0l",
+      "spec_id": "005-record-model-extensions",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-contracts/tests/test_validation.py` passes. A part whose thickness is `{value: 2, units: \"N\"}` gives exactly 1 `record.unit_dimension_mismatch` naming the pointer, `N` and `length`. `{value: 1, units: \"inch\"}` gives exactly 1 `record.unit_unknown`. Neither gives a second finding at that pointer or raises.",
+      "labels": [
+        "spec-005",
+        "b2"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "execution_reasoning_effort": "high"
+      }
+    },
+    {
+      "key": "T007",
+      "type": "task",
+      "priority": 2,
+      "title": "record/units.py: to_canonical and compare, with the ported oracle unit cases",
+      "description": "B2 (research R6; FR-051, FR-055, FR-056; SC-011). Add `to_canonical(quantity)` and `compare(a, b)` in `packages/benchhand-core/src/benchhand_core/record/units.py`. `compare` converts both quantities to the canonical unit first. Quantities of different dimensions compare as UNKNOWN, with `record.unit_incomparable`. The record keeps the original quantity.\n\nPort the unit cases of `reference/skills/cad-record/tests/test_manufacturing_intent.py`, `reference/skills/cad-record/tests/test_schema_manufacturing.py` and `reference/skills/cad-design/tests/test_process_checks.py` (research R6) into `packages/benchhand-core/tests/record/test_units.py`, on synthetic data.\n\nCritique C4 (api-contract CHK008; needs-analyze), written against the reviewer's fix: define the outcome for touching and for overlapping intervals and for a scalar inside an interval, the finite input range, and a named finding, never an exception, when a conversion overflows or isn't finite.\n\nCross-spec (ledger 006-M4): spec 006 uses `compare` for `hold` times. At the pin move, the prototype's `quantities.py` maps to this module.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-mol-t0l",
+      "spec_id": "005-record-model-extensions",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/record/test_units.py` passes. 20 deg_C converts to 293.15 K. 1 m compares as larger than 999 mm. A length against a force is UNKNOWN with `record.unit_incomparable`. The touching-interval, overlapping-interval, scalar-in-interval and overflow cases each give the outcome analyze settles. Every ported oracle case has a test or a recorded reason.",
+      "labels": [
+        "spec-005",
+        "b2"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "execution_reasoning_effort": "high"
+      },
+      "notes": "needs-analyze: critique C4 (interval outcomes, finite range, overflow finding). Written against the reviewer's fix."
+    },
+    {
+      "key": "T008",
+      "type": "task",
+      "priority": 2,
+      "title": "Compatibility boundary of the dimension rule across the Python and generated validators (critique C1)",
+      "description": "B2 (critique C1; api-contract CHK002; FR-044, FR-046, FR-053, FR-060, SC-009, SC-010). The Python keyword rejects a quantity that validated on main. The generated Ajv validators (`ui/shared/contracts/`) don't see `x-dimension`.\n\nNeeds-analyze: analyze reconciles FR-044, FR-046, FR-053, FR-060, SC-009 and SC-010. This task is written against the reviewer's fix:\n\n- add a fixture that validates on main and carries a listed unit of the wrong dimension;\n- add a test that records the intended verdict in the Python validator and in the generated TypeScript validator, both derived from the TypeSpec contract;\n- state the dimension rule's compatibility boundary in `docs/contract/versioning.md`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-mol-t0l",
+      "spec_id": "005-record-model-extensions",
+      "acceptance_criteria": "A test runs the prior-valid wrong-dimension fixture through the Python validator and the generated Ajv validator, and asserts the verdict analyze settles for each. `docs/contract/versioning.md` states the dimension rule's compatibility boundary. `just check` passes.",
+      "labels": [
+        "spec-005",
+        "b2"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "execution_reasoning_effort": "high"
+      },
+      "notes": "needs-analyze: critique C1 (FR-046/SC-009 versus FR-060; Ajv verdict). The verdict per validator is analyze's to settle."
+    },
+    {
+      "key": "T009",
+      "type": "task",
+      "priority": 2,
+      "title": "Product identity: Common.line, product.identity and identity.read",
+      "description": "B3 (plan.md, block B3; data-model.md, Product identity; FR-023 to FR-026; SC-005; ledger 005-M14).\n\n- Add the scalar `Common.line` to `record/common`: one line of text with at least one non-blank character, the pattern of `Records.Decision.title` (`contracts/record/decision.tsp:28`). The `record/common` bump is shared with T001 and T005.\n- Add the optional `identity` group to `record/product`, with optional `title`, `maker`, `contact` and `licensor`, each a `Common.line`, separate from `id` and `license`. `record/product` goes from 1.0.0 to 1.1.0. Add examples.\n- Add `benchhand_core/record/identity.py`. `read(product)` returns each field as known with its value, or as unknown, never as a placeholder.\n\nBead `bhn-d94`: this task is its contract half. The build-guide fix stays in `bhn-d94`, in Phase 4 (spec.md, Existing work and boundaries).\n\nTests: `packages/benchhand-core/tests/record/test_identity.py`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-mol-t0l",
+      "spec_id": "005-record-model-extensions",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/record/test_identity.py` passes. A product with the four identity fields and one without both validate. The reader returns 4 known values for the first and 4 unknowns for the second. A blank or a two-line `maker` is refused at `/identity/maker`. `just contracts-drift` passes.",
+      "labels": [
+        "spec-005",
+        "b3"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      }
+    },
+    {
+      "key": "T010",
+      "type": "task",
+      "priority": 2,
+      "title": "Contract: part.bought_geometry, with the dimension source and the STEP named by sha256",
+      "description": "B4 (data-model.md, Bought-part geometry; research R8; FR-011, FR-014, FR-015; RULE-40, RULE-41; IR-031, record side). Add the optional `bought_geometry` to `record/part`, allowed only when `make_buy` is `buy`:\n\n- `dimension_source`: `kind` (`datasheet`, `measurement` or `customer`) and `reference`; `url` with `accessed`; `artifact` with `sha256`; and `by` and `date`, required for `measurement` and `customer`. A datasheet needs `url` or `artifact`.\n- `step`: `origin` (`supplier` or `generated`) and `sha256`; `url` with `accessed`, or `artifact`; and `verified`, a `Common.source` that is required when `origin` is `generated`.\n\n`record/part` goes from 1.2.0 to 1.3.0, and T018 shares the bump. Spec 006's `record/part` change only orders the version (research R17). Add examples, including a supplier STEP named by sha256 and url with no `artifact`.\n\nSecurity S5 (CHK007; needs-analyze), written against the reviewer's fix: a `url` that carries userinfo, such as credentials, is refused.\n\nTests (contract kind): `tests/test_part_contract.py`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-mol-t0l",
+      "spec_id": "005-record-model-extensions",
+      "acceptance_criteria": "`uv run pytest tests/test_part_contract.py` passes. The examples validate. `bought_geometry` on a `make` part is refused. A datasheet source with neither `url` nor `artifact`, an `artifact` without `sha256`, and a generated STEP without `verified` are each refused at their pointer. A STEP with a sha256 and a url and no artifact validates. A url with userinfo is refused. `just contracts-drift` passes.",
+      "labels": [
+        "spec-005",
+        "b4",
+        "contract"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "execution_reasoning_effort": "high"
+      },
+      "notes": "needs-analyze: security S5 (credentials in url fields). Written against the reviewer's fix."
+    },
+    {
+      "key": "T011",
+      "type": "task",
+      "priority": 2,
+      "title": "record/fidelity.py: the derived fidelity basis of a bought part, and its check",
+      "description": "B4 (plan.md, block B4; data-model.md, derived basis; research R8; FR-012 to FR-014, FR-016, FR-017; SC-003). Add `benchhand_core/record/fidelity.py`:\n\n- `basis(part)` derives `F3-as-bought`, `F3-envelope` or not cleared. Nothing is stored (FR-016). The stage domain `F0` to `F3` is unchanged (FR-017).\n- `check(root)` returns findings: the `part.fidelity_envelope` warning, `part.dimension_source_missing`, and the STEP byte check. It isn't part of `validate()`.\n- Add `warning()` to `record/finding.py` unless spec 006's B4 already has (ledger 006-M3).\n\nCritique C2 (record-evidence CHK002; needs-analyze), written against the reviewer's decision table. Absent envelope, envelope with no dimension source, URL-only STEP, local STEP whose bytes don't match, and a required STEP that is missing each get a stated basis and finding. Name the record evidence that establishes an envelope. A consumer reads the findings with the basis.\n\nSecurity S3 (CHK006; needs-analyze): open a STEP artifact only inside the record root. An escaping symlink or a non-regular file gives a located finding, and the outside file is not read.\n\nConsumers: spec 001's F3 rule list and the Phase 4 detail gate call `check` when they land.\n\nTests: `packages/benchhand-core/tests/record/test_fidelity.py`, with SC-003's three-part fixture plus an absent-envelope part, on synthetic data.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-mol-t0l",
+      "spec_id": "005-record-model-extensions",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/record/test_fidelity.py` passes:\n- the part with an envelope and a datasheet source is `F3-envelope`, with exactly 1 `part.fidelity_envelope` warning;\n- the part with a supplier STEP is `F3-as-bought`, with none;\n- the part with an envelope and no source isn't cleared, with 1 `part.dimension_source_missing`;\n- each row of the decision table gives its stated basis and finding;\n- a STEP symlinked outside the record gives a located finding, and the outside file isn't opened.\n`validate()` on the fixture gives none of these findings.",
+      "labels": [
+        "spec-005",
+        "b4"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "execution_reasoning_effort": "high"
+      },
+      "notes": "needs-analyze: critique C2 (fidelity decision table, envelope evidence) and security S3 (artifact containment). Written against the reviewers' fixes."
+    },
+    {
+      "key": "T012",
+      "type": "task",
+      "priority": 2,
+      "title": "Contract: a supplier calibration validates without samples",
+      "description": "B5 (data-model.md, Supplier calibration; research R9; FR-018; RULE-45). In `record/manufacturing-capabilities`, `calibration.result.samples` leaves `required`. It is required unless `source.kind` is `supplier`, and a calibration without `samples` needs `source.revision`. The contract goes from 1.0.0 to 1.1.0, shared with T005. Add examples.\n\nCritique C3 (api-contract CHK006; needs-analyze): FR-018 requires a revision for every supplier calibration, and R9 only for one without samples. Written against the reviewer's fix: state the legacy supplier case, so that a supplier calibration that validates on main still validates (FR-046).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-mol-t0l",
+      "spec_id": "005-record-model-extensions",
+      "acceptance_criteria": "`uv run pytest tests/test_contracts.py -k calibration` passes. A supplier calibration with a url, a revision and a date, and no samples, validates. One with no revision and no samples is refused at its pointer. Every calibration that validated on main still validates. `just contracts-drift` passes.",
+      "labels": [
+        "spec-005",
+        "b5",
+        "contract"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      },
+      "notes": "needs-analyze: critique C3 (revision rule versus FR-046 legacy records). Written against the reviewer's fix."
+    },
+    {
+      "key": "T013",
+      "type": "task",
+      "priority": 2,
+      "title": "record/calibration.py: select by precedence, with the supplier label",
+      "description": "B5 (research R9; FR-019 to FR-022; SC-004). Add `calibration.select` in `benchhand_core/record/calibration.py`. For one characteristic and scope, it returns the winning calibration, its basis (`measured`, `supplier` or `guideline`) and the figure. Precedence: measured, then supplier, then the shipped guideline. Figures compare through `record/units.py`. A supplier figure never becomes an allowable (FR-021). The Phase 4 process checks consume the result.\n\nCritique C3 (record-evidence CHK005; needs-analyze), written against the reviewer's fix:\n- what counts as measured is defined by the evidence, not by \"source isn't supplier\": `estimate`, `calculation` and `guideline` aren't measured (`contracts/record/common.tsp:248`);\n- two candidates of the same tier are either refused or settled by a deterministic rule. Analyze picks which.\n\nTests: `packages/benchhand-core/tests/record/test_calibration_select.py`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-mol-t0l",
+      "spec_id": "005-record-model-extensions",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/record/test_calibration_select.py` passes:\n- with no calibration, the synthetic characteristic is UNKNOWN;\n- with a supplier calibration it is pass or fail, with basis `supplier`;\n- adding a measured calibration of the same scope makes the basis `measured`;\n- an `estimate` source isn't ranked as measured;\n- a same-tier pair gives the outcome analyze settles;\n- a `supplier_typical` fact is still refused as an allowable.",
+      "labels": [
+        "spec-005",
+        "b5"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "execution_reasoning_effort": "high"
+      },
+      "notes": "needs-analyze: critique C3 (measured eligibility; same-tier selection). Written against the reviewer's fix."
+    },
+    {
+      "key": "T014",
+      "type": "task",
+      "priority": 2,
+      "title": "Contract: approval.manifest_sha256 on a gate decision",
+      "description": "B6 (data-model.md, Approval manifest hash; research R10; FR-027, FR-028). Add the optional `approval.manifest_sha256` (`Common.sha256`) to `record/decision`, beside the approval scope (AP-5, bead `bhn-0mn`). A gate decision that carries it needs `version`. The contract goes from 1.0.0 to 1.1.0. Add examples.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-mol-t0l",
+      "spec_id": "005-record-model-extensions",
+      "acceptance_criteria": "`uv run pytest tests/test_contracts.py -k decision` passes. A decision without the hash validates. One with the hash and no `version` is refused with `record.schema`. One with the hash and a `version` validates. `just contracts-drift` passes.",
+      "labels": [
+        "spec-005",
+        "b6",
+        "contract"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      }
+    },
+    {
+      "key": "T015",
+      "type": "task",
+      "priority": 2,
+      "title": "Manifest hash rule in validate(), with the SealedManifests protocol and its stub",
+      "description": "B6 (research R10; FR-029, FR-030; SC-006). In `record/rules/decisions.py`, compare each approval's `manifest_sha256` with the sealed manifest of its version, through a `SealedManifests` protocol. The rule runs in `validate()`, which spec 007 hosts.\n\n- The stub returns \"unavailable\" and is marked `STUB(<T016's bead id>)`, so every hash is `decision.manifest_unverified`, a warning.\n- A hash that differs is `decision.manifest_mismatch`, an error that names both hashes.\n\nSecurity S1 (CHK002; needs-analyze), written against the reviewer's fix: the reader's result tells verified bytes, an absent manifest and a failed seal verification apart. A failed verification gives its own integrity finding. A present but unverified hash never counts as verified approval evidence. How freeze and release use that belongs to specs 001 and 16.\n\nTests: `packages/benchhand-core/tests/record/test_manifest_hash.py`, with a test `SealedManifests`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-mol-t0l",
+      "spec_id": "005-record-model-extensions",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/record/test_manifest_hash.py` passes:\n- a decision without the hash gives no finding;\n- with the stub, a hash gives exactly 1 `decision.manifest_unverified`;\n- with a test reader of a fixed hash, a match gives none, and one changed hex digit gives exactly 1 `decision.manifest_mismatch` naming both hashes;\n- a reader that reports a failed verification gives the integrity finding, not `decision.manifest_unverified`;\n- no case reports a match without verified bytes.",
+      "labels": [
+        "spec-005",
+        "b6"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "execution_reasoning_effort": "high"
+      },
+      "notes": "needs-analyze: security S1 (reader states; unverified hash is not approval evidence). Written against the reviewer's fix."
+    },
+    {
+      "key": "T016",
+      "type": "task",
+      "priority": 3,
+      "title": "Swap: SealedManifests stub for spec 003's version-snapshot reader",
+      "description": "B6 swap (plan.md, block B6; spec 003, FR-015; ledger 005-M4 under spec 003). Replace the stub that T015 marks `STUB(<this bead's id>)` with spec 003's reader, once `version.seal` and verify land and spec 003 defines a sealed version's manifest hash: the byte sha256 of its manifest file (005-M4). Rerun the mismatch tests through the real reader on a fixture that spec 003's store sealed. This is security S1's real-reader acceptance.\n\nProducer: spec 003's version store, in epic bhn-zmoz. This bead is related to it, not blocked on it. When spec 003's tasks step files the seal-and-verify reader task, add `bd dep add <this bead> <that task>`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-mol-t0l",
+      "spec_id": "005-record-model-extensions",
+      "acceptance_criteria": "`record/rules/decisions.py` reads sealed manifests through spec 003's reader. The match and one-digit mismatch cases of `test_manifest_hash.py` pass on a fixture sealed by spec 003's store. `git grep 'STUB(<this bead id>)'` returns nothing.",
+      "labels": [
+        "spec-005",
+        "b6",
+        "stub"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "external_dependency": "spec 003 (bhn-zmoz): version seal and verify (FR-015) and the sealed manifest's sha256 (005-M4)"
+      }
+    },
+    {
+      "key": "T017",
+      "type": "task",
+      "priority": 2,
+      "title": "Contract: FreeCAD addon pins and the named EnvironmentLock in provider/manifest",
+      "description": "B7 (data-model.md, FreeCAD environment pins; research R11; FR-031 to FR-033; SC-007; ledger 010-M6 under lead decision 010-Q2). In `contracts/provider/manifest.tsp`, the `freecad` branch of `environment` gains:\n\n- optional `addons`, with at least one entry and unique entries. `url` is a new `HttpsUrl` scalar with the pattern of `Records.Common.url`. `commit` matches `^[0-9a-f]{40}$`.\n- optional `lock`, declared as the named model `EnvironmentLock` so that spec 010's `uv` branch reuses it. `path` is relative, with no `..` and no leading `/`. `sha256` is `Provider.Protocol.Sha256`.\n\nThe contract goes from 1.0.0 to 1.1.0. Spec 010's FR-071 change only orders the version. Add examples.\n\nThis task is contract only. The core fetches, installs and runs nothing.\n\nSecurity S4 (needs-analyze): the install-time checks belong to the FreeCAD runtime (spec 28) and spec 010, in Phase 4: the lock resolved as a regular file under the provider root, its bytes verified before install, the addon commit verified, the lock grammar, and no shell. Analyze records that handoff.\n\nSecurity S5 (needs-analyze): an `HttpsUrl` with userinfo is refused.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-mol-t0l",
+      "spec_id": "005-record-model-extensions",
+      "acceptance_criteria": "`uv run pytest tests/test_contracts.py -k manifest` passes:\n- a FreeCAD manifest with 2 addons and a lock validates;\n- a commit of `main`, a tag or a 7-hex id is refused at `/environment/addons/<n>/commit`;\n- an `http://` url and a url with userinfo are refused;\n- a lock without its sha256, and a lock path with `..` or a leading `/`, are refused;\n- the existing `kernel-build123d` example still validates.\nThe published schema has a named `EnvironmentLock` definition. `just contracts-drift` passes.",
+      "labels": [
+        "spec-005",
+        "b7",
+        "contract"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      },
+      "notes": "needs-analyze: security S4 (Phase 4 install handoff to spec 28 and 010) and S5 (userinfo in HttpsUrl)."
+    },
+    {
+      "key": "T018",
+      "type": "task",
+      "priority": 2,
+      "title": "Contract: part.parameters, the design-parameter specs (bhn-hdy4)",
+      "description": "B8 (data-model.md, Design-parameter spec; research R14; FR-062, FR-063, FR-066; decision bead bhn-hdy4; lead decision 005-Q4). Add the optional `parameters` map to `record/part`, from a `Common.semantic_id` to a `parameter_spec`:\n\n- `description`;\n- `default`, `min` and `max`, single-value quantities. The default lives in the record (005-Q4);\n- `integer`, default `false`;\n- `role`, `editable` or `derived`.\n\nThe `record/part` bump is T010's. Add examples, including a part with three specs. Add the design-parameter capability to `docs/architecture/capabilities.yaml` (spec A-13).\n\nCross-spec:\n- spec 002 adds CEL rules across parameters (005-M12) and types `default`, `min` and `max` as quantities. 002-Q2, canonical units in that scope, waits on the owner;\n- spec 29 compares `PARAMS` with the record's defaults, and spec 36 writes the parameters file (005-M13).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-mol-t0l",
+      "spec_id": "005-record-model-extensions",
+      "acceptance_criteria": "`uv run pytest tests/test_part_contract.py` passes. A part with 3 parameter specs validates. A part without `parameters` validates. A spec without `role`, or with an interval `default`, is refused. `docs/architecture/capabilities.yaml` has the design-parameter entry. `just contracts-drift` passes.",
+      "labels": [
+        "spec-005",
+        "b8",
+        "contract"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "execution_reasoning_effort": "high"
+      }
+    },
+    {
+      "key": "T019",
+      "type": "task",
+      "priority": 2,
+      "title": "Parameter checks in validate(), and record.parameters",
+      "description": "B8 (data-model.md, Checks; FR-064, FR-065, FR-067, FR-068; SC-015).\n\n- Add `record/rules/parameters.py` to `validate()`. It compares in the canonical unit through `units.compare`, and gives `part.parameter_out_of_range`, `part.parameter_range_reversed` and `part.parameter_not_integer`: errors that name the part, the parameter, the default and the range. When `default`, `min` and `max` share no dimension, it gives `record.unit_dimension_mismatch` and the range check is UNKNOWN. No check spans two parameters (FR-067).\n- Add `record/parameters.py`, which returns a part's specs as one list of name and spec, in record order.\n\nTests: `packages/benchhand-core/tests/record/test_parameters.py`, with SC-015's fixture.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-mol-t0l",
+      "spec_id": "005-record-model-extensions",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/record/test_parameters.py` passes:\n- 3 specs validate, and `parameters(part)` returns the 3 in order;\n- a default 1 unit above its max gives exactly 1 `part.parameter_out_of_range`, naming the part and the parameter;\n- a reversed range gives `part.parameter_range_reversed`, and 2.5 on an integer parameter gives `part.parameter_not_integer`;\n- a default in m against a range in mm is compared in mm;\n- a default in N against a range in mm gives `record.unit_dimension_mismatch` and no pass;\n- a part without `parameters` gives no finding.",
+      "labels": [
+        "spec-005",
+        "b8"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      }
+    },
+    {
+      "key": "T020",
+      "type": "task",
+      "priority": 2,
+      "title": "Profile questions and the one applicability function",
+      "description": "B9, the questions part, split out by critique C5 (research R12; FR-001, FR-004, the questions half of FR-010; IR-165, IR-171).\n\n- `benchhand_core/record/profile/questions.py` holds the project-start questions in the prototype's order and wording, less the approval question. Each names the profile field it fills. Its default is read from the product schema's `default`, never restated.\n- `applicable(product, parts)` is the one applicability function that recording and the check both call. The FDM questions apply only when an FDM process is planned. The print-in-place clearance questions apply only while print-in-place is offered.\n- A test checks that no question text offers calibration or a test print as a way to pass a gate. The check of the shipped guide prose is spec 008's B4 (C5).\n- Port the question and applicability cases of the two oracle files (SC-001).\n\nLedger 003-M4 (needs-analyze): the storage question uses spec 003's three-value storage choice, not the boolean `storage_results_in_git`.\nCritique C5 (needs-analyze): FR-010 is reworded as \"must not\".\n\nTests: `packages/benchhand-core/tests/record/profile/test_questions.py` and `test_guide_text.py`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-mol-t0l",
+      "spec_id": "005-record-model-extensions",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/record/profile/test_questions.py packages/benchhand-core/tests/record/profile/test_guide_text.py` passes:\n- the questions come in the oracle's order and wording, with the approval question absent, and each default equals the schema default;\n- a machining-only product has 0 applicable printing questions, and an FDM product has the FDM questions;\n- the storage question offers spec 003's three values;\n- no question text names calibration or a test print as a way to pass.",
+      "labels": [
+        "spec-005",
+        "b9"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "execution_reasoning_effort": "high",
+        "external_dependency": "spec 003 (bhn-zmoz): the three-value storage choice (ledger 003-M4)"
+      },
+      "notes": "needs-analyze: ledger 003-M4 (storage choice replaces storage_results_in_git; changes the question count) and critique C5 (FR-010 wording; guide prose to spec 008 B4)."
+    },
+    {
+      "key": "T021",
+      "type": "task",
+      "priority": 2,
+      "title": "Store: save_document_text and RecordTransaction",
+      "description": "B9, the store part (research R12; data-model.md, Record transaction; FR-006, FR-007; IR-174).\n\n- `store.save_document_text(root, spec, text)` validates text against its contract, then writes it.\n- `RecordTransaction` writes several files. Before the first write it keeps each target's earlier bytes, or notes that the file was absent. If any write fails, it restores every earlier byte and removes every file it created. Today `save_record` can leave earlier files replaced when a later replace fails (`store.py:461`).\n\nSecurity S2 (CHK004; needs-analyze), written against the reviewer's fix: writer changes and DR id allocation go through the store one at a time. A competing write is refused, never interleaved. An interrupted transaction is detected at the next open, and recovered or refused from state that isn't a cache.\n\nSecurity S3 (CHK006; needs-analyze): each target resolves under the record root before it is opened, replaced or restored. An escaping link, a write-path symlink or a non-regular target is refused with a located finding, and no outside file is touched.\n\nTests: `packages/benchhand-core/tests/record/test_record_transaction.py`, on synthetic files.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-mol-t0l",
+      "spec_id": "005-record-model-extensions",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/record/test_record_transaction.py` passes:\n- a failure injected after the first write, and one on the last write, each leave every file byte-identical, with no created file left behind;\n- of two overlapping transactions on one target, the second is refused;\n- a transaction interrupted mid-write is detected at the next open;\n- a target symlinked outside the root is refused with a located finding, and the outside file is unchanged;\n- invalid text is refused before any write.",
+      "labels": [
+        "spec-005",
+        "b9"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "execution_reasoning_effort": "high"
+      },
+      "notes": "needs-analyze: security S2 (visibility, races, interruption) and S3 (write containment). Written against the reviewer's fixes."
+    },
+    {
+      "key": "T022",
+      "type": "task",
+      "priority": 2,
+      "title": "Profile recorder: record the answers and their decision in one transaction",
+      "description": "B9, the recorder (research R12; FR-002, FR-003, FR-005 to FR-007). `benchhand_core/record/profile/recorder.py`:\n\n- every applicable question is answered or accepted, never both and never neither. Otherwise recording is refused with the question named, and nothing changes;\n- it edits `flow.profile` in `product.yaml` as text through `record/migrate/yaml_edit.Document`, keeping comments, key order and flow style and quoting strings, and validates it through T021's `save_document_text`;\n- it writes an accepted design decision, with a new well-formed DR id that doesn't exist yet and every answer with who gave it, through `store.save_decision`. That call is marked `STUB(<T024's bead id>)`. Both writes go in one `RecordTransaction`;\n- a second recording replaces the profile under its new decision;\n- refusals are findings, and nothing raises for a user error.\n\nPort the recording cases of the two oracle files (SC-001).\n\nTests: `packages/benchhand-core/tests/record/profile/test_record.py`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-mol-t0l",
+      "spec_id": "005-record-model-extensions",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/record/profile/test_record.py` passes:\n- a machining-only product records with no printing question asked or required;\n- with one FDM question unanswered, recording is refused naming it, and the product and decisions are byte-identical;\n- a second recording leaves one copy of each key, comments and flow style kept and every string quoted, under a new decision;\n- a duplicate DR id is refused with no change;\n- a failure on the decision write leaves every file as it was.",
+      "labels": [
+        "spec-005",
+        "b9"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "execution_reasoning_effort": "high"
+      }
+    },
+    {
+      "key": "T023",
+      "type": "task",
+      "priority": 2,
+      "title": "Profile check and its conflict checks, with the oracle ledger",
+      "description": "B9, the check (research R12; FR-008, FR-009, FR-048; SC-001, SC-002). `benchhand_core/record/profile/check.py`, `check_profile(root)`, returns findings only:\n\n- `profile.missing`, `profile.decision_missing`, `profile.not_asked` and `profile.default_changed`;\n- `decision.not_approving`, reused from `record/rules/decisions.py:93`;\n- one `profile.conflict` for each FR-009 kind, with both locations. Each kind is one function in `profile/conflicts.py`, run from a table, so none nears the ruff branch limit.\n\nIt holds no stage table, and it isn't part of `validate()`. The stage from which the findings block is spec 001's (ledger 005-M10), with no stub. Move the profile's home in `docs/architecture/reference-map.yaml` (research R1).\n\nSC-001: every case of `reference/skills/cad-flow/tests/test_flow_profile.py` and `reference/skills/cad-record/tests/test_flow_profile_gate.py` has a ported test in T020, T022 or this task, or a recorded reason in the test module. The stage cases go to spec 001, the index case has no v3 index, and the `exits_2` case becomes a named-finding case.\n\nSecurity S5 (needs-analyze): the findings name fields and codes, never a submitted free-text value.\n\nTests: `packages/benchhand-core/tests/record/profile/test_check.py` and `test_conflicts.py`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-mol-t0l",
+      "spec_id": "005-record-model-extensions",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/record/profile/` passes:\n- a recorded machining-only profile with its approving decision gives no finding;\n- each FR-009 conflict kind gives exactly 1 `profile.conflict`, with both locations;\n- every case of the two oracle files maps to a passing test or a recorded reason;\n- no finding message contains the seeded free-text answer.\n`docs/architecture/reference-map.yaml` names the new home, and `just check` passes the ruff limits.",
+      "labels": [
+        "spec-005",
+        "b9"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "execution_reasoning_effort": "high"
+      },
+      "notes": "needs-analyze: security S5 (no submitted values in findings). Stage placement is spec 001's (005-M10)."
+    },
+    {
+      "key": "T024",
+      "type": "task",
+      "priority": 3,
+      "title": "Swap: the profile's decision writer for AP-1's",
+      "description": "B9 swap (plan.md, block B9 and M11; AP-1, bead bhn-pu2, spec 16). Replace the `store.save_decision` call that T022 marks `STUB(<this bead's id>)` with AP-1's decision writer, once it lands. M11 requires spec 16's writer to accept a design decision with a body.\n\nProducer: spec 16, epic bhn-px53, bead bhn-pu2. This bead is related to them, not blocked on them. When bhn-pu2 lands under spec 16's implement step, add `bd dep add <this bead> bhn-pu2` if spec 16's epic doesn't wait on this spec.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-mol-t0l",
+      "spec_id": "005-record-model-extensions",
+      "acceptance_criteria": "The recorder writes its decision through AP-1's writer. `packages/benchhand-core/tests/record/profile/test_record.py` passes unchanged, including the failure-injection cases. `git grep 'STUB(<this bead id>)'` returns nothing.",
+      "labels": [
+        "spec-005",
+        "b9",
+        "stub"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "external_dependency": "spec 16 (bhn-px53): AP-1 decision writer, bead bhn-pu2 (005-M11)"
+      }
+    },
+    {
+      "key": "T025",
+      "type": "task",
+      "priority": 2,
+      "title": "Contract: record/annotations, the AnnotationEdits document and the AnnotationSet",
+      "description": "B10 (data-model.md, Annotation set; research R13; FR-034 to FR-039, FR-041, FR-042).\n\n- Add `contracts/record/annotations.tsp`, namespace `Records.Annotations`, provisional 0.1.0. Its roots are `AnnotationEdits`, the optional document `hw/annotations.yaml`, and `AnnotationSet`, the derived set. The entries are `group`, `callout`, `material`, `finish` (a roughness quantity with `x-dimension: length`, or a named process), `note`, `weld` and `assembly_step`.\n- Add the document to `record/documents.py`. Add its versioning entry and examples.\n- `group.sourcing` refers to spec 006's `make_buy` and purchased-part class, and copies neither (M8). Steps refer to spec 006's step ids (M9). References resolve against the assembly contract as it is now: operation ids, `make` and `buy`, no class. Mark that point `STUB(<T027's bead id>)`.\n\nCritique C7 (record-evidence CHK007; needs-analyze), written against the reviewer's fix: each entry kind has a stable edit identity, or explicit add-and-replace semantics, so that deriving the set again keeps every authored edit.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-mol-t0l",
+      "spec_id": "005-record-model-extensions",
+      "acceptance_criteria": "`just contracts-drift` passes. The fixture assembly's `annotations.yaml` validates. A record without the file validates. An edit entry without its identity key is refused at its pointer. The examples validate.",
+      "labels": [
+        "spec-005",
+        "b10",
+        "contract"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "execution_reasoning_effort": "high"
+      },
+      "notes": "needs-analyze: critique C7 (stable edit identity per entry kind). Written against the reviewer's fix."
+    },
+    {
+      "key": "T026",
+      "type": "task",
+      "priority": 2,
+      "title": "Annotation rules in validate(): references, mismatches and orphan edits",
+      "description": "B10 (FR-037, FR-040, FR-041; SC-008; critique C7). `record/rules/annotations.py`, in `validate()`:\n\n- `annotations.dangling_reference` names the entry and the id;\n- `annotations.material_mismatch` when a material differs from the record's;\n- `annotations.torque_mismatch` when a restated torque differs from spec 006's step;\n- an edit whose target no longer exists stays authored and gives one located finding (C7).\n\nTests: `packages/benchhand-core/tests/record/test_annotations.py`, with SC-008's fixture assembly.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-mol-t0l",
+      "spec_id": "005-record-model-extensions",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/record/test_annotations.py` passes:\n- the fixture validates with no finding;\n- removing 1 part gives exactly 1 `annotations.dangling_reference` for each group, callout and step that named it, and no other finding;\n- a differing material gives `annotations.material_mismatch`, and a differing torque gives `annotations.torque_mismatch`;\n- an edit whose target is gone stays in the file and gives 1 located finding;\n- a record without `annotations.yaml` gives none.",
+      "labels": [
+        "spec-005",
+        "b10"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "execution_reasoning_effort": "high"
+      }
+    },
+    {
+      "key": "T027",
+      "type": "task",
+      "priority": 3,
+      "title": "Swap: annotation references to spec 006's assembly contract",
+      "description": "B10 swap (plan.md, block B10; ledger 006-M5). When spec 006's contract lands, replace the references that T025 marks `STUB(<this bead's id>)`:\n\n- spec 006's B1: `make_buy: existing` and the purchased-part class;\n- B2: the stable identity, and its resolver rule;\n- B4: the step kinds and step ids.\n\nRerun the reference tests with `existing`, the class and spec 006's step ids.\n\nProducer: spec 006, epic bhn-bzge. This bead is related to it, not blocked on it. When spec 006's tasks step files B1, B2 and B4, add `bd dep add <this bead> <each task>`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-mol-t0l",
+      "spec_id": "005-record-model-extensions",
+      "acceptance_criteria": "`group.sourcing` accepts `existing` and the purchased-part class through spec 006's contract. `test_annotations.py` passes, rerun with `existing`, the class and spec 006's step ids. `git grep 'STUB(<this bead id>)'` returns nothing.",
+      "labels": [
+        "spec-005",
+        "b10",
+        "stub"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "external_dependency": "spec 006 (bhn-bzge): B1 make_buy existing and the purchased-part class, B2 stable identity, B4 step kinds (006-M5)"
+      }
+    },
+    {
+      "key": "T028",
+      "type": "task",
+      "priority": 2,
+      "title": "Work limits for the profile check and the annotation rules (security S6)",
+      "description": "Security S6 (CHK008; needs-analyze), across B9 and B10. Bound the work of `check_profile` and the annotation rules before references are materialised or findings collected. Cite the store's existing limits where they apply. Fill the missing ones in the shared reader with spec 007 (epic bhn-otl0). When a check can't finish within its bound, it refuses with a named finding. Cutting results stays spec 008's.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-mol-t0l",
+      "spec_id": "005-record-model-extensions",
+      "acceptance_criteria": "A test feeds an oversized, a too-deep and an alias-expanding synthetic `annotations.yaml` and `product.yaml`, and each gives a named refusal finding within the stated bound, with no exception. The limits are documented beside the store's existing limits. `just check` passes.",
+      "labels": [
+        "spec-005",
+        "b9",
+        "b10",
+        "security"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "external_dependency": "spec 007 (bhn-otl0): shared record-reader limits"
+      },
+      "notes": "needs-analyze: security S6 (local parsing and reference budgets). The limit values are analyze's to settle with spec 007."
+    },
+    {
+      "key": "T030",
+      "type": "task",
+      "priority": 2,
+      "title": "Spec 005 review gate: run the built code against a copy of a real record",
+      "description": "Integration across B1 to B10 (AGENTS.md, review gate; quickstart.md, scenario 11; FR-046, SC-009).\n\n- Copy a real project record to a temp folder.\n- At main and at this branch, run `validate()` on the copy (`uv run python -c` calling `benchhand_core.record.validate.validate`), and diff the finding codes.\n- At the branch, run `identity.read`, `fidelity.check`, `check_profile` and `record.parameters` on the copy.\n- Run `just check`. These are built-code runs outside the test suite.\n\nWrite `docs/phases/phase-2-record-model-extensions.md` (named after `phase-2-assembly-kinds.md`). It lists the commands and their exit codes; each new finding, classified as a `record.unit_dimension_mismatch` that FR-060 allows or a `decision.manifest_unverified` warning; the measured cost of the `x-dimension` keyword; and the open `stub` beads of this spec. It holds none of the record's content (constitution X). Then stop for the owner's review.\n\nPhase 3 work (T029) starts only after this gate.\n\nDelivery: an accepted result at the owner's review gate.",
+      "parent_id": "bhn-mol-t0l",
+      "spec_id": "005-record-model-extensions",
+      "acceptance_criteria": "`docs/phases/phase-2-record-model-extensions.md` lists the commands run, their exit codes, the before-and-after finding diff with each new finding classified, the `x-dimension` cost and the open stub beads, and no record content. The copy needed no migration step. `just check` exits 0.",
+      "labels": [
+        "spec-005",
+        "review-gate"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      }
+    },
+    {
+      "key": "T029",
+      "type": "task",
+      "priority": 2,
+      "title": "Contract: project/profile with the three profile tools' descriptors (Phase 3)",
+      "description": "B11, Phase 3 (lead decision 005-Q1; plan.md, Contracts 3 and Spec 011 conformance; critique C6).\n\n- Add `contracts/project/profile.tsp`, namespace `Project.Profile`, provisional 0.1.0. It holds the input and payload models of `project.questions` (input `Tool.Descriptor.NoArguments`), `project.record_profile` and `project.check_profile`, whose payload reuses spec 008's finding.\n- Declare their descriptors as `const`s typed by `Tool.Descriptor.ToolDescriptor`, with the values of the plan's table. Titles and descriptions say what each tool does and its preconditions, not when to call it.\n- Move the three catalogue entries (`docs/architecture/capabilities.yaml:3434`) to the descriptor vocabularies.\n\nCritique C6 (api-contract CHK003; needs-analyze), written against the reviewer's fix:\n- each payload names its question, answer, status and finding data, and the order of refusals and actionable findings;\n- each tool reports every input through spec 011: `product.yaml`, the part files, the cited decision, the requirements, the interfaces, the FEA inputs, and an earlier file read before it is rewritten.\n\nSecurity S5 (CHK007; needs-analyze): profile inputs carry no credentials. Findings and refusal text use field names, codes and safe labels, never rejected values, raw URLs or host paths. Add a seeded-secret test.\n\nCross-spec: spec 011's B1 descriptor contract (bead bhn-py0d) is related, not blocking. Spec 24 registers these tools after this task (C6), and the boundary owner holds the Phase 3 chain acceptance case.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-mol-t0l",
+      "spec_id": "005-record-model-extensions",
+      "acceptance_criteria": "`just contracts-drift` passes. The three descriptors validate against `Tool.Descriptor.ToolDescriptor` with the plan's values. The catalogue check passes with the three entries in the descriptor vocabularies. Each payload example validates. A seeded-secret test finds no seeded value in any payload or finding.",
+      "labels": [
+        "spec-005",
+        "b11",
+        "contract"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "3",
+        "execution_reasoning_effort": "high",
+        "external_dependency": "spec 011 (bhn-pbxi): B1 descriptor contract, bead bhn-py0d; spec 24 (bhn-3ca0) registers after this task"
+      },
+      "notes": "needs-analyze: critique C6 (payloads, input reporting; A-10 wording 005-M1) and security S5 (seeded-secret boundary)."
+    }
+  ],
+  "edges": [
+    {
+      "from_key": "T001",
+      "to_id": "bhn-rfso",
+      "type": "related"
+    },
+    {
+      "from_key": "T002",
+      "to_key": "T001",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T001",
+      "to_key": "T003",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T005",
+      "to_key": "T001",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T005",
+      "to_id": "bhn-bzge",
+      "type": "related"
+    },
+    {
+      "from_key": "T006",
+      "to_key": "T002",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T006",
+      "to_key": "T005",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T007",
+      "to_key": "T002",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T008",
+      "to_key": "T006",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T009",
+      "to_id": "bhn-d94",
+      "type": "related"
+    },
+    {
+      "from_key": "T011",
+      "to_key": "T010",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T011",
+      "to_id": "bhn-bzge",
+      "type": "related"
+    },
+    {
+      "from_key": "T013",
+      "to_key": "T012",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T013",
+      "to_key": "T007",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T015",
+      "to_key": "T014",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T016",
+      "to_key": "T015",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T016",
+      "to_id": "bhn-zmoz",
+      "type": "related"
+    },
+    {
+      "from_key": "T017",
+      "to_id": "bhn-cy83",
+      "type": "related"
+    },
+    {
+      "from_key": "T018",
+      "to_key": "T001",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T018",
+      "to_key": "T005",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T018",
+      "to_id": "bhn-r94l",
+      "type": "related"
+    },
+    {
+      "from_key": "T019",
+      "to_key": "T018",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T019",
+      "to_key": "T007",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T020",
+      "to_id": "bhn-rfso",
+      "type": "related"
+    },
+    {
+      "from_key": "T020",
+      "to_id": "bhn-zmoz",
+      "type": "related"
+    },
+    {
+      "from_key": "T022",
+      "to_key": "T020",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T022",
+      "to_key": "T021",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T023",
+      "to_key": "T020",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T023",
+      "to_key": "T022",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T023",
+      "to_id": "bhn-k8ci",
+      "type": "related"
+    },
+    {
+      "from_key": "T024",
+      "to_key": "T022",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T024",
+      "to_id": "bhn-pu2",
+      "type": "related"
+    },
+    {
+      "from_key": "T024",
+      "to_id": "bhn-px53",
+      "type": "related"
+    },
+    {
+      "from_key": "T025",
+      "to_key": "T001",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T025",
+      "to_key": "T005",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T026",
+      "to_key": "T025",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T027",
+      "to_key": "T026",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T027",
+      "to_id": "bhn-bzge",
+      "type": "related"
+    },
+    {
+      "from_key": "T028",
+      "to_key": "T023",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T028",
+      "to_key": "T026",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T028",
+      "to_id": "bhn-otl0",
+      "type": "related"
+    },
+    {
+      "from_key": "T030",
+      "to_key": "T001",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T030",
+      "to_key": "T002",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T030",
+      "to_key": "T003",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T030",
+      "to_key": "T004",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T030",
+      "to_key": "T005",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T030",
+      "to_key": "T006",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T030",
+      "to_key": "T007",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T030",
+      "to_key": "T008",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T030",
+      "to_key": "T009",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T030",
+      "to_key": "T010",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T030",
+      "to_key": "T011",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T030",
+      "to_key": "T012",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T030",
+      "to_key": "T013",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T030",
+      "to_key": "T014",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T030",
+      "to_key": "T015",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T030",
+      "to_key": "T017",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T030",
+      "to_key": "T018",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T030",
+      "to_key": "T019",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T030",
+      "to_key": "T020",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T030",
+      "to_key": "T021",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T030",
+      "to_key": "T022",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T030",
+      "to_key": "T023",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T030",
+      "to_key": "T025",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T030",
+      "to_key": "T026",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T030",
+      "to_key": "T028",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T029",
+      "to_key": "T020",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T029",
+      "to_key": "T022",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T029",
+      "to_key": "T023",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T029",
+      "to_key": "T030",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T029",
+      "to_id": "bhn-py0d",
+      "type": "related"
+    },
+    {
+      "from_key": "T029",
+      "to_id": "bhn-3ca0",
+      "type": "related"
+    }
+  ]
+}
