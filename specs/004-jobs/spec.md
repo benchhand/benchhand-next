@@ -153,7 +153,7 @@ A sweep or a solver run records each finished pair, sample or case. After an int
 - A journal write fails when a job ends. The job's real outcome stays in memory and the service retries the write, as the built service does.
 - A keyed start arrives while the journal is unavailable. The service refuses it, because it can't promise there is no duplicate.
 - An entry was written by a server on another host (the database sits on a synced or shared folder). The service can't judge it and says so. It answers `unverifiable`, not `interrupted`.
-- The server is killed during a start. Before the commit, nothing is journaled and nothing was spawned, so the job is unknown. After the commit and before the spawn, the entry is `queued` with no process and a gone owner, so it answers `interrupted` (FR-050). After the spawn, the supervisor ends the group when its owner ends, so no process is left.
+- The server is killed during a start. Before the commit, nothing is journaled and nothing was spawned, so the job is unknown. After the commit and before the spawn, the entry is `queued` with no process, a gone owner and a free fence, so it answers `interrupted` (FR-050). After the spawn, the worker holds the job's fence until its whole group has exited, so no other service judges the job or starts a replacement while any of it runs (FR-014).
 - A key is sent again after its entry was pruned for age. It starts a new job.
 - Leftover per-job files from a build before this change are in the run folder. The service never reads, judges or deletes them. The start report names the folder once, with the action to delete it (lead decision 004-Q1).
 - Many jobs are journaled over weeks. The journal has a size limit.
@@ -182,12 +182,12 @@ A sweep or a solver run records each finished pair, sample or case. After an int
 
 **Interrupted jobs**
 
-- **FR-011**: A job whose entry has a start and no finish or failure, and whose owner process is gone, MUST answer `interrupted` from `jobs.status` (ADR-0023 §7).
+- **FR-011**: A job whose entry has a start and no finish or failure, and whose owner process is gone, MUST answer `interrupted` from `jobs.status`, once the service holds the job's fence (FR-014; ADR-0023 §7).
 - **FR-012**: An `interrupted` answer MUST carry the exact re-run call as its next action: the tool, the kind and the arguments, and the idempotency key if the job had one (ADR-0023 §7, envelope `next_actions`).
 - **FR-013**: A job whose owner still runs, including another live server on the same project, MUST NOT answer `interrupted` (built behaviour, `test_a_second_service_of_the_project_leaves_the_first_ones_jobs`).
-- **FR-014**: The owner MUST be judged by process id and start identity together. A reused process id MUST count as a gone owner (built identity rules, `contracts/jobs/job.tsp`).
+- **FR-014**: The owner MUST be judged by process id and start identity together. A reused process id MUST count as a gone owner (built identity rules, `contracts/jobs/job.tsp`). That judgement is the fast path for what an answer shows, and it never authorises a transfer. Each job has a fence: spec 003's staged-build fence on `.benchhand/staging/<jobId>/` (spec 003 FR-069) for a kind that stages a build, otherwise an `fcntl.flock` on `.benchhand/jobs/<jobId>.fence`. The worker holds it (FR-050), so the lock is free only when the supervisor and the whole worker group have exited. A service MUST take the fence exclusive, without waiting, before it writes `interrupted`, moves the key's claim off the row, starts a replacement or removes the job's staging folder. While the fence is held, the row keeps its status, whatever the owner's identity says, and a keyed start replays it as `pending`.
 - **FR-015**: The service MUST NOT signal any process whose id it read from the journal. It MAY signal only a supervisor that it started and still holds (built rule, `identity.py`).
-- **FR-016**: An entry written on another host MUST answer as unverifiable, not `interrupted`, and MUST stay as written (built behaviour).
+- **FR-016**: An entry written on another host MUST answer as unverifiable, not `interrupted`, and MUST stay as written (built behaviour). Taking its fence doesn't change that: a lock on a synced or shared folder proves nothing about a process on another host, so it never authorises a transfer.
 - **FR-017**: An id that is in neither memory nor the journal MUST give an unknown-job answer. It MUST NOT give a crash (Constitution V).
 - **FR-018**: `interrupted` MUST be a final status. Once an entry is judged `interrupted`, the journal MUST hold that status, so that every later answer agrees.
 
@@ -246,13 +246,16 @@ A sweep or a solver run records each finished pair, sample or case. After an int
 - **FR-050**: A start MUST spawn its worker only after its row is committed and confirmed (lead ruling on the analyze re-check, 2026-11-28; critique C2). In order:
   1. One `BEGIN IMMEDIATE` transaction: clear an old row's claim (FR-028), insert the new row as `queued` with the claim and no process, commit.
   2. Reread the row in a new read. A row with this job id, `queued` and this service as owner, confirms the commit.
-  3. Spawn the worker. Then record `running` and the process identity in a transaction of its own. When that write fails, the job runs, and the write is queued for the next call as FR-008 does.
+  3. Take the job's fence (FR-014) exclusive without waiting. For a staging kind, the service first creates `.benchhand/staging/<jobId>/` through spec 003's layout; otherwise it creates `.benchhand/jobs/<jobId>.fence`, mode 0600. A fence it can't take means another service judged the row; the start spawns nothing and answers `jobs.start_undetermined`.
+  4. Spawn the worker with the fence's file descriptor inherited on purpose, opened without `O_CLOEXEC`, so the supervisor and every process of the worker group share the lock. Then record `running` and the process identity in a transaction of its own. When that write fails, the job runs, and the write is queued for the next call as FR-008 does.
 
   A failure before step 2 confirms the row spawns nothing, so no worker can outlive a rolled-back claim:
   - A transaction that fails before its commit rolls back, and the start answers an error (FR-024).
   - A commit that raised, or a reread that failed, leaves the outcome undetermined. The start MUST answer an error with the finding `jobs.start_undetermined` and a next action that retries the same call, the key included. The service keeps the job id as an unconfirmed start.
-  - The owning service resolves an unconfirmed start on a retry of the same call and at its next journal access. A confirmed `queued` row that it owns is spawned once, through step 3. With no row, the start is dropped, and a retry starts fresh.
-  - Another service that finds the `queued` row treats it as any keyed start would: a live owner replays it as `pending` and spawns nothing; a gone owner makes it `interrupted` (FR-011), and the key starts a fresh run.
+  - The owning service resolves an unconfirmed start on a retry of the same call and at its next journal access. A confirmed `queued` row that it owns is spawned once, through steps 3 and 4. With no row, the start is dropped, and a retry starts fresh.
+  - Another service that finds the `queued` or `running` row replays it as `pending` and spawns nothing until it holds the row's fence (FR-014). Holding the fence, with the owner gone, it makes the row `interrupted` (FR-011), and the key starts a fresh run.
+
+  The fence file of a job without staging stays until its row is pruned, and is deleted with the row's other files. It is never deleted while its row is unfinished, so two services can't lock two files of one name.
 
   A spawn that fails after a confirmed commit MUST mark the row `failed` with the error code `jobs.launch_failed`, in its own transaction, and the start answers that finding (FR-024).
 - **FR-051**: The finalised result MUST live in a host-owned file, `.benchhand/logs/jobs/<jobId>.result.json`, apart from the worker's own output. A caller MUST NOT choose where it goes. `jobs.result` MUST read it only as a regular file inside that folder, without following links, and MUST compare its sha256 with the journal's. A changed, linked or unreadable file MUST give the named non-result `jobs.result_changed` and MUST NOT be served or finalised again (security review S1).

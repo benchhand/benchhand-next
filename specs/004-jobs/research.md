@@ -41,7 +41,9 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
   - FR-004 needs the entry before `start` returns.
   - FR-023 and SC-002 need one process per key under concurrent starts. The second start blocks on the write lock, then finds the committed row and replays it.
   - No worker exists before its row is confirmed, so a commit that turned out rolled back can't leave a worker running while its claim is free for another service.
-  - A server killed after the commit and before the spawn leaves a `queued` row with no process and a gone owner. A later judgement makes it `interrupted` (R6), and nothing needs signalling.
+  - A server killed after the commit and before the spawn leaves a `queued` row with no process, a gone owner and a free fence. A later judgement takes the fence and makes it `interrupted` (R6), and nothing needs signalling.
+  - A server killed after the spawn and before the `running` write leaves a worker that still holds the job's fence. No other service judges the row or starts a replacement until the worker has exited (FR-014).
+  - The fence (FR-014): before the spawn, the owning service takes the job's fence exclusive without waiting, spec 003's staged-build fence for a staging kind (it creates `.benchhand/staging/<jobId>/` through spec 003's layout first) or `.benchhand/jobs/<jobId>.fence` otherwise. It passes that descriptor to the worker without `O_CLOEXEC`. A fence it can't take means another service judged the row, and the start spawns nothing.
 - **Alternatives**: spawn inside the transaction, then commit (the first design). It left no row for a start that died, but an ambiguous commit that had rolled back released the claim while the spawned worker might still run, so a retry from a second service could run the work twice.
 
 ## R4. The inputs digest
@@ -53,7 +55,7 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
 
 ## R5. The key rules
 
-- **Decision**: when a keyed start arrives, the service reads the row with that key, judges it first if it has no finish (R6), then follows this table:
+- **Decision**: when a keyed start arrives, the service reads the row with that key, judges it first if it has no finish (R6), then follows this table. An unfinished row counts as `interrupted` here only once this service holds its fence; with the fence held elsewhere it counts as `queued` or `running` and replays, so the claim never moves off a row whose worker may live (FR-014):
 
   | Row with the key | Same tool and digest | Otherwise |
   | --- | --- | --- |
@@ -73,7 +75,7 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
   - `gone`: neither runs;
   - `unverifiable`: another host, or an identity that can't be read.
 
-  An unfinished entry that is `orphaned` or `gone` becomes `interrupted`, with `finishedAt` set, in the journal (FR-011, FR-018). The service judges every unfinished entry of its host when it starts, and judges an entry again when asked about it. The re-run call is a next action of the starting tool with the recorded arguments, the key included (FR-012).
+  An unfinished entry that is `orphaned` or `gone` becomes `interrupted`, with `finishedAt` set, in the journal (FR-011, FR-018), but only once the judging service holds the job's fence exclusive, taken without waiting (FR-014). The worker inherits the fence's descriptor at spawn (R3), so the lock stays held while the supervisor or any process of the worker group lives, and the OS frees it when the last one exits. A held fence keeps the row's status, and a keyed start replays it as `pending`, whatever the owner's identity says. The identity states stay the fast path for what `jobs.status` shows; only the fence authorises writing `interrupted`, moving a claim, starting a replacement or removing a staging folder. An entry from another host stays unverifiable even when its fence can be taken (FR-016). The service judges every unfinished entry of its host when it starts, and judges an entry again when asked about it. The re-run call is a next action of the starting tool with the recorded arguments, the key included (FR-012).
 - **Behaviour change**: `cancel` of an unfinished entry whose owner is gone writes `cancelled` today (`service.py`, `_cancel_unowned`). It now judges the entry and answers `interrupted`, because the job already ended with its owner (FR-047, a job that already ended keeps its status). The ported test changes with it.
 - **Rationale**: the owner rule is FR-011. Treating `orphaned` as interrupted matches A-8: the supervisor is already ending the group, and nothing here signals it (FR-015). The supervisor identity stays in the entry only for that judgement, never as a signal target.
 - **Alternatives**: judge lazily only. It was rejected because the start report should name interrupted jobs, and staging removal (R8) needs the same judgement.

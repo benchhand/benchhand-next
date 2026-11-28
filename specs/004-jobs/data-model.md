@@ -23,7 +23,7 @@ queued ─ running ─┬─ succeeded
                   └─ interrupted        (owner gone, judged after a restart)
 ```
 
-`queued` is a committed row whose worker isn't spawned yet (research R3, FR-050). The owning service spawns it once it has confirmed the commit. A `queued` row whose owner is gone is judged `interrupted`.
+`queued` is a committed row whose worker isn't spawned yet (research R3, FR-050). The owning service spawns it once it has confirmed the commit. A `queued` row whose owner is gone is judged `interrupted` once the judging service holds its fence (FR-014).
 
 ### Idempotency key
 
@@ -152,7 +152,8 @@ These are Python types in `benchhand_core.jobs`. They cross no process boundary 
 | `FinishedJob` | job id, tool, validated call arguments, final status (`succeeded`, `failed` or `cancelled`), the redacted output or none | FR-053, FR-057; spec 011 FR-062 |
 | `ResultFinaliser` | `finalise(finished: FinishedJob) -> bytes`, the RFC 8785 bytes of the finalised envelope | FR-057, research R10; spec 011's `CallState.job_finaliser()` builds one per start; the stub `KeepOutput` returns RFC 8785 JSON of an object holding the final status and the output (null when none), which isn't an envelope |
 | `JobJournal` | the `jobs` table over spec 003's database, or unavailable with a reason | research R2, R3, R14 |
-| `OwnerState` | `owned`, `orphaned`, `gone`, `unverifiable` | research R6 |
+| `OwnerState` | `owned`, `orphaned`, `gone`, `unverifiable` | research R6; the fast path for what an answer shows. A transfer needs `JobFence` |
+| `JobFence` | the job's lock: spec 003's staged-build fence on `.benchhand/staging/<jobId>/` for a staging kind, otherwise `fcntl.flock` on `.benchhand/jobs/<jobId>.fence`; `take_exclusive_now()` | FR-014, FR-050; the worker inherits its descriptor, so it is free only when the supervisor and the worker group have exited |
 | `StagingState` | `complete`, `running`, `stale`, `unverifiable` | research R8; a `.removing-<jobId>` folder is `stale` (FR-052) |
 | `StartReport` | interrupted ids, unverifiable entries, staging folders removed and kept with reasons, the legacy run folder, the journal's availability, entries pruned | replaces `Recovery`; FR-007, FR-035 |
 | `ReRunCall` | tool and arguments | the generated `Jobs.Job.ReRunCall`; becomes an envelope next action; FR-012, FR-032 |
@@ -195,20 +196,21 @@ jobs.start(kind, arguments, key)
   ├─ kind not registered ───────────────────────────────── error: unknown_kind
   ├─ journal unavailable ───────────────────────────────── refused: journal_unavailable
   └─ BEGIN IMMEDIATE; read the row that holds the key's claim; judge it if unfinished
-       ├─ no row ───────────────────────────────────────── insert queued with the claim, commit, then B and C ─ pending
+       ├─ no row ───────────────────────────────────────── insert queued with the claim, commit, then B to D ─ pending
        ├─ same tool and digest, queued/running ─────────── commit nothing ─ pending (replayed handle, nothing spawned)
        ├─ same tool and digest, succeeded ──────────────── commit nothing ─ ok (replayed handle, next action jobs.result)
        ├─ same tool and digest, failed/cancelled/interrupted
        │     1. clear the old row's claim (its entry keeps its request key)
        │     2. insert the new row queued with the claim
-       │     3. commit, then B and C ─ pending
+       │     3. commit, then B to D ─ pending
        └─ other tool or digest ─────────────────────────── refused: key_conflict
      B. reread the new row: queued, this job id, this service as owner ─ confirmed
-     C. spawn; then record running and the process in a transaction of its own
+     C. take the job's fence exclusive without waiting (not free: spawn nothing, start_undetermined)
+     D. spawn with the fence's descriptor inherited; then record running and the process in a transaction of its own
      a transaction that fails before its commit rolls back 1 and 2: no new row, the claim back on the old row
      a commit that raised, or a failed reread: nothing spawned ─ error: start_undetermined, retry the same call;
        the retry spawns a confirmed queued row it owns once, or starts fresh when there is no row
      a spawn that fails after B: the row is written failed with launch_failed in its own transaction
 ```
 
-The service answers `pending` and `ok` as typed outcomes (`Started`, `Replayed` with its status); spec 24 turns them into envelopes. The UNIQUE claim column is checked per statement, so step 1 comes before step 2. No worker exists until B confirms the row, so a commit that rolled back can't leave one running (FR-050).
+The service answers `pending` and `ok` as typed outcomes (`Started`, `Replayed` with its status); spec 24 turns them into envelopes. The UNIQUE claim column is checked per statement, so step 1 comes before step 2. No worker exists until B confirms the row, so a commit that rolled back can't leave one running (FR-050). From D on, the worker holds the fence, so another service replays the row as `pending` and transfers nothing until the fence is free (FR-014).
