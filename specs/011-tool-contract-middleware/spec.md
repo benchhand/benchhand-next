@@ -548,7 +548,10 @@ their calls, and compare the envelopes.
   FR-061), which goes first, because it reports on the result as sent. The invariant is that no finding added
   after the cut comes before a more severe one. When the part shows no findings (spec 008 FR-041), a later
   warning can be the first finding shown, and the guidance still names the saved result's first finding (spec
-  008 FR-036). Findings added after the cut aren't in the saved result. (Source: constitution V; spec 001
+  008 FR-036). Findings added after the cut aren't in the saved result. Each carries `after_cut: true`, so a
+  client can tell it from the saved findings, and a saved finding never carries it (plan, A9). Only the `cli`
+  surface calls `refresh_guidance()`. The `debug` surface prints the whole result with no cut and no refresh
+  (spec 008 FR-037), so its findings follow the ordinary order. (Source: constitution V; spec 001
   FR-041, bead `bhn-4vc` and spec 008 FR-036; lead amendment for 008, after the approval packet.)
 - **FR-029**: A step MUST NOT drop a finding that the tool or an earlier step added. A finding that spec 008's
   cut leaves out of the part shown (FR-063) isn't dropped: it stays in the saved result, in its order, and the

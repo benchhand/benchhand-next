@@ -144,6 +144,7 @@ Each output copies only these fields (FR-066). A field that isn't listed isn't w
 | --- | --- | --- | --- |
 | `common/finding` | a way to name a tool argument without a project file, plus the schema path of the rule | spec 008 | FR-035, FR-038 |
 | `common/finding` | the named project-relative path scalar (above) | spec 008 | FR-049 |
+| `common/finding` | optional `after_cut`, only ever `true`, on a finding added after the cut (plan, A9) | spec 008 | FR-028 |
 | `envelope/envelope` | optional `provenance: Tool.Provenance.ProvenanceStamp` | spec 008 | FR-048, FR-052 |
 | `envelope/envelope` | `EnvelopeNextAction.tool` references `Tool.Descriptor.ToolName` | spec 008 | FR-004 |
 | `provider/protocol` | the code digest in `InitializeResult` | spec 010 (FR-029) | FR-049, Phase 4 |
@@ -192,7 +193,8 @@ job ends ─ ResultFinaliser.finalise, once per job ─ outbound steps and commi
   (FR-063). It is an identity until spec 008's B6. On `cli`, spec 008's `refresh_guidance()` runs at the same
   point, and nothing is cut.
 - A finding added after the cut or the refresh is appended after the part shown, and outbound validation's
-  error goes first (FR-028). It isn't in the saved result.
+  error goes first (FR-028). It carries `after_cut: true`, which no saved finding carries, and it isn't in the
+  saved result. The refresh runs on `cli` only. `debug` gets neither the cut nor the refresh.
 - On the way out, validation checks the envelope last, so no step can add an invalid part (FR-037).
 - The commit phase runs after validation, so the audit entry carries the final status (research R6).
 - A `pending` result returns through the same outbound pass. The job's final envelope passes the outbound steps
