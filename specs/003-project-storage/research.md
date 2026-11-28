@@ -34,9 +34,8 @@ carried them name the answer. R16 and R17 were added at analyze, for plan-review
   Linux and `renamex_np(RENAME_EXCL)` on macOS, through `ctypes`. Any entry at the target, an empty folder
   included, makes the rename fail with `EEXIST`, and the publish is refused as `version.label_taken` or
   `bundle.exists`. The entry stays as it is. Where the file system doesn't support the call (`EINVAL` or
-  `ENOTSUP`), the publisher first creates `<target>.publishing` with `O_CREAT|O_EXCL` beside the target,
-  refuses when the target exists, renames, and removes the marker; a marker whose holder's process is gone
-  is removed by the next publisher of that target.
+  `ENOTSUP`), the publish is refused with `storage.publish_unsupported`, naming the file system. There is no
+  fallback (analyze check S9).
 - **Recovery**: a folder at a target that holds no `manifest.json`, for example an empty one that a git checkout
   left behind, is reported by verification as `version.file_missing` for `manifest.json`. The user removes
   it; benchhand never does, because it can't tell it from another writer's work. The next label counts that
@@ -49,6 +48,9 @@ carried them name the answer. R16 and R17 were added at analyze, for plan-review
   (spec 010, FR-069).
 - **Alternatives**:
   - Plain `os.rename`: it replaces an empty target (S9).
+  - A `<target>.publishing` marker made with `O_EXCL`, then a check and a plain rename, where the no-replace
+    call is missing: it coordinates only the publishers that take part. An empty folder that git or the user
+    creates after the check is still replaced (analyze check S9).
   - Writing in place and publishing by the manifest alone: a reader would see a partial folder (FR-008).
   - A copy under the lease alone: a lost lease would let two writers mix one folder (FR-048).
 
@@ -91,11 +93,21 @@ carried them name the answer. R16 and R17 were added at analyze, for plan-review
     hard link to it. The link-count rule keeps the objects of a running build, whose manifest isn't written
     yet, and the pin keeps an object whose writer had to copy (FR-035).
   - **Who runs it** (FR-068): the seal, after its cleanup, and a library entry point. Spec 004's job-service
-    start doesn't run it. A collection failure is a warning in the seal's result and doesn't fail the seal.
-  - **The race the pins close**: a collector that scanned the manifests before a writer's manifest existed
-    still sees the writer's pin in the link count, so it keeps the object. The test forces each interleaving
-    of put, link or copy, publish and collect, with a live staged reference and with the database
-    unavailable.
+    start doesn't run it, and nor does a project open. A collection failure is a warning in the seal's result
+    and doesn't fail the seal. Bead `bhn-98o`'s kill test calls the entry point itself.
+  - **The fence** (FR-035, FR-069; analyze check S3): a writer takes the object store's fence, `flock(LOCK_SH)`
+    on its handle of `objects/`, before its first `put`, and holds it until it has removed its pins. A
+    collection takes `flock(LOCK_EX | LOCK_NB)` on the same folder before it removes dead pins and scans the
+    roots, and holds it to its last removal. It skips its removals with `storage.collect_deferred` when a
+    writer holds the fence. A writer's process exit drops its share, so a dead writer never defers a
+    collection. The seal drops its own share before step 13 collects.
+  - **The race the fence closes**: without it, a collector could scan the roots before a copied bundle's
+    manifest landed, and then read the link count after the writer had removed its last pin, so a durable
+    reference by copy would be missed. With the fence, the scan and the removals can't overlap a writer's span
+    from `put` to pin removal, and the pins keep a live writer's objects that no manifest names yet. The test
+    forces each interleaving of put, link or copy, publish, pin removal and collect, the scan before a copied
+    manifest lands with the pin removed before the link-count read included, with a live staged reference and
+    with the database unavailable.
   - **`objects_index`**: a derivable table of each object's sha256, size, media type and last use, and of the
     bundles that name it. Publishing and collection refresh it, and nothing trusts it alone. Collection works
     from the manifests even when the table is empty or the database is gone (SC-010).
@@ -120,8 +132,9 @@ carried them name the answer. R16 and R17 were added at analyze, for plan-review
     just before it writes `build.json`.
   - **The job id** is an argument from the build's caller, which runs the build as a job (spec 004). The
     writer doesn't make job ids, so nothing changes here when spec 004's journal lands.
-  - **The lease**: the build holds `build:<job-id>` (R12) from its start. It renews the lease before it writes
-    `build.json`, and stops without writing it on `lease.lost` (FR-047).
+  - **The lease**: the build holds `build:<job-id>` (R12) from its start. Under the build's fence,
+    `flock(LOCK_EX)`, it renews the lease and writes `build.json`, and it stops without writing it on
+    `lease.lost` (FR-047).
   - **The record inputs** are hashed when the build starts and again when it ends. A difference fails the build
     with each changed path and the record root (FR-019, bead `bhn-dap`, oracle
     `reference/skills/cad-model/tests/test_cad_model.py:3504`).
@@ -132,15 +145,22 @@ carried them name the answer. R16 and R17 were added at analyze, for plan-review
   - **A staged result** is written by the check tool through this spec's writer. It is assembled beside the
     build and renamed into `results/<kind>/<S>/` of the build it ran against, by the same no-replace rename as
     a bundle. Its manifest is the bundle manifest, with the build digest and the sha256 of each other input it
-    read. It names artifacts by sha256 (FR-055). The writer creates `results/<kind>/` without creating
-    `results/` itself. If the build's folder is gone when the result would land, the write fails with
-    `staging.build_gone`. If a seal has taken the results (R6, step 3), `results/` is gone and the rename fails,
-    and the writer answers `staging.build_taken`, whose next action is a check of the sealed version (FR-061).
-  - **The writer's trust row** (FR-062): in the same step as the rename, the writer inserts a `staged_results`
-    row with the build digest, kind, subject and manifest sha256. When the database is unavailable, the result
-    is still published, and the writer says that the seal won't carry it. A result with no matching row is
-    `writer_unverified` at the seal, so a result that was only dropped into `results/` is never credited, and a
-    restart keeps every row.
+    read. It names artifacts by sha256 (FR-055).
+  - **Admission** (FR-061, FR-069; analyze check C4): the writer takes the build's fence, `flock(LOCK_SH)` on
+    a fresh handle of `staging/<job-id>/`. Under it, it opens `results/` by name from that handle, creates
+    `results/<kind>/` without creating `results/` itself, inserts its trust row and renames the result in. It
+    never admits through a folder handle it opened before taking the fence, because a rename of `results/`
+    doesn't stop a writer that already holds its handle. If the build's folder is gone, the write fails with
+    `staging.build_gone`. If a seal has taken the results (R6), `results/` is gone under the fence, and the
+    writer answers `staging.build_taken`, whose next action is a check of the sealed version (FR-061).
+  - **The writer's trust row** (FR-062; analyze check S2): inside the admission, the writer first inserts a
+    `staged_results` row with the build digest, kind, subject and manifest sha256, and then renames the
+    result in. A writer killed between the two leaves a row with no result, which credits nothing, and the
+    seal's exclusive take can't run between them. When the database is unavailable, the result is still
+    published, and the writer says that the seal won't carry it. A result with no matching row is
+    `writer_unverified` at the seal, so a result that was only dropped into `results/` is never credited, and
+    a restart keeps every row. The rule trusts benchhand's writer and guards against a result that didn't come
+    through it. Another process of the same user could write the table too, and is outside the rule.
 - **Rationale**: FR-022 and FR-054 to FR-058, and spec 004 FR-033 and FR-038. Putting a result beside its
   build lets the seal remove a build with its results in one step (FR-058). It also keeps a result of an
   older build from being mistaken for one of the latest.
@@ -151,39 +171,51 @@ carried them name the answer. R16 and R17 were added at analyze, for plan-review
 
 ## R6. The seal, step by step
 
-- **Decision**: `version.seal`'s service runs these steps. A failure before step 8 leaves staging and
-  `sealed/` unchanged (FR-058), and a cancellation or a full disk is a failure (FR-064):
-  0. Recover. If a version folder has no label claim, or its build digest matches a staged build that is still
-     in staging, an earlier seal was interrupted after its commit point. Complete it first under that label's
-     lease: write its missing claim, carry its missing checks from `results.taken/` when the staged build is
-     still there, restore the managed files and clean up. Report `version.recovered`.
-  1. Check the tool rules: the main line (R8), no unresolved label collision (R9), and a completed staged build.
-     The stage check isn't here: spec 011's chain applies spec 001's stage check to class `seal`.
+- **Decision**: `version.seal`'s service runs these steps. A failure before step 9 leaves staging and
+  `sealed/` unchanged (FR-058), and a cancellation or a full disk is a failure (FR-064). Step 9 is the commit
+  point (FR-060):
+  0. Check the tool rules: the main line (R8), no unresolved label collision (R9), and a completed staged
+     build. A refusal here writes nothing, so an interrupted earlier seal also stays as it was (analyze check
+     C1). The stage check isn't here: spec 011's chain applies spec 001's stage check to class `seal`.
+  1. Recover, from the seal intents alone, with no database (FR-060). For each `staging/<job-id>/seal.json`
+     whose version folder is published with the intent's version digest, take the lease `seal:<V>`, write the
+     missing claim, carry each listed check whose staged manifest in `results.taken/` still has the listed
+     sha256, report any other listed check as `version.carry_lost`, restore the managed files and clean up. An
+     intent whose version folder isn't published is removed, and its results are handed back. A version folder
+     with neither a claim nor an intent gets its claim. Each completion reports `version.recovered`.
+     Carry-forward isn't judged again.
   2. Take the latest completed staged build in the order `(completed_at, job_id)`, and compute the next label
      (R8).
   3. Take the lease `seal:<label>` (R12). A second seal of the same label is refused, naming the holder. Then
-     take the build's results: rename `staging/<job-id>/results/` to `results.taken/`. That rename is the
-     cutoff of FR-061. A result renamed in before it is judged; one that comes after finds no `results/` and is
-     refused with `staging.build_taken`.
+     take the build's results under its fence, `flock(LOCK_EX)` on `staging/<job-id>/` (FR-069): rename
+     `results/` to `results.taken/` and list what it holds. That rename is the cutoff of FR-061. The list is
+     what step 6 judges. A result writer that comes after finds no `results/` under the fence and is refused
+     with `staging.build_taken`; an entry that appears in `results.taken/` later isn't on the list.
   4. Snapshot the record. Walk `design/` through `SafeRoot` (R16), skipping junk, and copy each file into the
      seal's assembly folder while hashing the bytes written. Compare the hashes with the build's recorded
      inputs, and refuse on any difference, naming each path and the record root. The next action is a rebuild.
   5. Lay down the build's outputs: text is copied and hashed as written, binaries are linked from the object
      store under a pin, or copied and hashed. An output whose hash differs from `build.json` refuses the seal
      with `version.build_changed` (FR-062).
-  6. Judge each staged result in `results.taken/` for carry-forward (R7).
+  6. Judge each listed staged result for carry-forward (R7).
   7. Hash the record again. Any change since step 4 refuses the seal the same way (FR-019).
-  8. Renew the lease, and stop on `lease.lost` (FR-047). Write the manifest from the hashes of steps 4 and 5,
-     and publish `sealed/versions/<V>/` by the no-replace rename (R2). This is the commit point (FR-060).
-  9. Write its label claim (R9), by an atomic rename.
-  10. Publish each carried result as `sealed/<kind>/<V>/<S>/`, one bundle at a time.
-  11. Restore the managed files and report any restore (FR-030).
-  12. Remove the sealed staged build and every staged build before it in the order, with their results. Then run
-      garbage collection (FR-068), refresh `objects_index`, report the bytes staging still holds, and release
-      the lease.
+  8. Write the manifest from the hashes of steps 4 and 5 into the assembly folder. Then write the seal intent,
+     `staging/<job-id>/seal.json`, by an atomic rename: the label, the version digest, the build digest and
+     each carried check by kind, subject and staged manifest sha256 (data-model.md, Seal intent).
+  9. Under the fence of `sealed/versions/`, `flock(LOCK_EX)`, renew the lease, stop on `lease.lost`
+     (FR-047), and publish `sealed/versions/<V>/` by the no-replace rename (R2). This is the commit point
+     (FR-060). Then remove the seal's pins and drop its share of the object store's fence.
+  10. Write its label claim (R9), by an atomic rename.
+  11. Publish each carried result the intent lists as `sealed/<kind>/<V>/<S>/`, one bundle at a time.
+  12. Restore the managed files and report any restore (FR-030).
+  13. Remove every staged build before the sealed one in the order, with its results. Then remove the sealed
+      build's results and outputs, and its intent last. Then run garbage collection (FR-068), refresh
+      `objects_index`, report the bytes staging still holds, and release the lease.
 
-  On a refusal after step 3, the seal renames `results.taken/` back to `results/` before it answers, so staging
-  is as it was.
+  On a refusal before step 9, the seal removes its intent if it wrote one and renames `results.taken/` back to
+  `results/` before it answers, so staging is as it was. From step 9 on, a cancellation is honoured only
+  after step 12, and a failure answers `version.seal_incomplete` with the version and the steps left. A
+  failure in step 13 is a warning in the seal's result, as FR-068 says.
 - **The seal's assembly folder** is `.benchhand/staging/.seal-<pid>-<identity>/`. The dot keeps it outside the
   job-id pattern, so spec 004's start-up removal never judges it. The next seal removes such a folder when its
   process identity is gone (spec 004, FR-034; `benchhand_core.jobs.identity`). If that dead seal had taken a
@@ -193,10 +225,11 @@ carried them name the answer. R16 and R17 were added at analyze, for plan-review
   | Killed after | A reader sees | The next seal |
   | --- | --- | --- |
   | any step before 8 | nothing new | removes the assembly folder and hands the results back |
-  | step 8 | the version; no claim yet | writes the claim (step 0) |
-  | step 9, or during step 10 | the version and its claim; some carried checks | carries the rest from `results.taken/` |
-  | step 10 or 11 | the version, claim and carried checks | restores the managed files and cleans up |
-  | during step 12 | the same | finishes the cleanup |
+  | step 8 | nothing new | removes the intent and hands the results back |
+  | step 9 | the version; no claim yet | writes the claim and carries the listed checks (step 1) |
+  | step 10, or during step 11 | the version and its claim; some carried checks | carries the rest the intent lists |
+  | step 11 or 12 | the version, claim and carried checks | restores the managed files and cleans up |
+  | during step 13 | the same | finishes the cleanup |
 
   A carried check that hasn't landed is not assessed by the evidence assessment, never pass (RULE-34). If the
   staged build is gone, for example because someone deleted staging, the missing checks stay missing, and a
@@ -204,8 +237,15 @@ carried them name the answer. R16 and R17 were added at analyze, for plan-review
 - **Rationale**: FR-015 to FR-019, FR-023, FR-024, FR-054 to FR-062, and the edge cases "A build completes while
   a seal runs" and "A seal is killed between writing the bundle and publishing it". Plan-review C1 found that
   the earlier order published the version, its claim and its carried checks without saying when a reader may
-  use the version or how a kill is completed.
+  use the version or how a kill is completed. The analyze check (C1, T2, S4) then found that recovery wrote
+  before the policy check, that a failure after the commit point had no defined outcome, and that recovery
+  judged carry-forward again from staging and the database. The intent records what the seal committed to
+  carry, so recovery doesn't depend on either.
 - **Alternatives**:
+  - Recording the carried checks in the version's own manifest. Rejected: the version digest would then
+    depend on the carry-forward judgement, and the claim and approvals cite that digest (FR-059).
+  - Re-judging carry-forward at recovery. Rejected: the `staged_results` rows may be gone, which would turn a
+    committed carry into a rerun or, with a forged row, a different set (analyze check C1).
   - Publishing the carried results first. Rejected: a kill would then leave `sealed/checks/<V>/` for a label
     that has no version, and the next seal of `<V>` would find its result path taken.
   - Making the claim the commit point. Rejected: every reader would have to look for the claim before it used a
@@ -238,8 +278,13 @@ carried them name the answer. R16 and R17 were added at analyze, for plan-review
   - **The current branch** is read from the git metadata directly, with no subprocess. The service finds the
     nearest `.git` above the project and reads only these, each through `SafeRoot` (R16) as a regular file of
     at most 64 KiB (an estimate): the `.git` file's `gitdir:` line for a worktree, the `HEAD` of the folder it
-    names, and that folder's `commondir` when present. The `gitdir:` target must be an absolute or relative
-    path to a folder that holds `HEAD`; nothing else under it is read. A symbolic ref names the branch. A
+    names, and that folder's `commondir` when present. The `gitdir:` target must be one of the two supported
+    layouts (FR-023; analyze check S7): a linked worktree's admin folder, `<common>/worktrees/<name>/`, whose
+    `gitdir` file names this project's `.git` file back and whose `commondir` leads to `<common>`; or a
+    submodule's folder, `<super>/modules/<path>/`, where `<super>` is the git folder of a repository that
+    contains the project. The back-reference is one more regular file under the same limit. Any other target,
+    even one that holds a valid `HEAD`, gives `version.git_unsupported`, naming the target; nothing else under
+    it is read. A symbolic ref names the branch. A
     detached `HEAD` is not on any branch, so the seal is refused. A project with no `.git` above it is outside
     git and always on the main line (FR-023).
   - **Fail closed** (plan-review S7): a `.git` that is malformed, larger than the limit, unreadable, a link, or
@@ -364,12 +409,21 @@ carried them name the answer. R16 and R17 were added at analyze, for plan-review
     object records `lease.lost`, and the holder checks it at its publish point: the build before it writes
     `build.json`, the seal before it publishes its version (R5, R6). Correctness still rests on the rename of R2,
     not on the lease (FR-048).
+  - **The publish fence** (FR-047, FR-069; analyze check S8): a takeover could land after the holder's last
+    renew and before its publish. So the holder's final renew and its publish run under one fence, the
+    build's `staging/<job-id>/` or the seal's `sealed/versions/`, and a takeover takes the same fence before
+    its `BEGIN IMMEDIATE`. Then a takeover can land only before the renew, which fails with `lease.lost`.
+    Otherwise it lands after the publish, and the taker finds the result: a build's `build.json`, or a seal's
+    version folder, which refuses it with `version.label_taken`. The fence is held for one renew and one
+    rename, never across the work.
   - **No database**: the work runs without a lease, and an `info` finding says so. The rename of R2 still keeps
     one writer per label (FR-048).
   - **Migrate**: none. Migrate is deprecated, and its apply refuses (owner answer 003-Q4, R13).
 - **Rationale**: FR-045 to FR-049. The oracle case is `reference/skills/cad-flow/tests/test_process_lifecycle.py:333`:
   a guard refuses only while its holder runs.
-- **Alternatives**: `fcntl` locks on a file. Rejected by FR-049, and they don't name a holder.
+- **Alternatives**: `fcntl` locks on a file as the run guard. Rejected by FR-049, and they don't name a
+  holder. The fences of FR-069 aren't a run guard: they lock a folder that already exists, for one short
+  step, and leave the holder's name to the lease.
 
 ## R13. The `hw/` to `design/` rename, and reading prototype history
 
@@ -441,16 +495,28 @@ carried them name the answer. R16 and R17 were added at analyze, for plan-review
 
 ## R16. Path safety
 
-- **Decision**: `benchhand_core.storage.paths` holds one `SafeRoot` per allowed root: `design/`,
-  `.benchhand/sealed/`, `.benchhand/staging/`, `.benchhand/objects/`, and `hw/` only with `legacy_record`. It
-  opens the root's folder once, `O_DIRECTORY|O_NOFOLLOW`, and does every open, create, link, rename and
-  removal relative to a folder handle, one path part at a time, with `dir_fd` and `O_NOFOLLOW`. A path is a
-  relative POSIX path with no `..`, no empty part, no absolute part and no NUL. Only regular files and folders
+- **Decision**: `benchhand_core.storage.paths` holds one `ProjectAnchor`, the project folder opened once by
+  its path with `O_DIRECTORY`, and one `SafeRoot` per allowed root of FR-063, each reached from the anchor one
+  part at a time with `dir_fd` and `O_NOFOLLOW`, so `.benchhand` or `design` replaced by a link is refused
+  like any deeper part. The roots and their access are FR-063's list: `design/` (read, and the setup's write
+  of `design/product.yaml`), `sealed/`, `staging/` and `objects/` under `.benchhand/` (read and write),
+  `.benchhand/logs/`, the two managed files, `.benchhand/` itself (create the folders only), and `hw/` only
+  with `legacy_record`. Two roots have their own anchor: the git read (R8) opens the `.git` entry from the
+  project anchor and the supported `gitdir:` target from its own path, then walks the same way; and the state
+  subfolder (R11) is walked from the state folder, after which SQLite opens the database by path. Every open,
+  create, link, rename and removal is relative to a folder handle, one path part at a time, with `dir_fd` and
+  `O_NOFOLLOW`. A path is a relative POSIX path with no `..`, no empty part, no absolute part and no NUL.
+  Only regular files and folders
   are accepted; a link, a FIFO, a socket or a device at any part gives `storage.path_refused`. A manifest key is
-  checked by the same rule before it is used as a path (FR-063).
+  checked by the same rule before it is used as a path (FR-063). Each consumer's own test shows that it uses
+  its root: setup, the managed files, logs, the git read and the state folder each refuse a link at an
+  ancestor part.
 - **Rationale**: plan-review S1 found that the no-link rule covered only the way to a bundle. A path that is
   checked and then opened by name can be swapped for a link between the two steps (CWE-367). Walking from an
   open folder handle without following links means a swapped part fails the open instead of leaving the root.
+  The analyze check (S1) then found that the list left out the git metadata, the managed files, the logs and
+  the state folder, and that opening a root with `O_NOFOLLOW` on its last part alone left its ancestors
+  open. The anchor closes both.
   Spec 011's FR-065 applies the same walk to the files a tool reports; whether one module serves both is a
   `needs-011` item in analyze.md.
 - **Alternatives**: `os.path.realpath` followed by a prefix check. Rejected: it is the check-then-use race.
@@ -464,7 +530,8 @@ carried them name the answer. R16 and R17 were added at analyze, for plan-review
   `ENOSPC` and `EDQUOT` during an assembly, a `put` or a publish give `storage.disk_full`. A cancellation token,
   checked between files and before each publish step, gives `storage.cancelled`. Either way the assembly folder
   is removed, no target is published, and nothing that a manifest, a pin or a live staging folder holds is
-  removed (FR-064). The seal reports the bytes staging still holds, so a user can see what retained staged
+  removed (FR-064). After a seal's commit point the version stands: a cancellation waits for step 12 of R6,
+  and a full disk answers `version.seal_incomplete` (FR-060). The seal reports the bytes staging still holds, so a user can see what retained staged
   builds cost.
 - **Rationale**: plan-review S4. A torn or hostile manifest, or a record with a deep tree, must not make
   a verify or a collection read without end, and a full disk must not leave a half-published bundle or

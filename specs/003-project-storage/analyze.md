@@ -14,6 +14,10 @@ the implement step `bhn-mol-9jv`.
 Under the owner's severity rule (2026-11-28), every high and medium finding is fixed in this pass. The low
 findings are collected in one bead, `bhn-zv5a`.
 
+Fix pass 2 applied the analyze check, `analyze-check.md` (GPT-6.2-sol, verdict blocked), on 2026-11-28. Its
+findings and their dispositions are under "Analyze check, fix pass 2" below. The check raised no low
+finding, so `bhn-zv5a` is unchanged.
+
 ## Findings
 
 Paths are relative to `specs/003-project-storage/`. A task is named by its graph key and its bead.
@@ -53,7 +57,7 @@ Paths are relative to `specs/003-project-storage/`. A task is named by its graph
 | T7 | Medium | Fixed. T025 keeps the managed-file renderer and the `git check-ignore` and `git check-attr` tests. The ten real seals and the clone checks, with a supplier STEP fixture, moved to T039 `bhn-x94n`, which waits on setup T026. spec.md FR-027 and FR-029 and SC-003 tell required snapshot bytes apart from optional binaries. |
 | T8 | Medium | Fixed. T019 forces each interleaving across pin, copy, publish and collect, a live staged reference included. T033 `bhn-phpm` forces the database-unavailable path in the seal race. `bhn-l9w` and T012 assert build acquire, heartbeat and release, and that a stale holder stops. |
 | T9 | Medium | Fixed. Spec 003 runs its own collection (spec.md FR-068, ledger 003-M5): the seal runs it after cleanup. Spec 004's start removes stale staging without collecting. `bhn-98o`'s kill test now runs `storage.collect(layout)` (`bhn-xgdg`), and its link to `bhn-mol-zg6.1` is `related`, with no hard edge. |
-| T10 | Medium | Fixed, with one part deferred. The jobs swap T009 `bhn-fz5a` is `related` to `bhn-3hdo`, and the key scalar T036 to `bhn-vtvb`. The frozen-reader swap `bhn-psgd` (T031) is closed: no stub is needed, because the frozen marker's contract is on main and spec 003 owns its reader (ledger 003-M1), now in T030 `bhn-csex`, which is `related` to `bhn-u6w`. The `staging_state()` switch is tested in T019, `related` to `bhn-mol-zg6.1`, and the job-id switch in `bhn-l9w`. T036's hard edge is now `related`. Deferred: T020 `bhn-t5xe` stays `related` to spec 33's epic `bhn-agwd` until spec 33's tasks step files the borrowing task (Phase 4); its criteria say to move the link then. |
+| T10 | Medium | Fixed, with one part deferred. The jobs swap T009 `bhn-fz5a` is `related` to `bhn-3hdo`, and the key scalar T036 to `bhn-vtvb`. The frozen-reader swap `bhn-psgd` (T031) is closed: no stub is needed, because the frozen marker's contract is on main and spec 003 owns its reader (ledger 003-M1), now in T030 `bhn-csex`, which is `related` to `bhn-u6w`. The `staging_state()` design has no swap: collection doesn't call `staging_state()`, because the manifests, link counts, pins and the object store's fence protect every live object (T019). `bhn-l9w` takes its job id from its caller, which is an argument, not a producer switch (fix pass 2, check T10). T036's hard edge is now `related`. Deferred: T020 `bhn-t5xe` stays `related` to spec 33's epic `bhn-agwd` until spec 33's tasks step files the borrowing task (Phase 4); its criteria say to move the link then. |
 | T11 | Medium | Fixed. T015 `bhn-btc7` and T018 have parameterized snapshot and post-seal cases for every junk pattern and a pre-rule-change fixture (FR-018). T027 has a multi-version seal that verifies each version and counts one stored object (SC-005). |
 | T12 | Medium | Fixed. T004's payload example holds both output classes; T021 injects cancellation; T011 asserts credential omission and private database and log files; T023 tests the scope and size of worktree metadata beside the valid worktree case. |
 | T13 | Low | Collected in `bhn-zv5a`. The criteria already name their pytest files and real stub ids; the bead verifies them at each task's close. |
@@ -84,15 +88,39 @@ Paths are relative to `specs/003-project-storage/`. A task is named by its graph
 (T10, Phase 4, spec 33's producer task), 3 low collected in `bhn-zv5a` (T13, T14, A1), none rejected. Ledger
 items: 15 applied, one deferred to merge (003-M13).
 
+### Analyze check, fix pass 2
+
+The check's ids are its own: C1 and S1 below are the check's rows, which cite the earlier findings of the same
+name. T046 `bhn-4npe` is new in this pass: the folder fences of FR-069, which C4, S2, S3 and S8 rest on.
+
+| Source | Severity | Disposition |
+|---|---|---|
+| C1 / T2 / S4 | High | Fixed. spec.md FR-060: the policy check (main line, collisions, a staged build) comes before any write, recovery included. A seal intent, `staging/<job-id>/seal.json`, records the carried set before the commit point. Before that point, a failure, full disk or cancellation leaves the version unpublished. After it, the version stands, a cancellation waits for the managed files, and a failure answers `version.seal_incomplete`. Recovery carries exactly the intent's list, with no new judgement and no database (`version.carry_lost` otherwise). FR-064 and research R6 and R17 follow; data-model.md, Seal intent; plan.md, Contracts 2. T042 `bhn-mol-9jv.3` tests each boundary with the database kept and deleted, a post-commit `ENOSPC` and its retry, and a policy refusal over an interrupted seal; T042 now waits on T003 `bhn-3ng5`, which adds `record/seal-intent`. |
+| C4 / T2 | High | Fixed. spec.md FR-061 and FR-069: admission and the take exclude each other through the staged build's fence; the writer finds `results/` by name under the fence, never through an earlier handle, and the seal judges only what it listed at the take. Research R5 and R6 step 3. T041 `bhn-mol-9jv.2` tests a writer paused with an open handle across the take. |
+| S1 | High | Fixed. spec.md FR-063 lists every root with its access, anchored at one project handle, so a link at `.benchhand/` or any ancestor part is refused. `.benchhand/rules/`, `work/` and `releases/` belong to their producers. The git metadata and the state folder have their own anchors, and SQLite opens by path only after the walk. Research R16; plan.md B3, B5 and B8. T014 `bhn-kumu` tests the anchor and the access table; adoption tests in T008 `bhn-n5h2`, T011 `bhn-4upx`, T023 `bhn-ji8c`, T025 `bhn-lzm6` and T026 `bhn-xqpt`. |
+| S2 / T3 | High | Fixed. spec.md FR-062 names the trust boundary, benchhand's writer, not another process of the same user, and the order: under the build's fence, row first, then the rename. Research R5. T022 `bhn-spyq` tests a writer killed between the two and a forced admission-take interleaving; T028 `bhn-9fx2` tests that a row with no result credits nothing. |
+| S3 / T8 | High | Fixed. spec.md FR-035 and FR-069: a writer holds the object store's fence shared from its first `put` to its pin removal, and a collection holds it exclusively from scan to last removal, or removes nothing (`storage.collect_deferred`). Research R4. T019 `bhn-xgdg` forces the scan, pin-removal and link-count order with the database unavailable; T029 `bhn-5tze` drops the seal's own share before it collects. |
+| S9 | Medium | Fixed. spec.md FR-008 and research R2: no marker fallback; a file system without a no-replace rename refuses with `storage.publish_unsupported`. T017 `bhn-q6ve` injects `EINVAL` and `ENOTSUP` and races an empty folder. The refusal is in owner question 3. |
+| S8 / T8 | Medium | Fixed. spec.md FR-047 and FR-069: the final renew and the publish share one fence with any takeover. Research R12 and R5. T012 `bhn-3smg` pauses a holder between its renew and its publish; T027 `bhn-4wby` and `bhn-l9w` test the seal and build sides. |
+| S7 / T12 | Medium | Fixed. spec.md FR-023 and research R8: a `gitdir:` target must be a linked worktree's admin folder that names this `.git` back, or a submodule's folder; any other target refuses with `version.git_unsupported`. T023 `bhn-ji8c` tests another repository's git folder with a valid `HEAD`. The boundary is in owner question 3. |
+| S5 / T12 | Medium | Fixed. spec.md FR-065: this spec's log writer creates each log file 0600 whatever the umask and writes each line by the finding rules; storage logs and spec 004's `logs/jobs/` files use it. T011 `bhn-4upx` tests both umasks, an escaped control character and a scrubbed token. Spec 004's adoption is under For other specs. |
+| T4 | High | Fixed. T037 `bhn-90es` and T043 `bhn-mol-9jv.4` assert a provenance stamp on every envelope, refusals included, with no provider and no arguments digest on a validation or policy refusal, zero providers reported by the body, and byte digests for the seal (011 FR-048 and FR-051). needs-011 item 4. |
+| T5 / T10 | Medium | Fixed. Owner stop: T037 and T043 now wait on the Phase 2 gate T040 `bhn-nsrm`, and T020 `bhn-t5xe` on the Phase 3 gate T044 `bhn-mol-9jv.5`, through `blocks`; each gate's criteria say it closes only on the owner's approval. The T10 row above no longer claims a `staging_state()` swap or a job-id switch. |
+| Deferrals | Medium | Fixed. spec.md FR-025 names Phase 4 and spec 48 (`bhn-n7f1`); FR-004 and FR-037 name spec 36 (`bhn-b4an`); FR-014 names spec 37 (`bhn-svnu`); plan.md, Build order and phases. Their acceptance obligations are under For other specs. T020's producer link (spec 33, `bhn-agwd`) and 003-M13's merge-time doc change (T015 `bhn-btc7`) already had owners, as the check says, and are unchanged. |
+| Lead addition, 003-M5 | n/a | Settled on this side: `bhn-98o` names its real caller. Collection runs automatically only from the seal (T029), and otherwise from `storage.collect(layout)` on request; no job-service start or project open runs it (spec.md FR-068, US7 scenarios 3 and 4, SC-007). `bhn-98o`'s test calls the entry point itself, with the leftover folder present and after spec 004's kind of removal, and checks that no start collects. Its title, description, criteria and `external_dependency` say so. |
+
+**Counts, fix pass 2.** 12 check findings: 12 fixed (6 high, 6 medium), none deferred or rejected; plus the
+lead's 003-M5 addition, settled. One new task, T046 `bhn-4npe`. 14 new `blocks` edges, no edge removed.
+
 ## Checklists
 
-| Checklist | Before | After |
-|---|---|---|
-| `checklists/requirements.md` | 16 pass, 0 fail | 16 pass, 0 fail; each item re-marked with the FRs it rests on |
-| plan-review, API and contract | 5 pass, 3 fail (C3, C6, C7) | 8 pass (FR-054, FR-050, FR-059) |
-| plan-review, Security | 3 pass, 9 fail (S1 to S9) | 12 pass (FR-063, FR-062, FR-034 and FR-035, FR-064, FR-065, FR-011, FR-023, FR-047, FR-008) |
-| plan-review, Storage lifecycle | 5 pass, 5 fail (C1, C2, C4, C5, C8) | 10 pass (FR-060, FR-027 and FR-029, FR-061, FR-066, FR-002) |
-| **Total** | **29 pass, 17 fail** | **46 pass, 0 fail** |
+| Checklist | Before | After pass 1 | After the check's sample | After pass 2 |
+|---|---|---|---|---|
+| `checklists/requirements.md` | 16 pass, 0 fail | 16 pass, each re-marked with its FRs | not sampled | 16 pass |
+| plan-review, API and contract | 5 pass, 3 fail (C3, C6, C7) | 8 pass (FR-054, FR-050, FR-059) | 8 pass (C6, C7 sampled) | 8 pass |
+| plan-review, Security | 3 pass, 9 fail (S1 to S9) | 12 pass | 9 pass, 3 fail: S1 partial (FR-063), S3 and S9 not met (FR-034, FR-035, FR-008) | 12 pass (FR-063 anchored; FR-035 and FR-069; FR-008 without fallback) |
+| plan-review, Storage lifecycle | 5 pass, 5 fail (C1, C2, C4, C5, C8) | 10 pass | 9 pass, 1 fail: C1 partial (FR-060) | 10 pass (FR-060 with the intent and policy order) |
+| **Total** | **29 pass, 17 fail** | **46 pass, 0 fail** | **42 pass, 4 fail** | **46 pass, 0 fail** |
 
 No checklist item fails, so none needs a deferral.
 
@@ -105,7 +133,7 @@ Each FR and SC maps to the tasks whose criteria test it. Keys are graph keys; en
 | FR-001 | T005, `bhn-aef` |
 | FR-002 | T006, `bhn-aef` |
 | FR-003 | T005 |
-| FR-004 | T005 for the path. Deferred to Phase 4: release packaging writes `releases/<REV>/` (plan.md, Build order and phases). |
+| FR-004 | T005 for the path. Deferred to Phase 4, spec 36 (`bhn-b4an`): release packaging writes `releases/<REV>/` (plan.md, Build order and phases). |
 | FR-005 | T006 |
 | FR-006 | T001, T005 |
 | FR-007 | T001, T017 |
@@ -115,7 +143,7 @@ Each FR and SC maps to the tasks whose criteria test it. Keys are graph keys; en
 | FR-011 | T018 |
 | FR-012 | T034 |
 | FR-013 | T006, T034 |
-| FR-014 | T005 and T035 for the layout. Deferred to Phase 4: the docset producer publishes through B5. |
+| FR-014 | T005 and T035 for the layout. Deferred to Phase 4, spec 37 (`bhn-svnu`): the docset producer publishes through B5. |
 | FR-015 | T001, T025, T027 |
 | FR-016 | T003, T024, T027 |
 | FR-017 | T015 |
@@ -126,7 +154,7 @@ Each FR and SC maps to the tasks whose criteria test it. Keys are graph keys; en
 | FR-022 | `bhn-l9w`, `bhn-98o` |
 | FR-023 | T002, T023, T027 |
 | FR-024 | T003, T024, T027, T030 |
-| FR-025 | T005 for the path. Deferred to the phase that brings the scratch workspaces (plan.md, "Phase open"). |
+| FR-025 | T005 for the path. Deferred to Phase 4, spec 48 (`bhn-n7f1`), which builds the scratch workspaces (plan.md, Build order and phases). |
 | FR-026 | T025 |
 | FR-027 | T025 |
 | FR-028 | T002 |
@@ -136,9 +164,9 @@ Each FR and SC maps to the tasks whose criteria test it. Keys are graph keys; en
 | FR-032 | T016, T025 |
 | FR-033 | T016 (`bhn-5852` tests the copy fallback, uncited: A1) |
 | FR-034 | T016, T019 |
-| FR-035 | T019 |
+| FR-035 | T019, T046 |
 | FR-036 | T016 |
-| FR-037 | T030. The release-side call is deferred to Phase 4. |
+| FR-037 | T030. The release-side call is deferred to Phase 4, spec 36 (`bhn-b4an`). |
 | FR-038 | T020 (Phase 4 swap) |
 | FR-039 | T008 |
 | FR-040 | T008 (`bhn-n5h2` tests the deleted database, uncited: A1) |
@@ -148,7 +176,7 @@ Each FR and SC maps to the tasks whose criteria test it. Keys are graph keys; en
 | FR-044 | T005, T039 |
 | FR-045 | `bhn-l9w` |
 | FR-046 | T012 |
-| FR-047 | T012, `bhn-l9w` |
+| FR-047 | T012, T027, `bhn-l9w` |
 | FR-048 | T012, T017, T033, T043 |
 | FR-049 | T027 |
 | FR-050 | T004, T032, T035, T036, T037, T043 |
@@ -161,15 +189,16 @@ Each FR and SC maps to the tasks whose criteria test it. Keys are graph keys; en
 | FR-057 | T028 |
 | FR-058 | T029, T041 |
 | FR-059 | T001, T003, T024, T027, T028 |
-| FR-060 | T024, T027, T038, T042, T043 |
+| FR-060 | T003, T024, T027, T029, T038, T042, T043 |
 | FR-061 | T022, T027, T041, `bhn-l9w` |
 | FR-062 | T008, T022, T027, T028 |
-| FR-063 | T014 |
+| FR-063 | T014, with adoption in T008, T011, T023, T025 and T026 |
 | FR-064 | T021, T029 |
 | FR-065 | T011 |
 | FR-066 | T026 |
 | FR-067 | T017 |
 | FR-068 | T019, T029, `bhn-98o` |
+| FR-069 | T046, with adoption in T012, T019, T022, T027, T041 and `bhn-l9w` |
 | SC-001, SC-002 | T039 |
 | SC-003 | T025, T039 |
 | SC-004 | T015, T018 |
@@ -196,21 +225,74 @@ them.
 3. **The finaliser signature and the audit job id.** An async `version.seal` is finalised exactly once
    through 011's finaliser `bhn-zjg6` (011 FR-062), and its audit entries carry the job id (T043
    `bhn-mol-9jv.4`). Both are changing in 011's pass.
+4. **Provenance on every outcome** (fix pass 2, check T4). T037 and T043 assert 011's current FR-048 (a stamp
+   on every result, refusals, `pending` and a job's final result included), its edge case that a refused call's
+   stamp names no provider and no arguments digest, and FR-051 (the body reports its inputs and providers, and
+   a seal's digests hash bytes). If 011's pass changes the stamp's shape or these rules, the two criteria follow.
+
+## For other specs
+
+Lines for the lead. No other spec's files or beads were edited.
+
+- **Spec 004** (`bhn-mol-zg6`): settled on 003's side, as 004's analyze.md asked about `bhn-98o`. The job-service
+  start doesn't run collection, and `bhn-98o` doesn't need it to; the seal is collection's automatic caller
+  (003 FR-068). No change to 004 is needed for this.
+- **Spec 004**: its job files under `.benchhand/logs/jobs/` should be created through 003's log writer (003
+  FR-065, T011 `bhn-4upx`), so they're mode 0600 whatever the umask, with control characters escaped and no
+  credential-bearing value in a line. Why: the analyze check's S5 asks that job log output have the same
+  guarantees as storage's. The change is one acceptance line on 004's job-file writer task.
+- **Spec 004**: the staged build's fence (003 FR-069) is how a result admission and the seal's take exclude
+  each other. 004 writes the marker-writer coordination rule on its side (lead note, 003 S2 and T11); it
+  should name 003 FR-061, FR-062 and FR-069 as the rule's 003 half.
+- **Spec 36** (`bhn-b4an`, Phase 4): when its tasks are filed, a task's criteria should write
+  `releases/<REV>/` through 003's bundle publish (FR-004, FR-008) and call 003's presence check before a
+  release, refusing on an absent artifact (FR-037). Why: the analyze check's Deferrals finding asked that the
+  deferred obligations be recorded with their owner.
+- **Spec 37** (`bhn-svnu`, Phase 4): the docset producer's criteria should publish
+  `sealed/docsets/<V>/<S>/` through 003's bundle publish, with PDFs and PNGs in the object store and the
+  docset outside the acceptance digest (FR-014). Why: as for spec 36.
+- **Spec 48** (`bhn-n7f1`, Phase 4): a work unit builds in `.benchhand/work/<unit>/`, records its reserved
+  record-ID block there and never seals a version (FR-025); it reaches the folder through 003's project anchor
+  (FR-063). Why: FR-025 said only "a phase still open", and the check asked for the phase and the owner.
+- **Spec 011**: see needs-011 item 4. No new cross-spec edge.
 
 ## Owner questions
 
-None. Each finding was a technical, ownership or wording call, decided and recorded above. The user-visible
-change is migrate's refusal (FR-002), and it follows the owner's answer 003-Q4.
+Fix pass 1 found none. The analyze check raised the first three, and fix pass 2 found the fourth. The spec text
+follows each recommendation, and would change if the owner answers otherwise.
+
+1. **A version is usable before its claim and its checks land** (FR-060). Recommendation: yes. The version
+   folder is the commit point and is immutable; a missing claim or check is "not assessed", never pass. A
+   seal that fails after that point answers `version.seal_incomplete`, naming the version, which stands, and
+   the steps left; the next seal completes them.
+2. **Losing the state database before a seal costs check reruns** (FR-062). Recommendation: yes. A staged
+   result whose writer row is gone isn't carried, so its check runs again; there is never a false credit.
+   After the commit point the seal intent carries the committed checks without the database.
+3. **Refusing otherwise valid work.** Recommendation: refuse, with a named finding, in each case below. The
+   fallback in each case would weaken immutability or the main-line rule.
+   - A file system without a no-replace rename (`storage.publish_unsupported`, FR-008), or without the
+     advisory lock (`storage.fence_unsupported`, FR-069).
+   - A `gitdir:` target that is neither a linked worktree nor a submodule (`version.git_unsupported`,
+     FR-023).
+   - A manifest or walk past research R17's budgets (`storage.budget_exceeded`, FR-064). Its numbers are
+     unvalidated estimates, to be measured in Phase 2.
+4. **Short folder locks beside the owner's "no lock files" rule** (FR-049, FR-069). The fixes for C4, S2, S3
+   and S8 use an advisory lock on a folder that already exists, held for one step. It creates no file, and
+   the lease stays the run guard that names its holder. Recommendation: accept it as compatible with FR-049.
 
 ## Graph file
 
-`tasks.graph.json` holds the 42 open children created at the tasks step and since, keyed T001 to T045
-(T007, T013 and T031 are dropped), and their 224 edges. It was checked against the live beads
-(`bd list --parent bhn-mol-9jv --all --json`): each node matched an open child by title, with the
-`parent_id` `bhn-mol-9jv` and the spec id `003-project-storage`. The graph's 224 edges are the 211 live
-non-parent edges from those nodes, plus the 13 from the enrolled beads below, written with `from_id`. Each
-graph edge exists live. Each live non-parent edge from an open child is in the graph. The check found no edge
-missing from either side.
+`tasks.graph.json` holds the 43 open children created at the tasks step and since, keyed T001 to T046
+(T007, T013 and T031 are dropped; T046 `bhn-4npe` is new in fix pass 2), and their 238 edges. Fix pass 2
+regenerated it from the live beads (`bd list --parent bhn-mol-9jv --all --json`, read after every bead was
+released): each node's title, description, criteria, priority, labels and metadata are copied from its open
+child, with the `parent_id` `bhn-mol-9jv` and the spec id `003-project-storage`. The graph's 238 edges are
+the 224 live non-parent edges from those nodes, plus the 14 from the enrolled beads below, written with
+`from_id`. Against the committed graph, 14 edges were added and none removed; the regeneration built every
+edge from the live dependencies, so each graph edge exists live and each live non-parent edge from an open
+child is in the graph. The 47 open children are the 43 nodes and the 4 enrolled beads. The gates were checked
+the same way: T045 waits on all 46 others, T040 on every Phase 2 task, every Phase 3 task on T040, and every
+Phase 4 task on T044.
 
 Closed children kept out of the graph: `bhn-mol-9jv.1` (a duplicate of `bhn-l9w`), `bhn-89wu` and `bhn-ncv6`
 (migrate, T1) and `bhn-psgd` (T10).
@@ -222,13 +304,14 @@ file under `from_id`, and this table is their enrollment record (T14):
 |---|---|---|
 | `bhn-aef` | `bhn-w6h0` | none |
 | `bhn-dap` | `bhn-l9w` | none |
-| `bhn-l9w` | `bhn-1pt9`, `bhn-3smg`, `bhn-btc7`, `bhn-fn9s`, `bhn-q6ve` | `bhn-mol-zg6.1`, `bhn-9rut`, `bhn-xh0h` |
+| `bhn-l9w` | `bhn-1pt9`, `bhn-3smg`, `bhn-btc7`, `bhn-fn9s`, `bhn-q6ve`, `bhn-4npe` | `bhn-mol-zg6.1`, `bhn-9rut`, `bhn-xh0h` |
 | `bhn-98o` | `bhn-l9w`, `bhn-xgdg` | `bhn-mol-zg6.1` |
 
 `bhn-mol-zg6.1` belongs to spec 004; its links from `bhn-l9w` and `bhn-98o` are advisory. `bd dep cycles` found
-no cycle.
+no cycle, after fix pass 2 as before.
 
 ## Low findings
 
 `bhn-zv5a`, "003 low review findings", priority 3, labels `spec-003` and `review-low`, holds one acceptance
-line each for T13, T14 and A1, and is `related` to the tasks they touch.
+line each for T13, T14 and A1, and is `related` to the tasks they touch. The analyze check raised no low
+finding, so fix pass 2 added nothing to it.

@@ -27,10 +27,11 @@ may be copied from here into code (ADR-0017). Field names below are the planned 
     ├── objects/pins/<holder>/<sha256>   pins: hard links held from put to durable publication (FR-034, research R4)
     ├── staging/<job-id>/                build/, build.json (the complete mark), results/<kind>/<S>/ (FR-022, FR-055)
     ├── staging/<job-id>/results.taken/  the results a seal took (FR-061, research R6)
+    ├── staging/<job-id>/seal.json       the seal intent, written before the commit point (FR-060, research R6)
     ├── staging/.seal-<pid>-<identity>/  a seal's assembly folder (research R6)
     ├── state.sqlite                     unless BENCHHAND_STATE_DIR moves it (FR-039, FR-042)
     ├── rules/                           the host's compiled project rule bundles (spec 002, lead decision 002-Q1)
-    ├── work/<unit>/                     scratch workspaces, phase open (FR-025)
+    ├── work/<unit>/                     scratch workspaces, Phase 4, spec 48 (FR-025)
     └── logs/                            jobs/ for job result files (spec 004) and audit/ (spec 011) (FR-044)
 ```
 
@@ -111,6 +112,22 @@ seal beside the version folder (research R9).
 
 A claim is derived from its version folder. A version folder without its claim is completed by the next seal
 (FR-060).
+
+### Seal intent (new, analyze check C1)
+
+Source: `contracts/record/seal-intent.tsp`, namespace `Records.SealIntent`, model `SealIntent`. It is
+`staging/<job-id>/seal.json`, written by an atomic rename before the seal's commit point and removed last by
+its cleanup (FR-060, research R6). It is never sealed and never cited.
+
+| Field | Meaning | Rule | FR |
+| --- | --- | --- | --- |
+| `version` | the label the seal publishes | `Records.Common.version` | FR-016, FR-060 |
+| `manifest_sha256` | the version digest of the manifest it publishes | `Common.sha256` | FR-059, FR-060 |
+| `build_digest` | the staged build it seals | `Common.sha256` | FR-054 |
+| `carried[]` | each check it chose to carry: `kind`, `subject` and `staged_manifest_sha256` | sorted by `kind`, then `subject` | FR-057, FR-060 |
+
+Recovery carries exactly `carried[]`, each only when its staged manifest still has the listed sha256, and
+reads no table to do so.
 
 ### The storage settings (changed)
 
@@ -211,9 +228,12 @@ V). Every path in a message is project-relative or shown with `~`, with control 
 | `version.not_main_line` | error | a seal off the recorded branch, or on a detached `HEAD`; names the recorded branch | FR-023 |
 | `version.main_line_unset` | error | a seal in git with no recorded branch; next action the storage setup (`benchhand setup` from phase 3) | FR-023, FR-066 |
 | `version.git_unreadable` | error | a `.git` that is malformed, oversized, unreadable or points outside the allowed reads | FR-023 |
+| `version.git_unsupported` | error | a `gitdir:` target that is neither a linked worktree's admin folder nor a submodule's folder; names the target | FR-023 |
 | `version.label_collision` | error | validation, seal and freeze; names both seals | FR-024 |
 | `version.label_taken` | error | a publish that lost the race for a label, or found any entry at its target | FR-008, FR-048 |
 | `version.recovered` | info | a seal that first completed an interrupted seal's claim, carried checks or cleanup | FR-060 |
+| `version.seal_incomplete` | error | a seal that failed after its commit point; names the version, which stands, and the steps left | FR-060 |
+| `version.carry_lost` | warning | recovery of a check the intent lists whose staged manifest is gone or changed; not assessed | FR-060 |
 | `version.file_changed`, `version.file_missing`, `version.file_unlisted`, `version.symlink` | error | verification; `file_changed` also for a malformed or mismatched LFS pointer | FR-010, FR-011 |
 | `version.bytes_absent` | info | verification of a binary that the storage choice keeps out; the entry is not assessed | FR-011 |
 | `version.no_freeze` | info | a comparison with the freeze when none exists | FR-021 |
@@ -222,7 +242,11 @@ V). Every path in a message is project-relative or shown with `~`, with control 
 | `staging.build_taken` | error | a staged result that would land after a seal took its build; next action a check of the sealed version | FR-061 |
 | `storage.path_refused` | error | a path or manifest key outside its root, with `..`, an absolute or empty part, a link at any part, or a non-regular file | FR-063 |
 | `storage.budget_exceeded` | error | a manifest or tree walk past its byte, entry or depth budget; names the budget | FR-064 |
-| `storage.disk_full`, `storage.cancelled` | error | a publish, `put` or seal stopped by `ENOSPC` or a cancellation; nothing published | FR-064 |
+| `storage.disk_full`, `storage.cancelled` | error | a publish, `put` or seal stopped by `ENOSPC` or a cancellation before its commit point; nothing published | FR-064 |
+| `storage.publish_unsupported` | error | a publish on a file system without a no-replace rename; names the file system | FR-008 |
+| `storage.fence_busy` | error | a step whose fence stayed held past its bounded wait; names the fence | FR-069 |
+| `storage.fence_unsupported` | error | a step on a file system without the advisory lock; nothing done | FR-069 |
+| `storage.collect_deferred` | info | a collection that found a writer holding the object store's fence; removes nothing | FR-035, FR-069 |
 | `objects.changed` | error | an object whose bytes don't match its name; names every bundle that names it | edge cases |
 | `objects.absent` | error | the presence check before a freeze or release; names each artifact | FR-037 |
 | `objects.manifest_unreadable` | error | garbage collection, which then removes nothing | FR-035 |
@@ -280,21 +304,23 @@ above.
 ```text
 created by a build (incomplete) ─┬─ build fails or is killed ─ job ended ─ removed at job-service start (spec 004)
                                  └─ build.json written (complete) ─┬─ results taken by a seal ─┬─ seal refused ─ results handed back
-                                                                   │                           └─ version published ─ removed by the seal
+                                                                   │                           ├─ intent written ─ killed before commit ─ intent removed, results handed back
+                                                                   │                           └─ version published ─ removed by the seal, intent last
                                                                    ├─ before the sealed one in the order ─ removed by the seal
                                                                    └─ after the sealed one in the order ─ kept for a later seal
 ```
 
 **A lease** (FR-045 to FR-047): free, then held under one acquisition token with heartbeats, then released. A held
 lease turns stale when its holder's process is gone or its heartbeat expires, and the next request takes it over
-with a new token. The old holder's next renew fails with `lease.lost`, and it stops before it publishes.
+with a new token. The old holder's next renew fails with `lease.lost`, and it stops before it publishes. Its final
+renew and its publish share a fence with any takeover (FR-069), so no takeover lands between them.
 
 **A version label** (FR-016, FR-024, FR-060): free, then committed when its version folder publishes, then
 claimed when its claim lands. A merge that brings a second claim makes the label collided. It is resolved when
 the user deletes the losing claim in git and `<V>/` verifies against the one left (owner answer 003-Q1).
 
 **An object** (FR-034, FR-035): put and pinned, then named by a durable manifest and unpinned, then collectable
-once no root names it and its link count is 1.
+once no root names it, its link count is 1, and the collection holds the object store's fence (FR-069).
 
 **The state database** (FR-041): absent or bad, then fresh, then open. Deleting it at any point brings it back to
 absent.

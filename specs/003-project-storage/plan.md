@@ -139,6 +139,7 @@ contracts/
 │   ├── bundle-manifest.tsp           # changed: Records.BundleManifest, 0.1.0 to 1.0.0
 │   ├── staged-build.tsp              # new: Records.StagedBuild
 │   ├── label-claim.tsp               # new: Records.LabelClaim (owner answer 003-Q1)
+│   ├── seal-intent.tsp               # new: Records.SealIntent (analyze check C1)
 │   └── product.tsp                   # changed: Records.Product storage block, 1.0.0 to 1.1.0 (lead 003-Q2)
 └── version/
     ├── parts.tsp                     # new: Version.Parts, input, payload, VersionPartsTool
@@ -222,7 +223,9 @@ The fields are in [data-model.md](data-model.md); this section lists the models,
    `Records.Common.sha256` and the bundle manifest's `version_part`, whose `outputs` associate outputs with
    parts. **This is the first deliverable**, with the bundle manifest: spec 004 reads its complete mark.
 2. `contracts/record/label-claim.tsp`, namespace `Records.LabelClaim`, root `LabelClaim`: `version`,
-   `manifest_sha256` (the version digest) and `build_digest`. Owner answer 003-Q1.
+   `manifest_sha256` (the version digest) and `build_digest`. Owner answer 003-Q1. With it,
+   `contracts/record/seal-intent.tsp`, namespace `Records.SealIntent`, root `SealIntent`: `version`,
+   `manifest_sha256`, `build_digest` and `carried[]` (analyze check C1; data-model.md, Seal intent).
 3. `contracts/version/parts.tsp`, namespace `Version.Parts`:
    - the input model `VersionPartsInput`, the root, which carries `@extension("x-tool", VersionPartsTool)` and
      `@extension("x-tool-payload", VersionPartsPayload)`;
@@ -298,21 +301,27 @@ What each block holds:
   entries.
 - **B3**: `state.py`, with the location, the `BENCHHAND_STATE_DIR` subfolders and their `project` file, the user
   state and cache folders, WAL, the reset rule, the unavailable state and the table registry (FR-039 to FR-043),
-  and the private modes of FR-065.
-- **B4**: `leases.py` (FR-045 to FR-049), with the acquisition token and the stale holder's stop (FR-047).
+  and the private modes of FR-065. The state subfolder is reached by B5's no-follow walk from the state folder,
+  and SQLite opens the database by path only after that walk (FR-063).
+- **B4**: `leases.py` (FR-045 to FR-049), with the acquisition token and the stale holder's stop (FR-047), and
+  the takeover that shares the publish fence (FR-069).
 - **B5**:
-  - `paths.py` (FR-063) and `bounds.py` (FR-064), the primitives every later service uses;
+  - `paths.py` (FR-063) and `bounds.py` (FR-064), the primitives every later service uses: the project anchor
+    and the roots of FR-063, with the git and state anchors;
+  - `fences.py` (FR-069), the folder fences;
   - `hashing.py`, `objects.py` and `bundles.py` (FR-006 to FR-011, FR-017, FR-018 and FR-032 to FR-036);
-  - pins and collection from the manifests with the link-count guard (research R4);
+  - pins and collection from the manifests with the link-count guard and the object store's fence (research
+    R4);
   - `ignore.py`'s TODO removed, with the fixed rule set kept.
 - **B6**: `staging.py` (FR-019's build half, FR-022, FR-054, FR-055, FR-061 and FR-062's trust rows), the complete
   mark that spec 004 reads, the build's lease, and the staged-result writer that the check tools call. Beads
   `bhn-l9w`, `bhn-98o` and `bhn-dap` (the build half).
 - **B7**: `seal.py`, `labels.py`, `mainline.py`, `baseline.py`, `setup.py` and `parts.py` (FR-015, FR-016, FR-019's
   seal half, FR-020, FR-021, FR-023, FR-024, FR-037, FR-056 to FR-062, FR-066 to FR-068), with the seal's
-  assembly folder, its publish order and recovery (research R6). It includes the kill and race tests (SC-007,
-  SC-008, SC-013).
-- **B8**: `ignores.py` (FR-026 to FR-031), with `git check-ignore` and `git check-attr` tests. The ten-seal and
+  assembly folder, its seal intent, its publish order and recovery (research R6). It includes the kill and race
+  tests (SC-007, SC-008, SC-013).
+- **B8**: `ignores.py` (FR-026 to FR-031), with `git check-ignore` and `git check-attr` tests. The two managed
+  files are written through B5's project anchor (FR-063). The ten-seal and
   clone checks of SC-003 are in the API test.
 - **B9**: the evidence reader accepts `.benchhand/sealed/**`. A cited path elsewhere under `.benchhand/` is
   `evidence.scratch_path`, a staged result included. The digest keys are project-relative paths, and prototype
@@ -329,12 +338,14 @@ Phase 2 task, the Phase 2 swap included. These come later, over this spec, each 
   - the `version/*` contracts go to `1.0.0`.
 - **Phase 4**:
   - the build and check tools write staged builds and staged results through B6's writers;
-  - the docset producer publishes `sealed/docsets/<V>/<S>/` through B5 (FR-014);
-  - release packaging uses B7's presence check and writes `releases/<REV>/` (FR-004, FR-037);
+  - the docset producer, spec 37 (`bhn-svnu`), publishes `sealed/docsets/<V>/<S>/` through B5 (FR-014);
+  - release packaging, spec 36 (`bhn-b4an`), uses B7's presence check and writes `releases/<REV>/` (FR-004,
+    FR-037);
   - part sourcing supplies the borrowed-part roots (FR-038), the one Phase 4 swap of this spec;
   - kernel export fixes the STEP timestamp;
   - the `facts` table brings the fingerprint memo, which seal-class work never reads.
-- **Phase open**: the scratch workspaces build in `.benchhand/work/<unit>/` and record their ID block (FR-025).
+- **Phase 4, spec 48** (`bhn-n7f1`): the scratch workspaces build in `.benchhand/work/<unit>/` and record their
+  ID block (FR-025).
   `work_units` lands with them.
 
 **Beads enrolled at the tasks step**: `bhn-aef` in B1; `bhn-dap` in B6 and B7; `bhn-l9w` and `bhn-98o` in B6.

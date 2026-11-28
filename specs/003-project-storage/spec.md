@@ -246,11 +246,12 @@ again.
    seal, **Then** it is refused, and the refusal names the holder and its start time.
 2. **Given** a lease whose holder's process is gone, **When** another process asks for it, **Then** it takes
    the lease over and reports the takeover.
-3. **Given** a build killed while staging its version, **When** the job service starts again and garbage
-   collection next runs, **Then** the job service removes the staging folder (spec 004), the latest version is
-   unchanged, and the collection runs without being blocked (FR-068).
-4. **Given** a staging folder of a job that is still running, **When** another start collects leftovers,
-   **Then** that folder is kept.
+3. **Given** a build killed while staging its version, **When** garbage collection next runs, through the next
+   seal or the library entry point (FR-068), **Then** the latest version is unchanged and the collection runs
+   without being blocked by the leftover folder. The job service's start removes that folder on its own
+   (spec 004).
+4. **Given** a staging folder of a job that is still running, **When** a collection runs, **Then** that folder
+   and every object it links are kept.
 
 ---
 
@@ -318,6 +319,11 @@ seal the same label, merge them, and validate.
   finding, and the project is not treated as outside git (FR-023).
 - The disk fills, or the seal is cancelled, while a bundle is assembled. Nothing is published, and no cited
   object or live staging folder is removed (FR-064).
+- The disk fills after the seal has published its version folder. The version stands, the seal answers
+  `version.seal_incomplete` with the steps left, and the next seal completes them from the seal's intent, even
+  with the database deleted (FR-060).
+- A check tool opened its build's `results/` folder before a seal took the results, and writes after the take.
+  Its write is refused with `staging.build_taken`, and the seal judges only what it listed at the take (FR-061).
 - A record file, or a folder on the way to it, is replaced by a link to a file outside the project between
   two reads. The read is refused, and nothing outside the allowed roots is read or written (FR-063).
 - A finding names a path in the user's home folder, or a file name holds a newline. The path is shown with
@@ -346,8 +352,8 @@ seal the same label, merge them, and validate.
   `rules/` for the host's compiled project rule bundles (spec 002), and the two managed files. (Source: ADR-0023
   Decision 1; owner decision, 2026-11-28, the separate seal; lead decision 002-Q1; ledger 004-M5.)
 - **FR-004**: A release MUST go to `releases/<REV>/` at the project root, sealed by its `manifest.json`, which
-  names its source version `vN`. Release packaging itself is built in Phase 4. (Source: ADR-0023 Decisions 1
-  and 2; design plan, Steps, Phase 4.)
+  names its source version `vN`. Release packaging itself is built in Phase 4, by spec 36 (`bhn-b4an`).
+  (Source: ADR-0023 Decisions 1 and 2; design plan, Steps, Phase 4.)
 - **FR-005**: The prototype's sealed history under `hw/` MUST be read where it lies and never moved or
   rewritten. This applies only with the `record-migration` flag on. (Source: ADR-0023 Decision 10;
   `docs/contract/record-migration.md:89`.)
@@ -363,8 +369,10 @@ seal the same label, merge them, and validate.
   ADR-0017; `contracts/record/bundle-manifest.tsp:13`.)
 - **FR-008**: A bundle MUST be published whole or not at all. No reader MAY see a partly written bundle, and
   publishing MUST NOT replace anything at its target: an existing bundle, an empty folder or any other entry
-  there MUST refuse the publish and stay as it is. (Source: constitution VI, "A sealed version MUST be
-  immutable"; plan-review S9.)
+  there MUST refuse the publish and stay as it is. The publish MUST be one atomic no-replace rename. Where the
+  file system offers no such rename, the publish MUST be refused with `storage.publish_unsupported`, naming the
+  file system, and MUST NOT fall back to a check followed by a plain rename. (Source: constitution VI, "A
+  sealed version MUST be immutable"; plan-review S9; analyze check S9.)
 - **FR-009**: Sealing, verifying, freezing and releasing MUST hash the bytes on disk. They MUST NOT trust a
   file's size, modification time or inode to stand for its content. (Source: ADR-0023 Decision 5, the
   fingerprint memo; IR-191.)
@@ -389,8 +397,9 @@ seal the same label, merge them, and validate.
   path is part of the seal", and Decision 10.)
 - **FR-014**: A docset MUST be sealed under `.benchhand/sealed/docsets/<V>/<S>/`. Its manifest, recipe,
   UNKNOWN list and input JSON MUST be sealed text, and its PDFs and PNGs MUST go to the object store. A docset
-  MUST stay outside the acceptance digest. The docset producer is built in Phase 4. (Source: ADR-0023
-  Decision 9; CAD-libraries decision D-37.)
+  MUST stay outside the acceptance digest. The docset producer is built in Phase 4, by spec 37 (`bhn-svnu`),
+  and publishes through this spec's bundle publish (FR-008). (Source: ADR-0023 Decision 9; CAD-libraries
+  decision D-37.)
 
 **Version snapshots**
 
@@ -461,16 +470,22 @@ seal the same label, merge them, and validate.
   seal on any other branch, or on a detached `HEAD`, MUST be refused with a reason that names the recorded
   branch. The service reads git's metadata itself, with no subprocess, and reads only the `.git` entry, the
   folder its `gitdir:` line names, and that folder's `HEAD` and `commondir`, each a regular file under a size
-  limit. A `.git` that is malformed, oversized, unreadable or points outside those reads MUST refuse the seal
-  with its own finding, and MUST NOT count as outside git. (Source: owner decision, clarify 2026-11-28; lead
-  decision 003-Q2; ADR-0023 Decision 11. Also constitution VI and plan-review S7.)
+  limit. A `gitdir:` target MUST be one of the two supported layouts: a linked worktree's admin folder
+  `<common>/worktrees/<name>/`, whose own `gitdir` file names this project's `.git` file back and whose
+  `commondir` leads to `<common>`; or a submodule's folder `<super>/modules/<path>/` inside the git folder of
+  a repository that contains the project. Any other target, even one with valid metadata, MUST refuse the seal
+  with `version.git_unsupported`, naming the target. A `.git` that is malformed, oversized, unreadable or
+  points outside those reads MUST refuse the seal with its own finding, and MUST NOT count as outside git.
+  (Source: owner decision, clarify 2026-11-28; lead decision 003-Q2; ADR-0023 Decision 11. Also constitution
+  VI, plan-review S7 and analyze check S7.)
 - **FR-024**: When a merge brings two different seals of one label, validation MUST report the collision and
   name both seals. The next seal and the next freeze MUST be refused until the collision is resolved. It is
   resolved when the user deletes the losing seal's label claim in git, and the version folder verifies against
   the one claim left. (Source: ADR-0023 Decision 11 and Consequences; owner answer 003-Q1.)
 - **FR-025**: A work unit MUST build in `.benchhand/work/<unit>/` and MUST NOT seal a version. Its folder MUST
-  record its reserved record-ID block. This applies when the scratch workspaces are built, in a phase still
-  open. (Source: ADR-0023 Decision 11 and Consequences; RULE-37; capability `scratch-workspaces`.)
+  record its reserved record-ID block. This applies when the scratch workspaces are built, in Phase 4, by spec
+  48 (`bhn-n7f1`). (Source: ADR-0023 Decision 11 and Consequences; RULE-37; capability `scratch-workspaces`;
+  analyze check, Deferrals.)
 
 **Managed ignores**
 
@@ -509,11 +524,17 @@ seal the same label, merge them, and validate.
 - **FR-035**: Garbage collection MUST NOT remove an object that a sealed manifest, a staged build, a staging
   folder of a running job, a live pin or a borrowed part names or holds. It MUST work from the manifests and
   the pins, not from the object index alone. A pin whose holder's process is gone MUST be removed before the
-  objects are judged. (Source: ADR-0023 Decision 5, `objects_index` is derivable; IR-202; plan-review S3.)
+  objects are judged. A collection's scan of the roots and its removals MUST NOT overlap any writer's span
+  from its first `put` to the removal of its pins: a writer holds the object store's shared fence for that
+  span, and a collection holds it exclusively from its scan to its last removal. A collection that can't take
+  the fence, or finds it unsupported, removes nothing and says so. This MUST hold with the state database
+  unavailable. (Source: ADR-0023 Decision 5, `objects_index` is derivable; IR-202; plan-review S3; analyze
+  check S3.)
 - **FR-036**: The object store MUST belong to one project and sit inside it, so that copying the project
   folder copies every object. (Source: ADR-0023 Decision 8.)
 - **FR-037**: A freeze or a release MUST be refused while a cited artifact's bytes are absent, and the refusal
-  MUST name each absent artifact. (Source: ADR-0023 Consequences; IR-012.)
+  MUST name each absent artifact. This spec builds the presence check, and a freeze calls it;
+  release packaging, spec 36 (`bhn-b4an`), calls it in Phase 4. (Source: ADR-0023 Consequences; IR-012.)
 - **FR-038**: The object store MUST hold a borrowed library part's sealed files with their provenance outside
   any version, and garbage collection MUST keep them while the record names the part. Borrowing is built in
   Phase 4 with part sourcing. (Source: owner decision, 2026-11-28, shared parts, IR-228.)
@@ -561,7 +582,10 @@ seal the same label, merge them, and validate.
   new request MUST take it over and report the takeover. Renew and release MUST act only on the acquisition
   that took the lease, so a holder whose lease was taken over can neither renew nor clear the new one. That
   holder MUST learn it at its next renew, and MUST stop before it publishes: a build before it writes
-  `build.json`, a seal before it publishes its version. (Source: ADR-0023 Decision 5; plan-review S8.)
+  `build.json`, a seal before it publishes its version. The final renew and the publish MUST run inside one
+  fence on the subject's folder (FR-069). A takeover MUST take the same fence. So a takeover lands either
+  before that renew, which then fails, or after the publish, which the taker then finds. (Source: ADR-0023
+  Decision 5; plan-review S8; analyze check S8.)
 - **FR-048**: Losing the `leases` table MUST NOT allow a duplicate or corrupt version: FR-008 and FR-016 MUST
   hold without it. (Source: ADR-0023 Decision 5, the disposable rule.)
 - **FR-049**: Builds and seals MUST NOT use lock files or PID files as their run guard. (Source: owner decision,
@@ -606,50 +630,90 @@ seal the same label, merge them, and validate.
   `manifest.json`. A carried result's `version_manifest_sha256`, the label claim, the tool payloads, the frozen
   marker and `approval.manifest_sha256` MUST all use it. It is a different value from the build digest
   (FR-054), which hashes the staged build manifest in canonical JSON. (Source: plan-review C7; ledger 005-M4.)
-- **FR-060**: A seal MUST publish in this order, and each step MUST be atomic:
-  1. the version folder, `sealed/versions/<V>/`, which is the commit point: before it, no reader sees the
+- **FR-060**: A seal MUST check its policy before it writes anything: the main line (FR-023), no unresolved
+  label collision (FR-024) and a completed staged build. A refusal there MUST leave `sealed/`, staging, the
+  managed files and any interrupted earlier seal unchanged. The seal MUST then complete an interrupted seal
+  (below), and publish in this order, each step atomic:
+  1. its seal intent, `staging/<job-id>/seal.json`, written by an atomic rename: the label, the version
+     digest, the build digest, and the carried checks it chose, each by kind, subject and the sha256 of its
+     staged manifest;
+  2. the version folder, `sealed/versions/<V>/`, which is the commit point: before it, no reader sees the
      version; after it, the version stands and is immutable;
-  2. its label claim, which is derived from the version folder;
-  3. each carried check, one bundle at a time;
-  4. the managed files;
-  5. the cleanup of staging (FR-058) and garbage collection (FR-068).
+  3. its label claim, which is derived from the version folder;
+  4. each carried check that the intent lists, one bundle at a time;
+  5. the managed files;
+  6. the cleanup of staging (FR-058), which removes the intent last, and garbage collection (FR-068).
 
   A reader MAY use a version once its folder is published. A missing claim or carried check is not assessed
-  until it lands, never pass. A seal interrupted after step 1 MUST be completed by the next seal before it
-  takes its own label: it writes the missing claim, carries the missing checks from the staged build that is
-  still there, and cleans up. A seal interrupted before step 1 leaves staging unchanged. (Source:
-  plan-review C1; constitution VI.)
+  until it lands, never pass. Before the commit point, a failure, a full disk or a cancellation MUST leave the
+  version unpublished and hand the results back (FR-064). After it, the version MUST stay published,
+  and the seal MUST NOT stop for a cancellation before step 5 ends. A failure after the commit point, a full disk
+  included, MUST answer `version.seal_incomplete`, naming the version, which stands, and the steps left.
+
+  The next seal, after its own policy check, MUST complete an interrupted seal from its intent alone before it
+  takes its own label. It writes the claim, carries exactly the listed checks whose staged manifest still has
+  the listed sha256, reports any other listed check as `version.carry_lost`, not assessed, and cleans up,
+  with `version.recovered`. It MUST NOT judge carry-forward again and MUST NOT need the state database. A
+  version with no claim and no intent, because staging was deleted, gets its claim, and its missing checks
+  stay not assessed until a check of the sealed version adds them (FR-067). An intent whose version folder
+  isn't published comes from a seal interrupted before its commit point, and is removed with the hand-back.
+  (Source: plan-review C1; analyze check C1, T2 and S4; constitution VI.)
 - **FR-061**: Staged builds MUST be ordered by their completion time, then by job id, and that one order MUST
   serve the seal's choice of the latest build and its cleanup (FR-058). The seal MUST take the chosen build's
   staged check results in one atomic step. A result published before that step is judged for carry-forward. A
   result that would land after it MUST be refused with `staging.build_taken`, whose next action is a check of
-  the sealed version (FR-067). A seal that is refused afterwards MUST hand the results back unchanged.
-  (Source: plan-review C4.)
+  the sealed version (FR-067). A seal that is refused afterwards MUST hand the results back unchanged. The take
+  and each result's admission MUST exclude each other through the staged build's fence (FR-069): the writer
+  admits a result only while it holds that fence and finds `results/` by name under it, never through a
+  folder handle it opened before. The seal judges only the results it listed while it held the fence for the
+  take; a result that appears later isn't judged, and the cleanup removes it. (Source: plan-review C4; analyze
+  check C4.)
 - **FR-062**: The seal MUST hash the bytes it writes into the version as it writes them, and the manifest MUST
   list those hashes. An output whose bytes differ from the staged build manifest MUST refuse the seal with
   `version.build_changed` and a rebuild as next action. A staged check result MUST be carried only when
   benchhand's staged-result writer published it: the writer records each result it publishes in the
   `staged_results` table, and a result with no matching row is not carried, with the reason that its writer
-  can't be confirmed. A lost table costs the checks a rerun, never a false credit. No audit entry is the
-  source of that trust (FR-053). (Source: plan-review S2; constitution V.)
-- **FR-063**: Every storage read and write MUST stay inside an allowed root: `design/`, `.benchhand/sealed/`,
-  `.benchhand/staging/`, `.benchhand/objects/` and, with the `record-migration` flag on, `hw/`. A manifest key or
-  path MUST be relative, with no `..`, no empty part and no absolute part. Each part MUST be opened from its
-  parent folder's handle without following a link, and only regular files and folders MUST be accepted, so
-  that a path replaced during the work can't move a read, write, link or removal outside its root. A path
-  that breaks the rule MUST give a named finding, never an exception. This applies to snapshot, publish,
-  verification, staging, collection and legacy reads. (Source: plan-review S1; CWE-22, CWE-59, CWE-367.)
+  can't be confirmed. The trust boundary is the writer: the rule guards against a result that didn't come
+  through it, such as a copy by hand, another tool's output or a stale folder. It doesn't guard against
+  another process of the same user, which could write the table too. Holding the staged build's fence, the
+  writer inserts the row first and then renames the result in, so a writer interrupted between the two leaves
+  a row with no result, which credits nothing, and the seal's take never sees a result whose row is still to
+  come. A lost table costs the checks a rerun, never a false credit. No audit entry is the source of that trust
+  (FR-053). (Source: plan-review S2; analyze check S2; constitution V.)
+- **FR-063**: Every storage read and write MUST start from one project anchor, the project folder opened once
+  by its path, and MUST reach each allowed root from that anchor one part at a time without following a link.
+  A link at `.benchhand/`, at a root, or at any part between the anchor and a root MUST be refused. The
+  project folder's own path is the user's choice and isn't checked. The allowed roots, with their access, are:
+  - `design/`: read, where the storage setup writes only `design/product.yaml` (FR-066);
+  - `.benchhand/sealed/`, `.benchhand/staging/` and `.benchhand/objects/`: read and write;
+  - `.benchhand/logs/`: the folder and the storage log files (FR-065);
+  - `.benchhand/.gitignore` and `.benchhand/.gitattributes`: the two managed files (FR-026);
+  - `.benchhand/` itself: only to create the folders above;
+  - `hw/`: read, with the `record-migration` flag on.
+
+  `.benchhand/rules/`, `.benchhand/work/` and `releases/` belong to the specs that produce them, which use
+  the same walk. Two roots lie outside the project anchor, each with its own anchor. The git metadata of
+  FR-023 is read only, from the `.git` entry and from the supported `gitdir:` target. In the state subfolder
+  of FR-042, SQLite opens the database by path only after the walk has found each part a real folder
+  or a regular file. A manifest key or path MUST be relative, with no `..`, no empty part and no absolute part.
+  Each part MUST be opened from its parent folder's handle without following a link, and only regular files
+  and folders MUST be accepted, so that a path replaced during the work can't move a read, write, link or
+  removal outside its root. A path that breaks the rule MUST give a named finding, never an exception. This
+  applies to snapshot, publish, verification, staging, collection, setup, the managed files, logs, the git
+  read, the state folder and legacy reads. (Source: plan-review S1; analyze check S1; CWE-22, CWE-59, CWE-367.)
 - **FR-064**: Every manifest parse and tree walk MUST have a budget for bytes, entries and depth, and a
-  breach MUST give a named finding without reading further. A full disk or a cancellation during a publish,
-  a `put` or a seal MUST leave the target unpublished, MUST NOT remove a live or cited artifact, and MUST
-  give a named refusal. The seal's result MUST report the bytes that staging still holds. (Source:
-  plan-review S4; CWE-400, CWE-703.)
+  breach MUST give a named finding without reading further. A full disk or a cancellation during a publish, a
+  `put`, or a seal before its commit point MUST leave the target unpublished, MUST NOT remove a live or cited
+  artifact, and MUST give a named refusal. After a seal's commit point, FR-060 applies. The seal's result MUST
+  report the bytes that staging still holds. (Source: plan-review S4; analyze check S4; CWE-400, CWE-703.)
 - **FR-065**: The state subfolder, its `project` file and the database MUST be private to the user: folders
   mode 0700 and files 0600, and so MUST `.benchhand/logs/` when this spec creates it. A storage finding MUST
   name a host path relative to the project, or with `~` for the home folder through spec 008's `host_path`. It
   MUST escape control characters in a path or label, and MUST carry no credential-bearing value, such as a
-  remote URL with a token. The audit's own rules stay spec 011's. (Source: plan-review S5; constitution X;
-  spec 008, `host_path`.)
+  remote URL with a token. This spec's log writer MUST create each log file mode 0600, whatever the umask, and
+  MUST write each line by the same rules as a finding. Storage logs and spec 004's job files under
+  `logs/jobs/` use it. The audit's own rules stay spec 011's. (Source: plan-review S5; analyze check S5;
+  constitution X; spec 008, `host_path`.)
 - **FR-066**: A storage setup operation MUST record the current branch as `storage.main_line` in
   `design/product.yaml` when none is recorded, never overwriting one, and MUST restore the two managed files,
   reporting what it did. It is a library entry point in Phase 2, which the Phase 2 review gate uses. Spec
@@ -661,8 +725,24 @@ seal the same label, merge them, and validate.
   FR-044.)
 - **FR-068**: This spec MUST invoke its own garbage collection: the seal runs it after its cleanup, and a
   library entry point runs it on request. A collection failure MUST be reported in the seal's result and MUST
-  NOT fail the seal. Spec 004's job-service start removes stale staging folders and doesn't run collection.
-  (Source: plan M5; ledger 003-M5; spec 004, FR-033 to FR-038.)
+  NOT fail the seal. Spec 004's job-service start removes stale staging folders and doesn't run collection,
+  and no project open runs it either: the seal is its one automatic caller. (Source: plan M5; ledger 003-M5;
+  spec 004, FR-033 to FR-038.)
+- **FR-069**: A fence MUST be an advisory lock on an open handle of a folder that already exists, held across
+  one short step and released by its holder or by its process's exit. It is not a lock file and not a run
+  guard: the lease stays the run guard and names its holder (FR-045, FR-049). The fences are:
+  - the object store, `objects/`: shared by a writer from its first `put` to the removal of its pins, and
+    exclusive for a collection's scan and removals (FR-035);
+  - a staged build, `staging/<job-id>/`: shared by the staged-result writer for each admission, and exclusive
+    for the seal's take (FR-061), for the build's final renew and its `build.json` write, and for a takeover
+    of its `build:` lease (FR-047);
+  - `sealed/versions/`: exclusive for a seal's final renew and publish, and for a takeover of a `seal:`
+    lease (FR-047).
+
+  A collection that can't take its fence at once removes nothing and says so. Any other step waits a bounded
+  time for its fence, then refuses with `storage.fence_busy`, naming the fence. Where the file system doesn't
+  support the lock, the step MUST be refused with `storage.fence_unsupported`, and MUST NOT run unfenced.
+  (Source: analyze check C4, S2, S3 and S8.)
 
 ### Key Entities
 
@@ -693,6 +773,11 @@ seal the same label, merge them, and validate.
   sealed version uses (FR-059).
 - **Label claim**: a file beside a version folder that names the label, the version digest and the build
   digest, so that a merge keeps both claims of one label.
+- **Seal intent**: a file in a staged build's folder, written before the seal's commit point, that names the
+  label, the version digest, the build digest and the checks the seal will carry, so recovery completes the
+  seal without the database (FR-060).
+- **Fence**: an advisory lock on an existing folder, held for one short step, that keeps two steps apart
+  without a lock file (FR-069).
 - **Pin**: an extra hard link that holds an object from its `put` until a durable manifest names it.
 - **Staged check result**: a check's result on a staged build, kept in staging until a seal carries it into
   the version's sealed bundles.
@@ -721,8 +806,9 @@ seal the same label, merge them, and validate.
 - **SC-006**: After the state database is deleted at any point of a session, 0 sealed versions, decisions or
   logs are lost, and the next tool call succeeds.
 - **SC-007**: In 20 runs that kill a build while it stages, the killed build leaves no `build.json` every
-  time, the latest version is unchanged, and the next garbage collection runs with the leftover folder present
-  and is never blocked. Spec 004's job-service start removes the folder.
+  time, the latest version is unchanged, and the next garbage collection, run through spec 003's own entry
+  point, runs with the leftover folder present and is never blocked. Spec 004's job-service start removes the
+  folder separately.
 - **SC-008**: In 20 runs of two seals started at once on one project, exactly one publishes each label, and 0
   versions are overwritten or corrupt.
 - **SC-009**: After a merge that brings two different seals of one label, validation reports the collision
@@ -734,7 +820,7 @@ seal the same label, merge them, and validate.
 - **SC-012**: After a successful seal, 0 staged builds at or before the sealed one in the order of FR-061
   remain, and every staged build after it remains.
 - **SC-013**: For each publish boundary of FR-060, a seal killed there leaves 0 partial version folders, and the
-  next seal completes it in 100% of 20 runs.
+  next seal completes it in 100% of 20 runs, with the state database present and with it deleted.
 
 ## Assumptions
 
