@@ -1,0 +1,181 @@
+<!--
+SPDX-FileCopyrightText: 2026 Sjors Robroek
+SPDX-License-Identifier: MPL-2.0
+-->
+# Research: Jobs
+
+**Spec**: [spec.md](spec.md) | **Plan**: [plan.md](plan.md) | **Date**: 2026-11-28
+
+Each entry states the decision, why, and what else was weighed. Facts carry a pointer. An entry marked "untested" has not been run here. An entry marked "owner question" waits on a decision listed in [plan.md](plan.md#questions-for-the-owner); the plan proceeds on the recommended answer.
+
+## R1. Where the code goes
+
+- **Decision**: package `benchhand-core`, module `benchhand_core.jobs`, which already holds the job service (`packages/benchhand-core/src/benchhand_core/jobs/service.py`). The per-job file store, `store.py`, is deleted. New modules:
+  - `journal.py`: the `jobs` table;
+  - `keys.py`: the inputs digest and the replay and conflict rules;
+  - `recovery.py`: the owner judgement, the `interrupted` answer and the start report;
+  - `staging.py`: the staging folder rule and the start-time removal;
+  - `finalise.py`: the `ResultFinaliser` protocol and its stub;
+  - `operations.py`: the four service operations behind `jobs.start`, `jobs.status`, `jobs.result` and `jobs.cancel`;
+  - `checkpoints.py`: the checkpoint interface and its stand-in store;
+  - `findings.py`: the stable finding codes of this spec.
+- **Rationale**: the design plan puts the job service in core (`docs/design-plan.md:64`). Spec 011's chain sits in the same package (`benchhand_core.middleware`, spec 011 research R1), so a tool body and the finaliser need no new dependency between packages.
+- **Alternatives**: a new package for the journal. It was rejected because the journal has one user, the job service.
+
+## R2. The shape of the `jobs` table
+
+- **Decision**: a row holds a few key columns and the entry itself:
+  - `job_id` (primary key), `idempotency_key` (UNIQUE, nullable), `status` and `finished_at`. These are the columns that SQL must index or constrain;
+  - `entry`, the JSON of one `JobJournalEntry` from `contracts/jobs/job.tsp`. Every write validates the entry against the contract, and every read validates it again, as `store.py` does for a run record today (`store.py:77-90`).
+
+  The key columns are copied from the entry on every write, in one function, and a read refuses a row whose columns disagree with its entry. A refused row counts as an unverifiable entry and is reported.
+- **Rationale**: ADR-0017 allows one source of a record shape. A column per field would make the DDL a second copy of `JobJournalEntry`. A single JSON column couldn't carry the UNIQUE constraint that ADR-0023 §5 requires.
+- **Alternatives**:
+  - a column per field, rejected for the duplicate shape;
+  - SQLite generated columns over `json_extract`. They would remove the copy step, but a UNIQUE index on a generated column needs SQLite 3.31 or later. That's a fact from memory, untested here, and the pinned Python's SQLite version on every target wasn't checked. The plain copy works on any SQLite that has WAL.
+
+## R3. Writing the entry before `start` returns
+
+- **Decision**: a start runs in one `BEGIN IMMEDIATE` transaction: insert the entry as `queued`, spawn the supervisor, update the entry to `running`, commit, return. When the spawn fails, the transaction rolls back, so no entry is left and the key stays free (FR-024). The connection has a busy timeout, so a second server waits for the first one's start to commit (estimate: under 50 ms per start, untested).
+- **Rationale**:
+  - FR-004 needs the entry before `start` returns.
+  - FR-023 and SC-002 need one process per key under concurrent starts. The second start blocks on the write lock, then finds the committed row and replays it.
+  - The spec's edge case of a server killed between the start and the journal write holds: the transaction never commits, and the supervisor ends the group when its owner ends (`supervisor.py`).
+- **Alternatives**: insert, commit, then spawn. A crash between the two would leave a `queued` row with no process. A later start would have to judge it, and a concurrent start would replay a job that never runs.
+
+## R4. The inputs digest
+
+- **Decision**: the inputs digest is the sha256 of the starting call's arguments in RFC 8785 canonical JSON, with the idempotency key field left out. For `jobs.start` that is the object `{kind, arguments}`. The digest function is spec 011's `benchhand_core.middleware.digest` (spec 011 research R5). A replay needs the same tool and the same digest.
+- **Rationale**: FR-020 names the JCS rule and spec 011's function. The key must be left out, or a retry with a new key would never match. The tool must match too, or two tools with equal arguments and one key would replay each other's job.
+- **Mismatch**: spec 011's arguments digest (its FR-049) covers every argument, the key included, so it differs from the journal's digest whenever a key is sent. FR-020's claim that the two agree holds only if spec 011 leaves the descriptor's key field out. See plan M2 and owner question Q5.
+- **Alternatives**: `json.dumps(sort_keys=True)`. FR-020 rules it out, and spec 011 research R5 explains why.
+
+## R5. The key rules
+
+- **Decision**: when a keyed start arrives, the service reads the row with that key, judges it first if it has no finish (R6), then follows this table:
+
+  | Row with the key | Same tool and digest | Otherwise |
+  | --- | --- | --- |
+  | none | start; insert with the key | start; insert with the key |
+  | `queued`, `running` or `succeeded` | replay: return that job's handle; start nothing | refuse with `jobs.key_conflict` |
+  | `failed`, `cancelled` or `interrupted` | start fresh; clear the old row's key column; insert the new row with the key | refuse with `jobs.key_conflict` |
+
+  The old row keeps its entry, so its id still answers its final status. The key's accepted form is the scalar `IdempotencyKey`: `^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`.
+- **Rationale**: FR-021, FR-022, FR-027 and FR-028. The UNIQUE column holds one live key, and clearing it on the old row keeps a fresh run legal under the constraint. The pattern allows UUIDs, ULIDs and the `tool:hash` keys that agents tend to build. It keeps keys out of paths and logs safely, and it is short enough for an index.
+- **Alternatives**: delete the old row on a fresh run. It was rejected because the old job's id would then answer unknown.
+
+## R6. Judging an owner, and the `interrupted` answer
+
+- **Decision**: keep the built states of `service.py:351-364`, read from the entry's `owner`, `process` and `host`:
+  - `owned`: the owner process runs with its recorded identity;
+  - `orphaned`: the owner is gone and the supervisor still runs, briefly, while it ends the group;
+  - `gone`: neither runs;
+  - `unverifiable`: another host, or an identity that can't be read.
+
+  An unfinished entry that is `orphaned` or `gone` becomes `interrupted`, with `finishedAt` set, in the journal (FR-011, FR-018). The service judges every unfinished entry of its host when it starts, and judges an entry again when asked about it. The re-run call is a next action of the starting tool with the recorded arguments, the key included (FR-012).
+- **Behaviour change**: `cancel` of an unfinished entry whose owner is gone writes `cancelled` today (`service.py`, `_cancel_unowned`). It now judges the entry and answers `interrupted`, because the job already ended with its owner (FR-047, a job that already ended keeps its status). The ported test changes with it.
+- **Rationale**: the owner rule is FR-011. Treating `orphaned` as interrupted matches A-8: the supervisor is already ending the group, and nothing here signals it (FR-015). The supervisor identity stays in the entry only for that judgement, never as a signal target.
+- **Alternatives**: judge lazily only. It was rejected because the start report should name interrupted jobs, and staging removal (R8) needs the same judgement.
+
+## R7. An unknown job
+
+- **Decision**: an id in neither memory nor the journal gives an `error` result with the finding `jobs.unknown_job`. When the journal is unavailable, the finding's message says so, because the id may have been journaled.
+- **Rationale**: FR-017 and constitution V. Today `UnknownJob` is a raised error (`store.py:31-35`); the operation layer turns it into a finding.
+
+## R8. The staging folder rule
+
+- **Decision**: this spec states the rule, as FR-038 asks:
+  - **Name**: `.benchhand/staging/<jobId>/`, one folder per job, where `<jobId>` matches `JobId`. The version store creates it and the job is the one that writes it.
+  - **Complete mark**: the file `.benchhand/staging/<jobId>/.complete`, created last, by renaming a temporary file into place, after the manifest and every output are written. Its presence is the mark. It holds nothing.
+  - **Judgement**, at service start, in this order:
+    1. marked complete: keep it (spec 003 removes it after a seal);
+    2. a job of this service, in memory: keep it;
+    3. a journal entry whose owner is `gone`: remove it;
+    4. `owned` or `orphaned`: keep it;
+    5. no entry, journal unavailable, `unverifiable`, or a name that isn't a `JobId`: keep it, and name it in the start report.
+  - **Removal**: only direct children of `.benchhand/staging/`, removed without following symbolic links. `.benchhand/sealed/` is never touched (FR-036).
+  - `staging_state(job_id)` is exported, so spec 003's garbage collection judges a folder by the same rule (FR-038).
+- **Rationale**: the owner named the folder by job id (clarify 2026-11-28) and spared completed builds (spec 003 FR-022, FR-058). A mark written last by rename can't be half present. Judging by the journal's owner identity, never a bare pid, is FR-034.
+- **Alternatives**:
+  - the manifest's presence as the mark. It was rejected because staged check results also land in staging (spec 003 FR-055), and a reader can't tell a finished manifest from one a build is still filling;
+  - an owner file in each staging folder. It would make the judgement independent of the journal, but it adds a second per-job record, the kind FR-002 removes.
+- **Cost**: after the database is deleted, a stale staging folder has no entry and stays until someone deletes it, named in each start report. That costs disk, never a sealed version.
+
+## R9. Where logs and results live
+
+- **Decision**: `.benchhand/logs/jobs/<jobId>.log` for the log, `<jobId>.output.json` for what the job writes to `BENCHHAND_JOB_RESULT`, and `<jobId>.result.json` for the finalised result (R10). The journal holds the log path and the result path. A caller may still name its own output path, as `JobSpec.result_path` allows today (`service.py:53-63`).
+- **Rationale**: FR-006 puts logs under `.benchhand/logs/`. `.benchhand/runs/` goes, and spec 003 FR-003 lists no other place for machine data. Results are disposable: a missing result file names the re-run call (FR-032).
+- **Mismatch**: spec 003 FR-003 lists `logs/` but no place for job results. See plan M5.
+
+## R10. Finalising a job's result
+
+- **Decision**: each start passes a `ResultFinaliser`, a protocol with one method that takes the finished job (its handle, its tool and its call arguments, and the output file) and returns the finalised result's bytes. The service calls it once, when it reaps the job, writes the bytes to `<jobId>.result.json` by atomic rename, then writes the journal's finish. The Phase 2 stub, `KeepOutput`, returns the output bytes unchanged. Spec 011's chain supplies the real finaliser, which runs the outbound steps with the starting tool's descriptor (spec 011 FR-023, research R11).
+- **Rationale**: FR-049 keeps the chain's work out of this spec. The protocol is the whole seam, so spec 011 needs nothing else from the service.
+- **Mismatch**: spec 011's plan names no entry point that the job service calls when a job ends. See plan M3.
+
+## R11. What `jobs.result` returns (owner question Q4)
+
+- **Decision, recommended**: the payload of `jobs.result` is `JobResult`, which holds the job's handle and the finalised result as it was kept. `jobs.result`'s own envelope gets its own audit entry and stamp from the chain, and the kept result inside the payload is unchanged. "Byte for byte" in SC-011 then means the kept result's RFC 8785 digest equals the digest of what the finaliser wrote.
+- **Rationale**: spec 011 FR-021 makes audit and provenance act on every result, `jobs.result` included. FR-049 here forbids restamping the kept result. Nesting satisfies both.
+- **Alternatives**: return the kept envelope as `jobs.result`'s own envelope, and have the chain skip the provenance and validation steps for it. That needs an exception in spec 011's fixed chain.
+
+## R12. Refusing seal, freeze and release kinds
+
+- **Decision**: `contracts/jobs/job.tsp` gains the union `OwnToolJobKind`, `"version/seal"` and `"release/package"`. The tool to call is the kind with `/` read as `.`: `version.seal` and `release.package`. The `jobs.start` operation checks the kind before anything is journaled or spawned, and refuses with the finding `jobs.kind_requires_own_tool` and a next action naming that tool (FR-048). No freeze kind exists, because no catalogue tool has class `freeze` (spec 011 FR-017).
+- **Rationale**: FR-048 needs the list in the contract. A naming rule needs no extension keyword, so the generated models carry the whole list.
+- **Alternatives**: an `x-own-tool` extension mapping each kind to its tool. It works, but nothing reads extensions at runtime today, and the mapping is the naming rule.
+
+## R13. Which kinds `jobs.start` runs (owner question Q3)
+
+- **Decision, recommended**: `jobs.start` runs only a registered kind. The service holds a `JobKinds` registry. Each entry maps a kind to a function that turns the kind's arguments into a `JobSpec`: the command, the folder and the environment. A spec that owns a kind registers it with its code, so the provider-backed kind of spec 010 and the Phase 4 sweeps arrive with their specs. An unregistered kind gives `error` with `jobs.unknown_kind`, before anything is journaled. Phase 2 registers no kind. Tests register synthetic ones.
+- **Rationale**: the spec's `jobs.start` takes a kind and arguments (FR-019) and re-runs from them (FR-012), so something must map them to a command. Accepting a command line from the agent would make `jobs.start` a shell.
+- **Alternatives**: `jobs.start` takes `argv`. It was rejected, because the re-run call would then carry a raw command, and the seal-kind refusal would be decorative.
+
+## R14. When the journal is unavailable
+
+- **Decision**: `JobJournal` opens the database through spec 003. On a missing, torn, locked or read-only file, or a write that fails, it switches to unavailable for the rest of the session and records why. Unavailable means:
+  - an unkeyed start runs from memory (FR-007);
+  - a keyed start is refused with `jobs.journal_unavailable` (FR-025);
+  - `status`, `result` and `cancel` answer from memory;
+  - the start report says so.
+
+  A failed final write keeps the outcome in memory and writes it again on the next call, as `_pending` does today (`service.py:282-291`, FR-008).
+- **Rationale**: constitution VI and spec 003 FR-040. Spec 003 FR-041 starts a fresh database when the file is unreadable. So "unavailable" mostly means locked or read-only.
+
+## R15. Pruning
+
+- **Decision**: at start, the service deletes rows whose `finished_at` is older than the retention, 30 days by default. The setting is `JobSettings.journal_retention_days` in `contracts/jobs/job.tsp`. Spec 009 composes it into `benchhand.toml`; until then the default holds. Unfinished rows are never pruned.
+- **Rationale**: FR-009 and A-4. The setting follows spec 011's `AuditSettings` pattern (spec 011 plan, M9).
+
+## R16. Checkpoints
+
+- **Decision**: an in-process interface in `checkpoints.py`:
+  - `CheckpointStore`, a protocol with `get(scope, unit)` and `put(scope, unit, value)`;
+  - `CheckpointScope`, the inputs digest and the producing code's digest;
+  - `Checkpoints`, which a long job's driver holds: `done(unit)`, `record(unit, value)` and `resumed`, the count it reports.
+
+  A value is the unit's result as JSON, so a resumed run assembles the same result as a run from scratch (SC-008). The stand-in store is `MemoryCheckpointStore`. The fact cache's `facts` store replaces it in Phase 4.
+- **Rationale**: FR-039 to FR-042 and A-10. The scope rule is FR-040.
+- **Open**: a command job runs in its own process and can't call an in-process store. Phase 2 needs no channel, because the first users arrive in Phase 4. The kind that needs one (a sweep driven from the host, or a file the job writes) decides it then. This is a risk, not a decision.
+
+## R17. The legacy run folder (owner question Q1)
+
+- **Decision, recommended**: the service doesn't read `.benchhand/runs/`. When the folder exists, the start report names it once, with the action to delete it. `JobRecord` leaves the contract.
+- **Rationale**: nothing is released (no release tag reachable from `HEAD`; `git merge-base --is-ancestor v0.1.1 HEAD` fails). Jobs end with the session, so no file there describes a job that can still run (A-11). Judging the old files would need `JobRecord`, which FR-043 removes.
+- **Mismatch with the spec**: the edge case "Those whose processes are gone are removed" assumes the files are judged. The alternative below keeps it.
+- **Alternatives**: keep `JobRecord` in the contract, marked deprecated, for one phase, and judge and remove the old files as today; remove it in Phase 3 with a second major bump.
+
+## R18. Job work that isn't a command (owner question Q2)
+
+- **Decision, recommended**: the service runs a `JobWork`, a protocol with what it needs from `SupervisedProcess` today: an identity, `exited()`, `terminate(grace)` and an exit status. `SupervisedProcess` is the one implementation this spec builds. Spec 010 builds the provider-request work of its FR-047 to FR-049 against the protocol.
+- **Rationale**: spec 010 FR-047 says "Spec 004 gains that job kind". This spec's A-2 puts it out of scope. A protocol costs one module and keeps the provider host out of this spec.
+- **Alternatives**: leave the kind out, as A-2 says. Spec 010's long provider calls then have no job to run in.
+
+## R19. No feature flag
+
+- **Decision**: no flag. The journal replaces the file store outright, and the `jobs.*` tools register in Phase 3 with spec 24's server.
+- **Rationale**: the constitution asks for a flag on behaviour that ships unready. Two stores behind a flag would be two code paths with one set of tests.
+
+## R20. Platform
+
+- **Decision**: POSIX only, unchanged (A-12). `require_posix()` stays at construction (`identity.py:32`). SQLite WAL on a container bind mount wasn't measured (spec 003, Assumptions).
