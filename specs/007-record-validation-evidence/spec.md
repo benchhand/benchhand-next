@@ -10,7 +10,7 @@ SPDX-License-Identifier: MPL-2.0
 
 **Created**: 2026-11-28
 
-**Status**: Specified, with open points for clarify
+**Status**: Clarified 2026-11-28
 
 **Input**: The owner's spec list, item 23, "Record validation and evidence". It takes up `docs/specs/record-validation.md` (blocks RV-1 to RV-10) for the capabilities `record-validate` and `evidence-assessment`.
 
@@ -18,7 +18,7 @@ SPDX-License-Identifier: MPL-2.0
 
 What `packages/benchhand-core` has on `main` at the baseline of this spec.
 
-**Validate** (`record-validate`, Phase 1, partial). `validate(root)` is a library function and returns findings without changing a file (`record/validate.py:47`). Validate has no CLI command and no tool; the `record.validate` tool is proposed for Phase 3 and waits on the open question `validate-surface`. It reports:
+**Validate** (`record-validate`, Phase 1, partial). `validate(root)` is a library function and returns findings without changing a file (`record/validate.py:47`). Validate has no CLI command and no tool; the `record.validate` tool is proposed for Phase 3 and waits on the open question `validate-surface`. The tool descriptor belongs to spec 011. It reports:
 
 - what reading the record met: presence, readability, record version, contract violations, part folder and decision file names;
 - no part records, from the layout stage on (`record/validate.py:28`);
@@ -42,6 +42,20 @@ What it does not do yet:
 **Migration** (`record-migrate`). The migrate library is built, and `benchhand record migrate` is behind the `record-migration` flag, which is off by default: the first release offers no migration (owner, 2026-11-27). This spec does not specify migration. Its one tie to migration is the guard in FR-029: a rule added here must keep the migrated reference records valid (`packages/benchhand-core/tests/record/test_migrate_service.py:52`). The migrate library is not behind the flag, so that guard runs in the ordinary test suite.
 
 **Naming.** The record folder is `hw/` on `main`. ADR-0023 renames it to `design/`, and bead `bhn-aef` does the rename. This spec says "the record" and doesn't depend on the folder name.
+
+## Clarifications
+
+### Session 2026-11-28
+
+The owner answered the five clarify questions, each as recommended.
+
+- Q: Which evidence cells does validate check, what is placeholder text, and how far do the evidence path rules reach? → A: Validate checks every filled-in evidence cell, whatever the row's result. Placeholder text is a finding. A path stays inside the project, with no scratch, temp or home folder. A `pass` row with no evidence is a finding. Git tracking stays with the evidence assessment. (FR-010 to FR-013)
+- Q: Where does a `not_applicable` row keep its reason or decision, and who reports an unknown decision id? → A: Two optional columns, `reason` and `decision`. Both validate and the assessment report a decision id that names no decision. (FR-005, FR-008)
+- Q: Which stage produces each record document? → A: Read it from the flow data, each stage's outputs in `flow.yaml`, owned by spec 001. Validate keeps no second table. (FR-014)
+- Q: What is the joining operation of a `weld`, `braze` or `solder` torque path? → A: An operation on either joined part's route whose kind matches the joint type. (FR-020)
+- Q: Does a `waived` row also need a reason and a decision? → A: Yes, both. This changes the existing `waived` contract, so it is its own owner decision: a minor contract change with a migration note. (FR-031)
+
+Owner rule, 2026-11-28: spec 011 (`011-tool-contract-middleware`) owns the tool descriptor and the middleware chain (validation, policy, audit, provenance, cache and telemetry). This spec describes no tool descriptor and specifies no input validation, audit or stage check on a tool call. FR-028 and the dependencies carry the boundary.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -208,22 +222,22 @@ A maintainer adds a validate rule. The migrated reference records (the lamp arm 
 
 **Not applicable**
 
-- **FR-005**: The verification-row result MUST gain `not_applicable`, which carries a reason or a decision id in two new optional columns, `reason` and `decision`. A `not_applicable` row with neither MUST fail its contract. The two optional columns are not "extra" under FR-003. The change is additive, so it raises the contract's minor version, and the generated artefacts are regenerated. Source: IR-055, RULE-05, ADR-0017, `docs/contract/versioning.md`.
+- **FR-005**: The verification-row result MUST gain `not_applicable`, which carries a reason or a decision id in two new optional columns, `reason` and `decision` (owner, 2026-11-28). A `not_applicable` row with neither MUST fail its contract. The two optional columns are not "extra" under FR-003. The change is additive, so it raises the contract's minor version, and the generated artefacts are regenerated. Source: IR-055, RULE-05, ADR-0017, `docs/contract/versioning.md`.
 - **FR-006**: A justified `not_applicable` row MUST count as the row of its requirement in validate's coverage check. Source: IR-055, REQ-2.
 - **FR-007**: The evidence assessment's verification check MUST accept a justified `not_applicable` row as stated, and MUST keep raising `evidence.csv_unsupported` for an unsupported `pass`, `waived` or `not_assessed`. Source: IR-055, RULE-05.
-- **FR-008**: A `not_applicable` row that cites a decision id naming no decision in the record MUST give one finding naming the id, from validate and from the evidence assessment's verification check, through one shared rule. Source: REQ-2, RULE-05.
+- **FR-008**: A `not_applicable` row or a `waived` row that cites a decision id naming no decision in the record MUST give one finding naming the id. Both validate and the evidence assessment's verification check report it, through one shared rule (owner, 2026-11-28). Source: REQ-2, RULE-05.
 - **FR-009**: Release readiness consuming `not_applicable` is out of scope. The result and its reason or decision MUST be in the contract so `release-packaging` can read them in Phase 4. Source: `docs/specs/record-validation.md` Non-goals.
 
 **Evidence paths**
 
-- **FR-010**: Validate MUST check the form of every non-empty evidence cell, whatever the row's result. A trailing colon and placeholder text each give a finding that names the row and the path. Placeholder text is a cell that is only a template marker, such as `TBD`, `TODO`, `N/A`, `none`, `-` or text in angle brackets. Source: IR-063, REQ-3.
+- **FR-010**: Validate MUST check the form of every filled-in evidence cell, whatever the row's result. A trailing colon and placeholder text each give a finding that names the row and the path. Placeholder text is a cell that is only a template marker, such as `TBD`, `TODO`, `N/A`, `none`, `-` or text in angle brackets (owner, 2026-11-28). Source: IR-063, REQ-3.
 - **FR-011**: Validate MUST give a finding when the named file doesn't exist. Source: IR-063.
 - **FR-012**: A row that states `pass` with an empty evidence cell MUST give one finding. Source: IR-063 ("a row needs a current artifact to be pass").
-- **FR-013**: Validate MUST apply the evidence service's rules for where a cited file may lie: inside the project and never in scratch, a temp directory or the home directory. Validate and the assessment share that one definition. Whether git tracks the file stays a judgement of the assessment alone, since validate doesn't call git. Source: RV-3 scope ("with the evidence service's path rules"), `record/evidence/paths.py`.
+- **FR-013**: Validate MUST apply the evidence service's rules for where a cited file may lie: inside the project and never in scratch, a temp directory or the home directory. Validate and the assessment share that one definition. Whether git tracks the file stays a judgement of the assessment alone, since validate doesn't call git (owner, 2026-11-28). Source: RV-3 scope ("with the evidence service's path rules"), `record/evidence/paths.py`.
 
 **Completeness**
 
-- **FR-014**: Validate MUST report a missing record document only from the stage that produces it, and MUST NOT report it before that stage. The stage that produces a document is read from the flow data, not from a second table in validate. Source: IR-077 (the validate half), REQ-6, ADR-0014.
+- **FR-014**: Validate MUST report a missing record document only from the stage that produces it, and MUST NOT report it before that stage. Validate reads the stage that produces a document from the stage outputs in `flow.yaml`, which spec 001 owns, and keeps no second table (owner, 2026-11-28). Source: IR-077 (the validate half), REQ-6, ADR-0014.
 - **FR-015**: The existing rule for part records (reported from the layout stage on) MUST keep its behaviour. Source: `record/validate.py:28`.
 - **FR-016**: Validate MUST report each part folder that no occurrence uses as one finding, worded as the build words it. Source: IR-218, REQ-8, prototype bead `benchhand-3lhy`.
 - **FR-017**: Validate MUST report each placed part number with no BOM row as one finding, whether its occurrences are explicit or not. When the BOM quantity rule also sees the part number, validate reports it once. Source: IR-218.
@@ -240,7 +254,7 @@ A maintainer adds a validate rule. The migrated reference records (the lamp arm 
   - a decision cited by a torque path exists.
 
   A joint declared `none` is not the start of a drive train. One run reports every undeclared joint. Source: REQ-4, `reference/skills/cad-record/tests/test_design_rules.py:127-198`, `docs/architecture/reference-map.yaml:756-761`.
-- **FR-020**: The torque-path type MUST gain `weld`, `braze` and `solder`, each needing a joining operation on the route, and the contract change is an additive minor bump. A joining operation is an operation on the route of either joined part whose kind matches the path type: `weld`, `braze` or `solder`. Source: IR-094, REQ-5.
+- **FR-020**: The torque-path type MUST gain `weld`, `braze` and `solder`, each needing a joining operation on the route, and the contract change is an additive minor bump. The joining operation is an operation on the route of either joined part whose kind matches the joint type: `weld`, `braze` or `solder` (owner, 2026-11-28). Source: IR-094, REQ-5.
 - **FR-021**: Validate MUST port the axial-retainer rules. From the parts stage:
 
   - a locating fit has an `axial_retainer`, and a running fit needs none;
@@ -256,14 +270,18 @@ A maintainer adds a validate rule. The migrated reference records (the lamp arm 
 - **FR-025**: Each new finding MUST use the `common/finding` contract. It carries a stable code, a severity, the document path, a pointer to the field and a subject where one applies. The first finding of a result is the first actionable one. Source: constitution principle V, ADR-0017.
 - **FR-026**: A malformed or missing input MUST give a named finding and never an exception. A rule whose input did not read MUST stay silent and not add a second finding for the same cause. Source: RULE-08.
 - **FR-027**: Nothing a rule skips MAY vanish silently. A row, document or reference that a rule can't judge MUST get a finding or MUST be named as skipped. Source: RULE-05, RULE-34.
-- **FR-028**: Validate MUST stay a read-only library call. This spec adds no `record.validate` tool and no validate command. Source: `docs/specs/record-validation.md` Non-goals, open question `validate-surface`.
+- **FR-028**: Validate MUST stay a read-only library call. This spec adds no validate command and describes no tool. The `record.validate` tool, and any other tool this capability names (`evidence.assess`, `evidence.digest`), is a descriptor in spec 011, which also owns input validation, policy, audit, provenance, cache and telemetry for it. This spec holds only the cross-document record rules. Source: owner rule 2026-11-28, `docs/specs/record-validation.md` Non-goals, open question `validate-surface`.
 - **FR-029**: Each rule added here MUST keep the migrated reference records valid: they still migrate and validate with no findings. A contract change that renames or restructures a prototype field needs a migrate row and fixture in the same change; the two additive changes here need none. Source: REQ-7, `docs/design-plan.md:548`, `docs/design-plan.md:610`.
 - **FR-030**: The tests for each rule MUST use synthetic records or the public lamp-arm fixture, never test-project geometry, and MUST port the cases of the prototype's oracle tests instead of editing them. Source: RULE-22, `AGENTS.md`.
+
+**Waived rows**
+
+- **FR-031**: A `waived` verification row MUST carry a reason and a decision id, in the same `reason` and `decision` columns as FR-005. A `waived` row missing either MUST fail its contract. This narrows the existing `waived` result, so it is recorded as its own owner decision (2026-11-28): a minor contract change to `record/verification-row`, with a migration note in `docs/contract/versioning.md`. The migrated reference records hold no `waived` row, so the migrate guard of FR-029 is unaffected. Source: RULE-05, `docs/contract/versioning.md`.
 
 ### Key Entities
 
 - **Finding**: one reported problem, in the `common/finding` shape: code, severity, document path, pointer, subject and message.
-- **Verification row**: one line of the verification matrix: requirement id, method, criteria, result, evidence, and for `not_applicable` a reason or a decision id.
+- **Verification row**: one line of the verification matrix: requirement id, method, criteria, result, evidence, and a reason and a decision id where the result is `not_applicable` (either) or `waived` (both).
 - **Evidence path**: the file a row cites as its evidence, with a form and an existence the record can check.
 - **Torque path**: what carries drive torque across a joint: a type, the parts that implement it where hardware does, a decision, and for `weld`, `braze` or `solder` a joining operation.
 - **Drive train**: the set of joints that carry torque, started by a revolute declared `transmitted`.
@@ -280,7 +298,7 @@ A maintainer adds a validate rule. The migrated reference records (the lamp arm 
 - **SC-002**: All of the oracle cases listed for FR-019 to FR-023 are ported: 11 retention and torque cases (`:87-125` and `:127-202`), 3 clearance-margin cases, 2 visibility cases, and the two default cases at `:362` and `:369`. Each passes against a synthetic record.
 - **SC-003**: Both migrate reference records migrate and validate with zero findings after each rule lands (the migrate reference test, two parameters, passes).
 - **SC-004**: For every new rule, feeding a malformed input produces a named finding and zero exceptions.
-- **SC-005**: `just contracts-check` records two minor bumps, one for `record/verification-row` and one for `record/assembly`, and no major bump.
+- **SC-005**: `just contracts-check` records two minor bumps, one for `record/verification-row` (the `not_applicable` result, the `reason` and `decision` columns and the `waived` requirement) and one for `record/assembly`, and no major bump. A migration note covers the `waived` change.
 - **SC-006**: A record with a part folder that no occurrence uses, or a placed part with no BOM row, gives the same verdict from validate as from the shared completeness rule. The build's side is tested under `model-build`.
 - **SC-007**: No new finding appears on the public lamp-arm record at any stage.
 - **SC-008**: `just check` passes, with the ruff complexity limits unchanged.
@@ -292,24 +310,17 @@ A maintainer adds a validate rule. The migrated reference records (the lamp arm 
 - **Record model extensions (spec 005) and assembly structure (spec 006).** Both may also change the record contracts. This spec's two changes are additive, to `record/verification-row` and to `record/assembly`. If another spec edits the same contract, the second change to land takes the next minor version.
 - **The build (`model-build`).** It is a provider capability. This spec supplies the completeness rule it calls. Nothing here changes the build.
 - **Release packaging (Phase 4).** It reads `not_applicable`. Not specified here.
+- **Tool contract and middleware (spec 011).** It owns the tool descriptor and the middleware chain: validation, policy, audit, provenance, cache and telemetry. The `record.validate`, `evidence.assess` and `evidence.digest` descriptors are written there, and a tool call's input validation, audit and stage check are its. This spec supplies the library functions those descriptors wrap and the finding shape they return.
 - **Rules pipeline (spec 002) and jobs (spec 004).** Not touched.
 
 ## Assumptions
 
 - Every new finding is an error unless the oracle test or the register says otherwise. An error blocks a gate and a warning is advice.
-- The two contract changes are additive minor bumps, as `docs/contract/versioning.md` defines them, and need no migrate row.
+- The `assembly` change and the `not_applicable` change are additive minor bumps, as `docs/contract/versioning.md` defines them, and need no migrate row. The `waived` requirement (FR-031) is a minor bump the owner chose, with a migration note, and needs no migrate row because the reference records hold no `waived` row.
+- A route operation's kind is compared with the joint type as written, so `weld` matches a route kind `weld`.
 - Retention and torque rules start at the parts stage and the visibility rule applies at every stage, as the oracle tests state.
 - "Stage" means the `Stage` enumeration of `record/common` (ground to bom and later).
 - The prototype oracle tests under `reference/` define the behaviour of FR-019 to FR-023. Where the prototype is silent, the design plan and the register decide.
 - The `hw/` folder name is used by the code until `bhn-aef`; nothing in this spec depends on it.
 - The record-migration flag stays off and unchanged.
 - Version snapshots arrive in another spec. FR-024 is built after them and doesn't block the rest.
-
-## Open points
-
-Each default above is a recommendation that the clarify step puts to the owner. None is a recorded owner decision:
-
-- the grammar of the evidence cell, what counts as placeholder text and which rows are checked (FR-010 to FR-013);
-- where a `not_applicable` row stores its reason or decision, and whether validate also reports a decision id that names no decision (FR-005, FR-008);
-- which stage produces each record document (FR-014);
-- what counts as a joining operation on the route (FR-020).
