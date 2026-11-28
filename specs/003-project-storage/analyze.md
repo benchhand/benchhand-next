@@ -163,6 +163,12 @@ carry the new criteria. `bd dep cycles` found no cycle.
 The graph file is unchanged: `bhn-l9w` and `bhn-98o` are enrolled beads, not graph nodes, and no edge
 changed; 43 nodes and 241 edges match the live beads. `bd dep cycles` found no cycle.
 
+### Lead: sidecar regression
+
+| Source | Disposition |
+|---|---|
+| Sidecar no-follow check | Fixed. spec.md FR-063 and research R16: before the open, each existing `state.sqlite-wal`, `-shm` and `-journal` must pass `fstatat(AT_SYMLINK_NOFOLLOW)` relative to the anchored folder handle; a link or a non-regular file refuses with `storage.state_unsafe` (data-model.md, Finding codes). T008 `bhn-n5h2` has one refusal case per sidecar placed as a link before the open; the graph file carries its criteria. |
+
 ## Checklists
 
 | Checklist | Before | After pass 1 | After the check's sample | After pass 2 |

@@ -547,7 +547,9 @@ carried them name the answer. R16 and R17 were added at analyze, for plan-review
   and `state.sqlite` a regular file by `fstatat(AT_SYMLINK_NOFOLLOW)`, creating the file with `O_EXCL`
   through the folder handle when absent, and records both devices and inodes. The service opens the anchored
   absolute path, `os.stat`s it again and refuses on a changed device or inode, and checks that `PRAGMA
-  database_list` names the same path. SQLite opens its `-wal`, `-shm` and `-journal` sidecars by path inside
+  database_list` names the same path. Before the open, each sidecar that exists, `state.sqlite-wal`, `-shm`
+  or `-journal`, must pass `fstatat(AT_SYMLINK_NOFOLLOW)` relative to the anchored folder handle; a link or
+  anything but a regular file refuses with `storage.state_unsafe`. SQLite then opens its sidecars by path inside
   that checked folder (FR-063). Every open,
   create, link, rename and removal is relative to a folder handle, one path part at a time, with `dir_fd` and
   `O_NOFOLLOW`. A path is a relative POSIX path with no `..`, no empty part, no absolute part and no NUL.

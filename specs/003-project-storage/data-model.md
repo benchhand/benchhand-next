@@ -264,6 +264,7 @@ V). Every path in a message is project-relative or shown with `~`, with control 
 | `objects.manifest_unreadable` | error | garbage collection, which then removes nothing | FR-035 |
 | `state.database_reset` | info | a torn, unreadable or unknown-version database replaced by a fresh one | FR-041 |
 | `state.unavailable` | info | a locked or read-only database; the work runs without it | FR-040 |
+| `storage.state_unsafe` | error | a database sidecar, `-wal`, `-shm` or `-journal`, that is a link or not a regular file before the open; names it, and the database isn't opened | FR-063 |
 | `state.foreign_project` | info | a state subfolder that records another path, left unread | FR-042 |
 | `lease.held` | refused reason | a lease another live process holds; names the holder and its start time | FR-046 |
 | `lease.taken_over` | info | a stale lease taken over | FR-047 |

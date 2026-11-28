@@ -738,6 +738,9 @@ seal the same label, merge them, and validate.
   - the service opens the database by that folder's anchored absolute path, then `os.stat`s the path again
     and checks that `PRAGMA database_list` names the same path. A changed device or inode of the folder or
     the file, or another path, MUST refuse with `storage.path_refused` and close the database;
+  - before the open, each of `state.sqlite-wal`, `state.sqlite-shm` and `state.sqlite-journal` that exists
+    MUST pass `fstatat(AT_SYMLINK_NOFOLLOW)` relative to the anchored folder handle; one that is a link or
+    isn't a regular file MUST refuse with `storage.state_unsafe`, naming it, and the database isn't opened;
   - SQLite opens the `-wal`, `-shm` and `-journal` sidecars itself, by path, inside that checked folder; they
     and `state.sqlite` are the only names allowed there.
 
