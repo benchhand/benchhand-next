@@ -293,8 +293,9 @@ specs *args:
 hooks-install:
     prek install --install-hooks --hook-type pre-commit --hook-type pre-push
 
-# Run every hook on every file, as CI does, except three: `reuse` has its own CI step (fsfe/reuse-action), `gitleaks` scans the staged changes, which a CI
-# checkout has none of (`secrets-history` covers it there), and `tests` is the `check` job's `test-coverage`.
+# Run every hook on every file, as CI does, except four: `reuse` has its own CI step (fsfe/reuse-action),
+# `gitleaks` scans the staged changes, which a CI checkout has none of (`secrets-history` covers it there), and
+# `contracts` and `tests` are the `check` job's `contracts-check` and `test-coverage`.
 hooks:
-    SKIP=gitleaks,reuse prek run --all-files --stage pre-commit
+    SKIP=gitleaks,reuse,contracts prek run --all-files --stage pre-commit
     SKIP=tests prek run --all-files --stage pre-push

@@ -1,11 +1,12 @@
 # Git hooks, run by prek (pinned in mise.toml). `just hooks-install` installs them. CI runs them on every file
-# (`just hooks`) except `reuse`, `gitleaks` and `tests`, which CI covers another way (see `just hooks`). Each
-# hook that checks the project calls the `just` recipe CI calls, so the two can't
-# diverge; the generic ones below are prek's built-in versions of pre-commit-hooks.
+# (`just hooks`) except `reuse`, `gitleaks`, `contracts` and `tests`, which CI covers another way (see `just
+# hooks`). Each hook that checks the project calls the `just` recipe CI calls, so the two can't diverge; the
+# generic ones below are prek's built-in versions of pre-commit-hooks.
 #
-# Pre-commit stays fast (no tests, no type check, no contract regeneration). Pre-push runs pyright and the
-# unit and API tests. What the hooks leave to CI: the full test suite, the wheel tests, the function map,
-# contract drift (`just contracts-drift`), the history secret scan and the vulnerability audit.
+# Pre-commit stays fast (no tests, no type check, no contract regeneration). Pre-push runs pyright, vulture and
+# the unit and API tests. What the hooks leave to `just check` and CI: the full test suite, the wheel tests, the
+# UI type check, contract drift and breaking changes (`just contracts-check`), and, in CI only, the history
+# secret scan and the vulnerability audit. docs/tooling.md maps each check to where it runs.
 default_install_hook_types: [pre-commit, pre-push]
 default_stages: [pre-commit]
 
