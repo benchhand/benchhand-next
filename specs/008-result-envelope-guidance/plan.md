@@ -10,7 +10,8 @@ SPDX-License-Identifier: MPL-2.0
 
 **Input**: Feature specification from `specs/008-result-envelope-guidance/spec.md`, item 17 of the owner's list.
 The owner signed off clarify on 2026-11-28. Spec 011's plan at `418f1f26` is the reference for the form and for
-the tool contract.
+the tool contract. The analyze pass writes against spec 011 at `9fee8f37` (its FR-058, FR-063 and FR-069, and its
+plan's A6 and A7).
 
 ## Summary
 
@@ -206,8 +207,8 @@ Each bump adds a migration note to `docs/contract/versioning.md` (FR-001, resear
 
 | File, namespace | Models | Change | Block | Version |
 | --- | --- | --- | --- | --- |
-| `contracts/common/finding.tsp`, `Common.Finding` | `Finding`, new `FindingArgument`, new scalar `ProjectPath` | See [data-model.md, Finding](data-model.md#finding): `path` becomes an optional `ProjectPath`, and `argument` and `line` are new. | B1 | `1.0.0` to `1.1.0`, minor. Migration: none for producers, because every `1.0.0` finding is still valid. Consumers must accept a finding without `path`. |
-| same | `Finding` | optional `measured` and `limit`, each `Common.Quantity.Quantity` | B8 | `1.1.0` to `1.2.0`, minor. Migration: none. |
+| `contracts/common/finding.tsp`, `Common.Finding` | `Finding`, new `FindingArgument`, new scalar `ProjectPath` | See [data-model.md, Finding](data-model.md#finding): `path` becomes an optional `ProjectPath`; `argument`, `line`, `column` and `host_path` are new; a finding with neither `path` nor `argument` names its `subject` (lead 010-Q3). | B1 | `1.0.0` to `1.1.0`, minor. Migration: none for producers, because every `1.0.0` finding is still valid. Consumers must accept a finding without `path`. |
+| same | `Finding` | optional `measured` and `limit`, each `Common.Quantity.quantity` | B8 | `1.1.0` to `1.2.0`, minor. Migration: none. |
 | `contracts/envelope/envelope.tsp`, `Envelope.Envelope` | `Envelope` | required `warm`; optional `warm_reason`, required when `warm` is false; verdict adds `not_assessed` | B2 | `0.1.0` to `0.2.0`, breaking while provisional. Migration: every producer sets `warm`, and every consumer accepts `not_assessed`. No instance was published. |
 | same | `Envelope`, `EnvelopeNextAction` | optional `provenance: Tool.Provenance.ProvenanceStamp`; `EnvelopeNextAction.tool` references `Tool.Descriptor.ToolName` | B3 | `0.2.0` to `0.3.0`, minor. The name pattern stays the same, so the reference alone is a patch, and it rides with this minor. |
 | same | `Envelope`, new `EnvelopeTruncation`, new scalar `RetrieveHandle` | optional `truncated` | B6 | `0.3.0` to `0.4.0`, minor. Migration: none. |
@@ -216,7 +217,7 @@ Each bump adds a migration note to `docs/contract/versioning.md` (FR-001, resear
 
 | File, namespace | Models | Block | Version |
 | --- | --- | --- | --- |
-| `contracts/flow/guide.tsp`, `Flow.Guide` | `GuideRequest` (with `x-tool` and `x-tool-payload`), `GuidePayload`, `GuideTool`, const `flowGuideTool` | B5 for the models, B7 for the const. Pending question Q1. | `0.1.0`, provisional |
+| `contracts/flow/guide.tsp`, `Flow.Guide` | `GuideRequest` (with `x-tool` and `x-tool-payload`), `GuidePayload`, `GuideTool`, const `flowGuideTool` | B5 for the models, B7 for the const. Lead 001-Q2 / 008-Q1. | `0.1.0`, provisional |
 | `contracts/envelope/retrieve.tsp`, `Envelope.Retrieve` | `RetrieveRequest` (with `x-tool` and `x-tool-payload`), `RetrievedPart`, const `resultRetrieveTool` | B6 | `0.1.0`, provisional |
 
 **Contract conventions**: payload contracts mark each list that the cut may shorten with
@@ -224,7 +225,7 @@ Each bump adds a migration note to `docs/contract/versioning.md` (FR-001, resear
 property that isn't a list (research R11).
 
 **Shared shapes used, not copied**: `Tool.Descriptor.ToolName`, `ToolDescriptor` and `Tool.Provenance.ProvenanceStamp`
-(spec 011), `Common.Quantity.Quantity` (spec 005), `Flow.Flow.FlowGuideFragment` and spec 001's gate entry model
+(spec 011), `Common.Quantity.quantity` (spec 005), `Flow.Flow.FlowGuideFragment` and spec 001's `GateState`
 (spec 001), `Records.Common.stage`, and `Jobs.Job.JobHandle`.
 
 **Changes this spec asks of other specs' contracts**: none. Mismatch M1 asks spec 001 to leave `flow.guide`'s two
@@ -259,8 +260,8 @@ contract feature only, with a stub swap bead (beads ledger rule).
 | **B2. The envelope builder and envelope `0.2.0`** | 2 | B1 | Next actions are an input; spec 001's engine fills them once its FR-038 lands. The provider uses for `warm` are an input too: tools with no provider pass none, and **swap** to spec 010's host report when it lands (mismatch M10). Spec 011's B3 **swaps** its stable sort for `order_findings` (its research R7). |
 | **B3. Envelope `0.3.0`: provenance and the tool name** | 2 | B2; spec 011 B1 (`ToolName`); spec 011's `tool/provenance` contract (its B3) | Until it lands, spec 011's contract test holds the two name patterns equal. Spec 011's provenance step blocks on this block. |
 | **B4. The guide content** | 2 | spec 001's shipped flow, for the fragment names | The guide tests run against `tests/fixtures/flow/prototype-412b5d9/flow.yaml`. **Swap**: point them at the shipped flow. |
-| **B5. The guide service and the `flow/guide` models** | 2 | B2, B4; spec 001's engine state, next actions and checks-by-iteration evaluation (001 FR-038 to FR-040); spec 001's gate entry model (001 FR-053); Q1 | A `FlowStateSource` protocol, with a fixture state for each stage in the tests. **Swap**: spec 001's engine. The `GuidePayload` model lands once spec 001's gate entry model exists. Until then the tests check the service's in-process result. |
-| **B6. Bounded results and `result.retrieve`** | 3 | B2 and B3. Spec 011's B1, for the descriptor, and its B2, for the chain's call to `bound()` (M5). Spec 003's state database. Spec 004's session (004 FR-001). Questions Q2, Q3 and Q5. | The tests call `bound()` directly. **Swap**: spec 011's chain calls it on the outbound pass. |
+| **B5. The guide service and the `flow/guide` models** | 2 | B2, B4; spec 001's gate-state reader (`bhn-bmzl`), next actions (`bhn-pfx`) and checks-by-iteration evaluation (001 FR-038 to FR-040); spec 001's `GateState` (`bhn-p7y1`, or its Phase 2 split under 001's owner question 7) | A `FlowStateSource` protocol, with a fixture state for each stage in the tests. **Swap**: spec 001's engine. The `GuidePayload` model lands once spec 001's `GateState` exists. Until then the tests check the service's in-process result. |
+| **B6. Bounded results and `result.retrieve`** | 3 | B2 and B3. Spec 011's B1, for the descriptor, and its B2, for the chain's call to `bound()` with its budget and fallback (011 FR-063). Spec 003's state database (`bhn-n5h2`) and private permissions (`bhn-4upx`). Spec 004's session (004 FR-001). Lead 008-Q2 and 008-Q5, owner 008-Q3. | The tests call `bound()` directly. **Swap**: spec 011's chain calls it on the outbound pass. |
 | **B7. `flow.guide` on MCP and the server instructions** | 3 | B5; spec 011 B1; spec 24, which registers the tools and delivers the instructions | None. The API test runs through spec 011's `Chain.call` without the server. |
 | **B8. Quantities on findings, finding `1.2.0`** | when spec 005's `common/quantity` lands (005 FR-061); Phase 2 if it lands there | spec 005's quantity contract | None. The messages already name the value and the limit (B2). |
 | **B9. The bootstrap skill and the profile bodies** | text and test in 3, with B7; installed in 6 | B7; the Phase 6 harness install | None. |
@@ -333,11 +334,11 @@ The checklist at spec 011's plan step, item by item, for the two tools this spec
 | 1 | Each tool is a descriptor with every field | Pass | Both tables in [data-model.md](data-model.md#the-two-tool-descriptors) give name, title, description, access, class, input and payload contracts, mode, key, phase, flag and annotations. |
 | 2 | Classes | Pass | Both are `read` and `none`. Neither builds, checks, seals, freezes or releases. |
 | 3 | Read tools change nothing | Pass | `flow.guide` reads the record and the flow state. `result.retrieve` reads the session's saved results. Neither is `admin`. The `result_handles` row is written by the cut of another tool's result, in derived state, not in the record, the sealed output or the flow state. |
-| 4 | The result is the envelope, and the contracts are TypeSpec | Pass | Both payload contracts and both input contracts are in `contracts/`. They reuse `ToolName`, `FlowGuideFragment`, `stage`, spec 001's gate entry model, and the finding, and copy none of them. |
+| 4 | The result is the envelope, and the contracts are TypeSpec | Pass | Both payload contracts and both input contracts are in `contracts/`. They reuse `ToolName`, `FlowGuideFragment`, `stage`, spec 001's `GateState`, and the finding, and copy none of them. |
 | 5 | Descriptions say what, not when | Pass | Both descriptions say what the tool returns and what it needs. The guide's tool notes say when (FR-032). |
-| 6 | No own middleware, and no own cut | Pass | Neither tool validates its arguments, checks a stage, audits, stamps, caches or emits telemetry. Their only own rules are the role, unit and handle refusals. Both results are cut by `bound()`, which spec 011's chain calls for every tool (mismatch M5). |
+| 6 | No own middleware, and no own cut | Pass | Neither tool validates its arguments, checks a stage, audits, stamps, caches or emits telemetry. Their only own rules are the role, unit, fragment and handle refusals. Both results are cut by `bound()`, which spec 011's chain calls for every tool on the MCP surface, with its budget and fallback (011 FR-063). |
 | 7 | Stage rules from spec 001 | Pass | The guide reads its gates, its next actions and its checks from spec 001's engine (FR-017, FR-018). |
-| 8 | Report every input file and provider | Pass | `flow.guide` reports the record files and the policy contribution files it read, through the record service. The shipped flow and the guides are package data, which `benchhand_version` in the stamp covers. `result.retrieve` reads no project file and calls no provider. |
+| 8 | Report every input file and provider | Pass | `flow.guide` reports the record files and the policy contribution files it read, through the record service, and the shipped flow, the fragment and `tools.md` under spec 011's root `package` (FR-052; critique C7; 011 FR-051). `result.retrieve` reads no project file and calls no provider. |
 | 9 | Job tools | Not applicable | Both tools are `sync`. |
 | 10 | Refusals are envelopes | Pass | Each refusal is `refused` with a reason, a coded finding and a next action (data model, codes). The builder keeps the first actionable finding first. The chain adds the audit entry and the stamp. |
 | 11 | No audit as an input | Pass | The re-run call of a stale handle comes from the `result_handles` row, never from the audit. |
@@ -415,6 +416,9 @@ Specs 002 and 006 name no interface with this spec.
 | Constraints | Pass | `build()` and `bound()` take parts objects (`PLR0913`). No flag. |
 
 ## Questions for the owner
+
+All five are settled (cross-spec ledger, 2026-11-28): Q1 (a), Q2 (a), Q4 (a) and Q5 (a) by the lead, and Q3 (a) by
+the owner. The spec's FRs and Clarifications apply them. The text below records the questions as asked.
 
 1. **Q1, who owns `flow.guide`'s contracts (M1)**:
    - (a) spec 008 owns the request, the payload and the `const`, and spec 001 drops them from its FR-053;

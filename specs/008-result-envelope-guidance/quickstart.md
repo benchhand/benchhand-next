@@ -141,12 +141,24 @@ Expected:
   - the first error first, and the verdict `fail`;
   - guidance that counts the errors left out;
   - the retrieve call, with its handle, in the next actions.
-- The retrieve calls return the rest in order, and the parts joined equal the whole.
+- The retrieve calls return the rest in order, and the findings and payload joined by FR-039's rule equal the
+  whole's, also for a cut `refused` or `error` result.
 - Every cut result and every part validates against its payload contract, and stays under the bound.
-- A handle from an ended session is refused, with the original call and its arguments as the next action.
-- A handle that names no saved result is refused with a reason.
+- The same call on the `cli` surface is printed whole, with no handle.
+- Kept parts over the budget give spec 011's fallback, with the original status and verdict. A first finding
+  that doesn't fit leaves the part shown without findings, and the first part starts with it. An item too large
+  for an empty part gives `envelope.part_unshowable`, and every retrieval ends.
+- A handle from an ended session is refused, with the original call and its arguments as the next action when
+  the row names this project and the `read` tool and its arguments still check out. Otherwise, and with no row
+  (no project, a deleted table, an unavailable database), the next action is `flow.guide`.
+- A handle that names no saved result, and a handle from another project, get the same refusal, with no re-run
+  call.
+- At the session limits the oldest results are dropped, their handles are refused as expired, and the other
+  handles still work.
+- A seeded secret-like value is absent from every finding, saved row and captured log.
 - After a reconnect to the same server process, a handle still works.
-- An `x-bounded` mark on a list with `minItems` fails `test_bounded_payloads.py`.
+- An `x-bounded` mark on a list with `minItems` or `contains`, or under a conditional, fails
+  `test_bounded_payloads.py`.
 
 ## 9. The bootstrap text carries one message (B7, B9; US6; FR-029 to FR-031; SC-008)
 

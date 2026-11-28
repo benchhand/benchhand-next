@@ -6,7 +6,8 @@ SPDX-License-Identifier: MPL-2.0
 
 # Guidance requirements checklist
 
-Reviewed 2026-11-28. A pass applies to the written requirement, not to the code.
+Reviewed 2026-11-28. Re-marked at analyze, 2026-11-28, against the fixed spec. A pass judges the written
+requirement only.
 
 - [x] CHK022. Pass: Does the spec enumerate the guide's required contents for an open project? [FR-014]
 - [x] CHK023. Pass: Does it distinguish an unknown role from a known role with no fragment? [FR-015]
@@ -15,7 +16,7 @@ Reviewed 2026-11-28. A pass applies to the written requirement, not to the code.
 - [x] CHK026. Pass: Are fragment coverage, example validity and the start and intent rules stated? [FR-021, FR-023 to FR-026]
 - [x] CHK027. Pass: Is one source required across the delivery channels, with a plain-tool fallback? [FR-028, FR-033]
 - [x] CHK028. Pass: Are the bootstrap message, its limits and the agent profile's scope defined? [FR-029 to FR-031; SC-008]
-- [ ] CHK029. Fail: Does a unit request define which record item it means and which next action wins when the global first action is unrelated? [FR-014, FR-016, FR-017; C5]
-- [ ] CHK030. Fail: Does first-actionable guidance specify what to show when the location is not a project file or has no line? [FR-007, FR-036, FR-043; C3, C6]
+- [x] CHK029. Pass: Does a unit request define which record item it means and which next action wins when the global first action is unrelated? The engine's state decides what concerns the unit, an ambiguous unit is refused, and an unrelated action is never the unit's. [FR-016, FR-017; SC-006]
+- [x] CHK030. Pass: Does first-actionable guidance specify what to show when the location is not a project file or has no line? [FR-036]
 
-**Result: 7 pass, 2 fail.**
+**Result: 9 pass, 0 fail** (before analyze: 7 pass, 2 fail).

@@ -26,17 +26,20 @@ Source: `contracts/common/finding.tsp`, namespace `Common.Finding`, model `Findi
 | `argument` | the tool argument the finding is about | optional; `FindingArgument` | FR-043 | B1 |
 | `pointer` | JSON Pointer into the document at `path` | unchanged pattern; needs `path` | FR-043 | B1 |
 | `line` | 1-based line in the file at `path` | optional integer of at least 1; needs `path` | FR-007, FR-011, FR-035 | B1 |
+| `column` | 1-based column on `line` | optional integer of at least 1; needs `line` | FR-047 | B1 |
+| `host_path` | a file outside the project, with `~` for the home folder | optional, non-empty; never with `path` | FR-047 | B1 |
 | `message` | text for people, naming subject, value and limit for a measurement | unchanged | FR-010 to FR-012 | |
 | `action` | what fixes it | unchanged | | |
-| `subject` | a part number or a document id | unchanged | FR-010, FR-011, FR-036 | |
-| `measured` | the measured value | optional; spec 005's `Common.Quantity.Quantity` | FR-012 | B8 |
+| `subject` | a part number, a document id, or the machine or tool a host diagnostic is about | unchanged; required when neither `path` nor `argument` is present | FR-010, FR-011, FR-036, FR-043 | B1 |
+| `measured` | the measured value | optional; spec 005's `Common.Quantity.quantity` | FR-012 | B8 |
 | `limit` | the limit the value was judged against | optional; the same quantity type | FR-012 | B8 |
 
 **Rules beyond the fields**:
 
-- Exactly one of `path` and `argument` is present, through a `oneOf` of two `required` branches. A finding with
-  both or with neither fails (spec Edge Cases).
-- `pointer` and `line` each need `path`, through `dependentRequired`.
+- At most one of `path` and `argument` is present. A finding with neither MUST carry `subject` (lead decision
+  010-Q3 / 009-M1 / 002-M6; FR-043). A finding with both fails, and so does one with neither and no `subject`.
+- `host_path` never comes with `path`.
+- `pointer` and `line` each need `path`, and `column` needs `line`, through `dependentRequired`.
 - `measured` and `limit` don't replace the message. A finding that carries them still names both in its
   `message` (FR-012). The schema can't check that, so the builder's convention test does.
 
@@ -80,21 +83,33 @@ provisional.
 | `left_out.payload_bytes` | the size of the payload left out, in the bound's measure | integer of at least 0 |
 | `handle` | the handle of the next part | `RetrieveHandle` |
 
-**`RetrieveHandle`** (B6): a scalar with the pattern `<session token>-<result number>-<part number>`. The session
-token is lowercase hexadecimal, and the numbers are decimal. The agent treats it as opaque.
+**`RetrieveHandle`** (B6): a scalar of 32 lowercase hexadecimal characters, 128 random bits from the operating
+system's random source. It holds no project path, session id or count (FR-039, security review S1). The store maps
+it to the project, the session, the result and the part.
 
 **The guidance rules**, which the builder applies and a test checks:
 
-- Guidance names the first finding with its subject and location: `path:line`, `path`, or the argument's
-  pointer (FR-036).
+- Guidance names the first finding with its subject and location, by what the finding names: `path:line` (with
+  `:column` when present), `path`, the argument's pointer, the `host_path`, or the subject alone (FR-036).
+- With no error finding, guidance says that nothing blocks, and names the first warning if there is one.
+- Record values, provider text and parser excerpts appear only as quoted data, one line of at most 200
+  characters each, and never become steps or next actions (FR-051).
+- `bound()` re-derives the order and this guidance from the findings present when it runs (FR-036).
 - When a next action has `needs_user` true, the guidance gives the chat steps of FR-013.
 - A truncated result's guidance says how many findings it shows and how many errors it leaves out (FR-041).
 
 ### Payload marks for the cut
 
 A payload contract marks each list that the cut may shorten with `@extension("x-bounded", true)` on the array
-property. A contract test refuses a mark on a property that isn't an array, and a mark on an array with
-`minItems`. Unmarked payload fields are never shortened (research R11).
+property. Every prefix of a marked list must validate against the resolved payload contract (FR-037). After
+resolving every `$ref`, a contract test refuses a mark:
+
+- on a property that isn't an array;
+- on an array with `minItems`, `contains` or `minContains`;
+- on an array inside `if`, `then`, `else`, `dependentSchemas`, `oneOf`, `anyOf` or `not`.
+
+For each marked list in the shipped payload contracts, the test also validates every prefix of a fixture.
+Unmarked payload fields are never shortened (research R11).
 
 ### Retrieve request and retrieved part
 
@@ -116,7 +131,13 @@ Source: `contracts/envelope/retrieve.tsp`, namespace `Envelope.Retrieve`, new at
 | `part` | the part number; the part shown is 1 | integer of at least 2 |
 | `payload` | the next slice of the original payload | optional; valid against the original tool's payload contract (tested, SC-013) |
 
-### Guide request and guide payload (pending question Q1)
+**Joining** (FR-039): the whole result's findings are the findings shown followed by each part's `findings`. Each
+marked list is the slice shown followed by the slices in each part's `payload`. Each unmarked payload field is
+taken from the first envelope that holds it. The whole result's status and verdict are `whole_status` and
+`whole_verdict`, never the retrieve envelope's own `ok`. The retrieve envelope's next actions are not part of the
+whole.
+
+### Guide request and guide payload (lead 001-Q2 / 008-Q1)
 
 Source: `contracts/flow/guide.tsp`, namespace `Flow.Guide`, new at `0.1.0`, provisional (B5).
 
@@ -141,7 +162,7 @@ The request is a closed object. It holds no pattern for `role`, because the flow
 | `unit` | the unit asked for | optional | FR-016 |
 | `steps` | the fragment's Markdown | non-empty | FR-014 |
 | `tools` | the tools relevant now, each with its note | list of `GuideTool` | FR-014, FR-018, FR-032 |
-| `open_gates` | the open gates and what each needs | spec 001's gate entry model, by reference | FR-014, FR-017 |
+| `open_gates` | the open gates and what each needs | spec 001's `GateState`, by reference, read through its gate-state reader | FR-014, FR-017 |
 
 `GuideTool`: `tool`, a `Tool.Descriptor.ToolName`, and `note`, the non-empty note from `guides/tools.md`.
 
@@ -177,13 +198,18 @@ which points at it with `@extension("x-tool", …)` and at its payload model wit
 | --- | --- | --- | --- |
 | `record.unreadable` (existing) | error | a YAML or CSV file that doesn't parse, now with `line` | FR-035 |
 | `envelope.items_left_out` | warning | a result left out items it was asked to cover; the finding names them and why | FR-005 |
-| `envelope.bound_exceeded` | error | the parts the cut keeps whole pass the bound on their own | FR-037 |
-| `envelope.handle_expired` | error, on a `refused` result | a handle from an ended session | FR-040 |
-| `envelope.handle_unknown` | error, on a `refused` result | a handle that names no saved result | FR-040 |
+| `envelope.part_unshowable` | error, or the stood-in finding's severity | an item that can't fit in an empty retrieved part; the finding names it and its size | FR-049 |
+| `envelope.handle_expired` | error, on a `refused` result | a handle from an ended session, or one whose result was dropped at the session limits | FR-040, FR-048 |
+| `envelope.handle_unknown` | error, on a `refused` result | a handle that names no saved result, or one from another project | FR-040 |
+| `envelope.handle_not_saved` | error, on a `refused` result | a handle of a result over the one-result limit, or whose save failed | FR-048 |
+| `guide.unit_ambiguous` | error, on a `refused` result | a unit that names two items of the record | FR-016 |
+| `guide.fragment_invalid` | error, on an `error` result | a fragment or tool-notes path outside the guide folder, or a heading the file lacks | FR-050 |
 | `guide.role_unknown` | error, on a `refused` result | a role that the flow doesn't name | FR-015 |
 | `guide.unit_unknown` | error, on a `refused` result | a unit that the record doesn't hold | FR-016 |
 
-Each refusal also carries its `reason` and the next action that its FR names.
+Each refusal also carries its `reason` and the next action that its FR names. When the parts the cut keeps whole
+don't fit, spec 011's chain sends its fallback with its own `chain.result.over_bound` finding (its FR-063). This
+spec adds no code for that case.
 
 ## In-process entities, which are not wire shapes
 
@@ -194,9 +220,9 @@ so ADR-0017 doesn't apply to them. What reaches the wire goes through a contract
 | --- | --- | --- |
 | `ProviderUse` | a provider's name and whether it started cold for this call | the builder's input for `warm`; filled from spec 010's host report |
 | `EnvelopeBuilder` / `build()` | status, findings, payload, artifacts, next actions, job, provider uses | makes every tool's envelope; applies the order, verdict, warm and guidance rules; doesn't cut |
-| `bound(envelope, context)` | the whole envelope and spec 011's call context | the one cut, called by spec 011's chain on the outbound pass, on the `mcp` surface only (Q2, Q3) |
-| `ResultStore` | the session's saved whole results, by result number | in memory for the server session; research R12 |
-| `result_handles` row | session token, result number, tool, arguments | in `.benchhand/state.sqlite` when a project is open; disposable; only for the re-run call of FR-040 |
+| `bound(envelope, context, budget)` | the whole envelope, spec 011's call context and the budget the chain passes | the one cut, called by spec 011's chain after the outbound provenance step, on the `mcp` surface only (lead 008-Q2, owner 008-Q3, spec 011 FR-063); says when the kept parts don't fit, so the chain sends its fallback |
+| `ResultStore` | the session's saved whole results, by handle, each with its project and session | in memory for the server session; limits `STORE_RESULT_MAX_BYTES` (16 MiB), `STORE_SESSION_MAX_BYTES` (64 MiB) and `STORE_SESSION_MAX_RESULTS` (256), oldest dropped first; a save is whole or nothing (FR-048, research R12) |
+| `result_handles` row | project id, session token, handle, tool, allowed arguments or none, time written | in `.benchhand/state.sqlite` when a project is open. Disposable and private. Rows older than 14 days, or past the newest 1,000, are removed at each write. Used only for the re-run call of FR-040. |
 | `GuideService` | the flow, the guide content, spec 001's engine, the record service | builds the guide payload and its next actions |
 | Guide fragment | a Markdown file under `guides/`, or the section under one of its headings | resolved from `FlowGuides`; the anchor is the heading's slug |
 | Tool notes | `guides/tools.md`, one heading per tool name | the note of FR-032 |
@@ -208,21 +234,26 @@ so ADR-0017 doesn't apply to them. What reaches the wire goes through a contract
 tool body ─ build(): order findings, verdict, warm, guidance ─ whole envelope
    │
    ▼
-spec 011's outbound pass: provenance, cache, audit add their parts
+spec 011's outbound provenance step adds the stamp
    │
    ▼
-bound(): surface is mcp and size > RESULT_BOUND_BYTES?
-   ├─ no ─────────────────────────────────────────────────────────────┐
-   └─ yes ─ save the whole in ResultStore (and a result_handles row)  │
-            ─ keep status, verdict, warm, reason, guidance,           │
-              next actions, job, artifacts, provenance                │
-            ─ keep the longest prefix of findings, then of each       │
-              x-bounded payload list                                  │
-            ─ add truncated: left_out and handle                      │
-            ─ add the result.retrieve call to next_actions            │
-            ─────────────────────────────────────────────────────────┤
-                                                                      ▼
-                                  spec 011's validation checks the envelope that leaves
+bound(envelope, context, budget): surface is mcp and size > RESULT_BOUND_BYTES?
+   ├─ no ─────────────────────────────────────────────────────────────────┐
+   └─ yes ─ re-derive the order and the first-finding guidance            │
+            ─ save the whole in ResultStore (and a result_handles row);   │
+              a failed or oversized save keeps nothing (FR-048)           │
+            ─ keep status, verdict, warm, reason, guidance, next actions, │
+              job, artifacts, provenance                                  │
+            ├─ kept parts over the budget ─ spec 011's fallback (FR-063) ─┤
+            └─ otherwise                                                  │
+               ─ keep the longest prefix of findings, then of each        │
+                 x-bounded payload list                                   │
+               ─ add truncated: left_out and handle                       │
+               ─ add the result.retrieve call to next_actions             │
+            ──────────────────────────────────────────────────────────────┤
+                                                                          ▼
+          spec 011's outbound audit, policy and validation steps, then the commit
 ```
 
-A `result.retrieve` call reads the saved whole and returns the next part by the same rules. It writes nothing.
+A `result.retrieve` call reads the saved whole for the call's project and session, and returns the next part by
+the same rules. Each part advances by at least one item, or is the last (FR-049). It writes nothing.

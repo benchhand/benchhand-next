@@ -6,7 +6,8 @@ SPDX-License-Identifier: MPL-2.0
 
 # API and contract requirements checklist
 
-Reviewed 2026-11-28. A pass applies to the written requirement, not to the code.
+Reviewed 2026-11-28. Re-marked at analyze, 2026-11-28, against the fixed spec. A pass judges the written
+requirement only.
 
 - [x] CHK001. Pass: Is the source of the envelope shape and its versioning rule explicit? [FR-001]
 - [x] CHK002. Pass: Are the result statuses and the condition for carrying a verdict stated? [FR-034]
@@ -14,11 +15,11 @@ Reviewed 2026-11-28. A pass applies to the written requirement, not to the code.
 - [x] CHK004. Pass: Do the requirements distinguish unassessed work from a pass? [FR-004, FR-005]
 - [x] CHK005. Pass: Is the pending result's job follow-up specified, including its arguments? [FR-006]
 - [x] CHK006. Pass: Is finding order deterministic within and across severity levels? [FR-008, FR-009]
-- [ ] CHK007. Fail: Do the requirements assign tool descriptors to each tool owner and the shared descriptor shape to spec 011? The spec and plan disagree. [FR-019, FR-039; C3]
-- [ ] CHK008. Fail: Is the size bound restricted to MCP in the requirements? The owner settled this, but the spec still says every result. [FR-037; C3]
-- [ ] CHK009. Fail: Are the bound, verdict and first-finding guarantees consistent when one indivisible part is too large? [FR-037, FR-039, FR-041; C1]
-- [ ] CHK010. Fail: Are the conditions for a valid payload slice and the meaning of joining pages defined without contradiction? [FR-037, FR-039; C2]
-- [ ] CHK011. Fail: Do retrieval requirements distinguish mid-session loss, no open project and unavailable disposable state? [FR-039, FR-040; C4, S4]
-- [ ] CHK012. Fail: Do the requirements cover the location of project, argument and host diagnostics? The agreed host case is missing. [FR-007, FR-036, FR-043; C3]
+- [x] CHK007. Pass: Do the requirements assign tool descriptors to each tool owner and the shared descriptor shape to spec 011? The Boundary, FR-019, FR-032 and FR-039 have this spec write both descriptors in spec 011's shape. [FR-019, FR-039; lead 001-Q2 / 008-Q1]
+- [x] CHK008. Pass: Is the size bound restricted to MCP in the requirements? [FR-037; owner 008-Q3]
+- [x] CHK009. Pass: Are the bound, verdict and first-finding guarantees consistent when one indivisible part is too large? Spec 011's fallback covers kept parts over the budget, FR-041 a first finding that doesn't fit, and FR-049 an item too large for any part. [FR-037, FR-041, FR-049]
+- [x] CHK010. Pass: Are the conditions for a valid payload slice and the meaning of joining pages defined without contradiction? [FR-037, the prefix rule; FR-039, the join rule; SC-012]
+- [x] CHK011. Pass: Do retrieval requirements distinguish mid-session loss, no open project and unavailable disposable state? [FR-040, FR-048]
+- [x] CHK012. Pass: Do the requirements cover the location of project, argument and host diagnostics? [FR-036, FR-043, FR-047]
 
-**Result: 6 pass, 6 fail.**
+**Result: 12 pass, 0 fail** (before analyze: 6 pass, 6 fail).

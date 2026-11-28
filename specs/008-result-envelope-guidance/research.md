@@ -128,6 +128,11 @@ Each entry says what this plan decides, why, and which alternatives it weighed. 
     project path, a 1-based `line` and a message that quotes the offending value. Its code is
     `record.unreadable`, the existing code (`packages/benchhand-core/src/benchhand_core/record/errors.py:45`).
   - A result that holds such a finding has status `error`.
+  - The quoted value is one line of at most 200 characters. A value whose key or text matches the sensitive
+    pattern, `SENSITIVE_PATTERN` in `conventions.py` (keys such as `password`, `secret`, `token`, `api_key` or
+    `credential`, and values shaped like a bearer token or a private key header), is replaced by
+    `<redacted>` before it reaches the finding. Neither the value nor PyYAML's raw message is logged (FR-035;
+    security review S2; spec 001 FR-064, which routes its read errors here).
 - **Rationale**: FR-035, IR-085 and RULE-08. Spec 001 FR-042 reports the engine's parse errors through the same
   function. The record service is the one YAML reader, so the change sits there.
 - **Oracle**:
@@ -153,8 +158,10 @@ Each entry says what this plan decides, why, and which alternatives it weighed. 
 
 - **Decision**:
   - A tool body builds the whole envelope with `build()` and doesn't cut it.
-  - `bound(envelope, context)` cuts it once. Spec 011's chain calls it on the outbound pass, after the
-    provenance, cache and audit steps have added their parts and before validation's outbound check.
+  - `bound(envelope, context, budget)` cuts it once. Spec 011's chain calls it on the MCP surface after the
+    outbound provenance step, and before the outbound audit, policy and validation steps and the commit (lead
+    008-Q2; spec 011 FR-063). The budget is the bound less the chain's reserve, which holds the findings those
+    later steps can add.
   - `bound` is a function of spec 008 that the chain calls. It isn't a seventh middleware step.
 - **Rationale**: the provenance stamp and the chain's own findings are added after the body returns. A result cut
   in the body could pass the bound once the stamp is on it. The stamp's input list grows with the record. Spec
@@ -176,13 +183,24 @@ Each entry says what this plan decides, why, and which alternatives it weighed. 
   - **A payload with no mark** that doesn't fit leaves the part shown whole and comes back whole in the first
     retrieved part. The bundled output schema keeps `payload` optional, which mismatch M8 confirms with spec
     011.
-  - **Kept parts that pass the bound on their own**: the result becomes status `error` with the finding
-    `envelope.bound_exceeded`, which names the part. This is a defect of the tool, and a test covers it.
+  - **Kept parts that pass the budget on their own**: `bound()` saves the whole and issues the handle, then
+    reports that the kept parts don't fit. Spec 011's chain sends its fallback, with the status, the verdict,
+    `truncated`, the handle, the stamp, the fields the status requires and one `chain.result.over_bound`
+    finding (its FR-063; lead, spec 011 plan A6). The status and verdict stay the original's. The earlier
+    `envelope.bound_exceeded` error is dropped, so one wire behaviour holds (task review T1).
+  - **The first finding doesn't fit** beside the kept parts: the part shown holds no findings, the guidance still
+    names the first finding, and the first retrieved part starts with it (FR-041).
+  - **An item that can't fit in an empty retrieved part**, whether a finding, a marked list item or an unmarked
+    payload: that part shows `envelope.part_unshowable` in its place, naming the item and its size, and the
+    next part goes on. Each part advances by at least one item, or is the last, so retrieval always ends
+    (FR-049). The command line prints the whole result, which is the recovery the finding names.
   - **Guidance**: a truncated result's guidance says how many findings it shows and how many errors it left out
     (FR-041).
-- **Rationale**: a prefix of a marked list validates against its contract when the list has no `minItems`. A
-  contract test refuses a mark on a list that has `minItems`, or on a property that isn't a list. So a cut
-  payload validates by construction, and spec 011's outbound check passes (FR-037, SC-013).
+- **Rationale**: a prefix of a marked list validates against the resolved contract when the list has no
+  `minItems`, `contains` or `minContains`, and sits under no conditional or combinator branch. After resolving
+  `$ref`s, a contract test refuses a mark that breaks one of those rules, and validates every prefix of a fixture
+  for each shipped mark. So a cut payload validates, and spec 011's outbound check passes (FR-037, SC-013;
+  critique C2).
 - **Oracle**:
   - `reference/skills/cad-record/tests/test_emit.py:97`: the short form names the verdict, the first blockers,
     a count of the rest and where the whole result is;
@@ -196,20 +214,38 @@ Each entry says what this plan decides, why, and which alternatives it weighed. 
 ## R12. The retrieve handle and the result store (question Q5)
 
 - **Decision**:
-  - `ResultStore` keeps each cut result in memory for the server session, keyed by the handle. A session is one
-    run of the server process, as spec 004 FR-001 uses for jobs, and its id comes from spec 011's call context.
-  - A handle is `<session token>-<result number>-<part number>`, the `RetrieveHandle` scalar. Each handle names
-    one part, so `result.retrieve` is idempotent.
+  - `ResultStore` keeps each cut result in memory for the server session, keyed by the handle, with the
+    project and the session of the call that made it. A session is one run of the server process, as spec 004
+    FR-001 uses for jobs. Spec 011's chain passes the project and the session from the call context (its
+    FR-069).
+  - A handle is 128 random bits as 32 lowercase hexadecimal characters, the `RetrieveHandle` scalar. It holds no
+    project path, session id or count, so no handle can be guessed from another (security review S1). Each
+    handle names one part, so `result.retrieve` is idempotent.
+  - Limits (FR-048; security review S4): one result at most `STORE_RESULT_MAX_BYTES`, 16 MiB; one session at
+    most `STORE_SESSION_MAX_BYTES`, 64 MiB, and `STORE_SESSION_MAX_RESULTS`, 256 results (estimates, measured in
+    the phase doc). A new result that would pass a session limit drops the oldest saved results first. A save is
+    whole or nothing: a result over the one-result limit, or a failed save, keeps nothing.
   - When a project is open, the store also writes one row per cut result to a `result_handles` table in
-    `.benchhand/state.sqlite`: the session token, the result number, the original tool and its arguments. Spec
-    003 FR-043 lets a later table land with the capability that fills it. Losing the table only weakens a
-    refusal, so the table holds nothing that matters (spec 003 FR-040).
+    `.benchhand/state.sqlite`: the project id, the session token, the handle, the original tool, the allowed
+    arguments and the time. The arguments are kept only for a `read` tool whose arguments hold no value that
+    matches FR-035's sensitive pattern (security review S2). Rows older than 14 days, or past the newest 1,000,
+    are removed at each write. The database and its `-wal` and `-shm` files are private to the user, through
+    spec 003's state database. Spec 003 FR-043 lets a later table land with the capability that fills it, and
+    losing the table only weakens a refusal (spec 003 FR-040).
   - Refusals:
-    - a handle of an ended session is refused with the code `envelope.handle_expired`. Its next action runs the
-      original call with its arguments, read from the row. With no row, the next action is `flow.guide`;
-    - a handle that names no saved result in this session is refused with the code `envelope.handle_unknown`,
-      and the next action `flow.guide`.
-  - A client that disconnects and reconnects to the same server process keeps its handles.
+    - a handle of an ended session, or of a result dropped at the limits, is refused with
+      `envelope.handle_expired`. Its next action runs the original call with its arguments only when the row
+      names the current project, the tool is still registered for the surface with access `read`, and the
+      arguments validate against its current input contract. Otherwise the next action is `flow.guide`, and the
+      reason names the tool (security review S5). With no row, the next action is `flow.guide` (critique C4);
+    - a handle that names no saved result, or one from another project, is refused with
+      `envelope.handle_unknown` and the next action `flow.guide`, with no replay data;
+    - a handle of a result that wasn't kept is refused with `envelope.handle_not_saved`. Its reason says the
+      command line prints the result whole.
+  - A client that disconnects and reconnects to the same server process keeps its handles. Benchhand serves one
+    person (owner, 003-Q1), so the session is the caller: another session in the same project reads an ended
+    session's handle and gets the expired refusal, with the re-run call when the checks pass.
+  - The retrieve call never runs the original call. It only suggests it.
 - **Rationale**: FR-039 and FR-040. Memory is enough while the server runs. The re-run call after the session
   ends needs the original arguments, which memory doesn't keep. Spec 004 keeps a job's arguments in its
   journal to build its re-run call (its FR-012).
@@ -228,7 +264,10 @@ Each entry says what this plan decides, why, and which alternatives it weighed. 
   - Its next actions list the retrieve call for the next part first, if there is one, then the whole result's
     next actions.
 - **Joining**: the findings shown, followed by each part's findings, equal the whole result's findings. Each
-  marked payload list joins the same way, and the unmarked payload fields equal the whole's (SC-012).
+  marked payload list joins the same way, and each unmarked payload field is taken from the first envelope that
+  holds it (SC-012). The whole result's outcome is `whole_status` and `whole_verdict`, never the retrieve
+  envelope's own `ok`, so a cut `refused` or `error` result reads back as that status (critique C2). The
+  retrieve envelope's own next actions aren't part of the whole.
 - **Rationale**: FR-039 and FR-041. Status and verdict come from the whole result and never change. A retrieved
   part carries them in its payload, so FR-034 still holds for the retrieve call.
 - **Alternatives**: returning each part with the original status and verdict. A read tool's result would then
@@ -236,7 +275,7 @@ Each entry says what this plan decides, why, and which alternatives it weighed. 
 
 ## R14. Who owns the `flow.guide` contracts (question Q1)
 
-- **Decision, pending Q1**: spec 008 owns `flow.guide`'s request and payload contracts and writes its descriptor
+- **Decision** (lead 001-Q2 / 008-Q1): spec 008 owns `flow.guide`'s request and payload contracts and writes its descriptor
   `const`, with the values in spec 001's FR-052 except the description (mismatch M1).
 - **Rationale**:
   - spec 008 FR-014 to FR-016 and FR-020 say what the guide returns and refuses, and spec 001 lists "the guide
@@ -252,7 +291,7 @@ Each entry says what this plan decides, why, and which alternatives it weighed. 
   - The next action isn't copied into the payload. It is the first entry of the envelope's `next_actions`.
   - The open gates and the next actions come from spec 001's engine: one call that gives the stage, the open
     gates with what each needs, and the next actions. It is the same call that a transition result uses (FR-017).
-    `open_gates` reuses the gate entry model of spec 001's transition payload (its FR-053), not a copy.
+    `open_gates` reuses spec 001's `GateState` from its transition payload (its FR-053), not a copy.
   - The stage goal is the first paragraph of the stage's lead fragment, and a guide test checks that it exists.
     `flow.yaml` has no goal field (`contracts/flow/flow.tsp:62`).
   - The steps are the Markdown section that the fragment's anchor names, or the whole file without an anchor.
@@ -268,12 +307,20 @@ Each entry says what this plan decides, why, and which alternatives it weighed. 
     - a fragment lists a tool that the rule list can select.
   - With no open project, the service renders `guides/open-project.md`, whose next action is the project-open
     call (FR-020).
-  - A unit narrows the result (FR-016):
+  - The open gates come from spec 001's gate-state reader, which ignores pending decisions and applies pending
+    VOIDs (001 FR-017, FR-061). `open_gates` references 001's `GateState`.
+  - A unit narrows the result (FR-016; critique C5):
     - findings, to those whose subject is the unit;
-    - next actions, to those with an argument value equal to the unit;
-    - open gates, to those whose approval items name the unit.
+    - next actions and open gates, to those that the engine's state says concern the unit. An argument value
+      that equals the unit doesn't count;
+    - with nothing that concerns the unit, the guide says so and lists no other item's next action.
 
-    The record service says whether the unit exists.
+    The record service says whether the unit exists, and a unit that names two items is refused with
+    `guide.unit_ambiguous`.
+  - Fragments and `tools.md` are opened only inside the shipped guide folder, after resolving symbolic links,
+    with the file and the heading resolved separately (FR-050; security review S3).
+  - The service reports each package file it reads, the shipped flow, the fragment and `tools.md`, to spec 011's
+    input reporting under the root `package` (FR-052; critique C7).
 - **Rationale**: FR-014 to FR-018. One source for each part.
 - **Alternatives**: a `goal` field in `flow.yaml`. That changes spec 001's contract for a sentence of prose.
 
@@ -310,7 +357,7 @@ Each entry says what this plan decides, why, and which alternatives it weighed. 
 
 ## R18. The bound on the command line (question Q3)
 
-- **Decision, pending Q3**: the cut applies only when the call's surface is `mcp`. `debug call` and the CLI's
+- **Decision** (owner 008-Q3): the cut applies only when the call's surface is `mcp`. `debug call` and the CLI's
   `--json` print the whole envelope.
 - **Rationale**: a CLI command ends its process, and with it the session, so a handle it prints could never be
   fetched. The bound exists for hosts' output limits, which a terminal doesn't have. Spec 011's call context

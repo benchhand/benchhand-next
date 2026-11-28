@@ -56,5 +56,8 @@ SPDX-License-Identifier: MPL-2.0
   - the meaning of `unit`.
 
   The checklist ran again after the answers were applied, and every item still passes.
+- Re-marked at analyze, 2026-11-28: all 16 items pass. The analyze FRs (FR-047 to FR-052) and the edited FRs
+  name behaviour, not modules. The few constants they cite, such as `FALLBACK_REASON_BYTES`, are spec 011's
+  wire limits, named so the two specs agree.
 - Scope: the intro's Boundary list and the Assumptions section name the specs this one depends on and what is
   out of scope.

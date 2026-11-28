@@ -5,541 +5,763 @@
       "type": "task",
       "priority": 1,
       "title": "Contract: common/finding 1.1.0 (ProjectPath, FindingArgument, line, column, host_path)",
-      "description": "B1, the first deliverable: spec 011's validation step (bhn-prte), its provenance contract (bhn-6kr3) and its path swap (bhn-8uoz) block on it (plan.md, Contracts, B1; research R3, R4; data-model.md, Finding).\n\nChange `contracts/common/finding.tsp` (namespace `Common.Finding`) from 1.0.0 to 1.1.0, a minor bump:\n- new scalar `ProjectPath` holding today's `Finding.path` rule (data-model.md, `ProjectPath`); `Finding.path` becomes an optional `ProjectPath` (FR-044);\n- new model `FindingArgument` with `pointer` and `schema_path` (data-model.md, `FindingArgument.pointer`, `FindingArgument.schema_path`); `Finding.argument` optional (FR-043);\n- `Finding.line`, an optional 1-based integer that needs `path` (data-model.md, `Finding.line`; FR-007), and `Finding.pointer` needing `path`;\n- per the lead decision 010-Q3 / 009-M1 / 002-M6 (cross-spec ledger): a finding may carry neither `path` nor `argument` when it names its `subject`; optional `host_path`, shown with `~`, for a file outside the project; optional 1-based `column` that needs `line`. `path` and `argument` stay mutually exclusive.\n\nAdd the migration note to `docs/contract/versioning.md` (FR-001: no producer change; consumers accept a finding without `path`). Regenerate with `just contracts`.\n\nTests (contract kind, new `tests/test_finding_contract.py`, quickstart.md scenario 1).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`just contracts` compiles and `just contracts-drift` is clean; `common/finding.schema.json` has `x-version` 1.1.0, a `ProjectPath` definition and `path` as a `$ref` to it; `tests/test_finding_contract.py` passes: an argument finding with `pointer` and `schema_path` and no `path` validates; a finding with both `path` and `argument` fails; a finding with neither but with `subject` validates, and with neither and no `subject` fails; a `host_path` finding with `subject` validates; `line: 0`, `line` without `path`, and `column` without `line` each fail; both 1.0.0 examples still validate; `docs/contract/versioning.md` has the 1.1.0 migration note.",
       "parent_id": "bhn-mol-w7gg",
       "spec_id": "008-result-envelope-guidance",
       "labels": [
-        "spec-008",
         "b1",
         "contract",
         "first-deliverable",
-        "needs-analyze"
+        "spec-008"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "phase-2",
+        "execution_agent_type": "worker",
         "execution_reasoning_effort": "high"
       },
-      "notes": "needs-analyze: written against the reviewer's proposed fix (cross-spec ledger lead decision 010-Q3/009-M1/002-M6 and checklist CHK012: subject-only findings, host_path, column; spec FR-043 and the Edge Cases still say exactly one of path and argument); analyze applies the spec change first."
+      "description": "B1, the first deliverable: spec 011's validation step (bhn-prte), its provenance contract (bhn-6kr3) and its path swap (bhn-8uoz) block on it (plan.md, Contracts, B1; research R3, R4; data-model.md, Finding).\n\nChange `contracts/common/finding.tsp` (namespace `Common.Finding`) from 1.0.0 to 1.1.0, a minor bump:\n- new scalar `ProjectPath` holding today's `Finding.path` rule (data-model.md, `ProjectPath`); `Finding.path` becomes an optional `ProjectPath` (FR-044);\n- new model `FindingArgument` with `pointer` and `schema_path` (data-model.md, `FindingArgument.pointer`, `FindingArgument.schema_path`); `Finding.argument` optional (FR-043);\n- `Finding.line`, an optional 1-based integer that needs `path` (data-model.md, `Finding.line`; FR-007), and `Finding.pointer` needing `path`;\n- per the lead decision 010-Q3 / 009-M1 / 002-M6 (cross-spec ledger): a finding may carry neither `path` nor `argument` when it names its `subject`; optional `host_path`, shown with `~`, for a file outside the project; optional 1-based `column` that needs `line`. `path` and `argument` stay mutually exclusive.\n\nAdd the migration note to `docs/contract/versioning.md` (FR-001: no producer change; consumers accept a finding without `path`). Regenerate with `just contracts`.\n\nTests (contract kind, new `tests/test_finding_contract.py`, quickstart.md scenario 1).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`just contracts` compiles and `just contracts-drift` is clean; `common/finding.schema.json` has `x-version` 1.1.0, a `ProjectPath` definition and `path` as a `$ref` to it; `tests/test_finding_contract.py` passes: an argument finding with `pointer` and `schema_path` and no `path` validates; a finding with both `path` and `argument` fails; a finding with neither but with `subject` validates, and with neither and no `subject` fails; a `host_path` finding with `subject` validates; `line: 0`, `line` without `path`, and `column` without `line` each fail; both 1.0.0 examples still validate; `docs/contract/versioning.md` has the 1.1.0 migration note.",
+      "notes": "needs-analyze: written against the reviewer's proposed fix (cross-spec ledger lead decision 010-Q3/009-M1/002-M6 and checklist CHK012: subject-only findings, host_path, column; spec FR-043 and the Edge Cases still say exactly one of path and argument); analyze applies the spec change first.\n\nAnalyze 2026-11-28: spec FR-043 and FR-047 now state the subject-only finding, `host_path` and `column` (lead 010-Q3 / 009-M1 / 002-M6); the needs-analyze mark is cleared."
     },
     {
       "key": "T002",
       "type": "task",
       "priority": 2,
       "title": "record.finding helpers take line and column, and a warning helper",
-      "description": "B1 (plan.md, What each block holds). In `packages/benchhand-core/src/benchhand_core/record/finding.py`, `error()` and `info()` accept optional `line` and `column` (data-model.md, `Finding.line`), and a `warning()` helper is added. Ledger 006-M3: 005 B4 and 006 B4 also need `warning()`; whichever lands first adds it, so reuse it if it is on main. Add a helper that builds an argument finding from a `FindingArgument` (FR-043). Callers that pass `path` keep working.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "Unit tests under `packages/benchhand-core/tests/record/` pass: each helper's output validates against `common/finding` 1.1.0; `line` and `column` appear only when given; `warning()` gives severity `warning`; the argument helper gives a finding with `argument` and no `path`; existing record tests pass unchanged.",
       "parent_id": "bhn-mol-w7gg",
       "spec_id": "008-result-envelope-guidance",
       "labels": [
-        "spec-008",
-        "b1"
+        "b1",
+        "spec-008"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
-        "phase": "phase-2"
-      }
+        "phase": "phase-2",
+        "execution_agent_type": "worker"
+      },
+      "description": "B1 (plan.md, What each block holds). In `packages/benchhand-core/src/benchhand_core/record/finding.py`, `error()` and `info()` accept optional `line` and `column` (data-model.md, `Finding.line`), and a `warning()` helper is added. Ledger 006-M3: 005 B4 and 006 B4 also need `warning()`; whichever lands first adds it, so reuse it if it is on main. Add a helper that builds an argument finding from a `FindingArgument` (FR-043). Callers that pass `path` keep working.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "Unit tests under `packages/benchhand-core/tests/record/` pass: each helper's output validates against `common/finding` 1.1.0; `line` and `column` appear only when given; `warning()` gives severity `warning`; the argument helper gives a finding with `argument` and no `path`; existing record tests pass unchanged."
     },
     {
       "key": "T003",
       "type": "task",
       "priority": 1,
       "title": "Contract: envelope/envelope 0.2.0 (warm, warm_reason, not_assessed)",
-      "description": "B2 contract (plan.md, Contracts; data-model.md, Result envelope). Change `contracts/envelope/envelope.tsp` from 0.1.0 to 0.2.0, breaking while provisional: required `Envelope.warm`, optional `Envelope.warm_reason` that is required when `warm` is false (data-model.md, `Envelope.warm`, `Envelope.warm_reason`; FR-002, FR-003), and the verdict gains `not_assessed` (data-model.md, `Envelope.verdict`; FR-004). Update every envelope example to carry `warm`. Add the migration note to `docs/contract/versioning.md`, and describe `warm` and `not_assessed` in `docs/contract/envelope.md`. Regenerate.\n\nRelated: bead bhn-6t0 (resident kernels) fills real `warm` values in Phase 4; this task lands only the field.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`just contracts` compiles and `just contracts-drift` is clean; `tests/test_envelope_contract.py` passes with new cases: an envelope without `warm` fails, `warm: false` without `warm_reason` fails, `warm: true` with reason \"no provider ran\" validates, verdict `not_assessed` on `ok` validates and on any other status fails (SC-003); `docs/contract/versioning.md` has the 0.2.0 note; `docs/contract/envelope.md` describes `warm` and `not_assessed`.",
       "parent_id": "bhn-mol-w7gg",
       "spec_id": "008-result-envelope-guidance",
       "labels": [
-        "spec-008",
         "b2",
-        "contract"
+        "contract",
+        "spec-008"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "phase-2",
+        "external_dependency": "bead bhn-6t0 (resident kernels, Phase 4): fills real warm values (008 FR-002, FR-003); spec 16 bead bhn-e8i (AP-9): renames the envelope example that names flow.record_provisional",
+        "execution_agent_type": "worker",
         "execution_reasoning_effort": "high"
-      }
+      },
+      "description": "B2 contract (plan.md, Contracts; data-model.md, Result envelope). Change `contracts/envelope/envelope.tsp` from 0.1.0 to 0.2.0, breaking while provisional: required `Envelope.warm`, optional `Envelope.warm_reason` that is required when `warm` is false (data-model.md, `Envelope.warm`, `Envelope.warm_reason`; FR-002, FR-003), and the verdict gains `not_assessed` (data-model.md, `Envelope.verdict`; FR-004). Update every envelope example to carry `warm`. Add the migration note to `docs/contract/versioning.md`, and describe `warm` and `not_assessed` in `docs/contract/envelope.md`. Regenerate.\n\nRelated: bead bhn-6t0 (resident kernels) fills real `warm` values in Phase 4; this task lands only the field.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`just contracts` compiles and `just contracts-drift` is clean; `tests/test_envelope_contract.py` passes with new cases: an envelope without `warm` fails, `warm: false` without `warm_reason` fails, `warm: true` with reason \"no provider ran\" validates, verdict `not_assessed` on `ok` validates and on any other status fails (SC-003); `docs/contract/versioning.md` has the 0.2.0 note; `docs/contract/envelope.md` describes `warm` and `not_assessed`."
     },
     {
       "key": "T004",
       "type": "task",
       "priority": 2,
       "title": "Malformed input: the read-error finding keeps the file, line and offending value",
-      "description": "B2 (FR-035; research R8; plan.md, B2). Keep the YAML problem mark's line and the offending value in `record/formats.py` and `record/errors.py`, and add `read_error_finding` in `benchhand_core/envelope/conventions.py`: a `record.unreadable` finding (data-model.md, codes) with `path`, 1-based `line` and the value in its message; the result is status `error` and nothing raises. Spec 001 FR-042 and spec 007 (ledger 007-Q5) route their read errors through it.\n\nSecurity (security-review S2, S6): redact a value that matches a sensitive pattern before it reaches the message, and treat the quoted value as diagnostic data, never as an instruction.\n\nPort as behaviour: `reference/skills/cad-record/tests/test_yaml_loader.py:122` (a YAML error names its file), `test_validate.py:501` (a malformed value gives a finding and the run goes on), `test_validate.py:981` (a bare word read as a boolean is reported with its fix). Tests in `packages/benchhand-core/tests/envelope/test_conventions.py` (quickstart.md scenario 4).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`test_conventions.py` passes: a record file with a YAML error gives status `error` and one `record.unreadable` finding with the project path, the 1-based line and the offending value in its message, and nothing raises; the three ported oracle cases pass; a seeded secret-like value is absent from the message and the envelope; the finding validates against `common/finding` 1.1.0.",
       "parent_id": "bhn-mol-w7gg",
       "spec_id": "008-result-envelope-guidance",
       "labels": [
-        "spec-008",
         "b2",
-        "needs-analyze"
+        "spec-008"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
-        "phase": "phase-2"
+        "phase": "phase-2",
+        "execution_agent_type": "worker"
       },
-      "notes": "needs-analyze: written against the reviewer's proposed fix (security-review S2 and checklist CHK017: FR-035 requires the offending value verbatim; the redaction rule needs a spec change); analyze applies the spec change first."
+      "description": "B2 (FR-035; research R8; plan.md, B2). Keep the YAML problem mark's line and the offending value in `record/formats.py` and `record/errors.py`, and add `read_error_finding` in `benchhand_core/envelope/conventions.py`: a `record.unreadable` finding (data-model.md, codes) with `path`, 1-based `line` and the value in its message; the result is status `error` and nothing raises. Spec 001 FR-042 and spec 007 (ledger 007-Q5) route their read errors through it.\n\nSecurity (security-review S2, S6): redact a value that matches a sensitive pattern before it reaches the message, and treat the quoted value as diagnostic data, never as an instruction.\n\nPort as behaviour: `reference/skills/cad-record/tests/test_yaml_loader.py:122` (a YAML error names its file), `test_validate.py:501` (a malformed value gives a finding and the run goes on), `test_validate.py:981` (a bare word read as a boolean is reported with its fix). Tests in `packages/benchhand-core/tests/envelope/test_conventions.py` (quickstart.md scenario 4).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`test_conventions.py` passes: `test_yaml_error_finding` (a record file with a YAML error gives status `error` and one `record.unreadable` finding with the project path, the 1-based line and the offending value quoted in one line of at most 200 characters, and nothing raises); the three ported oracle cases; `test_sensitive_value_redacted` (a seeded value under a `password` key and a bearer-token-shaped value each show `<redacted>`, and neither appears in the finding, the envelope or the captured logs); `test_no_raw_parser_text_logged` (caplog holds no source line, offending value or PyYAML message); the finding validates against `common/finding` 1.1.0.",
+      "notes": "needs-analyze: written against the reviewer's proposed fix (security-review S2 and checklist CHK017: FR-035 requires the offending value verbatim; the redaction rule needs a spec change); analyze applies the spec change first.\n\nAnalyze 2026-11-28: spec FR-035 now states the 200-character quote, the sensitive-pattern redaction and the no-log rule (security review S2, task review T5); spec 001's bhn-8y9r and bhn-zmw6 test the same finding."
     },
     {
       "key": "T005",
       "type": "task",
       "priority": 3,
       "title": "Swap: the job follow-up argument name for spec 004's jobs input contracts",
-      "description": "B2 swap (plan.md, M11; FR-006). The builder fills the job id into the `jobs.status` or `jobs.result` next action. Until spec 004's input contracts for those tools land, the builder (bhn-9l9) uses one constant for the argument name, marked `STUB(<this bead's id>)`. Replace it with the field name from spec 004's generated input model.\n\nProducer: spec 004 (bhn-xh0h), its `jobs.status` and `jobs.result` input contracts. Related, not blocked on it.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "The pending result's follow-up call takes its argument name from spec 004's generated input model; the FR-006 builder test validates the next action's arguments against `jobs.status`'s input contract; `git grep 'STUB(<this bead id>)'` returns nothing.",
       "parent_id": "bhn-mol-w7gg",
       "spec_id": "008-result-envelope-guidance",
       "labels": [
-        "spec-008",
         "b2",
+        "spec-008",
         "stub"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "phase-2",
-        "external_dependency": "spec 004 (bhn-xh0h): jobs.status and jobs.result input contracts name the job id field (008 plan M11)"
-      }
+        "external_dependency": "spec 004 (bhn-1i5p): jobs/tools contract with the jobs.status and jobs.result input models (008 plan M11)",
+        "execution_agent_type": "worker"
+      },
+      "description": "B2 swap (plan.md, M11; FR-006). The builder fills the job id into the `jobs.status` or `jobs.result` next action. Until spec 004's input contracts for those tools land, the builder (bhn-9l9) uses one constant for the argument name, marked `STUB(<this bead's id>)`. Replace it with the field name from spec 004's generated input model.\n\nProducer: spec 004 (bhn-xh0h), its `jobs.status` and `jobs.result` input contracts. Related, not blocked on it.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "The pending result's follow-up call takes its argument name from spec 004's generated input model; the FR-006 builder test validates the next action's arguments against `jobs.status`'s input contract; `git grep 'STUB(<this bead id>)'` returns nothing."
     },
     {
       "key": "T006",
       "type": "task",
       "priority": 3,
       "title": "Swap: ProviderUse from spec 010's host report",
-      "description": "B2 swap (plan.md, B2 and M10; research R7). The builder's `warm` comes from `ProviderUse` inputs (data-model.md, in-process `ProviderUse`). Until spec 010's host report says per provider whether it started for this call, tools pass no provider uses, marked `STUB(<this bead's id>)` at the call context. Fill `ProviderUse` from the host report instead.\n\nProducer: spec 010 (bhn-cy83), the host's per-call provider report (ledger 008-M10, done e064cf9e in 010's spec). Related, not blocked on it.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "A provider call that started cold gives `warm: false` with a reason naming that provider, and a warm one gives `warm: true`, both driven by spec 010's host report in a test with a synthetic provider; `git grep 'STUB(<this bead id>)'` returns nothing.",
       "parent_id": "bhn-mol-w7gg",
       "spec_id": "008-result-envelope-guidance",
       "labels": [
-        "spec-008",
         "b2",
+        "spec-008",
         "stub"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
-        "phase": "phase-3",
-        "external_dependency": "spec 010 (bhn-cy83): host report says per provider whether it started for the call (008 plan M10)"
-      }
+        "phase": "phase-4",
+        "external_dependency": "spec 010 (bhn-funs): the ProviderUse report, whether each provider started for the call (008 plan M10)",
+        "execution_agent_type": "worker"
+      },
+      "description": "B2 swap (plan.md, B2 and M10; research R7). The builder's `warm` comes from `ProviderUse` inputs (data-model.md, in-process `ProviderUse`). Until spec 010's host report says per provider whether it started for this call, tools pass no provider uses, marked `STUB(<this bead's id>)` at the call context. Fill `ProviderUse` from the host report instead.\n\nProducer: spec 010 (bhn-cy83), the host's per-call provider report (ledger 008-M10, done e064cf9e in 010's spec). Related, not blocked on it.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "A provider call that started cold gives `warm: false` with a reason naming that provider, and a warm one gives `warm: true`, both driven by spec 010's host report in a test with a synthetic provider; `git grep 'STUB(<this bead id>)'` returns nothing.",
+      "notes": "Analyze 2026-11-28: the producer, 010's bhn-funs, is Phase 4, so this swap is Phase 4 and waits on the Phase 4 gate (task review T8)."
     },
     {
       "key": "T007",
       "type": "task",
       "priority": 2,
       "title": "Chain integration: guidance and order follow the final findings",
-      "description": "B2 with spec 011 (critique C6). The builder writes guidance before middleware can add findings. Expose one function in `benchhand_core.envelope` that re-derives the order and the first-finding guidance from an envelope's final findings, so spec 011's chain calls it after its steps add findings (with bhn-lplr's order swap). Add a test through spec 011's `Chain.call`: a middleware-only refusal (an invalid argument) and a middleware-added first finding each end with that finding first and named in the guidance.\n\nProducer: spec 011's chain core (bhn-wksz) and the order swap (bhn-lplr). Related, not blocked on them. Don't start before bhn-wksz is closed; check with `bd show`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "A test through spec 011's real `Chain.call` passes: a validation refusal's first finding is the argument finding and the guidance names its pointer; a finding added by a middleware step ahead of the body's findings is ordered by FR-008 and named in the guidance; the envelope validates.",
       "parent_id": "bhn-mol-w7gg",
       "spec_id": "008-result-envelope-guidance",
       "labels": [
-        "spec-008",
         "b2",
-        "needs-analyze"
+        "spec-008"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "phase-2",
-        "external_dependency": "spec 011 (bhn-pbxi): chain core bhn-wksz and the order swap bhn-lplr"
+        "external_dependency": "spec 011 (bhn-pbxi): chain core bhn-wksz and the order swap bhn-lplr",
+        "execution_agent_type": "worker"
       },
-      "notes": "needs-analyze: written against the reviewer's proposed fix (critique C6 and checklist CHK030: how final findings determine guidance, agreed between 008 B2 and 011); analyze applies the spec change first."
+      "description": "B2 with spec 011 (FR-036; critique C6). `bound()` re-derives the order and the first-finding guidance from the findings present when it runs, so a finding that spec 011's steps add before the cut (validation's inbound refusal, provenance's warning) is ordered by FR-008 and named in the guidance. Expose `refresh_guidance(envelope)` in `benchhand_core.envelope`, which `bound()` calls and spec 011's chain calls on surfaces that don't cut. Findings that the outbound audit, policy and validation steps add after the cut are spec 011's to place (needs-011, analyze).\n\nProducers: spec 011's chain core (bhn-wksz) and the order swap (bhn-lplr). Related, not blocked on them. Don't start before bhn-wksz is closed; check with `bd show`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`packages/benchhand-core/tests/api/test_chain_guidance.py` passes through spec 011's real `Chain.call`: `test_validation_refusal_first` (an invalid argument gives the argument finding first and the guidance names its pointer); `test_step_added_finding_ordered` (a finding a step adds ahead of the body's is ordered by FR-008 and named in the guidance); `test_cli_surface_refreshed` (the same on the `cli` surface, where nothing is cut); each envelope validates.",
+      "notes": "needs-analyze: written against the reviewer's proposed fix (critique C6 and checklist CHK030: how final findings determine guidance, agreed between 008 B2 and 011); analyze applies the spec change first.\n\nAnalyze 2026-11-28: spec FR-036 now states that order and guidance follow the findings present at the cut (critique C6, checklist CHK030)."
     },
     {
       "key": "T008",
       "type": "task",
       "priority": 1,
       "title": "Contract: envelope/envelope 0.3.0 (provenance part and ToolName reference)",
-      "description": "B3 (plan.md, Contracts; FR-045, FR-046; data-model.md, `Envelope.provenance`, `Envelope.next_actions`). Change `contracts/envelope/envelope.tsp` from 0.2.0 to 0.3.0, minor: optional `provenance` of type `Tool.Provenance.ProvenanceStamp`, and `EnvelopeNextAction.tool` references `Tool.Descriptor.ToolName` instead of its own pattern. Remove spec 011's temporary test that holds the two name patterns equal (in `tests/test_tool_contracts.py`), since the reference replaces it. Versioning note; regenerate.\n\nCritique C3: spec 011 delivers its stamp contract (bhn-6kr3) before this envelope hook, and its provenance step (bhn-r4e5) blocks on this task. Producers: spec 011 B1 `ToolName` (bhn-py0d) and B3 `ProvenanceStamp` (bhn-6kr3). Related, not blocked on them. Don't start before both are closed; check with `bd show`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`just contracts` compiles and `just contracts-drift` is clean; the envelope has `x-version` 0.3.0; `EnvelopeNextAction.tool` is a `$ref` to `Tool.Descriptor.ToolName`; `tests/test_envelope_contract.py -k \"provenance or tool_name\"` passes: an envelope with a valid stamp validates, one with an invalid stamp fails, and a next action with a name outside the `ToolName` pattern fails (SC-014); the pattern-equality test is gone; `docs/contract/versioning.md` has the 0.3.0 note.",
       "parent_id": "bhn-mol-w7gg",
       "spec_id": "008-result-envelope-guidance",
       "labels": [
-        "spec-008",
         "b3",
-        "contract"
+        "contract",
+        "spec-008"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "phase-2",
-        "execution_reasoning_effort": "high",
-        "external_dependency": "spec 011 (bhn-pbxi): B1 ToolName (bhn-py0d) and B3 ProvenanceStamp contract (bhn-6kr3)"
-      }
+        "external_dependency": "spec 011 (bhn-pbxi): B1 ToolName (bhn-py0d) and B3 ProvenanceStamp contract (bhn-6kr3)",
+        "execution_agent_type": "worker",
+        "execution_reasoning_effort": "high"
+      },
+      "description": "B3 (plan.md, Contracts; FR-045, FR-046; data-model.md, `Envelope.provenance`, `Envelope.next_actions`). Change `contracts/envelope/envelope.tsp` from 0.2.0 to 0.3.0, minor: optional `provenance` of type `Tool.Provenance.ProvenanceStamp`, and `EnvelopeNextAction.tool` references `Tool.Descriptor.ToolName` instead of its own pattern. Remove spec 011's temporary test that holds the two name patterns equal (in `tests/test_tool_contracts.py`), since the reference replaces it. Versioning note; regenerate.\n\nCritique C3: spec 011 delivers its stamp contract (bhn-6kr3) before this envelope hook, and its provenance step (bhn-r4e5) blocks on this task. Producers: spec 011 B1 `ToolName` (bhn-py0d) and B3 `ProvenanceStamp` (bhn-6kr3). Related, not blocked on them. Don't start before both are closed; check with `bd show`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`just contracts` compiles and `just contracts-drift` is clean; the envelope has `x-version` 0.3.0; `EnvelopeNextAction.tool` is a `$ref` to `Tool.Descriptor.ToolName`; `tests/test_envelope_contract.py -k \"provenance or tool_name\"` passes: an envelope with a valid stamp validates, one with an invalid stamp fails, and a next action with a name outside the `ToolName` pattern fails (SC-014); the pattern-equality test is gone; `docs/contract/versioning.md` has the 0.3.0 note."
     },
     {
       "key": "T009",
       "type": "task",
       "priority": 2,
-      "title": "Guide content: the 13 stage guides with their content tests",
-      "description": "B4 (FR-021 to FR-027; research R16; plan.md, B4). Write one Markdown guide per stage of the prototype flow (`tests/fixtures/flow/prototype-412b5d9/flow.yaml:17` to `:57`) under the shipped flow's `guides/` folder (spec 001's plan: `packages/benchhand-core/src/benchhand_core/flow/data/guides/`), cut from the prototype's `skills/*/SKILL.md` and `skills/cad-flow/references/flow.md` at `release.toml` `reference_commit`, with a heading per role anchor the flow names. Each lead fragment opens with the stage goal. Register changes: no start question offers calibration or a test print to pass a gate (IR-171, RULE-03, FR-024); the intent guide asks the two IR-175 questions and records both answers as requirements (FR-025); the guides state that each variant or size class is its own project and configurations are only for operating envelopes (RULE-06, FR-026). Every embedded example is a fenced block tagged with its contract `$id` (FR-023). Examples use lamp-arm part numbers only (constitution X).\n\nTests in `packages/benchhand-core/tests/guide/test_guide_content.py`, run against the fixture flow until the swap (marked `STUB(<id of the 'Swap: the guide tests read spec 001's shipped flow' bead>)`): resolution and anchors, the goal paragraph, example validation, IR-171, IR-175, RULE-06, and the nine start questions ported from `reference/skills/cad-flow/tests/test_flow_profile.py:78`, with line 45's question changed by IR-171.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`test_guide_content.py` passes: every one of the 13 stages resolves for the lead and every role the flow names, and every anchor exists (FR-021, SC-005 content part); each lead fragment opens with a goal paragraph; every fenced example validates against its `$id` (SC-009); no start question offers calibration or a test print; the intent guide holds both IR-175 questions; the RULE-06 statement is present; the nine start questions match the oracle except IR-171's change; `slopvac` on the guides exits 0 (FR-027); a fragment naming a missing anchor makes the test fail.",
+      "title": "Guide content: ground, intent, specify and concept guides, with the content tests",
       "parent_id": "bhn-mol-w7gg",
       "spec_id": "008-result-envelope-guidance",
       "labels": [
-        "spec-008",
-        "b4"
+        "b4",
+        "spec-008"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "phase-2",
+        "execution_agent_type": "worker",
         "execution_reasoning_effort": "high"
-      }
+      },
+      "description": "B4, the first review unit (FR-021 to FR-027; research R16; plan.md, B4). Write the guides for `ground`, `intent`, `specify` and `concept` under the shipped flow's `guides/` folder (spec 001's plan: `packages/benchhand-core/src/benchhand_core/flow/data/guides/`), cut from the prototype's `skills/*/SKILL.md` and `skills/cad-flow/references/flow.md` at `release.toml` `reference_commit`, with a heading per role anchor the flow names. Each lead fragment opens with the stage goal. Register changes: no start question offers calibration or a test print to pass a gate (IR-171, RULE-03, FR-024); the intent guide asks the two IR-175 questions and records both answers as requirements, with an embedded example that holds both (FR-025); the guides state that each variant or size class is its own project and configurations are only for operating envelopes (RULE-06, FR-026). Every embedded example is a fenced block tagged with its contract `$id` (FR-023). Examples use lamp-arm part numbers only (constitution X). The other nine stages follow in two more review units (task review T12).\n\nTests in `packages/benchhand-core/tests/guide/test_guide_content.py`, run against the fixture flow until the swap (marked `STUB(<id of the 'Swap: the guide tests read spec 001's shipped flow' bead>)`). The resolution and example tests are parametrised over every stage, so the later units only add files.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`test_guide_content.py` passes for the four stages: `test_fragments_resolve` (each resolves for the lead and every role the flow names, and every anchor exists, FR-021); `test_goal_paragraph`; `test_examples_validate` (every fenced example validates against its `$id`, SC-009); `test_no_gate_shortcut` (no start question offers calibration or a test print); `test_intent_questions` (both IR-175 questions are asked); `test_intent_answers_recorded` (the intent guide's `requirements` example holds both answers as requirements and validates, FR-025); `test_rule06_statement`; `test_start_questions_match_oracle` (the nine start questions match `reference/skills/cad-flow/tests/test_flow_profile.py:78` except IR-171's change); `test_missing_anchor_fails`; `slopvac lint` on the four guides exits 0 (FR-027)."
     },
     {
       "key": "T010",
       "type": "task",
       "priority": 2,
       "title": "Guide content: tools.md notes and open-project.md",
-      "description": "B4 (FR-020, FR-032; research R15). Add `guides/tools.md`, one heading per tool name with its when-to-use note, and `guides/open-project.md`, the steps to open or start a project with the project-open call as its next action. Extend `test_guide_content.py`: every tool named under a fragment's \"Tools\" heading has a note; a fragment doesn't list a check tool that the checks-by-iteration rule list can select (it comes from the rule list, FR-018).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`test_guide_content.py` passes with the new cases: every tool a fragment lists has a note heading in `tools.md`; no fragment lists a rule-list check tool; `open-project.md` exists and names the project-open call; `slopvac` on both files exits 0.",
       "parent_id": "bhn-mol-w7gg",
       "spec_id": "008-result-envelope-guidance",
       "labels": [
-        "spec-008",
-        "b4"
+        "b4",
+        "spec-008"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
-        "phase": "phase-2"
-      }
+        "phase": "phase-2",
+        "execution_agent_type": "worker"
+      },
+      "description": "B4 (FR-020, FR-032; research R15). Add `guides/tools.md`, one heading per tool name with its when-to-use note, and `guides/open-project.md`, the steps to open or start a project with the project-open call as its next action. Extend `test_guide_content.py`: every tool named under a fragment's \"Tools\" heading has a note; a fragment doesn't list a check tool that the checks-by-iteration rule list can select (it comes from the rule list, FR-018).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`test_guide_content.py` passes with the new cases: every tool a fragment lists has a note heading in `tools.md`; no fragment lists a rule-list check tool; `open-project.md` exists and names the project-open call; `slopvac` on both files exits 0."
     },
     {
       "key": "T011",
       "type": "task",
       "priority": 3,
       "title": "Swap: the guide tests read spec 001's shipped flow",
-      "description": "B4 swap (plan.md, B4; research R16). Point `test_guide_content.py` and the guide service tests from `tests/fixtures/flow/prototype-412b5d9/flow.yaml` to spec 001's shipped `flow/data/flow.yaml`, and remove the `STUB(<this bead's id>)` markers.\n\nProducer: spec 001 (bhn-k8ci) B3, the shipped flow. Spec 001's B3 also waits on these guide files (001 plan, B3). Related, not blocked on it.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "The guide tests load the shipped `flow.yaml` through spec 001's loader and pass for every stage and role it names; `git grep 'STUB(<this bead id>)'` returns nothing.",
       "parent_id": "bhn-mol-w7gg",
       "spec_id": "008-result-envelope-guidance",
       "labels": [
-        "spec-008",
         "b4",
+        "spec-008",
         "stub"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "phase-2",
-        "external_dependency": "spec 001 (bhn-k8ci) B3: shipped flow.yaml under benchhand_core/flow/data/ (001 FR-001)"
-      }
+        "external_dependency": "spec 001 (bhn-cqv) B3: shipped flow.yaml under benchhand_core/flow/data/ (001 FR-001)",
+        "execution_agent_type": "worker"
+      },
+      "description": "B4 swap (plan.md, B4; research R16). Point `test_guide_content.py` and the guide service tests from `tests/fixtures/flow/prototype-412b5d9/flow.yaml` to spec 001's shipped `flow/data/flow.yaml`, and remove the `STUB(<this bead's id>)` markers.\n\nProducer: spec 001 (bhn-k8ci) B3, the shipped flow. Spec 001's B3 also waits on these guide files (001 plan, B3). Related, not blocked on it.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "The guide tests load the shipped `flow.yaml` through spec 001's loader and pass for every stage and role it names; `git grep 'STUB(<this bead id>)'` returns nothing.",
+      "notes": "Analyze 2026-11-28: producer link names 001's bhn-cqv, not the epic (task review T8); waits on the guide service task so its tests exist (T7)."
     },
     {
       "key": "T012",
       "type": "task",
       "priority": 2,
       "title": "Contract: flow/guide 0.1.0 request and tool entry (GuideRequest, GuideTool)",
-      "description": "B5 contract (plan.md, Contracts, New; data-model.md, Guide request and guide payload). Lead decision 001-Q2 / 008-Q1: spec 008 owns `flow.guide`'s request, payload and descriptor. Add `contracts/flow/guide.tsp`, namespace `Flow.Guide`, provisional 0.1.0, imported from `contracts/main.tsp`: `GuideRequest` (data-model.md, `GuideRequest.role`, `GuideRequest.unit`; a closed object, no copied role pattern) and `GuideTool` (data-model.md, `GuideTool.tool` as `Tool.Descriptor.ToolName`, `GuideTool.note`). `GuidePayload` follows in its own task. Versioning entry; regenerate.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`just contracts` compiles `flow/guide` and `just contracts-drift` is clean; contract tests pass: an empty request and one with `role` and `unit` validate; an empty-string `role` or an extra property fails; a `GuideTool` with a name outside the `ToolName` pattern fails; `docs/contract/versioning.md` lists `flow/guide` at 0.1.0 provisional.",
       "parent_id": "bhn-mol-w7gg",
       "spec_id": "008-result-envelope-guidance",
       "labels": [
-        "spec-008",
         "b5",
-        "contract"
+        "contract",
+        "spec-008"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "phase-2",
+        "external_dependency": "spec 011 (bhn-py0d) B1: Tool.Descriptor.ToolName for GuideTool.tool",
+        "execution_agent_type": "worker",
         "execution_reasoning_effort": "high"
-      }
+      },
+      "description": "B5 contract (plan.md, Contracts, New; data-model.md, Guide request and guide payload). Lead decision 001-Q2 / 008-Q1: spec 008 owns `flow.guide`'s request, payload and descriptor. Add `contracts/flow/guide.tsp`, namespace `Flow.Guide`, provisional 0.1.0, imported from `contracts/main.tsp`: `GuideRequest` (data-model.md, `GuideRequest.role`, `GuideRequest.unit`; a closed object, no copied role pattern) and `GuideTool` (data-model.md, `GuideTool.tool` as `Tool.Descriptor.ToolName`, `GuideTool.note`). `GuidePayload` follows in its own task. Versioning entry; regenerate.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`just contracts` compiles `flow/guide` and `just contracts-drift` is clean; contract tests pass: an empty request and one with `role` and `unit` validate; an empty-string `role` or an extra property fails; a `GuideTool` with a name outside the `ToolName` pattern fails; `docs/contract/versioning.md` lists `flow/guide` at 0.1.0 provisional.",
+      "notes": "Analyze 2026-11-28: the blocks edge on the envelope provenance hook bhn-2sa4 is removed; this task needs only 011's ToolName (task review T7)."
     },
     {
       "key": "T013",
       "type": "task",
       "priority": 2,
-      "title": "Guide service: stage, steps, tools, gates, refusals and units",
-      "description": "B5 (FR-014 to FR-018, FR-020, FR-028, FR-032; research R15; plan.md, B5). Add `benchhand_core.guide` with `service.py`, `fragments.py` and `tools.py`. The service reads the flow state through a `FlowStateSource` protocol, with a fixture state per stage in the tests, marked `STUB(<id of the 'Swap: FlowStateSource for spec 001's engine' bead>)`. It returns the stage, the goal, the fragment's steps, the tools relevant now with their notes (rule-list checks, the fragment's tools and the next actions' tools, minus checks the profile or policy turns off), the open gates and the next actions, built through the envelope builder. Refusals: `guide.role_unknown` and `guide.unit_unknown` with their reasons and next actions (data-model.md, codes). No open project renders `open-project.md` with status `ok`.\n\nReview findings:\n- C5: resolve the unit and which gates and next actions belong to it through the engine's state, not by equal argument values; refuse an identifier that names two items; when no action applies to the unit, say so.\n- S3: resolve a fragment path and its heading separately, open the file only inside the trusted guide root after resolving symlinks, and refuse anything else with a coded refusal.\n- S6: steps come only from fragments, and next actions only from the engine or registry; record values and diagnostic text are labelled as data.\n- C7: report every package file read (flow, fragment, tools.md) through a report sink that B7 connects to spec 011's input reporting.\n\nTests in `packages/benchhand-core/tests/guide/test_guide_service.py` (quickstart.md scenario 7). Performance: under 200 ms per call with the record read once.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`test_guide_service.py` passes: every stage for the lead and every role returns stage, goal, steps, tools with notes, open gates and a next action; a role without a fragment gets the lead's and `fragment` shows it; an unknown role and an unknown unit are refused with the FR-015 and FR-016 next actions; a part-unit call lists only that part's gates, findings and next action; an ambiguous unit identifier is refused; an unrelated global blocker doesn't appear as the unit's next action; with FEA and stack-up off, neither check is in the tools or next actions; no project gives `ok` with the open-project steps; a running job's follow-up is in the next actions; a fragment path or symlink outside the guide root is refused with a code; instruction-like text in a record value adds no next action; the package files read are reported; a call takes under 200 ms.",
+      "title": "Guide service: stage, steps, tools, gates and role refusals",
       "parent_id": "bhn-mol-w7gg",
       "spec_id": "008-result-envelope-guidance",
       "labels": [
-        "spec-008",
         "b5",
-        "needs-analyze"
+        "spec-008"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "phase-2",
+        "execution_agent_type": "worker",
         "execution_reasoning_effort": "high"
       },
-      "notes": "needs-analyze: written against the reviewer's proposed fix (critique C5 and C7, security-review S3 and S6, checklists CHK018, CHK021, CHK029: unit resolution through the engine, guide-root containment, untrusted-text labelling and package-input reporting); analyze applies the spec change first."
+      "description": "B5 (FR-014, FR-015, FR-017, FR-018, FR-020, FR-028, FR-032, FR-051; research R15; plan.md, B5). Add `benchhand_core.guide` with `service.py` and `tools.py`. The service reads the flow state through a `FlowStateSource` protocol, with a fixture state per stage in the tests, marked `STUB(<id of the 'Swap: FlowStateSource for spec 001's engine' bead>)`. Gate state comes through that protocol's stand-in for spec 001's gate-state reader, which ignores pending decisions and applies pending VOIDs (001 FR-017, FR-061). It returns the stage, the goal, the fragment's steps, the tools relevant now with their notes (rule-list checks, the fragment's tools and the next actions' tools, minus checks the profile or the policy turns off), the open gates and the next actions, built through the envelope builder. Refusal: `guide.role_unknown`. No open project renders `open-project.md` with status `ok`. Fragment resolution and containment come from the fragments task; units from the units task.\n\nFR-028: one render function, `render_fragment(stage, role)`, is the only path from guide files to text; spec 24's prompts and resources and the Phase 6 Skills over MCP call it (related producers: spec 24 `bhn-3ca0`, spec 41 `bhn-udyv`).\n\nS6 (FR-051): steps come only from fragments, and next actions only from the engine or the registry; record values and diagnostic text are quoted as data, one line of at most 200 characters.\n\nTests in `packages/benchhand-core/tests/guide/test_guide_service.py` (quickstart.md scenario 7). Performance: under 200 ms per call with the record read once.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`test_guide_service.py` passes: `test_every_stage_and_role` (each of the 13 stages for the lead and every role returns stage, goal, steps, tools with notes, open gates and a next action); `test_role_without_fragment_gets_lead` (and `fragment` shows the lead's); `test_unknown_role_refused` (`guide.role_unknown`, next action `flow.guide` without `role`); `test_open_gates_equal_engine_state` (each gate and what it needs equals the fixture engine state, a pending VOID reads as `void`, a pending decision doesn't count, and a gate shared by two items appears once); `test_profile_and_policy_suppress_checks` (FEA and stack-up off in the profile, and a check off by policy, are absent from tools and next actions); `test_no_project` (status `ok`, the open-project steps, and a first next action that is the project-open call with its arguments filled); `test_running_job_follow_up`; `test_diagnostic_text_is_data` (instruction-like text in a record value is quoted, at most 200 characters, and adds no step or next action); `test_single_render_path` (the guide payload's `steps` equal `render_fragment(stage, role)` for every stage and role); `test_guide_call_time` (under 200 ms).",
+      "notes": "needs-analyze: written against the reviewer's proposed fix (critique C5 and C7, security-review S3 and S6, checklists CHK018, CHK021, CHK029: unit resolution through the engine, guide-root containment, untrusted-text labelling and package-input reporting); analyze applies the spec change first.\n\nAnalyze 2026-11-28: split for review size (task review T12). Units (C5) and fragment containment with package-input reporting (S3, C7) are their own tasks; T9 and T11 criteria added."
     },
     {
       "key": "T014",
       "type": "task",
       "priority": 2,
-      "title": "Contract: flow/guide GuidePayload with spec 001's gate entry model",
-      "description": "B5 contract (plan.md, B5: the payload lands once spec 001's gate entry model exists; data-model.md, `GuidePayload.stage`, `.goal`, `.role`, `.fragment`, `.unit`, `.steps`, `.tools`, `.open_gates`). Add `GuidePayload` to `contracts/flow/guide.tsp`, with `open_gates` referencing spec 001's gate entry model and `fragment` referencing `Flow.Flow.FlowGuideFragment`, and no copied shape. The guide service returns the generated model.\n\nProducer: spec 001 (bhn-k8ci), the gate entry model of its transition payload (001 FR-053). Related, not blocked on it. Don't start before it lands; check with `bd show`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`just contracts` compiles and `just contracts-drift` is clean; `open_gates` is a `$ref` to spec 001's gate entry model; the service's result for every stage validates against `GuidePayload`; a payload with no `stage` validates only for the no-project case.",
+      "title": "Contract: flow/guide GuidePayload with spec 001's GateState",
       "parent_id": "bhn-mol-w7gg",
       "spec_id": "008-result-envelope-guidance",
       "labels": [
-        "spec-008",
         "b5",
-        "contract"
+        "contract",
+        "spec-008"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "phase-2",
-        "external_dependency": "spec 001 (bhn-k8ci): gate entry model in the transition payload (001 FR-053)"
-      }
+        "external_dependency": "spec 001 (bhn-p7y1): GateState with its own $id (001 FR-053, plan B11), or its Phase 2 split under 001's owner question 7",
+        "execution_agent_type": "worker"
+      },
+      "description": "B5 contract only (plan.md, B5; data-model.md, `GuidePayload.*`). Add `GuidePayload` to `contracts/flow/guide.tsp`, with `open_gates` a list of spec 001's `GateState` by reference and `fragment` referencing `Flow.Flow.FlowGuideFragment`, and no copied shape. The service adopting the generated model is its own task (task review T12).\n\nProducer: spec 001 `bhn-p7y1`, which gives `GateState` its own `$id` (001 FR-053, plan B11). `bhn-p7y1` is Phase 3; 001's owner question 7 recommends a Phase 2 split of `GateState`. If the owner picks the split, point this link at the split task; if not, this task moves to Phase 3. Related, not blocked on it. Don't start before the `GateState` contract is on main; check with `bd show`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`just contracts` compiles and `just contracts-drift` is clean; in `flow/guide.schema.json`, `open_gates.items` is a `$ref` to spec 001's `GateState` and `fragment` a `$ref` to `FlowGuideFragment`; `tests/test_guide_contract.py` passes: a payload for an open project with every part validates, a payload with no `stage` validates only with the no-project parts, and a gate entry missing `state` fails; `docs/contract/versioning.md` lists the change.",
+      "notes": "Analyze 2026-11-28: 001's handoff applied (001 analyze 061aca3c, For other specs): the dependency names bhn-p7y1, the task that delivers GateState, not the epic bhn-k8ci."
     },
     {
       "key": "T015",
       "type": "task",
       "priority": 3,
       "title": "Swap: FlowStateSource for spec 001's engine",
-      "description": "B5 swap (plan.md, B5; FR-017, FR-018). Replace the fixture `FlowStateSource` (marked `STUB(<this bead's id>)`) with spec 001's engine call that gives the stage, the open gates with what each needs, the next actions (001 FR-038 to FR-040; bead bhn-pfx) and the checks-by-iteration evaluation.\n\nProducer: spec 001 (bhn-k8ci), the engine state and next actions. Related, not blocked on it.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "The guide service reads spec 001's engine; in every state of the flow tests, the guide's first next action equals the first next action of a transition result in that state, for the lead (SC-006 in-process part); a unit call's next action is the engine's first action for that unit; `git grep 'STUB(<this bead id>)'` returns nothing.",
       "parent_id": "bhn-mol-w7gg",
       "spec_id": "008-result-envelope-guidance",
       "labels": [
-        "spec-008",
         "b5",
+        "spec-008",
         "stub"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "phase-2",
-        "external_dependency": "spec 001 (bhn-k8ci): engine state, next actions and checks-by-iteration evaluation (001 FR-038 to FR-040; bhn-pfx)"
-      }
+        "external_dependency": "spec 001 (bhn-bmzl): gate-state reader and GateState (001 FR-017, FR-061); spec 001 (bhn-pfx): next actions (001 FR-038 to FR-040) and which items they concern",
+        "execution_agent_type": "worker"
+      },
+      "description": "B5 swap (plan.md, B5; FR-016, FR-017, FR-018). Replace the fixture `FlowStateSource` (marked `STUB(<this bead's id>)`) with spec 001's engine: the gate-state reader with `GateState` (001 `bhn-bmzl`; it ignores pending decisions and applies pending VOIDs, 001 FR-017, FR-061), the next actions (001 `bhn-pfx`, FR-038 to FR-040), which gates and next actions concern a record item, and the checks-by-iteration evaluation.\n\nProducers: spec 001 `bhn-bmzl` and `bhn-pfx`. Related, not blocked on them.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "The guide service reads spec 001's engine; `test_guide_service.py` and the units tests pass against it: in every state of the flow tests, a call without a unit gives the first next action of a transition result in that state, and a call with a unit gives the engine's first next action for that unit (SC-006, in-process part); the open gates equal the gate-state reader's, with a pending VOID read as `void`; `git grep 'STUB(<this bead id>)'` returns nothing."
     },
     {
       "key": "T016",
       "type": "task",
       "priority": 2,
       "title": "Contract: envelope 0.4.0 truncation, envelope/retrieve 0.1.0 and the x-bounded mark",
-      "description": "B6 contract (plan.md, Contracts; data-model.md, `EnvelopeTruncation`, `RetrieveHandle`, Retrieve request and retrieved part, Payload marks for the cut). Change `contracts/envelope/envelope.tsp` from 0.3.0 to 0.4.0, minor: optional `Envelope.truncated` of type `EnvelopeTruncation` (`left_out.findings.error`, `.warning`, `.info`, `left_out.payload_bytes`, `handle`) and the scalar `RetrieveHandle`. Add `contracts/envelope/retrieve.tsp`, namespace `Envelope.Retrieve`, provisional 0.1.0: `RetrieveRequest` (data-model.md, `RetrieveRequest.handle`) with `x-tool` and `x-tool-payload`, `RetrievedPart` (data-model.md, `RetrievedPart.tool`, `.whole_status`, `.whole_verdict`, `.part`, `.payload`) and the const `resultRetrieveTool` with the values in data-model.md, The two tool descriptors. Add `tests/test_bounded_payloads.py`: an `x-bounded` mark is refused on a non-list, on a list with `minItems`, and on a list under `contains` or a conditional (critique C2). Versioning notes; regenerate.\n\nSecurity S1: the handle is opaque to the agent; its pattern carries no project path.\n\nProducer: spec 011 B1, `ToolDescriptor` (bhn-py0d) and the `x-tool` lifting (bhn-vwkl). Related, not blocked on them.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`just contracts` compiles and `just contracts-drift` is clean; the envelope is at 0.4.0 and `envelope/retrieve` at 0.1.0 provisional; a truncated envelope example validates and one with a negative count fails; `resultRetrieveTool` appears in the generated registry with `read`, `none`, `sync`, phase 3; `tests/test_bounded_payloads.py` passes and refuses each of the three bad marks; `docs/contract/versioning.md` has both notes.",
       "parent_id": "bhn-mol-w7gg",
       "spec_id": "008-result-envelope-guidance",
       "labels": [
-        "spec-008",
         "b6",
         "contract",
-        "needs-analyze"
+        "spec-008"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "phase-3",
-        "execution_reasoning_effort": "high",
-        "external_dependency": "spec 011 (bhn-pbxi) B1: ToolDescriptor (bhn-py0d) and x-tool lifting (bhn-vwkl)"
+        "external_dependency": "spec 011 (bhn-pbxi) B1: ToolDescriptor (bhn-py0d) and x-tool lifting (bhn-vwkl)",
+        "execution_agent_type": "worker",
+        "execution_reasoning_effort": "high"
       },
-      "notes": "needs-analyze: written against the reviewer's proposed fix (critique C2 and checklist CHK010: a marked list's prefix must validate under the resolved payload contract); analyze applies the spec change first."
+      "description": "B6 contract (plan.md, Contracts; data-model.md, `EnvelopeTruncation`, `RetrieveHandle`, Retrieve request and retrieved part, Payload marks for the cut). Change `contracts/envelope/envelope.tsp` from 0.3.0 to 0.4.0, minor: optional `Envelope.truncated` of type `EnvelopeTruncation` (`left_out.findings.error`, `.warning`, `.info`, `left_out.payload_bytes`, `handle`) and the scalar `RetrieveHandle`. Add `contracts/envelope/retrieve.tsp`, namespace `Envelope.Retrieve`, provisional 0.1.0: `RetrieveRequest` (data-model.md, `RetrieveRequest.handle`) with `x-tool` and `x-tool-payload`, `RetrievedPart` (data-model.md, `RetrievedPart.tool`, `.whole_status`, `.whole_verdict`, `.part`, `.payload`) and the const `resultRetrieveTool` with the values in data-model.md, The two tool descriptors. Add `tests/test_bounded_payloads.py`: an `x-bounded` mark is refused on a non-list, on a list with `minItems`, and on a list under `contains` or a conditional (critique C2). Versioning notes; regenerate.\n\nSecurity S1: the handle is opaque to the agent; its pattern carries no project path.\n\nProducer: spec 011 B1, `ToolDescriptor` (bhn-py0d) and the `x-tool` lifting (bhn-vwkl). Related, not blocked on them.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`just contracts` compiles and `just contracts-drift` is clean; the envelope is at 0.4.0 and `envelope/retrieve` at 0.1.0 provisional; `RetrieveHandle` is 32 lowercase hexadecimal characters; a truncated envelope example validates and one with a negative count fails; the generated registry holds `result.retrieve` with `read`, `none`, `sync`, phase 3, and annotations `readOnlyHint` true, `destructiveHint` false, `idempotentHint` true and `openWorldHint` false; `tests/test_bounded_payloads.py` passes: after resolving `$ref`s, `test_mark_refused_on_non_list`, `test_mark_refused_with_min_items`, `test_mark_refused_with_contains` and `test_mark_refused_under_conditional` (an `if`/`then`/`else` and a `oneOf` fixture) each fail the bad mark, and `test_every_prefix_validates` validates every prefix of each shipped marked list's fixture; `docs/contract/versioning.md` has both notes.",
+      "notes": "needs-analyze: written against the reviewer's proposed fix (critique C2 and checklist CHK010: a marked list's prefix must validate under the resolved payload contract); analyze applies the spec change first.\n\nAnalyze 2026-11-28: spec FR-037 and data-model.md, Payload marks for the cut, now state the prefix rule (critique C2, task review T2, T6)."
     },
     {
       "key": "T017",
       "type": "task",
       "priority": 2,
       "title": "The cut: bound() keeps the outcome whole and shortens findings and marked lists",
-      "description": "B6 (FR-037, FR-038, FR-041, FR-042; research R9, R11; data-model.md, The life of one result). Add `benchhand_core/envelope/bounded.py`: `RESULT_BOUND_BYTES = 20_000` and `bound(envelope, context)`. Owner 008-Q3: it cuts only on the `mcp` surface; the CLI prints the whole. Lead 008-Q2: spec 011's chain calls it after provenance and before outbound validation (bhn-ozek swaps the call site). It keeps status, verdict, `warm`, reason, guidance, next actions, job, artifacts and provenance whole; keeps the longest prefix of the ordered findings, then of each `x-bounded` payload list; adds `truncated` with the estimate and the handle; adds the `result.retrieve` call to the next actions; says in the guidance how many findings it shows and how many errors it left out. It saves the whole result in an in-memory `ResultStore` keyed by handle. Update the `bounded-results` catalogue entry to planned and close its open question (`docs/architecture/capabilities.yaml`); describe truncation in `docs/contract/envelope.md`.\n\nCritique C1: when the kept parts alone, a single first finding, or an unmarked payload can't fit, keep the original status and verdict, give the `envelope.bound_exceeded` finding, say that part of the result can't be shown, and make every page either advance or end.\n\nPort as behaviour: `reference/skills/cad-record/tests/test_emit.py:97`, `:113`, `:120`, `:104`. Tests in `packages/benchhand-core/tests/envelope/test_bounded.py` (quickstart.md scenario 8). Performance: under 20 ms for 10,000 findings.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`test_bounded.py` passes: a result just under 20,000 bytes is not cut and has no handle; a failing check over the bound keeps `fail`, shows the first error first, counts left-out findings by severity and payload bytes, counts the left-out errors in the guidance and lists `result.retrieve` with the handle; the cut envelope validates against the tool's output schema and is under the bound (SC-012, SC-013); status and verdict equal the whole's; a `cli` surface result is never cut; oversized kept parts, an oversized first finding and an indivisible payload each end with `envelope.bound_exceeded` and the original outcome; the four ported oracle cases pass; 10,000 findings cut in under 20 ms; the catalogue check passes with `bounded-results` planned.",
       "parent_id": "bhn-mol-w7gg",
       "spec_id": "008-result-envelope-guidance",
       "labels": [
-        "spec-008",
         "b6",
-        "needs-analyze"
+        "spec-008"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "phase-3",
+        "external_dependency": "spec 011 (bhn-pbxi): chain core bhn-wksz (call context and surface) and the cut call site bhn-ozek with its budget and fallback (011 FR-063)",
+        "execution_agent_type": "worker",
         "execution_reasoning_effort": "high"
       },
-      "notes": "needs-analyze: written against the reviewer's proposed fix (critique C1 and checklists CHK008, CHK009: the MCP-only bound (owner 008-Q3) and the terminal behaviour when one indivisible part is too large); analyze applies the spec change first."
+      "description": "B6 (FR-037, FR-038, FR-041, FR-042, FR-049; research R9 to R11; data-model.md, The life of one result). Add `benchhand_core/envelope/bounded.py`: `RESULT_BOUND_BYTES = 20_000` and `bound(envelope, context, budget)`. It cuts on the `mcp` surface only (owner 008-Q3). Spec 011's chain calls it after the outbound provenance step and before the outbound audit, policy and validation steps, with the budget of 011 FR-063 (bhn-ozek swaps the call site). It re-derives the order and the first-finding guidance from the findings present (FR-036), saves the whole through the result store, keeps status, verdict, `warm`, reason, guidance, next actions, job, artifacts and provenance whole, keeps the longest prefix of the ordered findings, then of each `x-bounded` list, adds `truncated` and the `result.retrieve` next action, and says in the guidance how many findings it shows and how many errors it left out.\n\nTerminal cases (critique C1, task review T1; one wire behaviour with spec 011):\n- kept parts over the budget: `bound()` saves the whole, issues the handle and reports that the kept parts don't fit, and spec 011's chain sends its FR-063 fallback with `chain.result.over_bound`. No `envelope.bound_exceeded` code exists;\n- a first finding that doesn't fit: the part shown has no findings, the guidance names the first finding, and part 2 starts with it;\n- an item too large for an empty part: the part carries `envelope.part_unshowable` in its place (FR-049).\n\nUpdate `bounded-results` in `docs/architecture/capabilities.yaml` to planned and close its open question; describe truncation in `docs/contract/envelope.md`. Port as behaviour `reference/skills/cad-record/tests/test_emit.py:97`, `:113`, `:120`, `:104`. Tests in `packages/benchhand-core/tests/envelope/test_bounded.py`. Performance: under 20 ms for 10,000 findings.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`test_bounded.py` passes: `test_just_under_bound_not_cut` (no `truncated`, no handle); `test_failing_check_cut` (verdict `fail`, first error first, counts by severity and payload bytes, the guidance counts the left-out errors, `result.retrieve` with the handle in the next actions, size at most the budget, valid against the tool's output schema); `test_cli_surface_never_cut`; `test_kept_parts_over_budget_reports_fallback` (bound() returns the does-not-fit outcome with the whole saved and a handle issued, status and verdict unchanged); `test_first_finding_too_large` (part shown has no findings, guidance names the first finding, part 2 starts with it, every envelope at most the bound); `test_item_unshowable_advances` (an oversized finding and an oversized unmarked payload each give `envelope.part_unshowable` and the next part advances); `test_guidance_follows_present_findings`; the four ported oracle cases; `test_cut_time` (10,000 findings in under 20 ms); `just capabilities` passes with `bounded-results` planned.",
+      "notes": "needs-analyze: written against the reviewer's proposed fix (critique C1 and checklists CHK008, CHK009: the MCP-only bound (owner 008-Q3) and the terminal behaviour when one indivisible part is too large); analyze applies the spec change first.\n\nAnalyze 2026-11-28: spec FR-037, FR-041 and FR-049 now state the MCP-only bound, 011's fallback (011 plan A6, FR-063) and the terminal rule; `envelope.bound_exceeded` is dropped (task review T1). The store moved to its own producer task (T4)."
     },
     {
       "key": "T018",
       "type": "task",
       "priority": 2,
       "title": "result.retrieve: the next part from the session's store",
-      "description": "B6 (FR-039, FR-040; research R12, R13). Add `benchhand_core/envelope/retrieve.py` with the `result.retrieve` body: an `ok` envelope with no verdict, whose findings are the next findings and whose payload is a `RetrievedPart` (data-model.md, `RetrievedPart.*`); cut again by `bound()` with a handle to the next part when more remains; its next actions list the next retrieve call first, then the whole result's. A handle naming no saved result is refused with `envelope.handle_unknown` and `flow.guide` as its next action. Handles live for the server session (spec 004 FR-001) and survive a reconnect to the same process.\n\nSecurity review:\n- S1: bind each lookup to the owning project and caller scope from the call context, and give one refusal for unknown and out-of-scope handles.\n- S4: per-result and per-session store limits, with a coded refusal at capacity that says which issued handles stay usable.\n- S5: retrieval never dispatches the original call.\n\nTests in `packages/benchhand-core/tests/envelope/test_retrieve.py` (quickstart.md scenario 8). Critique C2: the test joins parts by rule: the shown findings and each part's findings equal the whole's, each marked list joins the same way, and unmarked payload fields equal the whole's. It also covers a retrieved part of an original `refused` or `error` result.\n\nProducers: spec 004 (bhn-xh0h) session lifetime; spec 011's call context (bhn-wksz). Related, not blocked on them.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`test_retrieve.py` passes: the retrieve calls return the rest in order and the parts join to the whole by the stated rule (SC-012); every part validates against `RetrievedPart` and its payload against the original payload contract, and stays under the bound (SC-013); a part over the bound is cut again with a next handle; an unknown handle and a handle from another project get the same `envelope.handle_unknown` refusal; after a reconnect to the same process a handle still works; the store refuses at its limits with a code; no test path dispatches the original tool.",
       "parent_id": "bhn-mol-w7gg",
       "spec_id": "008-result-envelope-guidance",
       "labels": [
-        "spec-008",
         "b6",
-        "needs-analyze"
+        "spec-008"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "phase-3",
-        "execution_reasoning_effort": "high",
-        "external_dependency": "spec 004 (bhn-xh0h): session lifetime (004 FR-001, FR-029); spec 011 (bhn-pbxi): call context (bhn-wksz)"
+        "external_dependency": "spec 011 (bhn-pbxi): call context with project and session (bhn-wksz; 011 FR-069); spec 004 (bhn-xh0h): session lifetime (004 FR-001, FR-029)",
+        "execution_agent_type": "worker",
+        "execution_reasoning_effort": "high"
       },
-      "notes": "needs-analyze: written against the reviewer's proposed fix (security-review S1, S4, S5, critique C2, checklists CHK011, CHK015, CHK019: handle scope binding, store limits and how parts join); analyze applies the spec change first."
+      "description": "B6 (FR-039, FR-040 live part, FR-049; research R12, R13). Add `benchhand_core/envelope/retrieve.py` with the `result.retrieve` body. It reads the saved whole through the result store for the call's project and session (spec 011 passes both, its FR-069) and returns an `ok` envelope with no verdict, whose findings are the next findings and whose payload is a `RetrievedPart` naming `whole_status` and `whole_verdict`. It is cut again by `bound()` with a handle to the next part when more remains; its next actions list the next retrieve call first, then the whole result's. It never runs the original call.\n\nRefusals: a handle that names no saved result and a handle from another project both get `envelope.handle_unknown`, with `flow.guide` as the next action and no replay data. A handle of a dropped result is the expired case (the result_handles task). Handles live for the server session (spec 004 FR-001) and survive a reconnect to the same process.\n\nJoin rule (FR-039): the whole's findings are the shown findings followed by each part's; each marked list joins its slices; each unmarked field comes from the first envelope that holds it.\n\nTests in `packages/benchhand-core/tests/envelope/test_retrieve.py` (quickstart.md scenario 8).\n\nProducers: spec 011's call context (bhn-wksz); spec 004's session lifetime (004 FR-001; no single 004 task delivers it, so the link stays on the 004 epic). Related, not blocked on them.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`test_retrieve.py` passes: `test_parts_join_to_whole` (findings, marked lists and unmarked fields rebuilt by the join rule equal the whole, SC-012); `test_join_refused_and_error_originals` (a cut `refused` and a cut `error` result read back with that `whole_status` while each part's own status is `ok`); `test_parts_validate_under_bound` (every part validates against `RetrievedPart` and its payload against the original payload contract, at most the bound, SC-013); `test_part_cut_again`; `test_every_retrieval_ends` (each part advances by at least one item or is the last, including with an unshowable item); `test_unknown_and_other_project_same_refusal` (identical code, reason and next action, no replay data, for a live and for an ended session); `test_handles_independent` (two handles of one result share no prefix that names the session or the count, and a guessed neighbour is unknown); `test_reconnect_keeps_handles`; `test_no_dispatch` (the original tool's body is never called).",
+      "notes": "needs-analyze: written against the reviewer's proposed fix (security-review S1, S4, S5, critique C2, checklists CHK011, CHK015, CHK019: handle scope binding, store limits and how parts join); analyze applies the spec change first.\n\nAnalyze 2026-11-28: spec FR-039, FR-040 and FR-049 now state the opaque handle, the project binding, the join rule and termination (security review S1, critique C2, task review T2, T3). Store limits moved to the result store task (T4)."
     },
     {
       "key": "T019",
       "type": "task",
       "priority": 2,
       "title": "result_handles table and the expired-handle refusal with the re-run call",
-      "description": "B6 (FR-040; owner 008-Q5 (a); research R12; plan.md, Complexity Tracking). With a project open, the store writes one row per cut result to a `result_handles` table in `.benchhand/state.sqlite` through spec 003's state database: session token, result number, tool and the allowed replay arguments. A handle from an ended session is refused with `envelope.handle_expired`, and its next action runs the original call with its arguments, read from the row.\n\nReview findings:\n- C4: with no row (no project, deleted derived state, or SQLite unavailable), the refusal offers `flow.guide` as a safe recovery action.\n- S2: store only allowed replay fields, with private file permissions and finite retention; when redaction makes the call unusable, offer manual recovery.\n- S5: before suggesting the re-run, check the current project, the registered descriptor, the surface and the input contract; when the call writes or needs fresh approval, the next action has `needs_user` true.\n\nProducer: spec 003 (bhn-zmoz), the state database and later-table registration (003 FR-040, FR-043; ledger 004-M7). Related, not blocked on it. Don't start before it lands; check with `bd show`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "Tests in `test_retrieve.py` pass: a handle from an ended session is refused with `envelope.handle_expired` and the original call with its arguments as the next action; with no project, a deleted table and an unavailable database, each refusal offers `flow.guide`; a seeded secret-like argument is absent from the row and the refusal; rows past retention are gone; a stale row naming a write or admin tool, an unregistered tool or arguments that fail the current input contract gives no runnable re-run call; the table's file mode is private; the table is registered as disposable.",
       "parent_id": "bhn-mol-w7gg",
       "spec_id": "008-result-envelope-guidance",
       "labels": [
-        "spec-008",
         "b6",
-        "needs-analyze"
+        "spec-008"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "phase-3",
-        "external_dependency": "spec 003 (bhn-zmoz): state database .benchhand/state.sqlite and later-table registration (003 FR-040, FR-043)"
+        "external_dependency": "spec 003 (bhn-n5h2): StateDatabase with its table registry (003 FR-040, FR-043); spec 003 (bhn-4upx): private permissions of the state files",
+        "execution_agent_type": "worker"
       },
-      "notes": "needs-analyze: written against the reviewer's proposed fix (critique C4, security-review S2 and S5, checklists CHK011, CHK016, CHK020: replay availability, allowed fields and retention, and replay checks); analyze applies the spec change first."
+      "description": "B6 (FR-040 ended-session part, FR-048; lead 008-Q5; research R12; plan.md, Complexity Tracking). With a project open, the store writes one row per cut result to a `result_handles` table in `.benchhand/state.sqlite` through spec 003's state database: project id, session token, handle, tool, the allowed arguments or none, and the time. Arguments are stored only for a `read` tool whose arguments hold no value that matches FR-035's sensitive pattern (security review S2). Rows older than 14 days, or past the newest 1,000, are removed at each write.\n\nA handle from an ended session, or of a result dropped at the limits, is refused with `envelope.handle_expired`. Its next action re-runs the original call with its arguments only when the row names the current project, the tool is still registered for the surface with access `read`, and the arguments validate against the current input contract (security review S5). Otherwise, and when there is no row (no project, a deleted table, an unavailable database; critique C4), the next action is `flow.guide` and the reason names the tool. No re-run is offered for a write or admin tool. Diagnostic logs hold no argument value.\n\nProducers: spec 003 `bhn-n5h2` (StateDatabase and its table registry, 003 FR-040, FR-043) and `bhn-4upx` (private permissions). Related, not blocked on them. Don't start before `bhn-n5h2` is closed; check with `bd show`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "Tests in `test_retrieve.py` pass: `test_expired_handle_rerun` (an ended session's handle is refused with `envelope.handle_expired`, and the next action is the original `read` call with its arguments and `needs_user` false); `test_dropped_result_rerun`; `test_no_row_offers_guide` (no project, a deleted table, an unavailable database: each offers `flow.guide`); `test_replay_checks` (a row naming another project, a write or admin tool, an unregistered tool, a tool on another surface, or arguments that fail the current input contract each give `flow.guide` with the tool named and no runnable re-run); `test_sensitive_argument_not_stored` (a seeded secret-like argument is absent from the row, the refusal and the captured logs, and the row holds no arguments); `test_retention` (rows past 14 days or past the newest 1,000 are gone after a write); `test_state_files_private` (on POSIX, `state.sqlite`, `state.sqlite-wal` and `state.sqlite-shm` have mode 0600); the table is registered as disposable.",
+      "notes": "needs-analyze: written against the reviewer's proposed fix (critique C4, security-review S2 and S5, checklists CHK011, CHK016, CHK020: replay availability, allowed fields and retention, and replay checks); analyze applies the spec change first.\n\nAnalyze 2026-11-28: spec FR-040 and FR-048 now state replay availability, the allowed fields, the checks, retention and manual recovery (critique C4, security review S2, S5, task review T5). The producer links name 003's tasks, not its epic (T8)."
     },
     {
       "key": "T020",
       "type": "task",
       "priority": 2,
       "title": "API test: result.retrieve through spec 011's chain",
-      "description": "B6 (plan.md, Testing; quickstart.md scenario 8). Add `packages/benchhand-core/tests/api/test_result_retrieve.py`: a synthetic tool's oversized result through spec 011's real `Chain.call` on the `mcp` surface is cut after provenance, passes outbound validation, and is fetched back through `result.retrieve` through the chain, with no server. Spec 24 registers the tool with the others (plan M12; ledger 008-M12).\n\nProducer: spec 011's cut call site (bhn-ozek) and runtime registry (bhn-hrzx). Related, not blocked on them. Don't start before bhn-ozek is closed; check with `bd show`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`test_result_retrieve.py` passes through the real chain: the cut envelope carries a stamp and validates; the parts fetched through the chain join to the whole (SC-012); every envelope stays under the bound and validates (SC-013); the same call on the `cli` surface is not cut.",
       "parent_id": "bhn-mol-w7gg",
       "spec_id": "008-result-envelope-guidance",
       "labels": [
-        "spec-008",
-        "b6"
+        "b6",
+        "spec-008"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "phase-3",
-        "external_dependency": "spec 011 (bhn-pbxi): cut call site swap bhn-ozek and runtime registry bhn-hrzx"
-      }
+        "external_dependency": "spec 011 (bhn-pbxi): cut call site swap bhn-ozek and runtime registry bhn-hrzx",
+        "execution_agent_type": "worker"
+      },
+      "description": "B6 (plan.md, Testing; quickstart.md scenario 8). Add `packages/benchhand-core/tests/api/test_result_retrieve.py`: a synthetic tool's oversized result through spec 011's real `Chain.call` on the `mcp` surface is cut after provenance, passes outbound validation, and is fetched back through `result.retrieve` through the chain, with no server. Spec 24 registers the tool with the others (plan M12; ledger 008-M12).\n\nProducer: spec 011's cut call site (bhn-ozek) and runtime registry (bhn-hrzx). Related, not blocked on them. Don't start before bhn-ozek is closed; check with `bd show`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`packages/benchhand-core/tests/api/test_result_retrieve.py` passes through spec 011's real `Chain.call` on the `mcp` surface, with no server: `test_cut_after_provenance` (an oversized result is cut after the stamp, carries it, and passes outbound validation); `test_parts_join_through_chain` (parts fetched through the chain join to the whole, SC-012); `test_terminal_cases` (kept parts over the budget, a too-large first finding and an indivisible payload each give a final wire size of at most `RESULT_BOUND_BYTES`, a valid envelope, the original status and verdict, and a retrieval that advances or ends; the first case is spec 011's fallback with `chain.result.over_bound`); `test_cli_not_cut`; `test_arguments_budget_refused` (`chain.validation.arguments_too_large` before the body); `test_audit_and_stamp_both_outcomes` (a part and an `envelope.handle_unknown` refusal each get one audit entry and a stamp); every envelope validates (SC-013)."
     },
     {
       "key": "T021",
       "type": "task",
       "priority": 2,
       "title": "Contract: the flowGuideTool descriptor and the catalogue's flow.guide",
-      "description": "B7 (plan.md, Tool descriptors; data-model.md, The two tool descriptors). Add the const `flowGuideTool` typed by `Tool.Descriptor.ToolDescriptor` to `contracts/flow/guide.tsp`, with `x-tool` and `x-tool-payload` on `GuideRequest`. Values from spec 001 FR-052, with the description in data-model.md; the description loses \"Needs a valid record\" (lead 001-Q2 / 008-Q1). Name `flow.guide`'s input and output in `docs/architecture/capabilities.yaml`.\n\nProducer: spec 011 B1 (bhn-py0d, bhn-vwkl) and its catalogue check (bhn-vwie). Related, not blocked on them.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`just contracts` compiles and `just contracts-drift` is clean; the generated registry holds `flow.guide` with `read`, `none`, `sync`, phase 3 and the read-only annotations, input `Flow.Guide.GuideRequest` and payload `Flow.Guide.GuidePayload`; its description has no \"Needs a valid record\"; `just capabilities` passes with `flow.guide`'s input and output named.",
       "parent_id": "bhn-mol-w7gg",
       "spec_id": "008-result-envelope-guidance",
       "labels": [
-        "spec-008",
         "b7",
-        "contract"
+        "contract",
+        "spec-008"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "phase-3",
-        "external_dependency": "spec 011 (bhn-pbxi) B1: ToolDescriptor (bhn-py0d), x-tool lifting (bhn-vwkl), catalogue check (bhn-vwie)"
-      }
+        "external_dependency": "spec 011 (bhn-pbxi) B1: ToolDescriptor (bhn-py0d), x-tool lifting (bhn-vwkl), catalogue check (bhn-vwie)",
+        "execution_agent_type": "worker"
+      },
+      "description": "B7 (plan.md, Tool descriptors; data-model.md, The two tool descriptors). Add the const `flowGuideTool` typed by `Tool.Descriptor.ToolDescriptor` to `contracts/flow/guide.tsp`, with `x-tool` and `x-tool-payload` on `GuideRequest`. Values from spec 001 FR-052, with the description in data-model.md; the description loses \"Needs a valid record\" (lead 001-Q2 / 008-Q1). Name `flow.guide`'s input and output in `docs/architecture/capabilities.yaml`.\n\nProducer: spec 011 B1 (bhn-py0d, bhn-vwkl) and its catalogue check (bhn-vwie). Related, not blocked on them.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`just contracts` compiles and `just contracts-drift` is clean; the generated registry holds `flow.guide` with `read`, `none`, `sync`, phase 3, no flag and no idempotency key field, annotations `readOnlyHint` true, `destructiveHint` false, `idempotentHint` true and `openWorldHint` false, input `Flow.Guide.GuideRequest` and payload `Flow.Guide.GuidePayload`; its description has no \"Needs a valid record\"; spec 011's descriptor check passes on it; `just capabilities` passes with `flow.guide`'s input and output named."
     },
     {
       "key": "T022",
       "type": "task",
       "priority": 2,
       "title": "Server instructions text and its 512-character test",
-      "description": "B7 (FR-029, FR-033; research R17; SC-008). Add `packages/benchhand-core/src/benchhand_core/guide/bootstrap/instructions.md` with the FR-029 message, as package data. Add `packages/benchhand-core/tests/guide/test_bootstrap_text.py`: the first 512 characters hold the whole message. Spec 24 (bhn-3ca0) delivers the text verbatim (plan M12; ledger 008-M12).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`test_bootstrap_text.py` passes: the first 512 characters of `instructions.md` hold the whole FR-029 message; the file ships in the `benchhand-core` wheel; `slopvac` on it exits 0.",
       "parent_id": "bhn-mol-w7gg",
       "spec_id": "008-result-envelope-guidance",
       "labels": [
-        "spec-008",
-        "b7"
+        "b7",
+        "spec-008"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "phase-3",
-        "external_dependency": "spec 24 (bhn-3ca0): delivers instructions.md verbatim (008 plan M12); not a blocker"
-      }
+        "external_dependency": "spec 24 (bhn-3ca0): delivers instructions.md verbatim (008 plan M12); not a blocker",
+        "execution_agent_type": "worker"
+      },
+      "description": "B7 (FR-029, FR-033; research R17; SC-008). Add `packages/benchhand-core/src/benchhand_core/guide/bootstrap/instructions.md` with the FR-029 message, as package data. Add `packages/benchhand-core/tests/guide/test_bootstrap_text.py`: the first 512 characters hold the whole message. Spec 24 (bhn-3ca0) delivers the text verbatim (plan M12; ledger 008-M12).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`test_bootstrap_text.py` passes: the first 512 characters of `instructions.md` hold the whole FR-029 message; the file ships in the `benchhand-core` wheel; `slopvac` on it exits 0."
     },
     {
       "key": "T023",
       "type": "task",
       "priority": 2,
       "title": "API test: flow.guide through spec 011's chain, read-only and text-only",
-      "description": "B7 (FR-017, FR-019, FR-033; SC-006; critique C7, C8). Add `packages/benchhand-core/tests/api/test_flow_guide.py`, through spec 011's real `Chain.call`, with no server: in each state of the flow tests, the guide's first next action equals the first next action of a `flow.transition` result in the same state; the call leaves the record folder byte-identical and the stage unchanged; it returns synchronously; an agent reading only the envelope's text gets the steps and the next action; the package files it read (flow, fragment, tools.md) appear in the stamp's inputs under the `package` root.\n\nProducer: spec 011's chain (bhn-wksz), registry (bhn-hrzx) and input reporting with named roots (bhn-r4e5). Related, not blocked on them.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`test_flow_guide.py` passes through the real chain: the guide's first next action equals the transition result's in every tested state (SC-006); the record copy is byte-identical after each call and the stage is unchanged; the stamp lists the shipped flow and the chosen fragment under the `package` root; the envelope's text alone names the steps and the next action; the envelope validates against `flow.guide`'s output schema.",
       "parent_id": "bhn-mol-w7gg",
       "spec_id": "008-result-envelope-guidance",
       "labels": [
-        "spec-008",
-        "b7"
+        "b7",
+        "spec-008"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "phase-3",
-        "external_dependency": "spec 011 (bhn-pbxi): chain bhn-wksz, registry bhn-hrzx, input reporting with the package root bhn-r4e5"
-      }
+        "external_dependency": "spec 011 (bhn-pbxi): chain bhn-wksz, registry bhn-hrzx, input reporting with the package root bhn-r4e5",
+        "execution_agent_type": "worker"
+      },
+      "description": "B7 (FR-017, FR-019, FR-033; SC-006; critique C7, C8). Add `packages/benchhand-core/tests/api/test_flow_guide.py`, through spec 011's real `Chain.call`, with no server: in each state of the flow tests, the guide's first next action equals the first next action of a `flow.transition` result in the same state; the call leaves the record folder byte-identical and the stage unchanged; it returns synchronously; an agent reading only the envelope's text gets the steps and the next action; the package files it read (flow, fragment, tools.md) appear in the stamp's inputs under the `package` root.\n\nProducer: spec 011's chain (bhn-wksz), registry (bhn-hrzx) and input reporting with named roots (bhn-r4e5). Related, not blocked on them.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`packages/benchhand-core/tests/api/test_flow_guide.py` passes through spec 011's real `Chain.call`: `test_first_action_matches_transition` (a call without a unit gives the transition result's first next action in every tested state, and a unit call gives the engine's first action for that unit, SC-006); `test_record_unchanged` (the record copy is byte-identical and the stage unchanged after each call); `test_synchronous` (the call returns its final envelope with no job); `test_package_inputs` (the stamp lists the shipped flow, the chosen fragment and `tools.md` under the `package` root, and the record files read); `test_text_only` (the envelope's text alone names the steps and the next action); `test_arguments_budget_refused` (arguments over 1 MiB get `chain.validation.arguments_too_large` and the body never runs); `test_audit_and_stamp_both_outcomes` (an `ok` call and a `guide.role_unknown` refusal each get one audit entry and a stamp); each envelope validates against `flow.guide`'s output schema."
     },
     {
       "key": "T024",
       "type": "task",
       "priority": 2,
       "title": "Contract: common/finding 1.2.0 quantities (measured, limit)",
-      "description": "B8 (FR-012; plan.md, Contracts; data-model.md, `Finding.measured`, `Finding.limit`). Change `contracts/common/finding.tsp` from 1.1.0 to 1.2.0, minor: optional `measured` and `limit`, each `Common.Quantity.Quantity` from spec 005 (ledger 005-M2: 005 owns it). The measurement convention fills both, and its message still names both (FR-012). Versioning note; regenerate. Phase 2 if spec 005's quantity contract lands there.\n\nProducer: spec 005 (bhn-h1c3) B1, `common/quantity` (005 FR-057, FR-061; ledger 005-M3). Related, not blocked on it. Don't start before it lands; check with `bd show`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`just contracts` compiles and `just contracts-drift` is clean; `common/finding` is at 1.2.0 with `measured` and `limit` as `$ref`s to `Common.Quantity.Quantity`; a thin-wall finding from the convention carries both and its message names the part, the value with its unit and the limit; a finding with a unit outside the fixed list fails; 1.1.0 examples still validate.",
       "parent_id": "bhn-mol-w7gg",
       "spec_id": "008-result-envelope-guidance",
       "labels": [
-        "spec-008",
         "b8",
-        "contract"
+        "contract",
+        "spec-008"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "phase-2",
-        "external_dependency": "spec 005 (bhn-h1c3) B1: common/quantity Quantity (005 FR-057, FR-061)"
-      }
+        "external_dependency": "spec 005 (bhn-6g32) B1: common/quantity Common.Quantity.quantity (005 FR-057, FR-061)",
+        "execution_agent_type": "worker"
+      },
+      "description": "B8 contract only (FR-012; plan.md, Contracts; data-model.md, `Finding.measured`, `Finding.limit`). Change `contracts/common/finding.tsp` from 1.1.0 to 1.2.0, minor: optional `measured` and `limit`, each `Common.Quantity.quantity` from spec 005 (ledger 005-M2: 005 owns it; 005 plan M15 keeps the lowercase name). Versioning note with its migration line; regenerate. The measurement convention that fills both is its own task, so this contract merges alone (analyze, task review T12).\n\nProducer: spec 005 `bhn-6g32`, `common/quantity` (005 FR-057, FR-061; ledger 005-M3). Related, not blocked on it. Don't start before it is closed; check with `bd show`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`just contracts` compiles and `just contracts-drift` is clean; `common/finding` is at `x-version` 1.2.0 with `measured` and `limit` as `$ref`s to `Common.Quantity.quantity`; `tests/test_finding_contract.py -k quantity` passes: a finding with both quantities validates, one whose unit is outside spec 005's fixed list fails, and every 1.1.0 example still validates; `docs/contract/versioning.md` has the 1.2.0 entry with the migration line \"none for producers; consumers accept the two optional fields\".",
+      "notes": "Spec 005 analyze (2026-11-28, ledger 005-M3): related to bhn-6g32 (spec 005 B1, common/quantity, FR-049, FR-061). The moved model keeps the name Common.Quantity.quantity (005 plan M15); refer to that spelling.\nHandoff from spec 005 (cd0b77d2), to apply at 008's analyze: rename Common.Quantity.Quantity to Common.Quantity.quantity in the description and the acceptance.\n\nAnalyze 2026-11-28: 005's handoff applied (Common.Quantity.quantity, 005 analyze For other specs); the epic link bhn-h1c3 is dropped for the task bhn-6g32 (task review T8); the consumer moved to its own task (T12)."
     },
     {
       "key": "T025",
       "type": "task",
       "priority": 2,
       "title": "Bootstrap skill and agent profile body text, with their tests",
-      "description": "B9, text and tests only (FR-030, FR-031; research R17; critique C8). Add `guide/bootstrap/SKILL.md`, about 20 lines, with the same message as `instructions.md` and no process steps, and `guide/bootstrap/agent-profile.md`, the profile body template that states the role and the call `flow.guide(role=<role>, unit=<unit>)`. Extend `test_bootstrap_text.py`. Port `reference/harness/test_generate.py:75` (neutral sources hold only their metadata) as behaviour. Installing them into each host is the Phase 6 harness install (spec 41, bhn-udyv), not this task.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`test_bootstrap_text.py` passes: `SKILL.md` holds the FR-029 message in at most 25 lines with no process steps (SC-008); a rendered profile body states its role and the `flow.guide` call and nothing else; the ported oracle case passes; `slopvac` on both files exits 0.",
       "parent_id": "bhn-mol-w7gg",
       "spec_id": "008-result-envelope-guidance",
       "labels": [
-        "spec-008",
-        "b9"
+        "b9",
+        "spec-008"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "phase-3",
-        "external_dependency": "spec 41 (bhn-udyv): Phase 6 harness install writes the skill and the profiles; not a blocker for the text"
-      }
+        "external_dependency": "spec 41 (bhn-udyv): Phase 6 harness install writes the skill and the profiles; not a blocker for the text",
+        "execution_agent_type": "worker"
+      },
+      "description": "B9, text and tests only (FR-030, FR-031; research R17; critique C8). Add `guide/bootstrap/SKILL.md`, about 20 lines, with the same message as `instructions.md` and no process steps, and `guide/bootstrap/agent-profile.md`, the profile body template that states the role and the call `flow.guide(role=<role>, unit=<unit>)`. Extend `test_bootstrap_text.py`. Port `reference/harness/test_generate.py:75` (neutral sources hold only their metadata) as behaviour. Installing them into each host is the Phase 6 harness install (spec 41, bhn-udyv), not this task.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`test_bootstrap_text.py` passes: `SKILL.md` holds the FR-029 message in at most 25 lines with no process steps (SC-008); a rendered profile body states its role and the `flow.guide` call and nothing else; the ported oracle case passes; `slopvac` on both files exits 0."
     },
     {
       "key": "T026",
       "type": "task",
       "priority": 3,
       "title": "Golden-run guidance acceptance on the chat-only profile",
-      "description": "B10, the Phase 7 part (SC-010; critique C8: separate from the Phase 4 provider tests). On the chat-only profile, the golden end-to-end run reaches release with guidance only from `flow.guide`, next actions, tool descriptions and the bootstrap text. Record which guidance each step used.\n\nProducer: spec 43 (bhn-ik6d), the golden end-to-end run. Related, not blocked on it.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "The golden run on the chat-only profile reaches release; its log shows each step's guidance came from `flow.guide`, a next action, a tool description or the bootstrap text, and no skill prose; the result is recorded in that phase's `docs/phases/` doc.",
       "parent_id": "bhn-mol-w7gg",
       "spec_id": "008-result-envelope-guidance",
       "labels": [
-        "spec-008",
-        "b10"
+        "b10",
+        "spec-008"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "phase-7",
-        "external_dependency": "spec 43 (bhn-ik6d): golden end-to-end run"
-      }
+        "external_dependency": "spec 43 (bhn-ik6d): golden end-to-end run",
+        "execution_agent_type": "worker"
+      },
+      "description": "B10, the Phase 7 part (SC-010; critique C8: separate from the Phase 4 provider tests). On the chat-only profile, the golden end-to-end run reaches release with guidance only from `flow.guide`, next actions, tool descriptions and the bootstrap text. Record which guidance each step used.\n\nProducer: spec 43 (bhn-ik6d), the golden end-to-end run. Related, not blocked on it.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "The golden run on the chat-only profile reaches release; its log shows each step's guidance came from `flow.guide`, a next action, a tool description or the bootstrap text, and no skill prose; the result is recorded in that phase's `docs/phases/` doc."
     },
     {
       "key": "T027",
       "type": "task",
       "priority": 2,
       "title": "Spec 008 review-gate run against a copy of a real record",
-      "description": "Integration across B1 to B10 (AGENTS.md, review gate; quickstart.md, Phase gate and scenario 10). Copy a real project record to a temp folder, run the built envelope builder, the conventions and the guide service against the copy (and, from Phase 3, `flow.guide` and `result.retrieve` through spec 011's chain), and run `just check`. This is a built-code run outside the test suite.\n\nAdd a spec 008 phase doc under `docs/phases/` (named after the existing ones, for example `phase-2-result-envelope.md`) with the commands, their exit codes and the measured `build()`, `bound()` and `flow.guide` times against the plan's goals, never the record's content (constitution X). List this spec's open `stub` and `needs-analyze` beads. Then stop for the owner's review.\n\nDelivery: an accepted result at the owner's review gate.",
-      "acceptance_criteria": "A spec 008 phase doc under `docs/phases/` lists the commands run, their exit codes, the measured times against the plan's goals and the open stub beads, and holds no record content; the envelopes from the record-copy run validate; the guide run leaves the copy's record folder byte-identical; `just check` exits 0.",
       "parent_id": "bhn-mol-w7gg",
       "spec_id": "008-result-envelope-guidance",
       "labels": [
-        "spec-008",
-        "review-gate"
+        "review-gate",
+        "spec-008"
       ],
       "metadata": {
+        "phase": "phase-7",
+        "execution_agent_type": "worker"
+      },
+      "description": "Final review gate across B1 to B10 (AGENTS.md, review gate; quickstart.md, Phase gate and scenario 10). It waits on every task in the spec, the phase gates and swap tasks included. Copy a real project record to a mktemp folder and run the smoke command `uv run python -m benchhand_core.envelope.smoke --record <copy>` (the envelope builder, the conventions, the guide service, and `flow.guide` and `result.retrieve` through spec 011's chain) against the copy, then `just check`. This is a built-code run outside the test suite.\n\nAdd the spec 008 phase doc under `docs/phases/` with the commands, their exit codes and the measured `build()`, `bound()` and `flow.guide` times against the plan's goals, never the record's content (constitution X). List this spec's open `stub` beads. Then stop for the owner's review.\n\nDelivery: an accepted result at the owner's review gate.",
+      "acceptance_criteria": "The smoke command `uv run python -m benchhand_core.envelope.smoke --record <mktemp copy>` exits 0 and every envelope it prints validates; the guide run leaves the copy's record folder byte-identical; a spec 008 phase doc under `docs/phases/` lists the commands, their exit codes, the measured times against the plan's goals and the open stub beads, and holds no record content; `just check` exits 0."
+    },
+    {
+      "key": "T028",
+      "type": "task",
+      "priority": 2,
+      "title": "Result store: limits, drop-oldest, and whole-or-nothing saves",
+      "parent_id": "bhn-mol-w7gg",
+      "spec_id": "008-result-envelope-guidance",
+      "labels": [
+        "b6",
+        "spec-008"
+      ],
+      "metadata": {
+        "phase": "phase-3",
+        "external_dependency": "spec 011 (bhn-wksz): call context with project and session (011 FR-069)",
         "execution_agent_type": "worker",
-        "phase": "phase-7"
-      }
+        "execution_reasoning_effort": "high"
+      },
+      "description": "B6, the producer that the cut and the retrieve call use (FR-048; research R12; security review S4; task review T4; spec 011 plan A7). Add `ResultStore` in `benchhand_core/envelope/store.py`: saved whole results keyed by an opaque `RetrieveHandle` (128 random bits from `secrets`), each with its project and session. Limits: `STORE_RESULT_MAX_BYTES` 16 MiB, `STORE_SESSION_MAX_BYTES` 64 MiB, `STORE_SESSION_MAX_RESULTS` 256. A new result that would pass a session limit drops the oldest first, and their handles become the expired case. A result over the one-result limit, or a save that fails, keeps nothing, and its handle is refused with `envelope.handle_not_saved`, whose reason says the command line prints the result whole. Lookups take the project and session from spec 011's call context (011 FR-069).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`packages/benchhand-core/tests/envelope/test_store.py` passes: `test_session_byte_limit_drops_oldest` and `test_session_count_limit_drops_oldest` (the oldest results are dropped, their handles report dropped, and every other issued handle still returns its part); `test_result_over_limit_not_saved` (nothing is kept, and the handle is refused with `envelope.handle_not_saved`); `test_failed_save_leaves_nothing` (a save that raises midway leaves no entry and no handle that resolves); `test_lookup_bound_to_project_and_session`; `test_handles_opaque` (32 lowercase hex characters, no shared prefix between handles of one result); the store's memory stays within `STORE_SESSION_MAX_BYTES` plus one result in a 300-result run."
+    },
+    {
+      "key": "T029",
+      "type": "task",
+      "priority": 2,
+      "title": "Guide content: layout, parts, detail and bom guides",
+      "parent_id": "bhn-mol-w7gg",
+      "spec_id": "008-result-envelope-guidance",
+      "labels": [
+        "b4",
+        "spec-008"
+      ],
+      "metadata": {
+        "phase": "phase-2",
+        "execution_agent_type": "worker"
+      },
+      "description": "B4, the second review unit (FR-021 to FR-027; research R16; task review T12). Write the guides for `layout`, `parts`, `detail` and `bom`, with their role anchors, cut from the prototype's prose at `release.toml` `reference_commit`, under the same rules as the first unit. The parametrised tests of `test_guide_content.py` cover them once the files exist.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`test_guide_content.py` passes with the four stages added: `test_fragments_resolve`, `test_goal_paragraph` and `test_examples_validate` cover each of them and every role the fixture flow names there; examples use lamp-arm part numbers only; `slopvac lint` on the four guides exits 0."
+    },
+    {
+      "key": "T030",
+      "type": "task",
+      "priority": 2,
+      "title": "Guide content: analysis, critique, reconcile, design-freeze and release guides",
+      "parent_id": "bhn-mol-w7gg",
+      "spec_id": "008-result-envelope-guidance",
+      "labels": [
+        "b4",
+        "spec-008"
+      ],
+      "metadata": {
+        "phase": "phase-2",
+        "execution_agent_type": "worker"
+      },
+      "description": "B4, the third review unit (FR-021 to FR-027; research R16; task review T12). Write the guides for `analysis`, `critique`, `reconcile`, `design-freeze` and `release`, with their role anchors, cut from the prototype's prose at `release.toml` `reference_commit`, under the same rules as the first unit.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`test_guide_content.py` passes with all 13 stages: `test_fragments_resolve`, `test_goal_paragraph` and `test_examples_validate` cover each of the five and every role the fixture flow names there; `test_all_stages_have_guides` finds a guide for each of the 13 stages (SC-005, content part); `slopvac lint` on the five guides exits 0."
+    },
+    {
+      "key": "T031",
+      "type": "task",
+      "priority": 2,
+      "title": "Guide fragments: resolution inside the guide folder, and package-input reporting",
+      "parent_id": "bhn-mol-w7gg",
+      "spec_id": "008-result-envelope-guidance",
+      "labels": [
+        "b5",
+        "spec-008"
+      ],
+      "metadata": {
+        "phase": "phase-2",
+        "external_dependency": "spec 011 (bhn-r4e5): input reporting with the named root `package` (011 FR-051)",
+        "execution_agent_type": "worker",
+        "execution_reasoning_effort": "high"
+      },
+      "description": "B5 (FR-021, FR-050, FR-052; security review S3; critique C7; task review T10, T12). Add `benchhand_core/guide/fragments.py`: resolve a `FlowGuideFragment` to a file and a heading separately, open the file and `tools.md` only inside the shipped guide folder after resolving symbolic links, and slice the section under the heading slug. A path that leaves the folder, or a missing heading, gives status `error` with `guide.fragment_invalid`, and nothing outside the folder is read. Each package file read (the shipped flow, the fragment, `tools.md`) goes to a report sink that the flow.guide binding connects to spec 011's input reporting under the root `package`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`packages/benchhand-core/tests/guide/test_fragments.py` passes: `test_resolves_file_and_heading`; `test_fragment_path_escape_refused` (`../` and an absolute path each give `guide.fragment_invalid`, and no file outside the folder is opened); `test_fragment_symlink_escape_refused`; `test_tools_notes_symlink_escape_refused` (a `tools.md` that links outside the folder is refused the same way); `test_missing_heading_refused`; `test_package_reads_reported` (the sink receives the flow, the fragment and `tools.md`, each under `package`)."
+    },
+    {
+      "key": "T032",
+      "type": "task",
+      "priority": 2,
+      "title": "Guide units: resolution and narrowing through the engine state",
+      "parent_id": "bhn-mol-w7gg",
+      "spec_id": "008-result-envelope-guidance",
+      "labels": [
+        "b5",
+        "spec-008"
+      ],
+      "metadata": {
+        "phase": "phase-2",
+        "execution_agent_type": "worker"
+      },
+      "description": "B5 (FR-016, FR-017; critique C5; checklist CHK029; task review T9). In `benchhand_core.guide.service`, resolve a unit through the record service and narrow the open gates, findings and next actions to what the engine's state says concerns that item, through the `FlowStateSource` stub. Refuse `guide.unit_unknown` and `guide.unit_ambiguous` with a next action that calls the guide without the unit. When nothing concerns the unit, say so and list no other item's next action.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`test_guide_units.py` passes: `test_part_unit_narrows` (a part-unit call lists only that part's gates, findings and next action); `test_unit_unknown_refused` and `test_unit_ambiguous_refused` (an identifier that names a part and a concept variant), each with the FR-016 next action; `test_unrelated_global_blocker_excluded` (a blocker on another part is not the unit's next action); `test_equal_argument_value_not_enough` (a next action whose argument equals the unit, but which the engine doesn't associate with it, is excluded); `test_shared_gate_listed` (a gate that concerns two items appears for each); `test_nothing_for_unit` (the guidance says nothing is open for the unit, and no next action is listed); `test_unit_and_global_compared_separately` (the unit call's first action is the engine's first action for the unit, and the global call's is the transition result's)."
+    },
+    {
+      "key": "T033",
+      "type": "task",
+      "priority": 2,
+      "title": "Guide service returns the generated GuidePayload",
+      "parent_id": "bhn-mol-w7gg",
+      "spec_id": "008-result-envelope-guidance",
+      "labels": [
+        "b5",
+        "spec-008"
+      ],
+      "metadata": {
+        "phase": "phase-2",
+        "execution_agent_type": "worker"
+      },
+      "description": "B5 consumer of the `GuidePayload` contract (task review T12). The guide service builds its payload as the generated `GuidePayload` model, with `open_gates` as spec 001's `GateState`, and its tests validate every payload against the contract.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`test_guide_service.py` and `test_guide_units.py` pass with every returned payload validated against `flow/guide`'s `GuidePayload` schema, for every stage, role, unit case and the no-project case; the service imports the generated model from `benchhand_contracts` and defines no payload class of its own."
+    },
+    {
+      "key": "T034",
+      "type": "task",
+      "priority": 2,
+      "title": "Measurement convention fills measured and limit quantities",
+      "parent_id": "bhn-mol-w7gg",
+      "spec_id": "008-result-envelope-guidance",
+      "labels": [
+        "b8",
+        "spec-008"
+      ],
+      "metadata": {
+        "phase": "phase-2",
+        "execution_agent_type": "worker"
+      },
+      "description": "B8 consumer of the finding 1.2.0 contract (FR-012; task review T12). The measurement convention in `benchhand_core/envelope/conventions.py` fills `measured` and `limit` as spec 005's `Common.Quantity.quantity`, and its message still names the part, the value with its unit and the limit.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`test_conventions.py -k quantity` passes: the thin-wall fixture's finding carries `measured` and `limit` with spec 005 units, its message names the part, the measured thickness with its unit and the limit, and it validates against `common/finding` 1.2.0."
+    },
+    {
+      "key": "T035",
+      "type": "task",
+      "priority": 2,
+      "title": "Bind flow.guide's body in spec 011's registry, with its input reporting",
+      "parent_id": "bhn-mol-w7gg",
+      "spec_id": "008-result-envelope-guidance",
+      "labels": [
+        "b7",
+        "spec-008"
+      ],
+      "metadata": {
+        "phase": "phase-3",
+        "external_dependency": "spec 011 (bhn-hrzx): runtime registry and body binding; spec 011 (bhn-r4e5): provenance input reporting",
+        "execution_agent_type": "worker"
+      },
+      "description": "B7 (FR-019, FR-052; task review T6). Bind the guide service as `flow.guide`'s body through spec 011's runtime registry, connect the fragments report sink and the record service's reads to spec 011's input reporting, and register nothing else: no validation, audit, stamp, cut or finaliser of its own (011 conformance item 6). The tool is `sync`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "Spec 011's registry load passes with `flow.guide` bound (011 FR-070); `packages/benchhand-core/tests/api/test_flow_guide_binding.py` passes: `test_body_bound_once`; `test_inputs_reported` (an `ok` call's stamp lists the record files read and, under `package`, the flow, the fragment and `tools.md`); `test_no_own_middleware` (the body module imports no validation, audit, provenance or bounding module)."
+    },
+    {
+      "key": "T036",
+      "type": "task",
+      "priority": 2,
+      "title": "Bind result.retrieve's body in spec 011's registry",
+      "parent_id": "bhn-mol-w7gg",
+      "spec_id": "008-result-envelope-guidance",
+      "labels": [
+        "b6",
+        "spec-008"
+      ],
+      "metadata": {
+        "phase": "phase-3",
+        "external_dependency": "spec 011 (bhn-hrzx): runtime registry and body binding; spec 011 (bhn-wksz): call context with project and session (011 FR-069)",
+        "execution_agent_type": "worker"
+      },
+      "description": "B6 (FR-039, FR-040; task review T6). Bind the retrieve body as `result.retrieve`'s body through spec 011's runtime registry, reading the project and session from the call context (011 FR-069). No validation, audit, stamp or finaliser of its own; its result is cut by the chain's call to `bound()` like every other tool's.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "Spec 011's registry load passes with `result.retrieve` bound (011 FR-070); `packages/benchhand-core/tests/api/test_result_retrieve_binding.py` passes: `test_body_bound_once`; `test_context_project_and_session_used` (a handle saved under one project is unknown when the context names another); `test_no_own_middleware`."
+    },
+    {
+      "key": "T037",
+      "type": "task",
+      "priority": 2,
+      "title": "Spec 008 Phase 2 review gate against a copy of a real record",
+      "parent_id": "bhn-mol-w7gg",
+      "spec_id": "008-result-envelope-guidance",
+      "labels": [
+        "review-gate",
+        "spec-008"
+      ],
+      "metadata": {
+        "phase": "phase-2",
+        "execution_agent_type": "worker"
+      },
+      "description": "Phase 2 gate (AGENTS.md, review gate; analyze ruling 1; task review T13). Waits on every Phase 2 task of this spec, the Phase 2 swaps included. Copy a real project record to a mktemp folder and run the smoke command `uv run python -m benchhand_core.envelope.smoke --record <copy> --phase 2`, which builds envelopes from the record's reads and checks and runs the guide service in-process for each stage. Write `docs/phases/phase-2.md`'s spec 008 section with the commands, exit codes and measured `build()` and guide times, never the record's content. Then stop for the owner's review.\n\nDelivery: an accepted result at the owner's Phase 2 review gate.",
+      "acceptance_criteria": "The smoke command `uv run python -m benchhand_core.envelope.smoke --record <mktemp copy> --phase 2` exits 0, every envelope it prints validates, and the record copy is byte-identical after the guide run; `docs/phases/phase-2.md` holds the spec 008 section with the commands, exit codes and the measured `build()` and guide times against the plan's goals, and no record content; `just check` exits 0."
+    },
+    {
+      "key": "T038",
+      "type": "task",
+      "priority": 2,
+      "title": "Spec 008 Phase 3 review gate against a copy of a real record",
+      "parent_id": "bhn-mol-w7gg",
+      "spec_id": "008-result-envelope-guidance",
+      "labels": [
+        "review-gate",
+        "spec-008"
+      ],
+      "metadata": {
+        "phase": "phase-3",
+        "execution_agent_type": "worker"
+      },
+      "description": "Phase 3 gate (AGENTS.md, review gate; analyze ruling 1; task review T13). Waits on every Phase 3 task of this spec and the Phase 2 gate. Copy a real project record to a mktemp folder and run `uv run python -m benchhand_core.envelope.smoke --record <copy> --phase 3`, which drives `flow.guide` and `result.retrieve` through spec 011's chain on the `mcp` surface and one oversized result through the cut and back. Write `docs/phases/phase-3.md`'s spec 008 section with the commands, exit codes and measured `bound()` and `flow.guide` times. Then stop for the owner's review.\n\nDelivery: an accepted result at the owner's Phase 3 review gate.",
+      "acceptance_criteria": "The smoke command `uv run python -m benchhand_core.envelope.smoke --record <mktemp copy> --phase 3` exits 0: every envelope is at most `RESULT_BOUND_BYTES` and validates, the retrieved parts join to the whole, and the record copy is byte-identical; `docs/phases/phase-3.md` holds the spec 008 section with the commands, exit codes and measured times, and no record content; `just check` exits 0."
+    },
+    {
+      "key": "T039",
+      "type": "task",
+      "priority": 2,
+      "title": "Spec 008 Phase 4 review gate against a copy of a real record",
+      "parent_id": "bhn-mol-w7gg",
+      "spec_id": "008-result-envelope-guidance",
+      "labels": [
+        "review-gate",
+        "spec-008"
+      ],
+      "metadata": {
+        "phase": "phase-4",
+        "execution_agent_type": "worker"
+      },
+      "description": "Phase 4 gate (AGENTS.md, review gate; analyze ruling 1). Waits on this spec's Phase 4 tasks, the `warm` swap and the IR-204 drawing test, and on the Phase 3 gate. Copy a real project record to a mktemp folder and run `uv run python -m benchhand_core.envelope.smoke --record <copy> --phase 4`, which builds one part through a real provider and draws the assembly. Write `docs/phases/phase-4.md`'s spec 008 section. Then stop for the owner's review.\n\nDelivery: an accepted result at the owner's Phase 4 review gate.",
+      "acceptance_criteria": "The smoke command `uv run python -m benchhand_core.envelope.smoke --record <mktemp copy> --phase 4` exits 0: the build result reports `warm` from spec 010's host, and the assembly drawing's result is at most `RESULT_BOUND_BYTES` with its report as an artifact; `docs/phases/phase-4.md` holds the spec 008 section with the commands and exit codes, and no record content; `just check` exits 0."
     }
   ],
   "edges": [
@@ -600,13 +822,18 @@
     },
     {
       "type": "blocks",
-      "from_key": "T012",
-      "to_key": "T008"
+      "from_key": "T011",
+      "to_key": "T013"
     },
     {
       "type": "blocks",
-      "from_key": "T013",
-      "to_id": "bhn-9l9"
+      "from_key": "T011",
+      "to_key": "T029"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T011",
+      "to_key": "T030"
     },
     {
       "type": "blocks",
@@ -620,13 +847,23 @@
     },
     {
       "type": "blocks",
-      "from_key": "T014",
-      "to_key": "T013"
+      "from_key": "T013",
+      "to_key": "T031"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T013",
+      "to_id": "bhn-9l9"
     },
     {
       "type": "blocks",
       "from_key": "T015",
       "to_key": "T013"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T015",
+      "to_key": "T032"
     },
     {
       "type": "blocks",
@@ -641,6 +878,11 @@
     {
       "type": "blocks",
       "from_key": "T017",
+      "to_key": "T028"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T017",
       "to_id": "bhn-9l9"
     },
     {
@@ -650,8 +892,18 @@
     },
     {
       "type": "blocks",
+      "from_key": "T018",
+      "to_key": "T028"
+    },
+    {
+      "type": "blocks",
       "from_key": "T019",
       "to_key": "T018"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T019",
+      "to_key": "T028"
     },
     {
       "type": "blocks",
@@ -662,6 +914,11 @@
       "type": "blocks",
       "from_key": "T020",
       "to_key": "T019"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T020",
+      "to_key": "T036"
     },
     {
       "type": "blocks",
@@ -676,22 +933,22 @@
     {
       "type": "blocks",
       "from_key": "T023",
+      "to_key": "T015"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T023",
       "to_key": "T021"
     },
     {
       "type": "blocks",
       "from_key": "T023",
-      "to_key": "T015"
+      "to_key": "T035"
     },
     {
       "type": "blocks",
       "from_key": "T024",
       "to_key": "T001"
-    },
-    {
-      "type": "blocks",
-      "from_key": "T024",
-      "to_id": "bhn-yft"
     },
     {
       "type": "blocks",
@@ -712,36 +969,6 @@
       "type": "blocks",
       "from_key": "T026",
       "to_key": "T025"
-    },
-    {
-      "type": "blocks",
-      "from_id": "bhn-4vc",
-      "to_key": "T003"
-    },
-    {
-      "type": "blocks",
-      "from_id": "bhn-9l9",
-      "to_key": "T003"
-    },
-    {
-      "type": "blocks",
-      "from_id": "bhn-9l9",
-      "to_key": "T002"
-    },
-    {
-      "type": "blocks",
-      "from_id": "bhn-9mh",
-      "to_key": "T002"
-    },
-    {
-      "type": "blocks",
-      "from_id": "bhn-yft",
-      "to_key": "T002"
-    },
-    {
-      "type": "blocks",
-      "from_id": "bhn-1et",
-      "to_key": "T017"
     },
     {
       "type": "blocks",
@@ -876,6 +1103,71 @@
     {
       "type": "blocks",
       "from_key": "T027",
+      "to_key": "T028"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T027",
+      "to_key": "T029"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T027",
+      "to_key": "T030"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T027",
+      "to_key": "T031"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T027",
+      "to_key": "T032"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T027",
+      "to_key": "T033"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T027",
+      "to_key": "T034"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T027",
+      "to_key": "T035"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T027",
+      "to_key": "T036"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T027",
+      "to_key": "T037"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T027",
+      "to_key": "T038"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T027",
+      "to_key": "T039"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T027",
+      "to_id": "bhn-1et"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T027",
       "to_id": "bhn-4vc"
     },
     {
@@ -895,153 +1187,543 @@
     },
     {
       "type": "blocks",
-      "from_key": "T027",
+      "from_key": "T028",
+      "to_key": "T016"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T029",
+      "to_key": "T009"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_key": "T009"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T032",
+      "to_key": "T013"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T033",
+      "to_key": "T013"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T033",
+      "to_key": "T014"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T033",
+      "to_key": "T032"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T034",
+      "to_key": "T024"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T034",
+      "to_id": "bhn-yft"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T035",
+      "to_key": "T021"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T035",
+      "to_key": "T031"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T035",
+      "to_key": "T033"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T036",
+      "to_key": "T016"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T036",
+      "to_key": "T018"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T037",
+      "to_key": "T001"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T037",
+      "to_key": "T002"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T037",
+      "to_key": "T003"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T037",
+      "to_key": "T004"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T037",
+      "to_key": "T005"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T037",
+      "to_key": "T007"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T037",
+      "to_key": "T008"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T037",
+      "to_key": "T009"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T037",
+      "to_key": "T010"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T037",
+      "to_key": "T011"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T037",
+      "to_key": "T012"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T037",
+      "to_key": "T013"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T037",
+      "to_key": "T014"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T037",
+      "to_key": "T015"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T037",
+      "to_key": "T024"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T037",
+      "to_key": "T029"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T037",
+      "to_key": "T030"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T037",
+      "to_key": "T031"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T037",
+      "to_key": "T032"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T037",
+      "to_key": "T033"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T037",
+      "to_key": "T034"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T037",
+      "to_id": "bhn-4vc"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T037",
+      "to_id": "bhn-9l9"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T037",
+      "to_id": "bhn-9mh"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T037",
+      "to_id": "bhn-yft"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T038",
+      "to_key": "T016"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T038",
+      "to_key": "T017"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T038",
+      "to_key": "T018"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T038",
+      "to_key": "T019"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T038",
+      "to_key": "T020"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T038",
+      "to_key": "T021"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T038",
+      "to_key": "T022"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T038",
+      "to_key": "T023"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T038",
+      "to_key": "T025"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T038",
+      "to_key": "T028"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T038",
+      "to_key": "T035"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T038",
+      "to_key": "T036"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T038",
+      "to_key": "T037"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T039",
+      "to_key": "T006"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T039",
+      "to_key": "T038"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T039",
       "to_id": "bhn-1et"
     },
     {
+      "type": "blocks",
+      "from_id": "bhn-1et",
+      "to_key": "T017"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-1et",
+      "to_key": "T020"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-1et",
+      "to_id": "bhn-4vc"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-4vc",
+      "to_key": "T003"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-9l9",
+      "to_key": "T002"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-9l9",
+      "to_key": "T003"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-9l9",
+      "to_id": "bhn-4vc"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-9mh",
+      "to_key": "T002"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-9mh",
+      "to_id": "bhn-4vc"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-9mh",
+      "to_id": "bhn-9l9"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-yft",
+      "to_key": "T002"
+    },
+    {
+      "type": "related",
       "from_key": "T003",
-      "to_id": "bhn-6t0",
-      "type": "related"
+      "to_id": "bhn-6t0"
     },
     {
+      "type": "related",
+      "from_key": "T003",
+      "to_id": "bhn-e8i"
+    },
+    {
+      "type": "related",
       "from_key": "T005",
-      "to_id": "bhn-xh0h",
-      "type": "related"
+      "to_id": "bhn-1i5p"
     },
     {
+      "type": "related",
       "from_key": "T006",
-      "to_id": "bhn-cy83",
-      "type": "related"
+      "to_id": "bhn-funs"
     },
     {
+      "type": "related",
       "from_key": "T007",
-      "to_id": "bhn-wksz",
-      "type": "related"
+      "to_id": "bhn-lplr"
     },
     {
+      "type": "related",
       "from_key": "T007",
-      "to_id": "bhn-lplr",
-      "type": "related"
+      "to_id": "bhn-wksz"
     },
     {
+      "type": "related",
       "from_key": "T008",
-      "to_id": "bhn-py0d",
-      "type": "related"
+      "to_id": "bhn-6kr3"
     },
     {
+      "type": "related",
       "from_key": "T008",
-      "to_id": "bhn-6kr3",
-      "type": "related"
+      "to_id": "bhn-py0d"
     },
     {
+      "type": "related",
       "from_key": "T011",
-      "to_id": "bhn-k8ci",
-      "type": "related"
+      "to_id": "bhn-cqv"
     },
     {
+      "type": "related",
+      "from_key": "T012",
+      "to_id": "bhn-py0d"
+    },
+    {
+      "type": "related",
+      "from_key": "T013",
+      "to_id": "bhn-3ca0"
+    },
+    {
+      "type": "related",
+      "from_key": "T013",
+      "to_id": "bhn-udyv"
+    },
+    {
+      "type": "related",
       "from_key": "T014",
-      "to_id": "bhn-k8ci",
-      "type": "related"
+      "to_id": "bhn-p7y1"
     },
     {
+      "type": "related",
       "from_key": "T015",
-      "to_id": "bhn-k8ci",
-      "type": "related"
+      "to_id": "bhn-bmzl"
     },
     {
+      "type": "related",
       "from_key": "T015",
-      "to_id": "bhn-pfx",
-      "type": "related"
+      "to_id": "bhn-pfx"
     },
     {
+      "type": "related",
       "from_key": "T016",
-      "to_id": "bhn-py0d",
-      "type": "related"
+      "to_id": "bhn-py0d"
     },
     {
+      "type": "related",
       "from_key": "T016",
-      "to_id": "bhn-vwkl",
-      "type": "related"
+      "to_id": "bhn-vwkl"
     },
     {
+      "type": "related",
       "from_key": "T017",
-      "to_id": "bhn-wksz",
-      "type": "related"
+      "to_id": "bhn-wksz"
     },
     {
+      "type": "related",
       "from_key": "T018",
-      "to_id": "bhn-xh0h",
-      "type": "related"
+      "to_id": "bhn-wksz"
     },
     {
+      "type": "related",
       "from_key": "T018",
-      "to_id": "bhn-wksz",
-      "type": "related"
+      "to_id": "bhn-xh0h"
     },
     {
+      "type": "related",
       "from_key": "T019",
-      "to_id": "bhn-zmoz",
-      "type": "related"
+      "to_id": "bhn-4upx"
     },
     {
+      "type": "related",
+      "from_key": "T019",
+      "to_id": "bhn-n5h2"
+    },
+    {
+      "type": "related",
       "from_key": "T020",
-      "to_id": "bhn-ozek",
-      "type": "related"
+      "to_id": "bhn-hrzx"
     },
     {
+      "type": "related",
       "from_key": "T020",
-      "to_id": "bhn-hrzx",
-      "type": "related"
+      "to_id": "bhn-ozek"
     },
     {
+      "type": "related",
       "from_key": "T021",
-      "to_id": "bhn-py0d",
-      "type": "related"
+      "to_id": "bhn-py0d"
     },
     {
+      "type": "related",
       "from_key": "T021",
-      "to_id": "bhn-vwkl",
-      "type": "related"
+      "to_id": "bhn-vwie"
     },
     {
+      "type": "related",
       "from_key": "T021",
-      "to_id": "bhn-vwie",
-      "type": "related"
+      "to_id": "bhn-vwkl"
     },
     {
+      "type": "related",
       "from_key": "T022",
-      "to_id": "bhn-3ca0",
-      "type": "related"
+      "to_id": "bhn-3ca0"
     },
     {
+      "type": "related",
       "from_key": "T023",
-      "to_id": "bhn-wksz",
-      "type": "related"
+      "to_id": "bhn-hrzx"
     },
     {
+      "type": "related",
       "from_key": "T023",
-      "to_id": "bhn-hrzx",
-      "type": "related"
+      "to_id": "bhn-r4e5"
     },
     {
+      "type": "related",
       "from_key": "T023",
-      "to_id": "bhn-r4e5",
-      "type": "related"
+      "to_id": "bhn-wksz"
     },
     {
+      "type": "related",
       "from_key": "T024",
-      "to_id": "bhn-h1c3",
-      "type": "related"
+      "to_id": "bhn-6g32"
     },
     {
+      "type": "related",
       "from_key": "T025",
-      "to_id": "bhn-udyv",
-      "type": "related"
+      "to_id": "bhn-udyv"
     },
     {
+      "type": "related",
       "from_key": "T026",
-      "to_id": "bhn-ik6d",
-      "type": "related"
+      "to_id": "bhn-ik6d"
+    },
+    {
+      "type": "related",
+      "from_key": "T028",
+      "to_id": "bhn-wksz"
+    },
+    {
+      "type": "related",
+      "from_key": "T031",
+      "to_id": "bhn-r4e5"
+    },
+    {
+      "type": "related",
+      "from_key": "T035",
+      "to_id": "bhn-hrzx"
+    },
+    {
+      "type": "related",
+      "from_key": "T035",
+      "to_id": "bhn-r4e5"
+    },
+    {
+      "type": "related",
+      "from_key": "T036",
+      "to_id": "bhn-hrzx"
+    },
+    {
+      "type": "related",
+      "from_key": "T036",
+      "to_id": "bhn-wksz"
+    },
+    {
+      "type": "related",
+      "from_id": "bhn-1et",
+      "to_id": "bhn-g77s"
+    },
+    {
+      "type": "related",
+      "from_id": "bhn-9l9",
+      "to_id": "bhn-pfx"
     }
   ]
 }
