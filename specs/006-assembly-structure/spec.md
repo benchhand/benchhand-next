@@ -1,0 +1,610 @@
+<!--
+SPDX-FileCopyrightText: 2026 Sjors Robroek
+
+SPDX-License-Identifier: MPL-2.0
+-->
+
+# Feature Specification: Assembly structure and steps
+
+**Feature Branch**: `specs/006-assembly-structure`
+
+**Created**: 2026-11-28
+
+**Status**: Draft
+
+**Input**: User description: "Platform spec 21 of the owner's list, Assembly structure and steps. It covers the
+capabilities `existing-equipment`, `assembly-steps-and-coupons` (steps only) and `product-scene-structure`:
+the record's assembly structure, occurrence roles, subassemblies, the assembly steps of ADR-0021, and the
+structure of the exported `product.step` and `scene.step`."
+
+The record's assembly says what is placed, who provides it and in which order it goes together. At `bb817137`
+it can't say what ships. In the prototype the only assembly a build wrote was the check scene, which held customer
+equipment, fitting tools and loose items beside the product (IR-227). Customer equipment needed a supplier
+and an order code (IR-003), and a loose kit item had to be installed (IR-025). A washer had to be a joint
+(IR-007), and a subassembly built on the bench couldn't be recorded (IR-005).
+
+This spec gives each occurrence a role, adds the step kinds of ADR-0021, and states the owner's product and
+scene trees of 2026-11-28 as observable results of an export. How a kernel writes the STEP file belongs to the
+later "Build kernel" spec. How the viewer shows it belongs to the later viewer spec.
+
+Actors:
+
+- **The user** records which equipment is theirs, what ships loose, and how the product goes together.
+- **The agent** writes the record and reads the findings and the exported files.
+- **The checks** (interference, access, motion and sweeps) read the scene.
+- **The release, the BOM and the build guide** read what ships.
+
+## User Scenarios & Testing *(mandatory)*
+
+### User Story 1 - Customer equipment and loose items get a role instead of a purchase (Priority: P1)
+
+The user records the customer's equipment as `existing`, with the dimension range they know. The agent places
+it in the assembly. It needs no supplier and no order code, and nobody is asked to buy it. A fitting tool is
+placed as `tooling`, and a loose item that ships beside the product is placed as `kit`. Every one of them takes
+part in the checks.
+
+**Why this priority**: Without roles the record can't tell what ships. The product export, the BOM and the
+release all depend on it (IR-003, IR-025, RULE-01).
+
+**Independent Test**: Validate a synthetic record that has one existing part, one tooling occurrence and one
+kit occurrence beside its product parts. Check each resolved role, the findings and the obligations the
+evidence generator writes.
+
+**Acceptance Scenarios**:
+
+1. **Given** a part with `make_buy: existing`, a dimension range with its basis and its sources, **When**
+   validate runs, **Then** it passes with no supplier, procurement, manufacture or intent.
+2. **Given** that existing part with a `supplier`, **When** validate runs, **Then** it is refused.
+3. **Given** an occurrence of the existing part with no role, **When** the role is resolved, **Then** it is
+   `context`. An occurrence of a made part with no role resolves to `product`.
+4. **Given** an occurrence of the existing part with `role: product`, **When** validate runs, **Then** it
+   gives `assembly.role_conflict`.
+5. **Given** the existing part, **When** obligations are generated, **Then** its purchase, route, process,
+   form and manufacture obligations are `not_applicable` with the role as the reason, and its interface,
+   clearance, sweep and access obligations stay.
+6. **Given** a change to the existing part's dimension range, **When** staleness is computed, **Then** its
+   geometry, interface and clearance evidence is stale and its purchase evidence is not.
+
+---
+
+### User Story 2 - A part placed without a joint names what holds it (Priority: P1)
+
+A washer, a sleeve or a located ring goes in place and is held by a later joint. The agent records it as a
+`place` step that names its retaining steps. It gets no joint obligation of its own, and the retaining joint's
+evidence covers it.
+
+**Why this priority**: Under the prototype's rules every installing step was a joint, so 22 joint obligations
+in the test project could never pass (plan §12b, IR-007).
+
+**Independent Test**: Validate synthetic records with `place` steps: delivered with and without
+`retained_by`, retained by a later joint, by an earlier one and by a non-joining step, and a placed context
+part with no `retained_by`. Then change the retaining joint and compute staleness.
+
+**Acceptance Scenarios**:
+
+1. **Given** a `place` of a product part with no `retained_by`, **When** validate runs, **Then** it gives
+   `assembly.place_unretained`.
+2. **Given** a `place` whose `retained_by` names a later `fasten` step in the same build, **When** validate
+   runs, **Then** there is no finding, and its joint obligation is `not_applicable` with a reason that names
+   the retaining step.
+3. **Given** a `retained_by` that names an earlier step, a step of another build or an `inspect` step,
+   **When** validate runs, **Then** it gives `assembly.retained_by_not_joining`. A name that matches no step
+   gives `assembly.retained_by_unknown`.
+4. **Given** a `place` of a context part with no `retained_by`, **When** validate runs, **Then** there is no
+   finding.
+5. **Given** a retaining joint that changes, **When** staleness is computed, **Then** the evidence of the parts
+   it holds is stale too.
+
+---
+
+### User Story 3 - The release ships only the product, in the owner's tree (Priority: P1)
+
+A build writes two files. `product.step` holds what ships: the built subassemblies, `[Made]` then `[Purchased]`
+in each, `[Final assembly]` and the kit. `scene.step` holds everything, for the checks, and is never released.
+
+**Why this priority**: This is the owner's decision of 2026-11-28 and constitution VII. Without it there is no
+product export to release (IR-227).
+
+**Independent Test**: Export a synthetic assembly with two subassemblies, one nested subassembly, a part that
+joins them, a context part, a tool and a kit item. Read both files back and compare their trees with the
+owner's structure.
+
+**Acceptance Scenarios**:
+
+1. **Given** that assembly, **When** it is exported, **Then** `product.step` holds the product and kit
+   occurrences and no context or tooling occurrence, and `scene.step` holds every occurrence.
+2. **Given** a subassembly with no bought part, **When** it is exported, **Then** it still holds an empty
+   `[Purchased]` group after its `[Made]` group.
+3. **Given** a bought screw placed eight times, **When** it is exported, **Then** one definition named with
+   its part number, name and revision is placed eight times under `[Purchased]`, `[Fasteners]`.
+4. **Given** the product tree, **When** its group nodes are read, **Then** each has a bracketed name, no part
+   number and no BOM line.
+5. **Given** a product file that contains a context or tooling part, **When** the release runs, **Then** it
+   refuses the release.
+
+---
+
+### User Story 4 - A subassembly built on the bench is recorded as its own build (Priority: P2)
+
+Some units are built on the bench and then joined as one. The agent opens each with a `bench` step that names
+its base, marks the unit's steps with its `sub_build`, and installs the finished unit with a `place` or a
+joining step. A glue or cure dwell is a `hold` step with its duration, fixture and orientation.
+
+**Why this priority**: The test project builds 8 units this way and can't migrate until the record can say so
+(IR-005, ADR-0021).
+
+**Independent Test**: Validate synthetic records with one bench unit installed by `place`, one installed by
+`fasten`, an unfinished unit, a unit installed twice, a second `bench` for one unit, and `hold` steps with and
+without a datasheet-sourced cure.
+
+**Acceptance Scenarios**:
+
+1. **Given** a `bench` step that is first in its sub-build, then the unit's steps, then a `place` of the
+   sub-build id that a later `fasten` retains, **When** validate runs, **Then** there is no finding.
+2. **Given** two `bench` steps for one sub-build, or a `bench` that isn't first in its build, **When** validate
+   runs, **Then** it gives `assembly.bench_misplaced`.
+3. **Given** a sub-build that no step installs, **When** validate runs, **Then** it gives
+   `assembly.sub_build_not_installed`.
+4. **Given** a `hold` with a cure temperature that has no datasheet source, **When** validate runs, **Then**
+   it gives `assembly.cure_unsourced`.
+5. **Given** an existing part as the `part` of a `bench` step or of a joining step, **When** validate runs,
+   **Then** it gives `existing.installed`.
+
+---
+
+### User Story 5 - What is hidden opens hidden, and a failing check shows its cause (Priority: P2)
+
+The user opens either file in a CAD tool and sees the product and the equipment it mounts to. Tooling,
+envelopes, poses, joints, findings and construction start hidden. Sections are saved views, not cut bodies.
+When a check fails, its finding can turn on the envelope, joint or pose that caused it.
+
+**Why this priority**: The scene holds far more than the product. Opened as written, it hides the product
+behind tools and envelopes.
+
+**Independent Test**: Export the synthetic assembly of User Story 3 with one blocking interference finding and
+one motion envelope. Read each item's visibility, the saved views and the finding's links.
+
+**Acceptance Scenarios**:
+
+1. **Given** the exported scene, **When** it is read back, **Then** the product's `[Made]` and `[Purchased]`,
+   `[Mounting]` and `[Existing]` are visible, and the kit, `[Tooling]`, `[Envelopes]`, `[Reference]`,
+   `[Neighbours]`, `[Joints]`, `[Poses]`, `[Findings]` and `[Construction]` are hidden.
+2. **Given** a section that the review asks for, **When** it is exported, **Then** it is a named saved view
+   with a clipping plane, and neither file holds a cut body.
+3. **Given** the blocking interference finding, **When** its `[Findings]` item is read, **Then** it names the
+   finding and the envelope, joint or pose involved.
+4. **Given** both files, **When** FreeCAD imports them, **Then** the hidden items open hidden.
+
+---
+
+### User Story 6 - A single part follows the same structure (Priority: P2)
+
+A printed part with heat-set inserts exports with the same groups, scaled down: its body with `[Made]` for
+the inserts it owns, `[Purchased]` for its installed hardware, and a scene with its context, insert tool,
+print-bed and tool-access envelopes, findings and construction.
+
+**Why this priority**: The owner: "This should also apply to the individual parts as well as the assembly (all
+of the above)."
+
+**Independent Test**: Export one synthetic printed part with two heat-set inserts and a print-bed envelope.
+Compare its two trees with an assembly export.
+
+**Acceptance Scenarios**:
+
+1. **Given** the part exported with its inserts, **When** it is read back, **Then** the inserts are under
+   `[Purchased]`, `[Inserts]`.
+2. **Given** the part's scene, **When** it is read back, **Then** the insert tool is under `[Tooling]`, the
+   print-bed volume is under `[Envelopes]`, and both are hidden.
+3. **Given** an assembly built twice from an unchanged record, **When** both are read back, **Then** each
+   part and occurrence has the same identity in both builds and in every file, and each occurrence maps to
+   exactly one filter category.
+
+---
+
+### User Story 7 - The test project's assembly migrates (Priority: P3)
+
+The test project uses `bench` steps without `sub_build`, `retained_by` as one id, and the prototype's
+`install`. Migrate converts each form, and the record then validates after the documented hand edits.
+
+**Why this priority**: Migrate refuses the test project until one design covers every form (ADR-0021).
+
+**Independent Test**: Run migrate on each rule's fixture, and on the synthetic record that mixes all three
+forms. Check the written record, its layout and the refusals.
+
+**Acceptance Scenarios**:
+
+1. **Given** a record whose `bench` steps have no `sub_build`, **When** `assembly-bench-sub-build` runs,
+   **Then** each unit's steps carry its `sub_build` and the unit install's `part` is the sub-build id.
+2. **Given** a unit installed into another open sub-build, **When** the rule runs, **Then** it refuses with
+   `migrate.sub_build_nested`.
+3. **Given** `retained_by: <id>`, **When** `assembly-place-retained-by` runs, **Then** it becomes `[<id>]` and
+   the file keeps its layout and comments.
+4. **Given** `kind: install`, **When** `assembly-install-place` runs, **Then** it becomes `kind: place`.
+
+---
+
+### User Story 8 - Written step guidance is kept without becoming a fact (Priority: P3)
+
+The user writes guidance for a step ("hold the collar while tightening"). The build guide and the assembly
+sheets print it. No check reads it, so it can't stand in for a fact. A step's direction is read in the
+receiving part's frame, and the record warns when a direction looks like it was written in the assembly
+frame.
+
+**Why this priority**: The test project has 86 steps of written guidance and nowhere to keep them (IR-006).
+A direction in the wrong frame failed most fastens at access (bead `bhn-ghx`).
+
+**Independent Test**: Validate a record whose steps carry `instructions`, then change only the instructions
+and compute staleness. Validate a step whose receiver is rotated and whose direction is an assembly axis.
+
+**Acceptance Scenarios**:
+
+1. **Given** a step with `instructions: ["hold the collar"]`, **When** validate runs, **Then** there is no
+   finding. An empty list or a blank string is refused.
+2. **Given** a change to a step's instructions only, **When** staleness is computed, **Then** only the build
+   guide is stale.
+3. **Given** a receiver placed with a rotation and a step whose direction is an assembly axis but not a
+   receiver axis, **When** validate runs, **Then** it gives a warning that names the step and the frame.
+
+---
+
+### Edge Cases
+
+- A part used as product in one assembly and as a jig in another: the occurrence's own `role: tooling` wins
+  over the part's default.
+- A subassembly with a role: its occurrences take it unless they state their own.
+- An existing part moved by the customer: it is the `part` of a `disassemble`, then of a `place` later in the
+  same build. A `place` with no earlier `disassemble` gives `assembly.installed_twice`.
+- An existing part is never the base of the main build or of a sub-build.
+- A `place` that cites an interface: the placed part must be one end of that interface.
+- A `retained_by` written as an open fact (`unknown` or `not_applicable` with a reason) satisfies the
+  requirement and stays visible as an open fact.
+- A step inside a sub-build is retained before its unit is installed.
+- A hold time that is not a positive time stays `unknown`. A quantity interval with one bound is refused.
+- A `[Purchased]` group with no part of a class: that subgroup is left out. `[Made]` and `[Purchased]` are
+  never left out.
+- A kit with no items: the kit node is left out of the product tree.
+- A sealed snapshot written before `retained_by` existed still reads, because the schema never requires it.
+- A product export where a moved product occurrence changes the placements: the product-export evidence is
+  stale.
+- A variant or size class is its own project (RULE-06), so one product tree never holds two.
+
+## Requirements *(mandatory)*
+
+### Functional Requirements
+
+**Occurrence roles and existing equipment**
+
+- **FR-001**: An occurrence and a subassembly MUST each accept an optional `role`: `product`, `context`,
+  `tooling` or `kit`. (Source: plan §12a; ADR-0021 §8; IR-025, owner decision 2026-11-27.)
+- **FR-002**: An occurrence's role MUST resolve in this order: its own `role`, then its subassembly's, then
+  the default from its part, where `existing` gives `context` and any other `make_buy` gives `product`. Every
+  reader MUST get the same resolved role. (Source: `docs/phases/phase-2-assembly-kinds.md`, "the kinds design",
+  D6, accepted by ADR-0021.)
+- **FR-003**: Validate MUST refuse an occurrence of an `existing` part whose role resolves to `product` or
+  `kit`, with `assembly.role_conflict`. (Source: the kinds design D6. The `kit` case is an assumption,
+  see Assumptions, "Kit items".)
+- **FR-004**: A part MUST accept `make_buy: existing`. An existing part MUST carry a dimension range with its
+  basis (`measured`, `standard`, `user-declared` or `assumed`) and its sources. It MUST NOT carry `supplier`,
+  `procurement`, `manufacture` or `intent`. (Source: prototype #333; plan §12a; RULE-01; IR-003.)
+- **FR-005**: For an existing part, the evidence generator MUST record the purchase, route, process, form and
+  manufacture obligations as `not_applicable` with the role as the reason. The interface, clearance, sweep
+  and access obligations MUST stay. (Source: plan §12a; RULE-01; RULE-36; port survey #333, "Divergence from
+  the plan".)
+- **FR-006**: A change to an existing part's dimension range MUST make its geometry, interface and clearance
+  evidence stale and leave its purchase evidence fresh. Its cited sources MUST join the `source` fingerprint
+  domain. A part without `existing` MUST keep its fingerprint. (Source: plan §12a; port survey #333,
+  `impact.py`.)
+- **FR-007**: An existing occurrence MUST be present from the start of every build and MUST NOT be the base
+  of a build or a member of a sub-build. (Source: ADR-0021 §7; prototype #333 and #334.)
+- **FR-008**: An existing occurrence MAY be the `part` of a `place` or a `disassemble` only. A `place` of it
+  MUST come after a `disassemble` of it in the same build, or validate gives `assembly.installed_twice`. As
+  the `part` of a joining kind, `close` or `bench`, it gives `existing.installed`. (Source: ADR-0021 §7;
+  the kinds design D4, owner question 1.)
+- **FR-009**: The `existing.interface_missing` guard of prototype #333 MUST be ported with its tests as cases,
+  resolving `@occurrence` references through the assembly inventory. (Source: port survey #333.)
+- **FR-010**: Context, tooling and kit occurrences MUST take part in the checks, the sweeps and the access plan
+  like product occurrences. (Source: IR-025; plan §12a.)
+
+**Subassemblies**
+
+- **FR-011**: The record MUST be able to nest a subassembly in another. Validate MUST refuse a nesting that
+  names an unknown subassembly or makes a cycle. (Source: owner decision 2026-11-28, product tree item 1.)
+- **FR-012**: A subassembly MUST accept its own placement, applied to every member by the pose and the
+  static checks. (Source: IR-029, deferred to this capability by `docs/specs/record-validation.md`.)
+- **FR-013**: The record MUST state which occurrences form `[Final assembly]`, the parts that join
+  subassemblies. Nothing derives that membership. (Source: owner decision 2026-11-28, product tree item 3;
+  the kinds design D3. The form is an assumption, see Assumptions, "Final assembly".)
+
+**Assembly steps**
+
+- **FR-014**: Before the new kinds land, the prototype's order checks at the pin (`assembly_operations.py`)
+  MUST be ported unchanged, against the prototype's `test_assembly_operations.py` cases at `412b5d9`.
+  (Source: ADR-0021 Consequences; the kinds design, Port order step 7.)
+- **FR-015**: A step MUST take one of 13 kinds: `press_fit`, `heat_set`, `retaining_ring`, `insert`,
+  `fasten`, `join`, `close`, `adjust`, `inspect`, `disassemble`, `place`, `bench` and `hold`. The joining
+  kinds are `press_fit`, `heat_set`, `retaining_ring`, `insert`, `fasten` and `join`. (Source: ADR-0021 §1.)
+- **FR-016**: A `place` step MUST install its `part` without a joint. It requires `into`, `direction` and
+  `acceptance`, and allows `interface`, `path`, `retained_by`, `sub_build`, `tools`, `tool_access`,
+  `predecessors` and `instructions`. It MUST NOT carry `edge_distance`, `engagement`, `torque`, `retention`,
+  `closes` or the `hold` fields. An interface it cites MUST have the placed part at one end. (Source: ADR-0021
+  §2; the kinds design, "Per kind: place".)
+- **FR-017**: `retained_by` MUST be a list of at least one unique step id, or an open fact (`unknown` with a
+  reason, or `not_applicable` with a reason and an optional decision). It MUST be allowed on `place` only.
+  (Source: ADR-0021 §3; the kinds design D5.)
+- **FR-018**: Each `retained_by` id MUST name a joining step of the same build that comes later in record
+  order. A step in a sub-build MUST be retained before its unit is installed. An id that names no step gives
+  `assembly.retained_by_unknown`, and any other breach gives `assembly.retained_by_not_joining`. (Source:
+  the kinds design D5 and Findings.)
+- **FR-019**: Validate MUST require `retained_by` on a `place` whose part resolves to `product`, and on a
+  `place` of a sub-build unit, with `assembly.place_unretained`. It MUST NOT require it for `context`,
+  `tooling` or `kit`. The schema MUST NOT require it, so sealed snapshots stay readable. (Source: ADR-0021 §3,
+  owner question 3.)
+- **FR-020**: A `place` step's joint obligation MUST be `not_applicable`, with a reason that names its
+  `retained_by`. The retaining steps' `assembly.joint` coverage MUST name the parts they hold, and a change
+  to a retaining joint MUST make the held parts' evidence stale. (Source: plan §12b; IR-007; plan Phase 2,
+  "placed parts `not_applicable` with a reason".)
+- **FR-021**: A `bench` step MUST open a sub-build and name its base as `part`. It requires `sub_build` and
+  allows `fixture`, `orientation` and `instructions` only. Each sub-build MUST have at most one `bench`, it
+  MUST be the first step of that sub-build in record order, its part MUST NOT be installed in that build, and
+  its part MUST resolve to `product`. A breach gives `assembly.bench_misplaced`. Its access obligation MUST
+  be `not_applicable` with the reason "a bench step moves nothing". (Source: ADR-0021 §4; the kinds design
+  D2 and "Per kind: bench".)
+- **FR-022**: The main build MUST keep the pin's inferred base. (Source: ADR-0021 §4.)
+- **FR-023**: Every step of a unit MUST carry its `sub_build` key (`^[a-z][a-z0-9_-]*$`). Validate MUST give
+  #334's findings: `assembly.sub_build_unfinished`, `assembly.sub_build_shared`, `assembly.sub_build_unknown`,
+  `assembly.sub_build_not_installed`, `assembly.installed_twice`, `assembly.closed_before_install` and
+  `assembly.never_installed` per build. A unit MUST NOT be installed into another open sub-build. (Source:
+  ADR-0021 §4; prototype #334; the kinds design D3.)
+- **FR-024**: A sub-build id MAY be the `part` of `place` and of the joining kinds only. When it is the `part`
+  of a joining step, the joint's part end MUST be the sub-build's base occurrence. (Source: ADR-0021 §2;
+  the kinds design D1, owner question 2.)
+- **FR-025**: A `hold` step MUST carry `duration`, `fixture` and `orientation`, and MAY carry
+  `cure: {time, temperature}`. It MUST NOT carry `into`, `direction`, `path`, `edge_distance` or
+  `retained_by`. A cure figure MUST count only as a known fact with a datasheet source, or validate gives
+  `assembly.cure_unsourced`. Validate MUST give #334's `assembly.hold_short` in #334's cases. A hold time
+  that isn't a positive time MUST stay `unknown`, and a quantity interval with one bound MUST be refused.
+  (Source: ADR-0021 §5; prototype #334.)
+- **FR-026**: A `hold` step's access obligation MUST be `not_applicable` when it names no tool. An uncited tool
+  MUST give a `not_assessed` advisory row, and a cited tool envelope MUST be measured. (Source: prototype
+  #334; the kinds design "Per kind: hold". The measurement is the access check's, Phase 4.)
+- **FR-027**: Every kind MUST accept an optional `instructions` list of non-blank strings, at least one. No
+  check MUST read it. A change to it MUST make only the build guide and the assembly sheets stale. (Source:
+  ADR-0021 §6, owner question 7; IR-006.)
+- **FR-028**: The assembly contract MUST state that a step's `direction` and `path` are in the receiving
+  part's model frame. Validate MUST warn when the receiver's placement rotates it and the direction is an
+  axis of the assembly frame but not of the receiver's frame. (Source: bead `bhn-ghx`, prototype bead
+  `benchhand-s9rx`; the register has no IR entry yet.)
+- **FR-029**: The evidence generator MUST write `assembly.order` and `assembly.access` for every step and
+  `assembly.joint` for every joining step, with the `not_applicable` rows of FR-020, FR-021 and FR-026.
+  (Source: `evidence/obligations.py` at `bb817137`; plan Phase 2.)
+- **FR-030**: A step MUST declare interference only as a `heat_set` on exactly its occurrence pair. A
+  `place`, `bench` or `hold` declares none, and a placed part's fit comes from the interface it cites. (Source:
+  RULE-39 and `docs/design/edit-loop-performance.md`, "Interference rule"; the kinds design D10.)
+
+**Migration and contract versions**
+
+- **FR-031**: Migrate MUST gain three rows, each with a fixture:
+  - `assembly-bench-sub-build` adds `sub_build` to each `bench` step and to every step of its unit, and sets a
+    unit install's `part` to the sub-build id, by the membership rule of the kinds design. It refuses
+    with `migrate.sub_build_nested` and `migrate.sub_build_id_taken`.
+  - `assembly-place-retained-by` turns `retained_by: <id>` into `[<id>]`.
+  - `assembly-install-place` turns `kind: install` into `kind: place`.
+
+  (Source: ADR-0021 §9.)
+- **FR-032**: The YAML editor MUST gain two splices, each with layout fixtures: a key added to a block mapping,
+  and a flow sequence put where a scalar was. (Source: ADR-0021 §9.)
+- **FR-033**: Each contract change MUST be an additive minor bump under `docs/contract/versioning.md`, and
+  every sealed snapshot of the fixtures MUST still read. (Source: constitution II; ADR-0021 Consequences.)
+
+**The product and scene exports**
+
+These are observable results of an export. The "Build kernel" spec owns how a kernel writes them.
+
+- **FR-034**: Every exported model MUST produce a product file (`product.step`) and a scene file
+  (`scene.step`), both STEP AP242, with GLB files that hold the same occurrences. This MUST hold for an
+  assembly and for a single part. (Source: owner decision 2026-11-28, "Every exported model"; constitution VII;
+  plan §12a; the kinds design D6, owner question 6.)
+- **FR-035**: The product file MUST hold only occurrences that resolve to `product` or `kit`. The scene file
+  MUST hold every occurrence. (Source: owner decision 2026-11-28; constitution VII; IR-227.)
+- **FR-036**: The product tree MUST put the built subassemblies at the top, nested as the record nests them.
+  Each subassembly, nested or not, MUST hold `[Made]` then `[Purchased]`, even when one is empty. `[Made]`
+  holds `make` parts and `[Purchased]` holds `buy` parts. (Source: owner decision 2026-11-28, product tree
+  item 1.)
+- **FR-037**: `[Purchased]` MUST split into `[Fasteners]`, `[Inserts]`, `[Bearings and shafts]`,
+  `[Retaining]`, `[Springs]`, `[Electrical]` and `[Other]`, in that order, from each part's purchased-part
+  class. A subgroup with no part is left out. (Source: owner decision 2026-11-28, product tree item 2. Where
+  the class comes from is an assumption, see Assumptions, "Group fields".)
+- **FR-038**: A group node MUST have a bracketed name, no part number and no BOM line. (Source: owner decision
+  2026-11-28, product tree item 2.)
+- **FR-039**: `[Final assembly]` and the kit MUST each hold `[Made]` then `[Purchased]`, split as FR-037 says.
+  (Source: owner decision 2026-11-28, product tree items 3 and 4.)
+- **FR-040**: A part's name in either file MUST be its part number, name and revision. A standard part MUST be
+  one definition placed many times. (Source: owner decision 2026-11-28, product tree item 5.)
+- **FR-041**: The scene tree MUST hold, in this order:
+  - the product, as one placement;
+  - `[Context]`, split into `[Mounting]`, `[Existing]`, `[Neighbours]` and `[Reference]`;
+  - `[Tooling]`;
+  - `[Joints]`, one marker per joint, named with its type and limits;
+  - `[Poses]`, the moving subassembly only, at each limit;
+  - `[Envelopes]`, split into `[Motion]`, `[Access]` and `[Keep-out]`;
+  - `[Findings]`, the overlap solids and the blocked access points;
+  - `[Construction]`.
+
+  (Source: owner decision 2026-11-28, scene tree.)
+- **FR-042**: Each context occurrence MUST belong to exactly one of `[Mounting]`, `[Existing]`, `[Neighbours]`
+  and `[Reference]`, as the record states. Customer-furnished equipment MUST be `[Existing]` or `[Reference]`.
+  (Source: owner decision 2026-11-28, scene tree and "What this settles". The field is an assumption, see
+  Assumptions, "Group fields".)
+- **FR-043**: Each `[Findings]` item MUST name the finding it shows and the envelope, joint or pose involved, so
+  that opening a failing check can turn them on. (Source: owner decision 2026-11-28, "A failing check shows its
+  envelope". The viewer behaviour is the viewer spec's.)
+- **FR-044**: Sections, cut-throughs and slices MUST be named saved views with clipping planes (AP242 saved
+  views). Neither file MUST hold a cut body. The exploded view and the kit view MUST be saved views too, and
+  PMI MUST stay attached to the faces it annotates. (Source: owner decision 2026-11-28, "Views, not bodies".)
+- **FR-045**: Both files MUST mark these items visible: the product's `[Made]` and `[Purchased]`,
+  `[Mounting]`, `[Existing]`, and parts nested inside other parts. They MUST mark these hidden with AP242
+  invisibility: the kit, `[Tooling]`, `[Envelopes]`, `[Reference]`, `[Neighbours]`, `[Joints]`, `[Poses]`,
+  `[Findings]` and `[Construction]`. (Source: owner decision 2026-11-28, "Hidden by default".)
+- **FR-046**: Import tests MUST check that FreeCAD honours the hidden flags of FR-045. (Source: owner decision
+  2026-11-28, "The hidden flag". The other CAD tools are an assumption, see Assumptions, "Import tests".)
+- **FR-047**: A single part's export MUST follow the same structure, scaled down:
+  - the part body, with `[Made]` for the printed or machined inserts it owns;
+  - `[Purchased]` for its installed hardware when it is exported with them;
+  - a scene with `[Context]`, `[Tooling]`, `[Envelopes]` (such as print-bed and tool-access volumes),
+    `[Findings]` and `[Construction]`;
+  - saved section views;
+  - the hidden-by-default rules of FR-045.
+
+  (Source: owner decision 2026-11-28, "A single part".)
+- **FR-048**: The scene file MUST NOT be released. The checks, motion and sweeps MUST read the scene, and the
+  release and the BOM MUST read the product. (Source: owner decision 2026-11-28, scene tree and "What this
+  settles"; IR-227.)
+- **FR-049**: The evidence generator MUST write a product-level obligation `cad.product_exports` that the
+  release requires, fingerprinted on the `geometry` and `occurrences` domains, so that moving a product
+  occurrence makes it stale. (Source: prototype #337; the kinds design, Port order step 10.)
+- **FR-050**: The release MUST refuse a product file that is missing or that holds a context or tooling
+  occurrence. (Source: plan §12a; prototype #337. The release itself is the Phase 4 `release-packaging`
+  capability.)
+
+**What the viewer reads**
+
+The viewer spec (list item 39) consumes these. Its filter and part-selector UI is its own.
+
+- **FR-051**: Every occurrence MUST map to exactly one viewer filter category. The categories are made parts,
+  bought components, existing and external parts, kit items, tooling, and each scene group of FR-041. The
+  mapping MUST come from the resolved role, `make_buy` and the group fields, by the same rules as the trees of
+  FR-036 to FR-042. Validate MUST give a finding for an occurrence that maps to no category or to two. (Source:
+  owner requirement 2026-11-28, viewer filters.)
+- **FR-052**: Each part definition and each occurrence MUST carry a stable identity in the product file, the
+  scene file and the GLB files: the part number for a definition, and `PN@occurrence` for an occurrence. Each
+  item of `[Joints]`, `[Poses]`, `[Envelopes]` and `[Findings]` MUST carry its own stable id. An identity MUST
+  stay the same across rebuilds until the record changes it, so the viewer can isolate one part from a part
+  selector or a tab. (Source: owner requirement 2026-11-28, working on a single part.)
+
+### Key Entities
+
+- **Occurrence**: one placement of a part definition in the assembly, with an id, a part number, a placement
+  and an optional role.
+- **Subassembly**: a named group of occurrences, with an optional role, an optional placement and an optional
+  parent subassembly. It is a node of the product tree.
+- **Role**: what the exports do with an occurrence. `product` ships installed, `kit` ships loose, and `context`
+  and `tooling` stay in the scene.
+- **Existing part**: a part with `make_buy: existing`, provided by the customer, with a dimension range, its
+  basis and its sources.
+- **Step**: one assembly operation, of one of the 13 kinds, in the main build or in one sub-build.
+- **Sub-build**: a unit built on the bench. A `bench` step opens it and names its base, its steps carry its
+  `sub_build`, and one `place` or joining step installs it.
+- **Retaining steps**: the later joining steps that hold a placed part, or an open fact with a reason.
+- **Product tree**: the structure of the product file: subassemblies, `[Made]`, `[Purchased]` and its
+  subgroups, `[Final assembly]` and the kit.
+- **Scene tree**: the structure of the scene file: the product, `[Context]`, `[Tooling]`, `[Joints]`,
+  `[Poses]`, `[Envelopes]`, `[Findings]` and `[Construction]`.
+- **Group node**: a display-only node with a bracketed name, no part number and no BOM line.
+- **Saved view**: a named view with clipping planes and visibility, stored in the AP242 file.
+- **Filter category**: the one viewer category an occurrence maps to: made parts, bought components, existing
+  and external parts, kit items, tooling, or a scene group.
+- **Stable identity**: the part number of a definition, `PN@occurrence` of an occurrence, or the id of a scene
+  item, the same in every exported file and across rebuilds.
+
+## Success Criteria *(mandatory)*
+
+### Measurable Outcomes
+
+- **SC-001**: Every ported case of prototype #333, #334 and #337 passes, and so does every case of the pin's
+  `test_assembly_operations.py`, which is ported unchanged before the new kinds land.
+- **SC-002**: On the synthetic assembly of User Story 3, the product file holds 0 context or tooling
+  occurrences and every product and kit occurrence. The scene file holds 100% of the occurrences.
+- **SC-003**: Every group node in the product file has no part number, and the BOM has no line for any group
+  node.
+- **SC-004**: FreeCAD import of both files shows each of the 9 hidden-by-default items hidden and each of the
+  visible items visible.
+- **SC-005**: A single-part export and an assembly export use the same group names, and each group of the
+  single part is one that FR-047 lists.
+- **SC-006**: A copy of the test project's record, after the three migrate rows and the documented hand edits,
+  validates with 0 assembly errors. Every sealed snapshot of the fixtures still reads.
+- **SC-007**: The contracts check records only minor bumps for this spec's contract changes, and no major bump.
+- **SC-008**: `just check` passes, with the ruff complexity limits unchanged.
+- **SC-009**: On the synthetic assembly of User Story 3, each occurrence maps to exactly one filter category,
+  and two builds of the unchanged record give the same identity to 100% of the definitions, occurrences and
+  scene items.
+
+## Assumptions
+
+- **The record folder.** The spec says "the record". ADR-0023 renames `hw/` to `design/`. Until bead `bhn-aef`
+  lands, the record is under `hw/`.
+- **Phases.** Phase 2 builds the record side: FR-001 to FR-033, FR-049, the category mapping of FR-051, and
+  the resolver every export reads. FR-034 to FR-048, FR-050 and FR-052 are acceptance for the Phase 4 build,
+  export and release work. Their tests run
+  with the end-to-end tests, because they need a kernel (constitution IX).
+- **The single part's files.** A single part gets its own product file and scene file. The "Build kernel" spec
+  names them.
+- **Kit items.** A kit item is a `make` or `buy` part, shown under the kit's `[Made]` or `[Purchased]`, and
+  `retained_by` isn't required for it. An existing part can't resolve to `kit`, because nobody supplies it.
+  Clarify question 1 asks the owner to confirm this, because IR-025's acceptance text pairs `kit` with
+  `make_buy: existing`.
+- **Final assembly.** The product tree's subassemblies are the record's subassemblies. A bench `sub_build`
+  that names a subassembly id builds that subassembly. At most one subassembly is marked as the final
+  assembly, and its occurrences form `[Final assembly]`. This keeps the current rule that every occurrence
+  belongs to exactly one subassembly. Clarify question 2 asks the owner.
+- **Group fields.** A bought part carries an optional purchased-part class, one of the seven `[Purchased]`
+  subgroups, and a part without one goes under `[Other]`. A context occurrence or subassembly carries an
+  optional context group. Its default is `[Existing]` for an existing part and `[Reference]` otherwise.
+  Clarify question 3 asks the owner.
+- **Import tests.** The FreeCAD import test runs with the end-to-end tests. A check in the owner's other CAD
+  tools is manual, and the phase document records it. Clarify question 5 asks which tools.
+- **Subassembly names.** A subassembly has an id and a title and no part number, so its node shows its title.
+- **Release context.** Plan §12a lets a release attach the scene as installation context. The owner's decision
+  of 2026-11-28 says the scene is never released, and this spec follows the later decision.
+- **Variants.** A variant or size class is its own project (RULE-06). No check in this spec enforces it.
+- **Range ends.** The clearance and sweep checks run at both ends of an existing part's dimension range (plan
+  §12a). This spec supplies the range, and the Phase 4 checks run them.
+- **Fixtures.** All test data is synthetic or the public fixture (RULE-22).
+
+Other specs own these, and this spec depends on them:
+
+- **Record model extensions (spec 005).** It may also change `record/part` and `record/assembly`. The second
+  change to land takes the next minor version.
+- **Record validation and evidence (spec 007).** It owns the validate host, the `not_applicable` result and the
+  evidence assessment that FR-005, FR-020 and FR-029 write into.
+- **The CEL rules pipeline (spec 002) and the flow engine (spec 001).** Gates read the obligations, and this
+  spec adds rows to them. Nothing else changes there.
+- **Build kernel (later spec).** It writes the STEP and GLB files to FR-034 to FR-047 and FR-052.
+- **Viewer (list item 39).** It filters by the categories of FR-051 and isolates one part by the identity of
+  FR-052, from a part selector or a tab. It applies the hidden defaults itself, and opens a failing check with
+  its `[Findings]` item, envelope, and joint or pose (FR-043). Its filter UI is its own.
+- **Tool contract and middleware (spec 011).** It owns every tool descriptor and the middleware. This spec
+  names no tool. A tool that later reads these structures is a descriptor there.
+- **Check orchestration, interference and access (Phase 4).** They read the scene. The interference check
+  applies RULE-39, and FR-030 gives it the step's declarations. The access check sweeps a whole sub-build as
+  one body (IR-088).
+- **BOM and documentation set (Phase 4).** The parts list leaves out context and tooling. The BOM and the build
+  guide add a table "Customer-furnished equipment (not supplied)" with the required ranges, drawings draw
+  context parts in phantom lines, and the build guide prints `instructions`, `bench` and `hold` steps.
+- **Release packaging (Phase 4).** It ships the product file only, and carries `mates_with` in its manifest
+  (ADR-0021 §8).
+
+Out of scope:
+
+- Test coupons and their results (the coupon half of `assembly-steps-and-coupons`). See clarify question 4.
+- `mount` on fixed joints (#341), fits by explicit limits (#348) and the `fit-limits-mm` row.
+- IR-136, the cylindrical joint, which `docs/specs/record-validation.md` defers to `assembly-steps-and-coupons`.
+  See clarify question 4.
+
+## Current state
+
+On `main` at `bb817137`:
+
+- **Contracts.** `record/assembly` 1.0.0 holds occurrences (id, PN, placement), flat subassemblies (id, title,
+  parts or occurrences), joints and 10 step kinds. It has no `role`, `place`, `bench`, `hold`, `sub_build`,
+  `retained_by` or `instructions`, and no subassembly nesting or placement. `record/part` 1.2.0 has
+  `make_buy` `make` or `buy` only. No release manifest contract exists.
+- **Record rules.** `record/rules/assembly.py` builds the inventory, where each occurrence belongs to exactly
+  one subassembly, and checks joints and couplings. It has no step order checks. The reference map lists
+  `assembly_operations.py` as Phase 2, planned.
+- **Evidence.** `evidence/obligations.py` writes `assembly.order` and `assembly.access` per step and
+  `assembly.joint` for the 6 joining kinds. It writes no `not_applicable` row for a placed or existing part.
+- **Migrate.** 11 rows, none for the assembly forms. The YAML editor replaces scalars and removes entries
+  only.
+- **Exports.** No build writes a product or scene file. The build is Phase 4.
+- **Pin.** `release.toml` `reference_commit` is `412b5d9`. Prototype #333, #334 and #337 landed after it and
+  are surveyed in `docs/phases/prototype-port-331-341.md`.
