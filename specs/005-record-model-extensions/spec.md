@@ -15,15 +15,17 @@ SPDX-License-Identifier: MPL-2.0
 
 **Input**: User description: "Phase 2 record model extensions. They cover the capabilities `project-profile`,
 `product-identity`, `annotation-set`, `purchased-part-fidelity`, `supplier-calibration`,
-`freecad-environment-pins` and `decision-manifest-hash`, with their contracts."
+`freecad-environment-pins` and `decision-manifest-hash`, with their contracts. The owner added the units model on
+2026-11-28, so this spec also owns the one quantity type."
 
 The record describes a product, but several things the CAD-libraries study and the prototype's profile need have
 no place in it yet. A bought part cannot say how well its geometry is known. A supplier's published figure cannot
 count as calibration. The manual and datasheet have no title, maker, contact or licensor to print. An approval
 cannot name the sealed manifest it saw. The provider manifest cannot pin a FreeCAD addon. The project-start answers
-have a contract but no questions, no writer and no check. The annotation set has no contract at all.
+have a contract but no questions, no writer and no check. The annotation set has no contract at all. Values in the record state units in two ways, a `units` field and a name
+suffix such as `_mm`, and no rule says which units are allowed or how they convert.
 
-This spec gives each of the seven a contract change, the record rules that read it, and the tests that prove it.
+This spec gives each of the eight a contract change, the record rules that read it, and the tests that prove it.
 Every change is additive. None of them builds a provider, a release step or a document template.
 
 Actors:
@@ -214,6 +216,35 @@ record: every group, callout and step that named it is reported as a dangling re
 
 ---
 
+### User Story 8 - A value states its unit, and a wrong unit is a named finding (Priority: P2)
+
+Every dimension, load, tolerance and limit in the record is a value with a unit from one fixed list. A check that
+compares a measured value with a limit converts both to the canonical unit of their dimension first. A unit that is
+not on the list, or that has the wrong dimension for its field, gives a finding that names the field. The result is
+never a guess or a crash. Findings carry their measured and limit values in the same type.
+
+**Why this priority**: Spec 008 adds structured measured and limit values to findings and depends on this type. The
+record already has a quantity type and a unit list, but no dimension for each unit, no conversion and no check.
+
+**Independent Test**: Validate a part whose thickness is `{value: 2, units: "N"}`: a finding names the field, the unit
+and the expected dimension. Compare `{value: 1, units: "m"}` with `{value: 999, units: "mm"}`: the comparison is made
+in mm and the first is larger. Compare a length with a force: UNKNOWN with a finding.
+
+**Acceptance Scenarios**:
+
+1. **Given** a quantity in a listed unit of the expected dimension, **When** the record is validated, **Then** it is
+   valid and its stored value and unit are unchanged.
+2. **Given** a quantity whose unit is not on the list, **When** the record is validated, **Then** a finding names the
+   field and the unit. Nothing is converted.
+3. **Given** a quantity whose unit has another dimension than its field expects, **When** the record is validated,
+   **Then** a finding names the field, the unit and the expected dimension.
+4. **Given** `{value: 20, units: "deg_C"}`, **When** it is converted, **Then** the result is 293.15 K.
+5. **Given** a measured value in mm and a limit in um, **When** a check compares them, **Then** it compares them in mm.
+6. **Given** a measured value and a limit of different dimensions, **When** a check compares them, **Then** the result
+   is UNKNOWN with a finding, never pass or fail.
+
+---
+
 ### Edge Cases
 
 - A profile answer is `on` or `off` as a bare YAML word where the contract wants a string. The writer quotes every
@@ -236,12 +267,19 @@ record: every group, callout and step that named it is reported as a dangling re
 - An annotation set names an occurrence or step that spec 006 later renames: the reference resolves by the record's
   identifiers, so a rename shows as a dangling reference, not a silent mismatch.
 - An addon url that is not https, or a commit that is not a full 40-hex commit id: refused.
+- A quantity in `deg_C` or `K` is an absolute temperature. A temperature difference has no unit on the list, so it
+  cannot be stated as a quantity until the list gains one.
+- A quantity whose value is not finite, or whose interval is reversed: refused with a finding, as now.
+- A value in inches, or in any unit off the list: a finding that names the unit. It is never read as mm.
+- A field whose name ends in `_mm` holds a bare number in mm. It carries no `units` key, so it cannot state another
+  unit.
 
 ## Clarifications
 
 ### Session 2026-11-28
 
-The owner answered the five clarify questions with the recommendation of each.
+The owner answered the five clarify questions with the recommendation of each. The last entry is the owner's later
+addition of the units model.
 
 - Q: Which phase publishes the annotation set? → A: Phase 2 publishes the contract and the record rules. Phase 4
   builds the derivation and its consumers. (FR-034, FR-041.)
@@ -254,6 +292,9 @@ The owner answered the five clarify questions with the recommendation of each.
   FR-032.)
 - Q: Which calibration wins? → A: Measured wins over supplier, and supplier wins over the shipped guideline. Supplier
   data is labelled in every result. (FR-020, FR-022.)
+- Q: Who owns the units model? → A: This spec (owner, 2026-11-28). It owns one quantity type: a value or interval
+  and a unit from a fixed list, with one canonical unit per dimension. The record and the findings use it, and spec 008
+  adds structured measured and limit values to findings on top of it. (FR-049 to FR-060.)
 
 ## Requirements *(mandatory)*
 
@@ -280,14 +321,15 @@ The owner answered the five clarify questions with the recommendation of each.
 - **FR-007**: The profile MUST be written through the typed record store. A product file with flow-style mappings MUST
   be read, comments and key order MUST be kept, and two updates of one quoted key MUST leave one key. Strings MUST be
   written quoted. (Source: IR-174; `packages/benchhand-core/src/benchhand_core/record/store.py:5`.)
-- **FR-008**: The check MUST report, per stage, what a missing or unasked profile blocks:
-  - a missing profile blocks from specify on;
-  - a profile that cites no decision, or a decision that does not approve, blocks with the approvals reason;
-  - a question without an `asked` entry blocks by itself;
-  - a default marked accepted that differs from the default is a finding;
-  - a build checks at layout at the earliest.
+- **FR-008**: The check MUST report each of these as a finding with the location of the offending value:
+  - a missing profile;
+  - a profile that cites no decision, or a decision that does not approve, with the approvals reason;
+  - a question without an `asked` entry;
+  - a default marked accepted that differs from the default.
 
-  (Source: the oracle `Check` and `Gate` cases.)
+  The check holds no stage table. From which stage a finding blocks (the prototype's "from specify on" and "a build
+  checks at layout at the earliest") comes from the flow's rules in spec 001. (Source: the oracle `Check` and `Gate`
+  cases; spec 011 conformance item 7.)
 - **FR-009**: The check MUST report each conflict between the profile and the record:
   - FEA off against a strength requirement or an authored FEA case;
   - stack-up off against a critical interface;
@@ -306,8 +348,9 @@ The owner answered the five clarify questions with the recommendation of each.
 - **FR-011**: The part contract MUST let a bought part state the source of its dimensions as one of datasheet,
   measurement or customer, with a reference to the document, measurement or statement. (Source: CAD-libraries D-5;
   RULE-40.)
-- **FR-012**: A bought part with an envelope and a recorded dimension source MUST read as `F3-envelope`. The gate MUST
-  show one warning for it, naming the part and its source, and MUST NOT block. (Source: RULE-40; IR-031.)
+- **FR-012**: A bought part with an envelope and a recorded dimension source MUST read as `F3-envelope`. The record
+  MUST report it as one finding of severity warning, naming the part and its source, and no finding of severity
+  error. (Source: RULE-40; IR-031.)
 - **FR-013**: A bought part with an envelope and no dimension source MUST NOT clear F3 and MUST give a finding that
   names the missing source. It MUST NOT count as a pass. (Source: RULE-05; constitution V.)
 - **FR-014**: A bought part whose record holds a supplier STEP, or a generated STEP that the maker verified, MUST read
@@ -359,7 +402,7 @@ The owner answered the five clarify questions with the recommendation of each.
   record's other sha256 values. It MUST need the decision's `version`. (Source: D-31;
   `contracts/record/product.tsp:326`.)
 - **FR-029**: When the sealed manifest of the decision's version is available, a hash that differs from it MUST give a
-  finding that blocks the approval and names both hashes. (Source: D-31; constitution V; Assumption A-7.)
+  finding of severity error that names both hashes. (Source: D-31; constitution V; Assumption A-7.)
 - **FR-030**: When no sealed manifest is available, the hash MUST be reported as unverified, never as matching.
   (Source: RULE-05; Assumption A-7.)
 
@@ -400,7 +443,7 @@ The owner answered the five clarify questions with the recommendation of each.
   `docs/design-plan.md:386`; constitution VI; owner decision, 2026-11-28, clarification Q1.)
 - **FR-042**: A record with no annotation set MUST stay valid. (Source: additive change.)
 
-**Across all seven**
+**Across all eight**
 
 - **FR-043**: Each contract change MUST be made in the TypeSpec source, with the generated schemas, models, types and
   docs regenerated and the tests added in one change. Nobody MUST hand-write a copy of a shape. (Source: ADR-0017;
@@ -416,6 +459,77 @@ The owner answered the five clarify questions with the recommendation of each.
   `contracts/common/finding.tsp`.)
 - **FR-048**: Tests MUST port the oracle cases for the profile and MUST use synthetic data. (Source:
   constitution IX and X; RULE-22.)
+
+**Units model (User Story 8)**
+
+The owner decided on 2026-11-28 that this spec owns the units model. Spec 008 adds structured measured and limit
+values to findings and depends on the type defined here.
+
+- **FR-049**: The record MUST have one quantity type: a single value, or a closed interval, and a unit from one fixed
+  list. It MUST be the type of every dimension, load, tolerance and limit that carries a unit, in the record and in
+  findings. The contracts MUST NOT hold a second quantity type. The type already exists as `quantity` of
+  `contracts/record/common.tsp:178`, with its key `units`. (Source: owner decision, 2026-11-28; Current state.)
+- **FR-050**: The unit list MUST be closed and each unit MUST have exactly one dimension. Each dimension MUST have one
+  canonical unit, as in the table below. The 40 units of `contracts/record/common.tsp:124` stay. (Source: owner
+  decision, 2026-11-28.)
+- **FR-051**: Every unit MUST have an exact conversion to its canonical unit, as the table gives it: a positive factor
+  for every unit except `deg_C`, which also has an offset. Adding a unit MUST need a dimension, a factor and a minor
+  version bump of the contract. Removing or renaming one MUST be a major bump. (Source: `docs/contract/versioning.md`.)
+- **FR-052**: A quantity MUST state its unit in its own `units` key. No default unit exists, and no unit is read from
+  the field's name or from a neighbouring field. A bare number where a quantity is required MUST be refused. (Source:
+  RULE-05; `reference/skills/cad-record/tests/test_schema_manufacturing.py:126`.)
+- **FR-053**: Each field that takes a quantity MUST declare the dimension it expects, in its contract. Validation MUST
+  give a finding of code `record.unit_dimension_mismatch` when the unit's dimension differs. The finding names the
+  field, the unit and the expected dimension. (Source: owner decision, 2026-11-28; RULE-08.)
+- **FR-054**: A unit that is not on the list MUST give a finding of code `record.unit_unknown` that names the field and
+  the unit. The value MUST NOT be converted, guessed or read as mm, and the check MUST NOT crash. (Source: owner
+  decision, 2026-11-28; RULE-08; the `inch` case of `test_schema_manufacturing.py:129`.)
+- **FR-055**: The record service MUST offer one conversion of a quantity to the canonical unit of its dimension. The
+  conversion MUST convert both ends of an interval and MUST keep their order. It MUST NOT rewrite a stored value:
+  the record keeps the unit the author stated. (Source: owner decision, 2026-11-28; constitution VI.)
+- **FR-056**: A comparison of two quantities MUST convert both to the canonical unit first. A comparison across
+  dimensions MUST give UNKNOWN with a finding, never pass or fail. (Source: RULE-05; RULE-34.)
+- **FR-057**: Findings MUST use the same quantity type for their measured and limit values. The record's finding
+  already does for `measured`. The type MUST be referable from contracts outside `record/` without a copy, so spec 008
+  can add structured measured and limit values to the shared finding contract. This spec adds no field to that
+  contract. (Source: owner decision, 2026-11-28; `contracts/common/finding.tsp:14`.)
+- **FR-058**: An existing field that carries its unit in its name (`_mm`, `_deg`, `_n`, `_pct`, `_rad`, `_mm3`) MUST
+  keep its shape in this spec. It is a bare number whose suffix names its unit, and validation MUST NOT read its
+  value as any other unit. A contract this spec changes MUST give a new field the quantity type, not a unit suffix.
+  Whether the existing fields migrate, and with which bump, is a clarify question (Open questions). (Source: owner
+  decision, 2026-11-28; FR-046.)
+- **FR-059**: The unit table MUST have one source. A test MUST fail when the contract's unit list and the table differ,
+  and when a listed unit lacks a dimension or a factor. (Source: owner decision, 2026-11-28; the oracle's
+  `test_units_enum_and_module_units_are_one_list`.)
+- **FR-060**: The units rules MUST NOT reject a quantity that validates now, unless its unit has the wrong dimension
+  for its field. Such a quantity MUST give the finding of FR-053. (Source: FR-046; RULE-08.)
+
+The table of dimensions. The factor multiplies a value in the listed unit to give the canonical unit.
+
+| Dimension | Canonical unit | Other listed units (factor) |
+|---|---|---|
+| length | `mm` | `um` (0.001), `m` (1000) |
+| area | `mm2` | none |
+| volume | `mm3` | none |
+| plane angle | `deg` | `rad` (180/pi) |
+| force | `N` | `kN` (1000) |
+| torque | `N_m` | `N_mm` (0.001) |
+| pressure and stress | `MPa` | `GPa` (1000), `bar` (0.1) |
+| mass | `g` | `kg` (1000) |
+| density | `kg_m3` | `g_cm3` (1000) |
+| temperature | `K` | `deg_C` (offset 273.15, factor 1) |
+| time | `s` | `min` (60), `h` (3600), `d` (86400) |
+| frequency and rotation rate | `Hz` | `rpm` (1/60) |
+| speed | `mm_s` | `m_s` (1000) |
+| energy | `J` | none |
+| energy per length | `J_m` | none |
+| energy per area | `kJ_m2` | none |
+| power | `W` | `kW` (1000) |
+| thermal conductivity | `W_m_K` | none |
+| thermal expansion | `per_K` | `um_m_K` (0.000001) |
+| ratio | `dimensionless` | `percent` (0.01) |
+| cycle count | `cycles` | none |
+| count | `count` | none |
 
 ### Key Entities
 
@@ -433,6 +547,11 @@ The owner answered the five clarify questions with the recommendation of each.
 - **Python lock**: a hashed list of the pure-Python dependencies of the pinned addons.
 - **Annotation set**: groups, callout targets, materials, finishes, notes, weld callouts and the assembly order of one
   part or assembly.
+- **Quantity**: a value or a closed interval with a `units` key that names one unit of the fixed list.
+- **Dimension**: the kind of thing a unit measures, such as length or force. Each unit has exactly one.
+- **Canonical unit**: the one unit of a dimension that comparisons and conversions use.
+- **Unit-suffixed scalar**: an existing field such as `x_mm` whose name states its unit and whose value is a bare
+  number.
 
 ## Success Criteria *(mandatory)*
 
@@ -459,6 +578,13 @@ The owner answered the five clarify questions with the recommendation of each.
   migrations.
 - **SC-010**: The breaking-change check reports 0 breaking rules across the changed contracts, and each changed contract
   shows one minor version bump.
+- **SC-011**: All 40 listed units have a dimension and a conversion in the table, and the contract's unit list and the
+  table differ in 0 units. Converting a value to the canonical unit and back gives the value within a relative error of
+  1e-12 for every unit.
+- **SC-012**: A field given a unit of the wrong dimension, and a field given an unlisted unit, each give 1 finding with
+  its own code and its location, and 0 crashes. A comparison across dimensions gives UNKNOWN in 100% of cases.
+- **SC-013**: 0 fields of the contracts this spec changes carry a new unit suffix, and 0 existing unit-suffixed fields
+  change shape before the owner answers the migration question.
 
 ## Assumptions
 
@@ -477,6 +603,15 @@ The owner answered the five clarify questions with the recommendation of each.
   `project.record_profile` and `project.check_profile` are Phase 3. Spec 011 owns their descriptors and the
   middleware chain, and they wrap the functions this spec builds. This spec describes no descriptor and no
   middleware.
+- **A-11**: The canonical unit of each dimension that the owner did not name is a proposal.
+  - Mass is `g`, density `kg_m3`, rotation rate `Hz`, speed `mm_s` and thermal expansion `per_K`.
+  - `cycles` and `count` are two separate dimensions.
+  - The owner named `mm`, `N`, `N_m`, `MPa`, `deg`, `s` and `K`.
+  - The owner may change the rest when approving the table, before the plan step.
+- **A-12**: The key of the quantity stays `units`, as in the published contract, so no record changes. The unit tokens
+  stay as published (`N_m` for N·m, `deg` for the degree sign).
+- **A-13**: The units model has no catalogue capability yet. The tasks step records it against this spec, and the
+  catalogue gains an entry then.
 
 ## Out of scope
 
@@ -495,6 +630,12 @@ The owner answered the five clarify questions with the recommendation of each.
 - **Gate approval scope, the decision writer and `changed_since_approval`** belong to the approvals work (AP-1 to AP-9).
   The manifest hash waits on `AP-5`.
 - **Gate policy and the key-gates profile** (IR-061) belong to spec 001.
+- **Structured measured and limit values on the shared finding contract** belong to spec 008. This spec gives it the
+  type and adds no field to `common/finding`.
+- **Showing units** in documents, drawings and the UI, a locale, and inch or other non-listed units are out. An unlisted
+  unit is refused (FR-054).
+- **Dimensional analysis inside CEL expressions** belongs to spec 002.
+- **Temperature differences** have no unit on the list and are not added here.
 - **The default machine and the machine profile** (IR-176) belong to the machine-profile capability.
 - **The sheet-metal unfold trial** that consumes supplier K-factors is Phase 4 (D-46).
 - **The existing-equipment dimension range and basis** belongs to the existing-equipment capability. The dimension
@@ -528,6 +669,18 @@ What `main` has at `bb817137`:
 - **Annotations.** No contract exists (`docs/architecture/capabilities.yaml:1247`).
 - **Fidelity.** Stage fidelity `F0` to `F3` is a rule-list output (`tests/rule_lists.py:29`).
 - **Versioning.** `docs/contract/versioning.md` states the additive rule and the breaking-change check.
+- **Units.** `record/common` has one `quantity` (a value, or a closed interval, and `units`) and a closed `units` list
+  of 40 names (`contracts/record/common.tsp:124`, `:178`). It is used by calibrations, guidelines, requirements,
+  selection and the record finding's `measured` (for example `contracts/record/manufacturing-capabilities.tsp:1459`).
+  The list's comment says the prototype's `manufacturing_intent.UNITS` gave each unit its dimension and conversion.
+  That table is not in `reference/`, and the core has only a temperature reading
+  (`packages/benchhand-core/src/benchhand_core/record/evidence/joints.py:84`). So no dimension table, conversion or
+  dimension check exists.
+- **Unit suffixes.** At least 34 distinct field names carry a unit in their name and hold a bare number, such as
+  `offset_mm`,
+  `angle_deg`, `margin_mm`, `force_n`, `fast_band_pct` and `angular_deflection_rad`. The last is in radians, which is
+  not the canonical angle unit.
+- **Shared finding.** `common/finding` has no measured or limit value (`contracts/common/finding.tsp:14`).
 
 ## Existing work and boundaries
 
@@ -550,12 +703,32 @@ Open `bhn` beads and register entries that touch this spec, with the requirement
 | Bead `bhn-0wy` (okh.toml unknown keys) | FR-024 | No. Phase 4 release writer. |
 | Bead `bhn-0mn` (AP-5 approval scope) | FR-027 dependency | No. Approvals work. |
 | IR-157 (exploded view from the annotation set) | FR-034 consumer | No. Phase 4. |
+| Units model (owner, 2026-11-28) | FR-049 to FR-060 | No bead exists. Splits into several tasks: the unit table, the conversion, the dimension check, and the contract declaration of expected dimensions. |
 
-No open bead exists for the fidelity levels, the supplier calibration source, the FreeCAD pins, the manifest hash or the
-annotation set. The tasks step creates them.
+No open bead exists for the fidelity levels, the supplier calibration source, the FreeCAD pins, the manifest hash, the
+annotation set or the units model. The tasks step creates them.
 
 ## Open questions and dependencies
 
+Open clarify questions, for the owner, from the units addition:
+
+1. **Do the unit-suffixed fields migrate to the quantity type?** Options:
+   - (a) Keep them as fixed-unit scalars, read by suffix, and use the quantity type for every new field.
+   - (b) Migrate them to quantities. That changes every contract that holds one, raises each by a major version, and
+     needs a record version 4 migration.
+
+   Recommendation: (a). The unit never varies in these fields, so the suffix states it completely and validation
+   checks it. A migration touches every record for no new capability, and it can come later as its own change. One
+   exception to consider is `angular_deflection_rad`, whose radian is not the canonical angle unit.
+2. **Where does the quantity type live?** Options:
+   - (a) It stays in `record/common`, and spec 008 refers to it from `common/finding` across directories.
+   - (b) It moves to a new `common/quantity` contract that both refer to. That removes a `$defs` entry from
+     `record/common`, a major bump there, unless `record/common` keeps an alias.
+
+   Recommendation: (b) with an alias, because `common/` must not depend on `record/`, and no release tag exists yet, so
+   the breaking-change check skips it.
+
+Dependencies:
 - The catalogue question `annotation-set-phase` is answered (see Clarifications): Phase 2 publishes the contract.
   The catalogue and `docs/architecture/layers.md:155` still list it as open, and the owner's decision closes it.
 - Spec 011 (`011-tool-contract-middleware`) owns the tool descriptors and the middleware chain (validation, policy,
@@ -567,3 +740,15 @@ annotation set. The tasks step creates them.
 - Spec 002 generates the rule scopes from these contracts, so a changed contract reaches the rule lists with no
   extra step.
 - Spec 007 hosts the record validation these checks join.
+- Spec 008 adds structured measured and limit values to findings and depends on the quantity type of FR-049.
+
+## Conformance with spec 011
+
+Checked against the 12 items of `011-conformance-checklist.md`. This spec owns no tool, so items 1 to 5 and 8 to 12
+have nothing to meet. The three tools named in A-10 are spec 011's descriptors.
+
+- Item 6 (no validation, stage check, audit, provenance, cache or telemetry requirement of its own): the spec has none.
+  Its record checks are record-rule findings, not middleware.
+- Item 7 (no stage, gate or mode logic of its own): FR-008 held a per-stage blocking table. It now reports findings and
+  leaves the stage to spec 001. FR-012 and FR-029 gave a gate or approval effect. They now state a finding severity.
+- Item 11: no requirement uses an audit entry as an input.

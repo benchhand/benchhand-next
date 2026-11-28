@@ -45,6 +45,9 @@ SPDX-License-Identifier: MPL-2.0
   current-state section points at contract files and lines on `main` as evidence.
 - Clarification markers: none. The owner answered the five clarify questions on 2026-11-28, and the answers are in
   the Clarifications section and in FR-016, FR-017, FR-020 to FR-024, FR-031, FR-032, FR-034 and FR-041.
+- Units addition (2026-11-28): FR-049 to FR-060, User Story 8 and SC-011 to SC-013. Two questions are open in the
+  spec's last section, with recommendations, and the clarify approval gate stays open for them.
+- Spec 011 conformance: checked in the spec's last section. FR-008, FR-012 and FR-029 lost their stage and gate effects.
 - Scope: Out of scope names assembly occurrences, roles and structure (spec 006) and shared-part references
   (Phase 4), with the other boundaries.
 - slopvac, profile `normal`, no rule disabled: see the commit message for the result.
