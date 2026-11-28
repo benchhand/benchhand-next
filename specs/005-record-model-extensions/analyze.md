@@ -11,7 +11,11 @@ implement step `bhn-mol-t0l`, analyze step `bhn-mol-z3c`
 This pass applies the plan review ([critique.md](critique.md), [security-review.md](security-review.md), the four
 `checklists/`), the task review ([task-review.md](task-review.md)) and this spec's section of the cross-spec ledger
 to the spec, the plan, the data model and the task graph. Every finding is fixed or deferred with its phase. None
-is rejected. No checklist item fails. There are no owner questions.
+is rejected. No checklist item fails.
+
+Fix pass 2 applies the analyze check ([analyze-check.md](analyze-check.md), GPT-6.2-sol, verdict blocked). Its
+findings are under [Analyze check, fix pass 2](#analyze-check-fix-pass-2). Its owner calls are the owner
+questions below, and what other specs must change is under [For other specs](#for-other-specs).
 
 ## Decisions taken here
 
@@ -31,6 +35,12 @@ Each is a technical, ownership or wording call, recorded so the lead can review 
 | D10 | New URL fields refuse userinfo (`Common.public_url`, `HttpsUrl`). An existing `Common.url` with userinfo gets a warning, and the published pattern stays. | Security S5 without narrowing a published scalar (FR-082). |
 | D11 | The moved model keeps the name `Common.Quantity.quantity`. | It is the `$defs` name `record/common` already publishes, so the alias is a bare `$ref` of the same name (plan M15). Spec 008's `bhn-0jw2` has a note. |
 | D12 | Spec 002 adds the field for its condition-and-message rules across parameters (lead decision 002-Q2) to `record/part`. This spec adds `parameters` only, and FR-068 gives canonical values. | The rule shape is the CEL pipeline's (plan M16). |
+| D13 | A bought part counts as a pass only when its basis is cleared and it has no error finding. Naming a STEP `artifact` makes its bytes required evidence. A STEP that names none is never checked for bytes. | Check C2: without a pass rule, a changed STEP beside an envelope gave both no error and an error. The decision table is now normative in the spec (FR-012, FR-014, FR-015, FR-085). |
+| D14 | A support trade-off names one contact region (`supports.tradeoffs[].region`), so two regions on one cosmetic face need two. | Check C8: FR-075 already required each region to be named, and a per-face key let one trade-off clear every later contact on that face. Owner question 4. |
+| D15 | A multi-file read compares a generation counter and the journal's presence before and after. It reads once more on a change, and gives `record.read_inconsistent` on a second change. | Check S2: a reader takes no lock and needs no write access, so a read-only copy still reads (FR-081). |
+| D16 | The profile input holds no free text, so a submitted credential is a schema refusal at its pointer. The finding count follows from the work bounds, with no cap of its own. | Check S5 and S6: every answer is an enum, a boolean or a number (`contracts/record/product.tsp:225` to `:300`). A cap would need spec 008's omitted-items finding, while one finding per code and location already bounds the count (FR-082, FR-083). |
+| D17 | The generated TypeScript keyword for `x-dimension` belongs to spec 38, the preview host. | Check C1. Phase 5 brings `ui/` (`docs/design-plan.md:593`), and spec 38 is its host. Assumption: it is the first spec whose UI reads record documents (FR-086). |
+| D18 | The Phase 3 gate's fallback is an opt-in test in `bhn-6bia`'s module, run on the copy through the same chain. | Check T2: spec 011 names `Chain.call` but no call-context constructor yet, so a `python -c` call would not be executable as written. |
 
 ## Findings and their dispositions
 
@@ -121,6 +131,30 @@ Each closes with the finding it cites. The re-marks are in `checklists/`.
 | 002-M10 (with 002-Q2) | Fixed: FR-068 gives canonical values, and `bhn-t069` tests them. Decision D12 gives the rule field to spec 002. |
 | bhn-b4an.1 (Specs 29 and 36 section) | No 005 change needed: the bed size comes from the existing machine envelope in `record/manufacturing-capabilities` (`envelope`, `contracts/record/manufacturing-capabilities.tsp:183`). The machine profile stays out of scope (spec A-9). |
 
+### Analyze check, fix pass 2
+
+One row per finding of [analyze-check.md](analyze-check.md). Counts: 11 rows. 8 are fixed. 3 are fixed on this
+spec's side, with a part that only another spec can do (S1/T7, S4/T10, T4), listed under For other specs. None is
+rejected. The check has no low finding, and this spec has no `review-low` bead.
+
+| Source | Disposition |
+| --- | --- |
+| C1/T5 (high) | Fixed. FR-061 limits its unchanged-validity promise to the B1 move, and names B2's rule as FR-060's exception. FR-086 and Out of scope give the TypeScript keyword to spec 38 (D17). `bhn-gi0j` notes it. |
+| C2/T11 (high) | Fixed. The decision table is normative in the spec, after FR-017, with a pass column (D13). FR-012, FR-014, FR-015 and FR-085 follow it. Also updated: data-model Bought-part geometry, research R8 note and quickstart 4. `bhn-uoc5` asserts the basis, the findings and `counts_as_pass` per row, for a named artifact (required) and an unnamed one (optional), missing or changed. |
+| T2/T12 (high) | Fixed. `bhn-okxu` wraps the copy's path in `Path`, since `validate(root: Path)` is at `record/validate.py:47`. `bhn-bohp` runs `benchhand debug call <tool> '<json>' --project DIR` (009 FR-011, FR-046, FR-047, at 009's analyze commit `782a66d6`). It relates to `bhn-li5a`, with an `external_dependency` note, and its fallback is `bhn-6bia`'s opt-in test (D18). |
+| C6/T3 (high) | Fixed. FR-077 and plan Contracts 3 give `project.check_profile` the input `NoArguments`, the status `ok` and the verdict `fail` or `pass`. `bhn-4vsj` has the example. `bhn-6bia` asserts the verdict through the chain, and that the findings equal `check_profile(root)` in spec 008's order. A non-empty argument is refused before the body. |
+| S1/T7 (high) | Fixed on this side. Plan M18 names the four consumer cases: verified counts; absent and failed don't, and failed gives `decision.manifest_integrity`; a legacy decision with no hash stays valid and doesn't count. FR-079 points to M18, and `bhn-xwfx` has a note. The cases themselves are specs 16 and 36's: no freeze, gate packet or release code exists in this spec. |
+| S2/S3/T6 (high) | Fixed. FR-080 opens each file once, through one handle, and refuses a folder, FIFO or device without blocking. FR-081 and SC-017 require one committed state across a multi-file read (D15). Data-model Consistent reads and One handle per file, and research R12 note. `bhn-t442` tests a commit, a start and repeated commits during a read, and a read-only copy. `bhn-uoc5` tests a FIFO, a folder and a folder swapped during use. |
+| C8/T8 (medium) | Fixed, per contact region (D14; owner question 4). Data-model `supports.tradeoffs[].region`, unique by surface and region. Also updated: User Story 10's test and scenario 4, SC-016 and quickstart 11. `bhn-4lt5` has the key and its refusals, and `bhn-1hl5` tests two regions on one face with one trade-off. |
+| S4/T10 (medium) | Fixed on this side, deferred to Phase 4 because nothing installs a pin before then. Plan M19 and Out of scope give one owner per check: spec 010 (`bhn-5by1`) the lock and package checks and the no-shell rule, and spec 28 (`bhn-ynwu`) the addon commit. Only the lead can put them on those beads. |
+| S5/S6/T10 (medium) | Fixed (D16). FR-082 and data-model No free text: a string answer is refused at its pointer. `bhn-vpfa` makes a seeded secret the input's one defect, as an answer and as the decision id, and `bhn-6bia` does the same through the chain. `bhn-lmoa` seeds a record string instead. FR-083 and data-model Finding count give the derived bound, and make `record.work_limit` an error. `bhn-a6pc` tests the count at the limits. |
+| T9 (medium) | Fixed. FR-001 and FR-002 state the storage exceptions: the question's wording and the field it fills. `bhn-lmoa` tests each legacy boolean alone, both together, and either with `sealed_binaries`. |
+| T4 (high) | Fixed on this side: plan M3 records the approved `related` edge in place of a hard dependency. `bhn-0jw2` is spec 008's bead, so its spelling goes to For other specs. |
+
+The check's checklist sample re-marked six items as partial. They pass again with the fixes above, and each now
+cites its fix: api-contract CHK002 (C1) and CHK003 (C6), record-evidence CHK002 (C2) and CHK010 (C8), and
+security CHK002 (S1) and CHK004 (S2). The evidence of security CHK006 to CHK008 is updated too.
+
 ## Checklist counts
 
 | Checklist | Before | After |
@@ -132,6 +166,9 @@ Each closes with the finding it cites. The re-marks are in `checklists/`.
 | **Total** | **28 pass, 14 fail** | **42 pass, 0 fail** |
 
 security CHK006 passes with its S4 half stated as a Phase 4 handoff to specs 28 and 010.
+
+Fix pass 2 changes no count. Six items the analyze check marked partial were fixed and stay pass, and their
+evidence cites the fix (see the end of the fix pass 2 table).
 
 ## Coverage: every FR to a task
 
@@ -233,16 +270,55 @@ reconciles them.
 
 The finaliser signature doesn't apply: no tool here runs a job.
 
+Fix pass 2 adds one: `bhn-6bia` expects the chain's input validation to refuse an argument other than `{}` to
+`project.check_profile` before the body runs (011 FR-067).
+
+## For other specs
+
+For the lead. This pass changed none of these specs' files or beads.
+
+- **Spec 008, `bhn-0jw2`**: change `Common.Quantity.Quantity` to `Common.Quantity.quantity` in the description and
+  the acceptance. The name is the `$defs` name that `record/common` already publishes (005 plan M15), and two
+  spellings name one model (check T4).
+- **Spec 16, `bhn-px53`**: add the gate packet and freeze cases of 005 plan M18. A `verified` hash counts. An
+  `absent` state doesn't count. A `failed` state doesn't count, and `decision.manifest_integrity` blocks. A legacy
+  decision with no hash stays valid and doesn't count as verified (005 FR-079; check S1/T7).
+- **Spec 36, `bhn-b4an`**: add the same four cases for release (005 FR-079, plan M18; check S1/T7).
+- **Spec 010, `bhn-5by1`**: add a named negative test for each of these checks. A lock is not a regular file. Lock
+  bytes differ from `lock.sha256`, the `EnvironmentLock` of 005 B7, which is not a wheel hash. A package lacks a hash
+  pin, or an external include pulls it in. An install step runs through a shell. Its lock-path
+  containment case already covers a lock outside the provider root (005 plan M19; check S4/T10).
+- **Spec 28, `bhn-ynwu`**: at its tasks step, a negative test that refuses an addon checked out at a commit other
+  than `addons[].commit` (005 plan M19; check S4/T10).
+- **Spec 38, `bhn-iutx`**: own the generated TypeScript `x-dimension` keyword, tested on 005's prior-valid fixture,
+  a thickness of `{value: 2, units: "N"}`, so that Ajv agrees with the Python validator (005 FR-086; check C1).
+
 ## Owner questions
 
-None. Every call above is technical, an ownership call or a wording call, and none changes what a user sees beyond
-what the owner already decided. D1 places the owner's own FDM request, and its user-visible behaviour (a pose with
-supports on a cosmetic face needs a recorded trade-off) is the owner's wording in `bhn-mntz.2`.
+From the analyze check's owner calls. Each changes what a user sees. Each has a recommendation, and the spec is
+written to it.
+
+1. **Wrong-dimension units (D2).** A record that validated with a unit of the wrong dimension now gets an error from
+   the Python validator, while the TypeScript validators accept it until spec 38. *Recommend: accept.* The value was
+   already wrong, and no release tag exists.
+2. **Bought-part outcomes (D3, D13).** A bought part whose named STEP artifact is missing or changed doesn't
+   pass, even with an envelope and a source. A STEP named only by url and sha256 passes. *Recommend: accept.*
+3. **Selection and comparison outcomes (D4, D5).** In a tier, the later calibration wins, and a same-day tie reads
+   UNKNOWN. A comparison can read `overlap`, and an overflow reads UNKNOWN. *Recommend: accept.*
+4. **Notes and trade-offs (D7, D14).** Annotation notes are add-only. A support trade-off approves one contact
+   region, and two regions on one face need two. *Recommend: both.* Per region, a support region added later to an accepted face needs
+   its own reason. The wording of `bhn-mntz.2`, "a recorded trade-off names it", fits either scope.
+5. **New refusals and warnings (D8 to D10, D15, D16).** Users can now see `record.busy`, `record.transaction_recovered`,
+   `record.transaction_unrecoverable`, `record.transaction_open`, `record.read_inconsistent`, `record.work_limit`
+   and `record.path_refused`. They can also see userinfo refused in the new URL fields, `record.url_credentials` on
+   existing ones, and a string answer refused at its pointer. *Recommend: accept.* The storage layout under
+   `.benchhand/` isn't a user question.
 
 ## Task graph
 
-- **Live state**: 37 open tasks under `bhn-mol-t0l`, and one closed (`bhn-8kwl`, folded into `bhn-6g32`). There are 152
-  dependency edges (122 `blocks`, 30 `related`), counting parent-child links separately.
+- **Live state**: 37 open tasks under `bhn-mol-t0l`, and one closed (`bhn-8kwl`, folded into `bhn-6g32`). The graph has 153
+  dependency edges (122 `blocks`, 31 `related`), counting parent-child links separately. Fix pass 2 added one:
+  `bhn-bohp` relates to spec 009's `bhn-li5a`.
 - **Added**: `bhn-6bia`, `bhn-7d42`, `bhn-r92c`, `bhn-bohp`, `bhn-4lt5`, `bhn-div5`, `bhn-t442` and `bhn-1hl5`.
 - **Repurposed**: `bhn-qmve` is now the whole-change check.
 - **Split**: `bhn-t65f` into it and `bhn-div5`; `bhn-jgir` into it and `bhn-t442`; `bhn-4vsj` into it and `bhn-6bia`.
@@ -258,3 +334,8 @@ supports on a cosmetic face needs a recorded trade-off) is the owner's wording i
     each node to its bead by title: 37 nodes against 37 open beads; description, acceptance, notes, labels,
     metadata and priority equal; 152 edges against 152. `bhn-0hfs`'s acceptance had gained a sentence from spec
     006's task review (T1, the resolver identity test), and the file now carries it.
+  - Fix pass 2 changed the text of 13 beads: `bhn-uoc5`, `bhn-1hl5`, `bhn-4lt5`, `bhn-okxu`, `bhn-bohp`, `bhn-4vsj`,
+    `bhn-6bia`, `bhn-t442`, `bhn-vpfa`, `bhn-a6pc`, `bhn-lmoa`, `bhn-gi0j` and `bhn-xwfx`. It also added one edge and
+    one metadata key, `external_dependency` on `bhn-bohp`. The file was patched from `bd show` of each open bead,
+    matched by title. A second run found no field difference across the 37 nodes, and 153 edges against 153, with
+    nothing only in one of them. `bd dep cycles` reported no cycles.

@@ -104,23 +104,20 @@ Source: `contracts/record/part.tsp`, model `Part`, new optional property `bought
 
 **Derived, never stored** (FR-016, FR-085): the fidelity basis of a bought part. The envelope is the part folder's
 `model.py`, a regular file inside the record (FR-080), which the core never runs. A STEP *counts* when it names no
-`artifact`, or when its artifact is in the record and matches `step.sha256`.
+`artifact`, or when its artifact is in the record and matches `step.sha256`. Naming an `artifact` freezes the bytes
+as required evidence. A STEP that names none is never checked for bytes (FR-015).
 
-| Envelope | Dimension source | STEP | Basis | Findings from `fidelity.check` |
-| --- | --- | --- | --- | --- |
-| any | any | counts | `F3-as-bought` | none |
-| present | present | none, or doesn't count | `F3-envelope` | `part.fidelity_envelope` (warning), naming the part and the source |
-| present | absent | none, or doesn't count | not cleared | `part.dimension_source_missing` (error) |
-| absent | present | none, or doesn't count | not cleared | `part.envelope_missing` (error) |
-| absent | absent | none, or doesn't count | not cleared | `part.envelope_missing` and `part.dimension_source_missing` (errors) |
-
-A STEP doesn't count, and adds one error to the row it falls to, when its named artifact:
+The decision table is normative, and lives in the spec after FR-017: each row gives the basis, the findings of
+`fidelity.check` and whether the part counts as a pass. A STEP doesn't count, and adds one error to the row it falls
+to, when its named artifact:
 
 - is missing: `part.step_missing`;
 - differs from `step.sha256`: `part.step_changed`;
 - is a symlink or not a regular file: `record.path_refused` (FR-080), and the file isn't read.
 
-A consumer reads the findings with the basis. The basis qualifies an F3 reading. It isn't a new value of the stage
+So a part with an envelope, a source and a changed STEP artifact reads as `F3-envelope`, with the envelope warning
+and `part.step_changed`, and doesn't count as a pass. A part counts as a pass only when its basis is cleared and it
+has no error finding. A consumer reads the findings with the basis. The basis qualifies an F3 reading. It isn't a new value of the stage
 fidelity domain `F0` to `F3` (FR-017).
 
 ### Supplier calibration
@@ -279,17 +276,18 @@ Source: `contracts/record/part.tsp`, models `critical_surface` and `supports`. B
 | --- | --- | --- | --- |
 | `critical_surface.role` | gains `cosmetic`: the face is visible in use | a new enum value, additive | FR-074 |
 | `critical_surface.marked_by` | `user` or `derived` | required when `role` is `cosmetic` | FR-074 |
-| `supports.tradeoffs[]` | `surface` (a `critical_surface` id), `reason` (`Common.text`), optional `decision` | optional | FR-075 |
+| `supports.tradeoffs[]` | `surface` (a `critical_surface` id), `region` (a `Common.target`, the contact region it accepts), `reason` (`Common.text`), optional `decision` | optional; one entry per contact region, unique by `surface` and `region` | FR-075 |
 
 **Check** (`record/rules/print_settings.py`, in `validate()`), for each `fdm` operation whose `orientation.status`
 is `approved`:
 
 | Case | Finding |
 | --- | --- |
-| a `supports.contact_regions` target lies on a cosmetic surface that no trade-off names | `part.support_on_cosmetic_face` (error), naming the operation, the surface and the target |
-| a trade-off names no cosmetic surface of the part | `part.tradeoff_dangling` (error) |
+| a `supports.contact_regions` target lies on a cosmetic surface, and no trade-off names that surface with that target as its `region` | `part.support_on_cosmetic_face` (error), naming the operation, the surface and the target |
+| a trade-off names no cosmetic surface of the part, or a `region` that is no contact region of the operation on that surface | `part.tradeoff_dangling` (error) |
 
 A target lies on a surface when both name the same `feature`, and the same `region` where both name one. A
+trade-off clears only the contact region it names, so two regions on one cosmetic face need two trade-offs. A
 `proposed` orientation gets neither finding (FR-075).
 
 ## Entities without a contract of their own
@@ -329,15 +327,27 @@ A store-level unit of several file writes (FR-006, FR-080, FR-081). It is a func
 | lock | take the writer lock `.benchhand/record-txn/lock`; a held lock refuses with `record.busy` |
 | allocate | a new decision id is chosen under the lock, the next free `DR-###` |
 | resolve | each target resolves under the record root with no symlink component and is a regular file or absent, else `record.path_refused` and nothing is written |
-| journal | write each target's earlier bytes, or its absence, to `.benchhand/record-txn/journal/` and flush it |
+| journal | write each target's earlier bytes, or its absence, to `.benchhand/record-txn/journal/` and flush it; then bump the generation |
 | write | replace each target whole, through a temporary file and a rename in its folder |
-| commit | delete the journal, then release the lock |
+| commit | bump the generation, delete the journal, then release the lock |
 | fail | restore every earlier byte, remove every created file, delete the journal |
 
 The next store open that finds a journal restores the earlier bytes and reports `record.transaction_recovered`
 (info). When it can't, it refuses writes with `record.transaction_unrecoverable`, naming the journal. A read through
 the store that finds a journal while the lock is held reports `record.transaction_open` and reports no validity.
 `.benchhand/record-txn/` is recovery state, never a cache (plan M17).
+
+**Consistent reads** (FR-081). The generation is a counter in `.benchhand/record-txn/generation`, which only a writer
+under the lock changes, once when its journal is written and once at commit. A multi-file read notes the generation
+and whether a journal exists before its first file, and compares them after its last. A change means a
+transaction started or committed during the read: the reader reads once more, and a second change gives
+`record.read_inconsistent` (error) and no validity. A reader needs no write access and takes no lock.
+
+**One handle per file** (FR-080). The store and the artifact reader open each target once, walking from the record
+root one component at a time with no link followed, and with a non-blocking open. They check that it is a regular
+file through that handle and read, hash or write through it. A folder, FIFO or device is refused with
+`record.path_refused` before any read. A component swapped for a link after the walk doesn't redirect the open
+handle.
 
 `save_document_text(root, spec, text)` validates the text against its contract, resolves the target as above, and
 writes it through a temporary file and a rename.
@@ -347,10 +357,18 @@ writes it through a temporary file and a rename.
 - **Work bounds** (FR-083): the bytes, depth and alias limits of each file read are the shared reader's, from
   spec 003 (`bhn-fn9s`) or spec 007 (`bhn-zbq2`). Whichever of them and this spec lands first adds them as named
   constants: 4 MiB per file, nesting depth 64, 100 aliases. `check_profile` reads at most `PROFILE_PART_FILE_LIMIT`
-  (2 000) part files. Past a bound: one `record.work_limit`, naming the document and the bound, and no pass.
+  (2 000) part files. Past a bound: one `record.work_limit` (error), naming the document and the bound, and no pass.
+- **Finding count** (FR-083): bounded by the work bounds, with no limit of its own. No check gives two findings of
+  one code at one location. Each annotation finding sits at one edit or one resolved reference, so there are at most
+  `ANNOTATION_REFERENCE_LIMIT` of each code. Each profile finding sits at the product, at one question or at one part
+  file read, so there are at most `PROFILE_PART_FILE_LIMIT` of each per-part code.
 - **Safe text** (FR-082): a finding names a JSON Pointer, a code and safe labels (a PN, an id), and never the
   rejected value, a free-text answer, a URL or a host path. The rule `record/rules/urls.py` gives
   `record.url_credentials` (warning) for a `Common.url` value that carries userinfo, naming its pointer only.
+- **No free text in the profile input** (FR-082): each answer takes its field's enum, boolean or number
+  (`contracts/record/product.tsp:225` to `:300`), and the decision id its `DR-###` pattern. A string where a field
+  takes none, such as a pasted credential, is refused as `record.schema` at the answer's pointer. The refusal
+  quotes nothing, and the recording writes nothing.
 
 ### Calibration selection result
 

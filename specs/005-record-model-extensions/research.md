@@ -168,9 +168,10 @@ choices the spec leaves to the plan. Four of them wait on the owner (plan, Quest
 - **Alternatives**:
   - Widening `Common.source`.
   - A `fidelity` field holding the level, which the owner ruled out (clarification Q3).
-- **Analyze (2026-11-28)**: the basis above needed only one fact. The decision table in data-model.md replaces it:
-  the envelope (`model.py`) and the source are both needed, and a STEP counts only when its artifact is absent or
-  matches (critique C2, FR-085).
+- **Analyze (2026-11-28)**: the basis above needed only one fact. The decision table replaces it, and is normative
+  in the spec after FR-017. The envelope (`model.py`) and the source are both needed. A STEP counts only when its
+  artifact is absent or matches. A part counts as a pass only with a cleared basis and no error (critique C2,
+  FR-085).
 
 ## R9. Supplier calibration and its precedence
 
@@ -260,7 +261,8 @@ choices the spec leaves to the plan. Four of them wait on the owner (plan, Quest
   on", "a build checks at layout") become spec 001 cases and are recorded so here. The `exits_2` case becomes a
   named-finding case (RULE-08). SC-001 counts both.
 - **Analyze (2026-11-28)**: `RecordTransaction` gains the writer lock, the journal and recovery of FR-081, and the
-  storage question asks spec 003's three-value choice (FR-087).
+  storage question asks spec 003's three-value choice (FR-087). A multi-file read checks a generation counter before
+  and after, so it sees one committed state (FR-081; data-model.md, Consistent reads).
 
 ## R13. The annotation set
 

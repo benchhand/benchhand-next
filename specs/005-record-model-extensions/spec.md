@@ -289,8 +289,8 @@ pose ranking and the derating are later specs. This story gives them the record 
 holds without them.
 
 **Independent Test**: Validate an FDM part with print settings, one feature modifier and a cosmetic face: valid.
-Approve a pose whose support contact touches the cosmetic face: one finding names the operation and the face. Add
-a trade-off that names the face: no finding.
+Approve a pose whose support contact touches the cosmetic face: one finding names the operation, the face and the
+region. Add a trade-off that names that region: no finding.
 
 **Acceptance Scenarios**:
 
@@ -300,8 +300,8 @@ a trade-off that names the face: no finding.
    are refused at their location.
 3. **Given** an infill of 120 percent, **When** the record is validated, **Then** an error finding names the
    operation and the setting.
-4. **Given** an approved orientation whose supports touch a cosmetic face, with no trade-off that names it, **When**
-   the record is validated, **Then** an error finding names the operation, the face and the support region.
+4. **Given** an approved orientation with supports on a cosmetic face in two regions and a trade-off for one,
+   **When** the record is validated, **Then** one error finding names the operation, the face and the other region.
 5. **Given** a part with no print settings and no cosmetic face, **When** the record is validated, **Then** it is
    valid, as before.
 
@@ -402,11 +402,14 @@ chose for them (analyze.md):
 
 **Project profile (User Story 1)**
 
-- **FR-001**: The system MUST provide the project-start questions in the prototype's order and wording, less the
-  approval question, which now belongs to the gate policy, each with the default it will record. (Source:
-  `reference/skills/cad-flow/tests/test_flow_profile.py`; `docs/contract/policy.md:21`; ADR-0003.)
+- **FR-001**: The system MUST provide the project-start questions in the prototype's order and wording, with two
+  exceptions. The approval question is left out, because it now belongs to the gate policy. The storage question
+  asks spec 003's three-value choice in place of the prototype's yes or no (FR-087). Each question comes with the
+  default it will record. (Source: `reference/skills/cad-flow/tests/test_flow_profile.py`; `docs/contract/policy.md:21`;
+  ADR-0003.)
 - **FR-002**: Recording the profile MUST write each answer into `flow.profile` of the product record with the
-  decision that holds it, and MUST set `asked` for every question to `user` or `asked-accepted-default`.
+  decision that holds it, except the storage answer, which goes to `storage.sealed_binaries` (FR-087). It MUST set
+  `asked` for every question, the storage question included, to `user` or `asked-accepted-default`.
   (Source: `contracts/record/product.tsp:231`; ADR-0003.)
 - **FR-003**: Recording MUST be refused, and MUST change nothing, when a question is neither answered nor accepted,
   or is both. The finding MUST name every such question. (Source: the oracle `Record` cases.)
@@ -450,17 +453,20 @@ chose for them (analyze.md):
   measurement or customer, with a reference to the document, measurement or statement. (Source: CAD-libraries D-5;
   RULE-40.)
 - **FR-012**: A bought part whose envelope exists (FR-085) and whose dimension source is recorded, and which has no
-  STEP that counts, MUST read as `F3-envelope`. The record MUST report it as one finding of severity warning, naming
-  the part and its source, and no finding of severity error. (Source: RULE-40; IR-031.)
+  STEP that counts, MUST read as `F3-envelope`. It MUST give one finding of severity warning, naming the part and its
+  source, and no error of its own. A STEP that names an artifact and doesn't count adds its own error (FR-085), so
+  such a part reads as `F3-envelope` and still doesn't count as a pass. The bought-part decision table after FR-017
+  is normative. (Source: RULE-40; IR-031.)
 - **FR-013**: A bought part that lacks its envelope, its dimension source or both, and has no STEP that counts, MUST
   NOT clear F3. It MUST give one finding for each missing fact, and MUST NOT count as a pass. A dimension source alone
   does not clear F3. (Source: RULE-05; constitution V; critique C2.)
-- **FR-014**: A bought part whose record holds a supplier STEP, or a generated STEP that the maker verified, MUST read
-  as `F3-as-bought`. The STEP is a frozen artifact with its sha256 and, for a generated one, its provenance.
-  (Source: RULE-40; RULE-36.)
+- **FR-014**: A bought part whose STEP counts (FR-085) MUST read as `F3-as-bought`. The STEP is a supplier STEP, or a
+  generated STEP that the maker verified. A STEP that is recorded but doesn't count gives no `F3-as-bought`. The STEP
+  is a frozen artifact with its sha256 and, for a generated one, its provenance. (Source: RULE-40; RULE-36.)
 - **FR-015**: The record MUST be able to name a supplier STEP by its sha256 and its url without its bytes being in the
-  repository, and a record that does so MUST validate. A run fails only for a STEP that was frozen as required
-  evidence and is missing or changed. (Source: CAD-libraries D-6; RULE-41.)
+  repository, and a record that does so MUST validate, and its STEP counts. Naming an `artifact` freezes the STEP's
+  bytes as required evidence: a named artifact that is missing or changed gives the error of FR-085. A STEP that
+  names no artifact never fails a run for its bytes. (Source: CAD-libraries D-6; RULE-41.)
 - **FR-016**: The record MUST store only the facts of a bought part's fidelity: its dimension source and its supplier
   or verified generated STEP with the sha256. It MUST NOT store a fidelity level, so no stored level can drift from
   its evidence. Each bought part's basis (`F3-envelope` or `F3-as-bought`) and dimension source MUST be readable from
@@ -469,6 +475,22 @@ chose for them (analyze.md):
 - **FR-017**: The stage fidelity domain `F0` to `F3` of the flow's fidelity rule list MUST stay as it is. The
   bought-part basis MUST qualify an F3 reading, and MUST NOT widen what a rule list may output. (Source:
   `tests/rule_lists.py:29`; spec 001 FR-022, on its branch; owner decision, 2026-11-28, clarification Q3.)
+
+The bought-part decision table (normative for FR-012 to FR-015 and FR-085). A STEP *counts* when it names no
+`artifact`, or when its artifact is in the record and matches `step.sha256`. A part *counts as a pass* only when its
+basis is cleared and it has no finding of severity error. A consumer reads that outcome, never the basis alone.
+
+| Envelope | Dimension source | STEP | Basis | Findings | Counts as a pass |
+| --- | --- | --- | --- | --- | --- |
+| any | any | counts | `F3-as-bought` | none | yes |
+| present | present | none | `F3-envelope` | `part.fidelity_envelope` (warning) | yes |
+| present | present | named artifact missing or changed | `F3-envelope` | `part.fidelity_envelope` (warning), and `part.step_missing` or `part.step_changed` (error) | no |
+| present | absent | none, or doesn't count | not cleared | `part.dimension_source_missing` (error), and the STEP's error if any | no |
+| absent | present | none, or doesn't count | not cleared | `part.envelope_missing` (error), and the STEP's error if any | no |
+| absent | absent | none, or doesn't count | not cleared | both errors, and the STEP's error if any | no |
+
+A `model.py` or a STEP artifact that is a symlink, or not a regular file, gives `record.path_refused` (error, FR-080)
+and isn't read. The envelope then counts as absent, or the STEP doesn't count.
 
 **Supplier calibration (User Story 3)**
 
@@ -627,9 +649,10 @@ values to findings and depends on the type defined here.
   change because such a value was already wrong in meaning, and no release tag yet exists to hold a reader to it
   (research R7). (Source: FR-046; RULE-08; critique C1.)
 - **FR-061**: The quantity and its unit list MUST be defined once, in a new shared `common/quantity` contract. The
-  `quantity` and `units` definitions of `record/common` MUST stay as aliases that refer to it, so every record that
-  validates now still validates and every reference to them still resolves. `common/` contracts MUST NOT depend on
-  `record/`. The moved definitions MUST keep their shape, and the new contract and the changed `record/common` MUST
+  `quantity` and `units` definitions of `record/common` MUST stay as aliases that refer to it. The move itself (block
+  B1) MUST change no record's validity, and every reference to the aliases MUST still resolve. The dimension rule
+  that block B2 adds afterwards is the exception of FR-060, not part of the move. `common/` contracts MUST NOT depend
+  on `record/`. The moved definitions MUST keep their shape, and the new contract and the changed `record/common` MUST
   follow `docs/contract/versioning.md`. (Source: owner decision, 2026-11-28; FR-044, FR-046.)
 
 The table of dimensions. The factor multiplies a value in the listed unit to give the canonical unit.
@@ -709,10 +732,12 @@ settings or reports NOT_ASSESSED, and release (spec 36) prints them on the print
 - **FR-074**: A part MUST be able to mark a face as visible in use, as a critical surface of role `cosmetic`, the role
   that the profile's `cosmetic_faces` answer already names (`contracts/record/product.tsp:287`). The entry MUST state
   whether the user marked it or a tool derived it. (Source: `bhn-mntz.2`.)
-- **FR-075**: When an FDM operation's orientation is approved, every support contact region on a cosmetic face MUST
-  be named by a trade-off in that operation's supports, with its reason. A missing trade-off MUST give a finding of
-  severity error that names the operation, the face and the region. A trade-off that names no cosmetic face of the
-  part MUST give a finding of severity error. A region lies on a face when both name the same feature and, where
+- **FR-075**: When an FDM operation's orientation is approved, each support contact region on a cosmetic face MUST
+  be named by its own trade-off in that operation's supports. The trade-off names the cosmetic surface and the
+  region, with its reason. A trade-off clears only the region it names, so two regions on one face need two
+  trade-offs. A region with no trade-off MUST give a finding of severity error that names the operation, the face and
+  the region. A trade-off that names no cosmetic face of the part, or no contact region of the operation on that
+  face, MUST give a finding of severity error. A region lies on a face when both name the same feature and, where
   both name a region, the same region. A proposed orientation gets no such finding. (Source: `bhn-mntz.2`;
   constitution V.)
 - **FR-076**: A part with no print settings and no cosmetic face MUST stay valid, and the change is a minor bump. The
@@ -724,13 +749,15 @@ settings or reports NOT_ASSESSED, and release (spec 36) prints them on the print
 
 - **FR-077**: This spec MUST declare the descriptors of `project.questions`, `project.record_profile` and
   `project.check_profile`, in the descriptor shape that spec 011 owns (lead decision 005-Q1). Their payloads hold:
-  - `project.questions`: each question's number, field, wording, default and whether it applies, with the reason
-    when it does not;
+  - `project.questions`: input `Tool.Descriptor.NoArguments`; payload, each question's number, field, wording,
+    default and whether it applies, with the reason when it does not;
   - `project.record_profile`: in its input, for each applicable field, a value or an accepted default, and an
     optional decision id. Its payload holds the decision id written and each field written with its `asked` entry. A
     refusal is an `error` whose first finding is the skipped option (FR-004), then one finding per question
     neither answered nor accepted, or both;
-  - `project.check_profile`: the findings of FR-008 and FR-009, in spec 008's finding order.
+  - `project.check_profile`: input `Tool.Descriptor.NoArguments`, the project being the call's own (spec 011's
+    call context); payload, the findings of FR-008 and FR-009, in spec 008's finding order. The result is `ok`, with
+    the verdict `fail` when a finding has severity error and `pass` otherwise (spec 008, FR-034).
 
   (Source: lead decision 005-Q1; spec 011, FR-002; critique C6.)
 - **FR-078**: Each profile tool MUST report every input file it read through spec 011's chain (spec 011, FR-051):
@@ -744,27 +771,37 @@ settings or reports NOT_ASSESSED, and release (spec 36) prints them on the print
   the bytes it verified; absent; or verification failed. A failed verification MUST give `decision.manifest_integrity`,
   of severity error. The record service MUST report each approval's evidence as verified only when its hash matches
   verified bytes. A freeze, a release or a gate packet MUST NOT count an unverified or failed hash as verified
-  approval evidence. A decision without a hash stays valid and has no manifest evidence. (Source: security review
-  S1; constitution V.)
+  approval evidence. A decision without a hash stays valid and has no manifest evidence. Specs 16 and 36 hold the
+  acceptance cases of that use (plan M18). (Source: security review S1; constitution V.)
 - **FR-080**: The record store and the artifact reader MUST resolve every target under the record root before they
-  open, replace or restore it, and MUST hold that containment while they use the file. A path whose component is a
-  symlink, or a target that is not a regular file, MUST be refused with a located finding, and no file outside the
-  root MUST be read or changed. (Source: security review S3.)
+  open, replace or restore it, and MUST hold that containment while they use the file. Each file is opened once,
+  following no link at any component, and is checked and read or written through that one handle, so a component
+  swapped after the check can't redirect the use. A path with a symlink component MUST be refused with a located
+  finding. So MUST a target that is not a regular file, such as a folder, a FIFO or a device, without blocking. No
+  file outside the root MUST be read or changed. (Source: security review S3.)
 - **FR-081**: The store MUST write a record transaction under one writer lock. A second writer MUST be refused with
   a named finding and MUST NOT interleave. A new decision id MUST be allocated under that lock. Before its first write,
   the transaction MUST record each target's earlier bytes in a journal under `.benchhand/`, which is recovery state
   and never a cache. Each file is replaced whole. The next store open after an interruption MUST restore the earlier
-  bytes and report it, or MUST refuse writes with a named finding when it cannot. A reader through the store that finds
-  an open journal MUST report it and MUST NOT report the record valid. (Source: security review S2.)
+  bytes and report it, or MUST refuse writes with a named finding when it cannot. A read of several files through the
+  store MUST see one committed state from its first file to its last. A reader that finds an open transaction when it
+  starts MUST report it and MUST NOT report the record valid. When a transaction starts or commits during the read,
+  the reader MUST read once more. When the state changes again, it MUST report a named finding and MUST NOT report
+  the record valid. It MUST never return a mix of two states. (Source: security review S2.)
 - **FR-082**: Findings and refusal text MUST name fields by location, codes and safe labels such as a part number or
   a decision id. They MUST NOT quote a rejected value, a free-text answer, a raw URL or a host path. A URL field this
   spec adds MUST refuse userinfo. An existing URL that carries userinfo MUST give a warning that names its location
-  only. A refused recording MUST persist nothing of its input (FR-006). (Source: security review S5; spec 007's safe
-  diagnostic text.)
+  only. A refused recording MUST persist nothing of its input (FR-006). Every answer of the profile input is typed
+  by its field, as an enum, a boolean or a number, and the decision id has its pattern, so the input holds no free
+  text. A string where a field takes none, such as a submitted credential, MUST refuse the recording at that
+  answer's location, quoting nothing and persisting nothing. (Source: security review S5; spec 007's safe
+  diagnostic text; spec 011, FR-066.)
 - **FR-083**: The profile check and the annotation rules MUST bound their work: the bytes, depth and aliases of each
   file read, the number of references resolved and the number of part files read. Exhausting a bound MUST give one
-  named refusal finding that names the document and the bound, with no partial pass. (Source: security review S6;
-  specs 003 and 007, work bounds.)
+  named refusal finding, of severity error. It names the document and the bound, and the check gives no partial
+  pass. Within the bounds, the number of findings MUST follow from them. No check gives two findings of one code at
+  one location, and each location is a resolved reference, a question, or a part file read. (Source: security review S6; specs 003
+  and 007, work bounds.)
 
 **Annotation edits, envelope evidence, validators and storage**
 
@@ -777,10 +814,13 @@ settings or reports NOT_ASSESSED, and release (spec 36) prints them on the print
   core sees as a file and never runs. A STEP MUST count only when it names no artifact, or when its artifact is in
   the record and matches its sha256. A named artifact that is missing, or whose bytes differ, MUST give a finding of
   severity error, and the basis MUST be read as if no STEP were recorded. A consumer MUST read the findings with the
-  basis. (Source: critique C2; FR-015; constitution III.)
+  basis: a part counts as a pass only when its basis is cleared and it has no error finding (the decision table
+  after FR-017). (Source: critique C2; FR-015; constitution III.)
 - **FR-086**: The record service's validator MUST be the authority for the dimension rule. The generated TypeScript
   validators MUST treat `x-dimension` as an annotation and accept the value. One prior-valid fixture with a
-  wrong-dimension unit MUST record both verdicts. (Source: critique C1; ADR-0017.)
+  wrong-dimension unit MUST record both verdicts. A TypeScript keyword for the rule belongs to spec 38, the preview
+  host of Phase 5, which first puts `ui/` in front of record documents. It runs the same fixture. (Source: critique
+  C1; ADR-0017; design plan, Phase 5.)
 - **FR-087**: The storage question MUST ask spec 003's three-value storage choice, `storage.sealed_binaries`
   (`ignored`, `lfs` or `git`), and recording MUST write it. The boolean `flow.profile.storage_results_in_git` MUST
   leave `required`, and recording MUST write neither boolean. The check MUST report a product that holds a boolean
@@ -860,10 +900,12 @@ settings or reports NOT_ASSESSED, and release (spec 36) prints them on the print
   non-integer default of an integer parameter each give 1 error finding that names the parameter. A default in `m`
   against a range in `mm` is compared in mm.
 - **SC-016**: An FDM part with print settings, 1 modifier region and 1 cosmetic face validates. An approved pose whose
-  support contact touches the cosmetic face gives exactly 1 error finding, and 0 once a trade-off names the face. An
-  infill of 120 percent gives exactly 1 error finding.
+  support contact touches the cosmetic face gives exactly 1 error finding, and 0 once a trade-off names that region.
+  With 2 contact regions on that face and a trade-off for 1, exactly 1 error names the other region. An infill of
+  120 percent gives exactly 1 error finding.
 - **SC-017**: Of 2 overlapping recordings, 1 is refused. A recording interrupted after its first write leaves every
-  file byte-identical to before once the store next opens.
+  file byte-identical to before once the store next opens. A multi-file read during which a recording commits
+  returns one committed state, or a named finding and no validity, never a mix.
 
 ## Assumptions
 
@@ -930,13 +972,14 @@ settings or reports NOT_ASSESSED, and release (spec 36) prints them on the print
 - **Recommending print settings, ranking print poses and deriving cosmetic faces** belong to DETAIL (spec 7).
   **Derating for infill, or NOT_ASSESSED, and mass from the stated infill** belong to ANALYSIS (spec 9). **The print
   sheet** belongs to spec 36 (`bhn-mntz.1`, `bhn-mntz.2`, `bhn-b4an.1`).
-- **The FreeCAD install-time checks** belong to the FreeCAD runtime (spec 28) and spec 010, in Phase 4: the lock read
-  as a regular file under the provider root and its bytes verified before install, the addon commit verified after
-  checkout, every package pinned by hash, no external include, and no shell (security review S4).
+- **The FreeCAD install-time checks** belong to Phase 4, with one owner per check (plan M19). Spec 010's
+  environment builder reads the lock as a regular file under the provider root. It verifies the lock's bytes
+  against `lock.sha256` before install, installs only packages pinned by hash with no external include, and runs no
+  shell. Spec 28, the FreeCAD runtime, verifies each addon's commit after checkout (security review S4).
 - **Removing `storage.results_in_git` and `flow.profile.storage_results_in_git`** waits for a 2.0.0 product contract
   (FR-087).
-- **A generated TypeScript keyword for `x-dimension`** waits for a UI that validates record documents itself
-  (FR-086).
+- **A generated TypeScript keyword for `x-dimension`** belongs to spec 38, the preview host of Phase 5, the first
+  spec to put a UI in front of record documents (FR-086).
 
 ## Current state
 

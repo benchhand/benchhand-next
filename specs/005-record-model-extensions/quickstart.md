@@ -68,15 +68,17 @@ and four unknowns for the second. A blank or two-line `maker` is refused at `/id
 uv run pytest packages/benchhand-core/tests/record/test_fidelity.py
 ```
 
-Expected, for the fixture's four bought parts (data-model.md, the decision table):
+Expected, for the fixture's four bought parts (the spec's decision table, after FR-017):
 
 - the part with an envelope and a datasheet source is `F3-envelope`, with exactly one `part.fidelity_envelope`
-  warning;
-- the part with a supplier STEP is `F3-as-bought`, with none;
+  warning, and counts as a pass;
+- the part with a supplier STEP is `F3-as-bought`, with none, and counts as a pass;
 - the part with an envelope and no source is not cleared, with one `part.dimension_source_missing`;
 - the part with a source and no envelope is not cleared, with one `part.envelope_missing`.
 
-A STEP named by sha256 and url with no `artifact` validates. `validate()` gives none of these findings.
+A STEP named by sha256 and url with no `artifact` validates and counts. A part with an envelope, a source and a
+named STEP artifact whose bytes changed is `F3-envelope`, with the warning and one `part.step_changed`, and doesn't
+count as a pass. `validate()` gives none of these findings.
 
 ## 5. Supplier calibration (B5; US3; FR-018 to FR-022; SC-004)
 
@@ -183,7 +185,8 @@ Expected:
 
 - An FDM part with print settings, one modifier region and one cosmetic face validates.
 - An approved pose whose support contact touches the cosmetic face gives one `part.support_on_cosmetic_face`, and
-  none once a trade-off names the face.
+  none once a trade-off names that region. With two regions on the face and one trade-off, one
+  `part.support_on_cosmetic_face` names the other region.
 - An infill of 120 percent gives one `part.print_setting_out_of_range`.
 - A part with neither validates.
 
