@@ -72,6 +72,8 @@ and `git` is fixed per session from the host `PATH` (S5).
 | 007-Q3 | Low | Added to `bhn-otl0.1`, with `related` links to `bhn-nbj7` and `bhn-ydu`. |
 | Estimates and citations | note | Fixed: FR-041 marks its values as estimates and gives the 5,000 part folders as this spec's own estimate, separate from 006 FR-055's occurrence cap. 006's stale FR-048 citations are under [For other specs](#for-other-specs). |
 | Owner calls | note | Listed under [Owner questions](#owner-questions). |
+| Re-check of `1c2c5d1e`: S1 byte binding | Medium | Fixed (lead ruling): FR-044 and FR-045. The tool reports paths before the start. The job reads each input once through 011's step-interface opener and stamps the sha256 of the bytes it read, and the credit uses those bytes. 011 needs no change. `bhn-w38s` tests a file changed in place between the start and the read. |
+| Re-check of `1c2c5d1e`: S5 | Medium | Fixed (lead ruling): FR-042 ignores a later `PATH` change and refuses any other executable candidate, and it assumes that the `PATH` at server start is trusted. `bhn-d1xj` matches. Owner question 1. |
 
 ## Checklists
 
@@ -191,7 +193,9 @@ decided here.
    over 4 MiB, 64 levels or 1,000 aliases, over 5,000 part folders, or an assessment over 10,000 files or 1 GiB gives
    one `record.too_large` or `evidence.too_large` and no pass. A `git` that is missing, isn't the session's fixed
    executable, hangs past 10 s or writes over 1 MiB gives `evidence.git_unavailable`, and the citation stays
-   unmanaged. **Recommendation: accept** the values as estimates. The Phase 2 gate measures against real records, and
+   unmanaged. A later change to `PATH` is ignored, and the `git` fixed at start keeps answering. This assumes that the
+   `PATH` at server start is trusted, as the user's shell is. **Recommendation: accept** the values as estimates, and
+   the startup `PATH` trust assumption. The Phase 2 gate measures against real records, and
    a limit is a named constant if one must move.
 2. **Criteria text in findings (FR-004, FR-040).** The drift finding quotes both criteria texts, with paths shown as
    `<path>`, URL credentials dropped and credential-shaped words shown as `<redacted>`, cut at 120 characters.
