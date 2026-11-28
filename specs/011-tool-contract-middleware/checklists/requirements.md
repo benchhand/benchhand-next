@@ -45,7 +45,8 @@ SPDX-License-Identifier: MPL-2.0
   (ADR-0023), RFC 8785 canonical JSON (design plan §5), `benchhand debug call` and `benchhand policy set`.
   It names no package, module, file layout or library.
 - Audience: the stakeholder is the project owner. The Key Entities define each term the requirements use.
-- Clarification markers: none. Four readings are recorded as assumptions (what `admin` means, the observing
-  steps on a refused call, "every output", and `flow.transition`'s class) and go to `/speckit.clarify` as
-  questions.
+- Clarification markers: none. The four readings recorded as assumptions (what `admin` means, the observing
+  steps on a refused call, "every output", and `flow.transition`'s class) went to `/speckit.clarify`. The owner
+  answered all four on 2026-11-28, each with the recommended option, and the spec's Clarifications section
+  records them. Validation ran again after they were applied, and every item still passes.
 - Scope: the Assumptions section lists the specs this one depends on and what is out of scope.
