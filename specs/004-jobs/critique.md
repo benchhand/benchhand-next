@@ -1,0 +1,30 @@
+<!--
+SPDX-FileCopyrightText: 2026 Sjors Robroek
+
+SPDX-License-Identifier: MPL-2.0
+-->
+
+# Critique: Jobs (plan level)
+
+**Verdict: Proceed with updates.** Live state and a disposable journal address the need for reconnects, replay and restart recovery. Resolve the key transfer, launch failure and result retrieval defects before implementation. This was a plan-level review; task-graph review follows the tasks step.
+
+| ID | Severity | Location | Problem | Fix |
+|---|---|---|---|---|
+| C1 | High | `research.md:61`, `data-model.md:61` | A fresh run clears the old row's key column but leaves its entry unchanged. The row rule then rejects the old entry instead of returning its final status. | Distinguish the original request key from the active claim. Preserve both job IDs and test a concurrent retry and a failed replacement launch. |
+| C2 | High | `research.md:39`, `plan.md:392` | A successful spawn followed by a failed journal update or commit is unspecified. After rollback another server can take the key while the first worker still runs. | Require cleanup of a spawned but uncommitted job before retry, define the outcome of an uncertain commit, and inject failures after spawn and before reply with two services. |
+| C3 | High | `spec.md:195`, `spec.md:209`, `data-model.md:154` | A successful keyed job with a missing result gets a re-run action, but following it replays the same job and cannot recreate the result. | Use a fresh key with the original inputs when the work can safely be repeated. Otherwise have the originating tool supply the recovery action. Test both without weakening normal replay. |
+| C4 | Medium | `spec.md:209`, `spec.md:242`, `data-model.md:153`, `data-model.md:167` | The plan returns `pending` for a succeeded replay and limits retrieval to successes, although the spec promises a finished job's finalised result. There is no finaliser input for a worker that exits without output. | Define and test the envelope for active handles, terminal replay and terminal retrieval, including no-output failures. Name the owner of the failure envelope and finalise it once under the originating descriptor. |
+| C5 | Medium | `research.md:136`, `research.md:142` | A failed write disables the journal for the session, but a failed final write must retry on the next call. | Distinguish transient write failures from durable unavailability. Test contention separately from deletion and read-only storage. |
+| C6 | Medium | `spec.md:199`, `spec.md:260`, `spec.md:266` | SC-001 requires a row for every job even in memory-only mode and ignores pruning and legacy files. SC-007 promises all starts work after deletion, although keyed starts must refuse if the journal is unavailable. | Qualify SC-001 by journal availability, retention and files created by this service. Split SC-007 into unkeyed continuity, keyed refusal and replay after rebuild. |
+| C7 | Medium | `plan.md:208–211`, `plan.md:222` | B1 publishes the staging rule consumed by 003 B6, while 004 B4 waits on 003's staging area. Unless the rule and implementation are separate dependencies, this can produce a cycle. B2 also needs the digest before B3 if it writes the required 2.0.0 entry. | Publish the shared staging contract before both implementations; then order 003's staging implementation and 004 cleanup. Make 011's early digest available to the first journal writer. Split B2's adapter and lifecycle work if needed to test the new contract end to end. |
+| C8 | Medium | `spec.md:239`, `spec.md:242`, `plan.md:276` | FR-046 assigns descriptors to 011 and FR-049 says retrieval skips the chain. B6 declares the descriptors and the plan nests the kept result, so the conformance table overstates alignment. | Apply the settled ownership and nesting decisions. 004 declares descriptors; 011 owns their model, middleware and finalisation; 24 registers the tools. Run the retrieval chain without re-finalising the inner result and compare its canonical content. Point B5 at 011 B2's Phase 2 finaliser and name the stub removal point. |
+| C9 | Medium | `spec.md:213`, `spec.md:217`, `spec.md:265`, `research.md:102` | SC-006 and FR-037 promise cleanup even when the service must keep a folder whose owner cannot be judged. Evidence can also age out or be lost. | Apply the settled staging name and 003's completion marker. Limit automatic deletion and SC-006 to folders with known-stopped owners. Specify what kept folders mean for 003's garbage collection and provide a safe operator next action. |
+| C10 | Low | `data-model.md:108`, `research.md:130`, `plan.md:265` | The plan publishes `jobs.start` in Phase 3 but names its first production registrations in Phase 4. | Name a Phase 3 kind or defer exposure until a kind is enabled. Keep status, result and cancel available for jobs started through their own tools. |
+| C11 | Low | `spec.md:268`, `plan.md:83` | The 200 ms criterion has a row count but no measurement conditions. | State reference platforms and load, exclude setup time, and define whether the threshold applies to one lookup or a percentile. |
+
+### Coverage and phases
+
+- FR-001–FR-049 have plan homes across B1–B7. Task-level coverage was not assessed.
+- Apply the settled `JobWork` decision without reopening it: B8 is unconditional; `exited()` measures request completion, while process identity is used after restart. Put the supervised pipes mode in B8. Keep the provider adapter with 010 and checkpoint persistence with the Phase 4 fact cache.
+- Use feature-level edges to 003's early database service and 011's early contract and digest. Do not move 011's digest task. Apply the settled legacy change: report `runs/` without reading or deleting it.
+- The contract bump, POSIX scope, in-process tests and later MCP registration have plan homes. Constitution I–III, VI, VIII and IX are addressed by the server lifecycle, generated contracts, provider boundary, disposable state and behaviour tests. IV needs the call boundaries in C4 and C8 to agree with 011; V and X also depend on the integrity and secret controls in the security review. VII does not apply.
