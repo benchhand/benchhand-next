@@ -43,7 +43,8 @@ TypeSpec 1.18.0).
 - The MCP Python SDK isn't a dependency of the chain. Spec 24 builds the server on SDK v2
   (`docs/design-plan.md:356`), and must turn off the SDK's own input validation (research R13).
 
-**Storage**: the audit is JSON Lines files under `.benchhand/logs/audit/`. There is no table in `state.sqlite`,
+**Storage**: the audit is JSON Lines files under `.benchhand/logs/audit/`, or under `logs/audit/` in the user state
+directory for a call with no project (spec FR-045). There is no table in `state.sqlite`,
 because spec 003, FR-043 forbids an audit table. Nothing else is stored.
 
 **Testing**: pytest, with the kinds in `docs/testing.md`:
@@ -234,8 +235,8 @@ another spec's contract blocks on that spec's contract feature only, with a stub
 | --- | --- | --- | --- |
 | **B1. Descriptor contract and catalogue check** (first deliverable) | 2 | nothing | Consumers keep their descriptor values as the tables in their specs (spec 001, FR-052; spec 003, FR-050). **Swap**: each owning spec writes its table as a `const` once B1 merges. |
 | **B2. The chain and its step interface** | 2 | B1 | Spec 24 can integrate `Chain.call` against the pass-through steps. |
-| **B3. Validation, audit and provenance** | 2 | B2; spec 008's finding change (M1) for argument findings; spec 008's envelope `provenance` part (M2); spec 003's logs zone | The finding order uses a stable severity sort; **swap** to spec 008's builder (research R7). The audit writes to `.benchhand/logs/audit/`; **swap** to spec 003's logs-zone path once its storage service lands. Argument findings have no stub, because a finding without a file isn't valid today: this part blocks on M1. |
-| **B4. Policy slot** | 2 | B2; spec 001's stage check (FR-043) | `StageCheckUnavailable` refuses every `seal`, `freeze` and `release` call. **Swap**: `ChainSlots.stage_check` takes the engine's check, and the policy tests rerun. |
+| **B3. Validation, audit and provenance** | 2 | B2; spec 008 (M1, M2); spec 003's logs zone; spec 009's `benchhand.toml` (M9) | The finding order uses a stable severity sort; **swap** to spec 008's builder (research R7). The audit writes to `.benchhand/logs/audit/`; **swap** to spec 003's logs-zone path once its storage service lands. Argument findings have no stub, because a finding without a file isn't valid today: this part blocks on M1. |
+| **B4. Policy slot** | 2 | B2; spec 001's stage check (FR-043); spec 004's refusal of seal, freeze and release kinds in `jobs.start` (M4) | `StageCheckUnavailable` refuses every `seal`, `freeze` and `release` call. **Swap**: `ChainSlots.stage_check` takes the engine's check, and the policy tests rerun. |
 | **B5. Cache and telemetry slots** | 2 | B2 | They stay pass-throughs. The fact cache fills the cache slot in Phase 4, and spec 24 fills the telemetry slot. |
 
 What each block holds:
@@ -310,18 +311,18 @@ The current text of each spec was read on 2026-11-28 from its branch tip:
 
 | # | Spec | What doesn't fit | Effect | Proposed fix |
 | --- | --- | --- | --- | --- |
-| M1 | 008 | `Finding.path` is required and names a project file (`contracts/common/finding.tsp:27`), and `Finding` has no field for a schema path. Spec 008's FRs add only `line` (FR-007) and quantities (FR-012). This spec's FR-038 assigns that change to spec 008, but spec 008 lists no requirement for it. | B3's argument findings can't validate. FR-035 needs the pointer and the schema path. | Spec 008 adds an FR and a contract task: a finding about a tool argument, with no file, carrying the schema path. Owner question Q1. |
+| M1 | 008 | `Finding.path` is required and names a project file (`contracts/common/finding.tsp:27`), and `Finding` has no field for a schema path. Spec 008's FRs add only `line` (FR-007) and quantities (FR-012). This spec's FR-038 assigns that change to spec 008, but spec 008 lists no requirement for it. | B3's argument findings can't validate. FR-035 needs the pointer and the schema path. | Spec 008 adds an FR and a contract task: a finding about a tool argument, with no file, carrying the schema path. **Decided** (lead, 2026-11-28): spec 008 takes it on, and B3 blocks on it. |
 | M2 | 008 | Spec 008's envelope entity and FRs have no provenance part. This spec's FR-052 says spec 008 places the stamp. | FR-048 can't be met. | Spec 008 adds optional `provenance` to the envelope, referencing `Tool.Provenance.ProvenanceStamp`. |
 | M3 | 008 | No spec 008 FR says that a cut payload stays valid against the tool's payload contract. This spec's FR-037 assumes it, and cites spec 008, FR-039, the retrieve handle, where the cut is FR-037 and FR-041. | A truncated result could fail outbound validation and turn into `error`. | Spec 008 adds that rule to FR-037. This spec fixes the citation at analyze. |
-| M4 | 004 | `jobs.start` takes a job `kind` and arguments (spec 004, FR-019), and this spec gives it class `none` (FR-017). FR-023 needs a job start to pass with the descriptor of the tool whose work it runs, and spec 004 maps no kind to a tool. | A release started through `jobs.start` with a release kind would skip the stage check. | Owner question Q2. |
+| M4 | 004 | `jobs.start` takes a job `kind` and arguments (spec 004, FR-019), and this spec gives it class `none` (FR-017). FR-023 needs a job start to pass with the descriptor of the tool whose work it runs, and spec 004 maps no kind to a tool. | A release started through `jobs.start` with a release kind would skip the stage check. | **Decided** (lead, 2026-11-28): `jobs.start` refuses seal, freeze and release kinds, and only the tool of that class starts such a job (spec FR-023). Spec 004 adds the refusal. |
 | M5 | 004 | Spec 004's inputs digest (FR-020) names no algorithm. This spec's arguments digest is the sha256 of RFC 8785 JSON (FR-049). | The audit's digest and the journal's digest of the same call could differ. | Spec 004 reuses `benchhand_core.middleware.digest`. This doesn't block. |
 | M6 | 004 | Spec 004 doesn't say that `jobs.result` returns the envelope the chain finalised when the job ended (FR-023, research R11). Where a finished result is kept is ADR-0023's open item. | The stamp and the first audit entry of a job's result could be missing. | Spec 004 keeps the finalised envelope, and `jobs.result` returns it. |
-| M7 | 003 | This spec's FR-059 takes `version.seal`'s catalogue phase from FR-017, which gives none. Spec 003, FR-050 puts the MCP tool in phase 3 and the service in Phase 2. | The catalogue entry's phase is ambiguous. | Use phase 3. This spec fixes FR-059's wording at analyze. |
-| M8 | 009 and 008 | FR-043 and FR-045 put one audit entry per call in the project's `.benchhand/logs/`. These calls can run without a project: `doctor` (spec 009, FR-023), `setup`, and `flow.guide` with no project (spec 008, FR-020). | There is no place for their entries. | Owner question Q3. |
-| M9 | none | No spec owns `benchhand.toml` as a whole. Spec 010, A-10 owns only the provider settings. FR-047's retention setting has no home. | The setting can't be read from a file yet. | `AuditSettings` is defined in `tool/audit`, and the chain defaults to 30 days. The owner of `benchhand.toml` composes it later. |
-| M10 | 001 | This spec's US4 and FR-039 cite spec 001, FR-046, the shipped stage rules, for the stage check the policy step calls. That check is spec 001, FR-043. | A citation only. | Fix at analyze. |
+| M7 | 003 | This spec's FR-059 takes `version.seal`'s catalogue phase from FR-017, which gives none. Spec 003, FR-050 puts the MCP tool in phase 3 and the service in Phase 2. | The catalogue entry's phase is ambiguous. | **Fixed**: FR-017 and FR-059 give `version.seal` phase 3, and the spec's assumption names the Phase 2 service and the phase 3 tool. |
+| M8 | 009 and 008 | FR-043 and FR-045 put one audit entry per call in the project's `.benchhand/logs/`. These calls can run without a project: `doctor` (spec 009, FR-023), `setup`, and `flow.guide` with no project (spec 008, FR-020). | There is no place for their entries. | **Decided** (lead, 2026-11-28): such a call writes to `logs/audit/` under the user state directory, `BENCHHAND_STATE_DIR` or the platform default (spec FR-045). |
+| M9 | 009 | Spec 009 owns `benchhand.toml` (lead, 2026-11-28), and lists no audit setting. FR-047's retention setting lives there. | Until spec 009 adds it, the setting can't be read from a file. | `AuditSettings` is defined in `tool/audit`, and spec 009 composes it into `benchhand.toml`. The chain defaults to 30 days until then. Spec 009 is a dependency of B3's retention part (spec FR-047). |
+| M10 | 001 | This spec's US4 and FR-039 cite spec 001, FR-046, the shipped stage rules, for the stage check the policy step calls. That check is spec 001, FR-043. | **Fixed**: US4 and FR-039 cite spec 001, FR-043. |
 | M11 | catalogue and 009 | The catalogue's CLI entries carry both `access` and `role`. `rules compile` is `write` with role `admin`, and `debug call` is `write` with role `dev`. This spec reclassifies only `policy set`, `setup` and `<provider> <cmd>` (FR-007, FR-019). | The other CLI entries keep the old vocabulary. | Spec 009 classifies its CLI entries when it writes their descriptors. B1 changes only the entries this spec names. |
-| M12 | 24, not written | This plan relies on spec 24 for four things: registration from `registry.json`; SDK input validation turned off (mcp 1.30.0 defaults `validate_input=True`, research R13); no FastMCP decorated tools; and flags evaluated once and passed to the registry. | If spec 24 misses one, FR-036 or FR-013 breaks at the server. | Spec 24 carries these as requirements. They go on its epic `bhn-3ca0` at this spec's tasks step. |
+| M12 | 24, not written | This plan relies on spec 24 for four things: registration from `registry.json`; SDK input validation turned off (mcp 1.30.0 defaults `validate_input=True`, research R13); no FastMCP decorated tools; and flags evaluated once and passed to the registry. | If spec 24 misses one, FR-036 or FR-013 breaks at the server. | **Requirement on spec 24**, which already lists it: register every tool from `registry.json` with the SDK's input validation off and without FastMCP decorated tools, and pass the flags evaluated once at start to the registry. |
 
 Spec 009, FR-018 keeps `record migrate` outside the chain until spec 46 declares its descriptor. It isn't a
 declared tool, so FR-022 holds. Spec 46 must route it through the chain.
@@ -342,25 +343,18 @@ declared tool, so FR-022 holds. Spec 46 must route it through the chain.
 | X | Pass | The audit fields are digests and codes only. There is a test for that, and SPDX headers are on every new file. |
 | Constraints | Pass | Every step method takes one argument (`PLR0913`). There is no flag (research R15). |
 
-## Questions for the owner
+## Decisions on the plan's questions
 
-1. **Q1, the argument finding (M1).** May spec 008 take on a finding about a tool argument, one with no project
-   file that carries the rule's schema path, as an FR and an early contract task? *Recommended: yes, in spec 008,
-   with B3 blocking on it.* This spec's FR-038 already assigns it to spec 008, but spec 008 doesn't list it.
-2. **Q2, job kinds (M4).** Which rule closes the gap?
-   - (a) `jobs.start` starts only kinds that name a registered tool, and its policy pass uses that tool's descriptor.
-   - (b) A seal, freeze or release job is started only by its own tool, such as `version.seal` or
-     `release.package`, and `jobs.start` refuses those kinds.
+The lead decided all four on 2026-11-28:
 
-   *Recommended: (b).* It matches spec 010, FR-047, where the tool starts its own job, and keeps `jobs.start` at
-   class `none`.
-3. **Q3, the audit without a project (M8).** Where does a call with no project write its entry? *Recommended: under
-   the user state directory, `BENCHHAND_STATE_DIR` or the platform's user state folder, in `logs/audit/`. That
-   keeps "one entry for every call", and is as disposable.* The other option is no entry, with the reason in the
-   docs.
-4. **Q4, the commit phase.** Is a third step method acceptable, which writes the audit line and emits telemetry
-   after validation's outbound check? It is research R6, and keeps the audit's status true. *Recommended: yes.* It
-   reads FR-021's order as the order in which steps act, and `commit` only records the result.
+1. **Q1, the argument finding (M1)**: yes. Spec 008 adds a finding about a tool argument, with no project file
+   and with the rule's schema path. B3 blocks on it.
+2. **Q2, job kinds (M4)**: (b). `jobs.start` refuses seal, freeze and release kinds. Only the tool of that class,
+   such as `version.seal` or `release.package`, starts such a job from its own body. Spec 004 adds the refusal.
+3. **Q3, the audit without a project (M8)**: the entry goes to `logs/audit/` under the user state directory,
+   `BENCHHAND_STATE_DIR` or the platform's user state folder.
+4. **Q4, the commit phase**: accepted. `commit` writes the audit line and emits telemetry after validation's
+   outbound check (research R6).
 
 ## Extension hooks
 

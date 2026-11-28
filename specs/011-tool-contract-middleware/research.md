@@ -170,7 +170,8 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
   `.benchhand/logs/`. Several servers can share a project, one per harness session, and one append per line
   keeps lines whole on a local file system (assumption; a sync folder or a network mount may not keep them
   whole).
-- **Gap**: where a call without a project writes its entry is open. See plan, question Q3.
+- **No project** (lead, 2026-11-28): a call with no project writes to `logs/audit/` under the user state
+  directory, `BENCHHAND_STATE_DIR` when set or else the platform's user state folder (spec FR-045).
 
 ## R10. The provenance stamp
 
@@ -200,7 +201,8 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
   - A pending result gets its own audit entry and stamp (FR-048).
 - **Rationale**: spec 010, FR-047 states the same: "The job's start MUST pass the spec 011 chain with the
   descriptor of the tool that runs it".
-- **Gap**: a direct `jobs.start` with an arbitrary `kind` doesn't fit this model. See plan, question Q2.
+- **Direct `jobs.start`** (lead, 2026-11-28): `jobs.start` refuses seal, freeze and release kinds, so only the
+  tool of that class starts such a job (spec FR-023). Spec 004 adds the refusal.
 
 ## R12. The catalogue check
 
@@ -245,5 +247,5 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
 
 - **Decision**: the contract `tool/audit` defines `AuditSettings` with `retention_days`. The chain takes the value
   from its configuration, and defaults to 30.
-- **Gap**: no spec owns `benchhand.toml` as a whole. Spec 010, A-10 owns only its provider settings. The plan
-  lists this as cross-spec mismatch M9, and whoever owns the file composes `AuditSettings` into it.
+- **Home**: spec 009 owns `benchhand.toml` (lead, 2026-11-28) and composes `AuditSettings` into it. Until it
+  does, the chain uses the default. The plan lists this as cross-spec mismatch M9.

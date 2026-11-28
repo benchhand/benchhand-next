@@ -79,6 +79,17 @@ Decisions recorded in other specs on the same day, applied here:
 - Owner: the seal tool is `version.seal`, a write tool of class `seal`, sync or job, whose behaviour spec 003
   owns. Applied in FR-017 and FR-059.
 
+Lead decisions at the plan step, 2026-11-28:
+
+- Spec 008 adds a finding about a tool argument, with no project file and with the rule's schema path. Applied in
+  FR-038.
+- `jobs.start` refuses the job kinds of a seal, a freeze or a release, which only their own tools start (spec
+  004). Applied in FR-023.
+- A call with no project writes its audit entry to `logs/audit/` under the user state directory. Applied in
+  FR-045.
+- Spec 009 owns `benchhand.toml`, which holds the audit's age limit. Applied in FR-047.
+- `version.seal`'s catalogue phase is 3. Applied in FR-017 and FR-059.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Every tool declares one descriptor, and the host sees what it says (Priority: P1)
@@ -168,7 +179,7 @@ against the current stage first, and an out-of-stage call is refused with its re
 first. The flow engine decides. The chain only makes sure the question is asked for every such call.
 
 **Why this priority**: Constitution IV requires the check. The policy slot is where it runs, so no seal,
-freeze or release tool can skip it (spec 001, FR-046).
+freeze or release tool can skip it (spec 001, FR-043).
 
 **Independent Test**: Call a build, a check and a release tool at every stage, with the flow engine's stage
 check or a stand-in that follows its contract. Start a release as a job.
@@ -364,7 +375,7 @@ their calls, and compare the envelopes.
     FR-008, FR-010 and FR-047);
   - the `project.*` tool that creates a new project's record: `write` and `none`, once spec 24 or the GROUND
     spec names it;
-  - `version.seal`: access `write`, class `seal`, execution mode `sync-or-job`. It snapshots the record and the
+  - `version.seal`: access `write`, class `seal`, execution mode `sync-or-job`, phase 3. It snapshots the record and the
     latest build outputs into `.benchhand/sealed/versions/<V>/`. Spec 003 owns its behaviour. A build writes
     only to staging and stays `none`. A check before a seal cites the staged build.
 
@@ -392,8 +403,10 @@ their calls, and compare the envelopes.
   call`, and from a read-only or admin command. No registration or call path MAY reach a tool's body outside
   it. (Source: design plan §7; constitution I.)
 - **FR-023**: A job's start MUST pass the inbound steps with the descriptor of the tool whose work the job runs,
-  so that starting a seal, freeze or release as a job meets the same stage check. A job's final envelope MUST
-  pass the outbound steps before it is returned as the job's result. (Source: ADR-0018; spec 004, FR-046.)
+  so that starting a seal, freeze or release as a job meets the same stage check. `jobs.start` MUST refuse the
+  job kinds of a seal, a freeze or a release: only the tool of that class starts such a job, from its own body. A
+  job's final envelope MUST pass the outbound steps before it is returned as the job's result. (Source: ADR-0018;
+  spec 004, FR-046; lead, 2026-11-28.)
 - **FR-024**: A step MUST see the descriptor, the arguments, the call context (the project, the session, a call
   id and the benchhand version) and, after the tool runs, the envelope. Every step after validation MUST see
   only arguments that passed validation. (Source: owner, 2026-11-28.)
@@ -448,7 +461,7 @@ their calls, and compare the envelopes.
 **The policy step**
 
 - **FR-039**: The policy step MUST run after validation and before the tool. It MUST take its decision from the
-  flow engine, and MUST hold no stage, gate or mode rule of its own. (Source: spec 001, FR-046; constitution
+  flow engine, and MUST hold no stage, gate or mode rule of its own. (Source: spec 001, FR-043; constitution
   IV.)
 - **FR-040**: For a tool of class `none`, the policy step MUST never refuse for the stage. For a tool of class
   `seal`, `freeze` or `release`, it MUST apply the flow engine's stage check, and an out-of-stage call MUST be
@@ -467,13 +480,16 @@ their calls, and compare the envelopes.
   provenance stamp. (Source: owner, 2026-11-28, clarify; ADR-0003.)
 - **FR-044**: An entry MUST NOT hold argument values, file contents, secrets or home-directory paths outside the
   project. (Source: constitution X.)
-- **FR-045**: The audit MUST be disposable machine data, kept as log files in the logs zone of `.benchhand/`.
+- **FR-045**: The audit MUST be disposable machine data, kept as log files in the logs zone of `.benchhand/`. A
+  call with no project MUST write its entry to `logs/audit/` under the user state directory: `BENCHHAND_STATE_DIR`
+  when set, or else the platform's user state folder.
   It MUST NOT be the only copy of anything that matters: approvals, policy changes, seals and releases live in
-  decision records and sealed manifests. (Source: ADR-0023 §1, §5 and §6; constitution VI.)
+  decision records and sealed manifests. (Source: ADR-0023 §1, §5 and §6; constitution VI; lead, 2026-11-28.)
 - **FR-046**: No step, tool, validation rule or gate MAY read the audit to decide anything. (Source: ADR-0023
   §5.)
 - **FR-047**: The audit MUST NOT grow without bound. Old audit files MUST be removed by an age limit that a
-  setting controls. (Source: assumption, following spec 004, FR-009.)
+  setting in `benchhand.toml` controls. Spec 009 owns that file. (Source: assumption, following spec 004, FR-009;
+  lead, 2026-11-28.)
 
 **The provenance step**
 
@@ -581,8 +597,8 @@ their calls, and compare the envelopes.
   with one, and the design plan says what it contains (§9).
 - **Three execution modes.** The catalogue's three values stay. `sync or job` in the owner's list reads as the
   choice between a result in the call and a job handle, which `sync-or-job` combines.
-- **The seal tool's phase.** `version.seal` lands with version snapshots in Phase 2 (design plan, Steps). Its
-  catalogue phase follows spec 003.
+- **The seal tool's phase.** The seal service lands with version snapshots in Phase 2 (design plan, Steps). The
+  `version.seal` MCP tool and its catalogue entry are phase 3 (spec 003, FR-050).
 - **The audit's form.** ADR-0023 keeps logs as files that stream and can be read with `tail`, so the audit is a
   log file, not a table of the state database.
 - **The retrieve call's name.** `result.retrieve` follows the tool-name pattern and the study's "retrieve
@@ -602,9 +618,10 @@ Other specs own these, and this spec depends on them:
   (FR-038), the envelope part that carries the provenance stamp (FR-052), a cut result that stays valid against
   the tool's contracts (FR-037), and the first-actionable order (bead `bhn-4vc`).
 - **Spec 005, record model extensions**: the quantity type that tool contracts reuse (FR-003).
-- **Spec 009, CLI, setup and doctor**: `benchhand setup` as an admin command (FR-007).
-- **Spec 004, jobs**: the job tools, the idempotency rules a descriptor's key refers to, and the job result the
-  outbound steps act on (FR-023).
+- **Spec 009, CLI, setup and doctor**: `benchhand setup` as an admin command (FR-007), and `benchhand.toml`, which
+  holds the audit's age limit (FR-047).
+- **Spec 004, jobs**: the job tools, the idempotency rules a descriptor's key refers to, the job result the
+  outbound steps act on, and the refusal of seal, freeze and release kinds in `jobs.start` (FR-023).
 - **Spec 003, project storage**: the `.benchhand/` zones and their ignores, where the audit logs live.
 - **Spec 010, provider runtime**: the provider's code digest in its `initialize` result, which the stamp names
   when present, and the provider diagnostic subcommands (FR-007).

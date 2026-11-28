@@ -97,7 +97,8 @@ spec 008.
 ### Audit entry
 
 Source: `contracts/tool/audit.tsp`, namespace `Tool.Audit`, model `AuditEntry`. One entry is one JSON line in
-`.benchhand/logs/audit/<YYYY-MM-DD>.jsonl` (research R9).
+`.benchhand/logs/audit/<YYYY-MM-DD>.jsonl`, or in `logs/audit/` under the user state directory for a call with no
+project (research R9).
 
 | Field | Meaning | Rule | FR |
 | --- | --- | --- | --- |
@@ -116,7 +117,8 @@ Source: `contracts/tool/audit.tsp`, namespace `Tool.Audit`, model `AuditEntry`. 
 **What an entry never holds**: argument values, file contents, secrets, or a home-directory path outside the
 project (FR-044). The schema can't express "no argument values", so a test checks every field's source.
 
-`AuditSettings` (same file): `retention_days`, an integer of at least 1, defaulting to 30 (FR-047, research R16).
+`AuditSettings` (same file): `retention_days`, an integer of at least 1, defaulting to 30. Spec 009 composes it
+into `benchhand.toml` (FR-047, research R16).
 
 ### Changes to contracts other specs own
 
