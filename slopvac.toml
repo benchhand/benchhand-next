@@ -62,7 +62,12 @@ files = ["docs/**", "specs/**", "README.md", "AGENTS.md", "tools/**/README.md"]
 # "Showcase" names the docs section for worked designs, and these files use it as a noun. The promotional-verb rule
 # flags every form of the word, so it is off here.
 [[overrides]]
-files = ["site/src/content/docs/showcases/**", "site/src/content/docs/contributing.md", "CONTRIBUTING.md", "README.md"]
+files = [
+  "site/src/content/docs/showcases/**",
+  "site/src/content/docs/contributing.md",
+  "CONTRIBUTING.md",
+  "README.md",
+]
 
 [overrides.rules]
 "prose-promotion.promotional-verbs" = "off"
