@@ -1,0 +1,1287 @@
+{
+  "nodes": [
+    {
+      "key": "T001",
+      "type": "task",
+      "priority": 1,
+      "title": "Catalogue: settle provider-job, and check the provider-host and mount entries",
+      "description": "B1, the only Phase 2 work of this spec (plan.md, Build order, B1; quickstart.md section 1; plan fix S5).\n\n- `docs/architecture/capabilities.yaml`: drop `provider-job` from `provider-host`'s open questions and from the open-question list, citing the owner's clarify answer (Q2, 2026-11-28) and the lead's decision 004-Q2.\n- Check that spec 011's catalogue task gave `provider-host` phase 4 and dropped it from `no-phase` (FR-067), and moved `benchhand <provider> <cmd>` to access `read` and `admin`, stage-gate class `none` (FR-068). If it has not landed, this task waits for it; it does not make those edits a second time.\n- Regenerate with `just capabilities`.\n\nWaits on spec 011 B1, bead bhn-vwie, which edits the same entries (related edge; spec 011 FR-016 and FR-019).\n\nFRs: FR-067, FR-068; plan fix S5.\n\nTask keys such as T012 name sibling tasks under the implement step by their `task_key` metadata.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`docs/architecture/capabilities.yaml` lists no `provider-job` open question; `provider-host` has phase 4 and is absent from `no-phase`; the `benchhand <provider> <cmd>` entry has access `read` and `admin` and class `none`; `just capabilities` leaves no diff; spec 011's catalogue check against `registry.json` passes; `just check` exits 0.",
+      "parent_id": "bhn-mol-psm3",
+      "spec_id": "010-provider-runtime",
+      "labels": [
+        "spec-010",
+        "b1"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "task_key": "T001",
+        "external_dependency": "spec 011 B1 (bhn-vwie): provider-host phase 4 and the mount's read/admin vocabularies (011 FR-016, FR-019)"
+      }
+    },
+    {
+      "key": "T002",
+      "type": "task",
+      "priority": 1,
+      "title": "Contract: provider/settings (ProviderSettings) at 0.1.0, for spec 009's benchhand.toml",
+      "description": "B2, the first deliverable of this spec: spec 009's `benchhand.toml` contract composes it as the `providers` table (plan.md, Contracts, New 1; data-model.md, Provider settings; ledger 009-M5).\n\n- Add `contracts/provider/settings.tsp`, namespace `Provider.Settings`, root `ProviderSettings`, imported from `contracts/main.tsp`:\n  - `manifests`: optional list of non-empty paths, relative to the file that holds them (FR-042);\n  - `timeouts`: optional map, keys `<method>` or `<provider>:<method>` as a `propertyNames` pattern through `@extension`, values integers of at least 1 (FR-019).\n- Examples: an empty settings object, one with two manifests, one with both timeout key forms.\n- Provisional `0.1.0`; add the entry to `docs/contract/versioning.md`.\n- Regenerate (`just contracts`).\n\nTests (contract kind, `tests/test_provider_contracts.py`, new): the examples validate; a timeout key with a space or an uppercase method, a timeout of 0 and an empty manifest path are refused.\n\nConsumer: spec 009 B1 (epic bhn-3muc) composes it; it doesn't copy it (FR-044, Constitution II).\n\nFRs: FR-019 (shape), FR-042 (shape), FR-044.\n\nTask keys such as T012 name sibling tasks under the implement step by their `task_key` metadata.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`just contracts` compiles `provider/settings` and `just contracts-drift` is clean; the published schema has `x-version` 0.1.0; `uv run pytest tests/test_provider_contracts.py -k settings` passes: the three examples validate, and a malformed timeout key, a timeout of 0 and an empty manifest path are each refused with a schema path; `docs/contract/versioning.md` lists `provider/settings` at 0.1.0 provisional.",
+      "parent_id": "bhn-mol-psm3",
+      "spec_id": "010-provider-runtime",
+      "labels": [
+        "spec-010",
+        "b2",
+        "contract",
+        "first-deliverable"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "3",
+        "task_key": "T002",
+        "execution_reasoning_effort": "high"
+      }
+    },
+    {
+      "key": "T003",
+      "type": "task",
+      "priority": 1,
+      "title": "Contract: provider/protocol 1.2.0 (codeDigest, CliCommandName, CliRunParams input)",
+      "description": "B3, first in Phase 4: items 28, 29 and 30 write their hooks against it, and spec 011's stamp needs `codeDigest` (plan.md, Contracts, Changed; data-model.md, Provider protocol changes).\n\n- `contracts/provider/protocol.tsp`, `Provider.Protocol`, 1.1.0 to 1.2.0, protocol version stays 1:\n  - `InitializeResult.provider.codeDigest`, optional `Sha256` (FR-029);\n  - new scalar `CliCommandName`, `^[a-z][a-z0-9-]*$` (FR-051);\n  - `CliRunParams` becomes a model: `projectRoot` and `outDir` as in `HookParamsBase`, and `input` with `command` (`CliCommandName`) and `args` (list of strings, possibly empty) (FR-052; lead decision 010-Q1, which settles plan question Q1 as (a)).\n- `CliRunResult` stays `HookResultBase`.\n- Examples on every new and changed shape: a `cli/run` request for `probe` with no arguments, an `initialize` reply with a code digest. The existing `tests/test_contracts.py` needs examples on every protocol object shape.\n- `docs/contract/versioning.md`: the 1.2.0 entry and its migration note (none for hosts; `CliRunParams` narrows an open `input` before the first release) (FR-062).\n- Regenerate (`just contracts`).\n\nPlan fix S2 (FR-063 excepts the `cli` kind) is analyze's; this task implements the narrowed `CliRunParams` the plan states.\n\nFRs: FR-029 (field), FR-052, FR-062.\n\nTask keys such as T012 name sibling tasks under the implement step by their `task_key` metadata.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`just contracts` compiles and `just contracts-drift` is clean; `provider/protocol` has `x-version` 1.2.0 and protocol version 1; `uv run pytest tests/test_contracts.py tests/test_provider_contracts.py -k protocol` passes: an `initialize` reply with and without `codeDigest` validates, a `codeDigest` that is not 64 lowercase hex is refused, a `cli/run` request with `input: {command: \"probe\", args: []}` validates, and one with an uppercase command or a non-string arg is refused; every protocol object shape has at least one example; `docs/contract/versioning.md` has the 1.2.0 entry with its migration note.",
+      "parent_id": "bhn-mol-psm3",
+      "spec_id": "010-provider-runtime",
+      "labels": [
+        "spec-010",
+        "b3",
+        "contract"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "4",
+        "task_key": "T003",
+        "execution_reasoning_effort": "high"
+      }
+    },
+    {
+      "key": "T004",
+      "type": "task",
+      "priority": 1,
+      "title": "Contract: provider/manifest 1.2.0 (ProviderName, cli access, pinned files, uv lock)",
+      "description": "B3 (plan.md, Contracts, Changed; data-model.md, Provider manifest changes). Spec 005's B7 takes the manifest to 1.1.0 (FreeCAD `addons`, the named `EnvironmentLock`, `HttpsUrl`); this task takes it to 1.2.0 (spec 005 plan, M7).\n\n- `contracts/provider/manifest.tsp`, `Provider.Manifest`:\n  - new scalar `ProviderName`, the current `name` pattern `^[a-z][a-z0-9-]{1,63}$` (FR-051);\n  - `cli[].name` references `Provider.Protocol.CliCommandName`;\n  - `cli[].access`, optional `\"read\"` or `\"admin\"`, default `\"read\"` (FR-053, A-15);\n  - `environment.files` on the `uv` and `freecad` branches: optional, at least one `PinnedFile` with `name` (`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`), `url` (spec 005's `HttpsUrl`) and `sha256` (`Provider.Protocol.Sha256`) (FR-071, 005-M7);\n  - `environment.lock` on the `uv` branch: spec 005's named `EnvironmentLock` by reference, not an inline copy (lead decision 010-Q2, ledger 010-M6).\n- Examples: a `uv` manifest with a lock and two pinned files; a `cli` entry with `access: admin`; every 1.1.0 example still validates.\n- `docs/contract/versioning.md`: the 1.2.0 entry (migration: none; an absent `access` means `read`) (FR-062).\n\nWaits on spec 005 B7, bead bhn-5rqz (related edge).\n\nFRs: FR-051, FR-053 (field), FR-062, FR-071 (shape); Q2.\n\nTask keys such as T012 name sibling tasks under the implement step by their `task_key` metadata.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`just contracts` compiles and `just contracts-drift` is clean; `provider/manifest` has `x-version` 1.2.0; the published schema's `uv` lock is a `$ref` to `EnvironmentLock` (no inline copy); `uv run pytest tests/test_contracts.py tests/test_provider_contracts.py -k manifest` passes: the new examples validate, every 1.1.0 example still validates, an `http://` pinned-file url, a pinned-file `sha256` that is not 64 hex, a pinned-file name with `/`, a `cli` access of `write` and an empty `files` list are each refused with a schema path; `docs/contract/versioning.md` has the 1.2.0 entry.",
+      "parent_id": "bhn-mol-psm3",
+      "spec_id": "010-provider-runtime",
+      "labels": [
+        "spec-010",
+        "b3",
+        "contract"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "4",
+        "task_key": "T004",
+        "execution_reasoning_effort": "high",
+        "external_dependency": "spec 005 B7 (bhn-5rqz): manifest 1.1.0 with HttpsUrl and the named EnvironmentLock (005 FR-031, 005-M7, 010-M6)"
+      }
+    },
+    {
+      "key": "T005",
+      "type": "task",
+      "priority": 2,
+      "title": "Doc: provider-protocol.md amendments (sections 5, 7, 8, 9, 11) and the codeDigest assurance level",
+      "description": "B3 prose (plan.md, Contracts, Prose; research R20).\n\n- §8: `request-cancelled` means the work has stopped (the prior work's amendment; FR-021).\n- §9: a receiver drops properties the schema doesn't define before it validates the rest (the prior work's amendment; FR-009).\n- §5: the host's reaction to stray progress: dropped and logged, the request goes on (A-5, FR-011).\n- §7: the new manifest fields of T004 (`cli[].access`, `environment.files`, `environment.lock`).\n- §11: the kit's host-half faults by name (FR-058).\n- §4/§9: `codeDigest` is reported provenance, not attestation. A consumer that seals or releases verifies the bytes it uses; the fact cache treats an absent digest as \"no cached fact\" (security review S7).\n- §8: the hook timer start, expiry before dispatch, replies during the cancel grace, and the outcome of requests a kill displaces, as T011 implements them (critique C2).\n\nNeeds analyze: the S7 and C2 wording follows the reviewers' proposed fixes; analyze settles the spec text (FR-019 to FR-021, FR-029, FR-049) first. Lint the changed prose with slopvac.\n\nFRs: FR-009, FR-011, FR-021, FR-029, FR-058, FR-062.\n\nTask keys such as T012 name sibling tasks under the implement step by their `task_key` metadata.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`docs/contract/provider-protocol.md` has the §5, §7, §8, §9 and §11 changes listed in the description, a sentence that `codeDigest` is reported provenance and not attestation, and the §8 timer rules matching T011's tests; `slopvac lint docs/contract/provider-protocol.md --format json` exits 0; `mise x -- typos` exits 0; `just check` exits 0.",
+      "parent_id": "bhn-mol-psm3",
+      "spec_id": "010-provider-runtime",
+      "labels": [
+        "spec-010",
+        "b3",
+        "docs",
+        "needs-analyze"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "4",
+        "task_key": "T005"
+      },
+      "notes": "needs-analyze: the S7 and C2 wording follows the reviewers' proposed fixes; analyze settles the spec text (FR-019 to FR-021, FR-029, FR-049) first. Lint the changed prose with slopvac."
+    },
+    {
+      "key": "T006",
+      "type": "task",
+      "priority": 2,
+      "title": "Runtime package: rebase the prior work into benchhand-provider, typed to protocol 1.2.0",
+      "description": "B4 (plan.md, B4; research R19, R20; spec.md Current state, the prior branch).\n\n- Bring the prior branch's `framing`, `contract`, `context`, `errors`, `provider` and `cli` modules into `packages/benchhand-provider/src/benchhand_provider/`, rebased onto `main`, without `research/rust-echo-provider/` (R19, plan fix S6).\n- Type `cli/run` as T003 defines it (`input.command`, `input.args`).\n- One framing and one validator for both sides (R4): the host's connection (T010) reuses `framing` and the validation path.\n- The Windows refusal: the runtime refuses to start on native Windows with the message that names the container (R18, FR-069).\n- FR-055's parts and FR-056's provider-side rules: no notification before `initialized`; progress only for an in-flight id with a non-decreasing fraction; exactly one answer per request; `request-cancelled` only after the work stopped; writes only under the request's `outDir`.\n- The prior work's `test_runtime.py` comes over and passes.\n- Python 3.11 and later (`packages/benchhand-provider/pyproject.toml`); depends on `benchhand-contracts` only.\n\nFRs: FR-041 (no in-process load), FR-055, FR-056, FR-069 (runtime side).\n\nTask keys such as T012 name sibling tasks under the implement step by their `task_key` metadata.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-provider/tests/test_runtime.py` passes, with cases for each FR-056 rule: a notification before `initialized`, progress for an unknown id, a decreasing fraction, a second answer, and a write outside `outDir` are each refused by the runtime; a `cli/run` handler receives `command` and `args`; on a patched `sys.platform == \"win32\"` the runtime exits non-zero with a message naming the container; the package's only runtime dependency is `benchhand-contracts`; `research/rust-echo-provider/` does not exist; `just check` exits 0.",
+      "parent_id": "bhn-mol-psm3",
+      "spec_id": "010-provider-runtime",
+      "labels": [
+        "spec-010",
+        "b4"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "4",
+        "task_key": "T006",
+        "execution_reasoning_effort": "high"
+      }
+    },
+    {
+      "key": "T007",
+      "type": "task",
+      "priority": 2,
+      "title": "Kit, provider half: schema-derived cases, the faulty and raw fixtures",
+      "description": "B5 (plan.md, B5; FR-057, FR-059; SC-011, SC-012).\n\n- `benchhand_provider.conformance` (`cases`, `runner`, `session`, `watch`) from the prior work: `benchhand-provider conformance -- <command>` drives any provider command as a fake host, sends the requests protocol §11 lists, checks every reply against the schema and the manifest, and reports each case pass, fail, incomplete or not applicable; exits 0, 1 or 2.\n- The valid and invalid messages are generated from the published schema's `examples` (FR-059), not hand-written.\n- Fixtures `faulty_provider.py` and `raw_provider.py`: each fault fails the kit; the raw provider, written without the runtime package, passes the same cases as the reference provider (SC-011).\n\nFRs: FR-057, FR-059; SC-011, SC-012 (provider direction).\n\nTask keys such as T012 name sibling tasks under the implement step by their `task_key` metadata.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-provider/tests/test_conformance.py` passes: the kit exits 0 for the raw provider and lists the same passing cases as for the reference provider; each fault of `faulty_provider.py` makes its case fail and the kit exit 1; an incomplete run exits 2; every invalid example in the published protocol schema is refused with its schema path; no case message is hand-written (a test asserts each case's message comes from a schema `examples` entry).",
+      "parent_id": "bhn-mol-psm3",
+      "spec_id": "010-provider-runtime",
+      "labels": [
+        "spec-010",
+        "b5"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "4",
+        "task_key": "T007"
+      }
+    },
+    {
+      "key": "T008",
+      "type": "task",
+      "priority": 2,
+      "title": "Reference echo provider and `just provider-conformance` in CI",
+      "description": "B5 (plan.md, B5; FR-060, FR-061; SC-001).\n\n- `packages/benchhand-provider/examples/echo/`: the reference provider with its `benchhand-provider.toml`, built on the runtime, as the example the \"Writing a provider\" guide cites.\n- A `just provider-conformance` recipe that runs the kit against every built-in provider and the reference provider, and a CI job that runs it. Until the Phase 4 providers exist, the built-in list is empty and the recipe runs the reference provider.\n\nFRs: FR-060, FR-061; SC-001.\n\nTask keys such as T012 name sibling tasks under the implement step by their `task_key` metadata.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`just provider-conformance` exits 0 and its output lists every kit case for the echo provider as pass or not applicable; the CI workflow runs `just provider-conformance`; the echo manifest validates against the published manifest schema; the \"Writing a provider\" guide's example path points at `examples/echo/`; `just check` exits 0.",
+      "parent_id": "bhn-mol-psm3",
+      "spec_id": "010-provider-runtime",
+      "labels": [
+        "spec-010",
+        "b5"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "4",
+        "task_key": "T008"
+      }
+    },
+    {
+      "key": "T009",
+      "type": "task",
+      "priority": 2,
+      "title": "Host process I/O: ProviderProcess with three pipes, the stderr ring and the allowlisted environment",
+      "description": "B6, supervised process I/O (critique C1 split; research R3, R17; data-model.md, ProviderProcess).\n\n- `benchhand_core/providers/process.py`, `ProviderProcess`: starts each provider under the job service's supervisor script in a new process group, working directory the project root, with stdin, stdout and stderr pipes. Spec 004's `SupervisedProcess` has no pipes mode yet (ledger 010-M2), so this starts the supervisor script itself, marked `STUB(<T017's bead id>)`; T017 swaps it.\n- Standard error read continuously into a 64 KiB ring; the last 4 KiB available for a failure; never parsed (FR-004).\n- The environment is the fixed allowlist of R17 (`PATH`, `HOME`, `LANG`, `LC_ALL`, `LC_CTYPE`, `TZ`, `TMPDIR` when set, and the host-set variables); no proxy and no secret (A-4, constitution X).\n- Signals only process groups it started and still holds; never a recorded pid (FR-025).\n- Process termination does not depend on a protocol write or a callback returning (security review S6).\n- `test_provider_lifetime.py`: the oracles `reference/skills/cad-flow/tests/test_process_lifecycle.py:136` (a family that ignores SIGTERM is killed with its group), `:155` (the group dies when its parent is killed outright) and `:380` (a worker dies with its parent killed mid-call), and SC-003 (server killed outright with a hung provider that has a child: zero group processes 10 s later, over 20 runs).\n\nFRs: FR-002, FR-004, FR-024, FR-025; SC-003; S6 (termination path).\n\nTask keys such as T012 name sibling tasks under the implement step by their `task_key` metadata.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/api/test_provider_lifetime.py` passes, including the three ported oracle cases and SC-003's 20-run loop with zero surviving group processes at 10 s; a test provider that prints `os.environ` sees only the allowlisted names (a seeded `BENCHHAND_TEST_SECRET` and `HTTPS_PROXY` are absent); a provider that never reads stdin and fills stdout is still killed by `ProviderProcess.kill()` within 2 s; `git grep -n 'STUB(' packages/benchhand-core/src/benchhand_core/providers/process.py` names T017's bead; `just check` exits 0.",
+      "parent_id": "bhn-mol-psm3",
+      "spec_id": "010-provider-runtime",
+      "labels": [
+        "spec-010",
+        "b6",
+        "stub"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "4",
+        "task_key": "T009",
+        "execution_reasoning_effort": "high"
+      }
+    },
+    {
+      "key": "T010",
+      "type": "task",
+      "priority": 2,
+      "title": "Host connection: framing, initialize negotiation, message validation, ids, maxInFlight, notifications, shutdown",
+      "description": "B6, request lifecycle (critique C1 split; data-model.md, Connection, States: a connection).\n\n- `connection.py`, `Connection`:\n  - reads frames with the runtime's `framing` and protocol §1 limits, including 1 MiB before `initialize`; any framing error or byte outside a frame kills the group and fails pending requests with `provider-protocol-violation` (FR-003);\n  - `initialize` with version range, kinds, features and limits, then `initialized`; no hook request before both (FR-005); stops on `protocol-version-unsupported` / `required-feature-missing` with both ranges (FR-006); checks the reply against the manifest, `provider-declaration-mismatch` on difference (FR-007); calls only declared hooks, named `<provider>:<kind>/<id>` (FR-008);\n  - validates every message in both directions against the published protocol schema, dropping undefined properties first; a violation is a typed error with the schema path, never coerced (FR-009);\n  - integer ids from 1, never reused; a response to an unknown id ignored and logged; at most `maxInFlight` pending, capped at 16 (FR-010);\n  - `$/progress` to the request's caller; dropped and logged for an unknown id or a decreasing fraction (FR-011, A-5); `$/log` to the host log, and to the MCP stream only when the caller passed a client logging level (FR-012; spec 24 M7); other notifications dropped and logged once; a request from the provider answered `invalid-request` (FR-012);\n  - absolute paths and a per-request `outDir` (FR-013);\n  - shutdown: `shutdown` with a 5 s timer, `exit`, a group kill after 2 s (FR-022); an exit it didn't ask for fails pending requests with `provider-exited` and the stderr tail (FR-023).\n- The read loop dispatches on the message kind through a table of handlers; requests carry one `HookRequest` value (ruff limits, plan Constraints).\n- `diagnostics.py`: the protocol §10 codes as constants (FR-018), never put in a protocol message.\n- The host's own cost per call under 5 ms for a message under 64 KiB, measured in `test_provider_host.py` (plan, Performance Goals).\n\nFRs: FR-003, FR-005 to FR-013, FR-018, FR-022, FR-023.\n\nTask keys such as T012 name sibling tasks under the implement step by their `task_key` metadata.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/api/test_provider_host.py -k connection` passes with synthetic providers for each FR: a stray stdout byte gives `provider-protocol-violation` for every pending request; an unsupported version reports both ranges; an `initialize` reply with an unlisted hook gives `provider-declaration-mismatch`; an inbound message with an extra property validates after the drop, one with a wrong type gives the schema path; a 17th concurrent request waits for a slot; a response to an unknown id is logged and ignored; `$/log` reaches the MCP sink only with a logging level set; a provider request gets `invalid-request`; a clean shutdown sends `shutdown` then `exit`; the measured host overhead for a 60 KiB message is printed and under 5 ms; `ruff check` reports no C901/PLR09xx; `just check` exits 0.",
+      "parent_id": "bhn-mol-psm3",
+      "spec_id": "010-provider-runtime",
+      "labels": [
+        "spec-010",
+        "b6"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "4",
+        "task_key": "T010",
+        "execution_reasoning_effort": "high"
+      }
+    },
+    {
+      "key": "T011",
+      "type": "task",
+      "priority": 2,
+      "title": "Deadlines and cancellation: the timer thread, cancel then grace then kill, and the displaced requests",
+      "description": "B6, timers (research R6; critique C2; security review S6).\n\n- `deadlines.py`, `Deadlines` and one timer thread on the monotonic clock. A hook's deadline comes from, in order: `benchhand.toml` `<provider>:<method>`, then `<method>` (a `ProviderSettings` value, T002), the manifest's `timeouts`, then the protocol §8 default (FR-019). The cancel grace (5 s), shutdown (5 s) and exit (2 s) timers are the protocol's, not configurable. The `initialize` timer is 60 s (FR-064).\n- On expiry: `$/cancelRequest`, wait the grace, then kill the group and fail the request with `provider-timeout` (FR-020). A provider that answers `request-cancelled` within the grace ends the request `cancelled`; one that can't stop leaves it pending until the kill (FR-021).\n- Critique C2, the reviewer's proposed fix: the timer starts after environment readiness and before the `maxInFlight` slot wait; a deadline that expires before dispatch fails the request without sending it; a reply that arrives during the grace is accepted; every other request displaced by the kill fails with `provider-exited`.\n- Security review S6: queues and waits are bounded and cancel-aware; a slow progress consumer or a blocked write can't stop the timer thread from killing.\n- `test_deadlines.py` (unit) for the precedence; `test_provider_host.py` for the oracle `test_process_lifecycle.py:174` (a timeout ends the whole family before it reports), timeout and explicit cancel.\n\nNeeds analyze: C2 and S6 change FR-019 to FR-021 and FR-037; write the code to the reviewers' fix and adjust if analyze rules differently.\n\nFRs: FR-019, FR-020, FR-021, FR-064 (initialize timer); C2, S6.\n\nTask keys such as T012 name sibling tasks under the implement step by their `task_key` metadata.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/providers/test_deadlines.py` passes: each of the four deadline sources wins when it is the first that names the hook. `uv run pytest packages/benchhand-core/tests/api/test_provider_host.py -k \"timeout or cancel\"` passes: a hung hook gets `$/cancelRequest` at its deadline and `provider-timeout` within deadline + 5 s + 1 s, with the whole group gone (ported oracle :174); a provider that honours the cancel ends `cancelled`; a request queued behind a full `maxInFlight` whose deadline passes is failed unsent; a reply during the grace is kept; a second in-flight request on the killed provider fails `provider-exited`; a provider whose progress callback blocks is still killed on time; progress doesn't extend a deadline.",
+      "parent_id": "bhn-mol-psm3",
+      "spec_id": "010-provider-runtime",
+      "labels": [
+        "spec-010",
+        "b6",
+        "needs-analyze"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "4",
+        "task_key": "T011",
+        "execution_reasoning_effort": "high"
+      },
+      "notes": "needs-analyze: C2 and S6 change FR-019 to FR-021 and FR-037; write the code to the reviewers' fix and adjust if analyze rules differently."
+    },
+    {
+      "key": "T012",
+      "type": "task",
+      "priority": 2,
+      "title": "Hook outcomes: coverage, verified artifacts, ProviderFailure and its finding codes",
+      "description": "B6, host acceptance work (critique C1 split; research R5; data-model.md, HookOutcome, ProviderFailure; security review S2; critique C3).\n\n- `calls.py`: `PendingCall` (`result()`, `cancel()`, progress callback), `HookOutcome`, `ProviderFailure` (code, message, stderr tail of 4 KiB, schema path, `data.fix`). A failure is a value, never raised to the transport (FR-065).\n- Coverage: `status: \"unknown\"` and `input-unsupported` become UNKNOWN with the reason; a hook no available provider declares gives a host-reported UNKNOWN (`provider.hook_missing`); none counts as pass (FR-016, SC-008). `external-missing` carries the provider's `data.fix` (FR-017).\n- Artifacts (FR-014, FR-015), with security review S2's fix: each listed artifact is a regular file opened beneath the request's host-owned `outDir` without following links; the host verifies size and sha256 while it copies the bytes to host-controlled storage, and hands those bytes to its caller, not the provider's path. A link, a non-regular file, a path outside `outDir`, an unlisted file, or a size or digest mismatch fails the call with `provider-output-invalid`.\n- Finding codes (R5): `provider.<name>` constants for every host diagnostic, provider error and host UNKNOWN reason, and a helper that turns a `ProviderFailure` into a spec 008 `Finding` whose `subject` is `<provider>` or `<provider>:<kind>/<id>` with neither `path` nor `argument` (lead decision 010-Q3; spec 008 B1, bead bhn-ivuq).\n- Critique C3, the reviewer's fix: start and transport failures (spawn, environment, manifest, declaration, version, feature, platform, timeout, protocol violation) map to the shared CLI convention, an `infra.`-prefixed first finding (lead decision 009-Q2), without renaming the protocol §10 diagnostics; hook coverage (UNKNOWN) stays separate from that mapping.\n- Oracle `test_process_lifecycle.py:209`: a missing program is reported by name, as `provider-spawn-failed`.\n\nNeeds analyze: S2 and C3 change FR-014, FR-015, FR-054 and FR-065 (and plan fix S1); write to the reviewers' fixes.\n\nFRs: FR-014 to FR-017, FR-065; SC-008; S2, C3.\n\nTask keys such as T012 name sibling tasks under the implement step by their `task_key` metadata.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/api/test_provider_host.py -k \"outcome or artifact or failure\"` passes: a symlinked artifact, a FIFO artifact, an artifact outside `outDir`, an unlisted file and a wrong sha256 each give `provider-output-invalid`; an artifact the provider rewrites after replying is handed over with the verified bytes (the caller's digest equals the listed sha256); `unknown` and `input-unsupported` give UNKNOWN with a reason, never pass; `external-missing` keeps `data.fix`; a missing system command gives `provider-spawn-failed` naming it; every `ProviderFailure` converts to a `Finding` that validates against the published `common/finding` schema with a `subject` and no `path`; each start/transport failure's first finding code matches the shared exit-2 rule; no `ProviderFailure` escapes as an exception (a test calls through a failing provider and catches nothing).",
+      "parent_id": "bhn-mol-psm3",
+      "spec_id": "010-provider-runtime",
+      "labels": [
+        "spec-010",
+        "b6",
+        "security",
+        "needs-analyze"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "4",
+        "task_key": "T012",
+        "execution_reasoning_effort": "high",
+        "external_dependency": "spec 008 B1 (bhn-ivuq): finding with subject and neither path nor argument, host_path (010-Q3, ledger 010-M3)"
+      },
+      "notes": "needs-analyze: S2 and C3 change FR-014, FR-015, FR-054 and FR-065 (and plan fix S1); write to the reviewers' fixes."
+    },
+    {
+      "key": "T013",
+      "type": "task",
+      "priority": 2,
+      "title": "Diagnostic sinks: bounded, filtered provider output, with the seeded-secret test",
+      "description": "B6 (security review S3; checklist CHK013).\n\n- Each sink that can carry provider-supplied text has a structured, bounded form, and raw provider output stays off client and persistent surfaces by default: the stderr tail in a `ProviderFailure` message, `$/log` lines sent to MCP logging, `$/progress` messages, finding messages and the host log.\n- Define what each sink may disclose, and apply one filter to provider-supplied text before any sink (a redaction of credential-shaped values and a byte cap).\n- The seeded-secret test: a synthetic provider writes a marker (`BENCHHAND_SEEDED_SECRET_<random>`) to stderr, in `$/log`, in `$/progress` and in an error message; the marker is absent from every finding, every MCP log notification and every progress line the caller sees. T020 adds the build-output case and T031 the CLI-output case.\n- Follows the same pattern as spec 011's output allowlists and seeded-secret test (bhn-2wgf, related).\n\nNeeds analyze: S3 changes FR-004, FR-012 and FR-023; write to the reviewer's fix.\n\nFRs: FR-004, FR-012, FR-023 (disclosure rules); S3.\n\nTask keys such as T012 name sibling tasks under the implement step by their `task_key` metadata.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/api/test_provider_host.py -k seeded_secret` passes: the marker written to stderr, `$/log`, `$/progress` and an error `message` appears in none of the findings, MCP log notifications or progress callbacks the caller receives; each sink's output is capped at its documented byte limit; the host log line for the stderr tail is a structured record with a byte count; `just check` exits 0.",
+      "parent_id": "bhn-mol-psm3",
+      "spec_id": "010-provider-runtime",
+      "labels": [
+        "spec-010",
+        "b6",
+        "security",
+        "needs-analyze"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "4",
+        "task_key": "T013"
+      },
+      "notes": "needs-analyze: S3 changes FR-004, FR-012 and FR-023; write to the reviewer's fix."
+    },
+    {
+      "key": "T014",
+      "type": "task",
+      "priority": 2,
+      "title": "Kit, host half: the fake provider and the host's reaction to each protocol fault",
+      "description": "B6, the host's API test (plan.md, B6; FR-058; SC-002).\n\n- `benchhand_provider/conformance/fake_provider.py`: a script a test starts as a provider, taking its fault as an argument: each malformed frame, stray bytes on stdout, a hang on `initialize`, a hang on a hook, an ignored cancel, an exit in the middle of a request, progress for an unknown id; and `--spawn-child`, which starts a hanging child (for SC-003).\n- `test_provider_host.py`: for each fault, the host reaches the reaction protocol §1, §2 and §8 state within the fault's timer plus 1 s, and the server (the host object) stays usable for another provider.\n- SC-012, host direction: every invalid example in the published protocol schema sent by the fake provider is refused with its schema path.\n\nFRs: FR-058; SC-002, SC-012.\n\nTask keys such as T012 name sibling tasks under the implement step by their `task_key` metadata.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/api/test_provider_host.py -k fake_provider` passes with one parametrised case per fault in FR-058, each asserting the stated diagnostic within timer + 1 s and a following successful call to a second provider; every invalid protocol example sent by the fake provider is refused with its schema path; `fake_provider.py --spawn-child` is used by `test_provider_lifetime.py`'s SC-003 case.",
+      "parent_id": "bhn-mol-psm3",
+      "spec_id": "010-provider-runtime",
+      "labels": [
+        "spec-010",
+        "b6"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "4",
+        "task_key": "T014"
+      }
+    },
+    {
+      "key": "T015",
+      "type": "task",
+      "priority": 2,
+      "title": "Import boundary: the core never imports a kernel, FreeCAD or provider code",
+      "description": "B6 (research R21; FR-040, FR-041).\n\n`packages/benchhand-core/tests/test_import_boundary.py`, an architecture test: it imports every `benchhand_core` module and fails when `sys.modules` gains a CAD kernel (`OCP`, `build123d`, `cadquery`), `FreeCAD`, `benchhand_provider` provider code outside the conformance kit's fake provider, or any module loaded from a provider environment under the cache root. It also checks that `benchhand_provider` offers no in-process load API.\n\nFRs: FR-040, FR-041.\n\nTask keys such as T012 name sibling tasks under the implement step by their `task_key` metadata.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/test_import_boundary.py` passes; a temporary `import OCP` (or a stand-in module named like a kernel) added to a core module makes it fail (shown by a parametrised negative case that injects the module); `just check` exits 0.",
+      "parent_id": "bhn-mol-psm3",
+      "spec_id": "010-provider-runtime",
+      "labels": [
+        "spec-010",
+        "b6"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "4",
+        "task_key": "T015"
+      }
+    },
+    {
+      "key": "T016",
+      "type": "task",
+      "priority": 2,
+      "title": "Native Windows host: start no provider, every hook UNKNOWN with the container fix",
+      "description": "B6 (critique, Coverage: B6 owns the host refusal, separate from B4's runtime refusal; research R18; FR-069).\n\nThe host checks the platform once with the job service's `require_posix()`. On native Windows it starts no provider, and every hook gives UNKNOWN coverage with `provider.platform_unsupported`, whose fix names `benchhand mcp --container`.\n\nFRs: FR-069 (host side); SC-008.\n\nTask keys such as T012 name sibling tasks under the implement step by their `task_key` metadata.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/api/test_provider_host.py -k windows` passes: with the platform patched to native Windows, a hook call starts no process (the supervisor spawn is never invoked), returns UNKNOWN with `provider.platform_unsupported`, and the finding's fix names `benchhand mcp --container`.",
+      "parent_id": "bhn-mol-psm3",
+      "spec_id": "010-provider-runtime",
+      "labels": [
+        "spec-010",
+        "b6"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "4",
+        "task_key": "T016"
+      }
+    },
+    {
+      "key": "T017",
+      "type": "task",
+      "priority": 3,
+      "title": "Swap: ProviderProcess onto spec 004's SupervisedProcess pipes mode",
+      "description": "B6 swap (plan.md, block table; ledger 010-M2; critique C1: only the swap waits on spec 004's pipes API).\n\nProducer: spec 004 B8, bead bhn-vkwi, \"SupervisedProcess pipes mode\" (related edge). Replace `ProviderProcess`'s direct start of the supervisor script with `SupervisedProcess` in pipes mode, and remove the `STUB(<this bead's id>)` marker T009 left.\n\nVerified by: `test_provider_lifetime.py` and `test_provider_host.py` pass unchanged against the swapped class.\n\nTask keys such as T012 name sibling tasks under the implement step by their `task_key` metadata.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`packages/benchhand-core/src/benchhand_core/providers/process.py` constructs `SupervisedProcess` in pipes mode and doesn't start the supervisor script itself; `git grep 'STUB(<this bead id>)'` returns nothing; `uv run pytest packages/benchhand-core/tests/api/test_provider_lifetime.py packages/benchhand-core/tests/api/test_provider_host.py` passes unchanged; `just check` exits 0.",
+      "parent_id": "bhn-mol-psm3",
+      "spec_id": "010-provider-runtime",
+      "labels": [
+        "spec-010",
+        "b6",
+        "stub"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "4",
+        "task_key": "T017",
+        "external_dependency": "spec 004 B8 (bhn-vkwi): SupervisedProcess pipes mode (ledger 010-M2)"
+      }
+    },
+    {
+      "key": "T018",
+      "type": "task",
+      "priority": 2,
+      "title": "Residency: leases, idle shutdown, the restart rule and the ProviderUse report",
+      "description": "B7 (research R7, R8; data-model.md, ProviderLease, ProviderUse, States: a resident provider).\n\n- `residency.py`: a caller takes a `ProviderLease` (`call(method, params) -> PendingCall`, `release()`). A non-resident provider starts with its first lease and is shut down through `shutdown`/`exit` once no lease is held and no request is in flight (FR-026, A-6). A resident provider stays up until the host closes.\n- Restart rule: the first unrequested exit of a resident provider process fails its pending requests with `provider-exited` and the next lease restarts it; the second marks it unavailable for the session, its hooks give UNKNOWN with `provider.unavailable` (FR-027). A timeout or cancel kill counts as a crash; children inside the group don't count, and the group kill reaches them (FR-028).\n- `ProviderUse` per provider a call used: name, version, code digest or none, and `started` (FR-066; ledger 008-M10).\n- FR-064's resident-kernel needs: residency, the group kill that reaches children, the 60 s `initialize` timer, the code digest. A per-job worker, `warm` and bead bhn-s57's amendments are item 30's (related bhn-s57, bhn-6t0).\n- Consumers: spec 008's swap bhn-j8x5 (ProviderUse for `warm`) and spec 011's provenance step bhn-r4e5 (related).\n- `test_provider_residency.py`: oracles `test_process_lifecycle.py:201` (a process left behind by a finished command is killed) and `reference/skills/cad-model/tests/test_runner_parallel.py:357` (workers share the runner's group).\n\nFRs: FR-026 to FR-028, FR-064, FR-066; SC-007 (one resident start).\n\nTask keys such as T012 name sibling tasks under the implement step by their `task_key` metadata.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/api/test_provider_residency.py` passes: a resident provider serves five or more requests from one process start; a non-resident provider is shut down after its last lease is released with no request in flight, and its leftover child is killed (oracle :201); a resident provider's children die with its group (oracle :357); a first crash restarts on the next lease and a second makes its hooks UNKNOWN with `provider.unavailable`; a child's crash doesn't count; each call returns one `ProviderUse` per provider with `started` true only on the call that started the process, and the code digest when reported.",
+      "parent_id": "bhn-mol-psm3",
+      "spec_id": "010-provider-runtime",
+      "labels": [
+        "spec-010",
+        "b7"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "4",
+        "task_key": "T018"
+      }
+    },
+    {
+      "key": "T019",
+      "type": "task",
+      "priority": 2,
+      "title": "FreeCADPython seam: the locator protocol and the stub that finds nothing",
+      "description": "B8, the early contract task for item 28 (critique C1: give the locator an early contract task, so item 28 and B8 don't wait on each other; research R10; ledger 010-M8).\n\n`environments/freecad.py`: the in-process protocol `FreeCADPython` with `find() -> interpreter | reason` (the reason carries the fix), and `NoFreeCAD`, the stub that always answers \"not found\", marked `STUB(<T024's bead id>)`. No dependency on any other task: item 28 implements against this protocol.\n\nFRs: FR-032 (seam).\n\nTask keys such as T012 name sibling tasks under the implement step by their `task_key` metadata.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`packages/benchhand-core/src/benchhand_core/providers/environments/freecad.py` defines `FreeCADPython` and the stub; `uv run pytest packages/benchhand-core/tests/providers -k freecad` passes: the stub returns a reason with a fix and no interpreter; a test double satisfying the protocol type-checks under `just typecheck`; the stub carries `STUB(<T024 bead id>)`.",
+      "parent_id": "bhn-mol-psm3",
+      "spec_id": "010-provider-runtime",
+      "labels": [
+        "spec-010",
+        "b8",
+        "contract",
+        "stub"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "4",
+        "task_key": "T019"
+      }
+    },
+    {
+      "key": "T020",
+      "type": "task",
+      "priority": 2,
+      "title": "Environment key and the uv builder: lock, one build per key, prebuilt folders, cache root",
+      "description": "B8 (research R9; data-model.md, EnvironmentKey, EnvironmentBuilder, States: an environment key; critique C6; security review S4).\n\n- `environments/key.py`, `EnvironmentKey`: sha256 of the RFC 8785 JSON (spec 011's `benchhand_core.middleware.digest`, bead bhn-9rut; critique C1 moves this dependency here from B6) of the interpreter's exact version, the platform tag and the resolved set. Security review S4's fix: the key also covers the expected names and sha256 of the manifest's pinned files, so two providers with equal dependencies but different pinned bytes get two environments.\n- `environments/builder.py`: resolve with `uv pip compile` (or use the manifest's `lock`, Q2), `uv venv` and `uv pip sync` into `<cache>/envs/<key>.partial-<random>`, rename to `<cache>/envs/<key>`, write the marker last. `fcntl.flock` on `<cache>/envs/<key>.lock` gives one build per key across servers (FR-038); a partial folder whose lock is free is removed. Prebuilt folders under `BENCHHAND_PREBUILT_ENVS` are used when their marker records the same complete key (FR-039; S4: what proves a prebuilt copy matches). Cache root `BENCHHAND_CACHE_DIR`, else the platform user cache folder (A-3; ledger 010-M5 with spec 003's helper bhn-e1u0, not blocking).\n- A failed build gives `provider-environment-failed` with the end of the build output (filtered by T013's rule; the build-output seeded-secret case), the provider's hooks give UNKNOWN, others keep working (FR-035).\n- Critique C6's fix: a locked provider rebuilds to the same inputs and results; an unlocked rebuild that resolves a different set reports the changed resolution (a different key), and is not claimed reproducible. Locks stay optional for third parties and are required for built-ins.\n- `test_provider_environments.py`: real offline builds from wheels of synthetic packages in a temp folder (`--offline`, `--find-links`); no index.\n\nNeeds analyze: C6 and S4 change FR-030, FR-034, FR-038 and FR-039.\n\nFRs: FR-030, FR-031, FR-034, FR-035, FR-038, FR-039; SC-004, SC-005; C6, S4.\n\nTask keys such as T012 name sibling tasks under the implement step by their `task_key` metadata.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/providers/test_environment_key.py packages/benchhand-core/tests/api/test_provider_environments.py` passes, offline: two providers with conflicting pins both answer in one session with their own versions (SC-004); two with equal resolved sets cause exactly one build (SC-005); two with equal dependencies but different pinned-file digests get different keys; two concurrent builders of one key (two processes) build once; a killed build's partial folder is removed on the next build; a prebuilt folder with a matching marker is used without a build and one with a mismatched marker is not; a deleted locked environment rebuilds to the same resolved set; a failing build gives `provider-environment-failed` with the output tail, UNKNOWN hooks and an unaffected second provider; a seeded secret in the build output is absent from the finding; no test reaches a package index.",
+      "parent_id": "bhn-mol-psm3",
+      "spec_id": "010-provider-runtime",
+      "labels": [
+        "spec-010",
+        "b8",
+        "security",
+        "needs-analyze"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "4",
+        "task_key": "T020",
+        "execution_reasoning_effort": "high",
+        "external_dependency": "spec 011 B1 (bhn-9rut): benchhand_core.middleware.digest, RFC 8785 and sha256"
+      },
+      "notes": "needs-analyze: C6 and S4 change FR-030, FR-034, FR-038 and FR-039."
+    },
+    {
+      "key": "T021",
+      "type": "task",
+      "priority": 2,
+      "title": "Pinned upstream files: download, stream through sha256, keep only on a match",
+      "description": "B8 (research R11; FR-071; SC-014; security review S6).\n\n- The builder downloads each `environment.files` entry with the standard library's HTTPS client into `<env>/files/<name>`, streaming through sha256; the file is kept only on a match. A mismatch or failed download fails the build with `provider-environment-failed`, deletes the partial file, and the file is never used. benchhand never rehosts it.\n- `BENCHHAND_PROVIDER_FILES` points the provider at the folder. A `system` provider has no environment and lists no files.\n- Security review S6: a download has a time limit and a size limit (the size bounded by a cap, since the manifest gives no size), and an interrupted download leaves no partial file.\n- The pins stay current through repo tooling outside this spec (A-16; bead bhn-5sk5, related).\n\nTests serve the files from a local HTTPS test server with a self-signed certificate trusted only by the test; no network.\n\nFRs: FR-071; SC-014; S6 (downloads).\n\nTask keys such as T012 name sibling tasks under the implement step by their `task_key` metadata.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/api/test_provider_environments.py -k pinned` passes: a file whose bytes match its sha256 lands at `<env>/files/<name>` and the provider sees `BENCHHAND_PROVIDER_FILES`; a mismatched file is refused in every run, leaves no file behind, and the provider's hooks give UNKNOWN with `provider-environment-failed` (SC-014); a download over the size cap or the time limit fails the same way with no partial file; no test opens a non-loopback socket.",
+      "parent_id": "bhn-mol-psm3",
+      "spec_id": "010-provider-runtime",
+      "labels": [
+        "spec-010",
+        "b8",
+        "security"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "4",
+        "task_key": "T021"
+      }
+    },
+    {
+      "key": "T022",
+      "type": "task",
+      "priority": 2,
+      "title": "Builder policy: trusted executables, dependency sources, lock integrity and its own environment",
+      "description": "B8 (security review S5; checklist CHK014 for lock contents).\n\nThe reviewer's proposed fix:\n- the builder finds `uv` and the interpreter by a stated rule (the `uv` on the server's `PATH` at start, recorded once), not per build;\n- dependency sources are the manifest's and the configured index only; a source build (sdist) needs explicit authorization, off by default;\n- a built-in provider's lock carries the hashes of its wheels, and the builder installs with hash checking;\n- builder subprocesses get their own environment allowlist, with any required proxy credential passed to the downloader only, not inherited wholesale from the server (amends research R17);\n- a manifest's lock path (and later the policy contribution path, FR-072) is contained: relative, no `..`, no leading `/`, no link out of the provider's package.\n\nNeeds analyze: S5 changes FR-030, FR-071, A-4 and R17; write to the reviewer's fix.\n\nFRs: FR-030, FR-071; S5.\n\nTask keys such as T012 name sibling tasks under the implement step by their `task_key` metadata.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/api/test_provider_environments.py -k policy` passes: a builder subprocess sees only its allowlist (a seeded server variable is absent); a lock with a wrong wheel hash fails the build with `provider-environment-failed`; a dependency available only as an sdist fails without authorization; a lock path with `..`, a leading `/` or a link out of the package is refused with a finding naming the manifest; the `uv` executable path used is the one recorded at start.",
+      "parent_id": "bhn-mol-psm3",
+      "spec_id": "010-provider-runtime",
+      "labels": [
+        "spec-010",
+        "b8",
+        "security",
+        "needs-analyze"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "4",
+        "task_key": "T022"
+      },
+      "notes": "needs-analyze: S5 changes FR-030, FR-071, A-4 and R17; write to the reviewer's fix."
+    },
+    {
+      "key": "T023",
+      "type": "task",
+      "priority": 2,
+      "title": "The freecad and system environment kinds in the host",
+      "description": "B8 (research R10; FR-032, FR-033).\n\n- `freecad`: ask the `FreeCADPython` locator (T019) for an interpreter; run the manifest's command with it and set `FREECADCMD`. With the stub, the provider's hooks give UNKNOWN naming the external need. Addons and the lock of spec 005 are item 28's builder's.\n- `system`: run the command as found on `PATH`, build no environment; a command that can't start gives `provider-spawn-failed` naming it.\n\nFRs: FR-032, FR-033; SC-008 (unavailable environment).\n\nTask keys such as T012 name sibling tasks under the implement step by their `task_key` metadata.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/api/test_provider_environments.py -k \"freecad or system\"` passes: with a test locator returning a synthetic interpreter, a `freecad` provider starts with `FREECADCMD` set; with the stub, its hooks give UNKNOWN with a reason naming FreeCAD and a fix; a `system` provider runs its command from `PATH` with no build, and a missing command gives `provider-spawn-failed` naming it.",
+      "parent_id": "bhn-mol-psm3",
+      "spec_id": "010-provider-runtime",
+      "labels": [
+        "spec-010",
+        "b8"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "4",
+        "task_key": "T023"
+      }
+    },
+    {
+      "key": "T024",
+      "type": "task",
+      "priority": 3,
+      "title": "Swap: the FreeCADPython stub for item 28's locator",
+      "description": "B8 swap (plan.md, block table; ledger 010-M8; critique C1: only the swap waits on item 28).\n\nProducer: spec 28, FreeCAD runtime (epic bhn-ynwu, not written), which implements `FreeCADPython.find()`: the interpreter of a supported FreeCAD, or the reason and fix. Related to bhn-ynwu, not blocked on it. When spec 28's tasks step files its locator task, add `bd dep add <this> <that task>`. Wire the host's default locator to item 28's and remove the `STUB(<this bead's id>)` marker T019 left.\n\nVerified by: the `freecad` tests of T023 pass with the real locator on a machine without FreeCAD (UNKNOWN with item 28's reason) and with the test locator.\n\nTask keys such as T012 name sibling tasks under the implement step by their `task_key` metadata.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "The host's default `FreeCADPython` is item 28's locator; `git grep 'STUB(<this bead id>)'` returns nothing; `uv run pytest packages/benchhand-core/tests/api/test_provider_environments.py -k freecad` passes; `just check` exits 0.",
+      "parent_id": "bhn-mol-psm3",
+      "spec_id": "010-provider-runtime",
+      "labels": [
+        "spec-010",
+        "b8",
+        "stub"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "4",
+        "task_key": "T024",
+        "external_dependency": "spec 28 FreeCAD runtime (bhn-ynwu, not written): FreeCADPython.find() (ledger 010-M8, research R10)"
+      }
+    },
+    {
+      "key": "T025",
+      "type": "task",
+      "priority": 2,
+      "title": "Discovery: built-in, settings and entry-point manifests, precedence, and execution authority",
+      "description": "B9 (research R13; critique C7; security review S1).\n\n- `discovery.py`: built-in manifests as package data of `benchhand_core.providers.builtin`; `ProviderSettings.manifests` paths relative to their file; entry-point group `benchhand.providers` located with `importlib.util.find_spec`, never `ep.load()` (FR-040, FR-042). Each manifest validated before anything starts; a failing one stays out with `provider.manifest_invalid` naming the manifest and schema path (FR-001). No content-hash check (FR-046). Duplicate pinned-file names refused with a finding (data-model.md).\n- `discover()` takes a `ProviderSettings` value, marked `STUB(<T028's bead id>)`; T028 swaps to spec 009's reader.\n- Precedence: built-in, then `benchhand.toml`, then entry point; the rest refused with `provider.name_collision` naming both sources (FR-043, A-7). Critique C7's fix: a tie inside one source class (two listed manifests or two entry points with one name) refuses every tied entry, and the finding names every conflicting source.\n- A `cli` entry named like a built-in `benchhand` subcommand is refused with `provider.cli_name_taken`; the provider's other entries stay (FR-053).\n- Security review S1's fix: discovery and inspection are inert. A provider a project file names may not be installed, warmed or run until the user authorizes it from outside the project (user settings); built-in and user-installed providers are authorized. An unauthorized provider's hooks give UNKNOWN with a finding saying how to authorize it. The no-write rule is a contract for trusted provider code, not a sandbox (A-12). No protocol trust step and no flow gate as authorization.\n\nNeeds analyze: C7 and S1 change FR-042, FR-043, FR-046 and FR-036; write to the reviewers' fixes.\n\nFRs: FR-001, FR-040, FR-042, FR-043, FR-046, FR-053 (name refusal); C7, S1.\n\nTask keys such as T012 name sibling tasks under the implement step by their `task_key` metadata.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/api/test_provider_discovery.py` passes: a built-in, a settings-listed and an entry-point provider are all found, and the entry-point package is never imported (asserted on `sys.modules`); a built-in and a settings provider with one name keep the built-in and give `provider.name_collision` naming both; two settings manifests with one name are both refused, the finding naming both paths; an invalid manifest gives `provider.manifest_invalid` with its schema path; a `cli` entry named `doctor` gives `provider.cli_name_taken` and the provider's other entries mount; a project-listed provider without user authorization is never started or built and its hooks give UNKNOWN with the authorization finding; `discover()` carries `STUB(<T028 bead id>)`.",
+      "parent_id": "bhn-mol-psm3",
+      "spec_id": "010-provider-runtime",
+      "labels": [
+        "spec-010",
+        "b9",
+        "security",
+        "stub",
+        "needs-analyze"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "4",
+        "task_key": "T025",
+        "execution_reasoning_effort": "high"
+      },
+      "notes": "needs-analyze: C7 and S1 change FR-042, FR-043, FR-046 and FR-036; write to the reviewers' fixes."
+    },
+    {
+      "key": "T026",
+      "type": "task",
+      "priority": 2,
+      "title": "Inspection and the ProviderHost facade: inspect() starts nothing",
+      "description": "B9 (research R13; data-model.md, ProviderHost, ProviderInspection; critique C5; ledger 009-M6).\n\n- `inspection.py`, `ProviderHost.inspect()`: every discovered manifest's source, kinds, hooks, environment state, external needs, CLI entries and findings; starts no provider process (FR-045, SC-009).\n- Environment state as spec 009 FR-024 and its B11 consume it (critique C5, ledger 009-M6): availability and failures are reported apart from the warm-up state, which is one of `missing`, `running`, `stopped`, `finished`, with progress.\n- `host.py`, `ProviderHost` with `discover()`, `inspect()`, `lease(name)` and `close()`, one per server session; `close()` shuts every provider down (FR-024's clean path; spec 24 M7, bhn-3ca0, related consumer). Spec 009's `env.doctor` presents `inspect()` (bhn-3muc, related consumer).\n\nNeeds analyze: C5 changes FR-036 and FR-045 and the data model's `EnvironmentState`.\n\nFRs: FR-045; SC-009; C5.\n\nTask keys such as T012 name sibling tasks under the implement step by their `task_key` metadata.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/api/test_provider_discovery.py -k inspect` passes: inspecting every installed synthetic provider starts zero processes (the supervisor spawn is patched to fail the test if called) (SC-009); each entry reports source, kinds, hooks, needs, CLI entries, findings, availability and a warm-up state from the four values with progress; `ProviderHost.close()` leaves no provider process running (checked with a resident and a non-resident provider).",
+      "parent_id": "bhn-mol-psm3",
+      "spec_id": "010-provider-runtime",
+      "labels": [
+        "spec-010",
+        "b9",
+        "needs-analyze"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "4",
+        "task_key": "T026"
+      },
+      "notes": "needs-analyze: C5 changes FR-036 and FR-045 and the data model's `EnvironmentState`."
+    },
+    {
+      "key": "T027",
+      "type": "task",
+      "priority": 2,
+      "title": "Input-file report: every settings and manifest file discovery reads, with its named root",
+      "description": "B9 (critique C4; checklist CHK006; ledger 009-M2 named roots).\n\nThe reviewer's proposed fix: discovery records each file it actually read, `benchhand.toml` (user and project), a settings-listed manifest, an entry-point package's manifest and a built-in manifest, as a project path or a named root (`user-config`, `package`, `provider`) with a path relative to it and its sha256. The calling tool passes them to spec 011's call state as input files (spec 011 FR-049, FR-051; CallState in bhn-wksz, the stamp contract in bhn-6kr3). Define what is reported when a call fails before negotiation: the files read so far.\n\nNeeds analyze: C4 changes FR-066 and the plan's conformance item 8; write to the reviewer's fix.\n\nFRs: FR-066 (inputs); C4.\n\nTask keys such as T012 name sibling tasks under the implement step by their `task_key` metadata.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/api/test_provider_discovery.py -k input_files` passes: after discovery, the report lists every file read, each with a project path or a named root and relative path, and a sha256 that matches the file; a built-in manifest is reported under `package`; a call refused before negotiation still reports the files read; the reported entries validate against spec 011's provenance input-file shape.",
+      "parent_id": "bhn-mol-psm3",
+      "spec_id": "010-provider-runtime",
+      "labels": [
+        "spec-010",
+        "b9",
+        "needs-analyze"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "4",
+        "task_key": "T027",
+        "external_dependency": "spec 011 B2/B3 (bhn-wksz CallState; bhn-6kr3 provenance stamp with named roots, 009-M2)"
+      },
+      "notes": "needs-analyze: C4 changes FR-066 and the plan's conformance item 8; write to the reviewer's fix."
+    },
+    {
+      "key": "T028",
+      "type": "task",
+      "priority": 3,
+      "title": "Swap: discover() reads spec 009's benchhand.toml loader",
+      "description": "B9 swap (plan.md, block table).\n\nProducer: spec 009 B1, the `benchhand.toml` contract and loader, which merges the user's and the project's file (spec 009 FR-061, FR-062; epic bhn-3muc). Related to bhn-3muc, not blocked on it. When spec 009's tasks step files its loader task, add `bd dep add <this> <that task>`. Replace the passed `ProviderSettings` value with the loader's `providers` table and remove the `STUB(<this bead's id>)` marker T025 left.\n\nVerified by: `test_provider_discovery.py` passes with settings written as `benchhand.toml` files in a temp user folder and project.\n\nTask keys such as T012 name sibling tasks under the implement step by their `task_key` metadata.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`ProviderHost.discover()` reads `ProviderSettings` through spec 009's loader; `git grep 'STUB(<this bead id>)'` returns nothing; `uv run pytest packages/benchhand-core/tests/api/test_provider_discovery.py` passes with a user and a project `benchhand.toml`, the project's timeouts overriding the user's; `just check` exits 0.",
+      "parent_id": "bhn-mol-psm3",
+      "spec_id": "010-provider-runtime",
+      "labels": [
+        "spec-010",
+        "b9",
+        "stub"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "4",
+        "task_key": "T028",
+        "external_dependency": "spec 009 B1 (bhn-3muc, no tasks yet): benchhand.toml loader composing ProviderSettings (009 FR-061, FR-062)"
+      }
+    },
+    {
+      "key": "T029",
+      "type": "task",
+      "priority": 2,
+      "title": "Provider-backed jobs: ProviderRequestWork over spec 004's JobWork",
+      "description": "B10 (research R15; FR-047 to FR-050; SC-010; ledger 010-M1).\n\n- `jobs.py`, `ProviderRequestWork` implements spec 004's `JobWork`: `identity` is the provider supervisor's process identity (several jobs may share it); `exited()` is true when the request has its answer or failed; `terminate(grace)` sends `$/cancelRequest`, waits the grace, then kills the group, and other requests on a killed resident provider fail `provider-exited` (FR-049). Outcome: result `succeeded`, provider error or host diagnostic `failed`, `request-cancelled` or a kill after a cancel `cancelled`.\n- Each `$/progress` goes to `JobService.report_progress` (FR-048); the starting tool's lease passes to the work, which releases it when the request ends; a dropped call or gone client doesn't end the request, the server's end does (FR-050). The job's `ResultFinaliser` is the calling tool's.\n- A resident provider keeps serving other requests within `maxInFlight` while a job's request runs (FR-050).\n- The job start passes spec 011's chain with the starting tool's descriptor and spec 004's key (FR-047); this task supplies the work, not a tool.\n\nProducers: spec 004 B8 `JobWork` (bhn-16jl) and B5 `ResultFinaliser` seam (bhn-dpom), related.\n\nFRs: FR-047 to FR-050; SC-010; C2 (cancel path).\n\nTask keys such as T012 name sibling tasks under the implement step by their `task_key` metadata.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/api/test_provider_jobs.py` passes: a synthetic job's progress reaches the job service; cancelling ends the job `cancelled` within grace + 1 s both when the provider honours the cancel and when it ignores it (SC-010); the kill of an ignoring resident provider fails its other in-flight request `provider-exited`; two jobs on one resident provider share an identity and finish separately; dropping the starting call doesn't end the request; a second request to the same resident provider is served while the job runs.",
+      "parent_id": "bhn-mol-psm3",
+      "spec_id": "010-provider-runtime",
+      "labels": [
+        "spec-010",
+        "b10"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "4",
+        "task_key": "T029",
+        "external_dependency": "spec 004 B8 (bhn-16jl): JobWork seam; spec 004 B5 (bhn-dpom): ResultFinaliser seam (lead decision 004-Q2, ledger 010-M1)"
+      }
+    },
+    {
+      "key": "T030",
+      "type": "task",
+      "priority": 2,
+      "title": "Contract: provider/cli (ProviderCliArguments and the two mount descriptors) at 0.1.0",
+      "description": "B11 (plan.md, Contracts, New 2; data-model.md, The provider CLI mount; lead decision 010-Q1).\n\n- `contracts/provider/cli.tsp`, namespace `Provider.Cli`, imported from `contracts/main.tsp`:\n  - `ProviderCliArguments`: `provider` (`ProviderName`), `command` (`CliCommandName`), `args` (optional list of strings, default empty), which both input models spread; the host chooses `projectRoot` and the output folder (010-Q1 (a));\n  - `ProviderCliReadInput` and `ProviderCliAdminInput`, each with `@extension(\"x-tool\", …)` and `@extension(\"x-tool-payload\", Provider.Protocol.CliRunResult)`;\n  - the consts `providerCliRead` (`provider.cli`, `read`) and `providerCliAdmin` (`provider.cli_admin`, `admin`), typed by `Tool.Descriptor.ToolDescriptor`, with the titles, descriptions, `none` class, `sync`, no key, phase 4, no flag and the annotations of data-model.md.\n- Provisional `0.1.0`, versioning entry; regenerate; the two entries appear in spec 011's `registry.json`, and the admin entry is never an MCP tool (spec 011 FR-007).\n\nNeeds analyze: FR-053 still names the `cli/run` params as the input (checklist CHK004; plan fix S3); the lead's 010-Q1 settles it as `{provider, command, args}`.\n\nProducers: spec 011 B1 descriptor contract (bhn-py0d) and the generator that lifts `x-tool` (bhn-vwkl), related.\n\nFRs: FR-051, FR-053 (descriptors); CHK004.\n\nTask keys such as T012 name sibling tasks under the implement step by their `task_key` metadata.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`just contracts` compiles `provider/cli` and `just contracts-drift` is clean; `registry.json` has `provider.cli` (read, none, sync, phase 4) and `provider.cli_admin` (admin, none, sync, phase 4) with payload `CliRunResult`; spec 011's descriptor checks pass on both; `uv run pytest tests/test_provider_contracts.py -k cli` passes: `{provider, command, args}` validates, an input with `outDir` or `projectRoot` is refused, and a provider name with uppercase is refused; the MCP surface lookup omits `provider.cli_admin`; `docs/contract/versioning.md` lists `provider/cli` at 0.1.0.",
+      "parent_id": "bhn-mol-psm3",
+      "spec_id": "010-provider-runtime",
+      "labels": [
+        "spec-010",
+        "b11",
+        "contract",
+        "needs-analyze"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "4",
+        "task_key": "T030",
+        "execution_reasoning_effort": "high",
+        "external_dependency": "spec 011 B1 (bhn-py0d descriptor contract; bhn-vwkl x-tool generator)"
+      },
+      "notes": "needs-analyze: FR-053 still names the `cli/run` params as the input (checklist CHK004; plan fix S3); the lead's 010-Q1 settles it as `{provider, command, args}`."
+    },
+    {
+      "key": "T031",
+      "type": "task",
+      "priority": 2,
+      "title": "CLI mount: benchhand <provider> <cmd> through the chain, outDir in the cache, the shared exit table",
+      "description": "B11 (research R16; FR-051 to FR-054; critique C3).\n\n- `packages/benchhand/src/benchhand/provider_commands.py`: at start, read `ProviderHost.inspect()` and mount each accepted `cli` entry as `benchhand <provider> <name>`, its summary as help (FR-051).\n- Running an entry builds `{provider, command, args}` and calls `Chain.call` (spec 011 B2) with `provider.cli` for `read` and `provider.cli_admin` for `admin` (A-15). The tool body takes a lease, makes a fresh outDir under `<cache>/cli/<random>`, calls `cli/run` with `input: {command, args}`, accepts no artifact into the record (FR-052, FR-053). An entry whose declared access differs from the descriptor gives `provider.cli_access_mismatch`.\n- The CLI prints the envelope with spec 009's printer (bhn-3muc, 009 B2), and the exit code comes from spec 009's shared table (lead decisions 009-Q1, 009-Q2): 0 for a pass, 1 for fail or UNKNOWN, 2 for an `error` whose first finding is an `infra.` code (critique C3's fix, using T012's mapping; no exit list of its own).\n- The CLI-output seeded-secret case of T013: a marker from the provider's stderr doesn't reach the terminal.\n\nNeeds analyze: C3 changes FR-054's exit wording; write to the shared table.\n\nProducers: spec 011 B2 chain core (bhn-wksz) and runtime registry (bhn-hrzx); spec 009 B2 edge, printer and exit mapping (bhn-3muc, no tasks yet), related.\n\nFRs: FR-051 to FR-054; C3; S3 (CLI sink).\n\nTask keys such as T012 name sibling tasks under the implement step by their `task_key` metadata.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest packages/benchhand/tests/api/test_provider_cli.py` passes: a synthetic provider's `read` entry appears in `benchhand --help` with its summary and runs through `Chain.call` (a recording chain step sees `provider.cli`); an `admin` entry runs under `provider.cli_admin` and is absent from the MCP surface; an entry declaring `admin` run as `read` gives `provider.cli_access_mismatch`; the outDir is under the cache root; exit codes through the shared printer: pass 0, fail 1, non-infrastructure UNKNOWN 1, start failure 2, timeout 2; a seeded stderr marker never appears in stdout or stderr of the CLI.",
+      "parent_id": "bhn-mol-psm3",
+      "spec_id": "010-provider-runtime",
+      "labels": [
+        "spec-010",
+        "b11",
+        "needs-analyze"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "4",
+        "task_key": "T031",
+        "external_dependency": "spec 011 B2 (bhn-wksz Chain.call, bhn-hrzx registry); spec 009 B2 (bhn-3muc, no tasks yet): CLI edge, printer and exit table (009 FR-006, 009-Q1, 009-Q2)"
+      },
+      "notes": "needs-analyze: C3 changes FR-054's exit wording; write to the shared table."
+    },
+    {
+      "key": "T032",
+      "type": "task",
+      "priority": 2,
+      "title": "Mount acceptance: chain-only call path, provider and input-file report, and the record unchanged",
+      "description": "B11 acceptance (critique, Coverage: an acceptance task for FR-070's chain-only boundary; critique C4; SC-013).\n\n- FR-070: the host and the mount validate no tool argument, check no stage, write no audit, build no stamp, cache nothing and emit no telemetry; a call reaches the host only through a tool body inside spec 011's chain. Enforced by an architecture test that no module under `benchhand/provider_commands.py` or `benchhand_core/providers/` imports a middleware step, and that the mount reaches the host only through the tool body (related to spec 011's call-path rule bhn-aeb9).\n- C4: on a call and on a refusal after discovery, the envelope's stamp lists the providers (`ProviderUse`: name, version, code digest) and the input files T027 reported, including a built-in manifest under its named root.\n- SC-013: every provider subcommand of the built-in providers (the echo provider until Phase 4 providers exist) leaves the design record, sealed output, releases and flow state byte for byte unchanged.\n\nFRs: FR-066, FR-070; SC-013; C4.\n\nTask keys such as T012 name sibling tasks under the implement step by their `task_key` metadata.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest packages/benchhand/tests/api/test_provider_cli.py -k acceptance packages/benchhand-core/tests/test_import_boundary.py` passes: the architecture test fails when a provider module imports a middleware step (negative case); a mount call's stamp lists the provider with its code digest and every input file with its root; a refused call's stamp lists the files read; the hash of a copied fixture record's `design/`, sealed output, releases and flow state is identical before and after each subcommand.",
+      "parent_id": "bhn-mol-psm3",
+      "spec_id": "010-provider-runtime",
+      "labels": [
+        "spec-010",
+        "b11",
+        "acceptance"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "4",
+        "task_key": "T032"
+      }
+    },
+    {
+      "key": "T033",
+      "type": "task",
+      "priority": 2,
+      "title": "Spec 010 review-gate run against a copy of a real record",
+      "description": "Integration across B1 to B11 (AGENTS.md, review gate; quickstart.md sections 11 and 12).\n\nWith the built-in providers installed (the echo provider until the Phase 4 providers land), on a copy of a real project record in a temp folder:\n- `benchhand doctor --json`: each provider's manifest, environment state and needs; starts no provider;\n- `benchhand doctor --warm`: builds the missing environments in parallel; record the first-response time and the warm-up completion time separately, against the slowest single build under the same offline fixture conditions (critique C8: the 20% bound applies to warm-up completion);\n- `benchhand <provider> probe`: one built-in provider's diagnostic;\n- `just check`.\n\nWrite the phase doc under `docs/phases/` (name it after the existing phase docs, for example `phase-4-provider-runtime.md`): the commands, their exit codes, the warm-up times, the probe's envelope, the host's measured per-call overhead, an unchanged hash of the record before and after, and the open `stub` beads of this spec; never the record's content (constitution X). Then stop for the owner's review.\n\nDelivery: an accepted result at the owner's review gate.\n\nTask keys such as T012 name sibling tasks under the implement step by their `task_key` metadata.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "A spec 010 phase doc under `docs/phases/` lists the commands run and their exit codes, the first-response and warm-up times beside the slowest single build, the probe envelope (validating against the published envelope schema), the per-call host overhead, the open stub beads, and the record copy's hash before and after (equal), with no record content; `just check` exits 0.",
+      "parent_id": "bhn-mol-psm3",
+      "spec_id": "010-provider-runtime",
+      "labels": [
+        "spec-010",
+        "review-gate"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "4",
+        "task_key": "T033"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from_key": "T001",
+      "to_id": "bhn-vwie",
+      "type": "related"
+    },
+    {
+      "from_key": "T002",
+      "to_id": "bhn-3muc",
+      "type": "related"
+    },
+    {
+      "from_key": "T004",
+      "to_id": "bhn-5rqz",
+      "type": "related"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T005",
+      "to_key": "T003"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T005",
+      "to_key": "T004"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T006",
+      "to_key": "T003"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T006",
+      "to_key": "T004"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T007",
+      "to_key": "T006"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T008",
+      "to_key": "T007"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T009",
+      "to_key": "T006"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T010",
+      "to_key": "T009"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T010",
+      "to_key": "T003"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T010",
+      "to_key": "T004"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T011",
+      "to_key": "T010"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T011",
+      "to_key": "T002"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T012",
+      "to_key": "T010"
+    },
+    {
+      "from_key": "T012",
+      "to_id": "bhn-ivuq",
+      "type": "related"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T013",
+      "to_key": "T010"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T013",
+      "to_key": "T012"
+    },
+    {
+      "from_key": "T013",
+      "to_id": "bhn-2wgf",
+      "type": "related"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T014",
+      "to_key": "T010"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T014",
+      "to_key": "T011"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T014",
+      "to_key": "T012"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T015",
+      "to_key": "T009"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T016",
+      "to_key": "T012"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T017",
+      "to_key": "T009"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T017",
+      "to_key": "T014"
+    },
+    {
+      "from_key": "T017",
+      "to_id": "bhn-vkwi",
+      "type": "related"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T018",
+      "to_key": "T010"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T018",
+      "to_key": "T011"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T018",
+      "to_key": "T012"
+    },
+    {
+      "from_key": "T018",
+      "to_id": "bhn-j8x5",
+      "type": "related"
+    },
+    {
+      "from_key": "T018",
+      "to_id": "bhn-r4e5",
+      "type": "related"
+    },
+    {
+      "from_key": "T018",
+      "to_id": "bhn-s57",
+      "type": "related"
+    },
+    {
+      "from_key": "T018",
+      "to_id": "bhn-6t0",
+      "type": "related"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T020",
+      "to_key": "T004"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T020",
+      "to_key": "T012"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T020",
+      "to_key": "T013"
+    },
+    {
+      "from_key": "T020",
+      "to_id": "bhn-9rut",
+      "type": "related"
+    },
+    {
+      "from_key": "T020",
+      "to_id": "bhn-e1u0",
+      "type": "related"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T021",
+      "to_key": "T020"
+    },
+    {
+      "from_key": "T021",
+      "to_id": "bhn-5sk5",
+      "type": "related"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T022",
+      "to_key": "T020"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T023",
+      "to_key": "T019"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T023",
+      "to_key": "T020"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T023",
+      "to_key": "T009"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T024",
+      "to_key": "T023"
+    },
+    {
+      "from_key": "T024",
+      "to_id": "bhn-ynwu",
+      "type": "related"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T025",
+      "to_key": "T002"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T025",
+      "to_key": "T004"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T025",
+      "to_key": "T012"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T026",
+      "to_key": "T025"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T026",
+      "to_key": "T018"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T026",
+      "to_id": "bhn-wav"
+    },
+    {
+      "from_key": "T026",
+      "to_id": "bhn-3ca0",
+      "type": "related"
+    },
+    {
+      "from_key": "T026",
+      "to_id": "bhn-3muc",
+      "type": "related"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T027",
+      "to_key": "T025"
+    },
+    {
+      "from_key": "T027",
+      "to_id": "bhn-wksz",
+      "type": "related"
+    },
+    {
+      "from_key": "T027",
+      "to_id": "bhn-6kr3",
+      "type": "related"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T028",
+      "to_key": "T025"
+    },
+    {
+      "from_key": "T028",
+      "to_id": "bhn-3muc",
+      "type": "related"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T029",
+      "to_key": "T018"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T029",
+      "to_key": "T011"
+    },
+    {
+      "from_key": "T029",
+      "to_id": "bhn-16jl",
+      "type": "related"
+    },
+    {
+      "from_key": "T029",
+      "to_id": "bhn-dpom",
+      "type": "related"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_key": "T003"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_key": "T004"
+    },
+    {
+      "from_key": "T030",
+      "to_id": "bhn-py0d",
+      "type": "related"
+    },
+    {
+      "from_key": "T030",
+      "to_id": "bhn-vwkl",
+      "type": "related"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T031",
+      "to_key": "T030"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T031",
+      "to_key": "T018"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T031",
+      "to_key": "T026"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T031",
+      "to_key": "T012"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T031",
+      "to_key": "T013"
+    },
+    {
+      "from_key": "T031",
+      "to_id": "bhn-wksz",
+      "type": "related"
+    },
+    {
+      "from_key": "T031",
+      "to_id": "bhn-hrzx",
+      "type": "related"
+    },
+    {
+      "from_key": "T031",
+      "to_id": "bhn-3muc",
+      "type": "related"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T032",
+      "to_key": "T031"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T032",
+      "to_key": "T027"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T032",
+      "to_key": "T015"
+    },
+    {
+      "from_key": "T032",
+      "to_id": "bhn-aeb9",
+      "type": "related"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-wav",
+      "to_key": "T020"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-wav",
+      "to_key": "T018"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-4d2",
+      "to_key": "T006"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T033",
+      "to_key": "T001"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T033",
+      "to_key": "T002"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T033",
+      "to_key": "T003"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T033",
+      "to_key": "T004"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T033",
+      "to_key": "T005"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T033",
+      "to_key": "T006"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T033",
+      "to_key": "T007"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T033",
+      "to_key": "T008"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T033",
+      "to_key": "T009"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T033",
+      "to_key": "T010"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T033",
+      "to_key": "T011"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T033",
+      "to_key": "T012"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T033",
+      "to_key": "T013"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T033",
+      "to_key": "T014"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T033",
+      "to_key": "T015"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T033",
+      "to_key": "T016"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T033",
+      "to_key": "T017"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T033",
+      "to_key": "T018"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T033",
+      "to_key": "T019"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T033",
+      "to_key": "T020"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T033",
+      "to_key": "T021"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T033",
+      "to_key": "T022"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T033",
+      "to_key": "T023"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T033",
+      "to_key": "T024"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T033",
+      "to_key": "T025"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T033",
+      "to_key": "T026"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T033",
+      "to_key": "T027"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T033",
+      "to_key": "T028"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T033",
+      "to_key": "T029"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T033",
+      "to_key": "T030"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T033",
+      "to_key": "T031"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T033",
+      "to_key": "T032"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T033",
+      "to_id": "bhn-wav"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T033",
+      "to_id": "bhn-4d2"
+    }
+  ]
+}
