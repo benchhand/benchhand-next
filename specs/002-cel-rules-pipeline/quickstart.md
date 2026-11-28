@@ -79,8 +79,10 @@ Expected:
 - For a synthetic provider folder: each of the four tampered bundles, a list with no bundle and an edited source is
   refused. The refusal names the file and `benchhand rules compile`, and nothing is written into the folder
   (SC-003, FR-039).
-- For a synthetic project folder: a list with no bundle, and one with each kind of stale or corrupt bundle, loads
-  after one compile. The report holds one `RuleListCompile` with its reason for each (SC-010).
+- For a synthetic project folder with its lists in `design/rules/`: a list with no bundle, one with each kind of
+  stale or corrupt bundle, and a self-consistent bundle without the host's MAC, each loads after one compile into
+  `.benchhand/rules/`. The report holds one `RuleListCompile` with its reason for each (SC-010), and the
+  `design/` tree is byte-identical afterwards (FR-040, FR-045).
 - With the binary's path given as a file that doesn't exist, the project list stops the load with
   `infra.celcheck.missing`, and a list whose bundle verifies still loads.
 

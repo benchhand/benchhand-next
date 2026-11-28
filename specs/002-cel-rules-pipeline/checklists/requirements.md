@@ -54,3 +54,6 @@ SPDX-License-Identifier: MPL-2.0
 - Scope: the Assumptions section lists the specs this one depends on and what is out of scope.
 - slopvac, profile `normal` (genre `internal`): exit 0, no errors, score 87.0. Its warnings are the spec's
   citations of their sources, which a spec carries by design, and the template's `Draft` status.
+- Re-marked at analyze, 2026-11-28: FR-045 to FR-051 and the reworded FRs were checked against every item, and
+  every item still passes. FR-045 names HMAC-SHA256 and FR-046 the folder roots because the reviews fixed them
+  as requirements, as the notes above say of the engines.

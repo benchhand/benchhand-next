@@ -28,7 +28,8 @@ pipeline in this order:
 7. The scopes of the flow and of the four rule-list kinds, pointing at spec 001's `Flow.Activation`.
 8. benchhand's four rule lists through their bundles, and the CI step that fails on a stale one.
 9. The conformance gate per engine role, the cel-spec suite, and the end of the test stand-in.
-10. The design-parameter scope (FR-044), once the owner answers Q2.
+10. The design-parameter scope (FR-044): condition-and-message pairs in the part record, checked at load on
+    canonical-unit values (lead decision 002-Q2).
 
 All of it is Phase 2. This spec owns no tool, so it declares no descriptor. In Phase 3, spec 009 builds
 `benchhand rules compile` on the compile operation, and distribution (list item 42) ships the tool as a wheel.
@@ -56,7 +57,8 @@ All of it is Phase 2. This spec owns no tool, so it declares no descriptor. In P
 
 **Storage**: none of its own. The scope file is `contracts/cel/scopes.yaml`. The generated profiles are package data
 of `benchhand-contracts`. A rule list's bundle sits beside the list (FR-013), for benchhand's own lists in spec
-001's `benchhand_core/flow/data/` (M1). Where a project's lists and their bundles live is Q1. Nothing goes into
+001's `benchhand_core/flow/data/` (M1). A project's lists live in `design/rules/`, and the host writes their
+bundles under `.benchhand/rules/` (lead decision 002-Q1, FR-013). Nothing goes into
 `state.sqlite`.
 
 **Testing**: pytest and `go test`, in the kinds of `docs/testing.md`:
@@ -119,7 +121,7 @@ rule lists; about 30 standalone expressions in the shipped flow (estimate, from 
 | III. Every integration is a provider | Pass | A policy provider's lists are data read from its package (FR-039), and nothing imports a provider. The compile tool is benchhand's own pinned binary (ADR-0020), not an integration. |
 | IV. Flow is data, rules are CEL | Pass | Every rule list is compiled and checked before it runs (FR-015 to FR-021), and every standalone expression is checked at load (FR-026). |
 | V. Results are honest | Pass | A failed evaluation and a dispatch `"unknown"` are UNKNOWN with a finding (FR-028, FR-030). A refused or failed compile stops the load, and no old bundle runs (FR-024, FR-040). |
-| VI. Record is the truth | Pass, Q1 open | A bundle is derived and reproducible from its list, so deleting it loses nothing. Where the host writes a project's bundle is Q1. No block writes into `design/` before the answer. |
+| VI. Record is the truth | Pass | A bundle is derived and reproducible from its list, so deleting it loses nothing. The host writes a project's bundle under `.benchhand/rules/`, never into `design/` (002-Q1, FR-013, FR-040). |
 | VII. STEP AP242 | Not applicable | No geometry or exchange format. |
 | VIII. Rewrite to the prototype's behaviour | Pass | The shipped lists carry the fixture's tables at `412b5d9`. Three oracle cases are ported, and `reference/` stays read-only. |
 | IX. Tests test real behaviour | Justified | The tests drive the real engines on synthetic scopes. The cel-spec suite runs third-party engines, which the constitution would otherwise exclude. It stays because it guards the profile against an engine upgrade (FR-037, ADR-0020). |
@@ -253,7 +255,7 @@ can ship bundles. The fields are in [data-model.md](data-model.md).
 | File | Change | Owner | Version |
 | --- | --- | --- | --- |
 | `contracts/common/finding.tsp` | an optional 1-based `column` beside `line`, and a way to name a file outside the project: benchhand's package data or a provider's package (M6) | spec 008 | minor |
-| `contracts/record/part.tsp` | if Q2 is (b): rules across a part's parameters, each a CEL condition and its message | spec 005 | minor |
+| `contracts/record/part.tsp` | rules across a part's parameters, each a CEL condition and its message (002-Q2) | spec 005 | minor |
 
 **Generated** (never written): the pydantic models, TypeScript types and Go structs of the three contracts and of
 `Common.Finding` for Go; their reference pages; and per scope the `.proto` files, the descriptor set, the manifest
@@ -268,14 +270,14 @@ contract feature only, with a stub swap bead (beads ledger rule).
 | --- | --- | --- | --- |
 | **B1. CEL contracts** (first deliverable) | 2 | nothing | none |
 | **B2. Scope generator** | 2 | B1 | Synthetic scopes over existing record schemas until B7 adds the real ones. |
-| **B3. Host adapter and profile** (early deliverable for spec 001's B2) | 2 | B2; spec 011's `digest.py` (011 B3, or B1/B2 once the ledger's 004-M4 is applied) | `_canonical_json` on the FR-009 subset (research R6). **Swap**: call `digest.py` and delete it. |
+| **B3. Host adapter and profile** (early deliverable for spec 001's B2) | 2 | B2; spec 011's `benchhand_core.middleware.digest` (011 B1, its FR-049, `bhn-9rut`) | `_canonical_json` on the FR-009 subset (research R6). **Swap** (`bhn-wht9`): call `middleware.digest` and delete it. |
 | **B4. Compile tool** | 2 | B1, B2 | none |
 | **B5. Presence lint** | 2 | B3, B4 | none |
-| **B6. Bundles by origin, and the host compile** (early deliverable for spec 001's B2 and B6) | 2 | B3, B4, B5; Q1 for where a project's lists live | The caller passes a project list's path with origin `project`; tests use a synthetic project folder (research R18). **Swap**: spec 001's loader passes the project's lists once Q1 is answered. The tool search finds the repository build, because no wheel exists yet; it finds distribution's wheel first once list item 42 ships it (research R11). |
+| **B6. Bundles by origin, and the host compile** (early deliverable for spec 001's B2 and B6) | 2 | B3, B4, B5 | The caller passes a project list's `design/rules/` path with origin `project`; tests use a synthetic project folder (research R18). **Swap** (Phase 2): spec 001's loader passes the project's `design/rules/` lists. The tool search finds benchhand's own repository build, because no wheel exists yet. **Swap** (Phase 3): it finds distribution's wheel first once list item 42 ships it (research R11, FR-047). |
 | **B7. Flow and rule-list scopes** | 2 | B2; spec 001's `Flow.Activation` (001 B1); spec 16's approval-scope node (M11) | Without spec 16's node, the approval-scope selector has no scope, and FR-002 is met for every other slot. **Swap**: add the scope when the node lands. |
 | **B8. benchhand's rule lists** | 2 | B6, B7; M1's decision on who writes the lists | none |
 | **B9. Conformance gate** | 2 | B5, B6, B8; spec 001's shipped flow (001 B3) for FR-036; spec 001's merge (001 B6) for FR-034 | Until 001 B3, FR-036 runs on the fixture flow `tests/fixtures/flow/prototype-412b5d9/flow.yaml`. **Swap**: the shipped `flow.yaml`. The stand-in `tests/rule_lists.py` is deleted when 001 B6 has moved its merge cases. |
-| **B10. Design-parameter scope** | 2 if Q2 is answered and spec 005's B8 lands in Phase 2; otherwise with it | B2, B3; spec 005's quantity (005 B1) and parameters (005 B8); Q2 | none: the block starts after these. |
+| **B10. Design-parameter scope** | 2 | B2, B3; spec 005's quantity (005 B1), parameters (005 B8) and normalization (`record/units.py`, `bhn-zgcd`) | none: the block starts after these. |
 
 What each block holds:
 
@@ -332,7 +334,20 @@ What each block holds:
   - the cel-spec suite and its baselines (FR-037);
   - the extension proofs and their findings (FR-042, SC-011);
   - the stand-in's removal (FR-034).
-- **B10**: the design-parameter scope over spec 005's `parameters`, its profile, and the rule form Q2 picks.
+- **B10**: the design-parameter scope over spec 005's `parameters` in canonical units, its profile, and the
+  load-time check of each condition-and-message pair, with the dimension check and the three outcomes of FR-044.
+
+Added at analyze (FR-045 to FR-051):
+
+- **B3**: the numeric boundary of an activation (FR-051) and the finding text rules (FR-049).
+- **B4**: the tool reads a list's bytes from standard input, writes its bundle whole to the destination it is
+  given inside its root (FR-046), and holds to the size and depth bounds (FR-048).
+- **B6**:
+  - trust by origin and the per-user bundle MAC (FR-045);
+  - the root of each origin and the confined opens (FR-046);
+  - the trusted tool lookup and its launch (FR-047);
+  - the compile timeout and output caps (FR-048);
+  - the load report's inputs by spec 011 root (FR-050).
 
 **Early deliverables other specs block on**:
 
@@ -385,7 +400,8 @@ The current text of each spec was read on 2026-11-28 from its branch tip:
   ledger item 009-M9).
 - Spec 010: a policy provider's contribution file has no manifest field yet (ledger, 001-M13). B6's tests use a
   synthetic provider folder, which is enough for Phase 2.
-- Spec 011: its plan shares `digest.py` with this spec. Its chain does the validation, audit and provenance of
+- Spec 011: its `benchhand_core.middleware.digest` (011 B1, FR-049) serves this spec's profile digest. Its chain
+  opens reported inputs inside its roots (its FR-065), and does the validation, audit and provenance of
   whatever tool loads the flow. This spec adds none of them.
 
 **Mismatches**:
@@ -396,12 +412,12 @@ The current text of each spec was read on 2026-11-28 from its branch tip:
 | M2 | 001 | Spec 001's `FlowCel` protocol has `check(scope, expression)` and `evaluate(program, activation)` (its research R6). ADR-0020 and FR-022 name the adapter's operation `eval`. | A wrapper would be needed only to rename a method. | Spec 001 names it `eval`, so `CelHost` satisfies `FlowCel` as it is. |
 | M3 | 001 | Spec 001's research R2 says that a fact with no producer yet "is absent from the activation" and that a requirement reading it fails, so the gate doesn't pass. A field absent from a sealed model fails the check at load (FR-001), which refuses the whole flow (its FR-004). A field declared optional and read bare is refused by the presence lint (FR-031). | The shipped flow wouldn't load while `light_review` has no producer. | Spec 001 declares such a fact as an optional message in `Flow.Activation`, and the shipped requirement guards it with `has()`. The gate then stays closed, and the flow loads. |
 | M4 | 001 and 002 | Spec 001's FR-007 and this spec's FR-027 both validate a record before it enters an evaluation. | Two validations, and neither spec says which object each validates. | Spec 001 validates each record it reads. This spec's `eval` validates the activation against its scope's schema (research R13). This spec rewords FR-027 at analyze. |
-| M5 | 003 | Spec 003's FR-001 says that benchhand MUST NOT write generated output into `design/`. This spec's FR-013 and FR-040 write a project's compiled bundle beside its list. A read tool that loads the flow would then write into the record, against spec 011's checklist item 3. | If a project's lists live in `design/`, FR-040 breaks FR-001. | Q1. |
+| M5 | 003 | Spec 003's FR-001 says that benchhand MUST NOT write generated output into `design/`. This spec's FR-013 and FR-040 write a project's compiled bundle beside its list. A read tool that loads the flow would then write into the record, against spec 011's checklist item 3. | If a project's lists live in `design/`, FR-040 breaks FR-001. | Decided by 002-Q1: the host writes a project's bundle under `.benchhand/rules/` (FR-013). |
 | M6 | 008 | `Common.Finding` has `line` but no `column` (008 plan, B1), while FR-026 and spec 001's FR-004 report a column. Its `path` is project-relative, so a refusal of a list in benchhand's package data or in a provider's package can't put that file in `path`. | SC-009's location can't be carried in the shape. | Spec 008 adds an optional 1-based `column`, and a way to name a file outside the project. **Stub**: `path` is left out, which 008's B1 allows, and the message names the file, line and column. |
 | M7 | 009 | Spec 009's FR-056 gives `rules.compile` the payload "the bundle entries written", and its US6 says the command "writes no entry for that list". Since 2026-11-28 a bundle holds one list, and there are no entries. Its plan's `RulesCompilePayload.bundles` defines its own `{list, bundle, sha256}` per bundle (009 plan, `contracts/rules/compile.tsp`). | Two shapes for one compiled bundle, and a payload text about a shape that no longer exists. | Spec 009 says "bundles", and each item of `RulesCompilePayload.bundles` is a `Cel.Bundle.RuleListCompile`, with reason `requested`. |
 | M8 | 002 | This spec says that spec 007 owns the record validation FR-027 calls (Assumptions). A record is validated against its schema when the record store reads it (`record/store.py`, `read_record`), through `benchhand_contracts.validation`, both built in Phase 1. Spec 007's plan found the same (its M5). | A dependency on spec 007 that doesn't exist. | This spec cites the store's contract read and the Phase 1 validator at analyze. |
 | M9 | 002 | FR-030 records a dispatch `"unknown"` as UNKNOWN. Under spec 001's merge, a contributed list's `"unknown"` is a fall-through (`docs/contract/policy.md`, "Provider contributions"). | A contributed list's no-match could be recorded as UNKNOWN. | This spec says at analyze that FR-030 applies to the result the merge gives. Each list's result carries its finding, and the merge decides (research R14). |
-| M10 | 005 | Spec 005's quantity holds a value and its unit, and a part's parameters may use different units. A rule comparing `value` across two parameters in different units would decide wrongly without an error. | FR-044's rules could pass wrongly. | Q2. Recommended: the scope reads each value in its dimension's canonical unit, which spec 005's record service already computes (005 plan, item 1). |
+| M10 | 005 | Spec 005's quantity holds a value and its unit, and a part's parameters may use different units. A rule comparing `value` across two parameters in different units would decide wrongly without an error. | FR-044's rules could pass wrongly. | Decided by 002-Q2: the scope reads each value in its dimension's canonical unit (FR-044). |
 | M11 | 16 (approvals, not written) | FR-002 needs a scope for the approval-scope selector. Spec 001 leaves its model out of `Flow.Activation` (001 plan, item 3), and no written spec defines it. | B7 can't type the selector. | Spec 16 delivers the selector's activation model with its first contract feature. B7 adds the scope then. |
 | M12 | Docs | ADR-0020 ("Standalone expressions") and the design plan (`docs/design-plan.md:161`) still name `when`, and the design plan says "an entry of the rules bundle" (`:166`, `:557`). | The docs contradict FR-002 and FR-012. | Changed at merge, with spec 001's M4. |
 
@@ -413,7 +429,8 @@ This spec owns no tool, so it declares no descriptor. The checklist, item by ite
    spec 001's.
 2. **Stage-gate classes**: not applicable. Nothing here seals, freezes or releases.
 3. **Read tools change nothing**: the host compile writes a project's bundle during a load, which a read tool can
-   trigger. This is M5 and Q1. No block writes into `design/` before the answer.
+   trigger. Under lead decision 002-Q1 that bundle goes under `.benchhand/rules/`, the derived zone, and the load
+   leaves `design/`, sealed and released output and the flow state unchanged (FR-040).
 4. **Envelope and contracts**: every finding is spec 008's `Common.Finding`. The only payload part is
    `RuleListCompile`, in TypeSpec. No quantity is used, except through spec 005's contract in B10.
 5. **Descriptions**: not applicable.
@@ -422,8 +439,9 @@ This spec owns no tool, so it declares no descriptor. The checklist, item by ite
    times or cuts a result.
 7. **Stage rules**: none. The stage-check conditions are spec 001's; this spec only types them.
 8. **Inputs reported**: `RuleLoadReport` lists every list, bundle, manifest and descriptor set the load read, and
-   every bundle it wrote, for the calling tool's stamp. Benchhand's own files are package data, which the stamp's
-   `benchhand_version` covers.
+   every bundle it wrote, for the calling tool's stamp, each by its spec 011 root (`package`, `provider` or the
+   project) and a relative path, with the providers applied, a refused load included (FR-050). The tool opens
+   them through 011's step interface (its FR-065).
 9. **Jobs**: not applicable. No compile runs as a job.
 10. **Refusals**: a refusal is a list of findings with the first actionable one first, returned, never raised
     past the adapter. Spec 001's tool puts them in the envelope.
@@ -439,7 +457,8 @@ This spec owns no tool, so it declares no descriptor. The checklist, item by ite
 | III | Pass | none |
 | IV | Pass | none |
 | V | Pass | R14 keeps each list's unknown result, and the merge records UNKNOWN for its result (M9). |
-| VI | Pass, Q1 open | B6 stubs the project path, and no block writes into `design/` before Q1. |
+| VI | Pass | B6 stubs the project path until spec 001's loader passes it, and writes only under `.benchhand/rules/`. |
+
 | VII | Not applicable | none |
 | VIII | Pass | none |
 | IX | Justified | none |
@@ -450,27 +469,14 @@ No principle fails.
 
 ## Questions for the owner
 
-1. **Q1, where a project's own rule lists live, and where the host writes their bundles** (M5, research R18).
-   No spec says where a project's lists live or how the flow finds them.
-   - (a) In `design/rules/`, named in `design/policy.yaml` like a provider's contribution, with the bundle beside
-     each list as the 2026-11-28 answer says. Spec 003's FR-001 gets an exception for bundles, and a read tool
-     may then write into `design/`.
-   - (b) The lists in `design/rules/` as in (a), and the host's bundle in the derived zone, at
-     `.benchhand/rules/<list path>.celbundle.json`. benchhand's and a provider's bundles stay beside their lists.
-   - (c) No project lists in Phase 2. FR-040 is built and tested on synthetic folders only, and the location is
-     chosen with the first project that needs one.
+None open. The lead settled both plan questions on 2026-11-28 (cross-spec ledger, "Lead decisions"):
 
-   Recommended: (b). It keeps the owner's rule wherever the bundle ships, and keeps generated output out of
-   `design/` as spec 003's FR-001 and ADR-0023 require. Deleting `.benchhand/` costs one compile.
-2. **Q2, the rules across a part's design parameters** (FR-044, M10, research R17).
-   - (a) A fifth rule-list kind, `design_parameters`, giving `list(string)` messages like `rigor`: one list per
-     part, compiled like a project's list.
-   - (b) Rules in the part record: each a CEL condition and its message, beside the parameters (a spec 005
-     field), checked at load like a standalone expression, with a `bool` output.
-   - (c) Deferred to spec 29, which builds the script.
-
-   In (a) and (b), each value is read in its dimension's canonical unit (M10). Recommended: (b). The rules sit
-   with the parameters they constrain, need no new kind and no bundle, and don't wait on Q1.
+1. **Q1 (002-Q1), where a project's own rule lists live** (M5, research R18): in `design/rules/`, with the host's
+   bundle at `.benchhand/rules/<list path>.celbundle.json`. benchhand's and a provider's bundles stay next to
+   their lists (FR-013, FR-020, FR-039, FR-040).
+2. **Q2 (002-Q2), the rules across a part's design parameters** (FR-044, M10, research R17):
+   condition-and-message pairs in the part record, checked when the flow loads, on values in each dimension's
+   canonical unit. There is no fifth rule-list kind.
 
 ## Extension hooks
 

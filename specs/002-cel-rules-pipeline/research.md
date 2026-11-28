@@ -194,9 +194,12 @@ decision that rests on a probe made for this plan says so, with the command's re
   - CI runs the same binary through `just cel-bundles`, which compiles benchhand's lists, and
     `just cel-bundles-check`, which runs `verify` on each and fails on a stale one. Spec 009's `rules compile`
     calls `compile_rule_list`.
-- **Lookup and codes** (spec 009's research R9, ledger item 009-M9): `benchhand_core.cel.compile.find_celcheck()`
-  looks for the `benchhand-celcheck` wheel's binary first, then the binary that `just cel-tool` builds from
-  `tools/celcheck/` in a repository checkout. A missing binary gives `infra.celcheck.missing`, and one whose
+- **Lookup and codes** (spec 009's research R9, ledger item 009-M9, FR-047): `benchhand_core.cel.compile.find_celcheck()`
+  takes the absolute path that the installed `benchhand-celcheck` distribution lists first, then the binary that
+  `just cel-tool` builds from `tools/celcheck/` in benchhand's own source checkout, found from the installed
+  `benchhand_core` package's location. It never looks in the loaded project, the working folder or `PATH`, and it
+  settles the binary's origin before it runs `version`. The launch passes a list of arguments, the list's bytes on
+  standard input, a fresh temporary working folder and an environment of only the variables the tool needs. A missing binary gives `infra.celcheck.missing`, and one whose
   `version` isn't a checker of record gives `infra.celcheck.version`. Either stops the load of a project list
   that needs compiling (FR-040), and spec 009's command exits 2 on them. Tests pass the binary's path to
   `compile_rule_list` instead of searching.
@@ -275,13 +278,16 @@ decision that rests on a probe made for this plan says so, with the command's re
   `parameter_spec` (its data model). Spec 005's `quantity` is a sealed object whose two forms are a `oneOf` of
   `required` clauses, which the generator ignores as validation-only (FR-004). So it is structural, and types as a
   message with `value`, `lower`, `upper` and `units`.
-- **Open**: where the rules across parameters live, and in which unit a rule compares them, isn't decided (Q2).
-  A rule that compares `value` across two parameters in different units would decide wrongly without an error.
+- **Decided** (lead decision 002-Q2): the rules are condition-and-message pairs in the part record, checked when
+  the flow loads. The scope reads each parameter's values in its dimension's canonical unit, from spec 005's
+  `record/units.py` (`to_canonical`), and a load-time check over the checked expression refuses a comparison,
+  sum or difference of two parameters of different dimensions (FR-044).
 - **Block**: B10, after spec 005's quantity and parameters blocks and the owner's answer.
 
 ## R18. A project's own rule lists
 
-- **Open** (Q1): no spec or contract says where a project's own rule lists live or how the flow finds them.
+- **Decided** (lead decision 002-Q1): a project's lists live in `design/rules/`, and the host writes their bundles
+  under `.benchhand/rules/` (FR-013). Before the decision, no spec or contract said where they live.
   `policy/contribution` references the lists of a policy provider only (`docs/contract/policy.md`, "Provider
   contributions"). Three rules also argue against writing the host's compiled bundle into `design/`:
   - spec 003's FR-001 ("benchhand MUST NOT write generated output into `design/`");
@@ -289,8 +295,9 @@ decision that rests on a probe made for this plan says so, with the command's re
     `flow.guide` loads the flow;
   - constitution VI's zones.
 - **Stub**: B6 builds the compile-and-write path against a list path that the caller passes, with origin
-  `project`. Its tests use a synthetic project folder. **Swap**: spec 001's loader passes the project's lists once
-  Q1 is answered.
+  `project`. Its tests use a synthetic project folder. **Swap**: spec 001's loader passes the project's
+  `design/rules/` lists.
+
 
 ## R19. No feature flag
 

@@ -55,19 +55,26 @@ included, changes the digest, and every bundle compiled against the old digest i
 ## Rules bundle
 
 Source: `contracts/cel/bundle.tsp`, namespace `Cel.Bundle`, root `RulesBundle`. One instance per rule list, at
-`<stem>.celbundle.json` beside `<stem>.celpolicy` (FR-012, FR-013, research R8).
+`<stem>.celbundle.json` beside `<stem>.celpolicy` for benchhand's and a provider's lists, and at
+`.benchhand/rules/<path under design/rules>/<stem>.celbundle.json` for a project's list (FR-012, FR-013, lead
+decision 002-Q1, research R8). The host keeps each project bundle's HMAC-SHA256 beside it, under the per-user key
+of FR-045; the MAC is a hex string in `<stem>.celbundle.mac`, not a contract shape.
 
 | Model | Fields | Rules | FR |
 | --- | --- | --- | --- |
 | `RulesBundle` | `profile_sha256`, `checker` (a `Cel.Profile.Checker`), `rule_list`, `output` and an optional `explanation` | sealed. Its identity is `profile_sha256`, `checker` and each payload's `sha256` | FR-012, FR-020 |
 | `CompiledRuleList` | `file` (the list's file name in the bundle's folder), `source_sha256` (over the list's exact bytes), `scope` (a `Cel.Scope.ScopeName`), `kind` (one of the four kinds of `flow/rules`) and `output_type` (`string` or `list(string)`) | `output_type` is the kind's slot type | FR-012, FR-018 |
 | `CompiledExpression` | `payload`, base64 bytes of a `google.protobuf.Any` holding a `cel.expr.CheckedExpr`; `sha256`, over the decoded bytes | `explanation` is present exactly when every choice of the list has one, and its checked type is `string` | FR-012, FR-019, FR-029 |
-| `RuleListCompile` | `file`, the list compiled; `reason`, one of `missing`, `profile_changed`, `checker_changed`, `source_changed`, `payload_mismatch` and `requested`; `bundle`, the file written; `sha256`, over the bundle's bytes | one per compile: the host's during a load, or one that `benchhand rules compile` asked for (`requested`) | FR-040, SC-010; spec 009, FR-056 |
+| `RuleListCompile` | `file`, the list compiled; `reason`, one of `missing`, `untrusted`, `malformed`, `wrong_list`, `profile_changed`, `checker_changed`, `source_changed`, `payload_mismatch` and `requested`; `bundle`, the file written; `sha256`, over the bundle's bytes | one per compile: the host's during a load, or one that `benchhand rules compile` asked for (`requested`) | FR-040, SC-010; spec 009, FR-056 |
 
-**How the host judges a bundle** (FR-024, research R12):
+**How the host judges a bundle** (FR-024, FR-045, research R12), in this order, before any payload is decoded:
 
 ```text
-no file beside the list              -> missing
+no file at the origin's bundle path   -> missing
+project bundle without a valid MAC    -> untrusted
+fails Cel.Bundle, payload won't decode -> malformed
+rule_list names another list, scope,
+  kind or output type                 -> wrong_list
 profile_sha256 != the computed digest -> stale (profile_changed)
 checker not in checkers_of_record     -> stale (checker_changed)
 source_sha256 != sha256(list bytes)   -> stale (source_changed)
@@ -89,7 +96,8 @@ These are in-process types of `benchhand_core.cel`. They hold contract models an
 | `RuleListSource` | the list's path, its kind, and its origin: `benchhand`, `provider` or `project` | FR-024, FR-039, FR-040 |
 | `LoadedRuleList` | the source, the verified bundle model, and the output and explanation programs | FR-025 |
 | `RuleListResult` | the value; the explanation text when the list has one; an `unknown` finding when evaluation failed or a dispatch gave `"unknown"` | FR-028 to FR-030 |
-| `RuleLoadReport` | the loaded lists, the `RuleListCompile` entries, the findings, and every file the load read or wrote, for the calling tool's provenance | FR-040; spec 011, checklist item 8 |
+| `RuleLoadReport` | the loaded lists, the `RuleListCompile` entries, the findings, every file the load read or wrote by its spec 011 root and relative path, and the providers applied; returned on a refused load too | FR-040, FR-050; spec 011, FR-065 and checklist item 8 |
+
 
 ## Finding codes
 
@@ -109,6 +117,11 @@ file, and the line and column where they apply (SC-009).
 | `cel.presence.unguarded` and `cel.presence.has_on_required` | the two refusals of the presence lint | FR-031 |
 | `cel.policy.excluded_feature`, `cel.policy.slot_type` and `cel.policy.explanation` | the compile tool's profile refusals | FR-017 to FR-019 |
 | `cel.bundle.missing`, `cel.bundle.stale` and `cel.bundle.payload_mismatch` | a bundle refused at load; the action names `benchhand rules compile` | FR-024 |
+| `cel.bundle.malformed` and `cel.bundle.wrong_list` | a bundle that fails its contract or whose payload won't decode, and one bound to another list, scope, kind or output type; refused for benchhand and a provider, recompiled for a project | FR-045 |
+| `cel.path.outside_root` | a path outside its origin's root, a link at any part of it, or a file that isn't regular | FR-046 |
+| `cel.limit.exceeded` and `cel.compile.timeout` | a source, bundle, manifest, descriptor set or nesting depth past its bound, and a compile past 10 seconds | FR-048 |
+| `cel.activation.unrepresentable` | an activation value its typed message can't hold, such as an integer outside 64 bits | FR-051 |
+| `cel.parameters.dimension_mismatch` and `cel.parameters.rule_failed` | a design-parameter rule over two dimensions, refused at load; a rule whose condition is `false`, with the rule's message | FR-044 |
 | `infra.celcheck.missing` and `infra.celcheck.version` | the pinned tool isn't installed, or its version isn't a checker of record; the codes are spec 009's (its research R9) | FR-040; spec 009, FR-045 |
 | `cel.compile.failed` | a project list that doesn't compile | FR-040 |
 | `cel.activation.invalid` | an activation that its schema refuses | FR-027 |
