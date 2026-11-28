@@ -1,0 +1,31 @@
+<!--
+SPDX-FileCopyrightText: 2026 Sjors Robroek
+SPDX-License-Identifier: MPL-2.0
+-->
+
+# Analyze check: 009-cli-setup-doctor
+
+Reviewer: GPT-6.2-sol, read-only (run `48292216`). The analyze fix pass applies the high and medium findings; lows go to the spec's review-low bead.
+
+**Blocked for owner approval.** Two Phase 3 tasks require Phase 4 producer tests, the installed-wheel smoke test moved from Phase 3 to Phase 7 without a recorded decision, and several fixes remain partial.
+
+| ID | Severity | Where | Problem | Fix |
+|---|---|---|---|---|
+| C1, T1 | High | `plan.md:274`, `bhn-j02u`, `docs/design-plan.md:577–578`, ADR-0020:214 | Moving the task to Distribution removes the hard wait, but also moves the built-wheel smoke test to Phase 7. The approved plan builds and tests wheels in Phase 3; Phase 7 publishes them. | Keep the Phase 3 CI-wheel smoke test with Distribution, separate from publication, or record owner approval to move it. |
+| C1, S1, T4 | High | `bhn-ikuf` → `bhn-j2yg` | The Phase 3 settings task requires the Phase 4 discovery test to pass despite a `related` edge. The cited producer test checks unauthorized registration, not containment of authorized paths at launch. | Keep the Phase 3 settings tests local; put the real discovery and launch-side containment assertion in Phase 4. |
+| C2, T13 | High | `spec.md:421–429`, `bhn-mfw8` | “No supported FreeCAD” warns, but removed or unlisted FreeCAD also meets that condition and must fail the check. The bead distinguishes absent from present; the requirement does not. | Make absent, deprecated, unsupported, override and unbuilt cases mutually exclusive. |
+| S2, T11 | High | `spec.md:649`, `data-model.md:109–130`, `bhn-yvp5` | The bead expects a changed project root to invalidate consent, but the digest fields omit root identity. The displayed plan does not explicitly show destinations, branch or pinned download identity. | Bind the authorized root and require safe display of the effect-defining fields before approval. |
+| T3, S4 | High / Medium | `spec.md:654`, `bhn-unr7` | The real-step fixture and post-failure doctor test exist in the criteria. The supposed named producer tests are categories only; interrupted publication and destination redirection are not pinned. | Record producer selectors and require containment at publication and an interrupted-publication case that preserves the existing install. |
+| C3, T8 | Medium | `bhn-je3` → `bhn-mh02` | The exit table is fixed, but the Phase 3 gate waits on `bhn-je3`, whose criterion requires the real Phase 4 provider-boundary test. | Test the envelope mapping with a Phase 3 fixture; verify the real producer at the Phase 4 boundary. |
+| C5, T8 | Medium | `spec.md:342,625–635`, `research.md:102–107` | FR-064 says usage errors have no stdout and pre-dispatch text failures are stderr-only. FR-008/R5 promise an unconditional JSON envelope, and FR-064’s text footer is unqualified. | Make FR-064 authoritative for both modes and state its exceptions in FR-008/R5. |
+| C6, T11–T12 | Medium | `bhn-xooa`, `bhn-tkym`, `bhn-mol-rk7c.3`, `research.md:167` | FR-070 and the audit matrix are correct, but policy/compile criteria still require one entry per run unconditionally. The CLI-wide fix test also excludes manual fixes that R7 permits. | Use FR-070’s per-call, writable-log condition everywhere; test the approved fix inventory, including manual steps if retained. |
+| C7, T10 | Medium | `spec.md:573–584`, `bhn-iby0`, `bhn-tkym`, `bhn-wqqi` | Config, rule lists, warm manifests and provider calls have stamp assertions. Compile’s environment profile manifest and setup’s managed inputs do not; the FreeCAD-list and host swaps do not pin provenance tests. | Add the missing named-root assertions at the owning tasks or handoffs. |
+| C8, T4, T14 | Medium | `plan.md:290–304`, `bhn-ne1a`, `bhn-3ca0` | The warm tasks are split, but B3 still claims all four contracts and descriptors. The real launcher/binding test still links to the spec 24 epic, not a producer acceptance item. | Make B3’s inventory match B11 ownership; pin the spec 24 producer handoff. |
+| S6–S7, T9 | Medium | `research.md:271–276`, `spec.md:643–663`, `bhn-1024`, Spec 002 FR-041 | The parent process still uses snapshots and `connect` patching, missing transient writes and other network attempts. Download limits are unnamed; the compile limit points to no stated producer timeout, and list count does not bound traversal. | Observe both effects across the whole process tree; pin producer budgets and bound traversal. |
+| Gates, T15 | Medium / Low | `bhn-mol-rk7c.4`, `.5`, `bhn-nzsx`, `bhn-obnl` | All same-phase tasks are covered, but the Phase 3 review has no wait on Phase 2 approval. T15 is under the spec epic, not parentless as claimed, and has no phase marker or wait enforcing “before task starts.” | Chain approval reviews or cite the enforcing external gate; correct T15’s disposition and pin its Phase 2/3 timing. |
+
+**Checklist sample (8):** API-005 **pass** (FR-006/045); API-006 **partial** (FR-064 conflicts with FR-008); API-007 **pass** (SC-007/FR-048); CLI-002 **partial** (FR-022 defines the fold, FR-028 overlaps); CLI-006 **pass** (FR-032/033/070); CLI-008 **partial** (Phase 4 discovery and Phase 7 wheel timing); Security-003 **partial** (root/display gap); Security-006 **partial** (publication containment and interrupted-install evidence).
+
+**Graph and deferrals:** 40 nodes plus 3 enrolled IDs match all 43 live children; all 211 edges match, and `bd dep cycles` is clean. The Phase 2/3/4 reviews wait on 4/28/8 same-phase tasks respectively, including local swaps; the final review waits on all 42 others. T6’s viewer and host deferrals name the owning specs, Phase 5/6, and swap tests; those producers land later. No additional gaps found in C4, C9, S3, S5, T2, T5 or T7, apart from the recorded `needs-011` reconciliation.
+
+**Owner calls:** Confirm any move of the Phase 3 wheel check, the doctor readiness rule beyond the settled FreeCAD decision, and the new CLI stream/retry behavior and resource caps. Confirm the setup re-review UX and user-config authorization workflow without weakening either safeguard. These decisions affect what users see or can do; `analyze.md:151–155` should not record “None.”
