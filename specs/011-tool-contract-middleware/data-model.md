@@ -81,10 +81,10 @@ gives a warning instead of a stamp (FR-048).
 | `tool` | the tool's name | `ToolName` | FR-049 |
 | `benchhand_version` | the running benchhand version | non-empty | FR-049 |
 | `contracts.input`, `contracts.payload` | each contract's `$id` and `x-version` | as in the registry | FR-049 |
-| `arguments_sha256` | sha256 of the arguments in RFC 8785 canonical JSON | `Provider.Protocol.Sha256` | FR-049 |
-| `inputs` | `{path, sha256}` for each input file the tool reported | sorted by path; `path` is project-relative | FR-049, FR-051 |
-| `providers` | `{name, version, code_sha256?}` for each provider used | sorted by name; the digest only when the provider reports one | FR-049 |
-| `cached` | whether the result came from the cache | always `false` until the fact cache lands | FR-049, FR-053 |
+| `arguments_sha256` | sha256 of the validated arguments in RFC 8785 canonical JSON, less the idempotency key field | `Provider.Protocol.Sha256`; absent when validation refused | FR-049 |
+| `inputs` | `{root?, path, sha256}` for each input file the tool reported | Sorted by root and path. Without `root`, `path` is project-relative. With `root` (`user-config`, `package` or `provider`), `path` is relative to that root. Each passed the containment check. | FR-049, FR-051, FR-065 |
+| `providers` | `{name, version, code_sha256?}` for each provider used, policy providers included | sorted by name; the digest only when the provider reports one; fields from the host's report only | FR-049, FR-066 |
+| `cached` | whether the result came from the cache | always `false` until the fact cache lands; the only field a hit and a miss differ in | FR-049, FR-050, FR-053 |
 
 **Determinism**: no time and no call id. The same arguments, input bytes and provider code give the same stamp
 (FR-050).
@@ -92,7 +92,8 @@ gives a warning instead of a stamp (FR-048).
 **Shared path rule**: `inputs[].path` uses the same project-relative path rule as `Finding.path`. The rule is
 lifted into one named scalar in `contracts/common/finding.tsp`, which changes no accepted instance (a patch),
 and both fields reference it. That file is spec 008's, so the change lands as one reviewed contract change with
-spec 008.
+spec 008. Until it lands, `tool/provenance` copies the rule, and a temporary contract test holds the two patterns
+equal. The swap removes both.
 
 ### Audit entry
 
@@ -104,21 +105,36 @@ project (research R9).
 | --- | --- | --- | --- |
 | `time` | when the call ended | `Jobs.Job.Timestamp` | FR-043 |
 | `call_id` | the call's id | non-empty | FR-043 |
-| `tool` | the tool's name | `ToolName` | FR-043 |
-| `access`, `stage_gate_class` | copied from the descriptor | the descriptor's unions | FR-043 |
-| `arguments_sha256` | as in the stamp | `Provider.Protocol.Sha256` | FR-043 |
+| `tool` | the tool's name | `ToolName`; absent on a dispatch refusal whose name doesn't match the pattern | FR-043, FR-064 |
+| `access`, `stage_gate_class` | copied from the descriptor | the descriptor's unions; absent on a dispatch refusal | FR-043 |
+| `arguments_sha256` | as in the stamp | `Provider.Protocol.Sha256`; absent when dispatch or validation refused | FR-043 |
 | `status` | the envelope status | `Envelope.Envelope.EnvelopeStatus` | FR-043 |
-| `reason` | a refusal's reason | only on `refused` | FR-043 |
+| `reason_code` | a refusal's first finding code | finding code pattern; only on `refused`; never free text | FR-043, FR-066 |
 | `finding_codes` | each finding's code, in order | finding code pattern | FR-043 |
 | `duration_ms` | wall time of the call | non-negative | FR-043 |
 | `job_id` | the job of a pending result | `Jobs.Job.JobId`; only on `pending` | FR-043 |
 | `provenance` | the stamp | absent only when the provenance step failed | FR-043, FR-048 |
 
-**What an entry never holds**: argument values, file contents, secrets, or a home-directory path outside the
-project (FR-044). The schema can't express "no argument values", so a test checks every field's source.
+**What an entry never holds**: argument values, file contents, secrets, free text, or a home-directory path
+outside the project (FR-044, FR-066). The schema can't express "no argument values", so the entry is built from
+an allowlist of the fields above, and a seeded-secret test checks every field's source.
 
-`AuditSettings` (same file): `retention_days`, an integer of at least 1, defaulting to 30. Spec 009 composes it
-into `benchhand.toml` (FR-047, research R16).
+**How it is written** (FR-068, FR-071): one line of the generated model's JSON, control characters escaped, in a
+folder of mode 0700 with files of mode 0600. The audit is best effort and isn't tamper-evident.
+
+`AuditSettings` (same file): `retention_days`, an integer of at least 1, defaulting to 30; `budget_bytes`,
+defaulting to 64 MiB; and `rotate_bytes`, defaulting to 8 MiB and at most `budget_bytes`. Spec 009 composes it
+into `benchhand.toml` (FR-047, FR-071, research R16).
+
+### Field allowlists
+
+Each output copies only these fields (FR-066). A field that isn't listed isn't written.
+
+| Output | Fields | Never |
+| --- | --- | --- |
+| Audit entry | the fields of the table above | argument values, messages, reasons, paths outside the project |
+| Provenance stamp | the fields of its table, provider fields from the host's report | argument values, provider text |
+| Telemetry | `tool`, `access`, `stage_gate_class`, `status`, finding codes, `duration_ms`, `cached` | paths, digests, argument values, messages |
 
 ### Changes to contracts other specs own
 
@@ -137,33 +153,42 @@ disk, so ADR-0017 doesn't apply. Whatever of them reaches the wire goes through 
 
 | Entity | Holds | Notes |
 | --- | --- | --- |
-| `CallContext` | project root or none, session id, call id, benchhand version, surface (`mcp`, `debug`, `cli`) | built at the edge; FR-024 |
-| `CallState` | descriptor, raw and validated arguments, context, `ToolReport`, envelope, findings that steps added | the one argument of every step method; research R6 |
-| `ToolReport` | reported input files with their digests, and reported providers | filled by the tool; read by provenance; FR-051 |
+| `CallContext` | project root or none, the named roots' folders (`user-config`, `package`, `provider`), session id, call id, benchhand version, surface (`mcp`, `debug`, `cli`) | built by trusted edge code, never from a client value; dispatch reads the surface, and only `cli` reaches an admin descriptor; FR-024, FR-064, FR-065 |
+| `CallState` | the descriptor, the context, the `ToolReport`, the envelope and the findings steps added. Three argument fields stay apart. `raw_arguments` is read only by validation. `arguments` is the validated model, set only when validation passed. `refusal` holds the codes and pointers of a refused validation, with no values. | the one argument of every step method; FR-024, research R6 |
+| `ToolReport` | reported input files with their digests, and reported providers | filled by the tool; read by provenance; each path passes the containment check; FR-051, FR-065 |
 | `Step` | `inbound(call) -> Envelope or None`, `outbound(call) -> None`, `commit(call) -> None` | a Protocol; `commit` runs after the outbound pass; FR-021, FR-026, research R6 |
 | `ChainSlots` | `stage_check`, `cache` and `telemetry` | the only configurable part; FR-030 |
 | `StageCheck` | `check(context, stage_gate_class) -> StageDecision` | spec 001 supplies the real one; research R8 |
-| `ToolRegistry` (runtime) | the descriptors from `registry.json`, each bound to its body | refuses a body without a descriptor, and an admin tool over MCP; FR-001, FR-007 |
+| `ResultFinaliser` | `finalise(job_id, tool_name, envelope) -> Envelope` | spec 004's job service calls it once per job; a second call is refused; FR-062, research R11 |
+| `ToolRegistry` (runtime) | the descriptors from `registry.json`, each bound to its body | a lookup per surface: `mcp` and `debug` leave out admin descriptors, `cli` includes them (ledger 009-M7); refuses a body without a descriptor and an inconsistent registry or schema at load; FR-001, FR-007, FR-064, FR-070 |
 
 ## State of one call
 
 ```text
-received ─ validation ─┬─ refused (error) ───────────────────────────┐
-                       └─ policy ─┬─ refused (refused or error) ──────┤
-                                  └─ audit ─ provenance ─ cache ─┬─ hit (Phase 4) ──┤
-                                                                 └─ tool body ──────┤
-                                                                                    ▼
-             outbound, in reverse order: telemetry ─ cache ─ provenance ─ audit ─ policy ─ validation
-                                                                                    ▼
+received ─ dispatch ─┬─ refused: unknown tool, admin on mcp or debug, over budget (error) ─────────┐
+                     └─ validation ─┬─ refused (error) ─────────────────────────────────────────┤
+                                    └─ policy ─┬─ refused (refused or error) ───────────────────┤
+                                               └─ audit ─ provenance ─ cache ─┬─ hit (Phase 4) ─┤
+                                                                              └─ tool body ─────┤
+                                                                                                ▼
+   outbound, in reverse order: telemetry ─ cache ─ provenance ─ cut (MCP only) ─ audit ─ policy ─ validation
+                                                                                                ▼
                                      commit: the audit writes its line; telemetry sees the final envelope
-                                                                                    ▼
-                                                                       envelope returned
+                                                                                                ▼
+                                                                                  envelope returned
+
+job ends ─ ResultFinaliser.finalise, once per job ─ outbound steps and commit with the starting tool's descriptor
 ```
 
+- Dispatch looks up the tool and checks the surface and the argument budget before validation (FR-064,
+  FR-069). Its refusal still gets an audit entry and a stamp.
 - A refusal on the way in skips the later inbound steps and the body. Audit, provenance and telemetry still act on
-  the way out (FR-021).
+  the way out (FR-021). After a validation refusal they see only the refusal data, never the raw arguments
+  (FR-024).
 - The inbound audit and provenance steps only start their records.
+- The cut runs after provenance and before validation's outbound check, with room for the commit's warning
+  (FR-063). It is an identity until spec 008's B6.
 - On the way out, validation checks the envelope last, so no step can add an invalid part (FR-037).
 - The commit phase runs after validation, so the audit entry carries the final status (research R6).
 - A `pending` result returns through the same outbound pass. The job's final envelope passes the outbound steps
-  again, once, when the job ends (research R11).
+  and commit once, through `ResultFinaliser`, when the job ends (FR-062, research R11).

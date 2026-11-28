@@ -16,13 +16,19 @@ dependency order. Clarify signed off by the owner on 2026-11-28.
 Every tool declares one descriptor, and every call runs through one fixed chain of six steps. The plan builds it
 in this order:
 
-1. The descriptor contract, the generated tool registry and the catalogue check. This is the contract other specs
-   block on, so it lands first and alone.
-2. The chain and its step interface in `benchhand_core.middleware`, with every step a pass-through.
-3. The validation, audit and provenance steps.
+1. The descriptor contract, the generated tool registry, the arguments digest and the catalogue check. This is the
+   contract other specs block on, so it lands first and alone. The digest helper lands here too, so specs 003 and
+   004 don't wait on spec 008 (ledger 004-M4, 003-M10).
+2. The chain and its step interface in `benchhand_core.middleware`, with every step a pass-through: dispatch with
+   its refusals, the result finaliser that spec 004 calls, the startup integrity check and the import rule that
+   keeps it the only call path.
+3. The validation, audit and provenance steps, with the containment check, the output allowlists, the audit
+   budget and the call site of spec 008's cut.
 4. The policy slot. It calls spec 001's stage check, and until that lands a stub that refuses every seal, freeze
    and release.
 5. The cache and telemetry slots, as pass-throughs.
+
+A final-chain acceptance test and the record-copy run close the spec.
 
 All of it is Phase 2 and runs without the MCP server (FR-055). In Phase 3, spec 24's server hosts it. The
 descriptor is a TypeSpec `const` typed by the descriptor model and attached to the tool's input model. The
@@ -39,18 +45,27 @@ TypeSpec 1.18.0).
 - `benchhand-contracts`: the published schemas, the generated pydantic v2 models and the runtime validator
   `validation.violations()`, on `jsonschema`, `referencing` and `regress`.
 - pydantic v2 and PyYAML, both already in core.
-- New: `rfc8785` for canonical JSON (research R5). Its licence is checked when the dependency is added.
+- New: `rfc8785` for canonical JSON (research R5), and `platformdirs` for the platform's user state folder
+  (research R9). Each licence is checked when the dependency is added.
 - The MCP Python SDK isn't a dependency of the chain. Spec 24 builds the server on SDK v2
   (`docs/design-plan.md:356`), and must turn off the SDK's own input validation (research R13).
 
 **Storage**: the audit is JSON Lines files under `.benchhand/logs/audit/`, or under `logs/audit/` in the user state
-directory for a call with no project (spec FR-045). There is no table in `state.sqlite`,
-because spec 003, FR-043 forbids an audit table. Nothing else is stored.
+directory for a call with no project (spec FR-045). The folder is mode 0700 and its files 0600, and it holds a byte
+budget of 64 MiB with rotation at 8 MiB or the UTC day (FR-068, FR-071). The chain log, `chain.log` beside it, takes
+telemetry failures (FR-034). There is no table in `state.sqlite`, because spec 003, FR-043 forbids an audit table.
+Nothing else is stored.
 
 **Testing**: pytest, with the kinds in `docs/testing.md`:
 
 - unit tests in `packages/benchhand-core/tests/middleware/`;
-- one API test that drives the real chain, `packages/benchhand-core/tests/api/test_chain_conformance.py`;
+- a wiring test with recording steps, `packages/benchhand-core/tests/api/test_chain_wiring.py` (B2);
+- a final-chain acceptance test through the real steps, `packages/benchhand-core/tests/api/test_chain_acceptance.py`
+  (after B5);
+- an import rule, `tests/test_call_path_imports.py`, and an installed-package smoke test,
+  `tests/test_installed_registry.py` (B2);
+- the record-copy run outside the test suite, `uv run python -m chain_run --record-copy <dir>` from
+  `tools/chain_run/`, a dev tool that isn't packaged (T021);
 - contract and generator tests in `tests/`.
 
 Four prototype cases are ported as behaviour:
@@ -69,8 +84,9 @@ FR-069). The chain is pure Python.
 **Project Type**: a library module in the uv workspace, with generated contract outputs and a dev-tool check.
 
 **Performance Goals**: chain overhead under 5 ms per call for an arguments object under 10 KB, input hashing
-excluded. This is an estimate, measured in the API test and reported in the phase doc. Input hashing is linear in
-the bytes the tool reports.
+excluded. This is an estimate, measured by the final-chain acceptance test and reported in the phase doc. Input
+hashing is linear in the bytes the tool reports. Arguments over 1 MiB or 64 levels deep are refused before
+validation (FR-069).
 
 **Constraints**:
 
@@ -97,7 +113,7 @@ arrive with their specs in Phase 3 and later. A session writes hundreds to a few
 | VI. Record is the truth | Pass | The audit is disposable logs, and nothing reads it (FR-045, FR-046). A seal, freeze or release hashes bytes (FR-051). |
 | VII. STEP AP242 | Not applicable | No geometry or exchange format is involved. |
 | VIII. Rewrite to the prototype's behaviour | Pass | No prototype code is ported. Four oracle cases are ported as tests, and `reference/` stays read-only. |
-| IX. Tests test real behaviour | Pass | One API test drives the real chain. No test checks generated code or a mock against itself. All test data is synthetic. |
+| IX. Tests test real behaviour | Pass | The final-chain acceptance test drives the real chain. No test checks generated code or a mock against itself. All test data is synthetic. |
 | X. Public by default | Pass | Audit entries carry no argument values and no home paths (FR-044). New files carry SPDX headers. |
 | Constraints | Pass | Python in the uv workspace, ruff limits (research R6), pyright, no flag needed (research R15), and `just check` before merge. |
 
@@ -142,28 +158,38 @@ packages/benchhand-contracts/src/benchhand_contracts/tools/   # generated, never
 └── <tool>.input.schema.json, <tool>.output.schema.json
 
 packages/benchhand-core/src/benchhand_core/middleware/
-├── __init__.py                      # Chain, ChainSlots, CallContext, the public names
-├── chain.py                         # the fixed six-step order, inbound, outbound and commit, failure isolation
+├── __init__.py                      # Chain, ChainSlots, CallContext, ResultFinaliser, the public names
+├── chain.py                         # the fixed six-step order, inbound, outbound and commit, the failure table (FR-061)
+├── dispatch.py                      # tool lookup, unknown-tool and admin refusals, the argument budget (FR-064, FR-069)
+├── finaliser.py                     # ResultFinaliser: a job's final envelope, once per job (FR-062)
 ├── step.py                          # Step protocol, CallState, ToolReport
-├── registry.py                      # loads registry.json, binds bodies, filters admin and flags
+├── registry.py                      # loads registry.json, binds bodies, filters admin and flags, the startup check (FR-070)
 ├── descriptors.py                   # the descriptor checks of data-model.md
-├── digest.py                        # RFC 8785 and sha256 (research R5), shared with spec 002
+├── digest.py                        # RFC 8785 and sha256 (research R5), shared with specs 002, 003 and 004; lands in B1
+├── containment.py                   # resolves a path inside the allowed roots (FR-065)
 ├── findings.py                      # the chain's stable finding codes (research R7)
-├── validation.py
+├── validation.py                    # also the JSON domain check (FR-067)
 ├── policy.py                        # StageCheck protocol, StageCheckUnavailable stub
-├── audit.py
-├── provenance.py
+├── audit.py                         # allowlisted entry, permissions, budget and rotation (FR-066, FR-068, FR-071)
+├── provenance.py                    # allowlisted stamp (FR-066)
+├── bounding.py                      # the call site of spec 008's cut, an identity until 008 B6 (FR-063)
 ├── cache.py                         # pass-through
-└── telemetry.py                     # pass-through
+└── telemetry.py                     # pass-through, with the field allowlist for whatever fills it
 
 packages/benchhand-core/tests/
-├── middleware/test_descriptors.py, test_digest.py, test_validation_step.py, test_policy_step.py,
-│   test_audit_step.py, test_provenance_step.py, test_chain_failures.py
-└── api/test_chain_conformance.py
+├── middleware/test_descriptors.py, test_digest.py, test_dispatch.py, test_finaliser.py, test_containment.py,
+│   test_validation_step.py, test_policy_step.py, test_audit_step.py, test_audit_budget.py,
+│   test_provenance_step.py, test_allowlists.py, test_cut_seam.py, test_chain_failures.py
+└── api/test_chain_wiring.py, test_chain_acceptance.py
 
 tests/
 ├── test_tool_contracts.py           # the new contracts' examples, registry against contracts
-└── test_contracts_gen_tools.py      # the tools target, including a const that must not compile
+├── test_contracts_gen_tools.py      # the registry target, including a const that must not compile
+├── test_contracts_gen_bundles.py    # the bundled schemas against accepted and refused instances
+├── test_call_path_imports.py        # FR-060: no edge module imports a tool body
+└── test_installed_registry.py       # FR-070: load the registry from installed wheels
+
+tools/chain_run/                     # dev only, not packaged: the record-copy run of T021
 
 tools/catalogue/capability_catalogue/checks.py, capabilities.schema.json
 docs/architecture/capabilities.yaml, capabilities.md (regenerated)
@@ -198,18 +224,20 @@ Each new contract starts provisional at `0.1.0`, like the envelope (`docs/contra
 3. `contracts/tool/provenance.tsp`, namespace `Tool.Provenance`, root `ProvenanceStamp`:
    - `tool`, `benchhand_version` and `contracts`, which holds the input and payload `$id` and version;
    - `arguments_sha256`, using `Provider.Protocol.Sha256`;
-   - `inputs`, a list of `{path, sha256}`;
+   - `inputs`, a list of `{root?, path, sha256}`, where `root` names `user-config`, `package` or `provider` for a
+     file outside the project (FR-065);
    - `providers`, a list of `{name, version, code_sha256?}`;
    - `cached`.
 4. `contracts/tool/audit.tsp`, namespace `Tool.Audit`. Root `AuditEntry`:
    - `time`, using `Jobs.Job.Timestamp`;
-   - `call_id`, `tool`, `access`, `stage_gate_class` and `arguments_sha256`;
+   - `call_id`, `tool`, `access` and `stage_gate_class`, each optional for a dispatch refusal (FR-064);
+   - `arguments_sha256`, absent when validation refused;
    - `status`, using `Envelope.Envelope.EnvelopeStatus`;
-   - `reason`, `finding_codes` and `duration_ms`;
+   - `reason_code`, `finding_codes` and `duration_ms`. There is no free-text field (FR-066);
    - `job_id`, using `Jobs.Job.JobId`;
    - `provenance`.
 
-   A second model, `AuditSettings`, holds `retention_days`.
+   A second model, `AuditSettings`, holds `retention_days`, `budget_bytes` and `rotate_bytes` (FR-047, FR-071).
 
 **Changed, in contracts other specs own** (requested here, made in the owning spec's contract task):
 
@@ -235,9 +263,9 @@ stands in (beads ledger rule).
 
 | Block | Phase | Waits on | Stub until then, and its swap point |
 | --- | --- | --- | --- |
-| **B1. Descriptor contract and catalogue check** (first deliverable) | 2 | nothing | Consumers keep their descriptor values as the tables in their specs (spec 001, FR-052; spec 003, FR-050). **Swap**: each owning spec writes its table as a `const` once B1 merges. |
-| **B2. The chain and its step interface** | 2 | B1 | Spec 24 can integrate `Chain.call` against the pass-through steps. |
-| **B3. Validation, audit and provenance** | 2 | B2; spec 008 (M1, M2); spec 003's logs zone; spec 009's `benchhand.toml` (M9) | The finding order uses a stable severity sort; **swap** to spec 008's builder (research R7). The audit writes to `.benchhand/logs/audit/`; **swap** to spec 003's logs-zone path once its storage service lands. Argument findings have no stub, because a finding without a file isn't valid today: this part blocks on M1. |
+| **B1. Descriptor contract, digest and catalogue check** (first deliverable) | 2 | nothing | Consumers keep their descriptor values as the tables in their specs (spec 001, FR-052; spec 003, FR-050). **Swap**: each owning spec writes its table as a `const` once B1 merges. |
+| **B2. The chain, dispatch, the finaliser and the call-path rule** | 2 | B1 | Spec 24 can integrate `Chain.call` against the pass-through steps, and spec 004 B5 can call `ResultFinaliser`. The cut call site is an identity until spec 008's B6. |
+| **B3. Validation, audit and provenance** | 2 | B2; spec 008 (M1, M2); spec 003's logs zone; spec 009's `benchhand.toml` (M9) | The finding order uses a stable severity sort; **swap** to spec 008's builder (research R7). The audit writes to `.benchhand/logs/audit/`; **swap** to spec 003's logs-zone path once its storage service lands. The stamp's `inputs[].path` copies `Finding.path`'s rule under a temporary equality test until spec 008's shared scalar lands (**swap**). Argument findings have no stub, because a finding without a file isn't valid today: this part blocks on M1. |
 | **B4. Policy slot** | 2 | B2; spec 001's stage check (FR-043); spec 004's refusal of seal, freeze and release kinds in `jobs.start` (M4) | `StageCheckUnavailable` refuses every `seal`, `freeze` and `release` call. **Swap**: `ChainSlots.stage_check` takes the engine's check, and the policy tests rerun. |
 | **B5. Cache and telemetry slots** | 2 | B2 | They stay pass-throughs. The fact cache fills the cache slot in Phase 4, and spec 24 fills the telemetry slot. |
 
@@ -245,21 +273,37 @@ What each block holds:
 
 - **B1**:
   - the `tool/descriptor` and `tool/registry` contracts;
-  - the normaliser's lift of `x-tool` and `x-tool-payload`, and the tools generator target;
+  - the normaliser's lift of `x-tool` and `x-tool-payload`, and the registry generator target;
+  - the bundled input and output schemas, a separate task (analyze C7), with `payload` optional (FR-010);
   - the checks in `descriptors.py`;
+  - `digest.py`, so specs 003 and 004 can reuse it early (ledger 004-M4);
   - the `capabilities.schema.json` vocabularies by `$ref`, and the catalogue check against `registry.json`;
   - the catalogue edits of FR-016 to FR-019 and FR-059, with bead `bhn-9rf` enrolled;
   - `docs/contract/tool-descriptor.md`.
 - **B2**:
   - `step.py`, `chain.py`, `registry.py` and `findings.py`;
   - six pass-through steps in the fixed order, with inbound, outbound and commit;
-  - failure isolation (FR-031);
-  - the conformance API test with a recording step (FR-056).
+  - `dispatch.py`: unknown-tool and admin refusals by trusted surface, and the argument budget (FR-064,
+    FR-069);
+  - the failure table (FR-061);
+  - `finaliser.py`, the `ResultFinaliser` that spec 004 B5 calls (FR-062);
+  - `bounding.py`, the cut call site, an identity until spec 008's B6 (FR-063);
+  - the startup integrity check and the installed-package smoke test (FR-070);
+  - the call-path import rule and the Phase 2 entry check (FR-060);
+  - the wiring test with recording steps and synthetic tools (FR-056).
 - **B3**:
-  - `validation.py` (FR-035 to FR-037);
-  - `digest.py`;
+  - `validation.py`, with the JSON domain check (FR-035 to FR-037, FR-067);
+  - `containment.py` (FR-065);
   - `provenance.py` and the `tool/provenance` contract (FR-048 to FR-052);
-  - `audit.py` and the `tool/audit` contract (FR-043 to FR-047).
+  - `audit.py` and the `tool/audit` contract (FR-043 to FR-047, FR-068);
+  - the output allowlists and the seeded-secret test (FR-066);
+  - the audit byte budget and rotation (FR-071);
+  - the cut-seam test, which waits on spec 008's B6 (FR-063, SC-012).
+- **B4**: `policy.py`, with the `StageCheck` protocol, the `StageCheckUnavailable` default, the refusal in spec
+  001's FR-010 shape, and the job start through the same slot (FR-023).
+- **B5**: `cache.py` and `telemetry.py` as pass-throughs, and the US7 envelope-equality test.
+- **Closing**: the final-chain acceptance test through the real steps, after B3, B4 and B5 (FR-056), then the
+  record-copy run of the review gate.
 - **B4**: `policy.py`, with the `StageCheck` protocol, the `StageCheckUnavailable` default, the refusal in spec
   001's FR-010 shape, and the job start through the same slot (FR-023).
 - **B5**: `cache.py` and `telemetry.py` as pass-throughs, and the US7 envelope-equality test.
@@ -267,19 +311,21 @@ What each block holds:
 **Later phases, done by other specs over this one**:
 
 - **Phase 3, spec 24** hosts the chain, registers tools from `registry.json`, and evaluates flags once. It turns
-  off the SDK's input validation (R13) and defines the OpenTelemetry boundary of the telemetry slot.
+  off the SDK's input validation (R13), parses arguments in the JSON domain of FR-067, sets the request budgets,
+  and defines the OpenTelemetry boundary of the telemetry slot. Its acceptance runs the server conformance, the
+  MCP entry check of FR-060 and the start refusal for a tool without a descriptor (FR-056).
 - **Phase 3, spec 009** routes `debug call`, the read-only subcommands and `benchhand policy set` through
-  `Chain.call`.
-- **Phase 3, spec 008** adds bounded results and `result.retrieve` (FR-058). The validation step then checks the cut
-  envelope (FR-037).
+  `Chain.call`, and adds the `debug call` and command-line entry checks of FR-060.
+- **Phase 3, spec 008** adds bounded results and `result.retrieve` (FR-058). The chain's cut call site then calls
+  `bound()` (FR-063).
 - **Phase 3**: each owning spec declares its tools' descriptors. The four `tool/*` contracts go to `1.0.0`.
 - **Phase 4, spec 010** reports providers with their code digests to the provenance step, and declares the
   provider-CLI mount's two descriptors.
 - **Phase 4**: the fact cache fills the cache slot.
 
-Spec 004 is needed from B4 on, because a job start passes the policy slot, and for the job finalisation of research
-R11. Until the job tools exist in Phase 3, the conformance test covers job starts with a synthetic `sync-or-job`
-tool.
+Spec 004 is needed from B4 on, because a job start passes the policy slot, and for the result finaliser of FR-062,
+which spec 004's B5 calls. Until the job tools exist in Phase 3, the wiring and acceptance tests cover job starts
+with a synthetic `sync-or-job` tool.
 
 ## Cross-spec interfaces and mismatches
 
@@ -315,10 +361,10 @@ The current text of each spec was read on 2026-11-28 from its branch tip:
 | --- | --- | --- | --- | --- |
 | M1 | 008 | `Finding.path` is required and names a project file (`contracts/common/finding.tsp:27`), and `Finding` has no field for a schema path. Spec 008's FRs add only `line` (FR-007) and quantities (FR-012). This spec's FR-038 assigns that change to spec 008, but spec 008 lists no requirement for it. | B3's argument findings can't validate. FR-035 needs the pointer and the schema path. | Spec 008 adds an FR and a contract task: a finding about a tool argument, with no file, carrying the schema path. **Decided** (lead, 2026-11-28): spec 008 takes it on, and B3 blocks on it. |
 | M2 | 008 | Spec 008's envelope entity and FRs have no provenance part. This spec's FR-052 says spec 008 places the stamp. | FR-048 can't be met. | Spec 008 adds optional `provenance` to the envelope, referencing `Tool.Provenance.ProvenanceStamp`. |
-| M3 | 008 | No spec 008 FR says that a cut payload stays valid against the tool's payload contract. This spec's FR-037 assumes it, and cites spec 008, FR-039, the retrieve handle, where the cut is FR-037 and FR-041. | A truncated result could fail outbound validation and turn into `error`. | Spec 008 adds that rule to FR-037. This spec fixes the citation at analyze. |
+| M3 | 008 | No spec 008 FR says that a cut payload stays valid against the tool's payload contract. This spec's FR-037 assumed it. | A truncated result could fail outbound validation and turn into `error`. | **Fixed** at analyze: FR-037 cites spec 008, FR-037 and FR-041, and FR-063 places the cut after provenance and before the outbound validation, with one seam test (lead decision 008-Q2). |
 | M4 | 004 | `jobs.start` takes a job `kind` and arguments (spec 004, FR-019), and this spec gives it class `none` (FR-017). FR-023 needs a job start to pass with the descriptor of the tool whose work it runs, and spec 004 maps no kind to a tool. | A release started through `jobs.start` with a release kind would skip the stage check. | **Decided** (lead, 2026-11-28): `jobs.start` refuses seal, freeze and release kinds, and only the tool of that class starts such a job (spec FR-023). Spec 004 adds the refusal. |
-| M5 | 004 | Spec 004's inputs digest (FR-020) names no algorithm. This spec's arguments digest is the sha256 of RFC 8785 JSON (FR-049). | The audit's digest and the journal's digest of the same call could differ. | Spec 004 reuses `benchhand_core.middleware.digest`. This doesn't block. |
-| M6 | 004 | Spec 004 doesn't say that `jobs.result` returns the envelope the chain finalised when the job ended (FR-023, research R11). Where a finished result is kept is ADR-0023's open item. | The stamp and the first audit entry of a job's result could be missing. | Spec 004 keeps the finalised envelope, and `jobs.result` returns it. |
+| M5 | 004 | Spec 004's inputs digest (FR-020) names no algorithm. This spec's arguments digest is the sha256 of RFC 8785 JSON (FR-049). | The audit's digest and the journal's digest of the same call could differ. | Spec 004 reuses `benchhand_core.middleware.digest`, which lands in B1. The digest leaves out the idempotency key field (FR-049, ledger 004-Q5). This doesn't block. |
+| M6 | 004 | Spec 004 doesn't say that `jobs.result` returns the envelope the chain finalised when the job ended (FR-023, research R11). Where a finished result is kept is ADR-0023's open item. | The stamp and the first audit entry of a job's result could be missing. | **Decided** at analyze: spec 004's B5 calls `ResultFinaliser` once per job, and `jobs.result` nests the finalised envelope (FR-062, ledger 004-M3). |
 | M7 | 003 | This spec's FR-059 takes `version.seal`'s catalogue phase from FR-017, which gives none. Spec 003, FR-050 puts the MCP tool in phase 3 and the service in Phase 2. | The catalogue entry's phase is ambiguous. | **Fixed**: FR-017 and FR-059 give `version.seal` phase 3, and the spec's assumption names the Phase 2 service and the phase 3 tool. |
 | M8 | 009 and 008 | FR-043 and FR-045 put one audit entry per call in the project's `.benchhand/logs/`. These calls can run without a project: `doctor` (spec 009, FR-023), `setup`, and `flow.guide` with no project (spec 008, FR-020). | There is no place for their entries. | **Decided** (lead, 2026-11-28): such a call writes to `logs/audit/` under the user state directory, `BENCHHAND_STATE_DIR` or the platform default (spec FR-045). |
 | M9 | 009 | Spec 009 owns `benchhand.toml` (lead, 2026-11-28), and lists no audit setting. FR-047's retention setting lives there. | Until spec 009 adds it, the setting can't be read from a file. | `AuditSettings` is defined in `tool/audit`, and spec 009 composes it into `benchhand.toml`. The chain defaults to 30 days until then. Spec 009 is a dependency of B3's retention part (spec FR-047). |
@@ -327,7 +373,8 @@ The current text of each spec was read on 2026-11-28 from its branch tip:
 | M12 | 24, not written | This plan relies on spec 24 for four things: registration from `registry.json`; SDK input validation turned off (mcp 1.30.0 defaults `validate_input=True`, research R13); no FastMCP decorated tools; and flags evaluated once and passed to the registry. | If spec 24 misses one, FR-036 or FR-013 breaks at the server. | **Requirement on spec 24**, which already lists it: register every tool from `registry.json` with the SDK's input validation off and without FastMCP decorated tools, and pass the flags evaluated once at start to the registry. |
 
 Spec 009, FR-018 keeps `record migrate` outside the chain until spec 46 declares its descriptor. It isn't a
-declared tool, so FR-022 holds. Spec 46 must route it through the chain.
+declared tool, so FR-022 holds. The call-path import rule lists it as its only exception, and spec 46 removes that
+exception when it routes the command through the chain (FR-060).
 
 ## Constitution Check (after design)
 
@@ -341,8 +388,8 @@ declared tool, so FR-022 holds. Spec 46 must route it through the chain.
 | VI | Pass | The audit is JSON Lines under `.benchhand/logs/audit/`, pruned by age, and read by nothing. The stamp holds no time. |
 | VII | Not applicable | |
 | VIII | Pass | The oracle cases are ported as tests. No prototype code is ported. |
-| IX | Pass | One API conformance test drives the real chain. The stand-in stage check is test-only, and no test checks a mock against itself. |
-| X | Pass | The audit fields are digests and codes only. There is a test for that, and SPDX headers are on every new file. |
+| IX | Pass | The wiring test checks the order, and the final-chain acceptance test drives the real steps. The stand-in stage check is test-only, and no test checks a mock against itself. |
+| X | Pass | Each output has a field allowlist, and the audit holds digests and codes only. A seeded-secret test checks it, and SPDX headers are on every new file. |
 | Constraints | Pass | Every step method takes one argument (`PLR0913`). There is no flag (research R15). |
 
 ## Decisions on the plan's questions
@@ -357,6 +404,30 @@ The lead decided all four on 2026-11-28:
    `BENCHHAND_STATE_DIR` or the platform's user state folder.
 4. **Q4, the commit phase**: accepted. `commit` writes the audit line and emits telemetry after validation's
    outbound check (research R6).
+
+## Decisions at analyze
+
+The owner approved the analysis on 2026-11-28. How each finding lands in the design:
+
+| Finding | Design | Where |
+| --- | --- | --- |
+| C1 | `tests/test_call_path_imports.py` walks the edge packages' imports and fails on a direct tool-body import; `record migrate` is the listed exception | B2; FR-060 |
+| C2 | the failure table in `chain.py`, one test per row | B2; FR-061 |
+| C3 | `ResultFinaliser.finalise(job_id, descriptor_name, envelope)`, refused on a second call per job | B2; FR-062; research R11 |
+| C4 | `bounding.py` sits between outbound provenance and outbound validation; the seam test waits on spec 008's B6 | B2, B3; FR-063; research R17 |
+| C5 | wiring test in B2, final-chain acceptance after B5, the record-copy run as a dev tool in T021 | FR-056 |
+| C6 | a temporary path-equality test and a swap bead; spec 009 retention case in the audit task | B3 |
+| C7 | registry generation and schema bundling are two tasks | B1 |
+| C8 | `CallState` holds `raw_arguments`, `arguments` and `refusal` apart | data-model.md |
+| C9 | the tool decides `pending` before it starts; hit and miss stamps differ only in `cached` | FR-011, FR-050 |
+| S1 | `dispatch.py` looks up per surface: `mcp` and `debug` leave out admin, `cli` includes it, from a surface set by edge code (ledger 009-M7) | B2; FR-064 |
+| S2 | `containment.py` resolves at open time, links followed, regular files only, inside the project or a named root (ledger 009-M2) | B3; FR-065; research R18 |
+| S3 | one allowlist per output, the seeded-secret test | B3; FR-066 |
+| S4 | the I-JSON check before schema validation, one parsed value | B3; FR-067 |
+| S5 | best effort, private permissions, model-written lines, a finding on a failed append | B3; FR-068 |
+| S6 | 1 MiB and 64 levels at dispatch; result budgets in spec 008, request budgets in spec 24 | B2; FR-069 |
+| S7 | registry load checks and an installed-wheel smoke test | B2; FR-070 |
+| S8 | 64 MiB budget, 8 MiB rotation | B3; FR-071 |
 
 ## Extension hooks
 

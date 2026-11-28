@@ -90,6 +90,47 @@ Lead decisions at the plan step, 2026-11-28:
 - Spec 009 owns `benchhand.toml`, which holds the audit's age limit. Applied in FR-047.
 - `version.seal`'s catalogue phase is 3. Applied in FR-017 and FR-059.
 
+### Session 2026-11-28 (analyze)
+
+The owner approved the analysis (`011-analyze.md`, findings C1 to C9 and S1 to S8) on 2026-11-28.
+
+- Q: How is the audit's integrity stated? → A: The audit is best effort and not tamper-evident. It is stated
+  plainly, with private file permissions, structured lines, and a finding when an append fails. Applied in FR-068.
+- C1: FR-022 gains its enforcement, an import rule and a check for each entry surface. Applied in FR-060.
+- C2: the outcome of a step failure is a table by step and pass. Applied in FR-031 to FR-034, FR-061 and
+  SC-007.
+- C3: one entry point finalises a job's result exactly once, and the job's start, completion, lookup and restart
+  each have a defined stamp and audit entry. Applied in FR-023 and FR-062.
+- C4: the chain calls spec 008's cut after provenance and before the outbound validation, with room left for
+  the chain's own warnings. Applied in FR-037 and FR-063.
+- C5: the Phase 2 wiring test, the final-chain acceptance and the record-copy run are separate. Server
+  conformance is Phase 3, in spec 24. Applied in FR-056 and SC-001.
+- C8: a step sees the raw arguments only in validation. Applied in FR-024.
+- C9: the job threshold is ADR-0018's, and a cache hit and a miss differ only in `cached`. Applied in FR-011,
+  FR-050 and SC-005.
+- S1: dispatch refuses an `admin` descriptor on surfaces `mcp` and `debug`. Applied in FR-064.
+- S2: a file is opened only inside the allowed roots. Applied in FR-065.
+- S3: each output takes its fields from an allowlist, and arguments are digested, never copied. Applied in
+  FR-043, FR-049 and FR-066.
+- S4: arguments are JSON in a defined domain, with one validated value through dispatch. Applied in FR-067.
+- S6: arguments have a size and depth budget, and a saved result is bound to its project and session. Applied in
+  FR-069.
+- S7: an inconsistent registry, schema or body refuses startup. Applied in FR-070.
+- S8: the audit has a byte budget and rotates. Applied in FR-071 and SC-011.
+
+Cross-spec ledger items applied in the same pass:
+
+- The arguments digest leaves out the idempotency key field (004-M2, 004-Q5). Applied in FR-049.
+- The platform's default state folder is named (003-M11). Applied in FR-045.
+- Policy contribution files are stamped as providers (001-M10). Applied in FR-049.
+- An input file outside the project is stamped by a named root and a path relative to it (009-M2). Applied in
+  FR-049 and FR-065.
+- The registry's lookup is per surface: `mcp` and `debug` leave out `admin`, and `cli` includes it (009-M7).
+  Applied in FR-064.
+- FR-037 and FR-038 cite the right spec 008 requirements (008-M6).
+- A value outside the JSON domain has a defined finding (008-M7). Applied in FR-067.
+- `payload` stays optional in the bundled output schemas (008-M8). Applied in FR-010.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Every tool declares one descriptor, and the host sees what it says (Priority: P1)
@@ -269,11 +310,17 @@ their calls, and compare the envelopes.
 - Arguments that aren't a JSON object, or that the protocol layer can't parse: the server still returns an
   envelope with a finding where the protocol allows a result, and never crashes.
 - A violation inside a large argument: every violation is reported, each with its pointer, and none is dropped.
-- A refused call: audit and provenance still act; the stamp names no provider.
+  Arguments over the budget of FR-069 are refused before validation.
+- A refused call: audit and provenance still act; the stamp names no provider and has no arguments digest.
 - A job: its start passes the inbound steps with the descriptor of the tool whose work it runs, and its final
-  result passes the outbound steps before `jobs.result` returns it.
-- A server that restarts mid-job: the audit holds the start entry, and spec 004 answers `interrupted`.
-- An admin operation offered over MCP by a misconfigured registration: the server refuses to start.
+  result passes the outbound steps once, through the result finaliser, before `jobs.result` returns it.
+- A server that restarts mid-job: the audit holds the start entry and no completion entry, and spec 004 answers
+  `interrupted`.
+- An admin operation offered over MCP by a misconfigured registration: the server refuses to start. A call that
+  names an admin tool over MCP anyway is refused at dispatch.
+- An input path that resolves through a link outside every allowed root: a finding, and no digest.
+- Arguments with a duplicate key or a NaN: the edge or validation refuses them with a named finding.
+- A result that the chain's own warnings would push over spec 008's bound: the cut leaves room for them.
 - A read tool that writes machine data such as a cache entry or a log: it stays `read`, because `read` means it
   changes nothing in the record, the sealed output or the flow state.
 - Two steps adding findings: the first actionable finding stays first.
@@ -334,15 +381,18 @@ their calls, and compare the envelopes.
   (Source: ADR-0017; RULE-08.)
 - **FR-010**: Every tool's result MUST be the result envelope. The descriptor MUST name only the payload
   contract that narrows the envelope's payload, and MUST NOT name another kind of output. The registered output
-  schema MUST be generated from the envelope with that payload. (Source: design plan §6a;
-  `docs/contract/envelope.md`.)
+  schema MUST be generated from the envelope with that payload, and MUST keep `payload` optional, because a
+  refused or failed result carries none. (Source: design plan §6a; `docs/contract/envelope.md`; ledger
+  008-M8.)
 - **FR-011**: The execution mode MUST be one of:
   - `sync`: the result comes back in the call and is never `pending`;
   - `sync-or-job`: the result comes back in the call, or as `pending` with a job handle when the work would
-    pass the long-call threshold of about 30 s;
+    pass the long-call threshold;
   - `job`: the result is always `pending` with a job handle.
 
-  (Source: ADR-0018; `docs/contract/envelope.md`; the catalogue's `envelope` field.)
+  The threshold is ADR-0018's, about 30 s. A `sync-or-job` tool decides before it starts the work, from its own
+  estimate of that work, whether to return `pending`. The chain doesn't time a call or turn it into a job.
+  (Source: ADR-0018; `docs/contract/envelope.md`; the catalogue's `envelope` field and its doc correction.)
 - **FR-012**: The idempotency key MUST name the input field that carries the key, or be absent. The field MUST
   exist in the tool's input contract. The replay and conflict rules of a key are spec 004's. (Source: spec 004,
   FR-019 to FR-028; edit-loop gain 5.)
@@ -401,15 +451,17 @@ their calls, and compare the envelopes.
   constitution V.)
 - **FR-022**: The chain MUST be the only path by which a tool runs: from an MCP host, from `benchhand debug
   call`, and from a read-only or admin command. No registration or call path MAY reach a tool's body outside
-  it. (Source: design plan §7; constitution I.)
+  it. FR-060 states how this is checked. (Source: design plan §7; constitution I.)
 - **FR-023**: A job's start MUST pass the inbound steps with the descriptor of the tool whose work the job runs,
   so that starting a seal, freeze or release as a job meets the same stage check. `jobs.start` MUST refuse the
   job kinds of a seal, a freeze or a release: only the tool of that class starts such a job, from its own body. A
-  job's final envelope MUST pass the outbound steps before it is returned as the job's result. (Source: ADR-0018;
-  spec 004, FR-046; lead, 2026-11-28.)
-- **FR-024**: A step MUST see the descriptor, the arguments, the call context (the project, the session, a call
-  id and the benchhand version) and, after the tool runs, the envelope. Every step after validation MUST see
-  only arguments that passed validation. (Source: owner, 2026-11-28.)
+  job's final envelope MUST pass the outbound steps before it is returned as the job's result, through the entry
+  point of FR-062. (Source: ADR-0018; spec 004, FR-046; lead, 2026-11-28.)
+- **FR-024**: A step MUST see the descriptor, the call context (the project, the session, a call id, the
+  benchhand version and the surface) and, after the tool runs, the envelope. Only the validation step MUST see
+  the raw arguments. Every later step and the tool body MUST see only the validated arguments. On a call that
+  validation refused, the later steps MUST see no arguments, only refusal data: the finding codes and the JSON
+  Pointers, never a value. (Source: owner, 2026-11-28; analyze C8.)
 - **FR-025**: No step's outcome MAY depend on the client declaring more than tool calls with text results.
   (Source: ADR-0018; ADR-0008.)
 - **FR-026**: A step MUST refuse by returning an envelope: status `error` with findings for bad input, or status
@@ -427,18 +479,20 @@ their calls, and compare the envelopes.
 
 **When a step fails**
 
-- **FR-031**: A step that fails unexpectedly MUST give an envelope with status `error` and a finding whose
-  stable code names the step. The server MUST NOT crash, and MUST NOT return a protocol error for it. Exit
-  code 2 MUST stay reserved for usage and infrastructure errors. (Source: RULE-08; constitution V.)
-- **FR-032**: A failure of the validation or the policy step MUST stop the call before the tool runs. A stage
-  check that can't reach its answer MUST refuse, never let the call through. (Source: constitution V, "unknown
-  never counts as pass".)
-- **FR-033**: A failure of the cache step MUST lead to running the tool, because a cache costs only
-  time. (Source: constitution VI.)
-- **FR-034**: A failure of the audit or the provenance step after the tool ran MUST keep the tool's status,
-  payload and findings, and MUST add a warning finding that names the step. A failure of the telemetry step
-  MUST NOT change the envelope. A write that succeeded MUST NOT be reported as failed because a later step
-  failed. (Source: ADR-0023 §5; constitution V.)
+- **FR-031**: A step that fails unexpectedly MUST NOT crash the server or return a protocol error. Its outcome
+  MUST follow the table of FR-061, and each finding's stable code MUST name the step. Exit code 2 MUST stay
+  reserved for usage and infrastructure errors. (Source: RULE-08; constitution V; analyze C2.)
+- **FR-032**: A failure of the validation or the policy step on the way in MUST stop the call before the tool
+  runs. A stage check that can't reach its answer MUST refuse, never let the call through. (Source: constitution
+  V, "unknown never counts as pass".)
+- **FR-033**: A failure of the cache step MUST lead to running the tool as a cache miss, with a warning that
+  names the step, because a cache costs only time. (Source: constitution VI; analyze C2.)
+- **FR-034**: A failure of the audit or the provenance step MUST keep the tool's status, payload and findings,
+  and MUST add a warning finding that names the step. A failure of the telemetry step MUST leave the envelope
+  unchanged, and MUST write a line that names the step to the chain log in the logs zone. A write that succeeded
+  MUST NOT be reported as failed because a later step of the chain failed. A tool result that its own contract
+  refuses (FR-037) is the tool's failure, not a later step's. (Source: ADR-0023 §5; constitution V; analyze
+  C2.)
 
 **The validation step**
 
@@ -450,13 +504,14 @@ their calls, and compare the envelopes.
   on the protocol library to validate arguments, and MUST report an argument violation as an envelope. (Source:
   design plan §6a, "never a silent coercion"; RULE-08.)
 - **FR-037**: The validation step MUST validate the tool's envelope against the envelope contract with the
-  tool's payload contract before it leaves, after spec 008's builder has cut a bounded result. An invalid result
-  MUST become status `error` with a finding that gives the pointer and the schema path, and MUST NOT carry the
-  invalid payload. (Source: design plan §6a, "the MCP server validates tool inputs and its own outputs"; spec
-  008, FR-039.)
+  tool's payload contract before it leaves, after spec 008's cut (FR-063). An invalid tool result MUST become
+  status `error` with a finding that gives the pointer and the schema path and says that the body ran, and MUST
+  NOT carry the invalid payload. A part the chain added that breaks the contract MUST be dropped with a warning
+  that names its step, and the tool's own status and payload MUST stay. (Source: design plan §6a, "the MCP
+  server validates tool inputs and its own outputs"; spec 008, FR-037 and FR-041; analyze C2; ledger 008-M6.)
 - **FR-038**: A finding about a tool argument MUST be able to name the argument without a project file. Spec
   008 owns the finding and envelope shapes, and this spec depends on it for that change. (Source: RULE-08;
-  `contracts/common/finding.tsp`, whose `path` is required.)
+  `contracts/common/finding.tsp`, whose `path` is required; spec 008, FR-043.)
 
 **The policy step**
 
@@ -473,23 +528,27 @@ their calls, and compare the envelopes.
 
 **The audit step**
 
-- **FR-043**: The audit step MUST write one entry for every call, calls that validation or policy refused, failed
-  calls and admin commands included. An
-  entry MUST hold the time, the call id, the tool name, its access and stage-gate class, the arguments digest,
-  the status, the reason of a refusal, the finding codes, the duration, the job id of a pending result and the
-  provenance stamp. (Source: owner, 2026-11-28, clarify; ADR-0003.)
+- **FR-043**: The audit step MUST write one entry for every call, calls that dispatch, validation or policy
+  refused, failed calls and admin commands included. An entry MUST hold the time, the call id, the tool name, its
+  access and stage-gate class, the arguments digest, the status, the reason code of a refusal, the finding codes,
+  the duration, the job id of a pending result and the provenance stamp. The reason code is the refusal's first
+  finding code. The free-text reason MUST NOT be written. A dispatch refusal (FR-064) has no access or class, and
+  names the tool only when the name matches the tool-name pattern. (Source: owner, 2026-11-28, clarify; ADR-0003;
+  analyze S3.)
 - **FR-044**: An entry MUST NOT hold argument values, file contents, secrets or home-directory paths outside the
   project. (Source: constitution X.)
 - **FR-045**: The audit MUST be disposable machine data, kept as log files in the logs zone of `.benchhand/`. A
-  call with no project MUST write its entry to `logs/audit/` under the user state directory: `BENCHHAND_STATE_DIR`
-  when set, or else the platform's user state folder.
-  It MUST NOT be the only copy of anything that matters: approvals, policy changes, seals and releases live in
-  decision records and sealed manifests. (Source: ADR-0023 §1, §5 and §6; constitution VI; lead, 2026-11-28.)
+  call with no project MUST write its entry to `logs/audit/` under the user state directory:
+  `BENCHHAND_STATE_DIR` when set, or else the platform's user state folder for `benchhand`. That folder is
+  `$XDG_STATE_HOME/benchhand` on Linux, with `$HOME/.local/state` when `XDG_STATE_HOME` is unset, and
+  `$HOME/Library/Application Support/benchhand` on macOS. Spec 003 uses the same folder. The audit MUST NOT be
+  the only copy of anything that matters: approvals, policy changes, seals and releases live in decision records
+  and sealed manifests. (Source: ADR-0023 §1, §5 and §6; constitution VI; lead, 2026-11-28; ledger 003-M11.)
 - **FR-046**: No step, tool, validation rule or gate MAY read the audit to decide anything. (Source: ADR-0023
   §5.)
 - **FR-047**: The audit MUST NOT grow without bound. Old audit files MUST be removed by an age limit that a
-  setting in `benchhand.toml` controls. Spec 009 owns that file. (Source: assumption, following spec 004, FR-009;
-  lead, 2026-11-28.)
+  setting in `benchhand.toml` controls, and the byte budget of FR-071 MUST hold. Spec 009 owns that file.
+  (Source: assumption, following spec 004, FR-009; lead, 2026-11-28; analyze S8.)
 
 **The provenance step**
 
@@ -499,19 +558,26 @@ their calls, and compare the envelopes.
   2026-11-28, clarify; constitution V.)
 - **FR-049**: A stamp MUST hold:
   - the tool name, the benchhand version and the versions of the tool's input and payload contracts;
-  - the arguments digest: the sha256 of the arguments in RFC 8785 canonical JSON;
-  - the sha256 of each input file the tool reports it read, by project-relative path;
-  - each provider the call used, with its name, its version and its code digest when the provider reports one;
+  - the arguments digest: the sha256 of the validated arguments in RFC 8785 canonical JSON, leaving out the
+    descriptor's idempotency key field, so that a retry under the same key gives the same digest. A call that
+    validation refused has no arguments digest;
+  - the sha256 of each input file the tool reports it read, by project-relative path, or for a file outside the
+    project by its named root and a path relative to that root (FR-065);
+  - each provider the call used, with its name, its version and its code digest when the provider reports one.
+    A policy provider whose contribution file the flow engine applied counts as a provider, not as an input
+    file;
   - whether a result came from the cache.
 
-  (Source: owner, 2026-11-28; design plan §5, the JCS rule; edit-loop gain 1.)
+  (Source: owner, 2026-11-28; design plan §5, the JCS rule; edit-loop gain 1; ledgers 004-Q5 and 001-M10,
+  analyze S3.)
 - **FR-050**: A stamp MUST be deterministic: two calls with the same arguments, the same input bytes and the
-  same provider code MUST give equal stamps. Time and call id go in the audit entry, not in the stamp. (Source:
-  provider protocol, "Reproducible".)
+  same provider code MUST give equal stamps. A cache hit and a miss of the same call MUST give stamps that
+  differ only in `cached`. Time and call id go in the audit entry, not in the stamp. (Source: provider
+  protocol, "Reproducible"; analyze C9.)
 - **FR-051**: A tool MUST report each input file it read and each provider it called through the step
-  interface. The provenance step MUST NOT guess inputs from paths. For a `seal`, `freeze` or `release` tool, the
-  input digests MUST hash the bytes, never a fingerprint memo. (Source: ADR-0023 §5, the fingerprint memo and
-  IR-191.)
+  interface. The provenance step MUST NOT guess inputs from paths, and MUST hash a file only inside the roots of
+  FR-065. For a `seal`, `freeze` or `release` tool, the input digests MUST hash the bytes, never a fingerprint
+  memo. (Source: ADR-0023 §5, the fingerprint memo and IR-191; analyze S2.)
 - **FR-052**: The stamp's shape MUST have one source in `contracts/`. Spec 008 MUST place it in the envelope.
   (Source: ADR-0017; owner, 2026-11-28, "the chain produces the envelope but doesn't define it".)
 
@@ -530,9 +596,15 @@ their calls, and compare the envelopes.
 - **FR-055**: The descriptor, the chain, the validation, audit and provenance steps, and the policy slot MUST
   land in Phase 2, and run without the MCP server. The MCP server hosts the chain in Phase 3. (Source: owner,
   2026-11-28, settling `no-phase` for the chain.)
-- **FR-056**: A conformance test MUST run every registered tool through the chain and show that each step acted
-  on each call. It MUST also show that a server start with a tool lacking a descriptor is refused. (Source:
-  constitution IX.)
+- **FR-056**: Conformance MUST come in three parts:
+  - in Phase 2, a wiring test that runs synthetic tools through the chain with recording steps and shows that
+    each step acted on each call, and that loading a body without a descriptor is refused;
+  - in Phase 2, a final-chain acceptance test that runs the same tools through the real steps;
+  - in Phase 2, a run outside the test suite, against a copy of a real record, for the phase review.
+
+  In Phase 3, spec 24's acceptance MUST run every registered tool through the server, and MUST show that a
+  server start with a tool lacking a descriptor is refused. (Source: constitution IX; AGENTS.md, the review gate;
+  analyze C5.)
 - **FR-057**: A spec that owns a tool MUST describe it as a descriptor, and MUST NOT specify its own validation,
   policy check, audit, provenance, caching or telemetry. (Source: owner, 2026-11-28.)
 
@@ -547,6 +619,113 @@ their calls, and compare the envelopes.
   that FR-017 and FR-058 give them, and `just capabilities` MUST pass. (Source: owner, 2026-11-28; FR-015 and
   FR-016.)
 
+**Added at analyze: enforcement and failure outcomes**
+
+- **FR-060**: FR-022 MUST be checked, not only stated:
+  - an import rule in `just check` MUST fail when an edge module (the MCP server, the command line or `debug
+    call`) imports a tool body directly, rather than through the registry and the chain;
+  - the registry MUST hand a body only to the chain;
+  - each entry surface MUST have a conformance check that calls a tool through it and finds the chain's audit
+    entry and stamp: the chain's own entry point in Phase 2, then MCP (spec 24), `debug call` and the command
+    line (spec 009) in Phase 3.
+
+  `record migrate` stays outside the chain until spec 46 declares its descriptor (spec 009, FR-018), and the
+  import rule lists it as its only exception, which spec 46 removes. (Source: constitution I; analyze C1; lead
+  coverage gap.)
+- **FR-061**: A step failure MUST have this outcome, by step and pass:
+
+  | Step | Pass | Body | Envelope |
+  | --- | --- | --- | --- |
+  | validation | inbound | doesn't run | status `error`, `chain.validation.failed` |
+  | validation | outbound, the check itself fails | already ran | status kept, payload withheld, error finding `chain.validation.failed` that says the body ran |
+  | policy | inbound | doesn't run | status `error`, `chain.policy.failed` |
+  | audit | inbound or commit | runs | outcome kept, warning `chain.audit.not_written` |
+  | provenance | inbound or outbound | runs | outcome kept, no stamp, warning `chain.provenance.not_stamped` |
+  | cache | inbound or outbound | runs, as a miss | outcome kept, warning `chain.cache.failed` |
+  | telemetry | any | runs | unchanged; a `chain.telemetry.failed` line in the chain log |
+
+  On a refused call, a warning goes after the refusal's findings, and the status stays `refused` or `error`.
+  (Source: constitution V; analyze C2.)
+
+**Added at analyze: jobs and bounded results**
+
+- **FR-062**: The chain MUST expose one entry point that finalises a job's result, which spec 004's job service
+  calls when a job ends. It MUST run the outbound steps and commit once per job, with the descriptor of the tool
+  that started the job, and MUST refuse a second call for the same job. Each moment of a job MUST be defined:
+  - **start**: the starting call's `pending` envelope carries that tool's stamp and has its own audit entry;
+  - **completion**: the finalised envelope is validated against that tool's output schema, carries that tool's
+    stamp, and writes one audit entry with the job id;
+  - **lookup**: `jobs.result` is its own call through the chain, with its own descriptor, stamp and audit entry
+    for each lookup. Its payload nests the finalised envelope unchanged (spec 004, lead decision 004-Q4);
+  - **restart**: a job that a restart interrupted has no finalised envelope. No completion entry is written for
+    it, and `jobs.result` answers as spec 004 says.
+
+  (Source: ADR-0018; spec 004; analyze C3; ledger 004-M3.)
+- **FR-063**: On the MCP surface, the chain MUST call spec 008's cut after the outbound provenance step and
+  before the outbound validation, with a budget that leaves room for the largest warning the commit can add, so
+  that the envelope sent stays under spec 008's bound. A cut result MUST validate, keep its status and the
+  verdict of the whole result, and carry a usable retrieve handle. When the parts spec 008 keeps whole don't fit,
+  the chain MUST keep the status, the verdict and the handle, drop the payload, and replace the other findings
+  with one `chain.result.over_bound` finding that counts what it left out. That finding is an error when a
+  left-out finding is one. The command line prints the whole result (spec 008, owner 008-Q3). (Source: spec 008,
+  FR-037 to FR-041; lead decision 008-Q2; analyze C4.)
+
+**Added at analyze: security of the call path**
+
+- **FR-064**: Before validation, the chain MUST look up the tool for the call's surface and refuse what that
+  surface may not dispatch. Surfaces `mcp` and `debug` leave out `admin` descriptors, and `cli` includes them
+  (spec 009, FR-046). The chain MUST refuse:
+  - an unknown tool name, with status `error` and `chain.dispatch.unknown_tool`;
+  - an `admin` descriptor on surface `mcp` or `debug`, with status `error` and `chain.dispatch.admin_refused`,
+    whose action names the command to run. A request that a provider forwards never has surface `cli`.
+
+  The edge code sets the surface in the call context. A client never sets it. A process that runs as the user
+  can still run the command line itself, so this guides the agent and proves no human presence (ADR-0003).
+  (Source: constitution I; ADR-0003; analyze S1; ledger 009-M7.)
+- **FR-065**: A file that a tool or a provider report names MUST be opened only after its path resolves, links
+  followed, inside an allowed root, and only when it is a regular file. The allowed roots are the project folder
+  for a call with a project, and the named roots `user-config`, `package` and `provider`, whose folders the edge
+  sets in the call context. A file under a named root is stamped by that root's name and a path relative to it.
+  A path outside every root, a link out of them, or a file that isn't regular MUST give a finding
+  `chain.provenance.input_outside_roots` that names the path as given, and MUST NOT produce a digest or an
+  outside path. (Source: analyze S2; ledger 009-M2; CWE-22; CWE-59.)
+- **FR-066**: Each output MUST take its fields from its own allowlist, and copy no other value:
+  - the audit entry: the fields of FR-043, codes and digests only, and no free text;
+  - the stamp: the fields of FR-049, with provider fields from the provider host's report and no provider
+    text;
+  - telemetry: the tool name, access, class, status, finding codes, duration and `cached`, and no paths or
+    digests.
+
+  Arguments MUST be digested, never copied. No tool input contract MAY carry a credential, because credentials
+  reach providers from the environment. An acceptance case MUST seed a secret in an argument, a refusal message
+  and a provider report, and find it in none of the three outputs. (Source: constitution X; analyze S3; CWE-532.)
+- **FR-067**: The chain MUST accept arguments only as a JSON object in the I-JSON domain (RFC 7493): no
+  duplicate keys, no NaN or infinity, integers within ±2^53, and valid Unicode strings. The edge parses them once.
+  The value validation checks MUST be the value the policy step and the body get, with no second parse. A value
+  outside the domain MUST give `chain.validation.argument_not_json`, with the pointer of the value and the input
+  contract's `$id` as its schema path. (Source: analyze S4; ledger 008-M7; RFC 8785.)
+- **FR-068**: The audit MUST be stated, in the docs and the phase doc, as best-effort local history that isn't
+  tamper-evident. Its folder MUST be private to the user (mode 0700, files 0600 on POSIX). Each entry MUST be
+  one line of JSON written by the generated model, with control characters escaped. An append that fails or
+  writes part of a line MUST add `chain.audit.not_written`. Retention and deletion are deliberate gaps. (Source:
+  owner, 2026-11-28, analyze S5; ADR-0003.)
+- **FR-069**: The chain MUST refuse arguments over 1 MiB or nested deeper than 64 levels, before validation,
+  with `chain.validation.arguments_too_large`. Spec 24 MUST set the request and concurrency budgets, and spec 008
+  the saved-result budgets. The chain MUST pass `result.retrieve` the call's project and session, so that spec
+  008 refuses a handle from another project or session. (Source: analyze S6; CWE-400; CWE-770.)
+- **FR-070**: Loading the registry MUST refuse to start the chain when:
+  - `registry.json` fails its contract;
+  - a bundled schema is missing, lies outside the installed package, or holds a `$ref` that isn't local;
+  - a bundled schema's `$id` or version differs from its registry entry;
+  - a body is bound to no entry, or an entry has no body.
+
+  A smoke test MUST install the built packages into a clean environment and load the registry there. (Source:
+  analyze S7; CWE-345.)
+- **FR-071**: The audit MUST hold a byte budget, 64 MiB by default, with files rotated at 8 MiB or at the UTC
+  day, whichever comes first. The oldest files MUST be removed at chain start and at each rotation. When the
+  budget can't be met, the step MUST stop writing and add `chain.audit.not_written`, and the tool's outcome MUST
+  stay. (Source: analyze S8; CWE-400.)
+
 ### Key Entities
 
 - **Tool descriptor**: what a tool declares once: name, title, description, access, stage-gate class, input
@@ -558,7 +737,10 @@ their calls, and compare the envelopes.
 - **Middleware chain**: the fixed sequence of six steps that every call passes through.
 - **Step**: one link of the chain. It sees the descriptor, the arguments, the call context and the envelope, and
   it can refuse, add findings, or add the parts the envelope defines for the chain.
-- **Call context**: the project, the session, the call id and the benchhand version of one call.
+- **Call context**: the project, the session, the call id, the benchhand version and the surface of one call.
+  The edge sets the surface, never the client.
+- **Result finaliser**: the chain's one entry point for a job's final envelope, which the job service calls once
+  per job.
 - **Provenance stamp**: the deterministic statement of what produced a result: the tool and its contract
   versions, the arguments digest, the input-file digests and the providers.
 - **Audit entry**: the disposable log line for one call: its time, tool, outcome, finding codes, duration and
@@ -570,8 +752,8 @@ their calls, and compare the envelopes.
 
 ### Measurable Outcomes
 
-- **SC-001**: Every registered tool has exactly one descriptor, and a server start with one tool lacking a
-  descriptor is refused in 100% of test runs.
+- **SC-001**: Loading the registry with a body that lacks a descriptor is refused in 100% of Phase 2 test runs.
+  In Phase 3, spec 24 shows the same for a server start.
 - **SC-002**: Across the conformance run, one malformed call per registered tool, generated from its input
   contract's invalid variants, gives an envelope with status `error` and at least one named finding, with 0
   crashes and 0 protocol errors.
@@ -580,14 +762,22 @@ their calls, and compare the envelopes.
 - **SC-004**: Across every stage of the shipped flow, 0 building or checking calls are refused for the stage, and
   100% of out-of-stage seal, freeze and release calls are refused with a reason and a next action, whether
   called directly or started as a job.
-- **SC-005**: 100% of envelopes in the conformance run carry a provenance stamp, and every pair of identical
-  calls on unchanged inputs carries equal stamps.
+- **SC-005**: 100% of envelopes in the conformance run carry a provenance stamp. Every pair of identical calls on
+  unchanged inputs carries equal stamps, and a cache hit and a miss of one call differ only in `cached`.
 - **SC-006**: With the audit deleted before a gate sequence, every gate, decision and seal of that sequence
   comes out the same as with the audit present.
-- **SC-007**: Each of the six steps, made to fail in a test, gives an envelope that names it. An audit or
-  provenance failure after a successful write keeps status `ok` in 100% of cases.
+- **SC-007**: Each of the six steps, made to fail in each pass, gives the outcome of FR-061 in 100% of cases.
+  Each failure but telemetry's is named in the envelope, and telemetry's is named in the chain log. An audit or
+  provenance failure after a successful write keeps status `ok`.
 - **SC-008**: A tool author adds a new tool by declaring its descriptor and writing its body, with no line of
   validation, stage check, audit or provenance code of their own.
+- **SC-009**: A secret seeded in an argument, a refusal message and a provider report appears in 0 audit lines,
+  0 stamps and 0 telemetry records.
+- **SC-010**: 0 files outside the allowed roots are hashed or named in a stamp, including through links.
+- **SC-011**: In a long-lived run that writes more than the audit byte budget, the audit folder stays under it,
+  and 100% of tool outcomes are unchanged.
+- **SC-012**: In the cut-seam test, 100% of oversized results validate, fit under spec 008's bound after the
+  chain's additions, keep the whole result's verdict and return the rest through `result.retrieve`.
 
 ## Assumptions
 
@@ -608,6 +798,10 @@ their calls, and compare the envelopes.
   envelope's artifacts and by the sealed manifest that holds it.
 - **The arguments digest.** RFC 8785 is the canonical JSON that the design plan already makes normative for the
   CEL profile manifest, so the stamp uses the same.
+- **The budgets.** The 1 MiB and 64-level argument budget and the 64 MiB audit budget are estimates. The phase
+  review checks them against the record-copy run.
+- **No human-only guarantee.** The admin refusal of FR-064 guides the agent. An agent that can run commands as
+  the user can run the command line too, and only an OS or harness control could stop that (ADR-0003).
 
 Other specs own these, and this spec depends on them:
 
@@ -621,13 +815,16 @@ Other specs own these, and this spec depends on them:
 - **Spec 009, CLI, setup and doctor**: `benchhand setup` as an admin command (FR-007), and `benchhand.toml`, which
   holds the audit's age limit (FR-047).
 - **Spec 004, jobs**: the job tools, the idempotency rules a descriptor's key refers to, the job result the
-  outbound steps act on, and the refusal of seal, freeze and release kinds in `jobs.start` (FR-023).
+  outbound steps act on, the refusal of seal, freeze and release kinds in `jobs.start` (FR-023), and the call to
+  the result finaliser from its job lifecycle (FR-062).
 - **Spec 003, project storage**: the `.benchhand/` zones and their ignores, where the audit logs live.
 - **Spec 010, provider runtime**: the provider's code digest in its `initialize` result, which the stamp names
   when present, and the provider diagnostic subcommands (FR-007).
 - **Spec 24, MCP server** (not yet written): the transport, the registration of the tools from their
-  descriptors, hosting the chain, `debug call`, and the OpenTelemetry boundary of the telemetry slot. Spec 24
-  or the GROUND spec names the `project.*` tool that creates a new project's record (FR-017).
+  descriptors, hosting the chain, `debug call`, and the OpenTelemetry boundary of the telemetry slot. It parses
+  arguments in the domain of FR-067, sets the request budgets of FR-069, and runs the server conformance of
+  FR-056 and FR-060. Spec 24 or the GROUND spec names the `project.*` tool that creates a new project's record
+  (FR-017).
 - **The fact cache** (Phase 4, `docs/design/edit-loop-performance.md`, gain 1): what fills the cache slot.
 - **Spec 003, project storage**: the behaviour of `version.seal`, its staging and the sealed manifests
   (FR-017).

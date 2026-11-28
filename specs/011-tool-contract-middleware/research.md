@@ -58,8 +58,12 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
   - for each tool, a bundled input schema and a bundled output schema, with every `$ref` inlined into local
     `$defs`, so that a host can read them without fetching anything.
 
-  The output schema is the envelope with `payload` narrowed to the payload contract. The new directory joins
-  the drift check and the ruff excludes, as the other generated directories do (`pyproject.toml:32`).
+  The output schema is the envelope with `payload` narrowed to the payload contract, and `payload` stays optional,
+  because a refused or failed result carries none (FR-010, ledger 008-M8). The new directory joins the drift check
+  and the ruff excludes, as the other generated directories do (`pyproject.toml:32`).
+- **Two tasks** (analyze C7): registry generation and schema bundling are separate. The bundler resolves every
+  `$ref` locally, checks that the result holds no remote reference, and is tested against accepted and refused
+  instances of each tool.
 - **Rationale**: ADR-0017 lists MCP tool schemas as generated from the published JSON Schema. Hosts register
   `inputSchema` and `outputSchema` as given, and remote `$ref`s don't resolve in them (assumption).
 - **Alternatives**: building the schemas at server start. That was rejected because the drift check couldn't see
@@ -68,8 +72,14 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
 ## R4. Validation without coercion
 
 - **Decision**:
-  - The validation step calls `benchhand_contracts.validation.violations(schema_id, arguments)` on the raw JSON
-    object before anything else reads it.
+  - The edge parses the request once, refusing duplicate keys and constants such as `NaN` (`json.loads` with
+    `object_pairs_hook` and `parse_constant`). The chain receives that one value.
+  - Dispatch refuses arguments over 1 MiB or 64 levels deep (FR-069).
+  - The validation step first checks the I-JSON domain (RFC 7493): integers within ±2^53 and valid Unicode
+    strings. A value outside it gives `chain.validation.argument_not_json`, with the pointer and the input
+    contract's `$id` as its schema path (FR-067, ledger 008-M7).
+  - The validation step then calls `benchhand_contracts.validation.violations(schema_id, arguments)` on that
+    value before anything else reads it.
   - Each `ContractViolation` becomes one finding with `pointer` and `schema_path`.
   - The tool body gets the validated arguments as the generated pydantic model, built with `strict=True`.
   - The outbound pass validates the whole envelope against the tool's bundled output schema.
@@ -83,10 +93,13 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
 
 ## R5. The arguments digest
 
-- **Decision**: the digest is the sha256 of the arguments serialised as RFC 8785 (JCS) canonical JSON. It uses the
-  `rfc8785` package from PyPI, which is pure Python and Apache-2.0 licensed. That is a fact from memory,
-  untested here, and the implementation task checks the licence and pins the package. A test checks the
-  RFC 8785 test vectors.
+- **Decision**: the digest is the sha256 of the validated arguments, less the descriptor's idempotency key field,
+  serialised as RFC 8785 (JCS) canonical JSON (FR-049, ledger 004-Q5). `digest.py` lands in B1, so that specs 003
+  and 004 reuse it without waiting on spec 008 (ledger 004-M4, 003-M10). Spec 007's `canonical_sha` in
+  `record/evidence/digest.py` is sorted-key JSON, not JCS, and that is spec 007's item.
+- **Package**: the `rfc8785` package from PyPI, which is pure Python and Apache-2.0 licensed. That is a fact
+  from memory, untested here, and the implementation task checks the licence and pins the package. A test checks
+  the RFC 8785 test vectors.
 - **Rationale**: the design plan already makes JCS normative for the CEL profile manifest
   (`docs/design-plan.md:165`, `:554`), and spec 002 needs the same function. One helper,
   `benchhand_core.middleware.digest`, serves both.
@@ -102,8 +115,10 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
     - `inbound(call)` returns `None` to continue, or an envelope to refuse;
     - `outbound(call)` adds to the envelope through the call object;
     - `commit(call)` records the final result, as described below.
-  - `call` is one `CallState` object. It holds the descriptor, the validated arguments, the `CallContext`, the
-    `ToolReport` of input files and providers, and, after the tool, the envelope.
+  - `call` is one `CallState` object. It holds the descriptor, the `CallContext`, the `ToolReport` of input files
+    and providers, and, after the tool, the envelope. It keeps three argument fields apart (analyze C8):
+    `raw_arguments`, which only validation reads; `arguments`, the validated model, set only when validation
+    passed; and `refusal`, the codes and pointers of a refused validation, with no values (FR-024).
   - The chain holds the six steps as a fixed tuple. Only the three slots can be filled: the policy step's stage
     check, the cache and the telemetry. They are filled through one `ChainSlots` value, and nothing can reorder
     them (FR-030).
@@ -120,17 +135,23 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
   If the audit write fails, the chain adds the `chain.audit.not_written` warning, built from the generated
   `Finding` model, and validates the envelope once more. The order of FR-021 holds for `inbound` and
   `outbound`, and `commit` only records what that order produced. Spec review checks this reading.
-- **Failure isolation**: the chain wraps each step call. An exception becomes a finding with code
-  `chain.<step>.failed`, and the chain then applies the rule for that step: FR-031 for any step, FR-032 for
-  validation and policy, FR-033 for the cache and FR-034 for audit, provenance and telemetry. No traceback
+- **Failure isolation**: the chain wraps each step call. An exception gives the outcome in FR-061's table, by
+  step and pass. Validation and policy on the way in give status `error` with `chain.<step>.failed`. An outbound
+  validation failure keeps the status and withholds the payload, because the body ran. Audit, provenance and
+  cache add a warning and keep the outcome. Telemetry changes nothing and writes a line to the chain log. A
+  warning on a refused call goes after the refusal's findings (analyze C2). No traceback
   reaches the envelope. The prototype case `reference/skills/cad-model/tests/test_cad_model.py:2859` ("refuses
   the part with a named finding and no traceback") is ported as the step-failure test.
 
 ## R7. Finding codes and finding order
 
 - **Decision**: the chain's stable codes are:
-  - `chain.validation.argument_invalid`;
+  - `chain.dispatch.unknown_tool` and `chain.dispatch.admin_refused` (FR-064);
+  - `chain.validation.argument_invalid`, `chain.validation.argument_not_json` and
+    `chain.validation.arguments_too_large`;
   - `chain.validation.result_invalid`;
+  - `chain.result.over_bound` (FR-063);
+  - `chain.provenance.input_outside_roots` (FR-065);
   - `chain.policy.stage_unknown`;
   - `chain.audit.not_written`;
   - `chain.provenance.not_stamped`;
@@ -162,22 +183,41 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
 
 - **Decision**:
   - The audit is JSON Lines, one file per UTC day, under `.benchhand/logs/audit/`, with one `AuditEntry` per call.
-  - Each entry is written with one `write()` on a file opened with `O_APPEND`, then flushed.
+  - Each entry is the generated `AuditEntry` model's JSON, one line with control characters escaped, written with
+    one `write()` on a file opened with `O_APPEND`, then flushed. A failed or partial write adds
+    `chain.audit.not_written` (FR-068).
+  - The folder is created mode 0700 and each file 0600 on POSIX.
   - At chain start, files older than the retention setting are removed. The default is 30 days, the same
     estimate as spec 004's journal (spec 004, A-4).
+  - A byte budget holds the folder under 64 MiB, with a file rotated at 8 MiB or the UTC day. The oldest files go
+    first, at chain start and at each rotation. When the budget can't be met, the step stops writing and adds
+    `chain.audit.not_written` (FR-071, analyze S8).
+  - The entry's fields come from an allowlist: codes and digests, and a `reason_code` in place of the free-text
+    reason (FR-066, analyze S3).
+- **What the audit is** (owner, 2026-11-28, analyze S5): best-effort local history that isn't tamper-evident.
+  The phase doc and `docs/contract/tool-descriptor.md` say so. Retention and deletion are deliberate gaps.
   - Nothing reads the audit except people and `tail` (FR-046).
 - **Rationale**: ADR-0023 §6 keeps logs as files that stream. Spec 003, FR-044 puts the audit under
   `.benchhand/logs/`. Several servers can share a project, one per harness session, and one append per line
   keeps lines whole on a local file system (assumption; a sync folder or a network mount may not keep them
   whole).
 - **No project** (lead, 2026-11-28): a call with no project writes to `logs/audit/` under the user state
-  directory, `BENCHHAND_STATE_DIR` when set or else the platform's user state folder (spec FR-045).
+  directory, `BENCHHAND_STATE_DIR` when set or else the platform's user state folder (spec FR-045). The default
+  is `platformdirs.user_state_path("benchhand")`: on Linux `$XDG_STATE_HOME/benchhand` or
+  `~/.local/state/benchhand`, and on macOS `~/Library/Application Support/benchhand` (ledger 003-M11, shared with
+  spec 003). `platformdirs` is in `uv.lock` only as a dependency of the dev tool `black`, so the audit task adds
+  it to core and checks its licence, as with `rfc8785`.
 
 ## R10. The provenance stamp
 
 - **Decision**:
   - A tool reports what it used through `CallState.report`: `input_file(path)` hashes the file's bytes with a
-    streamed sha256, and `provider(name, version, code_digest)` records a provider.
+    streamed sha256, after the containment check of R18, and `provider(name, version, code_digest)` records a
+    provider.
+  - A policy contribution file that the flow engine applied is a provider, by its provider name and version, and
+    never an input (ledger 001-M10).
+  - The stamp's fields come from an allowlist. Provider fields come from the provider host's report, and no
+    provider text enters the stamp (FR-066).
   - The stamp lists the inputs sorted by path and the providers sorted by name. It holds no time and no call id.
   - In Phase 2 every input is hashed from its bytes. No fingerprint memo exists yet, and a seal, freeze or release
     must hash bytes anyway (FR-051, ADR-0023 §5).
@@ -194,11 +234,15 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
 - **Decision**:
   - A tool with execution mode `sync-or-job` or `job` starts its job from its own body. That body runs inside the
     chain, after the inbound steps have passed with the tool's own descriptor (FR-023).
-  - When the job ends, the chain runs the outbound steps on the job's final envelope once, with that same
-    descriptor, and the job service keeps the result.
-  - `jobs.result` is its own call: it passes the chain with its own descriptor, and returns the kept envelope with
-    the stamp of the work that made it.
+  - When the job ends, spec 004's job service calls `ResultFinaliser.finalise(job_id, tool_name, envelope)`
+    (FR-062, ledger 004-M3). It runs the outbound steps and commit once, with the starting tool's descriptor:
+    the envelope is validated against that tool's output schema, stamped, and audited with the job id. A second
+    call for the same job is refused. The job service keeps the result.
+  - `jobs.result` is its own call: it passes the chain with its own descriptor, stamp and audit entry, and its
+    payload nests the finalised envelope unchanged.
   - A pending result gets its own audit entry and stamp (FR-048).
+  - A job that a restart interrupted was never finalised, so no completion entry exists, and spec 004 answers
+    `interrupted`.
 - **Rationale**: spec 010, FR-047 states the same: "The job's start MUST pass the spec 011 chain with the
   descriptor of the tool that runs it".
 - **Direct `jobs.start`** (lead, 2026-11-28): `jobs.start` refuses seal, freeze and release kinds, so only the
@@ -249,3 +293,51 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
   from its configuration, and defaults to 30.
 - **Home**: spec 009 owns `benchhand.toml` (lead, 2026-11-28) and composes `AuditSettings` into it. Until it
   does, the chain uses the default. The plan lists this as cross-spec mismatch M9.
+
+## R17. The call site of spec 008's cut
+
+- **Decision** (lead, 2026-11-28, ledger 008-Q2): on the MCP surface, `bounding.py` calls spec 008's `bound()`
+  after the outbound provenance step and before the outbound validation (FR-063). The budget it passes is spec
+  008's bound less the largest warning the commit can add, `chain.audit.not_written`. When the parts spec 008
+  keeps whole don't fit, the chain keeps the status, the verdict and the handle, drops the payload, and replaces
+  the other findings with one `chain.result.over_bound` count, an error when a left-out finding is one. Until spec
+  008's B6 lands, `bounding.py` is an identity and the seam test is marked to wait for it.
+- **One seam test** (`test_cut_seam.py`) covers the four properties: the cut result validates against the tool's
+  output schema, fits the bound after the commit's warning, keeps the whole result's verdict, and returns the rest
+  through `result.retrieve`.
+- **Rationale**: validating before the cut would check an envelope that is never sent, and cutting after
+  validation would send an unchecked envelope (analyze C4).
+
+## R18. Containment of reported files
+
+- **Decision** (analyze S2): `containment.py` resolves a reported path at open time with `os.path.realpath`,
+  opens the resolved path with `O_NOFOLLOW`, and checks with `fstat` that the opened file is regular and that its
+  resolved path lies under an allowed root. The allowed roots are the project folder and the named roots
+  `user-config`, `package` and `provider`, whose folders the edge sets in `CallContext`. A file under a named root
+  is stamped as `{root, path}` with the path relative to that root, so no absolute or home path enters the stamp.
+  `env.doctor`, `env.setup` and `rules.compile` read such files (ledger 009-M2). A failure gives
+  `chain.provenance.input_outside_roots`, naming the path as the tool gave it, and no digest.
+- **Other outside files**: a file outside every root enters the record as a user-supplied source in `design/`
+  (ADR-0023) before a tool reads it.
+- **Rationale**: checking the path string alone misses links and a race between check and open (CWE-22, CWE-59,
+  CWE-367). Opening first and checking the descriptor removes the race.
+
+## R19. Startup integrity
+
+- **Decision** (analyze S7): the runtime registry refuses to load when `registry.json` fails its contract, a
+  bundled schema is missing or lies outside the installed `benchhand_contracts` package, a bundled schema holds a
+  non-local `$ref`, a schema's `$id` or version differs from its entry, or a body and an entry don't pair up
+  (FR-070). `tests/test_installed_registry.py` builds the wheels, installs them in a clean virtual environment
+  and loads the registry there.
+- **Rationale**: the drift check protects the source tree, not what a user installs (CWE-345).
+
+## R20. The call-path rule
+
+- **Decision** (analyze C1): `tests/test_call_path_imports.py` walks the import graph of the edge packages with
+  `ast` and fails when one imports a module that defines a tool body, other than through
+  `benchhand_core.middleware`. The test lists `record migrate` as its one exception, which spec 46 removes. It adds
+  no dependency. Each entry surface has a check that calls a synthetic tool through it and finds the audit entry
+  and the stamp: the chain's entry point in Phase 2, and in Phase 3 MCP (spec 24), `debug call` and the command
+  line (spec 009).
+- **Alternatives**: `import-linter`. It states layer contracts well, but needs a new dev dependency and a
+  licence check for a single rule.

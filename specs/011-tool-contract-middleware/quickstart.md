@@ -73,17 +73,22 @@ Expected:
 ## 4. Every call passes all six steps, in order (B2; US3; FR-020 to FR-030; SC-001)
 
 ```sh
-uv run pytest packages/benchhand-core/tests/api/test_chain_conformance.py
+uv run pytest packages/benchhand-core/tests/api/test_chain_wiring.py
 ```
 
-Expected: for every registry tool and every synthetic test tool:
+Expected: for every synthetic test tool:
 
 - a recording step shows validation, policy, audit, provenance, cache and telemetry acting inbound in that order,
   outbound in reverse, then commit;
 - a refused call shows the later inbound steps and the body not running, while audit, provenance and telemetry
   still act.
 
-The test also reports the chain's overhead per call, the plan's under-5-ms goal.
+After B5, the final-chain acceptance test runs the same tools through the real steps and reports the chain's
+overhead per call, the plan's under-5-ms goal:
+
+```sh
+uv run pytest packages/benchhand-core/tests/api/test_chain_acceptance.py
+```
 
 ## 5. Bad input gives a named finding (B3; US2; FR-035 to FR-037; SC-002)
 
@@ -147,24 +152,26 @@ Expected:
 - with the default `StageCheckUnavailable`, every `seal`, `freeze` and `release` call is refused with
   `chain.policy.stage_unknown`.
 
-## 9. A failing step is named and never crashes (B2 and B3; FR-031 to FR-034; SC-007)
+## 9. A failing step is named and never crashes (B2 and B3; FR-031 to FR-034, FR-061; SC-007)
 
 ```sh
 uv run pytest packages/benchhand-core/tests/middleware/test_chain_failures.py
 ```
 
-Expected, when each of the six steps is made to raise in turn:
+Expected, when each of the six steps is made to raise in each pass, one case per row of FR-061's table:
 
-- each failure gives an envelope with the code `chain.<step>.failed`, and no traceback reaches it;
-- a validation or policy failure stops the body;
-- a cache failure runs the body;
+- no traceback reaches the envelope, and each finding's code names the step;
+- an inbound validation or policy failure stops the body with status `error`;
+- an outbound validation failure keeps the status, withholds the payload and says the body ran;
+- a cache failure runs the body as a miss, with a warning;
 - an audit or provenance failure after a successful write keeps `ok` and the payload, and adds a warning;
-- a telemetry failure leaves the envelope unchanged.
+- a telemetry failure leaves the envelope unchanged and writes a line to the chain log;
+- on a refused call, a warning goes after the refusal's findings.
 
 ## 10. The empty slots change nothing (B5; US7; FR-053, FR-054)
 
 ```sh
-uv run pytest packages/benchhand-core/tests/api/test_chain_conformance.py -k slots
+uv run pytest packages/benchhand-core/tests/api/test_chain_wiring.py -k slots
 ```
 
 Expected:
@@ -175,20 +182,56 @@ Expected:
 ## 11. The Phase 2 review gate: a copy of a real record
 
 The design plan requires running the built code against a copy of a real project record (`docs/design-plan.md`,
-Steps). The conformance API test takes an optional `--record-copy DIR` option, planned in its `conftest.py`. With
-the option, a synthetic read tool and a synthetic write tool run through the chain on that copy, and the test
-writes their envelopes and audit lines to the test's temporary folder.
+Steps). The run is a built-service invocation outside the test suite: the dev tool `tools/chain_run/` builds the
+chain from the installed packages, runs a synthetic read tool and a synthetic write tool through it on that copy,
+and writes their envelopes and audit lines to a temporary folder.
 
 ```sh
 cp -R <real project> "$(mktemp -d)/record"
-uv run pytest packages/benchhand-core/tests/api/test_chain_conformance.py --record-copy <that copy>
+uv run python -m chain_run --record-copy <that copy>
 ```
 
 Expected: the envelopes validate, each audit line names only digests and codes, and the copy's `hw/` is
 byte-identical before and after the read tool. The phase doc records the commands and their output, never the
 record's content (constitution X).
 
-## 12. Everything together
+## 12. The call path, dispatch and startup hold (B2; FR-060, FR-064, FR-069, FR-070)
+
+```sh
+uv run pytest tests/test_call_path_imports.py tests/test_installed_registry.py \
+  packages/benchhand-core/tests/middleware/test_dispatch.py packages/benchhand-core/tests/middleware/test_finaliser.py
+```
+
+Expected:
+
+- an edge module that imports a tool body fails the import rule, and `record migrate` is the only exception;
+- an admin descriptor called with surface `mcp` or `debug` is refused with `chain.dispatch.admin_refused`, and an
+  unknown tool with `chain.dispatch.unknown_tool`;
+- arguments over 1 MiB or 64 levels deep are refused before validation;
+- a registry with a missing or non-local schema, or a body without an entry, refuses to load, also from installed
+  wheels;
+- a job's result is finalised once, and a second finalise is refused.
+
+## 13. Containment, allowlists, the audit budget and the cut seam (B3; FR-063, FR-065, FR-066, FR-071)
+
+```sh
+uv run pytest packages/benchhand-core/tests/middleware/test_containment.py \
+  packages/benchhand-core/tests/middleware/test_allowlists.py \
+  packages/benchhand-core/tests/middleware/test_audit_budget.py packages/benchhand-core/tests/middleware/test_cut_seam.py
+```
+
+Expected:
+
+- a reported input outside the project and every named root gives `chain.provenance.input_outside_roots`, and no
+  digest or outside path. So does a link out of them, and a file that isn't regular;
+- a file under a named root is stamped by that root and a relative path;
+- a secret seeded in an argument, a refusal message and a provider report appears in no audit line, stamp or
+  telemetry record (SC-009);
+- the audit folder stays under its byte budget while every tool outcome stays (SC-011);
+- after spec 008's B6, an oversized result validates, fits under the bound after the chain's warnings, keeps the
+  verdict and returns the rest through `result.retrieve` (SC-012).
+
+## 14. Everything together
 
 ```sh
 just check
