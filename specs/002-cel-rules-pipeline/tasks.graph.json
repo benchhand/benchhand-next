@@ -1,0 +1,645 @@
+{
+  "nodes": [
+    {
+      "key": "T001",
+      "type": "task",
+      "priority": 1,
+      "title": "Host: activation validation and evaluation, UNKNOWN on a failed rule",
+      "description": "B3 (plan.md, B3; research R9, R13; data-model.md, Host values and Finding codes). Add `packages/benchhand-core/src/benchhand_core/cel/activation.py` and the `eval` operation of `CelHost`.\n\n- `eval` validates the activation against its scope's schema before any rule reads it, then builds the protobuf messages with `ParseDict` from the scope's descriptor pool (FR-027 as reworded by plan M4 and M8: records are validated by the record store's contract read, `record/store.py` `read_record`, and spec 001's FR-007; this adapter validates the activation). A refused activation gives `cel.activation.invalid`.\n- State the validation source per variable and the order: validation of each variable against the schema node its `ScopeVariable.pointer` names, then the projection that drops `OmittedField` paths (critique C3).\n- Numeric boundary (critique C10): a schema-valid integer outside `int64`, or a number the descriptor's field type can't hold, gives a named finding with its variable and path, never a crash or a silent coercion.\n- A rule whose evaluation fails gives `cel.eval.unknown` with UNKNOWN coverage, never a pass (FR-028).\n\nTests (unit, `packages/benchhand-core/tests/cel/test_eval.py`): a scope with two variables pointing at different schema nodes, one with an omitted required field; a value one past `int64` max and min; a division by zero and a missing map key each give UNKNOWN (US4, SC-005, quickstart scenario 7).\n\nneeds-analyze: FR-027 still names record validation and spec 007 (plan M4, M8; ledger 002-M4, 002-M8); C10's numeric finding has no FR yet.\n\nFRs: FR-027, FR-028. Delivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/cel/test_eval.py` passes and shows: an activation its schema refuses gives `cel.activation.invalid` naming the variable; the two-variable scope validates each variable against its own schema node before projection; an out-of-range integer gives a named finding and no exception escapes `eval`; every failed evaluation gives `cel.eval.unknown` with UNKNOWN coverage and no pass.",
+      "parent_id": "bhn-mol-s83",
+      "spec_id": "002-cel-rules-pipeline",
+      "labels": [
+        "spec-002",
+        "phase-2",
+        "b3",
+        "needs-analyze"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "phase-2"
+      }
+    },
+    {
+      "key": "T002",
+      "type": "task",
+      "priority": 3,
+      "title": "Swap: the CEL profile digest onto spec 011's middleware.digest",
+      "description": "B3 swap (plan.md, Build order, B3 row; research R6). The profile-digest task (bhn-nsw) ships `_canonical_json` over the FR-009 subset, marked `STUB(<this bead's id>)`. Replace it with spec 011's `benchhand_core.middleware.digest` RFC 8785 function and delete the copy.\n\nProducer: spec 011 task bhn-9rut (B1, arguments digest). Related, not blocked on it.\n\nVerify: the JCS vector test under `tests/fixtures/cel/jcs-vector/` still passes on the host and on `celcheck`, and the FR-009 refusals still fire.\n\nFRs: FR-009, FR-010. Delivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`git grep 'STUB(<this bead id>)'` returns nothing; `benchhand_core.cel.profile` imports the digest from `benchhand_core.middleware.digest`; the JCS vector test passes byte for byte on both engines; `just check` exits 0.",
+      "parent_id": "bhn-mol-s83",
+      "spec_id": "002-cel-rules-pipeline",
+      "labels": [
+        "spec-002",
+        "phase-2",
+        "b3",
+        "stub"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "phase-2",
+        "external_dependency": "spec 011 (bhn-9rut, B1): benchhand_core.middleware.digest, RFC 8785 canonical JSON and SHA-256"
+      }
+    },
+    {
+      "key": "T003",
+      "type": "task",
+      "priority": 3,
+      "title": "Swap: CEL finding locations onto spec 008's Finding column and host_path",
+      "description": "B3 swap (plan.md, M6; ledger 010-Q3 / 009-M1 / 002-M6). Until spec 008's `common/finding` 1.1.0 lands, every CEL finding leaves `path` out and its message names the file, line and column, marked `STUB(<this bead's id>)` in `benchhand_core/cel/findings.py` and in the Go finding writer. Swap to the optional 1-based `column` (with `line`) and to `host_path` for a file in benchhand's package data or a provider's package. Regenerate the Go types (research R7).\n\nProducer: spec 008 task bhn-ivuq (B1, `common/finding` 1.1.0). Related, not blocked on it.\n\nVerify: the SC-009 tests read the location from the fields, not the message.\n\nFRs: FR-026, SC-009. Delivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`git grep 'STUB(<this bead id>)'` returns nothing; a check failure in a shipped list's file gives a finding with `line`, `column` and `host_path` set, and a project list's refusal gives `path`, `line` and `column`, asserted in `packages/benchhand-core/tests/cel/test_check.py` and in a `go test` of `tools/celcheck/`; `just contracts-drift` is clean.",
+      "parent_id": "bhn-mol-s83",
+      "spec_id": "002-cel-rules-pipeline",
+      "labels": [
+        "spec-002",
+        "phase-2",
+        "b3",
+        "stub"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "phase-2",
+        "external_dependency": "spec 008 (bhn-ivuq, B1): common/finding 1.1.0 with column and host_path"
+      }
+    },
+    {
+      "key": "T004",
+      "type": "task",
+      "priority": 2,
+      "title": "Go toolchain, the generated Go contract types, and the cel-go inventory check",
+      "description": "B4, first task (plan.md, B4 and Complexity Tracking; research R5, R7, R16).\n\n- Pin `go` and `golangci-lint` in `mise.toml`, exact and checksummed in `mise.lock`.\n- Start `tools/celcheck/` as a Go module: `go.mod`, `go.sum`, `cel.dev/cel-go` and its `policy` module at one version each, `google.golang.org/protobuf`, `github.com/cyberphone/json-canonicalization`. Check each licence as it is added.\n- Add `tools/gen/contracts_gen/go_types.py`: Go structs for `Cel.Scope`, `Cel.Profile`, `Cel.Bundle` and `Common.Finding`, written to `tools/celcheck/internal/contracts/` and joined to `generate()` and `drift()`. No hand-written copy of a shape (constitution II).\n- Recipes: `just cel-tool` builds the binary; Go lint (`gofmt`, `go vet`, cyclomatic limit 10) joins `just lint`/`just check`.\n- A Go test confirms that the pinned cel-go implements the extension versions of research R5 for `math`, `optional`, `lists` and `sets`.\n\nFRs: FR-008, FR-015 (pin). Delivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`mise install` provides `go` and `golangci-lint` at the pinned versions; `just cel-tool` builds `tools/celcheck`; `just contracts-drift` fails on a hand-edited file under `tools/celcheck/internal/contracts/` and is clean after `just contracts`; `go test ./...` in `tools/celcheck/` passes, including the R5 inventory test; the Go lint step is part of `just check` and exits 0.",
+      "parent_id": "bhn-mol-s83",
+      "spec_id": "002-cel-rules-pipeline",
+      "labels": [
+        "spec-002",
+        "phase-2",
+        "b4"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "phase-2"
+      }
+    },
+    {
+      "key": "T005",
+      "type": "task",
+      "priority": 2,
+      "title": "Compile tool: the presence lint in celcheck over the shared case file",
+      "description": "B5, tool side (plan.md, B5; research R10, R15). Add `tools/celcheck/internal/lint/` and run it inside `compile`, so a list whose lint refuses doesn't compile (FR-031, FR-041). It reads the same case file under `tests/fixtures/cel/presence/` as the host lint (bhn-63b), and agrees on every case.\n\nGuard semantics (critique C4; owner clarify Q1): which guard paths establish presence, short-circuit branches, negated guards, optional ancestors, and optional navigation (`a.?b`, `orValue`) counted as guarded. Codes `cel.presence.unguarded` and `cel.presence.has_on_required`.\n\nneeds-analyze: FR-031 doesn't yet define a guard for a nested path or a read where `has()` can be false (critique C4, checklist cel-semantics CHK004).\n\nFRs: FR-031, FR-041. Delivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`go test ./internal/lint/...` runs every case of `tests/fixtures/cel/presence/` and gives the expected verdict, the same set `packages/benchhand-core/tests/cel/test_presence.py` runs; a `compile` of a list with an unguarded optional read exits 1 with `cel.presence.unguarded` and writes no bundle.",
+      "parent_id": "bhn-mol-s83",
+      "spec_id": "002-cel-rules-pipeline",
+      "labels": [
+        "spec-002",
+        "phase-2",
+        "b5",
+        "needs-analyze"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "phase-2"
+      }
+    },
+    {
+      "key": "T006",
+      "type": "task",
+      "priority": 1,
+      "title": "Host: read and judge a rule list's bundle by origin",
+      "description": "B6, early deliverable for spec 001's B2 (plan.md, B6; research R12; data-model.md, How the host judges a bundle). Add `packages/benchhand-core/src/benchhand_core/cel/bundle.py`.\n\n- Judge each bundle as data-model.md says: `missing`, `profile_changed`, `checker_changed`, `source_changed`, `payload_mismatch` or valid, over `RulesBundle.profile_sha256`, `RulesBundle.checker`, `CompiledRuleList.source_sha256` and `CompiledExpression.sha256`. For benchhand's own lists and a provider's, anything but valid refuses the load with `cel.bundle.missing`, `cel.bundle.stale` or `cel.bundle.payload_mismatch`, naming the file and `benchhand rules compile` (FR-024). Never write into a provider's package (FR-039).\n- Trust by origin before deserialising a payload (security S1): bind the expected list file, scope, kind and output type; a self-consistent bundle for another list or kind is refused; malformed bundle JSON and an undecodable payload each give a stable finding.\n- Containment (security S2): open lists, manifests, descriptor sets and bundles only inside the roots of their origin; refuse a link that leaves the root and a non-regular file.\n- Size bounds (security S4): refuse a bundle or list above a stated byte bound, without a partial result.\n- Identity (critique C9): any source byte change is `source_changed`; a changed profile digest is `profile_changed`, tested apart.\n- Evaluate a verified bundle without checking it again (FR-025).\n\nTests (`packages/benchhand-core/tests/cel/test_rule_lists.py`): the four tampered provider bundles of SC-003 (another profile's digest, an edited source, a substituted payload, a checker not of record); a whitespace-only source edit; a self-consistent bundle for another list; a symlink out of the root.\n\nneeds-analyze: security S1, S2 and S4 and critique C9 have no FR text yet (checklists security CHK004, CHK005, CHK008; api-contract CHK008, CHK010).\n\nFRs: FR-024, FR-025, FR-039. Delivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/cel/test_rule_lists.py -k bundle` passes and shows: each of the four SC-003 cases refuses a provider's load with its code and a message naming the file and `benchhand rules compile`; a whitespace-only source edit gives `source_changed`; a self-consistent bundle for another list, malformed JSON, an undecodable payload, an oversized file and a link out of its root each give a stable finding; the provider folder is byte-identical after every case.",
+      "parent_id": "bhn-mol-s83",
+      "spec_id": "002-cel-rules-pipeline",
+      "labels": [
+        "spec-002",
+        "phase-2",
+        "b6",
+        "needs-analyze"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "phase-2"
+      }
+    },
+    {
+      "key": "T007",
+      "type": "task",
+      "priority": 2,
+      "title": "Host: compile a project's own rule list with the pinned tool",
+      "description": "B6 (plan.md, B6; research R11, R18; settled 002-Q1). Add `packages/benchhand-core/src/benchhand_core/cel/compile.py` with `compile_rule_list(list, kind)` and `find_celcheck()`. Spec 009's `benchhand rules compile` calls the same entry point.\n\n- A project list in `design/rules/` whose bundle is missing, stale or fails its payload check is compiled once; the bundle is written to `.benchhand/rules/<list path>.celbundle.json`, never into `design/` (critique C1; spec 003 FR-001; ADR-0023). The load reports one `RuleListCompile` with its reason (FR-040).\n- A list that doesn't compile gives `cel.compile.failed`; a missing tool `infra.celcheck.missing`; a version not of record `infra.celcheck.version`. Each stops the load of that list, and no older bundle is evaluated (FR-040).\n- Tool trust (security S3): an absolute path from the installed `benchhand-celcheck` distribution first, then only an explicitly selected repository build; never the project, its working directory or `PATH`. Trust is settled before the `version` probe. Direct argv, a trusted working directory, a minimal environment.\n- Limits (security S4): a wall-time limit and a cap on captured output; a timed-out child is killed and the compile refused without a partial bundle.\n- Diagnostics (security S5): relay codes and safe locations, never raw stderr or arbitrary source text.\n- Publish the bundle atomically inside `.benchhand/rules/` (security S2).\n\nTests use a synthetic project folder and pass the binary's path (research R18).\n\nneeds-analyze: FR-013 and FR-040 still put a project bundle next to its list (critique C1); S3, S4 and S5 have no FR text (checklist security CHK006, CHK008, CHK009, CHK010).\n\nFRs: FR-040, FR-041; SC-010. Delivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/cel/test_rule_lists.py -k compile` passes and shows: a synthetic project list with no bundle, and one with each stale reason and a payload mismatch, each loads after exactly one compile and one `RuleListCompile` with that reason (SC-010); the bundle is under `.benchhand/rules/` and the synthetic `design/` tree is byte-identical afterwards; a failed compile, a missing tool and a wrong-version tool each stop that list with `cel.compile.failed`, `infra.celcheck.missing` or `infra.celcheck.version` and no older bundle is evaluated; a tool on `PATH` or in the project is never run; a stalled tool is killed at the limit; seeded synthetic secrets in the source and the tool's stderr appear in no finding.",
+      "parent_id": "bhn-mol-s83",
+      "spec_id": "002-cel-rules-pipeline",
+      "labels": [
+        "spec-002",
+        "phase-2",
+        "b6",
+        "needs-analyze"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "phase-2"
+      }
+    },
+    {
+      "key": "T008",
+      "type": "task",
+      "priority": 1,
+      "title": "Host: load and evaluate rule lists, with explanations, dispatch UNKNOWN and the load report",
+      "description": "B6, early deliverable for spec 001's B2 and B6 (plan.md, B6 and Spec 011 conformance item 8; research R14; data-model.md, Host values). Add `packages/benchhand-core/src/benchhand_core/cel/rule_lists.py` with `load_rule_list` and `evaluate_rule_list`, by origin `benchhand`, `provider` or `project` (`RuleListSource`).\n\n- `RuleListResult`: the value, the explanation text when the list has one (FR-029), and an unknown finding when evaluation failed (`cel.eval.unknown`) or a dispatch gave `\"unknown\"` (`cel.dispatch.unknown`, FR-030).\n- Each list keeps its own unknown finding; spec 001's merge decides the fall-through and records UNKNOWN on the merged result (plan M9, critique C11). An evaluation failure is never reported as a no-match.\n- `RuleLoadReport`: the loaded lists, the `RuleListCompile` entries, the findings, and every file read or written, named by spec 011's roots; applied contributions reported as providers; handed to the caller even on a refusal; no stamping or audit in the adapter (critique C7).\n- Explanation text is bounded and escaped and carries no activation value it doesn't name (security S5).\n- A read-only load leaves `design/`, sealed output and flow state byte-identical (critique C1).\n\nConsumers: spec 001's loader (bhn-5xx) and its swap bhn-fl87.\n\nneeds-analyze: FR-030's wording for contributed lists (plan M9, checklist cel-semantics CHK007) and the load report's provenance handoff (critique C7, checklist api-contract CHK009).\n\nFRs: FR-025, FR-029, FR-030, FR-039, FR-040 (report). Delivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/cel/test_rule_lists.py -k 'evaluate or report'` passes and shows: a matched choice with an explanation returns its text; a dispatch `\"unknown\"` gives `cel.dispatch.unknown` with UNKNOWN coverage and an evaluation error gives `cel.eval.unknown`, never a pass; a refused load still returns a `RuleLoadReport` listing every file read; the report of a compile lists the bundle written; a synthetic project's `design/` tree is byte-identical after a load; a seeded synthetic secret in an activation doesn't appear in an explanation finding.",
+      "parent_id": "bhn-mol-s83",
+      "spec_id": "002-cel-rules-pipeline",
+      "labels": [
+        "spec-002",
+        "phase-2",
+        "b6",
+        "needs-analyze"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "phase-2",
+        "external_dependency": "spec 011 (bhn-r4e5, B3): provenance input roots for RuleLoadReport files"
+      }
+    },
+    {
+      "key": "T009",
+      "type": "task",
+      "priority": 2,
+      "title": "Scope file: the flow and rule-list scopes over Flow.Activation",
+      "description": "B7 (plan.md, B7; research R3). Replace the synthetic scopes of `contracts/cel/scopes.yaml` with the real ones: gate requirements, edge guards, the VOID scope, the stage checks, and the four rule-list kinds (`checks_by_iteration`, `dispatch`, `fidelity`, `rigor`). Each `ScopeVariable.schema` and `ScopeVariable.pointer` (data-model.md, Rule-scope file) points at spec 001's `Flow.Activation` model for its slot, and each profile is generated (`just contracts`).\n\nProducers: spec 001 task bhn-sock (B1, `flow/activation` 0.1.0) and bhn-occu (B1, `flow/flow` 0.2.0 with `stage_checks`). Related, not blocked on them; until they merge this task can't land.\n\nThe approval-scope selector's scope is the separate swap task (critique C5, plan M11).\n\nFRs: FR-001, FR-002, FR-014. Delivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`contracts/cel/scopes.yaml` declares one scope per slot of `ScopeSlot` except `approval_scope_selector` and `design_parameters`; `just contracts` writes a manifest, descriptor set and env YAML for each, and `just contracts-drift` is clean; `uv run pytest tests/test_contracts_gen_cel.py` shows each scope's variables resolve to a `Flow.Activation` node.",
+      "parent_id": "bhn-mol-s83",
+      "spec_id": "002-cel-rules-pipeline",
+      "labels": [
+        "spec-002",
+        "phase-2",
+        "b7"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "phase-2",
+        "external_dependency": "spec 001 (bhn-sock, bhn-occu, B1): flow/activation 0.1.0 and flow/flow 0.2.0 stage_checks"
+      }
+    },
+    {
+      "key": "T010",
+      "type": "task",
+      "priority": 3,
+      "title": "Swap: the approval-scope selector's scope for spec 16's activation model",
+      "description": "B7 swap (plan.md, B7 row and M11; critique C5). Without spec 16's selector activation model, the `approval_scope_selector` slot has no scope, and FR-002 holds for every other slot. When the model lands, add its scope to `contracts/cel/scopes.yaml` and generate its profile. Off the B8 path: nothing of this spec waits on it.\n\nProducer: spec 16 (decisions and approvals, epic bhn-px53, not written; its first contract feature). Related, not blocked on it. When spec 16's tasks step files the contract task, add `bd dep add <this> <that task>`.\n\nFRs: FR-002. Delivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`contracts/cel/scopes.yaml` declares the `approval_scope_selector` scope pointing at spec 16's model; its profile is generated and `just contracts-drift` is clean; a selector expression that reads an undeclared field fails the check in `packages/benchhand-core/tests/cel/test_check.py`.",
+      "parent_id": "bhn-mol-s83",
+      "spec_id": "002-cel-rules-pipeline",
+      "labels": [
+        "spec-002",
+        "phase-2",
+        "b7",
+        "stub"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "phase-2",
+        "external_dependency": "spec 16 (bhn-px53, first contract feature): the approval-scope selector's activation model"
+      }
+    },
+    {
+      "key": "T011",
+      "type": "task",
+      "priority": 3,
+      "title": "Swap: cross-check the shipped flow.yaml's expressions instead of the fixture flow",
+      "description": "B9 swap (plan.md, B9 row; critique C5). The cross-checker task (bhn-be0) runs FR-036 on the fixture flow `tests/fixtures/flow/prototype-412b5d9/flow.yaml`. Swap its input to spec 001's shipped `flow.yaml`.\n\nProducer: spec 001 task bhn-cqv (B3, FE-2, the real `flow/flow.yaml`). Related, not blocked on it.\n\nFRs: FR-036. Delivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "The FR-036 CI step reads spec 001's shipped `flow.yaml`, and both checkers of record accept every standalone expression in it with its slot's output type; the fixture-flow input is gone from the step; `just check` exits 0.",
+      "parent_id": "bhn-mol-s83",
+      "spec_id": "002-cel-rules-pipeline",
+      "labels": [
+        "spec-002",
+        "phase-2",
+        "b9",
+        "stub"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "phase-2",
+        "external_dependency": "spec 001 (bhn-cqv, B3): the shipped flow/flow.yaml"
+      }
+    },
+    {
+      "key": "T012",
+      "type": "task",
+      "priority": 3,
+      "title": "Swap: delete the untyped rule-list stand-in once spec 001's merge cases move",
+      "description": "B9 swap (plan.md, B9 row; FR-034; critique C5, C11). `tests/rule_lists.py` evaluates rule lists with every variable untyped. The rule-list cases from `tests/test_flow_contract.py:491` on move to the bundles with the shipped-lists task (bhn-6dy). Delete the stand-in once spec 001's merge (`tests/test_policy_contract.py`'s users of its merge helper) runs on the typed lists.\n\nProducer: spec 001 task bhn-crd (B6, FE-8, merging contributed lists). Related, not blocked on it. The merge swap covers both a contributed list's no-match and an evaluation failure (critique C11).\n\nFRs: FR-034. Delivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`tests/rule_lists.py` is deleted; `git grep -n 'rule_lists' tests/` finds no import of it; the policy and flow contract tests pass through the compiled bundles; `just check` exits 0.",
+      "parent_id": "bhn-mol-s83",
+      "spec_id": "002-cel-rules-pipeline",
+      "labels": [
+        "spec-002",
+        "phase-2",
+        "b9",
+        "stub"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "phase-2",
+        "external_dependency": "spec 001 (bhn-crd, B6): the merge of contributed rule lists on the typed host"
+      }
+    },
+    {
+      "key": "T013",
+      "type": "task",
+      "priority": 3,
+      "title": "Design-parameter rules: the scope and the load-time check (FR-044)",
+      "description": "B10 (plan.md, B10; research R17; settled 002-Q2; plan M10; critique C6). Rules across a part's design parameters are condition-and-message pairs in the part record, checked when the flow loads like a standalone expression, with a `bool` output. No fifth rule-list kind.\n\n- Add the `design_parameters` scope to `contracts/cel/scopes.yaml` over spec 005's `parameters`, each `default`, `min` and `max` read as the quantity in its dimension's canonical unit.\n- Outcomes: a false condition gives a finding with the rule's message; a comparison across incompatible dimensions is refused at check; a failed evaluation is UNKNOWN (FR-028).\n- The part-record field for the rules is spec 005's (`contracts/record/part.tsp`, requested in plan Changed).\n\nProducers: spec 005 tasks bhn-e3i7 (B8, `part.parameters`) and bhn-6g32 (B1, `common/quantity`); decision bhn-hdy4. Related, not blocked on them.\n\nneeds-analyze: FR-044 doesn't yet state the rule form, load point, units or the false and incompatible-dimension outcomes (critique C6, checklist cel-semantics CHK005).\n\nFRs: FR-044. Delivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/cel/test_check.py -k design_parameters` passes and shows: a synthetic part whose hole-to-boss rule holds loads; one whose rule is false gives a finding carrying the rule's message; a rule comparing a length with an angle is refused at check; a failed evaluation gives `cel.eval.unknown`; two parameters in different units of one dimension compare in the canonical unit.",
+      "parent_id": "bhn-mol-s83",
+      "spec_id": "002-cel-rules-pipeline",
+      "labels": [
+        "spec-002",
+        "phase-2",
+        "b10",
+        "needs-analyze"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "phase-2",
+        "external_dependency": "spec 005 (bhn-e3i7, B8; bhn-6g32, B1): part.parameters with the rules field, and common/quantity"
+      }
+    },
+    {
+      "key": "T014",
+      "type": "task",
+      "priority": 3,
+      "title": "Docs: ADR-0020 and the design plan drop `when` and the shared rules bundle",
+      "description": "Docs (plan.md, M12). ADR-0020 (\"Standalone expressions\") and `docs/design-plan.md:161` still name `when`, and the design plan says \"an entry of the rules bundle\" (`:166`, `:557`). Reword them to the stage-check slot (FR-002) and one bundle per rule list (FR-012), with spec 001's M4.\n\nFRs: FR-002, FR-012. Delivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`git grep -n -w when docs/adr/0020-cel-rule-pipeline.md docs/design-plan.md` finds no standalone `when` expression; `git grep -n 'entry of the rules bundle' docs/` returns nothing; slopvac lint exits 0 on the changed files.",
+      "parent_id": "bhn-mol-s83",
+      "spec_id": "002-cel-rules-pipeline",
+      "labels": [
+        "spec-002",
+        "phase-2",
+        "docs"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "phase-2"
+      }
+    },
+    {
+      "key": "T015",
+      "type": "task",
+      "priority": 2,
+      "title": "Spec 002 review-gate run against a copy of a real record",
+      "description": "Integration across B1 to B10 (AGENTS.md, review gate; quickstart.md scenarios 1 to 10; critique C8). Copy a real project record to a temp folder. Load benchhand's four shipped rule lists and the copy's project lists through `load_rule_list` with the built `celcheck`, evaluate them on activations built from the copy's records, and run `just check` and `just cel-conformance`. This is a built-code run outside the test suite.\n\nAdd `docs/phases/phase-2-cel-rules.md` (named after `phase-2-assembly-kinds.md`) with the commands, their exit codes, the measured load and compile times against plan.md's estimates, and no record content (constitution X). Confirm the copy's `design/` tree is byte-identical after the load. List the open `stub` beads of this spec. Then stop for the owner's review.\n\nDelivery: an accepted result at the owner's review gate.",
+      "acceptance_criteria": "`docs/phases/phase-2-cel-rules.md` lists the commands run, their exit codes, the measured environment build, bundle judge and compile times, and the open stub beads, with no record content; the record-copy run loads every shipped list through its verified bundle, any project list compiles once into `.benchhand/rules/`, and the copy's `design/` tree is byte-identical afterwards; `just check` and `just cel-conformance` exit 0.",
+      "parent_id": "bhn-mol-s83",
+      "spec_id": "002-cel-rules-pipeline",
+      "labels": [
+        "spec-002",
+        "phase-2",
+        "review-gate"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "phase-2"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "type": "blocks",
+      "from_key": "T001",
+      "to_id": "bhn-2f3"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T002",
+      "to_id": "bhn-nsw"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T003",
+      "to_id": "bhn-2f3"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T003",
+      "to_key": "T004"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T003",
+      "to_key": "T006"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T003",
+      "to_key": "T007"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T004",
+      "to_id": "bhn-c9p"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-fdu",
+      "to_key": "T004"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T005",
+      "to_id": "bhn-z86"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T005",
+      "to_id": "bhn-63b"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T006",
+      "to_id": "bhn-2f3"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T006",
+      "to_id": "bhn-17h"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T007",
+      "to_key": "T006"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T007",
+      "to_key": "T005"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T008",
+      "to_key": "T006"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T008",
+      "to_key": "T007"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T008",
+      "to_key": "T001"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T009",
+      "to_id": "bhn-qem"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T009",
+      "to_id": "bhn-8un"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T010",
+      "to_key": "T009"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-6dy",
+      "to_key": "T008"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-6dy",
+      "to_key": "T009"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-be0",
+      "to_key": "T009"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-be0",
+      "to_id": "bhn-fdu"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-e0w",
+      "to_key": "T005"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-e0w",
+      "to_key": "T008"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T011",
+      "to_id": "bhn-be0"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T012",
+      "to_id": "bhn-6dy"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T013",
+      "to_id": "bhn-qem"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T013",
+      "to_id": "bhn-8un"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T013",
+      "to_key": "T001"
+    },
+    {
+      "from_key": "T002",
+      "to_id": "bhn-9rut",
+      "type": "related"
+    },
+    {
+      "from_key": "T003",
+      "to_id": "bhn-ivuq",
+      "type": "related"
+    },
+    {
+      "from_key": "T007",
+      "to_id": "bhn-jg26",
+      "type": "related"
+    },
+    {
+      "from_key": "T008",
+      "to_id": "bhn-r4e5",
+      "type": "related"
+    },
+    {
+      "from_key": "T008",
+      "to_id": "bhn-5xx",
+      "type": "related"
+    },
+    {
+      "from_key": "T008",
+      "to_id": "bhn-fl87",
+      "type": "related"
+    },
+    {
+      "from_key": "T009",
+      "to_id": "bhn-sock",
+      "type": "related"
+    },
+    {
+      "from_key": "T009",
+      "to_id": "bhn-occu",
+      "type": "related"
+    },
+    {
+      "from_key": "T010",
+      "to_id": "bhn-px53",
+      "type": "related"
+    },
+    {
+      "from_key": "T011",
+      "to_id": "bhn-cqv",
+      "type": "related"
+    },
+    {
+      "from_key": "T012",
+      "to_id": "bhn-crd",
+      "type": "related"
+    },
+    {
+      "from_key": "T013",
+      "to_id": "bhn-e3i7",
+      "type": "related"
+    },
+    {
+      "from_key": "T013",
+      "to_id": "bhn-6g32",
+      "type": "related"
+    },
+    {
+      "from_key": "T013",
+      "to_id": "bhn-hdy4",
+      "type": "related"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T015",
+      "to_key": "T001"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T015",
+      "to_key": "T004"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T015",
+      "to_key": "T005"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T015",
+      "to_key": "T006"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T015",
+      "to_key": "T007"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T015",
+      "to_key": "T008"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T015",
+      "to_key": "T009"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T015",
+      "to_key": "T013"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T015",
+      "to_key": "T014"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T015",
+      "to_id": "bhn-c9p"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T015",
+      "to_id": "bhn-qem"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T015",
+      "to_id": "bhn-5hf"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T015",
+      "to_id": "bhn-nsw"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T015",
+      "to_id": "bhn-8un"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T015",
+      "to_id": "bhn-2f3"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T015",
+      "to_id": "bhn-fdu"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T015",
+      "to_id": "bhn-z86"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T015",
+      "to_id": "bhn-17h"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T015",
+      "to_id": "bhn-63b"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T015",
+      "to_id": "bhn-6dy"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T015",
+      "to_id": "bhn-be0"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T015",
+      "to_id": "bhn-e0w"
+    }
+  ]
+}
