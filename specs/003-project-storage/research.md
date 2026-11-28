@@ -131,6 +131,12 @@ carried them name the answer. R16 and R17 were added at analyze, for plan-review
   - **The complete mark** is `build.json`. It is written last, by an atomic rename. A folder without it is
     incomplete, which is the mark spec 004 reads (its FR-033 and FR-038). The build writer creates `results/`
     just before it writes `build.json`.
+  - **The removal protocol** is spec 004's FR-052 (commit `2bb68fa8`): its start takes the staged build's
+    fence without waiting, checks the folder and the absence of `build.json` again, and renames the folder
+    to `staging/.removing-<job-id>/` before it deletes it. The writer creates `staging/<job-id>/` once, at
+    the build's start, and never recreates it; under the fence it finds the folder by name, so a build whose
+    folder was removed fails with `staging.build_gone`. The dot keeps `.removing-*` out of the job-id
+    pattern, so the seal never lists it, and collection treats it as stale and is never blocked by it.
   - **The job id** is an argument from the build's caller, which runs the build as a job (spec 004). The
     writer doesn't make job ids, so nothing changes here when spec 004's journal lands.
   - **The lease**: the build holds `build:<job-id>` (R12) from its start. Under the build's fence,

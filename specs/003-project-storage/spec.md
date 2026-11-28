@@ -435,9 +435,15 @@ seal the same label, merge them, and validate.
   the job id its caller passes. Its complete mark is `build.json`, written last. While the folder has no
   `build.json`, the job service removes it when its job has ended (spec 004, FR-033 to FR-038). A completed
   staged build is not a stale staging folder, and it stays until a seal removes it (FR-058). A leftover staging
-  folder MUST NOT block garbage collection. This is the one statement of the staging rule that spec 004 cites.
-  (Source: owner decision, clarify 2026-11-28; IR-202; edit-loop design note, gain 5. Also beads `bhn-l9w`
-  and `bhn-98o`, and ledger 004-M6.)
+  folder MUST NOT block garbage collection. This is the one statement of the staging layout and complete mark
+  that spec 004 cites. The coordination between the build writer and the job service's removal is spec 004's
+  FR-052, cited here, not restated: the service renames a stale folder to `.benchhand/staging/.removing-<job-id>/`
+  while it holds the staged build's fence (FR-069). On this side, the build writer MUST create its staging
+  folder once, when the build starts, and MUST NOT recreate it: after taking the fence it finds the folder by
+  name, and a folder that is gone fails the build with `staging.build_gone` and no `build.json`. A
+  `.removing-<job-id>` folder counts as stale: it is never listed as a staged build, never sealed, and never
+  blocks a collection. (Source: owner decision, clarify 2026-11-28; IR-202; edit-loop design note, gain 5.
+  Also beads `bhn-l9w` and `bhn-98o`, ledger 004-M6, and spec 004, FR-052, commit `2bb68fa8`.)
 
 **Staged builds and the seal**
 
@@ -775,10 +781,12 @@ seal the same label, merge them, and validate.
   guard: the lease stays the run guard and names its holder (FR-045, FR-049). The fences are:
   - the object store, `objects/`: shared by a writer from its first `put` to the removal of its pins, and
     exclusive for a collection's scan and removals (FR-035);
-  - a staged build, `staging/<job-id>/`: shared by the staged-result writer for each admission, and exclusive
-    for the seal's take (FR-061), for a seal from its intent until its staging cleanup ends, taken without
-    waiting by recovery to tell a live seal from an abandoned one (FR-060), for the build's final renew and
-    its `build.json` write, and for a takeover of its `build:` lease (FR-047);
+  - a staged build, `staging/<job-id>/`. It is shared by the staged-result writer for each admission. It is
+    exclusive for the seal's take (FR-061) and for a seal from its intent until its staging cleanup ends.
+    Recovery takes it exclusively without waiting, to tell a live seal from an abandoned one (FR-060), and so
+    does spec 004's start while it checks a stale folder and renames it to `.removing-<job-id>/` (spec 004,
+    FR-052). It is also exclusive for the build's final renew and its `build.json` write, and for a takeover
+    of its `build:` lease (FR-047);
   - `sealed/versions/`: exclusive for a seal's final renew and publish, and for a takeover of a `seal:`
     lease (FR-047).
 

@@ -153,6 +153,16 @@ change. `bd dep cycles` found no cycle.
 The graph file was regenerated again: 43 nodes, 241 edges, none added or removed; T008, T029 and T042
 carry the new criteria. `bd dep cycles` found no cycle.
 
+### Spec 004's fix pass 2 (`2bb68fa8`), two lines for 003
+
+| Source | Disposition |
+|---|---|
+| 004, `bhn-l9w` staging rule | Fixed. spec.md FR-022 cites 004's FR-052 for the writer-removal coordination rather than restating it. On this side, the writer creates `staging/<job-id>/` once and never recreates it, and finds it by name under the fence, failing with `staging.build_gone` when it is gone. A `.removing-<job-id>` folder is stale: never listed, never sealed, never blocking collection. FR-069 adds 004's exclusive, non-blocking use of the staged build's fence for its check and rename. Research R5 and the data-model layout follow. `bhn-l9w`'s criteria test a folder renamed under the fence mid-build. |
+| 004, `bhn-98o` caller | Confirmed against 004's current text, which asks 003 to run collection after 004's removal or to name the real caller. `bhn-98o` names it: the seal is collection's one automatic caller, and `storage.collect(layout)` runs on request (FR-068). So no wait on 004's start is needed, and the link to `bhn-mol-zg6.1` stays `related`. The criteria now remove the folder by 004's FR-052 protocol, renamed to `.removing-<job-id>` under the fence, and assert that collection is not blocked with that folder present or after its deletion. 004's start still runs no collection (its FR-033, ledger 003-M5). |
+
+The graph file is unchanged: `bhn-l9w` and `bhn-98o` are enrolled beads, not graph nodes, and no edge
+changed; 43 nodes and 241 edges match the live beads. `bd dep cycles` found no cycle.
+
 ## Checklists
 
 | Checklist | Before | After pass 1 | After the check's sample | After pass 2 |

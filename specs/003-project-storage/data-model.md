@@ -29,6 +29,7 @@ may be copied from here into code (ADR-0017). Field names below are the planned 
     ├── staging/<job-id>/results.taken/  the results a seal took (FR-061, research R6)
     ├── staging/<job-id>/seal.json       the seal intent, written before the commit point (FR-060, research R6)
     ├── staging/.seal-<pid>-<identity>/  a seal's assembly folder (research R6)
+    ├── staging/.removing-<job-id>/      a stale folder spec 004's start is removing; stale, never a build (FR-022)
     ├── state.sqlite                     unless BENCHHAND_STATE_DIR moves it (FR-039, FR-042)
     ├── rules/                           the host's compiled project rule bundles (spec 002, lead decision 002-Q1)
     ├── flow/commits/<DR-NNN>/, flow/.lock   spec 001's flow commits and its fence; not in git, not collected (FR-070)
