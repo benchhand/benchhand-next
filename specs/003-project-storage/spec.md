@@ -349,7 +349,8 @@ seal the same label, merge them, and validate.
 - **FR-003**: benchhand MUST write machine data only under `.benchhand/`, to these places: `sealed/<kind>/`,
   `objects/sha256/` with its pins (FR-035), the state database, the staging area `staging/` outside `sealed/`,
   `work/<unit>/`, `logs/` with `logs/jobs/` for job result files (spec 004) and `logs/audit/` (spec 011),
-  `rules/` for the host's compiled project rule bundles (spec 002), and the two managed files. (Source: ADR-0023
+  `rules/` for the host's compiled project rule bundles (spec 002), `flow/` for spec 001's flow commits and its
+  lock (FR-070), and the two managed files. (Source: ADR-0023
   Decision 1; owner decision, 2026-11-28, the separate seal; lead decision 002-Q1; ledger 004-M5.)
 - **FR-004**: A release MUST go to `releases/<REV>/` at the project root, sealed by its `manifest.json`, which
   names its source version `vN`. Release packaging itself is built in Phase 4, by spec 36 (`bhn-b4an`).
@@ -371,8 +372,10 @@ seal the same label, merge them, and validate.
   publishing MUST NOT replace anything at its target: an existing bundle, an empty folder or any other entry
   there MUST refuse the publish and stay as it is. The publish MUST be one atomic no-replace rename. Where the
   file system offers no such rename, the publish MUST be refused with `storage.publish_unsupported`, naming the
-  file system, and MUST NOT fall back to a check followed by a plain rename. (Source: constitution VI, "A
-  sealed version MUST be immutable"; plan-review S9; analyze check S9.)
+  file system, and MUST NOT fall back to a check followed by a plain rename. The no-replace rename MUST be a
+  public primitive that takes two folder handles from FR-063's walk and a name, under any allowed root, so
+  spec 001 publishes `.benchhand/flow/commits/<DR-NNN>/` and swaps its effect targets with it. (Source:
+  constitution VI, "A sealed version MUST be immutable"; plan-review S9; analyze check S9; spec 001, FR-061.)
 - **FR-009**: Sealing, verifying, freezing and releasing MUST hash the bytes on disk. They MUST NOT trust a
   file's size, modification time or inode to stand for its content. (Source: ADR-0023 Decision 5, the
   fingerprint memo; IR-191.)
@@ -684,8 +687,12 @@ seal the same label, merge them, and validate.
   by its path, and MUST reach each allowed root from that anchor one part at a time without following a link.
   A link at `.benchhand/`, at a root, or at any part between the anchor and a root MUST be refused. The
   project folder's own path is the user's choice and isn't checked. The allowed roots, with their access, are:
-  - `design/`: read, where the storage setup writes only `design/product.yaml` (FR-066);
+  - `design/`: read, where the storage setup writes only `design/product.yaml` (FR-066), and spec 001's flow
+    write boundary writes its effect targets, `product.yaml`, `policy.yaml` and `decisions/`, by the swap
+    of FR-070;
   - `.benchhand/sealed/`, `.benchhand/staging/` and `.benchhand/objects/`: read and write;
+  - `.benchhand/flow/`: read and write, for spec 001 only: `commits/<DR-NNN>/` and the lock file `.lock`
+    (FR-070);
   - `.benchhand/logs/`: the folder and the storage log files (FR-065);
   - `.benchhand/.gitignore` and `.benchhand/.gitattributes`: the two managed files (FR-026);
   - `.benchhand/` itself: only to create the folders above;
@@ -742,7 +749,20 @@ seal the same label, merge them, and validate.
   A collection that can't take its fence at once removes nothing and says so. Any other step waits a bounded
   time for its fence, then refuses with `storage.fence_busy`, naming the fence. Where the file system doesn't
   support the lock, the step MUST be refused with `storage.fence_unsupported`, and MUST NOT run unfenced.
-  (Source: analyze check C4, S2, S3 and S8.)
+  The same lock MAY be taken on a regular file that already exists, opened through FR-063's walk: spec 001's
+  `.benchhand/flow/.lock` is such a fence (FR-070). (Source: analyze check C4, S2, S3 and S8; spec 001,
+  FR-061.)
+- **FR-070**: `.benchhand/flow/` MUST belong to spec 001: its commits `commits/<DR-NNN>/`, published by the
+  no-replace primitive (FR-008), and `.lock`, an `fcntl.flock` fence (FR-069) that the storage layout creates
+  once and never removes. The folder MUST stay out of git: the managed `.gitignore` never un-ignores it
+  (FR-027). Garbage collection MUST NOT read it as a root or remove anything under it, and it lies outside
+  `staging/`, so spec 004's start-time cleanup never judges it. Spec 001 swaps a flow effect target under
+  `design/` by renaming it aside to `<target>.flow-prev-<DR-NNN>` and putting the new bytes in place by the
+  no-replace primitive; the swap touches no staging folder, staged result or `staged_results` row, so FR-061
+  and FR-062 don't apply to it. The record walk of a build's input hash and of a seal's snapshot MUST refuse a
+  leftover `*.flow-prev-*` file under `design/` with `version.flow_unsettled`, naming it, with a flow call,
+  which settles it, as next action, so a set-aside file is never hashed or sealed as record.
+  (Source: spec 001, FR-061, commit `a55a49a0`; lead steer, 2026-11-28.)
 
 ### Key Entities
 
@@ -874,7 +894,8 @@ Other specs own these, and this spec depends on them:
 - **Spec 001, flow engine and gate policy**: the frozen marker, the freeze approval (its FR-047 and FR-048)
   and the stage check of seal and release tools. This spec supplies the sealed version, the comparison with
   the freeze and the presence check of FR-037, and the reader of the frozen marker, `Records.Product`'s
-  `frozen` (ledger 003-M1).
+  `frozen` (ledger 003-M1). It also supplies the `.benchhand/flow/` root, the no-replace primitive and the
+  fence that spec 001's flow write boundary uses (FR-008, FR-063, FR-069, FR-070).
 - **Spec 004, jobs**: the job id that names a staging folder, and the removal of stale staging folders when
   the job service starts (its FR-033 to FR-038). That removal MUST spare a staged build marked complete
   (FR-022), whose job has ended by design, and doesn't run collection (FR-068). Also the shape of the `jobs`

@@ -499,8 +499,8 @@ carried them name the answer. R16 and R17 were added at analyze, for plan-review
   its path with `O_DIRECTORY`, and one `SafeRoot` per allowed root of FR-063, each reached from the anchor one
   part at a time with `dir_fd` and `O_NOFOLLOW`, so `.benchhand` or `design` replaced by a link is refused
   like any deeper part. The roots and their access are FR-063's list: `design/` (read, and the setup's write
-  of `design/product.yaml`), `sealed/`, `staging/` and `objects/` under `.benchhand/` (read and write),
-  `.benchhand/logs/`, the two managed files, `.benchhand/` itself (create the folders only), and `hw/` only
+  of `design/product.yaml`, and spec 001's swap of its effect targets), `sealed/`, `staging/` and `objects/`
+  under `.benchhand/` (read and write), `.benchhand/flow/` for spec 001 (FR-070), `.benchhand/logs/`, the two managed files, `.benchhand/` itself (create the folders only), and `hw/` only
   with `legacy_record`. Two roots have their own anchor: the git read (R8) opens the `.git` entry from the
   project anchor and the supported `gitdir:` target from its own path, then walks the same way; and the state
   subfolder (R11) is walked from the state folder, after which SQLite opens the database by path. Every open,

@@ -31,6 +31,7 @@ may be copied from here into code (ADR-0017). Field names below are the planned 
     ├── staging/.seal-<pid>-<identity>/  a seal's assembly folder (research R6)
     ├── state.sqlite                     unless BENCHHAND_STATE_DIR moves it (FR-039, FR-042)
     ├── rules/                           the host's compiled project rule bundles (spec 002, lead decision 002-Q1)
+    ├── flow/commits/<DR-NNN>/, flow/.lock   spec 001's flow commits and its fence; not in git, not collected (FR-070)
     ├── work/<unit>/                     scratch workspaces, Phase 4, spec 48 (FR-025)
     └── logs/                            jobs/ for job result files (spec 004) and audit/ (spec 011) (FR-044)
 ```
@@ -228,6 +229,7 @@ V). Every path in a message is project-relative or shown with `~`, with control 
 | `version.not_main_line` | error | a seal off the recorded branch, or on a detached `HEAD`; names the recorded branch | FR-023 |
 | `version.main_line_unset` | error | a seal in git with no recorded branch; next action the storage setup (`benchhand setup` from phase 3) | FR-023, FR-066 |
 | `version.git_unreadable` | error | a `.git` that is malformed, oversized, unreadable or points outside the allowed reads | FR-023 |
+| `version.flow_unsettled` | error | a build's input hash or a seal's snapshot that finds a `*.flow-prev-*` file under `design/`; names it, with a flow call as next action | FR-070 |
 | `version.git_unsupported` | error | a `gitdir:` target that is neither a linked worktree's admin folder nor a submodule's folder; names the target | FR-023 |
 | `version.label_collision` | error | validation, seal and freeze; names both seals | FR-024 |
 | `version.label_taken` | error | a publish that lost the race for a label, or found any entry at its target | FR-008, FR-048 |

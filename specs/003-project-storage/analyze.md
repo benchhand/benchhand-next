@@ -112,6 +112,20 @@ name. T046 `bhn-4npe` is new in this pass: the folder fences of FR-069, which C4
 **Counts, fix pass 2.** 12 check findings: 12 fixed (6 high, 6 medium), none deferred or rejected; plus the
 lead's 003-M5 addition, settled. One new task, T046 `bhn-4npe`. 14 new `blocks` edges, no edge removed.
 
+### Spec 001's flow write boundary (lead steer, after fix pass 2)
+
+Spec 001's commit `a55a49a0` needs three things from this spec. Its consumer is `bhn-sbmn`.
+
+| Source | Disposition |
+|---|---|
+| 001, the flow root | Fixed. spec.md FR-063 adds `.benchhand/flow/`, with `commits/<DR-NNN>/` and `.lock`, for spec 001 only. `design/` access adds 001's effect targets, `product.yaml`, `policy.yaml` and `decisions/`. FR-069 lets a fence lock an existing regular file, so `.lock` is an `fcntl.flock` fence. New FR-070 gives the folder to spec 001. FR-003 and research R16 follow. Tests: T014 `bhn-kumu`, T046 `bhn-4npe` and T005 `bhn-w6h0`. |
+| 001, kept out | Fixed. FR-070: the managed `.gitignore` never un-ignores `flow/` (T025 `bhn-lzm6`, `git check-ignore`). Collection doesn't read it or remove anything under it (T019 `bhn-xgdg`). It lies outside `staging/`, so spec 004's cleanup never judges it; see For other specs. |
+| 001, the primitive | Fixed. FR-008: the no-replace rename is a public primitive that takes two folder handles and a name, under any allowed root. T017 `bhn-q6ve` publishes `flow/commits/DR-001/` with it. |
+| 001, rename-aside | No conflict with FR-061 or FR-062. Those rules cover staged results under `staging/`, their fence and their `staged_results` rows, and 001's swap touches none of them. One conflict was found and fixed: a leftover `<target>.flow-prev-<DR-NNN>` under `design/` would be hashed as a build input or sealed into the record. FR-070 has the build's input hash and the seal's snapshot refuse it with `version.flow_unsettled` (T015 `bhn-btc7`). A flow write during a seal changes `design/`, and FR-019's second hash already refuses that. |
+
+T014, T017 and T046 are `related` to `bhn-sbmn`, with an `external_dependency` note on T017 and T046. No
+`blocks` edge was added.
+
 ## Checklists
 
 | Checklist | Before | After pass 1 | After the check's sample | After pass 2 |
@@ -199,6 +213,7 @@ Each FR and SC maps to the tasks whose criteria test it. Keys are graph keys; en
 | FR-067 | T017 |
 | FR-068 | T019, T029, `bhn-98o` |
 | FR-069 | T046, with adoption in T012, T019, T022, T027, T041 and `bhn-l9w` |
+| FR-070 | T005, T014, T015, T017, T019, T025, T046 |
 | SC-001, SC-002 | T039 |
 | SC-003 | T025, T039 |
 | SC-004 | T015, T018 |
@@ -255,6 +270,11 @@ Lines for the lead. No other spec's files or beads were edited.
   record-ID block there and never seals a version (FR-025); it reaches the folder through 003's project anchor
   (FR-063). Why: FR-025 said only "a phase still open", and the check asked for the phase and the owner.
 - **Spec 011**: see needs-011 item 4. No new cross-spec edge.
+- **Spec 001** (`bhn-sbmn`): 003 FR-070 refuses a build or seal over a leftover `*.flow-prev-*` file with
+  `version.flow_unsettled`, whose next action is a flow call. 001's recovery should settle such a file on any
+  flow call, and its criteria should name that next action.
+- **Spec 004** (`bhn-mol-zg6.1`): its start-time cleanup judges only `staging/<job-id>/` folders, so it never
+  touches `.benchhand/flow/` (003 FR-070). A test line on 004's side would pin that down.
 
 ## Owner questions
 
@@ -283,11 +303,12 @@ follows each recommendation, and would change if the owner answers otherwise.
 ## Graph file
 
 `tasks.graph.json` holds the 43 open children created at the tasks step and since, keyed T001 to T046
-(T007, T013 and T031 are dropped; T046 `bhn-4npe` is new in fix pass 2), and their 238 edges. Fix pass 2
+(T007, T013 and T031 are dropped; T046 `bhn-4npe` is new in fix pass 2), and their 241 edges. After the
+spec 001 steer it was regenerated again, adding three `related` edges to `bhn-sbmn` and removing none. Fix pass 2
 regenerated it from the live beads (`bd list --parent bhn-mol-9jv --all --json`, read after every bead was
 released): each node's title, description, criteria, priority, labels and metadata are copied from its open
-child, with the `parent_id` `bhn-mol-9jv` and the spec id `003-project-storage`. The graph's 238 edges are
-the 224 live non-parent edges from those nodes, plus the 14 from the enrolled beads below, written with
+child, with the `parent_id` `bhn-mol-9jv` and the spec id `003-project-storage`. The graph's 241 edges are
+the 227 live non-parent edges from those nodes, plus the 14 from the enrolled beads below, written with
 `from_id`. Against the committed graph, 14 edges were added and none removed; the regeneration built every
 edge from the live dependencies, so each graph edge exists live and each live non-parent edge from an open
 child is in the graph. The 47 open children are the 43 nodes and the 4 enrolled beads. The gates were checked
