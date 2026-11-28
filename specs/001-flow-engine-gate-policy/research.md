@@ -152,7 +152,8 @@ relies on, in the form decision, rationale, alternatives.
   stage check, next actions and the guide read the gate as `void` and the stage as the voided stage. When the
   record's `flow.stage` is later than the voided stage, the VOID moves it back there. The transition service
   records a pending VOID at the next transition call that the reopened state allows, before that call's step,
-  and a call that the reopened state refuses writes nothing (FR-010, FR-017). Nothing is cached.
+  and a call that the reopened state refuses makes no write of its own. Settling an earlier commit is recovery,
+  which its result reports apart (FR-010, FR-017, FR-061). Nothing is cached.
 - **Rationale**: constitution VI and SC-009. FR-017 asks for one VOID for the gate, not one per reopened stage,
   so the reopening has to be derived.
 - **Alternatives**: a VOID decision per reopened gate (rejected: FR-017 records one VOID); a gate-state table in
@@ -233,32 +234,41 @@ relies on, in the form decision, rationale, alternatives.
 ## R17. The write boundary (added at analyze, revised at the analyze check)
 
 - **Decision**: `boundary.py` writes one commit per decision, numbered by the decision id:
-  1. **Read.** The call reads its record files and keeps the sha256 of each. If the latest commit isn't done,
-     the call completes it first (step 4) and reads again.
-  2. **Assemble.** The decision id is one more than the highest id among `decisions/` and
-     `.benchhand/flow/commits/`. The boundary renders the decision's text through the `DecisionWriter` (R8) and
-     the effect file's new text, and writes both, with spec 003's bundle manifest (`record/bundle-manifest`)
-     listing their target paths and sha256, into an assembly folder beside the commits, synced.
-  3. **Publish.** It hashes the read files again and refuses with `flow.write.conflict` when one changed. It
-     then publishes the folder at `.benchhand/flow/commits/<DR-NNN>/` by spec 003's no-replace rename (003
-     research R2), through spec 003's no-follow folder handles (003 research R16). `EEXIST` means another call
-     took the id after reading the same state, and the call is refused with `flow.write.conflict`, its files
-     unchanged. The publish is the commit point.
-  4. **Complete.** The boundary writes the decision file, then the effect file, each through a temporary file
-     and a rename in the same folder, and then creates `<DR-NNN>.done` beside the commit. Completing is
-     idempotent, so two calls that complete one commit write the same bytes.
+  1. **Recover.** Before the call validates its own step, it settles the newest commit if that one is neither
+     done nor superseded (step 5), and reports what it did apart from its own outcome.
+  2. **Read.** The call reads its record files and keeps the sha256 of each. It notes `parent`, the last settled
+     commit (done or superseded), and the base sha256 of each effect target, a decision file's base being absent.
+  3. **Assemble.** The decision id is the parent's number plus one, or, before the first commit, one more than
+     the highest decision id the call read. The boundary renders the decision's text through the
+     `DecisionWriter` (R8) and each effect file's new text. It writes them, with `parent`, the base hashes and
+     spec 003's bundle manifest (`record/bundle-manifest`) listing the target paths and sha256, into an assembly
+     folder beside the commits, synced.
+  4. **Publish.** It hashes the read files again, and checks that `parent` is still the last settled commit and
+     that no decision file holds the id. Any failure refuses with `flow.write.conflict`. It then publishes the
+     folder at `.benchhand/flow/commits/<DR-NNN>/` by spec 003's no-replace rename (003 research R2), through
+     spec 003's no-follow folder handles (003 research R16). `EEXIST` means another call with the same parent
+     won, or that the caller is stale and its derived id is already taken. Either way the call is refused with
+     `flow.write.conflict`, its files unchanged. A stale caller can't take a newer id, because its id comes from
+     its parent. The publish is the commit point.
+  5. **Complete.** The boundary writes the decision file, then each effect file, each through a temporary file
+     and a rename in the same folder, and then creates `<DR-NNN>.done` beside the commit. Before each write it
+     checks that the target holds its base hash or the commit's own text. When a target holds anything else, it
+     creates `<DR-NNN>.superseded`, writes nothing more, and the call returns `flow.write.conflict` naming the
+     file. Completing is idempotent, so two calls that complete one commit write the same bytes.
 
-  A commit is effective once it is done or its effect file holds its text, and pending until then. Since every
-  write completes the latest commit before it publishes its own, only the latest commit can be pending. Readers
-  ignore the decision of a pending commit (FR-061). A commit is never undone. An assembly folder is named by a fresh token
+  A commit is effective once it is done or every effect target holds its text, and pending until then. A
+  superseded commit is never effective, and its decision, if written, is ignored by readers and reported by
+  validation. Since publishing needs the last settled commit as parent, only the newest commit can be unsettled,
+  so recovery never replays an older commit after a newer one. Readers ignore a decision that isn't effective
+  (FR-061). A commit is never undone. An assembly folder is named by a fresh token
   and holds nothing in force; one that a crash left is removed by the next write once it is older than a
-  minute, far longer than a synchronous write takes. A call whose publish lost the race for an id burns no id,
-  and every published commit ends with its decision written, so the ids have no gaps.
+  minute, far longer than a synchronous write takes. A call whose publish lost the race burns no id. A superseded
+  commit keeps its id, and the next commit takes the one after it, so the ids have no gaps.
 - **The injected failures** that the tests cover, each followed by a fresh read of the gate state, the stage
   check and `policy.get`: before the publish (nothing in force, nothing written); after the publish (the
   decision is pending, the old state in force); after the decision write (the same); after the effect write,
-  before the done mark (the write in force). After each, the next call completes the commit with exactly one
-  decision.
+  before the done mark (the write in force). After each, the next call's recovery settles the commit with
+  exactly one decision, or marks it superseded when a target changed in between.
 - **Rationale**: security review S1 and the analyze check S1/T4. A hash check followed by two renames lets two
   calls that read the same state both write; the no-replace rename of one name per id lets exactly one
   through, with no lock and no database, as spec 003's publish does (003, FR-048). One person may run
@@ -266,10 +276,11 @@ relies on, in the form decision, rationale, alternatives.
   and seals (003, FR-049), not for flow writes, and this spec follows the ban by choice. A lease in
   `state.sqlite` would not survive the deletion SC-009 allows. The commits live in `.benchhand/`, which is
   machine data, never a cache, so SC-009's deletion doesn't touch them.
-- **Limits**: a write outside the boundary, such as a record tool's save of `product.yaml`, that lands between
-  the recheck and the effect write is lost to the effect's whole-file replace. The boundary covers the engine's
-  writes only. A hand edit of the effect file while a commit is pending is overwritten when the commit
-  completes, and the completing call's result names the file it wrote.
+- **Limits**: the boundary covers the engine's writes only. Recovery never overwrites a file, but a write
+  outside the boundary, such as a record tool's save of `product.yaml`, that lands in the instant between a
+  target's base-hash check and its rename is lost to the whole-file replace. A decision that a tool writes outside
+  the boundary at the next derived id refuses every engine write, naming the file, until that tool takes its ids
+  from the boundary (analyze, For other specs).
 - **Alternatives**:
   - a project lock file (rejected: a held lock outlives a crash, and the no-replace rename gives one winner
     without one);

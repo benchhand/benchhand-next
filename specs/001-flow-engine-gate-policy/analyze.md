@@ -128,6 +128,17 @@ fixed, 1 deferred by a lead ruling, 1 sent to the owner. The check raised no low
 | Checklist sample: api CHK005, security CHK005, CHK008 (partial) | Fixed: re-marked against FR-054, FR-063 and FR-061 |
 | Owner calls | Owner questions 1 and 2 kept; 3 to 6 added for the VOID timing, the hand-edited stage, Phase 3 before the late-fact producers, and the limits, excerpts and write failures |
 
+### Re-check of `dab5963d`, fix pass 3
+
+Source: GPT-6.2-sol's re-check, two blockers, applied by the lead's rulings.
+
+| Source | Disposition |
+| --- | --- |
+| S1/T4, stale writes (blocker) | Fixed by lead ruling: a commit records `parent`, the last settled commit its caller read, and its id is the parent's plus one, so a stale caller collides and is refused with `flow.write.conflict`. Spec FR-061 and Key Entities; research R17; data-model `WriteBoundary`. "Settled" counts a superseded commit as well as a done one, so that the commit after a superseded one gets the next id. Tests: `bhn-v4jn` `test_stale_callers_three_or_more`; `bhn-sbmn` `test_boundary_parent_mismatch` |
+| S1/T4, recovery overwrites (blocker) | Fixed by lead ruling: recovery settles only the newest commit, and completes it only while each target holds its base hash or the commit's text. Otherwise the commit is marked `superseded`, nothing is written, and the call returns `flow.write.conflict` naming the file. Spec FR-061 and SC-012; research R17 Limits. Tests: `bhn-v4jn` `test_recovery_after_newer_commit`, `test_target_changed_before_recovery` |
+| C6, refused call and recovery | Fixed by lead ruling: spec FR-017 and FR-061 say a refused call makes no write of its own, and that recovery runs before validation and is reported apart. Data-model, frozen marker: a crash after the effect write and before `.done` leaves the marker effective. Test: `bhn-v4jn` `test_refused_call_completes_pending_commit`; `bhn-bq8` reworded |
+| Q6 | Updated by lead ruling: recovery never overwrites, so the question covers only the limits, excerpts and conflict reporting |
+
 ## Decisions made at analyze
 
 These are technical and ownership calls, recorded here and in research R17 and R18:
@@ -136,11 +147,13 @@ These are technical and ownership calls, recorded here and in research R17 and R
   a pending VOID, in force for every reader as soon as the result exists. The transition service records it at
   the next transition call that the reopened state allows, before that call's step. A refused call writes
   nothing. The producing check writes nothing.
-- **Write boundary (FR-061, revised at the analyze check).** One commit per decision id, published by spec
-  003's no-replace rename at `.benchhand/flow/commits/<DR-NNN>/`; the publish is the commit point. Then the
-  decision, the effect and a done mark. A decision is pending until its commit is done or its effect file holds
-  the commit's text, and readers ignore a pending one. No lock file and no lease: spec 003's ban covers builds
-  and seals, and this spec follows it by choice.
+- **Write boundary (FR-061, revised at the analyze check and its re-check).** One commit per decision id,
+  published by spec 003's no-replace rename at `.benchhand/flow/commits/<DR-NNN>/`; the publish is the commit
+  point. A commit names its parent, the last settled commit its caller read, and its id is the parent's plus one,
+  so a stale caller collides. Then the decision, the effect and a done mark. Recovery settles only the newest
+  commit, and marks it superseded instead of overwriting a changed target. A decision is pending until its
+  commit is done or every target holds the commit's text, and readers ignore a pending or superseded one. No lock
+  file and no lease: spec 003's ban covers builds and seals, and this spec follows it by choice.
 - **Bounds (FR-063).** 1 MiB and 64 levels, as spec 011's arguments; 100 issues per load; 10,000 entries per
   activation list.
 - **Excerpts (FR-064).** One line of the located expression, at most 200 characters, never a non-expression value
@@ -281,6 +294,9 @@ Lines for the lead. This pass edits no other spec's files or beads.
   offer `render(decision)`, giving the path and text for an id that the boundary assigns, because the commit
   holds the text before it is written. AP-7 (changed since approval) should read only effective decisions
   (FR-061), and should read a frozen marker whose digest differs from the current bytes as changed (FR-065).
+  Every writer of a `DR-NNN` file, design decisions included, should take its id from 001's boundary: a decision
+  written outside it at the next derived id refuses every engine write until it is resolved (research R17,
+  Limits).
 - **008** (`bhn-c1dt`, analyze check cross-spec phase): its `external_dependency` names the epic `bhn-k8ci`,
   and should name the task that delivers `GateState`, which is `bhn-p7y1` or a Phase 2 split, depending on owner
   question 7. The guide should read gate state through 001's reader, which ignores pending decisions and
@@ -306,11 +322,11 @@ Lines for the lead. This pass edits no other spec's files or beads.
 5. **Phase 3 ships before the late-fact producers.** Until Phase 4, a gate requirement that reads the concept
    handoff, the light reviews or the critique verdicts fails, so those gates stay closed. Recommended: accept.
    An absent fact never passes (RULE-05), and `bhn-e3aj` and `bhn-atn9` hold the swap.
-6. **Limits, excerpts and write failures a user sees.** The limits are 1 MiB and 64 levels per file, 100 issues
-   per load and 10,000 entries per list. Excerpts are one line of at most 200 characters, with string literals
-   elided. After a crash mid-write, the write is pending until the next engine write completes it, and a hand
-   edit made to that file in between is overwritten, with the file named in the result. Recommended: accept, and
-   measure the limits in Phase 2.
+6. **Limits, excerpts and conflict reporting a user sees.** The limits are 1 MiB and 64 levels per file, 100
+   issues per load and 10,000 entries per list. Excerpts are one line of at most 200 characters, with string
+   literals elided. When a file changed under an engine write, by a hand edit or another tool's save, the write
+   is refused with `flow.write.conflict` naming the file, and recovery never overwrites the change. Recommended:
+   accept, and measure the limits in Phase 2.
 7. **`GateState` lands in Phase 2 (analyze check, cross-spec phase).** Spec 008's Phase 2 guide payload
    (`bhn-c1dt`) references `GateState`, which `bhn-p7y1` delivers in Phase 3. Recommended: split `GateState` into
    its own additive Phase 2 contract task, which `bhn-c1dt` relates to, and leave the rest of `bhn-p7y1` in
@@ -332,3 +348,7 @@ Fix pass 2 patched the nodes of the six changed tasks that the file holds (`bhn-
 to 003's `bhn-kumu` and `bhn-q6ve`. The same script then compared again: every node field equals its live
 bead, and the 227 edges equal the live set. `bd dep cycles` found no cycle. No `blocks` edge changed, so the
 phase gates still wait on the same tasks.
+
+Fix pass 3 changed the text of `bhn-sbmn`, `bhn-v4jn` and the enrolled `bhn-bq8`, and no edges. The nodes of
+the first two were patched from the live beads. A fresh comparison found every node equal to its live bead and
+the 227 edges equal to the live set, and `bd dep cycles` found no cycle.
