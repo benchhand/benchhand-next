@@ -120,11 +120,30 @@ Expected:
 Migrate is deprecated (owner decision 003-Q4), so no migrate row or YAML splice is built. The record-migration
 epic's notes hold the three conversions and the two splices for a future apply.
 
-At the phase review, copy the test project's record into a `mktemp -d` folder, check that
-no symlink in the copy resolves outside it, and apply the documented hand edits there (kinds design, "Test
-project outcome"), the three conversions included. Then validate the copy. Expect 0 assembly errors, and the
-original record's tree hash unchanged. The phase document records the commands and exit codes, with no project
-data or counts.
+At the phase review, copy the test project's record into a `mktemp -d` folder, check that no symlink in the copy
+resolves outside it, and apply the documented hand edits there (kinds design, "Test project outcome"), the
+three conversions included. Then validate the copy. Expect 0 assembly errors, and the original record's tree
+hash unchanged. The phase document records the commands and exit codes, with no project data or counts.
+
+The containment check fails closed. It prints the number of symlinks that resolve outside the folder and exits
+0 only when that number is 0. A dangling link, a link loop or an unreadable folder stops it with a non-zero
+exit:
+
+```sh
+contained() { uv run python -c 'import os, sys; root = os.path.realpath(sys.argv[1], strict=True); walk = os.walk(root, onerror=lambda e: sys.exit(f"unreadable: {e}")); links = [os.path.join(t, n) for t, ds, fs in walk for n in ds + fs if os.path.islink(os.path.join(t, n))]; bad = [p for p in links if os.path.commonpath([root, os.path.realpath(p, strict=True)]) != root]; print(len(bad)); sys.exit(1 if bad else 0)' "$1"; }
+```
+
+Before the real copy, the gate runs it on a synthetic folder, so the check is shown to catch an escape. It
+must exit 1 for both cases:
+
+```sh
+NEG="$(realpath "$(mktemp -d)")"
+mkdir "$NEG/escape" "$NEG/dangling"
+ln -s / "$NEG/escape/out"
+ln -s "$NEG/dangling/none" "$NEG/dangling/link"
+! contained "$NEG/escape" && ! contained "$NEG/dangling"
+rm -r -- "$NEG"
+```
 
 ## 7. The public record gains nothing
 

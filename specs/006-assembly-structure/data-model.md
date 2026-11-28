@@ -78,9 +78,9 @@ is a second source of a shape.
   description already says so for `path`. B4 adds it to `direction`.
 - **`tool_access[]`** gains `envelope_part` (new, optional): the part number of a project part whose built
   geometry is the tool's envelope, in place of `envelope` (FR-053). An entry carries at most one of the two, which
-  validate checks. B4 adds to the descriptions of `envelope`, `envelope_part` and `approach` the frame each is in:
-  an envelope in the operated part's model frame at the engaged pose, and `approach` in the receiving part's
-  model frame (FR-054).
+  validate checks. B4 adds to the descriptions of `envelope`, `envelope_part` and `approach` the frame each is in.
+  An envelope is authored in the operated part's model frame at the engaged pose, and only that part's composed
+  placement moves it into the assembly. `approach` is in the receiving part's model frame (FR-054).
 
 ## Rules that the validator states (not schema)
 

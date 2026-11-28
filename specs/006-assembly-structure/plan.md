@@ -93,9 +93,9 @@ estimate until measured.
 - Phase 2 has no kernel, no provider call and no export file.
 - No new flag (research R16).
 
-**Scale/Scope**: 57 FRs. Phase 2 covers FR-001 to FR-030, FR-033, FR-049, FR-051, FR-055, FR-057, the resolver
-half of FR-052 and the record halves of FR-053 and FR-054. FR-031 and FR-032 are recorded, not built. The synthetic
-fixtures stay under 100 steps, and FR-055's budget is far above them.
+**Scale/Scope**: 57 FRs. Phase 2 covers FR-001 to FR-030, FR-033, FR-049, FR-051, FR-055's record half, FR-057,
+the resolver half of FR-052 and the record halves of FR-053 and FR-054. FR-031 and FR-032 are recorded, not built.
+The synthetic fixtures stay under 100 steps, and FR-055's budget is far above them.
 
 ## Constitution Check (before design)
 
@@ -279,8 +279,9 @@ What each block holds, with its tasks:
   - the three migrate rows and the two splices, recorded in the record-migration epic's notes, not built
     (research R12; `bhn-7w98`).
 - **Review gate** (`bhn-956u`): waits on every task above. It runs validate on a `mktemp -d` copy of the test
-  project after the documented hand edits, with a containment check on the copy and the original's tree hash
-  before and after, and writes `docs/phases/phase-2-assembly-structure.md` with the case-to-test inventory. The
+  project after the documented hand edits. A fail-closed containment check runs on the copy, once a synthetic
+  folder has shown that it refuses an escaping and a dangling link. The original's tree hash is compared before
+  and after. The gate writes `docs/phases/phase-2-assembly-structure.md` with the case-to-test inventory. The
   task gives the exact commands.
 
 ### Phase 4 owner trace
@@ -289,9 +290,9 @@ No Phase 2 task waits on these. `bhn-inqx` writes each row's fixture and expecte
 
 | Requirement | Owner | Epic |
 | --- | --- | --- |
-| FR-034 to FR-047, FR-052's file half; SC-002 to SC-005, SC-009's file half; FR-013's node and FR-036's keys in the files | Build kernel, spec 29 | `bhn-ktmb` (bead `bhn-cpd`) |
+| FR-034 to FR-047, FR-052's file half; SC-002 to SC-005, SC-009's file half; FR-013's node and FR-036's keys in the files; FR-055's refusal before provider dispatch | Build kernel, spec 29 | `bhn-ktmb` (bead `bhn-cpd`) |
 | FR-010's and FR-012's check halves (the stowed-kit skip included), FR-026's advisory row and measurement, FR-030's pairs, FR-048's scene input, FR-049's producer, FR-053's resolution and FR-054's bounding box | Checks, spec 31 | `bhn-bqja` |
-| FR-039's kit section, FR-048's product input, FR-050 (security S1), the customer-furnished table, `mates_with` | BOM and release packaging, spec 36 | `bhn-b4an` |
+| FR-039's kit section, FR-048's product input, FR-050 (security S1) with its exact read-back reconciliation, the customer-furnished table, `mates_with` | BOM and release packaging, spec 36 | `bhn-b4an` |
 | FR-027's document freshness (critique C6), the build guide's steps, phantom lines | Product documentation, spec 37 | `bhn-svnu` (bead `bhn-974`) |
 | FR-043, FR-051's filters, FR-052's isolation | Viewer, spec 39 | `bhn-u6x1` |
 | FR-056 (security S3) | specs 29, 36, 37 and 39 | each of the above |

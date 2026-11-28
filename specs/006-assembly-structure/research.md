@@ -305,8 +305,12 @@ other specs at the tips listed in [plan.md, Cross-spec interfaces](plan.md#cross
   the step's access fingerprint members. The contract descriptions state the frames: an envelope in the operated
   part's model frame at the engaged pose, and `approach` in the receiving part's frame. The prototype's
   `access.py` at `412b5d9` already places envelopes that way, so this states the existing behaviour. The
-  resolver gives each envelope's assembly-frame placement, the operated occurrence's composed placement, and
-  the Phase 4 access check applies it and reports the placed bounding box.
+  resolver gives each envelope's assembly-frame placement, exactly the operated occurrence's composed placement
+  at its installed pose, and the Phase 4 access check applies it and reports the placed bounding box. The
+  engaged pose and the composed placement are not two transforms. The engaged pose is where the envelope
+  geometry is authored relative to the part: the prototype's access fixture models "the tool envelope in the
+  screw's frame at the engaged pose". Only the composed placement moves it into the assembly frame, and a
+  step's `path` offsets and `approach` don't move it (analyze check N1).
 - **Why.** Tool issue #64 (IR-237): a printed tool's envelope needed a byte-exact copy of the tool's STEP and a
   hand-entered digest, which went stale when the tool changed. Tool issue #73 (IR-242): an envelope modelled
   in assembly coordinates landed offset and reported a false collision, because the frame was undocumented.
@@ -318,7 +322,8 @@ other specs at the tips listed in [plan.md, Cross-spec interfaces](plan.md#cross
 - **Decision.** Limits: 5,000 occurrences, 1,000 subassemblies, 2,000 steps, 10,000 `retained_by` ids in total,
   and a nesting depth of 32. They are counted from the parsed record first. Past any of them, validate gives
   `assembly.too_large` alone, and the resolver gives no result. The nesting walk is iterative, so a deep chain
-  can't exhaust the stack.
+  can't exhaust the stack. A build or export runs the same check before any provider dispatch, so a refused
+  record reaches no kernel; the Build kernel spec (29) tests that half in Phase 4.
 - **Why.** Security S2: a valid record with thousands of nested groups makes the path and build-state work grow
   faster than the record, and truncating a tool result later doesn't bound it. The limits are more than ten
   times the largest synthetic fixture, which stays under 100 steps.

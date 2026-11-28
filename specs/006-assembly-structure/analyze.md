@@ -9,7 +9,9 @@ SPDX-License-Identifier: MPL-2.0
 **Date**: 2026-11-28. **Molecule**: `bhn-mol-8k9`; analyze step `bhn-mol-dmg`, implement step `bhn-mol-592`.
 
 **Verdict: ready for the lead's review.** Every review finding has a disposition, every checklist item passes,
-and every FR maps to a task or to a named Phase 4 owner. The owner questions and the `needs-011` list are empty.
+and every FR maps to a task or to a named Phase 4 owner. Fix pass 2 applies the analyze check's
+([analyze-check.md](analyze-check.md)) high and medium findings. It also records the check's two owner calls and
+one item for spec 007. The `needs-011` list is empty.
 
 **Inputs**: [spec](spec.md), [plan](plan.md), [data model](data-model.md), [research](research.md),
 [quickstart](quickstart.md), the [critique](critique.md), the [security review](security-review.md), the
@@ -63,6 +65,23 @@ done (006-M1, 006-M2 and M9), 2 settled with no change needed (006-M3 and M4; 00
 the lead (T1's acceptance text on other specs' beads) and 0 rejected. The 13 failed checklist items all pass now
 (below).
 
+## Analyze check (fix pass 2)
+
+The GPT-6.2-sol check (run `6ca46f47`) was blocked on one high and three medium findings. It listed no low
+finding, so spec 006 still has no review-low bead.
+
+| Source | Finding | Disposition |
+| --- | --- | --- |
+| S1 (high) | Release doesn't reject an extra or a duplicate shipping-looking occurrence | Fixed: spec.md FR-050 requires reading the product file back and reconciling its `PN@occurrence` identities exactly with the sealed record's shipping occurrences, refusing a missing, an extra and a twice-present identity. plan.md "Phase 4 owner trace"; security CHK002. `bhn-inqx`'s spec 36 item adds the extra-occurrence and duplicate-identity cases and an exact-match acceptance. |
+| S2/T3 (medium) | No Phase 4 test that the refusal comes before provider dispatch | Fixed: spec.md FR-055 adds the dispatch half for the Build kernel (spec 29). Also research R20; spec.md Assumptions, "Phases" and "Build kernel"; plan.md Scale/Scope and "Phase 4 owner trace"; security CHK004. `bhn-inqx`'s spec 29 item gives the one-past-the-limit fixture with a spy provider, expecting `assembly.too_large` and zero provider calls. `bhn-sccr` names the split. |
+| S4/T9 (medium) | Containment pipeline exits 1 on a clean copy, can mask a resolution error, and has no negative case | Fixed: quickstart.md section 6 and `bhn-956u` replace the `find \| grep -v` pipeline with a fail-closed `contained` check that prints the escaping-link count and exits 0 only at 0; a dangling link, a loop or an unreadable folder exits non-zero. A synthetic case (an escaping and a dangling link in a `mktemp -d` folder) must make it exit 1 before the real copy runs. Checked on a scratch folder: clean 0, escape 1, dangling 1. plan.md B6 gate; security CHK007. |
+| N1 (medium) | FR-054's "engaged pose" and the composed placement could be two transforms | Fixed: they are one by definition. The engaged pose is where the envelope geometry is authored relative to the operated part (the prototype's access fixture: "the tool envelope in the screw's frame at the engaged pose"), and only the composed placement, at the installed pose, moves it into the assembly frame; `path` offsets and `approach` don't. spec.md FR-054 and Key Entities; research R19; data-model.md `tool_access[]`. `bhn-osfn` adds a case with a `path` start offset and an `approach` that must give the identical placement; `bhn-inqx`'s spec 31 item expects the bounding box to equal the composed placement applied to the geometry. |
+| Checklist sample | Security CHK002 partial | Fixed with S1. |
+| Graph | Spec 007's Phase 2 gate has no direct edge to its swap `bhn-cc12` | For spec 007 (below). |
+| Owner calls | R18, R20 and FR-054's pose | R18 and R20 are owner questions (below). FR-054's pose needs no call, because N1 makes the two transforms one. |
+
+Counts: 4 fixed (S1, S2/T3, S4/T9, N1), 1 routed to spec 007, 2 owner questions, 0 deferred, 0 rejected.
+
 ## Checklists
 
 | Checklist | Before: pass / fail | After: pass / fail |
@@ -75,6 +94,10 @@ the lead (T1's acceptance text on other specs' beads) and 0 rejected. The 13 fai
 
 Each item now carries its pass reason and FR. The 13 items that failed: api CHK005, CHK007, CHK008; assembly
 CHK003, CHK006, CHK008, CHK009, CHK010; security CHK002, CHK004, CHK006, CHK007, CHK008.
+
+Fix pass 2 leaves the counts at 44 / 0. The check rated security CHK002 partial; its pass reason now cites
+FR-050's exact reconciliation. Security CHK004 and CHK007 keep their pass and now cite the dispatch half and the
+fail-closed containment check.
 
 ## Coverage
 
@@ -121,7 +144,7 @@ Phase 2 tasks are children of `bhn-mol-592`. "Phase 4" names the owner spec that
 | FR-052 | `bhn-ygtv` (resolver half); Phase 4 specs 29 and 39 |
 | FR-053 | `bhn-1j9m`, `bhn-osfn`, `bhn-bg8s`; Phase 4 spec 31 |
 | FR-054 | `bhn-1j9m`, `bhn-osfn`; Phase 4 spec 31 |
-| FR-055 | `bhn-sccr` |
+| FR-055 | `bhn-sccr` (record half); Phase 4 spec 29 (dispatch half) |
 | FR-056 | Phase 4 specs 29, 36, 37 and 39 |
 | FR-057 | the nine porting tasks of S5; `bhn-956u` (inventory) |
 
@@ -139,13 +162,39 @@ edges: every node's title, description, acceptance, labels and metadata are the 
 non-parent dependencies of the live tasks equal the file's edges other than `bhn-0hfs`'s three, and the gate has
 24 `blocks` edges. Against the previous file, no edge was removed and 18 were added.
 
+Fix pass 2 changed no edge and no task. It rewrote the description or acceptance of `bhn-inqx`, `bhn-956u`,
+`bhn-sccr` and `bhn-osfn`. Their nodes T019, T020, T021 and T024 in `tasks.graph.json` were patched from the live
+beads. The check ran against `bd list --parent bhn-mol-592 --all --json`. Every keyed node's title, description,
+acceptance, labels, priority and metadata equal the live bead's. The file's 86 edges equal the live tasks' 83
+non-parent dependencies plus `bhn-0hfs`'s three `blocks` edges, read from `bd show bhn-0hfs`. Every task is back
+to open and unassigned. `bd dep cycles` finds no cycle.
+
 ## `needs-011`
 
 None. Spec 006 owns no tool, so the finaliser signature, the wire-size bound and the audit job id don't reach it.
 FR-056 reuses spec 011's logging and finding boundaries without restating them.
 
+## For other specs
+
+- **Spec 007.** Its Phase 2 review gate has no direct `blocks` edge to its swap `bhn-cc12`. Lead ruling 1 says a
+  phase gate waits on that phase's swaps, so add `bhn-cc12` as a `blocks` dependency of 007's Phase 2 gate.
+  (Analyze check, "Graph and deferrals".)
+- **Spec 005 and spec 007**, carried from T1 above: `bhn-0hfs` asserts that `ResolvedOccurrence` identities equal
+  `PN@occurrence`, and `bhn-cc12`'s swap criterion names `bhn-ygtv` as its producer.
+
 ## Owner questions
 
-None. The decisions made here are technical and recorded in research R18 to R20: a stowed kit item is one no joint
-names; `envelope_part` beside `envelope`, with the envelope in the operated part's frame as `access.py` already
-places it; and FR-055's limits, far above any known record.
+The analyze check asks the owner to confirm two technical rules, because a user sees their effect.
+
+1. **R18, the stowed-kit exemption.** Whether a joint names a `kit` occurrence as an end decides whether it is
+   stowed, and a stowed kit item skips the joint-bore and connection checks (FR-010). A user sees it as a kit
+   tool with no bore finding. Recommendation: confirm. It needs no new field, and a kit item that a joint mounts
+   takes every check.
+2. **R20, the size budget.** The limits are 5,000 occurrences, 1,000 subassemblies, 2,000 steps, 10,000
+   `retained_by` ids and a nesting depth of 32. Past any of them, the whole record is refused with one
+   `assembly.too_large` finding and no partial result (FR-055). A user with a larger record can't validate it at
+   all. Recommendation: confirm. The limits are more than ten times the largest fixture, and a partial result
+   would let a reader act on an incomplete check.
+
+The other decisions made here are technical and recorded in research R18 to R20: `envelope_part` beside
+`envelope`, and the envelope placed by the operated occurrence's composed placement alone (FR-054, N1).

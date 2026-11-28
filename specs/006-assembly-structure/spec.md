@@ -553,10 +553,14 @@ These are observable results of an export. The "Build kernel" spec owns how a ke
   release requires, fingerprinted on the `geometry` and `occurrences` domains, so that moving a product
   occurrence makes it stale. (Source: prototype #337; the kinds design, Port order step 10.)
 - **FR-050**: The release MUST refuse a product file that is missing, that isn't the sealed product file the
-  release names (checked against spec 003's sealed manifest and its byte hash), that lacks a shipping
-  occurrence the same sealed record expects, or that holds a context or tooling occurrence or any scene-only
-  content, hidden or visible. The scene MUST NOT be attached to a release. (Source: plan §12a; prototype #337;
-  security S1. The release itself is the Phase 4 `release-packaging` capability, spec 36.)
+  release names (checked against spec 003's sealed manifest and its byte hash), or whose contents don't
+  reconcile exactly with the same sealed record. A matching hash proves only the bytes. The release MUST also
+  read the file's occurrences back and compare their `PN@occurrence` identities (FR-052) with the sealed
+  record's shipping occurrences, those that resolve to `product` or `kit` (FR-035). It MUST refuse a missing
+  shipping occurrence, an extra occurrence and an identity present twice. It MUST also refuse a context or
+  tooling occurrence and any scene-only content, hidden or visible. The scene MUST NOT be attached to a release.
+  (Source: plan §12a; prototype #337; security S1. The release itself is the Phase 4 `release-packaging`
+  capability, spec 36.)
 
 **What the viewer reads**
 
@@ -587,11 +591,14 @@ The viewer spec (list item 39) consumes these. Its filter and part-selector UI i
 - **FR-054**: The assembly contract MUST state the frame a tool envelope is placed in: its geometry is in the
   model frame of the step's operated part (its `part`, or a sub-build's base occurrence) at the engaged pose,
   and its `approach` is in the receiving part's model frame, as `direction` is (FR-028). A project-part envelope
-  (FR-053) is that part's geometry in its own model frame, placed the same way. The resolver MUST give each
-  envelope's placement in the assembly frame: the operated occurrence's composed placement (FR-012). The
-  access check (Phase 4, spec 31) MUST report each envelope's placed bounding box in the assembly frame, so an
-  offset shows at once. (Source: tool issue #73, IR-242; `access.py` at `412b5d9`, which already places an
-  envelope in the operated part's frame.)
+  (FR-053) is that part's geometry in its own model frame, placed the same way. The engaged pose is where the
+  envelope geometry is authored relative to the operated part, so it adds no transform of its own. The resolver
+  MUST give each envelope's placement in the assembly frame as exactly the operated occurrence's composed
+  placement (FR-012), at its installed pose. A step's `path` offsets and its `approach` don't change it. The
+  access check (Phase 4, spec 31) MUST report each envelope's placed bounding box in the assembly frame. That box
+  is the placement applied to the envelope geometry, so an offset shows at once. (Source: tool issue #73,
+  IR-242; `access.py` at `412b5d9` and its access fixture, "the tool envelope in the screw's frame at the
+  engaged pose"; analyze check N1.)
 
 **Limits and authored text**
 
@@ -600,7 +607,8 @@ The viewer spec (list item 39) consumes these. Its filter and part-selector UI i
   total, or with subassemblies nested more than 32 deep. The counts MUST be taken before the inventory, the
   tree paths or the build state are built, and the nesting walk MUST be iterative. After the refusal no
   resolved occurrence, tree path, order report or evidence row is given, so no reader acts on a partial result.
-  (Source: security S2.)
+  A build or export MUST run the same check before it dispatches anything to a provider, so a refused record
+  reaches no kernel (Phase 4, the Build kernel, spec 29). (Source: security S2; analyze check S2.)
 - **FR-056**: The build guide, the assembly sheets, the viewer and the CAD labels (Phase 4, specs 29, 37 and 39)
   MUST treat `instructions`, titles, labels and finding text as plain text, encoded for each output, and source
   references as data, never as markup or commands. Shared logs and public manifests MUST NOT copy raw
@@ -638,7 +646,8 @@ The viewer spec (list item 39) consumes these. Its filter and part-selector UI i
   item, the same in every exported file and across rebuilds.
 - **Stowed kit item**: a `kit` occurrence that no joint names as an end. It is kept, not mounted.
 - **Tool envelope**: the solid a `tool_access` entry gives for a tool and its holder: a cited file, or a project
-  part by part number. It is placed in the operated part's model frame at the engaged pose.
+  part by part number. It is authored in the operated part's model frame at the engaged pose, and placed in the
+  assembly by that part's composed placement.
 
 ## Success Criteria *(mandatory)*
 
@@ -671,11 +680,11 @@ The viewer spec (list item 39) consumes these. Its filter and part-selector UI i
 - **The record folder.** The spec says "the record". ADR-0023 renames `hw/` to `design/`. Until bead `bhn-aef`
   lands, the record is under `hw/`.
 - **Phases.** Phase 2 builds the record side: FR-001 to FR-030, FR-033, FR-049, the category mapping of FR-051,
-  FR-053's and FR-054's record halves, FR-055, FR-057 and the resolver every export reads. FR-031 and FR-032 are
-  recorded, not built. FR-034 to FR-048, FR-050, FR-052, FR-056 and the check halves of FR-010, FR-026, FR-053
-  and FR-054 are acceptance for the Phase 4 build, check, export, documentation, viewer and release work, which
-  other specs own (plan, "Phase 4 owner trace"). Their tests run with the end-to-end tests, because they need a
-  kernel (constitution IX). No Phase 2 task waits on them.
+  FR-053's and FR-054's record halves, FR-055's record half, FR-057 and the resolver every export reads. FR-031
+  and FR-032 are recorded, not built. FR-034 to FR-048, FR-050, FR-052, FR-056, FR-055's dispatch half and the
+  check halves of FR-010, FR-026, FR-053 and FR-054 are Phase 4 acceptance. Other specs own that build, check,
+  export, documentation, viewer and release work (plan, "Phase 4 owner trace"). Their tests run
+  with the end-to-end tests, because they need a kernel (constitution IX). No Phase 2 task waits on them.
 - **The single part's files.** A single part gets its own product file and scene file. The "Build kernel" spec
   names them.
 - **Kit items.** `retained_by` isn't required for a kit item (FR-019), because it ships loose. A stowed kit item
@@ -702,7 +711,8 @@ Other specs own these, and this spec depends on them:
   Its completeness rule counts BOM rows only for occurrences that resolve to `product` or `kit` (FR-048).
 - **The CEL rules pipeline (spec 002) and the flow engine (spec 001).** Gates read the obligations, and this
   spec adds rows to them. Nothing else changes there.
-- **Build kernel (later spec).** It writes the STEP and GLB files to FR-034 to FR-047 and FR-052.
+- **Build kernel (later spec).** It writes the STEP and GLB files to FR-034 to FR-047 and FR-052, and refuses a
+  record past FR-055's budget before any provider dispatch.
 - **Viewer (list item 39).** It filters by the categories of FR-051 and isolates one part by the identity of
   FR-052, from a part selector or a tab. It applies the hidden defaults itself, and opens a failing check with
   its `[Findings]` item, envelope, and joint or pose (FR-043). Its filter UI is its own.
