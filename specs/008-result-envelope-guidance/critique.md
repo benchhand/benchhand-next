@@ -1,0 +1,34 @@
+<!--
+SPDX-FileCopyrightText: 2026 Sjors Robroek
+
+SPDX-License-Identifier: MPL-2.0
+-->
+
+# Plan critique: Result envelope and guidance
+
+**Date:** 2026-11-28. **Verdict:** Proceed with updates.
+
+**Reviewed:** [spec](spec.md), [plan](plan.md), [research](research.md), [data model](data-model.md), [quickstart](quickstart.md), the constitution, and spec 011's spec, plan and conformance checklist. The implement bead had no children. The critique extension's prerequisite script was absent, so the repository script resolved the feature.
+
+## Executive summary
+
+The first finding and text-only guide address the prototype's extra reads and duplicated guidance. Keep one envelope and the plain-tool fallback. Define when retrieval can advance, separate the contract deliveries, and specify what a unit guide does when the engine's first action is for another item.
+
+## Findings
+
+| ID | Severity | Lens | Evidence | Problem | Fix |
+| --- | --- | --- | --- | --- | --- |
+| C1 | High | Both: failure behavior | [spec.md:285-289](spec.md#bounded-results), [research.md:170-181](research.md#r11-what-the-cut-keeps-and-what-it-shortens) | FR-037 and FR-041 require the cap, the original outcome and the first actionable finding. R11 changes the status when required metadata is too big. It gives no terminating behavior when a finding or unmarked payload cannot fit alone. | Define the exception and terminal response in FR-037/041. Preserve the original outcome and state that part of the result cannot be shown. Test oversized metadata, an oversized first finding and an indivisible payload in B6. Assert that each page advances or terminates. |
+| C2 | High | Engineering: wire contract | [data-model.md:94-118](data-model.md#payload-marks-for-the-cut), [research.md:183-185](research.md#r11-what-the-cut-keeps-and-what-it-shortens), [spec.md:329-330](spec.md#measurable-outcomes) | Omitting `minItems` does not guarantee every prefix validates. `contains` or an enclosing conditional can still require a removed entry. SC-012 says joined parts equal the whole result, but retrieval returns a different outer envelope. | Require valid prefixes of the resolved original payload contract. Specify how callers reconstruct original findings, list slices and other fields separately from the page envelopes. Test a marked list under a conditional and a retrieved part that carries an original refusal or error. |
+| C3 | High | Engineering: dependencies and 011 conformance | [plan.md:258-263](plan.md#build-order-and-phases), [spec.md:255,285-295](spec.md#functional-requirements), [spec.md:337-348](spec.md#assumptions) | B3 waits on 011 B3's stamp contract while 011 B3 waits on the envelope hook. Epic-level waits would also block the early finding and ordering deliveries. The artifacts still contradict settled decisions. | Deliver 011's stamp type before 008's envelope hook. Use the ledger's task-level links and swaps, including the 011 identity cut swap. Apply the settled ledger edits to descriptor and quantity ownership, cutoff point and MCP-only scope, Phase 2 line and order, host diagnostic locations, and replay metadata. |
+| C4 | Medium | Product: recovery | [spec.md:288](spec.md#bounded-results), [research.md:202-211](research.md#r12-the-retrieve-handle-and-the-result-store-question-q5), [quickstart.md:146-148](quickstart.md) | FR-040 promises the original call after expiry. The plan stores a row only with a project open and falls back to `flow.guide` when it has no row. The requirement omits no-project calls, deleted derived state and unavailable SQLite. | Define when exact replay is available and when the refusal offers only a safe recovery action. Add both expired-handle cases to B6 and the quickstart. |
+| C5 | Medium | Both: unit guidance | [spec.md:252-253,323](spec.md#flowguide), [research.md:271-276](research.md#r15-the-guide-payload-and-where-its-parts-come-from) | FR-016 narrows the guide to one unit, but SC-006 always expects the global first action. An equal argument value does not show the engine intended that item. Two item types can also share an identifier. | Resolve units and action associations through the engine's state. Define what happens when no action applies. Compare global and unit calls separately in SC-006. Add fixtures for an unrelated global blocker, a shared gate and an ambiguous identifier. |
+| C6 | Medium | Both: findings and middleware | [spec.md:232,281](spec.md#functional-requirements), [research.md:76-83](research.md#r5-the-finding-order-and-the-first-actionable-finding), [plan.md:259](plan.md#build-order-and-phases) | The builder writes guidance before middleware can add findings. Re-sorting does not refresh the guidance. FR-036 requires `path:line` even for argument findings or missing lines, and leaves the info-only case unclear. | Define the display location by finding kind and what to show when no finding is actionable. Have B2 and 011 agree how final findings determine guidance. Test a middleware-only refusal and a middleware-added first finding through the chain. |
+| C7 | Medium | Engineering: provenance | [plan.md:340](plan.md#spec-011-conformance), spec 011 `spec.md:577-579` (FR-051) | The conformance table treats `benchhand_version` as sufficient for package files. Spec 011 requires each read input and provides a named `package` root. The guide depends on the shipped flow, chosen fragment and notes. | Require B5/B7 to report the package files it reads through 011's input-reporting interface. Check that a packaged fragment or notes file appears under that root. |
+| C8 | Medium | Engineering: task homes and phases | [spec.md:255,275,327](spec.md#functional-requirements), [plan.md:263-267,302-318](plan.md#build-order-and-phases) | FR-019 and FR-033 have no explicit Phase 3 test for read-only, synchronous and text-only behavior. Phase 7 is too late for the first proof. B7 and B9 tie tests to later delivery, and B10 combines unrelated Phase 4 and 7 tests. | Split B6 into cut, retrieval and storage, and chain swap. Give B7 a real-chain, text-only, no-mutation check in Phase 3. Separate B9 text tests from Phase 6 installation, and B10 provider tests from the Phase 7 golden-run gate. |
+
+## Cross-lens conclusion
+
+C1, C2 and C6 affect Constitution V: readers must see the outcome and know what to do when only part of a result fits. C3 risks blocking Phase 2 under the contract and middleware ownership rules. See the [security review](security-review.md) for privacy and trust-boundary findings.
+
+B1 to B3 cover FR-001 to FR-013, FR-034 to FR-036 and FR-043 to FR-046. B4 and B5 cover FR-014 to FR-028 and FR-032. B6 covers FR-037 to FR-042. B7, B9 and B10 cover FR-029 to FR-031 and FR-033. B8 extends FR-012 with quantities. C8 identifies missing acceptance checks inside those blocks. Check the task-level links and stub swaps again once tasks exist.
