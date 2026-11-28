@@ -75,7 +75,9 @@ Decisions recorded in other specs on the same day, applied here:
 - Spec 009: `setup` stays a command-line command, and a `project.*` MCP tool creates a new project's record
   (spec 24 or the GROUND spec). Applied in FR-007, FR-017 and FR-018.
 - Spec 010: a provider's command-line subcommands are diagnostics, with access `read` or `admin`, and never
-  write the record. Applied in FR-007.
+  write the record. The provider host is Phase 4. Applied in FR-007 and FR-019.
+- Owner: the seal tool is `version.seal`, a write tool of class `seal`, sync or job, whose behaviour spec 003
+  owns. Applied in FR-017 and FR-059.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -310,8 +312,9 @@ their calls, and compare the envelopes.
   - `benchhand setup`.
 
   A provider's command-line subcommand MUST be a diagnostic with access `read` or `admin`, and MUST NOT
-  write the record. (Source: owner, 2026-11-28, clarify; constitution I; spec 001, FR-050; specs 009 and
-  010.)
+  write the record. Each provider subcommand MUST declare its access, and the `benchhand <provider> <cmd>`
+  mount MUST have one descriptor per access. (Source: owner, 2026-11-28, clarify; constitution I; specs 001,
+  009 and 010.)
 - **FR-008**: The stage-gate class MUST be one of `none`, `seal`, `freeze` or `release`. Only `seal`, `freeze`
   and `release` are checked against the stage. Building and checking tools MUST be `none`, and a read tool
   MUST be `none`. (Source: owner, 2026-11-28; constitution IV.)
@@ -361,16 +364,20 @@ their calls, and compare the envelopes.
     FR-008, FR-010 and FR-047);
   - the `project.*` tool that creates a new project's record: `write` and `none`, once spec 24 or the GROUND
     spec names it;
-  - the tool that seals a version snapshot: `seal`, once the version-snapshots spec names it.
+  - `version.seal`: access `write`, class `seal`, execution mode `sync-or-job`. It snapshots the record and the
+    latest build outputs into `.benchhand/sealed/versions/<V>/`. Spec 003 owns its behaviour. A build writes
+    only to staging and stays `none`. A check before a seal cites the staged build.
 
   No catalogue tool at `bb817137` has class `freeze`, because a freeze is recorded through `flow.transition`.
-  (Source: owner, 2026-11-28, clarify; bead `bhn-9rf`; spec 001, FR-045; spec 009.)
+  (Source: owner, 2026-11-28, clarify; owner, 2026-11-28, `version.seal`; bead `bhn-9rf`; specs 001, 003
+  and 009.)
 - **FR-018**: The catalogue MUST list no MCP tool for an admin command: none that writes the gate policy and
   none that runs setup. The gate policy MUST change through `benchhand policy set` and through no MCP tool.
   (Source: owner, 2026-11-28, clarify; spec 009.)
-- **FR-019**: The catalogue MUST give the `middleware-chain` capability phase 2. The open question `no-phase`
-  MUST no longer cover the chain, and MUST keep the provider host, `policy-default`, and the recheck and work
-  modules. (Source: owner, 2026-11-28, through this spec.)
+- **FR-019**: The catalogue MUST give the `middleware-chain` capability phase 2, and the provider host phase 4.
+  The open question `no-phase` MUST no longer cover either, and MUST keep `policy-default` and the recheck and
+  work modules. The CLI entry `benchhand <provider> <cmd>` MUST move from access `write` to `read` and
+  `admin`. (Source: owner, 2026-11-28, through this spec; spec 010, FR-068.)
 
 **The chain**
 
@@ -519,6 +526,10 @@ their calls, and compare the envelopes.
   `none`, execution mode `sync`, no idempotency key field and phase 3. Spec 008 owns its input contract, which
   holds the retrieve handle, and its payload contract. It passes the chain like every other tool. (Source: spec
   008, FR-039 and FR-040; owner, 2026-11-28.)
+- **FR-059**: The catalogue at `bb817137` lists neither `version.seal` nor `result.retrieve`. When this spec
+  merges, the catalogue's `tools:` MUST gain both, with the access, stage-gate class, execution mode and phase
+  that FR-017 and FR-058 give them, and `just capabilities` MUST pass. (Source: owner, 2026-11-28; FR-015 and
+  FR-016.)
 
 ### Key Entities
 
@@ -570,8 +581,8 @@ their calls, and compare the envelopes.
   with one, and the design plan says what it contains (§9).
 - **Three execution modes.** The catalogue's three values stay. `sync or job` in the owner's list reads as the
   choice between a result in the call and a job handle, which `sync-or-job` combines.
-- **The seal tool.** No catalogue tool seals a version snapshot yet. The version-snapshots spec names it and
-  gives it class `seal`.
+- **The seal tool's phase.** `version.seal` lands with version snapshots in Phase 2 (design plan, Steps). Its
+  catalogue phase follows spec 003.
 - **The audit's form.** ADR-0023 keeps logs as files that stream and can be read with `tail`, so the audit is a
   log file, not a table of the state database.
 - **The retrieve call's name.** `result.retrieve` follows the tool-name pattern and the study's "retrieve
@@ -601,7 +612,8 @@ Other specs own these, and this spec depends on them:
   descriptors, hosting the chain, `debug call`, and the OpenTelemetry boundary of the telemetry slot. Spec 24
   or the GROUND spec names the `project.*` tool that creates a new project's record (FR-017).
 - **The fact cache** (Phase 4, `docs/design/edit-loop-performance.md`, gain 1): what fills the cache slot.
-- **The version-snapshots spec**: the tool that seals a version, and the sealed manifests.
+- **Spec 003, project storage**: the behaviour of `version.seal`, its staging and the sealed manifests
+  (FR-017).
 
 Out of scope:
 
