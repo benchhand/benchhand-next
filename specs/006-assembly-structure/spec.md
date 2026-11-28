@@ -55,6 +55,13 @@ Actors:
   FreeCAD is an automated end-to-end test. Fusion and Onshape are checked by hand at each phase review and
   recorded in the phase document. Onshape could later be automated through its API. (FR-046.)
 
+### Session 2026-11-28 (plan alignment)
+
+- The lead's decision 005-Q1 (each owning spec declares its tools' descriptors) and the plan's reading of
+  spec 007 change two dependency lines under Assumptions: spec 011 owns the descriptor shape, not every
+  descriptor, and the obligation `not_applicable` outcome is `record/common`'s, not spec 007's verification-row
+  result. No FR changes.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Customer equipment and loose items get a role instead of a purchase (Priority: P1)
@@ -583,16 +590,18 @@ Other specs own these, and this spec depends on them:
 
 - **Record model extensions (spec 005).** It may also change `record/part` and `record/assembly`. The second
   change to land takes the next minor version.
-- **Record validation and evidence (spec 007).** It owns the validate host, the `not_applicable` result and the
-  evidence assessment that FR-005, FR-020 and FR-029 write into.
+- **Record validation and evidence (spec 007).** It owns the validate host and its completeness rule. The
+  `not_applicable` obligation outcome of FR-005, FR-020, FR-021 and FR-026 is `record/common`'s `outcome`, and the
+  evidence assessment that records it is on `main`. Spec 007's own `not_applicable` is a verification-row result.
+  Its completeness rule counts BOM rows only for occurrences that resolve to `product` or `kit` (FR-048).
 - **The CEL rules pipeline (spec 002) and the flow engine (spec 001).** Gates read the obligations, and this
   spec adds rows to them. Nothing else changes there.
 - **Build kernel (later spec).** It writes the STEP and GLB files to FR-034 to FR-047 and FR-052.
 - **Viewer (list item 39).** It filters by the categories of FR-051 and isolates one part by the identity of
   FR-052, from a part selector or a tab. It applies the hidden defaults itself, and opens a failing check with
   its `[Findings]` item, envelope, and joint or pose (FR-043). Its filter UI is its own.
-- **Tool contract and middleware (spec 011).** It owns every tool descriptor and the middleware. This spec
-  names no tool. A tool that later reads these structures is a descriptor there.
+- **Tool contract and middleware (spec 011).** It owns the descriptor shape and the middleware. This spec
+  names no tool. A tool that later reads these structures declares its descriptor in the spec that owns it.
 - **Check orchestration, interference and access (Phase 4).** They read the scene. The interference check
   applies RULE-39, and FR-030 gives it the step's declarations. The access check sweeps a whole sub-build as
   one body (IR-088).
