@@ -102,11 +102,12 @@ These are Python types. They cross no process boundary as data, and aren't writt
 | `HookOutcome` | the validated result, its coverage and its verified artifacts, or a `ProviderFailure` | never raised to the transport (FR-065) |
 | `ProviderFailure` | the diagnostic code, a message, the stderr tail (last 4 KiB), the schema path for a contract violation, and `data.fix` for `external-missing` | the calling tool turns it into a finding with a `provider.*` code (R5) |
 | `ProviderUse` | name and version from the registered manifest, code digest or none, and `started` | one per provider a call used; for spec 011's provenance step and spec 008's builder (FR-066, R8) |
-| `ProviderFileRead` | a settings or manifest file the host read: a project path, or a named root (`user-config`, `package`, `provider`) and a path under it, and the sha256 of the bytes discovery validated | the tool reports each through spec 011's step interface; differing bytes give `infra.provider.manifest_changed` (FR-066) |
+| `ProviderFileRead` | a settings, manifest or lock file the host read: a project path, or a named root (`user-config`, `package`, `provider`) and a path under it, and the sha256 of the bytes discovery validated, or the lock's sha256 | the tool opens each through spec 011's step-interface opener, and the host uses that handle's bytes; differing manifest bytes give `infra.provider.manifest_changed`, before negotiation (FR-066) |
+| `UnauthorizedLocation` | a manifest location that spec 009's loader did not authorize: the location as written, the file that named it, and the reason | read-only. The host reads no manifest there, and starts, builds and installs nothing for it. The inspection lists it, and `infra.provider.unauthorized` names it (FR-045, FR-074) |
 | `Connection` | the process, the negotiated version, hooks, features and limits, the code digest, the requests in flight and their ids | one provider process from `initialize` to `exit` |
 | `ProviderProcess` | the supervisor and its three pipes, and the stderr ring of 64 KiB | signals only its own supervisor (FR-025, R3) |
 | `Deadlines` | the timer values for one provider | from `ProviderSettings`, the manifest and protocol §8, in R6's order |
-| `EnvironmentKey` | the sha256 of the interpreter version, the platform tag, the resolved set, and each pinned file's name and sha256 | R9; FR-030 |
+| `EnvironmentKey` | the sha256 of the interpreter version, the platform tag, the resolved set with each distribution's name, version, wheel sha256 and source, and each pinned file's name and sha256 | R9; FR-030 |
 | `EnvironmentState` | the warm-up state, one of `missing`, `running` with its progress line, `stopped` or `finished`; apart from it, availability (`ready`, `prebuilt`, `unavailable`) and the failure with its filtered output tail | read by the inspection; the four warm-up values are spec 009's (FR-036, ledger 009-M6) |
 | `WarmStart` | whether a warm-up start reused one that was running | `env.warm` and `doctor --warm` read it (FR-036) |
 | `EnvironmentBuilder` | builds one key under its lock, downloads and checks the pinned files | R9, R11 |
@@ -177,5 +178,7 @@ A partial build left by a killed server is `missing` again on the next start (R9
 | An `admin` entry doesn't run on a shared or prebuilt environment | the mount's tool body | FR-039 |
 | A provider name appears once after precedence, and a tie inside one class refuses every tied provider | discovery | FR-043 |
 | A manifest location is authorized by the user's file and resolves under its root at launch | discovery | FR-074 |
-| A lock path is relative, contained and a regular file, and its bytes match its sha256 | the builder | FR-076 |
+| A location on spec 009's unauthorized list is never read, built or started | discovery | FR-074 |
+| A lock path is relative, contained, reached through no link and a regular file, and its bytes match its sha256 | the builder | FR-076 |
+| A provider's waiting requests stay within its queue bound, and the pool's queue holds one entry per key | the host | FR-075 |
 | `maxInFlight` is at most 16 | `Connection` | FR-010 |

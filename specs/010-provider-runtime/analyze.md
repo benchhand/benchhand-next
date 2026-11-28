@@ -54,6 +54,31 @@ The low findings are in one bead, `bhn-rfgw` ("010 low review findings"): C8 and
 
 Counts: 37 rows fixed, 2 to the low bead, none deferred or rejected. The fixed rows hold 28 high and medium review findings (C1 to C7, S1 to S7, T1 to T14), the 12 failed checklist items in one row, and 9 ledger, handoff and ruling items.
 
+## Fix pass 2: the analyze check
+
+The analyze check (`analyze-check.md`, GPT-6.2-sol) found four high and five medium gaps in the fixes above. It raised no low findings, so the low bead `bhn-rfgw` is unchanged.
+
+| Check finding | Severity | Disposition |
+| --- | --- | --- |
+| C4 | High | Fixed (lead ruling): spec.md FR-066; plan.md conformance item 8; data-model.md `ProviderFileRead`. The lock a cold build reads is reported with the settings and manifests. The tool body opens each file through spec 011's step-interface opener, as spec 002 and spec 007 do. The host and the builder use that handle's bytes and never open the path again, and a changed manifest or lock is refused before negotiation. Tests: `bhn-itzf` (the lock in the report, no reopen, the builder gets a copy, lock mismatch before `initialize`) and `bhn-mol-psm3.3` (the body uses the chain's handles; a changed manifest is refused before negotiation) |
+| S1/T4 | High | Fixed (lead ruling): spec.md FR-045, FR-074; research R13; data-model.md `UnauthorizedLocation` and a validation rule. Spec 009's loader hands over a read-only list of the locations it did not authorize, each with its reason. The host reads no manifest at those locations and grants them nothing, and the UNKNOWN finding names them. Tests: `bhn-j2yg` (stub list), `bhn-zpcr` (inspection), and `bhn-gicu` through the real loader (no install, download, build or start; no file opened; no cache folder). Spec 009's side is under For other specs |
+| S4/T5 | High | Fixed (lead ruling): spec.md FR-030; research R9; data-model.md `EnvironmentKey`. The resolved set holds each distribution's name, version, wheel sha256 and source, from the lock or `uv pip compile --generate-hashes`. Test in `bhn-utti`: equal versions with a different wheel hash give two keys, and a ready folder isn't reused across them. quickstart §7 shows the case |
+| T3 | High | Fixed: `bhn-gicu` and `bhn-07u5` descriptions name the live `related` leaf edges (`bhn-un52`, `bhn-ikuf`; `bhn-5z9q`, `bhn-je3`, `bhn-dj6m`, consumer `bhn-vuf2`). The instruction to add a `blocks` edge is removed. No edge changed |
+| S5 / 005 | Medium | Fixed (lead ruling): spec.md FR-076 refuses any link, one whose target stays inside the package included; `bhn-5by1` tests the in-root link. The policy-read negatives (no start, `..`, leading `/`, any link, a non-regular file) are written into FR-072. Their tests are deferred to the spec that adds the field, which also schedules the first policy provider. No phase has one yet (spec 001's plan, M13), and Phase 2 doesn't read a contribution. A line for spec 002 is under For other specs |
+| S6 | Medium | Fixed: spec.md FR-075 and its edge case; research R9; data-model.md validation rule. The pool's queue holds one entry per key. Each provider's waiting requests have a queue bound, 64 to start, and a request past it gets the new host diagnostic `provider-busy` (`infra.provider.busy`). A cancelled waiter leaves the queue with nothing sent, and doesn't cancel a build others wait on. Tests: `bhn-mol-psm3.1` (in-flight queue), `bhn-wav` (pool queue), `bhn-0vaa` (protocol §10) |
+| S7/T9 | Medium | Fixed on 010's side: spec.md FR-029 names each consumer's Phase 4 acceptance and the host's side; `bhn-mol-psm3.3` tests that a provider without a digest is stamped without one. The consumer tests are lines for spec 011 and the fact cache under For other specs. No launch attestation is added |
+| T11 | Medium | Fixed: `bhn-07u5` adds the over-budget refusal with a resident provider: no host lease and no dispatch |
+| C3 / 009 mount | Medium | Fixed: quickstart §8 shows the duplicate nested entry rule and points the core-command name to spec 009; §10 and §7 use `infra.provider.spawn_failed` and `infra.provider.environment_failed`. `bhn-j2yg`'s stale description line is replaced; its acceptance already tests that duplicate entries are refused and the other entries stay |
+| Checklist sample CHK006, CHK010, CHK014, CHK015 | Partial | Fixed with C4, S1/T4, S4/T5 and S6 above; re-marked pass with a fix pass 2 note |
+| Deferrals | | FR-072: as S5 / 005 above. S7/T9: as above. Artifact placement stays the catalogue owner decision |
+| Owner decisions | | Recorded under [Owner questions](#owner-questions) |
+
+Counts: 9 check findings fixed, the 4 partial checklist items re-marked, no finding rejected. One deferral: FR-072's policy-read tests, to the spec that plans the first policy provider.
+
+Lead technical decisions in this pass: the C4, S1/T4, S4/T5, T3 and S5 rulings above. Every new test names an existing task; no task or edge was added.
+
+Graph check: `tasks.graph.json` was patched from the live beads (`bd list --parent bhn-mol-psm3 --json`). The description and acceptance of the 10 edited file nodes now equal the live text; `bhn-wav` is a pre-existing bead referenced by ID, so its text isn't in the file. The file's 38 nodes map to live children, and its 151 edges equal the 151 live non-parent edges. `bd dep cycles` finds none.
+
 ## Decisions taken here
 
 - Start and transport failures carry `infra.provider.<name>`; the protocol §10 names stay (FR-065). This meets spec 009 FR-006 without a code list in the CLI.
@@ -72,6 +97,8 @@ Counts: 37 rows fixed, 2 to the low bead, none deferred or rejected. The fixed r
 
 `requirements.md` (16 quality items) stays all pass.
 
+The analyze check marked 4 of those 24 partial: CHK006, CHK010, CHK014 and CHK015. After fix pass 2 they pass again, so the count is 24 pass, 0 partial, 0 fail.
+
 ## Coverage
 
 | FRs | Tasks |
@@ -83,14 +110,14 @@ Counts: 37 rows fixed, 2 to the low bead, none deferred or rejected. The fixed r
 | FR-014 to FR-017, FR-065 | `bhn-mh02` |
 | FR-019 to FR-021 | `bhn-348m`, `bhn-rd74`, `bhn-0vaa` |
 | FR-026 to FR-028, FR-064 | `bhn-funs` |
-| FR-029 | `bhn-4d2`, `bhn-1rpj`, `bhn-0vaa` |
+| FR-029 | `bhn-4d2`, `bhn-1rpj`, `bhn-0vaa`, `bhn-mol-psm3.3` |
 | FR-030, FR-039 | `bhn-utti` |
 | FR-031, FR-034, FR-035, FR-038, FR-075 | `bhn-mol-psm3.2`, `bhn-utti` |
 | FR-032, FR-033 | `bhn-5lyd`, `bhn-1jr5`, `bhn-k9ib` |
 | FR-036, FR-037 | `bhn-wav` |
 | FR-040, FR-041 | `bhn-vnfb`, `bhn-4sfp` |
 | FR-044 | `bhn-rd74` |
-| FR-045 | `bhn-zpcr` |
+| FR-045 | `bhn-zpcr`, `bhn-j2yg`, `bhn-gicu` |
 | FR-047 to FR-050 | `bhn-sr4h` |
 | FR-051 to FR-054 | `bhn-falo`, `bhn-mol-psm3.3`, `bhn-07u5`, `bhn-yogm` |
 | FR-055, FR-056, FR-069 (runtime) | `bhn-4sfp` |
@@ -103,8 +130,9 @@ Counts: 37 rows fixed, 2 to the low bead, none deferred or rejected. The fixed r
 | FR-069 (host) | `bhn-niaz` |
 | FR-070 | `bhn-gxh5` |
 | FR-071 | `bhn-0qeu`, `bhn-yogm` |
-| FR-072 | Deferred to the first policy provider's spec, no phase yet, as the spec says |
+| FR-072 | Deferred to the spec that plans the first policy provider, no phase yet, as the spec says; its negatives are written in FR-072 |
 | FR-073 | `bhn-q48e`, `bhn-mol-psm3.2`, `bhn-07u5` |
+| FR-075 | `bhn-mol-psm3.2`, `bhn-mol-psm3.1`, `bhn-wav`, `bhn-0vaa` |
 | FR-076 | `bhn-5by1` |
 
 ## needs-011
@@ -113,9 +141,19 @@ None. Spec 011 is settled at `9fee8f37`, and this pass writes against its FR-049
 
 ## For other specs
 
-- **Spec 30, fact cache `bhn-ufw`** (S7, T9): key facts by `codeDigest`, and treat an absent digest as no cached fact. The bead has no spec yet, so it isn't edited here; `bhn-4d2` relates to it.
+- **Spec 30, fact cache `bhn-ufw`** (S7, T9): key facts by `codeDigest`, and treat an absent digest as no cached fact. The bead has no spec yet, so it isn't edited here; `bhn-4d2` relates to it. Fix pass 2: its acceptance needs a test that an absent or a differing digest gives no cached fact (FR-029).
 - **Spec 009, `bhn-mol-rk7c.7` and `.8`**: cite `bhn-j2yg`'s launch-side authority tests and `bhn-mh02`'s `-k failure` test, whose start failures now carry `infra.provider.*` codes.
+- **Spec 009, `bhn-un52` and `bhn-ikuf`** (fix pass 2, S1/T4): besides the authorized locations, the loader hands discovery a read-only list of the locations it did not authorize, each with its reason, as `UnauthorizedLocation` values. `test_project_only_manifest_location_not_handed_to_discovery` then also checks that the location is on that list with its reason. Discovery only reports the listed locations. `bhn-mol-rk7c.7` can assert that the location appears in the inspection and nothing starts. The doctor's providers table (`bhn-grp9`) shows each listed location with its reason (FR-045, FR-074).
+- **Spec 011, the provenance step (`bhn-6kr3` and the provenance step task)** (fix pass 2, S7/T9): a test that a `ProviderUse` without a code digest is stamped with no digest, and never compared as equal to another. Spec 011's FR-051 tests for seal, freeze and release already hash the bytes. 011 needs no FR change.
+- **Spec 002, FR-039** (fix pass 2, S5): when the host reads a policy provider's bundle from its package, FR-072's negatives apply. Their tests go with the first policy provider: the read leaves the provider stopped, and a path with `..`, a leading `/`, any link, or a non-regular file is refused.
 
 ## Owner questions
 
-None. Every call in this pass is technical, ownership or wording, and none changes what a user sees beyond the rules spec 009 FR-061 and the lead's decisions already settle.
+The analyze check found that several rules in this spec change what a user sees. Each is written into the spec as recommended below. The owner confirms or changes it before approval.
+
+1. **Name ties** (FR-043, FR-053). Two listed manifests, or two registered packages, with one name: both are refused, and the finding names every source. Two `cli` entries with one name in a manifest: both are refused, and the provider's other entries stay. *Recommendation:* keep both rules. Picking one silently would run code the user didn't choose.
+2. **Unauthorized providers in doctor** (FR-045, FR-074). A manifest location that only a project's `benchhand.toml` names shows in doctor as the location and its reason, not as a provider, because the host doesn't read its manifest. A check that needs it gives UNKNOWN with `infra.provider.unauthorized`, and the fix says to add the location to the user's `benchhand.toml`. *Recommendation:* accept. Reading a project-supplied manifest to show its name adds nothing that authorizing it wouldn't give.
+3. **Refusals instead of fallbacks** (FR-039, FR-066, FR-065). An `admin` subcommand on a shared or prebuilt environment is refused (`provider.cli_admin_shared_env`) rather than run on a private copy. A manifest, settings file or lock that changed since discovery is refused (`infra.provider.manifest_changed`) rather than reloaded. Every load refusal is an `infra.provider.*` code and exits 2 under spec 009's table. *Recommendation:* accept all three; a restart picks up a changed file.
+4. **Source builds and drift** (FR-034, FR-076). A dependency that has only a source distribution builds only when the user allows it. The spec doesn't yet say how. A third-party provider without a lock may resolve a different set on a rebuild, and the stamp shows the new key. *Recommendation:* off by default, allowed per provider by a `providers` setting in the user's `benchhand.toml` only, under FR-074's authority rule. Accept the drift for unlocked third-party providers; built-ins ship locks.
+5. **What users see of provider output** (FR-073). Findings and the terminal get the filtered tail, credential-shaped values replaced and capped at 4 KiB, never raw output. *Recommendation:* accept. The full filtered text is in the host log.
+6. **Starting limits** (FR-075, research R9). A build 15 minutes, the lock wait 15 minutes, a download 10 minutes and 2 GiB, a warm-up pool of 4, and a queue of 64 waiting requests per provider. Past that queue a request fails with `infra.provider.busy`, which is a new code. *Recommendation:* host constants as estimates, measured at the Phase 4 gate, as for spec 002's limits. Accept `provider-busy` as the protocol's eighth host diagnostic.

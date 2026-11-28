@@ -113,8 +113,9 @@ The test builds wheels of synthetic packages into a temporary folder, and runs e
 
 - Two providers that pin different versions of one synthetic package each report their own version, from two environments.
 - A third provider with the first one's resolved set adds no build.
+- A fourth provider with the first one's versions but a different wheel hash gets its own key and its own environment.
 - A cold start with two missing keys returns before the builds end, the builds overlap, and the total is at most the slower build plus 20%.
-- A build that fails gives `provider.environment_failed` with the build output. That provider's hooks give UNKNOWN, and the others answer.
+- A build that fails gives `infra.provider.environment_failed` with the build output. That provider's hooks give UNKNOWN, and the others answer.
 - A deleted environment is rebuilt on the next lease, with the same key and the same result.
 - A pinned file served with the wrong bytes, from a local HTTPS server whose test certificate the builder is told to trust, fails the build, and the file isn't kept.
 - Two builders in two processes for one key run one build.
@@ -130,7 +131,8 @@ Expected:
 - A provider listed in `ProviderSettings.manifests` is found beside a built-in one.
 - An invalid manifest is reported with its path and the schema path, and isn't used.
 - Two providers with one name: the built-in one is used, and a `provider.name_collision` finding names both sources.
-- A `cli` entry named `doctor` is refused with `provider.cli_name_taken`.
+- Two `cli` entries with one name in a manifest are both refused with `provider.cli_name_taken`, and the provider's other entries stay. A provider named like a core command, such as `doctor`, is spec 009's rule: it isn't mounted, and doctor shows the finding.
+- A manifest location that only the project's `benchhand.toml` names is listed with its reason, and nothing is installed, built or started for it.
 - The inspection of every provider starts zero processes, counted by the test.
 
 ## 9. A long call runs as a job (B10; US6; FR-047 to FR-050; SC-010)
@@ -156,7 +158,7 @@ Expected:
 
 - `benchhand --help` lists `<provider> probe` with its summary.
 - `benchhand <provider> probe` runs `cli/run` through the chain, prints the envelope and exits 0 on a pass, and 1 on a fail or UNKNOWN.
-- With the provider's command missing, it exits 2 and prints `provider.spawn_failed` and the end of the log.
+- With the provider's command missing, it exits 2 and prints `infra.provider.spawn_failed` and the end of the log.
 - After the run, the hashes of every file under the project's record, sealed output, releases and flow state are the same as before.
 - An `admin` entry runs only under `provider.cli_admin`, and has no MCP tool in the registry.
 
