@@ -26,6 +26,24 @@ These accounts do not sign:
 - `github-actions[bot]`
 - `sjorsr-release-bot[bot]`, the release bot
 
+## Submit a showcase
+
+A showcase shows a design that went through the benchhand flow. The [Showcases page](site/src/content/docs/showcases/index.md) lists the live ones and says what a good one holds.
+
+Include:
+
+- a short description of the product, and how far the project got;
+- screenshots or a GIF of the stages, such as the concept variants, the layout, the parts and a motion study;
+- the latest drawings, as PNG or SVG previews linked to their PDFs;
+- the flow stages used, with one or two key decisions at each;
+- what you learned, including what went wrong;
+- a licence for the assets, and confirmation that you may publish them.
+
+Keep the files to what the page shows, and under about 15 MB in total. Send the showcase one of two ways:
+
+- Open an issue with the "Submit a showcase" form ([`.github/ISSUE_TEMPLATE/showcase.yml`](.github/ISSUE_TEMPLATE/showcase.yml)).
+- Open a pull request that adds a page under `site/src/content/docs/showcases/` and its files under `site/public/showcases/<slug>/`, with an entry for that folder in [REUSE.toml](REUSE.toml). The CLA applies as for any pull request.
+
 ## Licence headers
 
 Each source file carries an SPDX header, and files that cannot carry a comment are covered by

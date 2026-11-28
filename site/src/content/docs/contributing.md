@@ -31,3 +31,4 @@ just check
 
 - [`CONTRIBUTING.md`](repo:CONTRIBUTING.md): how to contribute, and the licence header each new file carries.
 - [The contributor license agreement](repo:CLA.md): CLA Assistant asks you to sign it on your first pull request.
+- [Submit a showcase](/showcases/#submit-a-showcase): send in a design you made with benchhand, as an issue or a pull request.

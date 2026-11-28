@@ -11,6 +11,7 @@ This is the temporary home of the benchhand rewrite: agent-guided mechanical CAD
 - Testing: [`docs/testing.md`](docs/testing.md)
 - Tooling, hooks and CI checks: [`docs/tooling.md`](docs/tooling.md)
 - Behavioural reference from the prototype (tests, fixtures, schemas, examples): [`reference/`](reference/). It is read-only. Production code is written fresh (ADR-0012).
+- Showcases: real designs shown from their records, starting with [a cable-harness anchor for a telescope mount](site/src/content/docs/showcases/gem-harness-anchor.md) with its renders, drawings and findings. Want to add yours? See [Submit a showcase](CONTRIBUTING.md#submit-a-showcase).
 
 ## Develop
 

@@ -1,0 +1,80 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+name: Submit a showcase
+description: >-
+  Send in a design you made with benchhand, to show on the documentation
+  site.
+title: "Showcase: "
+labels: ["showcase"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A showcase shows a design that went through the benchhand flow,
+        from its record. Read the Showcases page of the documentation
+        site first. A maintainer turns this issue into a page with you,
+        or you can open a pull request that adds the page.
+  - type: textarea
+    id: description
+    attributes:
+      label: What is the product?
+      description: >-
+        A short description in plain words. Who is it for, and how far
+        did the project get?
+    validations:
+      required: true
+  - type: textarea
+    id: stages
+    attributes:
+      label: Flow stages used
+      description: >-
+        Which stages the project went through, with one or two key
+        decisions at each and the reason.
+    validations:
+      required: true
+  - type: textarea
+    id: images
+    attributes:
+      label: Screenshots or a GIF
+      description: >-
+        Drag the files in here. Concept variants, the layout, the parts,
+        a motion study and any analysis result are all useful. A GIF
+        helps where motion shows a step better.
+    validations:
+      required: true
+  - type: textarea
+    id: drawings
+    attributes:
+      label: Drawings
+      description: >-
+        Previews of the latest drawings as PNG or SVG, and their PDFs.
+  - type: textarea
+    id: learned
+    attributes:
+      label: What you learned
+      description: >-
+        What went well, what the tools got wrong, and what you would
+        change.
+  - type: input
+    id: licence
+    attributes:
+      label: Licence for the assets
+      description: >-
+        The licence that covers your images, drawings and text. The
+        repository default is MPL-2.0.
+      placeholder: MPL-2.0
+    validations:
+      required: true
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: Before you send it
+      options:
+        - label: I may publish these files under the licence above.
+          required: true
+        - label: >-
+            The files hold no private data and no paths from my own
+            machine.
+          required: true
