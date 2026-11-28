@@ -23,9 +23,10 @@ no place in it yet. A bought part cannot say how well its geometry is known. A s
 count as calibration. The manual and datasheet have no title, maker, contact or licensor to print. An approval
 cannot name the sealed manifest it saw. The provider manifest cannot pin a FreeCAD addon. The project-start answers
 have a contract but no questions, no writer and no check. The annotation set has no contract at all. Values in the record state units in two ways, a `units` field and a name
-suffix such as `_mm`, and no rule says which units are allowed or how they convert.
+suffix such as `_mm`, and no rule says which units are allowed or how they convert. A part's design parameters exist
+only as defaults in its script, with no unit, no range and no statement of which ones a user may change.
 
-This spec gives each of the eight a contract change, the record rules that read it, and the tests that prove it.
+This spec gives each of the nine a contract change, the record rules that read it, and the tests that prove it.
 Every change is additive. None of them builds a provider, a release step or a document template.
 
 Actors:
@@ -245,6 +246,33 @@ in mm and the first is larger. Compare a length with a force: UNKNOWN with a fin
 
 ---
 
+### User Story 9 - A part states the range and editability of each design parameter (Priority: P2)
+
+A release bundle ships each part's build123d script with a parameters file, so a user can change the part. The record
+states, for each parameter, its unit, its default, its range, whether it is an integer, what it means and whether the
+user may change it. A default outside its range is a named finding.
+
+**Why this priority**: The owner decided it on 2026-11-28 (decision bead `bhn-hdy4`). Release packaging (spec 36) and
+the standalone script (spec 29) read these specs, and today the parameters exist only as `PARAMS` defaults in
+`model.py`, with no ranges.
+
+**Independent Test**: Validate a part with three parameter specs: valid. Move one default just outside its range:
+one finding names the part and the parameter. Give a default in `m` and a range in `mm`: they are compared in mm.
+
+**Acceptance Scenarios**:
+
+1. **Given** a part whose parameter specs each have a default inside their range, **When** the record is validated,
+   **Then** it is valid and the specs read back unchanged.
+2. **Given** a default outside its min and max, **When** the record is validated, **Then** an error finding names the
+   part, the parameter, the default and the range.
+3. **Given** an integer parameter whose default is 2.5, **When** the record is validated, **Then** an error finding
+   names the parameter.
+4. **Given** a default and a range of different dimensions, **When** the record is validated, **Then** the unit
+   finding of FR-053 is given, and the range check reports UNKNOWN, never pass.
+5. **Given** a part with no parameter specs, **When** the record is validated, **Then** it is valid, as before.
+
+---
+
 ### Edge Cases
 
 - A profile answer is `on` or `off` as a bare YAML word where the contract wants a string. The writer quotes every
@@ -299,6 +327,14 @@ later addition of the units model and its two answers.
   numbers. Any new or changed field uses the quantity type. (FR-058.)
 - Q: Where does the quantity type live? → A: In a new shared `common/quantity` contract. `record/common` keeps an
   alias to it. (FR-049, FR-057, FR-061.)
+
+### Session 2026-11-28 (b)
+
+- Q: Does the record describe a part's design parameters? → A: Yes (owner, 2026-11-28, decision bead `bhn-hdy4`).
+  Each parameter has one spec: its unit (the quantity type), a min and a max, whether it is an integer, a description,
+  and whether it is `editable` by the user or `derived`. A release bundle ships each part's build123d script with a
+  parameters file, so users can change parts themselves. CEL rules across parameters belong to spec 002, a standalone
+  `model.py` to spec 29, and the bundle's `model/` folder to spec 36. (FR-062 to FR-068.)
 
 ## Requirements *(mandatory)*
 
@@ -447,7 +483,7 @@ later addition of the units model and its two answers.
   `docs/design-plan.md:386`; constitution VI; owner decision, 2026-11-28, clarification Q1.)
 - **FR-042**: A record with no annotation set MUST stay valid. (Source: additive change.)
 
-**Across all eight**
+**Across all changes**
 
 - **FR-043**: Each contract change MUST be made in the TypeSpec source, with the generated schemas, models, types and
   docs regenerated and the tests added in one change. Nobody MUST hand-write a copy of a shape. (Source: ADR-0017;
@@ -540,6 +576,32 @@ The table of dimensions. The factor multiplies a value in the listed unit to giv
 | cycle count | `cycles` | none |
 | count | `count` | none |
 
+**Design-parameter specs (User Story 9)**
+
+The owner decided on 2026-11-28 (decision bead `bhn-hdy4`) that the record describes each part's design parameters,
+so a release can ship the part's build123d script with a parameters file that a user may change.
+
+- **FR-062**: The part contract MUST gain an optional `parameters` map that holds one design-parameter spec per
+  parameter, keyed by the name the part's script gives it. (Source: owner decision, 2026-11-28, `bhn-hdy4`.)
+- **FR-063**: A parameter spec MUST hold a description, a default, a min and a max, whether the parameter is an
+  integer, and whether it is `editable` (the user may change it) or `derived` (the script computes it from other
+  parameters). The default, min and max MUST each be a single-value quantity (FR-049), and their units MUST share one
+  dimension. A spec MUST NOT use a unit-suffixed field (FR-058). (Source: `bhn-hdy4`; FR-049; FR-058.)
+- **FR-064**: Validation MUST give a finding of severity error that names the part, the parameter, the default and the
+  range when the default lies outside min to max. It MUST give one when min is above max, and one when an integer
+  parameter's default, min or max is not a whole number in its stated unit. The comparison MUST be made in the
+  canonical unit (FR-055, FR-056). (Source: `bhn-hdy4`; RULE-08.)
+- **FR-065**: When a spec's default, min and max do not share one dimension, validation MUST give the finding of
+  FR-053, and the range check of FR-064 MUST report UNKNOWN, never pass. (Source: FR-056; RULE-05.)
+- **FR-066**: A part with no `parameters`, and a parameter of the script that has no spec, MUST stay valid. The change
+  is a minor bump with no migration. Whether a release needs a spec for every parameter is spec 36's. (Source:
+  FR-044; FR-046; `bhn-hdy4`.)
+- **FR-067**: Validation MUST check each parameter spec by itself. A rule across parameters, such as a hole that must
+  stay clear of a boss, belongs to spec 002's CEL rules. (Source: `bhn-hdy4`.)
+- **FR-068**: The record service MUST return a part's parameter specs as one list of name and spec, so the parameters
+  file of the release (spec 36) and the standalone script (spec 29) read them from the record and copy no shape.
+  (Source: `bhn-hdy4`; ADR-0017.)
+
 ### Key Entities
 
 - **Project profile**: the answers to the project-start questions, each with its provenance, and the decision that holds
@@ -561,6 +623,8 @@ The table of dimensions. The factor multiplies a value in the listed unit to giv
 - **Canonical unit**: the one unit of a dimension that comparisons and conversions use.
 - **Unit-suffixed scalar**: an existing field such as `x_mm` whose name states its unit and whose value is a bare
   number.
+- **Design-parameter spec**: one parameter of a part's script: its description, its default, min and max as
+  quantities of one dimension, whether it is an integer, and whether it is editable or derived.
 
 ## Success Criteria *(mandatory)*
 
@@ -597,6 +661,9 @@ The table of dimensions. The factor multiplies a value in the listed unit to giv
 - **SC-014**: `common/quantity` defines the quantity and the unit list, `record/common` holds only aliases to them, and
   0 definitions of either exist elsewhere. The records, examples and fixtures that validate before the move validate
   after it.
+- **SC-015**: A part with 3 parameter specs validates. A default 1 unit outside its range, a reversed range and a
+  non-integer default of an integer parameter each give 1 error finding that names the parameter. A default in `m`
+  against a range in `mm` is compared in mm.
 
 ## Assumptions
 
@@ -624,6 +691,10 @@ The table of dimensions. The factor multiplies a value in the listed unit to giv
   stay as published (`N_m` for N·m, `deg` for the degree sign).
 - **A-13**: The units model has no catalogue capability yet. The tasks step records it against this spec, and the
   catalogue gains an entry then.
+- **A-14**: The parameter spec holds the default, because the range check of FR-064 needs it in the record. The
+  script's `PARAMS` defaults and the record's defaults are compared by the build kernel (spec 29), which reads
+  `model.py`. The core never imports or runs a part script. A parameter spec describes one number. A list-valued
+  `PARAMS` entry, such as a point, has no spec in this change.
 
 ## Out of scope
 
@@ -652,6 +723,8 @@ The table of dimensions. The factor multiplies a value in the listed unit to giv
 - **The sheet-metal unfold trial** that consumes supplier K-factors is Phase 4 (D-46).
 - **The existing-equipment dimension range and basis** belongs to the existing-equipment capability. The dimension
   source here applies to bought parts only.
+- **Rules across design parameters** belong to spec 002, **a standalone `model.py`** to spec 29 (the build kernel
+  interface), and **the bundle's `model/` folder**, its parameters file and its rebuild to spec 36 (`bhn-hdy4`).
 
 ## Current state
 
@@ -693,6 +766,9 @@ What `main` has at `bb817137`:
   `angle_deg`, `margin_mm`, `force_n`, `fast_band_pct` and `angular_deflection_rad`. The last is in radians, which is
   not the canonical angle unit.
 - **Shared finding.** `common/finding` has no measured or limit value (`contracts/common/finding.tsp:14`).
+- **Design parameters.** A part's parameters exist only as the `PARAMS` defaults of its `model.py`, with no unit, range
+  or editability (for example `reference/examples/lamp-arm/hw/parts/LMP-0003/model.py:35`). The part contract has no
+  parameter field.
 
 ## Existing work and boundaries
 
@@ -716,9 +792,10 @@ Open `bhn` beads and register entries that touch this spec, with the requirement
 | Bead `bhn-0mn` (AP-5 approval scope) | FR-027 dependency | No. Approvals work. |
 | IR-157 (exploded view from the annotation set) | FR-034 consumer | No. Phase 4. |
 | Units model (owner, 2026-11-28) | FR-049 to FR-061 | No bead exists. Splits into several tasks: the unit table, the conversion, the dimension check, and the contract declaration of expected dimensions. |
+| Decision bead `bhn-hdy4` (parametric output) | FR-062 to FR-068 | No. A decision bead. The record part is one task here; specs 002, 29 and 36 take the rest. |
 
 No open bead exists for the fidelity levels, the supplier calibration source, the FreeCAD pins, the manifest hash, the
-annotation set or the units model. The tasks step creates them.
+annotation set, the units model or the design-parameter specs. The tasks step creates them.
 
 ## Open questions and dependencies
 
