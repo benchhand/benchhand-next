@@ -10,7 +10,7 @@ SPDX-License-Identifier: MPL-2.0
 
 **Created**: 2026-11-28
 
-**Status**: Clarified 2026-11-28; aligned with the other plans 2026-11-28
+**Status**: Clarified 2026-11-28; aligned with the other plans 2026-11-28; analyzed 2026-11-28
 
 **Input**: The owner's spec list, item 23, "Record validation and evidence". It takes up `docs/specs/record-validation.md` (blocks RV-1 to RV-10) for the capabilities `record-validate` and `evidence-assessment`.
 
@@ -67,6 +67,17 @@ The plan step applied this spec's items from the cross-spec ledger. Each line na
 - [003-M7] How the ledger cites a carried check, whether a gate reads staged results, whether a changed checker makes a carried check stale, and the label collision in validation. The second and third wait on the owner (plan questions Q1 and Q2), and the FRs state the recommended answers until then. (FR-034 to FR-037)
 - [004] The acceptance digest keeps the prototype's canonical JSON and doesn't move to spec 011's RFC 8785 digest. (Assumptions)
 - [006-M1] The BOM-row check counts only occurrences whose role resolves to `product` or `kit`, through spec 006's role resolver. Context and tooling occurrences have no BOM row. (FR-017)
+
+### Session 2026-11-28 (analyze)
+
+The analyze step applied the lead's plan decisions and the review findings. `analyze.md` holds each disposition.
+
+- [007-Q1, 007-Q2] Settled: a gate never reads staged check results, and a changed checker alone leaves a carried check current in Phase 2. (FR-035, FR-036)
+- [007-Q3, 007-M2] `record/verification-row` goes to 2.0.0 with a migration note. (FR-005, FR-031, SC-005)
+- [007-Q4] The tool names are `record.validate`, `evidence.assess` and `evidence.digest`. (FR-028)
+- [007-Q5, 008-M4] Record YAML errors carry `line` through spec 008's finding. (FR-038)
+- [007-M1] Validate keeps the producer's order, and spec 008 orders the result. (FR-025)
+- Critique C1, C2 and C3, and security review S1 to S5. (FR-003, FR-014, FR-039 to FR-045)
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -229,11 +240,20 @@ A maintainer adds a validate rule. The migrated reference records (the lamp arm 
 - **FR-001**: Validate MUST read `verification.csv` rows by header name, in any column order. Source: IR-056, `docs/specs/record-validation.md` REQ-1.
 - **FR-002**: Validate MUST accept a UTF-8 byte-order mark at the start of the file. Source: IR-056.
 - **FR-003**: A missing or an extra column MUST give one finding that names the column. No row is dropped and nothing crashes. Source: IR-056, RULE-05, RULE-08.
-- **FR-004**: A row whose criteria don't start with its requirement's current criteria MUST give one finding that names both texts. A row re-based on the current text MUST be clean. Source: IR-226, REQ-9, prototype bead `benchhand-q6w2`.
+
+  Reading a row and accepting it are separate. Every row is read and keeps its own findings, but only a contract-valid row counts toward coverage (FR-006) or as a stated result in the evidence assessment (FR-007):
+
+  - A column named twice gives one `record.csv_columns` finding. Its values are ambiguous, so every check that needs that column skips and is named as skipped (FR-027). A row whose required column is ambiguous is not contract-valid.
+  - A row with fewer or more fields than the header gives one finding that names the row. It is not contract-valid.
+  - A missing required column makes no row contract-valid. The per-row contract check doesn't repeat that column's violation on each row.
+  - On a row that is not contract-valid, checks that read only its unambiguous fields still run: the requirement id, the criteria and the evidence cell, where each is present and unambiguous.
+
+  (Critique C3.)
+- **FR-004**: A row whose criteria don't start with its requirement's current criteria MUST give one finding that names both texts, quoted as FR-040 bounds them. A row re-based on the current text MUST be clean. Source: IR-226, REQ-9, prototype bead `benchhand-q6w2`.
 
 **Not applicable**
 
-- **FR-005**: The verification-row result MUST gain `not_applicable`, which carries a reason or a decision id in two new optional columns, `reason` and `decision` (owner, 2026-11-28). A `not_applicable` row with neither MUST fail its contract. The two optional columns are not "extra" under FR-003. The change is additive, so it raises the contract's minor version, and the generated artefacts are regenerated. Source: IR-055, RULE-05, ADR-0017, `docs/contract/versioning.md`.
+- **FR-005**: The verification-row result MUST gain `not_applicable`, which carries a reason or a decision id in two new optional columns, `reason` and `decision` (owner, 2026-11-28). A `not_applicable` row with neither MUST fail its contract. The two optional columns are not "extra" under FR-003. The change narrows the `waived` result (FR-031), which the breaking check rejects as a minor bump, so `record/verification-row` goes from 1.0.0 to 2.0.0, with a migration note in `docs/contract/versioning.md` (lead, 2026-11-28, 007-Q3). The generated artefacts are regenerated. Source: IR-055, RULE-05, ADR-0017, `docs/contract/versioning.md`.
 - **FR-006**: A justified `not_applicable` row MUST count as the row of its requirement in validate's coverage check. Source: IR-055, REQ-2.
 - **FR-007**: The evidence assessment's verification check MUST accept a justified `not_applicable` row as stated, and MUST keep raising `evidence.csv_unsupported` for an unsupported `pass`, `waived` or `not_assessed`. Source: IR-055, RULE-05.
 - **FR-008**: A `not_applicable` row or a `waived` row that cites a decision id naming no decision in the record MUST give one finding naming the id. Both validate and the evidence assessment's verification check report it, through one shared rule (owner, 2026-11-28). Source: REQ-2, RULE-05.
@@ -248,10 +268,12 @@ A maintainer adds a validate rule. The migrated reference records (the lamp arm 
 
 **Completeness**
 
-- **FR-014**: Validate MUST report a missing record document only from the stage that produces it, and MUST NOT report it before that stage. Validate reads the stage that produces a document from the stage outputs in `flow.yaml`, `FlowStage.outputs`, which spec 001 owns, and keeps no second table (owner, 2026-11-28; lead, 2026-11-28, 001-Q5). Source: IR-077 (the validate half), REQ-6, ADR-0014.
+- **FR-014**: Validate MUST report a missing record document only from the stage that produces it, and MUST NOT report it before that stage. Validate reads the stage that produces a document from the stage outputs in `flow.yaml`, `FlowStage.outputs`, which spec 001 owns (001 FR-058), and keeps no second table (owner, 2026-11-28; lead, 2026-11-28, 001-Q5). Source: IR-077 (the validate half), REQ-6, ADR-0014.
+
+  Validate takes the stage outputs as a named input, a map from record document to its producing stage. Its caller builds the map from the loaded flow definition, never from an engine evaluation, so the record validation the flow engine runs before activation (001 FR-007) never needs its own result. The flow engine and the `record.validate` tool build the map through the same function. Until the shipped flow lists its outputs, a caller has no map, and validate reports every missing document at every stage: it over-reports and never under-reports. That fallback is not accepted as shipped behaviour (critique C1).
 - **FR-015**: The existing rule for part records (reported from the layout stage on) MUST keep its behaviour. Source: `record/validate.py:28`.
 - **FR-016**: Validate MUST report each part folder that no occurrence uses as one finding, worded as the build words it. Source: IR-218, REQ-8, prototype bead `benchhand-3lhy`.
-- **FR-017**: Validate MUST report each placed part number with no BOM row as one finding, whether its occurrences are explicit or not. A part number counts as placed only through an occurrence whose role resolves to `product` or `kit`, by spec 006's role resolver; a context or tooling occurrence needs no BOM row (spec 006 plan, M1, through the cross-spec ledger). When the BOM quantity rule also sees the part number, validate reports it once. Source: IR-218, spec 006 FR-048.
+- **FR-017**: Validate MUST report each placed part number with no BOM row as one finding, whether its occurrences are explicit or not. A part number counts as placed only through an occurrence whose role resolves to `product` or `kit`, by spec 006's role resolver; a context or tooling occurrence needs no BOM row (spec 006 plan, M1, through the cross-spec ledger). When the BOM quantity rule also sees the part number, validate reports it once. Source: IR-218, spec 006 FR-002 (the role resolution order).
 - **FR-018**: The completeness rule of FR-016 and FR-017 MUST be one definition that the build can call, so that validate and the build give the same verdict. The build's use of it belongs to `model-build`. Source: bead `bhn-b8i`, RULE-08.
 
 **Design rules**
@@ -278,16 +300,16 @@ A maintainer adds a validate rule. The migrated reference records (the lamp arm 
 
 **Every new rule**
 
-- **FR-025**: Each new finding MUST use the `common/finding` contract. It carries a stable code, a severity, the document path, a pointer to the field and a subject where one applies. The first finding of a result is the first actionable one. Source: constitution principle V, ADR-0017.
+- **FR-025**: Each new finding MUST use the `common/finding` contract. It carries a stable code, a severity, the document path, a pointer to the field and a subject where one applies. Validate returns findings in the order its rules produce them and does not sort them. Spec 008's builder puts the first actionable finding first (008 FR-008) (lead, 2026-11-28, 007-M1). Source: constitution principle V, ADR-0017.
 - **FR-026**: A malformed or missing input MUST give a named finding and never an exception. A rule whose input did not read MUST stay silent and not add a second finding for the same cause. Source: RULE-08.
-- **FR-027**: Nothing a rule skips MAY vanish silently. A row, document or reference that a rule can't judge MUST get a finding or MUST be named as skipped. Source: RULE-05, RULE-34.
-- **FR-028**: Validate MUST stay a read-only library call. This spec adds no validate command. In Phase 3 it declares the descriptors of its tools, `record.validate`, `evidence.assess` and `evidence.digest`, each as a spec 011 descriptor with its input and payload contracts (lead, 2026-11-28, 005-M1). Spec 011 owns the descriptor contract and the chain: input validation, policy, audit, provenance, cache and telemetry. The tool names wait on the open question `validate-surface`. This spec holds the cross-document record rules and the library functions the descriptors wrap. Source: owner rule 2026-11-28, `docs/specs/record-validation.md` Non-goals, open question `validate-surface`, spec 011 FR-002.
+- **FR-027**: Nothing a rule skips MAY vanish silently. A row, document or reference that a rule can't judge MUST get a finding or MUST be named as skipped. A skip is named by one `info` finding, `record.check_skipped`, for each check and missing or ambiguous input. It names the check and the input, and not each row. Source: RULE-05, RULE-34.
+- **FR-028**: Validate MUST stay a read-only library call. This spec adds no validate command. In Phase 3 it declares the descriptors of its tools, `record.validate`, `evidence.assess` and `evidence.digest`, each as a spec 011 descriptor with its input and payload contracts (lead, 2026-11-28, 005-M1). Spec 011 owns the descriptor contract and the chain: input validation, policy, audit, provenance, cache and telemetry. The three tool names are the catalogue's (lead, 2026-11-28, 007-Q4). This spec holds the cross-document record rules and the library functions the descriptors wrap. Source: owner rule 2026-11-28, `docs/specs/record-validation.md` Non-goals, open question `validate-surface`, spec 011 FR-002.
 - **FR-029**: Each rule added here MUST keep the migrated reference records valid: they still migrate and validate with no findings. A contract change that renames or restructures a prototype field needs a migrate row and fixture in the same change; the two additive changes here need none. Source: REQ-7, `docs/design-plan.md:548`, `docs/design-plan.md:610`.
 - **FR-030**: The tests for each rule MUST use synthetic records or the public lamp-arm fixture, never test-project geometry, and MUST port the cases of the prototype's oracle tests instead of editing them. Source: RULE-22, `AGENTS.md`.
 
 **Waived rows**
 
-- **FR-031**: A `waived` verification row MUST carry a reason and a decision id, in the same `reason` and `decision` columns as FR-005. A `waived` row missing either MUST fail its contract. This narrows the existing `waived` result, so it is recorded as its own owner decision (2026-11-28): a minor contract change to `record/verification-row`, with a migration note in `docs/contract/versioning.md`. The migrated reference records hold no `waived` row, so the migrate guard of FR-029 is unaffected. Source: RULE-05, `docs/contract/versioning.md`.
+- **FR-031**: A `waived` verification row MUST carry a reason and a decision id, in the same `reason` and `decision` columns as FR-005. A `waived` row missing either MUST fail its contract. This narrows the existing `waived` result, so it is recorded as its own owner decision (2026-11-28). The breaking check rejects it as a minor bump, so it is part of the `record/verification-row` 2.0.0 change of FR-005, with a migration note in `docs/contract/versioning.md` (lead, 2026-11-28, 007-Q3). The migrated reference records hold no `waived` row, so the migrate guard of FR-029 is unaffected. Source: RULE-05, `docs/contract/versioning.md`.
 
 **Service-class scope**
 
@@ -296,10 +318,50 @@ A maintainer adds a validate rule. The migrated reference records (the lamp arm 
 
 **Sealed and staged check results**
 
-- **FR-034**: The ledger MUST cite a check that a seal carried by its sealed path under `.benchhand/sealed/` and the sha256 of its bundle manifest, the way it cites any sealed bundle. It MUST NOT cite the check's staged identity. The seal's result gives the sealed path to cite (spec 003, FR-057). Source: spec 003 FR-012 and FR-057, ADR-0023.
-- **FR-035**: The evidence assessment, and so every gate that reads it, MUST NOT credit a staged check result. A ledger entry or packet that cites a path in the staging area stays `evidence.scratch_path` until a seal carries the check. This is the recommended answer to plan question Q1 and holds until the owner answers. Source: spec 003 FR-012, constitution V, RULE-05.
-- **FR-036**: A carried check MUST NOT become stale only because its checker code changed. Staleness comes from the record's input fingerprints, as in the prototype. The check's provenance stamp names the checker code, so a re-check after a checker change stays visible. This is the recommended answer to plan question Q2 and holds until the owner answers. Source: spec 003 Assumptions ("Carry forward, not rerun"), `record/evidence/fingerprints.py`, ADR-0015.
+- **FR-034**: The ledger MUST cite a check that a seal carried by its sealed path under `.benchhand/sealed/` and the sha256 of its bundle manifest, the way it cites any sealed bundle. It MUST NOT cite the check's staged identity. The seal's result gives the sealed path to cite (spec 003, FR-057). The reader credits the citation only through the verified read of FR-039. Source: spec 003 FR-012 and FR-057, ADR-0023.
+- **FR-035**: The evidence assessment, and so every gate that reads it, MUST NOT credit a staged check result. A ledger entry or packet that cites a path in the staging area stays `evidence.scratch_path` until a seal carries the check (lead, 2026-11-28, 007-Q1). Source: spec 003 FR-012, constitution V, RULE-05.
+- **FR-036**: A carried check MUST NOT become stale only because its checker code changed. Staleness comes from the record's input fingerprints, as in the prototype (lead, 2026-11-28, 007-Q2). Phase 2 requires no checker-code stamp. Revisit once the provider host reports code digests in Phase 4 (spec 010). Source: spec 003 Assumptions ("Carry forward, not rerun"), `record/evidence/fingerprints.py`, ADR-0015.
 - **FR-037**: Validate MUST report spec 003's `version.label_collision` finding, which names both seals, from spec 003's collision check, and MUST hold no collision rule of its own. Source: spec 003 FR-024 and SC-009.
+
+**Record findings with a line**
+
+- **FR-038**: The record reader MUST report a YAML error in a record document through spec 008's finding, with the document path and `line`, and `column` where the parser reports one. Source: lead 2026-11-28, 007-Q5; spec 008 plan M4; 008 B1 (`common/finding` 1.1.0).
+
+**Integrity, exposure and limits**
+
+- **FR-039**: The evidence assessment MUST credit, parse and digest the same verified bytes. It reads each cited file once, as a regular file under its allowed root, opening each path part from its parent folder without following a link (spec 003 FR-063). It credits a check only after the manifest hash, each payload hash, the sealed version and the build binding agree. It parses those bytes and forms the acceptance inventory from them, never from a fingerprint memo. A mismatch, a link, a file that isn't regular or a read whose bytes change MUST give a named refusal finding, with no credit and no digest. Validate's evidence-cell rule applies the same link and regular-file rule before it tests existence (FR-011). Source: security review S2, CWE-22, CWE-59, CWE-367; spec 003 FR-063; spec 011 FR-051.
+- **FR-040**: A finding MUST name its subject by location, code and a safe label: a requirement id, a part number, a column, a row number or a project-relative path. It MUST NOT carry a host path outside the project, raw exception text, a traceback or subprocess output, in the returned result, a saved result or a log. An evidence path outside the project is named as outside, not echoed. The one quoted record text is FR-004's criteria pair: each text is cut at 120 characters and control characters are escaped. Spec 005's FR-082 shares this rule. Source: security review S3, CWE-209, CWE-532.
+- **FR-041**: Validate and the assessment MUST bound their work with named limits, independent of the MCP limits of specs 011 and 008:
+
+  - `verification.csv`: 4 MiB and 10,000 rows;
+  - each record YAML document: 4 MiB, 64 levels of nesting and 1,000 aliases;
+  - part folders: 5,000, the occurrence limit of spec 006 FR-055;
+  - evidence cited by one assessment: 10,000 files and 1 GiB of hashed bytes.
+
+  The sealed manifest parse and tree walk use spec 003's budgets (003 FR-064). Exhausting a limit MUST give one named finding, `record.too_large` or `evidence.too_large`, naming the document and the limit. The result is not a pass, the rows past the limit give no coverage, and the assessment forms no partial digest. Source: security review S4, CWE-400, CWE-770.
+- **FR-042**: The assessment's read-only git observation (`path_judge.py`) MUST resolve `git` once per process to an absolute path outside the project folder. It MUST run it with no `GIT_*` variable from the parent environment, with the system config off and no terminal prompt, against the project folder. It MUST check that the repository's top level is the project folder. The run is bounded to 10 s and 1 MiB of output. A missing executable, a timeout, an output overrun or a different top level MUST give the named finding `evidence.git_unavailable`, with no credit, and the citation keeps its existing refusal as unmanaged. Git's stderr never enters a finding. Validate still calls no git (FR-013). Source: security review S5, CWE-426.
+
+**Partial records**
+
+- **FR-043**: A completeness or stage-document check MUST run only on inputs that read. When `assembly.yaml` is missing, doesn't read, or the role resolver refuses it (spec 006 FR-055), validate runs neither completeness check of FR-016 and FR-017 and names both as skipped (FR-027). When `bom.csv` is missing or doesn't read, validate doesn't run the BOM-row check and names it as skipped. The missing or unreadable document keeps its own finding, `record.missing` from its producing stage (FR-014) or the reader's finding. A missing input never counts as empty, so it never marks every part unused or every placed part as missing. Source: critique C1, RULE-08.
+
+**The evidence tools (Phase 3)**
+
+- **FR-044**: Without a `version`, `evidence.assess` and `evidence.digest` MUST resolve the latest sealed version once, before any other work. Both paths of `evidence.assess` assess that one version. Each refusal is an envelope with a named finding and a next action, and carries no digest:
+
+  - no sealed version: `refused`, `evidence.no_version`; next action, seal a version;
+  - a label with two seals: `refused`, spec 003's `version.label_collision` naming both; next action, remove the losing claim (003-Q1);
+  - an unknown `version`: `error`, spec 008's argument finding on `version`; next action, name a sealed version;
+  - a digest that can't form: `error`, `evidence.digest_unavailable`, with the findings that stopped it (FR-039, FR-041) first.
+
+  `evidence.assess` estimates its work from the version manifest alone: the number of packets and their declared bytes. Over 200 packets or 256 MiB it returns `pending` and runs as a spec 004 job before it reads a packet. The job's work passes the chain with the tool's own descriptor (011 FR-023), and the chain finalises its result (011 FR-062). Each descriptor has a title and a description that says what the tool does and its precondition, as the plan's Tools table gives them. Source: critique C2; spec 011 FR-002, FR-023 and FR-062; spec 004.
+- **FR-045**: Each tool MUST report to the chain every input it read (011 FR-051):
+
+  - the record documents and the loaded flow definition;
+  - the shipped service-class table, under the `package` root (011 FR-065);
+  - for the evidence tools, the ledger, each packet manifest and payload, and each evidence file hashed into the digest inventory.
+
+  The chain writes the audit and provenance (FR-028). Source: security review S1; spec 011 FR-051 and FR-065.
 
 ### Key Entities
 
@@ -323,7 +385,7 @@ A maintainer adds a validate rule. The migrated reference records (the lamp arm 
 - **SC-002**: All of the oracle cases listed for FR-019 to FR-023 are ported: 11 retention and torque cases (`:87-125` and `:127-202`), 3 clearance-margin cases, 2 visibility cases, and the two default cases at `:362` and `:369`. Each passes against a synthetic record.
 - **SC-003**: Both migrate reference records migrate and validate with zero findings after each rule lands (the migrate reference test, two parameters, passes).
 - **SC-004**: For every new rule, feeding a malformed input produces a named finding and zero exceptions.
-- **SC-005**: `just contracts-check` records two minor bumps, one for `record/verification-row` (the `not_applicable` result, the `reason` and `decision` columns and the `waived` requirement) and one for `record/assembly`, one new contract for the service-class table, and no major bump. A migration note covers the `waived` change.
+- **SC-005**: `just contracts-check` records one major bump, `record/verification-row` to 2.0.0 (the `not_applicable` result, the `reason` and `decision` columns and the `waived` requirement), one minor bump of `record/assembly`, and one new contract for the service-class table. A migration note covers the `waived` change.
 - **SC-006**: A record with a part folder that no occurrence uses, or a placed part with no BOM row, gives the same verdict from validate as from the shared completeness rule. The build's side is tested under `model-build`.
 - **SC-007**: No new finding appears on the public lamp-arm record at any stage.
 - **SC-008**: `just check` passes, with the ruff complexity limits unchanged.
@@ -333,7 +395,7 @@ A maintainer adds a validate rule. The migrated reference records (the lamp arm 
 
 - **Flow engine and gate policy (spec 001).** The flow engine validates every record before activation (`docs/specs/flow-engine.md` REQ-4) and builds gate obligations from the evidence assessment (bead `bhn-5yn`, FE-5). This spec supplies the validate rules, the `not_applicable` result and the service-class table with its scope judgement (FR-032, FR-033). Validate reads `FlowStage.outputs` from spec 001's flow (FR-014). It doesn't specify the gate, the freeze digest or the stage tables.
 - **Project storage (spec 003).** Sealed versions and the `hw/` to `design/` rename (`bhn-aef`) live there. FR-024 waits on the `version-snapshots` capability. Spec 003 supplies the sealed paths the reader accepts, the seal's list of carried checks and the label collision check (FR-034 to FR-037). Spec 003's B9 changes the evidence path modules first, and this spec's work rebases on it.
-- **Record model extensions (spec 005) and assembly structure (spec 006).** Both may also change the record contracts. This spec's two changes are additive, to `record/verification-row` and to `record/assembly`. If another spec edits the same contract, the second change to land takes the next minor version.
+- **Record model extensions (spec 005) and assembly structure (spec 006).** Both may also change the record contracts. This spec's change to `record/assembly` is additive and its change to `record/verification-row` is 2.0.0. If another spec edits `record/assembly`, the second change to land takes the next minor version.
 - **The build (`model-build`).** It is a provider capability. This spec supplies the completeness rule it calls. Nothing here changes the build.
 - **Release packaging (Phase 4).** It reads `not_applicable`. Not specified here.
 - **Tool contract and middleware (spec 011).** It owns the descriptor contract and the middleware chain: validation, policy, audit, provenance, cache and telemetry. This spec declares the `record.validate`, `evidence.assess` and `evidence.digest` descriptors in Phase 3 against that contract (FR-028). A tool call's input validation, audit and stage check are spec 011's. This spec supplies the library functions those descriptors wrap and the findings they return.
@@ -342,7 +404,7 @@ A maintainer adds a validate rule. The migrated reference records (the lamp arm 
 ## Assumptions
 
 - Every new finding is an error unless the oracle test or the register says otherwise. An error blocks a gate and a warning is advice.
-- The `assembly` change and the `not_applicable` change are additive minor bumps, as `docs/contract/versioning.md` defines them, and need no migrate row. The `waived` requirement (FR-031) is a minor bump the owner chose, with a migration note, and needs no migrate row because the reference records hold no `waived` row.
+- The `assembly` change is an additive minor bump, as `docs/contract/versioning.md` defines it, and needs no migrate row. The `verification-row` change is 2.0.0 (FR-005, FR-031) with a migration note. It needs no migrate row because the reference records hold no `waived` row.
 - A route operation's kind is compared with the joint type as written, so `weld` matches a route kind `weld`.
 - Retention and torque rules start at the parts stage and the visibility rule applies at every stage, as the oracle tests state.
 - "Stage" means the `Stage` enumeration of `record/common` (ground to bom and later).

@@ -68,7 +68,7 @@ The loader reports a table that fails its schema, or whose class keys differ fro
 ### Verification row (changed)
 
 Source: `contracts/record/verification-row.tsp`, namespace `Records.VerificationRow`, model `VerificationRow`.
-`1.0.0` to `2.0.0` if the owner answers plan Q3 as recommended; see research R6.
+`1.0.0` to `2.0.0` (lead, 2026-11-28, 007-Q3); see research R6.
 
 | Field | Change | Rule | FR |
 | --- | --- | --- | --- |
@@ -99,7 +99,7 @@ Source: `contracts/record/assembly.tsp`, namespace `Records.Assembly`, model `to
 ### Phase 3 tool contracts (new)
 
 Source: `contracts/validation/tools.tsp`, namespace `Validation.Tools`, provisional `0.1.0` (research R15). The
-names wait on the open question `validate-surface`.
+names are the catalogue's (lead, 2026-11-28, 007-Q4).
 
 | Tool | Input | Payload |
 | --- | --- | --- |
@@ -107,8 +107,18 @@ names wait on the open question `validate-surface`.
 | `evidence.assess` | `EvidenceAssessInput`: optional `version`, a `Common.version` | `Records.EvidenceAssessment.EvidenceAssessment` |
 | `evidence.digest` | `EvidenceDigestInput`: optional `version` | `EvidenceDigest`: `evidence_sha256`, a `Common.sha256`, and `inventory`, a map from project path to sha256 |
 
-Without a `version`, both evidence tools read the latest sealed version. The descriptor values are in
-[plan.md, Tools](plan.md#tools-phase-3).
+Without a `version`, both evidence tools resolve the latest sealed version once, before any other work (FR-044). The
+descriptor values, titles and descriptions are in [plan.md, Tools](plan.md#tools-phase-3).
+
+| Refusal | Status | Finding | Next action |
+| --- | --- | --- | --- |
+| no sealed version | `refused` | `evidence.no_version` | seal a version |
+| a label with two seals | `refused` | `version.label_collision` (spec 003), naming both | remove the losing claim in git |
+| an unknown `version` | `error` | spec 008's argument finding on `version` | name a sealed version |
+| a digest that can't form | `error` | `evidence.digest_unavailable`, after the findings that stopped it | fix the named findings |
+
+No refusal carries a digest. `evidence.assess` returns `pending` when the version manifest lists over 200 packets or
+256 MiB of declared bytes, before it reads a packet.
 
 ## Rules without a contract of their own
 
@@ -123,6 +133,12 @@ severity, document path, pointer and subject.
 | a row's criteria don't start with its requirement's criteria | `verification.criteria_drift` | the requirement id; the message names both texts | FR-004 |
 | a `not_applicable` or `waived` row lacks its reason or decision | `record.schema` | the row | FR-005, FR-031 |
 | a row cites a decision id that names no decision | `verification.unknown_decision` | the decision id | FR-008 |
+| a row has fewer or more fields than the header | `record.csv_row_width` | the row number | FR-003 |
+| a check can't run because its input is missing or ambiguous | `record.check_skipped`, `info` | the check and the input | FR-003, FR-027 |
+| the record YAML doesn't parse | spec 008's read-error finding, with `line` | the document | FR-038 |
+| a bound of FR-041 is exhausted | `record.too_large` | the document and the limit | FR-041 |
+
+Only a contract-valid row counts toward coverage or a stated result (FR-003).
 
 Validate's coverage check counts a contract-valid `not_applicable` row as its requirement's row (FR-006). The
 assessment's `_verification` accepts it as stated and keeps `evidence.csv_unsupported` for an unsupported `pass`,
@@ -137,12 +153,17 @@ assessment's `_verification` accepts it as stated and keeps `evidence.csv_unsupp
 | the named file doesn't exist | `verification.evidence_missing` | FR-011 |
 | a `pass` row's cell is empty | `verification.evidence_empty` | FR-012 |
 | the path is outside the project, or in scratch, a temp folder or the home folder | `verification.evidence_location` | FR-013 |
+| the path or one of its parts is a link, or the file isn't regular | `verification.evidence_not_regular` | FR-039 |
 
-A cell with a form finding gets no existence or location finding (FR-026).
+A cell with a form finding gets no existence or location finding (FR-026). Location and the link check come before the
+existence test. A finding names a path outside the project as outside and doesn't echo it (FR-040).
 
 ### Stage outputs
 
-Validate reads `FlowStage.outputs` from spec 001's flow (FR-014). These are the values it expects the shipped
+Validate reads `FlowStage.outputs` from spec 001's flow (FR-014, 001 FR-058), as a named input: a map from record
+document to its producing stage, built from the loaded flow definition by one function that the flow engine and
+`record.validate` both call. With no map, every missing document is reported at every stage. These are the values it
+expects the shipped
 `flow.yaml` to hold. Each value comes from the "Design-record output" column of the prototype's
 `skills/cad-flow/references/flow.md`, at the reference commit (research R9):
 
@@ -166,6 +187,10 @@ producing stage only. The part-records case keeps `record.no_parts` (FR-015).
 
 A subassembly's occurrences count as use of their parts, and so does an occurrence of any role for the first set. The
 BOM quantity rule skips a part number that is already in the second set, so the part number is reported once.
+
+Partial records (FR-043): a missing or unreadable `assembly.yaml`, or a resolver refusal (spec 006 FR-055), skips both
+sets; a missing or unreadable `bom.csv` skips the second. Each skip is one `record.check_skipped`, and the missing
+document keeps its own finding.
 
 ### Design rules (FR-019 to FR-023)
 
@@ -198,6 +223,19 @@ visibility binding's minimum visible fraction defaults to 0.5.
 | a citation of a staged result is scratch | `evidence.scratch_path` | FR-035 |
 | a changed checker alone leaves a carried check current | (no finding) | FR-036 |
 | two different seals of one label | `version.label_collision`, from spec 003 | FR-037 |
+
+### Integrity, limits and the git observation (FR-039 to FR-042)
+
+| Rule | Finding code | FR |
+| --- | --- | --- |
+| a manifest hash or a payload hash doesn't match the bytes read | `evidence.hash_mismatch` | FR-039 |
+| a packet's sealed version or build binding differs from the cited version | `evidence.version_mismatch` | FR-039 |
+| a cited path is a link, or its file isn't regular | `evidence.not_regular` | FR-039 |
+| the bytes changed between two reads of one file | `evidence.read_changed` | FR-039 |
+| an assessment bound of FR-041 is exhausted | `evidence.too_large` | FR-041 |
+| git is missing, times out, overruns its output or answers for another top level | `evidence.git_unavailable` | FR-042 |
+
+Each is an error and credits nothing. The assessment forms no digest after any of them.
 
 ## State
 

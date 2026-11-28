@@ -24,7 +24,7 @@ just contracts-check   # B1, B2, B7, B12: generated artefacts current, breaking 
 just check             # lint at the ruff limits, pyright, every test
 ```
 
-Expected: both exit 0. The breaking check reports `record/verification-row` at its new major version (if Q3 is (a)),
+Expected: both exit 0. The breaking check reports `record/verification-row` at 2.0.0 (lead, 007-Q3),
 and `record/assembly` at its next minor.
 
 The migrate guard (FR-029, SC-003) runs in every block:

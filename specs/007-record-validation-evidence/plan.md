@@ -67,7 +67,10 @@ Python.
 **Project Type**: a library module in the uv workspace, with contract changes and one packaged data file.
 
 **Performance Goals**: validate on the lamp-arm record stays under 1 s (estimate, measured in the phase doc). Every
-new rule is linear in the documents it reads.
+new rule is linear in the documents it reads. The work bounds of FR-041 cap a record that users open: 4 MiB and
+10,000 rows for the matrix, 4 MiB, 64 levels and 1,000 aliases for each record YAML document, 5,000 part folders,
+and 10,000 files and 1 GiB of hashed bytes per assessment. The values are estimates, set well above the lamp-arm
+record, and live as named constants beside the reader that applies them.
 
 **Constraints**:
 
@@ -97,7 +100,7 @@ Phase 3. A record holds tens of documents and up to a few hundred parts and veri
 | VIII. Rewrite to the prototype's behaviour | Pass | The design rules and the scope table port the prototype at the reference commit, and the oracle tests are ported, not edited. One departure is deliberate: a malformed margin is a finding, not a raise (research R11). |
 | IX. Tests test real behaviour | Pass | Each rule's test runs validate or the assessment on a synthetic record. The scope test compares the judgement with captured prototype answers. |
 | X. Public by default | Pass | Synthetic records and the lamp-arm fixture only. New files carry SPDX headers. |
-| Constraints | Justified | Python in the uv workspace, the ruff limits, pyright and `just check`. The breaking check rejects the verification-row change as a minor bump. The plan asks the owner (Q3) and recommends a major bump; see Complexity Tracking. |
+| Constraints | Justified | Python in the uv workspace, the ruff limits, pyright and `just check`. The breaking check rejects the verification-row change as a minor bump, so it is a major bump (lead, 007-Q3); see Complexity Tracking. |
 
 No principle fails.
 
@@ -181,7 +184,8 @@ The fields are in [data-model.md](data-model.md). This section lists the models,
    - `classes`, a map from service class to `ServiceClassPolicy`, with `families` (a list of prefixes, or `all`),
      `levels` and `claims` (each a set of `Common.evidence_level`), and the booleans `trial` and `waivers`.
 
-   Its example is the shipped table. **This is the first deliverable**: spec 001's B6 blocks on it. Migration note:
+   Its example is self-contained and valid; the shipped table's values are checked in B1's table task. **This is the
+   first deliverable**: spec 001's B6 blocks on it. Migration note:
    none; it is a new contract that no record holds.
 2. Phase 3: `contracts/validation/tools.tsp`, namespace `Validation.Tools`, provisional `0.1.0`. It holds
    `EvidenceAssessInput`, `EvidenceDigestInput` and the `EvidenceDigest` payload, and the three descriptors as
@@ -191,7 +195,7 @@ The fields are in [data-model.md](data-model.md). This section lists the models,
 
 | File | Namespace | Change | Version |
 | --- | --- | --- | --- |
-| `contracts/record/verification-row.tsp` | `Records.VerificationRow` | `result` gains `not_applicable`; optional `reason` and `decision`; a `not_applicable` row needs one of them, and a `waived` row needs both | `1.0.0` to `2.0.0` if Q3 is (a); the spec's minor bump fails the breaking check (research R6). Migration note: a `waived` row needs both columns. |
+| `contracts/record/verification-row.tsp` | `Records.VerificationRow` | `result` gains `not_applicable`; optional `reason` and `decision`; a `not_applicable` row needs one of them, and a `waived` row needs both | `1.0.0` to `2.0.0` (lead, 007-Q3); a minor bump fails the breaking check (research R6). Migration note: a `waived` row needs both columns. |
 | `contracts/record/assembly.tsp` | `Records.Assembly` | `torque_path.type` gains `weld`, `braze` and `solder` | minor: `1.0.0` to `1.1.0`, or the next minor after spec 005's or 006's change. Migration: none. |
 
 **Changed, in contracts other specs own**: none. This spec reads `FlowStage.outputs` (spec 001, B1) and reuses
@@ -203,8 +207,8 @@ and in Phase 3 the registry entries and bundled tool schemas.
 ## Tools (Phase 3)
 
 Each tool is a spec 011 descriptor, a `const` in `contracts/validation/tools.tsp` (B12). The values come from the
-catalogue (`docs/architecture/capabilities.yaml:3493`, `:3639` and `:3653`). The names wait on the open question
-`validate-surface` (Q4).
+catalogue (`docs/architecture/capabilities.yaml:3493`, `:3639` and `:3653`). The names are the catalogue's (lead,
+2026-11-28, 007-Q4).
 
 | Tool | Access | Stage-gate class | Execution mode | Idempotency key | Phase | Flag | Annotations |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -212,9 +216,17 @@ catalogue (`docs/architecture/capabilities.yaml:3493`, `:3639` and `:3653`). The
 | `evidence.assess` | `read` | `none` | `sync-or-job` | none | 3 | none | read-only, not destructive, idempotent, closed world |
 | `evidence.digest` | `read` | `none` | `sync` | none | 3 | none | read-only, not destructive, idempotent, closed world |
 
-The input and payload contracts are in [data-model.md](data-model.md#phase-3-tool-contracts-new). The titles and
-descriptions are written with the `const`s. Each description says what the tool does and its precondition: a
-project with a record, and for the evidence tools a sealed version.
+The input and payload contracts are in [data-model.md](data-model.md#phase-3-tool-contracts-new). Each description
+says what the tool does and its precondition, never when to call it (critique C2, FR-044):
+
+| Tool | Title | Description |
+| --- | --- | --- |
+| `record.validate` | Validate the record | Checks the project's record against its contracts and the cross-document rules, and returns the findings. Needs a project with a record. Changes nothing. |
+| `evidence.assess` | Assess the evidence | Assesses the evidence of one sealed version: each obligation's status, the per-level facets and staleness. Needs a sealed version; without `version`, reads the latest. A large version runs as a job. |
+| `evidence.digest` | Compute the acceptance digest | Returns the acceptance digest of one sealed version and the inventory of hashed files. Needs a sealed version; without `version`, reads the latest. |
+
+Version selection, the refusals and the `pending` preflight are FR-044. The inputs each tool reports to the chain are
+FR-045.
 
 ## Build order and phases
 
@@ -224,17 +236,17 @@ contract feature only, with a stub swap bead where a stub exists.
 | Block | Phase | Waits on | Stub until then, and its swap point |
 | --- | --- | --- | --- |
 | **B1. Service-class table** (first deliverable, for spec 001 B6) | 2 | nothing | None. |
-| **B2. Verification-row contract** | 2 | Q3 (major or minor) | None. |
+| **B2. Verification-row contract** | 2 | nothing (2.0.0, lead 007-Q3) | None. |
 | **B3. Verification matrix** | 2 | B2 | None. |
 | **B4. Evidence cells** | 2 | B3; spec 003 B9, for merge order (M8 of 003) | None. Without B9, B4 would edit the same path modules. |
 | **B5. Completeness** | 2 | nothing; spec 006 B2 (the role resolver, `rules/roles.py`) for FR-017's role filter | Every occurrence counts as `product`, which is the record on `main`: no occurrence has a role yet. **Swap**: the BOM-row check takes the placed part numbers from 006's resolver, and the IR-218 test gains a context and a tooling occurrence. 006 B2 also changes `rules/bom.py`'s quantity rule, so whichever lands second rebases. The build's call is `model-build`'s. |
-| **B6. Stage documents** | 2 | B5; spec 001 B1 (`FlowStage.outputs`) and B3 (the shipped flow with outputs, M3) | Validate keeps reporting every missing document at every stage. **Swap**: the rule reads the stage outputs from the flow 001's loader returns, and the RV-6 tests rerun on the shipped flow. |
-| **B7. Torque paths and axial retainers** | 2 | nothing; spec 005's and spec 006's `record/assembly` changes, for version order only | None. |
+| **B6. Stage documents** | 2 | spec 001 FR-058 (`FlowStage.outputs`, 001 B1) and the shipped flow with outputs (001 B3, M3) | With no stage-output map, validate keeps reporting every missing document at every stage. **Swap**: the flow engine and `record.validate` build the map from the loaded flow definition (FR-014), and the RV-6 tests rerun on the shipped flow. The fallback is not accepted as shipped behaviour, so both review gates wait on the swap. |
+| **B7. Torque paths and axial retainers** | 2 | nothing; spec 005's and spec 006's `record/assembly` changes, for version order only. The `record/assembly` contract task ships alone; the joining-operation rule waits on it and on the torque walk | None. |
 | **B8. Clearance margins and visibility bindings** | 2 | nothing | None. |
-| **B9. Margins from a sealed version** | 2, or the phase of spec 003's snapshot reader | B8; spec 003's version-snapshot reader (003 FR-016) | None: the block waits. US7 is P3 and blocks nothing. |
-| **B10. Carried and staged check results** | 2 | B3; spec 003 B9 (the reader accepts `.benchhand/sealed/`) and B7 (the seal's list of carried checks); Q1 and Q2 | None. Until B10, a cited sealed path is scratch, which credits nothing. |
-| **B11. Label collision in validate** | 2 | spec 003 B7 (`storage/labels.py`); spec 003's owner question Q1 | None. |
-| **B12. Tool descriptors** | 3 | B1 to B3; spec 011 B1 (descriptor contract); spec 24 (registration); Q4 (`validate-surface`) | None: Phase 3 starts after these. |
+| **B9. Margins from a sealed version** | 2, or the phase of spec 003's snapshot reader | B8; spec 003's version-snapshot reader (003 FR-015, B7) | None: the block waits. US7 is P3 and blocks nothing. |
+| **B10. Carried and staged check results** | 2 | spec 003 B9 (the reader accepts `.benchhand/sealed/`) and B7 (the seal's list of carried checks). The verified reader (FR-039) lands before the carried-check credit | None. Until B10, a cited sealed path is scratch, which credits nothing. |
+| **B11. Label collision in validate** | 2 | spec 003 B7 (`storage/labels.py`); spec 003's Q1, answered by the owner: the losing claim is deleted in git | None. |
+| **B12. Tool descriptors** | 3 | the library blocks each tool wraps (B1, B3, B6, B10, B11); spec 011 B1 (descriptor contract) and B2 (the chain and the finaliser, 011 FR-062); spec 004 B5 (job kinds); spec 24 (registration, for the server only) | None: Phase 3 starts after these. |
 
 What each block holds:
 
@@ -265,8 +277,12 @@ What each block holds:
 - **B9**: the margin rule's reading of a sealed version's record, and the oracle case `:297` (FR-024).
 - **B10**: the ledger's sealed citation, the staged-result refusal and the staleness test (FR-034 to FR-036).
 - **B11**: validate's call to spec 003's collision check (FR-037).
-- **B12**: `contracts/validation/tools.tsp`, the three catalogue entries in the descriptor vocabulary, and one API
-  test through spec 011's `Chain.call` per tool.
+- **B12**: `contracts/validation/tools.tsp`, the three catalogue entries in the descriptor vocabulary, one API
+  test through spec 011's `Chain.call` per tool with no server, and `evidence.assess`'s job path (FR-044, FR-045).
+
+The review findings add work that crosses blocks: the verified evidence reader (FR-039, B10), safe diagnostic text
+(FR-040, B3 and B4), the work bounds (FR-041, split between the record reads and the assessment), the git
+observation (FR-042, B4), record findings with a line (FR-038, B3) and the partial-record rule (FR-043, B5 and B6).
 
 FR-025 to FR-027 and FR-029 to FR-030 apply to every block. Each block's tests include a malformed-input case (SC-004)
 and rerun the migrate reference test (SC-003).
@@ -299,10 +315,10 @@ This spec owns three tools, all Phase 3 (B12). Phase 2 adds no tool.
 | 3 | Read tools change nothing; admin only from the CLI | Met: validate and the assessment are read-only library calls (FR-028). No `admin` tool. |
 | 4 | The result is the envelope; contracts in TypeSpec; shared shapes reused | Met: payloads are `NoPayload`, the existing `EvidenceAssessment` and a new `EvidenceDigest`. Findings are `Common.Finding` (spec 008). No copy of a shared shape. |
 | 5 | Descriptions say what and the preconditions, not when | Met at B12, reviewed there. |
-| 6 | No validation, stage, audit, provenance, cache or telemetry rules of its own; no own truncation | Met: FR-028 leaves them to spec 011. The record rules are tool-specific rules beyond schema validation. Long finding lists go to spec 008's builder. FR-025's "first actionable first" needs a fix (M1). |
+| 6 | No validation, stage, audit, provenance, cache or telemetry rules of its own; no own truncation | Met: FR-028 leaves them to spec 011. The record rules are tool-specific rules beyond schema validation. Long finding lists go to spec 008's builder. FR-025 keeps the producer's order and leaves the first actionable finding to 008 FR-008 (M1, applied). |
 | 7 | Stage rules come from spec 001 through the policy step | Met: no stage check on a tool. The rules' stage starts are record rules from the oracle tests, and the producing stage comes from `flow.yaml` (FR-014). |
-| 8 | Tools report every input file and provider | Met at B12: `record.validate` reports the record files it read. The evidence tools report those, plus the sealed version's packet manifests and the ledger. No provider is called. |
-| 9 | A job tool's work passes the chain with its own descriptor; key per spec 004 | Met at B12: `evidence.assess` is `sync-or-job` and registers its job kind with spec 004 (004-Q3). It is read, so it declares no key. |
+| 8 | Tools report every input file and provider | Met at B12 (FR-045): each tool reports the record documents, the loaded flow definition and the shipped scope table under the `package` root. The evidence tools add the ledger, each packet manifest and payload, and each file hashed into the digest inventory. A B12 test compares each tool's report with the files it opened. No provider is called. |
+| 9 | A job tool's work passes the chain with its own descriptor; key per spec 004 | Met at B12 (FR-044): `evidence.assess` is `sync-or-job`, resolves its version once, registers its job kind with spec 004 (004-Q3) and finalises through the chain's per-start finaliser (011 FR-062). It is read, so it declares no key. |
 | 10 | A refusal is an envelope; the chain adds audit and stamp | Met: validate and the assessment return findings, never raise (FR-026). The chain adds the audit and the stamp. |
 | 11 | No audit entry is an input to a decision | Met: nothing here reads the audit. |
 | 12 | Catalogue entries use the descriptor vocabularies; no writing tool is `gate: unspecified` | Met at B12: the three entries move to the descriptor vocabulary. On `main` at `bb817137` they are `gate: none` (`docs/architecture/capabilities.yaml:3493`, `:3639`, `:3653`). |
@@ -331,10 +347,10 @@ for 001, 003, 004, 005, 008 and 011.
 
 | # | Spec | What doesn't fit | Effect | Proposed fix |
 | --- | --- | --- | --- | --- |
-| M1 | 007 (this spec) | FR-025 says "the first finding of a result is the first actionable one". Spec 008's builder orders findings (008 FR-008), and 011 checklist item 6 says a spec doesn't order its own results. | Two places could order the same findings. | This spec, at analyze: FR-025 keeps the producer's order and cites 008 FR-008 for the first actionable finding. |
-| M2 | 007 (this spec) | FR-005, FR-031 and SC-005 ask for minor bumps of `record/verification-row`. The breaking check rejects both rules as minor (research R6). | `just contracts-check` fails. | Q3. Recommended: `2.0.0`, and this spec edits FR-005, FR-031 and SC-005 at analyze. |
+| M1 | 007 (this spec) | FR-025 said "the first finding of a result is the first actionable one". Spec 008's builder orders findings (008 FR-008), and 011 checklist item 6 says a spec doesn't order its own results. | Two places could order the same findings. | Applied at analyze: FR-025 keeps the producer's order and cites 008 FR-008. |
+| M2 | 007 (this spec) | FR-005, FR-031 and SC-005 asked for minor bumps of `record/verification-row`. The breaking check rejects both rules as minor (research R6). | `just contracts-check` fails. | Applied at analyze (lead 007-Q3): `2.0.0` in FR-005, FR-031 and SC-005. |
 | M3 | 001 | 001's B1 adds `FlowStage.outputs`, but no 001 block fills it in the shipped `flow.yaml`, and the prototype's flow has no such field. | B6 can't swap, and IR-077's validate half stays open. | Spec 001's B3 writes the outputs of [data-model.md, Stage outputs](data-model.md#stage-outputs) into the shipped flow. |
-| M4 | 008 | Spec 008 depends on this spec for "the findings the record service reports, with their file and line" (008 plan, M4). This spec has no requirement on `line`, and the record store's YAML errors don't go through 008's YAML finding. | Record findings ship without a line. | Q5. The fix 008 proposes: this spec adds an FR that the record reader reports YAML errors through spec 008's finding, with `line` where the reader knows it. |
+| M4 | 008 | Spec 008 depends on this spec for "the findings the record service reports, with their file and line" (008 plan, M4). This spec has no requirement on `line`, and the record store's YAML errors don't go through 008's YAML finding. | Record findings ship without a line. | Applied at analyze (lead 007-Q5): FR-038, and the B3 task routes the record reader's YAML errors through spec 008's finding with `line`. |
 | M5 | 002 | 002's Dependencies say this spec owns the record validation that 002 FR-027 calls. FR-027 is schema validation before a rule runs, which the record store's read does on `main` (`record/store.py`, `read_record`). This spec doesn't change it. | A reader looks for FR-027's implementation in the wrong place. | Spec 002 cites the record store's contract read, not this spec. |
 | M6 | 001 | 001 plan B6's swap names the table only. The swap also needs the scope judgement's unknown-class rule: with no class, everything is in scope. | A swap that read the table directly could drop obligations for a record with no class. | Spec 001's B6 calls `scope.in_scope()`, which carries the rule, and its tasks step links the swap bead to this spec's B1. No text change in spec 001. |
 
@@ -352,9 +368,13 @@ for 001, 003, 004, 005, 008 and 011.
 | VIII | Pass | Oracle cases from `test_design_rules.py` and `test_evidence.py`, plus captured prototype answers. One deliberate departure, recorded in research R11. |
 | IX | Pass | The scope test compares with the prototype's answers, not with the shipped table. No test checks generated code. |
 | X | Pass | Synthetic data and the lamp-arm fixture only. SPDX headers on every new file. |
-| Constraints | Justified | Every rule module stays under the ruff limits. The breaking check needs Q3; see Complexity Tracking. |
+| Constraints | Justified | Every rule module stays under the ruff limits. The breaking check needs the 2.0.0 bump (007-Q3); see Complexity Tracking. |
 
 ## Questions for the owner
+
+The lead settled all five on 2026-11-28 (cross-spec ledger, 007-Q1 to 007-Q5), each as recommended below. The
+analyze step applied them: Q1 to FR-035, Q2 to FR-036, Q3 to FR-005, FR-031 and SC-005, Q4 to FR-028, and Q5 to
+FR-038.
 
 1. **Q1, staged check results before a seal (FR-035).** Does a gate before the seal read staged check results?
    - (a) No. A staged result is scratch (`evidence.scratch_path`) until a seal carries it.
@@ -403,5 +423,5 @@ was not run. To run it: `/speckit.agent-context.update`.
 
 | Item | Why needed | Simpler alternative rejected because |
 | --- | --- | --- |
-| `record/verification-row` `2.0.0`, if Q3 is (a) | The `waived` rule rejects a 1.0.0 row, so the breaking check needs a major version (research R6). | A minor bump fails `just contracts-check`, and an exemption list would weaken the check for every contract. |
+| `record/verification-row` `2.0.0` (lead, 007-Q3) | The `waived` rule rejects a 1.0.0 row, so the breaking check needs a major version (research R6). | A minor bump fails `just contracts-check`, and an exemption list would weaken the check for every contract. |
 | The B6 stub reports every missing document at every stage | `FlowStage.outputs` and its shipped values are spec 001's. | A table in validate would be a second copy of the owner's choice of `flow.yaml` (FR-014). |

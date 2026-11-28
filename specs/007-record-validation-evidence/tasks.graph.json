@@ -5,15 +5,15 @@
       "type": "task",
       "priority": 1,
       "title": "Contract: record/service-scope 0.1.0 (Records.ServiceScope.ServiceScopeTable)",
-      "description": "B1, the first deliverable: spec 001's B6 swap (bhn-bwew) calls the scope judgement over this table (plan.md, Contracts New 1; data-model.md, Service-class table; research R2; FR-032).\n\nAdd `contracts/record/service-scope.tsp`, namespace `Records.ServiceScope`, root `ServiceScopeTable`, and import it from `contracts/main.tsp`:\n- `always_in_scope`: a list of obligation family prefixes;\n- `classes`: a map from service class to `ServiceClassPolicy`, with `families` (a list of prefixes, or `all`), `levels` and `claims` (each a set of `Common.evidence_level`), and the booleans `trial` and `waivers`.\n\nIts example is the shipped table (T003 writes the values). Provisional 0.1.0; add the entry to `docs/contract/versioning.md` (migration note: none, no record holds it). Regenerate the pydantic models, TypeScript types and reference pages (`just contracts`).\n\nTests (contract kind, `tests/test_record_contracts.py`): the example validates; invalid instances are refused.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`just contracts` compiles `record/service-scope` and `just contracts-drift` is clean; the example validates against the published schema; an instance with an unknown evidence level, a `families` value that is neither a list nor `all`, or an extra property is refused; `tests/test_record_contracts.py` passes; `docs/contract/versioning.md` lists `record/service-scope` at 0.1.0 provisional.",
+      "description": "B1, the first deliverable: spec 001's B6 swap (bhn-bwew) calls the scope judgement over this table (plan.md, Contracts New 1; data-model.md, Service-class table; research R2; FR-032).\n\nAdd `contracts/record/service-scope.tsp`, namespace `Records.ServiceScope`, root `ServiceScopeTable`, and import it from `contracts/main.tsp`:\n- `always_in_scope`: a list of obligation family prefixes;\n- `classes`: a map from service class to `ServiceClassPolicy`, with `families` (a list of prefixes, or `all`), `levels` and `claims` (each a set of `Common.evidence_level`), and the booleans `trial` and `waivers`.\n\nIts example is a self-contained valid table with two classes; the shipped table's values are bhn-vmhn's and are checked there (task review T3). Provisional 0.1.0; add the entry to `docs/contract/versioning.md` (migration note: none, no record holds it). Regenerate the pydantic models, TypeScript types and reference pages (`just contracts`).\n\nTests (contract kind, `tests/test_record_contracts.py`): the example validates; invalid instances are refused.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`just contracts` compiles `record/service-scope` and `just contracts-drift` is clean; the example, a self-contained table that is not the shipped file, validates against the published schema; an instance with an unknown evidence level, a `families` value that is neither a list nor `all`, or an extra property is refused; `tests/test_record_contracts.py` passes; `docs/contract/versioning.md` lists `record/service-scope` at 0.1.0 provisional.",
       "parent_id": "bhn-mol-opew",
       "spec_id": "007-record-validation-evidence",
       "labels": [
-        "spec-007",
         "b1",
         "contract",
-        "first-deliverable"
+        "first-deliverable",
+        "spec-007"
       ],
       "metadata": {
         "phase": "2",
@@ -31,8 +31,8 @@
       "parent_id": "bhn-mol-opew",
       "spec_id": "007-record-validation-evidence",
       "labels": [
-        "spec-007",
-        "b1"
+        "b1",
+        "spec-007"
       ],
       "metadata": {
         "phase": "2",
@@ -45,15 +45,16 @@
       "priority": 1,
       "title": "Service-class table and the scope judgement: service-scope.yaml and scope.in_scope()",
       "description": "B1 (FR-032, FR-033; IR-049; research R2, R3; lead 001-Q4; ledger 007-M6). Add the package data `record/evidence/data/service-scope.yaml`, checked against `record/service-scope` (T001), with the values of the prototype's `SERVICE_POLICY` at the reference commit, and `record/evidence/scope.py`: load the table once per process, and `in_scope(obligation, service_class)`. The `requirement.` and `policy.` families are always in scope. An unknown or absent class puts every obligation in scope. A malformed table is a named finding, never an exception (constitution V).\n\nConsumers take their class list from this table and keep none of their own (FR-033): in this spec, the assessment. Spec 001's B6 swap (bhn-bwew) calls `scope.in_scope()`; it is related, and 001 owns that swap.\n\nTests, `tests/record/evidence/test_service_scope.py`: equivalence with `service_scope.412b5d9.json`; the class keys against `Common.service_class`; the consumer test; the scope halves of `reference/skills/cad-record/tests/test_evidence.py:753`, `:756`, `:768`, `:782`, `:791` and `:795`, ported.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`test_service_scope.py` passes: `in_scope()` equals the captured prototype answer for every family, level and class and for no class (SC-009); the table's class keys equal `Common.service_class` without `unknown`; an unknown or absent class keeps every obligation in scope; `requirement.*` and `policy.*` are in scope for every class; the six ported `test_evidence.py` scope cases pass; a malformed table gives a named finding and no exception; the consumer test shows the assessment reads its class list from the table, and `git grep` finds no second service-class list in `packages/*/src` outside the table and generated models; the migrate reference test (`packages/benchhand-core/tests/record/test_migrate_service.py`) passes (FR-029, SC-003).",
+      "acceptance_criteria": "`test_service_scope.py` passes: `in_scope()` equals the captured prototype answer for every family, level and class and for no class (SC-009); each class's `levels`, `claims`, `trial` and `waivers` in the shipped table equal the values captured in `service_scope.412b5d9.json` (FR-032, task review T3); the table's class keys equal `Common.service_class` without `unknown`; an unknown or absent class keeps every obligation in scope; `requirement.*` and `policy.*` are in scope for every class; the six ported `test_evidence.py` scope cases pass; a malformed table gives a named finding and no exception; the consumer test shows the assessment reads its class list from the table, and `git grep` finds no second service-class list in `packages/*/src` outside the table and generated models; the migrate reference test (`packages/benchhand-core/tests/record/test_migrate_service.py`) passes (FR-029, SC-003).",
       "parent_id": "bhn-mol-opew",
       "spec_id": "007-record-validation-evidence",
       "labels": [
-        "spec-007",
-        "b1"
+        "b1",
+        "spec-007"
       ],
       "metadata": {
         "phase": "2",
+        "external_dependency": "consumers, not waits: spec 001 (bhn-k8ci) B6 swap bhn-bwew and FE-5 bhn-5yn call scope.in_scope() (001 FR-020). This task waits on neither.",
         "execution_agent_type": "worker"
       }
     },
@@ -67,79 +68,114 @@
       "parent_id": "bhn-mol-opew",
       "spec_id": "007-record-validation-evidence",
       "labels": [
-        "spec-007",
         "b2",
         "contract",
-        "needs-analyze"
+        "spec-007"
       ],
       "metadata": {
         "phase": "2",
         "execution_agent_type": "worker",
         "execution_reasoning_effort": "high"
-      },
-      "notes": "needs-analyze: FR-005, FR-031 and SC-005 still say minor bump. Written against lead decision 007-Q3 (2.0.0 with migration note) and plan M2; analyze amends the spec. Covers api-contract CHK006."
+      }
     },
     {
       "key": "T008",
       "type": "task",
       "priority": 2,
       "title": "Record findings carry the YAML line, in the producer's order",
-      "description": "B3 (lead 007-Q5 and 007-M1; ledger 008-M4; plan M1, M4; FR-025, FR-026). The record reader's YAML errors go through spec 008's finding with `line` (and `column` where known), using spec 008's line-taking finding helpers. Validate returns findings in the order its rules produce them and does not sort them: the first actionable finding is spec 008's builder's job (008 FR-008).\n\nProducer: spec 008 B1, `common/finding` 1.1.0 with `line` (bhn-ivuq) and the helpers (bhn-nbb5); its read-error finding (bhn-hzwe). Related, not blocked: the 008 epic already blocks on this spec's epic. Spec 001's bhn-8y9r swaps `record.formats.FormatError` for the same 008 finding; keep the two consistent.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "description": "B3 (FR-038, FR-025; lead 007-Q5 and 007-M1; ledger 008-M4; plan M1, M4; FR-025, FR-026). The record reader's YAML errors go through spec 008's finding with `line` (and `column` where known), using spec 008's line-taking finding helpers. Validate returns findings in the order its rules produce them and does not sort them: the first actionable finding is spec 008's builder's job (008 FR-008).\n\nProducer: spec 008 B1, `common/finding` 1.1.0 with `line` (bhn-ivuq) and the helpers (bhn-nbb5); its read-error finding (bhn-hzwe). Related, not blocked: the 008 epic already blocks on this spec's epic. Spec 001's bhn-8y9r swaps `record.formats.FormatError` for the same 008 finding; keep the two consistent.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
       "acceptance_criteria": "A record YAML document with a syntax error at line N gives exactly one finding with its document path and `line` N, built through spec 008's helper, and no exception; a test with two rules that each report shows validate's findings in rule order, unsorted; no new code in `record/validate.py` sorts findings; the migrate reference test (`packages/benchhand-core/tests/record/test_migrate_service.py`) passes (FR-029, SC-003).",
       "parent_id": "bhn-mol-opew",
       "spec_id": "007-record-validation-evidence",
       "labels": [
-        "spec-007",
         "b3",
-        "needs-analyze"
+        "spec-007"
       ],
       "metadata": {
         "phase": "2",
-        "execution_agent_type": "worker",
-        "external_dependency": "spec 008 (bhn-rfso) B1: common/finding 1.1.0 `line` (bhn-ivuq), finding helpers with line (bhn-nbb5), read-error finding (bhn-hzwe); first-actionable order stays with 008 FR-008 (bhn-4vc)"
-      },
-      "notes": "needs-analyze: no FR yet for `line` on record findings (lead 007-Q5: an FR at analyze and this B3 task), and FR-025's 'first actionable first' changes to cite 008 FR-008 (lead 007-M1). Covers api-contract CHK008."
+        "external_dependency": "spec 008 (bhn-rfso) B1: common/finding 1.1.0 `line` (bhn-ivuq), finding helpers with line (bhn-nbb5), read-error finding (bhn-hzwe); first-actionable order stays with 008 FR-008 (bhn-4vc)",
+        "execution_agent_type": "worker"
+      }
     },
     {
       "key": "T010",
       "type": "task",
       "priority": 2,
       "title": "Assessment git observation: trusted executable, scrubbed environment, project worktree, bounded run",
-      "description": "B4 (security review S5; FR-013, FR-026; CWE-426). `record/evidence/path_judge.py` runs `git` to judge whether a cited file is tracked. Resolve the executable once and record it; run with an environment that drops `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_CEILING_DIRECTORIES` and the other repository overrides; check that the repository that answered is the selected project's worktree; bound output and run time. On failure, a timeout or a mismatched worktree, give a named finding and keep the existing refusal for unmanaged citations. Raw git stderr never goes into a finding. Validate still never calls git (FR-013).\n\nSpec 003's B9 (bhn-9rr9) owns the path modules and lands first (ledger 003-M8); this task rebases on it.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "Tests in `tests/record/evidence/` pass: with `GIT_DIR` in the parent environment pointing at another repository, the tracking judgement still answers for the selected project; a git that hangs is stopped at the time bound and gives a named finding with no credit; a missing git executable gives a named finding; a project nested in another repository's worktree is a named finding, not a tracked answer; a synthetic secret written to git's stderr appears in no finding; the migrate reference test (`packages/benchhand-core/tests/record/test_migrate_service.py`) passes (FR-029, SC-003).",
+      "description": "B4 (security review S5; FR-042, FR-013, FR-026; CWE-426). `record/evidence/path_judge.py` runs `git` to judge whether a cited file is tracked. Resolve `git` once per process to an absolute path, refusing one inside the project folder, and record it; run with an environment that drops `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_CEILING_DIRECTORIES` and the other repository overrides; check that the repository that answered is the selected project's worktree; bound the run to 10 s and 1 MiB of output. On failure, a timeout or a mismatched worktree, give a named finding and keep the existing refusal for unmanaged citations. Raw git stderr never goes into a finding. Validate still never calls git (FR-013).\n\nSpec 003's B9 (bhn-9rr9) owns the path modules and lands first (ledger 003-M8); this task rebases on it.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/record/evidence/test_git_observation.py` passes: git resolves once per process to an absolute path, and a `git` placed first on `PATH` inside the project folder is refused with `evidence.git_unavailable`; with `GIT_DIR`, `GIT_WORK_TREE` and `GIT_INDEX_FILE` in the parent environment pointing at another repository, the judgement still answers for the selected project; a git that hangs is stopped at 10 s and one that writes over 1 MiB is stopped at the bound, each with `evidence.git_unavailable` and no credit; a missing git gives the same finding; a project nested in another repository's worktree gives it, not a tracked answer; in each failure the citation keeps its unmanaged refusal; a synthetic secret written to git's stderr appears in no finding and no log record; the migrate reference test (`uv run pytest packages/benchhand-core/tests/record/test_migrate_service.py`) passes (FR-029, SC-003).",
       "parent_id": "bhn-mol-opew",
       "spec_id": "007-record-validation-evidence",
       "labels": [
-        "spec-007",
         "b4",
         "security",
-        "needs-analyze"
+        "spec-007"
       ],
       "metadata": {
         "phase": "2",
-        "execution_agent_type": "worker",
-        "external_dependency": "spec 003 (bhn-zmoz) B9 (bhn-9rr9) owns path_judge.py and lands first (ledger 003-M8). Merge order, not a stub."
-      },
-      "notes": "needs-analyze: security review S5 asks for a spec change (executable resolution, environment and worktree checks). Written against the reviewer's proposed fix. Covers security CHK008."
+        "external_dependency": "spec 003 (bhn-zmoz) B9 (bhn-9rr9) owns path_judge.py and lands first (ledger 003-M8). Merge order, not a stub.",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T011",
+      "type": "task",
+      "priority": 2,
+      "title": "Safe diagnostic text: bounded, escaped record text and no host paths or raw process output in findings",
+      "description": "B3 and B4 (security review S3; FR-040, FR-004, FR-010, FR-025, FR-026; CWE-209, CWE-532). Every new finding carries a stable code, a project-relative location and a subject id. The criteria-drift message quotes both texts bounded to a fixed length and escaped; an evidence finding names the cell's path project-relative, or a home path in `~` form, never an absolute host path; no raw exception text or subprocess output reaches a finding or a log. An evidence path outside the project is named as outside and not echoed. The bound is 120 characters per criteria text. Use spec 003's escaping helper (bhn-4upx); there is no local fallback, so this task starts after it lands (task review T10). Spec 011's audit test (bhn-2wgf) is separate; this test is at validate's return and the assessment's saved result.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/record/test_safe_diagnostics.py` passes: with a synthetic secret placed after the 120th character of a requirement's criteria, an absolute path under the home folder and one outside the project in evidence cells, and a rule that raises, the returned findings of validate and the assessment, the saved assessment result and the captured log records contain none of the secret, the absolute home path, the outside path or the traceback text; the drift finding still holds both criteria texts cut at 120 characters with control characters escaped, and an in-project evidence path is still named project-relative; every finding's code is in data-model.md's tables.",
+      "parent_id": "bhn-mol-opew",
+      "spec_id": "007-record-validation-evidence",
+      "labels": [
+        "b3",
+        "b4",
+        "security",
+        "spec-007"
+      ],
+      "metadata": {
+        "phase": "2",
+        "external_dependency": "named wait: spec 003 (bhn-zmoz) B3 bhn-4upx (003 FR-065) supplies the escaping helper; no local fallback. Related, not blocked.",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T012",
+      "type": "task",
+      "priority": 2,
+      "title": "Work bounds for validate: the matrix, record YAML documents and part folders",
+      "description": "B3 (security review S4; FR-041, FR-026, FR-027; CWE-400, CWE-770; task review T8 split). Named constants beside the reader that applies each: `verification.csv` 4 MiB and 10,000 rows; each record YAML document 4 MiB, 64 levels of nesting and 1,000 aliases, checked before the parse completes; 5,000 part folders, spec 006's occurrence limit (006 FR-055). Exhausting a limit gives one `record.too_large` naming the document and the limit, a non-pass outcome, and no coverage for rows past it. The assessment's enumeration and hashing bounds are bhn-mol-opew.2; the git run's are bhn-d1xj. MCP request and result limits stay with specs 011 and 008.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/record/test_work_bounds.py` passes: a `verification.csv` over 4 MiB and one over 10,000 rows each give one `record.too_large` naming the document and the limit, no exception and no coverage for rows past the limit; a record YAML document over 4 MiB, one nested over 64 levels and one with over 1,000 aliases each give one `record.too_large` and no exception; a record with over 5,000 part folders gives one `record.too_large` and the completeness checks are named as skipped; each limit is a named constant in the module that applies it; the lamp-arm record gives no `record.too_large` (SC-007); the migrate reference test (`uv run pytest packages/benchhand-core/tests/record/test_migrate_service.py`) passes (FR-029, SC-003).",
+      "parent_id": "bhn-mol-opew",
+      "spec_id": "007-record-validation-evidence",
+      "labels": [
+        "b3",
+        "security",
+        "spec-007"
+      ],
+      "metadata": {
+        "phase": "2",
+        "external_dependency": "spec 003 (bhn-zmoz) B5/B6 resource bounds (bhn-fn9s): cite its budgets where they apply. Not a wait.",
+        "execution_agent_type": "worker"
+      }
     },
     {
       "key": "T014",
       "type": "task",
       "priority": 3,
       "title": "Swap: placed part numbers from spec 006's role resolver",
-      "description": "B5 swap (plan.md, B5; FR-017; spec 006 FR-048; ledger 006-M1). Until spec 006 B2 lands, the completeness rule counts every occurrence as `product`, which is the record on `main` (marked `STUB(<this bead's id>)` by the B5 completeness task, bhn-b8i). Swap: take the placed part numbers from 006's role resolver (`rules/roles.py`), so only an occurrence whose role resolves to `product` or `kit` places a part number. 006 B2 also changes `rules/bom.py`'s quantity rule; whichever lands second rebases.\n\nProducer: spec 006 (bhn-bzge) B2. Related, not blocked. When spec 006's tasks step files the resolver task, add `bd dep add <this> <that task>`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "The IR-218 test gains a context and a tooling occurrence, and neither gives `bom.missing_part`; a `product` and a `kit` occurrence without a BOM row each still give one; the build's call returns the same sets (SC-006); `git grep 'STUB(<this bead id>)'` returns nothing; the migrate reference test (`packages/benchhand-core/tests/record/test_migrate_service.py`) passes (FR-029, SC-003).",
+      "description": "B5 swap (plan.md, B5; FR-017; spec 006 FR-048; ledger 006-M1). Until spec 006 B2 lands, the completeness rule counts every occurrence as `product`, which is the record on `main` (marked `STUB(<this bead's id>)` by the B5 completeness task, bhn-b8i). Swap: take the placed part numbers from 006's role resolver (`rules/roles.py`), so only an occurrence whose role resolves to `product` or `kit` places a part number. 006 B2 also changes `rules/bom.py`'s quantity rule; whichever lands second rebases.\n\nProducer: spec 006 B2's resolver task bhn-ygtv (`ResolvedOccurrence.role`, 006 FR-002). Related, not blocked; it stays a `related` link (task review T10).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "The IR-218 test gains a context and a tooling occurrence, and neither gives `bom.missing_part`; a `product` and a `kit` occurrence without a BOM row each still give one; validate's `bom.missing_part` set equals the set the shared completeness function returns for the same record (SC-006; the build's own call is tested under `model-build`, task review T5). The swap reads roles from spec 006's resolver `bhn-ygtv` (`ResolvedOccurrence.role`): a test shows the check calls the real resolver, not the stub (006 task-review T1). `git grep 'STUB(bhn-cc12)'` returns nothing; the migrate reference test (`packages/benchhand-core/tests/record/test_migrate_service.py`) passes (FR-029, SC-003).",
       "parent_id": "bhn-mol-opew",
       "spec_id": "007-record-validation-evidence",
       "labels": [
-        "spec-007",
         "b5",
+        "spec-007",
         "stub"
       ],
       "metadata": {
         "phase": "2",
-        "execution_agent_type": "worker",
-        "external_dependency": "spec 006 (bhn-bzge) B2: role resolver `rules/roles.py` (006 FR-048, ledger 006-M1)"
+        "external_dependency": "spec 006 (bhn-bzge) B2 role resolver bhn-ygtv (006 FR-002, ledger 006-M1). Related, not a wait.",
+        "execution_agent_type": "worker"
       }
     },
     {
@@ -147,19 +183,19 @@
       "type": "task",
       "priority": 3,
       "title": "Swap: stage outputs from spec 001's loaded flow and shipped flow.yaml",
-      "description": "B6 swap (plan.md, B6; research R9; FR-014; ledger 007-M3; critique C1). Until spec 001 ships a flow with `FlowStage.outputs`, the stage-document rule gets no outputs and reports every missing document at every stage (marked `STUB(<this bead's id>)` by bhn-ko8). Swap: the flow consumer and `record.validate` build the document-to-stage input from `FlowStage.outputs` of the flow 001's loader returns, without asking an engine evaluation to validate itself. The RV-6 tests rerun on the shipped flow, and the over-reporting fallback is out of acceptance for the shipped flow.\n\nProducer: spec 001 B1 `FlowStage.outputs` (bhn-occu), B3 the shipped flow with the outputs of data-model.md 'Stage outputs' (bhn-cqv, M3), and the loader (bhn-5xx). Related, not blocked.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "The RV-6 tests pass on the shipped `flow.yaml`: a `specify`-stage record without `assembly.yaml` gives no `record.missing`, and a `layout`-stage record gives one; the outputs come from the loaded flow and validate holds no document-to-stage table (`git grep` finds none); the lamp-arm record gives no new finding at any stage (SC-007); `git grep 'STUB(<this bead id>)'` returns nothing; the migrate reference test (`packages/benchhand-core/tests/record/test_migrate_service.py`) passes (FR-029, SC-003).",
+      "description": "B6 swap (plan.md, B6; research R9; FR-014; ledger 007-M3; critique C1). Until spec 001 ships a flow with `FlowStage.outputs`, the stage-document rule gets no outputs and reports every missing document at every stage (marked `STUB(<this bead's id>)` by bhn-ko8). Swap: one function builds the stage-output map from `FlowStage.outputs` of the flow definition that 001's loader returns (001 FR-058), and both the flow engine's pre-activation validation (001 FR-007) and `record.validate` call it, so no engine evaluation runs to build it (FR-014). The RV-6 tests rerun on the shipped flow, and the over-reporting fallback is out of acceptance for the shipped flow.\n\nProducer: spec 001 B1 `FlowStage.outputs` (bhn-occu), B3 the shipped flow with the outputs of data-model.md 'Stage outputs' (bhn-cqv, M3), and the loader (bhn-5xx). Related, not blocked.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "The RV-6 tests pass on the shipped `flow.yaml`: a `specify`-stage record without `assembly.yaml` gives no `record.missing`, and a `layout`-stage record gives one; the outputs come from the loaded flow through the one map-building function, which the flow engine and `record.validate` both call, and a test shows no engine evaluation runs to build the map (FR-014); validate holds no document-to-stage table (`git grep` finds none); the lamp-arm record gives no new finding at any stage (SC-007); `git grep 'STUB(<this bead id>)'` returns nothing; the migrate reference test (`packages/benchhand-core/tests/record/test_migrate_service.py`) passes (FR-029, SC-003).",
       "parent_id": "bhn-mol-opew",
       "spec_id": "007-record-validation-evidence",
       "labels": [
-        "spec-007",
         "b6",
+        "spec-007",
         "stub"
       ],
       "metadata": {
         "phase": "2",
-        "execution_agent_type": "worker",
-        "external_dependency": "spec 001 (bhn-k8ci) B1 FlowStage.outputs (bhn-occu), B3 shipped flow with outputs (bhn-cqv, ledger 007-M3), flow loader (bhn-5xx)"
+        "external_dependency": "spec 001 (bhn-k8ci) B1 FlowStage.outputs (bhn-occu), B3 shipped flow with outputs (bhn-cqv, ledger 007-M3), flow loader (bhn-5xx)",
+        "execution_agent_type": "worker"
       }
     },
     {
@@ -167,18 +203,18 @@
       "type": "task",
       "priority": 2,
       "title": "Carried and staged check results: sealed citation credited, staged result scratch, checker change not stale",
-      "description": "B10 (FR-034, FR-035, FR-036; research R13; lead 007-Q1 (a) and 007-Q2 (a); ledger 003-M7). In `record/evidence/ledger.py` and `reader.py`: the ledger cites a check that a seal carried by its sealed path under `.benchhand/sealed/` and the sha256 of its bundle manifest, as for any sealed bundle, never by its staged identity; the seal's result gives the path (spec 003 FR-057). A ledger entry or packet citing the staging area is `evidence.scratch_path` and credits nothing, so no gate before a seal reads staged results. A carried check's staleness comes only from the record's input fingerprints (`fingerprints.py`); a changed checker alone leaves it current. The test does not depend on a checker-code stamp (Phase 4, spec 010).\n\nProducers: spec 003 B9 (bhn-9rr9, the reader accepts `.benchhand/sealed/`) and B7 (bhn-9fx2, the seal's list of carried checks). Related, not blocked: this block waits for them.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/record/evidence/test_evidence.py -k \"staged or carried\"` passes: a carried check cited by its sealed path and manifest sha256 is credited; a citation of `.benchhand/staging/...` gives `evidence.scratch_path` and no credit; a carried check whose checker code changed and whose input fingerprints did not is not stale; a carried check whose input fingerprint changed is stale; the migrate reference test (`packages/benchhand-core/tests/record/test_migrate_service.py`) passes (FR-029, SC-003).",
+      "description": "B10 (FR-034, FR-035, FR-036; research R13; lead 007-Q1 (a) and 007-Q2 (a); ledger 003-M7). In `record/evidence/ledger.py` and `reader.py`: the ledger cites a check that a seal carried by its sealed path under `.benchhand/sealed/` and the sha256 of its bundle manifest, as for any sealed bundle, never by its staged identity; the seal's result gives the path (spec 003 FR-057). A ledger entry or packet citing the staging area is `evidence.scratch_path` and credits nothing, so no gate before a seal reads staged results. A carried check's staleness comes only from the record's input fingerprints (`fingerprints.py`); a changed checker alone leaves it current. The test does not depend on a checker-code stamp (Phase 4, spec 010).\n\nIt credits a carried check only through bhn-cv54's verified read (FR-039; task review T1), so this task waits on it.\n\nProducers: spec 003 B9 (bhn-9rr9, the reader accepts `.benchhand/sealed/`) and B7 (bhn-9fx2, the seal's list of carried checks). Related, not blocked: this block waits for them.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/record/evidence/test_evidence.py -k \"staged or carried\"` passes: a carried check cited by its sealed path and manifest sha256 is credited, through bhn-cv54's verified read; the same check with a mismatched manifest hash gets `evidence.hash_mismatch` and no credit; a citation of `.benchhand/staging/...` gives `evidence.scratch_path` and no credit; a carried check whose checker code changed and whose input fingerprints did not is not stale; a carried check whose input fingerprint changed is stale; the migrate reference test (`packages/benchhand-core/tests/record/test_migrate_service.py`) passes (FR-029, SC-003).",
       "parent_id": "bhn-mol-opew",
       "spec_id": "007-record-validation-evidence",
       "labels": [
-        "spec-007",
-        "b10"
+        "b10",
+        "spec-007"
       ],
       "metadata": {
         "phase": "2",
-        "execution_agent_type": "worker",
-        "external_dependency": "spec 003 (bhn-zmoz) B9 reader accepts .benchhand/sealed/ (bhn-9rr9, 003 FR-012) and B7 carried-check list (bhn-9fx2, 003 FR-057)"
+        "external_dependency": "spec 003 (bhn-zmoz) B9 reader accepts .benchhand/sealed/ (bhn-9rr9, 003 FR-012) and B7 carried-check list (bhn-9fx2, 003 FR-057)",
+        "execution_agent_type": "worker"
       }
     },
     {
@@ -186,70 +222,21 @@
       "type": "task",
       "priority": 2,
       "title": "Evidence reader: credit, parse and digest the same verified bytes",
-      "description": "B10 (security review S2, High; FR-034 to FR-036; CWE-22, CWE-59, CWE-367). `record/evidence/reader.py` checks a seal and later reopens the result to parse it. Read each cited file once, as a regular file under the project root without following links (spec 003's no-symlink sealed-reader rule), and credit a check only after its manifest hash, payload hashes, sealed version and build binding agree. Parse those verified bytes and form the acceptance inventory from the same bytes, with no fingerprint memo. Refuse and name a mismatch or a read that changes. The prototype digest encoding is unchanged (research R12).\n\nShared with spec 003: B9 (bhn-9rr9) owns the path rules, B5 (bhn-iiwk, bhn-kumu) the verification and no-follow file operations. Use them; don't re-implement them.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "Tests in `tests/record/evidence/` pass: a payload whose bytes change between the hash and the parse is refused with a named finding and no credit; a packet whose sealed version or build binding differs from the cited version is refused; a cited symbolic link and a cited non-regular file (a directory, a FIFO) are refused before any read; the digest inventory equals the hashes of the bytes that were parsed; `lamp_arm_acceptance.412b5d9.json` still verifies; the migrate reference test (`packages/benchhand-core/tests/record/test_migrate_service.py`) passes (FR-029, SC-003).",
+      "description": "B10 (security review S2, High; FR-039, FR-034 to FR-036; task review T1; CWE-22, CWE-59, CWE-367). `record/evidence/reader.py` checks a seal and later reopens the result to parse it. Read each cited file once, as a regular file under the project root without following links (spec 003's no-symlink sealed-reader rule), and credit a check only after its manifest hash, payload hashes, sealed version and build binding agree. Parse those verified bytes and form the acceptance inventory from the same bytes, with no fingerprint memo. Refuse and name a mismatch or a read that changes. The prototype digest encoding is unchanged (research R12).\n\nShared with spec 003: B9 (bhn-9rr9) owns the path rules, B5 (bhn-iiwk, bhn-kumu) the verification and no-follow file operations. Use them; don't re-implement them.\n\nDelivery: a reviewed PR merged to main with `just check` passing.\n\nOrder (task review T1): this task lands before the carried-check credit, bhn-o3te, which credits a check only through this verified read.",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/record/evidence/test_verified_read.py` passes: a manifest whose sha256 differs from the cited one, and a payload whose sha256 differs from its manifest entry, are each refused with `evidence.hash_mismatch`, no credit and no digest; a payload whose bytes change between the hash and the parse gives `evidence.read_changed` and no credit; a packet whose sealed version or build binding differs from the cited version gives `evidence.version_mismatch`; a cited symbolic link, a link in a parent folder, a cited directory and a FIFO each give `evidence.not_regular` before any read of their content; the digest inventory equals the sha256 of the bytes that were parsed, and no fingerprint memo is read; `lamp_arm_acceptance.412b5d9.json` still verifies; the migrate reference test (`uv run pytest packages/benchhand-core/tests/record/test_migrate_service.py`) passes (FR-029, SC-003).",
       "parent_id": "bhn-mol-opew",
       "spec_id": "007-record-validation-evidence",
       "labels": [
-        "spec-007",
         "b10",
         "security",
-        "needs-analyze"
+        "spec-007"
       ],
       "metadata": {
         "phase": "2",
-        "execution_agent_type": "worker",
         "external_dependency": "spec 003 (bhn-zmoz) B9 path rules (bhn-9rr9), B5 verification findings (bhn-iiwk) and no-follow file operations (bhn-kumu)",
+        "execution_agent_type": "worker",
         "execution_reasoning_effort": "high"
-      },
-      "notes": "needs-analyze: security review S2 (High) asks for FR-034 to FR-036 to bind credit to the verified bytes; analyze carries S2 before B4 and B10. Written against the reviewer's proposed fix. Covers security CHK002 (reader side) and CHK004."
-    },
-    {
-      "key": "T011",
-      "type": "task",
-      "priority": 2,
-      "title": "Safe diagnostic text: bounded, escaped record text and no host paths or raw process output in findings",
-      "description": "B3 and B4 (security review S3; FR-004, FR-010, FR-025, FR-026; CWE-209, CWE-532). Every new finding carries a stable code, a project-relative location and a subject id. The criteria-drift message quotes both texts bounded to a fixed length and escaped; an evidence finding names the cell's path project-relative, or a home path in `~` form, never an absolute host path; no raw exception text or subprocess output reaches a finding or a log. Use spec 003's shared home-path helper (bhn-4upx) rather than a second one. Spec 011's audit test (bhn-2wgf) is separate; this test is at validate's return and the assessment's saved result.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "A test with a synthetic secret in a requirement's criteria and in an evidence cell, and an absolute home path in an evidence cell, shows: the drift finding's texts are cut at the bound and escaped; no returned finding of validate or the assessment, and no saved assessment result, contains the secret past the bound, the home directory's absolute path, or a traceback; every finding's code is from the data-model tables.",
-      "parent_id": "bhn-mol-opew",
-      "spec_id": "007-record-validation-evidence",
-      "labels": [
-        "spec-007",
-        "b3",
-        "b4",
-        "security",
-        "needs-analyze"
-      ],
-      "metadata": {
-        "phase": "2",
-        "execution_agent_type": "worker",
-        "external_dependency": "spec 003 (bhn-zmoz) B3 home-path display and escaped findings (bhn-4upx). Not a wait if a local helper is swapped later."
-      },
-      "notes": "needs-analyze: security review S3 asks FR-004, FR-010 and FR-025 to require safe text. Written against the reviewer's proposed fix. Covers security CHK006."
-    },
-    {
-      "key": "T012",
-      "type": "task",
-      "priority": 2,
-      "title": "Work bounds for validate and the assessment: matrix, record files, evidence tree and hashing",
-      "description": "B3, B4 and B10 (security review S4; FR-026, FR-027, FR-035; CWE-400, CWE-770). Give the verification-matrix read a per-file byte bound and a row bound, the evidence enumeration a file-count bound, and hashing a byte bound per call, or cite spec 003's scan and parse budgets (bhn-fn9s) where they already apply. Exhausting a bound gives a named finding and a non-pass outcome, and the assessment forms no partial digest. MCP request and result limits stay with specs 011 and 008.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "Tests pass: a `verification.csv` over the byte or row bound gives one named finding, no exception and no coverage credit; an evidence tree wider than the file-count bound gives a named finding and the assessment returns no digest; the bounds are named constants (or spec 003's) cited in the finding message; the lamp-arm record stays under every bound with no finding (SC-007).",
-      "parent_id": "bhn-mol-opew",
-      "spec_id": "007-record-validation-evidence",
-      "labels": [
-        "spec-007",
-        "b3",
-        "b4",
-        "b10",
-        "security",
-        "needs-analyze"
-      ],
-      "metadata": {
-        "phase": "2",
-        "execution_agent_type": "worker",
-        "external_dependency": "spec 003 (bhn-zmoz) B5/B6 resource bounds (bhn-fn9s): cite its budgets where they apply. Not a wait."
-      },
-      "notes": "needs-analyze: security review S4 asks for measurable per-file and per-call bounds in the spec. Written against the reviewer's proposed fix. Covers security CHK007."
+      }
     },
     {
       "key": "T025",
@@ -261,13 +248,13 @@
       "parent_id": "bhn-mol-opew",
       "spec_id": "007-record-validation-evidence",
       "labels": [
-        "spec-007",
-        "b11"
+        "b11",
+        "spec-007"
       ],
       "metadata": {
         "phase": "2",
-        "execution_agent_type": "worker",
-        "external_dependency": "spec 003 (bhn-zmoz) B7 collision check storage/labels.py (bhn-h9md, 003 FR-024)"
+        "external_dependency": "spec 003 (bhn-zmoz) B7 collision check storage/labels.py (bhn-h9md, 003 FR-024)",
+        "execution_agent_type": "worker"
       }
     },
     {
@@ -276,18 +263,18 @@
       "priority": 2,
       "title": "Contract: validation/tools 0.1.0, the three descriptors with titles and descriptions",
       "description": "B12 (FR-028; plan.md, Tools; data-model.md, Phase 3 tool contracts; research R15; lead 007-Q4; critique C2). Add `contracts/validation/tools.tsp`, namespace `Validation.Tools`, provisional 0.1.0: `EvidenceAssessInput` and `EvidenceDigestInput` (optional `version`, a `Common.version`), the `EvidenceDigest` payload (`evidence_sha256`, `inventory`), and the descriptors `record.validate`, `evidence.assess` and `evidence.digest` as `const`s typed by `Tool.Descriptor.ToolDescriptor`, with the plan's access, class, mode, key, phase, flag and annotations. Each gets a title and a description that says what it does and its precondition (a project with a record; for the evidence tools, a sealed version), never when to call it. Move the three catalogue entries (`docs/architecture/capabilities.yaml:3493`, `:3639`, `:3653`) to the descriptor vocabulary. Add the `versioning.md` entry.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`just contracts` compiles `validation/tools` and `just contracts-drift` is clean; each `const` validates against `tool/descriptor`; the three descriptors are `read`, class `none`, with `record.validate` and `evidence.digest` `sync` and `evidence.assess` `sync-or-job`; each has a non-empty title and a description naming its precondition; spec 011's catalogue check against `registry.json` passes for the three entries; `docs/contract/versioning.md` lists `validation/tools` at 0.1.0 provisional.",
+      "acceptance_criteria": "`just contracts` compiles `validation/tools` and `just contracts-drift` is clean; each `const` validates against `tool/descriptor`; the three descriptors are `read`, class `none`, with `record.validate` and `evidence.digest` `sync` and `evidence.assess` `sync-or-job`; each has the title and description of plan.md's Tools table; each has the annotations read-only, not destructive, idempotent and closed world, phase 3, no flag and no idempotency key; the input and payload contracts are the registered `Validation.Tools` inputs, `EvidenceDigest` and `Records.EvidenceAssessment.EvidenceAssessment` (task review T6); spec 011's catalogue check against `registry.json` passes for the three entries; `docs/contract/versioning.md` lists `validation/tools` at 0.1.0 provisional.",
       "parent_id": "bhn-mol-opew",
       "spec_id": "007-record-validation-evidence",
       "labels": [
-        "spec-007",
         "b12",
-        "contract"
+        "contract",
+        "spec-007"
       ],
       "metadata": {
         "phase": "3",
-        "execution_agent_type": "worker",
         "external_dependency": "spec 011 (bhn-pbxi) B1 descriptor contract (bhn-py0d) and catalogue check (bhn-vwie)",
+        "execution_agent_type": "worker",
         "execution_reasoning_effort": "high"
       }
     },
@@ -296,55 +283,51 @@
       "type": "task",
       "priority": 2,
       "title": "Tool bodies: record.validate, evidence.assess and evidence.digest through spec 011's chain, offline",
-      "description": "B12 (FR-028; critique C2; security review S1; spec 011 FR-051). Bind the three bodies to the library calls and test each through spec 011's `Chain.call` with no server (spec 24 registers the tools; that isn't this task). Version selection: without `version`, the evidence tools resolve the latest sealed version once. Refusals: no sealed version, a collided label (FR-037), an unknown version, and a digest that can't form each return an envelope with a named finding and a next action, and no partial digest. Input report: each tool reports every file it opened to the chain, which stamps it: the record files; the loaded flow; the shipped scope table by its `package` root; for the evidence tools, the packet manifests, payloads and the ledger. No audit or provenance writer here.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "One API test per tool through `Chain.call` passes: the payload validates against its payload contract; `evidence.assess` and `evidence.digest` with no sealed version, with a collided label and with an unknown version each return an envelope with a named finding and a next action and no digest; each tool's reported inputs equal the set of files the test observes it opening (including the flow and the scope table with its `package` root); `record.validate` leaves the record folder byte-identical.",
+      "description": "B12 (FR-028, FR-044, FR-045; critique C2; security review S1; spec 011 FR-051, FR-065, FR-069). Bind the three bodies to the library calls and test each through spec 011's `Chain.call` with no server (spec 24 registers the tools; that isn't this task). Version selection: without `version`, the evidence tools resolve the latest sealed version once. Refusals: no sealed version, a collided label (FR-037), an unknown version, and a digest that can't form each return an envelope with a named finding and a next action, and no partial digest. Input report: each tool reports every file it opened to the chain, which stamps it: the record files; the loaded flow; the shipped scope table by its `package` root; for the evidence tools, the packet manifests, payloads and the ledger. No audit or provenance writer here.\n\nDelivery: a reviewed PR merged to main with `just check` passing.\n\nThe tool test runs on the shipped flow, so it waits on the stage-output swap bhn-ebea (task review T2).",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/api/test_validation_tools.py` passes through `Chain.call` with no server: each tool's payload validates against its payload contract; `evidence.assess` and `evidence.digest` with no sealed version return `refused` with `evidence.no_version` and a next action, with a collided label `refused` with `version.label_collision` naming both seals, with an unknown `version` `error` with spec 008's argument finding on `version`, and with a refused packet `error` with `evidence.digest_unavailable` after the blocking finding, each with no digest (FR-044); arguments over 1 MiB are refused by the chain with `chain.validation.arguments_too_large` before the body runs (011 FR-069), and that refusal, like each refusal above, carries the chain's audit entry and provenance stamp; each tool's reported inputs equal the set of files the test observes it opening, including the loaded flow definition and the scope table under the `package` root (FR-045); `record.validate` builds its stage-output map from the shipped flow; `record.validate` leaves the record folder byte-identical.",
       "parent_id": "bhn-mol-opew",
       "spec_id": "007-record-validation-evidence",
       "labels": [
-        "spec-007",
         "b12",
-        "needs-analyze"
+        "spec-007"
       ],
       "metadata": {
         "phase": "3",
-        "execution_agent_type": "worker",
-        "external_dependency": "spec 011 (bhn-pbxi) B2 chain core and dispatch (bhn-wksz, bhn-hrzx), containment (bhn-u5hi), FR-051 input report; spec 24 (bhn-3ca0) registers the tools, not a wait for this task"
-      },
-      "notes": "needs-analyze: critique C2 and security review S1 ask for the refusal outcomes and the full input report in the spec. Written against their proposed fixes. Covers api-contract CHK009 and CHK010."
+        "external_dependency": "spec 011 (bhn-pbxi) B2 chain core and dispatch (bhn-wksz, bhn-hrzx), containment (bhn-u5hi, FR-065), validation step (bhn-prte, FR-069), provenance step (bhn-r4e5, FR-051), audit step (bhn-mjd7); spec 008 (bhn-rfso) argument finding (bhn-ivuq); spec 24 (bhn-3ca0) registers the tools, not a wait for this task",
+        "execution_agent_type": "worker"
+      }
     },
     {
       "key": "T028",
       "type": "task",
       "priority": 2,
       "title": "evidence.assess as sync-or-job: one version, the pending preflight, and both paths tested",
-      "description": "B12 (FR-028; critique C2; lead 004-Q3). `evidence.assess` resolves its version once, before it chooses a path, and both paths assess that version. A documented preflight estimate (the count of packets and bytes to verify) chooses `pending` before work starts. The job path registers its job kind with spec 004 and finalises its result through spec 011's `ResultFinaliser`. It is read, so it declares no idempotency key.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "Tests pass: for one sealed version, the sync result and the job's final result carry the same payload; a record over the preflight threshold returns `pending` before any packet is read; a new seal landing after the job starts doesn't change the version the job assesses; each refusal of T027 gives the same finding on both paths; the job kind is in spec 004's registry.",
+      "description": "B12 (FR-028, FR-044; critique C2; lead 004-Q3; spec 011 FR-023, FR-062). `evidence.assess` resolves its version once, before it chooses a path, and both paths assess that version. The preflight estimate reads the version manifest alone: over 200 packets or 256 MiB of declared bytes chooses `pending` before any packet is read. The job path registers its job kind with spec 004 and passes the chain's per-start finaliser in spec 004's `JobStart`, so the chain finalises the result once (011 FR-062). It is read, so it declares no idempotency key.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/api/test_evidence_assess_job.py` passes: for one sealed version, the sync result and the job's final result carry the same payload; a version whose manifest lists over 200 packets or 256 MiB returns `pending` before any packet is read, and one under both runs sync; a new seal landing after the job starts doesn't change the version it assesses; each refusal of bhn-f9nh gives the same finding on both paths; the job's work passes the chain with `evidence.assess`'s own descriptor (011 FR-023); the body passes the chain's per-start finaliser in spec 004's `JobStart`, and a second `finalise` for the job returns the first call's bytes (011 FR-062); the job kind is in spec 004's registry.",
       "parent_id": "bhn-mol-opew",
       "spec_id": "007-record-validation-evidence",
       "labels": [
-        "spec-007",
         "b12",
-        "needs-analyze"
+        "spec-007"
       ],
       "metadata": {
         "phase": "3",
-        "execution_agent_type": "worker",
-        "external_dependency": "spec 004 (bhn-xh0h) B5 JobKinds registry (bhn-hnix) and operations (bhn-rgjg); spec 011 (bhn-pbxi) B2 ResultFinaliser (bhn-zjg6)"
-      },
-      "notes": "needs-analyze: critique C2 asks for the preflight criterion and single version selection in the spec. Written against the reviewer's proposed fix. Covers api-contract CHK005."
+        "external_dependency": "spec 004 (bhn-xh0h) B5 JobKinds registry (bhn-hnix) and operations (bhn-rgjg); spec 011 (bhn-pbxi) B2 ResultFinaliser (bhn-zjg6)",
+        "execution_agent_type": "worker"
+      }
     },
     {
       "key": "T029",
       "type": "task",
       "priority": 2,
       "title": "Spec 007 Phase 2 review gate: validate and the assessment on a copy of a real record",
-      "description": "Integration across B1 to B11 (AGENTS.md, review gate; quickstart.md, 'Against a copy of a real record'). Copy a real project record to a temp folder, and the public lamp-arm fixture to another; migrate each copy with the migrate library; run `validate` and the evidence assessment on both; then make the quickstart's four edits in turn on the lamp-arm copy and check each named finding. Run `just check`.\n\nWrite `docs/phases/phase-2-record-validation.md` (named after `phase-2-assembly-kinds.md`) with the commands, their exit codes, the finding codes and the measured validate time on the lamp-arm record (estimate under 1 s), never the record's content (constitution X). List this spec's open `stub` and `needs-analyze` beads. Then stop for the owner's review.\n\nDelivery: an accepted result at the owner's review gate.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "The phase doc under `docs/phases/` lists the commands run, their exit codes, the validate time and the open stub beads, and no record content; validate on the migrated lamp-arm copy returns no finding at its stage (SC-007); each of the quickstart's four edits gives its named finding; validate and the assessment leave both copies' record folders byte-identical; `just check` exits 0.",
+      "description": "Integration across B1 to B11 and both Phase 2 swaps, bhn-cc12 and bhn-ebea (task review T2; AGENTS.md, review gate; quickstart.md, 'Against a copy of a real record'). Copy a real project record to a temp folder, and the public lamp-arm fixture to another; migrate each copy with the migrate library; run `validate` and the evidence assessment on both; then make the quickstart's four edits in turn on the lamp-arm copy and check each named finding. Run `just check`.\n\nWrite `docs/phases/phase-2-record-validation.md` (named after `phase-2-assembly-kinds.md`) with the commands, their exit codes, the finding codes and the measured validate time on the lamp-arm record (estimate under 1 s), never the record's content (constitution X). List this spec's open `stub` and `needs-analyze` beads. Then stop for the owner's review.\n\nDelivery: an accepted result at the owner's review gate.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "Smoke command, run from main with this spec's Phase 2 merged: `work=$(mktemp -d) && cp -R reference/examples/lamp-arm \"$work/\"` plus a copy of a real project record into `$work`, then the quickstart's 'Against a copy of a real record' script (migrate, then `validate`) and the evidence assessment on each copy. The phase doc under `docs/phases/` lists the commands run, their exit codes, the validate time and the open stub beads, and no record content; validate on the migrated lamp-arm copy, with the stage-output map built from the shipped `flow.yaml` (after bhn-ebea), returns no finding at each stage from `ground` to `bom` (SC-007); each of the quickstart's four edits gives its named finding; validate and the assessment leave both copies' record folders byte-identical; `just check` exits 0.",
       "parent_id": "bhn-mol-opew",
       "spec_id": "007-record-validation-evidence",
       "labels": [
-        "spec-007",
-        "review-gate"
+        "review-gate",
+        "spec-007"
       ],
       "metadata": {
         "phase": "2",
@@ -356,16 +339,57 @@
       "type": "task",
       "priority": 2,
       "title": "Spec 007 Phase 3 review gate: the three tools through the chain on a copy of a real record",
-      "description": "Integration of B12 (AGENTS.md, review gate). Copy a real project record to a temp folder, and run `record.validate`, `evidence.assess` and `evidence.digest` through spec 011's chain from the installed packages, writing envelopes to a temp folder. Add the Phase 3 section to the spec 007 phase doc under `docs/phases/`: the commands, exit codes, each tool's reported inputs and envelope outcome, never the record's content. List the open stub beads. Then stop for the owner's review.\n\nDelivery: an accepted result at the owner's review gate.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "The phase doc's Phase 3 section lists the commands, exit codes, reported inputs and outcomes, and no record content; each envelope validates against the envelope contract and its payload contract; the record copy's folder is byte-identical after the run; `just check` exits 0.",
+      "description": "Integration of every spec 007 task, B1 to B12 and both swaps (AGENTS.md, review gate; task review T2). Smoke command: `work=$(mktemp -d) && cp -R reference/examples/lamp-arm \"$work/\"` plus a copy of a real project record, each migrated as in the Phase 2 gate; then in each copy `uv run benchhand debug call record.validate '{}'`, `uv run benchhand debug call evidence.assess '{}'` and `uv run benchhand debug call evidence.digest '{}'`, through spec 011's chain from the installed packages, writing envelopes to `$work/out/`. Add the Phase 3 section to the spec 007 phase doc under `docs/phases/`: the commands, exit codes, each tool's reported inputs and envelope outcome, never the record's content. List the open stub beads. Then stop for the owner's review.\n\n`debug call` is spec 009's (US5; bhn-li5a for sync tools, bhn-mol-rk7c.2 for a job tool, 009 FR-048). Related, not blocked.\n\nDelivery: an accepted result at the owner's review gate.",
+      "acceptance_criteria": "The smoke command above runs; the phase doc's Phase 3 section lists the commands, exit codes, reported inputs and outcomes, and no record content; each envelope validates against the envelope contract and its payload contract; on a copy with no sealed version the evidence tools return `refused` with `evidence.no_version` and a next action, and on a sealed copy they return a payload; the record copy's folder is byte-identical after the run; `just check` exits 0.",
       "parent_id": "bhn-mol-opew",
       "spec_id": "007-record-validation-evidence",
       "labels": [
-        "spec-007",
-        "review-gate"
+        "review-gate",
+        "spec-007"
       ],
       "metadata": {
         "phase": "3",
+        "external_dependency": "spec 009 (bhn-3muc) US5 `debug call`: bhn-li5a (sync tools) and bhn-mol-rk7c.2 (job tools, 009 FR-048). Related, not a wait.",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T031",
+      "type": "task",
+      "priority": 2,
+      "title": "Contract: record/assembly torque_path gains weld, braze and solder",
+      "description": "B7, the contract half of RV-5 (FR-020; IR-094; task review T9). In `contracts/record/assembly.tsp`, `torque_path.type` gains `weld`, `braze` and `solder`: a minor bump, 1.0.0 to 1.1.0, or the next minor after spec 005's or spec 006's change to `record/assembly`, whichever lands first (version order only). Migration: none. Regenerate (`just contracts`) and add the `docs/contract/versioning.md` entry. It ships alone; the joining-operation rule is bhn-2ip.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`just contracts-check` passes and its breaking check records a minor bump of `record/assembly`; `just contracts-drift` is clean; a `torque_path` example of each of `weld`, `braze` and `solder` validates against the published schema and an unknown type is refused (`uv run pytest tests/test_record_contracts.py -k assembly`); `docs/contract/versioning.md` has the entry; the migrate reference test (`uv run pytest packages/benchhand-core/tests/record/test_migrate_service.py`) passes (FR-029, SC-003).",
+      "parent_id": "bhn-mol-opew",
+      "spec_id": "007-record-validation-evidence",
+      "labels": [
+        "b7",
+        "contract",
+        "spec-007"
+      ],
+      "metadata": {
+        "phase": "2",
+        "external_dependency": "version order only: spec 005 (bhn-h1c3) bhn-o2v1 and spec 006 (bhn-bzge) also bump record/assembly (006 FR-001); the second to land takes the next minor. Not a wait.",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T032",
+      "type": "task",
+      "priority": 2,
+      "title": "Work bounds for the assessment: evidence enumeration and hashing, no partial digest",
+      "description": "B10 (security review S4; FR-041; CWE-400, CWE-770; task review T8 split). In `record/evidence/`: one assessment cites at most 10,000 files and hashes at most 1 GiB per call, as named constants beside the reader. The sealed manifest parse and tree walk use spec 003's budgets (003 FR-064, bhn-fn9s). Exhausting a limit gives `evidence.too_large` naming the limit, a non-pass outcome and no partial digest. Hashing goes through bhn-cv54's verified read. The record-side bounds are bhn-zbq2; the git run's bounds are bhn-d1xj.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/record/evidence/test_assessment_bounds.py` passes: an assessment citing 10,001 files gives one `evidence.too_large` naming the limit, no credit and no digest; one whose cited bytes pass 1 GiB in total (a synthetic sparse payload) stops hashing at the limit with the same finding and no digest; a sealed manifest over spec 003's budget gives spec 003's named finding and no digest; each limit is a named constant or spec 003's; `lamp_arm_acceptance.412b5d9.json` gives no `evidence.too_large`; the migrate reference test (`uv run pytest packages/benchhand-core/tests/record/test_migrate_service.py`) passes (FR-029, SC-003).",
+      "parent_id": "bhn-mol-opew",
+      "spec_id": "007-record-validation-evidence",
+      "labels": [
+        "b10",
+        "security",
+        "spec-007"
+      ],
+      "metadata": {
+        "phase": "2",
+        "external_dependency": "spec 003 (bhn-zmoz) B5/B6 resource budgets bhn-fn9s (003 FR-064): cite them. Related, not a wait.",
         "execution_agent_type": "worker"
       }
     }
@@ -373,78 +397,23 @@
   "edges": [
     {
       "type": "blocks",
-      "from_key": "T003",
-      "to_key": "T001"
+      "from_id": "bhn-2cf",
+      "to_id": "bhn-d8i"
+    },
+    {
+      "type": "related",
+      "from_id": "bhn-2cf",
+      "to_id": "bhn-4wby"
     },
     {
       "type": "blocks",
-      "from_key": "T003",
-      "to_key": "T002"
+      "from_id": "bhn-2ip",
+      "to_key": "T031"
     },
     {
       "type": "blocks",
-      "from_key": "T011",
-      "to_key": "T010"
-    },
-    {
-      "type": "blocks",
-      "from_key": "T012",
-      "to_key": "T024"
-    },
-    {
-      "type": "blocks",
-      "from_key": "T014",
-      "to_id": "bhn-b8i"
-    },
-    {
-      "type": "blocks",
-      "from_key": "T016",
-      "to_id": "bhn-ko8"
-    },
-    {
-      "type": "blocks",
-      "from_key": "T024",
-      "to_key": "T023"
-    },
-    {
-      "type": "blocks",
-      "from_key": "T023",
-      "to_id": "bhn-ydu"
-    },
-    {
-      "type": "blocks",
-      "from_key": "T027",
-      "to_key": "T026"
-    },
-    {
-      "type": "blocks",
-      "from_key": "T027",
-      "to_key": "T003"
-    },
-    {
-      "type": "blocks",
-      "from_key": "T027",
-      "to_id": "bhn-ydu"
-    },
-    {
-      "type": "blocks",
-      "from_key": "T027",
-      "to_id": "bhn-ko8"
-    },
-    {
-      "type": "blocks",
-      "from_key": "T027",
-      "to_key": "T024"
-    },
-    {
-      "type": "blocks",
-      "from_key": "T027",
-      "to_key": "T025"
-    },
-    {
-      "type": "blocks",
-      "from_key": "T028",
-      "to_key": "T027"
+      "from_id": "bhn-2ip",
+      "to_id": "bhn-1q4"
     },
     {
       "type": "blocks",
@@ -452,169 +421,74 @@
       "to_key": "T004"
     },
     {
-      "type": "blocks",
-      "from_id": "bhn-ydu",
-      "to_key": "T004"
+      "type": "related",
+      "from_key": "T025",
+      "to_id": "bhn-h9md"
     },
     {
       "type": "blocks",
-      "from_id": "bhn-ydu",
-      "to_id": "bhn-2lv"
-    },
-    {
-      "type": "blocks",
-      "from_id": "bhn-9a1",
-      "to_id": "bhn-2lv"
-    },
-    {
-      "type": "blocks",
-      "from_id": "bhn-ms7",
-      "to_id": "bhn-2lv"
-    },
-    {
-      "type": "blocks",
-      "from_id": "bhn-ko8",
-      "to_id": "bhn-b8i"
-    },
-    {
-      "type": "blocks",
-      "from_key": "T011",
-      "to_id": "bhn-9a1"
-    },
-    {
-      "type": "blocks",
-      "from_key": "T011",
-      "to_id": "bhn-ms7"
-    },
-    {
-      "type": "blocks",
-      "from_key": "T012",
-      "to_id": "bhn-2lv"
-    },
-    {
-      "type": "blocks",
-      "from_key": "T012",
-      "to_id": "bhn-ms7"
-    },
-    {
-      "type": "blocks",
-      "from_key": "T029",
-      "to_key": "T001"
-    },
-    {
-      "type": "blocks",
-      "from_key": "T029",
-      "to_key": "T002"
-    },
-    {
-      "type": "blocks",
-      "from_key": "T029",
-      "to_key": "T003"
-    },
-    {
-      "type": "blocks",
-      "from_key": "T029",
-      "to_key": "T004"
-    },
-    {
-      "type": "blocks",
-      "from_key": "T029",
-      "to_key": "T008"
-    },
-    {
-      "type": "blocks",
-      "from_key": "T029",
-      "to_key": "T010"
-    },
-    {
-      "type": "blocks",
-      "from_key": "T029",
-      "to_key": "T011"
-    },
-    {
-      "type": "blocks",
-      "from_key": "T029",
-      "to_key": "T012"
-    },
-    {
-      "type": "blocks",
-      "from_key": "T029",
-      "to_key": "T023"
-    },
-    {
-      "type": "blocks",
-      "from_key": "T029",
-      "to_key": "T024"
-    },
-    {
-      "type": "blocks",
-      "from_key": "T029",
-      "to_key": "T025"
-    },
-    {
-      "type": "blocks",
-      "from_key": "T029",
-      "to_id": "bhn-2lv"
-    },
-    {
-      "type": "blocks",
-      "from_key": "T029",
-      "to_id": "bhn-9a1"
-    },
-    {
-      "type": "blocks",
-      "from_key": "T029",
-      "to_id": "bhn-ydu"
-    },
-    {
-      "type": "blocks",
-      "from_key": "T029",
-      "to_id": "bhn-ms7"
-    },
-    {
-      "type": "blocks",
-      "from_key": "T029",
-      "to_id": "bhn-b8i"
-    },
-    {
-      "type": "blocks",
-      "from_key": "T029",
+      "from_key": "T030",
       "to_id": "bhn-ko8"
     },
     {
       "type": "blocks",
-      "from_key": "T029",
-      "to_id": "bhn-1q4"
+      "from_key": "T030",
+      "to_key": "T004"
     },
     {
       "type": "blocks",
-      "from_key": "T029",
-      "to_id": "bhn-2ip"
+      "from_key": "T030",
+      "to_key": "T012"
     },
     {
       "type": "blocks",
-      "from_key": "T029",
-      "to_id": "bhn-her"
+      "from_key": "T030",
+      "to_id": "bhn-b8i"
     },
     {
       "type": "blocks",
-      "from_key": "T029",
+      "from_key": "T030",
+      "to_id": "bhn-ms7"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_key": "T016"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
       "to_id": "bhn-d8i"
     },
     {
       "type": "blocks",
-      "from_key": "T029",
-      "to_id": "bhn-k8p"
+      "from_key": "T030",
+      "to_key": "T024"
     },
     {
       "type": "blocks",
-      "from_key": "T029",
-      "to_id": "bhn-2cf"
+      "from_key": "T030",
+      "to_key": "T010"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_key": "T014"
     },
     {
       "type": "blocks",
       "from_key": "T030",
       "to_key": "T026"
+    },
+    {
+      "type": "related",
+      "from_key": "T030",
+      "to_id": "bhn-li5a"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_id": "bhn-k8p"
     },
     {
       "type": "blocks",
@@ -629,157 +503,537 @@
     {
       "type": "blocks",
       "from_key": "T030",
+      "to_key": "T031"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_id": "bhn-1q4"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_id": "bhn-ydu"
+    },
+    {
+      "type": "related",
+      "from_key": "T030",
+      "to_id": "bhn-mol-rk7c.2"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_id": "bhn-her"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_id": "bhn-9a1"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_key": "T001"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_id": "bhn-2ip"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_key": "T008"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_key": "T002"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_id": "bhn-2lv"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_id": "bhn-2cf"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_key": "T032"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_key": "T025"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_key": "T011"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_key": "T023"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_key": "T003"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
       "to_key": "T029"
     },
     {
-      "from_key": "T003",
-      "to_id": "bhn-bwew",
-      "type": "related"
+      "type": "blocks",
+      "from_id": "bhn-9a1",
+      "to_id": "bhn-2lv"
     },
     {
-      "from_key": "T003",
-      "to_id": "bhn-5yn",
-      "type": "related"
-    },
-    {
+      "type": "related",
       "from_key": "T008",
-      "to_id": "bhn-ivuq",
-      "type": "related"
+      "to_id": "bhn-ivuq"
     },
     {
+      "type": "related",
       "from_key": "T008",
-      "to_id": "bhn-nbb5",
-      "type": "related"
+      "to_id": "bhn-8y9r"
     },
     {
+      "type": "related",
       "from_key": "T008",
-      "to_id": "bhn-hzwe",
-      "type": "related"
+      "to_id": "bhn-hzwe"
     },
     {
+      "type": "related",
       "from_key": "T008",
-      "to_id": "bhn-4vc",
-      "type": "related"
+      "to_id": "bhn-nbb5"
     },
     {
+      "type": "related",
       "from_key": "T008",
-      "to_id": "bhn-8y9r",
-      "type": "related"
+      "to_id": "bhn-4vc"
     },
     {
-      "from_key": "T010",
-      "to_id": "bhn-9rr9",
-      "type": "related"
+      "type": "blocks",
+      "from_key": "T029",
+      "to_key": "T002"
     },
     {
-      "from_key": "T011",
-      "to_id": "bhn-4upx",
-      "type": "related"
+      "type": "blocks",
+      "from_key": "T029",
+      "to_id": "bhn-1q4"
     },
     {
-      "from_key": "T011",
-      "to_id": "bhn-2wgf",
-      "type": "related"
+      "type": "blocks",
+      "from_key": "T029",
+      "to_key": "T012"
     },
     {
-      "from_key": "T012",
-      "to_id": "bhn-fn9s",
-      "type": "related"
+      "type": "blocks",
+      "from_key": "T029",
+      "to_id": "bhn-ydu"
     },
     {
+      "type": "blocks",
+      "from_key": "T029",
+      "to_key": "T010"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T029",
+      "to_key": "T023"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T029",
+      "to_key": "T031"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T029",
+      "to_id": "bhn-her"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T029",
+      "to_id": "bhn-2lv"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T029",
+      "to_id": "bhn-ms7"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T029",
+      "to_id": "bhn-k8p"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T029",
+      "to_id": "bhn-2cf"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T029",
+      "to_key": "T004"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T029",
+      "to_key": "T032"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T029",
+      "to_key": "T014"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T029",
+      "to_key": "T001"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T029",
+      "to_key": "T024"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T029",
+      "to_id": "bhn-b8i"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T029",
+      "to_id": "bhn-9a1"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T029",
+      "to_key": "T011"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T029",
+      "to_key": "T008"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T029",
+      "to_key": "T025"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T029",
+      "to_id": "bhn-ko8"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T029",
+      "to_id": "bhn-d8i"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T029",
+      "to_key": "T003"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T029",
+      "to_key": "T016"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T029",
+      "to_id": "bhn-2ip"
+    },
+    {
+      "type": "blocks",
       "from_key": "T014",
-      "to_id": "bhn-bzge",
-      "type": "related"
+      "to_id": "bhn-b8i"
     },
     {
-      "from_key": "T016",
-      "to_id": "bhn-occu",
-      "type": "related"
+      "type": "related",
+      "from_key": "T014",
+      "to_id": "bhn-bzge"
     },
     {
-      "from_key": "T016",
-      "to_id": "bhn-cqv",
-      "type": "related"
+      "type": "related",
+      "from_key": "T014",
+      "to_id": "bhn-ygtv"
     },
     {
-      "from_key": "T016",
-      "to_id": "bhn-5xx",
-      "type": "related"
-    },
-    {
-      "from_key": "T023",
-      "to_id": "bhn-9rr9",
-      "type": "related"
-    },
-    {
-      "from_key": "T023",
-      "to_id": "bhn-9fx2",
-      "type": "related"
-    },
-    {
+      "type": "related",
       "from_key": "T024",
-      "to_id": "bhn-9rr9",
-      "type": "related"
+      "to_id": "bhn-iiwk"
     },
     {
+      "type": "related",
       "from_key": "T024",
-      "to_id": "bhn-iiwk",
-      "type": "related"
+      "to_id": "bhn-9rr9"
     },
     {
+      "type": "related",
       "from_key": "T024",
-      "to_id": "bhn-kumu",
-      "type": "related"
+      "to_id": "bhn-kumu"
     },
     {
-      "from_key": "T025",
-      "to_id": "bhn-h9md",
-      "type": "related"
+      "type": "related",
+      "from_key": "T010",
+      "to_id": "bhn-9rr9"
     },
     {
+      "type": "related",
       "from_key": "T026",
-      "to_id": "bhn-py0d",
-      "type": "related"
+      "to_id": "bhn-py0d"
     },
     {
+      "type": "related",
       "from_key": "T026",
-      "to_id": "bhn-vwie",
-      "type": "related"
+      "to_id": "bhn-vwie"
     },
     {
+      "type": "related",
+      "from_key": "T016",
+      "to_id": "bhn-5xx"
+    },
+    {
+      "type": "related",
+      "from_key": "T016",
+      "to_id": "bhn-cqv"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T016",
+      "to_id": "bhn-ko8"
+    },
+    {
+      "type": "related",
+      "from_key": "T016",
+      "to_id": "bhn-occu"
+    },
+    {
+      "type": "blocks",
       "from_key": "T027",
-      "to_id": "bhn-wksz",
-      "type": "related"
+      "to_key": "T016"
     },
     {
+      "type": "blocks",
       "from_key": "T027",
-      "to_id": "bhn-hrzx",
-      "type": "related"
+      "to_key": "T025"
     },
     {
+      "type": "related",
       "from_key": "T027",
-      "to_id": "bhn-u5hi",
-      "type": "related"
+      "to_id": "bhn-3ca0"
     },
     {
+      "type": "related",
       "from_key": "T027",
-      "to_id": "bhn-3ca0",
-      "type": "related"
+      "to_id": "bhn-ivuq"
     },
     {
+      "type": "related",
+      "from_key": "T027",
+      "to_id": "bhn-mjd7"
+    },
+    {
+      "type": "related",
+      "from_key": "T027",
+      "to_id": "bhn-prte"
+    },
+    {
+      "type": "related",
+      "from_key": "T027",
+      "to_id": "bhn-hrzx"
+    },
+    {
+      "type": "related",
+      "from_key": "T027",
+      "to_id": "bhn-u5hi"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T027",
+      "to_id": "bhn-ko8"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T027",
+      "to_key": "T026"
+    },
+    {
+      "type": "related",
+      "from_key": "T027",
+      "to_id": "bhn-r4e5"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T027",
+      "to_key": "T003"
+    },
+    {
+      "type": "related",
+      "from_key": "T027",
+      "to_id": "bhn-wksz"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T027",
+      "to_key": "T024"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T027",
+      "to_id": "bhn-ydu"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T011",
+      "to_id": "bhn-9a1"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T011",
+      "to_id": "bhn-ms7"
+    },
+    {
+      "type": "related",
+      "from_key": "T011",
+      "to_id": "bhn-4upx"
+    },
+    {
+      "type": "related",
+      "from_key": "T011",
+      "to_id": "bhn-2wgf"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T011",
+      "to_key": "T010"
+    },
+    {
+      "type": "related",
+      "from_key": "T031",
+      "to_id": "bhn-o2v1"
+    },
+    {
+      "type": "related",
+      "from_key": "T031",
+      "to_id": "bhn-bzge"
+    },
+    {
+      "type": "related",
+      "from_key": "T032",
+      "to_id": "bhn-fn9s"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T032",
+      "to_key": "T024"
+    },
+    {
+      "type": "related",
+      "from_id": "bhn-ms7",
+      "to_id": "bhn-kumu"
+    },
+    {
+      "type": "related",
+      "from_id": "bhn-ms7",
+      "to_id": "bhn-9rr9"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-ms7",
+      "to_id": "bhn-2lv"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T023",
+      "to_key": "T024"
+    },
+    {
+      "type": "related",
+      "from_key": "T023",
+      "to_id": "bhn-9rr9"
+    },
+    {
+      "type": "related",
+      "from_key": "T023",
+      "to_id": "bhn-9fx2"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T003",
+      "to_key": "T002"
+    },
+    {
+      "type": "related",
+      "from_key": "T003",
+      "to_id": "bhn-bwew"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T003",
+      "to_key": "T001"
+    },
+    {
+      "type": "related",
+      "from_key": "T003",
+      "to_id": "bhn-5yn"
+    },
+    {
+      "type": "related",
       "from_key": "T028",
-      "to_id": "bhn-hnix",
-      "type": "related"
+      "to_id": "bhn-hnix"
     },
     {
+      "type": "related",
       "from_key": "T028",
-      "to_id": "bhn-rgjg",
-      "type": "related"
+      "to_id": "bhn-zjg6"
     },
     {
+      "type": "related",
       "from_key": "T028",
-      "to_id": "bhn-zjg6",
-      "type": "related"
+      "to_id": "bhn-rgjg"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T028",
+      "to_key": "T027"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-ydu",
+      "to_id": "bhn-2lv"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-ydu",
+      "to_key": "T004"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T012",
+      "to_id": "bhn-2lv"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T012",
+      "to_id": "bhn-b8i"
+    },
+    {
+      "type": "related",
+      "from_key": "T012",
+      "to_id": "bhn-fn9s"
     }
   ]
 }

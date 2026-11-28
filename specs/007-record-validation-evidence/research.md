@@ -9,8 +9,8 @@ SPDX-License-Identifier: MPL-2.0
 **Spec**: [spec.md](spec.md) | **Plan**: [plan.md](plan.md) | **Date**: 2026-11-28
 
 Each entry states what was decided, why, and the alternatives considered. The Technical Context of the plan has
-no open "needs clarification" item. Three questions go to the owner (plan Q1 to Q3), and each entry that depends on
-one says so.
+no open "needs clarification" item. The lead settled the plan questions Q1 to Q5 on 2026-11-28 (cross-spec ledger,
+007-Q1 to 007-Q5), each as recommended.
 
 ## R1. Where the code goes
 
@@ -120,8 +120,7 @@ both planned changes as minor bumps.
   breaking, and it needs a major version.
 - The `record/assembly` change (three new `torque_path.type` values) passes as a minor bump.
 
-**Decision**: this needs the owner (plan Q3). The recommendation is `record/verification-row` `2.0.0`, with a
-migration note, as spec 001 did for `record/policy` (001 plan, Complexity Tracking). A major bump passes the check
+**Decision**: `record/verification-row` `2.0.0`, with a migration note (lead, 2026-11-28, 007-Q3), as spec 001 did for `record/policy` (001 plan, Complexity Tracking). A major bump passes the check
 whatever else changed, so the `not_applicable` rule needs no change to the check either. No migrate row is needed:
 the migrated reference records hold no `waived` or `not_applicable` row (spec FR-029, FR-031).
 
@@ -252,8 +251,8 @@ Q1, which waits on the owner.
 
 **Decision**: in Phase 3 one contract file, `contracts/validation/tools.tsp`, holds the three tools' input and
 payload models and their descriptors as `const`s typed by `Tool.Descriptor.ToolDescriptor`. The values come from
-the catalogue (`docs/architecture/capabilities.yaml:3493`, `:3639`, `:3653`). The names wait on the owner's open
-question `validate-surface`.
+the catalogue (`docs/architecture/capabilities.yaml:3493`, `:3639`, `:3653`). The names are the catalogue's (lead,
+2026-11-28, 007-Q4).
 
 - `record.validate` takes `Tool.Descriptor.NoArguments` and names `Tool.Descriptor.NoPayload`. Its findings are
   the result, in the envelope's findings.
