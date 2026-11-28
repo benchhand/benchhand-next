@@ -1,0 +1,28 @@
+<!--
+SPDX-FileCopyrightText: 2026 Sjors Robroek
+
+SPDX-License-Identifier: MPL-2.0
+-->
+
+# API and contract requirements checklist: Flow engine and gate policy
+
+**Purpose**: Review the tool catalogue, contract ownership, and observable results against spec 011.
+**Created**: 2026-11-28
+**Feature**: [spec.md](../spec.md)
+
+A checked item passes requirements review. An unchecked item fails it. Neither state describes implementation progress.
+
+## Completeness and ownership
+
+- [x] CHK001 Pass: Are descriptor access, stage-gate class, execution mode, phase, flag, idempotency key and annotations specified? [Completeness, FR-052]
+- [ ] CHK002 Fail: Do descriptor names and ownership match the catalogue and its owning specs? [Consistency, FR-050, FR-052, FR-053, FR-056; 001-Q2, 001-Q3]
+- [x] CHK003 Pass: Does the spec name one TypeSpec source for each input and payload and keep the common envelope in spec 008? [Traceability, FR-037, FR-053]
+- [x] CHK004 Pass: Does the spec keep the transition in class `none` and assign the stage-check policy hook to spec 011? [Clarity, FR-043, FR-046, FR-052]
+- [ ] CHK005 Fail: Does the spec require reporting all consulted files and place policy contributions in the provider portion of the stamp? [Coverage, FR-047, FR-054; 001-M10]
+
+## Results and diagnostics
+
+- [x] CHK006 Pass: Does the spec define the status, reason, first next action and unchanged stage for an out-of-order refusal? [Exception flow, FR-010, FR-039]
+- [ ] CHK007 Fail: Do the diagnostic requirements distinguish parse failure from independent issues in a parseable file? [Measurability, FR-003, FR-004, SC-003; C5]
+- [x] CHK008 Pass: Are middleware and finding-order ownership explicit? Does the spec define audit as write-only for the engine? [Boundaries, FR-041, FR-042, FR-055]
+- [ ] CHK009 Fail: Is the phase and owner of each tool's binding distinguished from the downstream work that registers or calls it? [Dependencies, FR-050, FR-052, FR-053; C3]
