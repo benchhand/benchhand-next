@@ -45,11 +45,12 @@ queued ─ running ─┬─ succeeded
 | `host` | the host the job ran on | non-empty | FR-005, FR-016 |
 | `owner` | the server process that started the job | `ProcessIdentity` | FR-005 |
 | `process` | the supervisor, null while queued | `ProcessIdentity` or null; judged, never signalled | FR-015 |
-| `logPath` | the log file | absolute; under `.benchhand/logs/jobs/` by default | FR-006 |
-| `resultPath` | the finalised result file, once written | absolute, or null | FR-032, FR-049 |
-| `exitCode` | the exit status, negative for a signal | `ExitCode` | FR-003 |
-| `error` | why it failed, was cancelled or was interrupted | string or null | FR-003 |
-| `createdAt`, `startedAt`, `finishedAt` | as today | `Timestamp`, `OptionalTimestamp` | FR-003 |
+| `logPath` | the log file | absolute, at most 512 characters, no control characters; under `.benchhand/logs/jobs/` | FR-006, FR-058 |
+| `resultPath` | the host-owned kept result file, once written | absolute, at most 512 characters, no control characters, or null | FR-032, FR-049, FR-051 |
+| `resultSha256` | sha256 of the kept result's bytes, which are RFC 8785 JSON | `Provider.Protocol.Sha256` or null | FR-051, FR-057 |
+| `exitCode` | the exit status, negative for a signal | `ExitCode`, -255 to 255 | FR-003, FR-058 |
+| `error` | why it failed, was cancelled or was interrupted | at most 500 characters, or null | FR-003, FR-058 |
+| `createdAt`, `startedAt`, `finishedAt` | as today | `Timestamp`, `OptionalTimestamp`: UTC with `Z`, at most three fractional digits | FR-003, FR-058 |
 
 Left out, because only the per-job files needed them (FR-043): `progress` (A-7), `argv` and `cwd` (a re-run starts from `tool` and `arguments`), and the default `.result` path under `runs/`.
 
@@ -58,8 +59,8 @@ Left out, because only the per-job files needed them (FR-043): `progress` (A-7),
 | Rule | Fails when | FR |
 | --- | --- | --- |
 | Valid entry | the `entry` JSON doesn't validate against `JobJournalEntry`, on write or read | FR-003 |
-| Columns agree | `job_id`, `idempotency_key`, `status` or `finished_at` differs from the entry | research R2 |
-| One live key | a second row would hold the same `idempotency_key` column (UNIQUE) | FR-023 |
+| Columns agree | `job_id`, `status` or `finished_at` differs from the entry, or `claim_key` is set and differs from the entry's `idempotencyKey` | research R2 |
+| One live claim | a second row would hold the same `claim_key` column (UNIQUE). The entry keeps its request key after its claim moves to a fresh run (critique C1) | FR-023, FR-028 |
 | Final stays final | an update would move a final status to another | FR-018 |
 
 A failed read rule makes the row unverifiable: it is reported and left as written (FR-016).
@@ -73,7 +74,9 @@ A failed read rule makes the row unverifiable: it is reported and left as writte
 | `idempotencyKey` | the key the job runs under, or null | `IdempotencyKey` or null |
 | `inputsDigest` | as in the entry | `Provider.Protocol.Sha256` |
 
-A replayed start returns the handle of the job that ran: the same `jobId`, with that job's `createdAt`. `status` may now be `interrupted`. `resultPath` is set only while the job succeeded and its result file exists (FR-032).
+A replayed start returns the handle of the job that ran: the same `jobId`, with that job's `createdAt`. `status` may now be `interrupted`. `resultPath` is set once the job's kept result is written and while its file exists (FR-032, FR-049). Every field carries the bounds of the entry table, so a serialised handle has a largest size (FR-058).
+
+**Version steps** (task-level review T1, rule 6): 1.1.0 adds the new models and the handle's two fields as optional; 2.0.0 adds the bounds of FR-058; 3.0.0 removes `JobRecord` and makes the handle's two fields required, with the service cutover.
 
 ### Jobs that only their own tool starts
 
@@ -81,14 +84,28 @@ A replayed start returns the handle of the job that ran: the same `jobId`, with 
 
 ### Job settings
 
-`JobSettings`: `journal_retention_days`, an integer of at least 1, defaulting to 30 (FR-009, A-4). Spec 009 composes it into `benchhand.toml` (plan M8).
+`JobSettings`, each field with a default (FR-009, FR-055, A-4):
+
+| Field | Default | Over the limit |
+| --- | --- | --- |
+| `journal_retention_days` | 30, at least 1 | pruned at start |
+| `journal_max_rows` | 20,000 finished rows | the oldest finished rows are pruned at start |
+| `max_running_jobs` | 8 per service | `jobs.too_many_running` |
+| `max_arguments_bytes` | 65,536 of RFC 8785 JSON | `jobs.arguments_too_large` |
+| `log_max_bytes` | 16 MiB | the log is cut, ending with the line `benchhand: log truncated at <N> bytes` |
+| `result_max_bytes` | 8 MiB | `jobs.result_too_large` |
+| `writer_wait_ms` | 5,000 | `jobs.journal_busy`, nothing spawned |
+| `writer_hold_ms` | 2,000 for the spawn inside the start transaction | the spawned group is ended (FR-050), `jobs.journal_busy` |
+
+Spec 009 composes it into `benchhand.toml` (plan M8).
 
 ### Tool inputs and payloads
 
 | Model | Fields | Used by |
 | --- | --- | --- |
 | `JobStartInput` | `kind`: `JobKind`; `arguments`: a JSON object; `idempotency_key`: optional `IdempotencyKey` | `jobs.start` |
-| `JobIdInput` | `job_id`: `JobId` | `jobs.status`, `jobs.result`, `jobs.cancel` |
+| `JobIdInput` | `job_id`: `JobId` | the shape that the three anchors below spread |
+| `JobStatusInput`, `JobResultInput`, `JobCancelInput` | the fields of `JobIdInput` | one input model per tool, so that each carries its own `x-tool` and `x-tool-payload` (task-level review T4, spec 011 research R2) |
 | `JobResult` | `job`: `JobHandle`; `result`: the kept, finalised result as a JSON object | the payload of `jobs.result` (research R11, owner question Q4) |
 
 `jobs.status` and `jobs.cancel` name `JobHandle` as their payload. `jobs.start` names `Tool.Descriptor.NoPayload`: its handle travels in the envelope's `job` field, because its result is `pending`.
@@ -100,14 +117,14 @@ Source: `contracts/jobs/tools.tsp`. Each is a TypeSpec `const` typed by `Tool.De
 | Field | `jobs.start` | `jobs.status` | `jobs.result` | `jobs.cancel` |
 | --- | --- | --- | --- | --- |
 | `title` | Start a job | Job status | Job result | Cancel a job |
-| `description` | Starts a registered job kind with its arguments and returns its handle. The same idempotency key with the same inputs returns the job that already ran. Seal and release kinds are refused. | Returns a job's handle by id, including a job that a restart interrupted, with its re-run call. | Returns a finished job's kept result and its handle. Needs a job that succeeded and whose result file still exists. | Stops a running job of this server: TERM to its group, the grace period, then KILL. A job that already ended keeps its status. |
+| `description` | Starts a registered job kind with its arguments and returns its handle. The same idempotency key with the same inputs returns the job that already ran. Seal and release kinds are refused. | Returns a job's handle by id, including a job that a restart interrupted, with its re-run call. | Returns a finished job's kept result and its handle. Needs a job that succeeded, failed or was cancelled, and whose result file still exists. | Stops a running job of this server: TERM to its group, the grace period, then KILL. A job that already ended keeps its status. |
 | `access` | `write` | `read` | `read` | `write` |
 | `stage_gate_class` | `none` | `none` | `none` | `none` |
 | `execution_mode` | `job` | `sync` | `sync` | `sync` |
 | `idempotency_key` | `idempotency_key` | absent | absent | absent |
 | `phase` | 3 | 3 | 3 | 3 |
 | `flag` | absent | absent | absent | absent |
-| input contract | `JobStartInput` | `JobIdInput` | `JobIdInput` | `JobIdInput` |
+| input contract | `JobStartInput` | `JobStatusInput` | `JobResultInput` | `JobCancelInput` |
 | payload contract | `NoPayload` | `JobHandle` | `JobResult` | `JobHandle` |
 | `read_only` | false | true | true | false |
 | `destructive` | false | false | false | true |
@@ -123,11 +140,12 @@ These are Python types in `benchhand_core.jobs`. They cross no process boundary 
 | Entity | Holds | Notes |
 | --- | --- | --- |
 | `JobSpec` | kind, argv, cwd, env, output path | as today (`service.py:53`) |
-| `JobStart` | tool, call arguments, key, kind, `JobSpec` or `JobWork`, `ResultFinaliser` | what a tool body passes to `JobService.start` |
-| `StartOutcome` | `Started(handle)`, `Replayed(handle)` or `Refused(code, reason, next_action)` | FR-021, FR-022, FR-025, FR-048 |
-| `JobWork` | identity, `exited()`, `terminate(grace)`, exit status | research R18, owner question Q2; `SupervisedProcess` implements it |
-| `JobKinds` | kind to a function from arguments to `JobSpec` | research R13, owner question Q3 |
-| `ResultFinaliser` | `finalise(finished) -> bytes` | research R10; `KeepOutput` is the stub |
+| `JobStart` | tool, call arguments, key, kind, `JobSpec` or `JobWork`, `ResultFinaliser`, and the recovery action for a lost result (`ReRunCall` or none) | what a tool body passes to `JobService.start`; none means "re-run under a fresh key" (FR-032) |
+| `StartOutcome` | `Started(handle)`, `Replayed(handle)` or `Refused(code, reason, next_action)` | FR-021, FR-022, FR-025, FR-048. `Replayed` carries the handle's status: spec 24 answers `pending` for `queued` or `running`, and `ok` with the handle and a `jobs.result` next action for `succeeded` (critique C4) |
+| `JobWork` | identity, `exited()`, `terminate(grace)`, exit status | FR-056, research R18; `exited()` decides "done" during a session; several jobs may share one identity, judged only after a restart; `SupervisedProcess` implements it |
+| `JobKinds` | kind to its generated argument model, its approved executables, whether a re-run is safe, and a factory from validated arguments to `JobSpec` or `JobWork` | FR-054, research R13 |
+| `FinishedJob` | job id, tool, validated call arguments, final status (`succeeded`, `failed` or `cancelled`), output bytes or none | FR-057; spec 011 FR-062 |
+| `ResultFinaliser` | `finalise(finished: FinishedJob) -> bytes`, the RFC 8785 bytes of the finalised envelope | FR-057, research R10; spec 011's `CallState.job_finaliser()` builds one per start; `KeepOutput` is the stub |
 | `JobJournal` | the `jobs` table over spec 003's database, or unavailable with a reason | research R2, R3, R14 |
 | `OwnerState` | `owned`, `orphaned`, `gone`, `unverifiable` | research R6 |
 | `StagingState` | `complete`, `running`, `stale`, `unverifiable` | research R8 |
@@ -145,13 +163,19 @@ Stable codes in `findings.py`, each under the finding contract's code pattern (`
 | --- | --- | --- |
 | `jobs.unknown_job` | the id is in neither memory nor the journal | `error` |
 | `jobs.unknown_kind` | `jobs.start` names an unregistered kind | `error` |
+| `jobs.executable_not_approved` | a kind's factory names an executable outside its registration | `refused`, nothing spawned (FR-054) |
 | `jobs.kind_requires_own_tool` | `jobs.start` names an `OwnToolJobKind` | `refused`, next action: the kind's tool |
-| `jobs.key_conflict` | the key exists with another tool or digest | `refused`, next action: `jobs.status` of the existing job |
-| `jobs.journal_unavailable` | a keyed start while the journal is unavailable | `refused`, next action: the same start without a key |
+| `jobs.key_conflict` | the key exists with another tool or digest | `refused`, the reason names the key; next action: `jobs.status` of the existing job |
+| `jobs.journal_unavailable` | a keyed start while the journal is unavailable | `refused`; next action: the same start with the key once the journal is restored, or `jobs.status` of earlier work; the start without a key only as a separate, named choice (S6) |
+| `jobs.journal_busy` | a start waited on or held the writer past its limit | `error`, nothing left running (FR-050, FR-055) |
+| `jobs.too_many_running` | `max_running_jobs` jobs already run | `refused`, no row; next action: `jobs.status` of a running job |
+| `jobs.arguments_too_large` | the arguments exceed `max_arguments_bytes` | `refused`, no row |
 | `jobs.owned_elsewhere` | `jobs.cancel` of a job that another live server owns | `refused`, next action: `jobs.status` |
 | `jobs.unverifiable` | a job journaled on another host | `error` |
-| `jobs.not_succeeded` | `jobs.result` of a job that hasn't succeeded | `refused`, next action: `jobs.status`, or the re-run call for a final status |
-| `jobs.result_missing` | `jobs.result` of a succeeded job whose result file is gone | `refused`, next action: the re-run call |
+| `jobs.not_finalised` | `jobs.result` of a `queued`, `running` or `interrupted` job | `refused`, next action: `jobs.status`, or the re-run call for `interrupted` |
+| `jobs.result_missing` | `jobs.result` of a finished job whose result file is gone | `refused`, next action: the original inputs under a fresh key for a repeatable kind, otherwise the start's recovery action (C3) |
+| `jobs.result_changed` | the result file isn't a regular file inside `.benchhand/logs/jobs/`, is a link, or its sha256 differs from the journal's | `refused`, the content isn't served (S1) |
+| `jobs.result_too_large` | the kept result exceeds `result_max_bytes` | `refused`, the content isn't served |
 
 A refusal's finding names a tool argument, not a project file. It needs spec 008's argument finding (plan M9).
 
@@ -165,7 +189,8 @@ jobs.start(kind, arguments, key)
   └─ BEGIN IMMEDIATE; read the row with the key; judge it if unfinished
        ├─ no row ───────────────────────────────────────── insert, spawn, running, commit ─ pending
        ├─ same tool and digest, queued/running/succeeded ── commit nothing ─ pending (replayed handle)
-       ├─ same tool and digest, failed/cancelled/interrupted ─ clear old key, insert, spawn, commit ─ pending
+       ├─ same tool and digest, failed/cancelled/interrupted ─ insert with the claim, move the claim off the old row, spawn, commit ─ pending
        └─ other tool or digest ─────────────────────────── refused: key_conflict
-     a spawn that fails rolls back: no row, the key stays free
+     a spawn that fails rolls back: no new row, the claim stays where it was
+     a spawn whose update or commit fails: end the group, then answer (FR-050)
 ```

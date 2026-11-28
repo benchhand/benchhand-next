@@ -170,27 +170,32 @@ docs/architecture/data-flow.md       # the cancel tool is no longer open
 
 The fields are in [data-model.md](data-model.md). This section lists the models and their files.
 
-**Changed**: `contracts/jobs/job.tsp`, namespace `Jobs.Job`, from `1.0.0` to **`2.0.0`** (major):
+**Changed**: `contracts/jobs/job.tsp`, namespace `Jobs.Job`, from `1.0.0` in three steps, so that each merges on its own (amended at analyze, task-level review T1, rule 6; spec 011 A8):
+
+- **1.1.0**, the first deliverable (`bhn-vtvb`): the additive rows below, with the handle's two new fields optional.
+- **2.0.0** (`bhn-mol-zg6.2`): the bounds of FR-058. A narrower timestamp refuses instances 1.0.0 accepts, so it is a major step. The service already writes whole-second UTC timestamps (`service.py:92`), so no producer changes.
+- **3.0.0**, with the service cutover (`bhn-5qa`): `JobRecord` removed, the root union narrowed, and the handle's two fields required.
 
 | Model | Change | Kind of change |
 | --- | --- | --- |
-| `JobStatus` | gains `interrupted` | additive |
-| `IdempotencyKey` | new scalar, `^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$` | additive |
-| `OwnToolJobKind` | new union, `"version/seal"` and `"release/package"` | additive |
-| `JobSettings` | new model, `journal_retention_days`, at least 1, default 30 | additive |
-| `JobJournalEntry` | new model: `jobId`, `tool` (`Tool.Descriptor.ToolName`), `kind`, `arguments`, `idempotencyKey`, `inputsDigest` (`Provider.Protocol.Sha256`), `status`, `host`, `owner`, `process`, `logPath`, `resultPath`, `exitCode`, `error`, `createdAt`, `startedAt`, `finishedAt` | additive |
-| `JobRecord` | removed | breaking |
-| `Job` (the root union) | becomes `JobJournalEntry \| JobHandle` | breaking |
-| `JobHandle` | gains required `idempotencyKey` (key or null) and `inputsDigest` | breaking: an old handle lacks them |
+| `JobStatus` | gains `interrupted` | additive (1.1.0) |
+| `IdempotencyKey` | new scalar, `^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$` | additive (1.1.0) |
+| `OwnToolJobKind` | new union, `"version/seal"` and `"release/package"` | additive (1.1.0) |
+| `JobSettings` | new model with the fields and defaults of data-model.md | additive (1.1.0) |
+| `JobJournalEntry` | new model: `jobId`, `tool` (`Tool.Descriptor.ToolName`), `kind`, `arguments`, `idempotencyKey`, `inputsDigest` (`Provider.Protocol.Sha256`), `status`, `host`, `owner`, `process`, `logPath`, `resultPath`, `resultSha256`, `exitCode`, `error`, `createdAt`, `startedAt`, `finishedAt` | additive (1.1.0) |
+| `Timestamp`, `OptionalTimestamp`, `ExitCode`, path, error and message strings | bounded (FR-058) | breaking (2.0.0) |
+| `JobRecord` | removed | breaking (3.0.0) |
+| `Job` (the root union) | becomes `JobJournalEntry \| JobHandle` | breaking (3.0.0) |
+| `JobHandle` | gains `idempotencyKey` (key or null) and `inputsDigest`, optional in 1.1.0 and required in 3.0.0 | breaking: an old handle lacks them |
 | examples | rewritten for the entry and the handle; one `interrupted` handle added | none |
 
-**Migration note**, for `docs/contract/versioning.md`: version 2.0.0 replaces the run record with the journal entry (ADR-0023 §7, bead `bhn-5qa`). Nothing reads a `JobRecord` after this change. The per-job files under `.benchhand/runs/` aren't migrated: jobs end with the session, so none of them describes a job that can still run (A-11). The start report names a leftover folder so that the user can delete it (research R17, owner question Q1). A handle gains its key and inputs digest. A consumer that switches on `status` must handle `interrupted`. No release tag reachable from `HEAD` holds the schema, so the breaking-change check skips. The major bump records the removal anyway.
+**Migration notes**, for `docs/contract/versioning.md`, one per step. 3.0.0 replaces the run record with the journal entry (ADR-0023 §7, bead `bhn-5qa`). Nothing reads a `JobRecord` after this change. The per-job files under `.benchhand/runs/` aren't migrated: jobs end with the session, so none of them describes a job that can still run (A-11). The start report names a leftover folder so that the user can delete it (research R17, owner question Q1). A handle gains its key and inputs digest. A consumer that switches on `status` must handle `interrupted`. No release tag reachable from `HEAD` holds the schema, so the breaking-change check skips. The major bump records the removal anyway.
 
 **Ripples**, regenerated rather than edited: the pydantic models, `ui/shared/contracts/jobs/job.ts` and its validator, the reference docs under `docs/contract/generated/`, and the envelope's `job` field, which references `JobHandle`. The envelope itself stays `0.1.0`, provisional.
 
 **New**: `contracts/jobs/tools.tsp`, namespace `Jobs.Tools`, provisional at `0.1.0` like spec 011's tool contracts:
 
-- `JobStartInput`, `JobIdInput` and `JobResult`;
+- `JobStartInput`, `JobIdInput`, one input anchor per id tool (`JobStatusInput`, `JobResultInput`, `JobCancelInput`, task-level review T4) and `JobResult`;
 - the four descriptor consts of data-model.md, typed by `Tool.Descriptor.ToolDescriptor`, each attached to its input model with `x-tool` and `x-tool-payload`.
 
 It moves to `1.0.0` when spec 24 registers the tools in Phase 3.
@@ -207,12 +212,12 @@ Each block is one feature bead at the tasks step. A block that needs another spe
 | --- | --- | --- | --- |
 | **B1. Job contract 2.0.0** (early deliverable) | 2 | spec 011 B1, for `ToolName` | none. Spec 011 B1 is that spec's first deliverable, and it waits on nothing. |
 | **B2. The journal, and the service on it** | 2 | B1; spec 003's state database | `LocalStateDatabase` opens `.benchhand/state.sqlite` in WAL with only the `jobs` table and no schema versioning. **Swap**: `JobJournal` takes spec 003's database object; the stand-in is deleted, and `test_job_journal.py` reruns. |
-| **B3. Keys and the `interrupted` answer** | 2 | B2; spec 011's `digest.py` (M4) | none: the digest has one home. If spec 011 hasn't landed it, this block's bead takes over spec 011's digest task (moved, never duplicated). |
-| **B4. Staging rule and removal** (the rule is an early deliverable) | 2 | B3, for the owner judgement; spec 003's staging area (M6) | none. **Consumers**: the version store creates the folders and the mark, and spec 003's garbage collection calls `staging_state()`. |
+| **B3. Keys and the `interrupted` answer** | 2 | B2; spec 011's `digest.py`, now in its B1 (`bhn-9rut`, related) | none: the digest has one home. |
+| **B4. Staging rule and removal** | 2 | B3, for the owner judgement; the rule text in B1's `docs/contract/jobs.md`, which cites spec 003's statement (related, not blocking; ledger 003-M5) | none. **Consumers**: the version store creates the folders and `build.json`, and spec 003's garbage collection calls `staging_state()`. |
 | **B5. Operations, finaliser seam and seal-kind refusal** (the refusal and the `ResultFinaliser` protocol are early deliverables) | 2 | B3; spec 011 B2 for the finaliser (M3) | `KeepOutput` keeps the job's output as its result. **Swap**: each tool body passes the chain's finaliser; the API test reruns with it. |
 | **B6. The four tool descriptors** | 2 | B1, B5; spec 011 B1 | none. Spec 24 registers them in Phase 3. |
 | **B7. Checkpoints** | 2 | B3, for the digest | `MemoryCheckpointStore`. **Swap**: the fact cache's `facts` store in Phase 4. The tests rerun against it. |
-| **B8. The `JobWork` seam** (only if Q2 is yes; early deliverable for spec 010) | 2 | B2 | none. Spec 010 builds the provider-request work against it in Phase 4. |
+| **B8. The `JobWork` seam** (early deliverable for spec 010; lead decision 004-Q2) | 2 | B2 | none. Spec 010 builds the provider-request work against it in Phase 4. |
 
 What each block holds:
 
@@ -352,7 +357,7 @@ The current text of each spec was read on 2026-11-28 from its branch tip:
 
 ## Questions for the owner
 
-Each has options and a recommendation. The plan proceeds on the recommendation.
+The lead settled all five on 2026-11-28, each on its recommendation (ledger, 004-Q1 to 004-Q5). The options stay below as the record.
 
 1. **Q1, the old run files (M11).**
    - (a) Remove `JobRecord`; the service doesn't read `.benchhand/runs/` and names it in the start report. One major bump.
@@ -379,6 +384,17 @@ Each has options and a recommendation. The plan proceeds on the recommendation.
    - (b) The two digests stay different, and FR-020 here drops the sentence that they agree.
 
    **Recommended: (a).** A key identifies the call, and the digest identifies the inputs. Leaving the key out also keeps spec 011's stamps deterministic across retries (its FR-050).
+
+## Decisions at analyze
+
+The analyze pass (2026-11-28, [analyze.md](analyze.md)) applied the plan-level and task-level reviews, the ledger's 004 section and spec 011's A1 to A5 and A8:
+
+- **Contract steps**: 1.1.0, 2.0.0 and 3.0.0, as in Contracts above (T1, A8).
+- **Finaliser seam**: `finalise(finished: FinishedJob) -> bytes`, RFC 8785 bytes, `resultSha256` their sha256 (FR-057; spec 011 FR-062). The protocol task (`bhn-dpom`) is split from its reap-time consumer (T5).
+- **M11 and M12** are settled by 004-Q1 and 004-Q4: the edge case on old run files now names the folder in the start report, and SC-011 compares RFC 8785 digests.
+- **M3 and M4** are settled: spec 011 names `CallState.job_finaliser()` and moved `digest.py` into its B1.
+- **Limits**: the `JobSettings` defaults and finding codes of data-model.md (S5, T12).
+- **`jobs.result`** serves `succeeded`, `failed` and `cancelled` jobs, and refuses others with `jobs.not_finalised` (C4).
 
 ## Extension hooks
 
