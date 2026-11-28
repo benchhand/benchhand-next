@@ -336,8 +336,10 @@ Lines for the lead. This pass edits no other spec's files or beads.
 6. **Limits, excerpts and conflict reporting a user sees.** The limits are 1 MiB and 64 levels per file, 100
    issues per load and 10,000 entries per list. Excerpts are one line of at most 200 characters, with string
    literals elided. Recovery and engine writes never lose a save: a save that races a commit is kept, and the
-   commit is superseded and reported as `flow.write.conflict` naming the file. Recommended: accept, and measure
-   the limits in Phase 2.
+   commit is superseded and reported as `flow.write.conflict` naming the file. Moved-aside copies are kept under
+   `.benchhand/flow/settled/` for 14 days (a setting). The one limit no file-system design can close: a program
+   that keeps the old file open for longer than that and writes through that handle during pruning loses that
+   write. Recommended: accept, and measure the limits in Phase 2.
 7. **`GateState` lands in Phase 2 (analyze check, cross-spec phase).** Spec 008's Phase 2 guide payload
    (`bhn-c1dt`) references `GateState`, which `bhn-p7y1` delivers in Phase 3. Recommended: split `GateState` into
    its own additive Phase 2 contract task, which `bhn-c1dt` relates to, and leave the rest of `bhn-p7y1` in
