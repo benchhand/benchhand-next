@@ -117,7 +117,8 @@ Source: `contracts/env/setup.tsp`, namespace `Env.Setup`.
 | `applied` | whether any step ran | boolean | FR-032 |
 | `steps` | the `SetupStep` list, in plan order | empty when nothing is missing | FR-032 |
 | `unavailable` | what stays unavailable, such as drawings, assemblies and FEA without FreeCAD | list of text, empty when nothing is | FR-035 |
-| `plan_sha256` | the digest of the planned steps, their destinations, the main-line branch and each download's pinned identity | spec 011's canonical digest of those fields; `Provider.Protocol.Sha256` | FR-067 |
+| `project_root` | the project root the plan was made for, by its resolved path | shown by FR-065; the digest also binds the folder's file-system identity, which is not shown | FR-067 |
+| `plan_sha256` | the digest of the project root, by resolved path and file-system identity, the planned steps, their destinations, the main-line branch and each download's pinned identity | spec 011's canonical digest of those fields; `Provider.Protocol.Sha256` | FR-067 |
 
 `SetupStep`:
 
@@ -126,7 +127,9 @@ Source: `contracts/env/setup.tsp`, namespace `Env.Setup`.
 | `id` | the step's stable id, such as `freecad.download` | segment pattern | FR-032 |
 | `title` | what the step does | non-empty | FR-032 |
 | `reason` | why it is needed | non-empty | FR-032 |
-| `downloads` | what it would fetch: a name, the source host and the size when known | optional list | FR-032 |
+| `downloads` | what it would fetch: a name, the source URL, the pinned SHA-256 and the size when known | optional list; each field shown before approval | FR-032, FR-067 |
+| `destination` | where the step writes | shown by FR-065 before approval; absent for a manual step | FR-067 |
+| `branch` | the branch that the main-line step records | required for the main-line step only | FR-067 |
 | `kind` | `automatic` or `manual` | a manual step is printed, never run | FR-037 |
 | `needs_freecad` | whether the step needs FreeCAD | boolean | FR-035 |
 | `state` | `planned`, `done`, `skipped` or `failed` | see the state rules below | FR-035 |
@@ -175,7 +178,9 @@ Source: `contracts/rules/compile.tsp`, namespace `Rules.Compile`.
 
 A list that fails gives a finding and no entry (FR-043). A missing or wrong-version compile tool gives
 `infra.celcheck.missing` or `infra.celcheck.version` (research R9). A link out of `root`, or a run past the
-limits of FR-069, gives a named finding and no bundle for the list or the run.
+limits of FR-069, gives a named finding and no bundle for the list or the run. A root under a project's
+`design/rules/` gives `refused` with `rules.compile.project_list` and no bundle, because the host compiles a
+project's own lists (FR-043).
 
 ### Descriptors
 

@@ -266,17 +266,17 @@ and the final Phase 4 gate after every task of the spec.
 | Block | Phase | Waits on (`related` leaves) | Stub until then, and its swap point |
 | --- | --- | --- | --- |
 | **B1. `benchhand.toml` contract and loader** (first deliverable; specs 004, 010 and 011 read it) | 2; the `providers` table 3 | Base contract and loader: nothing. The `audit` table: spec 011's `tool/audit` contract (`bhn-x2u2`). The `jobs` table: spec 004's `jobs/job` 2.0.0 (`bhn-vtvb`). The `providers` table, Phase 3: spec 010's `provider/settings` (`bhn-rd74`) and its discovery (`bhn-j2yg`) | None. Each table is its own additive minor version, so no consumer waits on a later table. Spec 011's audit step waits on the loader only, so there is no cycle. |
-| **B2. The edge** | 3 | B1. Spec 011's chain core (`bhn-wksz`) and runtime registry (`bhn-hrzx`). Spec 008's envelope builder (`bhn-9l9`) and malformed-input finding (`bhn-hzwe`). Spec 010's failure codes (`bhn-mh02`), for the `infra.` rule. Spec 24's server entry, for `mcp` | None. `mcp` is registered once spec 24's entry exists. |
+| **B2. The edge** | 3 | B1. Spec 011's chain core (`bhn-wksz`) and runtime registry (`bhn-hrzx`). Spec 008's envelope builder (`bhn-9l9`) and malformed-input finding (`bhn-hzwe`). Spec 010's failure codes (`bhn-mh02`), for the `infra.` rule. Spec 24's server entry, for `mcp` | Spec 010's failure codes land in Phase 4, so Phase 3 tests the `infra.` rule on a fixture envelope, and a B12 swap checks spec 010's real provider-start failure. `mcp` is registered once spec 24's entry exists. |
 | **B3. Contracts and descriptors** | 3 | spec 011's descriptor contract (`bhn-py0d`); spec 008's finding (`bhn-ivuq`); spec 002's `Cel.Bundle` contracts (`bhn-c9p`) | Until spec 008's finding takes a `subject` (M1), doctor's checks stay in the payload only. **Swap**: B4 adds one finding per check once it merges. |
 | **B4. Doctor** | 3 | B2, B3; spec 005's profile check (`bhn-lmoa`) for the FEA gate; spec 011's provenance step (`bhn-r4e5`); spec 24 to register `env.doctor` over MCP | Each check whose owner isn't built is a source that returns `unknown` with its reason. **Swap**: one task per owner in B12; the viewer's and the host's checks are tasks under specs 39 and 41. |
 | **B5. Setup** | 3 | B2, B3; spec 003's setup entry point (`bhn-xqpt`) and `storage.main_line` (`bhn-1lo4`) | Only the Phase 3 sources plan steps: managed files, main line, Linux libraries. **Swap**: the Chromium, provider environment and FreeCAD sources join in B12. |
 | **B6. Policy commands** | 3 | B2; spec 001's `policy.get` and `policy.set` (`bhn-gxp0`, `bhn-p7y1`) | None. |
-| **B7. Rules compile** | 3 | B2, B3; spec 002's compile operation and tool lookup (`bhn-9143`) | None. Spec 002's lookup already prefers the wheel's binary. Distribution ships the wheel and runs its installed smoke test, as a task under spec 42 (`bhn-j02u`). |
+| **B7. Rules compile** | 3 | B2, B3; spec 002's compile operation and tool lookup (`bhn-9143`) | None. Spec 002's lookup already prefers the wheel's binary. B7 builds the `benchhand-celcheck` wheel in CI and runs the install smoke test from it once, in Phase 3, as its own task. Distribution publishes the wheel in Phase 7 and runs the test in the container image, under spec 42 (`bhn-j02u`). |
 | **B8. Debug call** | 3 | B2; spec 011's runtime registry (`bhn-hrzx`); for job tools, spec 004's operations (`bhn-rgjg`) and spec 011's result finaliser (`bhn-zjg6`); spec 24's in-process binding (M13) | The parity test against an MCP client is skipped until spec 24's server exists. **Swap**: it runs, with the real launcher and `env.doctor`'s registration, once spec 24 lands. |
 | **B9. Read-only generator** | 3 | B2; spec 011's bundled schemas (`bhn-mtfb`) and registry (`bhn-hrzx`); spec 24's binding | The table lists all 13 commands. Each command appears when its tool is registered, so there is nothing to swap. |
 | **B10. Catalogue, docs and the CLI-wide checks** | 3 | B3; spec 011's catalogue check (`bhn-vwie`) | None. FR-060's catalogue edits, the CLI entries' vocabularies (011 M11), `docs/cli.md`, the flagd record of FR-017 (bead `bhn-2dm`), and the CLI-wide tests: the admin audit matrix, the write allowlist, and the help and fix inventory. |
 | **B11. `env/warm`, `env.warm` and `doctor --warm`** | 4 | B4; spec 010's warm-up and its state (`bhn-wav`), inspection (`bhn-zpcr`) and input report (`bhn-itzf`) | None. Phase 4 only. The contract is its own task. |
-| **B12. The Phase 4 checks and steps, one task per owner, and the provider-name rule** | 4 | B4 and B5. Spec 010's inspection, builder and mount (`bhn-zpcr`, `bhn-utti`, `bhn-07u5`). Spec 28's lookup and download (M11). The render provider and the solver provider | None. The checks swap from `unknown` to their real sources here. |
+| **B12. The Phase 4 checks and steps, one task per owner, and the provider-name rule** | 4 | B4 and B5. Spec 010's inspection, builder, mount, discovery and failure codes (`bhn-zpcr`, `bhn-utti`, `bhn-07u5`, `bhn-j2yg`, `bhn-mh02`). Spec 28's lookup and download (M11). The render provider and the solver provider | None. The checks swap from `unknown` to their real sources here. Two swaps check spec 010's real discovery and host at this spec's boundary: the provider authority rule at launch (FR-061), and a provider-start failure exiting 2 (FR-006). |
 
 What each block holds:
 
@@ -287,7 +287,8 @@ What each block holds:
   - `Edge`, the exit mapping and the output rules;
   - `--project` resolution and its refusal outside a project (FR-011), and the help texts (FR-012);
   - the `mcp` launcher, once spec 24's server entry exists (FR-003).
-- **B3**: the four contracts and their examples; the four descriptor `const`s; `test_env_contracts.py`.
+- **B3**: the three Phase 3 contracts, `env/doctor`, `env/setup` and `rules/compile`, and their examples; their
+  three descriptor `const`s; `test_env_contracts.py`. The fourth, `env/warm` and `envWarmTool`, is B11's.
 - **B4**: `DoctorService`, the fold, the `uv`, `config`, `fea.solver` gate and placeholder sources, the
   `env.doctor` body; `doctor` and `doctor --json`; `test_doctor.py`, `test_cli_doctor.py` and the two doctor API
   tests. IR-164's acceptance is met in Phase 4, when a solver can be missing rather than unbuilt.
@@ -295,7 +296,8 @@ What each block holds:
   `setup [--yes]`; `test_setup_plan.py` and `test_cli_setup.py`.
 - **B6**: `policy get` and `policy set`; `test_cli_policy.py`.
 - **B7**: the `rules.compile` body, confined to its root and within the limits of FR-069, and `rules compile`;
-  `test_cli_rules_compile.py`, with a synthetic policy provider and the repository-built tool.
+  `test_cli_rules_compile.py`, with a synthetic policy provider and the repository-built tool. Then the CI job
+  that builds the `benchhand-celcheck` wheel and runs the install smoke test from it once (research R9).
 - **B8**: `debug call` for synchronous tools, then its wait on job tools (FR-048), each with its tests, and the
   spec 24 swap: parity, the real `mcp` launcher, and `env.doctor` registered with its generated annotations.
 - **B9**: `readonly.py`, `test_cli_readonly.py` and `test_readonly_commands.py`.
@@ -305,7 +307,8 @@ What each block holds:
 - **B12**: one swap task per owner: spec 010's provider checks and environment step, the render provider's
   Chromium check and step with the Debian libraries step run, spec 28's FreeCAD check, spec 28's download step,
   and the solver provider's FEA check. The provider-name rule of FR-053 is its own task; spec 010 builds the
-  mount (`bhn-07u5`).
+  mount (`bhn-07u5`). Two swaps run spec 010's real discovery and host: the authority rule at launch, and the
+  provider-start failure's exit code.
 
 **FRs by block**:
 

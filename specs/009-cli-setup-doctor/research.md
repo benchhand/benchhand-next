@@ -100,8 +100,10 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
 ## R5. Output
 
 - **Decision**:
-  - With `--json`, stdout gets exactly one envelope, serialised from the generated model. Progress and logs go
-    to stderr through the `logging` module.
+  - With `--json`, stdout gets exactly one envelope, serialised from the generated model, on each row of spec
+    FR-064 that prints one. Progress and logs go to stderr through the `logging` module. FR-064 is the rule for
+    both modes: a usage error prints nothing on stdout, and an edge failure before dispatch prints its finding
+    only on stderr without `--json`.
   - Without `--json`, the text renderer prints, for each finding in envelope order, one line
     `<severity> <code> <location>: <message>`, and its fix on the next line as `  fix: <action>`, as
     `record migrate` does today (`packages/benchhand/src/benchhand/cli.py:102`). A command adds its own payload
@@ -185,10 +187,12 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
        names `benchhand setup --yes`, with `needs_user: true`. The command exits 1 and makes no setup change;
        the chain writes its audit entry for each of the two calls (spec FR-070).
     4. A no at the prompt ends with the plan envelope from call 1, which exits 0: the user asked for nothing.
-  - Call 2 carries `plan_sha256` from call 1. The body recomputes the plan, and a different digest gives
-    `refused` with `setup.plan_changed` and the new plan, so a changed root, branch, destination or download
-    identity needs a new review (spec FR-067). With `--yes` the two calls run in one invocation, and the check
-    still applies.
+  - Call 2 carries `plan_sha256` from call 1. The digest covers the project root, by resolved path and
+    file-system identity, and each step's effect-defining fields. The body recomputes the plan, and a different
+    digest gives `refused` with `setup.plan_changed` and the new plan, so a changed or replaced root, branch,
+    destination or download identity needs a new review (spec FR-067). The plan printed before approval shows
+    the root, each destination, the branch, and each download's URL and SHA-256. With `--yes` the two calls run
+    in one invocation, the plan is printed first, and the check still applies.
   - A plan with no step exits 0 after call 1.
   - Steps run in plan order. A step that needs FreeCAD is skipped when the FreeCAD download is declined, failed,
     or refused on its SHA-256, and every other step still runs (FR-035). A failed step gives status `error`
@@ -213,9 +217,13 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
   - `rules.compile` takes `root`, the directory that holds the rule lists. The body finds each `*.celpolicy`
     under it, runs spec 002's one compile operation on each (002, FR-041; `compile_rule_list`, bead `bhn-9143`),
     and returns one `Cel.Bundle.RuleListCompile` per list, with reason `requested` (ledger 002-M7).
-  - The walk and the writes stay under `root` with links resolved, and a link that leaves it is refused. One
-    run compiles at most 256 lists of at most 1 MiB each, and spec 002's operation limits each compile's time
-    (spec FR-069). The two counts are estimates, well above benchhand's own four lists.
+  - The walk and the writes stay under `root` with links resolved, and a link that leaves it is refused. The
+    walk visits at most 10,000 entries, descends at most 32 levels and follows no link to a directory, and one
+    run compiles at most 256 lists. Spec 002's operation bounds each list's source size, its compile time of 10
+    seconds and the tool's output (002, FR-048; spec FR-069). The walk bounds and the count are estimates, well
+    above benchhand's own four lists, to be measured by the Phase 3 review run.
+  - A root under a project's `design/rules/` is refused with `rules.compile.project_list`: the host compiles a
+    project's own lists at load (002, FR-013 and FR-040; spec FR-043).
   - The compile tool is found by spec 002's lookup: the installed `benchhand-celcheck` distribution's binary
     first, then only an explicitly selected repository build, never a binary from the root, the working
     directory or `PATH` (002, `bhn-9143`; spec FR-044).
@@ -226,6 +234,11 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
   - A directory with no rule list gives `ok` with an empty list and an `info` finding, and exits 0.
 - **Rationale**: FR-043 to FR-045. The search for the tool belongs to the operation, so the server's compile of a
   project's lists finds the same binary (002, FR-040).
+- **The wheel in Phase 3**: CI builds the `benchhand-celcheck` platform wheel from `tools/celcheck/` and, on each
+  supported CI target, installs `benchhand` and that wheel into a fresh environment with no Go on `PATH`. It
+  runs `benchhand rules compile` once on the synthetic provider and loads a sample project, whose lists the host
+  compiles with the installed binary (design plan, Phase 3; ADR-0020, Consequences). Publishing the wheel, and
+  the same test in the container image, stay with distribution in Phase 7.
 
 ## R10. `debug call`
 
@@ -269,11 +282,16 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
 
 ## R13. Proving that plain `doctor` writes nothing and uses no network
 
-- **Decision**: the doctor API test runs the CLI in process with `HOME`, the user configuration directory, the
-  state directory and the project all in a temporary tree. It snapshots each file's path, size and modification
-  time before and after, and replaces `socket.socket.connect` with a function that fails the test. The probes'
-  child processes run under an observer that records any file write or connection, so a child that wrote or
-  connected also fails the test (analyze S6). The one allowed write is the audit entry under `logs/audit/`.
+- **Decision**: the doctor API test runs `benchhand doctor` as a child process with `HOME`, the user
+  configuration directory, the state directory and the project all in a temporary tree, under `strace -f`, which
+  traces that process and every process it starts. The test fails on any traced call, in any process of the
+  tree, that opens a file for writing, creates, renames, links or removes one, outside the audit entry under
+  `logs/audit/`, and on any `connect`, `sendto` or `sendmsg` to an address other than a local socket. So a
+  transient write that leaves no trace in a snapshot, and a network attempt by any call, fail too. A snapshot
+  of each file's path, size and modification time, before and after, checks the end state as well. The test
+  runs on Linux, where `strace` is installed in CI, and is skipped elsewhere with that reason. Injected probes
+  prove the observer: a file created and removed again, a write by a child process, and a UDP send from the
+  parent each fail it (analyze S6; analyze check S6).
 - **Rationale**: SC-003. The prototype's equivalent mocks the installer calls
   (`reference/skills/cad-flow/tests/test_preflight.py:280`). This test checks the effect instead.
 

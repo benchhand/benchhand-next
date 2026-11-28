@@ -54,8 +54,8 @@ Actors:
 Decided in other specs on 2026-11-28, and applied here:
 
 - Spec 002: the server compiles a project's own rule lists itself. `benchhand rules compile` stays for
-  policy-provider authors and CI. This spec owns the command, and distribution (list item 42) ships the
-  `benchhand-celcheck` wheel. (FR-002, FR-043 to FR-045)
+  policy-provider authors and CI, and compiles no project list. This spec owns the command and builds the
+  `benchhand-celcheck` wheel in CI, and distribution (list item 42) publishes it. (FR-002, FR-043 to FR-045)
 - Spec 010: a provider's CLI subcommand only diagnoses, or administers that provider's own environment.
   (FR-052)
 - Spec 011: it owns the tool descriptors and the chain. Access `admin` means a CLI-only operation, never an
@@ -340,9 +340,11 @@ install one whose name matches a core command.
   own. A finding this spec produces MUST follow FR-065. (Source: RULE-08; IR-085; spec 011; analyze C5, S3.)
 - **FR-008**: `doctor`, `setup`, `policy get`, `policy set`, `rules compile`, `debug call` and the
   read-only subcommands MUST offer `--json`. With it, stdout MUST hold exactly one result envelope in the
-  envelope contract of spec 008, and progress and logs MUST go to stderr. The CLI MUST print the whole result:
+  envelope contract of spec 008, and progress and logs MUST go to stderr, on every row of FR-064 that prints an
+  envelope. FR-064 is the authority for both modes: a usage error prints nothing on stdout, with `--json` or
+  without. The CLI MUST print the whole result:
   spec 008's size bound applies to MCP results only. (Source: design plan section 7, ADR-0011, ADR-0017, owner
-  answer 008-Q3, spec 011 FR-063.)
+  answer 008-Q3, spec 011 FR-063; analyze check C5.)
 - **FR-009**: Text output MUST print each finding on one line with its severity, code, location and
   message, and its fix on the next line. The first actionable finding MUST come first. (Source: `cli.py`
   record migrate output on `main`; constitution V, the first actionable finding.)
@@ -419,12 +421,20 @@ install one whose name matches a core command.
 - **FR-027**: The doctor report MUST have one source in `contracts/`, with its models generated, and MUST
   carry the benchhand version and the elapsed time. (Source: ADR-0017; prototype `test_preflight.py:78`.)
 - **FR-028**: The FreeCAD check MUST report the version found, where it was found and the supported
-  versions. The lookup order belongs to spec 28. The check MUST NOT be required, so it never fails the report.
-  With no supported FreeCAD, including after a declined or failed download, it MUST warn with the fix `benchhand
-  setup` and say that drawings, assemblies and FEA stay unavailable. A `deprecated` version MUST warn. A
-  `removed` or unlisted version MUST fail the check with a fix that names the supported versions and the
-  managed download. A FreeCAD lookup that isn't built yet MUST report `unknown` (FR-030), apart from these.
-  (Source: ADR-0005; design plan D5 and section 8; lead decision 009-Q4; analyze C2.)
+  versions. The lookup order belongs to spec 28, and the check reports the FreeCAD that spec 28's lookup
+  selects. The check MUST NOT be required, so its own status never changes the report's (FR-022). Its cases
+  are exclusive, tried in this order:
+  1. The lookup isn't built yet: `unknown`, by FR-030.
+  2. The lookup finds no FreeCAD at any location it searches, including after a declined or failed download:
+     `warn`, with the fix `benchhand setup`, saying that drawings, assemblies and FEA stay unavailable.
+  3. It finds a `removed` version, or an unlisted one without `--allow-unsupported`: `fail`, with a fix that
+     names the supported versions and the managed download. A FreeCAD that is present but not supported is
+     this case, never case 2.
+  4. It finds an unlisted version with `--allow-unsupported`: `unknown`, by FR-029.
+  5. It finds a `deprecated` version: `warn`.
+  6. It finds a supported version: `pass`.
+
+  (Source: ADR-0005, design plan D5 and section 8; lead decision 009-Q4; analyze C2 and analyze check C2.)
 - **FR-029**: With `--allow-unsupported`, an unlisted FreeCAD MUST report `unknown`, never `pass`, and the
   report MUST say that its results are UNKNOWN. (Source: ADR-0005; design plan D5.)
 - **FR-030**: A check whose owning component isn't built or installed MUST report `unknown` with that
@@ -489,13 +499,19 @@ install one whose name matches a core command.
 - **FR-043**: `rules compile` MUST compile the rule lists of a policy provider, or benchhand's own in CI,
   each into its own bundle beside it, through the one compile operation of spec 002. It MUST report each list
   as spec 002's compile result, `RuleListCompile`, with reason `requested`, and MUST report each refusal with
-  its file, line and column. A project's own rule lists MUST need no command, because the server compiles
-  them (spec 002). (Source: ADR-0020, amended 2026-11-28; spec 002, FR-040 and FR-041; lead decision 002-M7.)
+  its file, line and column. No CLI command compiles a project's own rule lists: the host compiles them when it
+  loads the project and writes their bundles under `.benchhand/rules/` (spec 002, FR-013 and FR-040). Given a
+  root whose lists are a project's own, under `design/rules/`, `rules compile` MUST refuse with
+  `rules.compile.project_list`, write no bundle, and name the host's compile in its fix. (Source: ADR-0020,
+  amended 2026-11-28; spec 002, FR-013, FR-040 and FR-041; lead decision 002-M7; spec 002 analyze check T4/T8.)
 - **FR-044**: `rules compile` MUST run the same pinned tool at the same version as the server's compile, found
-  by spec 002's lookup. The `benchhand-celcheck` wheel that distribution (list item 42) ships carries it; until
-  that wheel exists, a trusted build from the repository. It MUST NOT run a binary from the compiled root, the
-  working directory or `PATH`, download anything, or need Go. (Source: ADR-0020, "The tool ships as a platform
-  wheel"; spec 002, FR-041 and Assumptions; analyze S5.)
+  by spec 002's lookup. The `benchhand-celcheck` wheel carries it: CI builds that wheel in Phase 3 and runs
+  `rules compile` from it in an install smoke test, and distribution (list item 42) publishes it in Phase 7.
+  Without an installed wheel, spec 002's lookup uses a repository build only when it is selected explicitly,
+  with `BENCHHAND_CELCHECK=<path>` or a dev setting, and otherwise gives `infra.celcheck.missing`. It MUST NOT
+  run a binary from the compiled root, the working directory or `PATH`, download anything, or need Go. (Source:
+  ADR-0020, "The tool ships as a platform wheel" and "Consequences"; design plan, Phase 3; spec 002's FR-041,
+  Assumptions and the lead's tool-lookup ruling; analyze S5 and analyze check C1.)
 - **FR-045**: When the pinned tool is missing or isn't the pinned version, `rules compile` MUST refuse with
   `infra.celcheck.missing` or `infra.celcheck.version` and a fix, write no bundle, and exit 2 by FR-006, as an
   infrastructure error. (Source: RULE-08; ADR-0020; lead decision 009-Q2.)
@@ -599,9 +615,11 @@ install one whose name matches a core command.
   the first version has such an option or variable. A project's file MAY select among the providers the user
   installed or authorized, and MAY override their deadlines. It MUST NOT make a provider runnable by itself: a
   manifest location that only a project's file names MUST stay unstarted until the user authorizes it in the
-  user's file, and an authorized location MUST resolve under its configured root before launch. Spec 010's
-  discovery enforces it. (Source: lead decision, 2026-11-28, from spec 011's plan; design plan sections 6 and
-  8; provider protocol, section 8; analyze S1.)
+  user's file, and an authorized location MUST resolve under its configured root before launch. This spec's
+  loader hands spec 010's discovery only the locations the user authorized, each resolved under its root, and
+  spec 010's discovery resolves each location again at launch and enforces the rule there. (Source: lead
+  decision, 2026-11-28, from spec 011's plan; design plan sections 6 and 8; provider protocol, section 8;
+  analyze S1 and analyze check S1.)
 - **FR-062**: The shape of `benchhand.toml` MUST have one source in TypeSpec under `contracts/`, with its
   models generated. It MUST compose the settings that other specs define, each in its own table:
   - the audit retention setting of spec 011 (`AuditSettings`, `retention_days`), whose default is spec
@@ -632,8 +650,10 @@ install one whose name matches a core command.
   | a refusal by the chain or the tool | the envelope | nothing more | by FR-006 |
   | a tool result | the envelope, or the text output | progress and logs | by FR-006 |
 
-  Without `--json`, stdout holds the text output of FR-009 in place of the envelope. (Source: FR-005 to
-  FR-009; analyze C5.)
+  The table holds for both modes, and FR-008 and FR-009 follow it. Without `--json`, stdout holds the text
+  output of FR-009 in place of the envelope, on the rows that print one. A usage error prints nothing on stdout
+  in either mode, and an edge failure before dispatch prints only its finding on stderr without `--json`.
+  (Source: FR-005 to FR-009; analyze C5; analyze check C5.)
 - **FR-065**: A finding, fix or doctor fact that this spec produces MUST keep its code, a safe location and an
   actionable fix, and MUST NOT copy a secret-bearing value, source text, raw subprocess output or a full host
   path. A path under the home folder MUST show it as `~`, through spec 008's `host_path`. Each doctor check
@@ -646,21 +666,32 @@ install one whose name matches a core command.
   declares smaller ones. A probe that passes either limit MUST give the check `unknown` with the finding
   `doctor.<check id>.probe_timeout` or `doctor.<check id>.probe_output`. (Source: analyze S6; CWE-400;
   CWE-426.)
-- **FR-067**: A setup plan MUST carry a digest of what the user reviewed: its steps, their destinations, the
-  branch that the main-line step records, and the pinned identity of each download. An apply MUST carry that
-  digest back, and setup MUST recompute the plan and refuse a different digest with `setup.plan_changed` and
-  the new plan, changing nothing. The rule MUST hold for `--yes` as well as for a yes at the prompt. The owning
-  services keep their own checks of paths and branches. (Source: analyze S2; CWE-367.)
+- **FR-067**: A setup plan MUST carry a digest of what the user reviewed: the project root it was planned
+  for, by its resolved path and its file-system identity, its steps, their destinations, the branch that the
+  main-line step records, and the pinned identity of each download, its source URL and SHA-256. The plan that
+  the user approves, at the prompt or in the output that a `--yes` run prints before it applies, MUST show each
+  of these except the file-system identity, with paths shown by FR-065 and control characters escaped. An
+  apply MUST carry that digest back, and setup MUST recompute the plan and refuse a different digest with
+  `setup.plan_changed` and the new plan, changing nothing. The rule MUST hold for `--yes` as well as for a yes
+  at the prompt. The owning services keep their own checks of paths and branches. (Source: analyze S2;
+  analyze check S2; CWE-367.)
 - **FR-068**: Spec 28's managed download MUST stage privately, extract only inside the staging folder, refuse
-  a path that escapes it and a link that leaves it, and publish only verified contents in one atomic step. A
-  failed download MUST clean up its staging and leave a working install as it was. It MUST hold a transfer
-  deadline and limits on the bytes fetched and extracted. Passing one MUST fail only that step, with a finding,
-  while setup runs the other steps it may (FR-035). (Source: analyze S4 and S7; CWE-22; CWE-59; CWE-400.)
+  a path that escapes it and a link that leaves it, and publish only verified contents in one atomic step into
+  a destination that it resolves again at publication, refusing a destination that has become a link. A failed
+  or interrupted download MUST clean up its staging and leave a working install as it was. It MUST hold a
+  transfer deadline of 30 minutes, at most 2 GiB fetched, and at most 8 GiB and 200,000 entries extracted.
+  These numbers are unvalidated estimates, to be measured when spec 28's download lands in Phase 4. Passing
+  one MUST fail only that step, with a finding, while setup runs the other steps it may (FR-035). (Source:
+  analyze S4 and S7; analyze check T3, S4 and S7; CWE-22, CWE-59 and CWE-400.)
 - **FR-069**: `rules compile` MUST read and write only under the root it was given, with links resolved,
-  including at the moment it writes a bundle, and MUST refuse a link that leaves the root. It MUST compile at
-  most 256 rule lists of at most 1 MiB each in one run, and spec 002's compile operation sets the time limit of
-  each compile. Passing a limit MUST give a named finding for that list or for the run, and write no bundle for
-  it. (Source: analyze S5 and S7; CWE-22; CWE-59; CWE-770.)
+  including at the moment it writes a bundle, and MUST refuse a link that leaves the root. Its walk of the root
+  MUST visit at most 10,000 directory entries, descend at most 32 levels and follow no link to a directory, and
+  it MUST compile at most 256 rule lists in one run. Passing a walk bound or the list count MUST give a named
+  finding for the run and write no bundle. Spec 002's compile operation bounds each list: its source size, its
+  compile time of 10 seconds and the tool's output (spec 002, FR-048), and passing one gives spec 002's finding
+  for that list and no bundle for it. The walk bounds and the list count are unvalidated estimates, to be
+  measured by the Phase 3 review run. (Source: analyze S5 and S7; analyze check S7; CWE-22, CWE-59 and
+  CWE-770.)
 - **FR-070**: Each call that a command makes through the chain MUST leave one audit entry when the audit log
   can be written, and spec 011's `chain.audit.not_written` finding when it can't, with the outcome unchanged.
   A command can make more than one call, as `setup` does. Help, a usage error and an edge failure before
@@ -752,9 +783,10 @@ install one whose name matches a core command.
   transition tool included, under the same rules as an MCP call. It adds no rights of its own.
 - **The flags file is a release switch.** It ships inside the package. A user of a release doesn't toggle a
   flag. Turning one on is for developers of benchhand.
-- **The celcheck wheel.** Distribution (list item 42) builds, ships and publishes the `benchhand-celcheck`
-  wheel, and runs the install smoke test of `rules compile` from it. Until then the command uses the tool
-  built from the repository (spec 002).
+- **The celcheck wheel.** This spec's Phase 3 CI builds the `benchhand-celcheck` wheel from `tools/celcheck/`
+  and runs the install smoke test of `rules compile` from it once, as the design plan's Phase 3 places it.
+  Distribution (list item 42) publishes the wheel in Phase 7 and runs the same test in the container image.
+  Without an installed wheel the command uses a repository build that is selected explicitly (spec 002).
 
 Other specs own these, and this spec depends on them:
 
@@ -782,8 +814,8 @@ Other specs own these, and this spec depends on them:
 - **Harness integration** (spec 41): what `install` writes for each host, its descriptor, and where `doctor`
   finds it.
 - **Record migration** (spec 46): the migration behind `record migrate`, and its descriptor.
-- **Distribution** (spec 42): the `benchhand-celcheck` wheel and its install smoke test, the container
-  launcher and image, publishing the wheels and building the release.
+- **Distribution** (spec 42): publishing the `benchhand-celcheck` wheel, its install smoke test in the
+  container image, the container launcher and image, and building the release.
 
 Out of scope:
 
