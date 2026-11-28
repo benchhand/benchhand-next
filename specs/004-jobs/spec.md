@@ -191,7 +191,7 @@ A sweep or a solver run records each finished pair, sample or case. After an int
 **Idempotency keys**
 
 - **FR-019**: `jobs.start` MUST accept an optional idempotency key in a field named `idempotency_key`, which binds the job's inputs: its kind and its arguments (edit-loop gain 5 item 3, IR-211, bead bhn-55v; the name matches specs 003 and 011).
-- **FR-020**: The service MUST compute a digest of those inputs and MUST store it with the key (ADR-0023 §5).
+- **FR-020**: The service MUST compute a digest of those inputs and MUST store it with the key. The digest MUST be the sha256 of the kind and the arguments in RFC 8785 (JCS) canonical JSON, computed by the digest function of spec 011 (`benchhand_core.middleware.digest`). The journal's digest and the audit's arguments digest of the same call then agree (ADR-0023 §5; ADR-0020, "The JCS digest"; spec 011 FR-049 and plan M5). The evidence service's `canonical_sha` is sorted-key JSON, a different rule, and doesn't apply here.
 - **FR-021**: A start with a key whose job runs or succeeded, and the same inputs digest, MUST return the existing job's handle and MUST NOT start a second process (ADR-0023 §7, IR-211 acceptance).
 - **FR-022**: A start with a key that exists and a different inputs digest MUST return `refused` with a reason that names the key, and at least one `next_actions` entry (edit-loop gain 5 contract, `docs/contract/envelope.md`).
 - **FR-023**: The journal MUST enforce that a key is unique, so that two concurrent starts with the same key start one job (ADR-0023 §5, UNIQUE constraint).
@@ -238,13 +238,15 @@ A sweep or a solver run records each finished pair, sample or case. After an int
   The existing tests MUST pass, ported to the journal where they read the per-job files (Constitution VIII, Current state).
 - **FR-046**: The service operations behind `jobs.start`, `jobs.status`, `jobs.result` and `jobs.cancel` MUST return everything those tools need to answer: the handle, the refusal reason and the re-run call. The tool descriptors, and the validation, policy, audit, provenance, cache and telemetry steps around each call, belong to spec 011 (`011-tool-contract-middleware`). The envelope wiring belongs to the MCP server spec. This spec specifies what each job tool does, and nothing about how a call is checked or recorded.
 - **FR-047**: `jobs.cancel` MUST exist as a tool. Its service operation MUST stop a running job (TERM to its group, the grace period, then KILL), MUST answer the job's handle with status `cancelled`, and MUST leave a job that already ended with its recorded status. It MUST be refused with a reason when another live server owns the job, and MUST give an unknown-job answer for an unknown id (owner decision, clarify 2026-11-28; built `cancel`).
+- **FR-048**: `jobs.start` MUST refuse any job kind whose work is a seal, freeze or release. The job contract MUST list those kinds. A seal, freeze or release starts only through its own tool's call, which passes spec 011's stage check and may then run as a job, as spec 010 FR-047 does. The refusal MUST be a `refused` result with a finding whose code is `jobs.kind_requires_own_tool`, whose message names the kind and the tool to call, and at least one `next_actions` entry that names that tool. The refusal MUST happen before any journal entry or process exists. The stage check itself stays spec 011's (lead decision on spec 011's plan, M4, 2026-11-28; ADR-0018; spec 011 FR-023).
+- **FR-049**: `jobs.result` MUST return a finished job's result exactly as spec 011's chain finalised it, with the provenance stamp, the audit entry and the output validation already applied. It MUST NOT run the chain again, and MUST NOT change, restamp or revalidate the result. The result file that the journal points to (FR-032) holds that finalised result (lead decision on spec 011's plan, M6, 2026-11-28; spec 011 FR-023).
 
 ### Key Entities
 
 - **Job**: A command that runs under a supervisor in a process group, with a kind, arguments, a status, progress and a result. It lives in memory and ends with the session.
 - **Journal entry**: One row of the `jobs` table for a job. It holds the start, the finish or failure, the arguments, the inputs digest, the idempotency key, the owner identity and the log path. It is disposable.
 - **Idempotency key**: A caller-chosen string, sent in the `idempotency_key` field, that binds a start to its inputs. At most one journal entry holds a key.
-- **Inputs digest**: A digest of a job's kind and arguments. It decides whether a repeated key is a replay or a conflict.
+- **Inputs digest**: The sha256 of a job's kind and arguments in RFC 8785 canonical JSON. It decides whether a repeated key is a replay or a conflict.
 - **Interrupted job**: A job whose entry started and never finished, and whose owner is gone. Its status is final.
 - **Re-run call**: The tool name and arguments that start an interrupted job again, taken from its entry.
 - **Staging folder**: A folder named by job id, in which a build assembles a version before it is sealed. It is marked complete when the build completes. The job service removes one that is not marked complete and whose job is not running. Spec 003 removes a completed one after a seal.
@@ -265,6 +267,7 @@ A sweep or a solver run records each finished pair, sample or case. After an int
 - **SC-008**: A job that resumes from checkpoints runs only the units that are missing, and a resumed run's result matches a run from scratch for the same inputs.
 - **SC-009**: A `status` call for a journaled job answers in under 200 ms with 10,000 entries in the journal.
 - **SC-010**: Every test of the job service that passes on `main` before this change passes after it, or is replaced by a test of the same behaviour against the journal.
+- **SC-011**: A `jobs.start` call for a seal, freeze or release kind is refused in 100% of runs, with the finding and the next action of FR-048, and starts no process and writes no journal entry. `jobs.result` returns a finished result byte for byte as the chain finalised it.
 
 ## Assumptions
 
