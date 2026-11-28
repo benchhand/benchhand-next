@@ -50,7 +50,10 @@ uv run benchhand doctor --json --project "$SCRATCH/project" > "$SCRATCH/doctor.j
 Expected in Phase 3:
 
 - `uv` and `config` pass;
-- the provider, Chromium and FreeCAD checks are `unknown`, each with the reason that its owner isn't installed;
+- the provider and Chromium checks, which are required, are `unknown`, each with the reason that its owner
+  isn't installed;
+- the FreeCAD and viewer checks, which are optional, are `unknown` with their reasons, and don't change the
+  report;
 - the report is `unknown`, and both commands exit 1;
 - every `unknown` check has a fix, and no fix names mise;
 - `doctor.json` holds exactly one envelope, with the report in `payload` and `elapsed_ms` set.
@@ -73,14 +76,15 @@ uv run benchhand setup --yes --project "$SCRATCH/project"
 
 Expected:
 
-- The first run has no terminal and no `--yes`. It prints the plan, names `--yes`, writes nothing and exits 1
-  with reason `setup.consent_missing`.
+- The first run has no terminal and no `--yes`. It prints the plan, makes no setup change and exits 1 with
+  reason `setup.consent_missing` and a retry that names `benchhand setup --yes`. The chain writes one audit
+  entry for each of its two calls.
 - The second run restores the managed files, records the main line when none is recorded, and reports both.
 - The third run plans no step and exits 0.
 - No run registers a host.
 
 In Phase 4, scenario 5 adds a local stand-in for the download site: a decline, a failed download and a wrong
-SHA-256 each skip only the FreeCAD steps, and `doctor` then names `benchhand setup`.
+SHA-256 each skip only the FreeCAD steps, and `doctor`'s FreeCAD check then warns and names `benchhand setup`.
 
 ### 6. Gate policy (B6)
 
@@ -108,8 +112,9 @@ uv run benchhand debug call no.such.tool '{}'
 uv run benchhand debug call env.setup '{}'
 ```
 
-Expected: the first two print the same envelope as `doctor --json`. The last two exit 2 and list the tool names,
-without any admin tool.
+Expected: the first two print the same envelope as `doctor --json`. The last two are usage errors: they exit 2
+and list the tool names on stderr, without any admin tool. A job tool prints its `pending` envelope on stderr
+and its final result on stdout.
 
 ### 9. Read-only subcommands (B9)
 
@@ -117,10 +122,16 @@ Run `uv run benchhand --help`. Expected: only the read-only commands whose tools
 each, `--help` shows the options of its tool's input contract, and `--json` prints the same envelope as
 `debug call` with the same arguments.
 
-### 10. The real record (phase gate)
+### 10. The real record (phase gates)
 
-Repeat scenarios 3, 5 (first run only), 6 (`policy get` only) and 8 on `$SCRATCH/project`, the copy of the real
-record. Record the commands and their outcomes, without record content, in `docs/phases/phase-3.md`.
+Each phase gate copies the test project's record into `$SCRATCH/project` and runs its commands there:
+
+- Phase 2: the loader on `$SCRATCH/project/benchhand.toml` and a user file in `$SCRATCH`, as in scenario 2.
+- Phase 3: scenarios 3, 5 (first run only), 6 (`policy get` only), 7 and 8.
+- Phase 4: scenario 3 with the Phase 4 sources present, `doctor --warm`, and scenario 5 with the download
+  stand-in.
+
+Record the commands and their outcomes, without record content, in the phase doc of `docs/phases/`.
 
 ## Clean up
 

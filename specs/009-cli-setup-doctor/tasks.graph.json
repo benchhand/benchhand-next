@@ -5,19 +5,19 @@
       "type": "task",
       "priority": 1,
       "title": "Contract: config/benchhand 0.1.0, the closed BenchhandConfig root",
-      "description": "B1, the first deliverable: specs 004, 010 and 011 read their settings from `benchhand.toml` (plan.md, Summary 1 and Contracts 1; research R6).\n\nAdd `contracts/config/benchhand.tsp`, namespace `Config.Benchhand`, root `BenchhandConfig`, and import it from `contracts/main.tsp`. This task lands the base object only, with no composed table, so it waits on no other spec (critique C1). Each table is its own task (T003 audit, T004 jobs, T005 providers) and lands as an additive minor version.\n\n- `BenchhandConfig` is closed: an unknown table or key fails the contract (data-model.md, Configuration file, Rules).\n- Every table is optional; a missing table or file gives each owner's defaults (data-model.md, Configuration file; FR-063).\n- Provisional at 0.1.0; add its entry to `docs/contract/versioning.md`, migration note \"none, no `benchhand.toml` exists today\".\n- Regenerate the pydantic models, TypeScript types and reference docs (`just contracts`).\n\nTests (contract kind, `tests/test_config_contract.py`): an empty object validates; an unknown top-level key is refused.\n\nFRs: FR-061, FR-062 (shape only). Review: critique C1 (base contract with no consumer dependency).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "description": "B1, the first deliverable: specs 004, 010 and 011 read their settings from `benchhand.toml` (plan.md, Summary 1 and Contracts 1; research R6).\n\nAdd `contracts/config/benchhand.tsp`, namespace `Config.Benchhand`, root `BenchhandConfig`, and import it from `contracts/main.tsp`. This task lands the base object only, with no composed table, so it waits on no other spec (critique C1). Each table is its own task (bhn-x2a0 audit, bhn-nxyx jobs, bhn-ikuf providers) and lands as an additive minor version.\n\n- `BenchhandConfig` is closed: an unknown table or key fails the contract (data-model.md, Configuration file, Rules).\n- Every table is optional; a missing table or file gives each owner's defaults (data-model.md, Configuration file; FR-063).\n- Provisional at 0.1.0; add its entry to `docs/contract/versioning.md`, migration note \"none, no `benchhand.toml` exists today\".\n- Regenerate the pydantic models, TypeScript types and reference docs (`just contracts`).\n\nTests (contract kind, `tests/test_config_contract.py`): an empty object validates; an unknown top-level key is refused.\n\nFRs: FR-061, FR-062 (shape only). Review: critique C1 (base contract with no consumer dependency).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
       "acceptance_criteria": "`just contracts` compiles `contracts/config/benchhand.tsp` and `just contracts-drift` is clean; `tests/test_config_contract.py` passes, with an empty object accepted and an unknown key refused; `docs/contract/versioning.md` lists `config/benchhand` at 0.1.0 provisional.",
       "parent_id": "bhn-mol-rk7c",
       "spec_id": "009-cli-setup-doctor",
       "labels": [
-        "spec-009",
         "b1",
         "contract",
-        "first-deliverable"
+        "first-deliverable",
+        "spec-009"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "2",
+        "execution_agent_type": "worker",
         "execution_reasoning_effort": "high"
       }
     },
@@ -26,20 +26,18 @@
       "type": "task",
       "priority": 1,
       "title": "Loader: benchhand_core.config reads, validates per source, merges and locates lines",
-      "description": "B1 (plan.md, Code layout; research R6). Add `packages/benchhand-core/src/benchhand_core/config/` (`__init__.py` with `load_config` and `ConfigPaths`, `load.py`). Spec 011's audit step (bhn-mjd7) waits on this task.\n\n- `ConfigPaths` holds the project file `<project>/benchhand.toml` and the user file `benchhand.toml` in the platform user configuration directory. The edge (T009) computes them with `platformdirs.user_config_path(\"benchhand\")`; core takes paths, never reads the environment. Add `platformdirs` as a direct dependency of `benchhand` and pass `tests/test_package_licences.py`.\n- Read each present file with `tomllib`. **Validate each source on its own as a partial config before merging** (critique C9), so a malformed user value masked by a valid project value is still a finding. Then merge the project file over the user file per key within a table (FR-061) and take defaults from the generated models.\n- A finding for each failure (FR-063): the file, the line (a parse error's line from the `tomllib` message `(at line N, column M)`; a contract violation's line from a locator that maps the JSON pointer to its key or table header) and a code. Per security S3 the finding names the key and the expected type, and does not copy the offending value or source text.\n- A missing file adds nothing. No setting has an option or environment variable here (research R6).\n- Never raises on bad input; returns the config and the findings.\n\nTests (unit, `packages/benchhand-core/tests/config/test_config_load.py`): no files gives all defaults; project overrides user per key; a masked invalid user value still gives its finding; a TOML syntax error gives file and line; an unknown key gives the line of that key; a seeded secret-like value in a bad key never appears in a finding.\n\nFRs: FR-061, FR-063. Review: critique C9; security S3 (loader part).\n\nneeds-analyze: security S3 asks FR-063 to drop the offending value from config findings; the task follows the reviewer's fix (key and expected type, no value).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "description": "B1 (plan.md, Code layout; research R6). Add `packages/benchhand-core/src/benchhand_core/config/` (`__init__.py` with `load_config` and `ConfigPaths`, `load.py`). Spec 011's audit step (bhn-mjd7) waits on this task.\n\n- `ConfigPaths` holds the project file `<project>/benchhand.toml` and the user file `benchhand.toml` in the platform user configuration directory. The edge (bhn-5z9q) computes them with `platformdirs.user_config_path(\"benchhand\")`; core takes paths, never reads the environment. Add `platformdirs` as a direct dependency of `benchhand` and pass `tests/test_package_licences.py`.\n- Read each present file with `tomllib`. **Validate each source on its own as a partial config before merging** (critique C9), so a malformed user value masked by a valid project value is still a finding. Then merge the project file over the user file per key within a table (FR-061) and take defaults from the generated models.\n- A finding for each failure (FR-063): the file, the line (a parse error's line from the `tomllib` message `(at line N, column M)`; a contract violation's line from a locator that maps the JSON pointer to its key or table header) and a code. Per security S3 the finding names the key and the expected type, and does not copy the offending value or source text.\n- A missing file adds nothing. No setting has an option or environment variable here (research R6).\n- Never raises on bad input; returns the config and the findings.\n\nTests (unit, `packages/benchhand-core/tests/config/test_config_load.py`): no files gives all defaults; project overrides user per key; a masked invalid user value still gives its finding; a TOML syntax error gives file and line; an unknown key gives the line of that key; a seeded secret-like value in a bad key never appears in a finding.\n\nFRs: FR-061, FR-063. Review: critique C9; security S3 (loader part).\n\nneeds-analyze: security S3 asks FR-063 to drop the offending value from config findings; the task follows the reviewer's fix (key and expected type, no value).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
       "acceptance_criteria": "`packages/benchhand-core/tests/config/test_config_load.py` passes, covering defaults with no files, per-key project-over-user merge, a masked invalid user value reported, a parse error with file and line, an unknown key with its line, and a seeded secret absent from every finding; `platformdirs` is a direct dependency and `tests/test_package_licences.py` passes; `just typecheck` reports no errors.",
       "parent_id": "bhn-mol-rk7c",
       "spec_id": "009-cli-setup-doctor",
       "labels": [
-        "spec-009",
         "b1",
-        "needs-analyze"
+        "spec-009"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "2",
-        "execution_reasoning_effort": "high",
-        "needs_analyze": "security S3 asks FR-063 to drop the offending value from config findings; the task follows the reviewer's fix (key and expected type, no value)."
+        "execution_agent_type": "worker",
+        "execution_reasoning_effort": "high"
       }
     },
     {
@@ -47,19 +45,19 @@
       "type": "task",
       "priority": 1,
       "title": "Config table: audit (Tool.Audit.AuditSettings) in benchhand.toml",
-      "description": "B1 table task (plan.md, Contracts 1; data-model.md, Configuration file, table `audit`; critique C1). Compose spec 011's `Tool.Audit.AuditSettings` as the optional `audit` table of `BenchhandConfig`, a minor version of `config/benchhand`. The default stays spec 011's (`AuditSettings.retention_days`, default 30). Copy no field.\n\nWaits on spec 011's `tool/audit` contract (bhn-x2u2) through a related link only. Spec 011's audit step (bhn-mjd7) reads the value through the loader (T002).\n\nTests: `tests/test_config_contract.py` accepts `[audit] retention_days = 7` and refuses an unknown key inside `[audit]`; `test_config_load.py` returns 30 with no table.\n\nFRs: FR-062 (audit). Ledger: 011 FR-047.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "description": "B1 table task (plan.md, Contracts 1; data-model.md, Configuration file, table `audit`; critique C1). Compose spec 011's `Tool.Audit.AuditSettings` as the optional `audit` table of `BenchhandConfig`, a minor version of `config/benchhand`. The default stays spec 011's (`AuditSettings.retention_days`, default 30). Copy no field.\n\nWaits on spec 011's `tool/audit` contract (bhn-x2u2) through a related link only. Spec 011's audit step (bhn-mjd7) reads the value through the loader (bhn-un52).\n\nTests: `tests/test_config_contract.py` accepts `[audit] retention_days = 7` and refuses an unknown key inside `[audit]`; `test_config_load.py` returns 30 with no table.\n\nFRs: FR-062 (audit). Ledger: 011 FR-047.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
       "acceptance_criteria": "`BenchhandConfig.audit` references `Tool.Audit.AuditSettings` with no copied field; `just contracts-drift` is clean; `config/benchhand` gets a minor version entry in `docs/contract/versioning.md`; the contract and loader tests for the audit table pass.",
       "parent_id": "bhn-mol-rk7c",
       "spec_id": "009-cli-setup-doctor",
       "labels": [
-        "spec-009",
         "b1",
-        "contract"
+        "contract",
+        "spec-009"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "2",
-        "external_dependency": "spec 011 (bhn-pbxi) B3 bhn-x2u2: tool/audit AuditSettings (011 FR-047)"
+        "external_dependency": "spec 011 (bhn-pbxi) B3 bhn-x2u2: tool/audit AuditSettings (011 FR-047)",
+        "execution_agent_type": "worker"
       }
     },
     {
@@ -72,14 +70,14 @@
       "parent_id": "bhn-mol-rk7c",
       "spec_id": "009-cli-setup-doctor",
       "labels": [
-        "spec-009",
         "b1",
-        "contract"
+        "contract",
+        "spec-009"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "2",
-        "external_dependency": "spec 004 (bhn-xh0h) B1 bhn-vtvb: jobs/job 2.0.0 JobSettings (004 FR-009)"
+        "external_dependency": "spec 004 (bhn-xh0h) B1 bhn-vtvb: jobs/job 2.0.0 JobSettings (004 FR-009)",
+        "execution_agent_type": "worker"
       }
     },
     {
@@ -88,21 +86,19 @@
       "priority": 2,
       "title": "Config table: providers (Provider.Settings.ProviderSettings), with the project authority rule",
       "description": "B1 table task, Phase 3 when spec 010's model merges (plan.md, Contracts 1 and M5; data-model.md, table `providers`; critique C1 keeps this agreed Phase 3 insertion). Compose spec 010's `Provider.Settings.ProviderSettings` (`contracts/provider/settings.tsp`, 010 B2) as the optional `providers` table, a minor version.\n\nSecurity S1: a project's `benchhand.toml` may **select among** providers the user has installed or authorized, and may override deadlines, but may not **register** an executable manifest location by itself. A manifest location that only the project file names stays unstarted until the user authorizes it in the user file. Authorized paths are resolved under their configured roots before launch. Spec 010's discovery reads the result; this task adds no provider-protocol trust step.\n\nTests: the contract accepts the provider list and deadline overrides; a project file that adds a manifest path the user file doesn't authorize yields a finding and the provider is not offered to discovery; the same path in the user file is offered.\n\nFRs: FR-061, FR-062 (providers). Review: security S1, checklist security CHK002. Ledger: 009-M5.\n\nneeds-analyze: security S1: FR-061/FR-062 need the project-selects, user-authorizes rule for executable manifest locations; written against the reviewer's fix.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`BenchhandConfig.providers` references spec 010's `ProviderSettings` with no copied field and `just contracts-drift` is clean; a test shows a project-only manifest location is refused with a finding and never handed to discovery, while the same location in the user file is; the loader tests for the table pass.",
+      "acceptance_criteria": "`BenchhandConfig.providers` references spec 010's `ProviderSettings` with no copied field and `just contracts-drift` is clean; `packages/benchhand-core/tests/config/test_config_providers.py` passes: `test_project_only_manifest_location_not_handed_to_discovery` (refused with a finding, never handed to discovery), `test_user_authorized_location_handed_over`, and `test_authorized_location_outside_root_refused` (a location that resolves outside its configured root through `..` or a link is refused before launch); spec 010's discovery test in bhn-j2yg passes for the launch-side check (FR-061, S1).",
       "parent_id": "bhn-mol-rk7c",
       "spec_id": "009-cli-setup-doctor",
       "labels": [
-        "spec-009",
         "b1",
         "contract",
         "security",
-        "needs-analyze"
+        "spec-009"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "3",
-        "external_dependency": "spec 010 (bhn-cy83) B2: Provider.Settings.ProviderSettings (010 FR-044, ledger 009-M5)",
-        "needs_analyze": "security S1: FR-061/FR-062 need the project-selects, user-authorizes rule for executable manifest locations; written against the reviewer's fix."
+        "external_dependency": "spec 010 (bhn-cy83) bhn-rd74: provider/settings ProviderSettings (010 FR-044, ledger 009-M5); bhn-j2yg: discovery, which enforces FR-061's authority rule at launch",
+        "execution_agent_type": "worker"
       }
     },
     {
@@ -115,12 +111,12 @@
       "parent_id": "bhn-mol-rk7c",
       "spec_id": "009-cli-setup-doctor",
       "labels": [
-        "spec-009",
-        "b2"
+        "b2",
+        "spec-009"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
-        "phase": "3"
+        "phase": "3",
+        "execution_agent_type": "worker"
       }
     },
     {
@@ -128,19 +124,19 @@
       "type": "task",
       "priority": 2,
       "title": "Edge: flags, configuration, project resolution, registry and CallContext built once",
-      "description": "B2 (plan.md, Code layout `cli/edge.py`; data-model.md, Runtime entities `Edge`; research R6, R14). `Edge` is built once in `main()` before any command runs.\n\n- Flags decided once per run from the shipped flags file through the OpenFeature provider, and passed on; core evaluates none (FR-013 to FR-016, existing `flags.py`).\n- Configuration: compute `ConfigPaths`, call `load_config` (T002). A config finding is reported by `doctor` (FR-063); other commands proceed on defaults for the broken source and print the finding on stderr.\n- Project: `--project DIR`, else the working directory; a project command outside a project refuses with a fix that names `--project` (FR-011). The record folder is `hw/` until bhn-aef.\n- Registry and chain: spec 011's runtime registry with bodies bound, and `Chain.call` with a `CallContext` whose surface is `cli`, whose named roots `user-config`, `package` and `provider` hold their folders, and whose project is the resolved root or none (critique C7; 011 FR-065).\n- Provenance handoff (critique C7): the configuration sources actually read are handed to the chain so a body that uses them reports them under the `user-config` root or the project; test a project call and a no-project call.\n\nTests (CLI kind, `packages/benchhand/tests/test_cli_project.py`): `--project` resolution, the refusal outside a project with its fix, flags decided once (a counting provider sees one evaluation per flag), and a no-project and a project call each give a stamp whose inputs name the config file under the right root.\n\nFRs: FR-011, FR-013 to FR-016, FR-058 (edge part), FR-061. Review: critique C7.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "description": "B2 (plan.md, Code layout `cli/edge.py`; data-model.md, Runtime entities `Edge`; research R6, R14). `Edge` is built once in `main()` before any command runs.\n\n- Flags decided once per run from the shipped flags file through the OpenFeature provider, and passed on; core evaluates none (FR-013 to FR-016, existing `flags.py`).\n- Configuration: compute `ConfigPaths`, call `load_config` (bhn-un52). A config finding is reported by `doctor` (FR-063); other commands proceed on defaults for the broken source and print the finding on stderr.\n- Project: `--project DIR`, else the working directory; a project command outside a project refuses with a fix that names `--project` (FR-011). The record folder is `hw/` until bhn-aef.\n- Registry and chain: spec 011's runtime registry with bodies bound, and `Chain.call` with a `CallContext` whose surface is `cli`, whose named roots `user-config`, `package` and `provider` hold their folders, and whose project is the resolved root or none (critique C7; 011 FR-065).\n- Provenance handoff (critique C7): the configuration sources actually read are handed to the chain so a body that uses them reports them under the `user-config` root or the project; test a project call and a no-project call.\n\nTests (CLI kind, `packages/benchhand/tests/test_cli_project.py`): `--project` resolution, the refusal outside a project with its fix, flags decided once (a counting provider sees one evaluation per flag), and a no-project and a project call each give a stamp whose inputs name the config file under the right root.\n\nFRs: FR-011, FR-013 to FR-016, FR-058 (edge part), FR-061. Review: critique C7.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
       "acceptance_criteria": "`packages/benchhand/tests/test_cli_project.py` passes: outside a project a project command exits 1 with a fix naming `--project`; flags are evaluated once per run; a project call and a no-project call through `Chain.call` each carry the read config file in the stamp under the project or `user-config` root; no `benchhand_core` module evaluates a flag (grep test).",
       "parent_id": "bhn-mol-rk7c",
       "spec_id": "009-cli-setup-doctor",
       "labels": [
-        "spec-009",
-        "b2"
+        "b2",
+        "spec-009"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "3",
-        "execution_reasoning_effort": "high",
-        "external_dependency": "spec 011 (bhn-pbxi) B2 bhn-wksz (Chain.call, CallContext named roots, FR-065) and bhn-hrzx (runtime registry per surface, ledger 009-M7)"
+        "external_dependency": "spec 011 (bhn-pbxi) B2 bhn-wksz (Chain.call, CallContext named roots, FR-065) and bhn-hrzx (runtime registry per surface, ledger 009-M7)",
+        "execution_agent_type": "worker",
+        "execution_reasoning_effort": "high"
       }
     },
     {
@@ -153,13 +149,13 @@
       "parent_id": "bhn-mol-rk7c",
       "spec_id": "009-cli-setup-doctor",
       "labels": [
-        "spec-009",
-        "b2"
+        "b2",
+        "spec-009"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "3",
-        "external_dependency": "spec 24 (bhn-3ca0): the server entry point and in-process tool binding (ledger 009-M13)"
+        "external_dependency": "spec 24 (bhn-3ca0): the server entry point and in-process tool binding (ledger 009-M13)",
+        "execution_agent_type": "worker"
       }
     },
     {
@@ -172,17 +168,15 @@
       "parent_id": "bhn-mol-rk7c",
       "spec_id": "009-cli-setup-doctor",
       "labels": [
-        "spec-009",
         "b3",
         "contract",
-        "needs-analyze"
+        "spec-009"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "3",
-        "execution_reasoning_effort": "high",
         "external_dependency": "spec 011 (bhn-pbxi) B1 bhn-py0d: tool/descriptor contract and descriptor check; spec 008 (bhn-rfso) B1 bhn-ivuq: finding shape",
-        "needs_analyze": "critique C2: FR-022 and data-model's fold need the participation rules for required warnings, optional unknowns and all-skipped sets, and FreeCAD's warn (ledger 009-Q4)."
+        "execution_agent_type": "worker",
+        "execution_reasoning_effort": "high"
       }
     },
     {
@@ -195,18 +189,16 @@
       "parent_id": "bhn-mol-rk7c",
       "spec_id": "009-cli-setup-doctor",
       "labels": [
-        "spec-009",
         "b3",
         "contract",
         "security",
-        "needs-analyze"
+        "spec-009"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "3",
-        "execution_reasoning_effort": "high",
         "external_dependency": "spec 011 (bhn-pbxi) B1 bhn-py0d: tool/descriptor contract",
-        "needs_analyze": "security S2: FR-032/FR-033 and data-model need the plan digest bound to consent; written against the reviewer's fix."
+        "execution_agent_type": "worker",
+        "execution_reasoning_effort": "high"
       }
     },
     {
@@ -215,21 +207,19 @@
       "priority": 2,
       "title": "Contract: rules/compile 0.1.0 with rulesCompileTool, reusing spec 002's compile report",
       "description": "B3 (plan.md, Contracts 4; data-model.md, Rules compile). Add `contracts/rules/compile.tsp`, namespace `Rules.Compile`:\n\n- `RulesCompileInput` with `RulesCompileInput.root`, carrying `rulesCompileTool` and `x-tool-payload` `RulesCompilePayload`.\n- `RulesCompilePayload.bundles`: per ledger 002-M7 and critique C9, each item is spec 002's `Cel.Bundle.RuleListCompile` with reason `requested`, not a new `{list, bundle, sha256}` row; one bundle per list, sorted by list.\n- `rulesCompileTool`: access `admin`, class `none`, sync, phase 3, open_world false, description verbatim from plan.md.\n- Examples; provisional 0.1.0; versioning entry.\n\nTests (`tests/test_env_contracts.py`): the example validates; the payload item references spec 002's model (no copied field); `rulesCompileTool` passes spec 011's descriptor check and is absent from the `mcp` and `debug` surfaces.\n\nFRs: FR-043, FR-054 to FR-057. Review: critique C9 (compile part). Ledger: 002-M7.\n\nneeds-analyze: ledger 002-M7: FR-056 and US6 say 'bundle entries'; analyze rewords them to one compile report per list.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`contracts/rules/compile.tsp` compiles and `just contracts-drift` is clean; `RulesCompilePayload.bundles` items reference `Cel.Bundle.RuleListCompile` with no copied field; `rulesCompileTool` passes spec 011's descriptor check and is offered on the `cli` surface only.",
+      "acceptance_criteria": "`contracts/rules/compile.tsp` compiles and `just contracts-drift` is clean; `tests/test_env_contracts.py::test_rules_compile_payload_references_rule_list_compile` shows `RulesCompilePayload.bundles` items reference `Cel.Bundle.RuleListCompile` with no copied field; `rulesCompileTool` passes spec 011's descriptor check and is offered on the `cli` surface only.",
       "parent_id": "bhn-mol-rk7c",
       "spec_id": "009-cli-setup-doctor",
       "labels": [
-        "spec-009",
         "b3",
         "contract",
-        "needs-analyze"
+        "spec-009"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "3",
-        "execution_reasoning_effort": "high",
-        "external_dependency": "spec 002 (bhn-r94l): Cel.Bundle.RuleListCompile and the compile operation (002 FR-040, FR-041; ledger 002-M7, 009-M9); spec 011 (bhn-pbxi) bhn-py0d",
-        "needs_analyze": "ledger 002-M7: FR-056 and US6 say 'bundle entries'; analyze rewords them to one compile report per list."
+        "external_dependency": "spec 002 (bhn-r94l) bhn-c9p: Cel.Bundle contracts with RuleListCompile (002 FR-040; ledger 002-M7); spec 011 (bhn-pbxi) B1 bhn-py0d: descriptor contract",
+        "execution_agent_type": "worker",
+        "execution_reasoning_effort": "high"
       }
     },
     {
@@ -237,19 +227,19 @@
       "type": "task",
       "priority": 2,
       "title": "Swap: one finding per doctor check through spec 008's subject and host_path finding",
-      "description": "Stub swap for B3/B4 (plan.md, B3 row: until M1 lands a machine finding can't validate, so checks stay in the payload). Producer: spec 008 B1, bhn-ivuq (`common/finding` 1.1.0: `subject` with neither `path` nor `argument`, optional `host_path` shown with `~`, optional `column`; ledger 009-M1).\n\nSwap: `env.doctor` adds one finding per check that isn't `pass` or `skip`: code `doctor.<check id>.<status>`, severity `error` for a failed required check and `warning` otherwise, `action` the check's fix, `subject` the check id, `host_path` for a file outside the project (the user's `benchhand.toml`). Spec 008's builder orders them. Config findings (T002) carry `host_path` and `column` the same way.\n\nVerified by: a test that the envelope of a failing doctor run validates against the published envelope schema with these findings, ordered with the first actionable one first, and that a user-config finding shows `~` instead of the home folder.\n\nFRs: FR-009, FR-021, FR-063. Ledger: 009-M1.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "description": "Stub swap for B3/B4 (plan.md, B3 row: until M1 lands a machine finding can't validate, so checks stay in the payload). Producer: spec 008 B1, bhn-ivuq (`common/finding` 1.1.0: `subject` with neither `path` nor `argument`, optional `host_path` shown with `~`, optional `column`; ledger 009-M1).\n\nSwap: `env.doctor` adds one finding per check that isn't `pass` or `skip`: code `doctor.<check id>.<status>`, severity `error` for a failed required check and `warning` otherwise, `action` the check's fix, `subject` the check id, `host_path` for a file outside the project (the user's `benchhand.toml`). Spec 008's builder orders them. Config findings (bhn-un52) carry `host_path` and `column` the same way.\n\nVerified by: a test that the envelope of a failing doctor run validates against the published envelope schema with these findings, ordered with the first actionable one first, and that a user-config finding shows `~` instead of the home folder.\n\nFRs: FR-009, FR-021, FR-063. Ledger: 009-M1.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
       "acceptance_criteria": "The doctor envelope carries one finding per non-pass, non-skip check with code `doctor.<id>.<status>`, the documented severity and the fix as `action`, and validates against the published envelope schema; a finding about the user's `benchhand.toml` has `host_path` starting with `~`; no doctor result is left payload-only.",
       "parent_id": "bhn-mol-rk7c",
       "spec_id": "009-cli-setup-doctor",
       "labels": [
-        "spec-009",
         "b4",
+        "spec-009",
         "stub"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "3",
-        "external_dependency": "spec 008 (bhn-rfso) B1 bhn-ivuq: Finding subject without path or argument, host_path, column (ledger 009-M1)"
+        "external_dependency": "spec 008 (bhn-rfso) B1 bhn-ivuq: Finding subject without path or argument, host_path, column (ledger 009-M1)",
+        "execution_agent_type": "worker"
       }
     },
     {
@@ -258,18 +248,16 @@
       "priority": 2,
       "title": "DoctorService: check sources, the fold, timing and source isolation",
       "description": "B4 (plan.md, What each block holds; research R7; data-model.md, Runtime entities `CheckSource`). Add `packages/benchhand-core/src/benchhand_core/env/doctor.py` and the `CheckSource` protocol in `env/checks.py`.\n\n- The service runs a fixed, ordered list of sources; each returns `DoctorCheck` results (data-model.md, `DoctorCheck.*`). An exception inside a source becomes that source's check with status `unknown` and the reason, never a crash (FR-030).\n- The fold as resolved by analyze (critique C2), into `DoctorReport.status`; `DoctorReport.elapsed_ms` and `DoctorReport.benchhand_version` are set (FR-027).\n- The service takes values, reads no environment variable and evaluates no flag.\n\nTests (unit, `packages/benchhand-core/tests/env/test_doctor.py`): ports `reference/skills/cad-flow/tests/test_preflight.py:70` (a required failure fails the report) and `:78` (elapsed time present); a raising source gives `unknown` with the reason; explicit fold cases: required fail, required unknown, required warn, optional unknown, required skip, all skipped.\n\nFRs: FR-020, FR-022, FR-027, FR-030. Review: critique C2 (fold tests), checklist cli-operations CHK002.\n\nneeds-analyze: critique C2: the fold's participation rules come from analyze's FR-022 rewording.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`packages/benchhand-core/tests/env/test_doctor.py` passes with the ported `test_preflight.py:70` and `:78` cases, a raising source reported as `unknown` with its reason, and one fold case each for required fail, required unknown, required warn, optional unknown, required skip and all skipped; no `unknown` participating check folds to `pass`.",
+      "acceptance_criteria": "`packages/benchhand-core/tests/env/test_doctor.py` passes with the ported `test_preflight.py:70` and `:78` cases, a raising source reported as `unknown` with its reason, and `test_fold` parametrised with FR-022's verdicts: a required fail gives `fail`; a required unknown gives `unknown`; a required warn with the rest passing gives `pass`; an optional unknown or an optional fail with every required check passing gives `pass`; one required skip with the rest passing gives `pass`; every required check skipped gives `unknown`; the report states that its status covers the required checks.",
       "parent_id": "bhn-mol-rk7c",
       "spec_id": "009-cli-setup-doctor",
       "labels": [
-        "spec-009",
         "b4",
-        "needs-analyze"
+        "spec-009"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "3",
-        "needs_analyze": "critique C2: the fold's participation rules come from analyze's FR-022 rewording."
+        "execution_agent_type": "worker"
       }
     },
     {
@@ -277,21 +265,19 @@
       "type": "task",
       "priority": 2,
       "title": "Doctor check sources for Phase 3: uv, config, FEA gate and the unknown placeholders, with a probe budget",
-      "description": "B4 (research R7 table; plan.md, B4). Add the sources in `packages/benchhand-core/src/benchhand_core/env/checks.py`:\n\n- `uv` (required): passive lookup, then `uv --version` as the one known local probe.\n- `config` (required): T002's findings; a broken file is a failed check carrying its finding (FR-063).\n- `fea.solver`: reads `flow.profile.fea.enabled` from the project's `product.yaml` through the record service; `skip` with FEA off or no project; `unknown` with FEA on until the solver provider lands (T037); a malformed profile is a failed check with the validation finding (FR-025).\n- Placeholders returning `unknown` with the reason \"owner not installed\" and a fix: `provider.manifest.<name>` and `provider.environment.<name>` (spec 010, swap T033), `chromium` (render provider, swap T034), `freecad` (spec 28, swap T035; **not required**, ledger 009-Q4, so it warns rather than fails the report), `viewer.threejs` (viewer, spec 39, Phase 5; not required). `host.<harness>` has no source until spec 41 adds it (Phase 6). The viewer and host swaps are those specs' work.\n- Security S6 probe budget: each source declares passive inspection or one named local probe; a probe has a time limit and an output cap, imports no provider code into core, and a timeout gives a named finding (`doctor.<id>.probe_timeout`) with status `unknown`.\n- Fixes name `benchhand setup`, a `uv` command or a manual step, never mise (FR-010, FR-031).\n\nTests (`test_doctor.py`): each source's statuses; the FEA gate off, on, and malformed (IR-164, profile part); a probe that hangs times out with the named finding; a scan of every fix text the sources can produce finds no `mise` and names `benchhand setup` for each missing prerequisite (SC-001).\n\nFRs: FR-010, FR-019, FR-021, FR-025, FR-030, FR-031, FR-063. Review: critique C2 (FreeCAD warns), security S6, checklist security CHK008.\n\nneeds-analyze: security S6: FR-019/FR-023/FR-025 need the passive-or-known-probe rule and its limits; critique C2: FR-028 and the check table take ledger 009-Q4 (FreeCAD not required).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`test_doctor.py` passes for the uv, config and fea.solver sources (FEA off is `skip`, malformed profile is `fail` with its finding) and for each placeholder reporting `unknown` with reason and fix; `freecad` is `required: false`; a hung probe ends within its limit with `doctor.<id>.probe_timeout`; the fix-text scan finds 0 mentions of mise.",
+      "description": "B4 (research R7 table; plan.md, B4). Add the sources in `packages/benchhand-core/src/benchhand_core/env/checks.py`:\n\n- `uv` (required): passive lookup, then `uv --version` as the one known local probe.\n- `config` (required): bhn-un52's findings; a broken file is a failed check carrying its finding (FR-063).\n- `fea.solver`: reads `flow.profile.fea.enabled` from the project's `product.yaml` through the record service; `skip` with FEA off or no project; `unknown` with FEA on until the solver provider lands (bhn-he29); a malformed profile is a failed check with the validation finding (FR-025).\n- Placeholders returning `unknown` with the reason \"owner not installed\" and a fix: `provider.manifest.<name>` and `provider.environment.<name>` (spec 010, swap bhn-grp9), `chromium` (render provider, swap bhn-f2gy), `freecad` (spec 28, swap bhn-mfw8; **not required**, ledger 009-Q4, so it warns rather than fails the report), `viewer.threejs` (viewer, spec 39, Phase 5; not required). `host.<harness>` has no source until spec 41 adds it (Phase 6). The viewer and host swaps are those specs' work.\n- Security S6 probe budget: each source declares passive inspection or one named local probe; a probe has a time limit and an output cap, imports no provider code into core, and a timeout gives a named finding (`doctor.<id>.probe_timeout`) with status `unknown`.\n- Fixes name `benchhand setup`, a `uv` command or a manual step, never mise (FR-010, FR-031).\n\nTests (`test_doctor.py`): each source's statuses; the FEA gate off, on, and malformed (IR-164, profile part); a probe that hangs times out with the named finding; a scan of every fix text the sources can produce finds no `mise` and names `benchhand setup` for each missing prerequisite (SC-001).\n\nFRs: FR-010, FR-019, FR-021, FR-025, FR-030, FR-031, FR-063. Review: critique C2 (FreeCAD warns), security S6, checklist security CHK008.\n\nneeds-analyze: security S6: FR-019/FR-023/FR-025 need the passive-or-known-probe rule and its limits; critique C2: FR-028 and the check table take ledger 009-Q4 (FreeCAD not required).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`packages/benchhand-core/tests/env/test_doctor.py` passes for the uv, config and fea.solver sources (FEA off is `skip`, a malformed profile is `fail` with its finding) and for each placeholder reporting `unknown` with reason and fix; `freecad` is `required: false`; `test_probe_allowlist` shows each check is passive or runs its one named probe, with no network and no provider import; `test_probe_timeout` (a hung probe ends within 5 s with `doctor.<id>.probe_timeout`); `test_probe_output_cap` (output over 64 KiB gives `doctor.<id>.probe_output`); `test_doctor_secret_absent` finds a seeded secret from a malformed config in no fact or fix; the fix-text scan finds 0 mentions of mise. The viewer-cache and host-registration checks stay placeholders here; specs 39 and 41 own their swaps.",
       "parent_id": "bhn-mol-rk7c",
       "spec_id": "009-cli-setup-doctor",
       "labels": [
-        "spec-009",
         "b4",
         "security",
-        "needs-analyze"
+        "spec-009"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "3",
-        "external_dependency": "spec 005 (bhn-h1c3) B9 bhn-lmoa: the profile's fea block and its check (IR-164); later swaps: viewer spec 39 (bhn-u6x1), host check spec 41 (bhn-udyv)",
-        "needs_analyze": "security S6: FR-019/FR-023/FR-025 need the passive-or-known-probe rule and its limits; critique C2: FR-028 and the check table take ledger 009-Q4 (FreeCAD not required)."
+        "external_dependency": "spec 005 (bhn-h1c3) B9 bhn-lmoa: the profile's fea block and its check (IR-164); producer-owned later swaps: the viewer-cache check under spec 39 (bhn-u6x1) and the host-registration and startup-timeout check under spec 41 (bhn-udyv, Phase 6)",
+        "execution_agent_type": "worker"
       }
     },
     {
@@ -299,18 +285,19 @@
       "type": "task",
       "priority": 2,
       "title": "env.doctor body, and `doctor` / `doctor --json` over one service",
-      "description": "B4 (plan.md, B4; data-model.md, Doctor, The envelope; research R7). Add the `env.doctor` body in `packages/benchhand-core/src/benchhand_core/env/tools.py`, bound to `envDoctorTool`, and `packages/benchhand/src/benchhand/cli/doctor.py`.\n\n- The body runs `DoctorService`, returns status `ok`, verdict from `DoctorReport.status`, payload the report. Until spec 008's machine finding lands, checks stay in the payload only (swap T014).\n- Reports its inputs to `ToolReport` (FR-058; critique C7): `benchhand.toml` under `user-config` or the project, the provider manifests, the supported FreeCAD list, host configurations, and `product.yaml` for the FEA gate.\n- `doctor` calls it through `Chain.call` (surface `cli`), prints the check table then the findings by the output rules (bhn-x2rw), and exits by the mapping (bhn-je3). `doctor --json` prints the one envelope.\n- `--allow-unsupported` passes `DoctorInput.allow_unsupported`.\n- Spec 24 registers the MCP tool; this task does not.\n\nTests: `packages/benchhand/tests/test_cli_doctor.py` ports `test_preflight.py:83` (a required failure keeps its fix in JSON and text) and `:429` (exit code and JSON); `packages/benchhand/tests/api/test_doctor_surfaces.py` calls `env.doctor` through `Chain.call` on the `mcp` surface and compares checks, statuses and fixes with `doctor --json` (SC-002); the stamp lists the inputs above.\n\nFRs: FR-021, FR-026, FR-031, FR-054, FR-058, FR-059. SC-001, SC-002.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`test_cli_doctor.py` passes with the ported `test_preflight.py:83` and `:429` cases; `api/test_doctor_surfaces.py` shows `doctor --json` and `env.doctor` through `Chain.call` give equal checks, statuses and fixes; the stamp's inputs list `benchhand.toml` under its root and `product.yaml` in a project; `doctor` exits 1 while any required check is `unknown`.",
+      "description": "B4 (plan.md, B4; data-model.md, Doctor, The envelope; research R7). Add the `env.doctor` body in `packages/benchhand-core/src/benchhand_core/env/tools.py`, bound to `envDoctorTool`, and `packages/benchhand/src/benchhand/cli/doctor.py`.\n\n- The body runs `DoctorService`, returns status `ok`, verdict from `DoctorReport.status`, payload the report. Until spec 008's machine finding lands, checks stay in the payload only (swap bhn-xl9n).\n- Reports its inputs to `ToolReport` (FR-058; critique C7): `benchhand.toml` under `user-config` or the project, the provider manifests, the supported FreeCAD list, host configurations, and `product.yaml` for the FEA gate.\n- `doctor` calls it through `Chain.call` (surface `cli`), prints the check table then the findings by the output rules (bhn-x2rw), and exits by the mapping (bhn-je3). `doctor --json` prints the one envelope.\n- `--allow-unsupported` passes `DoctorInput.allow_unsupported`.\n- Spec 24 registers the MCP tool; this task does not.\n\nTests: `packages/benchhand/tests/test_cli_doctor.py` ports `test_preflight.py:83` (a required failure keeps its fix in JSON and text) and `:429` (exit code and JSON); `packages/benchhand/tests/api/test_doctor_surfaces.py` calls `env.doctor` through `Chain.call` on the `mcp` surface and compares checks, statuses and fixes with `doctor --json` (SC-002); the stamp lists the inputs above.\n\nFRs: FR-021, FR-026, FR-031, FR-054, FR-058, FR-059. SC-001, SC-002.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`test_cli_doctor.py` passes with the ported `test_preflight.py:83` and `:429` cases; `api/test_doctor_surfaces.py` shows `doctor --json` and `env.doctor` through `Chain.call` give equal checks, statuses and fixes; `test_doctor_stamp_inputs` shows the stamp lists `benchhand.toml` under its named root, and `design/product.yaml` and the profile under the project root in a project call; `test_doctor_over_budget_refused` shows an over-budget argument refused by spec 011's argument budget with its finding; `doctor` exits 1 while any required check is `unknown`.",
       "parent_id": "bhn-mol-rk7c",
       "spec_id": "009-cli-setup-doctor",
       "labels": [
-        "spec-009",
-        "b4"
+        "b4",
+        "needs-011",
+        "spec-009"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "3",
-        "external_dependency": "spec 24 (bhn-3ca0): registers env.doctor over MCP (ledger 009-M13); spec 011 (bhn-pbxi) bhn-r4e5: input reporting with named roots"
+        "external_dependency": "spec 24 (bhn-3ca0): registers env.doctor over MCP (ledger 009-M13); spec 011 (bhn-pbxi) bhn-r4e5: input reporting with named roots",
+        "execution_agent_type": "worker"
       }
     },
     {
@@ -323,15 +310,13 @@
       "parent_id": "bhn-mol-rk7c",
       "spec_id": "009-cli-setup-doctor",
       "labels": [
-        "spec-009",
         "b4",
         "security",
-        "needs-analyze"
+        "spec-009"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "3",
-        "needs_analyze": "security S6: SC-003's measurement extends to child processes; written against the reviewer's fix."
+        "execution_agent_type": "worker"
       }
     },
     {
@@ -339,20 +324,18 @@
       "type": "task",
       "priority": 2,
       "title": "SetupPlanner: step sources, consent rules, step states and the plan-digest check",
-      "description": "B5 (plan.md, B5; research R8; data-model.md, Setup, Step states). Add `packages/benchhand-core/src/benchhand_core/env/setup.py` with `SetupPlanner` and the `StepSource` protocol.\n\n- Plan: each source plans its steps (`SetupStep.*`); with nothing missing the plan is empty (FR-032). A source that isn't installed adds no step.\n- Run: steps run in plan order with `apply` and `consent`; a step that needs FreeCAD is `skipped` when the download was declined, failed or refused on its SHA-256, and every other step still runs (FR-035); a `manual` step stays `planned`; a failed step gets a fix distinct per failure kind (FR-036).\n- `apply` without `consent` is refused (`setup.consent_missing`).\n- Security S2: the planner computes the plan digest (T012). An apply whose digest differs from the freshly computed plan is refused with `setup.plan_changed` and the new plan, so a changed root, branch, destination or download identity needs a new review. The same check runs for `--yes` within one invocation.\n- Never registers a host (FR-038).\n\nTests (unit, `packages/benchhand-core/tests/env/test_setup_plan.py`): ports `reference/skills/cad-flow/tests/test_setup.py:59` (uv failure and environment failure name different actions) and `:66` (no host registered); the states for declined, failed and refused downloads; a changed plan between the two calls is refused with the new plan.\n\nFRs: FR-032, FR-033, FR-035, FR-036, FR-038. Review: security S2, checklist security CHK003.\n\nneeds-analyze: security S2: the plan-digest refusal is the reviewer's fix, pending FR-032/FR-033 wording.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`test_setup_plan.py` passes with the ported `test_setup.py:59` and `:66` cases, the step-state cases for a declined, failed and SHA-refused FreeCAD download (only `needs_freecad` steps skipped), and a digest mismatch refused with `setup.plan_changed`; an empty plan has no step.",
+      "description": "B5 (plan.md, B5; research R8; data-model.md, Setup, Step states). Add `packages/benchhand-core/src/benchhand_core/env/setup.py` with `SetupPlanner` and the `StepSource` protocol.\n\n- Plan: each source plans its steps (`SetupStep.*`); with nothing missing the plan is empty (FR-032). A source that isn't installed adds no step.\n- Run: steps run in plan order with `apply` and `consent`; a step that needs FreeCAD is `skipped` when the download was declined, failed or refused on its SHA-256, and every other step still runs (FR-035); a `manual` step stays `planned`; a failed step gets a fix distinct per failure kind (FR-036).\n- `apply` without `consent` is refused (`setup.consent_missing`).\n- Security S2: the planner computes the plan digest (bhn-eopi). An apply whose digest differs from the freshly computed plan is refused with `setup.plan_changed` and the new plan, so a changed root, branch, destination or download identity needs a new review. The same check runs for `--yes` within one invocation.\n- Never registers a host (FR-038).\n\nTests (unit, `packages/benchhand-core/tests/env/test_setup_plan.py`): ports `reference/skills/cad-flow/tests/test_setup.py:59` (uv failure and environment failure name different actions) and `:66` (no host registered); the states for declined, failed and refused downloads; a changed plan between the two calls is refused with the new plan.\n\nFRs: FR-032, FR-033, FR-035, FR-036, FR-038. Review: security S2, checklist security CHK003.\n\nneeds-analyze: security S2: the plan-digest refusal is the reviewer's fix, pending FR-032/FR-033 wording.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`test_setup_plan.py` passes with the ported `test_setup.py:59` and `:66` cases; the step-state cases for a declined, failed and SHA-refused FreeCAD download (only `needs_freecad` steps skipped); `test_plan_digest_binds`, parametrised over a changed project root, branch, step destination and download identity, each refused with `setup.plan_changed` and the new plan, changing nothing, on both the prompt path and the `--yes` path; an empty plan has no step.",
       "parent_id": "bhn-mol-rk7c",
       "spec_id": "009-cli-setup-doctor",
       "labels": [
-        "spec-009",
         "b5",
         "security",
-        "needs-analyze"
+        "spec-009"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "3",
-        "needs_analyze": "security S2: the plan-digest refusal is the reviewer's fix, pending FR-032/FR-033 wording."
+        "execution_agent_type": "worker"
       }
     },
     {
@@ -360,18 +343,18 @@
       "type": "task",
       "priority": 2,
       "title": "Setup step sources for Phase 3: managed files, main line and the Linux system libraries",
-      "description": "B5 (research R8; plan.md, B5 row). Add `packages/benchhand-core/src/benchhand_core/env/steps.py`:\n\n- Managed files and main line through spec 003's `storage.setup(layout)` entry point (bhn-xqpt): restore the managed files and, only when the record has no main line, record the current git branch as `storage.main_line` in `design/product.yaml` (the record folder is `hw/` until bhn-aef). An existing main line stays as it is. Outside a git repository the main-line step is `skipped` with its reason. Each restore and the main line are reported, and each written file is reported to `ToolReport`.\n- Linux system libraries for the browser and OCP (FR-037): a plan step on Linux; `automatic` on Debian-family systems, `manual` elsewhere. In Phase 3 it is planned only; T034 runs the Debian step.\n\nTests (`test_setup_plan.py`): ports `reference/skills/cad-flow/tests/test_setup.py:92`, `:104` and `:115` (Debian install step, manual step elsewhere, with a synthetic os-release); a fresh git project records its branch once, a second run leaves it; a non-git project skips the main-line step with its reason.\n\nFRs: FR-002 (setup write limit), FR-037 (plan), FR-039. Ledger: 003-M9, 003-Q2.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`test_setup_plan.py` passes the ported `test_setup.py:92`, `:104` and `:115` cases, a first run that records `storage.main_line` through spec 003's entry point and a second that leaves it unchanged, and a non-git project whose main-line step is `skipped` with a reason; setup writes nothing under the record folder except that field (file snapshot test).",
+      "description": "B5 (research R8; plan.md, B5 row). Add `packages/benchhand-core/src/benchhand_core/env/steps.py`:\n\n- Managed files and main line through spec 003's `storage.setup(layout)` entry point (bhn-xqpt): restore the managed files and, only when the record has no main line, record the current git branch as `storage.main_line` in `design/product.yaml` (the record folder is `hw/` until bhn-aef). An existing main line stays as it is. Outside a git repository the main-line step is `skipped` with its reason. Each restore and the main line are reported, and each written file is reported to `ToolReport`.\n- Linux system libraries for the browser and OCP (FR-037): a plan step on Linux; `automatic` on Debian-family systems, `manual` elsewhere. In Phase 3 it is planned only; bhn-f2gy runs the Debian step.\n\nTests (`test_setup_plan.py`): ports `reference/skills/cad-flow/tests/test_setup.py:92`, `:104` and `:115` (Debian install step, manual step elsewhere, with a synthetic os-release); a fresh git project records its branch once, a second run leaves it; a non-git project skips the main-line step with its reason.\n\nFRs: FR-002 (setup write limit), FR-037 (plan), FR-039. Ledger: 003-M9, 003-Q2.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`test_setup_plan.py` passes the ported `test_setup.py:92`, `:104` and `:115` cases; `test_setup_managed_files_restored` (a missing managed file is restored through spec 003's entry point and the result reports the restore, FR-039); a first run that records `storage.main_line` through spec 003's entry point and a second that leaves it unchanged; a non-git project whose main-line step is `skipped` with a reason; setup writes nothing under the record folder except that field and the restored managed files (file snapshot test).",
       "parent_id": "bhn-mol-rk7c",
       "spec_id": "009-cli-setup-doctor",
       "labels": [
-        "spec-009",
-        "b5"
+        "b5",
+        "spec-009"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "3",
-        "external_dependency": "spec 003 (bhn-zmoz) B7/B8 bhn-xqpt: storage.setup entry point; bhn-1lo4: record/product storage.main_line (003 FR-023, FR-030)"
+        "external_dependency": "spec 003 (bhn-zmoz) B7/B8 bhn-xqpt: storage.setup entry point; bhn-1lo4: record/product storage.main_line (003 FR-023, FR-030)",
+        "execution_agent_type": "worker"
       }
     },
     {
@@ -380,18 +363,17 @@
       "priority": 2,
       "title": "env.setup body and `setup [--yes]`: the two-call consent protocol",
       "description": "B5 (research R8; data-model.md, Setup, The envelope). Add the `env.setup` body in `env/tools.py` and `packages/benchhand/src/benchhand/cli/setup.py`.\n\n- Call 1 `apply: false` returns the plan; the edge prints it (on stderr with `--json`). An empty plan exits 0.\n- A yes at the prompt, or `--yes`, gives call 2 `apply: true, consent: true` with the plan digest, and `download_freecad` from `--yes` or the separate FreeCAD prompt. Declining FreeCAD still allows the rest (FR-033).\n- No terminal and no `--yes`: call 2 with `consent: false`; the body refuses with `setup.consent_missing`. Per critique C6 the refusal's user-facing retry names the CLI command, `benchhand setup --yes`, and the next action keeps `needs_user: true`. Exit 1.\n- A no at the prompt ends with call 1's plan envelope, exit 0.\n- Critique C6: a dry run, a decline and a refusal make no setup effect; the chain still appends one audit entry per chained call when the log is writable, and spec 011's `chain.audit.not_written` finding when it isn't. Help and usage errors make no call.\n- The body reports its inputs and writes (FR-058) and refuses only with envelopes (FR-059).\n\nTests (CLI kind, `packages/benchhand/tests/test_cli_setup.py`): each path above, with a file snapshot showing no setup effect without consent and 0 download bytes (SC-004, Phase 3 part); one audit line per chained call; `env.setup` is not reachable on the `mcp` or `debug` surface (FR-055, SC-012).\n\nFRs: FR-032, FR-033, FR-055, FR-058, FR-059. SC-004 (no-consent part), SC-012. Review: critique C6, checklist cli-operations CHK006.\n\nneeds-analyze: critique C6: FR-032's 'change nothing' is reworded to allow chain audit entries, and the refusal's retry names the CLI command.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`test_cli_setup.py` passes: empty plan exits 0; `--yes` runs the plan; no terminal without `--yes` exits 1 with `setup.consent_missing` and a retry naming `benchhand setup --yes`, and the file snapshot shows no setup effect and 0 download bytes; a prompt `no` exits 0; each chained call leaves one audit line; `env.setup` is absent from the `mcp` and `debug` surfaces.",
+      "acceptance_criteria": "`test_cli_setup.py` passes: an empty plan exits 0; `--yes` runs the plan; no terminal without `--yes` exits 1 with `setup.consent_missing` and a retry naming `benchhand setup --yes`, and the file snapshot shows no setup effect and 0 download bytes; a prompt `no` exits 0 with no setup effect; `test_setup_audit_per_call` shows one audit entry per chained call, two for plan then apply, and `chain.audit.not_written` with the outcome unchanged when the log is unwritable; `test_setup_stamp_inputs` shows the stamp lists `benchhand.toml` and `design/product.yaml` under their named roots; `env.setup` is absent from the `mcp` and `debug` surfaces.",
       "parent_id": "bhn-mol-rk7c",
       "spec_id": "009-cli-setup-doctor",
       "labels": [
-        "spec-009",
         "b5",
-        "needs-analyze"
+        "spec-009"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "3",
-        "needs_analyze": "critique C6: FR-032's 'change nothing' is reworded to allow chain audit entries, and the refusal's retry names the CLI command."
+        "external_dependency": "spec 011 (bhn-pbxi) bhn-r4e5: input reporting with named roots (011 FR-065)",
+        "execution_agent_type": "worker"
       }
     },
     {
@@ -400,17 +382,17 @@
       "priority": 2,
       "title": "`policy get` and `policy set` over spec 001's policy.get and policy.set",
       "description": "B6 (research R11; plan.md, B6). Add `packages/benchhand/src/benchhand/cli/policy.py`.\n\n- `policy get` calls `policy.get` through `Chain.call` and prints each gate's mode and source, the default mode, the rigor, and the decision of each relaxation. With no policy file every gate shows `ask` and the rigor `standard` (FR-040).\n- `policy set <gate|default|rigor> <value> [--reason TEXT]` builds spec 001's `PolicyChangeRequest` from the generated model and calls `policy.set` on surface `cli`. One change per call. A refusal by spec 001's service is passed through as its envelope and exits 1 with nothing written (FR-042).\n- `--json` for both (FR-008).\n\nTests (CLI kind, `packages/benchhand/tests/test_cli_policy.py`): defaults with no policy file; a valid change writes spec 001's decision record; `auto` on `design_freeze` and on `release` is refused with nothing written (SC-006); an undeclared gate is refused; each `policy set` run leaves an audit entry (SC-012); no MCP tool changes a mode (registry test, SC-006).\n\nFRs: FR-040 to FR-042, FR-054 (cited, not declared). SC-006, SC-012.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`test_cli_policy.py` passes: defaults print `ask` and `standard`; a valid `policy set` writes one decision record through spec 001's service; `auto` on `design_freeze` or `release` and an undeclared gate exit 1 with a file snapshot showing nothing written; every `policy set` run leaves an audit line; no `mcp`-surface tool changes a gate mode.",
+      "acceptance_criteria": "`test_cli_policy.py` passes: defaults print `ask` and `standard`; `test_policy_get_shows_recorded_decision` (after a `policy set`, `policy get` shows that gate's mode with the decision that records it, FR-040); a valid `policy set` writes one decision record through spec 001's service; `auto` on `design_freeze` or `release` and an undeclared gate exit 1 with a file snapshot showing nothing written; `test_policy_set_default_and_rigor` changes the default mode and the rigor and reads them back; every `policy set` run leaves one audit entry; no `mcp`-surface tool changes a gate mode, the default or the rigor (SC-006).",
       "parent_id": "bhn-mol-rk7c",
       "spec_id": "009-cli-setup-doctor",
       "labels": [
-        "spec-009",
-        "b6"
+        "b6",
+        "spec-009"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "3",
-        "external_dependency": "spec 001 (bhn-k8ci) B11 bhn-gxp0 (policy.get/policy.set bound, admin only) and bhn-p7y1 (policy/effective contracts)"
+        "external_dependency": "spec 001 (bhn-k8ci) B11 bhn-gxp0 (policy.get/policy.set bound, admin only) and bhn-p7y1 (policy/effective contracts)",
+        "execution_agent_type": "worker"
       }
     },
     {
@@ -419,20 +401,18 @@
       "priority": 2,
       "title": "rules.compile body over spec 002's compile operation, confined and bounded",
       "description": "B7 (research R9; plan.md, B7). Add the `rules.compile` body beside spec 002's compile operation, in the module spec 002's plan names, bound to `rulesCompileTool`.\n\n- Finds each `*.celpolicy` under `RulesCompileInput.root`, runs spec 002's one compile operation on each, and returns `RulesCompilePayload.bundles` as spec 002's compile reports with reason `requested`.\n- Tool lookup (spec 002's operation): the `benchhand-celcheck` wheel's binary when installed, then the binary built from `tools/celcheck/` in a trusted repository checkout. A missing or wrong-version tool gives `error` with `infra.celcheck.missing` or `infra.celcheck.version`, and no bundle is written (FR-045).\n- A type error gives a finding with file, line and column and no entry for that list; other lists still compile. An empty directory gives `ok`, an empty list and an `info` finding.\n- Security S5: traversed inputs and output parents stay under the authorized root, including at write time; a link that leaves the root is refused; no binary is taken from the provider tree or the working directory.\n- Security S7: limits on the number of lists, input bytes and compile time, shared with spec 002's boundary; exceeding one gives a named finding for that list.\n- Reports each rule list and the environment profile manifest to `ToolReport`, under the `package` or `provider` root when outside the project.\n\nTests (unit, beside spec 002's tests): each case above, including a symlink out of the root refused, an untrusted fallback binary refused, and a list-count limit finding.\n\nFRs: FR-002 (bundle-only writes), FR-043 to FR-045, FR-058, FR-059. Review: security S5, S7; checklist security CHK007. Ledger: 009-M9, 002-M7.\n\nneeds-analyze: security S5 and S7: FR-043/FR-044 need root confinement, trusted binary lookup and work limits; written against the reviewer's fix.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "The unit tests pass for: two lists compiled into sibling bundles; a type error with file, line and column and the other list still compiled; an empty root giving `ok` with an info finding; `infra.celcheck.missing` and `infra.celcheck.version` with no bundle written; a link leaving the root and an untrusted binary each refused; the list-count limit giving its named finding.",
+      "acceptance_criteria": "`packages/benchhand-core/tests/rules/test_rules_compile.py` passes: two lists compiled into sibling bundles, one `RuleListCompile` each; a type error with file, line and column while the other list still compiles; an empty root gives `ok` with an info finding; `infra.celcheck.missing` and `infra.celcheck.version` come first, with no bundle written; `test_link_leaving_root_refused` (at the read and at the bundle write); `test_untrusted_binary_refused`; `test_list_count_limit` (257 lists give the run finding); `test_list_size_limit` (a list over 1 MiB gets its finding and no bundle); `test_compile_timeout_finding` (spec 002's time limit gives a named finding for that list); `test_compile_diagnostic_hides_seeded_secret`; the stamp lists each list read under its root.",
       "parent_id": "bhn-mol-rk7c",
       "spec_id": "009-cli-setup-doctor",
       "labels": [
-        "spec-009",
         "b7",
         "security",
-        "needs-analyze"
+        "spec-009"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "3",
-        "external_dependency": "spec 002 (bhn-r94l): the compile operation, its tool lookup and Cel.Bundle.RuleListCompile (002 FR-040, FR-041; ledger 009-M9, 002-M7)",
-        "needs_analyze": "security S5 and S7: FR-043/FR-044 need root confinement, trusted binary lookup and work limits; written against the reviewer's fix."
+        "external_dependency": "spec 002 (bhn-r94l) bhn-9143: the compile operation, its tool lookup and its time limit (002 FR-040, FR-041; ledger 009-M9, 002-M7); spec 011 (bhn-pbxi) bhn-r4e5: input reporting with named roots",
+        "execution_agent_type": "worker"
       }
     },
     {
@@ -441,57 +421,36 @@
       "priority": 2,
       "title": "`rules compile` command, with a synthetic policy provider",
       "description": "B7 (plan.md, B7; critique C1 separates the repository-backed acceptance from the distribution wheel). Add `packages/benchhand/src/benchhand/cli/rules.py`: `benchhand rules compile [ROOT] [--json]` calls `rules.compile` through `Chain.call` on surface `cli` and exits by the mapping (exit 2 for `infra.celcheck.*`).\n\nTests (CLI kind, `packages/benchhand/tests/test_cli_rules_compile.py`), with the repository-built tool: a synthetic policy provider's lists compile and spec 002's host loads the bundles with 0 refusals (SC-008); a missing tool exits 2 with its fix and no bundle; a run leaves an audit entry (SC-012); a project's own lists load with 0 runs of the command (SC-008, second half, via spec 002's host test).\n\nFRs: FR-043 to FR-045. SC-008, SC-012.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`test_cli_rules_compile.py` passes with the repository-built tool: a synthetic provider's bundles load in spec 002's host with 0 refusals; a missing tool exits 2 with `infra.celcheck.missing` and no bundle written; each run leaves an audit line.",
+      "acceptance_criteria": "`packages/benchhand/tests/test_cli_rules_compile.py` passes with the repository-built tool: `test_synthetic_provider_bundles_load` (bundles load in spec 002's host with 0 refusals, one `RuleListCompile` per list with reason `requested`); `test_missing_tool_exits_2` (`infra.celcheck.missing`, no bundle written); `test_compile_stamp_lists_inputs` (each list read, under its named root); `test_compile_audit_one_entry` (one audit entry per run). Spec 002's bhn-9143 test of a project's own list compiled without the CLI passes and is cited for SC-008.",
       "parent_id": "bhn-mol-rk7c",
       "spec_id": "009-cli-setup-doctor",
       "labels": [
-        "spec-009",
-        "b7"
-      ],
-      "metadata": {
-        "execution_agent_type": "worker",
-        "phase": "3"
-      }
-    },
-    {
-      "key": "T025",
-      "type": "task",
-      "priority": 2,
-      "title": "Swap: the celcheck wheel's binary first, once distribution ships it",
-      "description": "Stub swap for B7 (plan.md, B7 row; critique C1). Until spec 42 ships the `benchhand-celcheck` wheel, `rules compile` finds the tool in the repository build. Producer: spec 42 (bhn-x4uy), the platform wheel (ADR-0020, \"The tool ships as a platform wheel\"). This task holds no hard edge on spec 42.\n\nSwap: with the wheel installed, the lookup takes its binary first. Verified by: an installed-wheel smoke test that `uvx`-style installs benchhand with the wheel and no Go toolchain, runs `benchhand rules compile` on the synthetic provider, and gets the same bundle digests as the repository build.\n\nFRs: FR-044.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "An installed-package smoke test with the `benchhand-celcheck` wheel and no Go on PATH runs `benchhand rules compile` on the synthetic provider and gets bundle digests equal to the repository build's; the lookup test shows the wheel's binary is chosen first.",
-      "parent_id": "bhn-mol-rk7c",
-      "spec_id": "009-cli-setup-doctor",
-      "labels": [
-        "spec-009",
         "b7",
-        "stub"
+        "spec-009"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "3",
-        "external_dependency": "spec 42 (bhn-x4uy): the benchhand-celcheck platform wheel (ADR-0020)"
+        "external_dependency": "spec 002 (bhn-r94l) bhn-9143: compile operation, tool lookup and project-list compile (002 FR-040, FR-041); spec 42 (bhn-x4uy) bhn-j02u: installed-wheel smoke test, Phase 7, related only",
+        "execution_agent_type": "worker"
       }
     },
     {
       "key": "T026",
       "type": "task",
       "priority": 2,
-      "title": "`debug call`: the debug surface, input from argument or stdin, and job tools waited to their end",
+      "title": "`debug call` for synchronous tools: the debug surface, input from argument or stdin",
       "description": "B8 (research R10; ledger 009-Q3 and 009-M8; critique C4, C5). Add `packages/benchhand/src/benchhand/cli/debug.py`.\n\n- Uses spec 011's runtime registry with every body bound, in process, through the binding spec 24 exposes (M13), and looks the tool up for surface `debug`, which leaves out `admin` descriptors (M7).\n- An unknown or admin name exits 2 and lists the names the surface offers, by the pre-dispatch row of the output table (bhn-x2rw).\n- Arguments from the positional JSON, or stdin with `-`. Text that isn't JSON gives `error` with `cli.debug.json_invalid` and exits 1. Valid JSON goes to `Chain.call` unchanged, so a schema failure is spec 011's finding.\n- Job tools (ledger 009-Q3): print the `pending` envelope on stderr, wait for the job's end through spec 004's result operation, print the final envelope on stdout and exit by its mapping. An interrupted job prints its interrupted result.\n\nTests (CLI kind, `packages/benchhand/tests/test_cli_debug_call.py`): a read tool's envelope; stdin input; invalid JSON; a schema failure; an unknown name and an admin name (`env.setup`, `policy.set`) exit 2 with the list; a synthetic job tool that completes and one that is interrupted.\n\nFRs: FR-046 to FR-048. Review: critique C4, C5 (debug part); checklist api CHK007, CHK008.\n\nneeds-analyze: ledger 009-Q3/M8 and critique C4: FR-046 to FR-048, the edge case and research R10 are reworded to wait for the job's final result.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`test_cli_debug_call.py` passes: a read tool prints its envelope; `-` reads stdin; invalid JSON exits 1 with `cli.debug.json_invalid`; a schema failure exits 1 with spec 011's finding; an unknown name and `env.setup` each exit 2 listing the `debug` names; a completed job prints its final envelope on stdout with `pending` on stderr, and an interrupted job prints its interrupted result.",
+      "acceptance_criteria": "`packages/benchhand/tests/test_cli_debug_call.py` passes: a read tool prints its envelope on stdout; `-` reads stdin; invalid JSON exits 1 with `cli.debug.json_invalid` located at the argument; a schema failure exits 1 with spec 011's finding; an unknown name and `env.setup` each exit 2 with stdout empty and the `debug` names on stderr; `test_debug_arguments_secret_absent` finds a seeded secret from the arguments in no output.",
       "parent_id": "bhn-mol-rk7c",
       "spec_id": "009-cli-setup-doctor",
       "labels": [
-        "spec-009",
         "b8",
-        "needs-analyze"
+        "spec-009"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "3",
-        "external_dependency": "spec 011 (bhn-pbxi) bhn-hrzx: runtime registry per surface (ledger 009-M7); spec 004 (bhn-xh0h) B5 bhn-rgjg: job_result; spec 24 (bhn-3ca0): in-process tool binding (ledger 009-M13)",
-        "needs_analyze": "ledger 009-Q3/M8 and critique C4: FR-046 to FR-048, the edge case and research R10 are reworded to wait for the job's final result."
+        "external_dependency": "spec 011 (bhn-pbxi) bhn-hrzx: runtime registry per surface (ledger 009-M7); spec 24 (bhn-3ca0): in-process tool binding (ledger 009-M13)",
+        "execution_agent_type": "worker"
       }
     },
     {
@@ -500,20 +459,19 @@
       "priority": 2,
       "title": "Swap: debug-call parity against a scripted MCP client, once spec 24's server exists",
       "description": "Stub swap for B8 (plan.md, B8 row; SC-007; critique C5). Until spec 24's server exists, `packages/benchhand/tests/api/test_debug_call_parity.py` is skipped with a reason naming bhn-3ca0. Producer: spec 24 (bhn-3ca0), the MCP server.\n\nSwap: the test runs every Phase 3 tool offered on both the `debug` and `mcp` surfaces through `debug call` and through a scripted MCP client on the same input and project state, and compares outcome, verdict, findings and payload after normalising per-call metadata (audit ids, timestamps, elapsed times, call ids), per critique C5. For a job tool, MCP parity is the initial call followed by retrieval of the final result.\n\nVerified by: the test runs unskipped in CI once spec 24 lands and passes.\n\nSC-007. Review: critique C5 (parity definition).\n\nneeds-analyze: critique C5: SC-007 is reworded to compare shared descriptors with normalised per-call metadata.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`api/test_debug_call_parity.py` runs unskipped and passes for every Phase 3 tool on both surfaces, comparing outcome, verdict, findings and payload with per-call metadata normalised; for a job tool it compares the final result.",
+      "acceptance_criteria": "With spec 24's server and binding: `api/test_debug_call_parity.py` runs unskipped and passes for every Phase 3 tool both the `debug` and the `mcp` surfaces offer, comparing outcome, verdict, findings and payload with audit ids, timestamps and elapsed times normalised; for a job tool it compares MCP's initial call plus retrieval of the final result with `debug call`'s final result; `api/test_doctor_surfaces.py::test_env_doctor_registered_with_generated_annotations` shows `env.doctor` registered over MCP with the annotations generated from its descriptor; `test_cli_mcp.py::test_mcp_launcher_real_entry` shows `benchhand mcp` starting spec 24's real entry, replacing bhn-n48f's stand-in; `test_shared_binding` shows `debug call` and the read-only subcommands use spec 24's binding; an over-budget argument is refused by spec 011's argument budget with its finding on both surfaces.",
       "parent_id": "bhn-mol-rk7c",
       "spec_id": "009-cli-setup-doctor",
       "labels": [
-        "spec-009",
         "b8",
-        "stub",
-        "needs-analyze"
+        "needs-011",
+        "spec-009",
+        "stub"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "3",
-        "external_dependency": "spec 24 (bhn-3ca0): the MCP server and a scripted client (SC-007)",
-        "needs_analyze": "critique C5: SC-007 is reworded to compare shared descriptors with normalised per-call metadata."
+        "external_dependency": "spec 24 (bhn-3ca0): MCP server, scripted client, env.doctor registration and the in-process binding (SC-007, ledger 009-M13); spec 011 (bhn-pbxi): argument budget (needs-011)",
+        "execution_agent_type": "worker"
       }
     },
     {
@@ -522,17 +480,17 @@
       "priority": 2,
       "title": "Read-only subcommands: READ_ONLY_COMMANDS and the generator from bundled input schemas",
       "description": "B9 (research R3; data-model.md, Runtime entities `READ_ONLY_COMMANDS`). Add `packages/benchhand/src/benchhand/cli/readonly.py`.\n\n- The table maps each FR-049 command (`inspect`, `measure`, `parts list`, `parts show`, `diff`, `view`, `docs`, `standards search`, `standards show`, `docset list`, `docset show`, `docset unknowns`, `docset preview`) to its tool name; names only.\n- At start the edge keeps the rows whose tool is in the registry with access `read`; a tool not built gives no subcommand.\n- Options from `benchhand_contracts/tools/<tool>.input.schema.json`: each top-level property becomes `--<name>`; scalars and enums take one value, arrays of scalars repeat, anything else takes JSON; `--input FILE|-` gives the whole object. Text is converted to the schema type when it parses, otherwise passed unchanged; the CLI rejects nothing (spec 011 validates).\n- Each runs its tool through `Chain.call` with the same in-process binding as `debug call` (critique C8), and offers `--json`.\n\nTests: `packages/benchhand/tests/test_cli_readonly.py` with a synthetic read tool (options from its schema, a bad value giving spec 011's finding, `--input -`); `tests/test_readonly_commands.py` checks the table against the catalogue's `role: read-only-adapter` entries and that every listed tool in the registry is `read` (SC-009 drift check); a file snapshot shows a read-only command writes no record file (SC-009).\n\nFRs: FR-049 to FR-051. SC-009. Review: critique C8 (binding handoff).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`test_cli_readonly.py` passes for a synthetic read tool's generated options, `--input -` and a bad value refused by spec 011's finding; `tests/test_readonly_commands.py` passes against the catalogue and `registry.json`; a snapshot test shows 0 record writes by a read-only subcommand; a row whose tool is absent produces no subcommand.",
+      "acceptance_criteria": "`test_cli_readonly.py` passes for a synthetic read tool's generated options, `--input -` and a bad value refused by spec 011's finding; `tests/test_readonly_commands.py` passes against the catalogue and `registry.json`; a snapshot test shows 0 record writes by a read-only subcommand; `test_docset_preview_confined` shows `docset preview` writes only to its directory outside the record (FR-051); a row whose tool is absent produces no subcommand.",
       "parent_id": "bhn-mol-rk7c",
       "spec_id": "009-cli-setup-doctor",
       "labels": [
-        "spec-009",
-        "b9"
+        "b9",
+        "spec-009"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "3",
-        "external_dependency": "spec 011 (bhn-pbxi) B1 bhn-mtfb: bundled input schemas; bhn-hrzx: runtime registry"
+        "external_dependency": "spec 011 (bhn-pbxi) B1 bhn-mtfb: bundled input schemas; bhn-hrzx: runtime registry; spec 24 (bhn-3ca0): the shared in-process binding (ledger 009-M13)",
+        "execution_agent_type": "worker"
       }
     },
     {
@@ -545,14 +503,14 @@
       "parent_id": "bhn-mol-rk7c",
       "spec_id": "009-cli-setup-doctor",
       "labels": [
-        "spec-009",
         "b10",
-        "docs"
+        "docs",
+        "spec-009"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "3",
-        "external_dependency": "spec 011 (bhn-pbxi) B1 bhn-vwie: catalogue check against registry.json (011 M11)"
+        "external_dependency": "spec 011 (bhn-pbxi) B1 bhn-vwie: catalogue check against registry.json (011 M11)",
+        "execution_agent_type": "worker"
       }
     },
     {
@@ -560,59 +518,57 @@
       "type": "task",
       "priority": 2,
       "title": "Doc: docs/cli.md, the commands, the exit table, --json and benchhand.toml",
-      "description": "B10 (plan.md, Source code, `docs/cli.md`). Write `docs/cli.md`: the command list of FR-001 and the phase each lands in; the exit table as the mapping implements it (FR-005, FR-006, the `infra.` rule); the output table of bhn-x2rw; `--json` rules; the configuration file's locations, precedence, tables and their owners, and the project-authority rule of T005. Add the `docs/contract/versioning.md` entries not already added by the contract tasks.\n\nChecks: slopvac lint on `docs/cli.md` (exit 0), `mise x -- typos`, `mise x -- reuse lint`.\n\nFRs: FR-005, FR-006, FR-008, FR-061, FR-062.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "description": "B10 (plan.md, Source code, `docs/cli.md`). Write `docs/cli.md`: the command list of FR-001 and the phase each lands in; the exit table as the mapping implements it (FR-005, FR-006, the `infra.` rule); the output table of bhn-x2rw; `--json` rules; the configuration file's locations, precedence, tables and their owners, and the project-authority rule of bhn-ikuf. Add the `docs/contract/versioning.md` entries not already added by the contract tasks.\n\nChecks: slopvac lint on `docs/cli.md` (exit 0), `mise x -- typos`, `mise x -- reuse lint`.\n\nFRs: FR-005, FR-006, FR-008, FR-061, FR-062.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
       "acceptance_criteria": "`docs/cli.md` exists with the command list, the exit table equal to the mapping's tested cases, the output table, the `--json` rules and the configuration section; slopvac lint exits 0 on it; `typos` and `reuse lint` pass.",
       "parent_id": "bhn-mol-rk7c",
       "spec_id": "009-cli-setup-doctor",
       "labels": [
-        "spec-009",
         "b10",
-        "docs"
+        "docs",
+        "spec-009"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
-        "phase": "3"
+        "phase": "3",
+        "execution_agent_type": "worker"
       }
     },
     {
       "key": "T031",
       "type": "task",
       "priority": 3,
-      "title": "Contract env/warm 0.1.0, the env.warm body and `doctor --warm`",
-      "description": "B11, Phase 4 (plan.md, Contracts 5; data-model.md, Warm-up; research R15; critique C8 puts the warm contract here only). Add `contracts/env/warm.tsp` (`WarmInput is Tool.Descriptor.NoArguments` with `envWarmTool`, `WarmReport.environments` with `environment`, `state` from spec 010's state model, `progress`, `reused`), the `env.warm` body in `packages/benchhand-core/src/benchhand_core/env/warm.py` over spec 010's warm-up (010 FR-036), and `doctor --warm`.\n\n- `doctor --warm` starts the background warm-up and returns once it runs; a running warm-up is reused and reported `reused: true` (FR-024). The doctor report shows each environment's state and progress in `DoctorCheck.warm`.\n- `envWarmTool`: access `admin`, class `none`, sync, phase 4, open_world true, description verbatim from plan.md.\n- Critique C7: the body reports the provider calls and manifests it uses to `ToolReport`.\n\nTests (unit, `packages/benchhand-core/tests/env/test_warm.py`), through spec 010's fake provider and host: ports `reference/skills/cad-flow/tests/test_preflight.py:310` (missing, running, stopped, finished), `:328` (returns once running) and `:380` (reuse). Contract tests for `env/warm`.\n\nFRs: FR-024, FR-054, FR-056, FR-058. Ledger: 009-M6. Review: critique C7 (warm part), C8.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`contracts/env/warm.tsp` compiles, drift is clean and `envWarmTool` passes spec 011's descriptor check on the `cli` surface only; `test_warm.py` passes the ported `test_preflight.py:310`, `:328` and `:380` cases with spec 010's fake provider; the stamp lists the providers the warm-up called.",
+      "title": "Contract: env/warm 0.1.0 with envWarmTool",
+      "description": "B11's contract, split from the body at analyze (task review T14). Add `contracts/env/warm.tsp` with `envWarmTool` on the `cli` surface only, its payload holding spec 010's environment state (missing, running, stopped, finished) with progress and the reuse flag, and its examples. The body and `doctor --warm` are in bhn-mol-rk7c.1.\n\nFRs: FR-024, FR-054.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`just contracts` compiles `contracts/env/warm.tsp` and `just contracts-drift` is clean; `tests/test_env_contracts.py` passes for the warm examples, with the environment state taking spec 010's four values and the reuse flag; `envWarmTool` passes spec 011's descriptor check and is offered on the `cli` surface only; `docs/contract/versioning.md` lists `env/warm` 0.1.0.",
       "parent_id": "bhn-mol-rk7c",
       "spec_id": "009-cli-setup-doctor",
       "labels": [
-        "spec-009",
         "b11",
-        "contract"
+        "contract",
+        "spec-009"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "4",
-        "external_dependency": "spec 010 (bhn-cy83): warm-up start and the four-value environment state with progress and reuse (010 FR-036; ledger 009-M6)"
+        "external_dependency": "spec 011 (bhn-pbxi) B1 bhn-py0d: descriptor contract; spec 010 (bhn-cy83) bhn-wav: the four-value environment state with progress and reuse (010 FR-036; ledger 009-M6)",
+        "execution_agent_type": "worker"
       }
     },
     {
       "key": "T032",
       "type": "task",
       "priority": 3,
-      "title": "Provider subcommand mount, and the core-command collision refusal",
-      "description": "B12 (research R12; FR-052, FR-053; ledger 009-M4; critique C8). Add `packages/benchhand/src/benchhand/cli/providers.py`.\n\n- At start the edge asks spec 010's manifest inspection for each `[cli]` entry (starting no provider) and mounts it as `benchhand <provider> <name>` with its summary in the help.\n- Running it calls spec 010's mount descriptor for the entry's access, through `Chain.call`; the body is spec 010's `cli/run`. The exit follows the mapping.\n- Ledger 009-M4: this spec owns the collision rule. A provider whose name equals a core command of FR-001 is not mounted; the core command keeps the name, and the inspection result keeps a refusal finding that doctor shows in that provider's manifest check (T033).\n- A provider subcommand only diagnoses or administers its own environment (spec 010's mount descriptors enforce it).\n\nTests (CLI kind, `packages/benchhand/tests/test_cli_providers.py`) with spec 010's fake provider: a mounted entry runs and exits by the mapping; a provider named `doctor` is not mounted, `benchhand doctor` still runs doctor, and doctor's manifest check shows the finding.\n\nFRs: FR-052, FR-053. Ledger: 009-M4. Review: checklist cli-operations CHK009.\n\nneeds-analyze: ledger 009-M4: FR-053 and the edge case are reworded so this spec owns the provider-name collision.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`test_cli_providers.py` passes with spec 010's fake provider: a `[cli]` entry appears in help with its summary and runs through `Chain.call` with the mapped exit; a provider named like a core command is not mounted, the core command is unaffected, and doctor's manifest check carries the collision finding.",
+      "title": "Provider-name rule: a provider named like a core command is not mounted, and doctor shows the finding",
+      "description": "B12 (FR-053; ledger 009-M4; critique C8; task review T2). Spec 010's bhn-07u5 owns the generic mount: `benchhand <provider> <cmd>`, its help, dispatch through `Chain.call` and the exit mapping. This task adds only the rule this spec owns, because it owns FR-001's command list: a provider whose name equals a core command is not mounted, the core command keeps the name, and the refusal is a finding that doctor shows in that provider's manifest check. It lands after bhn-grp9, which builds that check without the finding.\n\nFRs: FR-053. Review: checklist cli-operations CHK009.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`packages/benchhand/tests/test_cli_providers.py::test_provider_named_like_core_command` passes with spec 010's fake provider and its real mount (bhn-07u5): a provider named `doctor` gets no subcommand, `benchhand doctor` still runs doctor, and doctor's manifest check for that provider carries the refusal finding; `test_other_providers_still_mounted` shows the other providers' `[cli]` entries mounted. Spec 010's bhn-07u5 tests cover mounting, help and dispatch.",
       "parent_id": "bhn-mol-rk7c",
       "spec_id": "009-cli-setup-doctor",
       "labels": [
-        "spec-009",
         "b12",
-        "needs-analyze"
+        "spec-009"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "4",
-        "external_dependency": "spec 010 (bhn-cy83): manifest inspection, cli/run and the mount descriptors (010 FR-045, FR-053, A-15)",
-        "needs_analyze": "ledger 009-M4: FR-053 and the edge case are reworded so this spec owns the provider-name collision."
+        "external_dependency": "spec 010 (bhn-cy83) bhn-07u5: the CLI mount through the chain (010 FR-053); bhn-zpcr: manifest inspection (010 FR-045)",
+        "execution_agent_type": "worker"
       }
     },
     {
@@ -620,19 +576,19 @@
       "type": "task",
       "priority": 3,
       "title": "Swap: provider manifest and environment checks, and the provider-environment setup step, from spec 010",
-      "description": "B12 stub swap, split by owner (critique C8). Producer: spec 010 (bhn-cy83), the manifest inspection (010 FR-045) and the environment state (010 FR-036), through its host. Replaces T016's `provider.manifest.<name>` and `provider.environment.<name>` placeholders.\n\n- The checks report each manifest validated without starting the provider, and each environment's state; a failed manifest or environment has its own fix (FR-036).\n- The provider-environment setup step plans and builds missing environments; it is `needs_freecad` for the FreeCAD provider's environment (FR-035).\n- The manifest check shows the core-command collision finding from T032 (ledger 009-M4).\n\nVerified by: `test_doctor.py` and `test_setup_plan.py` cases through spec 010's fake provider, where the checks move from `unknown` to `pass` and `fail`, and a failing environment build gets its own fix.\n\nFRs: FR-019, FR-035, FR-036.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "With spec 010's fake provider, `test_doctor.py` shows the manifest and environment checks report `pass` and `fail` (not `unknown`) with distinct fixes, starting no provider for the manifest check; `test_setup_plan.py` shows the environment step builds a missing environment and is skipped for the FreeCAD provider when FreeCAD is declined.",
+      "description": "B12 stub swap, split by owner (critique C8). Producer: spec 010, its manifest inspection (bhn-zpcr, 010 FR-045), its environment state and builder (bhn-utti, 010 FR-036) and its input-file report (bhn-itzf), through its host. Replaces bhn-cegg's `provider.manifest.<name>` and `provider.environment.<name>` placeholders.\n\n- The checks report each manifest validated without starting the provider, and each environment's state; a failed manifest or environment has its own fix (FR-036).\n- The provider-environment setup step plans and builds missing environments; it is `needs_freecad` for the FreeCAD provider's environment (FR-035).\n- The core-command collision finding is added later by bhn-vuf2, which waits on this task (task review T2).\n\nVerified by `test_doctor.py` and `test_setup_plan.py` cases through spec 010's fake provider and real host.\n\nFRs: FR-019, FR-035, FR-036, FR-058.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "With spec 010's fake provider and real host, `test_doctor.py` shows the manifest and environment checks report `pass` and `fail` (not `unknown`) with distinct fixes, starting no provider for the manifest check; `test_doctor_stamp_provider_reports` shows the stamp lists the manifests read under the `provider` root and the provider reports the checks used; `test_setup_plan.py` shows the environment step builds a missing environment and is skipped for the FreeCAD provider when FreeCAD is declined.",
       "parent_id": "bhn-mol-rk7c",
       "spec_id": "009-cli-setup-doctor",
       "labels": [
-        "spec-009",
         "b12",
+        "spec-009",
         "stub"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "4",
-        "external_dependency": "spec 010 (bhn-cy83): manifest inspection (010 FR-045) and environment state (010 FR-036)"
+        "external_dependency": "spec 010 (bhn-cy83) bhn-zpcr: manifest inspection and ProviderHost (010 FR-045); bhn-utti: environment builder (010 FR-036); bhn-itzf: input-file report",
+        "execution_agent_type": "worker"
       }
     },
     {
@@ -640,21 +596,19 @@
       "type": "task",
       "priority": 3,
       "title": "Swap: Chromium check and setup step from the render provider, and the Debian system-libraries step run",
-      "description": "B12 stub swap, split by owner (critique C8). Producer: the render provider's environment (spec 35, bhn-g77s). Replaces T016's `chromium` placeholder and adds the Chromium setup step.\n\n- The `chromium` check reports a cold or missing browser with its fix (`benchhand setup`).\n- The Chromium setup step installs the browser in the render provider's environment (FR-037).\n- Critique C8: the Debian-family system-libraries step planned by T020 becomes runnable here, as an `automatic` step with its own fix on failure; elsewhere it stays `manual`.\n\nVerified by: `test_doctor.py` ports `reference/skills/cad-flow/tests/test_preflight.py:209` (a cold Chromium reports the missing browser), and a `test_setup_plan.py` case runs the Chromium step and the Debian step against fakes, with the step skipped-or-run states checked.\n\nFRs: FR-019 (Chromium), FR-037. Review: critique C8 (Debian step owner).\n\nneeds-analyze: critique C8: FR-037 names the Debian step's execution home; this task is the proposed home.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "description": "B12 stub swap, split by owner (critique C8). Producer: the render provider's environment (spec 35, bhn-g77s). Replaces bhn-cegg's `chromium` placeholder and adds the Chromium setup step.\n\n- The `chromium` check reports a cold or missing browser with its fix (`benchhand setup`).\n- The Chromium setup step installs the browser in the render provider's environment (FR-037).\n- Critique C8: the Debian-family system-libraries step planned by bhn-8cz7 becomes runnable here, as an `automatic` step with its own fix on failure; elsewhere it stays `manual`.\n\nVerified by: `test_doctor.py` ports `reference/skills/cad-flow/tests/test_preflight.py:209` (a cold Chromium reports the missing browser), and a `test_setup_plan.py` case runs the Chromium step and the Debian step against fakes, with the step skipped-or-run states checked.\n\nFRs: FR-019 (Chromium), FR-037. Review: critique C8 (Debian step owner).\n\nneeds-analyze: critique C8: FR-037 names the Debian step's execution home; this task is the proposed home.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
       "acceptance_criteria": "`test_doctor.py` passes the ported `test_preflight.py:209` case with `chromium` reporting `fail` or `warn` with a fix, not `unknown`; `test_setup_plan.py` shows the Chromium step installs into the render provider's environment (fake) and the Debian system-libraries step runs as `automatic` on a synthetic Debian host and stays `manual` elsewhere.",
       "parent_id": "bhn-mol-rk7c",
       "spec_id": "009-cli-setup-doctor",
       "labels": [
-        "spec-009",
         "b12",
-        "stub",
-        "needs-analyze"
+        "spec-009",
+        "stub"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "4",
         "external_dependency": "render provider (spec 35, bhn-g77s): its environment and Chromium install",
-        "needs_analyze": "critique C8: FR-037 names the Debian step's execution home; this task is the proposed home."
+        "execution_agent_type": "worker"
       }
     },
     {
@@ -662,21 +616,19 @@
       "type": "task",
       "priority": 3,
       "title": "Swap: the FreeCAD check from spec 28's lookup, warning when absent",
-      "description": "B12 stub swap, split by owner (critique C8). Producer: spec 28 (bhn-ynwu), the lookup of ledger 009-M11: the version, the location and the supported list, starting no provider and using no network. Replaces T016's `freecad` placeholder.\n\n- Ledger 009-Q4 and critique C2: the check is not required. No supported FreeCAD, including after a declined or failed download, gives `warn` with the fix `benchhand setup` and names drawings, assemblies and FEA as unavailable (FR-035). This is distinct from an unbuilt probe (`unknown`).\n- A `deprecated` version warns; a `removed` or unlisted version gives `fail` with a fix naming the supported versions and the managed download; being optional, it does not fail the report (FR-028).\n- `--allow-unsupported`: an unlisted version gives `unknown` and `DoctorReport.results_unknown` true (FR-029).\n- `DoctorCheck.facts` carry the version, the location shown with `~`, and the supported versions.\n\nVerified by: `test_doctor.py` cases through a fake of spec 28's lookup for supported, deprecated, removed, unlisted, unlisted with `--allow-unsupported`, and absent; the absent case adapts `reference/skills/cad-flow/tests/test_preflight.py:554` to the owner's warn decision.\n\nFRs: FR-028, FR-029, FR-035 (doctor part). SC-004 (doctor part). Ledger: 009-Q4, 009-M11. Review: critique C2.\n\nneeds-analyze: critique C2 and ledger 009-Q4: FR-028, the check table, the user scenarios and the quickstart take the warn decision.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`test_doctor.py` passes with a fake spec 28 lookup: supported is `pass`; deprecated is `warn`; removed and unlisted are `fail` with the supported versions in the fix and the report still able to pass; absent is `warn` naming `benchhand setup`; unlisted with `allow_unsupported` is `unknown` with `results_unknown` true; the location fact shows `~`.",
+      "description": "B12 stub swap, split by owner (critique C8). Producer: spec 28 (bhn-ynwu), the lookup of ledger 009-M11: the version, the location and the supported list, starting no provider and using no network. Replaces bhn-cegg's `freecad` placeholder.\n\n- Ledger 009-Q4 and critique C2: the check is not required. No supported FreeCAD, including after a declined or failed download, gives `warn` with the fix `benchhand setup` and names drawings, assemblies and FEA as unavailable (FR-035). This is distinct from an unbuilt probe (`unknown`).\n- A `deprecated` version warns; a `removed` or unlisted version gives `fail` with a fix naming the supported versions and the managed download; being optional, it does not fail the report (FR-028).\n- `--allow-unsupported`: an unlisted version gives `unknown` and `DoctorReport.results_unknown` true (FR-029).\n- `DoctorCheck.facts` carry the version, the location shown with `~`, and the supported versions.\n\nVerified by: `test_doctor.py` cases through a fake of spec 28's lookup for supported, deprecated, removed, unlisted, unlisted with `--allow-unsupported`, and absent; the absent case adapts `reference/skills/cad-flow/tests/test_preflight.py:554` to the owner's warn decision.\n\nFRs: FR-028, FR-029, FR-035 (doctor part). SC-004 (doctor part). Ledger: 009-Q4, 009-M11. Review: critique C2.\n\nneeds-analyze: critique C2 and ledger 009-Q4: FR-028, the check table, the user scenarios and the quickstart take the warn decision.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`test_doctor.py` passes with a fake spec 28 lookup: supported is `pass`; deprecated is `warn`; removed and unlisted are `fail` with the supported versions in the fix and the report still able to pass; absent is `warn` naming `benchhand setup`; unlisted with `allow_unsupported` is `unknown` with `results_unknown` true; the location fact shows `~`; `test_freecad_check_uses_spec28_lookup` runs spec 28's real lookup on a fixture machine with no FreeCAD and gets `warn` naming `benchhand setup`, starting no provider and using no network.",
       "parent_id": "bhn-mol-rk7c",
       "spec_id": "009-cli-setup-doctor",
       "labels": [
-        "spec-009",
         "b12",
-        "stub",
-        "needs-analyze"
+        "spec-009",
+        "stub"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "4",
         "external_dependency": "spec 28 (bhn-ynwu): FreeCAD lookup (ledger 009-M11)",
-        "needs_analyze": "critique C2 and ledger 009-Q4: FR-028, the check table, the user scenarios and the quickstart take the warn decision."
+        "execution_agent_type": "worker"
       }
     },
     {
@@ -685,21 +637,19 @@
       "priority": 3,
       "title": "Swap: the managed FreeCAD download step from spec 28, verified, contained and bounded",
       "description": "B12 stub swap, split by owner (critique C8). Producer: spec 28 (bhn-ynwu), the download step of ledger 009-M11, which takes consent as an argument and checks the SHA-256 before use.\n\n- Offers only `supported` versions for this platform; installs each into its own directory under the user data directory D5 names (FR-034).\n- Security S4: private staging, extraction confined to the staging folder, unsafe links rejected, atomic publication of verified contents only, and cleanup of failed staging without replacing a working install.\n- Security S7: a transfer deadline and byte and extracted-size limits; exceeding one fails this step with an actionable finding and cleanup, while other approved steps continue.\n- A declined, failed or SHA-mismatched download skips only `needs_freecad` steps; `SetupResult.unavailable` names drawings, assemblies and FEA; afterwards doctor's FreeCAD check names `benchhand setup` (FR-035).\n\nVerified by: `test_setup_plan.py` cases against a fake of spec 28's step: a mismatched digest leaves 0 usable FreeCAD; an archive with a path escape or an outside link is refused; an interrupted publication leaves the previous install usable; an oversize transfer stops with its finding while the Chromium step still runs; and `test_cli_setup.py` shows `setup` without consent downloads 0 bytes (SC-004).\n\nFRs: FR-033 to FR-035. SC-004. Review: security S4, S7; checklist security CHK006. Ledger: 009-M11.\n\nneeds-analyze: security S4 and S7: FR-034 and the spec 28 handoff need staging, containment, atomic publish and limits; written against the reviewer's fix.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "With a fake spec 28 download step: a SHA mismatch is refused and leaves no usable FreeCAD; a path-escape or outside-link archive is refused; an interrupted publish keeps the previous install; an oversize or overtime transfer fails only this step with a finding while non-FreeCAD steps run; only `needs_freecad` steps are skipped and `unavailable` names drawings, assemblies and FEA; 0 bytes are downloaded without consent.",
+      "acceptance_criteria": "Spec 28's producer tests for its download step pass and are cited by name: platform and version selection, installation location, SHA-256 integrity, path and link containment, cleanup after a failure, and the transfer deadline and byte limits (FR-068). `packages/benchhand/tests/test_setup_freecad_download.py` runs the real spec 28 step with a controlled local transport: `test_network_failure_isolated` and `test_digest_mismatch_isolated` each fail only the download step with a finding, run the non-FreeCAD steps, skip only `needs_freecad` steps and leave no usable FreeCAD; `test_doctor_after_failed_download` then runs `doctor`, whose FreeCAD check warns naming `benchhand setup` while the report can still pass (SC-004); `test_no_consent_no_bytes` shows 0 bytes fetched without consent; `unavailable` names drawings, assemblies and FEA.",
       "parent_id": "bhn-mol-rk7c",
       "spec_id": "009-cli-setup-doctor",
       "labels": [
-        "spec-009",
         "b12",
-        "stub",
         "security",
-        "needs-analyze"
+        "spec-009",
+        "stub"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "4",
         "external_dependency": "spec 28 (bhn-ynwu): managed FreeCAD download with consent and SHA-256 (ledger 009-M11)",
-        "needs_analyze": "security S4 and S7: FR-034 and the spec 28 handoff need staging, containment, atomic publish and limits; written against the reviewer's fix."
+        "execution_agent_type": "worker"
       }
     },
     {
@@ -707,51 +657,134 @@
       "type": "task",
       "priority": 3,
       "title": "Swap: the FEA solver check from the solver provider (IR-164)",
-      "description": "B12 stub swap, split by owner (critique C8). Producer: the solver provider (spec 32 Analysis, bhn-y6nl). Replaces the `unknown` that T016's `fea.solver` gives with FEA on.\n\n- With FEA on, the check probes the solver through the solver provider's environment check (via spec 010's host), and a solver whose import fails gives a failed check with a fix (FR-025).\n- With FEA off it stays `skip`.\n\nVerified by: `test_doctor.py` cases through a fake solver provider: FEA on with a working solver passes, with a failing import fails with a fix, FEA off skips. IR-164's acceptance test passes (SC-011).\n\nFRs: FR-025. SC-011 (IR-164).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "With a fake solver provider, `test_doctor.py` shows FEA on and a working solver `pass`, FEA on and a failing import `fail` with a fix, and FEA off `skip`; the IR-164 acceptance test passes.",
+      "description": "B12 stub swap, split by owner (critique C8). Producer: the solver provider (spec 32 Analysis, bhn-y6nl). Replaces the `unknown` that bhn-cegg's `fea.solver` gives with FEA on.\n\n- With FEA on, the check probes the solver through the solver provider's environment check (via spec 010's host), and a solver whose import fails gives a failed check with a fix (FR-025).\n- With FEA off it stays `skip`.\n\nVerified by: `test_doctor.py` cases through a fake solver provider: FEA on with a working solver passes, with a failing import fails with a fix, FEA off skips. IR-164's acceptance test passes (SC-011).\n\nFRs: FR-025. SC-011 (IR-164).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "With a fake solver provider through spec 010's host, `test_doctor.py` passes the IR-164 cases: `test_fea_no_profile` (`skip` with its reason), `test_fea_off_skip`, `test_fea_on_solver_pass`, `test_fea_on_no_solver_fail` and `test_fea_on_failed_import_fail` (each `fail` with a fix), and `test_fea_malformed_profile_fail` (`fail` with spec 005's finding); a test asserts the solver provider's source replaced bhn-cegg's placeholder.",
       "parent_id": "bhn-mol-rk7c",
       "spec_id": "009-cli-setup-doctor",
       "labels": [
-        "spec-009",
         "b12",
+        "spec-009",
         "stub"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
         "phase": "4",
-        "external_dependency": "solver provider (spec 32 Analysis, bhn-y6nl), through spec 010's host"
+        "external_dependency": "solver provider (spec 32 Analysis, bhn-y6nl), through spec 010's host",
+        "execution_agent_type": "worker"
       }
     },
     {
       "key": "T038",
       "type": "task",
       "priority": 1,
-      "title": "Spec 009 review-gate run against a copy of a real record",
+      "title": "Spec 009 Phase 4 (final) review gate run against a copy of a real record",
       "description": "The review gate (AGENTS.md; docs/design-plan.md, Steps; quickstart.md, scenario 10). After every other task of this spec closes:\n\n- Copy a real record to a scratch folder and run the built CLI on the copy: `doctor` and `doctor --json`, `setup` (first run, no consent), `policy get`, `debug call` on a read tool, `rules compile` on the synthetic provider, and `doctor --warm` with Phase 4 sources present.\n- Measure plain `doctor` (target under 2 s warm) and `benchhand --help` (target under 500 ms) and report them.\n- SC-010: on macOS arm64 and Linux x86_64, a user with only uv and an agent host reaches a passing `doctor` by running only the commands the fixes name.\n- Write `docs/phases/phase-N.md` for the phases this spec closes, with the commands and outcomes and no record content; delete the scratch copy by its exact path.\n- Stop for the owner's approval.\n\nFRs: all. SC-010, SC-011.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`docs/phases/phase-N.md` records each command run on the copy of a real record with its exit code and outcome, the two timings, and the SC-010 runs on both platforms; it holds no record content or machine paths; slopvac lint, typos and reuse lint pass on it; the owner has approved.",
+      "acceptance_criteria": "`docs/phases/phase-4.md` records, on a mktemp copy of a real record at `$SCRATCH/project`, `uv run benchhand doctor --project \"$SCRATCH/project\"` and `doctor --warm` with the Phase 4 sources present, and `setup --yes` with the download stand-in, each with its exit code and outcome, and the SC-010 runs on macOS arm64 and Linux x86_64; it holds no record content or machine paths; slopvac lint, typos and reuse lint pass on it; the owner has approved. This gate waits on every task of the spec, the two earlier gates included.",
       "parent_id": "bhn-mol-rk7c",
       "spec_id": "009-cli-setup-doctor",
       "labels": [
-        "spec-009",
-        "review-gate"
+        "review-gate",
+        "spec-009"
       ],
       "metadata": {
-        "execution_agent_type": "worker",
-        "phase": "4"
+        "phase": "4",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T039",
+      "type": "task",
+      "priority": 2,
+      "title": "env.warm body and `doctor --warm` over spec 010's warm-up",
+      "description": "B11, split from bhn-6u5n at analyze (task review T14). The `env.warm` body calls spec 010's warm-up through its host and returns once the warm-up runs; a running warm-up is reused and reported as reused (FR-024). `doctor --warm` runs plain doctor, then this call. The stamp lists the providers called and the manifests read (FR-058; task review T10).\n\nFRs: FR-024, FR-058, FR-070.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`packages/benchhand-core/tests/env/test_warm.py` passes the ported `test_preflight.py:310`, `:328` and `:380` cases with spec 010's fake provider: the warm-up starts and the call returns while it runs, and a running warm-up is reused and reported as reused; `test_warm_stamp_inputs` shows the stamp lists the providers called and the manifests read under the `provider` root; `test_cli_doctor.py::test_doctor_warm_audit` shows one audit entry per chained call, and `chain.audit.not_written` with the outcome unchanged when the log is unwritable; plain `doctor` still starts nothing.",
+      "parent_id": "bhn-mol-rk7c",
+      "spec_id": "009-cli-setup-doctor",
+      "labels": [
+        "b11",
+        "spec-009"
+      ],
+      "metadata": {
+        "phase": "4",
+        "external_dependency": "spec 010 (bhn-cy83) bhn-wav: warm-up and its state; bhn-zpcr: inspection; bhn-itzf: input-file report (010 FR-036, FR-045; ledger 009-M6)",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T040",
+      "type": "task",
+      "priority": 2,
+      "title": "`debug call` on a job tool: wait for the terminal result through spec 004 and spec 011's finaliser",
+      "description": "B8, split from bhn-li5a at analyze (task review T14; ledger 009-Q3; FR-048). For a tool that runs as a job, `debug call` prints the `pending` envelope on stderr, waits for the job to end through spec 004's terminal-result interface, and prints the final result on stdout, finalised by spec 011's chain. An interrupt prints the interrupted result.\n\nneeds-011: spec 011's second fix pass is changing the finaliser signature and the audit job id. Write against its current FRs; the lead reconciles.\n\nFRs: FR-046, FR-048.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`packages/benchhand/tests/test_cli_debug_call.py` job cases pass through the real chain, not a fake waiter: `test_job_completed_prints_final_result` (the final envelope on stdout, `pending` only on stderr, exit by FR-006); `test_job_interrupted_prints_interrupted_result`; `test_job_final_result_is_stamped_and_audited` (the final envelope carries the stamp from spec 011's finaliser, and the audit log holds the call's entry with its job id).",
+      "parent_id": "bhn-mol-rk7c",
+      "spec_id": "009-cli-setup-doctor",
+      "labels": [
+        "b8",
+        "needs-011",
+        "spec-009"
+      ],
+      "metadata": {
+        "phase": "3",
+        "external_dependency": "spec 004 (bhn-xh0h) B5 bhn-rgjg: job_result, the terminal-result interface; spec 011 (bhn-pbxi) bhn-zjg6: ResultFinaliser (needs-011: finaliser signature and audit job id follow 011's current FRs)",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T041",
+      "type": "task",
+      "priority": 2,
+      "title": "CLI-wide checks: admin audit matrix, write allowlist, help and fix inventory, flag definitions",
+      "description": "B10's CLI-wide tests (plan, What each block holds; task review T11 and T12; critique C6). One module, `packages/benchhand/tests/test_cli_wide.py`, runs over every command of FR-001.\n\nFRs: FR-002, FR-010, FR-012, FR-016, FR-061 (overrides), FR-070. SCs: SC-001, SC-012.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`packages/benchhand/tests/test_cli_wide.py` passes: `test_admin_audit_matrix`, parametrised over `setup`, `policy set` and `rules compile`, shows one audit entry per chained call with a writable log, `chain.audit.not_written` with the outcome unchanged with an unwritable one, and 0 calls and 0 entries for `--help`, a usage error and an edge failure before dispatch; `test_write_allowlist` runs every command on a snapshot project and finds writes only in FR-002's allowed set for that command; `test_help_and_fix_inventory` checks every command's help and every fix a command can emit, with 0 mentions of mise and each fix naming a runnable `uv` or `benchhand` step (FR-010, FR-012, SC-001); `test_flag_definitions` shows each flag has one typed definition with key, default, kind, owner and removal date (FR-016), and that no setting of the first version declares a command-option or environment-variable override (FR-061).",
+      "parent_id": "bhn-mol-rk7c",
+      "spec_id": "009-cli-setup-doctor",
+      "labels": [
+        "b10",
+        "spec-009"
+      ],
+      "metadata": {
+        "phase": "3",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T042",
+      "type": "task",
+      "priority": 1,
+      "title": "Spec 009 Phase 2 review gate: the loader run against a copy of a real record",
+      "description": "The Phase 2 review gate (AGENTS.md; docs/design-plan.md, Steps; quickstart.md, scenario 10; analyze ruling 1). After bhn-qp88, bhn-un52, bhn-x2a0 and bhn-nxyx close:\n\n- `SCRATCH=$(mktemp -d)`; copy the test project's record to `$SCRATCH/project`.\n- Run the loader on it with a user file in `$SCRATCH`: `uv run python -c` calling `benchhand_core.config.load_config` on `$SCRATCH/project`, then quickstart scenario 2's unknown-table and no-file cases.\n- Write `docs/phases/phase-2.md` with the commands and outcomes and no record content; delete `$SCRATCH` by its exact path.\n- Stop for the owner's approval.\n\nFRs: FR-061 to FR-063.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`docs/phases/phase-2.md` records the loader run on a mktemp copy of a real record (`uv run python -c` calling `benchhand_core.config.load_config` on `$SCRATCH/project`, and quickstart scenario 2's unknown-table and no-file cases) with each outcome; it holds no record content or machine paths; slopvac lint, typos and reuse lint pass on it; the owner has approved.",
+      "parent_id": "bhn-mol-rk7c",
+      "spec_id": "009-cli-setup-doctor",
+      "labels": [
+        "review-gate",
+        "spec-009"
+      ],
+      "metadata": {
+        "phase": "2",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T043",
+      "type": "task",
+      "priority": 1,
+      "title": "Spec 009 Phase 3 review gate: the CLI run against a copy of a real record",
+      "description": "The Phase 3 review gate (AGENTS.md; docs/design-plan.md, Steps; quickstart.md, scenario 10; analyze ruling 1). After every Phase 3 task of this spec closes, swaps included:\n\n- `SCRATCH=$(mktemp -d)`; copy the test project's record to `$SCRATCH/project`.\n- Run quickstart scenarios 3, 5 (first run only), 6 (`policy get` only), 7 and 8 on the copy.\n- Measure plain `doctor` (target under 2 s warm) and `benchhand --help` (target under 500 ms).\n- Write `docs/phases/phase-3.md` with the commands and outcomes and no record content; delete `$SCRATCH` by its exact path.\n- Stop for the owner's approval.\n\nSCs: SC-011.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`docs/phases/phase-3.md` records, on a mktemp copy of a real record at `$SCRATCH/project`, `uv run benchhand doctor --project \"$SCRATCH/project\"`, `doctor --json`, `setup` first run without consent, `policy get`, `debug call env.doctor '{}'` and `rules compile` on the synthetic provider, each with its exit code and outcome, and the two timings; it holds no record content or machine paths; slopvac lint, typos and reuse lint pass on it; the owner has approved.",
+      "parent_id": "bhn-mol-rk7c",
+      "spec_id": "009-cli-setup-doctor",
+      "labels": [
+        "review-gate",
+        "spec-009"
+      ],
+      "metadata": {
+        "phase": "3",
+        "execution_agent_type": "worker"
       }
     }
   ],
   "edges": [
-    {
-      "type": "blocks",
-      "from_id": "bhn-je3",
-      "to_key": "T006"
-    },
-    {
-      "type": "blocks",
-      "from_id": "bhn-x2rw",
-      "to_key": "T006"
-    },
     {
       "type": "blocks",
       "from_key": "T002",
@@ -768,6 +801,11 @@
       "to_key": "T002"
     },
     {
+      "type": "related",
+      "from_key": "T003",
+      "to_id": "bhn-x2u2"
+    },
+    {
       "type": "blocks",
       "from_key": "T004",
       "to_key": "T001"
@@ -778,6 +816,11 @@
       "to_key": "T002"
     },
     {
+      "type": "related",
+      "from_key": "T004",
+      "to_id": "bhn-vtvb"
+    },
+    {
       "type": "blocks",
       "from_key": "T005",
       "to_key": "T001"
@@ -786,6 +829,16 @@
       "type": "blocks",
       "from_key": "T005",
       "to_key": "T002"
+    },
+    {
+      "type": "related",
+      "from_key": "T005",
+      "to_id": "bhn-j2yg"
+    },
+    {
+      "type": "related",
+      "from_key": "T005",
+      "to_id": "bhn-rd74"
     },
     {
       "type": "blocks",
@@ -798,9 +851,59 @@
       "to_key": "T006"
     },
     {
+      "type": "related",
+      "from_key": "T009",
+      "to_id": "bhn-hrzx"
+    },
+    {
+      "type": "related",
+      "from_key": "T009",
+      "to_id": "bhn-wksz"
+    },
+    {
       "type": "blocks",
       "from_key": "T010",
       "to_key": "T009"
+    },
+    {
+      "type": "related",
+      "from_key": "T010",
+      "to_id": "bhn-3ca0"
+    },
+    {
+      "type": "related",
+      "from_key": "T011",
+      "to_id": "bhn-ivuq"
+    },
+    {
+      "type": "related",
+      "from_key": "T011",
+      "to_id": "bhn-py0d"
+    },
+    {
+      "type": "related",
+      "from_key": "T012",
+      "to_id": "bhn-py0d"
+    },
+    {
+      "type": "related",
+      "from_key": "T013",
+      "to_id": "bhn-c9p"
+    },
+    {
+      "type": "related",
+      "from_key": "T013",
+      "to_id": "bhn-py0d"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T014",
+      "to_key": "T017"
+    },
+    {
+      "type": "related",
+      "from_key": "T014",
+      "to_id": "bhn-ivuq"
     },
     {
       "type": "blocks",
@@ -810,12 +913,32 @@
     {
       "type": "blocks",
       "from_key": "T016",
-      "to_key": "T015"
+      "to_key": "T002"
     },
     {
       "type": "blocks",
       "from_key": "T016",
-      "to_key": "T002"
+      "to_key": "T015"
+    },
+    {
+      "type": "related",
+      "from_key": "T016",
+      "to_id": "bhn-lmoa"
+    },
+    {
+      "type": "related",
+      "from_key": "T016",
+      "to_id": "bhn-u6x1"
+    },
+    {
+      "type": "related",
+      "from_key": "T016",
+      "to_id": "bhn-udyv"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T017",
+      "to_key": "T009"
     },
     {
       "type": "blocks",
@@ -830,11 +953,6 @@
     {
       "type": "blocks",
       "from_key": "T017",
-      "to_key": "T009"
-    },
-    {
-      "type": "blocks",
-      "from_key": "T017",
       "to_id": "bhn-je3"
     },
     {
@@ -843,9 +961,14 @@
       "to_id": "bhn-x2rw"
     },
     {
-      "type": "blocks",
-      "from_key": "T014",
-      "to_key": "T017"
+      "type": "related",
+      "from_key": "T017",
+      "to_id": "bhn-3ca0"
+    },
+    {
+      "type": "related",
+      "from_key": "T017",
+      "to_id": "bhn-r4e5"
     },
     {
       "type": "blocks",
@@ -863,6 +986,21 @@
       "to_key": "T019"
     },
     {
+      "type": "related",
+      "from_key": "T020",
+      "to_id": "bhn-1lo4"
+    },
+    {
+      "type": "related",
+      "from_key": "T020",
+      "to_id": "bhn-xqpt"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T021",
+      "to_key": "T009"
+    },
+    {
       "type": "blocks",
       "from_key": "T021",
       "to_key": "T019"
@@ -875,11 +1013,6 @@
     {
       "type": "blocks",
       "from_key": "T021",
-      "to_key": "T009"
-    },
-    {
-      "type": "blocks",
-      "from_key": "T021",
       "to_id": "bhn-je3"
     },
     {
@@ -888,6 +1021,11 @@
       "to_id": "bhn-x2rw"
     },
     {
+      "type": "related",
+      "from_key": "T021",
+      "to_id": "bhn-r4e5"
+    },
+    {
       "type": "blocks",
       "from_key": "T022",
       "to_key": "T009"
@@ -901,11 +1039,36 @@
       "type": "blocks",
       "from_key": "T022",
       "to_id": "bhn-x2rw"
+    },
+    {
+      "type": "related",
+      "from_key": "T022",
+      "to_id": "bhn-gxp0"
+    },
+    {
+      "type": "related",
+      "from_key": "T022",
+      "to_id": "bhn-p7y1"
     },
     {
       "type": "blocks",
       "from_key": "T023",
       "to_key": "T013"
+    },
+    {
+      "type": "related",
+      "from_key": "T023",
+      "to_id": "bhn-9143"
+    },
+    {
+      "type": "related",
+      "from_key": "T023",
+      "to_id": "bhn-r4e5"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T024",
+      "to_key": "T009"
     },
     {
       "type": "blocks",
@@ -915,11 +1078,6 @@
     {
       "type": "blocks",
       "from_key": "T024",
-      "to_key": "T009"
-    },
-    {
-      "type": "blocks",
-      "from_key": "T024",
       "to_id": "bhn-je3"
     },
     {
@@ -928,9 +1086,9 @@
       "to_id": "bhn-x2rw"
     },
     {
-      "type": "blocks",
-      "from_key": "T025",
-      "to_key": "T024"
+      "type": "related",
+      "from_key": "T024",
+      "to_id": "bhn-9143"
     },
     {
       "type": "blocks",
@@ -946,6 +1104,31 @@
       "type": "blocks",
       "from_key": "T026",
       "to_id": "bhn-x2rw"
+    },
+    {
+      "type": "related",
+      "from_key": "T026",
+      "to_id": "bhn-3ca0"
+    },
+    {
+      "type": "related",
+      "from_key": "T026",
+      "to_id": "bhn-hrzx"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T027",
+      "to_key": "T010"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T027",
+      "to_key": "T014"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T027",
+      "to_key": "T017"
     },
     {
       "type": "blocks",
@@ -954,6 +1137,21 @@
     },
     {
       "type": "blocks",
+      "from_key": "T027",
+      "to_key": "T028"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T027",
+      "to_key": "T040"
+    },
+    {
+      "type": "related",
+      "from_key": "T027",
+      "to_id": "bhn-3ca0"
+    },
+    {
+      "type": "blocks",
       "from_key": "T028",
       "to_key": "T009"
     },
@@ -966,6 +1164,21 @@
       "type": "blocks",
       "from_key": "T028",
       "to_id": "bhn-x2rw"
+    },
+    {
+      "type": "related",
+      "from_key": "T028",
+      "to_id": "bhn-3ca0"
+    },
+    {
+      "type": "related",
+      "from_key": "T028",
+      "to_id": "bhn-hrzx"
+    },
+    {
+      "type": "related",
+      "from_key": "T028",
+      "to_id": "bhn-mtfb"
     },
     {
       "type": "blocks",
@@ -983,6 +1196,31 @@
       "to_key": "T013"
     },
     {
+      "type": "related",
+      "from_key": "T029",
+      "to_id": "bhn-vwie"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_key": "T002"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_key": "T003"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_key": "T004"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T030",
+      "to_key": "T005"
+    },
+    {
       "type": "blocks",
       "from_key": "T030",
       "to_id": "bhn-je3"
@@ -994,33 +1232,18 @@
     },
     {
       "type": "blocks",
-      "from_key": "T030",
-      "to_key": "T002"
-    },
-    {
-      "type": "blocks",
-      "from_key": "T030",
-      "to_key": "T005"
-    },
-    {
-      "type": "blocks",
       "from_key": "T031",
-      "to_key": "T015"
+      "to_key": "T011"
     },
     {
-      "type": "blocks",
+      "type": "related",
       "from_key": "T031",
-      "to_key": "T017"
+      "to_id": "bhn-py0d"
     },
     {
-      "type": "blocks",
-      "from_key": "T033",
-      "to_key": "T016"
-    },
-    {
-      "type": "blocks",
-      "from_key": "T033",
-      "to_key": "T020"
+      "type": "related",
+      "from_key": "T031",
+      "to_id": "bhn-wav"
     },
     {
       "type": "blocks",
@@ -1030,12 +1253,47 @@
     {
       "type": "blocks",
       "from_key": "T032",
-      "to_id": "bhn-je3"
+      "to_key": "T033"
     },
     {
       "type": "blocks",
       "from_key": "T032",
-      "to_key": "T033"
+      "to_id": "bhn-je3"
+    },
+    {
+      "type": "related",
+      "from_key": "T032",
+      "to_id": "bhn-07u5"
+    },
+    {
+      "type": "related",
+      "from_key": "T032",
+      "to_id": "bhn-zpcr"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T033",
+      "to_key": "T016"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T033",
+      "to_key": "T020"
+    },
+    {
+      "type": "related",
+      "from_key": "T033",
+      "to_id": "bhn-itzf"
+    },
+    {
+      "type": "related",
+      "from_key": "T033",
+      "to_id": "bhn-utti"
+    },
+    {
+      "type": "related",
+      "from_key": "T033",
+      "to_id": "bhn-zpcr"
     },
     {
       "type": "blocks",
@@ -1048,9 +1306,19 @@
       "to_key": "T020"
     },
     {
+      "type": "related",
+      "from_key": "T034",
+      "to_id": "bhn-g77s"
+    },
+    {
       "type": "blocks",
       "from_key": "T035",
       "to_key": "T016"
+    },
+    {
+      "type": "related",
+      "from_key": "T035",
+      "to_id": "bhn-ynwu"
     },
     {
       "type": "blocks",
@@ -1068,9 +1336,19 @@
       "to_key": "T035"
     },
     {
+      "type": "related",
+      "from_key": "T036",
+      "to_id": "bhn-ynwu"
+    },
+    {
       "type": "blocks",
       "from_key": "T037",
       "to_key": "T016"
+    },
+    {
+      "type": "related",
+      "from_key": "T037",
+      "to_id": "bhn-y6nl"
     },
     {
       "type": "blocks",
@@ -1130,6 +1408,11 @@
     {
       "type": "blocks",
       "from_key": "T038",
+      "to_key": "T014"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T038",
       "to_key": "T015"
     },
     {
@@ -1141,11 +1424,6 @@
       "type": "blocks",
       "from_key": "T038",
       "to_key": "T017"
-    },
-    {
-      "type": "blocks",
-      "from_key": "T038",
-      "to_key": "T014"
     },
     {
       "type": "blocks",
@@ -1185,11 +1463,6 @@
     {
       "type": "blocks",
       "from_key": "T038",
-      "to_key": "T025"
-    },
-    {
-      "type": "blocks",
-      "from_key": "T038",
       "to_key": "T026"
     },
     {
@@ -1220,12 +1493,12 @@
     {
       "type": "blocks",
       "from_key": "T038",
-      "to_key": "T033"
+      "to_key": "T032"
     },
     {
       "type": "blocks",
       "from_key": "T038",
-      "to_key": "T032"
+      "to_key": "T033"
     },
     {
       "type": "blocks",
@@ -1250,6 +1523,36 @@
     {
       "type": "blocks",
       "from_key": "T038",
+      "to_key": "T039"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T038",
+      "to_key": "T040"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T038",
+      "to_key": "T041"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T038",
+      "to_key": "T042"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T038",
+      "to_key": "T043"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T038",
+      "to_id": "bhn-2dm"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T038",
       "to_id": "bhn-je3"
     },
     {
@@ -1259,198 +1562,283 @@
     },
     {
       "type": "blocks",
-      "from_key": "T038",
+      "from_key": "T039",
+      "to_key": "T015"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T039",
+      "to_key": "T017"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T039",
+      "to_key": "T031"
+    },
+    {
+      "type": "related",
+      "from_key": "T039",
+      "to_id": "bhn-itzf"
+    },
+    {
+      "type": "related",
+      "from_key": "T039",
+      "to_id": "bhn-wav"
+    },
+    {
+      "type": "related",
+      "from_key": "T039",
+      "to_id": "bhn-zpcr"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T040",
+      "to_key": "T026"
+    },
+    {
+      "type": "related",
+      "from_key": "T040",
+      "to_id": "bhn-rgjg"
+    },
+    {
+      "type": "related",
+      "from_key": "T040",
+      "to_id": "bhn-zjg6"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T041",
+      "to_key": "T009"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T041",
+      "to_key": "T017"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T041",
+      "to_key": "T021"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T041",
+      "to_key": "T022"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T041",
+      "to_key": "T024"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T041",
+      "to_key": "T026"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T041",
+      "to_key": "T028"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T041",
+      "to_id": "bhn-je3"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T041",
+      "to_id": "bhn-x2rw"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T042",
+      "to_key": "T001"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T042",
+      "to_key": "T002"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T042",
+      "to_key": "T003"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T042",
+      "to_key": "T004"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T043",
+      "to_key": "T005"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T043",
+      "to_key": "T006"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T043",
+      "to_key": "T009"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T043",
+      "to_key": "T010"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T043",
+      "to_key": "T011"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T043",
+      "to_key": "T012"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T043",
+      "to_key": "T013"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T043",
+      "to_key": "T014"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T043",
+      "to_key": "T015"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T043",
+      "to_key": "T016"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T043",
+      "to_key": "T017"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T043",
+      "to_key": "T018"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T043",
+      "to_key": "T019"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T043",
+      "to_key": "T020"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T043",
+      "to_key": "T021"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T043",
+      "to_key": "T022"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T043",
+      "to_key": "T023"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T043",
+      "to_key": "T024"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T043",
+      "to_key": "T026"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T043",
+      "to_key": "T027"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T043",
+      "to_key": "T028"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T043",
+      "to_key": "T029"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T043",
+      "to_key": "T030"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T043",
+      "to_key": "T040"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T043",
+      "to_key": "T041"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T043",
       "to_id": "bhn-2dm"
     },
     {
-      "from_key": "T002",
-      "to_id": "bhn-e1u0",
-      "type": "related"
+      "type": "blocks",
+      "from_key": "T043",
+      "to_id": "bhn-je3"
     },
     {
-      "from_key": "T003",
-      "to_id": "bhn-x2u2",
-      "type": "related"
+      "type": "blocks",
+      "from_key": "T043",
+      "to_id": "bhn-x2rw"
     },
     {
-      "from_key": "T004",
-      "to_id": "bhn-vtvb",
-      "type": "related"
+      "type": "blocks",
+      "from_id": "bhn-je3",
+      "to_key": "T006"
     },
     {
-      "from_key": "T005",
-      "to_id": "bhn-cy83",
-      "type": "related"
+      "type": "related",
+      "from_id": "bhn-je3",
+      "to_id": "bhn-mh02"
     },
     {
-      "from_key": "T009",
-      "to_id": "bhn-wksz",
-      "type": "related"
+      "type": "blocks",
+      "from_id": "bhn-x2rw",
+      "to_key": "T006"
     },
     {
-      "from_key": "T009",
-      "to_id": "bhn-hrzx",
-      "type": "related"
+      "type": "related",
+      "from_id": "bhn-x2rw",
+      "to_id": "bhn-2wgf"
     },
     {
-      "from_key": "T010",
-      "to_id": "bhn-3ca0",
-      "type": "related"
+      "type": "related",
+      "from_id": "bhn-x2rw",
+      "to_id": "bhn-9l9"
     },
     {
-      "from_key": "T011",
-      "to_id": "bhn-py0d",
-      "type": "related"
-    },
-    {
-      "from_key": "T011",
-      "to_id": "bhn-ivuq",
-      "type": "related"
-    },
-    {
-      "from_key": "T012",
-      "to_id": "bhn-py0d",
-      "type": "related"
-    },
-    {
-      "from_key": "T013",
-      "to_id": "bhn-py0d",
-      "type": "related"
-    },
-    {
-      "from_key": "T013",
-      "to_id": "bhn-r94l",
-      "type": "related"
-    },
-    {
-      "from_key": "T014",
-      "to_id": "bhn-ivuq",
-      "type": "related"
-    },
-    {
-      "from_key": "T016",
-      "to_id": "bhn-lmoa",
-      "type": "related"
-    },
-    {
-      "from_key": "T016",
-      "to_id": "bhn-u6x1",
-      "type": "related"
-    },
-    {
-      "from_key": "T016",
-      "to_id": "bhn-udyv",
-      "type": "related"
-    },
-    {
-      "from_key": "T017",
-      "to_id": "bhn-3ca0",
-      "type": "related"
-    },
-    {
-      "from_key": "T017",
-      "to_id": "bhn-r4e5",
-      "type": "related"
-    },
-    {
-      "from_key": "T020",
-      "to_id": "bhn-xqpt",
-      "type": "related"
-    },
-    {
-      "from_key": "T020",
-      "to_id": "bhn-1lo4",
-      "type": "related"
-    },
-    {
-      "from_key": "T022",
-      "to_id": "bhn-gxp0",
-      "type": "related"
-    },
-    {
-      "from_key": "T022",
-      "to_id": "bhn-p7y1",
-      "type": "related"
-    },
-    {
-      "from_key": "T023",
-      "to_id": "bhn-r94l",
-      "type": "related"
-    },
-    {
-      "from_key": "T025",
-      "to_id": "bhn-x4uy",
-      "type": "related"
-    },
-    {
-      "from_key": "T026",
-      "to_id": "bhn-hrzx",
-      "type": "related"
-    },
-    {
-      "from_key": "T026",
-      "to_id": "bhn-rgjg",
-      "type": "related"
-    },
-    {
-      "from_key": "T026",
-      "to_id": "bhn-3ca0",
-      "type": "related"
-    },
-    {
-      "from_key": "T027",
-      "to_id": "bhn-3ca0",
-      "type": "related"
-    },
-    {
-      "from_key": "T028",
-      "to_id": "bhn-mtfb",
-      "type": "related"
-    },
-    {
-      "from_key": "T028",
-      "to_id": "bhn-hrzx",
-      "type": "related"
-    },
-    {
-      "from_key": "T029",
-      "to_id": "bhn-vwie",
-      "type": "related"
-    },
-    {
-      "from_key": "T031",
-      "to_id": "bhn-cy83",
-      "type": "related"
-    },
-    {
-      "from_key": "T032",
-      "to_id": "bhn-cy83",
-      "type": "related"
-    },
-    {
-      "from_key": "T033",
-      "to_id": "bhn-cy83",
-      "type": "related"
-    },
-    {
-      "from_key": "T034",
-      "to_id": "bhn-g77s",
-      "type": "related"
-    },
-    {
-      "from_key": "T035",
-      "to_id": "bhn-ynwu",
-      "type": "related"
-    },
-    {
-      "from_key": "T036",
-      "to_id": "bhn-ynwu",
-      "type": "related"
-    },
-    {
-      "from_key": "T037",
-      "to_id": "bhn-y6nl",
-      "type": "related"
+      "type": "related",
+      "from_id": "bhn-x2rw",
+      "to_id": "bhn-hzwe"
     }
   ]
 }

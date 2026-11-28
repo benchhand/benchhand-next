@@ -47,7 +47,22 @@ SPDX-License-Identifier: MPL-2.0
   already built.
 - The owner answered the five clarify questions on 2026-11-28. The spec records them under Clarifications,
   with the decisions of specs 002, 010 and 011 that it applies.
-- Checked against spec 011's conformance checklist: the five descriptors of FR-054 to FR-060 meet items 1
+- Checked against spec 011's conformance checklist: the four descriptors of FR-054 to FR-060 meet items 1
   to 11. Item 12 is a catalogue edit that FR-060 requires at implementation. `record migrate` has no
-  descriptor yet; spec 46 declares it (FR-018).
+  descriptor; migration is deprecated, and this spec builds nothing for it (FR-018).
 - Validation ran twice. Every item passed after wording fixes that slopvac asked for.
+
+## Re-marked at analyze (2026-11-28)
+
+Every item still passes. The analyze fixes touched these items:
+
+- "Requirements are testable and unambiguous": pass. FR-006 (the exit table), FR-022 (the fold), FR-064 (the
+  output table) and FR-066 to FR-069 (limits stated as numbers) remove the ambiguities the reviews found.
+- "Success criteria are measurable": pass. SC-003 names child processes, SC-007 the compared fields, and
+  SC-012 the per-call audit rule.
+- "Edge cases are identified": pass. The changed plan, the missing FreeCAD warning, the job wait and a
+  secret in a broken setting are new edge cases.
+- "Dependencies and assumptions identified": pass. The dependencies name spec 010's discovery (FR-061) and
+  spec 28's download rules (FR-068).
+- "All functional requirements have clear acceptance criteria": pass. Each FR maps to a task with a named
+  test ([analyze.md](../analyze.md), Coverage).

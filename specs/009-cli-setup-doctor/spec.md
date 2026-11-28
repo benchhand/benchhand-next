@@ -68,6 +68,28 @@ Decided in other specs on 2026-11-28, and applied here:
   `storage.main_line` in `design/product.yaml` through project storage (FR-002, FR-039). `benchhand.toml`
   composes spec 004's job journal retention setting (FR-062).
 
+### Session 2026-11-28 (analyze)
+
+The analyze step applied the plan and task reviews and the settled lead and owner decisions:
+
+- Lead 009-Q1: the status and the verdict carry the exit code through the documented table, and the envelope
+  gains no exit code field. (FR-006)
+- Lead 009-Q2 and 010-M4: an `error` whose first finding code starts with `infra.` exits 2. The producer of an
+  infrastructure failure puts that finding first: spec 002 for the compile tool, spec 010 for a provider that
+  can't start or answer. The CLI keeps no list of codes. (FR-006, FR-045)
+- Lead 009-Q3: `debug call` on a job tool waits for the job to end and prints its final result. (FR-048)
+- Lead 009-Q4, from the owner's clarify answer: the FreeCAD check isn't required. Without a supported FreeCAD it
+  warns and names `benchhand setup`, and the report can still pass. (FR-022, FR-028)
+- Lead 009-M4: this spec owns the rule for a provider named like a core command, because it owns the command
+  list. (FR-053)
+- Lead 002-M7: `rules compile` reports one compile result per list, spec 002's `RuleListCompile`. (FR-043,
+  FR-056)
+- Owner 008-Q3: the CLI prints the whole result. Spec 008's size bound applies to MCP results only. (FR-008)
+- Owner 003-Q4: migration is deprecated, so this spec builds nothing for `record migrate`. (FR-018)
+- The reviews added the output table, the limits on what diagnostics may copy, the doctor probe rule, the
+  binding of setup consent to the reviewed plan, the FreeCAD download handoff, the compile confinement, the
+  audit rule for admin calls and the project authority rule. (FR-061, FR-064 to FR-070)
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - The user checks the machine, and every failed check names its fix (Priority: P1)
@@ -88,7 +110,7 @@ and check each failed check's fix. Run plain `doctor` in a sandbox that records 
 
 1. **Given** a machine where every check passes, **When** the user runs `doctor`, **Then** it reports each check as passing and exits 0.
 2. **Given** a provider environment that is missing, **When** the user runs `doctor`, **Then** that check fails with a fix the user can run with uv alone, the report fails, and `doctor` exits 1.
-3. **Given** a FreeCAD whose version isn't on the supported list, **When** the user runs `doctor`, **Then** the FreeCAD check fails, and its fix names the supported versions and the managed download.
+3. **Given** a FreeCAD whose version isn't on the supported list, **When** the user runs `doctor`, **Then** the FreeCAD check fails, its fix names the supported versions and the managed download, and the report doesn't fail on it, because the FreeCAD check isn't required.
 4. **Given** any machine state, **When** the user runs `doctor --json` and the agent calls `env.doctor`, **Then** both give the same checks, statuses and fixes.
 5. **Given** a project whose profile doesn't enable FEA, **When** the user runs `doctor`, **Then** the solver check is skipped with its reason, and with FEA on, a missing solver fails.
 6. **Given** any machine, **When** the user runs plain `doctor`, **Then** it installs, downloads and builds nothing.
@@ -110,7 +132,7 @@ archive whose SHA-256 doesn't match the list, and run it again with everything a
 
 **Acceptance Scenarios**:
 
-1. **Given** no FreeCAD on the machine, **When** the user runs `setup` and doesn't agree, **Then** it prints its plan, downloads nothing and changes nothing.
+1. **Given** no FreeCAD on the machine, **When** the user runs `setup` and doesn't agree, **Then** it prints its plan, downloads nothing and makes no setup change.
 2. **Given** no FreeCAD, **When** the user agrees, or runs `setup --yes`, **Then** it downloads a supported version for this platform into the managed directory and verifies its SHA-256 before use.
 3. **Given** a download whose SHA-256 doesn't match the list, **When** setup verifies it, **Then** setup refuses it, leaves no usable FreeCAD from it, skips the steps that need FreeCAD and runs the rest.
 4. **Given** a FreeCAD download that fails, **When** setup runs, **Then** it skips the steps that need FreeCAD, runs the rest, and `doctor` then reports a finding that names `benchhand setup` as the retry.
@@ -138,7 +160,7 @@ text for `mise`.
 1. **Given** a command with an unknown option, **When** it runs, **Then** it exits 2 with a usage message and changes nothing.
 2. **Given** a malformed input file, **When** a command reads it, **Then** it reports a named finding with the file and line, exits 1, and prints no traceback.
 3. **Given** a command run with `--json`, **When** it finishes, **Then** stdout holds exactly one result envelope and nothing else.
-4. **Given** a result of each status and verdict, **When** the command exits, **Then** its exit code is the one the documented mapping gives, and the result carries the same code.
+4. **Given** a result of each status and verdict, **When** the command exits, **Then** its exit code is the one the documented mapping gives for that status and verdict.
 5. **Given** a command behind a feature flag that is off, **When** it runs, **Then** it refuses with `feature.disabled`, names the flag, changes nothing and exits 1.
 
 ---
@@ -177,10 +199,11 @@ doesn't parse, and input that fails the tool's schema.
 
 **Acceptance Scenarios**:
 
-1. **Given** a tool and a valid input, **When** it is called through `debug call` and through an MCP client on the same project state, **Then** both give the same envelope.
-2. **Given** an unknown tool name, **When** `debug call` runs, **Then** it exits 2 and lists the tool names.
+1. **Given** a tool and a valid input, **When** it is called through `debug call` and through an MCP client on the same project state, **Then** both give the same status, verdict, findings and payload, apart from per-call metadata such as audit ids, timestamps and durations.
+2. **Given** an unknown tool name, or the name of an `admin` tool, **When** `debug call` runs, **Then** it exits 2 and lists the tool names it offers.
 3. **Given** input that doesn't parse or fails the tool's input schema, **When** `debug call` runs, **Then** it gives a named finding and exits 1.
 4. **Given** a tool that returns `refused`, **When** `debug call` runs, **Then** it prints the refusal with its next actions and exits 1.
+5. **Given** a tool that runs as a job, **When** `debug call` runs, **Then** it waits for the job to end, prints the final result, and exits by that result's code.
 
 ---
 
@@ -200,7 +223,7 @@ compile a rule list with a type error, and run the command with the pinned tool 
 
 **Acceptance Scenarios**:
 
-1. **Given** a policy provider with rule lists, **When** the author runs `rules compile`, **Then** the bundle is written and the host loads it.
+1. **Given** a policy provider with rule lists, **When** the author runs `rules compile`, **Then** each list's bundle is written beside it and the host loads them.
 2. **Given** a rule list with a type error, **When** the author runs `rules compile`, **Then** it reports the file, line and column, writes no entry for that list, and exits 1.
 3. **Given** an install that carries the pinned tool, **When** `rules compile` runs, **Then** it uses that tool and downloads nothing.
 4. **Given** a project with its own rule lists and no bundle, **When** the server loads the flow, **Then** the server compiles them, and the user runs no command.
@@ -247,10 +270,12 @@ install one whose name matches a core command.
 
 ### Edge Cases
 
-- `setup` runs without a terminal and without `--yes`: it prints its plan, names `--yes`, and downloads nothing.
+- `setup` runs without a terminal and without `--yes`: it prints its plan, downloads nothing, and exits 1 with a retry that names `benchhand setup --yes`.
+- The plan changes between the review and the apply, such as another branch or another download: setup refuses with `setup.plan_changed`, prints the new plan, and changes nothing.
 - The user declines the FreeCAD download: setup skips it and the steps that need FreeCAD, runs the rest, and names the two ways to add FreeCAD later, `setup` with a yes or a supported FreeCAD through `FREECADCMD`.
 - The FreeCAD download fails, from a network error or a wrong SHA-256: setup skips the steps that need FreeCAD and runs the rest, as for a decline. `doctor` then reports a finding that names the retry, `benchhand setup`.
 - A host FreeCAD has a `deprecated` version: doctor warns and names the supported versions. A `removed` version fails like an unlisted one.
+- No supported FreeCAD is present, after a decline, a failed download or none at all: the FreeCAD check warns with the fix `benchhand setup`, and the report can still pass.
 - `--allow-unsupported` with an unlisted FreeCAD: doctor reports the FreeCAD check as unknown, never as a pass, and says that its results are UNKNOWN.
 - A check whose owning component isn't built or installed yet, such as the FreeCAD provider before Phase 4: unknown with that reason, never a pass and never a crash.
 - The flags file is missing, unreadable, or lacks a flag: each flag gets its default.
@@ -258,8 +283,9 @@ install one whose name matches a core command.
 - `rules compile` on a directory with no rule lists: it reports that there is nothing to compile and exits 0.
 - `policy set` with a gate the flow doesn't declare: refused by the policy service, with its reason, and nothing is written.
 - A command that needs a project runs outside one: it refuses with a fix that names `--project`.
-- A provider's subcommand has the name of a core command: the provider's entry is refused with a finding (spec 010), the core command keeps the name, and doctor reports the refusal in that provider's manifest check.
-- `debug call` on a tool that returns a job: it prints the `pending` envelope with the job handle and exits 0.
+- A provider has the name of a core command: this spec's mount rule doesn't mount it and gives a finding, the core command keeps the name, and doctor reports the finding in that provider's manifest check.
+- `debug call` on a tool that returns a job: it prints the `pending` envelope on stderr, waits for the job to end, prints the final result on stdout, and exits by that result's code. A job that ends interrupted prints its interrupted result.
+- A `benchhand.toml` value that fails its contract holds what looks like a secret: the finding names the file, the line, the key and the expected type, and never the value.
 
 ## Requirements *(mandatory)*
 
@@ -299,17 +325,24 @@ install one whose name matches a core command.
   - `ok` without a verdict, or with verdict `pass`: 0;
   - `pending`: 0;
   - `ok` with verdict `fail` or `unknown`: 1;
-  - `refused` or `error`: 1.
+  - `refused`: 1;
+  - `error`: 1, unless its first finding's code starts with `infra.`, which gives 2.
 
-  A result MUST carry the code it exits with. (Source: IR-085 acceptance; envelope contract.)
-- **FR-007**: Malformed input MUST give a named finding with its file, its line and the offending value,
-  and exit 1. Examples are an unreadable file, JSON that doesn't parse, and a record that fails its schema.
-  It MUST never print a traceback. For a command that runs a tool, the validation step of spec 011 gives
-  that finding, and the CLI adds no validation of its own. (Source: RULE-08; IR-085; spec 011.)
+  The status and the verdict carry the code through this table, and the envelope MUST NOT gain an exit code
+  field. The CLI MUST keep no list of finding codes of its own: the producer of an infrastructure failure puts
+  an `infra.` finding first, spec 002 for the compile tool and spec 010 for a provider that can't start or
+  answer. (Source: IR-085 acceptance; envelope contract; lead decisions 009-Q1, 009-Q2 and 010-M4.)
+- **FR-007**: Malformed input MUST give a named finding with its location and the offending key, field or
+  argument, and exit 1. Examples are an unreadable file, JSON that doesn't parse, and a record that fails its
+  schema. The location is the file and line where they exist; for an inline argument it is the argument's
+  pointer, and for an unreadable file it is the file alone. It MUST never print a traceback. For a command
+  that runs a tool, the validation step of spec 011 gives that finding, and the CLI adds no validation of its
+  own. A finding this spec produces MUST follow FR-065. (Source: RULE-08; IR-085; spec 011; analyze C5, S3.)
 - **FR-008**: `doctor`, `setup`, `policy get`, `policy set`, `rules compile`, `debug call` and the
   read-only subcommands MUST offer `--json`. With it, stdout MUST hold exactly one result envelope in the
-  envelope contract of spec 008, and progress and logs MUST go to stderr. (Source: design plan section 7;
-  ADR-0011; ADR-0017.)
+  envelope contract of spec 008, and progress and logs MUST go to stderr. The CLI MUST print the whole result:
+  spec 008's size bound applies to MCP results only. (Source: design plan section 7, ADR-0011, ADR-0017, owner
+  answer 008-Q3, spec 011 FR-063.)
 - **FR-009**: Text output MUST print each finding on one line with its severity, code, location and
   message, and its fix on the next line. The first actionable finding MUST come first. (Source: `cli.py`
   record migrate output on `main`; constitution V, the first actionable finding.)
@@ -338,10 +371,11 @@ install one whose name matches a core command.
 - **FR-017**: The docs MUST record the flagd provider option: what it offers, why it needs grpcio and
   protobuf, its measured install cost, and when to switch to it. The in-repo provider's docstring MUST link
   that record. (Source: owner, 2026-11-27; bead `bhn-2dm`.)
-- **FR-018**: `record migrate` MUST stay behind the `record-migration` flag, off by default, with its dry
-  run, `--apply`, `--resume` and `--undo`. Spec 46 owns the migration it runs, and declares the
-  migration's descriptor and access when it builds the migration over the chain. Until then the command keeps
-  its form on `main`. (Source: owner, 2026-11-27; capability `record-migrate`; spec 011.)
+- **FR-018**: `record migrate` MUST stay behind the `record-migration` flag, off by default, in its form on
+  `main`, and this spec MUST move it unchanged. Migration is deprecated, so this spec MUST build nothing for it:
+  no new apply work, no descriptor and no chain route. A future migration's apply copies `hw/` to `design/` and
+  leaves `hw/` untouched; spec 46 owns that, with the migration's descriptor and access. (Source: owner,
+  2026-11-27; owner 003-Q4; capability `record-migrate`; spec 011.)
 
 **Doctor**
 
@@ -356,16 +390,22 @@ install one whose name matches a core command.
   (Source: design plan section 8; provider protocol, section 7; capability `env-doctor`.)
 - **FR-020**: Each check MUST report one status: `pass`, `warn`, `fail`, `skip` or `unknown`, and MUST say
   whether it is required. A `skip` MUST carry its reason. An `unknown` MUST say why it couldn't be
-  assessed, and MUST never count as a pass. (Source: RULE-05; constitution V.)
+  assessed, and MUST never count as a pass. An optional check MUST still report its status, its finding and
+  its fix. (Source: RULE-05; constitution V.)
 - **FR-021**: Each check that warns, fails or is unknown MUST carry an explicit fix, in the text output and
   in the JSON. (Source: design plan section 8; prototype `test_preflight.py:83`.)
-- **FR-022**: The report MUST fail when a required check fails. Otherwise it MUST be unknown when a
-  required check is unknown, and pass only when every required check passes or is skipped. A warning MUST
-  NOT fail it. `doctor` MUST exit by the mapping of FR-006. (Source: RULE-05; prototype
-  `test_preflight.py:70`.)
+- **FR-022**: The report's status MUST fold the required checks only:
+  - `fail` when a required check fails;
+  - otherwise `unknown` when a required check is unknown, or when every required check is skipped;
+  - otherwise `pass`, when each required check passes, warns or is skipped.
+
+  A warning MUST NOT fail the report. An optional check MUST NOT change the report's status, whatever its own
+  status, and the report MUST say that its status covers the required checks. `doctor` MUST exit by the mapping
+  of FR-006. (Source: RULE-05; RULE-34; prototype `test_preflight.py:70`; analyze C2.)
 - **FR-023**: Plain `doctor` MUST install, download, build and start nothing, and MUST write no file other
-  than the audit entry that the chain of spec 011 writes for every call. (Source: prototype
-  `test_preflight.py:280`; the catalogue marks `doctor` read; spec 011, FR-043.)
+  than the audit entry that the chain of spec 011 writes for every call. It MUST run only the probes of
+  FR-066. (Source: prototype `test_preflight.py:280`; the catalogue marks `doctor` read; spec 011, FR-043;
+  analyze S6.)
 - **FR-024**: `doctor --warm` MUST start the background warm-up of the provider environments that spec 010
   owns, and return once the warm-up runs. A warm-up that already runs MUST be reused. The report MUST show
   each environment's warm-up state (missing, running, stopped or finished) and its progress. (Source:
@@ -379,9 +419,12 @@ install one whose name matches a core command.
 - **FR-027**: The doctor report MUST have one source in `contracts/`, with its models generated, and MUST
   carry the benchhand version and the elapsed time. (Source: ADR-0017; prototype `test_preflight.py:78`.)
 - **FR-028**: The FreeCAD check MUST report the version found, where it was found and the supported
-  versions. The lookup order belongs to spec 28. A `deprecated` version MUST warn. A `removed` or unlisted
-  version MUST fail with a fix that names the supported versions and the managed download. (Source: ADR-0005;
-  design plan D5 and section 8.)
+  versions. The lookup order belongs to spec 28. The check MUST NOT be required, so it never fails the report.
+  With no supported FreeCAD, including after a declined or failed download, it MUST warn with the fix `benchhand
+  setup` and say that drawings, assemblies and FEA stay unavailable. A `deprecated` version MUST warn. A
+  `removed` or unlisted version MUST fail the check with a fix that names the supported versions and the
+  managed download. A FreeCAD lookup that isn't built yet MUST report `unknown` (FR-030), apart from these.
+  (Source: ADR-0005; design plan D5 and section 8; lead decision 009-Q4; analyze C2.)
 - **FR-029**: With `--allow-unsupported`, an unlisted FreeCAD MUST report `unknown`, never `pass`, and the
   report MUST say that its results are UNKNOWN. (Source: ADR-0005; design plan D5.)
 - **FR-030**: A check whose owning component isn't built or installed MUST report `unknown` with that
@@ -392,18 +435,21 @@ install one whose name matches a core command.
 
 **Setup**
 
-- **FR-032**: `setup` without consent MUST print its plan and change nothing. The plan lists each step, why
-  it is needed and what it would download. With nothing missing, the plan MUST have no step. (Source:
-  capability `setup`; design plan D5.)
+- **FR-032**: `setup` without consent MUST print its plan and make no setup change: it installs, downloads and
+  writes nothing of its own. The audit entry that the chain writes for each call is allowed (FR-070). The plan
+  lists each step, why it is needed and what it would download. With nothing missing, the plan MUST have no
+  step. Consent applies only to the plan the user reviewed (FR-067). (Source: capability `setup`; design plan
+  D5; analyze C6, S2.)
 - **FR-033**: `setup` MUST download FreeCAD only after consent: the user's yes to the download at the prompt,
   or `--yes`. The user MUST be able to decline the download and still agree to the rest of the plan. Without
-  a terminal and without `--yes` it MUST NOT download. (Source: design plan D5, "with your consent";
-  ADR-0005; owner, 2026-11-28, clarify.)
+  a terminal and without `--yes` it MUST NOT download, and MUST refuse with a retry that names `benchhand
+  setup --yes`. (Source: design plan D5, "with your consent"; ADR-0005; owner, 2026-11-28, clarify; analyze
+  C6.)
 - **FR-034**: The managed download MUST offer only versions whose status is `supported` on the shipped
   list for this platform, and MUST install each into its own directory under the user data directory that
   D5 names. It MUST verify the SHA-256 from the list before the download is used. A mismatch MUST be refused
-  and leave no usable FreeCAD from that download. Spec 28 owns the download and the check. (Source:
-  ADR-0005; design plan D5 and Verification, "FreeCAD".)
+  and leave no usable FreeCAD from that download. Spec 28 owns the download and the check, under the rules of
+  FR-068. (Source: ADR-0005; design plan D5 and Verification, "FreeCAD"; analyze S4.)
 - **FR-035**: When the user declines the FreeCAD download, or the download fails from a network error or a
   wrong SHA-256, `setup` MUST skip the download and only the steps that need FreeCAD, such as the FreeCAD
   provider's environment, and MUST run the rest, such as Chromium. It MUST report that drawings, assemblies
@@ -441,16 +487,18 @@ install one whose name matches a core command.
 **Rules compile**
 
 - **FR-043**: `rules compile` MUST compile the rule lists of a policy provider, or benchhand's own in CI,
-  into their rules bundle through the one compile operation of spec 002, and MUST report each refusal with
+  each into its own bundle beside it, through the one compile operation of spec 002. It MUST report each list
+  as spec 002's compile result, `RuleListCompile`, with reason `requested`, and MUST report each refusal with
   its file, line and column. A project's own rule lists MUST need no command, because the server compiles
-  them (spec 002). (Source: ADR-0020, amended 2026-11-28; spec 002, FR-040 and FR-041.)
-- **FR-044**: `rules compile` MUST run the same pinned tool at the same version as the server's compile. The
-  `benchhand-celcheck` wheel that distribution (list item 42) ships carries it; until that wheel exists, the
-  tool built from the repository. It MUST NOT download anything or need Go. (Source: ADR-0020, "The tool
-  ships as a platform wheel"; spec 002, FR-041 and Assumptions.)
-- **FR-045**: When the pinned tool is missing or isn't the pinned version, `rules compile` MUST refuse with a
-  named finding and a fix, write no bundle, and exit 2, as an infrastructure error. (Source: RULE-08;
-  ADR-0020.)
+  them (spec 002). (Source: ADR-0020, amended 2026-11-28; spec 002, FR-040 and FR-041; lead decision 002-M7.)
+- **FR-044**: `rules compile` MUST run the same pinned tool at the same version as the server's compile, found
+  by spec 002's lookup. The `benchhand-celcheck` wheel that distribution (list item 42) ships carries it; until
+  that wheel exists, a trusted build from the repository. It MUST NOT run a binary from the compiled root, the
+  working directory or `PATH`, download anything, or need Go. (Source: ADR-0020, "The tool ships as a platform
+  wheel"; spec 002, FR-041 and Assumptions; analyze S5.)
+- **FR-045**: When the pinned tool is missing or isn't the pinned version, `rules compile` MUST refuse with
+  `infra.celcheck.missing` or `infra.celcheck.version` and a fix, write no bundle, and exit 2 by FR-006, as an
+  infrastructure error. (Source: RULE-08; ADR-0020; lead decision 009-Q2.)
 
 **Debug call**
 
@@ -459,10 +507,15 @@ install one whose name matches a core command.
   no MCP client, and MUST NOT reach an `admin` descriptor, which runs only from its own command. (Source:
   ADR-0001; design plan D1 and section 7; capability `mcp-server`; spec 011, FR-007 and FR-022.)
 - **FR-047**: `debug call` MUST read its input from the argument, or from stdin when the argument is `-`.
-  An unknown tool name MUST exit 2 and list the tool names. Input that doesn't parse or fails the tool's
-  input schema MUST give a named finding and exit 1. (Source: RULE-08.)
+  It MUST take the tool name as one of the names the `debug` surface offers, so an unknown tool name, or the
+  name of an `admin` tool, is a usage error: it MUST exit 2 and list those names on stderr. The chain's own
+  refusal of such a call stays the enforcement (spec 011, FR-064). Input that doesn't parse or fails the
+  tool's input schema MUST give a named finding and exit 1. (Source: RULE-08; spec 011, FR-064.)
 - **FR-048**: The exit code of `debug call` MUST follow the mapping of FR-006, from the envelope it prints.
-  (Source: IR-085.)
+  For a tool that runs as a job, `debug call` MUST print the `pending` envelope on stderr, wait for the job to
+  end through spec 004's result operation, print the job's final result on stdout, and exit by that result. A
+  job that ends interrupted MUST print its interrupted result. (Source: IR-085, lead decision 009-Q3, spec
+  004, spec 011 FR-062, analyze C4.)
 
 **Read-only subcommands**
 
@@ -487,9 +540,11 @@ install one whose name matches a core command.
   exit code MUST follow the mapping of FR-006. Spec 010 owns running it. (Source: design plan section 7;
   provider protocol, sections 5 and 7; capability `provider-cli`.)
 - **FR-053**: A provider subcommand MUST only diagnose, or administer that provider's own environment. It
-  MUST NOT change the record, the sealed output or the flow state. A provider's entry with the name of a core
-  command of FR-001 MUST be refused with a finding, as spec 010 says, and the core command keeps the name.
-  (Source: spec 010, clarify 2026-11-28, and its FR-053; ADR-0001.)
+  MUST NOT change the record, the sealed output or the flow state. A provider whose name equals a core command
+  of FR-001 MUST NOT be mounted: this spec owns that rule, because it owns the command list. The core command
+  keeps the name, the refusal is a finding, and `doctor` MUST show the finding in that provider's manifest
+  check. Spec 010 owns the mount itself and the rules for the names of a provider's `[cli]` entries. (Source:
+  spec 010, clarify 2026-11-28, and its FR-053; ADR-0001; lead decision 009-M4.)
 
 **Tool descriptors and the chain**
 
@@ -510,15 +565,23 @@ install one whose name matches a core command.
   command, through the chain of spec 011. (Source: spec 011, FR-007 and FR-022; owner, 2026-11-28.)
 - **FR-056**: Each descriptor's input contract and payload contract MUST live in TypeSpec under
   `contracts/`. The payloads of `env.doctor`, `env.setup`, `env.warm` and `rules.compile` are
-  the doctor report of FR-027, the setup plan and its outcome, the warm-up state, and the bundle entries
-  written. The result MUST be the envelope. (Source: spec 011, FR-003,
-  FR-009 and FR-010; ADR-0017.)
+  the doctor report of FR-027, the setup plan and its outcome, the warm-up state, and one compile result per
+  list, spec 002's `RuleListCompile`. The result MUST be the envelope. (Source: spec 011, FR-003,
+  FR-009 and FR-010; ADR-0017; lead decision 002-M7.)
 - **FR-057**: Each descriptor's description MUST say what the operation does and its preconditions, not when
   to use it. (Source: spec 011, FR-005; design plan section 9.)
 - **FR-058**: Each operation MUST report every input file it reads and every provider it calls, for the
-  provenance step of spec 011: the provider manifests, the supported FreeCAD list, the host configurations,
-  the policy file and the rule lists. This spec MUST add no validation, stage check, audit, provenance,
-  cache or telemetry of its own. (Source: spec 011, conformance items 6 and 8.)
+  provenance step of spec 011:
+  - `env.doctor`: `benchhand.toml`, the provider manifests, the supported FreeCAD list, the host
+    configurations, and the project's profile for the FEA gate;
+  - `env.setup`: the same, and the managed files and `product.yaml` that it writes through spec 003;
+  - `env.warm`: the provider manifests and the providers whose environments it builds;
+  - `rules.compile`: each rule list and the environment profile manifest.
+
+  The edge MUST hand the chain the configuration files it read and the folders of the named roots
+  `user-config`, `package` and `provider` (spec 011, FR-065), so that a file outside the project is reported
+  under its root. This spec MUST add no validation, stage check, audit, provenance, cache or telemetry of its
+  own. (Source: spec 011, conformance items 6 and 8, and FR-065; analyze C7.)
 - **FR-059**: A refusal of any operation of FR-054 MUST be an envelope, `error` with findings or `refused`
   with a reason and a next action, never a raised error. No operation MAY use an audit entry as an input.
   (Source: spec 011, conformance items 10 and 11.)
@@ -532,8 +595,13 @@ install one whose name matches a core command.
 - **FR-061**: This spec MUST own `benchhand.toml`, the configuration file. A project's file MUST live at the
   project root, beside the record folder. A user's file MUST live in the user configuration directory of the
   platform. A setting in the project's file MUST override the same setting in the user's file, and a command
-  option or an environment variable MUST override both, where the setting's owner defines one. (Source: lead
-  decision, 2026-11-28, from spec 011's plan; design plan sections 6 and 8; provider protocol, section 8.)
+  option or an environment variable MUST override both, where the setting's owner defines one. No setting of
+  the first version has such an option or variable. A project's file MAY select among the providers the user
+  installed or authorized, and MAY override their deadlines. It MUST NOT make a provider runnable by itself: a
+  manifest location that only a project's file names MUST stay unstarted until the user authorizes it in the
+  user's file, and an authorized location MUST resolve under its configured root before launch. Spec 010's
+  discovery enforces it. (Source: lead decision, 2026-11-28, from spec 011's plan; design plan sections 6 and
+  8; provider protocol, section 8; analyze S1.)
 - **FR-062**: The shape of `benchhand.toml` MUST have one source in TypeSpec under `contracts/`, with its
   models generated. It MUST compose the settings that other specs define, each in its own table:
   - the audit retention setting of spec 011 (`AuditSettings`, `retention_days`), whose default is spec
@@ -546,27 +614,77 @@ install one whose name matches a core command.
   No spec MAY write a copy of the file's shape. (Source: ADR-0017 and constitution II. The
   tables come from spec 011's FR-047, spec 010's FR-044 and spec 004's FR-009. The lead added spec 004's on
   2026-11-28, from its plan's M8.)
-- **FR-063**: A `benchhand.toml` that doesn't parse or fails its contract MUST give a named finding with its
-  file, its line and the offending value, and `doctor` MUST report it as a failed check with that finding.
-  A missing file MUST give every setting its default. (Source: RULE-08; IR-085.)
+- **FR-063**: Each `benchhand.toml` MUST be validated on its own against the contract before the files are
+  merged, so a valid project value can't hide a broken user value. A file that doesn't parse or fails its
+  contract MUST give a named finding with its file, its line, the key and the expected type, and MUST NOT copy
+  the value (FR-065). `doctor` MUST report it as a failed check with that finding. A missing file MUST give
+  every setting its default. (Source: RULE-08; IR-085; analyze C9, S3.)
+
+**Output, diagnostics and limits**
+
+- **FR-064**: The CLI MUST handle each kind of outcome by one documented row:
+
+  | Outcome | stdout | stderr | Exit |
+  | --- | --- | --- | --- |
+  | usage error, before any call | nothing | the usage message | 2 |
+  | edge failure before dispatch, such as an unreadable registry | with `--json`, one `error` envelope whose first finding is `infra.`; otherwise nothing | the finding | 2 |
+  | input that doesn't parse | the `error` envelope with the finding | nothing more | 1 |
+  | a refusal by the chain or the tool | the envelope | nothing more | by FR-006 |
+  | a tool result | the envelope, or the text output | progress and logs | by FR-006 |
+
+  Without `--json`, stdout holds the text output of FR-009 in place of the envelope. (Source: FR-005 to
+  FR-009; analyze C5.)
+- **FR-065**: A finding, fix or doctor fact that this spec produces MUST keep its code, a safe location and an
+  actionable fix, and MUST NOT copy a secret-bearing value, source text, raw subprocess output or a full host
+  path. A path under the home folder MUST show it as `~`, through spec 008's `host_path`. Each doctor check
+  MUST take its facts from its own list of named facts, such as the FreeCAD version and the supported versions.
+  A tool's own findings follow their producer (spec 011, FR-066). (Source: constitution X; analyze S3;
+  CWE-532.)
+- **FR-066**: Each doctor check MUST either inspect passively, by reading a file or looking up a path, or run
+  one named local probe, such as `uv --version`. A probe MUST NOT use the network, MUST NOT import provider code
+  into core, and MUST end within a time limit and an output cap, 5 seconds and 64 KiB unless the check
+  declares smaller ones. A probe that passes either limit MUST give the check `unknown` with the finding
+  `doctor.<check id>.probe_timeout` or `doctor.<check id>.probe_output`. (Source: analyze S6; CWE-400;
+  CWE-426.)
+- **FR-067**: A setup plan MUST carry a digest of what the user reviewed: its steps, their destinations, the
+  branch that the main-line step records, and the pinned identity of each download. An apply MUST carry that
+  digest back, and setup MUST recompute the plan and refuse a different digest with `setup.plan_changed` and
+  the new plan, changing nothing. The rule MUST hold for `--yes` as well as for a yes at the prompt. The owning
+  services keep their own checks of paths and branches. (Source: analyze S2; CWE-367.)
+- **FR-068**: Spec 28's managed download MUST stage privately, extract only inside the staging folder, refuse
+  a path that escapes it and a link that leaves it, and publish only verified contents in one atomic step. A
+  failed download MUST clean up its staging and leave a working install as it was. It MUST hold a transfer
+  deadline and limits on the bytes fetched and extracted. Passing one MUST fail only that step, with a finding,
+  while setup runs the other steps it may (FR-035). (Source: analyze S4 and S7; CWE-22; CWE-59; CWE-400.)
+- **FR-069**: `rules compile` MUST read and write only under the root it was given, with links resolved,
+  including at the moment it writes a bundle, and MUST refuse a link that leaves the root. It MUST compile at
+  most 256 rule lists of at most 1 MiB each in one run, and spec 002's compile operation sets the time limit of
+  each compile. Passing a limit MUST give a named finding for that list or for the run, and write no bundle for
+  it. (Source: analyze S5 and S7; CWE-22; CWE-59; CWE-770.)
+- **FR-070**: Each call that a command makes through the chain MUST leave one audit entry when the audit log
+  can be written, and spec 011's `chain.audit.not_written` finding when it can't, with the outcome unchanged.
+  A command can make more than one call, as `setup` does. Help, a usage error and an edge failure before
+  dispatch MUST make no call. The audit is best effort and isn't tamper-evident (spec 011, FR-043 and
+  FR-068). (Source: analyze C6; owner, 011 S5.)
 
 ### Key Entities
 
 - **Command**: one entry of the CLI's list, with its role: launcher, admin, read-only, provider or dev.
   Each has its arguments, whether it can write, and its flag, if any.
-- **Exit code mapping**: the documented code for each envelope status and verdict, and 2 for usage and
-  infrastructure errors.
+- **Exit code mapping**: the documented code for each envelope status and verdict, 2 for an `error` whose first
+  finding is under `infra.`, and 2 for usage errors.
 - **Flag**: a typed definition with its key, default, kind, owner and removal date. The flags file chooses
   its variant.
 - **Flag decisions**: every flag, decided once for a run and passed on.
 - **Configuration file**: `benchhand.toml`, a user's and a project's, whose tables hold the settings other
   specs define, such as audit retention and the provider list.
-- **Doctor report**: the checks, their statuses and fixes, the overall status, the benchhand version and the
-  elapsed time. `doctor --json` and `env.doctor` give the same report.
+- **Doctor report**: the checks, their statuses and fixes, the overall status folded from the required checks,
+  the benchhand version and the elapsed time. `doctor --json` and `env.doctor` give the same report.
 - **Doctor check**: one thing checked, with its owner, whether it is required, its status, its reason for a
   skip or an unknown, and its fix.
 - **Fix**: the step that resolves a failed, warned or unknown check, which a user with uv can run.
-- **Setup plan**: the ordered steps that setup would take, each with its reason and what it downloads.
+- **Setup plan**: the ordered steps that setup would take, each with its reason and what it downloads, and the
+  digest of what the user reviewed.
 - **Consent**: the user's yes at the prompt, or `--yes`. Without it, setup changes nothing. The FreeCAD
   download has its own yes, which the user can decline.
 - **Supported FreeCAD entry**: a version on the shipped list, with its platforms, download URLs, SHA-256
@@ -588,7 +706,7 @@ install one whose name matches a core command.
 - **SC-002**: For the same machine state, `doctor --json` and `env.doctor` give the same checks, statuses
   and fixes in 100% of the doctor tests.
 - **SC-003**: Plain `doctor` writes 0 files other than its audit entry, and makes 0 network requests, in a
-  sandbox that records both.
+  sandbox that records both for the process and its child processes.
 - **SC-004**: `setup` without consent downloads 0 bytes, and 100% of downloads whose SHA-256 doesn't match
   the list are refused. With the FreeCAD download declined or failed, setup leaves 0 usable FreeCAD from it
   and still installs every step that doesn't need FreeCAD. After a failed download, 100% of `doctor` reports
@@ -597,8 +715,10 @@ install one whose name matches a core command.
   anything other than a usage or infrastructure error.
 - **SC-006**: 0 MCP tools change a gate mode, the default or the rigor, and 100% of `policy set` calls that
   set `design_freeze` or `release` to `auto` are refused with nothing written.
-- **SC-007**: For every tool of Phase 3, `debug call` and a scripted MCP client give the same envelope for
-  the same input and project state.
+- **SC-007**: For every tool of Phase 3 that both the `debug` and the `mcp` surfaces offer, `debug call` and a
+  scripted MCP client give the same status, verdict, findings and payload for the same input and project state,
+  with per-call metadata such as audit ids, timestamps and durations left out, for results under spec 008's
+  bound. For a job tool, the MCP side is the starting call followed by the retrieval of the final result.
 - **SC-008**: `rules compile` compiles a synthetic policy provider's rule lists, and the host loads the bundle
   with 0 refusals. A project's own rule lists load with 0 runs of the command.
 - **SC-009**: 0 read-only subcommands write a record file, decision or sealed version, and the drift check
@@ -606,8 +726,9 @@ install one whose name matches a core command.
 - **SC-010**: On macOS arm64 and Linux x86_64, a user with only uv and an agent host gets a passing
   `doctor` by running only the commands that the fixes name.
 - **SC-011**: The acceptance tests of IR-085 and IR-164 pass.
-- **SC-012**: The four descriptors of FR-054 pass spec 011's descriptor check, 0 `admin` descriptors are
-  registered as MCP tools, and every run of an `admin` command leaves an audit entry.
+- **SC-012**: The four descriptors of FR-054 pass spec 011's descriptor check, and 0 `admin` descriptors are
+  registered as MCP tools. Every chained call of an `admin` command leaves an audit entry when the log can be
+  written, and spec 011's `chain.audit.not_written` finding when it can't; help and usage errors make 0 calls.
 
 ## Assumptions
 
@@ -615,7 +736,7 @@ install one whose name matches a core command.
   compile`, `debug call` and the read-only subcommands whose tools exist then. `serve` arrives with Phase 5,
   `install` with Phase 6, and provider subcommands with Phase 4. The managed FreeCAD download in `setup`
   waits for the FreeCAD provider of spec 28 (Phase 4). Until then the FreeCAD check reports `unknown`
-  (FR-030).
+  (FR-030). The FreeCAD check isn't required, so that `unknown` doesn't make the report unknown (FR-022).
 - **The record folder.** ADR-0023 renames the authored folder from `hw/` to `design/`. Until bead `bhn-aef`
   lands, the code reads and writes `hw/`.
 - **Decided at clarify.** The owner answered the five questions on 2026-11-28 (see Clarifications). The
@@ -646,9 +767,9 @@ Other specs own these, and this spec depends on them:
 - **Provider runtime** (`010-provider-runtime`): provider environments, their warm-up and its progress,
   manifests, workers, and running a provider's subcommand, which only diagnoses or administers the
   provider's own environment. `doctor` reports on them. It also defines the provider settings of
-  `benchhand.toml`.
-- **FreeCAD runtime** (spec 28): the FreeCAD lookup, the supported list, the managed download and its
-  SHA-256 check, and version gating.
+  `benchhand.toml`, and its discovery enforces the project authority rule of FR-061.
+- **FreeCAD runtime** (spec 28): the FreeCAD lookup, the supported list, the managed download with its
+  SHA-256 check and the rules of FR-068, and version gating.
 - **The flow engine and gate policy** (`001-flow-engine-gate-policy`): the policy service and its refusals,
   the `policy.get` read tool, and the `policy.set` admin operation with its descriptor and contracts.
 - **The CEL rules pipeline** (`002-cel-rules-pipeline`): the compile operation, the server's compile of a

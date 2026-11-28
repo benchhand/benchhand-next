@@ -18,14 +18,15 @@ The `benchhand` command stays a thin edge over spec 011's chain. Every command t
 call context, calls `Chain.call`, prints the one envelope, and exits by one documented mapping. The plan builds it
 in this order:
 
-1. The `benchhand.toml` contract and loader. Specs 004, 010 and 011 read their settings from it, so it lands
-   first, in Phase 2.
+1. The `benchhand.toml` contract and loader. Specs 004, 010 and 011 read their settings from it, so the base
+   contract and the loader land first, in Phase 2, and each composed table follows as its own minor version.
 2. The edge: the command package, the exit mapping, the output rules, the project and configuration resolution,
    and the flags decided once.
 3. The contracts and descriptors of `env.doctor`, `env.setup`, `env.warm` and `rules.compile`.
 4. `doctor` and `env.doctor` over one doctor service, with a check source per owner. A check whose owner isn't
    built reports `unknown`.
-5. `setup`, with its two-call consent protocol (research R8).
+5. `setup`, with its two-call consent protocol (research R8), bound to the reviewed plan by its digest
+   (FR-067).
 6. `policy get` and `policy set` over spec 001's `policy.get` and `policy.set`, `rules compile` over spec 002's
    compile operation, and `debug call` over spec 011's registry.
 7. The generator of the read-only subcommands, each of which appears when its tool is registered.
@@ -115,7 +116,7 @@ their tools land, and the provider mount. It declares 4 descriptors.
 | II. Contracts have one source | Pass | The configuration, the doctor report, the setup plan, the warm-up report and the compile result are TypeSpec under `contracts/`. Read-only options come from the bundled input schemas at run time (research R3). The read-only table holds command words and tool names, no fields. |
 | III. Every integration is a provider | Pass | Core imports no provider. Provider checks come from spec 010's inspection, the FreeCAD check and download from spec 28's provider, and Chromium from the render provider's environment. |
 | IV. Flow is data, gates guide | Pass | Gate modes change only through spec 001's `policy.set` (FR-041, FR-042). This spec holds no stage or gate logic, and every descriptor is class `none`. |
-| V. Results are honest | Pass | An unbuilt owner gives `unknown`, never `pass` (FR-030). The fold makes `unknown` fail the exit (FR-022). Exit 2 is kept for usage and infrastructure errors (research R4). Refusals are envelopes. |
+| V. Results are honest | Pass | An unbuilt owner gives `unknown`, never `pass` (FR-030). The fold over the required checks never turns an `unknown` into a pass, and an optional check never changes it (FR-022). Exit 2 is kept for usage and infrastructure errors (research R4). Refusals are envelopes. |
 | VI. Record is the truth | Justified | `setup` writes one record field, `storage.main_line`, through spec 003 (FR-039), and the record folder is `hw/` until `bhn-aef`. See Complexity Tracking. The configuration isn't state, and `doctor` writes no state. |
 | VII. STEP AP242 | Not applicable | No geometry or exchange format is involved. |
 | VIII. Rewrite to the prototype's behaviour | Pass | No prototype code is ported. Fifteen oracle cases become tests. Four prototype setup cases are not ported, because the owner reversed them (research R8). `reference/` stays read-only. |
@@ -175,7 +176,7 @@ packages/benchhand/src/benchhand/cli/
 ├── output.py                        # --json and the text renderer
 ├── doctor.py, setup.py, policy.py, rules.py, debug.py
 ├── readonly.py                      # READ_ONLY_COMMANDS and the generator
-└── providers.py                     # B12: the provider subcommand mount
+└── providers.py                     # B12: the provider-name rule of FR-053; spec 010 builds the mount
 
 packages/benchhand/tests/
 ├── test_cli_exit_codes.py, test_cli_output.py, test_cli_project.py, test_cli_doctor.py,
@@ -223,26 +224,28 @@ and `rules/*` contracts move to `1.0.0` when spec 24 registers `env.doctor` in P
      conditional rules of the data model;
    - the union `CheckStatus`: `pass`, `warn`, `fail`, `skip`, `unknown`.
 3. `contracts/env/setup.tsp`, namespace `Env.Setup`:
-   - `SetupInput`, with `apply`, `consent` and `download_freecad`, carrying `envSetupTool` and `SetupResult`;
-   - `SetupResult`: `applied`, `steps`, `unavailable`;
+   - `SetupInput`, with `apply`, `consent`, `download_freecad` and `plan_sha256`, carrying `envSetupTool` and
+     `SetupResult`;
+   - `SetupResult`: `applied`, `steps`, `unavailable`, `plan_sha256`;
    - `SetupStep`: `id`, `title`, `reason`, `downloads`, `kind`, `needs_freecad`, `state`, `skip_reason`, `fix`;
    - the unions `StepKind` and `StepState`.
 4. `contracts/rules/compile.tsp`, namespace `Rules.Compile`:
    - `RulesCompileInput`, with `root`, carrying `rulesCompileTool` and `RulesCompilePayload`;
-   - `RulesCompilePayload`: `bundles`, each `{list, bundle, sha256}`, with `Provider.Protocol.Sha256`.
+   - `RulesCompilePayload`: `bundles`, each spec 002's `Cel.Bundle.RuleListCompile` with reason `requested`
+     (ledger 002-M7).
 5. `contracts/env/warm.tsp`, namespace `Env.Warm`, in B11 (Phase 4):
    - `WarmInput is Tool.Descriptor.NoArguments`, carrying `envWarmTool` and `WarmReport`;
    - `WarmReport`: `environments`, each with spec 010's state model (M6) and `reused`.
 
 Every contract reuses the shared shapes and copies none: spec 008's finding through the envelope, spec 011's
-descriptor and settings, spec 004's settings, and the protocol's `Sha256`.
+descriptor and settings, spec 004's settings, spec 002's compile result, and the protocol's `Sha256`.
 
 **Changed, in contracts other specs own** (requested here, made in the owning spec's contract task):
 
 | File | Change | Owner | Version |
 | --- | --- | --- | --- |
 | `contracts/common/finding.tsp` | a finding about the machine, or a file outside the project, which has neither `path` nor `argument`; and an optional `column` beside `line` (M1) | spec 008 | minor |
-| `contracts/tool/provenance.tsp` | a way to stamp an input file outside the project (M2) | spec 011 | minor, provisional |
+| `contracts/tool/provenance.tsp` | a way to stamp an input file outside the project (M2); done as spec 011's named roots (011 FR-065) | spec 011 | minor, provisional |
 
 Cited, not requested: spec 003's `storage.main_line` in `contracts/record/product.tsp` (003, B2), spec 001's
 `contracts/policy/effective.tsp` (001, B11), and spec 010's `access` on the manifest's `cli` entries (010,
@@ -253,24 +256,27 @@ contracts, the registry entries and bundled schemas of the four tools, and `docs
 
 ## Build order and phases
 
-Each block is one feature bead at the tasks step. A block that needs another spec's contract blocks on that spec's
-contract feature only, with a stub swap bead (beads ledger rule). Phase 2 deliverables of other specs are in place
-when Phase 3 starts, so most Phase 3 blocks need no stub.
+Each block is a label on flat tasks under the implement step. A wait on another spec is a `related` link to
+that spec's leaf task, with a note naming it, never a hard edge; the one approved exception is spec 011's audit
+step `bhn-mjd7`, which waits on B1's loader. A stub has a swap task that names its producer. Phase 2
+deliverables of other specs are in place when Phase 3 starts, so most Phase 3 blocks need no stub. Each phase
+ends at its own review gate: Phase 2 after B1's base, audit and jobs tasks, Phase 3 after every Phase 3 task,
+and the final Phase 4 gate after every task of the spec.
 
-| Block | Phase | Waits on | Stub until then, and its swap point |
+| Block | Phase | Waits on (`related` leaves) | Stub until then, and its swap point |
 | --- | --- | --- | --- |
-| **B1. `benchhand.toml` contract and loader** (first deliverable; specs 004, 010 and 011 block on it) | 2 | spec 011's `tool/audit` contract task (011 B3); spec 004's `JobSettings` (004 B1); spec 010's provider settings model (M5) | The contract holds the tables whose models have merged. **Swap**: each later table is added as a minor version when its model merges. Spec 011's retention task waits on B1, and B1's audit table waits on 011's contract task only, so there is no cycle. |
-| **B2. The edge** | 3 | B1; spec 011 B2 (`Chain.call`, `CallContext`); spec 008 B2 (the envelope builder) | None. |
-| **B3. Contracts and descriptors** | 3 | spec 011 B1 (descriptor contract and catalogue check); spec 008 B1 and M1 | Until M1 lands, a machine finding can't validate, so doctor's checks stay in the payload only. **Swap**: B4 adds one finding per check once M1 merges. |
-| **B4. Doctor** | 3 | B2, B3; spec 005's profile (B9) for the FEA gate; spec 24 to register `env.doctor` over MCP | Each check whose owner isn't built is a source that returns `unknown` with its reason. **Swap**: per check, when spec 010, spec 28, the render provider, the viewer or spec 41 delivers its source (B12, and later phases). |
-| **B5. Setup** | 3 | B2, B3; spec 003 B7 (main line) and B8 (managed files) | Only the Phase 3 sources plan steps: managed files, main line, Linux libraries. **Swap**: the Chromium, provider environment and FreeCAD sources join in B12. |
-| **B6. Policy commands** | 3 | B2; spec 001 B4 (policy service) and B11 (`policy.get`, `policy.set`) | None. |
-| **B7. Rules compile** | 3 | B2, B3; spec 002's compile operation and `tools/celcheck/` (M9); spec 42's wheel | The tool is found in the repository build. **Swap**: the wheel's binary comes first once spec 42 ships it. |
-| **B8. Debug call** | 3 | B2; spec 011's runtime registry with bound bodies (M7, M13) | The parity test against an MCP client is skipped until spec 24's server exists. **Swap**: it runs once spec 24 lands. |
-| **B9. Read-only generator** | 3 | B2; spec 011's bundled input schemas | The table lists all 13 commands. Each command appears when its tool is registered, so there is nothing to swap. |
-| **B10. Catalogue and docs** | 3 | B3 | None. FR-060's catalogue edits, the CLI entries' vocabularies (011 M11), `docs/cli.md`, the versioning entries, and the flagd record of FR-017 (bead `bhn-2dm`). |
-| **B11. `doctor --warm` and `env.warm`** | 4 | B4; spec 010's warm-up (010, FR-036) and its state model (M6) | None. Phase 4 only. |
-| **B12. Provider mount, and the Phase 4 checks and steps** | 4 | B4, B5; spec 010's inspection, `cli/run` and mount descriptors (010, FR-045, FR-053, A-15); spec 28's lookup and download (M11); the render provider | None. The checks swap from `unknown` to their real sources here. |
+| **B1. `benchhand.toml` contract and loader** (first deliverable; specs 004, 010 and 011 read it) | 2; the `providers` table 3 | Base contract and loader: nothing. The `audit` table: spec 011's `tool/audit` contract (`bhn-x2u2`). The `jobs` table: spec 004's `jobs/job` 2.0.0 (`bhn-vtvb`). The `providers` table, Phase 3: spec 010's `provider/settings` (`bhn-rd74`) and its discovery (`bhn-j2yg`) | None. Each table is its own additive minor version, so no consumer waits on a later table. Spec 011's audit step waits on the loader only, so there is no cycle. |
+| **B2. The edge** | 3 | B1. Spec 011's chain core (`bhn-wksz`) and runtime registry (`bhn-hrzx`). Spec 008's envelope builder (`bhn-9l9`) and malformed-input finding (`bhn-hzwe`). Spec 010's failure codes (`bhn-mh02`), for the `infra.` rule. Spec 24's server entry, for `mcp` | None. `mcp` is registered once spec 24's entry exists. |
+| **B3. Contracts and descriptors** | 3 | spec 011's descriptor contract (`bhn-py0d`); spec 008's finding (`bhn-ivuq`); spec 002's `Cel.Bundle` contracts (`bhn-c9p`) | Until spec 008's finding takes a `subject` (M1), doctor's checks stay in the payload only. **Swap**: B4 adds one finding per check once it merges. |
+| **B4. Doctor** | 3 | B2, B3; spec 005's profile check (`bhn-lmoa`) for the FEA gate; spec 011's provenance step (`bhn-r4e5`); spec 24 to register `env.doctor` over MCP | Each check whose owner isn't built is a source that returns `unknown` with its reason. **Swap**: one task per owner in B12; the viewer's and the host's checks are tasks under specs 39 and 41. |
+| **B5. Setup** | 3 | B2, B3; spec 003's setup entry point (`bhn-xqpt`) and `storage.main_line` (`bhn-1lo4`) | Only the Phase 3 sources plan steps: managed files, main line, Linux libraries. **Swap**: the Chromium, provider environment and FreeCAD sources join in B12. |
+| **B6. Policy commands** | 3 | B2; spec 001's `policy.get` and `policy.set` (`bhn-gxp0`, `bhn-p7y1`) | None. |
+| **B7. Rules compile** | 3 | B2, B3; spec 002's compile operation and tool lookup (`bhn-9143`) | None. Spec 002's lookup already prefers the wheel's binary. Distribution ships the wheel and runs its installed smoke test, as a task under spec 42 (`bhn-j02u`). |
+| **B8. Debug call** | 3 | B2; spec 011's runtime registry (`bhn-hrzx`); for job tools, spec 004's operations (`bhn-rgjg`) and spec 011's result finaliser (`bhn-zjg6`); spec 24's in-process binding (M13) | The parity test against an MCP client is skipped until spec 24's server exists. **Swap**: it runs, with the real launcher and `env.doctor`'s registration, once spec 24 lands. |
+| **B9. Read-only generator** | 3 | B2; spec 011's bundled schemas (`bhn-mtfb`) and registry (`bhn-hrzx`); spec 24's binding | The table lists all 13 commands. Each command appears when its tool is registered, so there is nothing to swap. |
+| **B10. Catalogue, docs and the CLI-wide checks** | 3 | B3; spec 011's catalogue check (`bhn-vwie`) | None. FR-060's catalogue edits, the CLI entries' vocabularies (011 M11), `docs/cli.md`, the flagd record of FR-017 (bead `bhn-2dm`), and the CLI-wide tests: the admin audit matrix, the write allowlist, and the help and fix inventory. |
+| **B11. `env/warm`, `env.warm` and `doctor --warm`** | 4 | B4; spec 010's warm-up and its state (`bhn-wav`), inspection (`bhn-zpcr`) and input report (`bhn-itzf`) | None. Phase 4 only. The contract is its own task. |
+| **B12. The Phase 4 checks and steps, one task per owner, and the provider-name rule** | 4 | B4 and B5. Spec 010's inspection, builder and mount (`bhn-zpcr`, `bhn-utti`, `bhn-07u5`). Spec 28's lookup and download (M11). The render provider and the solver provider | None. The checks swap from `unknown` to their real sources here. |
 
 What each block holds:
 
@@ -288,14 +294,38 @@ What each block holds:
 - **B5**: `SetupPlanner`, the step sources, the consent protocol of research R8, the `env.setup` body, and
   `setup [--yes]`; `test_setup_plan.py` and `test_cli_setup.py`.
 - **B6**: `policy get` and `policy set`; `test_cli_policy.py`.
-- **B7**: the `rules.compile` body and `rules compile`; `test_cli_rules_compile.py`, with a synthetic policy
-  provider.
-- **B8**: `debug call` and its tests.
+- **B7**: the `rules.compile` body, confined to its root and within the limits of FR-069, and `rules compile`;
+  `test_cli_rules_compile.py`, with a synthetic policy provider and the repository-built tool.
+- **B8**: `debug call` for synchronous tools, then its wait on job tools (FR-048), each with its tests, and the
+  spec 24 swap: parity, the real `mcp` launcher, and `env.doctor` registered with its generated annotations.
 - **B9**: `readonly.py`, `test_cli_readonly.py` and `test_readonly_commands.py`.
 - **B10**: as in the table.
-- **B11**: `contracts/env/warm.tsp`, the `env.warm` body and `doctor --warm`; `test_warm.py`.
-- **B12**: `providers.py`; the provider, Chromium, FreeCAD and solver check sources; the Chromium, provider
-  environment and FreeCAD download steps; `test_cli_providers.py`.
+- **B11**: `contracts/env/warm.tsp` as its own task, then the `env.warm` body and `doctor --warm`;
+  `test_warm.py`.
+- **B12**: one swap task per owner: spec 010's provider checks and environment step, the render provider's
+  Chromium check and step with the Debian libraries step run, spec 28's FreeCAD check, spec 28's download step,
+  and the solver provider's FEA check. The provider-name rule of FR-053 is its own task; spec 010 builds the
+  mount (`bhn-07u5`).
+
+**FRs by block**:
+
+| Block | FRs |
+| --- | --- |
+| B1 | FR-061 to FR-063 |
+| B2 | FR-001, FR-003 (`mcp`), FR-004 to FR-016, FR-018, FR-058 (edge part), FR-064, FR-065 |
+| B3 | FR-027, FR-054 to FR-057 |
+| B4 | FR-019 to FR-023, FR-025 to FR-031, FR-066 |
+| B5 | FR-002 (setup), FR-032 to FR-039, FR-067, FR-070 |
+| B6 | FR-040 to FR-042 |
+| B7 | FR-002 (compile), FR-043 to FR-045, FR-069 |
+| B8 | FR-046 to FR-048 |
+| B9 | FR-049 to FR-051 |
+| B10 | FR-017, FR-060, and the CLI-wide checks of FR-002, FR-010, FR-012 and FR-070 |
+| B11 | FR-024 |
+| B12 | FR-019 (Phase 4 sources), FR-025, FR-028, FR-034, FR-035, FR-037, FR-052, FR-053, FR-068 |
+
+The `serve` and `install` commands of FR-003, and doctor's viewer and host checks of FR-019, are tasks under
+specs 38, 39 and 41, each linked to the task here that consumes it.
 
 **Later phases, done by other specs over this one**: spec 38 adds `serve` in Phase 5, and spec 41 adds `install`
 and the host-registration check in Phase 6. Spec 42 adds the container options, `doctor --clean`, its container
@@ -352,8 +382,8 @@ descriptor, and provider subcommands spec 010's mount descriptors. This spec dec
 | 5 | Descriptions say what, not when | Pass | See the four descriptions above. |
 | 6 | No middleware of its own | Pass | The CLI converts option text but rejects nothing (research R3). Validation, audit, provenance, cache and telemetry are the chain's. The CLI doesn't bound results (research R5; spec 008, Q3). |
 | 7 | Stage rules from spec 001 | Pass | No stage, gate or mode logic. `policy set` passes spec 001's refusals through. |
-| 8 | Inputs and providers reported | Pass, with M2 | Each body reports its files and providers to `ToolReport` (data model). Files outside the project wait for M2. No tool seals, so none hashes for a seal. |
-| 9 | Job tools | Not applicable | None of the four is a job tool. `debug call` on another spec's job tool is Q3. |
+| 8 | Inputs and providers reported | Pass | Each body reports its files and providers to `ToolReport` (data model, FR-058). Files outside the project are stamped under spec 011's named roots (011 FR-065, M2 done). No tool seals, so none hashes for a seal. |
+| 9 | Job tools | Not applicable | None of the four is a job tool. `debug call` on another spec's job tool waits for its final result (FR-048, lead 009-Q3). |
 | 10 | Refusals are envelopes | Pass | Consent, the compile tool and policy refusals all return envelopes (research R8, R9, R11). The chain adds the audit and the stamp. |
 | 11 | No audit entry as input | Pass | Nothing reads the audit. |
 | 12 | Catalogue vocabularies | Pass | B10 edits the catalogue: `setup`, `doctor --warm`, `policy set` and `rules compile` are `admin`, `doctor` is `read`, and no writing tool is `gate: unspecified` (FR-060). |
@@ -403,6 +433,17 @@ The current text of each spec was read on 2026-11-28 from its branch tip:
 
 The lines for specs 002, 008, 010, 011, 24, 28 and 41 are in the cross-spec ledger.
 
+**Status at analyze** (2026-11-28):
+
+- Applied in this spec: M3 (FR-006, lead 009-Q1), M4 (FR-053, lead 009-M4), M8 (FR-048, lead 009-Q3) and M14
+  (FR-006 and FR-045, lead 009-Q2).
+- Done by their owners: M2 and M7 (spec 011's FR-065 named roots and FR-064 lookup per surface), M5 (spec 010's
+  `provider/settings`, `bhn-rd74`), M6 (spec 010's inspection and warm-up state, `bhn-zpcr` and `bhn-wav`) and
+  M9 (spec 002's compile operation and tool lookup, `bhn-9143`).
+- Settled by the owner: M10 (008-Q3: the CLI prints the whole result; FR-008).
+- Planned by its owner: M1 (spec 008's `common/finding` 1.1.0, `bhn-ivuq`), with this spec's swap.
+- Open with specs not yet written: M11 (spec 28), M12 (spec 41) and M13 (spec 24). Each has a ledger line, and
+  the tasks that consume them carry a `related` link to the spec's epic.
 ## Constitution Check (after design)
 
 | Principle | Result | Note |
@@ -419,33 +460,23 @@ The lines for specs 002, 008, 010, 011, 24, 28 and 41 are in the cross-spec ledg
 | X | Pass | No tracked file holds a machine path. Fixtures are synthetic. |
 | Constraints | Pass | Small command builders and one function per check source, within the ruff limits. |
 
-## Questions for the owner
+## Questions settled at analyze
 
-1. **Q1, the exit code in the result (M3)**:
-   - (a) the status and the verdict carry the code through the documented table, and the envelope gains no field;
-   - (b) spec 008 adds an optional `exit_code` to the envelope, which the CLI sets.
+The lead settled the plan's four questions (cross-spec ledger, 2026-11-28), and the spec applies them:
 
-   Recommended: (a). An MCP client has no use for an exit code, and IR-085's acceptance says the result carries
-   "the one documented code for that status".
-2. **Q2, infrastructure errors (M14)**:
-   - (a) an `error` whose first finding has a code under `infra.` exits 2;
-   - (b) the CLI keeps its own list of infrastructure codes;
-   - (c) a missing compile tool exits 1 like any other error, and FR-045 changes.
+1. **Q1, the exit code in the result (M3)**: the status and the verdict carry the code through the documented
+   table, and the envelope gains no field (FR-006).
+2. **Q2, infrastructure errors (M14)**: an `error` whose first finding has a code under `infra.` exits 2. The
+   producer of the failure puts that finding first, and the CLI keeps no list (FR-006, FR-045; ledger 010-M4).
+3. **Q3, `debug call` on a job tool (M8)**: it waits for the job to end, prints the final result on stdout, and
+   the `pending` envelope on stderr (FR-048).
+4. **Q4, is the FreeCAD check required?** No. It warns with the fix `benchhand setup`, and the report can pass
+   (FR-022, FR-028). This follows the owner's clarify answer that a declined or failed download skips only
+   the steps that need FreeCAD. The plan had recommended the opposite; the prototype case
+   `reference/skills/cad-flow/tests/test_preflight.py:554` is ported with the warning.
 
-   Recommended: (a). It keeps one rule in one place, and spec 002's host refusals can use the same codes.
-3. **Q3, `debug call` on a job tool (M8)**:
-   - (a) wait for the job to end, print the final envelope on stdout, and the `pending` one on stderr;
-   - (b) print `pending` and exit 0 as the edge case says, and document that the job ends with the command.
-
-   Recommended: (a). A development call that leaves an interrupted job can't be checked.
-4. **Q4, is the FreeCAD check required?**
-   - (a) yes: without a supported FreeCAD, `doctor` fails and exits 1, as in the prototype
-     (`reference/skills/cad-flow/tests/test_preflight.py:502`);
-   - (b) no: it warns with the fix, and the report can pass.
-
-   Recommended: (a). Drawings, assemblies and FEA are part of every release, and the failed check names the two
-   fixes. Either way, until spec 28 lands in Phase 4, the check reports `unknown`, so `doctor` exits 1 in Phase 3
-   for every user. That is honest (FR-030), and the phase doc says so.
+In Phase 3 the provider and Chromium checks are required and still `unknown`, so `doctor` reports `unknown`
+and exits 1 until Phase 4. That is honest (FR-030), and the phase doc says so.
 
 ## Extension hooks
 

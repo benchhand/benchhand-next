@@ -93,7 +93,9 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
 - **Alternatives**:
   - An `exit_code` field in the envelope. It is meaningless for MCP clients, and spec 008 owns the envelope.
   - A list of infrastructure codes in the CLI. A second list goes stale as tools add codes.
-- **Open**: Q1 and Q2 in the plan.
+- **Settled**: the lead's decisions 009-Q1 and 009-Q2 adopt this entry (spec FR-006). Spec 010 puts an `infra.`
+  finding first for a provider that can't start or answer (ledger 010-M4), so the CLI keeps no list of codes.
+  The edge failure row and the other output rows are spec FR-064.
 
 ## R5. Output
 
@@ -106,9 +108,11 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
     lines, such as the doctor's check table, before the findings.
   - The renderer keeps the envelope's finding order. Spec 008's builder sets it (spec 008, FR-008), so the first
     actionable finding is first (FR-009).
-  - Results on the command line are not cut. This follows spec 008's recommended answer to its question Q3:
-    bound only the `mcp` surface. The owner hasn't answered yet; if the answer is "bound everywhere", the CLI
-    prints the cut envelope and the handle (plan M10).
+  - Results on the command line are not cut. The owner settled spec 008's question Q3 on 2026-11-28: the bound
+    applies to MCP results only (spec FR-008; spec 011, FR-063).
+  - A finding, fix or doctor fact that this spec produces copies no secret-bearing value, source text, raw
+    subprocess output or full host path, and a path under the home folder shows as `~` (spec FR-065). Spec
+    011's output allowlists and its seeded-secret test cover the chain's own outputs (011 FR-066).
 - **Rationale**: FR-008 and FR-009. Keeping the order rule in one place avoids a second sort in the CLI.
 
 ## R6. `benchhand.toml`
@@ -116,17 +120,19 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
 - **Decision**:
   - The contract is `contracts/config/benchhand.tsp` (plan, Contracts). It is closed: an unknown table or key is
     a finding, so a typo can't be silently ignored.
-  - The loader in `benchhand_core/config/` reads each file with `tomllib`, merges the project's file over the
-    user's per table key, and validates the merged object with `benchhand_contracts.validation.violations()`.
-    A missing file adds nothing. Defaults come from the generated models, so each owner's default stays in its
-    own contract.
+  - The loader in `benchhand_core/config/` reads each file with `tomllib`, validates each file on its own as a
+    partial config with `benchhand_contracts.validation.violations()`, then merges the project's file over the
+    user's per table key. Validating each file first keeps a valid project value from hiding a broken user value
+    (analyze C9). A missing file adds nothing. Defaults come from the generated models, so each owner's default
+    stays in its own contract.
   - The edge finds the files: `<project>/benchhand.toml`, and `benchhand.toml` in
     `platformdirs.user_config_path("benchhand")`. `platformdirs` becomes a direct dependency of `benchhand`. It
     is MIT-licensed, and `uv.lock:881` already holds 4.14.8 as a dependency of a dev tool.
   - A line for each finding (FR-063): a parse error's line comes from the `tomllib` message. On Python 3.12 the
     exception has no `lineno` attribute, and the message ends in `(at line N, column M)` (probe). A contract
     violation's line comes from a small locator that maps the violation's JSON pointer to the line of its key or
-    table header in the source text.
+    table header in the source text. The finding names the key and the expected type, never the value (spec
+    FR-063, FR-065).
   - No setting of this spec has an option or an environment variable. An owner that adds one, such as spec 42's
     `BENCHHAND_CONTAINER_RUNTIME`, applies it over the loaded value at the edge.
 - **Rationale**: FR-061 to FR-063. `tomllib` is in the standard library, so reading needs no dependency.
@@ -147,12 +153,15 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
     | `provider.environment.<name>` | spec 010, FR-036 | yes | `unknown`, as above |
     | `chromium` | the render provider, Phase 4 | yes | `unknown` |
     | `viewer.threejs` | the viewer, Phase 5 | no | `unknown` |
-    | `freecad` | spec 28 | Q4 | `unknown` |
+    | `freecad` | spec 28 | no (lead 009-Q4) | `unknown` |
     | `fea.solver` | the solver provider, Phase 4 | only with FEA on | `skip` with FEA off; `unknown` with FEA on |
     | `host.<harness>` | spec 41 | no | no check: no host is registered before `install` exists |
 
-  - "Starts nothing" (FR-023) means: no provider process, no warm-up, no download, no build and no server. A
-    check may run a tool's version command, such as `uv --version`, which writes nothing and uses no network.
+  - "Starts nothing" (FR-023) means: no provider process, no warm-up, no download, no build and no server. Each
+    check inspects passively, or runs one named local probe (spec FR-066). The only probe in Phase 3 is
+    `uv --version`, which writes nothing and uses no network. A probe has a time limit and an output cap, 5
+    seconds and 64 KiB by default; these are estimates, to be confirmed by the doctor timing in the phase doc.
+    A probe past either limit gives `unknown` with `doctor.<id>.probe_timeout` or `doctor.<id>.probe_output`.
   - The FEA gate reads `flow.profile.fea.enabled` from the project's `product.yaml` through the record service
     (`contracts/record/product.tsp:233`). A profile that fails its schema gives a failed `fea.solver` check with
     the validation finding.
@@ -172,9 +181,14 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
     2. With `--yes`, or a yes at the prompt, the edge calls again with `apply: true, consent: true`, and
        `download_freecad` set by `--yes` or by the separate FreeCAD prompt.
     3. Without a terminal and without `--yes`, when the plan has steps, the edge calls with `apply: true,
-       consent: false`. The body refuses with reason `setup.consent_missing` and a next action that names
-       `env.setup` with consent, `needs_user: true`. The command exits 1 and writes nothing.
+       consent: false`. The body refuses with reason `setup.consent_missing` and a next action whose text
+       names `benchhand setup --yes`, with `needs_user: true`. The command exits 1 and makes no setup change;
+       the chain writes its audit entry for each of the two calls (spec FR-070).
     4. A no at the prompt ends with the plan envelope from call 1, which exits 0: the user asked for nothing.
+  - Call 2 carries `plan_sha256` from call 1. The body recomputes the plan, and a different digest gives
+    `refused` with `setup.plan_changed` and the new plan, so a changed root, branch, destination or download
+    identity needs a new review (spec FR-067). With `--yes` the two calls run in one invocation, and the check
+    still applies.
   - A plan with no step exits 0 after call 1.
   - Steps run in plan order. A step that needs FreeCAD is skipped when the FreeCAD download is declined, failed,
     or refused on its SHA-256, and every other step still runs (FR-035). A failed step gives status `error`
@@ -197,9 +211,14 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
 
 - **Decision**:
   - `rules.compile` takes `root`, the directory that holds the rule lists. The body finds each `*.celpolicy`
-    under it, runs spec 002's one compile operation on each (002, FR-041), and returns the bundles written.
-  - The compile tool is found in this order: the `benchhand-celcheck` wheel's binary when it is installed,
-    then the binary built from `tools/celcheck/` in a repository checkout (002, Assumptions; spec FR-044).
+    under it, runs spec 002's one compile operation on each (002, FR-041; `compile_rule_list`, bead `bhn-9143`),
+    and returns one `Cel.Bundle.RuleListCompile` per list, with reason `requested` (ledger 002-M7).
+  - The walk and the writes stay under `root` with links resolved, and a link that leaves it is refused. One
+    run compiles at most 256 lists of at most 1 MiB each, and spec 002's operation limits each compile's time
+    (spec FR-069). The two counts are estimates, well above benchhand's own four lists.
+  - The compile tool is found by spec 002's lookup: the installed `benchhand-celcheck` distribution's binary
+    first, then only an explicitly selected repository build, never a binary from the root, the working
+    directory or `PATH` (002, `bhn-9143`; spec FR-044).
   - A missing tool, or one whose version isn't the pinned one, gives `error` with a finding coded
     `infra.celcheck.missing` or `infra.celcheck.version`, so the command exits 2 (R4). No bundle is written.
   - A type error gives `error` with the finding at its file, line and column, and no entry for that list. The
@@ -212,12 +231,15 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
 
 - **Decision**:
   - The edge loads spec 011's runtime registry with every tool body bound, in process, without starting the MCP
-    server. It looks up the tool for surface `debug`, which leaves out `admin` descriptors (plan M7).
-  - An unknown name, or an admin name, exits 2 and lists the names the surface offers.
+    server. The tool name argument is a choice among the names the `debug` surface offers, which leaves out
+    `admin` descriptors (spec 011, FR-064). An unknown name, or an admin name, is then a click usage error: it
+    exits 2 and lists the names on stderr. The chain's own `chain.dispatch.*` refusal stays the enforcement.
   - The arguments come from the positional JSON, or from stdin when it is `-`. Text that doesn't parse as JSON
     gives `error` with finding `cli.debug.json_invalid` at the argument, and exits 1. Valid JSON goes to
-    `Chain.call` unchanged, so a schema failure is spec 011's finding.
-  - A job tool returns `pending` (open question Q3).
+    `Chain.call` unchanged, so a schema failure or an over-budget argument is spec 011's finding.
+  - A job tool's `pending` envelope goes to stderr. The edge waits for the job's end through spec 004's result
+    operation and prints the final result, which spec 011's finaliser stamped and audited, on stdout (lead
+    009-Q3; spec FR-048).
 - **Rationale**: FR-046 to FR-048 and spec 011, FR-022. The CLI and the server share one registry, so the two
   paths can't drift (SC-007).
 
@@ -236,10 +258,11 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
 ## R12. Provider subcommands (Phase 4)
 
 - **Decision**:
-  - At start, the edge asks spec 010's manifest inspection for every `[cli]` entry, which starts no provider.
-    It mounts each as `benchhand <provider> <name>` with its summary.
-  - A provider whose name equals a core command of FR-001 isn't mounted. The inspection result keeps the
-    refusal finding, and doctor shows it in that provider's manifest check (plan M4).
+  - At start, spec 010's mount (bead `bhn-07u5`) asks its manifest inspection for every `[cli]` entry, which
+    starts no provider, and mounts each as `benchhand <provider> <name>` with its summary.
+  - A provider whose name equals a core command of FR-001 isn't mounted. This spec owns that rule, with the
+    finding `cli.provider_name_reserved`, and doctor shows it in that provider's manifest check (lead 009-M4).
+    The rules for the names of a provider's own entries are spec 010's.
   - Running the subcommand calls spec 010's mount descriptor for the entry's access, through the chain. The body
     is spec 010's `cli/run` call.
 - **Rationale**: FR-052 and FR-053; spec 010, FR-053 and A-15.
@@ -248,8 +271,9 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
 
 - **Decision**: the doctor API test runs the CLI in process with `HOME`, the user configuration directory, the
   state directory and the project all in a temporary tree. It snapshots each file's path, size and modification
-  time before and after, and replaces `socket.socket.connect` with a function that fails the test. The one
-  allowed write is the audit entry under `logs/audit/`.
+  time before and after, and replaces `socket.socket.connect` with a function that fails the test. The probes'
+  child processes run under an observer that records any file write or connection, so a child that wrote or
+  connected also fails the test (analyze S6). The one allowed write is the audit entry under `logs/audit/`.
 - **Rationale**: SC-003. The prototype's equivalent mocks the installer calls
   (`reference/skills/cad-flow/tests/test_preflight.py:280`). This test checks the effect instead.
 
@@ -272,7 +296,7 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
 | `test_preflight.py:310` | the warm-up states missing, running, stopped and finished | `packages/benchhand-core/tests/env/test_warm.py`, Phase 4 |
 | `test_preflight.py:328` | a background warm-up returns once it runs | `test_warm.py`, Phase 4 |
 | `test_preflight.py:380` | a running warm-up is reused | `test_warm.py`, Phase 4 |
-| `test_preflight.py:554` | a missing FreeCAD fails with the install fix | `test_doctor.py`, Phase 4 with spec 28 |
+| `test_preflight.py:554` | a missing FreeCAD fails with the install fix; ported as a warning with the fix `benchhand setup` (lead 009-Q4) | `test_doctor.py`, Phase 4 with spec 28 |
 | `test_preflight.py:209` | a cold Chromium reports the missing browser | `test_doctor.py`, Phase 4 with the render provider |
 | `reference/skills/cad-flow/tests/test_setup.py:59` | a uv failure and an environment failure name different actions | `packages/benchhand-core/tests/env/test_setup_plan.py` |
 | `test_setup.py:66` | setup never registers a host | `test_setup_plan.py` |
