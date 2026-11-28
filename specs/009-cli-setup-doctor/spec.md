@@ -514,6 +514,26 @@ install one whose name matches a core command.
   --container`, `install --container` and `doctor --clean` MUST move to the distribution capability. (Source:
   spec 011, FR-016; owner, 2026-11-28, clarify.)
 
+**Configuration: `benchhand.toml`**
+
+- **FR-061**: This spec MUST own `benchhand.toml`, the configuration file. A project's file MUST live at the
+  project root, beside the record folder. A user's file MUST live in the user configuration directory of the
+  platform. A setting in the project's file MUST override the same setting in the user's file, and a command
+  option or an environment variable MUST override both, where the setting's owner defines one. (Source: lead
+  decision, 2026-11-28, from spec 011's plan; design plan sections 6 and 8; provider protocol, section 8.)
+- **FR-062**: The shape of `benchhand.toml` MUST have one source in TypeSpec under `contracts/`, with its
+  models generated. It MUST compose the settings that other specs define, each in its own table:
+  - the audit retention setting of spec 011 (`AuditSettings`, `retention_days`), whose default is spec
+    011's;
+  - the provider list and the deadline overrides of spec 010;
+  - the settings that later specs add, such as the container runtime of distribution (list item 42).
+
+  No spec MAY write a copy of the file's shape. (Source: ADR-0017; constitution II; spec 011, FR-047; spec
+  010, FR-044.)
+- **FR-063**: A `benchhand.toml` that doesn't parse or fails its contract MUST give a named finding with its
+  file, its line and the offending value, and `doctor` MUST report it as a failed check with that finding.
+  A missing file MUST give every setting its default. (Source: RULE-08; IR-085.)
+
 ### Key Entities
 
 - **Command**: one entry of the CLI's list, with its role: launcher, admin, read-only, provider or dev.
@@ -523,6 +543,8 @@ install one whose name matches a core command.
 - **Flag**: a typed definition with its key, default, kind, owner and removal date. The flags file chooses
   its variant.
 - **Flag decisions**: every flag, decided once for a run and passed on.
+- **Configuration file**: `benchhand.toml`, a user's and a project's, whose tables hold the settings other
+  specs define, such as audit retention and the provider list.
 - **Doctor report**: the checks, their statuses and fixes, the overall status, the benchhand version and the
   elapsed time. `doctor --json` and `env.doctor` give the same report.
 - **Doctor check**: one thing checked, with its owner, whether it is required, its status, its reason for a
@@ -600,13 +622,15 @@ install one whose name matches a core command.
 Other specs own these, and this spec depends on them:
 
 - **Tool descriptors and the chain** (`011-tool-contract-middleware`): the descriptor form, the meaning of
-  `admin`, the six steps every operation passes, and the audit entry of every call.
+  `admin`, the six steps every operation passes, the audit entry of every call, and the audit retention
+  setting that `benchhand.toml` holds.
 - **The MCP server** (spec 24, not yet written): `benchhand mcp`, the tools, registering descriptors as MCP
   tools, hosting the chain that `debug call` goes through, project resolution, and the `project.*` tool that
   creates a new project's record (or the GROUND spec).
 - **Provider runtime** (`010-provider-runtime`): provider environments, their warm-up and its progress,
   manifests, workers, and running a provider's subcommand, which only diagnoses or administers the
-  provider's own environment. `doctor` reports on them.
+  provider's own environment. `doctor` reports on them. It also defines the provider settings of
+  `benchhand.toml`.
 - **FreeCAD runtime** (spec 28): the FreeCAD lookup, the supported list, the managed download and its
   SHA-256 check, and version gating.
 - **The flow engine and gate policy** (`001-flow-engine-gate-policy`): the policy service and its refusals,
@@ -650,7 +674,8 @@ On `main` at `9836b3ac`, which changed nothing in the CLI since `bb817137`:
   decision of 2026-11-27, and bead `bhn-2dm` records the docs still owed.
 - **Tests.** `test_cli_record_migrate.py` (6 tests) and `test_flags.py` (6 tests).
 - **Contracts.** The envelope, finding and provider manifest contracts exist. The manifest has the `[cli]`
-  entries, and the protocol has `cli/run`. No doctor report contract exists yet.
+  entries, and the protocol has `cli/run`. No doctor report contract and no `benchhand.toml` contract exist
+  yet.
 - **Built elsewhere.** The provider runtime and the FreeCAD provider, with `freecad-versions.toml` and the
   managed install, sit on unmerged branches (`docs/phases/phase-0-1.md`, Phase 4 work).
 - **Not built.** `mcp`, `serve`, `install`, `doctor`, `setup`, `policy`, `rules compile`, `debug call`, the
