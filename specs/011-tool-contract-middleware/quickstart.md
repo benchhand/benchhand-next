@@ -158,12 +158,13 @@ Expected:
 uv run pytest packages/benchhand-core/tests/middleware/test_chain_failures.py
 ```
 
-Expected, when each of the six steps is made to raise in each pass, one case per row of FR-061's table:
+Expected, when each of the six steps is made to raise in each pass FR-061's table names, on a call whose body
+ran, a refused call and a cache hit from a stand-in cache:
 
 - no traceback reaches the envelope, and each finding's code names the step;
 - an inbound validation or policy failure stops the body with status `error`;
-- an outbound validation failure keeps the status, withholds the payload and says the body ran;
-- a cache failure runs the body as a miss, with a warning;
+- an outbound validation failure keeps the status, withholds the payload and says whether the body ran;
+- an inbound cache failure runs the body as a miss, with a warning; an outbound one stores nothing;
 - an audit or provenance failure after a successful write keeps `ok` and the payload, and adds a warning;
 - a telemetry failure leaves the envelope unchanged and writes a line to the chain log;
 - on a refused call, a warning goes after the refusal's findings.
@@ -195,11 +196,12 @@ Expected: the envelopes validate, each audit line names only digests and codes, 
 byte-identical before and after the read tool. The phase doc records the commands and their output, never the
 record's content (constitution X).
 
-## 12. The call path, dispatch and startup hold (B2; FR-060, FR-064, FR-069, FR-070)
+## 12. The call path, dispatch, the parser and startup hold (B2 and B3; FR-060, FR-062, FR-064, FR-067, FR-069, FR-070)
 
 ```sh
 uv run pytest tests/test_call_path_imports.py tests/test_installed_registry.py \
-  packages/benchhand-core/tests/middleware/test_dispatch.py packages/benchhand-core/tests/middleware/test_finaliser.py
+  packages/benchhand-core/tests/middleware/test_dispatch.py packages/benchhand-core/tests/middleware/test_parse.py \
+  packages/benchhand-core/tests/middleware/test_finaliser.py
 ```
 
 Expected:
@@ -207,10 +209,14 @@ Expected:
 - an edge module that imports a tool body fails the import rule, and `record migrate` is the only exception;
 - an admin descriptor called with surface `mcp` or `debug` is refused with `chain.dispatch.admin_refused`, and an
   unknown tool with `chain.dispatch.unknown_tool`;
-- arguments over 1 MiB or 64 levels deep are refused before validation;
+- arguments over 1 MiB or 64 levels deep are refused before validation, and `parse_arguments` refuses a duplicate
+  key and a `NaN`;
 - a registry with a missing or non-local schema, or a body without an entry, refuses to load, also from installed
   wheels;
-- a job's result is finalised once, and a second finalise is refused.
+- `call.job_finaliser()` holds the starting call's context, digest and tool report; `finalise` validates, stamps
+  and audits the job's result once, with the job id, and a second call returns the same bytes and writes nothing;
+- a `FinishedJob` with another tool or other arguments gives `chain.job.mismatch`, and no output gives
+  `chain.job.output_invalid`.
 
 ## 13. Containment, allowlists, the audit budget and the cut seam (B3; FR-063, FR-065, FR-066, FR-071)
 
@@ -224,12 +230,15 @@ Expected:
 
 - a reported input outside the project and every named root gives `chain.provenance.input_outside_roots`, and no
   digest or outside path. So does a link out of them, and a file that isn't regular;
+- a parent folder swapped for a link between the check and the open fails the open, and the digest is of the
+  bytes the body read through `open_input`;
 - a file under a named root is stamped by that root and a relative path;
-- a secret seeded in an argument, a refusal message and a provider report appears in no audit line, stamp or
-  telemetry record (SC-009);
+- a secret seeded in an argument, a refusal message, a provider's reply and a provider's reported version appears
+  in no audit line, stamp or telemetry record (SC-009);
 - the audit folder stays under its byte budget while every tool outcome stays (SC-011);
-- after spec 008's B6, an oversized result validates, fits under the bound after the chain's warnings, keeps the
-  verdict and returns the rest through `result.retrieve` (SC-012).
+- after spec 008's B6, an oversized result validates, fits under the bound after every later step's finding, keeps
+  the verdict and returns the rest through `result.retrieve` (SC-012). The fallback does the same, with its
+  measured size under the bound.
 
 ## 14. Everything together
 

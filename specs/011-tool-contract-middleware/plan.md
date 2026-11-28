@@ -20,10 +20,11 @@ in this order:
    contract other specs block on, so it lands first and alone. The digest helper lands here too, so specs 003 and
    004 don't wait on spec 008 (ledger 004-M4, 003-M10).
 2. The chain and its step interface in `benchhand_core.middleware`, with every step a pass-through: dispatch with
-   its refusals, the result finaliser that spec 004 calls, the startup integrity check and the import rule that
-   keeps it the only call path.
+   its refusals and the one strict argument parser, the startup integrity check and the import rule that keeps
+   it the only call path.
 3. The validation, audit and provenance steps, with the containment check, the output allowlists, the audit
-   budget and the call site of spec 008's cut.
+   budget and the call site of spec 008's cut. Then the result finaliser that implements spec 004's
+   `ResultFinaliser` over those real steps.
 4. The policy slot. It calls spec 001's stage check, and until that lands a stub that refuses every seal, freeze
    and release.
 5. The cache and telemetry slots, as pass-throughs.
@@ -161,7 +162,8 @@ packages/benchhand-core/src/benchhand_core/middleware/
 ├── __init__.py                      # Chain, ChainSlots, CallContext, ResultFinaliser, the public names
 ├── chain.py                         # the fixed six-step order, inbound, outbound and commit, the failure table (FR-061)
 ├── dispatch.py                      # tool lookup, unknown-tool and admin refusals, the argument budget (FR-064, FR-069)
-├── finaliser.py                     # ResultFinaliser: a job's final envelope, once per job (FR-062)
+├── parse.py                         # parse_arguments: the one strict parser every edge uses (FR-067)
+├── finaliser.py                     # spec 004's ResultFinaliser, built per job start (FR-062)
 ├── step.py                          # Step protocol, CallState, ToolReport
 ├── registry.py                      # loads registry.json, binds bodies, filters admin and flags, the startup check (FR-070)
 ├── descriptors.py                   # the descriptor checks of data-model.md
@@ -177,7 +179,7 @@ packages/benchhand-core/src/benchhand_core/middleware/
 └── telemetry.py                     # pass-through, with the field allowlist for whatever fills it
 
 packages/benchhand-core/tests/
-├── middleware/test_descriptors.py, test_digest.py, test_dispatch.py, test_finaliser.py, test_containment.py,
+├── middleware/test_descriptors.py, test_digest.py, test_dispatch.py, test_parse.py, test_finaliser.py, test_containment.py,
 │   test_validation_step.py, test_policy_step.py, test_audit_step.py, test_audit_budget.py,
 │   test_provenance_step.py, test_allowlists.py, test_cut_seam.py, test_chain_failures.py
 └── api/test_chain_wiring.py, test_chain_acceptance.py
@@ -264,8 +266,8 @@ stands in (beads ledger rule).
 | Block | Phase | Waits on | Stub until then, and its swap point |
 | --- | --- | --- | --- |
 | **B1. Descriptor contract, digest and catalogue check** (first deliverable) | 2 | nothing | Consumers keep their descriptor values as the tables in their specs (spec 001, FR-052; spec 003, FR-050). **Swap**: each owning spec writes its table as a `const` once B1 merges. |
-| **B2. The chain, dispatch, the finaliser and the call-path rule** | 2 | B1 | Spec 24 can integrate `Chain.call` against the pass-through steps, and spec 004 B5 can call `ResultFinaliser`. The cut call site is an identity until spec 008's B6. |
-| **B3. Validation, audit and provenance** | 2 | B2; spec 008 (M1, M2); spec 003's logs zone; spec 009's `benchhand.toml` (M9) | The finding order uses a stable severity sort; **swap** to spec 008's builder (research R7). The audit writes to `.benchhand/logs/audit/`; **swap** to spec 003's logs-zone path once its storage service lands. The stamp's `inputs[].path` copies `Finding.path`'s rule under a temporary equality test until spec 008's shared scalar lands (**swap**). Argument findings have no stub, because a finding without a file isn't valid today: this part blocks on M1. |
+| **B2. The chain, dispatch and the call-path rule** | 2 | B1 | Spec 24 can integrate `Chain.call` against the pass-through steps. The cut call site is an identity until spec 008's B6. |
+| **B3. Validation, audit, provenance and the finaliser** | 2 | B2, and four other specs: spec 008 (M1 `bhn-ivuq`, M2 `bhn-2sa4`), spec 003 (the logs zone), spec 004 (the `ResultFinaliser` protocol, `bhn-dpom`) and spec 009 (the audit table `bhn-x2a0`, M9) | The finding order uses a stable severity sort; **swap** to spec 008's builder (research R7). The audit writes to `.benchhand/logs/audit/`; **swap** to spec 003's logs-zone path once its storage service lands. The stamp's `inputs[].path` copies `Finding.path`'s rule under a temporary equality test until spec 008's shared scalar lands (**swap**). The audit settings come from the chain's configuration until spec 009's loader reads its audit table (**swap**). Argument findings have no stub, because a finding without a file isn't valid today: this part blocks on M1. |
 | **B4. Policy slot** | 2 | B2; spec 001's stage check (FR-043); spec 004's refusal of seal, freeze and release kinds in `jobs.start` (M4) | `StageCheckUnavailable` refuses every `seal`, `freeze` and `release` call. **Swap**: `ChainSlots.stage_check` takes the engine's check, and the policy tests rerun. |
 | **B5. Cache and telemetry slots** | 2 | B2 | They stay pass-throughs. The fact cache fills the cache slot in Phase 4, and spec 24 fills the telemetry slot. |
 
@@ -286,7 +288,7 @@ What each block holds:
   - `dispatch.py`: unknown-tool and admin refusals by trusted surface, and the argument budget (FR-064,
     FR-069);
   - the failure table (FR-061);
-  - `finaliser.py`, the `ResultFinaliser` that spec 004 B5 calls (FR-062);
+  - `parse.py`, the strict parser, with the size and depth budget (FR-067, FR-069);
   - `bounding.py`, the cut call site, an identity until spec 008's B6 (FR-063);
   - the startup integrity check and the installed-package smoke test (FR-070);
   - the call-path import rule and the Phase 2 entry check (FR-060);
@@ -298,6 +300,7 @@ What each block holds:
   - `audit.py` and the `tool/audit` contract (FR-043 to FR-047, FR-068);
   - the output allowlists and the seeded-secret test (FR-066);
   - the audit byte budget and rotation (FR-071);
+  - `finaliser.py`, the chain's implementation of spec 004's `ResultFinaliser`, over the real steps (FR-062);
   - the cut-seam test, which waits on spec 008's B6 (FR-063, SC-012).
 - **B4**: `policy.py`, with the `StageCheck` protocol, the `StageCheckUnavailable` default, the refusal in spec
   001's FR-010 shape, and the job start through the same slot (FR-023).
@@ -413,12 +416,12 @@ The owner approved the analysis on 2026-11-28. How each finding lands in the des
 | --- | --- | --- |
 | C1 | `tests/test_call_path_imports.py` walks the edge packages' imports and fails on a direct tool-body import; `record migrate` is the listed exception | B2; FR-060 |
 | C2 | the failure table in `chain.py`, one test per row | B2; FR-061 |
-| C3 | `ResultFinaliser.finalise(job_id, descriptor_name, envelope)`, refused on a second call per job | B2; FR-062; research R11 |
+| C3 | spec 004's `ResultFinaliser.finalise(finished) -> bytes`, built per start with the starting call's context, digest and tool report | B3; FR-062; research R11; [The finaliser seam](#the-finaliser-seam-with-spec-004) |
 | C4 | `bounding.py` sits between outbound provenance and outbound validation; the seam test waits on spec 008's B6 | B2, B3; FR-063; research R17 |
 | C5 | wiring test in B2, final-chain acceptance after B5, the record-copy run as a dev tool in T021 | FR-056 |
 | C6 | a temporary path-equality test and a swap bead; spec 009 retention case in the audit task | B3 |
 | C7 | registry generation and schema bundling are two tasks | B1 |
-| C8 | `CallState` holds `raw_arguments`, `arguments` and `refusal` apart | data-model.md |
+| C8 | the raw value stays outside `CallState` and reaches validation alone, through `check(raw, call)` | data-model.md; research R6 |
 | C9 | the tool decides `pending` before it starts; hit and miss stamps differ only in `cached` | FR-011, FR-050 |
 | S1 | `dispatch.py` looks up per surface: `mcp` and `debug` leave out admin, `cli` includes it, from a surface set by edge code (ledger 009-M7) | B2; FR-064 |
 | S2 | `containment.py` resolves at open time, links followed, regular files only, inside the project or a named root (ledger 009-M2) | B3; FR-065; research R18 |
@@ -428,6 +431,40 @@ The owner approved the analysis on 2026-11-28. How each finding lands in the des
 | S6 | 1 MiB and 64 levels at dispatch; result budgets in spec 008, request budgets in spec 24 | B2; FR-069 |
 | S7 | registry load checks and an installed-wheel smoke test | B2; FR-070 |
 | S8 | 64 MiB budget, 8 MiB rotation | B3; FR-071 |
+
+## The finaliser seam with spec 004
+
+One signature, from spec 004's research R10 and data model, which this plan adopts (FR-062):
+
+```text
+class ResultFinaliser(Protocol):                      # spec 004, benchhand_core.jobs.finalise (bhn-dpom)
+    def finalise(self, finished: FinishedJob) -> bytes: ...
+
+FinishedJob                                            # spec 004
+    job_id, tool, arguments (validated), status (succeeded | failed | cancelled), output (bytes or none)
+
+CallState.job_finaliser() -> ResultFinaliser           # spec 011, benchhand_core.middleware.finaliser (bhn-zjg6)
+    holds: CallContext, descriptor, arguments_sha256, ToolReport of the starting call
+```
+
+- The tool body calls `call.job_finaliser()` and passes the result in spec 004's `JobStart`.
+- Spec 004's service calls `finalise` once when it reaps a job, and writes the returned bytes as the kept result.
+- The bytes are RFC 8785 canonical JSON of the finalised envelope, so spec 004's `resultSha256` is their sha256.
+- Spec 004 builds the protocol in `bhn-dpom`, and `bhn-zjg6` waits on it. Spec 004 never waits on spec 011 for it.
+
+## Changes listed for other specs' analyze
+
+This pass doesn't edit other specs. Each change goes to the owning spec's analyze step:
+
+| # | Spec | Change | Why |
+| --- | --- | --- | --- |
+| A1 | 004 | The data model names `FinishedJob` and its fields: job id, tool, validated call arguments, final status and output or none. `ResultFinaliser` stays `finalise(finished) -> bytes`. | FR-062 builds on it; the data model names the argument only as "finished". |
+| A2 | 004 | The returned bytes are RFC 8785 canonical JSON, and `resultSha256` is the sha256 of those bytes. | It keeps one digest rule for the kept result (research R11 of spec 004). |
+| A3 | 004 | `bhn-dpom` drops "agree its signature with bhn-zjg6, which names `finalise(job_id, tool_name, envelope)`". The agreed signature is A1's. | That signature is retired. |
+| A4 | 004 | FR-049 says "MUST NOT run the chain again" of the kept result only. The `jobs.result` call's own envelope passes the chain, with its own audit entry and stamp (lead decision 004-Q4). | The verify found the text reads as if the lookup call itself skipped the chain. |
+| A5 | 004 | A test in spec 004 shows the kept bytes survive a restart, and that repeated `jobs.result` lookups return them unchanged. | FR-062's lookup moment relies on it; the finaliser can't test persistence. |
+| A6 | 008 | FR-037 says what happens when the parts it keeps whole don't fit the bound: spec 011's fallback (FR-063). | Today FR-037 assumes they always fit. |
+| A7 | 008 | A retrieve handle is bound to the call's project as well as its session. The saved results have byte and count limits, and a defined refusal when they're full. | FR-069 passes the project and session; the limits and refusals are spec 008's (analyze S6). |
 
 ## Extension hooks
 

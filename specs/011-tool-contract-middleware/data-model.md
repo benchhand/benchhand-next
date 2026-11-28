@@ -112,7 +112,7 @@ project (research R9).
 | `reason_code` | a refusal's first finding code | finding code pattern; only on `refused`; never free text | FR-043, FR-066 |
 | `finding_codes` | each finding's code, in order | finding code pattern | FR-043 |
 | `duration_ms` | wall time of the call | non-negative | FR-043 |
-| `job_id` | the job of a pending result | `Jobs.Job.JobId`; only on `pending` | FR-043 |
+| `job_id` | the job of a pending start, or of the job whose result was finalised | `Jobs.Job.JobId`; only on the `pending` start's entry and on the entry `ResultFinaliser.finalise` writes | FR-043, FR-062 |
 | `provenance` | the stamp | absent only when the provenance step failed | FR-043, FR-048 |
 
 **What an entry never holds**: argument values, file contents, secrets, free text, or a home-directory path
@@ -154,12 +154,12 @@ disk, so ADR-0017 doesn't apply. Whatever of them reaches the wire goes through 
 | Entity | Holds | Notes |
 | --- | --- | --- |
 | `CallContext` | project root or none, the named roots' folders (`user-config`, `package`, `provider`), session id, call id, benchhand version, surface (`mcp`, `debug`, `cli`) | built by trusted edge code, never from a client value; dispatch reads the surface, and only `cli` reaches an admin descriptor; FR-024, FR-064, FR-065 |
-| `CallState` | the descriptor, the context, the `ToolReport`, the envelope and the findings steps added. Three argument fields stay apart. `raw_arguments` is read only by validation. `arguments` is the validated model, set only when validation passed. `refusal` holds the codes and pointers of a refused validation, with no values. | the one argument of every step method; FR-024, research R6 |
-| `ToolReport` | reported input files with their digests, and reported providers | filled by the tool; read by provenance; each path passes the containment check; FR-051, FR-065 |
+| `CallState` | the descriptor, the context, the `ToolReport`, the envelope and the findings steps added; `arguments`, the frozen validated value, set only when validation passed; `refusal`, the codes and pointers of a refused validation, with no values. It holds no raw arguments: the chain hands the raw value to the validation step alone, through `check(raw, call)`. | the one argument of every other step method; FR-024, FR-067, research R4, R6 |
+| `ToolReport` | reported input files with their digests, and reported providers | the body opens each input through `open_input(path)`, which runs the containment walk and hashes the bytes read; read by provenance; FR-051, FR-065 |
 | `Step` | `inbound(call) -> Envelope or None`, `outbound(call) -> None`, `commit(call) -> None` | a Protocol; `commit` runs after the outbound pass; FR-021, FR-026, research R6 |
 | `ChainSlots` | `stage_check`, `cache` and `telemetry` | the only configurable part; FR-030 |
 | `StageCheck` | `check(context, stage_gate_class) -> StageDecision` | spec 001 supplies the real one; research R8 |
-| `ResultFinaliser` | `finalise(job_id, tool_name, envelope) -> Envelope` | spec 004's job service calls it once per job; a second call is refused; FR-062, research R11 |
+| `ResultFinaliser` | spec 004's protocol, `finalise(finished: FinishedJob) -> bytes`; the chain's implementation holds the starting call's `CallContext`, descriptor, arguments digest and `ToolReport` | built per job start by `CallState.job_finaliser()` and passed by the body in spec 004's `JobStart`; returns RFC 8785 bytes; a second call returns the same bytes and runs nothing; FR-062, research R11 |
 | `ToolRegistry` (runtime) | the descriptors from `registry.json`, each bound to its body | a lookup per surface: `mcp` and `debug` leave out admin descriptors, `cli` includes them (ledger 009-M7); refuses a body without a descriptor and an inconsistent registry or schema at load; FR-001, FR-007, FR-064, FR-070 |
 
 ## State of one call

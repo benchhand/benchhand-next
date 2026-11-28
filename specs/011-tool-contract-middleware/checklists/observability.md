@@ -10,23 +10,26 @@ SPDX-License-Identifier: MPL-2.0
 
 **Created**: 2026-11-28
 
+**Re-marked**: 2026-11-28, after the verify fix pass (process rule in the cross-spec ledger).
+
 **Feature**: [Specification](../spec.md) and [plan](../plan.md)
 
-`[x]` means the reviewer found the requirement satisfactory. An unchecked item failed this review. Neither mark says whether the feature works.
+`[x]` means the item passes and cites the FR that covers it. An unchecked item fails, with its reason and the phase
+that defers it. Neither mark says whether the feature works.
 
 ## Audit
 
-- [x] CHK001 - Are the audit fields, storage zones and role in decision-making specified? [Completeness: FR-043, FR-045, FR-046] **Pass:** The spec names the fields, gives locations for calls with and without a project, and forbids the workflow from using the audit as a decision input.
-- [x] CHK002 - Does the plan say which status the audit records and what the caller sees if a write succeeds but the audit append fails? [Coverage: FR-034, FR-037, FR-043] **Pass:** Commit records the status after output validation. An append failure adds a warning without replacing the tool's successful status or payload.
-- [ ] CHK003 - Do the requirements define whether gaps or edits in the audit history are detectable? [Clarity: FR-043, FR-045] **Fail:** The spec promises one line per call and allows deletion, but the plan specifies neither a tamper-evidence mechanism nor an explicit best-effort guarantee for retained entries.
-- [ ] CHK004 - Is the bound on audit storage measurable for a long-running process? [Measurability: FR-047] **Fail:** The plan defines age pruning at startup but no size bound or pruning cadence after startup.
+- [x] CHK001 - Are the audit fields, storage zones and role in decision-making specified? [Completeness: FR-043, FR-045, FR-046] **Pass (FR-043, FR-045, FR-046):** The spec names the fields, gives locations for calls with and without a project, names the platform's default state folder, and forbids the workflow from using the audit as a decision input.
+- [x] CHK002 - Does the plan say which status the audit records and what the caller sees if a write succeeds but the audit append fails? [Coverage: FR-034, FR-037, FR-043] **Pass (FR-034, FR-043, FR-061):** Commit records the status after output validation. An append failure adds a warning without replacing the tool's successful status or payload.
+- [x] CHK003 - Do the requirements define whether gaps or edits in the audit history are detectable? [Clarity: FR-043, FR-045] **Pass (FR-068):** The owner's answer is stated: the audit is best-effort local history and isn't tamper-evident. Gaps and edits aren't detectable by design. Private modes, model-written lines, whole lines under concurrent appends and a finding on a failed append are required.
+- [x] CHK004 - Is the bound on audit storage measurable for a long-running process? [Measurability: FR-047] **Pass (FR-047, FR-071; SC-011):** A 64 MiB budget, rotation at 8 MiB or the UTC day, and pruning at start and at each rotation. SC-011 measures it in a long run.
 
 ## Provenance and telemetry
 
-- [x] CHK005 - Do the provenance requirements identify stamp fields and distinguish them from per-call metadata? [Clarity: FR-048 to FR-052] **Pass:** The spec names the tool, contract and input identities, provider metadata and cache marker, and puts time and call ID only in the audit.
-- [ ] CHK006 - Are the determinism requirements consistent across cache hits and misses? [Consistency: FR-049, FR-050, FR-053; SC-005] **Fail:** Otherwise identical calls must produce equal stamps, but a cache hit must change the stamp's `cached` field.
-- [x] CHK007 - Are the Phase 2 telemetry behavior and later owner explicit? [Dependency: FR-030, FR-054, FR-055] **Pass:** Phase 2 is a pass-through. The MCP server spec owns export, and telemetry cannot alter the envelope.
-- [ ] CHK008 - Are the audit and provenance requirements defined for input that cannot be represented in canonical JSON? [Exception coverage: FR-034, FR-043, FR-048, FR-049] **Fail:** The spec requires an arguments digest on refused calls but does not define how the audit records a call with no canonical digest.
+- [x] CHK005 - Do the provenance requirements identify stamp fields and distinguish them from per-call metadata? [Clarity: FR-048 to FR-052] **Pass (FR-048 to FR-052):** The spec names the tool, contract and input identities, provider metadata and cache marker, and puts time and call ID only in the audit.
+- [x] CHK006 - Are the determinism requirements consistent across cache hits and misses? [Consistency: FR-049, FR-050, FR-053; SC-005] **Pass (FR-050; SC-005):** A hit and a miss of the same call give stamps that differ only in `cached`.
+- [x] CHK007 - Are the Phase 2 telemetry behavior and later owner explicit? [Dependency: FR-030, FR-054, FR-055] **Pass (FR-030, FR-054, FR-055, FR-066):** Phase 2 is a pass-through with a field allowlist. The MCP server spec owns export, and telemetry cannot alter the envelope.
+- [x] CHK008 - Are the audit and provenance requirements defined for input that cannot be represented in canonical JSON? [Exception coverage: FR-034, FR-043, FR-048, FR-049] **Pass (FR-043, FR-049, FR-067):** Input outside the JSON domain gives `chain.validation.argument_not_json`. A call that dispatch or validation refused has no arguments digest, and its audit entry and stamp leave the field out.
 
 ## Notes
 

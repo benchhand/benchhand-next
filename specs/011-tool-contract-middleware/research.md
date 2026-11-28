@@ -72,8 +72,12 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
 ## R4. Validation without coercion
 
 - **Decision**:
-  - The edge parses the request once, refusing duplicate keys and constants such as `NaN` (`json.loads` with
-    `object_pairs_hook` and `parse_constant`). The chain receives that one value.
+  - The chain provides the one strict parser, `benchhand_core.middleware.parse.parse_arguments(raw: bytes)`, which
+    refuses duplicate keys and constants such as `NaN` (`json.loads` with `object_pairs_hook` and
+    `parse_constant`). Every edge, spec 24's server and spec 009's command line, calls it once per request, and
+    the tests build their fixtures with it too (FR-067).
+  - The parsed value is frozen (read-only mappings and tuples) and is the one representation through dispatch:
+    validation checks it, the policy step reads it, and the digest is of it.
   - Dispatch refuses arguments over 1 MiB or 64 levels deep (FR-069).
   - The validation step first checks the I-JSON domain (RFC 7493): integers within ±2^53 and valid Unicode
     strings. A value outside it gives `chain.validation.argument_not_json`, with the pointer and the input
@@ -81,7 +85,8 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
   - The validation step then calls `benchhand_contracts.validation.violations(schema_id, arguments)` on that
     value before anything else reads it.
   - Each `ContractViolation` becomes one finding with `pointer` and `schema_path`.
-  - The tool body gets the validated arguments as the generated pydantic model, built with `strict=True`.
+  - The tool body gets the validated arguments as the generated pydantic model, built from the frozen value with
+    `model_validate(value, strict=True)`. That parses no text and adds no value.
   - The outbound pass validates the whole envelope against the tool's bundled output schema.
 - **Rationale**: `violations()` already returns every violation, each with its JSON Pointer and its schema path
   after following `$ref` (`packages/benchhand-contracts/src/benchhand_contracts/validation.py:59`). It treats
@@ -116,9 +121,11 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
     - `outbound(call)` adds to the envelope through the call object;
     - `commit(call)` records the final result, as described below.
   - `call` is one `CallState` object. It holds the descriptor, the `CallContext`, the `ToolReport` of input files
-    and providers, and, after the tool, the envelope. It keeps three argument fields apart (analyze C8):
-    `raw_arguments`, which only validation reads; `arguments`, the validated model, set only when validation
-    passed; and `refusal`, the codes and pointers of a refused validation, with no values (FR-024).
+    and providers, and, after the tool, the envelope. It holds no raw arguments (analyze C8, FR-024). The chain
+    keeps the raw value outside `CallState` and hands it to the validation step alone, through its
+    `check(raw, call)` method, which the chain calls in place of validation's `inbound`. `CallState.arguments` is
+    set only when validation passed. On a refusal, `CallState.refusal` holds the codes and pointers, with no
+    values.
   - The chain holds the six steps as a fixed tuple. Only the three slots can be filled: the policy step's stage
     check, the cache and the telemetry. They are filled through one `ChainSlots` value, and nothing can reorder
     them (FR-030).
@@ -186,6 +193,10 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
   - Each entry is the generated `AuditEntry` model's JSON, one line with control characters escaped, written with
     one `write()` on a file opened with `O_APPEND`, then flushed. A failed or partial write adds
     `chain.audit.not_written` (FR-068).
+  - A short write leaves a partial line. The step remembers it for the file, and its next append writes a newline
+    first, so the partial line stays one unreadable line and the next entry is whole. A reader such as `tail` or a
+    person skips a line that doesn't parse. A test runs two processes appending at once and checks that every
+    line that parses is a whole entry.
   - The folder is created mode 0700 and each file 0600 on POSIX.
   - At chain start, files older than the retention setting are removed. The default is 30 days, the same
     estimate as spec 004's journal (spec 004, A-4).
@@ -211,13 +222,14 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
 ## R10. The provenance stamp
 
 - **Decision**:
-  - A tool reports what it used through `CallState.report`: `input_file(path)` hashes the file's bytes with a
-    streamed sha256, after the containment check of R18, and `provider(name, version, code_digest)` records a
-    provider.
+  - A tool reports what it used through `CallState.report`. `open_input(path)` runs the containment check of R18
+    and returns a read-only binary handle. The body reads the file through it, and the handle hashes the bytes as
+    they are read. `provider(name)` records a provider by its registered name.
   - A policy contribution file that the flow engine applied is a provider, by its provider name and version, and
     never an input (ledger 001-M10).
-  - The stamp's fields come from an allowlist. Provider fields come from the provider host's report, and no
-    provider text enters the stamp (FR-066).
+  - The stamp's fields come from an allowlist. A provider's name and version come from the manifest that spec
+    010's host registered, never from the provider's own reply. Each field must match its contract pattern and
+    length, or it is left out with `chain.provenance.field_invalid` (FR-066).
   - The stamp lists the inputs sorted by path and the providers sorted by name. It holds no time and no call id.
   - In Phase 2 every input is hashed from its bytes. No fingerprint memo exists yet, and a seal, freeze or release
     must hash bytes anyway (FR-051, ADR-0023 §5).
@@ -234,10 +246,17 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
 - **Decision**:
   - A tool with execution mode `sync-or-job` or `job` starts its job from its own body. That body runs inside the
     chain, after the inbound steps have passed with the tool's own descriptor (FR-023).
-  - When the job ends, spec 004's job service calls `ResultFinaliser.finalise(job_id, tool_name, envelope)`
-    (FR-062, ledger 004-M3). It runs the outbound steps and commit once, with the starting tool's descriptor:
-    the envelope is validated against that tool's output schema, stamped, and audited with the job id. A second
-    call for the same job is refused. The job service keeps the result.
+  - The seam is spec 004's protocol, `ResultFinaliser.finalise(finished: FinishedJob) -> bytes` (spec 004,
+    research R10 and data model; FR-062). `FinishedJob` holds the job id, the tool name, the validated call
+    arguments, the final status and the worker's output, or none.
+  - The tool body gets its finaliser from `CallState.job_finaliser()`, which binds the starting call's
+    `CallContext`, descriptor, arguments digest and `ToolReport`. The body passes it in `JobStart`. The job
+    service passes only the finished job, so nothing has to cross the seam twice.
+  - When the job is reaped, spec 004's service calls `finalise` once. The finaliser checks the tool name and the
+    arguments digest against the ones it holds, builds the envelope from the worker's output with spec 008's
+    builder, runs the outbound steps and commit with the held context and descriptor, and returns RFC 8785 bytes.
+    The envelope is validated against that tool's output schema, stamped, and audited with the job id. A second
+    call returns the same bytes and runs nothing. The job service keeps the bytes.
   - `jobs.result` is its own call: it passes the chain with its own descriptor, stamp and audit entry, and its
     payload nests the finalised envelope unchanged.
   - A pending result gets its own audit entry and stamp (FR-048).
@@ -297,22 +316,39 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
 ## R17. The call site of spec 008's cut
 
 - **Decision** (lead, 2026-11-28, ledger 008-Q2): on the MCP surface, `bounding.py` calls spec 008's `bound()`
-  after the outbound provenance step and before the outbound validation (FR-063). The budget it passes is spec
-  008's bound less the largest warning the commit can add, `chain.audit.not_written`. When the parts spec 008
-  keeps whole don't fit, the chain keeps the status, the verdict and the handle, drops the payload, and replaces
-  the other findings with one `chain.result.over_bound` count, an error when a left-out finding is one. Until spec
-  008's B6 lands, `bounding.py` is an identity and the seam test is marked to wait for it.
-- **One seam test** (`test_cut_seam.py`) covers the four properties: the cut result validates against the tool's
-  output schema, fits the bound after the commit's warning, keeps the whole result's verdict, and returns the rest
-  through `result.retrieve`.
+  after the outbound provenance step, and before the outbound audit, policy and validation steps and the commit
+  (FR-063).
+- **The reserve**: the budget is spec 008's bound less `CHAIN_RESERVE_BYTES`. The reserve holds one finding from
+  each step after the cut, at its longest serialised size: the outbound audit warning, the outbound policy warning,
+  the outbound validation finding, and the commit's `chain.audit.not_written`. The chain's messages are fixed
+  strings in `findings.py`, so a test computes the reserve from them, and the constant must be at least that.
+- **The fallback**: when the parts spec 008 keeps whole don't fit the budget, the chain sends the status, the
+  verdict, `truncated`, the handle and its retrieve next action, the stamp, and one `chain.result.over_bound`
+  finding that counts the left-out findings by severity, an error when a left-out finding is one. Everything
+  else stays in the saved result, in order, so FR-029 holds. When the stamp itself keeps the fallback over the
+  budget, the stamp also stays in the saved result and `chain.provenance.stamp_saved` takes its place (FR-048).
+  The fallback is then made of fixed parts only, and its size is a constant that the test measures.
+- **Until spec 008's B6 lands**, `bounding.py` is an identity and the seam test is marked to wait for it.
+- **One seam test** (`test_cut_seam.py`) covers both the ordinary cut and the fallback. For each it checks the
+  schema, the measured bytes after every later step has added its finding, the status, the verdict, and a handle
+  that `result.retrieve` follows to the rest.
 - **Rationale**: validating before the cut would check an envelope that is never sent, and cutting after
   validation would send an unchecked envelope (analyze C4).
 
 ## R18. Containment of reported files
 
-- **Decision** (analyze S2): `containment.py` resolves a reported path at open time with `os.path.realpath`,
-  opens the resolved path with `O_NOFOLLOW`, and checks with `fstat` that the opened file is regular and that its
-  resolved path lies under an allowed root. The allowed roots are the project folder and the named roots
+- **Decision** (analyze S2; verify 2026-11-28): `containment.py` opens a reported path in three steps:
+  1. `os.path.realpath` resolves it, and the result must lie under an allowed root;
+  2. starting from a descriptor of the root folder, it opens each part of the resolved path relative to the one
+     before, with `os.open(part, O_NOFOLLOW | O_DIRECTORY, dir_fd=parent)` for folders and
+     `O_RDONLY | O_NOFOLLOW` for the file. A part that has become a link fails the open;
+  3. `fstat` on the opened descriptor must show a regular file.
+
+  The open never leaves the root, because each part is opened inside the folder before it and no part may be a
+  link. A parent that changes after step 1 makes the walk fail, and never redirects it. The handle that
+  `ToolReport.open_input` returns is that descriptor, so the bytes the stamp hashes are the bytes the body read.
+  `dir_fd` and `O_NOFOLLOW` are POSIX. Windows runs the core in spec 010's container, so they're available there
+  too. The allowed roots are the project folder and the named roots
   `user-config`, `package` and `provider`, whose folders the edge sets in `CallContext`. A file under a named root
   is stamped as `{root, path}` with the path relative to that root, so no absolute or home path enters the stamp.
   `env.doctor`, `env.setup` and `rules.compile` read such files (ledger 009-M2). A failure gives
@@ -320,7 +356,8 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
 - **Other outside files**: a file outside every root enters the record as a user-supplied source in `design/`
   (ADR-0023) before a tool reads it.
 - **Rationale**: checking the path string alone misses links and a race between check and open (CWE-22, CWE-59,
-  CWE-367). Opening first and checking the descriptor removes the race.
+  CWE-367). A `realpath` check followed by one `open` of the full path still races on the parents. The walk from
+  the root's descriptor removes that race.
 
 ## R19. Startup integrity
 
