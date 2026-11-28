@@ -1,0 +1,227 @@
+<!--
+SPDX-FileCopyrightText: 2026 Sjors Robroek
+
+SPDX-License-Identifier: MPL-2.0
+-->
+
+# Data model: Flow engine and gate policy
+
+**Spec**: [spec.md](spec.md) | **Plan**: [plan.md](plan.md) | **Date**: 2026-11-28
+
+This file describes the entities in prose. Their shapes have one source, the TypeSpec files that
+[plan.md, Contracts](plan.md#contracts-typespec-under-contracts) lists. Nothing here is a schema, and no shape may
+be copied from here into code (ADR-0017). Field names below are the planned TypeSpec names.
+
+## Wire entities, which have contracts
+
+### Flow definition (changed)
+
+Source: `contracts/flow/flow.tsp`, namespace `Flow.Flow`, model `Flow`, `0.2.0`, provisional. The existing fields
+stay: `flow_version`, `stages`, `gates`, `edges`, `rules`, `void_scope` and `reapproval_scope`.
+
+| Field | Meaning | Rule | FR |
+| --- | --- | --- | --- |
+| `stage_checks.seal` | when a tool of class `seal` may run | CEL over `StageCheckActivation`, giving a boolean | FR-045, FR-046 |
+| `stage_checks.freeze` | when a tool of class `freeze` may run | as above | FR-045, FR-046 |
+| `stage_checks.release` | when a tool of class `release` may run | as above | FR-045, FR-046 |
+| `stages.<id>.outputs` | the record documents the stage produces | optional; only if Q5 is yes; each a record document name | spec 007, FR-014 |
+
+`stage_checks` is optional, and a flow without it refuses every seal, freeze and release (research R14).
+
+**Loader checks, beyond what the schema can say** (FR-003 to FR-006):
+
+| Check | Fails when |
+| --- | --- |
+| Duplicate key | a YAML mapping gives a key twice |
+| Gate ids | two gates share an id |
+| Edge gate | an edge names a gate the flow doesn't declare |
+| Standalone CEL | an expression doesn't compile or type-check against its slot's scope, or a requirement, guard or stage check doesn't give a boolean |
+| Reserved fidelity | an output of the flow's own fidelity list is the literal `"none"` |
+| Contributed list | a contributed list's last choice isn't its kind's no-match value |
+| Contributed requirement | a requirement names a gate the flow doesn't declare, or a step the gate doesn't have |
+| Policy gates | the policy names a gate the flow doesn't declare |
+| Rule-list bundle | a list's bundle is missing, stale or fails its payload check (spec 002, FR-024) |
+
+Every issue carries the path in the file, the line, the column and a caret (research R5), and one load reports all
+of them.
+
+### Flow activation (new)
+
+Source: `contracts/flow/activation.tsp`, namespace `Flow.Activation`, `0.1.0`, provisional. Every model is sealed,
+and every node has one shape (ADR-0020, "Structural scopes"). A field marked *derived* is computed by the engine;
+the record doesn't store it.
+
+**`GateActivation`**: what a gate requirement sees, for any of its steps.
+
+| Variable | Fields | Source |
+| --- | --- | --- |
+| `gate` | `id`, `kind`, `stage` | the flow |
+| `version` | `label`; `fast_checks`, a list of `{id, status, current}`; `drawings`, a list of `{id, published}` | the built or sealed version and its check results; `current` is derived from the fingerprints |
+| `full_check` | `status`, `version`; `cases`, a list of `{kind, status}`; `sweep.unproved_intervals`, a list of interval ids | the full-check packet on this version |
+| `light_review` | `mechanical.returned`, `dfm.returned`; `findings`, a list of `{severity}` | the light reviews, once check orchestration produces them |
+| `prev_human_gate` | `id`, `approved` (derived) | the gate state of the previous human gate |
+| `policy` | `mode`, `rigor` | the effective policy for this gate |
+| `answer` | `present`, `approved` (derived); `cites`, a list of decision ids | the approval in the request. Only the human step has it, and an empty, blank or declined answer reads `approved: false` (FR-012) |
+| `provisional` | `id` | the gate's provisional decision on this version |
+| `decisions` | a list of `{id, version, accepts_unproved_intervals}` | the decision records |
+| `gates` | a list of `{id, kind, approved}` | the gate state of every gate |
+| `record` | `RecordFacts` | below |
+
+The design plan's example reads `approvals` and `answer.confirms(item)`, for scoped re-approval (ADR-0019). That
+part of the scope belongs to the spec that owns scoped re-approval, and isn't here.
+
+**`RecordFacts`**: the record facts the shipped flow reads, all derived from the validated record.
+
+| Field | Meaning |
+| --- | --- |
+| `use_case.present` | the use case is recorded |
+| `requirements` | a list of requirement ids |
+| `interfaces.present` | the interfaces document exists |
+| `selection.decision.present` | the concept selection has its decision |
+| `concept.handoff.checked` | the concept handoff was checked |
+| `bom.reconciled` | the BOM reconciles with the assembly |
+| `made_parts` | a list of `{pn, manufacturing_outputs.complete}` |
+| `frozen.present` | the record has a frozen marker |
+| `flow.profile` | a list of `{turns_check_off}`, the approved profile's settings |
+
+**`EdgeActivation`**: what an edge guard sees: `record` (`RecordFacts`) and `critique`, with
+`mechanical.verdict.present`, `dfm.verdict.present` and `findings`, a list of `{disposition.present}`.
+
+**`VoidScopeActivation`**: evaluated once for each stage after the voided one.
+
+| Variable | Fields |
+| --- | --- |
+| `stage` | `id`, `index`, `built_on`: the version the stage's approval is on, empty when it has none |
+| `voided` | `stage.id`, `stage.index`, `version` |
+
+**`StageCheckActivation`**: `stage`, with `id` and `index`. The index is the stage's position in the record's stage
+enum.
+
+**Rule-list activations**, one per kind, with the variables the prototype lists read:
+
+| Model | Variables |
+| --- | --- |
+| `ChecksByIterationActivation` | `iteration`; `gates`, a map from gate id to `{approved}`; `version`, with `git_commit` and `has_independent_joint`; `unit`, with `moving_pairs_changed` |
+| `DispatchActivation` | `obligation`, which references the record's obligation node rather than copying it |
+| `FidelityActivation` | `stage`; `stage_order`, a map from stage id to its index |
+| `RigorActivation` | `policy.rigor`; `record.flow.profile`, as in `RecordFacts` |
+
+`tests/test_flow_activation_contract.py` checks that every variable the fixture's expressions and lists read is
+declared, so the contract and the shipped flow can't drift.
+
+### Gate policy (changed)
+
+Source: `contracts/record/policy.tsp`, namespace `Records.Policy`, model `Policy`, `2.0.0`. The fields stay:
+`policy_version`, `default`, `decision`, `gates` and `rigor`.
+
+| Rule | FR |
+| --- | --- |
+| `gates.design_freeze.mode` and `gates.release.mode` are never `auto` | FR-027 |
+| A mode or default other than `ask` needs its `decision` (already in 1.1.0) | FR-026 |
+| No field sets a mode for tests | FR-028 |
+
+### Transition tool contracts (new, Phase 3)
+
+Source: `contracts/flow/transition.tsp`, namespace `Flow.Transition`, `0.1.0`, provisional.
+
+| Model | Field | Meaning |
+| --- | --- | --- |
+| `TransitionInput` | (all) | `is Flow.Flow.TransitionRequest`, the approvals spec's request (AP-9), with the `flow.transition` descriptor |
+| `TransitionPayload` | `stage_before` | the stage before the call |
+| | `stage` | the stage after it |
+| | `gates` | a `GateState` for each gate the call touched |
+| | `decisions_written` | the decision ids the call wrote, in order |
+| `GateState` | `gate` | the gate id |
+| | `state` | `open`, `provisional`, `full_passed`, `approved` or `void` |
+| | `version` | the version the state is on, when there is one |
+
+### Policy tool contracts (new, Phase 3)
+
+Source: `contracts/policy/effective.tsp`, namespace `Policy.Effective`, `0.1.0`, provisional.
+
+| Model | Field | Meaning |
+| --- | --- | --- |
+| `PolicyGetInput` | (all) | `is Tool.Descriptor.NoArguments`, with the `policy.get` descriptor |
+| `EffectivePolicy` | `gates` | a map from every gate id the flow declares to `{mode, source, decision?}` |
+| | `gates.<id>.source` | `gate` (its own entry), `default`, `key_gate` (a key gate the default would relax) or `no_policy` |
+| | `default` | the default mode |
+| | `rigor` | `standard` or `regulated` |
+| `PolicyChangeRequest` | `gate` and `mode`, or `default`, or `rigor` | exactly one change |
+| | `decision` | the decision that records a relaxation, required for a mode other than `ask` |
+| | `quote` | the user's words, which the decision record quotes |
+| `PolicyChangePayload` | `policy` | the `EffectivePolicy` after the change |
+| | `decision` | the decision id written (FR-030) |
+
+If Q3 keeps `policy.set` here, `PolicyChangeRequest` carries its descriptor.
+
+### Guide tool contracts (new, Phase 3, only if Q2 keeps them here)
+
+Source: `contracts/flow/guide.tsp`, namespace `Flow.Guide`. `GuideRequest` holds the optional `role` and `unit`,
+and carries the `flow.guide` descriptor. `GuidePayload` holds the fields of spec 008, FR-014: the stage and its
+goal, the role's steps, the tools relevant now, and the open gates with what each needs.
+
+### Descriptors (Phase 3)
+
+Each tool's descriptor is a `const` typed by `Tool.Descriptor.ToolDescriptor`, with the values of spec FR-052, on
+its input model: `flow.transition` on `TransitionInput`, `policy.get` on `PolicyGetInput`, `policy.set` on
+`PolicyChangeRequest` and `flow.guide` on `GuideRequest`, subject to Q2 and Q3.
+
+## In-process entities, which are not wire shapes
+
+These are Python types in `benchhand_core.flow`. They cross no process boundary and aren't written to disk, so
+ADR-0017 doesn't apply. Whatever of them reaches the wire or the record goes through a contract above.
+
+| Entity | Holds | Notes |
+| --- | --- | --- |
+| `LoadedFlow` | the validated `Flow` model, each gate's steps, each edge, the checked program of every expression and rule list, the contributions in provider order | built once by `load_flow` |
+| `LoadIssue` | code, path in the file, line, column, source line, caret, message | becomes a `Common.Finding`; FR-004 |
+| `FlowCel` | `check(scope, expression)`, `evaluate(program, activation)` | a Protocol; spec 002's adapter implements it; research R6 |
+| `Contribution` | provider name and version, its `PolicyContribution`, its verified bundles | input to `load_flow`; research R15 |
+| `PolicyService` | reads `hw/policy.yaml`, gives the `EffectivePolicy`, `set(change)` | the only writer of the policy; FR-030 |
+| `DecisionWriter` | `write(decision)` | a Protocol; the default writes through `record.store`; research R8 |
+| `TransitionState` | the loaded flow, the record, the effective policy, the requested `to`, `version` and `GateDecisionRequest`, the derived gate states, the decisions to write, the refusal | the one argument of every step function; research R9 |
+| `FlowResult` | status (`ok`, `refused` or `error`), reason, findings, next actions, the payload data | what the engine gives spec 008's builder |
+| `FlowStageCheck` | `check(context, stage_gate_class)` | implements spec 011's `StageCheck`; research R14 |
+
+## State transitions
+
+### A staged gate (`provisional+full+human`) on one version
+
+```text
+            provisional step: fast checks pass and are current
+  open ──────────────────────────────────────────────────────▶ provisional ── the edge advances
+   ▲                                                                │
+   │                                                                │ full check on the same version passes
+   │                                                                ▼
+   │                                                           full_passed
+   │                                                                │
+   │                                         human step: approved   │   (auto mode: closes without the user,
+   │                                                                ▼    except the key gates)
+   │                                                            approved
+   │                                                                │
+   └─────────── VOID: a failing full check, a MAJOR light-review ◀──┘
+                finding, or a VOID the user names
+```
+
+- The provisional step is idempotent per gate and version, and never takes an approval (FR-014).
+- A full check on another version doesn't count (FR-015).
+- A failing full check or a MAJOR light-review finding makes the engine record one VOID itself. A VOID the user
+  names is a transition with decision `void` and an approval (FR-017).
+- A VOID moves the gate back to `open`, and reopens the later stages that `void_scope` selects (research R10).
+
+### A single human gate (`single-human`)
+
+`open` goes to `approved` on the user's approval, or on its own under mode `auto` for a gate that isn't a key
+gate. An empty, blank or declined answer leaves it `open` (FR-012, FR-013).
+
+### The stage
+
+`flow.stage` moves along an edge when the edge's gate allows it and its guard holds. A plain edge moves at once,
+and a staged gate's edge moves at the provisional step. A VOID moves the stage back to the voided stage when it
+was later. The engine is the normal writer; a hand edit isn't prevented, and validation reports it (FR-018).
+
+### The frozen marker
+
+`flow.frozen` is unset until the design-freeze gate's human step passes. Then it is set once, with the sealed
+version, its manifest sha256, the approving decision and the evidence sha256 (FR-047, FR-048). A refusing
+assessment leaves it unset.
