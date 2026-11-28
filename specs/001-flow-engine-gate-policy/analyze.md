@@ -139,6 +139,7 @@ Source: GPT-6.2-sol's re-check, two blockers, applied by the lead's rulings.
 | C6, refused call and recovery | Fixed by lead ruling: spec FR-017 and FR-061 say a refused call makes no write of its own, and that recovery runs before validation and is reported apart. Data-model, frozen marker: a crash after the effect write and before `.done` leaves the marker effective. Test: `bhn-v4jn` `test_refused_call_completes_pending_commit`; `bhn-bq8` reworded |
 | Q6 | Updated by lead ruling: recovery never overwrites, so the question covers only the limits, excerpts and conflict reporting |
 | S1/T4, paused recovery overwrites (re-check of `a55a49a0`, blocker) | Fixed by lead ruling. Engine against engine: an advisory `fcntl.flock` on `.benchhand/flow/.lock` from the parent read through `.done`, also taken by the record tools that write flow-effect targets. Against outside saves: the swap renames the target aside, places the new bytes by the no-replace rename, hashes the set-aside file, and restores it and supersedes the commit when it changed. Spec FR-061; research R17, with the race sentence removed. Tests: `bhn-v4jn` `test_paused_recovery_engine_settle`, `test_paused_recovery_external_save`, `test_leftover_set_aside_recovery`; `bhn-sbmn` takes the flock in `record.store`'s saves of flow-effect targets |
+| S1/T4, rollback overwrites a later save (re-check of `cba6814f`) | Fixed by lead ruling: no rename ever overwrites a target, and nothing is deleted on conflict. Rollback renames the target aside to `.flow-new-<DR>` and puts `.flow-prev-<DR>` back only when `.flow-new-<DR>` is the commit's text; otherwise the later save goes back and `.flow-prev-<DR>` stays beside it. An occupied target stops the call with every file left in place. `.flow-*` files are deleted only after `.done` and only when they hold the commit's text or the base hash. FR-061 states that no write by benchhand destroys a save. Spec FR-061; research R17. Tests: `bhn-v4jn` `test_save_after_install_before_rollback`, `test_save_during_rollback` |
 
 ## Decisions made at analyze
 
@@ -155,10 +156,10 @@ These are technical and ownership calls, recorded here and in research R17 and R
   commit, and marks it superseded instead of overwriting a changed target. A decision is pending until its
   commit is done or every target holds the commit's text, and readers ignore a pending or superseded one. Every
   write and recovery holds an advisory `fcntl.flock` on `.benchhand/flow/.lock` from the parent read through
-  `.done`, and so do the record tools' saves of flow-effect targets. Each target is swapped: renamed aside, the
-  new bytes put in place by the no-replace rename, and the set-aside file hashed, so a racing outside save is
-  kept and the commit superseded. The flock is not a lock file of the kind 003 FR-049 bans, and it goes away
-  when its process exits. No lease.
+  `.done`, and so do the record tools' saves of flow-effect targets. Each target is swapped with no-replace
+  renames only: set aside, new bytes installed, the set-aside file hashed, and a rollback that keeps every
+  version when a save raced it. No write by benchhand destroys a save. The flock is not a lock file of the kind
+  003 FR-049 bans, and it goes away when its process exits. No lease.
 - **Bounds (FR-063).** 1 MiB and 64 levels, as spec 011's arguments; 100 issues per load; 10,000 entries per
   activation list.
 - **Excerpts (FR-064).** One line of the located expression, at most 200 characters, never a non-expression value
@@ -361,3 +362,7 @@ the 227 edges equal to the live set, and `bd dep cycles` found no cycle.
 Fix pass 4 (the flock and the swap) changed the text of `bhn-sbmn` and `bhn-v4jn` and no edges. Their nodes were
 patched from the live beads, a fresh comparison again found 43 tasks and 227 edges equal to the live set, and
 `bd dep cycles` found no cycle.
+
+Fix pass 5 (the rollback) changed the text of `bhn-sbmn` and `bhn-v4jn` and no edges. Their nodes were patched
+from the live beads, a fresh comparison again found 43 tasks and 227 edges equal to the live set, and `bd dep
+cycles` found no cycle.

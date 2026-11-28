@@ -239,7 +239,8 @@ relies on, in the form decision, rationale, alternatives.
   between benchhand writers the hash check and the replace are one critical section:
   1. **Recover.** Before the call validates its own step, it settles the newest commit if that one is neither
      done nor superseded (step 5), and reports what it did apart from its own outcome. A leftover
-     `<target>.flow-prev-<DR-NNN>` file is a crash mid-swap, resolved by step 5's hash rule.
+     `<target>.flow-prev-<DR-NNN>` or `<target>.flow-new-<DR-NNN>` file is a crash mid-swap, resolved by step 5's
+     rules.
   2. **Read.** The call reads its record files and keeps the sha256 of each. It notes `parent`, the last settled
      commit (done or superseded), and the base sha256 of each effect target, a decision file's base being absent.
   3. **Assemble.** The decision id is the parent's number plus one, or, before the first commit, one more than
@@ -255,17 +256,23 @@ relies on, in the form decision, rationale, alternatives.
      `flow.write.conflict`, its files unchanged. A stale caller can't take a newer id, because its id comes from
      its parent. The publish is the commit point.
   5. **Complete.** The boundary writes the decision file, then each effect file, then creates `<DR-NNN>.done`
-     beside the commit. Each target is swapped, never replaced blind:
-     - rename the target aside to `<target>.flow-prev-<DR-NNN>`;
-     - put the new bytes in place by the no-replace rename, from a temporary file in the same folder;
-     - hash the set-aside file.
+     beside the commit. Every rename is spec 003's no-replace rename, so none overwrites a target. Each target is
+     swapped, never replaced blind:
+     - **install:** rename the target aside to `<target>.flow-prev-<DR-NNN>`, put the new bytes in place from a
+       temporary file in the same folder, and hash `.flow-prev-<DR-NNN>`. The base hash or the commit's text
+       means the swap is done;
+     - **rollback**, when `.flow-prev-<DR-NNN>` is neither: rename the target aside to
+       `<target>.flow-new-<DR-NNN>` and hash it. The commit's text means no later save, and `.flow-prev-<DR-NNN>`
+       goes back as the target. Anything else is a save after the install: `.flow-new-<DR-NNN>` goes back as the
+       target, and `.flow-prev-<DR-NNN>` stays beside it;
+     - **occupied target:** when any rename finds the target occupied, the call stops and leaves every file where
+       it is.
 
-     When the set-aside file holds neither the base hash nor the commit's text, it goes back over the target, and
-     when the no-replace rename finds that a save re-created the target, the save stays and the set-aside file
-     stays beside it. Either way the boundary creates `<DR-NNN>.superseded`, writes nothing more, and the call
-     returns `flow.write.conflict` naming the file. The set-aside files are deleted after `.done`, each hashed
-     again first and kept, with a finding, when it changed. Completing is idempotent, so two calls that complete
-     one commit write the same bytes.
+     A rollback or an occupied target creates `<DR-NNN>.superseded`, writes nothing more, and returns
+     `flow.write.conflict` naming each file involved. A `.flow-*` file is deleted only after `.done`, and only when
+     it holds the commit's text or the base hash; any other version is never deleted automatically. No write by
+     benchhand destroys a save. A conflict may leave extra files, which the user resolves. Completing is
+     idempotent, so two calls that complete one commit write the same bytes.
 
   A commit is effective once it is done or every effect target holds its text, and pending until then. A
   superseded commit is never effective, and its decision, if written, is ignored by readers and reported by
