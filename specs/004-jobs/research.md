@@ -36,12 +36,13 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
 
 ## R3. Writing the entry before `start` returns
 
-- **Decision**: a start runs in one `BEGIN IMMEDIATE` transaction: insert the entry as `queued`, spawn the supervisor, update the entry to `running`, commit, return. When the spawn fails, the transaction rolls back, so no entry is left and the key stays free (FR-024). The connection has a busy timeout, so a second server waits for the first one's start to commit (estimate: under 50 ms per start, untested).
+- **Decision** (amended by the lead's ruling on the analyze re-check, 2026-11-28): a start commits before it spawns (FR-050). One `BEGIN IMMEDIATE` transaction inserts the entry as `queued` with the key's claim and commits. A new read confirms the row. Only then is the supervisor spawned, and `running` with the process identity is recorded in a transaction of its own. A transaction that fails before its commit leaves no entry and the claim where it was. A spawn that fails after the confirmed commit writes the row `failed` with `jobs.launch_failed` (FR-024). A commit that raised, or a reread that failed, spawns nothing and answers `jobs.start_undetermined`; a retry spawns a confirmed `queued` row once, or starts fresh. The connection has a busy timeout, so a second server waits for the first one's start to commit (estimate: under 50 ms per start, untested).
 - **Rationale**:
   - FR-004 needs the entry before `start` returns.
   - FR-023 and SC-002 need one process per key under concurrent starts. The second start blocks on the write lock, then finds the committed row and replays it.
-  - The spec's edge case of a server killed between the start and the journal write holds: the transaction never commits, and the supervisor ends the group when its owner ends (`supervisor.py`).
-- **Alternatives**: insert, commit, then spawn. A crash between the two would leave a `queued` row with no process. A later start would have to judge it, and a concurrent start would replay a job that never runs.
+  - No worker exists before its row is confirmed, so a commit that turned out rolled back can't leave a worker running while its claim is free for another service.
+  - A server killed after the commit and before the spawn leaves a `queued` row with no process and a gone owner. A later judgement makes it `interrupted` (R6), and nothing needs signalling.
+- **Alternatives**: spawn inside the transaction, then commit (the first design). It left no row for a start that died, but an ambiguous commit that had rolled back released the claim while the spawned worker might still run, so a retry from a second service could run the work twice.
 
 ## R4. The inputs digest
 
@@ -60,7 +61,7 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
   | `queued`, `running` or `succeeded` | replay: return that job's handle; start nothing | refuse with `jobs.key_conflict` |
   | `failed`, `cancelled` or `interrupted` | start fresh; move the claim column from the old row to the new one, which also holds the key in its entry | refuse with `jobs.key_conflict` |
 
-  The old row keeps its entry and its request key, so its id still answers its final status with the key it ran under. Only the `claim_key` column moves (critique C1). In the start transaction the old row's claim is cleared first and the new row inserted with it second, because SQLite checks the UNIQUE column per statement; then the spawn, the update to `running` and the commit follow. A fresh run that fails to launch rolls back both writes, so the claim is back on the old row and its kept result is untouched (FR-024, FR-028). A commit whose outcome the service can't learn, even by a reread, ends the group and answers `jobs.start_undetermined` (FR-050). The key's accepted form is the scalar `IdempotencyKey`: `^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`.
+  The old row keeps its entry and its request key, so its id still answers its final status with the key it ran under. Only the `claim_key` column moves (critique C1). In the start transaction the old row's claim is cleared first and the new row inserted with it second, because SQLite checks the UNIQUE column per statement; then the commit follows, and the spawn only after the reread confirms the row (R3). A transaction that fails before its commit rolls back both writes, so the claim is back on the old row and its kept result is untouched (FR-024, FR-028). A commit whose outcome the service can't learn spawns nothing and answers `jobs.start_undetermined` (FR-050). The key's accepted form is the scalar `IdempotencyKey`: `^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`.
 - **Rationale**: FR-021, FR-022, FR-027 and FR-028. The UNIQUE column holds one live key, and clearing it on the old row keeps a fresh run legal under the constraint. The pattern allows UUIDs, ULIDs and the `tool:hash` keys that agents tend to build. It keeps keys out of paths and logs safely, and it is short enough for an index.
 - **Alternatives**: delete the old row on a fresh run. It was rejected because the old job's id would then answer unknown.
 

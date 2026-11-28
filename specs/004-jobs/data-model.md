@@ -23,7 +23,7 @@ queued ─ running ─┬─ succeeded
                   └─ interrupted        (owner gone, judged after a restart)
 ```
 
-`queued` exists only inside the start transaction (research R3). No committed entry is `queued` unless its writer died before the commit, and then the row is rolled back.
+`queued` is a committed row whose worker isn't spawned yet (research R3, FR-050). The owning service spawns it once it has confirmed the commit. A `queued` row whose owner is gone is judged `interrupted`.
 
 ### Idempotency key
 
@@ -100,7 +100,7 @@ A replayed start returns the handle of the job that ran: the same `jobId`, with 
 | `log_max_bytes` | 16 MiB | the log is cut, ending with the line `benchhand: log truncated at <N> bytes` |
 | `result_max_bytes` | 8 MiB | a worker output over it isn't read: a job that would have succeeded ends `failed`, and is finalised with no output. A finalised result over it isn't kept: `resultSha256` is set, `resultPath` is null, and `jobs.result` answers `jobs.result_too_large`, also after a restart |
 | `writer_wait_ms` | 5,000 | `jobs.journal_busy`, nothing spawned |
-| `writer_hold_ms` | 2,000 for the spawn inside the start transaction | a trigger, not a deadline: the service starts ending the group (FR-050) and keeps the transaction until the group is gone, at most this value plus the grace period plus the KILL wait; then `jobs.journal_busy` |
+| `writer_hold_ms` | 2,000 for the start transaction, which holds no spawn | the transaction rolls back, nothing is spawned, `jobs.journal_busy` |
 
 Spec 009 composes it into `benchhand.toml` (plan M8). The defaults are unvalidated estimates, measured at the Phase 2 review gate (lead decision LD1 in [analyze.md](analyze.md)).
 
@@ -173,8 +173,9 @@ Stable codes in `findings.py`, each under the finding contract's code pattern (`
 | `jobs.kind_requires_own_tool` | `jobs.start` names an `OwnToolJobKind` | `refused`, next action: the kind's tool |
 | `jobs.key_conflict` | the key exists with another tool or digest | `refused`, the reason names the key; next action: `jobs.status` of the existing job |
 | `jobs.journal_unavailable` | a keyed start while the journal is unavailable | `refused`; next action: the same start with the key once the journal is restored, or `jobs.status` of earlier work; the start without a key only as a separate, named choice (S6) |
-| `jobs.journal_busy` | a start waited on or held the writer past its limit | `error`, nothing left running (FR-050, FR-055) |
-| `jobs.start_undetermined` | the commit after a spawn raised and the reread failed too | `error`, the group ended, the job held as `failed`; next action: `jobs.status` of the job id (FR-050) |
+| `jobs.journal_busy` | a start waited on or held the writer past its limit | `error`, nothing spawned (FR-050, FR-055) |
+| `jobs.start_undetermined` | the commit raised, or the reread after it failed | `error`, nothing spawned; next action: the same call with the same key. A retry spawns a confirmed `queued` row once, or starts fresh when no row exists (FR-050) |
+| `jobs.launch_failed` | the worker failed to launch after a confirmed commit | `error`; the row is `failed` with this code, written in its own transaction, and the key starts a fresh run (FR-024, FR-050) |
 | `jobs.too_many_running` | `max_running_jobs` jobs already run | `refused`, no row; next action: `jobs.status` of a running job |
 | `jobs.arguments_too_large` | the arguments exceed `max_arguments_bytes` | `refused`, no row |
 | `jobs.owned_elsewhere` | `jobs.cancel` of a job that another live server owns | `refused`, next action: `jobs.status` |
@@ -194,18 +195,20 @@ jobs.start(kind, arguments, key)
   ├─ kind not registered ───────────────────────────────── error: unknown_kind
   ├─ journal unavailable ───────────────────────────────── refused: journal_unavailable
   └─ BEGIN IMMEDIATE; read the row that holds the key's claim; judge it if unfinished
-       ├─ no row ───────────────────────────────────────── insert with the claim, spawn, update to running, commit ─ pending
-       ├─ same tool and digest, queued/running ─────────── commit nothing ─ pending (replayed handle)
+       ├─ no row ───────────────────────────────────────── insert queued with the claim, commit, then B and C ─ pending
+       ├─ same tool and digest, queued/running ─────────── commit nothing ─ pending (replayed handle, nothing spawned)
        ├─ same tool and digest, succeeded ──────────────── commit nothing ─ ok (replayed handle, next action jobs.result)
        ├─ same tool and digest, failed/cancelled/interrupted
        │     1. clear the old row's claim (its entry keeps its request key)
-       │     2. insert the new row with the claim
-       │     3. spawn   4. update to running   5. commit ─ pending
+       │     2. insert the new row queued with the claim
+       │     3. commit, then B and C ─ pending
        └─ other tool or digest ─────────────────────────── refused: key_conflict
-     a spawn that fails rolls back 1 and 2: no new row, the claim back on the old row, its kept result untouched
-     a spawn whose update or commit fails: end the group, then answer; the transaction, and so the claim, holds until the group is gone
-     a commit that raised: reread; a row means the start returns its handle, no row means the group is ended,
-       a failed reread means start_undetermined (FR-050)
+     B. reread the new row: queued, this job id, this service as owner ─ confirmed
+     C. spawn; then record running and the process in a transaction of its own
+     a transaction that fails before its commit rolls back 1 and 2: no new row, the claim back on the old row
+     a commit that raised, or a failed reread: nothing spawned ─ error: start_undetermined, retry the same call;
+       the retry spawns a confirmed queued row it owns once, or starts fresh when there is no row
+     a spawn that fails after B: the row is written failed with launch_failed in its own transaction
 ```
 
-The service answers `pending` and `ok` as typed outcomes (`Started`, `Replayed` with its status); spec 24 turns them into envelopes. The UNIQUE claim column is checked per statement, so step 1 comes before step 2.
+The service answers `pending` and `ok` as typed outcomes (`Started`, `Replayed` with its status); spec 24 turns them into envelopes. The UNIQUE claim column is checked per statement, so step 1 comes before step 2. No worker exists until B confirms the row, so a commit that rolled back can't leave one running (FR-050).
