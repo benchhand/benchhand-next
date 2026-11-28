@@ -269,10 +269,15 @@ relies on, in the form decision, rationale, alternatives.
        it is.
 
      A rollback or an occupied target creates `<DR-NNN>.superseded`, writes nothing more, and returns
-     `flow.write.conflict` naming each file involved. A `.flow-*` file is deleted only after `.done`, and only when
-     it holds the commit's text or the base hash; any other version is never deleted automatically. No write by
-     benchhand destroys a save. A conflict may leave extra files, which the user resolves. Completing is
-     idempotent, so two calls that complete one commit write the same bytes.
+     `flow.write.conflict` naming each file involved. Benchhand never unlinks a `.flow-*` file: a writer that
+     still has the old target open can write to it after any hash check, so a check followed by a delete is
+     never safe. After `.done`, each is moved by the no-replace rename into `.benchhand/flow/settled/<DR-NNN>/`,
+     where it keeps its bytes. The pruning pass removes `settled/<DR-NNN>/` only once it is older than
+     `flow.settled_retention_days` (host config, default 14), and only while the flow is idle: it holds the flock
+     and no commit is unsettled. A write into the old file during that period lands in the kept copy, not in the
+     target. No benchhand write destroys a save. A save written to a file benchhand has moved aside is kept under
+     `.benchhand/flow/settled/` for at least the retention period. A conflict may leave extra files, which the
+     user resolves. Completing is idempotent, so two calls that complete one commit write the same bytes.
 
   A commit is effective once it is done or every effect target holds its text, and pending until then. A
   superseded commit is never effective, and its decision, if written, is ignored by readers and reported by

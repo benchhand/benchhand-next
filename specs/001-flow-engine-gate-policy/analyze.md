@@ -140,6 +140,7 @@ Source: GPT-6.2-sol's re-check, two blockers, applied by the lead's rulings.
 | Q6 | Updated by lead ruling: recovery never overwrites, so the question covers only the limits, excerpts and conflict reporting |
 | S1/T4, paused recovery overwrites (re-check of `a55a49a0`, blocker) | Fixed by lead ruling. Engine against engine: an advisory `fcntl.flock` on `.benchhand/flow/.lock` from the parent read through `.done`, also taken by the record tools that write flow-effect targets. Against outside saves: the swap renames the target aside, places the new bytes by the no-replace rename, hashes the set-aside file, and restores it and supersedes the commit when it changed. Spec FR-061; research R17, with the race sentence removed. Tests: `bhn-v4jn` `test_paused_recovery_engine_settle`, `test_paused_recovery_external_save`, `test_leftover_set_aside_recovery`; `bhn-sbmn` takes the flock in `record.store`'s saves of flow-effect targets |
 | S1/T4, rollback overwrites a later save (re-check of `cba6814f`) | Fixed by lead ruling: no rename ever overwrites a target, and nothing is deleted on conflict. Rollback renames the target aside to `.flow-new-<DR>` and puts `.flow-prev-<DR>` back only when `.flow-new-<DR>` is the commit's text; otherwise the later save goes back and `.flow-prev-<DR>` stays beside it. An occupied target stops the call with every file left in place. `.flow-*` files are deleted only after `.done` and only when they hold the commit's text or the base hash. FR-061 states that no write by benchhand destroys a save. Spec FR-061; research R17. Tests: `bhn-v4jn` `test_save_after_install_before_rollback`, `test_save_during_rollback` |
+| S1/T4, delete after a check (re-check of `061aca3c`) | Fixed by lead ruling: benchhand never unlinks a sidecar, since a writer holding the old target open can write after any check. After `.done` the `.flow-*` files move by the no-replace rename to `.benchhand/flow/settled/<DR>/`, pruned only after `flow.settled_retention_days` (default 14) while the flow is idle. FR-061's guarantee now covers saves into a moved-aside file. Spec FR-061; research R17. Test: `bhn-sbmn` `test_open_writer_after_cleanup_keeps_bytes`, which replaces `test_flow_files_deleted_only_when_known`. Line for 003 under For other specs |
 
 ## Decisions made at analyze
 
@@ -158,7 +159,9 @@ These are technical and ownership calls, recorded here and in research R17 and R
   write and recovery holds an advisory `fcntl.flock` on `.benchhand/flow/.lock` from the parent read through
   `.done`, and so do the record tools' saves of flow-effect targets. Each target is swapped with no-replace
   renames only: set aside, new bytes installed, the set-aside file hashed, and a rollback that keeps every
-  version when a save raced it. No write by benchhand destroys a save. The flock is not a lock file of the kind
+  version when a save raced it. No benchhand write destroys a save, and benchhand never unlinks a sidecar: after
+  `.done` the `.flow-*` files move to `.benchhand/flow/settled/<DR>/`, pruned after `flow.settled_retention_days`
+  (default 14) while the flow is idle. The flock is not a lock file of the kind
   003 FR-049 bans, and it goes away when its process exits. No lease.
 - **Bounds (FR-063).** 1 MiB and 64 levels, as spec 011's arguments; 100 issues per load; 10,000 entries per
   activation list.
@@ -290,12 +293,14 @@ Lines for the lead. This pass edits no other spec's files or beads.
   at `.benchhand/flow/commits/<DR-NNN>/`, with an assembly folder beside it. 003 would need to:
   - add `.benchhand/flow/` to FR-063's allowed roots (`bhn-kumu`);
   - keep it out of git through the managed ignores;
-  - keep it out of garbage collection (FR-068, `bhn-xgdg`) and out of 004's staging cleanup;
+  - keep it out of garbage collection (FR-068, `bhn-xgdg`) and out of 004's staging cleanup. That includes
+    `.benchhand/flow/settled/`, which sits inside 001's flow root and is pruned by 001's retention rule
+    (`flow.settled_retention_days`), never by 003's collection;
   - let the no-replace publish of `bhn-q6ve` target a folder outside `sealed/`, assembled beside its target,
     or expose the no-replace rename on `SafeRoot`.
 
-  Why: 001 adopts 003's primitive instead of a second one. FR-049 needs no change, because 001 follows it by
-  choice.
+  Why: 001 adopts 003's primitive instead of a second one. FR-049 needs no change: 001's advisory flock guards
+  no run, holds no owner and goes away with its process.
 - **Spec 16, approvals** (`bhn-px53`; writer `bhn-pu2`; 001's swap `bhn-6en6`): the decision writer should
   offer `render(decision)`, giving the path and text for an id that the boundary assigns, because the commit
   holds the text before it is written. AP-7 (changed since approval) should read only effective decisions
@@ -366,3 +371,7 @@ patched from the live beads, a fresh comparison again found 43 tasks and 227 edg
 Fix pass 5 (the rollback) changed the text of `bhn-sbmn` and `bhn-v4jn` and no edges. Their nodes were patched
 from the live beads, a fresh comparison again found 43 tasks and 227 edges equal to the live set, and `bd dep
 cycles` found no cycle.
+
+Fix pass 6 (sidecar cleanup) changed the text and acceptance of `bhn-sbmn` only, and no edges. Its node was patched from
+the live bead, a fresh comparison found 43 tasks and 227 edges equal to the live set, and `bd dep cycles` found
+no cycle.
