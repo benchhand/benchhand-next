@@ -78,13 +78,14 @@ gives a warning instead of a stamp (FR-048).
 
 | Field | Meaning | Rule | FR |
 | --- | --- | --- | --- |
-| `tool` | the tool's name | `ToolName` | FR-049 |
+| `tool` | the tool's name | `ToolName`; absent for an unknown tool name | FR-049 |
+| `tool_sha256` | sha256 of the UTF-8 name the caller sent, for an unknown tool name only | `Provider.Protocol.Sha256`; exactly one of `tool` and `tool_sha256` | FR-043, FR-049 |
 | `benchhand_version` | the running benchhand version | non-empty | FR-049 |
 | `contracts.input`, `contracts.payload` | each contract's `$id` and `x-version` | as in the registry | FR-049 |
 | `arguments_sha256` | sha256 of the validated arguments in RFC 8785 canonical JSON, less the idempotency key field | `Provider.Protocol.Sha256`; absent when validation refused | FR-049 |
 | `inputs` | `{root?, path, sha256}` for each input file the tool reported | Sorted by root and path. Without `root`, `path` is project-relative. With `root` (`user-config`, `package` or `provider`), `path` is relative to that root. Each passed the containment check. | FR-049, FR-051, FR-065 |
 | `providers` | `{name, version, code_sha256?}` for each provider used, policy providers included | sorted by name; the digest only when the provider reports one; fields from the host's report only | FR-049, FR-066 |
-| `cached` | whether the result came from the cache | always `false` until the fact cache lands; the only field a hit and a miss differ in | FR-049, FR-050, FR-053 |
+| `cached` | whether the result came from the cache | always `false` until the fact cache lands; a hit's stamp is the stored miss's stamp with `cached` true, so it's the only field they differ in | FR-049, FR-050, FR-053 |
 
 **Determinism**: no time and no call id. The same arguments, input bytes and provider code give the same stamp
 (FR-050).
@@ -105,7 +106,8 @@ project (research R9).
 | --- | --- | --- | --- |
 | `time` | when the call ended | `Jobs.Job.Timestamp` | FR-043 |
 | `call_id` | the call's id | non-empty | FR-043 |
-| `tool` | the tool's name | `ToolName`; absent on a dispatch refusal whose name doesn't match the pattern | FR-043, FR-064 |
+| `tool` | the tool's name | `ToolName`; absent for an unknown tool name | FR-043, FR-064 |
+| `tool_sha256` | sha256 of the UTF-8 name the caller sent | only for an unknown tool name; exactly one of `tool` and `tool_sha256` | FR-043, FR-066 |
 | `access`, `stage_gate_class` | copied from the descriptor | the descriptor's unions; absent on a dispatch refusal | FR-043 |
 | `arguments_sha256` | as in the stamp | `Provider.Protocol.Sha256`; absent when dispatch or validation refused | FR-043 |
 | `status` | the envelope status | `Envelope.Envelope.EnvelopeStatus` | FR-043 |
@@ -134,7 +136,7 @@ Each output copies only these fields (FR-066). A field that isn't listed isn't w
 | --- | --- | --- |
 | Audit entry | the fields of the table above | argument values, messages, reasons, paths outside the project |
 | Provenance stamp | the fields of its table, provider fields from the host's report | argument values, provider text |
-| Telemetry | `tool`, `access`, `stage_gate_class`, `status`, finding codes, `duration_ms`, `cached` | paths, digests, argument values, messages |
+| Telemetry | `tool` (left out for an unknown tool name), `access`, `stage_gate_class`, `status`, finding codes, `duration_ms`, `cached` | paths, digests, argument values, messages, an unknown tool name |
 
 ### Changes to contracts other specs own
 
@@ -154,7 +156,7 @@ disk, so ADR-0017 doesn't apply. Whatever of them reaches the wire goes through 
 | Entity | Holds | Notes |
 | --- | --- | --- |
 | `CallContext` | project root or none, the named roots' folders (`user-config`, `package`, `provider`), session id, call id, benchhand version, surface (`mcp`, `debug`, `cli`) | built by trusted edge code, never from a client value; dispatch reads the surface, and only `cli` reaches an admin descriptor; FR-024, FR-064, FR-065 |
-| `CallState` | the descriptor, the context, the `ToolReport`, the envelope and the findings steps added; `arguments`, the frozen validated value, set only when validation passed; `refusal`, the codes and pointers of a refused validation, with no values. It holds no raw arguments: the chain hands the raw value to the validation step alone, through `check(raw, call)`. | the one argument of every other step method; FR-024, FR-067, research R4, R6 |
+| `CallState` | the descriptor, the context, the `ToolReport`, the envelope and the findings steps added; `arguments`, the validated plain JSON value, set only when validation passed and never changed after; `refusal`, the codes and pointers of a refused validation, with no values. It holds no raw arguments: the chain hands the raw value to the validation step alone, through `check(raw, call)`. | the one argument of every other step method; FR-024, FR-067, research R4, R6 |
 | `ToolReport` | reported input files with their digests, and reported providers | the body opens each input through `open_input(path)`, which runs the containment walk and hashes the bytes read; read by provenance; FR-051, FR-065 |
 | `Step` | `inbound(call) -> Envelope or None`, `outbound(call) -> None`, `commit(call) -> None` | a Protocol; `commit` runs after the outbound pass; FR-021, FR-026, research R6 |
 | `ChainSlots` | `stage_check`, `cache` and `telemetry` | the only configurable part; FR-030 |

@@ -136,7 +136,8 @@ Expected:
   `chain.audit.not_written`;
 - deleting the audit folder before a sequence of gate steps, with the stand-in stage check, gives the same
   envelopes as with the folder present;
-- files older than the retention setting are removed at chain start.
+- files older than the retention setting are removed at chain start;
+- after a torn tail that another process left, a fresh process's entry is whole and on its own line.
 
 ## 8. Unknown refuses at the stage check (B4; US4; FR-039 to FR-042; SC-004)
 
@@ -158,8 +159,8 @@ Expected:
 uv run pytest packages/benchhand-core/tests/middleware/test_chain_failures.py
 ```
 
-Expected, when each of the six steps is made to raise in each pass FR-061's table names, on a call whose body
-ran, a refused call and a cache hit from a stand-in cache:
+Expected, for each row of FR-061's table, when its step is made to raise on each kind of call in the row's
+"Reached on" column. A stand-in cache gives the cache answer:
 
 - no traceback reaches the envelope, and each finding's code names the step;
 - an inbound validation or policy failure stops the body with status `error`;
@@ -232,9 +233,11 @@ Expected:
   digest or outside path. So does a link out of them, and a file that isn't regular;
 - a parent folder swapped for a link between the check and the open fails the open, and the digest is of the
   bytes the body read through `open_input`;
+- a FIFO with no writer is refused at once, and the test can't hang, because it runs the open in a subprocess
+  with a timeout;
 - a file under a named root is stamped by that root and a relative path;
-- a secret seeded in an argument, a refusal message, a provider's reply and a provider's reported version appears
-  in no audit line, stamp or telemetry record (SC-009);
+- a secret seeded in a valid argument value, an unknown tool name, a refusal's message and reason, and an input
+  file's content appears in no audit line, stamp or telemetry record (SC-009);
 - the audit folder stays under its byte budget while every tool outcome stays (SC-011);
 - after spec 008's B6, an oversized result validates, fits under the bound after every later step's finding, keeps
   the verdict and returns the rest through `result.retrieve` (SC-012). The fallback does the same, with its

@@ -76,8 +76,10 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
     refuses duplicate keys and constants such as `NaN` (`json.loads` with `object_pairs_hook` and
     `parse_constant`). Every edge, spec 24's server and spec 009's command line, calls it once per request, and
     the tests build their fixtures with it too (FR-067).
-  - The parsed value is frozen (read-only mappings and tuples) and is the one representation through dispatch:
-    validation checks it, the policy step reads it, and the digest is of it.
+  - The parsed value is plain `dict` and `list`, as `json.loads` builds it, and is the one representation
+    through dispatch: validation checks it, the policy step reads the same object, and the digest is of its
+    RFC 8785 bytes. No step may change it after validation. A test recomputes the digest after the body returns
+    and finds it equal.
   - Dispatch refuses arguments over 1 MiB or 64 levels deep (FR-069).
   - The validation step first checks the I-JSON domain (RFC 7493): integers within ±2^53 and valid Unicode
     strings. A value outside it gives `chain.validation.argument_not_json`, with the pointer and the input
@@ -85,8 +87,10 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
   - The validation step then calls `benchhand_contracts.validation.violations(schema_id, arguments)` on that
     value before anything else reads it.
   - Each `ContractViolation` becomes one finding with `pointer` and `schema_path`.
-  - The tool body gets the validated arguments as the generated pydantic model, built from the frozen value with
-    `model_validate(value, strict=True)`. That parses no text and adds no value.
+  - The tool body gets the validated arguments as the generated pydantic model, built with
+    `model_validate_json(canonical, strict=True)` from the RFC 8785 bytes the digest covers. The model and the
+    digest then come from the same bytes. Strict JSON mode takes an enum's string, and refuses a coercion such
+    as `"false"` for a boolean.
   - The outbound pass validates the whole envelope against the tool's bundled output schema.
 - **Rationale**: `violations()` already returns every violation, each with its JSON Pointer and its schema path
   after following `$ref` (`packages/benchhand-contracts/src/benchhand_contracts/validation.py:59`). It treats
@@ -94,7 +98,24 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
   argument is already a violation (spec, US2 scenario 3). Strict mode stops pydantic from coercing a value
   that the schema would have refused. The schema has already refused it, but strict mode keeps that true if
   the two ever disagree.
-- **Alternatives**: letting the SDK or pydantic validate. That breaks FR-036. See R13 for the SDK's default.
+- **Probe** (verify 2026-11-28, read-only, run with `uv run --no-sync python probe.py` in the worktree; pydantic
+  2.14.4, jsonschema 4.26.0). The envelope contract and its generated model stood in for an input contract:
+
+  | Representation | `violations()` | `model_validate(strict=True)` | `model_validate_json(strict=True)` |
+  | --- | --- | --- | --- |
+  | plain `dict` and `list` from the strict parser | 0 violations | refused: an enum field wants an `Enum` instance, not `"ok"` | accepted |
+  | `MappingProxyType` and `tuple` (frozen) | 1 violation at `/`: not an object | refused: not a dictionary | refused: not JSON-serialisable |
+  | plain, with `needs_user: "false"` | 1 violation | lax mode coerces it to `False` | refused |
+
+  The strict parser refused `{"a": 1, "a": 2}` (duplicate key) and `{"a": NaN}`. So plain values pass the
+  validator, and only strict JSON mode builds the model without coercion. `rfc8785` isn't installed until B1
+  adds it, so the probe used `json.dumps` bytes. Strict JSON mode parses any valid JSON text, so canonical bytes
+  behave the same (assumption, retested in T013).
+- **Alternatives**:
+  - letting the SDK or pydantic validate. That breaks FR-036. See R13 for the SDK's default;
+  - frozen mappings with a custom type checker for the validator. The probe shows the model path refuses them
+    too, so that would need a second adapter;
+  - `model_validate(value, strict=True)` on the plain value. The probe shows it refuses every enum field.
 
 ## R5. The arguments digest
 
@@ -193,10 +214,15 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
   - Each entry is the generated `AuditEntry` model's JSON, one line with control characters escaped, written with
     one `write()` on a file opened with `O_APPEND`, then flushed. A failed or partial write adds
     `chain.audit.not_written` (FR-068).
-  - A short write leaves a partial line. The step remembers it for the file, and its next append writes a newline
-    first, so the partial line stays one unreadable line and the next entry is whole. A reader such as `tail` or a
-    person skips a line that doesn't parse. A test runs two processes appending at once and checks that every
-    line that parses is a whole entry.
+  - A short write leaves a partial line, and the next append can come from another process or after a restart.
+    So no process keeps a memory of it. Before each append, the step takes `fcntl.flock(fd, LOCK_EX)` on the
+    file, waiting at most 1 s, and reads the file's last byte with `os.pread`. When the file is not empty and
+    doesn't end in `\n`, the append writes `\n` first. The partial line then stays one unreadable line and the
+    next entry is whole. The lock is released after the one write, and a process that dies releases it. A lock
+    not taken within 1 s skips the write and adds `chain.audit.not_written`. A reader such as `tail` or a
+    person skips a line that doesn't parse. Tests run two processes appending at once, and check that every
+    line that parses is a whole entry. They leave a torn tail from one process and append from a fresh one, and
+    check that the new entry is whole and on its own line.
   - The folder is created mode 0700 and each file 0600 on POSIX.
   - At chain start, files older than the retention setting are removed. The default is 30 days, the same
     estimate as spec 004's journal (spec 004, A-4).
@@ -325,9 +351,20 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
 - **The fallback**: when the parts spec 008 keeps whole don't fit the budget, the chain sends the status, the
   verdict, `truncated`, the handle and its retrieve next action, the stamp, and one `chain.result.over_bound`
   finding that counts the left-out findings by severity, an error when a left-out finding is one. Everything
-  else stays in the saved result, in order, so FR-029 holds. When the stamp itself keeps the fallback over the
-  budget, the stamp also stays in the saved result and `chain.provenance.stamp_saved` takes its place (FR-048).
-  The fallback is then made of fixed parts only, and its size is a constant that the test measures.
+  else stays in the saved result, in order, so FR-029 holds.
+- **Fields the status requires** (verify 2026-11-28; `contracts/envelope/envelope.tsp:25-34`):
+  - `refused` needs `reason` and at least one next action. The retrieve action is the next action. The tool's
+    reason stays when its serialised size is at most `FALLBACK_REASON_BYTES`, an estimate of 1 KiB. A longer
+    reason stays in the saved result, and the fallback carries the fixed `FALLBACK_REASON` from `findings.py`;
+  - `pending` needs `job`, kept whole. Its contract bounds `jobId`, `kind`, `progress.message` (500
+    characters) and the enums. `logPath` has no bound yet, so the allowance assumes at most 4096 bytes until
+    spec 004 bounds it (plan, A8);
+  - `error` needs one finding, and `chain.result.over_bound` is it.
+- **The reserve's size**: `CHAIN_RESERVE_BYTES` is the most the later steps add. `FALLBACK_BYTES` is the largest
+  fallback: its fixed parts, the reason or job allowance, and the larger of the stamp and the stamp-saved
+  warning. When the stamp keeps the fallback over the budget, the stamp stays in the saved result and
+  `chain.provenance.stamp_saved` takes its place (FR-048). A test computes both values from `findings.py` and
+  the contracts' bounds, and checks that `FALLBACK_BYTES` plus the reserve is under spec 008's bound.
 - **Until spec 008's B6 lands**, `bounding.py` is an identity and the seam test is marked to wait for it.
 - **One seam test** (`test_cut_seam.py`) covers both the ordinary cut and the fallback. For each it checks the
   schema, the measured bytes after every later step has added its finding, the status, the verdict, and a handle
@@ -340,9 +377,14 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
 - **Decision** (analyze S2; verify 2026-11-28): `containment.py` opens a reported path in three steps:
   1. `os.path.realpath` resolves it, and the result must lie under an allowed root;
   2. starting from a descriptor of the root folder, it opens each part of the resolved path relative to the one
-     before, with `os.open(part, O_NOFOLLOW | O_DIRECTORY, dir_fd=parent)` for folders and
-     `O_RDONLY | O_NOFOLLOW` for the file. A part that has become a link fails the open;
-  3. `fstat` on the opened descriptor must show a regular file.
+     before, with `os.open(part, O_NOFOLLOW | O_DIRECTORY | O_NONBLOCK, dir_fd=parent)` for folders and
+     `O_RDONLY | O_NOFOLLOW | O_NONBLOCK` for the file. A part that has become a link fails the open;
+  3. `fstat` on the opened descriptor must show a regular file. Anything else is closed and refused;
+  4. only then is `O_NONBLOCK` cleared, with `fcntl(fd, F_SETFL, flags & ~O_NONBLOCK)`, for the body's reads.
+
+  `O_NONBLOCK` makes the open of a FIFO return at once, where a blocking open waits for a writer and never
+  reaches the type check (verify 2026-11-28). It has no effect on a regular file's reads, and step 4 clears it
+  anyway.
 
   The open never leaves the root, because each part is opened inside the folder before it and no part may be a
   link. A parent that changes after step 1 makes the walk fail, and never redirects it. The handle that

@@ -463,8 +463,9 @@ This pass doesn't edit other specs. Each change goes to the owning spec's analyz
 | A3 | 004 | `bhn-dpom` drops "agree its signature with bhn-zjg6, which names `finalise(job_id, tool_name, envelope)`". The agreed signature is A1's. | That signature is retired. |
 | A4 | 004 | FR-049 says "MUST NOT run the chain again" of the kept result only. The `jobs.result` call's own envelope passes the chain, with its own audit entry and stamp (lead decision 004-Q4). | The verify found the text reads as if the lookup call itself skipped the chain. |
 | A5 | 004 | A test in spec 004 shows the kept bytes survive a restart, and that repeated `jobs.result` lookups return them unchanged. | FR-062's lookup moment relies on it; the finaliser can't test persistence. |
-| A6 | 008 | FR-037 says what happens when the parts it keeps whole don't fit the bound: spec 011's fallback (FR-063). | Today FR-037 assumes they always fit. |
+| A6 | 008 | FR-037 says what happens when the parts it keeps whole don't fit the bound: spec 011's fallback (FR-063). The fallback keeps the fields each status requires, and moves a reason over `FALLBACK_REASON_BYTES` and the guidance to the saved result. | Today FR-037 assumes they always fit, and keeps the reason and guidance whole. |
 | A7 | 008 | A retrieve handle is bound to the call's project as well as its session. The saved results have byte and count limits, and a defined refusal when they're full. | FR-069 passes the project and session; the limits and refusals are spec 008's (analyze S6). |
+| A8 | 004 | `JobHandle.logPath`, and `resultPath` when set, get a `maxLength`, so that a job handle has a contract maximum. | FR-063's pending fallback keeps the handle whole and budgets it. Until then 011 assumes 4096 bytes. |
 
 ## Extension hooks
 

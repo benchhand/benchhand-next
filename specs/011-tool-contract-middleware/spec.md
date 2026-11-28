@@ -131,6 +131,25 @@ Cross-spec ledger items applied in the same pass:
 - A value outside the JSON domain has a defined finding (008-M7). Applied in FR-067.
 - `payload` stays optional in the bundled output schemas (008-M8). Applied in FR-010.
 
+### Session 2026-11-28 (second verify fix pass)
+
+The second verification (`ff12064f`) found that the fallback could break the envelope contract. Two
+representations were also wrong: the frozen arguments failed the validators, and a FIFO could block the file
+open. This pass closes those findings and five smaller ones:
+
+- C4: the fallback carries every field its status requires, each with a stated maximum. Applied in FR-063.
+- S4: the parser returns plain JSON values, and the body's model is built from the canonical bytes. A probe
+  shows the frozen form fails both checks (research R4). Applied in FR-067.
+- S2: the file is opened without blocking, its type checked, then switched to blocking reads (research R18).
+- C2: each failure row lists the kinds of call it's reached on, and FR-033 matches the outbound cache row.
+  Applied in FR-021, FR-033, FR-061 and SC-007.
+- S5: the torn-tail check reads the file under a lock, so it works across processes and restarts. Applied in
+  FR-068.
+- S3: an unknown tool name is digested, and the secret test seeds only sources the chain emits from. Applied in
+  FR-043, FR-066 and SC-009.
+- C9: the host timeouts are 60 s, and the hit and miss difference is stated. Applied in FR-011, FR-050 and
+  SC-005.
+
 ### Session 2026-11-28 (verify fix pass)
 
 The verification of the analysis fixes (`analyze-verify.md`) found eleven findings partly resolved. This pass
@@ -412,7 +431,8 @@ their calls, and compare the envelopes.
   - `job`: the result is always `pending` with a job handle.
 
   The threshold is 30 s of wall time, measured from the start of the tool's body to the end of its work. That is
-  ADR-0018's figure, and it leaves a margin under the host timeout of about 50 s in design plan §11. A
+  ADR-0018's figure, which design plan §11 restates. It leaves a margin under the 60 s host timeouts that §11
+  names, Codex `tool_timeout_sec` and Pi's timeout. A
   `sync-or-job` tool MUST decide before it starts the work, from its own estimate of that work: over 30 s, it
   returns `pending`, and otherwise the result comes back in the call. A `sync` tool's work MUST stay under 30 s.
   The chain doesn't time a call or turn it into a job.
@@ -470,8 +490,10 @@ their calls, and compare the envelopes.
   provenance, cache, telemetry. (Source: design plan §1.)
 - **FR-021**: Before the tool runs, the steps MUST act in the chain's order. After the tool runs, they MUST act
   in reverse order. A step that refuses MUST end the inbound pass: the later inbound steps and the tool MUST NOT
-  run. Audit, provenance and telemetry MUST act on every result: a call that validation or policy refused, a
-  failed call and an admin command included. (Source: owner, 2026-11-28, clarify; design plan §1;
+  run. A cache answer also ends the inbound pass: the body and the later inbound steps MUST NOT run. The outbound
+  pass MUST run every step in reverse on every envelope: a body's, a refusal's and a cache answer's. Audit,
+  provenance and telemetry MUST act on every result: a call that validation or policy refused, a failed call
+  and an admin command included. (Source: owner, 2026-11-28, clarify; design plan §1;
   constitution V.)
 - **FR-022**: The chain MUST be the only path by which a tool runs: from an MCP host, from `benchhand debug
   call`, and from a read-only or admin command. No registration or call path MAY reach a tool's body outside
@@ -512,8 +534,9 @@ their calls, and compare the envelopes.
 - **FR-032**: A failure of the validation or the policy step on the way in MUST stop the call before the tool
   runs. A stage check that can't reach its answer MUST refuse, never let the call through. (Source: constitution
   V, "unknown never counts as pass".)
-- **FR-033**: A failure of the cache step MUST lead to running the tool as a cache miss, with a warning that
-  names the step, because a cache costs only time. (Source: constitution VI; analyze C2.)
+- **FR-033**: A failure of the cache step on the way in MUST lead to running the tool as a cache miss, with a
+  warning that names the step, because a cache costs only time. A failure on the way out MUST keep the outcome
+  and store nothing, with the same warning. (Source: constitution VI; analyze C2; verify 2026-11-28.)
 - **FR-034**: A failure of the audit or the provenance step MUST keep the tool's status, payload and findings,
   and MUST add a warning finding that names the step. A failure of the telemetry step MUST leave the envelope
   unchanged, and MUST write a line that names the step to the chain log in the logs zone. A write that succeeded
@@ -560,8 +583,9 @@ their calls, and compare the envelopes.
   access and stage-gate class, the arguments digest, the status, the reason code of a refusal, the finding codes,
   the duration, the job id and the provenance stamp. The job id is on the entry of a `pending` start and on the
   entry that finalising the job writes (FR-062), and on no other entry. The reason code is the refusal's first
-  finding code. The free-text reason MUST NOT be written. A dispatch refusal (FR-064) has no access or class, and
-  names the tool only when the name matches the tool-name pattern. (Source: owner, 2026-11-28, clarify; ADR-0003;
+  finding code. The free-text reason MUST NOT be written. A dispatch refusal (FR-064) has no access or class. For an
+  unknown tool name, the entry and the stamp MUST NOT copy the name the caller sent: they carry the sha256 of its
+  UTF-8 bytes in its place. The telemetry record leaves the tool out, because it carries no digests (FR-066). (Source: owner, 2026-11-28, clarify; ADR-0003;
   analyze S3.)
 - **FR-044**: An entry MUST NOT hold argument values, file contents, secrets or home-directory paths outside the
   project. (Source: constitution X.)
@@ -586,7 +610,8 @@ their calls, and compare the envelopes.
   missing stamp: `chain.provenance.not_stamped` or `chain.provenance.stamp_saved`. (Source: owner, 2026-11-28,
   clarify; constitution V.)
 - **FR-049**: A stamp MUST hold:
-  - the tool name, the benchhand version and the versions of the tool's input and payload contracts;
+  - the tool name, the benchhand version and the versions of the tool's input and payload contracts. For an
+    unknown tool name (FR-064), the stamp carries the name's sha256 and no contract versions;
   - the arguments digest: the sha256 of the validated arguments in RFC 8785 canonical JSON, leaving out the
     descriptor's idempotency key field, so that a retry under the same key gives the same digest. A call that
     validation refused has no arguments digest;
@@ -600,8 +625,11 @@ their calls, and compare the envelopes.
   (Source: owner, 2026-11-28; design plan §5, the JCS rule; edit-loop gain 1; ledgers 004-Q5 and 001-M10,
   analyze S3.)
 - **FR-050**: A stamp MUST be deterministic: two calls with the same arguments, the same input bytes and the
-  same provider code MUST give equal stamps. A cache hit and a miss of the same call MUST give stamps that
-  differ only in `cached`. Time and call id go in the audit entry, not in the stamp. (Source: provider
+  same provider code MUST give equal stamps. Whatever fills the cache MUST store the miss's stamp with its
+  answer, because the body doesn't run on a hit and reports no inputs. A hit's stamp is that stamp with `cached`
+  true, so the two stamps differ only in `cached`. Their envelopes may also differ in the warnings the chain
+  added on each call (FR-061). Their audit entries differ in time, call id, duration and those warnings' codes.
+  Time and call id go in the audit entry, not in the stamp. (Source: provider
   protocol, "Reproducible"; analyze C9.)
 - **FR-051**: A tool MUST report each input file it read and each provider it called through the step
   interface. The provenance step MUST NOT guess inputs from paths, and MUST hash a file only inside the roots of
@@ -661,21 +689,23 @@ their calls, and compare the envelopes.
   `record migrate` stays outside the chain until spec 46 declares its descriptor (spec 009, FR-018), and the
   import rule lists it as its only exception, which spec 46 removes. (Source: constitution I; analyze C1; lead
   coverage gap.)
-- **FR-061**: A step failure MUST have this outcome, by step and pass. In the Body column, "as left" means the
-  body ran, a refusal skipped it, or a cache hit answered in its place, and the row's outcome is the same in all
-  three cases.
+- **FR-061**: A step failure MUST have this outcome, by step and pass. The "Reached on" column lists the kinds
+  of call on which that step and pass run (FR-021). Each row is tested on those kinds only.
 
-  | Step | Pass | Body | Envelope |
-  | --- | --- | --- | --- |
-  | validation | inbound | doesn't run | status `error`, `chain.validation.failed` |
-  | validation | outbound, the check itself fails | as left | status kept, payload withheld, error finding `chain.validation.failed` that says whether the body ran |
-  | policy | inbound | doesn't run | status `error`, `chain.policy.failed` |
-  | policy | outbound | as left | outcome kept, warning `chain.policy.failed` |
-  | audit | inbound, outbound or commit | as left | outcome kept, warning `chain.audit.not_written` |
-  | provenance | inbound or outbound | as left | outcome kept, no stamp, warning `chain.provenance.not_stamped` |
-  | cache | inbound | runs, as a miss | outcome kept, warning `chain.cache.failed` |
-  | cache | outbound | as left | outcome kept, nothing stored, warning `chain.cache.failed` |
-  | telemetry | inbound, outbound or commit | as left | unchanged; a `chain.telemetry.failed` line in the chain log |
+  | Step | Pass | Reached on | Body | Envelope |
+  | --- | --- | --- | --- | --- |
+  | validation | inbound | every call | doesn't run | status `error`, `chain.validation.failed` |
+  | validation | outbound, the check itself fails | a body that ran, a refused call, a cache answer | already settled | status kept, payload withheld, error finding `chain.validation.failed` that says whether the body ran |
+  | policy | inbound | a call that validation passed | doesn't run | status `error`, `chain.policy.failed` |
+  | policy | outbound | a body that ran, a refused call, a cache answer | already settled | outcome kept, warning `chain.policy.failed` |
+  | audit | inbound | a call that policy passed | runs | outcome kept, warning `chain.audit.not_written` |
+  | audit | outbound or commit | a body that ran, a refused call, a cache answer | already settled | outcome kept, warning `chain.audit.not_written` |
+  | provenance | inbound | a call that policy passed | runs | outcome kept, no stamp, warning `chain.provenance.not_stamped` |
+  | provenance | outbound | a body that ran, a refused call, a cache answer | already settled | outcome kept, no stamp, warning `chain.provenance.not_stamped` |
+  | cache | inbound | a call that policy passed | runs, as a miss | outcome kept, warning `chain.cache.failed` |
+  | cache | outbound | a body that ran, a refused call, a cache answer | already settled | outcome kept, nothing stored, warning `chain.cache.failed` |
+  | telemetry | inbound | a cache miss | runs | unchanged; a `chain.telemetry.failed` line in the chain log |
+  | telemetry | outbound or commit | a body that ran, a refused call, a cache answer | already settled | unchanged; a `chain.telemetry.failed` line in the chain log |
 
   On a refused call, a warning goes after the refusal's findings, and the status stays `refused` or `error`.
   (Source: constitution V; analyze C2; verify 2026-11-28.)
@@ -720,10 +750,21 @@ their calls, and compare the envelopes.
   When the parts spec 008 keeps whole don't fit the budget, the chain MUST send a fallback. It holds the status,
   the verdict, `truncated`, the retrieve handle and its next action, the stamp, and one `chain.result.over_bound`
   finding that counts the left-out findings by severity. That finding is an error when a left-out finding is
-  one. The rest stays in the saved result that the handle returns, so no finding is dropped (FR-029). When the
-  stamp alone keeps the fallback over the budget, the stamp also stays in the saved result, and the fallback
-  carries the warning `chain.provenance.stamp_saved` in its place (FR-048). The fallback then holds only fixed
-  parts, so it always fits. The command line prints the whole result (spec 008, owner 008-Q3). (Source: spec
+  one. The rest stays in the saved result that the handle returns, so no finding is dropped (FR-029).
+
+  The fallback MUST also carry every field that the envelope contract requires for its status, so that it always
+  validates:
+  - `refused`: a reason and at least one next action. The retrieve action is the next action. The tool's reason
+    is kept when it fits `FALLBACK_REASON_BYTES`. A longer one stays in the saved result, and the fallback carries
+    a fixed reason that points to the retrieve action;
+  - `pending`: the job handle, kept whole. The job handle's contract bounds its strings except `logPath`. Until
+    spec 004 bounds that too (plan, A8), the allowance assumes a `logPath` of at most 4096 bytes, the Linux path
+    limit;
+  - `error`: at least one finding. The `chain.result.over_bound` finding is that finding.
+
+  When the stamp keeps the fallback over the budget, the stamp also stays in the saved result, and the fallback
+  carries the warning `chain.provenance.stamp_saved` in its place (FR-048). Each part the fallback holds is then
+  fixed or has a stated maximum. The reserve counts those maxima, so the fallback always fits. The command line prints the whole result (spec 008, owner 008-Q3). (Source: spec
   008, FR-037 to FR-041; lead decision 008-Q2; analyze C4; verify 2026-11-28.)
 
 **Added at analyze: security of the call path**
@@ -764,21 +805,27 @@ their calls, and compare the envelopes.
   Arguments MUST be digested, never copied. The arguments digest is a plain sha256, so that the audit, the stamp
   and spec 004's journal agree (ledger 004-Q5). It doesn't hide an argument value that someone could guess. So no
   tool input contract MAY carry a credential: credentials reach providers from the environment. An acceptance
-  case MUST seed a secret in an argument, a refusal message, a provider's reply and an allowed field, a
-  provider's reported version, and find it in none of the three outputs. (Source: constitution X; analyze S3; CWE-532.)
+  case MUST seed a secret in sources whose values the chain does handle, each value valid where it's sent:
+  an argument value that its input contract accepts, an unknown tool name that matches the tool-name pattern, a
+  refusal's message and reason, and the content of an input file the body reads. The secret MUST appear in none
+  of the three outputs. (Source: constitution X; analyze S3; CWE-532.)
 - **FR-067**: The chain MUST accept arguments only as a JSON object in the I-JSON domain (RFC 7493): no
   duplicate keys, no NaN or infinity, integers within ±2^53, and valid Unicode strings. The chain MUST provide
-  the one strict parser, and every edge MUST use it to parse a request's arguments once. The
-  validated arguments are that parsed value, frozen. The policy step gets it, and the digest is of it. The body
-  gets a typed model built from it in strict mode, which parses nothing and adds no value. A value
+  the one strict parser, and every edge MUST use it to parse a request's arguments once. The parser returns
+  plain JSON objects and arrays, the form the contract validator checks. The validated arguments are that value.
+  The policy step gets that same object, and the digest is of its RFC 8785 bytes. No step MAY change it after
+  validation. The body gets a typed model built in strict JSON mode from those canonical bytes, so the model and
+  the digest come from the same bytes, and the model adds and converts no value. A value
   outside the domain MUST give `chain.validation.argument_not_json`, with the pointer of the value and the input
   contract's `$id` as its schema path. (Source: analyze S4; ledger 008-M7; RFC 8785.)
 - **FR-068**: The audit MUST be stated, in the docs and the phase doc, as best-effort local history that isn't
   tamper-evident. Its folder MUST be private to the user (mode 0700, files 0600 on POSIX). Each entry MUST be
   one line of JSON written by the generated model, with control characters escaped. An append that fails or
   writes part of a line MUST add `chain.audit.not_written`. Two processes that append at once MUST each leave
-  whole lines. After an append that wrote part of a line, the next append MUST start with a newline, so the
-  partial line stays one unreadable line and never joins the next entry. Retention and deletion are deliberate gaps. (Source:
+  whole lines. Before each append, the step MUST check the file's last byte, from the file and not from its own
+  memory. When the file doesn't end in a newline, a torn tail from any process or an earlier run, the append
+  MUST start with one. The partial line then stays one unreadable line and never joins the next entry. The
+  check and the append MUST happen under one exclusive lock on the file, held for that one write. Retention and deletion are deliberate gaps. (Source:
   owner, 2026-11-28, analyze S5; ADR-0003.)
 - **FR-069**: The chain MUST refuse arguments over 1 MiB or nested deeper than 64 levels, before validation,
   with `chain.validation.arguments_too_large`. Spec 24 MUST set the request and concurrency budgets, and spec 008
@@ -836,17 +883,18 @@ their calls, and compare the envelopes.
   100% of out-of-stage seal, freeze and release calls are refused with a reason and a next action, whether
   called directly or started as a job.
 - **SC-005**: 100% of envelopes in the conformance run carry a provenance stamp. Every pair of identical calls on
-  unchanged inputs carries equal stamps, and a cache hit and a miss of one call differ only in `cached`.
+  unchanged inputs carries equal stamps. A cache hit's stamp equals the miss's stamp except for `cached`, and
+  the two envelopes differ only there and in the chain's warnings.
 - **SC-006**: With the audit deleted before a gate sequence, every gate, decision and seal of that sequence
   comes out the same as with the audit present.
-- **SC-007**: Each of the six steps, made to fail in each pass that FR-061 names, on a call whose body ran, a
-  refused call and a cache hit, gives the outcome of FR-061 in 100% of cases.
+- **SC-007**: Each row of FR-061's table, made to fail on each kind of call in its "Reached on" column, gives
+  the row's outcome in 100% of cases.
   Each failure but telemetry's is named in the envelope, and telemetry's is named in the chain log. An audit or
   provenance failure after a successful write keeps status `ok`.
 - **SC-008**: A tool author adds a new tool by declaring its descriptor and writing its body, with no line of
   validation, stage check, audit or provenance code of their own.
-- **SC-009**: A secret seeded in an argument, a refusal message and a provider report appears in 0 audit lines,
-  0 stamps and 0 telemetry records.
+- **SC-009**: A secret seeded in a valid argument value, an unknown tool name, a refusal's message and reason,
+  and an input file's content appears in 0 audit lines, 0 stamps and 0 telemetry records.
 - **SC-010**: 0 files outside the allowed roots are hashed or named in a stamp, including through links.
 - **SC-011**: In a long-lived run that writes more than the audit byte budget, the audit folder stays under it,
   and 100% of tool outcomes are unchanged.
