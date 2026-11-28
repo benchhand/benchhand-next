@@ -15,7 +15,7 @@ SPDX-License-Identifier: MPL-2.0
 
 **Input**: User description: "Phase 2 record model extensions. They cover the capabilities `project-profile`,
 `product-identity`, `annotation-set`, `purchased-part-fidelity`, `supplier-calibration`,
-`freecad-environment-pins` and `decision-manifest-hash`, with their planned contracts."
+`freecad-environment-pins` and `decision-manifest-hash`, with their contracts."
 
 The record describes a product, but several things the CAD-libraries study and the prototype's profile need have
 no place in it yet. A bought part cannot say how well its geometry is known. A supplier's published figure cannot
@@ -169,8 +169,9 @@ no finding. Change one hex digit of the hash: a finding names the decision, the 
 
 ### User Story 6 - A provider manifest pins FreeCAD addons and their Python lock (Priority: P3)
 
-A FreeCAD provider lists the addons it needs, each as a url and a commit, and a hashed lock of the pure-Python
-dependencies those addons need. The provider host (Phase 4) can then install the same addons every time.
+A FreeCAD provider lists the addons it needs, each as a url and a full commit id. It also names a lock of the
+pure-Python dependencies those addons need, by a path in the provider package and its sha256. The provider host
+(Phase 4) can then install the same addons every time.
 
 **Why this priority**: Phase 4's sheet-metal and part-generator work needs it (D-45, D-8), but nothing in Phase 2
 consumes it. It is a small, isolated contract change.
@@ -180,10 +181,10 @@ a branch name: refused. Validate a manifest with no addons: valid, as before.
 
 **Acceptance Scenarios**:
 
-1. **Given** a manifest whose FreeCAD environment lists addons with full commit ids and a hashed lock, **When** it is
-   validated, **Then** it is valid.
-2. **Given** an addon whose commit is a branch or a tag, **When** it is validated, **Then** it is refused with the
-   addon's location.
+1. **Given** a manifest whose FreeCAD environment lists addons with full commit ids and a lock with its sha256,
+   **When** it is validated, **Then** it is valid.
+2. **Given** an addon whose commit is a branch, a tag or an abbreviated id, **When** it is validated, **Then** it is
+   refused with the addon's location.
 3. **Given** a manifest written before this change, **When** it is validated, **Then** it is valid.
 
 ---
@@ -194,8 +195,9 @@ The drawings, renders, viewer and FreeCAD export all show the same groups, callo
 assembly order. They read them from one annotation set that the tools derive from the record and the user can edit.
 This story gives the set its contract and its record rules, so every reference in it is checked against the record.
 
-**Why this priority**: Phase 4 and 5 consumers need it, and it needs spec 006's structure. It waits on an open
-catalogue question (`annotation-set-phase`, blocking) and on the assembly structure.
+**Why this priority**: Phase 4 and 5 consumers need it, and it needs spec 006's structure. The owner decided on
+2026-11-28 that Phase 2 publishes the contract and the record rules, and Phase 4 builds the derivation and its
+consumers.
 
 **Independent Test**: Write an annotation set for a small fixture assembly. It validates. Delete one part from the
 record: every group, callout and step that named it is reported as a dangling reference.
@@ -227,13 +229,31 @@ record: every group, callout and step that named it is reported as a dangling re
 - A bought part with both a supplier STEP and an envelope: it is `F3-as-bought`. The envelope stays as data.
 - A supplier STEP recorded by sha256 whose bytes later appear and differ: the record names the mismatch, as for any
   frozen artifact.
-- A supplier calibration and a measured calibration cover one characteristic and one scope: precedence is decided by
-  the clarification on supplier data (Assumption A-6).
+- A supplier calibration and a measured calibration cover one characteristic and one scope: the measured one wins
+  (FR-022).
 - A decision's manifest hash is present but no sealed manifest of that version exists yet: the hash cannot be
   checked. It is reported as unverified and is not a pass (Assumption A-7).
 - An annotation set names an occurrence or step that spec 006 later renames: the reference resolves by the record's
   identifiers, so a rename shows as a dangling reference, not a silent mismatch.
-- An addon url that is not https, or a commit that is shorter than a full commit id: refused.
+- An addon url that is not https, or a commit that is not a full 40-hex commit id: refused.
+
+## Clarifications
+
+### Session 2026-11-28
+
+The owner answered the five clarify questions with the recommendation of each.
+
+- Q: Which phase publishes the annotation set? → A: Phase 2 publishes the contract and the record rules. Phase 4
+  builds the derivation and its consumers. (FR-034, FR-041.)
+- Q: What are the product identity fields? → A: One optional `identity` group with `title`, `maker` (the manufacturer
+  or author, in one field), `contact` and `licensor`. Missing means unknown. (FR-023, FR-024.)
+- Q: How is the F3 level held? → A: The record stores only the facts: the dimension source, and the supplier STEP with
+  its sha256. The level is derived from them. (FR-016, FR-017.)
+- Q: What shape is the FreeCAD Python lock? → A: An optional `lock` with a path inside the provider package and its
+  sha256. The file is a requirements file with per-package hashes. An addon commit is a full 40-hex id. (FR-031,
+  FR-032.)
+- Q: Which calibration wins? → A: Measured wins over supplier, and supplier wins over the shipped guideline. Supplier
+  data is labelled in every result. (FR-020, FR-022.)
 
 ## Requirements *(mandatory)*
 
@@ -296,12 +316,14 @@ record: every group, callout and step that named it is reported as a dangling re
 - **FR-015**: The record MUST be able to name a supplier STEP by its sha256 and its url without its bytes being in the
   repository, and a record that does so MUST validate. A run fails only for a STEP that was frozen as required
   evidence and is missing or changed. (Source: CAD-libraries D-6; RULE-41.)
-- **FR-016**: The record MUST expose, for each bought part, its fidelity basis and its dimension source, so the BOM
-  and the release notes can list every envelope-only part. The BOM column and the release listing are Phase 4.
-  (Source: RULE-40; IR-031.)
-- **FR-017**: The stage fidelity domain `F0` to `F3` of the flow's fidelity rule list MUST stay as it is. The bought-part
-  basis MUST qualify an F3 reading, and MUST NOT widen what a rule list may output. (Source:
-  `tests/rule_lists.py:29`; spec 001 FR-022, on its branch; Assumption A-3.)
+- **FR-016**: The record MUST store only the facts of a bought part's fidelity: its dimension source and its supplier
+  or verified generated STEP with the sha256. It MUST NOT store a fidelity level, so no stored level can drift from
+  its evidence. Each bought part's basis (`F3-envelope` or `F3-as-bought`) and dimension source MUST be readable from
+  those facts, so the BOM and the release notes can list every envelope-only part. The BOM column and the release
+  listing are Phase 4. (Source: RULE-40; IR-031; owner decision, 2026-11-28, clarification Q3.)
+- **FR-017**: The stage fidelity domain `F0` to `F3` of the flow's fidelity rule list MUST stay as it is. The
+  bought-part basis MUST qualify an F3 reading, and MUST NOT widen what a rule list may output. (Source:
+  `tests/rule_lists.py:29`; spec 001 FR-022, on its branch; owner decision, 2026-11-28, clarification Q3.)
 
 **Supplier calibration (User Story 3)**
 
@@ -310,20 +332,21 @@ record: every group, callout and step that named it is reported as a dangling re
   (Source: CAD-libraries D-25; RULE-45; `contracts/record/manufacturing-capabilities.tsp:1477`.)
 - **FR-019**: A supplier calibration MUST be able to turn a check from UNKNOWN into pass or fail for the
   characteristic and scope it covers. (Source: RULE-45.)
-- **FR-020**: A result, finding or packet that relies on a supplier calibration MUST show that the figure is supplier
-  data. (Source: RULE-45.)
+- **FR-020**: A result, finding or packet that relies on a supplier calibration MUST label the figure as supplier data
+  in every case. (Source: RULE-45; owner decision, 2026-11-28, clarification Q5.)
 - **FR-021**: A supplier figure MUST NOT become a material allowable. The rule that a `supplier_typical` fact is never
   an allowable MUST still hold. (Source: `contracts/record/common.tsp:296`.)
 - **FR-022**: Where a measured calibration and a supplier calibration cover the same characteristic and scope, the
-  measured one MUST rank above the supplier one, and both above the guidelines. (Source: the clarification on
-  precedence; Assumption A-6.)
+  measured one MUST win. A supplier calibration MUST win over the shipped guideline. (Source: owner decision,
+  2026-11-28, clarification Q5.)
 
 **Product identity (User Story 4)**
 
-- **FR-023**: The product contract MUST gain optional identity fields: a title, a manufacturer or author, a contact
-  and a licensor. (Source: CAD-libraries D-36; the field names follow the clarification, Assumption A-2.)
-- **FR-024**: An absent identity field MUST mean not recorded. Readers MUST report it as unknown and MUST NOT write a
-  placeholder value. (Source: IR-233; RULE-05.)
+- **FR-023**: The product contract MUST gain one optional `identity` group with four optional fields: `title`,
+  `maker` (the manufacturer or author, in one field), `contact` and `licensor`. (Source: CAD-libraries D-36; owner
+  decision, 2026-11-28, clarification Q2.)
+- **FR-024**: An absent identity field, or an absent `identity` group, MUST mean unknown. Readers MUST report it as
+  unknown and MUST NOT write a placeholder value. (Source: IR-233; RULE-05; owner decision, 2026-11-28.)
 - **FR-025**: Each identity field MUST be one non-blank line of text. (Source: the contract's existing `text` rule.)
 - **FR-026**: The identity fields MUST be separate from the product `id` and from `license`. `license` states the
   terms. The licensor states who grants them. (Source: `contracts/record/product.tsp:17`.)
@@ -343,18 +366,21 @@ record: every group, callout and step that named it is reported as a dangling re
 **FreeCAD environment pins (User Story 6)**
 
 - **FR-031**: The `freecad` environment of the provider manifest MUST accept an optional `addons` list, each entry a
-  url and a commit. The commit MUST be a full git commit id, never a branch or a tag, and the url MUST be https.
-  (Source: CAD-libraries D-45, D-8; `docs/design-plan.md:690`.)
-- **FR-032**: The `freecad` environment MUST accept an optional hashed lock of pure-Python dependencies, in the shape
-  the clarification decides (Assumption A-5). The hash MUST cover exactly the lock's bytes. (Source: D-45.)
-- **FR-033**: A manifest with no `addons` and no lock MUST stay valid. (Source: `docs/contract/versioning.md`,
+  url and a commit. The commit MUST be a full 40-hex git commit id, never a branch, a tag or an abbreviated id, and the
+  url MUST be https. (Source: CAD-libraries D-45, D-8; `docs/design-plan.md:690`; owner decision, 2026-11-28,
+  clarification Q4.)
+- **FR-032**: The `freecad` environment MUST accept an optional `lock`: a path inside the provider package and the
+  sha256 of the file at that path. A `lock` MUST carry both. The file MUST be a requirements file with per-package
+  hashes, and the sha256 MUST cover exactly its bytes. (Source: D-45; owner decision, 2026-11-28, clarification Q4.)
+- **FR-033**: A manifest with no `addons` and no `lock` MUST stay valid. (Source: `docs/contract/versioning.md`,
   additive changes.)
 
 **Annotation set (User Story 7)**
 
 - **FR-034**: A new record contract MUST describe one annotation set per part and per assembly, holding groups,
   callout targets, a material for each body, surface finish, notes, weld callouts and the numbered assembly order.
-  (Source: `docs/design-plan.md:386-396`; catalogue `annotation-set`.)
+  Phase 2 publishes the contract and its record rules. Phase 4 builds the derivation and its consumers. (Source:
+  `docs/design-plan.md:386-396`; catalogue `annotation-set`; owner decision, 2026-11-28, clarification Q1.)
 - **FR-035**: Groups MUST cover the assembly tree and a sourcing group for every part: make, buy or existing. Fasteners
   and purchased hardware MUST go in buy, and reference and construction geometry in their own group. (Source:
   `docs/design-plan.md:388`.)
@@ -370,7 +396,8 @@ record: every group, callout and step that named it is reported as a dangling re
 - **FR-040**: Every part, occurrence, feature, interface and step that the set names MUST resolve in the record. A
   dangling reference MUST be a finding that names the entry and what it points at. (Source: constitution V.)
 - **FR-041**: The set MUST separate what the user edited from what the tools derived, so that deriving it again keeps
-  the user's edits. (Source: `docs/design-plan.md:386`; constitution VI; Assumption A-4.)
+  the user's edits. The edits are authored record, and the derived content is disposable. (Source:
+  `docs/design-plan.md:386`; constitution VI; owner decision, 2026-11-28, clarification Q1.)
 - **FR-042**: A record with no annotation set MUST stay valid. (Source: additive change.)
 
 **Across all seven**
@@ -437,29 +464,19 @@ record: every group, callout and step that named it is reported as a dangling re
 
 - **A-1**: Each change is additive and optional. Records, manifests and decisions written before it stay valid, so
   no record version change and no migration is needed.
-- **A-2**: The identity fields are optional, and an absent one means not recorded. Their names, including whether
-  "manufacturer or author" is one field or two, follow the clarification. D-36 leaves this open.
-- **A-3**: `F3-envelope` and `F3-as-bought` qualify a bought part's F3 reading. They are not new outputs of the flow's
-  fidelity rule list, which keeps the domain `F0` to `F3` (spec 001 FR-022). The record stores the facts, and the
-  basis is read from them.
-- **A-4**: The annotation set is split into the user's edits, which are authored record, and derived content, which is
-  disposable (constitution VI). This spec gives the contract and the record rules. The tools that derive the set, and
-  every consumer, are Phase 4 and 5.
-- **A-5**: The shape of the FreeCAD Python lock (a path, a file list or a hash domain) follows the clarification. D-45
-  leaves it open. The lock is optional, and a named lock needs its hash.
-- **A-6**: A measured calibration ranks above a supplier calibration, and a supplier calibration above the
-  guidelines. The catalogue does not say, and the clarification confirms it.
+- **A-2** to **A-6** and **A-8** were assumptions until the owner's clarification of 2026-11-28. They are now
+  requirements: FR-016, FR-017, FR-022, FR-023, FR-024, FR-031, FR-032, FR-034 and FR-041. The annotation set is split
+  into the user's edits (authored record) and derived content (disposable, constitution VI).
 - **A-7**: A mismatched manifest hash blocks the approval. A hash with no sealed manifest to compare is reported as
   unverified. Sealing and verifying a version (version snapshots) are not built here, so the comparison runs only
   where a sealed manifest is available.
-- **A-8**: The annotation set is published in Phase 2, as the plan's Phase 2 list says (`docs/design-plan.md:568`), and
-  Phase 4 builds its derivation and consumers. The catalogue question `annotation-set-phase` is open and blocks this
-  story until the owner answers it.
 - **A-9**: Question 4 of the prototype (printer, nozzle, filament, bed) fills no profile field in the oracle. Its
   answer belongs to the machine profile (IR-176), a separate capability. The profile neither records it nor blocks on
   it.
 - **A-10**: The check reads the profile and the record through the record store. The tools `project.questions`,
-  `project.record_profile` and `project.check_profile` are Phase 3 and wrap the functions this spec builds.
+  `project.record_profile` and `project.check_profile` are Phase 3. Spec 011 owns their descriptors and the
+  middleware chain, and they wrap the functions this spec builds. This spec describes no descriptor and no
+  middleware.
 
 ## Out of scope
 
@@ -539,7 +556,11 @@ annotation set. The tasks step creates them.
 
 ## Open questions and dependencies
 
-- Catalogue question `annotation-set-phase` (blocking) decides when the annotation set is published.
+- The catalogue question `annotation-set-phase` is answered (see Clarifications): Phase 2 publishes the contract.
+  The catalogue and `docs/architecture/layers.md:155` still list it as open, and the owner's decision closes it.
+- Spec 011 (`011-tool-contract-middleware`) owns the tool descriptors and the middleware chain (validation, policy,
+  audit, provenance, cache, telemetry). The Phase 3 tools that wrap this spec's functions are its descriptors. This
+  spec depends on it only for that wrapping.
 - Spec 006 supplies the occurrence, role and assembly step identifiers that the annotation set refers to.
 - The approvals work supplies the approval scope (AP-5) that the manifest hash sits beside.
 - Version snapshots supply the sealed manifest that the manifest hash is checked against.
