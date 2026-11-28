@@ -20,6 +20,10 @@ passes, and every active FR has a task. Two owner questions remain, both on beha
 
 Dispositions: 55 fixed, 2 deferred, 1 lead-approved exception, 0 rejected.
 
+Severity: the two lows, C8 and T13, are fixed in the text. Under the owner's rule for lows, they are also tracked in
+bead `bhn-oqqy`, "001 low review findings" (P3, `review-low`), with one acceptance line each and `related` links to
+the tasks that carry them. Every high and medium is fixed here, or deferred below with its phase.
+
 ### Plan critique
 
 | Source | Disposition |
