@@ -85,6 +85,7 @@ lint-workflows: (_need "actionlint") (_need "zizmor") (_need "pinact")
 lint-workflows-online: (_need "zizmor") (_need "pinact")
     zizmor --min-severity medium .github
     pinact run --check --verify-comment
+    bash tools/ci/verify-git-pins.sh
 
 # Code that nothing uses, at the confidence and with the whitelist set in pyproject.toml ([tool.vulture]).
 dead-code:
