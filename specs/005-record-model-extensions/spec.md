@@ -462,11 +462,12 @@ chose for them (analyze.md):
   does not clear F3. (Source: RULE-05; constitution V; critique C2.)
 - **FR-014**: A bought part whose STEP counts (FR-085) MUST read as `F3-as-bought`. The STEP is a supplier STEP, or a
   generated STEP that the maker verified. A STEP that is recorded but doesn't count gives no `F3-as-bought`. The STEP
-  is a frozen artifact with its sha256 and, for a generated one, its provenance. (Source: RULE-40; RULE-36.)
+  is identified by its sha256 and, for a generated one, its provenance. Its bytes are frozen evidence only when it
+  names an `artifact` (FR-015). (Source: RULE-40; RULE-36.)
 - **FR-015**: The record MUST be able to name a supplier STEP by its sha256 and its url without its bytes being in the
-  repository, and a record that does so MUST validate, and its STEP counts. Naming an `artifact` freezes the STEP's
-  bytes as required evidence: a named artifact that is missing or changed gives the error of FR-085. A STEP that
-  names no artifact never fails a run for its bytes. (Source: CAD-libraries D-6; RULE-41.)
+  repository. A record that does so MUST validate, and its STEP counts with no artifact. Naming an `artifact` freezes
+  the STEP's bytes as required evidence: a named artifact that is missing or changed gives the error of FR-085. A
+  STEP that names no artifact never fails a run for its bytes. (Source: CAD-libraries D-6; RULE-41.)
 - **FR-016**: The record MUST store only the facts of a bought part's fidelity: its dimension source and its supplier
   or verified generated STEP with the sha256. It MUST NOT store a fidelity level, so no stored level can drift from
   its evidence. Each bought part's basis (`F3-envelope` or `F3-as-bought`) and dimension source MUST be readable from
@@ -490,7 +491,9 @@ basis is cleared and it has no finding of severity error. A consumer reads that 
 | absent | absent | none, or doesn't count | not cleared | both errors, and the STEP's error if any | no |
 
 A `model.py` or a STEP artifact that is a symlink, or not a regular file, gives `record.path_refused` (error, FR-080)
-and isn't read. The envelope then counts as absent, or the STEP doesn't count.
+and isn't read. The envelope then counts as absent, or the STEP doesn't count. The check settles the STEP first.
+When the STEP counts, the basis needs no envelope, so `model.py` isn't opened and can give no finding: the first
+row's "none" holds whatever `model.py` is.
 
 **Supplier calibration (User Story 3)**
 

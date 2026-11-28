@@ -97,7 +97,7 @@ Source: `contracts/record/part.tsp`, model `Part`, new optional property `bought
 | `dimension_source.artifact`, `sha256` | a frozen copy of the document | `artifact` needs `sha256` | FR-011 |
 | `dimension_source.by`, `date` | who measured or stated it, and when | required for `measurement` and `customer` | FR-011 |
 | `step.origin` | `supplier` or `generated` | required in `step` | FR-014 |
-| `step.sha256` | the STEP file's sha256 | required | FR-014, FR-015 |
+| `step.sha256` | the STEP file's sha256, which identifies it with or without an artifact | required | FR-014, FR-015 |
 | `step.url`, `accessed` | where a supplier STEP was downloaded | `Common.public_url`; `url` or `artifact` required | FR-015, FR-082 |
 | `step.artifact` | the committed file, when the terms allow it | optional; when present, the bytes must exist and match | FR-015 |
 | `step.verified` | for a generated STEP: the maker's verification, as a `Common.source` | required when `origin` is `generated` | FR-014 |
@@ -117,7 +117,9 @@ to, when its named artifact:
 
 So a part with an envelope, a source and a changed STEP artifact reads as `F3-envelope`, with the envelope warning
 and `part.step_changed`, and doesn't count as a pass. A part counts as a pass only when its basis is cleared and it
-has no error finding. A consumer reads the findings with the basis. The basis qualifies an F3 reading. It isn't a new value of the stage
+has no error finding. A consumer reads the findings with the basis. `fidelity.check` settles the STEP first, and opens
+`model.py` only when no STEP counts. So a counting STEP gives no finding, even beside a `model.py` that is a symlink
+or not a regular file. The basis qualifies an F3 reading. It isn't a new value of the stage
 fidelity domain `F0` to `F3` (FR-017).
 
 ### Supplier calibration

@@ -140,7 +140,7 @@ rejected. The check has no low finding, and this spec has no `review-low` bead.
 | Source | Disposition |
 | --- | --- |
 | C1/T5 (high) | Fixed. FR-061 limits its unchanged-validity promise to the B1 move, and names B2's rule as FR-060's exception. FR-086 and Out of scope give the TypeScript keyword to spec 38 (D17). `bhn-gi0j` notes it. |
-| C2/T11 (high) | Fixed. The decision table is normative in the spec, after FR-017, with a pass column (D13). FR-012, FR-014, FR-015 and FR-085 follow it. Also updated: data-model Bought-part geometry, research R8 note and quickstart 4. `bhn-uoc5` asserts the basis, the findings and `counts_as_pass` per row, for a named artifact (required) and an unnamed one (optional), missing or changed. |
+| C2/T11 (high) | Fixed. The decision table is normative in the spec, after FR-017, with a pass column (D13). FR-012, FR-014, FR-015 and FR-085 follow it. Also updated: data-model Bought-part geometry, research R8 note and quickstart 4. `bhn-uoc5` asserts the basis, the findings and `counts_as_pass` per row, for a named artifact (required) and an unnamed one (optional), missing or changed. Re-check (fix pass 3): FR-014 now calls only a named STEP artifact frozen evidence (FR-015). The check settles the STEP before it opens `model.py`, so the counting-STEP row's "none" holds beside a symlinked or FIFO `model.py`, and `bhn-uoc5` tests that case. |
 | T2/T12 (high) | Fixed. `bhn-okxu` wraps the copy's path in `Path`, since `validate(root: Path)` is at `record/validate.py:47`. `bhn-bohp` runs `benchhand debug call <tool> '<json>' --project DIR` (009 FR-011, FR-046, FR-047, at 009's analyze commit `782a66d6`). It relates to `bhn-li5a`, with an `external_dependency` note, and its fallback is `bhn-6bia`'s opt-in test (D18). |
 | C6/T3 (high) | Fixed. FR-077 and plan Contracts 3 give `project.check_profile` the input `NoArguments`, the status `ok` and the verdict `fail` or `pass`. `bhn-4vsj` has the example. `bhn-6bia` asserts the verdict through the chain, and that the findings equal `check_profile(root)` in spec 008's order. A non-empty argument is refused before the body. |
 | S1/T7 (high) | Fixed on this side. Plan M18 names the four consumer cases: verified counts; absent and failed don't, and failed gives `decision.manifest_integrity`; a legacy decision with no hash stays valid and doesn't count. FR-079 points to M18, and `bhn-xwfx` has a note. The cases themselves are specs 16 and 36's: no freeze, gate packet or release code exists in this spec. |
@@ -313,6 +313,13 @@ written to it.
    and `record.path_refused`. They can also see userinfo refused in the new URL fields, `record.url_credentials` on
    existing ones, and a string answer refused at its pointer. *Recommend: accept.* The storage layout under
    `.benchhand/` isn't a user question.
+6. **Legacy approvals without a hash (FR-079, plan M18).** A decision with no `manifest_sha256` stays valid, but it
+   isn't verified evidence. Can it still satisfy a freeze or release policy? *Recommend: yes, during a migration
+   window, with a warning that names the decision.* The spec leaves that policy to specs 16 and 36, and the handoff
+   notes on `bhn-px53` and `bhn-b4an` would gain the window and the warning.
+7. **Warning-only profile checks (FR-077, FR-087).** Should `project.check_profile` return `ok` with the verdict
+   `pass` when its findings are warnings only, such as `profile.storage_superseded` for a legacy storage boolean?
+   *Recommend: pass, with the warnings listed.* FR-077 already gives `fail` only for an error.
 
 ## Task graph
 
@@ -339,3 +346,5 @@ written to it.
     one metadata key, `external_dependency` on `bhn-bohp`. The file was patched from `bd show` of each open bead,
     matched by title. A second run found no field difference across the 37 nodes, and 153 edges against 153, with
     nothing only in one of them. `bd dep cycles` reported no cycles.
+  - Fix pass 3 changed `bhn-uoc5` only: its description, acceptance and notes. The file was patched the same way,
+    and the re-run again found no field difference and 153 edges against 153.
