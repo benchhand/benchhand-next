@@ -22,18 +22,35 @@ may be copied from here into code (ADR-0017). Field names below are the planned 
     ├── .gitignore, .gitattributes       the managed files (FR-026 to FR-031)
     ├── sealed/<kind>/                   versions, checks, analysis, motion, drawings, renders, captures, concept, docsets
     │   ├── versions/<V>/                record/, build/, build.json, manifest.json (FR-015)
-    │   └── versions/<V>.<sha12>.claim.json   the label claim (research R9, owner question Q1)
+    │   └── versions/<V>.<sha12>.claim.json   the label claim (research R9, owner answer 003-Q1)
     ├── objects/sha256/<sha256>          read-only objects (FR-032)
+    ├── objects/pins/<holder>/<sha256>   pins: hard links held from put to durable publication (FR-034, research R4)
     ├── staging/<job-id>/                build/, build.json (the complete mark), results/<kind>/<S>/ (FR-022, FR-055)
+    ├── staging/<job-id>/results.taken/  the results a seal took (FR-061, research R6)
     ├── staging/.seal-<pid>-<identity>/  a seal's assembly folder (research R6)
     ├── state.sqlite                     unless BENCHHAND_STATE_DIR moves it (FR-039, FR-042)
+    ├── rules/                           the host's compiled project rule bundles (spec 002, lead decision 002-Q1)
     ├── work/<unit>/                     scratch workspaces, phase open (FR-025)
-    ├── logs/                            job logs (spec 004) and audit/ (spec 011) (FR-044)
-    └── migrate-backups/                 backups and recovery.lock (FR-049)
+    └── logs/                            jobs/ for job result files (spec 004) and audit/ (spec 011) (FR-044)
 ```
 
-A version folder holds `record/`, the snapshot of `design/` at its own relative paths. It also holds `build/`,
-the staged build's outputs, and `build.json`, the staged build manifest that the build digest hashes.
+A version folder holds `record/`, the snapshot of `design/` at its own relative paths. Every file of `record/`
+is a required member, tracked in git whatever its extension (FR-015, FR-027). It also holds `build/`, the
+staged build's outputs, and `build.json`, the staged build manifest that the build digest hashes. Only the
+generated binaries of `build/` follow the storage choice.
+
+A `.benchhand/migrate-backups/` folder that the prototype or an earlier apply left stays as it is. Nothing new
+writes it, because migrate's apply refuses (FR-002, owner answer 003-Q4).
+
+## The two digests
+
+- **Version digest**: the sha256 of the raw bytes of a version's `manifest.json` (FR-059). The label claim's
+  `manifest_sha256`, a carried result's `version_manifest_sha256`, both tool payloads' `manifest_sha256`, the
+  frozen marker and `approval.manifest_sha256` all hold this value.
+- **Build digest**: the sha256 of a staged build's `build.json` in RFC 8785 canonical JSON (FR-054). A
+  version's `build_digest`, a staged result's `build_digest` and the label claim's `build_digest` hold it.
+
+The two are different values, even for the copy of `build.json` in the version folder.
 
 ## Wire entities, which have contracts
 
@@ -45,20 +62,22 @@ prototype manifest under `hw/` still validates.
 
 | Field | Meaning | Rule | FR |
 | --- | --- | --- | --- |
-| `files` | sha256 of each file in the bundle but `manifest.json`, by path within the bundle | unchanged | FR-007 |
+| `files` | sha256 of each file in the bundle but `manifest.json`, by path within the bundle | unchanged; the hashes of the bytes written (FR-062); each key is a relative path by FR-063 | FR-007 |
 | `path` | the bundle's own project-relative path, such as `.benchhand/sealed/checks/v4/LMP-0001` | new; written on every new bundle; absent only in prototype manifests and staged results | FR-007 |
 | `kind` | the bundle kind | new; `BundleKind`, one of the nine kinds | FR-006 |
 | `version` | the version label the bundle belongs to | new; `Records.Common.version` | FR-015, FR-056 |
-| `build_digest` | the staged build the bundle sealed or ran against | new; `Common.sha256` | FR-015, FR-055, FR-056 |
+| `build_digest` | the staged build the bundle sealed or ran against | new; `Common.sha256`; the build digest | FR-015, FR-055, FR-056 |
 | `inputs` | sha256 of each other input a check read, by project-relative path | new; checks and analyses only | FR-055, FR-056 |
-| `binaries` | which keys of `files` are object-store binaries | new; each must be a key of `files` (a tool rule) | FR-011, FR-032 |
-| `version_manifest_sha256` | the binding of a version-bound bundle to its version | unchanged | FR-056 |
+| `binaries` | which keys of `files` are generated object-store binaries | new; each must be a key of `files` (a tool rule); never a key under `record/` | FR-011, FR-015, FR-032 |
+| `version_manifest_sha256` | the binding of a version-bound bundle to its version | unchanged; the version digest | FR-056, FR-059 |
 | `parts` | a version's parts by PN | unchanged | FR-015 |
 | `parts.<PN>.source_sha256` | sha256 of the model source | unchanged | |
 | `parts.<PN>.rev` | the part's `rev` at the seal | new; `Common.revision` | `version.parts` |
+| `parts.<PN>.outputs` | the paths within `build/` that belong to the part | new; each a key of `files` under `build/`; an output that no part lists is assembly-wide | FR-054, `version.parts` |
 
 `binaries` keeps a verification honest when the list of binary extensions changes later: it states which
-entries may be absent in a clone, so verification doesn't infer it again (FR-018).
+entries may be absent in a clone, so verification doesn't infer it again (FR-018). A manifest parse is bounded
+by FR-064's budgets.
 
 ### Staged build manifest (new)
 
@@ -67,16 +86,19 @@ Source: `contracts/record/staged-build.tsp`, namespace `Records.StagedBuild`, mo
 
 | Field | Meaning | Rule | FR |
 | --- | --- | --- | --- |
-| `job_id` | the build's job | `Jobs.Job.JobId`; equals the staging folder's name | FR-022 |
-| `completed_at` | when the build completed | `Jobs.Job.Timestamp`; orders staged builds for FR-058 | FR-058 |
+| `job_id` | the build's job | `Jobs.Job.JobId`; equals the staging folder's name; passed by the build's caller | FR-022 |
+| `completed_at` | when the build completed | `Jobs.Job.Timestamp`; with `job_id`, the order of FR-061 | FR-058, FR-061 |
 | `inputs` | sha256 of each record file the build read, by path relative to the record root | required | FR-019, FR-054 |
-| `outputs` | sha256 of each output, by path within `build/` | required | FR-054 |
+| `outputs` | sha256 of each output, by path within `build/` | required | FR-054, FR-062 |
 | `binaries` | which keys of `outputs` are object-store binaries | each a key of `outputs` | FR-032 |
-| `parts` | the parts built, by PN, each with `source_sha256` | reuses the bundle manifest's `version_part` | FR-015 |
+| `parts` | the parts built, by PN, each with `source_sha256` and `outputs` | reuses the bundle manifest's `version_part` | FR-015, FR-054 |
 
 **Build digest**: the sha256 of this document in RFC 8785 canonical JSON (FR-054). It has no version label.
 
-### Label claim (new, pending owner question Q1)
+**Order**: staged builds are ordered by `completed_at`, then by `job_id`. The latest build in that order is the
+one a seal takes, and the seal's cleanup removes it and every build before it (FR-058, FR-061).
+
+### Label claim (new, owner answer 003-Q1)
 
 Source: `contracts/record/label-claim.tsp`, namespace `Records.LabelClaim`, model `LabelClaim`. It is one file per
 seal beside the version folder (research R9).
@@ -84,8 +106,11 @@ seal beside the version folder (research R9).
 | Field | Meaning | Rule | FR |
 | --- | --- | --- | --- |
 | `version` | the label | `Records.Common.version` | FR-016, FR-024 |
-| `manifest_sha256` | sha256 of the version's `manifest.json` | its first 12 hex digits are in the file name | FR-024 |
+| `manifest_sha256` | the version digest | its first 12 hex digits are in the file name | FR-024, FR-059 |
 | `build_digest` | the sealed staged build | `Common.sha256` | FR-024 |
+
+A claim is derived from its version folder. A version folder without its claim is completed by the next seal
+(FR-060).
 
 ### The storage settings (changed)
 
@@ -93,9 +118,13 @@ Source: `contracts/record/product.tsp`, namespace `Records.Product`, the `storag
 
 | Field | Meaning | Rule | FR |
 | --- | --- | --- | --- |
-| `sealed_binaries` | the storage choice for sealed binaries | new; `ignored`, `lfs` or `git`; absent means `ignored` | FR-028 |
-| `main_line` | the git branch that versions are sealed on | new, pending owner question Q2; a non-empty branch name; written by setup | FR-023 |
+| `sealed_binaries` | the storage choice for sealed generated binaries | new; `ignored`, `lfs` or `git`; absent means `ignored` | FR-028 |
+| `main_line` | the git branch that versions are sealed on | new (lead decision 003-Q2); a non-empty branch name; written by the storage setup operation | FR-023, FR-066 |
 | `results_in_git` | the prototype's boolean | unchanged here; its retirement goes with spec 005's profile question (plan M4) | |
+
+The frozen marker, `Product`'s `frozen` with its `version` and `manifest_sha256`, is on `main` already
+(`contracts/record/product.tsp:326`). Spec 001's freeze writes it, and this spec's baseline reads it (ledger
+003-M1).
 
 ### `version.parts`
 
@@ -106,7 +135,7 @@ Source: `contracts/version/parts.tsp`, namespace `Version.Parts`.
 | Field | Value |
 | --- | --- |
 | `name`, `title` | `version.parts`, "Parts of a sealed version" |
-| `description` | Lists the parts of a sealed version: each part's PN, `rev`, model source sha256 and outputs, with whether each output's bytes are present. Needs a sealed version. Without a `version` it reads the latest one, and it refuses while that label has an unresolved collision. |
+| `description` | Lists the parts of a sealed version: each part's PN, `rev`, model source sha256 and the outputs built for it, then the assembly-wide outputs, with whether each output's bytes are present. Needs a sealed version. Without a `version` it reads the latest one, and it refuses while that label has an unresolved collision. |
 | `access`, `stage_gate_class` | `read`, `none` |
 | `execution_mode`, `idempotency_key` | `sync`, none |
 | `phase`, `flag` | 3, none |
@@ -120,15 +149,17 @@ part.
 | Field | Meaning |
 | --- | --- |
 | `version`, `path` | the label and the sealed folder's project-relative path |
-| `manifest_sha256`, `build_digest` | the version's manifest hash and its sealed build |
-| `parts[]` | `pn`, `rev?`, `source_sha256?` and `outputs[]` |
+| `manifest_sha256`, `build_digest` | the version digest and its sealed build |
+| `parts[]` | `pn`, `rev?`, `source_sha256?` and `outputs[]`; a prototype version's parts have an empty `outputs[]` |
 | `parts[].outputs[]` | `path` within the version folder, `sha256`, and `present`, false when the storage choice keeps the bytes out of this clone |
+| `assembly_outputs[]` | the outputs that no part lists, in the same form as `parts[].outputs[]`; absent when `pn` is given |
 
 ### `version.seal`
 
 Source: `contracts/version/seal.tsp`, namespace `Version.Seal`.
 
-**Descriptor** (`const VersionSealTool: Tool.Descriptor.ToolDescriptor`):
+**Descriptor** (`const VersionSealTool: Tool.Descriptor.ToolDescriptor`). It lands once, with
+`VersionSealInput.idempotency_key` typed (plan-review C6):
 
 | Field | Value |
 | --- | --- |
@@ -139,43 +170,59 @@ Source: `contracts/version/seal.tsp`, namespace `Version.Seal`.
 | `phase`, `flag` | 3, none |
 | `annotations` | `read_only`, `destructive`, `idempotent` and `open_world` all false |
 
-**Input** `VersionSealInput`: `idempotency_key?`, typed by spec 004's key scalar in `contracts/jobs/` (its
-FR-026).
+**Input** `VersionSealInput`: `idempotency_key?`, typed by spec 004's `Jobs.Job.IdempotencyKey` scalar (its
+FR-026, bead `bhn-vtvb`).
+
+**Sync or job**: before any work, the tool body estimates the seal from the staged build manifest's output
+bytes and the record's file count and bytes, and by spec 011's FR-011 threshold of 30 s answers in the call or
+returns `pending` with its own job (FR-050).
 
 **Payload** `VersionSealPayload`:
 
 | Field | Meaning | FR |
 | --- | --- | --- |
-| `version`, `path`, `manifest_sha256`, `build_digest` | the new version | FR-015, FR-016 |
+| `version`, `path`, `manifest_sha256`, `build_digest` | the new version, by its version digest and build digest | FR-015, FR-016, FR-059 |
 | `carried[]` | `kind`, `subject`, `staged_manifest_sha256` (the staged identity) and `sealed_path` | FR-057 |
-| `not_carried[]` | `kind`, `subject`, `staged_manifest_sha256`, `reason` (`other_build`, `changed_input` or `manifest_unverified`) and `changed_inputs[]` for `changed_input` | FR-057 |
+| `not_carried[]` | `kind`, `subject`, `staged_manifest_sha256`, `reason` (`other_build`, `changed_input`, `manifest_unverified` or `writer_unverified`) and `changed_inputs[]` for `changed_input` | FR-057, FR-062 |
 | `managed_files_restored[]` | each managed file the seal restored | FR-030 |
 | `staging_removed[]` | the job ids of the staged builds removed | FR-058 |
+| `staging_retained_bytes` | the bytes that staging still holds after the cleanup | FR-064 |
+| `recovered?` | the label of an interrupted seal that this seal completed first, with what it completed | FR-060 |
 
 A refusal is the envelope's `refused` with a reason and a next action, or `error` with findings, never a
-payload (FR-052).
+payload (FR-052). A collection failure after the cleanup is a warning finding beside the payload (FR-068).
 
 ### Contracts reused unchanged
 
 `Records.Common.sha256`, `version`, `pn` and `revision`; `Jobs.Job.JobId` and `Timestamp`; the envelope; and
-`Finding` for every refusal and verification finding.
+`Finding` for every refusal and verification finding, with spec 008's `host_path` for a path outside the
+project (FR-065).
 
 ## Finding codes
 
 The codes follow `Finding.code`'s pattern. A refusal's first finding is its first actionable one (constitution
-V).
+V). Every path in a message is project-relative or shown with `~`, with control characters escaped (FR-065).
 
 | Code | Severity | Raised by | FR |
 | --- | --- | --- | --- |
 | `version.record_changed` | error | a build or seal whose record inputs differ; names each path and the record root; next action a rebuild | FR-019 |
+| `version.build_changed` | error | a seal whose staged output bytes differ from `build.json`; names each output; next action a rebuild | FR-062 |
 | `version.no_staged_build` | error | a seal with no completed staged build; next action a build | edge cases |
 | `version.not_main_line` | error | a seal off the recorded branch, or on a detached `HEAD`; names the recorded branch | FR-023 |
-| `version.main_line_unset` | error | a seal in git with no recorded branch; next action `benchhand setup` | FR-023 |
+| `version.main_line_unset` | error | a seal in git with no recorded branch; next action the storage setup (`benchhand setup` from phase 3) | FR-023, FR-066 |
+| `version.git_unreadable` | error | a `.git` that is malformed, oversized, unreadable or points outside the allowed reads | FR-023 |
 | `version.label_collision` | error | validation, seal and freeze; names both seals | FR-024 |
-| `version.label_taken` | error | a publish that lost the rename race | FR-008, FR-048 |
-| `version.file_changed`, `version.file_missing`, `version.file_unlisted`, `version.symlink` | error | verification | FR-010 |
+| `version.label_taken` | error | a publish that lost the race for a label, or found any entry at its target | FR-008, FR-048 |
+| `version.recovered` | info | a seal that first completed an interrupted seal's claim, carried checks or cleanup | FR-060 |
+| `version.file_changed`, `version.file_missing`, `version.file_unlisted`, `version.symlink` | error | verification; `file_changed` also for a malformed or mismatched LFS pointer | FR-010, FR-011 |
 | `version.bytes_absent` | info | verification of a binary that the storage choice keeps out; the entry is not assessed | FR-011 |
 | `version.no_freeze` | info | a comparison with the freeze when none exists | FR-021 |
+| `bundle.exists` | error | a publish of a non-version bundle onto any entry at its target; also a check of a sealed version whose bundle already stands | FR-008, FR-067 |
+| `staging.build_gone` | error | a staged result for a build whose folder is gone; names the build | FR-055 |
+| `staging.build_taken` | error | a staged result that would land after a seal took its build; next action a check of the sealed version | FR-061 |
+| `storage.path_refused` | error | a path or manifest key outside its root, with `..`, an absolute or empty part, a link at any part, or a non-regular file | FR-063 |
+| `storage.budget_exceeded` | error | a manifest or tree walk past its byte, entry or depth budget; names the budget | FR-064 |
+| `storage.disk_full`, `storage.cancelled` | error | a publish, `put` or seal stopped by `ENOSPC` or a cancellation; nothing published | FR-064 |
 | `objects.changed` | error | an object whose bytes don't match its name; names every bundle that names it | edge cases |
 | `objects.absent` | error | the presence check before a freeze or release; names each artifact | FR-037 |
 | `objects.manifest_unreadable` | error | garbage collection, which then removes nothing | FR-035 |
@@ -184,8 +231,10 @@ V).
 | `state.foreign_project` | info | a state subfolder that records another path, left unread | FR-042 |
 | `lease.held` | refused reason | a lease another live process holds; names the holder and its start time | FR-046 |
 | `lease.taken_over` | info | a stale lease taken over | FR-047 |
+| `lease.lost` | error | a renew that finds the lease taken over; the holder stops before it publishes | FR-047 |
 | `lease.unavailable` | info | work that ran without a lease because the database was unavailable | FR-048 |
 | `ignores.restored` | info | a managed file restored to its managed content | FR-030 |
+| `migrate.deprecated` | refused reason | migrate's apply, `--resume` or `--undo`; writes nothing | FR-002 |
 | `evidence.scratch_path` | unchanged | a cited path under `.benchhand/` outside `sealed/`; the existing code of `record/evidence/paths.py` | FR-012 |
 
 ## The state database's tables
@@ -198,7 +247,8 @@ other program reads them. Each is derivable or disposable (FR-040).
 | `jobs` | spec 004 | the job journal (spec 004, FR-003 to FR-006) | disposable |
 | `objects_index` | this spec | an object's sha256 (key), size, media type and last use | derivable |
 | `object_uses` | this spec | an object's sha256 and the project-relative path of each bundle or staged build that names it | derivable |
-| `leases` | this spec | the subject (key), the holder's pid, start identity and host, the start time and the last heartbeat | disposable |
+| `leases` | this spec | the subject (key), the acquisition token, the holder's pid, start identity and host, the start time and the last heartbeat | disposable |
+| `staged_results` | this spec | a staged result's build digest, kind, subject and manifest sha256, the job id of the build, and when the writer published it | disposable: losing a row costs that check a rerun, never a false credit (FR-062) |
 
 The file's `user_version` is the schema version of all registered tables together.
 
@@ -210,31 +260,41 @@ above.
 | Entity | Holds | Notes |
 | --- | --- | --- |
 | `ProjectLayout` | the project root, every zone path, `legacy_record` (the flag's value from the edge) | the one source of zone paths; research R13 |
+| `SafeRoot` | an open folder handle on one allowed root, and the opens, links, renames and removals relative to it | FR-063; research R16 |
+| `Budgets` | the byte, entry and depth limits, and a cancellation token | FR-064; research R17 |
 | `StateDatabase` or `StateUnavailable` | an open connection, or the reason none could be opened | research R11 |
-| `TableSchema` | a table's name and statements, registered by its owner | spec 004 registers `jobs` |
-| `ObjectStore` | `put`, `link_into`, `has`, `verify`, `collect` | a Protocol with one filesystem implementation; research R4, R14 |
-| `Lease` | subject, holder, start, heartbeat thread | a context manager; research R12 |
+| `TableSchema` | a table's name and statements, registered by its owner, who learns from the registry whether the database is available | spec 004 registers `jobs` |
+| `UserFolders` | the user state folder and the user cache folder | FR-042; the edge passes `BENCHHAND_STATE_DIR` |
+| `ObjectStore` | `put`, `link_into`, `has`, `verify`, `collect`, and the pin each `put` returns | a Protocol with one filesystem implementation; research R4, R14 |
+| `Lease` | subject, token, holder, start, heartbeat thread | a context manager; research R12 |
 | `StagedBuild` | job id, folder, manifest, build digest | research R5 |
 | `SealOutcome` | the payload's facts, plus the input files read for provenance | the tool body maps it to the payload and reports the inputs to spec 011's chain (FR-051) |
+| `SetupOutcome` | whether the main line was recorded, and the managed files restored | FR-066 |
 | `Verification` | the findings of one bundle's check | FR-010, FR-011 |
 | `Baseline` | the sealed version a comparison uses, or "no freeze" | FR-021 |
 
 ## State transitions
 
-**A staging folder** (FR-022, FR-058; spec 004, FR-033):
+**A staging folder** (FR-022, FR-058, FR-061; spec 004, FR-033):
 
 ```text
 created by a build (incomplete) ─┬─ build fails or is killed ─ job ended ─ removed at job-service start (spec 004)
-                                 └─ build.json written (complete) ─┬─ sealed, or completed before the sealed one ─ removed by the seal
-                                                                   └─ completed after the sealed one ─ kept for a later seal
+                                 └─ build.json written (complete) ─┬─ results taken by a seal ─┬─ seal refused ─ results handed back
+                                                                   │                           └─ version published ─ removed by the seal
+                                                                   ├─ before the sealed one in the order ─ removed by the seal
+                                                                   └─ after the sealed one in the order ─ kept for a later seal
 ```
 
-**A lease** (FR-045 to FR-047): free, then held with heartbeats, then released. A held lease turns stale when its
-holder's process is gone or its heartbeat expires, and the next request takes it over.
+**A lease** (FR-045 to FR-047): free, then held under one acquisition token with heartbeats, then released. A held
+lease turns stale when its holder's process is gone or its heartbeat expires, and the next request takes it over
+with a new token. The old holder's next renew fails with `lease.lost`, and it stops before it publishes.
 
-**A version label** (FR-016, FR-024): free, then sealed on the main line with one claim. A merge that brings a
-second claim makes the label collided. It is resolved when one claim is left and `<V>/` verifies against it
-(owner question Q1).
+**A version label** (FR-016, FR-024, FR-060): free, then committed when its version folder publishes, then
+claimed when its claim lands. A merge that brings a second claim makes the label collided. It is resolved when
+the user deletes the losing claim in git and `<V>/` verifies against the one left (owner answer 003-Q1).
+
+**An object** (FR-034, FR-035): put and pinned, then named by a durable manifest and unpinned, then collectable
+once no root names it and its link count is 1.
 
 **The state database** (FR-041): absent or bad, then fresh, then open. Deleting it at any point brings it back to
 absent.

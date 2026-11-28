@@ -7,9 +7,9 @@ SPDX-License-Identifier: MPL-2.0
 
 **Spec**: [spec.md](spec.md) | **Plan**: [plan.md](plan.md) | **Date**: 2026-11-28
 
-Each item resolves one open point of the Technical Context. An item marked **owner question** carries the plan's
-recommendation, and the plan proceeds on it until the owner answers ([plan.md, Questions for the
-owner](plan.md#questions-for-the-owner)).
+Each item resolves one open point of the Technical Context. The plan's four owner questions are answered
+([plan.md, Questions for the owner, answered](plan.md#questions-for-the-owner-answered)), and the items that
+carried them name the answer. R16 and R17 were added at analyze, for plan-review S1 and S4.
 
 ## R1. Where the code lives
 
@@ -30,16 +30,25 @@ owner](plan.md#questions-for-the-owner)).
 
 - **Decision**: a bundle is assembled in a folder under `.benchhand/staging/`, on the same file system as
   `sealed/`. Every file and the folder are synced, and the manifest is written last. The folder is then
-  renamed onto its target with `os.rename`, and the parent is synced. When the target exists, the rename
-  fails with `ENOTEMPTY` or `EEXIST`, and the publish is refused as "label taken" or "bundle exists".
-- **Rationale**: POSIX `rename(2)` replaces a target directory only when that directory is empty, and is
-  atomic. A published bundle is never empty, because it always holds `manifest.json`. So a reader sees either
-  no bundle or the whole bundle (FR-008), and two writers that race for one target leave exactly one bundle
-  (FR-048, SC-008). This holds without the lease, so a deleted database can't corrupt history. The platforms
-  are macOS and Linux, and Windows runs the core in the Linux container (spec 010, FR-069).
+  renamed onto its target with a no-replace rename, and the parent is synced: `renameat2(RENAME_NOREPLACE)` on
+  Linux and `renamex_np(RENAME_EXCL)` on macOS, through `ctypes`. Any entry at the target, an empty folder
+  included, makes the rename fail with `EEXIST`, and the publish is refused as `version.label_taken` or
+  `bundle.exists`. The entry stays as it is. Where the file system doesn't support the call (`EINVAL` or
+  `ENOTSUP`), the publisher first creates `<target>.publishing` with `O_CREAT|O_EXCL` beside the target,
+  refuses when the target exists, renames, and removes the marker; a marker whose holder's process is gone
+  is removed by the next publisher of that target.
+- **Recovery**: a folder at a target that holds no `manifest.json`, for example an empty one that a git checkout
+  left behind, is reported by verification as `version.file_missing` for `manifest.json`. The user removes
+  it; benchhand never does, because it can't tell it from another writer's work. The next label counts that
+  folder, so a label is still never reused.
+- **Rationale**: a reader sees either no bundle or the whole bundle (FR-008), and two writers that race for one
+  target leave exactly one bundle (FR-048, SC-008). This holds without the lease, so a deleted database can't
+  corrupt history. Plain POSIX `rename(2)` replaces an empty target folder, which plan-review S9 showed the
+  earlier reasoning ("a published bundle is never empty") didn't cover: the target may be an empty folder
+  that no publisher made. The platforms are macOS and Linux, and Windows runs the core in the Linux container
+  (spec 010, FR-069).
 - **Alternatives**:
-  - `renameat2(RENAME_NOREPLACE)` and `renamex_np(RENAME_EXCL)` through `ctypes`: they add nothing for a
-    target that is never empty, and need platform code.
+  - Plain `os.rename`: it replaces an empty target (S9).
   - Writing in place and publishing by the manifest alone: a reader would see a partial folder (FR-008).
   - A copy under the lease alone: a lost lease would let two writers mix one folder (FR-048).
 
@@ -59,10 +68,15 @@ owner](plan.md#questions-for-the-owner)).
   - **Layout**: an object is `.benchhand/objects/sha256/<sha256>`, in one flat folder, read-only (mode
     0444).
   - **Put**: the bytes go to a temporary file in `objects/sha256/`, which is synced and hashed. The temporary
-    file is then linked to the object's name with `os.link`, and the temporary file is removed. When the name
-    exists, the existing object's bytes are hashed. If they match, the put is a hit. If they don't, the put
-    is refused and the object named as changed. An object is complete and matches its name before any
-    manifest names it (FR-034).
+    file is linked to the pin `objects/pins/<holder>/<sha256>`, where the holder is the process identity and
+    the operation, and then to the object's name with `os.link`. The temporary file is then removed. When the
+    name exists, the existing object's bytes are hashed. If they match, the put is a hit, and the existing
+    object is linked to the pin; a link that fails because a collection removed the object in between restarts
+    the put. If they don't match, the put is refused and the object named as changed. An object is complete
+    and matches its name before any manifest names it (FR-034).
+  - **Pins** (plan-review S3): a pin is an extra hard link inside `objects/`, so it always works, even when the
+    bundle side falls back to a copy. It holds the object's link count above 1 from the put until the
+    manifest that names the object is durable; then the writer removes its pins. The pin needs no database.
   - **Link into a bundle**: `os.link(object, target)`. On `EXDEV`, `EPERM`, `EMLINK` or `ENOTSUP` the bytes
     are copied, and the copy is hashed against the object's name (FR-033).
   - **The roots of garbage collection**: the sha256 values that are named by any of these:
@@ -70,11 +84,18 @@ owner](plan.md#questions-for-the-owner)).
     - a staged build's `build.json` or a staged result's manifest under `staging/`;
     - a borrowed part, an empty set until Phase 4 part sourcing.
 
-    A manifest that can't be read stops the collection with a named finding, and nothing is removed.
-  - **What may go**: an object that no root names and whose link count is 1, which means no bundle or
-    staging folder holds a hard link to it. The link-count rule keeps the objects of a running build, whose
-    manifest isn't written yet (FR-035). A running build that had to copy loses nothing either, because it
-    still holds the bytes and puts them again.
+    A manifest that can't be read, or that breaks FR-064's budget, stops the collection with a named finding,
+    and nothing is removed.
+  - **What may go**: first, the pin folders whose holder's process is gone are removed. Then an object that no
+    root names and whose link count is 1 may go, which means no bundle, staging folder or live pin holds a
+    hard link to it. The link-count rule keeps the objects of a running build, whose manifest isn't written
+    yet, and the pin keeps an object whose writer had to copy (FR-035).
+  - **Who runs it** (FR-068): the seal, after its cleanup, and a library entry point. Spec 004's job-service
+    start doesn't run it. A collection failure is a warning in the seal's result and doesn't fail the seal.
+  - **The race the pins close**: a collector that scanned the manifests before a writer's manifest existed
+    still sees the writer's pin in the link count, so it keeps the object. The test forces each interleaving
+    of put, link or copy, publish and collect, with a live staged reference and with the database
+    unavailable.
   - **`objects_index`**: a derivable table of each object's sha256, size, media type and last use, and of the
     bundles that name it. Publishing and collection refresh it, and nothing trusts it alone. Collection works
     from the manifests even when the table is empty or the database is gone (SC-010).
@@ -95,7 +116,12 @@ owner](plan.md#questions-for-the-owner)).
     - `build.json`, its staged build manifest;
     - `results/<kind>/<S>/`, the staged check results that bind to it.
   - **The complete mark** is `build.json`. It is written last, by an atomic rename. A folder without it is
-    incomplete, which is the mark spec 004 reads (its FR-033 and FR-038).
+    incomplete, which is the mark spec 004 reads (its FR-033 and FR-038). The build writer creates `results/`
+    just before it writes `build.json`.
+  - **The job id** is an argument from the build's caller, which runs the build as a job (spec 004). The
+    writer doesn't make job ids, so nothing changes here when spec 004's journal lands.
+  - **The lease**: the build holds `build:<job-id>` (R12) from its start. It renews the lease before it writes
+    `build.json`, and stops without writing it on `lease.lost` (FR-047).
   - **The record inputs** are hashed when the build starts and again when it ends. A difference fails the build
     with each changed path and the record root (FR-019, bead `bhn-dap`, oracle
     `reference/skills/cad-model/tests/test_cad_model.py:3504`).
@@ -103,11 +129,18 @@ owner](plan.md#questions-for-the-owner)).
     011's `benchhand_core.middleware.digest`, the one JCS function of the repo (spec 004, FR-020; spec 011,
     research R5). A copy of `build.json` is sealed into the version, so the digest stays checkable after the
     staging folder is gone.
-  - **A staged result** is written by the check tool through this spec's writer. It goes to
-    `results/<kind>/<S>/` of the build it ran against, beside that build, by the same atomic rename as a
-    bundle. Its manifest is the bundle manifest, with the build digest and the sha256 of each other input it
-    read. It names artifacts by sha256 (FR-055). If the build's folder is gone when the result would land,
-    the write fails with a finding that names the build.
+  - **A staged result** is written by the check tool through this spec's writer. It is assembled beside the
+    build and renamed into `results/<kind>/<S>/` of the build it ran against, by the same no-replace rename as
+    a bundle. Its manifest is the bundle manifest, with the build digest and the sha256 of each other input it
+    read. It names artifacts by sha256 (FR-055). The writer creates `results/<kind>/` without creating
+    `results/` itself. If the build's folder is gone when the result would land, the write fails with
+    `staging.build_gone`. If a seal has taken the results (R6, step 3), `results/` is gone and the rename fails,
+    and the writer answers `staging.build_taken`, whose next action is a check of the sealed version (FR-061).
+  - **The writer's trust row** (FR-062): in the same step as the rename, the writer inserts a `staged_results`
+    row with the build digest, kind, subject and manifest sha256. When the database is unavailable, the result
+    is still published, and the writer says that the seal won't carry it. A result with no matching row is
+    `writer_unverified` at the seal, so a result that was only dropped into `results/` is never credited, and a
+    restart keeps every row.
 - **Rationale**: FR-022 and FR-054 to FR-058, and spec 004 FR-033 and FR-038. Putting a result beside its
   build lets the seal remove a build with its results in one step (FR-058). It also keeps a result of an
   older build from being mistaken for one of the latest.
@@ -118,44 +151,78 @@ owner](plan.md#questions-for-the-owner)).
 
 ## R6. The seal, step by step
 
-- **Decision**: `version.seal`'s service runs these steps. Each failure leaves staging and `sealed/` unchanged
-  (FR-058):
+- **Decision**: `version.seal`'s service runs these steps. A failure before step 8 leaves staging and
+  `sealed/` unchanged (FR-058), and a cancellation or a full disk is a failure (FR-064):
+  0. Recover. If a version folder has no label claim, or its build digest matches a staged build that is still
+     in staging, an earlier seal was interrupted after its commit point. Complete it first under that label's
+     lease: write its missing claim, carry its missing checks from `results.taken/` when the staged build is
+     still there, restore the managed files and clean up. Report `version.recovered`.
   1. Check the tool rules: the main line (R8), no unresolved label collision (R9), and a completed staged build.
      The stage check isn't here: spec 011's chain applies spec 001's stage check to class `seal`.
-  2. Take the latest completed staged build, by `completed_at`, and compute the next label (R8).
-  3. Take the lease `seal:<label>` (R12). A second seal of the same label is refused, naming the holder.
-  4. Snapshot the record. Walk `design/`, skipping junk, and copy each file into the seal's assembly folder
-     while it is hashed. Compare the hashes with the build's recorded inputs, and refuse on any difference,
-     naming each path and the record root. The next action is a rebuild.
-  5. Lay down the build's outputs: text is copied, binaries are linked from the object store.
-  6. Judge each staged result of that build for carry-forward (R7).
+  2. Take the latest completed staged build in the order `(completed_at, job_id)`, and compute the next label
+     (R8).
+  3. Take the lease `seal:<label>` (R12). A second seal of the same label is refused, naming the holder. Then
+     take the build's results: rename `staging/<job-id>/results/` to `results.taken/`. That rename is the
+     cutoff of FR-061. A result renamed in before it is judged; one that comes after finds no `results/` and is
+     refused with `staging.build_taken`.
+  4. Snapshot the record. Walk `design/` through `SafeRoot` (R16), skipping junk, and copy each file into the
+     seal's assembly folder while hashing the bytes written. Compare the hashes with the build's recorded
+     inputs, and refuse on any difference, naming each path and the record root. The next action is a rebuild.
+  5. Lay down the build's outputs: text is copied and hashed as written, binaries are linked from the object
+     store under a pin, or copied and hashed. An output whose hash differs from `build.json` refuses the seal
+     with `version.build_changed` (FR-062).
+  6. Judge each staged result in `results.taken/` for carry-forward (R7).
   7. Hash the record again. Any change since step 4 refuses the seal the same way (FR-019).
-  8. Write the manifest and publish `sealed/versions/<V>/` (R2), then write its label claim (R9).
-  9. Publish each carried result as `sealed/<kind>/<V>/<S>/`.
-  10. Restore the managed files and report any restore (FR-030).
-  11. Remove the sealed staged build, every staged build that completed before it, and their results. Then
-      refresh `objects_index` and release the lease.
+  8. Renew the lease, and stop on `lease.lost` (FR-047). Write the manifest from the hashes of steps 4 and 5,
+     and publish `sealed/versions/<V>/` by the no-replace rename (R2). This is the commit point (FR-060).
+  9. Write its label claim (R9), by an atomic rename.
+  10. Publish each carried result as `sealed/<kind>/<V>/<S>/`, one bundle at a time.
+  11. Restore the managed files and report any restore (FR-030).
+  12. Remove the sealed staged build and every staged build before it in the order, with their results. Then run
+      garbage collection (FR-068), refresh `objects_index`, report the bytes staging still holds, and release
+      the lease.
+
+  On a refusal after step 3, the seal renames `results.taken/` back to `results/` before it answers, so staging
+  is as it was.
 - **The seal's assembly folder** is `.benchhand/staging/.seal-<pid>-<identity>/`. The dot keeps it outside the
   job-id pattern, so spec 004's start-up removal never judges it. The next seal removes such a folder when its
-  process identity is gone (spec 004, FR-034; `benchhand_core.jobs.identity`).
-- **A kill between steps 8 and 9** leaves a version without some of its carried results. The version is
-  immutable and correct. A missing result is not assessed by the evidence assessment, never pass (RULE-34).
-  Its staged copy stays until the next seal's cleanup, and a check of the sealed version can replace it. That
-  check is building or checking, class `none` (spec 001, FR-044).
-- **Rationale**: FR-015 to FR-019, FR-023, FR-024, FR-054 to FR-058, and the edge cases "A build completes while
-  a seal runs" and "A seal is killed between writing the bundle and publishing it".
-- **Alternatives**: publishing the carried results first. Rejected: a kill would then leave
-  `sealed/checks/<V>/` for a label that has no version, and the next seal of `<V>` would find its result path
-  taken.
+  process identity is gone (spec 004, FR-034; `benchhand_core.jobs.identity`). If that dead seal had taken a
+  build's results and published no version, the next seal also renames its `results.taken/` back.
+- **Publish boundaries and what a reader sees** (FR-060):
+
+  | Killed after | A reader sees | The next seal |
+  | --- | --- | --- |
+  | any step before 8 | nothing new | removes the assembly folder and hands the results back |
+  | step 8 | the version; no claim yet | writes the claim (step 0) |
+  | step 9, or during step 10 | the version and its claim; some carried checks | carries the rest from `results.taken/` |
+  | step 10 or 11 | the version, claim and carried checks | restores the managed files and cleans up |
+  | during step 12 | the same | finishes the cleanup |
+
+  A carried check that hasn't landed is not assessed by the evidence assessment, never pass (RULE-34). If the
+  staged build is gone, for example because someone deleted staging, the missing checks stay missing, and a
+  check of the sealed version can add them (FR-067).
+- **Rationale**: FR-015 to FR-019, FR-023, FR-024, FR-054 to FR-062, and the edge cases "A build completes while
+  a seal runs" and "A seal is killed between writing the bundle and publishing it". Plan-review C1 found that
+  the earlier order published the version, its claim and its carried checks without saying when a reader may
+  use the version or how a kill is completed.
+- **Alternatives**:
+  - Publishing the carried results first. Rejected: a kill would then leave `sealed/checks/<V>/` for a label
+    that has no version, and the next seal of `<V>` would find its result path taken.
+  - Making the claim the commit point. Rejected: every reader would have to look for the claim before it used a
+    version, and the claim holds nothing the version folder doesn't.
+  - A `sealing` marker file instead of renaming `results/`: a result writer could check the marker, lose the
+    race, and publish after the seal listed the results.
 
 ## R7. Carry-forward
 
-- **Decision**: a staged result is carried when its build digest is the sealed build's, its staged manifest
-  verifies, and each input it recorded matches the snapshot's bytes. Its files are copied byte for byte. Its
-  sealed manifest keeps `files`, `inputs` and `build_digest`, and adds `path`, `kind`, `version` and
-  `version_manifest_sha256`. Otherwise it is listed as not carried, with one of the reasons `other_build`,
-  `changed_input` or `manifest_unverified`, and with the changed inputs for `changed_input`. No check is rerun
-  (FR-056).
+- **Decision**: a staged result in `results.taken/` is carried when its build digest is the sealed build's, its
+  staged manifest verifies, its `staged_results` row matches its manifest sha256 (FR-062), and each input it
+  recorded matches the snapshot's bytes. Its files are copied byte for byte and hashed as written. Its sealed
+  manifest keeps `files`, `inputs` and `build_digest`, and adds `path`, `kind`, `version` and
+  `version_manifest_sha256`, the version digest (FR-059). Otherwise it is listed as not carried, with one of
+  the reasons `other_build`, `changed_input`, `manifest_unverified` or `writer_unverified`, and with the changed
+  inputs for `changed_input`. The results of every other staged build are listed as `other_build`. No check is
+  rerun (FR-056).
 - **Rationale**: FR-055 to FR-057 and the spec's assumption "Carry forward, not rerun".
   `version_manifest_sha256` is the binding that the evidence reader checks today
   (`contracts/record/bundle-manifest.tsp:22`), so a carried result reads like any version-bound bundle.
@@ -168,13 +235,19 @@ owner](plan.md#questions-for-the-owner)).
   - **The next label** is one more than the highest label among the folders and label claims under
     `sealed/versions/`. With the `record-migration` flag on, `hw/versions/` counts too, so a new seal never
     reuses a prototype label (FR-016).
-  - **The current branch** is read from the git metadata directly. The service follows a `.git` file's
-    `gitdir:` line for a worktree, and reads `HEAD`. A symbolic ref names the branch. A detached `HEAD` is not
-    on any branch, so the seal is refused. A project with no `.git` above it is outside git and always on the
-    main line (FR-023).
-  - **Where the main line is recorded**: `design/product.yaml`, as `storage.main_line`, written by `benchhand
-    setup` through this spec's service. This is an **owner question** (plan Q2). Without it, a seal in git is
-    refused, and its next action is `benchhand setup`.
+  - **The current branch** is read from the git metadata directly, with no subprocess. The service finds the
+    nearest `.git` above the project and reads only these, each through `SafeRoot` (R16) as a regular file of
+    at most 64 KiB (an estimate): the `.git` file's `gitdir:` line for a worktree, the `HEAD` of the folder it
+    names, and that folder's `commondir` when present. The `gitdir:` target must be an absolute or relative
+    path to a folder that holds `HEAD`; nothing else under it is read. A symbolic ref names the branch. A
+    detached `HEAD` is not on any branch, so the seal is refused. A project with no `.git` above it is outside
+    git and always on the main line (FR-023).
+  - **Fail closed** (plan-review S7): a `.git` that is malformed, larger than the limit, unreadable, a link, or
+    whose `gitdir:` names no readable folder gives `version.git_unreadable` and refuses the seal. It never
+    counts as outside git, because that would let a broken repository seal off the main line.
+  - **Where the main line is recorded**: `design/product.yaml`, as `storage.main_line`, written by the storage
+    setup operation (FR-066), which spec 009's `benchhand setup` calls from phase 3 (lead decision 003-Q2).
+    Without it, a seal in git is refused with `version.main_line_unset`.
 - **Rationale**: reading `HEAD` costs one file read and needs no git binary in the container. Recording the
   branch in `design/` puts it in git, so every clone agrees on it. A clone that is checked out on a feature
   branch is then refused, which is what FR-023 is for.
@@ -186,16 +259,17 @@ owner](plan.md#questions-for-the-owner)).
 
 ## R9. Label collisions after a merge
 
-- **Decision** (**owner question**, plan Q1): next to each version folder, the seal writes a label claim,
-  `sealed/versions/<V>.<manifest-sha256-prefix>.claim.json`. It holds the label, the version manifest's
-  sha256 and the build digest. Two seals of one label then have two claim files with different names, so a
-  git merge keeps both without a conflict on them. Validation reports a collision when two claims name one
-  label, and names both seals: their manifest sha256, build digest and claim path. The next seal and the next
-  freeze are refused until it is resolved (FR-024).
+- **Decision** (owner answer 003-Q1): next to each version folder, the seal writes a label claim,
+  `sealed/versions/<V>.<version-digest-prefix>.claim.json`. It holds the label, the version digest and the build
+  digest. Two seals of one label then have two claim files with different names, so a git merge keeps both
+  without a conflict on them. Validation reports a collision when two claims name one label, and names both
+  seals: their version digest, build digest and claim path. The next seal and the next freeze are refused
+  until it is resolved (FR-024).
 
-  The plan's recommended resolution is that the user keeps one seal and removes the other's claim file in git.
-  The collision is then resolved once `<V>/` verifies against the one claim left. The removed seal stays in
-  git history.
+  The owner's resolution: the user deletes the losing claim in git, and the other seal stands. The collision is
+  resolved once `<V>/` verifies against the one claim left. The removed seal stays in git history. A version
+  folder without any claim, which an interrupted seal leaves (R6), gets its claim from the next seal; until
+  then, validation computes the claim from the folder's manifest.
 - **Rationale**: without a file per seal, git turns two seals into an add/add conflict on `manifest.json`. Once
   the user picks one side, the other seal leaves no trace, and FR-024 can't name both. The claim is sealed
   text, so the managed ignores track it (FR-027).
@@ -212,21 +286,28 @@ owner](plan.md#questions-for-the-owner)).
   - **The storage choice** is `storage.sealed_binaries` in `design/product.yaml`: `ignored`, `lfs` or `git`.
     An absent value means `ignored` (FR-028).
   - **`.benchhand/.gitignore`** ignores every entry of `.benchhand/` (`/*`). It then un-ignores itself,
-    `.gitattributes`, the `sealed/` tree's folders, and `*.json`, `*.yaml`, `*.csv` and `*.md` under
-    `sealed/`. Under `lfs` and `git` it also un-ignores the binary extensions of FR-032 under `sealed/`. The
-    object store, staging, the database, `work/`, `logs/` and `migrate-backups/` stay ignored whatever the
-    choice.
-  - **`.benchhand/.gitattributes`** marks `sealed/**` with `linguist-generated -diff`. Under `lfs`, it routes
-    the binary extensions under `sealed/` through `filter=lfs diff=lfs merge=lfs -text` (FR-029).
+    `.gitattributes`, the `sealed/` tree's folders, `*.json`, `*.yaml`, `*.csv` and `*.md` under `sealed/`, and
+    every file under `sealed/versions/*/record/`, whatever its extension (plan-review C2). Under `lfs` and `git`
+    it also un-ignores the binary extensions of FR-032 under `sealed/`. The object store, staging, the
+    database, `rules/`, `work/` and `logs/` stay ignored whatever the choice.
+  - **`.benchhand/.gitattributes`** marks `sealed/**` with `linguist-generated -diff -text`, so a checkout with
+    `core.autocrlf` or an `eol` rule changes no hashed byte. Under `lfs`, it routes the binary extensions under
+    `sealed/` through `filter=lfs diff=lfs merge=lfs -text`, and a later line takes `sealed/versions/*/record/**`
+    back out of LFS (FR-029).
   - **Restore**: setup and every seal compare each file's bytes with the content rendered from the storage
     choice. When they differ, the file is rewritten atomically, and the result lists it (FR-030).
-  - **Absent bytes in a clone**: a listed binary that is missing under `ignored`, or that is an LFS pointer
-    file under `lfs`, is reported as not assessed, and the bundle's text still verifies (FR-011). Under
-    `git`, a missing binary is a missing file.
+  - **Absent bytes in a clone**: a listed generated binary that is missing under `ignored` is reported as not
+    assessed, and the bundle's text still verifies (FR-011). Under `lfs`, a binary counts as absent only when its
+    file parses as an LFS pointer, a `version https://git-lfs.github.com/spec/v1` line, an
+    `oid sha256:<64 hex>` line and a `size` line, at most 1 KiB, whose object ID equals the manifest's sha256. A
+    malformed pointer, or one with another object ID, is `version.file_changed` (plan-review S6). Under `git`,
+    a missing binary is a missing file. A record snapshot file is never absent: it is tracked under every
+    choice.
 - **Rationale**: a `.gitignore` in `.benchhand/` governs only paths below it, so the top-level `.gitignore`
-  stays untouched (FR-026) and nothing in `design/` or `releases/` can be ignored by it (FR-031). An LFS
-  pointer is a small text file that starts `version https://git-lfs.github.com/spec/v1`, so it is told apart
-  from real bytes without running git.
+  stays untouched (FR-026) and nothing in `design/` or `releases/` can be ignored by it (FR-031). A rule in
+  `.benchhand/.gitignore` takes precedence over the top-level one for paths below it, so a top-level `*.step`
+  rule doesn't drop a supplier STEP from a version's record snapshot. A pointer is told apart from real bytes
+  without running git, and its object ID binds it to the manifest, so wrong bytes can't pass as merely absent.
 - **Alternatives**: a managed block in the top-level `.gitignore`: rejected by ADR-0023 Decision 3.
 
 ## R11. The state database
@@ -238,6 +319,12 @@ owner](plan.md#questions-for-the-owner)).
     text file holds that path. A subfolder whose `project` file names another path is never opened, and the
     service reports it (FR-042). The subfolder names are hex, so they can't clash with spec 011's
     `logs/audit/` in the same directory.
+  - **The user folders** (ledger 003-M11, 010-M5): one helper returns the user state folder, the value the edge
+    passes from `BENCHHAND_STATE_DIR` or else `platformdirs.user_state_path("benchhand")`, and the user cache
+    folder, `platformdirs.user_cache_path("benchhand")`. Spec 011's no-project audit and spec 010's provider
+    environments take their folders from it. Only the edge reads the environment.
+  - **Private modes** (FR-065): the state subfolder is created mode 0700, and its `project` file, the database
+    and its `-wal` and `-shm` files 0600. `.benchhand/logs/` is created 0700 when this spec creates it.
   - **Open**: `journal_mode=WAL`, `busy_timeout` of a few seconds, and `PRAGMA quick_check`. The schema version
     is `PRAGMA user_version`, a single integer for the whole file (FR-039).
   - **Reset**: a file that won't open, fails `quick_check`, or has a `user_version` other than this
@@ -246,10 +333,11 @@ owner](plan.md#questions-for-the-owner)).
     derivable or disposable (FR-040).
   - **Unavailable**: a database that is locked past the timeout, or read-only, yields an unavailable state
     with its reason instead of an exception. Spec 004 runs jobs from memory then (its FR-007), and the storage
-    services work without leases and the index (R12, R4).
-  - **Tables**: each table's owner registers its schema with the database module. The schema version is
-    raised whenever any registered table changes. Phase 2 registers `jobs` (spec 004), `objects_index` and
-    `leases`, and no audit table (FR-043).
+    services work without leases, the index and new trust rows (R12, R4, R5).
+  - **Tables**: each table's owner registers its schema with the database module, and learns from the registry
+    whether the database is available, with the reason (ledger 004-M7). The schema version is raised whenever
+    any registered table changes. Phase 2 registers `jobs` (spec 004), `objects_index`, `object_uses`, `leases`
+    and `staged_results`, and no audit table (FR-043).
 - **Rationale**: FR-039 to FR-043 and SC-006. The edge reads the environment, just as it evaluates flags
   (constitution, feature flags), so the core stays testable with a temporary directory.
 - **Alternatives**:
@@ -261,20 +349,24 @@ owner](plan.md#questions-for-the-owner)).
 ## R12. Leases
 
 - **Decision**:
-  - **The row**: a `leases` row holds the subject, the holder's process identity (pid and start identity,
-    `benchhand_core.jobs.identity`), the host, the start time and the last heartbeat. The subjects are
-    `build:<job-id>`, `seal:<label>` and `migrate:record`.
-  - **Acquire**: a `BEGIN IMMEDIATE` transaction reads the row. A free subject is taken. A live holder refuses
-    the request with its pid, host and start time, and a next action (FR-046). A holder is live when its
-    process runs with that identity and its heartbeat is recent. A holder on another host is judged by its
-    heartbeat alone. A stale row is taken over, and the result reports the takeover (FR-047).
-  - **Heartbeat**: a daemon thread renews the row every 5 s. A row whose heartbeat is older than 30 s is stale
-    (estimates, per the spec's "Lease timing" assumption). Release deletes the row.
+  - **The row**: a `leases` row holds the subject, the acquisition token, the holder's process identity (pid
+    and start identity, `benchhand_core.jobs.identity`), the host, the start time and the last heartbeat. The
+    subjects are `build:<job-id>` and `seal:<label>`.
+  - **Acquire**: a `BEGIN IMMEDIATE` transaction reads the row. A free subject is taken with a fresh random
+    token. A live holder refuses the request with its pid, host and start time, and a next action (FR-046). A
+    holder is live when its process runs with that identity and its heartbeat is recent. A holder on another
+    host is judged by its heartbeat alone. A stale row is taken over with a new token, and the result reports
+    the takeover (FR-047).
+  - **Heartbeat**: a daemon thread renews the row every 5 s, by an update that matches the subject and the
+    token. A row whose heartbeat is older than 30 s is stale (estimates, per the spec's "Lease timing"
+    assumption). Release deletes the row only when the token matches.
+  - **A stale holder** (plan-review S8): a renew that matches no row means the lease was taken over. The lease
+    object records `lease.lost`, and the holder checks it at its publish point: the build before it writes
+    `build.json`, the seal before it publishes its version (R5, R6). Correctness still rests on the rename of R2,
+    not on the lease (FR-048).
   - **No database**: the work runs without a lease, and an `info` finding says so. The rename of R2 still keeps
     one writer per label (FR-048).
-  - **Migrate**: the lease `migrate:record` replaces `hw/.benchhand-migrate.owner`. The recovery lock moves to
-    `.benchhand/migrate-backups/recovery.lock`, and keeps its role of naming the backup to resume or undo
-    (FR-049).
+  - **Migrate**: none. Migrate is deprecated, and its apply refuses (owner answer 003-Q4, R13).
 - **Rationale**: FR-045 to FR-049. The oracle case is `reference/skills/cad-flow/tests/test_process_lifecycle.py:333`:
   a guard refuses only while its holder runs.
 - **Alternatives**: `fcntl` locks on a file. Rejected by FR-049, and they don't name a holder.
@@ -288,11 +380,12 @@ owner](plan.md#questions-for-the-owner)).
     `legacy_record`. With it off, nothing reads `hw/`. With it on, the evidence reader verifies
     `hw/versions/`, `hw/checks/` and the other prototype bundle folders where they lie, and a prototype digest
     with `hw/` keys verifies (FR-002, FR-005, FR-013).
-  - **Migrate apply** (**owner question**, plan Q4): FR-002 forbids every write under `hw/`, but the record
-    migration contract has apply edit `hw/` in place (`docs/contract/record-migration.md`, "Dry run and
-    apply"). The plan recommends that apply copy the authored files from `hw/` to `design/` and migrate the
-    copy. `hw/` then stays byte-identical, and the backup, `--resume` and `--undo` keep their roles over
-    `design/`.
+  - **Migrate** (owner answer 003-Q4): migrate is deprecated, and nothing is built for it. Its dry run and its
+    rules stay, because the in-memory upgrade of sealed version 2 snapshots uses the rules. Its apply,
+    `--resume` and `--undo` refuse with `migrate.deprecated` and write nothing, so no code path writes under
+    `hw/` or puts a migrate file in `design/`. `docs/contract/record-migration.md` records the future rule: an
+    apply copies the authored files from `hw/` to `design/` and leaves `hw/` untouched. Spec 46, record
+    migration, builds it.
 - **Rationale**: the constitution lets only the edge evaluate a flag. One layout value is the single source of
   the zone paths.
 - **Alternatives**: a module-level constant per zone. That is how `record/documents.py:28` holds `hw/` today,
@@ -300,7 +393,7 @@ owner](plan.md#questions-for-the-owner)).
 
 ## R14. Where the object store sits under constitution III
 
-- **Decision** (**owner question**, plan Q3): the object store is part of the version service in the core, as
+- **Decision** (owner answer 003-Q3): the object store is part of the version service in the core, as
   the catalogue places it (`object-store`, layer `core`, phase 2). Its interface is the `ObjectStore` protocol
   in `benchhand_core.storage.objects`, and the filesystem store is the one implementation. The `store`
   provider kind (`store/put`, `store/get`, `store/list`, Phase 4, `store-fs`) and the open question
@@ -345,3 +438,36 @@ owner](plan.md#questions-for-the-owner)).
   part store's record claims and release packaging aren't ported: the first two are gone in this layout, and
   release packaging is Phase 4.
 - **Alternatives**: a fake file system. Rejected: hard links, renames and sync are the behaviour under test.
+
+## R16. Path safety
+
+- **Decision**: `benchhand_core.storage.paths` holds one `SafeRoot` per allowed root: `design/`,
+  `.benchhand/sealed/`, `.benchhand/staging/`, `.benchhand/objects/`, and `hw/` only with `legacy_record`. It
+  opens the root's folder once, `O_DIRECTORY|O_NOFOLLOW`, and does every open, create, link, rename and
+  removal relative to a folder handle, one path part at a time, with `dir_fd` and `O_NOFOLLOW`. A path is a
+  relative POSIX path with no `..`, no empty part, no absolute part and no NUL. Only regular files and folders
+  are accepted; a link, a FIFO, a socket or a device at any part gives `storage.path_refused`. A manifest key is
+  checked by the same rule before it is used as a path (FR-063).
+- **Rationale**: plan-review S1 found that the no-link rule covered only the way to a bundle. A path that is
+  checked and then opened by name can be swapped for a link between the two steps (CWE-367). Walking from an
+  open folder handle without following links means a swapped part fails the open instead of leaving the root.
+  Spec 011's FR-065 applies the same walk to the files a tool reports; whether one module serves both is a
+  `needs-011` item in analyze.md.
+- **Alternatives**: `os.path.realpath` followed by a prefix check. Rejected: it is the check-then-use race.
+
+## R17. Budgets, a full disk and cancellation
+
+- **Decision**: `benchhand_core.storage.bounds` holds the budgets (estimates, recorded in
+  `docs/contract/storage.md` and checked in the phase doc): a manifest of at most 16 MiB and 100 000 entries, a
+  tree walk of at most 64 levels and 200 000 entries, and a path of at most 4 096 bytes. A parse reads at most
+  the budget plus one byte, and a walk stops at the limit, with `storage.budget_exceeded` naming it.
+  `ENOSPC` and `EDQUOT` during an assembly, a `put` or a publish give `storage.disk_full`. A cancellation token,
+  checked between files and before each publish step, gives `storage.cancelled`. Either way the assembly folder
+  is removed, no target is published, and nothing that a manifest, a pin or a live staging folder holds is
+  removed (FR-064). The seal reports the bytes staging still holds, so a user can see what retained staged
+  builds cost.
+- **Rationale**: plan-review S4. A torn or hostile manifest, or a record with a deep tree, must not make
+  a verify or a collection read without end, and a full disk must not leave a half-published bundle or
+  delete live work.
+- **Alternatives**: no budgets, relying on the machine's limits. Rejected: the failure would be a crash or a
+  hang, not a named finding (constitution V).

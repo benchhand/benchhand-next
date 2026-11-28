@@ -64,7 +64,10 @@ Expected:
 - A seal of a staged build publishes `.benchhand/sealed/versions/v1/` with `record/`, `build/`, `build.json` and
   `manifest.json`. The manifest's `build_digest` equals the RFC 8785 sha256 of `build.json`.
 - Two staged results of that build are sealed byte for byte under `sealed/checks/v1/<S>/`. A result of an older
-  build is listed in `not_carried` with `other_build` (SC-011).
+  build is listed in `not_carried` with `other_build`, and one dropped into `results/` by hand with
+  `writer_unverified` (SC-011, FR-062).
+- A result written after the seal took its build gets `staging.build_taken`.
+- A staged output changed after the build refuses the seal with `version.build_changed`.
 - A record file edited between the build and the seal refuses the seal with `version.record_changed`, naming
   the path and `design/`. Staging is unchanged.
 - After the seal, the sealed staged build and every older one are gone, and a later one stays (SC-012).
@@ -80,14 +83,16 @@ uv run pytest packages/benchhand-core/tests/storage/test_ignores.py
 
 Expected:
 
-- In a git repository with a hand-written top-level `.gitignore`, setup and ten seals leave it byte-identical.
-  `git status --porcelain` lists only the sealed text and the two managed files under `.benchhand/` (SC-003).
-- A clone verifies every version's text. Each absent binary gives `version.bytes_absent` (info, not assessed),
-  and none is reported as passing (SC-002).
+- In a git repository with a hand-written top-level `.gitignore`, `git check-ignore` and `git check-attr` show
+  the managed rules: sealed text and every file under `sealed/versions/*/record/` tracked, generated binaries
+  by the storage choice, and `-text` on `sealed/**`. The ten-seal and clone run of SC-003 is in the API test
+  (scenario 10).
+- A clone verifies every version's text and record snapshot, a supplier STEP included. Each absent generated
+  binary gives `version.bytes_absent` (info, not assessed), and none is reported as passing (SC-002).
 - A managed file edited by hand is restored by the next seal, and the seal's result lists it in
   `managed_files_restored`.
-- Under the `lfs` choice, `.gitattributes` routes the sealed binaries to LFS, and an LFS pointer in a clone is
-  reported as not assessed.
+- Under the `lfs` choice, `.gitattributes` routes the generated binaries to LFS. A pointer whose object ID
+  matches is reported as not assessed, and a malformed or mismatched pointer as `version.file_changed`.
 
 ## 5. Evidence reads sealed paths (B9; US4; FR-012, FR-013)
 
@@ -103,11 +108,13 @@ Expected:
 - The captured prototype digest, `lamp_arm_acceptance.412b5d9.json`, with its `hw/` keys, still verifies with
   `legacy_record` on.
 
-## 6. The object store and garbage collection (B5; US5; FR-032 to FR-038)
+## 6. The object store, garbage collection, paths and budgets (B5; US5; FR-032 to FR-038, FR-063, FR-064)
 
 ```sh
 uv run pytest packages/benchhand-core/tests/storage/test_objects.py \
-  packages/benchhand-core/tests/storage/test_collect.py
+  packages/benchhand-core/tests/storage/test_collect.py \
+  packages/benchhand-core/tests/storage/test_paths.py \
+  packages/benchhand-core/tests/storage/test_bounds.py
 ```
 
 Expected:
@@ -116,7 +123,12 @@ Expected:
 - On a file system where `os.link` fails, the bytes are copied and the bundle verifies the same.
 - With `objects_index` deleted, collection removes no object that a sealed manifest names (SC-010). It removes
   an object that nothing names and nothing links.
-- An unreadable manifest stops collection with `objects.manifest_unreadable`, and nothing is removed.
+- In every forced interleaving of put, copy, publish and collect, with the database unavailable, a pinned object
+  survives, and a pin whose holder is gone is removed (FR-034, FR-035).
+- An unreadable or over-budget manifest stops collection with a named finding, and nothing is removed.
+- A link swapped in at any path part, a `..` or absolute manifest key and a FIFO are each refused with
+  `storage.path_refused`.
+- An injected `ENOSPC` while publishing or putting leaves `sealed/` unchanged and removes no cited object.
 - A freeze precondition on a version whose cited binary is absent gives `objects.absent`, naming it.
 
 ## 7. The state database (B3; US6; FR-039 to FR-044)
@@ -146,12 +158,16 @@ Expected:
 
 - A second seal of the same label is refused with `lease.held`, naming the holder's pid, host and start time.
 - A lease whose holder was killed is taken over, and `lease.taken_over` is reported.
-- In 20 runs that kill a build while it stages, the job service's start removes the folder, the latest version
-  is unchanged, and collection runs (SC-007).
-- In 20 runs of two seals started at once, exactly one publishes each label. With the database deleted first,
-  the rename still lets only one publish (SC-008, FR-048).
-- `benchhand record migrate --apply` takes `migrate:record`. No `hw/.benchhand-migrate.owner` is created, and the recovery lock
-  is at `.benchhand/migrate-backups/recovery.lock`.
+- In 20 runs that kill a build while it stages, the killed build leaves no `build.json`, the latest version is
+  unchanged, and the next collection runs with the leftover folder present (SC-007). Spec 004's job-service
+  start removes the folder; its own tests cover that half.
+- In 20 runs of two seals started at once, exactly one publishes each label. With the database made
+  unavailable for both, the rename still lets only one publish (SC-008, FR-048).
+- After a takeover, the old holder's renew gives `lease.lost`, its release leaves the new row, and it stops
+  before it publishes (FR-047).
+- A seal killed at each publish boundary of FR-060 leaves no partial version folder, and the next seal
+  completes it with `version.recovered` (SC-013).
+- `benchhand record migrate --apply` refuses with `migrate.deprecated` and writes nothing (FR-002).
 
 ## 9. The main line and collisions (B7; US8; FR-023 to FR-025)
 
@@ -174,21 +190,36 @@ uv run pytest packages/benchhand-core/tests/api/test_version_lifecycle.py
 ```
 
 Expected: one test stages, checks, seals, changes the record, verifies, clones, collects and deletes the
-database on a copy of the lamp-arm fixture, and every step's outcome matches scenarios 2 to 9. It reports the
-seal and verify timings for the phase doc.
+database on a copy of the lamp-arm fixture, with a supplier STEP added to the record, and every step's outcome
+matches scenarios 2 to 9. Across setup and ten seals, the top-level `.gitignore` is byte-identical and `git
+status --porcelain` offers only sealed text, record snapshot files and the two managed files (SC-003). It
+reports the seal and verify timings for the phase doc.
 
 ## 11. The phase-gate run
 
 At the Phase 2 review gate, run the built services against a copy of a real project record, and record the
-commands and outputs in `docs/phases/phase-2.md`:
+commands and outputs in `docs/phases/phase-2-project-storage.md`:
 
-1. Copy the record into a temporary git repository, as `design/`, and run setup's storage step.
-2. Write a staged build of it with the staged-build writer, because Phase 2 has no kernel provider.
-3. Seal it, verify it, edit a record file, and verify again.
-4. Clone the repository, verify the clone, and run `git status` in both.
+```sh
+D=$(mktemp -d)
+cp -R <a real project record> "$D/record"
+uv run python -m storage_run --record-copy "$D/record"
+```
+
+`tools/storage_run/` is a dev tool, not packaged, like spec 011's `chain_run`. It:
+
+1. copies the record into a temporary git repository, as `design/`, and calls the storage setup entry point
+   (FR-066);
+2. writes a staged build of it with the staged-build writer, because Phase 2 has no kernel provider, and two
+   staged results;
+3. seals it, verifies it, edits a record file, and verifies again;
+4. clones the repository, verifies the clone, and runs `git status` in both.
 
 Expected: the outcomes of scenarios 3, 4 and 6, on real data. The phase doc says that the build in step 2 was
 written by the writer, not by a kernel.
+
+The Phase 3 gate runs `version.parts` and `version.seal` through the chain on a record copy, and the Phase 4 gate
+runs the collection with a borrowed part. Their task beads name their commands.
 
 ## Full check
 
