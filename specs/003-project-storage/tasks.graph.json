@@ -1,0 +1,1549 @@
+{
+  "nodes": [
+    {
+      "key": "T001",
+      "type": "task",
+      "priority": 1,
+      "title": "Contract: record/bundle-manifest 1.0.0 and the new record/staged-build",
+      "description": "B2, the first deliverable: specs 004, 007 and 011 block on it (plan.md, Contracts, Changed 1 and New 1). Spec 004 B4 reads the staged build's complete mark.\n\n- `contracts/record/bundle-manifest.tsp` (`Records.BundleManifest`), 0.1.0 to 1.0.0, additive: the optional fields of data-model.md, Bundle manifest: `BundleManifest.path`, `BundleManifest.kind` (the new union `BundleKind`, the nine kinds of FR-006), `BundleManifest.version`, `BundleManifest.build_digest`, `BundleManifest.inputs`, `BundleManifest.binaries`, and `version_part.rev`. Descriptions say `.benchhand/sealed/` instead of `hw/`.\n- New `contracts/record/staged-build.tsp` (`Records.StagedBuild`, root `StagedBuildManifest`) at 0.1.0: `StagedBuildManifest.job_id` (`Jobs.Job.JobId`), `StagedBuildManifest.completed_at` (`Jobs.Job.Timestamp`), `StagedBuildManifest.inputs`, `StagedBuildManifest.outputs`, `StagedBuildManifest.binaries` and `StagedBuildManifest.parts` (reusing `version_part`), as data-model.md, Staged build manifest.\n- The descriptions define the two digests apart (analyze C7, ledger 005-M4): a version is identified by the sha256 of the raw bytes of its `manifest.json`, which `version_manifest_sha256`, label claims, carried results, tool payloads and `approval.manifest_sha256` all use; the build digest is the RFC 8785 sha256 of `build.json` (FR-054).\n- `version_part` gains optional `outputs`, the paths within `build/` that belong to the part; an output no part lists is assembly-wide (analyze C3).\n- Examples, `docs/contract/versioning.md` entries, `just contracts`.\n\nTests (contract kind, `tests/test_contracts.py`, `tests/test_contracts_gen_breaking.py`): every example validates; a prototype manifest from `packages/benchhand-core/tests/record/evidence/` validates against 1.0.0; a `binaries` key that isn't a `files` key is a tool rule, not a schema rule (documented). FRs: FR-006, FR-007, FR-015, FR-054, FR-055. quickstart.md scenario 1.\n\nneeds-analyze: the two-digest definition (C7, ledger 005-M4) and `version_part.outputs` (C3) follow the plan-review's proposed fixes; analyze writes them into data-model.md and the FRs.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`just contracts` and `just contracts-drift` are clean; `record/bundle-manifest` is at 1.0.0 and `record/staged-build` at 0.1.0 in `docs/contract/versioning.md`; the breaking-change check reports no breaking change for bundle-manifest; every new example validates and a prototype `hw/` manifest still validates; the published descriptions state the raw-bytes `manifest.json` digest and the RFC 8785 build digest as two different values; `version_part.outputs` is published as optional.",
+      "parent_id": "bhn-mol-9jv",
+      "spec_id": "003-project-storage",
+      "labels": [
+        "spec-003",
+        "b2",
+        "contract",
+        "first-deliverable",
+        "needs-analyze"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "execution_reasoning_effort": "high"
+      },
+      "notes": "needs-analyze: the two-digest definition (C7, ledger 005-M4) and `version_part.outputs` (C3) follow the plan-review's proposed fixes; analyze writes them into data-model.md and the FRs."
+    },
+    {
+      "key": "T002",
+      "type": "task",
+      "priority": 1,
+      "title": "Contract: record/product storage block 1.1.0 (sealed_binaries, main_line)",
+      "description": "B2 (plan.md, Contracts, Changed 2; lead decision 003-Q2). `contracts/record/product.tsp` (`Records.Product`), 1.0.0 to 1.1.0, additive: `Product.storage` gains `sealed_binaries` (union `ignored`, `lfs`, `git`; absent means `ignored`, FR-028) and `main_line` (a non-empty branch name, written by setup, FR-023). Fields as data-model.md, The storage settings: `storage.sealed_binaries`, `storage.main_line`. `results_in_git` stays; its retirement is spec 005's (ledger 005-M4/003-M4). Examples and the versioning entry.\n\nTests (contract kind): an example with each storage choice validates; an unknown choice and an empty `main_line` are refused; a product record without the block validates.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`just contracts-drift` is clean; `record/product` is 1.1.0 in `docs/contract/versioning.md` with no breaking change reported; examples with `ignored`, `lfs` and `git` validate; `sealed_binaries: other` and `main_line: \"\"` are refused by the published schema; the generated pydantic model exposes both fields.",
+      "parent_id": "bhn-mol-9jv",
+      "spec_id": "003-project-storage",
+      "labels": [
+        "spec-003",
+        "b2",
+        "contract"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "external_dependency": "spec 005 (bhn-h1c3): retires `storage.results_in_git` and `flow.profile.storage_results_in_git` (ledger 005-M4/003-M4, 005's FR on the project-start question). Not a wait."
+      }
+    },
+    {
+      "key": "T003",
+      "type": "task",
+      "priority": 1,
+      "title": "Contract: record/label-claim 0.1.0",
+      "description": "B2 (plan.md, Contracts, New 2; owner answer 003-Q1: the user deletes the losing claim in git, and the other seal stands). New `contracts/record/label-claim.tsp` (`Records.LabelClaim`, root `LabelClaim`): `LabelClaim.version` (`Records.Common.version`), `LabelClaim.manifest_sha256` and `LabelClaim.build_digest` (`Common.sha256`), as data-model.md, Label claim. The description names the file `sealed/versions/<V>.<first 12 hex of manifest_sha256>.claim.json` and the raw-bytes manifest digest (C7). Example and versioning entry.\n\nTests (contract kind): the example validates; a claim without `manifest_sha256` is refused. FR-016, FR-024.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`just contracts-drift` is clean; `record/label-claim` is listed at 0.1.0 provisional in `docs/contract/versioning.md`; its example validates and an instance missing `manifest_sha256` or with a non-hex digest is refused.",
+      "parent_id": "bhn-mol-9jv",
+      "spec_id": "003-project-storage",
+      "labels": [
+        "spec-003",
+        "b2",
+        "contract"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      }
+    },
+    {
+      "key": "T004",
+      "type": "task",
+      "priority": 2,
+      "title": "Contract: version/parts and version/seal input and payload models (no x-tool yet)",
+      "description": "B2 (plan.md, Contracts, New 3 and 4; B10's stub). New `contracts/version/parts.tsp` (`Version.Parts`) and `contracts/version/seal.tsp` (`Version.Seal`), both 0.1.0, imported from `contracts/main.tsp`:\n- `VersionPartsInput` (`version?`, `pn?`) and `VersionPartsPayload` with `parts[].outputs[]` (`path`, `sha256`, `present`), as data-model.md, `version.parts`;\n- `VersionSealInput` and `VersionSealPayload` with `VersionSealPayload.carried[]`, `VersionSealPayload.not_carried[]` (`reason` one of `other_build`, `changed_input`, `manifest_unverified`), `VersionSealPayload.managed_files_restored[]` and `VersionSealPayload.staging_removed[]`, as data-model.md, `version.seal`. The payload references `Records.BundleManifest.BundleKind`.\nThe `x-tool` extensions and descriptor `const`s land in T035 and T036; `VersionSealInput.idempotency_key` lands in T036 with spec 004's scalar. Reuses `Records.Common.sha256`, `version`, `pn`, `revision` and `Jobs.Job.JobId` (011 checklist item 4).\n\nTests (contract kind): payload examples validate; an unknown `reason` is refused.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`just contracts-drift` is clean; both contracts are 0.1.0 provisional in `docs/contract/versioning.md`; the parts and seal payload examples validate; a `not_carried` entry with an unknown reason is refused; neither input model carries `x-tool` yet.",
+      "parent_id": "bhn-mol-9jv",
+      "spec_id": "003-project-storage",
+      "labels": [
+        "spec-003",
+        "b2",
+        "contract"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      }
+    },
+    {
+      "key": "T005",
+      "type": "task",
+      "priority": 1,
+      "title": "ProjectLayout: one source of every zone path (storage/layout.py)",
+      "description": "B1 (research R13; data-model.md, The layout on disk and In-process entities, `ProjectLayout`). Add `packages/benchhand-core/src/benchhand_core/storage/layout.py` and the package `__init__.py`:\n- `ProjectLayout(root, legacy_record)`: `design/`, `releases/<REV>/`, `.benchhand/` and in it `sealed/<kind>/` (typed by the generated `BundleKind`), `objects/sha256/`, `staging/<job-id>/`, `staging/.seal-<pid>-<identity>/`, `work/<unit>/`, `logs/` with `logs/audit/` (spec 011) and `logs/jobs/` (ledger 004-M5), `rules/` for the host's compiled project rule bundles (lead decision 002-Q1), `migrate-backups/` and the two managed files; the legacy `hw/` root only when `legacy_record` is true;\n- the default database path `.benchhand/state.sqlite` (the state folder override is T008's).\nThis is the logs-zone API that spec 011's audit swap bhn-p33n waits on.\n\nTests (unit, `tests/storage/test_layout.py`): every path is under its zone; with `legacy_record` false no path under `hw/` is returned. FR-001, FR-003, FR-006, FR-044.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`test_layout.py` passes: every machine path returned is under `.benchhand/` or `releases/`, the record root is `design/`, `logs/audit/`, `logs/jobs/` and `rules/` are under `.benchhand/`, and no `hw/` path is returned unless `legacy_record` is true; `git grep -n '\"hw\"' packages/benchhand-core/src/benchhand_core/storage` finds only the legacy root.",
+      "parent_id": "bhn-mol-9jv",
+      "spec_id": "003-project-storage",
+      "labels": [
+        "spec-003",
+        "b1"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      }
+    },
+    {
+      "key": "T006",
+      "type": "task",
+      "priority": 2,
+      "title": "Legacy read: prototype history under hw/ read where it lies, behind legacy_record",
+      "description": "B1 (research R13; FR-002, FR-005, FR-013). The edge evaluates the `record-migration` flag once and passes `legacy_record` into `ProjectLayout`; the core never reads the flag. With it on, the evidence reader verifies `hw/versions/`, `hw/checks/` and the other prototype bundle folders where they lie, and a prototype digest with `hw/` keys verifies. With it off, nothing under `hw/` is opened.\n\nTests (unit, `tests/storage/test_layout.py`, `tests/record/evidence/`): a synthetic prototype tree with sealed versions verifies with the flag on; the sha256 of every file under `hw/versions/`, `hw/checks/` and `hw/releases/` is unchanged after every read; with the flag off a read of the tree opens no `hw/` file. quickstart.md scenario 2. US1 scenario 3.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "The legacy-read tests pass: flag on, the prototype tree's sealed versions verify and every `hw/` file's sha256 is unchanged; flag off, no file under `hw/` is opened (checked by an audit hook or a tripwire test); `lamp_arm_acceptance.412b5d9.json` still verifies with `legacy_record` on; only the edge reads the flag.",
+      "parent_id": "bhn-mol-9jv",
+      "spec_id": "003-project-storage",
+      "labels": [
+        "spec-003",
+        "b1"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      }
+    },
+    {
+      "key": "T007",
+      "type": "task",
+      "priority": 2,
+      "title": "Migrate under the new layout: no write under hw/, files out of the record folder",
+      "description": "B1 (FR-001, FR-002; owner answer 003-Q4: migrate is deprecated, nothing new is built for it; ledger 003-M14; analyze C8). Point `record/migrate/` at `ProjectLayout`: it migrates the record in `design/`. Move `.benchhand-migrate.owner` and `.benchhand-migrate.lock` out of the record folder to `.benchhand/migrate-backups/` (`recovery.lock` there). An apply on a legacy `hw/` record refuses with a finding and writes nothing. Update `docs/contract/record-migration.md` to record only that a future migrate apply copies `hw/` to `design/` and leaves `hw/` untouched, and fix its \"Dry run and apply\" section.\n\nTests: the existing migrate tests pass against `design/`; an apply on a synthetic `hw/` record refuses and leaves every byte under `hw/` unchanged; no owner or lock file appears in `design/` or `hw/`.\n\nneeds-analyze: owner 003-Q4 and review C8 drop migrate work, while FR-045 and FR-049 still give migrate a lease. This task does only what FR-001 and FR-002 need; analyze decides whether T013 stays.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "Migrate tests pass against `design/`; an apply on a `hw/` record returns a refusal finding and the sha256 of every file under `hw/` is unchanged; after an apply, `design/` holds no `.benchhand-migrate.*` file and the recovery lock is at `.benchhand/migrate-backups/recovery.lock`; `docs/contract/record-migration.md` states the future copy rule and no longer says apply edits `hw/` in place.",
+      "parent_id": "bhn-mol-9jv",
+      "spec_id": "003-project-storage",
+      "labels": [
+        "spec-003",
+        "b1",
+        "needs-analyze"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      },
+      "notes": "needs-analyze: owner 003-Q4 and review C8 drop migrate work, while FR-045 and FR-049 still give migrate a lease. This task does only what FR-001 and FR-002 need; analyze decides whether T013 stays."
+    },
+    {
+      "key": "T008",
+      "type": "task",
+      "priority": 1,
+      "title": "StateDatabase: location, WAL, reset rule, unavailable state and table registry",
+      "description": "B3, the early deliverable for spec 004's journal (004 B2 swaps its stand-in to it; ledger 004-M7). Add `storage/state.py` (research R11; data-model.md, The state database's tables, and In-process entities `StateDatabase`, `StateUnavailable`, `TableSchema`):\n- location: `.benchhand/state.sqlite`, or with a state directory passed from the edge (`BENCHHAND_STATE_DIR`), `<dir>/<first 32 hex of sha256(resolved project path)>/state.sqlite` with a `project` file holding the path; a subfolder whose `project` names another path is never opened (`state.foreign_project`);\n- open: WAL, `busy_timeout`, `PRAGMA quick_check`, `user_version` as the schema version of all registered tables;\n- reset: a file that won't open, fails `quick_check`, or has another `user_version` is deleted with `-wal` and `-shm`, and `state.database_reset` (info) names the reason;\n- unavailable: a locked or read-only database yields `StateUnavailable` with its reason and `state.unavailable` (info), never an exception;\n- the table registry: an owner registers a `TableSchema` and learns whether the database is available; this spec registers `objects_index`, `object_uses` and `leases`; no audit table (FR-043).\n\nTests (unit, `tests/storage/test_state.py`, real SQLite): torn file and unknown `user_version` reset with info and no exception; two projects under one state directory get two hex subfolders with `project` files and no `state.sqlite` inside either project; a foreign subfolder is not opened. FR-039 to FR-043, SC-006 (database half). quickstart.md scenario 7.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`test_state.py` passes: a torn file and a file with an unknown `user_version` are replaced and report `state.database_reset` as info with no exception and no exit 2; the file is in WAL mode; with a state directory for two projects it holds two 32-hex subfolders each with a `project` file and neither project holds `state.sqlite`; a subfolder whose `project` names another path is left unread with `state.foreign_project`; a registered table is created and listed; a locked database yields `StateUnavailable`; no table named like `audit` exists.",
+      "parent_id": "bhn-mol-9jv",
+      "spec_id": "003-project-storage",
+      "labels": [
+        "spec-003",
+        "b3",
+        "early-deliverable"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "execution_reasoning_effort": "high"
+      }
+    },
+    {
+      "key": "T009",
+      "type": "task",
+      "priority": 3,
+      "title": "Swap: the jobs table registered by spec 004's journal",
+      "description": "B3 swap (plan.md, B3, \"Swap: spec 004 registers `jobs` when its journal lands\"; FR-043). T008 registers `objects_index`, `object_uses` and `leases`, and its test marks the missing `jobs` table with `STUB(<this bead's id>)`. When spec 004's B2 journal registers `jobs` through T008's registry, remove the marker and assert the four Phase 2 tables.\n\nProducer: spec 004 B2, the journal on spec 003's database (004 FR-010), in epic bhn-xh0h. Related, not blocked on it. When spec 004's tasks step files the journal task, add `bd dep add <this> <that task>`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "On a fresh database `test_state.py` finds `jobs`, `objects_index`, `object_uses` and `leases` and no audit table; `jobs` is created through the registry by spec 004's module, not by `storage/state.py`; `git grep 'STUB(<this bead id>)'` returns nothing.",
+      "parent_id": "bhn-mol-9jv",
+      "spec_id": "003-project-storage",
+      "labels": [
+        "spec-003",
+        "b3",
+        "stub"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "external_dependency": "spec 004 (bhn-xh0h) B2: the job journal registers `jobs` on spec 003's database (004 FR-010)"
+      }
+    },
+    {
+      "key": "T010",
+      "type": "task",
+      "priority": 2,
+      "title": "User state and cache directories: one helper for the platform defaults",
+      "description": "B3 (ledger 003-M11 and 010-M5; plan.md M11). One helper names the user state folder and the user cache folder: the edge passes `BENCHHAND_STATE_DIR` when set, otherwise the platform default (`platformdirs.user_state_path(\"benchhand\")`, as spec 011's audit step bhn-mjd7 uses it, and the matching cache path for spec 010's provider environments). The state folder holds the per-project hex subfolders of T008 and spec 011's `logs/audit/`, which can't clash because the subfolders are hex. Spec 011's no-project audit and spec 010 read the folders from this helper.\n\nTests (unit): with the variable set both folders come from it; unset, they are the platform defaults; only the edge reads the environment.\n\nneeds-analyze: ledger 003-M11 and 010-M5 leave the helper's owner between 003, 009 and 011. This task follows the ledger's assignment to 003; analyze confirms it or moves it.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "A unit test shows the state and cache folders follow the value passed from the edge, and fall back to the platformdirs defaults when none is passed; `git grep BENCHHAND_STATE_DIR packages/benchhand-core/src` finds no read of the environment in the core.",
+      "parent_id": "bhn-mol-9jv",
+      "spec_id": "003-project-storage",
+      "labels": [
+        "spec-003",
+        "b3",
+        "needs-analyze"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "external_dependency": "spec 011 (bhn-pbxi) B3, bhn-mjd7: no-project audit folder (011 FR-045); spec 010 (bhn-cy83): provider environments in the user cache folder (010 A-3, research R9); spec 009 (bhn-3muc) owns the user directories (plan M11)"
+      },
+      "notes": "needs-analyze: ledger 003-M11 and 010-M5 leave the helper's owner between 003, 009 and 011. This task follows the ledger's assignment to 003; analyze confirms it or moves it."
+    },
+    {
+      "key": "T011",
+      "type": "task",
+      "priority": 2,
+      "title": "Storage privacy: private permissions, home paths shown with ~, escaped findings",
+      "description": "B3, cross-cutting (plan-review S5; constitution X). The state folder, its `project` file and the database are created mode 0700 and 0600; `.benchhand/logs/` is 0700. A storage finding that names a host path shows it relative to the project, or with `~` for the home folder, never an absolute `/Users/` path. Control characters in a path or label are escaped in every finding. No storage finding or manifest carries a credential-bearing value (a remote URL with a token). The audit rules stay spec 011's.\n\nTests (unit): the modes on a fresh state folder; a finding for a state subfolder outside the project shows `~`; a file name with a newline is escaped in `version.file_unlisted`.\n\nneeds-analyze: S5's fix adds requirements (permissions, redaction, escaping) the spec doesn't state; analyze adds them to FR-042 and FR-044 or drops this task.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "Unit tests show 0700 folders and 0600 files for the state folder, `project` file and `logs/`; no storage finding message contains the absolute home path; a path with a control character appears escaped; manifests hold project-relative paths only.",
+      "parent_id": "bhn-mol-9jv",
+      "spec_id": "003-project-storage",
+      "labels": [
+        "spec-003",
+        "b3",
+        "needs-analyze"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      },
+      "notes": "needs-analyze: S5's fix adds requirements (permissions, redaction, escaping) the spec doesn't state; analyze adds them to FR-042 and FR-044 or drops this task."
+    },
+    {
+      "key": "T012",
+      "type": "task",
+      "priority": 2,
+      "title": "Leases: acquire, heartbeat, takeover and release in the leases table",
+      "description": "B4 (research R12; data-model.md, `leases` table and `Lease`). Add `storage/leases.py`: subjects `build:<job-id>`, `seal:<label>`, `migrate:record`; acquire in `BEGIN IMMEDIATE`; a live holder refuses with `lease.held` naming pid, host and start time and a next action (FR-046); a holder is live when its process runs with that identity (`benchhand_core.jobs.identity`) and its heartbeat is recent, and a holder on another host is judged by heartbeat only; a stale row is taken over with `lease.taken_over` (FR-047); a daemon thread renews every 5 s and 30 s is stale; release deletes the row; with `StateUnavailable` the work runs without a lease and reports `lease.unavailable` (FR-048).\n\nEach acquisition carries a token: renew and release succeed only for the row that token took, so a holder whose lease was taken over can neither renew nor clear the replacement, and learns on its next renew that it must stop (plan-review S8). Correctness never rests on the lease (FR-048).\n\nTests (unit, `tests/storage/test_leases.py`, real processes): oracle `reference/skills/cad-flow/tests/test_process_lifecycle.py:333`; a killed holder's lease is taken over; a stale holder's renew and release leave the new row intact. quickstart.md scenario 8.\n\nneeds-analyze: the acquisition token and the stale holder's stop rule follow plan-review S8's proposed fix; analyze adds them to FR-045 to FR-047.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`test_leases.py` passes: a second request against a live holder is refused with `lease.held` naming pid, host and start time; a killed holder's lease is taken over with `lease.taken_over`; after a takeover the old holder's renew fails and its release leaves the new holder's row unchanged; with the database unavailable the work proceeds and reports `lease.unavailable`; the ported `test_process_lifecycle.py:333` case passes.",
+      "parent_id": "bhn-mol-9jv",
+      "spec_id": "003-project-storage",
+      "labels": [
+        "spec-003",
+        "b4",
+        "needs-analyze"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      },
+      "notes": "needs-analyze: the acquisition token and the stale holder's stop rule follow plan-review S8's proposed fix; analyze adds them to FR-045 to FR-047."
+    },
+    {
+      "key": "T013",
+      "type": "task",
+      "priority": 2,
+      "title": "Migrate: the migrate:record lease replaces the owner file",
+      "description": "B4 (FR-045, FR-049; research R12). Replace migrate's owner file (moved by T007) with the lease `migrate:record`, held by every apply, resume and undo. The recovery lock stays a file at `.benchhand/migrate-backups/recovery.lock`.\n\nTests: the migrate recovery tests; a second migrate while one holds the lease is refused with `lease.held`. quickstart.md scenario 8, last bullet.\n\nneeds-analyze: owner 003-Q4 (migrate deprecated, nothing built) and review C8 (remove migrate work) against FR-049 (a lease replaces the migrate owner file). Analyze either keeps FR-049's migrate clause and this task, or drops both.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`benchhand record migrate --apply` takes `migrate:record`; no `.benchhand-migrate.owner` file is created anywhere; a concurrent second apply is refused with `lease.held`; the recovery lock is at `.benchhand/migrate-backups/recovery.lock`; the migrate recovery tests pass.",
+      "parent_id": "bhn-mol-9jv",
+      "spec_id": "003-project-storage",
+      "labels": [
+        "spec-003",
+        "b4",
+        "needs-analyze"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      },
+      "notes": "needs-analyze: owner 003-Q4 (migrate deprecated, nothing built) and review C8 (remove migrate work) against FR-049 (a lease replaces the migrate owner file). Analyze either keeps FR-049's migrate clause and this task, or drops both."
+    },
+    {
+      "key": "T014",
+      "type": "task",
+      "priority": 2,
+      "title": "Path safety: root-relative, no-follow file operations for every storage read and write",
+      "description": "B5 (plan-review S1; FR-010; CWE-22, CWE-59, CWE-367). One module that every storage service uses to open, create, link, rename and remove: paths are relative to an allowed root (`design/`, `.benchhand/sealed/`, `.benchhand/staging/`, `.benchhand/objects/`, the legacy `hw/`), with no absolute part, no `..` and no empty segment; each step is opened with `O_NOFOLLOW` relative to its parent's directory descriptor; only regular files and directories are accepted. A manifest key that breaks the rule is a finding, not a path.\n\nTests (unit, real folders): a symlink swapped in for a bundle member, a snapshot file or a staging folder between check and use is refused; a manifest key `../x` or `/etc/x` is refused; a FIFO in `design/` is refused.\n\nneeds-analyze: S1's fix extends FR-010's symlink rule to every member path, snapshot read and write; analyze adds it to FR-010 and FR-017.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "Unit tests show a symlink at any path segment, a `..` or absolute manifest key, and a non-regular file are each refused with a named finding; a symlink swapped in after a check is not followed; the bundle, snapshot, staging, collection and legacy read services call this module (checked by an import test).",
+      "parent_id": "bhn-mol-9jv",
+      "spec_id": "003-project-storage",
+      "labels": [
+        "spec-003",
+        "b5",
+        "needs-analyze"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "execution_reasoning_effort": "high"
+      },
+      "notes": "needs-analyze: S1's fix extends FR-010's symlink rule to every member path, snapshot read and write; analyze adds it to FR-010 and FR-017."
+    },
+    {
+      "key": "T015",
+      "type": "task",
+      "priority": 2,
+      "title": "Hashing and the fixed junk rule set (storage/hashing.py)",
+      "description": "B5 (research R3; FR-009, FR-017, FR-018; ledger 003-M13). Add `storage/hashing.py`: streamed sha256 of files and trees through `hashlib.file_digest`, skipping junk by the fixed rule set in `record/ignore.py` (no git, no global excludes). Remove the TODO in `record/ignore.py`. Change `docs/design-plan.md`'s Phase 2 bullet and the `version-snapshots` purpose in `docs/architecture/capabilities.yaml` from \"the project ignore rules\" to the fixed rule set, and regenerate `docs/architecture/capabilities.md`.\n\nTests (unit, `tests/storage/test_bundles.py`): oracle `reference/skills/cad-model/tests/test_store.py:277` (junk is never a build input) and `reference/skills/cad-record/tests/test_layout.py:544` (junk and strays); a tree hash is the same in and outside git, with a global excludes file set. SC-004.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "Unit tests pass: for every junk pattern a planted file changes no tree hash (SC-004); the same tree hashes the same inside a git repo with a global excludes file and outside git; no size, mtime or inode short cut exists; `record/ignore.py` has no TODO; `just capabilities` passes and both docs name the fixed rule set.",
+      "parent_id": "bhn-mol-9jv",
+      "spec_id": "003-project-storage",
+      "labels": [
+        "spec-003",
+        "b5"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      }
+    },
+    {
+      "key": "T016",
+      "type": "task",
+      "priority": 2,
+      "title": "Object store: put, link_into with copy fallback, has and verify (storage/objects.py)",
+      "description": "B5 (research R4, R14; data-model.md, In-process entities, `ObjectStore`; owner 003-Q3, a core service behind the protocol). Add `storage/objects.py`: the `ObjectStore` protocol and the filesystem store at `.benchhand/objects/sha256/<sha256>`, mode 0444. `put` writes a temp file, syncs and hashes it, then `os.link`s it to its name; an existing name is rehashed, a match is a hit and a mismatch is refused with `objects.changed` naming every bundle that names it. `link_into` hard-links, and on `EXDEV`, `EPERM`, `EMLINK` or `ENOTSUP` copies and hashes the copy. An object is complete and matches its name before any manifest names it.\n\nTests (unit, `tests/storage/test_objects.py`): oracles `reference/skills/cad-model/tests/test_store.py:55`, `:68`, `:81`, `:104`, `:136` and `reference/skills/cad-record/tests/test_store.py:103`, `:185`, `:949`, `:977`, `:984`; a forced link failure copies and verifies the same. FR-032 to FR-034, FR-036, SC-005.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`test_objects.py` passes, with the ten ported oracle cases; three puts of the same bytes give one object (SC-005); an object file is mode 0444; a link failure (`EXDEV` injected) copies and the copy's sha256 equals the name; a planted mismatching object is refused with `objects.changed`; the store lives under the project.",
+      "parent_id": "bhn-mol-9jv",
+      "spec_id": "003-project-storage",
+      "labels": [
+        "spec-003",
+        "b5"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      }
+    },
+    {
+      "key": "T017",
+      "type": "task",
+      "priority": 2,
+      "title": "Bundles: assemble, publish by rename, never over an existing target (storage/bundles.py)",
+      "description": "B5 (research R2; FR-007, FR-008, FR-048). Add `storage/bundles.py`: assemble a bundle in a folder under `.benchhand/staging/` on the same file system, sync every file and the folder, write `manifest.json` last (`BundleManifest.path`, `BundleManifest.kind`, `BundleManifest.files`, `BundleManifest.binaries` as data-model.md, Bundle manifest), then publish by one rename and sync the parent.\n\nAn existing target is refused race-safely even when it is empty or invalid (plan-review S9): the publish uses `renameat2(RENAME_NOREPLACE)` on Linux and `renamex_np(RENAME_EXCL)` on macOS, or claims the target with an exclusive `mkdir` of a sibling marker, so POSIX's replace-an-empty-directory case can't overwrite. The losing writer gets `version.label_taken` or \"bundle exists\", and recovery of a leftover empty target is documented.\n\nTests (unit, `tests/storage/test_bundles.py`): oracles `reference/skills/cad-record/tests/test_layout.py:281`, `:444`, `:466`, `:519`; an empty pre-existing target is not replaced; a kill before the rename leaves no target.\n\nneeds-analyze: research R2 rests on POSIX refusing a non-empty target; S9's fix (no-replace rename or an exclusive claim) changes R2's decision and FR-008's wording.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`test_bundles.py` passes with the four ported oracle cases; a reader never sees a target without `manifest.json`; publishing onto an existing non-empty target and onto an existing empty directory are both refused and leave the target unchanged; a process killed before the rename leaves no published bundle.",
+      "parent_id": "bhn-mol-9jv",
+      "spec_id": "003-project-storage",
+      "labels": [
+        "spec-003",
+        "b5",
+        "needs-analyze"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "execution_reasoning_effort": "high"
+      },
+      "notes": "needs-analyze: research R2 rests on POSIX refusing a non-empty target; S9's fix (no-replace rename or an exclusive claim) changes R2's decision and FR-008's wording."
+    },
+    {
+      "key": "T018",
+      "type": "task",
+      "priority": 2,
+      "title": "Verification: changed, missing, unlisted, symlink and bytes-absent findings",
+      "description": "B5 (FR-009 to FR-011, FR-018, FR-020; data-model.md, Finding codes; `BundleManifest.binaries`, `storage.sealed_binaries`). Verify a bundle against its manifest by hashing bytes: `version.file_changed`, `version.file_missing`, `version.file_unlisted` (junk excepted), `version.symlink`. A listed binary whose bytes the storage choice keeps out is `version.bytes_absent` (info, not assessed, never pass), and the bundle's text still verifies.\n\nLFS pointers (plan-review S6): under `lfs`, a binary is absent only when its file is a valid LFS pointer whose `oid sha256:` equals the manifest's sha256; a malformed pointer, or one with another oid, is `version.file_changed`. An object whose bytes changed in place is reported with every bundle that names it.\n\nTests (unit, `tests/storage/test_bundles.py`): oracle `reference/skills/cad-record/tests/test_layout.py:339`; junk planted in a sealed folder doesn't stale it (SC-004); a changed byte names the file; a mismatched LFS pointer is an integrity finding; a version still verifies after the record and the rules change (FR-020).\n\nneeds-analyze: the pointer-oid rule follows plan-review S6 and changes research R10's \"starts with the version line\" recognition; analyze updates FR-011 and R10.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "Tests pass: a changed sealed byte gives `version.file_changed` naming the file; a missing file `version.file_missing`; a stray non-junk file `version.file_unlisted`; a `.DS_Store` planted after sealing gives nothing; an absent binary under `ignored` is `version.bytes_absent` info and never pass; a valid matching LFS pointer is absent, a pointer with another oid is `version.file_changed`; a version verifies after the record and the rule lists change.",
+      "parent_id": "bhn-mol-9jv",
+      "spec_id": "003-project-storage",
+      "labels": [
+        "spec-003",
+        "b5",
+        "needs-analyze"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      },
+      "notes": "needs-analyze: the pointer-oid rule follows plan-review S6 and changes research R10's \"starts with the version line\" recognition; analyze updates FR-011 and R10."
+    },
+    {
+      "key": "T019",
+      "type": "task",
+      "priority": 2,
+      "title": "Garbage collection from the manifests, with the link-count guard",
+      "description": "B5 (research R4; FR-035, SC-010; data-model.md, `objects_index` and `object_uses`). Collection's roots are the sha256 values named by every sealed manifest under `sealed/**`, every staged `build.json` and staged result manifest under `staging/`, and the borrowed-part roots (an empty set until T020). An object no root names and whose link count is 1 may go. A manifest that can't be read stops collection with `objects.manifest_unreadable` and removes nothing. `objects_index` and `object_uses` are refreshed, and never trusted alone. Spec 004 B4's `staging_state()` judges a staging folder once it lands (004 plan M6).\n\nAn object is protected from `put` until a durable manifest names it (plan-review S3): `put` and `link_into` hold a pin under `.benchhand/objects/` (a hard link or pin file named by the operation) that collection honours, so a copy-fallback writer whose bytes have link count 1 and a collector that scanned before the writer's manifest never race; this works without SQLite.\n\nTests (unit, `tests/storage/test_collect.py`): with `objects_index` deleted nothing a manifest names goes; an unnamed, unlinked object goes; an unreadable manifest removes nothing; a collector-versus-publisher race in two processes loses no object. quickstart.md scenario 6.\n\nneeds-analyze: the pin from `put` to durable publication follows plan-review S3; analyze adds it to FR-034 and FR-035 and research R4.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`test_collect.py` passes: with the object index deleted collection removes 0 objects a sealed manifest names (SC-010); an unnamed object with link count 1 is removed; an unreadable manifest gives `objects.manifest_unreadable` and removes nothing; a leftover staging folder doesn't block collection; in a two-process race between a copy-fallback publisher and the collector, every object the published bundle names exists afterwards.",
+      "parent_id": "bhn-mol-9jv",
+      "spec_id": "003-project-storage",
+      "labels": [
+        "spec-003",
+        "b5",
+        "needs-analyze"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "execution_reasoning_effort": "high",
+        "external_dependency": "spec 004 (bhn-xh0h) B4: `staging_state()` for judging a staging folder (004 FR-033 to FR-038, plan M6). Not a wait: the manifests and the link-count guard suffice until it lands."
+      },
+      "notes": "needs-analyze: the pin from `put` to durable publication follows plan-review S3; analyze adds it to FR-034 and FR-035 and research R4."
+    },
+    {
+      "key": "T020",
+      "type": "task",
+      "priority": 3,
+      "title": "Swap: borrowed-part roots for garbage collection from part sourcing",
+      "description": "B5 swap (FR-038; plan.md, B5). T019 collects with an empty set of borrowed-part roots, marked `STUB(<this bead's id>)`. When Phase 4 part sourcing stores a borrowed library part's sealed files with their provenance, the roots become the objects named by every part the record borrows.\n\nProducer: spec 33, part sourcing with shared parts (epic bhn-agwd, Phase 4, FR-038's source IR-228). Related, not blocked on it. When spec 33's tasks step files the borrowing task, add `bd dep add <this> <that task>`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "A collection test keeps every object of a part the record borrows and removes it once no record names the part; `git grep 'STUB(<this bead id>)'` returns nothing.",
+      "parent_id": "bhn-mol-9jv",
+      "spec_id": "003-project-storage",
+      "labels": [
+        "spec-003",
+        "b5",
+        "stub"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "4",
+        "external_dependency": "spec 33 (bhn-agwd), part sourcing, Phase 4: borrowed library parts in the object store (003 FR-038)"
+      }
+    },
+    {
+      "key": "T021",
+      "type": "task",
+      "priority": 2,
+      "title": "Resource bounds: scan and parse budgets, disk-full and cancellation refusals",
+      "description": "B5 and B6, cross-cutting (plan-review S4; CWE-400, CWE-703). Set budgets on manifest size, entry count and tree depth for every manifest parse and tree walk; a breach is a named finding, never an unbounded read. A write that hits `ENOSPC` or a cancellation leaves the target unpublished, keeps every live or cited artifact, and returns a named refusal. Retained staging is reported by size in the seal's result.\n\nTests (unit): an over-budget manifest is refused; an injected `ENOSPC` during publish leaves sealed/ and the object store unchanged and no object a manifest names is deleted.\n\nneeds-analyze: S4's fix adds budgets and disk-full behaviour the spec doesn't state; analyze adds an FR or drops this task.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "Unit tests show an over-budget manifest gives a named finding without reading past the budget; an injected `ENOSPC` while publishing a bundle or putting an object leaves `sealed/` unchanged and removes no cited object; the budgets are documented in `docs/contract/storage.md`.",
+      "parent_id": "bhn-mol-9jv",
+      "spec_id": "003-project-storage",
+      "labels": [
+        "spec-003",
+        "b5",
+        "b6",
+        "needs-analyze"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      },
+      "notes": "needs-analyze: S4's fix adds budgets and disk-full behaviour the spec doesn't state; analyze adds an FR or drops this task."
+    },
+    {
+      "key": "T022",
+      "type": "task",
+      "priority": 2,
+      "title": "Staged-result writer: check results beside their build, bound by build digest",
+      "description": "B6 (research R5; FR-055; data-model.md, Bundle manifest: `BundleManifest.build_digest`, `BundleManifest.inputs`). The writer the check tools call: a result goes to `staging/<job-id>/results/<kind>/<S>/` of the build it ran against, published by T017's rename, with a bundle manifest holding the build digest and the sha256 of each other input read, naming artifacts by sha256, never a staging path. If the build's folder is gone, the write fails with a finding naming the build.\n\nA late writer (plan-review C4): a result that lands after a seal took its staged build is refused with that finding, so no result is published into a folder the seal is removing.\n\nTests (unit, `tests/storage/test_staging.py`): a result lands beside its build; a result for a removed build is refused; a result is `evidence.scratch_path` until carried (FR-012).\n\nneeds-analyze: what a late writer receives follows plan-review C4; analyze adds it to FR-055 or FR-058.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`test_staging.py` passes: a staged result is published under its build's `results/<kind>/<S>/` with `build_digest` and `inputs`; its manifest names no staging path; writing a result for a build whose folder is gone, or that a seal has taken, returns a finding naming the build; the evidence reader treats the staged result as scratch.",
+      "parent_id": "bhn-mol-9jv",
+      "spec_id": "003-project-storage",
+      "labels": [
+        "spec-003",
+        "b6",
+        "needs-analyze"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      },
+      "notes": "needs-analyze: what a late writer receives follows plan-review C4; analyze adds it to FR-055 or FR-058."
+    },
+    {
+      "key": "T023",
+      "type": "task",
+      "priority": 2,
+      "title": "Main line: read HEAD without git, and refuse a seal off the recorded branch",
+      "description": "B7 (research R8; FR-023; lead decision 003-Q2; data-model.md, `storage.main_line`). Add `storage/mainline.py`: find `.git` above the project; follow a `.git` file's `gitdir:` for a worktree; read `HEAD`; a symbolic ref names the branch. Compare it with `design/product.yaml` `storage.main_line`: another branch or a detached `HEAD` gives `version.not_main_line` naming the recorded branch; none recorded in git gives `version.main_line_unset` with next action `benchhand setup`; no `.git` is outside git and on the main line.\n\nBounded metadata reads (plan-review S7): read only `.git`, its `gitdir:` target's `HEAD` and `commondir`, each a regular file under a size limit; a malformed, oversized or unreadable `.git` is a named error that refuses the seal, never \"outside git\". No subprocess.\n\nTests (unit, `tests/storage/test_mainline.py`, real git in tests only): main line, other branch, detached, worktree, outside git, malformed `.git`.\n\nneeds-analyze: the fail-closed rule for a malformed repository follows plan-review S7; analyze adds it to FR-023 and research R8.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`test_mainline.py` passes: a seal on the recorded branch is allowed; on another branch and on a detached `HEAD` it gives `version.not_main_line` naming the recorded branch; in git with no recorded branch `version.main_line_unset`; a worktree resolves its branch; outside git is allowed; a malformed or unreadable `.git` refuses with its own finding; no subprocess is started (checked).",
+      "parent_id": "bhn-mol-9jv",
+      "spec_id": "003-project-storage",
+      "labels": [
+        "spec-003",
+        "b7",
+        "needs-analyze"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      },
+      "notes": "needs-analyze: the fail-closed rule for a malformed repository follows plan-review S7; analyze adds it to FR-023 and research R8."
+    },
+    {
+      "key": "T024",
+      "type": "task",
+      "priority": 2,
+      "title": "Labels: next label, label claims and the collision check (storage/labels.py)",
+      "description": "B7 (research R8, R9; FR-016, FR-024; owner answer 003-Q1; data-model.md, Label claim). Add `storage/labels.py`: the next label is one more than the highest among `sealed/versions/` folders and claims, and `hw/versions/` with `legacy_record`; never reused. After a version publishes, write `sealed/versions/<V>.<sha12>.claim.json` (`LabelClaim.version`, `LabelClaim.manifest_sha256`, `LabelClaim.build_digest`). Two claims for one label give `version.label_collision` naming both seals' manifest sha256, build digest and claim path. Per the owner, it is resolved when the user deletes the losing claim in git and `<V>/` verifies against the one left. The check is the function spec 007 B11 calls from validate.\n\nTests (unit, `tests/storage/test_labels.py`, real git): oracle `reference/skills/cad-record/tests/test_layout.py:211`; two clones each seal `v4`, merge, and the check names both; deleting one claim resolves it. SC-009.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`test_labels.py` passes: the next label after `v3` is `v4`, and a prototype `hw/versions/v5` makes it `v6` with `legacy_record`; after merging two clones that each sealed `v4`, the check returns `version.label_collision` naming both claims every time and no version is overwritten (SC-009); after one claim is deleted and `v4/` verifies against the other, the check is clean; the ported `test_layout.py:211` passes.",
+      "parent_id": "bhn-mol-9jv",
+      "spec_id": "003-project-storage",
+      "labels": [
+        "spec-003",
+        "b7"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "external_dependency": "spec 007 (bhn-otl0) B11: validate calls this collision check (007 FR-037, plan M7). Consumer, not a wait."
+      }
+    },
+    {
+      "key": "T025",
+      "type": "task",
+      "priority": 2,
+      "title": "Managed ignores: .benchhand/.gitignore and .gitattributes from the storage choice",
+      "description": "B8 (research R10; FR-026 to FR-031; data-model.md, `storage.sealed_binaries`). Add `storage/ignores.py`: render both managed files from the storage choice; compare bytes and rewrite atomically on a difference, reporting `ignores.restored`. `.gitignore` ignores `/*` under `.benchhand/`, un-ignores itself, `.gitattributes` and `sealed/`'s text, and under `lfs` and `git` the binary extensions of FR-032; `.benchhand/rules/` (lead 002-Q1), objects, staging, the database, `work/`, `logs/` and `migrate-backups/` stay ignored. `.gitattributes` marks `sealed/**` `linguist-generated -diff`, and under `lfs` routes the binaries to LFS. Nothing in `design/` or `releases/` is covered.\n\nClone fidelity (plan-review C2): every member of a version's `record/` snapshot is tracked whatever its extension (model source, a supplier STEP), and `sealed/**` is `-text` so checkout conversion can't change a hashed byte.\n\nTests (unit, `tests/storage/test_ignores.py`, real git): setup and ten seals leave a hand-written top-level `.gitignore` byte-identical; `git status --porcelain` offers only sealed text and the two managed files (SC-003); a hand-edited managed file is restored and reported; under `lfs` the routing is present; a clone with `core.autocrlf=true` verifies every version's text.\n\nneeds-analyze: tracking every record-snapshot member and `-text` on `sealed/**` follow plan-review C2 and widen FR-027's un-ignore list; analyze amends FR-027 and FR-029.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`test_ignores.py` passes: across setup and 10 seals the top-level `.gitignore` changes by 0 bytes and git offers 0 files under `.benchhand/` other than sealed text and the two managed files (SC-003); a hand-edited managed file is restored with `ignores.restored`; `.benchhand/rules/` is ignored; under `lfs` `.gitattributes` routes the binary extensions; a fresh clone, also with `core.autocrlf=true`, verifies every version's record snapshot including a model source file.",
+      "parent_id": "bhn-mol-9jv",
+      "spec_id": "003-project-storage",
+      "labels": [
+        "spec-003",
+        "b8",
+        "needs-analyze"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      },
+      "notes": "needs-analyze: tracking every record-snapshot member and `-text` on `sealed/**` follow plan-review C2 and widen FR-027's un-ignore list; analyze amends FR-027 and FR-029."
+    },
+    {
+      "key": "T026",
+      "type": "task",
+      "priority": 2,
+      "title": "Storage setup entry point: record the main line and restore the managed files",
+      "description": "B7 and B8 (plan-review C5; plan M9; spec 009 B5). A Phase 2 library entry point, `storage.setup(layout)`, that records the current branch as `storage.main_line` in `design/product.yaml` when none is recorded (once, never overwriting) and restores the two managed files, returning what it did. The Phase 2 gate run (T040) calls it; spec 009's `benchhand setup` calls it in Phase 3.\n\nTests (unit): a fresh git project gets its branch recorded and both managed files; a second call changes nothing; a project outside git records no branch.\n\nneeds-analyze: the plan names only the Phase 3 CLI for recording the main line; this Phase 2 entry point is plan-review C5's fix, and analyze adds it to plan B7.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "A unit test shows the first call records the current branch in `design/product.yaml` `storage.main_line` and writes both managed files, a second call changes no byte, and a project outside git gets no `main_line`; the edited `product.yaml` validates against `record/product` 1.1.0.",
+      "parent_id": "bhn-mol-9jv",
+      "spec_id": "003-project-storage",
+      "labels": [
+        "spec-003",
+        "b7",
+        "b8",
+        "needs-analyze"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "external_dependency": "spec 009 (bhn-3muc) B5: `benchhand setup` calls this entry point in Phase 3 (009 FR-039, plan M9). Consumer, not a wait."
+      },
+      "notes": "needs-analyze: the plan names only the Phase 3 CLI for recording the main line; this Phase 2 entry point is plan-review C5's fix, and analyze adds it to plan B7."
+    },
+    {
+      "key": "T027",
+      "type": "task",
+      "priority": 2,
+      "title": "Seal service: the version snapshot, publish, claim and lease (storage/seal.py)",
+      "description": "B7 (research R6; FR-015, FR-016, FR-019, FR-023, FR-024, FR-030; data-model.md, `SealOutcome`). Add `storage/seal.py`, one function per step: (1) tool rules: main line (T023), no collision (T024), a completed staged build, else `version.no_staged_build` with next action a build; (2) latest staged build by T029's order and the next label; (3) lease `seal:<label>`; (4) snapshot `design/` into `.benchhand/staging/.seal-<pid>-<identity>/` while hashing, refusing on a difference from `StagedBuildManifest.inputs` through bhn-dap's comparison; (5) lay down outputs, text copied and binaries linked; (7) hash the record again; (8) write `manifest.json` with `BundleManifest.build_digest` and a copy of `build.json`, publish `sealed/versions/<V>/`, write the claim; (10) restore the managed files; release the lease. Steps 6, 9 and 11 are T028 and T029. A leftover `.seal-*` folder whose process is gone is removed by the next seal. The stage check is the chain's (FR-053).\n\nCommit point (plan-review C1): the version is committed when the claim is written after the folder's rename; a folder without its claim is reported and completed (claim written) or left by the next seal, and readers use a version only once its claim exists. Each publish boundary documents its retry.\n\nRehash on publish (plan-review S2): every byte written into the version is hashed as it is written, and the manifest lists those hashes, not the staged ones.\n\nTests (unit, `tests/storage/test_seal.py`): oracles `reference/skills/cad-model/tests/test_cad_model.py:545`, `:2213` (without its \"no ledger\" part) and `:3504`; a record edit between build and seal refuses with `version.record_changed` and leaves staging unchanged; a `.DS_Store` in `design/` isn't sealed; a kill between rename and claim is recovered. quickstart.md scenario 3.\n\nneeds-analyze: the commit point (C1) and the publish-time rehash (S2) follow the plan-review's proposed fixes; analyze amends FR-008, FR-015 and research R6.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`test_seal.py` passes: a seal publishes `sealed/versions/v1/` with `record/`, `build/`, `build.json` and `manifest.json`, and `manifest.build_digest` equals the RFC 8785 sha256 of `build.json`; a record edit after the build refuses with `version.record_changed` naming the path and `design/`, and staging is byte-identical; no staged build gives `version.no_staged_build`; off the main line and with a collision it refuses; a kill after the rename and before the claim is detected and completed by the next seal; the ported oracle cases pass; `design/` gains 0 files.",
+      "parent_id": "bhn-mol-9jv",
+      "spec_id": "003-project-storage",
+      "labels": [
+        "spec-003",
+        "b7",
+        "needs-analyze"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "execution_reasoning_effort": "high"
+      },
+      "notes": "needs-analyze: the commit point (C1) and the publish-time rehash (S2) follow the plan-review's proposed fixes; analyze amends FR-008, FR-015 and research R6."
+    },
+    {
+      "key": "T028",
+      "type": "task",
+      "priority": 2,
+      "title": "Carry-forward: seal matching staged check results, list the rest with reasons",
+      "description": "B7 (research R7; FR-056, FR-057; data-model.md, `VersionSealPayload.carried`, `VersionSealPayload.not_carried`). Seal step 6: judge each staged result of every staged build: carried when its build digest is the sealed build's, its staged manifest verifies, and each recorded input matches the snapshot's bytes; otherwise listed with `other_build`, `changed_input` (with the changed inputs) or `manifest_unverified`. No check is rerun. Step 9: publish each carried result byte for byte as `sealed/<kind>/<V>/<S>/`, its manifest keeping `files`, `inputs` and `build_digest` and adding `path`, `kind`, `version` and `version_manifest_sha256` (the raw-bytes digest, C7).\n\nTrusted writers (plan-review S2): a staged result counts only if T022's writer published it (its manifest verifies and it sits in its build's `results/`); anything else is `manifest_unverified`, and the audit is never the trust source (FR-053).\n\nTests (unit, `tests/storage/test_seal.py`): two results of the latest build carried, one of an older build `other_build`; an edited input `changed_input`; a tampered result `manifest_unverified`; no check function is invoked during the seal. SC-011.\n\nneeds-analyze: the trusted-writer rule follows plan-review S2 and the raw-bytes digest C7; analyze amends FR-055 and FR-056.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "Tests pass: after N checks of the latest staged build all N are sealed byte for byte under `sealed/<kind>/<V>/<S>/`, 0 checks are rerun, and 0 results of another build are carried (SC-011); each not-carried result is listed with the right reason and, for `changed_input`, its paths; each carried manifest has `version_manifest_sha256` equal to the sha256 of the version's `manifest.json` bytes; a file dropped into `results/` by hand is `manifest_unverified`.",
+      "parent_id": "bhn-mol-9jv",
+      "spec_id": "003-project-storage",
+      "labels": [
+        "spec-003",
+        "b7",
+        "needs-analyze"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "external_dependency": "spec 007 (bhn-otl0) B10: how the ledger cites a carried check, staged results as scratch (007 FR-034 to FR-036, plan M7). Consumer, not a wait."
+      },
+      "notes": "needs-analyze: the trusted-writer rule follows plan-review S2 and the raw-bytes digest C7; analyze amends FR-055 and FR-056."
+    },
+    {
+      "key": "T029",
+      "type": "task",
+      "priority": 2,
+      "title": "Staged-build order and post-seal cleanup",
+      "description": "B7 (FR-058, SC-012; data-model.md, `StagedBuildManifest.completed_at`, State transitions, A staging folder). Staged builds are totally ordered by `(completed_at, job_id)` (plan-review C4). The seal takes the latest in that order when it takes its lease. Seal step 11: after the version publishes, remove the sealed staged build and every staged build before it in that order, with their results; keep later ones and every running job's folder; report the job ids in `staging_removed`; refresh `objects_index`. A refused or failed seal leaves staging unchanged, and every object the version cites stays.\n\nTests (unit, `tests/storage/test_staging.py`, `tests/storage/test_seal.py`): two builds with equal `completed_at` order by job id; after a seal, older and sealed builds are gone and a later one stays; a refused seal changes nothing in staging.\n\nneeds-analyze: the `(completed_at, job_id)` total order follows plan-review C4; analyze adds it to FR-058 and data-model.md.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "Tests pass: after a successful seal 0 staged builds at or before the sealed one remain and every later one remains (SC-012); builds with equal `completed_at` are ordered by job id, the same in selection and cleanup; a running job's folder is kept; a refused seal leaves staging byte-identical; every object the new version names is still in the store.",
+      "parent_id": "bhn-mol-9jv",
+      "spec_id": "003-project-storage",
+      "labels": [
+        "spec-003",
+        "b7",
+        "needs-analyze"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      },
+      "notes": "needs-analyze: the `(completed_at, job_id)` total order follows plan-review C4; analyze adds it to FR-058 and data-model.md."
+    },
+    {
+      "key": "T030",
+      "type": "task",
+      "priority": 2,
+      "title": "Baselines and the presence check: freeze and --since-version compare only sealed versions",
+      "description": "B7 (FR-021, FR-024, FR-037; data-model.md, `Baseline`). Add `storage/baseline.py`: a comparison with the freeze or `--since-version` reads only a sealed version; with no freeze it returns `version.no_freeze` (info) and no drift against the latest build. The frozen label is an argument until T031. The presence check returns `objects.absent` naming each cited artifact whose bytes are absent, and the freeze precondition also refuses an unresolved label collision, for spec 001's freeze (plan M1) and Phase 4 release.\n\nTests (unit): no freeze gives `version.no_freeze`; a freeze on a version with an absent binary gives `objects.absent` naming it; a collided label refuses the freeze precondition. quickstart.md scenarios 3 and 6.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "Unit tests pass: with no freeze the comparison returns `version.no_freeze` and no drift; `--since-version v2` compares with sealed `v2` only; the presence check on a version with an absent binary returns `objects.absent` naming it; the freeze precondition refuses a collided label with `version.label_collision`.",
+      "parent_id": "bhn-mol-9jv",
+      "spec_id": "003-project-storage",
+      "labels": [
+        "spec-003",
+        "b7"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "external_dependency": "spec 001 (bhn-k8ci) B9: the freeze refuses on this presence and collision check (001 FR-047, plan M1). Consumer, not a wait."
+      }
+    },
+    {
+      "key": "T031",
+      "type": "task",
+      "priority": 3,
+      "title": "Swap: the baseline's frozen label for spec 001's frozen-marker reader",
+      "description": "B7 swap (plan.md, B7; plan M1). T030's baseline takes the frozen label as an argument, marked `STUB(<this bead's id>)`. When spec 001's freeze lands, the baseline reads the frozen label through spec 001's reader of `flow.frozen` on the sealed version.\n\nProducer: spec 001 B9, the design freeze (001 FR-047 and FR-048), in epic bhn-k8ci. Related, not blocked on it. When spec 001's tasks step files the freeze task, add `bd dep add <this> <that task>`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "The baseline test reads the frozen label from a version frozen through spec 001's freeze; the argument is gone; `git grep 'STUB(<this bead id>)'` returns nothing.",
+      "parent_id": "bhn-mol-9jv",
+      "spec_id": "003-project-storage",
+      "labels": [
+        "spec-003",
+        "b7",
+        "stub"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "external_dependency": "spec 001 (bhn-k8ci) B9: the frozen-marker reader (001 FR-047, FR-048)"
+      }
+    },
+    {
+      "key": "T032",
+      "type": "task",
+      "priority": 2,
+      "title": "version.parts service: the parts of a sealed version (storage/parts.py)",
+      "description": "B7 (FR-050's `version.parts`, FR-051; data-model.md, `VersionPartsPayload.parts`, `parts[].outputs[]`; `BundleManifest.parts`, `version_part.rev`, `version_part.outputs`). Add `storage/parts.py`: read a sealed version, the latest when none is given, refusing while its label is collided; return each part's PN, `rev`, `source_sha256` and outputs with `present` false when the storage choice keeps the bytes out; filter by `pn`; return the files read with their sha256 for the chain's provenance step. Outputs come from `version_part.outputs` (T001); an output no part lists is assembly-wide; a prototype version without the field lists its parts with no outputs (plan-review C3).\n\nTests (unit): a version's parts and outputs; an absent binary is `present: false`; a legacy version lists parts without outputs; a collided latest label refuses.\n\nneeds-analyze: the output-to-part association follows plan-review C3; analyze amends data-model.md, `version.parts`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "Unit tests pass: the payload validates against `version/parts`; each part lists its outputs from `version_part.outputs` and assembly-wide outputs are listed apart; an absent binary is `present: false`; a prototype version lists its parts with no outputs; the latest-version read refuses on a collided label; the files read are returned with their sha256.",
+      "parent_id": "bhn-mol-9jv",
+      "spec_id": "003-project-storage",
+      "labels": [
+        "spec-003",
+        "b7",
+        "needs-analyze"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      },
+      "notes": "needs-analyze: the output-to-part association follows plan-review C3; analyze amends data-model.md, `version.parts`."
+    },
+    {
+      "key": "T033",
+      "type": "task",
+      "priority": 2,
+      "title": "Seal race test: two seals at once, 20 runs, with and without the database",
+      "description": "B7 (SC-008, FR-008, FR-048; edge cases \"Two seals race for the same next label\" and \"The database is deleted while a build holds a lease\"). Extend `tests/storage/processes.py` (added with bhn-98o's build runner) with a seal runner, and add the race tests in `tests/storage/test_seal.py -k race`: two seals started at once, 20 runs; then 20 runs with `state.sqlite` deleted first.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "In 20 runs of two simultaneous seals exactly one publishes each label and the other is refused with `lease.held` or `version.label_taken`; in 20 runs with the database deleted first exactly one publishes; 0 versions are overwritten or fail verification afterwards.",
+      "parent_id": "bhn-mol-9jv",
+      "spec_id": "003-project-storage",
+      "labels": [
+        "spec-003",
+        "b7"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      }
+    },
+    {
+      "key": "T034",
+      "type": "task",
+      "priority": 2,
+      "title": "Evidence: accept .benchhand/sealed/, treat the rest of .benchhand/ as scratch, project-relative digest keys",
+      "description": "B9 (FR-012, FR-013; plan M8). In `record/evidence/reader.py`, `paths.py`, `path_judge.py`, `digest.py` and `built.py`: accept a sealed bundle under `.benchhand/sealed/**`, verified through T018; a cited path anywhere else under `.benchhand/` is `evidence.scratch_path` and not credited; the acceptance digest keys are project-relative paths; prototype bundles under `hw/` and prototype digests with `hw/` keys still verify with `legacy_record`. This block owns the path rules only; spec 007's B4 and B10 rebase on it.\n\nTests (`tests/record/evidence/`): quickstart.md scenario 5; US4 scenarios 1 to 3.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/record/evidence` passes: a ledger entry citing `.benchhand/sealed/checks/v1/<S>/` is verified and credited; entries citing `.benchhand/staging/…`, `.benchhand/work/…` and `.benchhand/logs/…` give `evidence.scratch_path` and no credit; `lamp_arm_acceptance.412b5d9.json` verifies with `legacy_record` on; new digests have project-relative keys.",
+      "parent_id": "bhn-mol-9jv",
+      "spec_id": "003-project-storage",
+      "labels": [
+        "spec-003",
+        "b9"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "external_dependency": "spec 007 (bhn-otl0) B4 and B10 rebase on this block's path modules (plan M8). Consumer, not a wait."
+      }
+    },
+    {
+      "key": "T035",
+      "type": "task",
+      "priority": 2,
+      "title": "Descriptor const: VersionPartsTool, with x-tool and x-tool-payload",
+      "description": "B10 (FR-050; plan.md, Spec 011 conformance; data-model.md, `version.parts` descriptor). In `contracts/version/parts.tsp`, add `const VersionPartsTool: Tool.Descriptor.ToolDescriptor` with the values of data-model.md (access `read`, class `none`, mode `sync`, no key, phase 3, no flag, read-only annotations) and the `x-tool` and `x-tool-payload` extensions on `VersionPartsInput`.\n\nProducer: spec 011 B1, the descriptor contract bhn-py0d and the generator lift bhn-vwkl (011 FR-001 to FR-014). Related, not blocked on them.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`just contracts` lists `version.parts` in the generated `registry.json` with the data-model values; spec 011's descriptor checks and catalogue check pass for it; the published input schema no longer carries `x-tool`.",
+      "parent_id": "bhn-mol-9jv",
+      "spec_id": "003-project-storage",
+      "labels": [
+        "spec-003",
+        "b10"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "external_dependency": "spec 011 (bhn-pbxi) B1: bhn-py0d descriptor contract and bhn-vwkl x-tool lift (011 FR-001 to FR-014)"
+      }
+    },
+    {
+      "key": "T036",
+      "type": "task",
+      "priority": 2,
+      "title": "Descriptor const: VersionSealTool, with its typed idempotency key",
+      "description": "B10 (FR-050; plan.md M6; plan-review C6; data-model.md, `version.seal` descriptor, `VersionSealInput`). In `contracts/version/seal.tsp`, add `VersionSealInput.idempotency_key?` typed by spec 004's `IdempotencyKey` scalar, and `const VersionSealTool: Tool.Descriptor.ToolDescriptor` with the data-model values (access `write`, class `seal`, mode `sync-or-job`, key `idempotency_key`, phase 3, no flag, all four hints false), with the `x-tool` extensions. The descriptor lands once, complete with its key, never before it (C6).\n\nProducers: spec 011 B1 (bhn-py0d, bhn-vwkl) and spec 004 B1's `IdempotencyKey` scalar (004 FR-026, epic bhn-xh0h). Related, not blocked on them. When spec 004's tasks step files the scalar task, add `bd dep add <this> <that task>`.\n\nneeds-analyze: plan B10 lands the const before the key and swaps later; plan-review C6 lands them together. Analyze amends plan B10.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`registry.json` lists `version.seal` with access `write`, class `seal`, mode `sync-or-job` and key field `idempotency_key`; `VersionSealInput.idempotency_key` references `Jobs.Job.IdempotencyKey` with no copied pattern; spec 011's descriptor checks and catalogue check pass; `version/seal` moves to 0.2.0 in `docs/contract/versioning.md`.",
+      "parent_id": "bhn-mol-9jv",
+      "spec_id": "003-project-storage",
+      "labels": [
+        "spec-003",
+        "b10",
+        "needs-analyze"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "external_dependency": "spec 011 (bhn-pbxi) B1: bhn-py0d, bhn-vwkl (011 FR-001 to FR-014); spec 004 (bhn-xh0h) B1: `IdempotencyKey` scalar (004 FR-026, plan M6)"
+      },
+      "notes": "needs-analyze: plan B10 lands the const before the key and swaps later; plan-review C6 lands them together. Analyze amends plan B10."
+    },
+    {
+      "key": "T037",
+      "type": "task",
+      "priority": 3,
+      "title": "Tool bodies: version.parts and version.seal over the services (Phase 3)",
+      "description": "B10, phase 3 (FR-050 to FR-053; plan-review C6). The two tool bodies map `SealOutcome` and the parts service's result to the payloads, report every input file read with its sha256 to the chain (FR-051), and give every refusal as the envelope with a reason and next action (FR-052). `version.seal` decides before any work whether to answer in the call or start its own job, by spec 011's threshold for `sync-or-job`, and starts that job from its own body under its own descriptor, never through `jobs.start` (004 FR-048), with spec 004's replay and conflict rules for the key. Spec 24 registers both.\n\nProducers: spec 011 B2 runtime registry bhn-hrzx; spec 004 B3 and B5 (keys, seal-kind refusal, epic bhn-xh0h); spec 24 registration (epic bhn-3ca0). Related, not blocked on them.\n\nneeds-analyze: the pre-work sync-or-job choice follows plan-review C6; analyze adds it to FR-050.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "An API test calls both tools through spec 011's chain: `version.parts` returns a payload that validates against its output schema and reports its inputs; `version.seal` seals in the call below the threshold and as a job above it, replays the same key to the same result and refuses a conflicting reuse; every refusal is an envelope with a next action; no storage code raises to the tool.",
+      "parent_id": "bhn-mol-9jv",
+      "spec_id": "003-project-storage",
+      "labels": [
+        "spec-003",
+        "b10",
+        "needs-analyze"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "3",
+        "external_dependency": "spec 011 (bhn-pbxi) B2: bhn-hrzx runtime registry; spec 004 (bhn-xh0h) B3, B5: keys and own-job start (004 FR-026, FR-048); spec 24 (bhn-3ca0): MCP registration"
+      },
+      "notes": "needs-analyze: the pre-work sync-or-job choice follows plan-review C6; analyze adds it to FR-050."
+    },
+    {
+      "key": "T038",
+      "type": "task",
+      "priority": 2,
+      "title": "Doc: docs/contract/storage.md, the layout, staging, the seal and the managed files",
+      "description": "Docs (plan.md, Project Structure; ledger 004-M6, 003-M11, 005-M4). Write `docs/contract/storage.md` for maintainers: the three zones and every `.benchhand/` path, with `logs/audit/`, `logs/jobs/` and `rules/`; the staging location `.benchhand/staging/<job-id>/` and its complete mark `build.json`, in the one place spec 004 cites; the build digest and the raw-bytes version manifest digest; the seal's steps and commit point; label claims and their resolution; the managed files per storage choice; the state folder layout, which also holds spec 011's `logs/audit/`; the budgets of T021. SPDX header as `docs/design/shared-parts.md`.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`docs/contract/storage.md` exists with an SPDX header, names `.benchhand/staging/<job-id>/` and `build.json` as the staging rule, defines both digests, and lists every `.benchhand/` path of `ProjectLayout`; `slopvac lint` exits 0 on it; `mise x -- typos` and `mise x -- reuse lint` pass.",
+      "parent_id": "bhn-mol-9jv",
+      "spec_id": "003-project-storage",
+      "labels": [
+        "spec-003",
+        "docs"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      }
+    },
+    {
+      "key": "T039",
+      "type": "task",
+      "priority": 2,
+      "title": "API test: stage, check, seal, change, verify, clone, collect and delete the database",
+      "description": "Acceptance (quickstart.md scenario 10; plan.md, Testing). Add `packages/benchhand-core/tests/api/test_version_lifecycle.py`: on a copy of `reference/examples/lamp-arm/`, stage a build with the staged-build writer, write two staged results, seal, change the record, verify, clone, verify the clone, collect, and delete `state.sqlite` at each step and rerun the next. It reports the seal and verify timings for the phase doc.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`test_version_lifecycle.py` passes: after 3 builds, 3 check runs and 1 seal `design/` gains 0 files (SC-001); the clone verifies every version's text and reports each absent binary as not assessed, 0 as pass (SC-002); deleting the database at any step loses 0 versions, decisions or logs and the next call succeeds (SC-006); the successor change validates under the current rules (FR-020); the seal and verify timings are printed.",
+      "parent_id": "bhn-mol-9jv",
+      "spec_id": "003-project-storage",
+      "labels": [
+        "spec-003",
+        "acceptance"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      }
+    },
+    {
+      "key": "T040",
+      "type": "task",
+      "priority": 2,
+      "title": "Spec 003 review-gate run against a copy of a real record",
+      "description": "Integration across B1 to B10's Phase 2 parts (AGENTS.md, review gate; quickstart.md scenario 11). Copy a real project record into a temporary git repository as `design/`, run T026's storage setup, write a staged build with the staged-build writer (Phase 2 has no kernel), seal, verify, edit a record file, verify again, clone, verify the clone, and run `git status` in both. Run `just check`.\n\nWrite `docs/phases/phase-2-project-storage.md` (named after `phase-2-assembly-kinds.md`) with the commands, exit codes, measured timings against the plan's estimates, and the open `stub` and `needs-analyze` beads, never the record's content (constitution X). State that the build was written by the writer, not a kernel. Then stop for the owner's review.\n\nDelivery: an accepted result at the owner's review gate.",
+      "acceptance_criteria": "`docs/phases/phase-2-project-storage.md` lists the commands run, their exit codes, the seal, verify, open and lease timings, and the open stub beads, with no record content and no `/Users/` path; on the record copy the seal publishes, the version verifies before and after a record edit, the clone verifies its text with absent binaries not assessed, and `git status` offers only sealed text and the managed files; `just check` exits 0.",
+      "parent_id": "bhn-mol-9jv",
+      "spec_id": "003-project-storage",
+      "labels": [
+        "spec-003",
+        "review-gate"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from_key": "T002",
+      "to_id": "bhn-h1c3",
+      "type": "related"
+    },
+    {
+      "from_key": "T004",
+      "to_key": "T001",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T005",
+      "to_key": "T001",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T006",
+      "to_key": "T005",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T006",
+      "to_id": "bhn-aef",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T007",
+      "to_key": "T005",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T007",
+      "to_id": "bhn-aef",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T007",
+      "to_id": "bhn-m2vc",
+      "type": "related"
+    },
+    {
+      "from_key": "T008",
+      "to_key": "T005",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T009",
+      "to_key": "T008",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T009",
+      "to_id": "bhn-xh0h",
+      "type": "related"
+    },
+    {
+      "from_key": "T010",
+      "to_id": "bhn-mjd7",
+      "type": "related"
+    },
+    {
+      "from_key": "T010",
+      "to_id": "bhn-cy83",
+      "type": "related"
+    },
+    {
+      "from_key": "T010",
+      "to_id": "bhn-3muc",
+      "type": "related"
+    },
+    {
+      "from_key": "T011",
+      "to_key": "T008",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T012",
+      "to_key": "T008",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T013",
+      "to_key": "T012",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T013",
+      "to_key": "T007",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T014",
+      "to_key": "T005",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T015",
+      "to_key": "T014",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T016",
+      "to_key": "T015",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T017",
+      "to_key": "T016",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T017",
+      "to_key": "T001",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T018",
+      "to_key": "T017",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T018",
+      "to_key": "T002",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T019",
+      "to_key": "T016",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T019",
+      "to_key": "T008",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T019",
+      "to_key": "T001",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T019",
+      "to_id": "bhn-xh0h",
+      "type": "related"
+    },
+    {
+      "from_key": "T020",
+      "to_key": "T019",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T020",
+      "to_id": "bhn-agwd",
+      "type": "related"
+    },
+    {
+      "from_key": "T021",
+      "to_key": "T017",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T021",
+      "to_key": "T019",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T021",
+      "to_id": "bhn-l9w",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T022",
+      "to_id": "bhn-l9w",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T023",
+      "to_key": "T002",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T023",
+      "to_key": "T005",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T024",
+      "to_key": "T003",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T024",
+      "to_key": "T017",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T024",
+      "to_key": "T006",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T024",
+      "to_id": "bhn-otl0",
+      "type": "related"
+    },
+    {
+      "from_key": "T025",
+      "to_key": "T002",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T025",
+      "to_key": "T005",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T026",
+      "to_key": "T023",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T026",
+      "to_key": "T025",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T026",
+      "to_id": "bhn-3muc",
+      "type": "related"
+    },
+    {
+      "from_key": "T027",
+      "to_key": "T023",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T027",
+      "to_key": "T024",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T027",
+      "to_key": "T025",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T027",
+      "to_id": "bhn-dap",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T027",
+      "to_key": "T012",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T027",
+      "to_key": "T018",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T027",
+      "to_id": "bhn-aef",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T028",
+      "to_key": "T027",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T028",
+      "to_key": "T022",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T028",
+      "to_id": "bhn-otl0",
+      "type": "related"
+    },
+    {
+      "from_key": "T029",
+      "to_key": "T027",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T030",
+      "to_key": "T018",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T030",
+      "to_key": "T024",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T030",
+      "to_id": "bhn-k8ci",
+      "type": "related"
+    },
+    {
+      "from_key": "T031",
+      "to_key": "T030",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T031",
+      "to_id": "bhn-k8ci",
+      "type": "related"
+    },
+    {
+      "from_key": "T032",
+      "to_key": "T018",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T032",
+      "to_key": "T024",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T032",
+      "to_key": "T004",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T033",
+      "to_key": "T027",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T033",
+      "to_id": "bhn-98o",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T034",
+      "to_key": "T006",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T034",
+      "to_key": "T018",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T034",
+      "to_id": "bhn-otl0",
+      "type": "related"
+    },
+    {
+      "from_key": "T035",
+      "to_key": "T004",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T035",
+      "to_id": "bhn-py0d",
+      "type": "related"
+    },
+    {
+      "from_key": "T035",
+      "to_id": "bhn-vwkl",
+      "type": "related"
+    },
+    {
+      "from_key": "T036",
+      "to_key": "T004",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T036",
+      "to_id": "bhn-py0d",
+      "type": "related"
+    },
+    {
+      "from_key": "T036",
+      "to_id": "bhn-vwkl",
+      "type": "related"
+    },
+    {
+      "from_key": "T036",
+      "to_id": "bhn-xh0h",
+      "type": "related"
+    },
+    {
+      "from_key": "T037",
+      "to_key": "T035",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T037",
+      "to_key": "T036",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T037",
+      "to_key": "T027",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T037",
+      "to_key": "T028",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T037",
+      "to_key": "T029",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T037",
+      "to_key": "T032",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T037",
+      "to_id": "bhn-hrzx",
+      "type": "related"
+    },
+    {
+      "from_key": "T037",
+      "to_id": "bhn-xh0h",
+      "type": "related"
+    },
+    {
+      "from_key": "T037",
+      "to_id": "bhn-3ca0",
+      "type": "related"
+    },
+    {
+      "from_key": "T038",
+      "to_id": "bhn-l9w",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T038",
+      "to_key": "T027",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T038",
+      "to_key": "T025",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T038",
+      "to_key": "T008",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T038",
+      "to_key": "T019",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T039",
+      "to_key": "T027",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T039",
+      "to_key": "T028",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T039",
+      "to_key": "T029",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T039",
+      "to_key": "T019",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T039",
+      "to_key": "T025",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T039",
+      "to_key": "T008",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T039",
+      "to_key": "T030",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T039",
+      "to_key": "T034",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T039",
+      "to_key": "T018",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T039",
+      "to_id": "bhn-98o",
+      "type": "blocks"
+    },
+    {
+      "from_id": "bhn-aef",
+      "to_key": "T005",
+      "type": "blocks"
+    },
+    {
+      "from_id": "bhn-l9w",
+      "to_key": "T001",
+      "type": "blocks"
+    },
+    {
+      "from_id": "bhn-l9w",
+      "to_key": "T017",
+      "type": "blocks"
+    },
+    {
+      "from_id": "bhn-l9w",
+      "to_key": "T015",
+      "type": "blocks"
+    },
+    {
+      "from_id": "bhn-l9w",
+      "to_id": "bhn-9rut",
+      "type": "related"
+    },
+    {
+      "from_id": "bhn-l9w",
+      "to_id": "bhn-xh0h",
+      "type": "related"
+    },
+    {
+      "from_id": "bhn-dap",
+      "to_id": "bhn-l9w",
+      "type": "blocks"
+    },
+    {
+      "from_id": "bhn-98o",
+      "to_id": "bhn-l9w",
+      "type": "blocks"
+    },
+    {
+      "from_id": "bhn-98o",
+      "to_key": "T019",
+      "type": "blocks"
+    },
+    {
+      "from_id": "bhn-98o",
+      "to_id": "bhn-xh0h",
+      "type": "related"
+    },
+    {
+      "from_key": "T040",
+      "to_key": "T001",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T040",
+      "to_key": "T002",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T040",
+      "to_key": "T003",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T040",
+      "to_key": "T004",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T040",
+      "to_key": "T005",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T040",
+      "to_key": "T006",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T040",
+      "to_key": "T007",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T040",
+      "to_key": "T008",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T040",
+      "to_key": "T010",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T040",
+      "to_key": "T011",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T040",
+      "to_key": "T012",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T040",
+      "to_key": "T013",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T040",
+      "to_key": "T014",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T040",
+      "to_key": "T015",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T040",
+      "to_key": "T016",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T040",
+      "to_key": "T017",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T040",
+      "to_key": "T018",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T040",
+      "to_key": "T019",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T040",
+      "to_key": "T021",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T040",
+      "to_key": "T022",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T040",
+      "to_key": "T023",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T040",
+      "to_key": "T024",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T040",
+      "to_key": "T025",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T040",
+      "to_key": "T026",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T040",
+      "to_key": "T027",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T040",
+      "to_key": "T028",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T040",
+      "to_key": "T029",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T040",
+      "to_key": "T030",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T040",
+      "to_key": "T032",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T040",
+      "to_key": "T033",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T040",
+      "to_key": "T034",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T040",
+      "to_key": "T035",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T040",
+      "to_key": "T036",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T040",
+      "to_key": "T038",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T040",
+      "to_key": "T039",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T040",
+      "to_id": "bhn-aef",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T040",
+      "to_id": "bhn-l9w",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T040",
+      "to_id": "bhn-dap",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T040",
+      "to_id": "bhn-98o",
+      "type": "blocks"
+    }
+  ]
+}
