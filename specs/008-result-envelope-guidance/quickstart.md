@@ -143,7 +143,7 @@ Expected:
   - guidance that counts the errors left out;
   - the retrieve call, with its handle, in the next actions.
 - The retrieve calls return the rest in order, and the findings and payload joined by FR-039's rule, less the
-  `synthetic: true` findings, equal the whole's, also for a cut `refused` or `error` result. After a fallback,
+  `synthetic: true` and `after_cut: true` findings, equal the whole's, also for a cut `refused` or `error` result. After a fallback,
   the leading parts return the saved guidance, reason, next actions, artifacts and stamp. Metadata larger than
   one part is split across parts that set `metadata_continues`, and joins back to the saved whole.
 - Every cut result and every part validates against its payload contract, and stays under the bound.

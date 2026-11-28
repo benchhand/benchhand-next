@@ -277,7 +277,7 @@ Each entry says what this plan decides, why, and which alternatives it weighed. 
   - Its next actions list the retrieve call for the next part first, if there is one, then the whole result's
     next actions.
 - **Joining**: retrieval is exact for the saved items it shows. The findings shown, followed by each part's
-  findings, less every finding with `synthetic: true`, equal the whole result's findings. Each marked payload
+  findings, less every finding with `synthetic: true` or `after_cut: true`, equal the whole result's findings. Each marked payload
   list joins the same way, and each unmarked payload field is taken from the first envelope that holds it
   (SC-012). With a lossy part, the join equals the whole less the items the stand-ins name; MCP can't return
   those items, and the command line prints them. The whole result's outcome is `whole_status` and

@@ -100,6 +100,7 @@ GPT's re-check of `8524b8b3` was blocked. The lead's rulings (2026-11-28) and th
 | Owner questions 1 and 2 | Fixed. Each is now a cross-reference to 001-Q7 and 005-Q7, not a new question. |
 | Owner question 4 | Fixed. The claim that every refusal names the command line is corrected per code, and the re-run is conditional, as FR-040 requires. |
 | Names shared with 011 | Fixed. 008 defines `envelope.handle_not_saved`, `envelope.handle_expired` and the stand-in `envelope.part_unshowable`. The stand-in's `subject` names the item by an RFC 6901 JSON Pointer into the saved whole (`/findings/<index>`, `/payload/<pointer>/<index>`, `/payload/<field>`, `/next_actions/<index>`, `/artifacts/<index>`), and its message gives the item's size in RFC 8785 bytes (FR-049; lead). 011's amendment references these names. |
+| `after_cut`, 011 amendment `cc89a263` | Fixed. `Finding.after_cut` (B1): optional, only ever `true`, set by 011's chain on findings added after the cut, never on a saved finding. FR-039's join skips `synthetic` and `after_cut` findings. FR-036 and owner question 3 follow 011 FR-028, with outbound validation's error first. FR-053's `pending` row keeps the job follow-up call, as 011 FR-063 now does. Tests: `bhn-ivuq` and `bhn-pmpp`. |
 ## Checklists
 
 | File | Before | After |
@@ -161,8 +162,9 @@ the built-code runs.
 
 ## needs-011
 
-These meet spec 011's current FRs at `9fee8f37`. The lead reconciles them, and this pass leaves spec 011's files
-and beads to the lead. Each item names the 011 task that carries it and that task's phase.
+These were written against spec 011 at `9fee8f37`. The lead's amendment `cc89a263` applies items 2, 3, 4, 6 and 7
+in 011 FR-028, FR-029 and FR-063, and 008 now agrees with that text. Each item names the 011 task that carries
+it and that task's phase.
 
 1. **The cut's signature.** This spec writes `bound(envelope, context, budget)`, which saves the whole, issues the
    handle and reports when the result doesn't fit, so that the chain sends its fallback (011 FR-063). Task:
@@ -173,10 +175,10 @@ and beads to the lead. Each item names the 011 task that carries it and that tas
    prints the whole. 011 should accept those refusals as the handle's defined outcomes, and `bhn-ozek`'s seam
    test should assert them. Task: `bhn-ozek`, Phase 3.
 3. **Findings after the cut.** FR-036 orders and names the findings present at the cut, and later findings
-   don't change the part shown. The outbound audit, policy and validation steps add theirs later (011 FR-063's
-   reserve). 011 should place them, after the cut's findings or through `order_findings`, and keep them
-   distinguishable from saved findings for FR-039's join. Tasks: `bhn-lplr` (order, Phase 2) and `bhn-ozek`
-   (Phase 3). Whether guidance names them is owner question 3.
+   don't change the part shown. Applied in 011 FR-028 at `cc89a263`: the chain appends them after the part
+   shown in step order with `after_cut: true`, except outbound validation's error, which goes first. FR-039's
+   join leaves them out. Tasks: `bhn-lplr` (order, Phase 2) and `bhn-ozek` (Phase 3). Whether guidance names
+   them is owner question 3.
 4. **The stand-in finding.** FR-049 shows `envelope.part_unshowable` in place of an item too large for any part.
    The item stays in the saved result and the command line prints it, so it isn't dropped under 011 FR-029, and
    011's wording should allow it. Task: `bhn-ozek`, Phase 3.
@@ -198,9 +200,10 @@ Each changes what a user sees, so this pass doesn't decide it.
    it is answered.
 2. **Spec 005's question 7** (a valid warnings-only profile check gives `ok` with `pass`) is 005's question.
    FR-004 and `bhn-4vc` apply the lead's recommendation until the owner confirms it there.
-3. **Does a cut result's guidance name findings that spec 011 adds after the cut?** Recommended: no. The
-   guidance names the findings present at the cut, so the part shown and the saved result agree; the later
-   findings still appear in the envelope, after the others.
+3. **Does a cut result's guidance name findings with `after_cut: true`?** These are the findings that spec
+   011's chain adds after the cut (its FR-028). Recommended: no. The guidance names the findings present at
+   the cut, so the part shown and the saved result agree. The `after_cut` findings still appear in the
+   envelope after the part shown, except outbound validation's error, which goes first.
 4. **The recovery policy of a cut result.** A tool result reaches these limits:
    - a result over 16 MiB, or one whose save failed, gives a handle refused with `envelope.handle_not_saved`,
      whose reason says the command line prints the result whole;
@@ -224,6 +227,10 @@ Each changes what a user sees, so this pass doesn't decide it.
   (FR-016, FR-017; `bhn-78ka`, `bhn-zpzs`). `bhn-pfx` and `bhn-bmzl` are the producers.
 - **Spec 003**: `result_handles` relies on the private permissions of `state.sqlite` and its `-wal` and `-shm`
   files (`bhn-4upx`).
+
+The spec 011 lines below are applied in 011's amendment `cc89a263` (FR-028, FR-029, FR-063). 008 FR-036,
+FR-039, FR-053 and the `Finding.after_cut` field follow it. That includes the job follow-up call, which the
+`pending` fallback now keeps.
 - **Spec 011, fallback trigger** (FR-063, `bhn-ozek`): send the fallback also when `bound()` reports that an
   `error` result's first finding doesn't fit beside the kept parts, so no `error` result shows zero findings
   (008 FR-041, FR-053). Lead ruling, analyze check C1.

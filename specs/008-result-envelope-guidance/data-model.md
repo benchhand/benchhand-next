@@ -34,6 +34,7 @@ Source: `contracts/common/finding.tsp`, namespace `Common.Finding`, model `Findi
 | `measured` | the measured value | optional; spec 005's `Common.Quantity.quantity` | FR-012 | B8 |
 | `limit` | the limit the value was judged against | optional; the same quantity type | FR-012 | B8 |
 | `synthetic` | the finding stands in for saved items that the part doesn't show | optional boolean, only ever `true`; on `envelope.part_unshowable` and spec 011's `chain.result.over_bound` | FR-039, FR-049, FR-053 | B1 |
+| `after_cut` | a step of spec 011's chain added the finding after the cut, or after `refresh_guidance()` on the command line | optional boolean, only ever `true`; set by spec 011's chain (its FR-028), never on a saved finding; FR-039's join leaves it out | FR-036, FR-039 | B1 |
 
 **Rules beyond the fields**:
 
@@ -142,7 +143,8 @@ Source: `contracts/envelope/retrieve.tsp`, namespace `Envelope.Retrieve`, new at
 | `metadata_continues` | more of the saved metadata follows in the next part | optional boolean, only ever `true` (FR-054) |
 
 **Joining** (FR-039): retrieval is exact for every saved item a part shows. The whole result's findings are the
-findings shown followed by each part's `findings`, leaving out every finding with `synthetic: true`. Each
+findings shown followed by each part's `findings`, leaving out every finding with `synthetic: true` or
+`after_cut: true`. Each
 marked list is the slice shown followed by the slices in each part's `payload`. Each unmarked payload field is
 taken from the first envelope that holds it. After a fallback, the whole's guidance and reason are the leading
 parts' pieces of those names concatenated in order, its next actions and artifacts are their slices joined in
@@ -150,7 +152,7 @@ order, and its stamp is the `stamp` field (FR-054). The whole result's status an
 `whole_status` and `whole_verdict`, never the retrieve envelope's own `ok`. The retrieve envelope's own next
 actions are not part of the whole. When a part has `lossy: true`, the join equals the whole less the items its
 stand-ins name, and the command line prints those items whole. Findings that spec 011's steps add after the
-cut are not in the saved result; where they go is needs-011 item 3.
+cut carry `after_cut: true` and are not in the saved result (spec 011 FR-028).
 
 ### Guide request and guide payload (lead 001-Q2 / 008-Q1)
 
