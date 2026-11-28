@@ -133,16 +133,22 @@ exit:
 contained() { uv run python -c 'import os, sys; root = os.path.realpath(sys.argv[1], strict=True); walk = os.walk(root, onerror=lambda e: sys.exit(f"unreadable: {e}")); links = [os.path.join(t, n) for t, ds, fs in walk for n in ds + fs if os.path.islink(os.path.join(t, n))]; bad = [p for p in links if os.path.commonpath([root, os.path.realpath(p, strict=True)]) != root]; print(len(bad)); sys.exit(1 if bad else 0)' "$1"; }
 ```
 
-Before the real copy, the gate runs it on a synthetic folder, so the check is shown to catch an escape. It
-must exit 1 for both cases:
+Before the real copy, the gate runs it on a synthetic folder, so the check is shown to catch an escape. Each
+case must exit exactly 1. Any other status, such as 127 when the checker can't start, fails the smoke run, and
+so does a non-zero status for the real copy. The cleanup runs only after both statuses are checked:
 
 ```sh
+set -eu
 NEG="$(realpath "$(mktemp -d)")"
 mkdir "$NEG/escape" "$NEG/dangling"
 ln -s / "$NEG/escape/out"
 ln -s "$NEG/dangling/none" "$NEG/dangling/link"
-! contained "$NEG/escape" && ! contained "$NEG/dangling"
+rc=0; contained "$NEG/escape" || rc=$?
+[ "$rc" -eq 1 ] || { echo "escape case exited $rc, expected 1"; exit 1; }
+rc=0; contained "$NEG/dangling" || rc=$?
+[ "$rc" -eq 1 ] || { echo "dangling case exited $rc, expected 1"; exit 1; }
 rm -r -- "$NEG"
+contained "$COPY"   # the real copy: exit 0 or the smoke run stops
 ```
 
 ## 7. The public record gains nothing
