@@ -817,9 +817,11 @@ their calls, and compare the envelopes.
     never shows zero findings.
 
   When the stamp keeps the fallback over the budget, the stamp also stays in the saved result, and the fallback
-  carries the warning `chain.provenance.stamp_saved` in its place (FR-048). Each part the fallback holds is then
-  fixed or has a stated maximum: `warm_reason` is at most 200 characters (spec 008 FR-003), the retrieve action
-  holds the 32-character handle of FR-058's input contract, and the job follow-up action holds the job id of at
+  carries the warning `chain.provenance.stamp_saved` in its place (FR-048). The fallback generates that warning
+  itself, so it carries `synthetic: true`, and spec 008's exact join leaves it out (spec 008 FR-039). Each part
+  the fallback holds is then fixed or has a stated maximum: `warm_reason` is at most 200 characters (spec 008
+  FR-003), the retrieve action holds the 32-character handle of FR-058's input contract, and the job follow-up
+  action holds the job id of at
   most 64 characters. The reserve counts those maxima, so the fallback always fits (research R17). The command
   line prints the whole result (spec 008, owner 008-Q3). (Source: spec 008, FR-003, FR-006 and FR-037 to
   FR-053; lead decision 008-Q2, analyze C4 and verify 2026-11-28; lead amendment for 008, after the approval
