@@ -38,4 +38,4 @@ SPDX-License-Identifier: MPL-2.0
 ## Notes
 
 - This is a platform spec. Its "stakeholders" are the maintainers, the provider authors and the agent that calls the tools. The method names, error codes, timers and the manifest fields come from the accepted protocol contract (`docs/contract/provider-protocol.md`, ADR-0013). They are the vocabulary of the requirements, not a design.
-- Assumptions A-1 and A-2 carry a default and wait for the owner at the clarify step: the provider host's phase, and the platform. They aren't marked as clarification markers, because the spec reads correctly with the default.
+- The owner answered the five clarify questions on 2026-11-28, and the spec records them under Clarifications. A-15 (a `cli` entry's access field and one descriptor for each access) follows from the answer to question 4 and spec 011, and the plan confirms it.
