@@ -1,0 +1,578 @@
+<!--
+SPDX-FileCopyrightText: 2026 Sjors Robroek
+
+SPDX-License-Identifier: MPL-2.0
+-->
+
+# Feature Specification: Tool contract and middleware
+
+**Feature Branch**: `specs/011-tool-contract-middleware`
+
+**Created**: 2026-11-28
+
+**Status**: Draft
+
+**Input**: User description: "Platform spec 47 of the owner's list, Tool contract and middleware, first in
+dependency order (owner, 2026-11-28). It owns the tool descriptor that every MCP tool declares, the middleware
+chain and its step interface, the validation, audit and provenance steps, and the slots for the policy, cache
+and telemetry steps. It covers the `middleware-chain` capability and settles the catalogue's open question
+`no-phase` for the chain: Phase 2."
+
+Every benchhand tool call passes through one chain of steps before and after the tool's own work. The chain
+turns bad input into a named finding, asks the flow engine whether a seal, freeze or release may run now,
+writes an audit entry, and stamps each result with where it came from. Each tool states what the chain needs
+to know in one descriptor: its access, its stage-gate class, its contracts, whether it runs as a job and how
+the host should treat it. Every spec that owns a tool builds on this one.
+
+Actors:
+
+- **The agent** calls tools and acts on the envelope it gets back, refusals included.
+- **The user** reads results and audit entries, and changes the gate policy from the command line.
+- **A tool author**, a benchhand maintainer, declares a tool's descriptor and writes its body. The author
+  writes no validation, stage check, audit or provenance code of their own.
+- **A host** registers the tools it is offered and reads their annotations.
+
+## Current state
+
+On `main` at `bb817137`:
+
+- **Contracts.** `envelope/envelope` (0.1.0, provisional) with `status`, `verdict`, `reason`, `payload`,
+  `findings`, `next_actions`, `artifacts`, `guidance` and `job`, and no provenance part. `common/finding`
+  (1.0.0), whose `path` is required and names a project file. `jobs/job` with `JobRecord` and `JobHandle`.
+  `provider/protocol` (1.1.0), whose `InitializeResult` names the provider and its version, with no code
+  digest. No tool descriptor contract and no tool input or payload contract exists.
+- **Runtime validator.** `benchhand_contracts` validates an instance against a published schema and reports
+  each violation with its JSON Pointer and its schema path, all of them or the first.
+- **Core.** `benchhand-core` holds the record service and the job service. It has no middleware, no audit
+  and no provenance.
+- **CLI.** `benchhand version` and `benchhand record migrate`. No MCP server, no `debug call` and no
+  `benchhand policy`.
+- **Flags.** The OpenFeature flag definitions, with one flag, `record-migration`.
+- **Catalogue.** `docs/architecture/capabilities.yaml` lists 107 tools: 101 live and 6 dropped. Their `access`
+  is `read` or `write`. Their `gate` field uses `none`, `records-decision`, `requests-transition`,
+  `records-policy-change` and `unspecified`, and 38 writing tools are still `unspecified`. Their `envelope`
+  field is `sync`, `sync-or-job` or `job-handle`. One tool names an input contract and six name a payload
+  contract. `middleware-chain` has no phase and cites `no-phase`. `policy.set` is listed as a writing MCP tool.
+  `just capabilities` checks the catalogue against its schema and its cross references.
+
+## User Scenarios & Testing *(mandatory)*
+
+### User Story 1 - Every tool declares one descriptor, and the host sees what it says (Priority: P1)
+
+A tool author declares a descriptor for each tool: its name, title and description, its access, its
+stage-gate class, its input and payload contracts, its execution mode, its idempotency key, its phase and flag,
+and its annotations. The server registers the tool from the descriptor alone. A host sees a read tool marked
+read-only, and the tool's input and output schemas generated from the contracts.
+
+**Why this priority**: Every other part of the chain reads the descriptor. Without it, each tool would repeat
+its own schema, stage rule and hints, and they would drift as the prototype's did.
+
+**Independent Test**: Declare descriptors for a read tool, a writing tool and a stage-checked tool, and
+register them. Try to register a tool without a descriptor, a read tool marked destructive, and a descriptor
+whose idempotency key names a field its input contract lacks.
+
+**Acceptance Scenarios**:
+
+1. **Given** a tool with a descriptor, **When** the server starts, **Then** the tool is registered with the
+   input schema of its input contract, the output schema of the envelope with its payload contract, and the
+   annotations its descriptor gives.
+2. **Given** a tool without a descriptor, **When** the server starts, **Then** the start is refused with a
+   finding that names the tool.
+3. **Given** a read tool whose descriptor marks it destructive or not read-only, **When** the descriptors are
+   checked, **Then** the check fails and names the tool and the hint.
+4. **Given** a tool behind a flag that is off, **When** the server starts, **Then** the tool is not registered.
+5. **Given** a descriptor with access `admin`, **When** the server starts, **Then** it registers no MCP tool for
+   it, and the command line runs it.
+
+---
+
+### User Story 2 - Bad input gives a named finding, never a crash (Priority: P1)
+
+The agent sends arguments that break the tool's input contract: a missing field, a wrong type, an unknown
+field. It gets back an envelope with status `error` and one finding per violation, each naming where the bad
+value is and which rule it broke. The tool's own work never starts. A tool whose own output breaks its contract
+returns `error` with a finding too, and never sends the bad output.
+
+**Why this priority**: Malformed input must give a named finding, never a crash (RULE-08, constitution V).
+The agent can only repair a call it can read.
+
+**Independent Test**: For each registered tool, send one argument set from each invalid conformance variant of
+its input contract. Make a test tool return a payload that breaks its payload contract.
+
+**Acceptance Scenarios**:
+
+1. **Given** arguments with a wrong type and a missing field, **When** the tool is called, **Then** the envelope
+   has status `error` and two findings, each with a stable code, the JSON Pointer of the argument and the
+   schema path of the rule.
+2. **Given** invalid arguments, **When** the tool is called, **Then** the tool's body does not run and the
+   record is unchanged.
+3. **Given** an argument the contract doesn't name, **When** the tool is called, **Then** it is refused with a
+   finding, not dropped silently.
+4. **Given** a tool that returns a payload its contract refuses, **When** the call ends, **Then** the envelope
+   has status `error`, no payload, and a finding with the pointer and the schema path.
+
+---
+
+### User Story 3 - No tool can skip the chain, and a failing step is named (Priority: P1)
+
+Every call runs through validation, policy, audit, provenance, cache and telemetry, in that order, whether it
+comes from an MCP host, `benchhand debug call` or a read-only command. A step that fails does not crash the
+server: the agent gets an envelope that names the step.
+
+**Why this priority**: A check that one tool can skip doesn't hold for any tool. The stage check of freeze and
+release, and the audit of every call, rely on this.
+
+**Independent Test**: Run every registered tool through the chain with a recording step and check that each of
+the six steps acted on each call, in order. Make each step fail in turn.
+
+**Acceptance Scenarios**:
+
+1. **Given** any registered tool, **When** it is called over MCP or through `debug call`, **Then** all six steps
+   act on the call in the chain's order.
+2. **Given** a validation or policy step that fails unexpectedly, **When** a tool is called, **Then** the
+   envelope has status `error` with a finding that names the step, and the tool does not run.
+3. **Given** an audit step that fails after a writing tool succeeded, **When** the call ends, **Then** the
+   envelope keeps status `ok` and the tool's payload, and adds a warning finding that names the audit step.
+4. **Given** a refused call, **When** the call ends, **Then** it has an audit entry and a provenance stamp.
+
+---
+
+### User Story 4 - Seal, freeze and release calls meet the stage check (Priority: P2)
+
+The agent can build and check at any stage. A call to a tool that seals, freezes or releases is checked
+against the current stage first, and an out-of-stage call is refused with its reason and the step that comes
+first. The flow engine decides. The chain only makes sure the question is asked for every such call.
+
+**Why this priority**: Constitution IV requires the check. The policy slot is where it runs, so no seal,
+freeze or release tool can skip it (spec 001, FR-046).
+
+**Independent Test**: Call a build, a check and a release tool at every stage, with the flow engine's stage
+check or a stand-in that follows its contract. Start a release as a job.
+
+**Acceptance Scenarios**:
+
+1. **Given** any stage, **When** a tool with stage-gate class `none` is called, **Then** the policy step never
+   refuses it for the stage.
+2. **Given** a stage before design freeze, **When** a tool of class `release` is called, **Then** the envelope
+   has status `refused`, a reason and at least one next action, and the tool does not run.
+3. **Given** a release started as a job, **When** the job is started at the wrong stage, **Then** the start is
+   refused in the same way and no job runs.
+4. **Given** a stage check that can't read the stage, **When** a stage-checked tool is called, **Then** it is
+   refused with a finding, never let through.
+
+---
+
+### User Story 5 - Every result says where it came from (Priority: P2)
+
+Each envelope carries a provenance stamp: the tool, the benchhand version, the contract versions, the digest of
+the arguments, the digest of each input file the tool read, and each provider the call used. Two calls with the
+same arguments on the same inputs and the same provider code carry the same stamp.
+
+**Why this priority**: A reviewer or a later check needs to know which code and which inputs produced a
+result. The prototype kept this per producer in its own format (`cadmodel/provenance.py`, `code_shas.py`).
+
+**Independent Test**: Call a tool twice on the same inputs and compare the stamps. Change one input file and one
+argument and compare again. Call a tool that uses a provider.
+
+**Acceptance Scenarios**:
+
+1. **Given** two identical calls on unchanged inputs, **When** both end, **Then** their stamps are equal.
+2. **Given** an input file changed between two calls, **When** both end, **Then** the stamps differ in that
+   file's digest only.
+3. **Given** a call that used a provider, **When** it ends, **Then** the stamp names the provider, its version
+   and its code digest when the provider reports one.
+
+---
+
+### User Story 6 - Every call leaves an audit entry, and deleting the audit loses no work (Priority: P2)
+
+The user can read what the agent called, when, with what outcome, and why a call was refused. The audit is
+machine data: deleting it costs only that history. Approvals, policy changes, seals and releases stay in the
+record.
+
+**Why this priority**: The user needs a trail of the agent's calls. ADR-0023 puts machine data in
+`.benchhand/` and requires that nothing there is the only copy of anything that matters.
+
+**Independent Test**: Run a sequence of calls, including a refused one, a failed one and a `benchhand policy
+set`. Read the audit. Delete it and run the same sequence of gate steps again.
+
+**Acceptance Scenarios**:
+
+1. **Given** a sequence of calls, **When** the user reads the audit, **Then** each call has one entry with its
+   tool, status, finding codes and arguments digest, and no argument values.
+2. **Given** a deleted audit, **When** the flow continues, **Then** every gate, decision and seal behaves as
+   before.
+3. **Given** a `benchhand policy set` from the command line, **When** it runs, **Then** it has an audit entry
+   and its decision record is in the record.
+
+---
+
+### User Story 7 - The cache and telemetry slots wait without changing results (Priority: P3)
+
+Phase 2 ships the chain with its cache and telemetry steps as pass-throughs. The fact cache fills the cache
+slot in Phase 4, and the MCP server spec fills the telemetry slot. Neither changes what a call returns.
+
+**Why this priority**: The order and the step interface must be fixed now, so the later steps fit without
+changing any tool.
+
+**Independent Test**: Run the conformance suite with the slots empty and again with stand-in steps that record
+their calls, and compare the envelopes.
+
+**Acceptance Scenarios**:
+
+1. **Given** empty cache and telemetry slots, **When** any tool is called, **Then** the envelope is the same as
+   with stand-in steps that only record.
+2. **Given** a call refused by validation or policy, **When** the chain runs, **Then** the cache slot is never
+   asked for an answer.
+
+---
+
+### Edge Cases
+
+- A tool with no arguments: its input contract accepts only an empty object, so an unexpected argument is a
+  finding.
+- Arguments that aren't a JSON object, or that the protocol layer can't parse: the server still returns an
+  envelope with a finding where the protocol allows a result, and never crashes.
+- A violation inside a large argument: every violation is reported, each with its pointer, and none is dropped.
+- A refused call: audit and provenance still act; the stamp names no provider.
+- A job: its start passes the inbound steps with the descriptor of the tool whose work it runs, and its final
+  result passes the outbound steps before `jobs.result` returns it.
+- A server that restarts mid-job: the audit holds the start entry, and spec 004 answers `interrupted`.
+- An admin operation offered over MCP by a misconfigured registration: the server refuses to start.
+- A read tool that writes machine data such as a cache entry or a log: it stays `read`, because `read` means it
+  changes nothing in the record, the sealed output or the flow state.
+- Two steps adding findings: the first actionable finding stays first.
+- A flag that turns off at the next run: the tool disappears from the list, and a next action that names it is
+  not offered.
+- An audit file that can't be written, such as a read-only project: the call keeps its outcome and gets a
+  warning finding.
+
+## Requirements *(mandatory)*
+
+### Functional Requirements
+
+**The tool descriptor**
+
+- **FR-001**: Every MCP tool MUST declare exactly one tool descriptor, and the server MUST NOT register a tool
+  without one. (Source: owner, 2026-11-28; ADR-0017.)
+- **FR-002**: A descriptor MUST hold these fields:
+  - the tool's name, title and description;
+  - its access and its stage-gate class;
+  - its input contract and its payload contract;
+  - its execution mode and its idempotency key field, if any;
+  - its phase and its flag, if any;
+  - its MCP annotations.
+
+  (Source: owner, 2026-11-28; design plan §6a and §9.)
+- **FR-003**: The descriptor's shape MUST have one source in TypeSpec under `contracts/`, published with the
+  other contracts. Each tool's descriptor MUST be declared in that source, with the tool's input and payload
+  contracts. No copy of a descriptor or of a tool schema MAY be written by hand. (Source: ADR-0017;
+  constitution II.)
+- **FR-004**: A tool's name MUST be unique and MUST match the pattern that a next action uses to name a tool,
+  so that a next action can name any tool. (Source: `contracts/envelope/envelope.tsp`, `EnvelopeNextAction`.)
+- **FR-005**: A tool's description MUST say what the tool does and its preconditions, and MUST NOT say when to
+  use it, which is the guide's job. (Source: design plan §9; ADR-0011.)
+- **FR-006**: Access MUST be one of:
+  - `read`: changes nothing in the record, the sealed output or the flow state;
+  - `write`: changes the record, the sealed output, the releases or the flow state;
+  - `admin`: changes the gate policy or the installation, and only the user runs it.
+
+  (Source: owner, 2026-11-28; the catalogue's access and CLI role definitions; ADR-0001.)
+- **FR-007**: The server MUST NOT register a descriptor with access `admin` as an MCP tool. An admin operation
+  MUST run only from the command line, through the same chain. Changing the gate modes MUST be an admin
+  operation, `benchhand policy set`, and the agent MUST read them through `policy.get`, a read tool. (Source:
+  owner, 2026-11-28; constitution I; spec 001, FR-050.)
+- **FR-008**: The stage-gate class MUST be one of `none`, `seal`, `freeze` or `release`. Only `seal`, `freeze`
+  and `release` are checked against the stage. Building and checking tools MUST be `none`, and a read tool
+  MUST be `none`. (Source: owner, 2026-11-28; constitution IV.)
+- **FR-009**: The input contract MUST be a published contract, or a definition in one, that validates the whole
+  arguments object. A tool without arguments MUST reference a contract that accepts only an empty object.
+  (Source: ADR-0017; RULE-08.)
+- **FR-010**: Every tool's result MUST be the result envelope. The descriptor MUST name only the payload
+  contract that narrows the envelope's payload, and MUST NOT name another kind of output. The registered output
+  schema MUST be generated from the envelope with that payload. (Source: design plan §6a;
+  `docs/contract/envelope.md`.)
+- **FR-011**: The execution mode MUST be one of:
+  - `sync`: the result comes back in the call and is never `pending`;
+  - `sync-or-job`: the result comes back in the call, or as `pending` with a job handle when the work would
+    pass the long-call threshold of about 30 s;
+  - `job`: the result is always `pending` with a job handle.
+
+  (Source: ADR-0018; `docs/contract/envelope.md`; the catalogue's `envelope` field.)
+- **FR-012**: The idempotency key MUST name the input field that carries the key, or be absent. The field MUST
+  exist in the tool's input contract. The replay and conflict rules of a key are spec 004's. (Source: spec 004,
+  FR-019 to FR-028; edit-loop gain 5.)
+- **FR-013**: The phase MUST be the design plan phase that delivers the tool. A flag, if given, MUST name a flag
+  in the feature flag definitions. The server MUST evaluate the flag once at start and MUST NOT register a tool
+  whose flag is off. (Source: constitution, "Feature flags".)
+- **FR-014**: The annotations MUST be generated from the descriptor: the title, read-only, destructive,
+  idempotent and open-world hints. A `read` tool MUST be read-only, not destructive and idempotent. A `write`
+  tool MUST NOT be read-only. A tool MUST be open-world only when it reaches beyond the project and the local
+  machine. A descriptor whose declared hints contradict its access MUST fail the descriptor check. The hints
+  guide the host and are not a security control. (Source: MCP tool annotations; ADR-0003; ADR-0018.)
+
+**The catalogue**
+
+- **FR-015**: For a built tool, the descriptor MUST be the source, and the catalogue MUST be checked against it,
+  not generated from it. `just capabilities` MUST fail when a catalogue tool with status `built` has no
+  descriptor, when a descriptor has no catalogue entry, or when they disagree on the access, the stage-gate
+  class, the execution mode, the phase or the flag. (Source: ADR-0017; constitution II; the catalogue's
+  conventions.)
+- **FR-016**: For tools not yet built, the catalogue MUST use the descriptor's vocabularies: access adds
+  `admin`; the `gate` field becomes the stage-gate class, and `records-decision`, `requests-transition`,
+  `records-policy-change` and `unspecified` are retired; `job-handle` becomes `job`. (Source: bead `bhn-9rf`;
+  owner, 2026-11-28.)
+- **FR-017**: Every writing tool in the catalogue MUST have a stage-gate class. By the owner's rule, the catalogue entries at
+  `bb817137` classify as:
+  - `release.package`: `release`;
+  - every other writing tool, building, checking, analysis, drawing, rendering, record operations, work units
+    and `jobs.start` included: `none`;
+  - `flow.transition`: `none`, because the flow engine refuses an out-of-order transition itself (spec 001,
+    FR-008 and FR-010);
+  - the tool that seals a version snapshot: `seal`, once the version-snapshots spec names it.
+
+  (Source: owner, 2026-11-28; bead `bhn-9rf`; spec 001, FR-045.)
+- **FR-018**: The catalogue MUST list no MCP tool that writes the gate policy. `benchhand policy set` MUST be the
+  only way to change it. (Source: owner, 2026-11-28.)
+- **FR-019**: The catalogue MUST give the `middleware-chain` capability phase 2. The open question `no-phase`
+  MUST no longer cover the chain, and MUST keep the provider host, `policy-default`, and the recheck and work
+  modules. (Source: owner, 2026-11-28, through this spec.)
+
+**The chain**
+
+- **FR-020**: Every tool call MUST pass through one chain of six steps in this order: validation, policy, audit,
+  provenance, cache, telemetry. (Source: design plan §1.)
+- **FR-021**: Before the tool runs, the steps MUST act in the chain's order. After the tool runs, they MUST act
+  in reverse order. A step that refuses MUST end the inbound pass: the later inbound steps and the tool MUST NOT
+  run. Audit, provenance and telemetry MUST still act on the envelope of a refused or failed call. (Source:
+  design plan §1; constitution V.)
+- **FR-022**: The chain MUST be the only path by which a tool runs: from an MCP host, from `benchhand debug
+  call`, and from a read-only or admin command. No registration or call path MAY reach a tool's body outside
+  it. (Source: design plan §7; constitution I.)
+- **FR-023**: A job's start MUST pass the inbound steps with the descriptor of the tool whose work the job runs,
+  so that starting a seal, freeze or release as a job meets the same stage check. A job's final envelope MUST
+  pass the outbound steps before it is returned as the job's result. (Source: ADR-0018; spec 004, FR-046.)
+- **FR-024**: A step MUST see the descriptor, the arguments, the call context (the project, the session, a call
+  id and the benchhand version) and, after the tool runs, the envelope. Every step after validation MUST see
+  only arguments that passed validation. (Source: owner, 2026-11-28.)
+- **FR-025**: No step's outcome MAY depend on the client declaring more than tool calls with text results.
+  (Source: ADR-0018; ADR-0008.)
+- **FR-026**: A step MUST refuse by returning an envelope: status `error` with findings for bad input, or status
+  `refused` with a reason and at least one next action for an out-of-order call. A step MUST NOT refuse by
+  raising an error to the transport. (Source: `docs/contract/envelope.md`; ADR-0011; RULE-08.)
+- **FR-027**: A step MUST add to the envelope only through the chain: findings, the provenance stamp and the
+  other parts the envelope defines for the chain. A step MUST NOT change the tool's payload, status or verdict,
+  except as FR-037 allows. (Source: constitution V.)
+- **FR-028**: After every step has added its findings, the envelope's first finding MUST still be its first
+  actionable one. A warning a step adds MUST NOT come before a blocking finding. (Source: constitution V; spec
+  001, FR-041; bead `bhn-4vc`.)
+- **FR-029**: A step MUST NOT drop a finding that the tool or an earlier step added. (Source: RULE-05.)
+- **FR-030**: The step list MUST be fixed. A tool MUST NOT add, remove or reorder steps for itself. A slot whose
+  step isn't built MUST pass the call through and add nothing. (Source: owner, 2026-11-28.)
+
+**When a step fails**
+
+- **FR-031**: A step that fails unexpectedly MUST give an envelope with status `error` and a finding whose
+  stable code names the step. The server MUST NOT crash, and MUST NOT return a protocol error for it. Exit
+  code 2 MUST stay reserved for usage and infrastructure errors. (Source: RULE-08; constitution V.)
+- **FR-032**: A failure of the validation or the policy step MUST stop the call before the tool runs. A stage
+  check that can't reach its answer MUST refuse, never let the call through. (Source: constitution V, "unknown
+  never counts as pass".)
+- **FR-033**: A failure of the cache step MUST lead to running the tool, because a cache costs only
+  time. (Source: constitution VI.)
+- **FR-034**: A failure of the audit or the provenance step after the tool ran MUST keep the tool's status,
+  payload and findings, and MUST add a warning finding that names the step. A failure of the telemetry step
+  MUST NOT change the envelope. A write that succeeded MUST NOT be reported as failed because a later step
+  failed. (Source: ADR-0023 §5; constitution V.)
+
+**The validation step**
+
+- **FR-035**: The validation step MUST validate the arguments against the descriptor's input contract before
+  any other step reads them. Each violation MUST be one finding with a stable code, severity `error`, the JSON
+  Pointer of the argument, the schema path of the rule and a message that names the rule. Every violation MUST
+  be reported, not only the first. (Source: RULE-08; `docs/contract/versioning.md`, the runtime validator.)
+- **FR-036**: Validation MUST NOT coerce, default or drop an argument. The server MUST NOT rely on the host or
+  on the protocol library to validate arguments, and MUST report an argument violation as an envelope. (Source:
+  design plan §6a, "never a silent coercion"; RULE-08.)
+- **FR-037**: The validation step MUST validate the tool's envelope against the envelope contract with the
+  tool's payload contract before it leaves. An invalid result MUST become status `error` with a finding that
+  gives the pointer and the schema path, and MUST NOT carry the invalid payload. (Source: design plan §6a, "the
+  MCP server validates tool inputs and its own outputs".)
+- **FR-038**: A finding about a tool argument MUST be able to name the argument without a project file. Spec
+  008 owns the finding and envelope shapes, and this spec depends on it for that change. (Source: RULE-08;
+  `contracts/common/finding.tsp`, whose `path` is required.)
+
+**The policy step**
+
+- **FR-039**: The policy step MUST run after validation and before the tool. It MUST take its decision from the
+  flow engine, and MUST hold no stage, gate or mode rule of its own. (Source: spec 001, FR-046; constitution
+  IV.)
+- **FR-040**: For a tool of class `none`, the policy step MUST never refuse for the stage. For a tool of class
+  `seal`, `freeze` or `release`, it MUST apply the flow engine's stage check, and an out-of-stage call MUST be
+  refused in the shape of spec 001, FR-010. (Source: spec 001, FR-043, FR-044 and FR-046; bead `bhn-ixp`.)
+- **FR-041**: The policy step MUST guide, not secure: it MUST check no token, signature or caller identity.
+  (Source: ADR-0003.)
+- **FR-042**: `benchhand policy set` MUST pass the chain like any other operation, and MUST write its decision
+  record through the flow engine's policy service. (Source: spec 001, FR-030; owner, 2026-11-28.)
+
+**The audit step**
+
+- **FR-043**: The audit step MUST write one entry for every call, refused, failed and admin calls included. An
+  entry MUST hold the time, the call id, the tool name, its access and stage-gate class, the arguments digest,
+  the status, the reason of a refusal, the finding codes, the duration, the job id of a pending result and the
+  provenance stamp. (Source: owner, 2026-11-28; ADR-0003.)
+- **FR-044**: An entry MUST NOT hold argument values, file contents, secrets or home-directory paths outside the
+  project. (Source: constitution X.)
+- **FR-045**: The audit MUST be disposable machine data, kept as log files in the logs zone of `.benchhand/`.
+  It MUST NOT be the only copy of anything that matters: approvals, policy changes, seals and releases live in
+  decision records and sealed manifests. (Source: ADR-0023 §1, §5 and §6; constitution VI.)
+- **FR-046**: No step, tool, validation rule or gate MAY read the audit to decide anything. (Source: ADR-0023
+  §5.)
+- **FR-047**: The audit MUST NOT grow without bound. Old audit files MUST be removed by an age limit that a
+  setting controls. (Source: assumption, following spec 004, FR-009.)
+
+**The provenance step**
+
+- **FR-048**: Every envelope MUST carry a provenance stamp, refused and error results included. When the
+  provenance step fails, the envelope MUST instead carry the warning finding of FR-034, which names the missing
+  stamp. (Source: owner, 2026-11-28; constitution V.)
+- **FR-049**: A stamp MUST hold:
+  - the tool name, the benchhand version and the versions of the tool's input and payload contracts;
+  - the arguments digest: the sha256 of the arguments in RFC 8785 canonical JSON;
+  - the sha256 of each input file the tool reports it read, by project-relative path;
+  - each provider the call used, with its name, its version and its code digest when the provider reports one;
+  - whether a result came from the cache.
+
+  (Source: owner, 2026-11-28; design plan §5, the JCS rule; edit-loop gain 1.)
+- **FR-050**: A stamp MUST be deterministic: two calls with the same arguments, the same input bytes and the
+  same provider code MUST give equal stamps. Time and call id go in the audit entry, not in the stamp. (Source:
+  provider protocol, "Reproducible".)
+- **FR-051**: A tool MUST report each input file it read and each provider it called through the step
+  interface. The provenance step MUST NOT guess inputs from paths. For a `seal`, `freeze` or `release` tool, the
+  input digests MUST hash the bytes, never a fingerprint memo. (Source: ADR-0023 §5, the fingerprint memo and
+  IR-191.)
+- **FR-052**: The stamp's shape MUST have one source in `contracts/`. Spec 008 MUST place it in the envelope.
+  (Source: ADR-0017; owner, 2026-11-28, "the chain produces the envelope but doesn't define it".)
+
+**The cache and telemetry slots**
+
+- **FR-053**: Until the fact cache lands in Phase 4, the cache step MUST pass every call through. Whatever fills
+  it MUST run only after validation and policy, so that a refused call never gets a cached answer, MUST mark a
+  cache answer in the stamp, and MUST NOT make any result depend on whether the cache exists. (Source:
+  edit-loop gain 1 and Q4; constitution VI.)
+- **FR-054**: Until the MCP server spec defines the OpenTelemetry boundary, the telemetry step MUST pass every
+  call through. Whatever fills it MUST NOT change an envelope, and MUST carry no argument values, secrets or
+  test-project data. (Source: owner, 2026-11-28; constitution X.)
+
+**Phase and conformance**
+
+- **FR-055**: The descriptor, the chain, the validation, audit and provenance steps, and the policy slot MUST
+  land in Phase 2, and run without the MCP server. The MCP server hosts the chain in Phase 3. (Source: owner,
+  2026-11-28, settling `no-phase` for the chain.)
+- **FR-056**: A conformance test MUST run every registered tool through the chain and show that each step acted
+  on each call. It MUST also show that a server start with a tool lacking a descriptor is refused. (Source:
+  constitution IX.)
+- **FR-057**: A spec that owns a tool MUST describe it as a descriptor, and MUST NOT specify its own validation,
+  policy check, audit, provenance, caching or telemetry. (Source: owner, 2026-11-28.)
+
+### Key Entities
+
+- **Tool descriptor**: what a tool declares once: name, title, description, access, stage-gate class, input
+  contract, payload contract, execution mode, idempotency key field, phase, flag and annotations.
+- **Access**: `read`, `write` or `admin`, which says what the tool may change and who runs it.
+- **Stage-gate class**: `none`, `seal`, `freeze` or `release`, which says whether the call is checked against
+  the stage.
+- **Execution mode**: `sync`, `sync-or-job` or `job`, which says whether the result can be a job handle.
+- **Middleware chain**: the fixed sequence of six steps that every call passes through.
+- **Step**: one link of the chain. It sees the descriptor, the arguments, the call context and the envelope, and
+  it can refuse, add findings, or add the parts the envelope defines for the chain.
+- **Call context**: the project, the session, the call id and the benchhand version of one call.
+- **Provenance stamp**: the deterministic statement of what produced a result: the tool and its contract
+  versions, the arguments digest, the input-file digests and the providers.
+- **Audit entry**: the disposable log line for one call: its time, tool, outcome, finding codes, duration and
+  stamp.
+- **Catalogue tool entry**: the planning record of a tool in `docs/architecture/capabilities.yaml`, checked
+  against its descriptor once the tool is built.
+
+## Success Criteria *(mandatory)*
+
+### Measurable Outcomes
+
+- **SC-001**: Every registered tool has exactly one descriptor, and a server start with one tool lacking a
+  descriptor is refused in 100% of test runs.
+- **SC-002**: Across the conformance run, one malformed call per registered tool, generated from its input
+  contract's invalid variants, gives an envelope with status `error` and at least one named finding, with 0
+  crashes and 0 protocol errors.
+- **SC-003**: The catalogue check reports 0 disagreements between built tools and their descriptors, and 0
+  writing tools without a stage-gate class.
+- **SC-004**: Across every stage of the shipped flow, 0 building or checking calls are refused for the stage, and
+  100% of out-of-stage seal, freeze and release calls are refused with a reason and a next action, whether
+  called directly or started as a job.
+- **SC-005**: 100% of envelopes in the conformance run carry a provenance stamp, and every pair of identical
+  calls on unchanged inputs carries equal stamps.
+- **SC-006**: With the audit deleted before a gate sequence, every gate, decision and seal of that sequence
+  comes out the same as with the audit present.
+- **SC-007**: Each of the six steps, made to fail in a test, gives an envelope that names it. An audit or
+  provenance failure after a successful write keeps status `ok` in 100% of cases.
+- **SC-008**: A tool author adds a new tool by declaring its descriptor and writing its body, with no line of
+  validation, stage check, audit or provenance code of their own.
+
+## Assumptions
+
+- **The record folder.** The spec says "the record". ADR-0023 renames `hw/` to `design/`. Until bead `bhn-aef`
+  lands, the code writes `hw/`.
+- **The description.** The descriptor holds a description as well as a title, because a host registers a tool
+  with one, and the design plan says what it contains (§9).
+- **Three execution modes.** The catalogue's three values stay. `sync or job` in the owner's list reads as the
+  choice between a result in the call and a job handle, which `sync-or-job` combines.
+- **What `admin` means.** FR-006 and FR-007 read `admin` as an operation only the user runs from the command
+  line, which the CLI role `admin` and the owner's policy decision support. Clarify question 1 confirms it.
+- **Refused calls and the observing steps.** FR-021 reads the plan's order as the order of action on the way in,
+  with audit, provenance and telemetry also acting on a refused call. Clarify question 2 confirms it.
+- **"Every output".** FR-048 reads "the stamp on every output" as every envelope. A file a call writes is
+  covered by its sha256 in the envelope's artifacts and by the sealed manifest that holds it. Clarify question 3
+  confirms it.
+- **The freeze and `flow.transition`.** FR-017 classifies `flow.transition` as `none`, because the flow engine's
+  own transition refusal is its stage check. Clarify question 4 confirms it.
+- **The seal tool.** No catalogue tool seals a version snapshot yet. The version-snapshots spec names it and
+  gives it class `seal`.
+- **The audit's form.** ADR-0023 keeps logs as files that stream and can be read with `tail`, so the audit is a
+  log file, not a table of the state database.
+- **The arguments digest.** RFC 8785 is the canonical JSON that the design plan already makes normative for the
+  CEL profile manifest, so the stamp uses the same.
+
+Other specs own these, and this spec depends on them:
+
+- **Spec 001, flow engine and gate policy**: the stage check the policy step applies (FR-043 to FR-046, bead
+  `bhn-ixp`), the refusal shape (FR-010) and the policy service behind `benchhand policy set` (FR-030).
+- **Spec 008, result envelope and guidance**: the envelope and finding shapes, a finding that names a tool
+  argument without a file (FR-038), the envelope part that carries the provenance stamp (FR-052), and the
+  first-actionable order (bead `bhn-4vc`).
+- **Spec 004, jobs**: the job tools, the idempotency rules a descriptor's key refers to, and the job result the
+  outbound steps act on (FR-023).
+- **Spec 003, project storage**: the `.benchhand/` zones and their ignores, where the audit logs live.
+- **Spec 010, provider runtime**: the provider's code digest in its `initialize` result, which the stamp names
+  when present.
+- **Spec 24, MCP server** (not yet written): the transport, the registration of the tools from their
+  descriptors, hosting the chain, `debug call`, and the OpenTelemetry boundary of the telemetry slot.
+- **The fact cache** (Phase 4, `docs/design/edit-loop-performance.md`, gain 1): what fills the cache slot.
+- **The version-snapshots spec**: the tool that seals a version, and the sealed manifests.
+
+Out of scope:
+
+- The envelope's shape, the bounded envelope (open question `bounded-results`) and SARIF export.
+- The transport, the server instructions and the host install.
+- The stage rules themselves, decision records and approvals.
+- Job state, the journal and idempotency replay.
+- The fact cache's keys and store, and the OpenTelemetry exporter and its settings.
+- Any security control: no authentication, tokens or signatures (ADR-0003).
+
+## Existing beads
+
+| Bead | Covers | Fits one task here |
+| --- | --- | --- |
+| `bhn-9rf`, the stage-gate class of the writing tools | FR-016, FR-017 | Yes. Its acceptance ("no writing tool has gate: unspecified; `just capabilities` passes") is the catalogue half of FR-016 and FR-017. |
+| `bhn-ixp`, FE-11, tool calls against the stage | FR-040, as a dependency | No. Spec 001 owns the stage check. This spec's policy slot calls it, and a task here wires the slot to it. |
+| `bhn-4vc`, the first actionable finding | FR-028, as a dependency | No. `Finding.line` and the order rule are spec 008's, and the kernel error location is a provider's. This spec only keeps the order when steps add findings. |
+| `bhn-9l9`, FE-3, the envelope in core | FR-031, FR-035, as a dependency | No. It builds the envelope; this spec uses it. It belongs to spec 001 or spec 008. |
+| `bhn-55v`, idempotency keys on `jobs.start` | FR-012, as a dependency | No. Spec 004 owns it. |
