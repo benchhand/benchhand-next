@@ -40,7 +40,7 @@ What does not exist: the state database, the `jobs` table, idempotency keys, the
 - Q: After a restart, where is a finished job's result kept and fetched? → A: It stays the file the job wrote, and the journal holds its path. When the file is gone, the answer names the re-run call (FR-032).
 - Q: What does a key do when its job ended `failed`, `cancelled` or `interrupted`? → A: The same key with the same inputs starts a fresh run. Only a running or succeeded job replays (FR-021, FR-028).
 - Q: Is the checkpoint interface built in this spec, with the `facts` table coming later? → A: Yes. This spec specifies and tests checkpoints against a stand-in store, and the fact cache stores them in Phase 4 (FR-039 to FR-042).
-- Q: Who removes stale staging folders, and how are they named? → A: The job service removes them when it starts. The version store names its staging folders by job id (FR-033, FR-038).
+- Q: Who removes stale staging folders, and how are they named? → A: The job service removes them when it starts, except folders marked complete, which spec 003 removes after a seal (owner alignment with spec 003, 2026-11-28). The version store names its staging folders by job id (FR-033, FR-038).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -115,18 +115,19 @@ The agent's tool call times out or the client disconnects while the server still
 
 ### User Story 5 - A killed build leaves no staging folder behind (Priority: P2)
 
-A build that stages its version in a folder dies with the server. On the next start, the service finds the folder, sees that its job has ended and removes it. The folder then can't block the store's garbage collection.
+A build that stages its version in a folder dies with the server. On the next start, the service finds the folder, sees that it is not marked complete and that its job has ended, and removes it. The folder then can't block the store's garbage collection. A completed staged build stays: spec 003's `version.seal` snapshots it later, and spec 003 removes it after the seal.
 
 **Why this priority**: In the prototype, a leftover `.partial-PID` folder stays for good and blocks garbage collection until someone deletes it by hand (IR-202).
 
-**Independent Test**: Start a staging build, kill it mid-run, start the service and check the folder is gone and the latest sealed version is unchanged. Keep a second staging folder whose job still runs, and check it stays.
+**Independent Test**: Start a staging build, kill it mid-run, start the service and check the folder is gone and the latest sealed version is unchanged. Keep a second staging folder whose job still runs, and a third that is marked complete although its job ended. Check that both stay.
 
 **Acceptance Scenarios**:
 
-1. **Given** a staging folder whose job's process is gone, **When** the service starts, **Then** the folder is removed.
+1. **Given** a staging folder that is not marked complete and whose job's process is gone, **When** the service starts, **Then** the folder is removed.
 2. **Given** a staging folder whose job still runs, **When** the service starts, **Then** the folder stays.
 3. **Given** a folder that the service can't judge, **When** it starts, **Then** the folder stays and the start report names it.
 4. **Given** the removal, **When** it ends, **Then** every sealed version is unchanged.
+5. **Given** a staging folder that is marked complete and whose job has ended, **When** the service starts, **Then** the folder stays for spec 003 to snapshot and remove.
 
 ---
 
@@ -189,7 +190,7 @@ A sweep or a solver run records each finished pair, sample or case. After an int
 
 **Idempotency keys**
 
-- **FR-019**: `jobs.start` MUST accept an optional idempotency key, which binds the job's inputs: its kind and its arguments (edit-loop gain 5 item 3, IR-211, bead bhn-55v).
+- **FR-019**: `jobs.start` MUST accept an optional idempotency key in a field named `idempotency_key`, which binds the job's inputs: its kind and its arguments (edit-loop gain 5 item 3, IR-211, bead bhn-55v; the name matches specs 003 and 011).
 - **FR-020**: The service MUST compute a digest of those inputs and MUST store it with the key (ADR-0023 §5).
 - **FR-021**: A start with a key whose job runs or succeeded, and the same inputs digest, MUST return the existing job's handle and MUST NOT start a second process (ADR-0023 §7, IR-211 acceptance).
 - **FR-022**: A start with a key that exists and a different inputs digest MUST return `refused` with a reason that names the key, and at least one `next_actions` entry (edit-loop gain 5 contract, `docs/contract/envelope.md`).
@@ -209,12 +210,12 @@ A sweep or a solver run records each finished pair, sample or case. After an int
 
 **Staging folders**
 
-- **FR-033**: On start, the service MUST remove a stale staging folder, `.partial-<PID>` in the prototype's shape, when the process or job that made it is gone (ADR-0023 §7, IR-202, bead bhn-l9w).
-- **FR-034**: It MUST judge "gone" by process identity, never by a bare pid (ADR-0023 §7, edit-loop gain 5 item 1).
-- **FR-035**: It MUST keep the staging folder of a job that runs, and any folder it can't judge, and MUST name the second kind in its start report (IR-202 acceptance, built `Recovery` behaviour).
+- **FR-033**: On start, the service MUST remove a staging folder that is not marked complete and whose job is not running, `.partial-<PID>` in the prototype's shape (ADR-0023 §7, IR-202, bead bhn-l9w; owner decision with spec 003, 2026-11-28). It MUST NOT remove a folder that is marked complete, whether or not its job ended. Spec 003 removes completed staged builds after a seal.
+- **FR-034**: It MUST judge that a job is not running by process identity, never by a bare pid (ADR-0023 §7, edit-loop gain 5 item 1).
+- **FR-035**: It MUST keep the staging folder of a job that runs, every folder marked complete, and any folder it can't judge, and MUST name the last kind in its start report (IR-202 acceptance, built `Recovery` behaviour).
 - **FR-036**: The removal MUST touch only staging folders and MUST leave every sealed version unchanged (IR-202 acceptance).
 - **FR-037**: After the removal, the store's garbage collection MUST NOT be blocked by a leftover staging folder (bead bhn-l9w acceptance).
-- **FR-038**: The version store MUST name its staging folders by job id. The job service MUST state how a staging folder is named and how its job is told, so that the version store (the `version-snapshots` spec) and the service use one rule (owner decision, clarify 2026-11-28; edit-loop gain 5 item 1).
+- **FR-038**: The version store MUST name its staging folders by job id, and MUST mark a folder complete when its build completes. The job service MUST state how a staging folder is named, how its job is told and how the complete mark is read, so that the version store (the `version-snapshots` spec), spec 003 and the service use one rule (owner decision, clarify and spec 003 alignment, 2026-11-28; edit-loop gain 5 item 1).
 
 **Checkpoints**
 
@@ -225,7 +226,7 @@ A sweep or a solver run records each finished pair, sample or case. After an int
 
 **Contract and surface**
 
-- **FR-043**: `contracts/jobs/` MUST gain the `interrupted` status, the idempotency key and the inputs digest, and MUST lose anything that only the per-job files needed. The change MUST carry a version bump and a migration note (Constitution II, ADR-0017, `docs/contract/versioning.md`).
+- **FR-043**: `contracts/jobs/` MUST gain the `interrupted` status, the `idempotency_key` field and the inputs digest, and MUST lose anything that only the per-job files needed. The change MUST carry a version bump and a migration note (Constitution II, ADR-0017, `docs/contract/versioning.md`).
 - **FR-044**: The job handle MUST show a replayed job as the same job that ran, and MUST show the key and the digest (IR-211 acceptance).
 - **FR-045**: The service MUST keep every built behaviour of the job lifecycle:
   - the process group and its anchor;
@@ -242,11 +243,11 @@ A sweep or a solver run records each finished pair, sample or case. After an int
 
 - **Job**: A command that runs under a supervisor in a process group, with a kind, arguments, a status, progress and a result. It lives in memory and ends with the session.
 - **Journal entry**: One row of the `jobs` table for a job. It holds the start, the finish or failure, the arguments, the inputs digest, the idempotency key, the owner identity and the log path. It is disposable.
-- **Idempotency key**: A caller-chosen string that binds a start to its inputs. At most one journal entry holds a key.
+- **Idempotency key**: A caller-chosen string, sent in the `idempotency_key` field, that binds a start to its inputs. At most one journal entry holds a key.
 - **Inputs digest**: A digest of a job's kind and arguments. It decides whether a repeated key is a replay or a conflict.
 - **Interrupted job**: A job whose entry started and never finished, and whose owner is gone. Its status is final.
 - **Re-run call**: The tool name and arguments that start an interrupted job again, taken from its entry.
-- **Staging folder**: A folder in which a build assembles a version before it is sealed. It belongs to a job and is removed when that job has ended.
+- **Staging folder**: A folder named by job id, in which a build assembles a version before it is sealed. It is marked complete when the build completes. The job service removes one that is not marked complete and whose job is not running. Spec 003 removes a completed one after a seal.
 - **Checkpoint**: A record that one unit of a long job finished, valid for one inputs digest and one code digest.
 - **Owner identity**: A process id with its start identity, and the host. It tells whether the server that started a job still runs.
 
@@ -259,7 +260,7 @@ A sweep or a solver run records each finished pair, sample or case. After an int
 - **SC-003**: A repeat of a key with changed inputs is refused with a reason and at least one next action in 100% of runs, and starts no process.
 - **SC-004**: After the server process is killed outright, the first `status` question about each job that was running answers `interrupted` with a re-run call that, when made, starts a job with the same kind and arguments.
 - **SC-005**: A job that a second live server still runs is never reported `interrupted`, in 100% of runs, and no process is signalled from a journal id.
-- **SC-006**: After a build is killed mid-run, the next service start leaves zero stale staging folders, keeps the staging folder of a running job, and leaves every sealed version byte for byte unchanged.
+- **SC-006**: After a build is killed mid-run, the next service start leaves zero staging folders that are not marked complete and have no running job, keeps the staging folder of a running job, keeps every folder marked complete, and leaves every sealed version byte for byte unchanged.
 - **SC-007**: Deleting the state database while the server runs doesn't fail any start, status, result or cancel call. The only change is that earlier keys stop replaying.
 - **SC-008**: A job that resumes from checkpoints runs only the units that are missing, and a resumed run's result matches a run from scratch for the same inputs.
 - **SC-009**: A `status` call for a journaled job answers in under 200 ms with 10,000 entries in the journal.
