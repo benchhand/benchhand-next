@@ -270,7 +270,8 @@ Each entry says what this plan decides, why, and which alternatives it weighed. 
   - Its payload is a `RetrievedPart`: the original tool's name, the whole result's status and verdict, the part
     number, and the next slice of the original payload. After a fallback, the leading parts first carry the
     saved whole's `guidance`, `reason`, `next_actions`, `artifacts` and `stamp`, in that order, as much as each
-    part's budget holds. Strings split at character boundaries and lists between items; the stamp stays whole.
+    part's budget holds. Strings split at character boundaries and lists between items; the stamp stays whole,
+    or gets the `/stamp` stand-in when it can't fit in an empty part (FR-049).
     Each part before the metadata ends sets `metadata_continues: true` (FR-054; lead, re-check of fix pass 2). A
     part that holds a stand-in sets `lossy: true` (FR-049).
   - When more remains, it is truncated again, with a handle to the next part.

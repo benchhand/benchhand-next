@@ -101,6 +101,7 @@ GPT's re-check of `8524b8b3` was blocked. The lead's rulings (2026-11-28) and th
 | Owner question 4 | Fixed. The claim that every refusal names the command line is corrected per code, and the re-run is conditional, as FR-040 requires. |
 | Names shared with 011 | Fixed. 008 defines `envelope.handle_not_saved`, `envelope.handle_expired` and the stand-in `envelope.part_unshowable`. The stand-in's `subject` names the item by an RFC 6901 JSON Pointer into the saved whole (`/findings/<index>`, `/payload/<pointer>/<index>`, `/payload/<field>`, `/next_actions/<index>`, `/artifacts/<index>`), and its message gives the item's size in RFC 8785 bytes (FR-049; lead). 011's amendment references these names. |
 | `after_cut`, 011 amendment `cc89a263` | Fixed. `Finding.after_cut` (B1): optional, only ever `true`, set by 011's chain on findings added after the cut, never on a saved finding. FR-039's join skips `synthetic` and `after_cut` findings. FR-036 and owner question 3 follow 011 FR-028, with outbound validation's error first. FR-053's `pending` row keeps the job follow-up call, as 011 FR-063 now does. Tests: `bhn-ivuq` and `bhn-pmpp`. |
+| A stamp too large for an empty part | Fixed. FR-049 and FR-054: it gets the `envelope.part_unshowable` stand-in with the pointer `/stamp`, its RFC 8785 size and the saved stamp's sha256, so retrieval always makes progress. The recovery is the same as for every unshowable item: run the call again on the command line. That run prints its own stamp, which the sha256 lets the agent compare with the saved one (lead; no `result.retrieve --whole` is added). Data-model.md, `RetrievedPart.stamp` and the pointer list; research R13. Tests: `bhn-bsas` `test_stamp_unshowable`, `bhn-pmpp` `test_stamp_unshowable_through_chain`. |
 ## Checklists
 
 | File | Before | After |
@@ -253,7 +254,8 @@ FR-039, FR-053 and the `Finding.after_cut` field follow it. That includes the jo
 - **Spec 011, shared names** (FR-063, `bhn-ozek`): use 008's codes `envelope.handle_not_saved`,
   `envelope.handle_expired` and `envelope.part_unshowable`. Name an item too large to retrieve by 008's JSON
   Pointer into the saved whole, with its size in RFC 8785 bytes (008 FR-049). A stamp that
-  `chain.provenance.stamp_saved` replaces comes back in `RetrievedPart.stamp` (008 FR-054).
+  `chain.provenance.stamp_saved` replaces comes back in `RetrievedPart.stamp` (008 FR-054). A stamp too large
+  for an empty part gets the stand-in with the pointer `/stamp`, which 011 FR-029's pointer list should add.
 
 ## Graph-file check
 

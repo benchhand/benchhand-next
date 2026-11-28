@@ -139,7 +139,7 @@ Source: `contracts/envelope/retrieve.tsp`, namespace `Envelope.Retrieve`, new at
 | `reason` | the saved whole's reason at its full length, or its next piece | optional; only in the leading parts after a fallback of a `refused` result |
 | `next_actions` | the next slice of the saved whole's next actions | optional; only in the leading parts after a fallback; `Envelope.Envelope.EnvelopeNextAction` items |
 | `artifacts` | the next slice of the saved whole's artifacts | optional; only in the leading parts after a fallback; the envelope's artifact items |
-| `stamp` | the saved whole's provenance stamp, whole | optional; only in a leading part after a fallback; `Tool.Provenance.ProvenanceStamp`. The retrieve envelope's own `provenance` stamps the retrieve call, not the whole |
+| `stamp` | the saved whole's provenance stamp, whole | optional; only in a leading part after a fallback; `Tool.Provenance.ProvenanceStamp`. The retrieve envelope's own `provenance` stamps the retrieve call, not the whole. A stamp too large for an empty part is absent, and an `envelope.part_unshowable` stand-in with the pointer `/stamp` takes its place (FR-049, FR-054) |
 | `metadata_continues` | more of the saved metadata follows in the next part | optional boolean, only ever `true` (FR-054) |
 
 **Joining** (FR-039): retrieval is exact for every saved item a part shows. The whole result's findings are the
@@ -215,7 +215,7 @@ which points at it with `@extension("x-tool", …)` and at its payload model wit
 | --- | --- | --- | --- |
 | `record.unreadable` (existing) | error | a YAML or CSV file that doesn't parse, now with `line` | FR-035 |
 | `envelope.items_left_out` | warning | a result left out items it was asked to cover; the finding names them and why | FR-005 |
-| `envelope.part_unshowable` | error, or the stood-in finding's severity | an item that can't fit in an empty retrieved part. `subject` is the item's JSON Pointer into the saved whole (`/findings/<index>`, `/payload/<pointer>/<index>`, `/payload/<field>`, `/next_actions/<index>`, `/artifacts/<index>`), and the message gives its RFC 8785 size. It carries `synthetic: true`, and its part sets `lossy` | FR-049 |
+| `envelope.part_unshowable` | error, or the stood-in finding's severity | an item that can't fit in an empty retrieved part. `subject` is the item's JSON Pointer into the saved whole (`/findings/<index>`, `/payload/<pointer>/<index>`, `/payload/<field>`, `/next_actions/<index>`, `/artifacts/<index>`, `/stamp`), and the message gives its RFC 8785 size. For `/stamp`, the message also gives the saved stamp's sha256, because a rerun on the command line prints its own stamp. It carries `synthetic: true`, and its part sets `lossy` | FR-049 |
 | `envelope.handle_expired` | error, on a `refused` result | a handle from an ended session or from another session of the same project, or one whose result or marker was dropped at the session limits | FR-040, FR-048 |
 | `envelope.handle_unknown` | error, on a `refused` result | a handle that names no saved result, or whose saved row names another project; the same reason and next action in both cases, with no tool name | FR-040 |
 | `envelope.handle_not_saved` | error, on a `refused` result | a handle of a result over the one-result limit, or whose save failed, while its marker is kept | FR-048 |
