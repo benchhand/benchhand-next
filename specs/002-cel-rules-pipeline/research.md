@@ -319,20 +319,20 @@ decision that rests on a probe made for this plan says so, with the command's re
 
 - **Decision** (owner, 2026-11-29, Plannotator Inbox `msg_01M8KDKC7846J17BX5HXGJJ69C`): each limit below is a
   named entry in spec 009's limit registry (009 FR-071), a field of the `cel` table in `benchhand.toml`. Its
-  default is unchanged. Its ceiling follows ADR-0024's starting rule, 16 times the default and 256 for a
-  nesting depth, unless the table gives another value and its reason. A project can't set any of them: a project value is ignored
-  with `settings.limit_user_only` (009 FR-074), which keeps FR-052.
+  default is unchanged. Its ceiling follows ADR-0024's starting rule, 16 times the default and 256 for a nesting
+  depth, unless the table gives another value and its reason. A project's file may lower each one and may raise
+  none (009 FR-074), which keeps FR-052.
 
-  | Name | Default | Ceiling | Source |
-  | --- | --- | --- | --- |
-  | `cel.max_source_bytes` | 262,144 (256 KiB) | 4,194,304 (4 MiB) | FR-048 |
-  | `cel.max_artifact_bytes` | 4,194,304 (4 MiB) | 67,108,864 (64 MiB) | FR-048 |
-  | `cel.max_json_depth` | 64 | 256 | FR-048 |
-  | `cel.max_expression_depth` | 64 | 256 | FR-048 |
-  | `cel.compile_timeout_seconds` | 10 | 160 | FR-048 |
-  | `cel.max_output_bytes` | 1,048,576 (1 MiB) | 16,777,216 (16 MiB) | FR-048 |
-  | `cel.max_error_bytes` | 65,536 (64 KiB) | 1,048,576 (1 MiB) | FR-048 |
-  | `cel.max_authored_text_bytes` | 1,024 (1 KiB) | 16,384 (16 KiB) | FR-049 |
+  | Name | Default | Ceiling | Project may raise | Source |
+  | --- | --- | --- | --- | --- |
+  | `cel.max_source_bytes` | 262,144 (256 KiB) | 4,194,304 (4 MiB) | no | FR-048 |
+  | `cel.max_artifact_bytes` | 4,194,304 (4 MiB) | 67,108,864 (64 MiB) | no | FR-048 |
+  | `cel.max_json_depth` | 64 | 256 | no | FR-048 |
+  | `cel.max_expression_depth` | 64 | 256 | no | FR-048 |
+  | `cel.compile_timeout_seconds` | 10 | 160 | no | FR-048 |
+  | `cel.max_output_bytes` | 1,048,576 (1 MiB) | 16,777,216 (16 MiB) | no | FR-048 |
+  | `cel.max_error_bytes` | 65,536 (64 KiB) | 1,048,576 (1 MiB) | no | FR-048 |
+  | `cel.max_authored_text_bytes` | 1,024 (1 KiB) | 16,384 (16 KiB) | no | FR-049 |
 
 - **Contract**: `max_authored_text_bytes` is a new field of `CelSettings`, an additive change. The evaluation
   cost stays deferred under `cel-evaluation-cost`, so it has no entry.

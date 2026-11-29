@@ -680,8 +680,10 @@ A source given as a quoted section name alone, such as "Structural scopes", is t
 - **FR-052**: The bounds of FR-048 and the development build of FR-047 MUST be settings of a `cel` table in the
   user's `benchhand.toml` (spec 009, FR-061 and FR-062), with the shape `Cel.Settings.CelSettings` from
   `contracts/cel/settings.tsp`. Each bound left unset takes FR-048's default, and `celcheck_path` has none. A
-  project's `benchhand.toml` MUST NOT set them, because a project is data: it can't raise its own bounds or pick
-  the program that compiles it. (Source: lead decisions on the analyze check's limits and tool-lookup items.)
+  project's `benchhand.toml` MAY lower a bound of FR-048 and MUST NOT raise one (spec 009 FR-074), and MUST NOT
+  set the development build or `celcheck_path`, because a project is data: it can't raise its own bounds or
+  pick the program that compiles it. (Source: lead decisions on the analyze check's limits and tool-lookup
+  items; lead review rulings, 2026-11-29.)
 
 ### Key Entities
 

@@ -244,7 +244,8 @@ can ship bundles. The fields are in [data-model.md](data-model.md).
      spec 009's payload carry.
 4. `contracts/cel/settings.tsp`, namespace `Cel.Settings`, root `CelSettings`, added at analyze: the bounds of
    FR-048 with their defaults and the optional `celcheck_path` of FR-047. Spec 009 composes it as the `cel` table
-   of the user's `benchhand.toml` (its FR-062), and a project's file can't set it (FR-052). Additive, part of B1.
+   of the user's `benchhand.toml` (its FR-062). A project's file may lower a bound and can't raise one or set
+   `celcheck_path` (FR-052). Additive, part of B1.
 
 **Changed** (this spec, doc comments only, no shape change):
 

@@ -107,7 +107,7 @@ These are in-process types of `benchhand_core.cel`. They hold contract models an
 ## CEL settings
 
 Source: `contracts/cel/settings.tsp`, namespace `Cel.Settings`, root `CelSettings`: the `cel` table of the user's
-`benchhand.toml`, which spec 009 composes (its FR-062). A project's file can't set it (FR-052).
+`benchhand.toml`, which spec 009 composes (its FR-062). A project's file may lower a bound and can't raise one or set the rest (FR-052).
 
 | Model | Fields | Rules | FR |
 | --- | --- | --- | --- |
