@@ -20,6 +20,9 @@ from pathlib import Path
 import rfc8785
 from pydantic import JsonValue
 
+HANDLE_CHUNK_BYTES = 1 << 20
+"""The size of each read from an open handle."""
+
 
 def canonical_json(value: JsonValue) -> bytes:
     """The RFC 8785 canonical JSON bytes of ``value``."""
@@ -42,10 +45,14 @@ def arguments_digest(arguments: Mapping[str, JsonValue], idempotency_key_field: 
 def file_sha256(source: Path | BufferedIOBase | RawIOBase) -> str:
     """The sha256 of a file's bytes, read in chunks so that a large file is never held in memory.
 
-    A ``Path`` is opened and closed here. An open binary file object is hashed from its current position to its
-    end, so a caller that opened a file can hash that handle and never reopen the path; it is neither moved
+    A ``Path`` is opened and closed here. An open binary file object is hashed from its current position to
+    its end, so a caller that opened a file can hash that handle and never reopen the path; it is neither moved
     back nor closed, and its position is left at the end."""
     if isinstance(source, Path):
         with source.open("rb") as stream:
             return hashlib.file_digest(stream, "sha256").hexdigest()
-    return hashlib.file_digest(source, "sha256").hexdigest()
+    # Not hashlib.file_digest: for a BytesIO it hashes the whole buffer and ignores the cursor.
+    digest = hashlib.sha256()
+    while chunk := source.read(HANDLE_CHUNK_BYTES):
+        digest.update(chunk)
+    return digest.hexdigest()

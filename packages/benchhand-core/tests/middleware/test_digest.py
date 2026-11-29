@@ -8,6 +8,7 @@ out the idempotency key field, and the streamed file sha256."""
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import struct
 from pathlib import Path
@@ -237,14 +238,21 @@ class TestFileSha256OfAHandle:
         path.write_bytes(data)
         with path.open("rb", buffering=0) as handle:
             sizes: list[int] = []
-            original = handle.readinto
+            original = handle.read
 
-            def spy(buffer: bytearray | memoryview) -> int | None:
-                count = original(buffer)
-                sizes.append(count or 0)
-                return count
+            def spy(size: int = -1) -> bytes:
+                chunk = original(size)
+                sizes.append(len(chunk))
+                return chunk
 
-            handle.readinto = spy  # type: ignore[method-assign]
+            handle.read = spy  # type: ignore[method-assign]
             assert file_sha256(handle) == sha256_hex(data)
         assert len(sizes) > 2
         assert max(sizes) < len(data)
+
+    def test_a_bytes_io_past_the_start_hashes_only_the_rest_and_ends_at_eof(self) -> None:
+        handle = io.BytesIO(b"abcdef")
+        handle.seek(3)
+        assert file_sha256(handle) == sha256_hex(b"def")
+        assert handle.tell() == 6
+        assert not handle.closed
