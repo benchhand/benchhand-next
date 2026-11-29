@@ -206,3 +206,12 @@ decided here.
    resolve before the start refuses the call with `evidence.inputs_unresolved`, with no job, where the sync path
    reports it as a finding. **Recommendation: accept.** The refusal follows the lead's S1 ruling: the chain can
    only stamp the inputs that a job reports before it starts.
+
+## Owner decisions
+
+Recorded from the Plannotator Inbox reply `msg_01M8JM09P9ZTKBQ7B5S5PGW0FB`, 2026-11-28. The owner approved this spec for implementation.
+
+- Q1 work bounds and refusals: Owner: accept for now; make the values tuneable and re-verify them later. Applied through the shared tunable-limits registry (spec 009) and the re-verification bead; the lead's read-back of the registry design is pending in `msg_01M8JM24A8XJTV534E64ERQK26`. Owner: add a future task to revalidate these.
+- Q2 masked 120-character criteria excerpts: kept.
+- Q3 the `pending` threshold and `evidence.inputs_unresolved`: Owner: accept for now; make the values tuneable and re-verify them later. Applied through the shared tunable-limits registry (spec 009) and the re-verification bead; the lead's read-back of the registry design is pending in `msg_01M8JM24A8XJTV534E64ERQK26`.
+- Approval: approved for implementation.

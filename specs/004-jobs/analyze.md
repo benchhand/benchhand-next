@@ -179,3 +179,10 @@ Every SC has a task:
 
 1. **Q1, a job whose output is over 8 MiB ends `failed`** (FR-055, data-model.md Job settings; S5). A worker output over `result_max_bytes` isn't read, so a job whose program exited 0 still answers `failed`, with an error that names the limit, and its kept result holds no output. The user sees a failure where the work itself succeeded.
    **Recommended**: keep it. The other choice, `succeeded` with no output, would report work as done whose result no caller can fetch, and constitution V asks for honest results. The error names the setting, so a user who needs more raises `result_max_bytes` and re-runs.
+
+## Owner decisions
+
+Recorded from the Plannotator Inbox reply `msg_01M8JM09P9ZTKBQ7B5S5PGW0FB`, 2026-11-28. The owner approved this spec for implementation.
+
+- Q1 output over the configured limit (8 MiB default) ends `failed`: yes for now. Owner: accept for now; make the values tuneable and re-verify them later. Applied through the shared tunable-limits registry (spec 009) and the re-verification bead; the lead's read-back of the registry design is pending in `msg_01M8JM24A8XJTV534E64ERQK26`. The owner added: every tuneable must be configurable per project and through the CLI.
+- Approval: approved for implementation.

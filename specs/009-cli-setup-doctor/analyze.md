@@ -241,3 +241,16 @@ sees or can do. Each is written into the spec as recommended, and each needs the
 
 The Phase 3 wheel smoke test is not a question: the lead ruled that it stays in Phase 3, as the approved plan
 places it.
+
+## Owner decisions
+
+Recorded from the Plannotator Inbox reply `msg_01M8JM09P9ZTKBQ7B5S5PGW0FB`, 2026-11-28. The owner approved this spec for implementation.
+
+- Q1 doctor readiness rules: confirmed.
+- Q2 CLI output rules: confirmed.
+- Q3 resource caps: confirmed; under the owner's later answers they become tuneable (see 004 Q1).
+- Q4 `setup.plan_changed` refusal: confirmed.
+- Q5 a project's `benchhand.toml` only chooses among authorized providers: confirmed.
+- Q6 `benchhand rules compile` on a project's `design/rules/`: **changed by the owner**: the CLI compiles project lists too, through the host's compile path (spec 002). The `rules.compile.project_list` refusal is removed.
+- Approval: approved for implementation.
+- Owner direction for every spec's limits: tuneable, configurable per project and through the CLI, and re-verified later. 009 owns the registry (design read-back pending in `msg_01M8JM24A8XJTV534E64ERQK26`).

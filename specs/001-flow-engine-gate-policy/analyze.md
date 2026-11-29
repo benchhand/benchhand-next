@@ -377,3 +377,16 @@ cycles` found no cycle.
 Fix pass 6 (sidecar cleanup) changed the text and acceptance of `bhn-sbmn` only, and no edges. Its node was patched from
 the live bead, a fresh comparison found 43 tasks and 227 edges equal to the live set, and `bd dep cycles` found
 no cycle.
+
+## Owner decisions
+
+Recorded from the Plannotator Inbox reply `msg_01M8JM09P9ZTKBQ7B5S5PGW0FB`, 2026-11-28. The owner approved this spec for implementation.
+
+- Q1 (FR-057) release approval through `flow.transition`: accepted.
+- Q2 (FR-059) open profile findings block leaving `specify` and every later gate: accepted.
+- Q3 pending VOID shown at once, recorded on the next allowed transition: accepted.
+- Q4 transition out of a hand-edited, unapproved stage refused: accepted.
+- Q5 Phase 3 ships with late-fact gates closed until Phase 4: accepted.
+- Q6 limits, excerpts, conflict reporting and 14-day retention, with the named open-handle limit: Owner: accept for now; make the values tuneable and re-verify them later. Applied through the shared tunable-limits registry (spec 009) and the re-verification bead; the lead's read-back of the registry design is pending in `msg_01M8JM24A8XJTV534E64ERQK26`.
+- Q7 `GateState` split into its own Phase 2 contract task: chosen.
+- Approval: approved for implementation.

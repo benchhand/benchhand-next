@@ -75,3 +75,10 @@ narrow change on top of `9fee8f37`:
   budget. The estimated largest fallback plus the reserve is about 15,750 bytes, against the 20,000-byte bound.
 - Beads: `bhn-ozek`, whose seam test asserts both refusals and the later-finding order, and `bhn-lplr`, which
   adds the `cli` refresh.
+
+## Owner decisions
+
+Recorded from the Plannotator Inbox reply `msg_01M8JM09P9ZTKBQ7B5S5PGW0FB`, 2026-11-28. The owner approved this spec for implementation.
+
+- Approval: approved for implementation, starting at B1 `bhn-py0d`, including the lead's amendment for 008 (`cc89a263` to `e1a6c22e`).
+- Owner direction for every spec's limits: tuneable, configurable per project and through the CLI, and re-verified later (spec 009 registry).

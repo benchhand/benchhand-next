@@ -348,3 +348,16 @@ written to it.
     nothing only in one of them. `bd dep cycles` reported no cycles.
   - Fix pass 3 changed `bhn-uoc5` only: its description, acceptance and notes. The file was patched the same way,
     and the re-run again found no field difference and 153 edges against 153.
+
+## Owner decisions
+
+Recorded from the Plannotator Inbox reply `msg_01M8JM09P9ZTKBQ7B5S5PGW0FB`, 2026-11-28. The owner approved this spec for implementation.
+
+- Q1 wrong-dimension units fail in Python now: yes.
+- Q2 a bought part whose STEP is missing or changed stops passing: yes.
+- Q3 calibration and comparison outcomes: kept.
+- Q4 add-only notes and per-contact-region trade-offs: both.
+- Q5 the new refusals and warnings (FR-080 to FR-087) are shown: yes.
+- Q6 legacy approvals without a file hash: yes, during a migration window, with a warning.
+- Q7 `project.check_profile` passes with warnings listed: yes.
+- Approval: approved for implementation.

@@ -250,3 +250,11 @@ Lines for the lead. The other specs' beads are not edited here.
    every flow tool until the part is fixed. FR-044 and `bhn-fale` (`test_rule_false`) follow the
    recommendation. Recommendation: report the error and continue loading, so the author can correct the part,
    and let the flow's gates read the finding.
+
+## Owner decisions
+
+Recorded from the Plannotator Inbox reply `msg_01M8JM09P9ZTKBQ7B5S5PGW0FB`, 2026-11-28. The owner approved this spec for implementation.
+
+- FR-044 a design-parameter rule that evaluates false: report the error and keep loading.
+- Approval: approved for implementation.
+- Follow-up from 009 Q6: the CLI (`benchhand rules compile`) may also compile a project's `design/rules/` list, through the same compile path the host uses.

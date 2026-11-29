@@ -158,3 +158,15 @@ The analyze check found that several rules in this spec change what a user sees.
 4. **Source builds and drift** (FR-034, FR-076). A dependency that has only a source distribution builds only when the user allows it. The spec doesn't yet say how. A third-party provider without a lock may resolve a different set on a rebuild, and the stamp shows the new key. *Recommendation:* off by default, allowed per provider by a `providers` setting in the user's `benchhand.toml` only, under FR-074's authority rule. Accept the drift for unlocked third-party providers; built-ins ship locks.
 5. **What users see of provider output** (FR-073). Findings and the terminal get the filtered tail, credential-shaped values replaced and capped at 4 KiB, never raw output. *Recommendation:* accept. The full filtered text is in the host log.
 6. **Starting limits** (FR-075, research R9). A build 15 minutes, the lock wait 15 minutes, a download 10 minutes and 2 GiB, a warm-up pool of 4, a build queue of 16 distinct keys across all providers, and a queue of 64 waiting requests per provider. Past either queue a request fails with `infra.provider.busy`, which is a new code. *Recommendation:* host constants as estimates, measured at the Phase 4 gate, as for spec 002's limits. Accept `provider-busy` as the protocol's eighth host diagnostic.
+
+## Owner decisions
+
+Recorded from the Plannotator Inbox reply `msg_01M8JM09P9ZTKBQ7B5S5PGW0FB`, 2026-11-28. The owner approved this spec for implementation.
+
+- Q1 name-tie refusals: both kept.
+- Q2 unauthorized provider locations: the owner asked why, and whether an explicit trust command would be easier. The lead explained the reason and proposed `benchhand provider trust <location>`; pending in `msg_01M8JM24A8XJTV534E64ERQK26`.
+- Q3 refusals instead of fallbacks: accepted.
+- Q4 source builds by opt-in and unlocked drift: accepted.
+- Q5 filtered 4 KiB output tail: accepted.
+- Q6 starting limits: Owner: accept for now; make the values tuneable and re-verify them later. Applied through the shared tunable-limits registry (spec 009) and the re-verification bead; the lead's read-back of the registry design is pending in `msg_01M8JM24A8XJTV534E64ERQK26`.
+- Approval: approved for implementation.

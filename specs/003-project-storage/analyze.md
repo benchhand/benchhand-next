@@ -389,3 +389,13 @@ no cycle, after fix pass 2 as before.
 `bhn-zv5a`, "003 low review findings", priority 3, labels `spec-003` and `review-low`, holds one acceptance
 line each for T13, T14 and A1, and is `related` to the tasks they touch. The analyze check raised no low
 finding, so fix pass 2 added nothing to it.
+
+## Owner decisions
+
+Recorded from the Plannotator Inbox reply `msg_01M8JM09P9ZTKBQ7B5S5PGW0FB`, 2026-11-28. The owner approved this spec for implementation.
+
+- Q1 a version usable before its claim and checks land: yes.
+- Q2 state database lost before commit means checks rerun: accepted.
+- Q3 refuse, naming the reason, for unsupported rename or locking, unsupported `gitdir:` layouts and work past the limits: chosen.
+- Q4 advisory locks on existing folders are compatible with the no-lock-files rule: yes.
+- Approval: approved for implementation, including the `.benchhand/jobs/` root note.

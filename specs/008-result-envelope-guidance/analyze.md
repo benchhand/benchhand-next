@@ -278,3 +278,12 @@ in the file. No edge changed. A script then compared every node's acceptance, no
 with its live bead, and the edges again: all equal, 192 edges.
 
 `bd dep cycles` found no cycle.
+
+## Owner decisions
+
+Recorded from the Plannotator Inbox reply `msg_01M8JM09P9ZTKBQ7B5S5PGW0FB`, 2026-11-28. The owner approved this spec for implementation.
+
+- Q1 and Q2: answered as 001-Q7 (`GateState` split into a Phase 2 task) and 005-Q7 (pass with warnings listed).
+- Q3 guidance names only the saved first finding, not `after_cut` ones: chosen.
+- Q4 recovery policy: accepted.
+- Approval: approved for implementation.

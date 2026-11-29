@@ -198,3 +198,9 @@ The analyze check asks the owner to confirm two technical rules, because a user 
 
 The other decisions made here are technical and recorded in research R18 to R20: `envelope_part` beside
 `envelope`, and the envelope placed by the operated occurrence's composed placement alone (FR-054, N1).
+
+## Owner decisions
+
+Recorded from the Plannotator Inbox reply `msg_01M8JM09P9ZTKBQ7B5S5PGW0FB`, 2026-11-28. The owner approved this spec for implementation.
+
+- Approval: approved for implementation (no owner questions).
