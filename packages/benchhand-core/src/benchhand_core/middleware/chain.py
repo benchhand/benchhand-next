@@ -7,22 +7,29 @@
 The six steps sit in a fixed order: validation, policy, audit, provenance, cache, telemetry. Inbound they act in
 that order, and the first envelope a step returns, a refusal or a cache answer, ends the inbound pass and skips
 the body. Outbound every step acts in reverse on whatever envelope the call has, with the cut between
-provenance and audit (FR-063). Then audit and telemetry commit, in that order, on the final envelope."""
+provenance and audit (FR-063). Then audit and telemetry commit, in that order, on the final envelope.
+
+Every step call and the body are isolated (FR-031, FR-061). A step that raises, or that removes the call's
+envelope, has its changes to the call undone, gets the outcome of ``failures.step_failed`` and acts in no later
+pass of that call. A body that raises gives the error envelope of ``failures.tool_failed``, which then takes
+the outbound and commit passes like any envelope."""
 
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import NamedTuple
 
-from benchhand_core.middleware import bounding
+from benchhand_core.middleware import bounding, failures
 from benchhand_core.middleware.descriptors import ToolDescriptor
+from benchhand_core.middleware.failures import ChainPass, StepFailure
 from benchhand_core.middleware.findings import order_findings
 from benchhand_core.middleware.step import (
     CallContext,
     CallState,
     Envelope,
     JsonObject,
+    RefusedArgument,
     Step,
     ValidationStep,
 )
@@ -115,36 +122,112 @@ class Chain:
     def call(self, tool_name: str, arguments: JsonObject, context: CallContext) -> Envelope:
         """Run the tool ``tool_name`` on ``arguments`` through the six steps, and return its envelope."""
         tool = self._tools[tool_name]  # STUB(bhn-hrzx): dispatch refuses an unknown name with a finding.
-        call = CallState(descriptor=tool.descriptor, context=context)
-        answer = self._inbound(call, arguments)
-        call.envelope = tool.body(call) if answer is None else answer
-        self._outbound(call)
-        self._commit(call)
-        return _envelope(call)
+        run = _Run(CallState(descriptor=tool.descriptor, context=context))
+        answer = self._inbound(run, arguments)
+        run.call.envelope = _run_body(tool, run) if answer is None else answer
+        self._outbound(run)
+        self._commit(run)
+        return _envelope(run.call)
 
-    def _inbound(self, call: CallState, raw: JsonObject) -> Envelope | None:
+    def _inbound(self, run: _Run, raw: JsonObject) -> Envelope | None:
         steps = self._steps
-        answer = steps.validation.check(raw, call)
-        for step in (steps.policy, steps.audit, steps.provenance, steps.cache, steps.telemetry):
+        answer = _attempt(
+            run, "validation", ChainPass.inbound, lambda call: steps.validation.check(raw, call)
+        )
+        for name in ChainSteps._fields[1:]:
             if answer is not None:
                 return answer
-            answer = step.inbound(call)
+            answer = _attempt(run, name, ChainPass.inbound, getattr(steps, name).inbound)
         return answer
 
-    def _outbound(self, call: CallState) -> None:
+    def _outbound(self, run: _Run) -> None:
         steps = self._steps
-        for step in (steps.telemetry, steps.cache, steps.provenance):
-            step.outbound(call)
-        _place_added(call)
-        bounding.cut(call)
-        for step in (steps.audit, steps.policy, steps.validation):
-            step.outbound(call)
-        _place_added(call)
+        for name in ("telemetry", "cache", "provenance"):
+            _attempt(run, name, ChainPass.outbound, _outbound_of(getattr(steps, name)))
+        _place_added(run.call)
+        bounding.cut(run.call)
+        for name in ("audit", "policy", "validation"):
+            _attempt(run, name, ChainPass.outbound, _outbound_of(getattr(steps, name)))
+        _place_added(run.call)
 
-    def _commit(self, call: CallState) -> None:
-        self._steps.audit.commit(call)
-        _place_added(call)
-        self._steps.telemetry.commit(call)
+    def _commit(self, run: _Run) -> None:
+        _attempt(run, "audit", ChainPass.commit, _commit_of(self._steps.audit))
+        _place_added(run.call)
+        _attempt(run, "telemetry", ChainPass.commit, _commit_of(self._steps.telemetry))
+
+
+@dataclass
+class _Run:
+    """One call as the chain runs it: its state, the steps that failed on it, and whether the body ran."""
+
+    call: CallState
+    failed: set[str] = field(default_factory=set)
+    body_ran: bool = False
+
+
+@dataclass(frozen=True)
+class _Snapshot:
+    """What a step can change of a call, kept so that a step that fails leaves no change behind."""
+
+    arguments: JsonObject | None
+    refusal: tuple[RefusedArgument, ...] | None
+    envelope: Envelope | None
+    added: int
+
+    @classmethod
+    def of(cls, call: CallState) -> _Snapshot:
+        return cls(call.arguments, call.refusal, call.envelope, len(call.added))
+
+    def restore(self, call: CallState) -> None:
+        call.arguments, call.refusal, call.envelope = self.arguments, self.refusal, self.envelope
+        del call.added[self.added :]
+
+
+StepAct = Callable[[CallState], Envelope | None]
+
+
+def _outbound_of(step: Step) -> StepAct:
+    def act(call: CallState) -> None:
+        step.outbound(call)
+
+    return act
+
+
+def _commit_of(step: Step) -> StepAct:
+    def act(call: CallState) -> None:
+        step.commit(call)
+
+    return act
+
+
+def _attempt(run: _Run, name: str, chain_pass: ChainPass, act: StepAct) -> Envelope | None:
+    """The envelope that ends the inbound pass, or None, from one step call run in isolation."""
+    if name in run.failed:
+        return None
+    before = _Snapshot.of(run.call)
+    try:
+        answer = act(run.call)
+        if before.envelope is not None and run.call.envelope is None:
+            raise RuntimeError("the step removed the call's envelope")
+    except Exception as error:
+        before.restore(run.call)
+        run.failed.add(name)
+        return failures.step_failed(run.call, StepFailure(name, chain_pass, error), body_ran=run.body_ran)
+    return answer
+
+
+def _run_body(tool: BoundTool, run: _Run) -> Envelope:
+    """The body's envelope, or the error envelope of a body that raised or returned no envelope."""
+    before = _Snapshot.of(run.call)
+    run.body_ran = True
+    try:
+        envelope = tool.body(run.call)
+        if not isinstance(envelope, Envelope):
+            raise TypeError("the tool body returned no envelope")
+    except Exception as error:
+        before.restore(run.call)
+        return failures.tool_failed(run.call, error)
+    return envelope
 
 
 def _place_added(call: CallState) -> None:
