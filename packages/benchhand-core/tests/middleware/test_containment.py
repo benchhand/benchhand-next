@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from benchhand_contracts import violations
 from benchhand_core.middleware import (
     CallContext,
     InputOutsideRoots,
@@ -34,6 +35,7 @@ from benchhand_core.middleware import (
 PROJECT_BYTES = b"name: bracket\n"
 OUTSIDE_BYTES = b"outside-secret\n"
 CONFIG_BYTES = b"theme = 'dark'\n"
+FINDING_ID = "https://benchhand.github.io/benchhand/contracts/common/finding.schema.json"
 
 
 @dataclass(frozen=True)
@@ -82,7 +84,8 @@ def assert_refused(report: ToolReport, given: str, tree: Tree) -> None:
         report.open_input(given)
     finding = refused.value.finding
     assert finding.code == findings.PROVENANCE_INPUT_OUTSIDE_ROOTS
-    assert finding.subject == (given or None)
+    assert finding.subject in {given, findings.INPUT_PATH_SUBJECT}
+    assert violations(FINDING_ID, finding.model_dump(mode="json", exclude_unset=True)) == []
     assert report.inputs == []
     assert report.refusals == [finding]
     shown = finding.model_dump_json().replace(given, "") if given else finding.model_dump_json()
@@ -148,14 +151,26 @@ def test_the_finding_names_a_relative_given_path_as_its_path(tree: Tree) -> None
     assert "hw/out-file" in refused.value.finding.message
 
 
-def test_an_absolute_given_path_is_named_only_in_the_subject_and_message(tree: Tree) -> None:
+def test_an_absolute_given_path_is_named_only_in_the_message(tree: Tree) -> None:
     report = ToolReport(call_context(tree.project))
     with pytest.raises(InputOutsideRoots) as refused:
         report.open_input(outside_file(tree))
     finding = refused.value.finding
-    assert finding.path == findings.UNNAMED_FINDING_PATH
-    assert finding.subject == outside_file(tree)
+    assert finding.path is None
+    assert finding.subject == findings.INPUT_PATH_SUBJECT
     assert outside_file(tree) in finding.message
+
+
+@pytest.mark.parametrize("given", ["", "../outside/part.yaml", "hw\\part.yaml"])
+def test_a_given_path_that_is_not_a_project_path_is_named_by_the_input_path_subject(
+    tree: Tree, given: str
+) -> None:
+    report = ToolReport(call_context(tree.project))
+    with pytest.raises(InputOutsideRoots) as refused:
+        report.open_input(given)
+    finding = refused.value.finding
+    assert (finding.path, finding.subject) == (None, findings.INPUT_PATH_SUBJECT)
+    assert repr(given) in finding.message
 
 
 @pytest.mark.parametrize("given", ["hw/part.yaml", "user.toml"])

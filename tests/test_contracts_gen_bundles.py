@@ -215,6 +215,8 @@ def test_the_registry_target_writes_two_self_contained_bundles_per_tool(bundles:
             ContractValidator.check_schema(bundle)
     assert set(bundles["widget.set.input.schema.json"]["$defs"]) == {
         "common.finding",
+        "common.finding.FindingArgument",
+        "common.finding.ProjectPath",
         "generator-bundle-test.part",
         "generator-bundle-test.widget.Node",
         "generator-bundle-test.widget.Shape",

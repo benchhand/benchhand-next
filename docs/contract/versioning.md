@@ -101,6 +101,17 @@ Before the first release nothing is published, so a narrowing keeps its version.
 
 `provider/protocol.schema.json` 1.1.0 added the `cad-app/unfold` method, with `CadAppUnfoldParams` and `CadAppUnfoldResult` (CAD-libraries decision D-44). A new hook is a minor change (provider protocol, section 9), so the protocol version stays 1.
 
+`common/finding.schema.json` 1.1.0 lets a finding name a tool argument, or only its subject, instead of a project file (spec 008, FR-007, FR-043, FR-044, FR-047). The path rule moves into the `ProjectPath` definition, and `path` refers to it and leaves `required`. New optional properties are:
+
+- `argument`, a `FindingArgument` with the argument's `pointer` and the failing rule's `schema_path`;
+- `line` and `column`, each 1-based;
+- `host_path`, for a file outside the project;
+- `synthetic` and `after_cut`, each only ever `true`.
+
+A `not` refuses a finding with both `path` and `argument`, or with both `path` and `host_path`. An `if` and `then` ask a finding with neither `path` nor `argument` for its `subject`. `dependentRequired` ties `pointer` and `line` to `path`, and `column` to `line`.
+
+The breaking-change check against `main` reports `ref-changed` on `path`, `constraint-added` for `not` and `if`, `schema-constrained` for `then`, and `required-added` for each `dependentRequired` entry. The change still widens the schema. Every 1.0.0 finding has a `path` that meets the same rule as before, so the `if` doesn't apply to it. It can't hold `argument` or `host_path`, because 1.0.0 objects are closed, so the `not` never matches it. Its `pointer` always comes with `path`. With no release tag reachable the check skips, so the widening is argued here and raises the minor version. Producers need no change. Consumers must accept a finding without `path`.
+
 - A breaking change needs a higher major `x-version` than the schema had at the release tag, for example `1.4.0` to `2.0.0`. The check passes a schema whose major version went up, whatever else changed.
 - An additive change raises the minor version. A fix that changes no accepted instance, for example a description, raises the patch version. The check doesn't enforce minor and patch bumps.
 

@@ -59,7 +59,7 @@ Each table is a type: a contract root, a named `$defs` object or union, or an ob
 | Contract | Types | Diagrams |
 |---|---|---|
 | [`common/cel`](common/cel.md) | 0 | 0 |
-| [`common/finding`](common/finding.md) | 1 | 1 |
+| [`common/finding`](common/finding.md) | 2 | 1 |
 
 ### `config`
 
