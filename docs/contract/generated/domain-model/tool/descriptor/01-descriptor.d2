@@ -1,0 +1,33 @@
+...@../../classes
+direction: right
+
+"aggregate__tool_descriptor": {
+  class: aggregate
+  label: "descriptor"
+  "tool_descriptor": {
+    class: document
+    label: "descriptor  «document»"
+    shape: sql_table
+    "name": "ToolName" { constraint: "req" }
+    "title": "string" { constraint: "req" }
+    "description": "string" { constraint: "req" }
+    "access": "Access = read|write|admin" { constraint: "req" }
+    "stage_gate_class": "StageGateClass = none|seal|freeze|release" { constraint: "req" }
+    "execution_mode": "ExecutionMode = sync|sync-or-job|job" { constraint: "req" }
+    "idempotency_key": "string"
+    "phase": "integer" { constraint: "req" }
+    "flag": "string"
+    "annotations": "ToolAnnotations" { constraint: "req" }
+  }
+  "tool_descriptor__ToolAnnotations": {
+    class: owned
+    label: "ToolAnnotations  «type»"
+    shape: sql_table
+    "read_only": "boolean" { constraint: "req" }
+    "destructive": "boolean" { constraint: "req" }
+    "idempotent": "boolean" { constraint: "req" }
+    "open_world": "boolean" { constraint: "req" }
+  }
+}
+
+"aggregate__tool_descriptor"."tool_descriptor"."annotations" -> "aggregate__tool_descriptor"."tool_descriptor__ToolAnnotations": "annotations [1]" { class: composition }

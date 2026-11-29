@@ -1,0 +1,118 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/tool/registry.schema.json",
+  "title": "benchhand tool registry, provisional",
+  "description": "Provisional: every built benchhand tool, as the generator lifts it from the contracts. tools holds one entry per descriptor, sorted by name. just capabilities reads it to see the built tools, and the server registers its MCP tools from it",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "tools"
+  ],
+  "properties": {
+    "tools": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ToolRegistryEntry"
+      }
+    }
+  },
+  "examples": [
+    {
+      "tools": [
+        {
+          "descriptor": {
+            "name": "policy.get",
+            "title": "Read the gate policy",
+            "description": "Returns the gate policy in hw/policy.yaml: each gate's approval mode and the rigor policy. Needs an open project; an absent file reads as every gate asking and standard rigor.",
+            "access": "read",
+            "stage_gate_class": "none",
+            "execution_mode": "sync",
+            "phase": 3,
+            "annotations": {
+              "read_only": true,
+              "destructive": false,
+              "idempotent": true,
+              "open_world": false
+            }
+          },
+          "input": {
+            "id": "https://benchhand.github.io/benchhand/contracts/tool/descriptor.schema.json#/$defs/NoArguments",
+            "version": "0.1.0"
+          },
+          "payload": {
+            "id": "https://benchhand.github.io/benchhand/contracts/record/policy.schema.json",
+            "version": "1.1.0"
+          },
+          "input_schema": "policy.get.input.schema.json",
+          "output_schema": "policy.get.output.schema.json"
+        }
+      ]
+    }
+  ],
+  "$defs": {
+    "ToolRegistryEntry": {
+      "description": "One tool: its descriptor, its input and payload contracts, and the schemas generated for the host",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "descriptor",
+        "input",
+        "payload",
+        "input_schema",
+        "output_schema"
+      ],
+      "properties": {
+        "descriptor": {
+          "$ref": "descriptor.schema.json"
+        },
+        "input": {
+          "description": "The input contract, which validates the whole arguments object",
+          "$ref": "#/$defs/ContractReference"
+        },
+        "payload": {
+          "description": "The payload contract, which narrows the envelope's payload",
+          "$ref": "#/$defs/ContractReference"
+        },
+        "input_schema": {
+          "description": "The bundled input schema generated for the host",
+          "$ref": "#/$defs/ToolSchemaPath"
+        },
+        "output_schema": {
+          "description": "The bundled output schema generated for the host: the envelope with its payload narrowed",
+          "$ref": "#/$defs/ToolSchemaPath"
+        }
+      }
+    },
+    "ContractReference": {
+      "description": "A published benchhand contract, or a definition in one, by its $id and the contract's x-version",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "version"
+      ],
+      "properties": {
+        "id": {
+          "description": "The contract's $id, with a #/$defs/<name> fragment for a definition",
+          "type": "string",
+          "pattern": "^https://benchhand\\.github\\.io/benchhand/contracts/[a-z0-9-]+/[a-z0-9-]+\\.schema\\.json(#/\\$defs/[A-Za-z0-9_]+)?$"
+        },
+        "version": {
+          "description": "The contract's x-version",
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
+        }
+      }
+    },
+    "ToolSchemaPath": {
+      "description": "A generated schema file, relative to the directory of the registry file, with no .. segment and no backslash",
+      "type": "string",
+      "pattern": "^[^/\\\\][^\\\\]*$",
+      "not": {
+        "pattern": "(^|/)\\.\\.(/|$)"
+      }
+    }
+  }
+}
