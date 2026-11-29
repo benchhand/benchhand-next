@@ -47,10 +47,12 @@ Source: `contracts/provider/settings.tsp`, namespace `Provider.Settings`, model 
 
 | Field | Meaning | Rule | FR |
 | --- | --- | --- | --- |
-| `manifests` | the providers a user or project adds, by manifest file | optional list of non-empty paths, relative to the file that holds them; the user's file may also hold an absolute path, which `provider trust` writes (spec 009 FR-078) | FR-042 |
+| `manifests` | the providers a user or project adds, by manifest file | optional list; each item a non-empty path, relative to the file that holds it, or a `PinnedManifest` | FR-042, FR-074 |
 | `timeouts` | deadline overrides in seconds | optional map; each key is `<method>` or `<provider>:<method>`; each value an integer of at least 1 | FR-019 |
 
 The key rule of `timeouts` is a `propertyNames` pattern, written as an `@extension` value (`contracts/main.tsp`, conventions).
+
+A `PinnedManifest` is `{ path, sha256 }`: an absolute or relative path and the SHA-256 of the manifest bytes that the user reviewed (`Provider.Protocol.Sha256`). Spec 009's `provider trust` writes one into the user's file (its FR-078). Only a pin in the user's file authorizes. A manifest whose bytes differ from its pin is refused with `provider.trust_stale` (FR-074).
 
 ### The provider CLI mount
 
@@ -105,6 +107,7 @@ These are Python types. They cross no process boundary as data, and aren't writt
 | `ProviderFileRead` | a settings, manifest or lock file the host read: a project path, or a named root (`user-config`, `package`, `provider`) and a path under it, and the sha256 of the bytes discovery validated, or the lock's sha256 | the tool opens each through spec 011's step-interface opener, and the host uses that handle's bytes; differing manifest bytes give `infra.provider.manifest_changed`, before negotiation (FR-066) |
 | `UnauthorizedLocation` | a manifest location that spec 009's loader did not authorize: the location as written, the file that named it, and the reason | read-only. The host reads no manifest there, and starts, builds and installs nothing for it. The inspection lists it with the fix `benchhand provider trust <location>`, and `infra.provider.unauthorized` names it (FR-045, FR-074) |
 | `ManifestIdentity` | one location's resolved path, the manifest's `name` and the SHA-256 of the bytes read | returned by `read_manifest_identity()` for spec 009's `provider trust`, the one read allowed at an unauthorized location; it opens only the manifest and grants nothing (FR-074, R13) |
+| `TrustStale` | a pinned location whose manifest bytes differ from the pin: the location, the pinned SHA-256 and the SHA-256 read | the provider isn't started; the inspection lists it with `provider.trust_stale` and the fix `benchhand provider trust <location>` (FR-045, FR-074) |
 | `Connection` | the process, the negotiated version, hooks, features and limits, the code digest, the requests in flight and their ids | one provider process from `initialize` to `exit` |
 | `ProviderProcess` | the supervisor and its three pipes, and the stderr ring, `providers.stderr_ring_bytes` (64 KiB) | signals only its own supervisor (FR-025, R3) |
 | `Deadlines` | the timer values for one provider | from `ProviderSettings`, the manifest and protocol §8, in R6's order; the host timers are registry entries (R9) |
@@ -180,6 +183,7 @@ A partial build left by a killed server is `missing` again on the next start (R9
 | A provider name appears once after precedence, and a tie inside one class refuses every tied provider | discovery | FR-043 |
 | A manifest location is authorized by the user's file and resolves under its root at launch | discovery | FR-074 |
 | A location on spec 009's unauthorized list is never built or started, and is read only by the manifest identity read, which opens the manifest alone | discovery | FR-074 |
+| A pinned location's manifest bytes, the ones discovery validates, match the pin, or the provider is refused with `provider.trust_stale` before anything starts | discovery | FR-074 |
 | A lock path is relative, contained, reached through no link and a regular file, and its bytes match its sha256 | the builder | FR-076 |
-| A provider's waiting requests stay within its queue bound, and the pool's queue holds one entry per key, at most 16 keys | the host | FR-075 |
+| A provider's waiting requests stay within `providers.request_queue_length`, and the pool's queue holds one entry per key, at most `providers.build_queue_keys` keys | the host | FR-075 |
 | `maxInFlight` is at most 16 | `Connection` | FR-010 |
