@@ -101,7 +101,7 @@ class PolicyStep:
             status=EnvelopeStatus.refused,
             reason=decision.reason,
             findings=[refusal_finding(decision, subject=call.descriptor.name)],
-            next_actions=[action.model_copy(deep=True) for action in decision.next_actions],
+            next_actions=_validated_next_actions(decision),
         )
 
     def outbound(self, call: CallState) -> None:
@@ -109,3 +109,13 @@ class PolicyStep:
 
     def commit(self, call: CallState) -> None:
         return None
+
+
+def _validated_next_actions(refused: StageRefused) -> list[EnvelopeNextAction]:
+    """Copies of the refusal's next actions, each built again through the generated model, because the check may
+    have changed an action it kept after the refusal was made. A refusal left with no valid next action raises,
+    and the chain stops the call as a policy failure (FR-032)."""
+    actions = [EnvelopeNextAction.model_validate(action.model_dump()) for action in refused.next_actions]
+    if not actions:
+        raise ValueError("the stage refusal has no next action (spec 001, FR-010)")
+    return actions

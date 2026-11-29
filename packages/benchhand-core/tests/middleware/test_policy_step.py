@@ -289,6 +289,36 @@ def test_a_refusal_and_the_envelope_built_from_it_share_no_next_action() -> None
     assert second.next_actions[0].arguments == {"to": "layout"}
 
 
+@dataclass
+class Spoiling:
+    """A stage check that keeps the refusal it returns, and breaks the refusal's next action after returning."""
+
+    refusal: StageRefused
+
+    def check(self, context: CallContext, stage_gate_class: StageGateClass) -> StageDecision:
+        return self.refusal
+
+    def spoil(self) -> None:
+        self.refusal.next_actions[0].tool = ""
+
+
+def test_a_next_action_the_check_broke_after_returning_stops_the_call() -> None:
+    action = EnvelopeNextAction(tool="flow.guide", reason="Ask.", needs_user=False)
+    stage_check = Spoiling(StageRefused(code=STAND_IN_CODE, reason="Not now.", next_actions=(action,)))
+    tool = Tool(descriptor(StageGateClass.seal))
+    slots = ChainSlots(stage_check=stage_check)
+
+    first = tool.call(slots)
+    stage_check.spoil()
+    second = tool.call(slots)
+
+    assert [item.tool for item in first.next_actions] == ["flow.guide"]
+    assert second.status is EnvelopeStatus.error
+    assert [item.code for item in second.findings] == [findings.POLICY_FAILED]
+    assert second.next_actions == []
+    assert tool.runs == []
+
+
 def test_a_refusal_needs_a_next_action() -> None:
     with pytest.raises(ValueError, match="next action"):
         StageRefused(code=STAND_IN_CODE, reason="Not now.", next_actions=())
