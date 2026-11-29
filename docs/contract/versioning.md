@@ -113,6 +113,10 @@ Before the first release nothing is published, so a narrowing keeps its version.
 
 `policy/contribution.schema.json` (version `0.1.0`) is provisional. It is what a policy provider adds to the flow ([policy](policy.md#provider-contributions)). Phase 2 builds the merge in the flow interpreter, in the composition the owner decided on 2026-11-27 (ADR-0020, "Open items"), and the provider protocol's `policy/evaluate` result doesn't refer to it yet.
 
+`tool/descriptor.schema.json` (version `0.1.0`) is provisional. It is what each benchhand tool declares about itself: name, access, stage-gate class, execution mode and MCP annotations. The spec that owns a tool writes its descriptor as a TypeSpec `const` on the tool's input model, as the `x-tool` extension, beside `x-tool-payload`, which names the payload contract (spec 011, research R2). `NoArguments` and `NoPayload` are the closed empty objects for a tool without arguments or without a payload of its own.
+
+`tool/registry.schema.json` (version `0.1.0`) is provisional too. It is the list of built tools that the generator lifts from those extensions, and nothing else writes it. Both move to `1.0.0` when spec 24 registers the first MCP tools in Phase 3.
+
 ## The acceptance digest
 
 The v3 acceptance digest (`evidence_sha256` of `record/evidence-assessment`) covers every source artifact the record names. It also covers the files the prototype's digest covers: the ledgers, `verification.csv`, cited artifacts and bundle manifests, the sealed packet manifests, and every file under `hw/manufacturing/sources/`. The prototype's digest covers only the artifacts that its source readers collect, so a bought part's procurement specification falls outside it. A v3 digest is therefore not byte-compatible with a prototype digest. That is safe: migrate refuses a frozen record whose digest inputs change, and a v3 freeze records a new digest.
