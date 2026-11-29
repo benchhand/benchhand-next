@@ -804,7 +804,7 @@ settings or reports NOT_ASSESSED, and release (spec 36) prints them on the print
   named refusal finding, of severity error. It names the document and the bound, and the check gives no partial
   pass. Within the bounds, the number of findings MUST follow from them. No check gives two findings of one code at
   one location, and each location is a resolved reference, a question, or a part file read. (Source: security review S6; specs 003
-  and 007, work bounds.)
+  and 007, work bounds.) Each limit is a named entry of spec 009's limit registry (009 FR-071, ADR-0024), with its default unchanged and a hard ceiling; research R18 lists them.
 
 **Annotation edits, envelope evidence, validators and storage**
 
