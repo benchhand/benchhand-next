@@ -12,3 +12,11 @@ paths = ['''^ui/shared/contracts/''']
 description = "The prototype's fixtures hold sha256 part keys, which are content hashes."
 targetRules = ["generic-api-key"]
 paths = ['''^reference/skills/cad-model/tests/fixtures/part_keys_main\.json$''']
+
+[[allowlists]]
+description = "Spec task graphs key each node by its bead id, such as `\"key\": \"bhn-mol-zg6.1\"`."
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^specs/[0-9]{3}-[a-z0-9-]+/tasks\.graph\.json$''']
+regexTarget = "match"
+regexes = ['''key": "bhn-[a-z0-9.-]+"''']
