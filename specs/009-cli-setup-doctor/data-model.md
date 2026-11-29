@@ -168,7 +168,7 @@ Source: `contracts/rules/compile.tsp`, namespace `Rules.Compile`.
 
 | Field | Meaning | Rule |
 | --- | --- | --- |
-| `root` | the directory that holds the rule lists: a policy provider's package, or benchhand's own `flow/` | non-empty |
+| `root` | the directory that holds the rule lists: a policy provider's package, benchhand's own `flow/`, or a project's `design/rules/` | non-empty |
 
 `RulesCompilePayload`:
 
@@ -179,8 +179,9 @@ Source: `contracts/rules/compile.tsp`, namespace `Rules.Compile`.
 A list that fails gives a finding and no entry (FR-043). A missing or wrong-version compile tool gives
 `infra.celcheck.missing` or `infra.celcheck.version` (research R9). A link out of `root`, or a run past the
 limits of FR-069, gives a named finding and no bundle for the list or the run. A root under a project's
-`design/rules/` gives `refused` with `rules.compile.project_list` and no bundle, because the host compiles a
-project's own lists (FR-043).
+`design/rules/` runs spec 002's host compile, with origin `project`: each bundle and its MAC go under the
+project's `.benchhand/rules/`, and an unreadable key gives spec 002's `cel.bundle.key_unavailable` warning
+(FR-043). The command adds no finding code of its own for a project's list.
 
 ### Descriptors
 

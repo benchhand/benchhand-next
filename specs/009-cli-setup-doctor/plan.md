@@ -56,7 +56,8 @@ Phase 5, and `install` with spec 41 in Phase 6.
 
 **Storage**: none of its own. `doctor` writes only the audit entry that the chain writes. `setup` writes through
 spec 003's services: the managed files, and `storage.main_line` in the record's `product.yaml`. `rules compile`
-writes the bundles next to the lists (spec 002). The configuration is read, never written.
+writes the bundles next to the lists, or for a project's lists under `.benchhand/rules/` through the host's
+compile (spec 002). The configuration is read, never written.
 
 **Code layout**:
 
@@ -296,7 +297,8 @@ What each block holds:
   `setup [--yes]`; `test_setup_plan.py` and `test_cli_setup.py`.
 - **B6**: `policy get` and `policy set`; `test_cli_policy.py`.
 - **B7**: the `rules.compile` body, confined to its root and within the limits of FR-069, and `rules compile`;
-  `test_cli_rules_compile.py`, with a synthetic policy provider and the repository-built tool. Then the CI job
+  `test_cli_rules_compile.py`, with a synthetic policy provider, a synthetic project whose bundles it compares
+  with a host load's, and the repository-built tool. Then the CI job
   that builds the `benchhand-celcheck` wheel and runs the install smoke test from it once (research R9).
 - **B8**: `debug call` for synchronous tools, then its wait on job tools (FR-048), each with its tests, and the
   spec 24 swap: parity, the real `mcp` launcher, and `env.doctor` registered with its generated annotations.
@@ -368,8 +370,9 @@ The descriptions, each saying what the tool does and its preconditions (FR-057):
   Registers no host."
 - `env.warm`: "Starts building the missing provider environments in the background, or reuses a warm-up that
   already runs, and reports each environment's state and progress."
-- `rules.compile`: "Compiles each rule list under a directory into its bundle next to it, with the pinned compile
-  tool. Needs that tool installed; downloads nothing."
+- `rules.compile`: "Compiles each rule list under a directory with the pinned compile tool. Writes each bundle
+  next to its list, or under `.benchhand/rules/` for a project's own list. Needs that tool installed. Downloads
+  nothing."
 
 `policy get` and `policy set` run spec 001's `policy.get` and `policy.set`. `install` will run spec 41's
 descriptor, and provider subcommands spec 010's mount descriptors. This spec declares none of them.
@@ -406,7 +409,8 @@ The current text of each spec was read on 2026-11-28 from its branch tip:
 - Spec 001: `policy.get`, `policy.set`, `PolicyChangeRequest` and `EffectivePolicy` (001 plan, Contracts 5) match
   FR-040 to FR-042, and its FR-030 keeps the policy change CLI-only.
 - Spec 002: FR-040 and FR-041 give one compile operation, run by the host for a project's own lists and by this
-  spec's command for providers and CI, with the bundle next to the list.
+  spec's command for providers and CI, with the bundle next to the list. This spec's command also runs the
+  host's compile on a project's `design/rules/` (owner, 009 Q6), so it is a second caller of the one path.
 - Spec 003: B7 records the main line and B8 restores the managed files, both called by setup (003 plan, M9).
 - Spec 004: `JobSettings.journal_retention_days` (004 plan, Contracts) is the table FR-062 now composes.
 - Spec 005: the profile's `fea` block (`contracts/record/product.tsp:214`) gates the solver check.

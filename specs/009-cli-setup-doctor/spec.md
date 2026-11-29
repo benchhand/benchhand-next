@@ -53,8 +53,9 @@ Actors:
 
 Decided in other specs on 2026-11-28, and applied here:
 
-- Spec 002: the server compiles a project's own rule lists itself. `benchhand rules compile` stays for
-  policy-provider authors and CI, and compiles no project list. This spec owns the command and builds the
+- Spec 002: the server compiles a project's own rule lists itself. `benchhand rules compile` serves
+  policy-provider authors and CI. On a project's `design/rules/` it runs the server's own compile (owner,
+  009 Q6). This spec owns the command and builds the
   `benchhand-celcheck` wheel in CI, and distribution (list item 42) publishes it. (FR-002, FR-043 to FR-045)
 - Spec 010: a provider's CLI subcommand only diagnoses, or administers that provider's own environment.
   (FR-052)
@@ -212,14 +213,16 @@ doesn't parse, and input that fails the tool's schema.
 When the host refuses a policy provider's stale or missing bundle, the refusal names `benchhand rules
 compile`. The author runs it, and CI runs it for benchhand's own lists. It compiles the rule lists with the
 same pinned tool the server uses, with no download and no Go on the machine. A project's own rule lists need
-no command: the server compiles them itself (spec 002).
+no command: the server compiles them itself (spec 002). A user who runs the command on a project's
+`design/rules/` gets that same compile, and the same bundles the server would write.
 
 **Why this priority**: A benchhand upgrade that changes a scope makes every provider bundle stale, and the
 refusal sends the author here (ADR-0020, amended 2026-11-28). Without the command a policy provider can't
 ship a bundle that loads.
 
 **Independent Test**: On a synthetic policy provider, compile its rule lists and load the bundle. Then
-compile a rule list with a type error, and run the command with the pinned tool missing.
+compile a rule list with a type error, and run the command with the pinned tool missing. Then compile a
+synthetic project's `design/rules/` and compare its bundles with the ones a host load writes.
 
 **Acceptance Scenarios**:
 
@@ -227,6 +230,7 @@ compile a rule list with a type error, and run the command with the pinned tool 
 2. **Given** a rule list with a type error, **When** the author runs `rules compile`, **Then** it reports the file, line and column, writes no entry for that list, and exits 1.
 3. **Given** an install that carries the pinned tool, **When** `rules compile` runs, **Then** it uses that tool and downloads nothing.
 4. **Given** a project with its own rule lists and no bundle, **When** the server loads the flow, **Then** the server compiles them, and the user runs no command.
+5. **Given** a project with its own rule lists, **When** the user runs `rules compile` on its `design/rules/` folder, **Then** the command writes each bundle and its MAC under `.benchhand/rules/` and nothing into `design/`. Each file matches the server's load byte for byte.
 
 ---
 
@@ -307,8 +311,9 @@ install one whose name matches a core command.
 - **FR-002**: No command MAY move the flow or write a gate decision except through `debug call`, which goes
   through the server's tools. Only `policy set`, `record migrate` and `debug call` MAY write under the
   project's record folder, and `setup` MAY write only the main line of FR-039. `rules compile` MUST write
-  only the bundle of the rule lists it compiles, where spec 002 places it. (Source: ADR-0001; constitution I;
-  spec 002, clarify 2026-11-28; spec 003, plan Q2.)
+  only the bundle of each list it compiles, where spec 002 places it. For a project's list it MAY also write
+  the MAC and the per-user key that spec 002's compile writes. (Source: ADR-0001; constitution I;
+  spec 002, clarify 2026-11-28; spec 003, plan Q2; owner, 009 Q6.)
 - **FR-003**: `mcp [--http] [--project DIR]` MUST start the MCP server of spec 24. `serve [--project DIR]
   [--open]` MUST start the preview host of spec 38. `install --harness X [--user|--project DIR]` MUST write
   the host registration that spec 41 defines, and spec 41 declares its descriptor. For each of the three,
@@ -496,14 +501,19 @@ install one whose name matches a core command.
 
 **Rules compile**
 
-- **FR-043**: `rules compile` MUST compile the rule lists of a policy provider, or benchhand's own in CI,
-  each into its own bundle beside it, through the one compile operation of spec 002. It MUST report each list
-  as spec 002's compile result, `RuleListCompile`, with reason `requested`, and MUST report each refusal with
-  its file, line and column. No CLI command compiles a project's own rule lists: the host compiles them when it
-  loads the project and writes their bundles under `.benchhand/rules/` (spec 002, FR-013 and FR-040). Given a
-  root whose lists are a project's own, under `design/rules/`, `rules compile` MUST refuse with
-  `rules.compile.project_list`, write no bundle, and name the host's compile in its fix. (Source: ADR-0020,
-  amended 2026-11-28; spec 002, FR-013, FR-040 and FR-041; lead decision 002-M7; spec 002 analyze check T4/T8.)
+- **FR-043**: `rules compile` MUST compile each rule list under its root through the one compile operation of
+  spec 002. It MUST add no compile path of its own. It MUST report each list as spec 002's `RuleListCompile`,
+  with reason `requested`, and each refusal with its file, line and column. The list's origin decides where
+  its bundle goes (spec 002, FR-013 and FR-041):
+  - A policy provider's list, or one of benchhand's own in CI, gets its bundle beside it.
+  - For a project's own list, under its `design/rules/`, the command MUST run the compile that a host load
+    runs (spec 002, FR-040), with origin `project`. That compile writes the bundle and its MAC under the
+    project's `.benchhand/rules/`, and nothing into `design/`. It uses spec 002's per-user key, bounds and
+    `cel.bundle.key_unavailable` warning (spec 002, FR-045 and FR-048).
+
+  Given the same list, key and tool, a project list's bundle and MAC MUST match a host load's byte for byte.
+  (Source: ADR-0020, amended 2026-11-28; spec 002, FR-013, FR-040, FR-041 and FR-045; lead decision 002-M7;
+  spec 002 analyze check T4/T8; owner, 009 Q6.)
 - **FR-044**: `rules compile` MUST run the same pinned tool at the same version as the server's compile, found
   by spec 002's lookup. The `benchhand-celcheck` wheel carries it: CI builds that wheel in Phase 3 and runs
   `rules compile` from it in an install smoke test, and distribution (list item 42) publishes it in Phase 7.
@@ -683,8 +693,10 @@ install one whose name matches a core command.
   These numbers are unvalidated estimates, to be measured when spec 28's download lands in Phase 4. Passing
   one MUST fail only that step, with a finding, while setup runs the other steps it may (FR-035). (Source:
   analyze S4 and S7; analyze check T3, S4 and S7; CWE-22, CWE-59 and CWE-400.)
-- **FR-069**: `rules compile` MUST read and write only under the root it was given, with links resolved,
-  including at the moment it writes a bundle, and MUST refuse a link that leaves the root. Its walk of the root
+- **FR-069**: `rules compile` MUST read and write only under its root, with links resolved, also when it
+  writes a bundle. It MUST refuse a link that leaves the root. A project's list is the one exception for
+  writes. Spec 002's compile writes its bundle and MAC under the project's `.benchhand/rules/`, confined by
+  spec 002's FR-046, and the per-user key in benchhand's user state folder (FR-043). Its walk of the root
   MUST visit at most 10,000 directory entries, descend at most 32 levels and follow no link to a directory, and
   it MUST compile at most 256 rule lists in one run. Passing a walk bound or the list count MUST give a named
   finding for the run and write no bundle. Spec 002's compile operation bounds each list: its source size, its
@@ -751,7 +763,8 @@ install one whose name matches a core command.
   with per-call metadata such as audit ids, timestamps and durations left out, for results under spec 008's
   bound. For a job tool, the MCP side is the starting call followed by the retrieval of the final result.
 - **SC-008**: `rules compile` compiles a synthetic policy provider's rule lists, and the host loads the bundle
-  with 0 refusals. A project's own rule lists load with 0 runs of the command.
+  with 0 refusals. A project's own rule lists load with 0 runs of the command. When the command compiles a
+  project's lists, 100% of its bundles and MACs are byte-identical to the host's compile of the same lists.
 - **SC-009**: 0 read-only subcommands write a record file, decision or sealed version, and the drift check
   between each subcommand and its tool's contract is clean.
 - **SC-010**: On macOS arm64 and Linux x86_64, a user with only uv and an agent host gets a passing

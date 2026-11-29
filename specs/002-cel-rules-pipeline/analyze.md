@@ -258,3 +258,4 @@ Recorded from the Plannotator Inbox reply `msg_01M8JM09P9ZTKBQ7B5S5PGW0FB`, 2026
 - FR-044 a design-parameter rule that evaluates false: report the error and keep loading.
 - Approval: approved for implementation.
 - Follow-up from 009 Q6: the CLI (`benchhand rules compile`) may also compile a project's `design/rules/` list, through the same compile path the host uses.
+- Note on 009 Q6: the CLI is a second caller of the one compile path of FR-041, not a second path. On a project's `design/rules/` it calls `compile_rule_list` with origin `project`, as a load does (FR-040). It writes the same bundle and MAC under `.benchhand/rules/`, with the same per-user key, warning and bounds (FR-045, FR-048). FR-041 already lists that caller. 009 FR-043 and its beads `bhn-iby0` and `bhn-tkym` test that both callers write the same bytes. No bead of this spec relied on the CLI refusing.

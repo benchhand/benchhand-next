@@ -81,7 +81,7 @@ and medium finding, and spec 002's request.
 | S6, S7, T9 observation and budgets | Medium | Fixed. research R13 and `bhn-1024` trace the whole process tree under `strace -f`, with transient writes and every send caught, and injected probes that prove the observer. FR-068 names the download bounds; FR-069 bounds the walk (10,000 entries, 32 levels, no directory link) and the list count, and defers the per-list source, the 10-second compile and the tool output to spec 002's FR-048. That drops this spec's 1 MiB list bound, which spec 002's 256 KiB bound already overrides. `bhn-iby0` names a test per bound. The numbers are unvalidated estimates (Owner questions). |
 | Gates, T15 gate chain and low timing | Medium / Low | Fixed. `bhn-mol-rk7c.5` waits on `bhn-mol-rk7c.4` through `blocks` and says so in its criteria. T15: `bhn-obnl` is under the spec epic `bhn-3muc`, as corrected above; it carries `phase=2` and a timing line, and `bhn-x2a0`, `bhn-nxyx`, `bhn-n48f` and `bhn-xl9n` wait on it through `blocks`. |
 | Checklist sample, five partial | Medium | Fixed. api-contract CHK006, cli-operations CHK002 and CHK008, security CHK003 and CHK006 are re-marked pass, each citing the fix above. |
-| Spec 002's check, T4/T8 | Medium | Fixed on this side. FR-043 says no CLI command compiles a project's own lists: the host compiles them into `.benchhand/rules/`, and `rules compile` refuses a `design/rules/` root with `rules.compile.project_list`. FR-044 takes the lead's lookup ruling for 002: the installed wheel first, a repository build only when selected with `BENCHHAND_CELCHECK` or a dev setting. `bhn-iby0` and `bhn-tkym` separate the provider's bundles beside its lists (002 FR-013) from the host's project compile, and select the repository build explicitly. |
+| Spec 002's check, T4/T8 | Medium | Fixed on this side. FR-043 says no CLI command compiles a project's own lists: the host compiles them into `.benchhand/rules/`, and `rules compile` refuses a `design/rules/` root with `rules.compile.project_list`. Owner decision Q6 later removed that refusal. FR-044 takes the lead's lookup ruling for 002: the installed wheel first, a repository build only when selected with `BENCHHAND_CELCHECK` or a dev setting. `bhn-iby0` and `bhn-tkym` separate the provider's bundles beside its lists (002 FR-013) from the host's project compile, and select the repository build explicitly. |
 
 Counts: 14 rows. 10 are fixed, and 4 are fixed on this side with the other spec's part listed under For other
 specs (T3/S4, C7, C8, spec 002's T4/T8). The low part of Gates/T15 is in `bhn-obnl`. None was rejected.
@@ -90,7 +90,8 @@ specs (T3/S4, C7, C8, spec 002's T4/T8). The low part of Gates/T15 is in `bhn-ob
 
 - **Spec 002** (`bhn-r94l`). The lead's 002 rulings that this spec now relies on: (1) 009 FR-043 says no CLI
   command compiles a project's own lists, and `rules compile` refuses a root under `design/rules/` with
-  `rules.compile.project_list`; 002 FR-041 and its Phase note can cite that. (2) 009 FR-044 follows the tool
+  `rules.compile.project_list`; 002 FR-041 and its Phase note can cite that. Superseded by owner decision Q6
+  below: the command now runs the host's compile on a project's lists. (2) 009 FR-044 follows the tool
   lookup ruling, with explicit selection through `BENCHHAND_CELCHECK`. (3) 009 FR-069 now defers each list's
   bound to 002 FR-048, whose 256 KiB source bound replaces 009's 1 MiB. (4) 002's "distribution ships the
   wheel" should read: 009 builds and smoke-tests the wheel in Phase 3 CI (`bhn-mol-rk7c.6`), and spec 42
@@ -251,6 +252,6 @@ Recorded from the Plannotator Inbox reply `msg_01M8JM09P9ZTKBQ7B5S5PGW0FB`, 2026
 - Q3 resource caps: confirmed; under the owner's later answers they become tuneable (see 004 Q1).
 - Q4 `setup.plan_changed` refusal: confirmed.
 - Q5 a project's `benchhand.toml` only chooses among authorized providers: confirmed.
-- Q6 `benchhand rules compile` on a project's `design/rules/`: **changed by the owner**: the CLI compiles project lists too, through the host's compile path (spec 002). The `rules.compile.project_list` refusal is removed.
+- Q6 `benchhand rules compile` on a project's `design/rules/`: **changed by the owner**: the CLI compiles project lists too, through the host's compile path (spec 002). The `rules.compile.project_list` refusal is removed. Applied in FR-002, FR-043, FR-069, SC-008, User Story 6 (scenario 5), data-model `RulesCompileInput`, research R9, plan and quickstart. Beads `bhn-iby0` and `bhn-tkym` test that the command's bundles and MACs equal a host load's, byte for byte.
 - Approval: approved for implementation.
 - Owner direction for every spec's limits: tuneable, configurable per project and through the CLI, and re-verified later. 009 owns the registry (design read-back pending in `msg_01M8JM24A8XJTV534E64ERQK26`).

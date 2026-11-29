@@ -101,7 +101,10 @@ Expected: every gate is `ask` before the change. The middle gate changes and a d
 
 Compile a synthetic policy provider's rule lists with `uv run benchhand rules compile <dir>`. Expected: the
 bundles are written next to the lists and the host loads them. A list with a type error gives its file, line and
-column and exits 1. With the compile tool moved away, the command exits 2 and writes no bundle.
+column and exits 1. With the compile tool moved away, the command exits 2 and writes no bundle. Run it on a
+synthetic project's `design/rules/`. Expected: each bundle and its `.celbundle.mac` appear under the project's
+`.benchhand/rules/`, and `design/` is unchanged. Each file equals, byte for byte, the one a host load writes
+for the same lists.
 
 ### 8. Debug call (B8)
 
