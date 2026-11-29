@@ -13,12 +13,16 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import StrEnum
+from io import BufferedReader
+from os import PathLike
 from pathlib import Path
 from typing import Any, Protocol
 
 from benchhand_contracts.models.envelope.envelope_schema import BenchhandMcpToolResultEnvelopeProvisional
 
+from benchhand_core.middleware.containment import InputOutsideRoots, NamedRoot, open_contained
 from benchhand_core.middleware.descriptors import ToolDescriptor
+from benchhand_core.middleware.digest import file_sha256
 from benchhand_core.record.finding import Finding
 
 Envelope = BenchhandMcpToolResultEnvelopeProvisional
@@ -59,11 +63,45 @@ class RefusedArgument:
     pointer: str
 
 
+@dataclass(frozen=True)
+class ReportedInput:
+    """An input file a body opened through ``open_input``: its root (None for the project), its path relative to
+    that root with ``/`` separators, and the sha256 of the bytes of the opened handle (FR-051, FR-065)."""
+
+    root: NamedRoot | None
+    path: str
+    sha256: str
+
+
 @dataclass
 class ToolReport:
-    """The input files and providers a tool body reports, which provenance reads (FR-051, FR-065). Containment
-    (bhn-u5hi) adds ``open_input`` and provenance (bhn-r4e5) adds the reported entries, whose shapes are the
-    stamp's contract."""
+    """The input files and providers a tool body reports, which provenance reads (FR-051, FR-065). Provenance
+    (bhn-r4e5) adds the reported providers."""
+
+    context: CallContext
+    inputs: list[ReportedInput] = field(default_factory=list)
+    """The inputs opened inside an allowed root, in the order the body opened them."""
+    refusals: list[Finding] = field(default_factory=list)
+    """The ``chain.provenance.input_outside_roots`` finding of each refused input, which has no digest."""
+
+    def open_input(self, path: str | PathLike[str]) -> BufferedReader:
+        """Open a reported input inside an allowed root and return its read-only handle, which the body reads and
+        closes. The digest is of that handle's bytes; the path is never opened again. A refused input is kept
+        in ``refusals`` and raises ``InputOutsideRoots``."""
+        try:
+            contained = open_contained(path, self.context)
+        except InputOutsideRoots as refused:
+            self.refusals.append(refused.finding)
+            raise
+        handle = contained.handle
+        try:
+            sha256 = file_sha256(handle)
+            handle.seek(0)
+        except BaseException:
+            handle.close()
+            raise
+        self.inputs.append(ReportedInput(root=contained.root, path=contained.path, sha256=sha256))
+        return handle
 
 
 @dataclass(kw_only=True)
@@ -72,7 +110,8 @@ class CallState:
 
     descriptor: ToolDescriptor
     context: CallContext
-    report: ToolReport = field(default_factory=ToolReport)
+    report: ToolReport = field(init=False)
+    """What the body reports, over the call's context."""
     arguments: JsonObject | None = None
     """The validated arguments, set by the validation step only when validation passed, never changed after."""
     refusal: tuple[RefusedArgument, ...] | None = None
@@ -85,6 +124,9 @@ class CallState:
     def add_finding(self, finding: Finding) -> None:
         """Add a finding to the envelope through the chain, which places it by severity (FR-027, FR-028)."""
         self.added.append(finding)
+
+    def __post_init__(self) -> None:
+        self.report = ToolReport(self.context)
 
 
 class Step(Protocol):

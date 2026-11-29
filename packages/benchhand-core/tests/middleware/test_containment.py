@@ -1,0 +1,261 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""Containment of reported files (spec 011, FR-065; research R18): a reported input is opened only inside the
+project or a named root, through a walk that follows no link, and only as a regular file. Each refusal gives
+``chain.provenance.input_outside_roots`` with no digest and no resolved outside path."""
+
+from __future__ import annotations
+
+import fcntl
+import hashlib
+import os
+import subprocess
+import sys
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+import pytest
+from benchhand_core.middleware import (
+    CallContext,
+    InputOutsideRoots,
+    NamedRoot,
+    ReportedInput,
+    Surface,
+    ToolReport,
+    containment,
+    findings,
+)
+
+PROJECT_BYTES = b"name: bracket\n"
+OUTSIDE_BYTES = b"outside-secret\n"
+CONFIG_BYTES = b"theme = 'dark'\n"
+
+
+@dataclass(frozen=True)
+class Tree:
+    """A temp project, a user-config folder and an outside folder, each with one file."""
+
+    project: Path
+    config: Path
+    outside: Path
+
+
+@pytest.fixture
+def tree(tmp_path: Path) -> Tree:
+    project, config, outside = tmp_path / "project", tmp_path / "config", tmp_path / "outside"
+    (project / "hw").mkdir(parents=True)
+    (project / "hw" / "part.yaml").write_bytes(PROJECT_BYTES)
+    config.mkdir()
+    (config / "user.toml").write_bytes(CONFIG_BYTES)
+    outside.mkdir()
+    (outside / "part.yaml").write_bytes(OUTSIDE_BYTES)
+    (project / "hw" / "out-file").symlink_to(outside / "part.yaml")
+    (project / "hw" / "out-folder").symlink_to(outside, target_is_directory=True)
+    (project / "hw" / "in-file").symlink_to(project / "hw" / "part.yaml")
+    (config / "out-file").symlink_to(outside / "part.yaml")
+    return Tree(project=project, config=config, outside=outside)
+
+
+def call_context(project: Path | None, config: Path | None = None) -> CallContext:
+    return CallContext(
+        project_root=project,
+        session_id="session",
+        call_id="call",
+        benchhand_version="0.0.0",
+        surface=Surface.mcp,
+        user_config_root=config,
+    )
+
+
+def read_all(report: ToolReport, given: str | Path) -> bytes:
+    with report.open_input(given) as handle:
+        return handle.read()
+
+
+def assert_refused(report: ToolReport, given: str, tree: Tree) -> None:
+    with pytest.raises(InputOutsideRoots) as refused:
+        report.open_input(given)
+    finding = refused.value.finding
+    assert finding.code == findings.PROVENANCE_INPUT_OUTSIDE_ROOTS
+    assert finding.subject == (given or None)
+    assert report.inputs == []
+    assert report.refusals == [finding]
+    shown = finding.model_dump_json().replace(given, "") if given else finding.model_dump_json()
+    for outside in {str(tree.outside), os.path.realpath(tree.outside)}:
+        assert outside not in shown, "the finding names an outside path the tool didn't give"
+
+
+@pytest.mark.parametrize("given", ["hw/part.yaml", "hw/../hw/part.yaml", "./hw/part.yaml", "hw/in-file"])
+def test_a_project_file_is_hashed_with_a_project_relative_path(tree: Tree, given: str) -> None:
+    report = ToolReport(call_context(tree.project))
+    assert read_all(report, given) == PROJECT_BYTES
+    assert report.inputs == [ReportedInput(None, "hw/part.yaml", hashlib.sha256(PROJECT_BYTES).hexdigest())]
+    assert report.refusals == []
+
+
+def test_an_absolute_path_inside_the_project_is_stamped_relative_to_it(tree: Tree) -> None:
+    report = ToolReport(call_context(tree.project))
+    assert read_all(report, tree.project / "hw" / "part.yaml") == PROJECT_BYTES
+    assert [(entry.root, entry.path) for entry in report.inputs] == [(None, "hw/part.yaml")]
+
+
+@pytest.mark.parametrize("with_project", [True, False])
+def test_a_user_config_file_is_stamped_by_its_root(tree: Tree, with_project: bool) -> None:
+    report = ToolReport(call_context(tree.project if with_project else None, config=tree.config))
+    assert read_all(report, str(tree.config / "user.toml")) == CONFIG_BYTES
+    digest = hashlib.sha256(CONFIG_BYTES).hexdigest()
+    assert report.inputs == [ReportedInput(NamedRoot.user_config, "user.toml", digest)]
+
+
+def outside_file(tree: Tree) -> str:
+    return str(tree.outside / "part.yaml")
+
+
+REFUSED: dict[str, Callable[[Tree], str]] = {
+    "absolute path outside the project": outside_file,
+    "dot-dot escape": lambda tree: "../outside/part.yaml",
+    "dot-dot escape below a folder": lambda tree: "hw/../../outside/part.yaml",
+    "link inside the project to an outside file": lambda tree: "hw/out-file",
+    "link inside the project to an outside folder": lambda tree: "hw/out-folder/part.yaml",
+    "link inside a named root to an outside file": lambda tree: str(tree.config / "out-file"),
+    "directory": lambda tree: "hw",
+    "the project folder itself": lambda tree: ".",
+    "Windows-style relative path": lambda tree: "hw\\part.yaml",
+    "Windows-style escape": lambda tree: "..\\outside\\part.yaml",
+    "Windows drive path": lambda tree: "C:\\outside\\part.yaml",
+    "Windows drive path with slashes": lambda tree: "C:/outside/part.yaml",
+    "empty path": lambda tree: "",
+    "NUL in the path": lambda tree: "hw/part.yaml\0x",
+}
+
+
+@pytest.mark.parametrize("case", REFUSED.keys())
+def test_a_path_that_escapes_the_roots_is_refused(tree: Tree, case: str) -> None:
+    report = ToolReport(call_context(tree.project, config=tree.config))
+    assert_refused(report, REFUSED[case](tree), tree)
+
+
+def test_the_finding_names_a_relative_given_path_as_its_path(tree: Tree) -> None:
+    report = ToolReport(call_context(tree.project))
+    with pytest.raises(InputOutsideRoots) as refused:
+        report.open_input("hw/out-file")
+    assert refused.value.finding.path == "hw/out-file"
+    assert "hw/out-file" in refused.value.finding.message
+
+
+def test_an_absolute_given_path_is_named_only_in_the_subject_and_message(tree: Tree) -> None:
+    report = ToolReport(call_context(tree.project))
+    with pytest.raises(InputOutsideRoots) as refused:
+        report.open_input(outside_file(tree))
+    finding = refused.value.finding
+    assert finding.path == containment.UNNAMED_FINDING_PATH
+    assert finding.subject == outside_file(tree)
+    assert outside_file(tree) in finding.message
+
+
+@pytest.mark.parametrize("given", ["hw/part.yaml", "user.toml"])
+def test_a_call_with_no_project_refuses_a_relative_path(tree: Tree, given: str) -> None:
+    assert_refused(ToolReport(call_context(None, config=tree.config)), given, tree)
+
+
+def test_a_call_with_no_project_refuses_a_file_outside_every_named_root(tree: Tree) -> None:
+    report = ToolReport(call_context(None, config=tree.config))
+    assert_refused(report, outside_file(tree), tree)
+    assert_refused(ToolReport(call_context(None)), str(tree.project / "hw" / "part.yaml"), tree)
+
+
+def swap_after_check(monkeypatch: pytest.MonkeyPatch, swap: Callable[[], None]) -> None:
+    """Run ``swap`` after the realpath check passed and before the walk opens anything."""
+    check = containment._locate
+
+    def check_then_swap(given: str, context: CallContext) -> containment._Located:
+        located = check(given, context)
+        swap()
+        return located
+
+    monkeypatch.setattr(containment, "_locate", check_then_swap)
+
+
+def test_a_parent_folder_swapped_for_an_outside_link_after_the_check_fails_the_open(
+    tree: Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hw = tree.project / "hw"
+
+    def swap() -> None:
+        hw.rename(tree.project / "hw-before")
+        hw.symlink_to(tree.outside, target_is_directory=True)
+
+    swap_after_check(monkeypatch, swap)
+    report = ToolReport(call_context(tree.project))
+    assert_refused(report, "hw/part.yaml", tree)
+
+
+def test_a_file_swapped_for_an_outside_link_after_the_check_fails_the_open(
+    tree: Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    part = tree.project / "hw" / "part.yaml"
+
+    def swap() -> None:
+        part.unlink()
+        part.symlink_to(tree.outside / "part.yaml")
+
+    swap_after_check(monkeypatch, swap)
+    report = ToolReport(call_context(tree.project))
+    assert_refused(report, "hw/part.yaml", tree)
+
+
+def test_the_returned_handle_reads_the_file_the_check_opened(tree: Tree) -> None:
+    part = tree.project / "hw" / "part.yaml"
+    report = ToolReport(call_context(tree.project))
+    with report.open_input("hw/part.yaml") as handle:
+        assert os.fstat(handle.fileno()).st_ino == part.stat().st_ino
+        replacement = tree.project / "hw" / "replacement"
+        replacement.write_bytes(OUTSIDE_BYTES)
+        replacement.replace(part)
+        read = handle.read()
+    assert read == PROJECT_BYTES
+    assert report.inputs[0].sha256 == hashlib.sha256(read).hexdigest()
+
+
+def test_the_returned_handle_reads_in_blocking_mode(tree: Tree) -> None:
+    with ToolReport(call_context(tree.project)).open_input("hw/part.yaml") as handle:
+        assert fcntl.fcntl(handle.fileno(), fcntl.F_GETFL) & os.O_NONBLOCK == 0
+
+
+FIFO_OPEN = """
+import sys
+from pathlib import Path
+from benchhand_core.middleware import CallContext, InputOutsideRoots, Surface, ToolReport
+
+context = CallContext(
+    project_root=Path(sys.argv[1]), session_id="s", call_id="c", benchhand_version="0", surface=Surface.mcp
+)
+try:
+    ToolReport(context).open_input("pipe")
+except InputOutsideRoots as refused:
+    print(refused.finding.code)
+"""
+
+
+def test_a_fifo_with_no_writer_is_refused_without_blocking(tree: Tree) -> None:
+    os.mkfifo(tree.project / "pipe")
+    # A blocking open waits for a writer forever; the timeout fails the test instead of hanging it.
+    done = subprocess.run(
+        [sys.executable, "-c", FIFO_OPEN, str(tree.project)],
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=True,
+    )
+    assert done.stdout.strip() == findings.PROVENANCE_INPUT_OUTSIDE_ROOTS
+
+
+def test_a_missing_file_inside_the_project_raises_file_not_found(tree: Tree) -> None:
+    report = ToolReport(call_context(tree.project))
+    with pytest.raises(FileNotFoundError):
+        report.open_input("hw/absent.yaml")
+    assert report.inputs == []
+    assert report.refusals == []
