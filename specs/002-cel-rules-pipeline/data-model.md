@@ -111,7 +111,7 @@ Source: `contracts/cel/settings.tsp`, namespace `Cel.Settings`, root `CelSetting
 
 | Model | Fields | Rules | FR |
 | --- | --- | --- | --- |
-| `CelSettings` | `max_source_bytes` (default 262144), `max_artifact_bytes` (default 4194304, for a bundle, manifest or descriptor set), `max_json_depth` (default 64), `max_expression_depth` (default 64), `compile_timeout_seconds` (default 10), `max_output_bytes` (default 1048576), `max_error_bytes` (default 65536), and an optional `celcheck_path` | sealed; each bound a positive integer; `celcheck_path` an absolute path; `BENCHHAND_CELCHECK` overrides `celcheck_path` | FR-047, FR-048, FR-052 |
+| `CelSettings` | `max_source_bytes` (default 262144), `max_artifact_bytes` (default 4194304, for a bundle, manifest or descriptor set), `max_json_depth` (default 64), `max_expression_depth` (default 64), `compile_timeout_seconds` (default 10), `max_output_bytes` (default 1048576), `max_error_bytes` (default 65536), `max_authored_text_bytes` (default 1024, added by ADR-0024; research R20), and an optional `celcheck_path` | sealed; each bound a positive integer; `celcheck_path` an absolute path; `BENCHHAND_CELCHECK` overrides `celcheck_path` | FR-047, FR-048, FR-052 |
 
 
 ## Finding codes

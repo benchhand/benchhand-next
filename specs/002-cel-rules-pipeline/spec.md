@@ -649,6 +649,8 @@ A source given as a quoted section name alone, such as "Structural scopes", is t
   and every activation from the local record. (Source: security review S4, with CWE-400 and CWE-770; design
   plan, "Kubernetes controls", and ADR-0020; the lead's limits and evaluation-cost rulings at the analyze
   check.)
+
+  Each limit is a named entry of spec 009's limit registry (009 FR-071, ADR-0024), with its default unchanged and a hard ceiling; research R20 lists them.
 - **FR-049**: A finding MUST carry its code, its file, its line and column where they apply, and a message
   built from the scope's names and types. It MUST NOT carry the compile tool's raw error stream, an activation
   value, the per-user key, or source text beyond the names of the identifiers involved. The host MUST drop the
