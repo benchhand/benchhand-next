@@ -69,7 +69,8 @@ Each entry states what was decided, why, and what else was weighed. The plan has
   - The project's `benchhand.toml`, by the same two key forms, may then lower that deadline and never raise it. A
     higher project value is ignored with `settings.limit_project_raise` (spec 009 FR-074). Every value, from any
     source, must be within its class entry's ceiling, or it is refused with `settings.limit_out_of_range`.
-  - The cancel grace, shutdown and exit timers are registry entries too (R9).
+  - The cancel grace (5 s) and the wait after `exit` (2 s) are the protocol's (§2, §8) and can't be configured.
+    The `shutdown` reply timer is a registry entry (R9).
   - The deadline starts once the provider's environment is ready, before the wait for a `maxInFlight` slot. The slot wait counts against the deadline (edge case), and the environment wait doesn't (FR-037, A-8). A deadline that passes before dispatch fails the request unsent. A reply during the cancel grace ends the request with that reply. A kill fails the other requests in flight with `provider-exited` (analyze, critique C2; FR-019, FR-020, FR-023).
 - **Rationale**: FR-019. A project's file is data from a clone, so it may shorten a deadline and never lengthen
   one (ADR-0024, decision 5). `ProviderSettings` carries the overrides (data model).
@@ -102,16 +103,14 @@ Each entry states what was decided, why, and what else was weighed. The plan has
   - **One build per key across servers.** The builder holds `fcntl.flock` on `<cache>/envs/<key>.lock` while it builds. A second caller, in the same server or another, waits for the lock and then finds the finished folder (FR-038). On the next build, a partial folder whose lock is free is removed (edge case: the server killed mid-build).
   - **Prebuilt environments.** The builder looks for `<key>` first under `BENCHHAND_PREBUILT_ENVS`, which the container image sets to a read-only folder. It uses that folder, or a ready one in the cache, only when its marker records the complete key and each pinned file's sha256 matches again before launch. A shared or prebuilt environment takes no `admin` subcommand (FR-039).
   - **Bounds.** One build, the lock wait and each download have a time limit, a download has a byte cap, and the warm-up pool has a size. The queue in front of the pool holds one entry per key, at most 16 distinct keys across all providers, and each provider's queue of waiting requests has a length; a request past either bound gets `provider-busy`. The starting values are estimates, constants in the host, measured at the Phase 4 gate. A build has 15 minutes, and the lock wait 15 minutes. A download has 10 minutes and 2 GiB. The pool holds 4 builds, its queue 16 keys, and each provider's queue 64 requests (FR-075).
-  - **The registry** (ADR-0024; owner, 2026-11-29). Each bound above and each host timer is an entry of spec 009's limit registry, a field of the `providers` table (`ProviderSettings`, FR-044). A project's file may lower each one and may raise none (009 FR-074). No default changes. The ceiling is 16 times the default (ADR-0024, decision 7), except that the stderr tail can't pass the ring:
+  - **The registry** (ADR-0024; owner, 2026-11-29). Each bound above and each host timer, apart from the cancel grace and the wait after `exit` (R6), is an entry of spec 009's limit registry, a field of the `providers` table (`ProviderSettings`, FR-044). A project's file may lower each one and may raise none (009 FR-074). No default changes. The ceiling is 16 times the default (ADR-0024, decision 7), except that the stderr tail can't pass the ring:
 
     | Name | Default | Ceiling | Project may raise | FR |
     | --- | --- | --- | --- | --- |
     | `providers.initialize_timeout_s` | 60 | 960 | no | FR-019, protocol §8 |
     | `providers.hook_timeout_s` | 300 | 4,800 | no | FR-019, protocol §8 |
     | `providers.long_hook_timeout_s` | 3,600, for `solver/solve`, `collision/sweep` and `cad-app/*` | 57,600 | no | FR-019, protocol §8 |
-    | `providers.cancel_grace_s` | 5 | 80 | no | FR-020 |
     | `providers.shutdown_timeout_s` | 5 | 80 | no | FR-022 |
-    | `providers.exit_timeout_s` | 2 | 32 | no | FR-022 |
     | `providers.stderr_ring_bytes` | 65,536 (64 KiB); minimum 65,536 | 1,048,576 (1 MiB) | no | FR-004 |
     | `providers.stderr_tail_bytes` | 4,096 (4 KiB) | 65,536, the ring's minimum | no | FR-004, FR-073 |
     | `providers.build_timeout_s` | 900 (15 minutes) | 14,400 | no | FR-075 |
@@ -122,7 +121,7 @@ Each entry states what was decided, why, and what else was weighed. The plan has
     | `providers.build_queue_keys` | 16 | 256 | no | FR-075 |
     | `providers.request_queue_length` | 64 | 1,024 | no | FR-075 |
 
-    A method's own deadline in the manifest's or the settings' `timeouts` (FR-019) is bounded by its class entry's ceiling, and a project's value for it may only lower it (R6). The protocol's framing limits, its 1 MiB before `initialize` and its `maxInFlight` cap of 16 (protocol §1, §8) are fixed, because both ends must agree on them.
+    A method's own deadline in the manifest's or the settings' `timeouts` (FR-019) is bounded by its class entry's ceiling, and a project's value for it may only lower it (R6). The protocol's framing limits, its 1 MiB before `initialize`, its `maxInFlight` cap of 16, its 5 s cancel grace and its 2 s wait after `exit` (protocol §1, §2, §8) are fixed, because both ends must agree on them.
   - **The cache root** is `BENCHHAND_CACHE_DIR`, or else the platform's user cache folder. It is per user and outside every project (A-3, FR-034). Nothing lists or deletes environments, and deleting one costs a rebuild.
 - **Rationale**: FR-030 to FR-039. A lock makes a rebuild after a delete give the same set, which is what FR-034 needs. Without one, a newer transitive version could be resolved.
 - **Alternatives**:
