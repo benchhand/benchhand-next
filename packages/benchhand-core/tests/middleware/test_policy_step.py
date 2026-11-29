@@ -37,6 +37,8 @@ from benchhand_core.middleware import (
 )
 from pydantic import ValidationError
 
+from .conftest import encoded
+
 STAGES = list(Stage)
 CHECKED = [StageGateClass.seal, StageGateClass.freeze, StageGateClass.release]
 STAND_IN_CODE = "flow.stage_check.out_of_stage"
@@ -125,13 +127,14 @@ class Tool:
 
     def body(self, call: CallState) -> Envelope:
         self.runs.append(call.arguments)
+        assert call.descriptor is not None
         if call.descriptor.execution_mode is ExecutionMode.sync_or_job:
             self.jobs_started.append(call.descriptor.name)
         return ok()
 
     def call(self, slots: ChainSlots, calling: CallContext | None = None) -> Envelope:
         chain = Chain({self.descriptor.name: BoundTool(self.descriptor, self.body)}, slots)
-        return chain.call(self.descriptor.name, {"value": 1}, calling or context())
+        return chain.call(self.descriptor.name, encoded({"value": 1}), calling or context())
 
 
 @pytest.mark.parametrize("stage", STAGES)

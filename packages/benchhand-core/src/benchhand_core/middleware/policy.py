@@ -88,7 +88,11 @@ class PolicyStep:
         self._stage_check = stage_check
 
     def inbound(self, call: CallState) -> Envelope | None:
-        stage_gate_class = call.descriptor.stage_gate_class
+        descriptor = call.descriptor
+        if descriptor is None:
+            # Only an unknown-tool dispatch refusal has no descriptor, and no inbound step runs on it.
+            raise RuntimeError("the policy step got a call with no tool")
+        stage_gate_class = descriptor.stage_gate_class
         if stage_gate_class is StageGateClass.none:
             return None
         decision = self._stage_check.check(call.context, stage_gate_class)
@@ -100,7 +104,7 @@ class PolicyStep:
         return Envelope(
             status=EnvelopeStatus.refused,
             reason=decision.reason,
-            findings=[refusal_finding(decision, subject=call.descriptor.name)],
+            findings=[refusal_finding(decision, subject=descriptor.name)],
             next_actions=_validated_next_actions(decision),
         )
 

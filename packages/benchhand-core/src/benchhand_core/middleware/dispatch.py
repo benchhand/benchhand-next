@@ -1,0 +1,97 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""Dispatch, the chain's first act on a call, before validation (spec 011, FR-064, FR-067, FR-069; analyze S1,
+S6).
+
+In order, dispatch parses the raw arguments with the strict parser, looks up the tool and checks that the call's
+surface may reach it. Surfaces ``mcp`` and ``debug`` leave out ``admin`` descriptors, and ``cli`` includes them.
+The surface comes from the ``CallContext`` that edge code sets: dispatch reads no client value, and a request a
+provider forwards never has surface ``cli``. A refusal is an error envelope that skips every inbound step and the
+body, and still takes the outbound and commit passes, so it gets its audit entry and stamp. The admin refusal
+stays apart from the policy step. The refusal of an unknown name never repeats the name."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
+from benchhand_contracts.models.tool.descriptor_schema import Access
+
+from benchhand_core.middleware import findings as codes
+from benchhand_core.middleware.descriptors import ToolDescriptor
+from benchhand_core.middleware.parse import ArgumentsRefused, parse_arguments
+from benchhand_core.middleware.step import Envelope, JsonObject, Surface
+from benchhand_core.record.finding import Finding, Severity
+
+if TYPE_CHECKING:
+    from benchhand_core.middleware.chain import BoundTool
+
+
+@dataclass(frozen=True)
+class Dispatched:
+    """A call dispatch lets through: its tool and the parsed arguments, which only the validation step sees."""
+
+    tool: BoundTool
+    arguments: JsonObject
+
+
+@dataclass(frozen=True)
+class DispatchRefused:
+    """A call dispatch refused: its tool, None for an unknown name, and the refusal."""
+
+    tool: BoundTool | None
+    envelope: Envelope
+
+
+def surface_admits(descriptor: ToolDescriptor, surface: Surface) -> bool:
+    """Whether ``surface`` may dispatch ``descriptor``: only ``cli`` reaches an admin descriptor (FR-007, FR-064)."""
+    return surface is Surface.cli or descriptor.access is not Access.admin
+
+
+def admin_command(tool_name: str) -> str:
+    """The command line that runs the admin tool ``tool_name``, such as ``benchhand policy set`` for
+    ``policy.set`` (spec 009, FR-008)."""
+    return "benchhand " + tool_name.replace(".", " ")
+
+
+def dispatch(
+    tools: Mapping[str, BoundTool], tool_name: str, raw_arguments: bytes, surface: Surface
+) -> Dispatched | DispatchRefused:
+    """Dispatch the call of ``tool_name`` on ``raw_arguments`` from ``surface`` among ``tools``."""
+    tool = tools.get(tool_name)
+    try:
+        arguments = parse_arguments(raw_arguments)
+    except ArgumentsRefused as refused:
+        subject = codes.DISPATCH_SUBJECT if tool is None else tool.descriptor.name
+        finding = codes.chain_finding(refused.code, Severity.error, subject, refused.message)
+        return DispatchRefused(tool, _error(finding))
+    if tool is None:
+        message = f"No tool of this name is offered on surface {surface}."
+        finding = codes.chain_finding(
+            codes.DISPATCH_UNKNOWN_TOOL, Severity.error, codes.DISPATCH_SUBJECT, message
+        )
+        return DispatchRefused(None, _error(finding))
+    if not surface_admits(tool.descriptor, surface):
+        return DispatchRefused(tool, _admin_refused(tool.descriptor, surface))
+    return Dispatched(tool, arguments)
+
+
+def _admin_refused(descriptor: ToolDescriptor, surface: Surface) -> Envelope:
+    name = descriptor.name
+    command = admin_command(name)
+    message = f"The admin command {name} runs only from the command line, not on surface {surface}."
+    finding = codes.chain_finding(codes.DISPATCH_ADMIN_REFUSED, Severity.error, name, message)
+    action = EnvelopeNextAction(
+        tool=name,
+        reason=f"Ask the user to run `{command}` from the command line; it is an admin command.",
+        needs_user=True,
+    )
+    return _error(finding, action)
+
+
+def _error(finding: Finding, *actions: EnvelopeNextAction) -> Envelope:
+    return Envelope(status=EnvelopeStatus.error, findings=[finding], next_actions=list(actions))

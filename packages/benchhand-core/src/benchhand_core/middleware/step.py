@@ -108,7 +108,12 @@ class ToolReport:
 class CallState:
     """The state of one call, the one argument of every step method (research R6)."""
 
-    descriptor: ToolDescriptor
+    tool_name: str
+    """The tool name the caller sent. For an unknown name a step digests it and never copies it (FR-043, FR-049,
+    FR-066)."""
+    descriptor: ToolDescriptor | None
+    """The tool's descriptor; None only on the ``chain.dispatch.unknown_tool`` refusal, on which no inbound step
+    and no body runs (FR-064)."""
     context: CallContext
     report: ToolReport = field(init=False)
     """What the body reports, over the call's context."""

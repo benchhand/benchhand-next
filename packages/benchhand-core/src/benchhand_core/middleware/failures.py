@@ -78,8 +78,9 @@ def step_failed(call: CallState, failure: StepFailure, *, body_ran: bool) -> Env
 
 
 def tool_failed(call: CallState, error: Exception) -> Envelope:
-    """The envelope of a tool body that raised, with its line in the chain log."""
-    name = call.descriptor.name
+    """The envelope of a tool body that raised, with its line in the chain log. A body runs only for a known
+    tool, so the subject is its descriptor's name."""
+    name = codes.DISPATCH_SUBJECT if call.descriptor is None else call.descriptor.name
     chain_log.write(call, codes.TOOL_FAILED, "tool.body", error)
     message = f"The tool {name} failed unexpectedly ({type(error).__name__})."
     finding = codes.chain_finding(codes.TOOL_FAILED, Severity.error, name, message)
