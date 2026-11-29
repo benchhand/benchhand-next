@@ -1,0 +1,493 @@
+{
+ "stage": "detail",
+ "profile": {
+  "decision": "DR-002",
+  "human_approval": "all",
+  "fea": {
+   "enabled": true,
+   "mode": "accurate"
+  },
+  "stack_up": "auto",
+  "critique": "full",
+  "motion": "auto",
+  "storage_results_in_git": false,
+  "processes": {
+   "fdm": {
+    "orientation": "propose",
+    "supports": "allowed",
+    "overhang_deg": 45,
+    "bridge_mm": 5,
+    "min_wall_mm": 0.8,
+    "min_feature_mm": 2,
+    "warp": "calibrated",
+    "cosmetic_faces": false,
+    "print_in_place": true,
+    "pip_clearance_mm": {
+     "xy": 0.3,
+     "z": 0.3
+    }
+   }
+  },
+  "asked": {
+   "human_approval": "asked-accepted-default",
+   "fea": "asked-accepted-default",
+   "stack_up": "asked-accepted-default",
+   "critique": "asked-accepted-default",
+   "storage_results_in_git": "asked-accepted-default",
+   "processes/fdm/orientation": "user",
+   "processes/fdm/supports": "asked-accepted-default",
+   "processes/fdm/overhang_deg": "user",
+   "processes/fdm/bridge_mm": "user",
+   "processes/fdm/min_wall_mm": "user",
+   "processes/fdm/min_feature_mm": "user",
+   "processes/fdm/warp": "asked-accepted-default",
+   "processes/fdm/cosmetic_faces": "asked-accepted-default",
+   "processes/fdm/print_in_place": "user",
+   "processes/fdm/pip_clearance_mm/xy": "user",
+   "processes/fdm/pip_clearance_mm/z": "user"
+  }
+ },
+ "stages": [
+  {
+   "id": "ground",
+   "index": 0,
+   "title": "Ground",
+   "purpose": "Capture the use case: who uses it, where, under which loads and consequences."
+  },
+  {
+   "id": "intent",
+   "index": 1,
+   "title": "Intent",
+   "purpose": "Agree what the product must do and the approach to take."
+  },
+  {
+   "id": "specify",
+   "index": 2,
+   "title": "Specify",
+   "purpose": "Write requirements, assumptions, open questions and interfaces."
+  },
+  {
+   "id": "concept",
+   "index": 3,
+   "title": "Concept",
+   "purpose": "Compare design alternatives and pick one variant."
+  },
+  {
+   "id": "layout",
+   "index": 4,
+   "title": "Layout",
+   "purpose": "Place parts and joints; freeze the layout once checks pass."
+  },
+  {
+   "id": "parts",
+   "index": 5,
+   "title": "Parts",
+   "purpose": "Model each part to its interfaces; light mechanical review."
+  },
+  {
+   "id": "detail",
+   "index": 6,
+   "title": "Detail",
+   "purpose": "Fits, tolerances and drawings for every made part."
+  },
+  {
+   "id": "bom",
+   "index": 7,
+   "title": "BOM",
+   "purpose": "Reconcile the bill of materials with the assembly."
+  },
+  {
+   "id": "analysis",
+   "index": 8,
+   "title": "Analysis",
+   "purpose": "Stack-ups, joint sweeps and load cases against the requirements."
+  },
+  {
+   "id": "critique",
+   "index": 9,
+   "title": "Critique",
+   "purpose": "Independent mechanical and DFM critique of the design."
+  },
+  {
+   "id": "reconcile",
+   "index": 10,
+   "title": "Reconcile",
+   "purpose": "Give every critique finding a disposition."
+  },
+  {
+   "id": "design_freeze",
+   "index": 11,
+   "title": "Design freeze",
+   "purpose": "Seal one version as the design of record."
+  },
+  {
+   "id": "release",
+   "index": 12,
+   "title": "Release",
+   "purpose": "Approve the frozen version for manufacture."
+  }
+ ],
+ "gates": [
+  {
+   "id": "intent",
+   "stage": "intent",
+   "kind": "single-human",
+   "requires": {
+    "human": [
+     "record.selection.decision.present",
+     "answer.approved"
+    ]
+   },
+   "history": [
+    {
+     "decision": "DR-001",
+     "title": "INTENT gate: shaft-root anchor with dovetail guide",
+     "date": "2026-11-23",
+     "state": "approved",
+     "version": null
+    }
+   ],
+   "state": "approved"
+  },
+  {
+   "id": "variant",
+   "stage": "concept",
+   "kind": "single-human",
+   "requires": {
+    "human": [
+     "record.concept.handoff.checked",
+     "answer.approved"
+    ]
+   },
+   "history": [
+    {
+     "decision": "DR-004",
+     "title": "VARIANT gate: D shaft-root swivel",
+     "date": "2026-11-23",
+     "state": "approved",
+     "version": null
+    }
+   ],
+   "state": "approved"
+  },
+  {
+   "id": "design_freeze",
+   "stage": "design_freeze",
+   "kind": "single-human",
+   "requires": {
+    "human": [
+     "gates.filter(g, g.kind == \"provisional+full+human\") .all(g, g.approved)",
+     "record.made_parts.all(p, p.manufacturing_outputs.complete)",
+     "answer.approved"
+    ]
+   },
+   "history": [],
+   "state": "open"
+  },
+  {
+   "id": "release",
+   "stage": "release",
+   "kind": "single-human",
+   "requires": {
+    "human": [
+     "prev_human_gate.approved",
+     "record.frozen.present",
+     "answer.approved"
+    ]
+   },
+   "history": [],
+   "state": "open"
+  },
+  {
+   "id": "layout_freeze",
+   "stage": "layout",
+   "kind": "provisional+full+human",
+   "requires": {
+    "provisional": [
+     "version.fast_checks.all(c, c.status == \"pass\")"
+    ],
+    "full": [
+     "full_check.status == \"pass\""
+    ],
+    "human": [
+     "full_check.status == \"pass\"",
+     "prev_human_gate.approved",
+     "answer.approved",
+     "provisional.id in answer.cites",
+     "full_check.sweep.unproved_intervals.size() == 0 || decisions.exists(d, d.id in answer.cites && d.accepts_unproved_intervals && d.version == version.label)"
+    ]
+   },
+   "history": [
+    {
+     "decision": "DR-017",
+     "title": "Provisional LAYOUT gate on v2",
+     "date": "2026-11-24",
+     "state": "provisional",
+     "version": "v2"
+    },
+    {
+     "decision": "DR-018",
+     "title": "Provisional LAYOUT gate on v2 voided",
+     "date": "2026-11-24",
+     "state": "void",
+     "version": "v2"
+    },
+    {
+     "decision": "DR-020",
+     "title": "Provisional LAYOUT gate on v3",
+     "date": "2026-11-24",
+     "state": "provisional",
+     "version": "v3"
+    },
+    {
+     "decision": "DR-021",
+     "title": "Provisional LAYOUT gate on v3 voided",
+     "date": "2026-11-24",
+     "state": "void",
+     "version": "v3"
+    },
+    {
+     "decision": "DR-022",
+     "title": "Provisional LAYOUT gate on v4",
+     "date": "2026-11-24",
+     "state": "provisional",
+     "version": "v4"
+    },
+    {
+     "decision": "DR-024",
+     "title": "LAYOUT freeze on v4",
+     "date": "2026-11-24",
+     "state": "approved",
+     "version": "v4"
+    }
+   ],
+   "state": "approved"
+  },
+  {
+   "id": "parts",
+   "stage": "parts",
+   "kind": "provisional+full+human",
+   "requires": {
+    "provisional": [
+     "version.fast_checks.all(c, c.status == \"pass\")"
+    ],
+    "full": [
+     "full_check.status == \"pass\"",
+     "light_review.mechanical.returned && light_review.dfm.returned",
+     "!light_review.findings.exists(f, f.severity == \"MAJOR\")"
+    ],
+    "human": [
+     "full_check.status == \"pass\"",
+     "prev_human_gate.approved",
+     "answer.approved",
+     "provisional.id in answer.cites",
+     "full_check.sweep.unproved_intervals.size() == 0 || decisions.exists(d, d.id in answer.cites && d.accepts_unproved_intervals && d.version == version.label)"
+    ]
+   },
+   "history": [
+    {
+     "decision": "DR-027",
+     "title": "Provisional PARTS gate on v6",
+     "date": "2026-11-24",
+     "state": "provisional",
+     "version": "v6"
+    },
+    {
+     "decision": "DR-028",
+     "title": "Provisional PARTS gate on v6 voided",
+     "date": "2026-11-24",
+     "state": "void",
+     "version": "v6"
+    },
+    {
+     "decision": "DR-029",
+     "title": "Provisional PARTS gate on v7",
+     "date": "2026-11-24",
+     "state": "provisional",
+     "version": "v7"
+    },
+    {
+     "decision": "DR-030",
+     "title": "Provisional PARTS gate on v7 voided",
+     "date": "2026-11-24",
+     "state": "void",
+     "version": "v7"
+    },
+    {
+     "decision": "DR-031",
+     "title": "Provisional PARTS gate on v8",
+     "date": "2026-11-24",
+     "state": "provisional",
+     "version": "v8"
+    },
+    {
+     "decision": "DR-032",
+     "title": "Provisional PARTS gate on v8 voided",
+     "date": "2026-11-24",
+     "state": "void",
+     "version": "v8"
+    },
+    {
+     "decision": "DR-033",
+     "title": "Provisional PARTS gate on v9",
+     "date": "2026-11-24",
+     "state": "provisional",
+     "version": "v9"
+    },
+    {
+     "decision": "DR-034",
+     "title": "Provisional PARTS gate on v9 voided",
+     "date": "2026-11-24",
+     "state": "void",
+     "version": "v9"
+    },
+    {
+     "decision": "DR-035",
+     "title": "Provisional PARTS gate on v10",
+     "date": "2026-11-24",
+     "state": "provisional",
+     "version": "v10"
+    },
+    {
+     "decision": "DR-037",
+     "title": "PARTS gate on v10",
+     "date": "2026-11-24",
+     "state": "approved",
+     "version": "v10"
+    }
+   ],
+   "state": "approved"
+  },
+  {
+   "id": "detail",
+   "stage": "detail",
+   "kind": "provisional+full+human",
+   "requires": {
+    "provisional": [
+     "version.fast_checks.all(c, c.status == \"pass\")"
+    ],
+    "full": [
+     "full_check.status == \"pass\"",
+     "version.drawings.all(d, d.published)"
+    ],
+    "human": [
+     "full_check.status == \"pass\"",
+     "prev_human_gate.approved",
+     "answer.approved",
+     "provisional.id in answer.cites",
+     "full_check.sweep.unproved_intervals.size() == 0 || decisions.exists(d, d.id in answer.cites && d.accepts_unproved_intervals && d.version == version.label)"
+    ]
+   },
+   "history": [
+    {
+     "decision": "DR-048",
+     "title": "Provisional DETAIL gate on v23",
+     "date": "2026-11-27",
+     "state": "provisional",
+     "version": "v23"
+    },
+    {
+     "decision": "DR-053",
+     "title": "Provisional DETAIL gate on v26",
+     "date": "2026-11-28",
+     "state": "provisional",
+     "version": "v26"
+    },
+    {
+     "decision": "DR-055",
+     "title": "Provisional DETAIL gate on v27, class S",
+     "date": "2026-11-28",
+     "state": "provisional",
+     "version": "v27"
+    }
+   ],
+   "state": "provisional"
+  },
+  {
+   "id": "analysis",
+   "stage": "analysis",
+   "kind": "provisional+full+human",
+   "requires": {
+    "provisional": [
+     "version.fast_checks.all(c, c.status == \"pass\")"
+    ],
+    "full": [
+     "full_check.cases.exists(c, c.kind == \"joint_sweep\" && c.status == \"pass\")",
+     "full_check.cases.filter(c, c.kind == \"fea\") .all(c, c.status == \"pass\")"
+    ],
+    "human": [
+     "full_check.status == \"pass\"",
+     "prev_human_gate.approved",
+     "answer.approved",
+     "provisional.id in answer.cites",
+     "full_check.sweep.unproved_intervals.size() == 0 || decisions.exists(d, d.id in answer.cites && d.accepts_unproved_intervals && d.version == version.label)"
+    ]
+   },
+   "history": [],
+   "state": "open"
+  }
+ ],
+ "edges": [
+  {
+   "from": "ground",
+   "to": "intent",
+   "guard": "record.use_case.present"
+  },
+  {
+   "from": "intent",
+   "to": "specify",
+   "gate": "intent"
+  },
+  {
+   "from": "specify",
+   "to": "concept",
+   "guard": "record.requirements.size() > 0 && record.interfaces.present"
+  },
+  {
+   "from": "concept",
+   "to": "layout",
+   "gate": "variant"
+  },
+  {
+   "from": "layout",
+   "to": "parts",
+   "gate": "layout_freeze"
+  },
+  {
+   "from": "parts",
+   "to": "detail",
+   "gate": "parts"
+  },
+  {
+   "from": "detail",
+   "to": "bom",
+   "gate": "detail"
+  },
+  {
+   "from": "bom",
+   "to": "analysis",
+   "guard": "record.bom.reconciled"
+  },
+  {
+   "from": "analysis",
+   "to": "critique",
+   "gate": "analysis"
+  },
+  {
+   "from": "critique",
+   "to": "reconcile",
+   "guard": "critique.mechanical.verdict.present && critique.dfm.verdict.present"
+  },
+  {
+   "from": "reconcile",
+   "to": "design_freeze",
+   "guard": "critique.findings.all(f, f.disposition.present)"
+  },
+  {
+   "from": "design_freeze",
+   "to": "release",
+   "gate": "design_freeze"
+  }
+ ],
+ "void_scope": "stage.index > voided.stage.index && stage.built_on == voided.version"
+}

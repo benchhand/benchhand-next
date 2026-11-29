@@ -1,0 +1,110 @@
+/*
+ * SPDX-FileCopyrightText: 2026 Sjors Robroek
+ *
+ * SPDX-License-Identifier: MPL-2.0
+ */
+
+/* Prototype tokens. Colour roles mirror site/src/styles/theme.css (direction A, "Drafting Table") value for
+ * value, under the same names, because the preview host can't load Starlight's stylesheet. The spacing, type,
+ * radius and motion scales are new and prototype-scoped (SYSTEM gate S1, HANDOVER.md). */
+
+/* Light theme, drafting paper: theme.css lines 43-65. The default here, because the work happens on paper. */
+:root {
+  color-scheme: light;
+  --sl-color-white: #17202c;
+  --sl-color-gray-2: #17202c;
+  --sl-color-gray-3: #4a5262;
+  --sl-color-gray-4: #878b93;
+  --sl-color-gray-5: #d3cfc2;
+  --sl-color-gray-6: #ece9df;
+  --sl-color-black: #f6f4ee;
+  --sl-color-accent: #1b4b9b;
+  --sl-color-text-invert: #f6f4ee;
+  --bh-color-pencil: #a8321d;
+  --bh-color-border: #878b93;
+  --bh-color-hairline: #d3cfc2;
+  --bh-code-bg: #eae7dc;
+  --bh-grid-minor: rgb(27 75 155 / 0.06);
+  --bh-grid-major: rgb(27 75 155 / 0.12);
+
+  /* State colours for gates and diffs. Added here: theme.css has none. Each passes 4.5:1 on paper as text. */
+  --bh-ok: #2f6b32;
+  --bh-warn: #8a5a00;
+  --bh-added: #2f6b32;
+  --bh-removed: #a8321d;
+  --bh-changed: #8a5a00;
+}
+
+/* Dark theme, blueprint navy: theme.css lines 18-39. */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --sl-color-white: #e6edf5;
+  --sl-color-gray-2: #e6edf5;
+  --sl-color-gray-3: #a6b5c8;
+  --sl-color-gray-4: #647b98;
+  --sl-color-gray-5: #223a57;
+  --sl-color-gray-6: #12243a;
+  --sl-color-black: #0c1a2c;
+  --sl-color-accent: #8fc3ff;
+  --sl-color-text-invert: #0c1a2c;
+  --bh-color-pencil: #ff9b80;
+  --bh-color-border: #647b98;
+  --bh-color-hairline: #223a57;
+  --bh-code-bg: #08131f;
+  --bh-grid-minor: rgb(143 195 255 / 0.06);
+  --bh-grid-major: rgb(143 195 255 / 0.12);
+  --bh-ok: #8fd694;
+  --bh-warn: #f0c060;
+  --bh-added: #8fd694;
+  --bh-removed: #ff9b80;
+  --bh-changed: #f0c060;
+}
+
+:root {
+  /* Roles, as theme.css lines 70-84 map them. */
+  --bg: var(--sl-color-black);
+  --surface: var(--sl-color-gray-6);
+  --text: var(--sl-color-gray-2);
+  --muted: var(--sl-color-gray-3);
+  --accent: var(--sl-color-accent);
+  --font: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --bh-label: 500 0.72rem/1.4 var(--font-mono); /* theme.css line 112 */
+
+  /* Spacing: a 4px base. */
+  --sp-1: 0.25rem;
+  --sp-2: 0.5rem;
+  --sp-3: 0.75rem;
+  --sp-4: 1rem;
+  --sp-6: 1.5rem;
+  --sp-8: 2rem;
+
+  /* Type: 12 / 14 / 16 / 20 / 28. */
+  --fs-xs: 0.75rem;
+  --fs-sm: 0.875rem;
+  --fs-md: 1rem;
+  --fs-lg: 1.25rem;
+  --fs-xl: 1.75rem;
+
+  /* Square drafting corners (theme.css uses 2px for controls, lines 124, 134, 334). */
+  --radius: 2px;
+
+  /* Elevation is a rule, not a shadow: the sheet-border double rule of theme.css line 118-119. */
+  --rule: 1px solid var(--bh-color-hairline);
+  --rule-strong: 1px solid var(--bh-color-border);
+
+  /* Motion. */
+  --dur-fast: 120ms;
+  --dur: 200ms;
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+
+  /* Hit target: WCAG 2.5.8 asks 24px; controls here are 32px. */
+  --hit: 2rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-fast: 0ms;
+    --dur: 0ms;
+  }
+}

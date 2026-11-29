@@ -1,0 +1,324 @@
+{
+ "part": {
+  "PN": "GHA-0107",
+  "rev": "X1",
+  "title": "Heat-set insert M4, brass, OD 6.0 x 8.0 (generic)",
+  "material": "brass",
+  "process": "purchased",
+  "finish": "as supplied",
+  "mass_target": null,
+  "make_buy": "buy",
+  "decisions": [
+   "DR-005",
+   "DR-006",
+   "DR-007",
+   "DR-060"
+  ],
+  "procurement": {
+   "mode": "catalog",
+   "designation": "threaded heat-set insert M4, brass, knurled, OD 6.0 mm, length 8.0 mm, for 3D prints; generic, any seller (DR-060)",
+   "open": {
+    "manufacturer": "no product selected; the user chose a generic M4 x OD 6 x L 8 insert on 2026-11-28 (DR-060)",
+    "manufacturer_part_number": "no product selected",
+    "supplier_part_number": "no product selected; check on the listing before ordering: thread M4, outer knurl diameter 6.0 mm, length 8.0 mm, brass, and the seller's recommended hole size (the collars cut 5.4 mm)"
+   }
+  },
+  "intent": {
+   "functions": [
+    {
+     "function": "structural",
+     "description": "Threaded insert in the collar bosses for the thumbscrews",
+     "requirements": [
+      "REQ-002"
+     ]
+    }
+   ],
+   "material_profile": {
+    "status": "not_applicable",
+    "reason": "purchased item"
+   },
+   "service": {
+    "requirements": [
+     "REQ-005"
+    ],
+    "environment": "-10 to 40 deg C, dew and frost at night"
+   },
+   "critical_surfaces": {
+    "status": "not_applicable",
+    "reason": "purchased catalogue item"
+   },
+   "route": [
+    {
+     "id": "purchase",
+     "kind": "purchased",
+     "title": "Purchase",
+     "purchase": {
+      "identity": {
+       "status": "unknown",
+       "reason": "no product selected; the user chose a generic M4 insert with a 6.0 mm OD and an 8.0 mm length (DR-060, 2026-11-28)"
+      },
+      "specification": {
+       "status": "unknown",
+       "reason": "not sourced: the knurl diameter and its tolerance, the length and the recommended hole come from the seller; the model is a plain sleeve 6.0 x 8.0 mm, and the collars cut a 5.4 mm hole, which keeps the 0.3 mm a side of melt-in of the CNC Kitchen guideline (6.3 mm insert in a 5.7 mm hole)"
+      },
+      "ratings": {
+       "status": "unknown",
+       "reason": "no pull-out, torque-out or temperature rating is known; the REQ-002 insert coupon test before use sets the holding of the insert in ASA"
+      },
+      "availability": {
+       "status": "unknown",
+       "reason": "no seller selected"
+      }
+     }
+    }
+   ]
+  },
+  "model_frame": "part_local"
+ },
+ "bom": {
+  "level": "1",
+  "PN": "GHA-0107",
+  "rev": "X1",
+  "qty": "4",
+  "title": "Heat-set insert M4, brass, OD 6.0 x 8.0 (generic)",
+  "material": "brass",
+  "process": "purchased",
+  "make_buy": "buy",
+  "supplier": "",
+  "mass": "",
+  "unit": "pcs",
+  "designation": "threaded heat-set insert M4, brass, knurled, OD 6.0 mm, length 8.0 mm, for 3D prints; generic, any seller (DR-060)",
+  "manufacturer": "",
+  "manufacturer_part_number": "",
+  "supplier_part_number": "",
+  "specification_ref": "",
+  "specification_rev": ""
+ },
+ "params": {
+  "l": 8.0,
+  "od": 6.0,
+  "x1": 10.0,
+  "y": 20.5,
+  "z": 25.0
+ },
+ "interfaces": [
+  {
+   "id": "IF-007",
+   "from": "GHA-0001",
+   "to": "GHA-0107",
+   "type": "mounting",
+   "description": "Class S: four M4 heat-set inserts in the collar opposite the V seat, for the four thumbscrews GHA-0112 (DR-008, DR-043, DR-051): two in the insert boss at one station at the V centre (collar y 15.8, 13.8 mm from the mount face), each axis 25 deg to one side of the V bisector (@insert-s1 on +x, @insert-s2 on -x), and two horizontal ones for the optional side knobs, 14.0 mm from the mount face (collar y 16.0), at the collar-axis height (@insert-s3 on +x, @insert-s4 on -x), each in its own side boss. Each is pressed in along its pocket axis from its own boss face, square to that axis, with the collar on its side on the bench and rolled until that face lies level, and ends flush with it; the 4.5 mm clearance hole beyond lets melt escape and passes the thumbscrew to the shaft. The thumbscrew's push on the shaft pulls each insert toward its boss face, out of its pocket, so the knurl grip in the printed wall carries the load.",
+   "limits": {
+    "heat_set": [
+     {
+      "pair": [
+       "GHA-0001",
+       "@insert-s1"
+      ],
+      "feature": "insert_bore_plus",
+      "hole_d": 5.4,
+      "hole_tol": [
+       -0.5,
+       0.5
+      ],
+      "depth_min": 8.1,
+      "engagement_length_mm": 8.0,
+      "insert": "generic brass heat-set insert M4, OD 6.0 mm, length 8.0 mm (DR-060)",
+      "source": "https://www.cnckitchen.com/s/CNCKitchen_Heat-Set-Insert-Dimensions-and-Design-Guidelines.pdf",
+      "note": "Plus-side pair pocket (+x, 25 deg off the V bisector). The 5.4 mm hole gives the 6.0 mm insert the 0.3 mm a side of melt-in that the CNC Kitchen guideline gives its 6.3 mm insert in a 5.7 mm hole (DR-060), and the 2.1 mm minimum wall of the guideline applies; the pocket keeps at least 3.0 mm round the insert (DR-042, measured for the former 5.7 mm hole, which adds about 0.15 mm at 5.4: 3.15 to the boss side, 3.20 to the boss back, 3.05 to the skirt plane under the boss shoulders, 11.49 to the other pocket) and a 1.55 mm floor web toward the bore, through which the clearance hole passes. hole_tol is the DR-042 print band, not a calibration. Retention risk at the +0.5 print: a 5.9 mm pocket is only 0.1 mm under the 6.0 mm insert OD, so the melt-in grip that resists the outward thumbscrew load is much less than in the CNC Kitchen test the record relies on (ASM-009); a pocket at the -0.5 limit (4.9 mm) displaces more melt toward the crown and the floor. Neither corner is evidenced; insp_insert_bore and the REQ-002 pull test before use cover it."
+     },
+     {
+      "pair": [
+       "GHA-0001",
+       "@insert-s2"
+      ],
+      "feature": "insert_bore_minus",
+      "hole_d": 5.4,
+      "hole_tol": [
+       -0.5,
+       0.5
+      ],
+      "depth_min": 8.1,
+      "engagement_length_mm": 8.0,
+      "insert": "generic brass heat-set insert M4, OD 6.0 mm, length 8.0 mm (DR-060)",
+      "source": "https://www.cnckitchen.com/s/CNCKitchen_Heat-Set-Insert-Dimensions-and-Design-Guidelines.pdf",
+      "note": "Minus-side pair pocket (-x), the mirror of the plus-side entry: 5.4 +/-0.5 mm (DR-042 print band), at least 3.0 mm of wall round the insert, a 1.55 mm floor web, and the same retention risk at the +0.5 print (5.9 mm pocket against the 6.0 mm insert OD) under the outward thumbscrew load, not evidenced."
+     },
+     {
+      "pair": [
+       "GHA-0001",
+       "@insert-s3"
+      ],
+      "feature": "insert_bore_side_plus",
+      "hole_d": 5.4,
+      "hole_tol": [
+       -0.5,
+       0.5
+      ],
+      "depth_min": 8.1,
+      "engagement_length_mm": 8.0,
+      "insert": "generic brass heat-set insert M4, OD 6.0 mm, length 8.0 mm (DR-060)",
+      "source": "https://www.cnckitchen.com/s/CNCKitchen_Heat-Set-Insert-Dimensions-and-Design-Guidelines.pdf",
+      "note": "Plus side-knob pocket (+x, DR-051), horizontal at the collar-axis height, collar y 16.0 (14.0 mm from the mount face): 5.4 +/-0.5 mm (DR-042 print band), at least 3.0 mm of wall round the insert (measured for the former 5.7 mm hole, which adds about 0.15 mm at 5.4: 3.15 to the side boss faces at their 1 mm round, 3.00 to the boss back, 3.25 to the skirt plane, 10.4 to the pair pockets) and a 1.50 mm floor web over the bore cap (floor at x 16.26), through which the clearance hole passes; its boss face (x 24.36) is square to the axis. The same retention risk at the +0.5 print (5.9 mm pocket against the 6.0 mm insert OD) under the outward thumbscrew load applies and is not evidenced. The side knobs are optional; the pocket is made on every collar."
+     },
+     {
+      "pair": [
+       "GHA-0001",
+       "@insert-s4"
+      ],
+      "feature": "insert_bore_side_minus",
+      "hole_d": 5.4,
+      "hole_tol": [
+       -0.5,
+       0.5
+      ],
+      "depth_min": 8.1,
+      "engagement_length_mm": 8.0,
+      "insert": "generic brass heat-set insert M4, OD 6.0 mm, length 8.0 mm (DR-060)",
+      "source": "https://www.cnckitchen.com/s/CNCKitchen_Heat-Set-Insert-Dimensions-and-Design-Guidelines.pdf",
+      "note": "Minus side-knob pocket (-x, DR-051), the mirror of the plus one: 5.4 +/-0.5 mm (DR-042 print band), at least 3.0 mm of wall round the insert, a 1.50 mm floor web over the bore cap, and the same retention risk at the +0.5 print (5.9 mm pocket against the 6.0 mm insert OD) under the outward thumbscrew load, not evidenced."
+     }
+    ]
+   },
+   "functional": {
+    "critical": {
+     "status": "known",
+     "value": true,
+     "sources": [
+      {
+       "kind": "user",
+       "reference": "L1 answer: \"use heatset inserts please\"",
+       "origin": "user (project owner)",
+       "date": "2026-11-23"
+      }
+     ],
+     "basis": "user_declared"
+    },
+    "functions": [
+     {
+      "function": "structural",
+      "description": "Carries the thumbscrew push on the shaft into the collar boss",
+      "requirements": [
+       "REQ-002"
+      ]
+     }
+    ],
+    "requirements": [
+     "REQ-002",
+     "REQ-004"
+    ],
+    "environment": "-10 to 40 deg C, dew and frost.",
+    "variation": {
+     "stack_case": "if-007-insert-depth",
+     "contributors": [
+      "manufacture",
+      "joining",
+      "thermal"
+     ],
+     "method": "worst_case"
+    }
+   }
+  }
+ ],
+ "decisions": [
+  "DR-005",
+  "DR-006",
+  "DR-007",
+  "DR-008",
+  "DR-018",
+  "DR-045",
+  "DR-048",
+  "DR-049",
+  "DR-051",
+  "DR-053",
+  "DR-054",
+  "DR-055",
+  "DR-060"
+ ],
+ "history": [
+  {
+   "version": "v1",
+   "change": "added",
+   "params": [
+    {
+     "name": "l",
+     "from": null,
+     "to": 8.1
+    },
+    {
+     "name": "od",
+     "from": null,
+     "to": 5.7
+    },
+    {
+     "name": "x1",
+     "from": null,
+     "to": 10.0
+    },
+    {
+     "name": "y",
+     "from": null,
+     "to": 55.5
+    },
+    {
+     "name": "z",
+     "from": null,
+     "to": 25.0
+    }
+   ]
+  },
+  {
+   "version": "v2",
+   "change": "changed",
+   "params": []
+  },
+  {
+   "version": "v4",
+   "change": "changed",
+   "params": [
+    {
+     "name": "y",
+     "from": 55.5,
+     "to": 20.5
+    }
+   ]
+  },
+  {
+   "version": "v5",
+   "change": "changed",
+   "params": [
+    {
+     "name": "od",
+     "from": 5.7,
+     "to": 6.3
+    }
+   ]
+  },
+  {
+   "version": "v6",
+   "change": "changed",
+   "params": []
+  },
+  {
+   "version": "v22",
+   "change": "changed",
+   "params": []
+  },
+  {
+   "version": "v30",
+   "change": "changed",
+   "params": [
+    {
+     "name": "l",
+     "from": 8.1,
+     "to": 8.0
+    },
+    {
+     "name": "od",
+     "from": 6.3,
+     "to": 6.0
+    }
+   ]
+  }
+ ]
+}

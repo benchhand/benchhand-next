@@ -1,0 +1,248 @@
+{
+ "id": "IF-019",
+ "history": [
+  {
+   "version": "v12",
+   "change": "added",
+   "fields": [
+    {
+     "path": "description",
+     "from": null,
+     "to": "The tie tab half of IF-010: each disc magnet (10 x 5 mm) bonded in a 10.08 mm slip pocket 5.2 mm deep in the tie tab (GHA-0006, @tab-s and @tab-m), 2 per part, coupling face up on the bench with the steel plate on release film pulling it flush (DR-026); same epoxy, cure and coupon criteria as IF-010."
+    },
+    {
+     "path": "from",
+     "from": null,
+     "to": "GHA-0102"
+    },
+    {
+     "path": "functional.critical.basis",
+     "from": null,
+     "to": "user_declared"
+    },
+    {
+     "path": "functional.critical.sources[0].decision",
+     "from": null,
+     "to": "DR-003"
+    },
+    {
+     "path": "functional.critical.sources[0].kind",
+     "from": null,
+     "to": "decision"
+    },
+    {
+     "path": "functional.critical.sources[0].reference",
+     "from": null,
+     "to": "DR-003 controlled breakaway: the release class is set by the magnet pairs"
+    },
+    {
+     "path": "functional.critical.status",
+     "from": null,
+     "to": "known"
+    },
+    {
+     "path": "functional.critical.value",
+     "from": null,
+     "to": true
+    },
+    {
+     "path": "functional.environment",
+     "from": null,
+     "to": "-10 to 40 deg C, dew and frost."
+    },
+    {
+     "path": "functional.functions[0].description",
+     "from": null,
+     "to": "Holds each magnet in its pocket through every release"
+    },
+    {
+     "path": "functional.functions[0].function",
+     "from": null,
+     "to": "structural"
+    },
+    {
+     "path": "functional.functions[0].requirements[0]",
+     "from": null,
+     "to": "REQ-007"
+    },
+    {
+     "path": "functional.requirements[0]",
+     "from": null,
+     "to": "REQ-005"
+    },
+    {
+     "path": "functional.requirements[1]",
+     "from": null,
+     "to": "REQ-007"
+    },
+    {
+     "path": "id",
+     "from": null,
+     "to": "IF-019"
+    },
+    {
+     "path": "limits.locating_fit.axial_retainer.decision",
+     "from": null,
+     "to": "DR-026"
+    },
+    {
+     "path": "limits.locating_fit.axial_retainer.type",
+     "from": null,
+     "to": "adhesive"
+    },
+    {
+     "path": "limits.locating_fit.engagement_length_mm",
+     "from": null,
+     "to": 5.0
+    },
+    {
+     "path": "limits.locating_fit.fit",
+     "from": null,
+     "to": "10 H11/h11"
+    },
+    {
+     "path": "limits.locating_fit.hole.PN",
+     "from": null,
+     "to": "GHA-0006"
+    },
+    {
+     "path": "limits.locating_fit.hole.feature",
+     "from": null,
+     "to": "magnet_pocket"
+    },
+    {
+     "path": "limits.locating_fit.hole.occurrence",
+     "from": null,
+     "to": "@tab-s"
+    },
+    {
+     "path": "limits.locating_fit.note",
+     "from": null,
+     "to": "slip pocket printed at 10.08 mm (inside H11) for an epoxy bond; split from IF-010 because one fit binds one hole feature"
+    },
+    {
+     "path": "limits.locating_fit.shaft.PN",
+     "from": null,
+     "to": "GHA-0102"
+    },
+    {
+     "path": "limits.locating_fit.shaft.feature",
+     "from": null,
+     "to": "magnet_od"
+    },
+    {
+     "path": "limits.locating_fit.shaft.occurrence",
+     "from": null,
+     "to": "@mag-sc1"
+    },
+    {
+     "path": "to",
+     "from": null,
+     "to": "GHA-0006 magnet pockets"
+    },
+    {
+     "path": "type",
+     "from": null,
+     "to": "mounting"
+    }
+   ]
+  },
+  {
+   "version": "v13",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "description",
+     "from": "The tie tab half of IF-010: each disc magnet (10 x 5 mm) bonded in a 10.08 mm slip pocket 5.2 mm deep in the tie tab (GHA-0006, @tab-s and @tab-m), 2 per part, coupling face up on the bench with the steel plate on release film pulling it flush (DR-026); same epoxy, cure and coupon criteria as IF-010.",
+     "to": "The tie tab half of IF-010: each disc magnet (10 x 5 mm) bonded in a 10.08 mm slip pocket 5.2 mm deep in the tie tab (GHA-0006, @tab-s and @tab-m), 2 per part, coupling face up on the bench, seated on the pocket standoffs with a 0.2 mm glue gap, held flush by a flat plate or weight on release film (DR-026); same epoxy, cure and coupon criteria as IF-010."
+    }
+   ]
+  },
+  {
+   "version": "v15",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "description",
+     "from": "The tie tab half of IF-010: each disc magnet (10 x 5 mm) bonded in a 10.08 mm slip pocket 5.2 mm deep in the tie tab (GHA-0006, @tab-s and @tab-m), 2 per part, coupling face up on the bench, seated on the pocket standoffs with a 0.2 mm glue gap, held flush by a flat plate or weight on release film (DR-026); same epoxy, cure and coupon criteria as IF-010.",
+     "to": "The tie tab half of IF-010: each disc magnet (10 x 5 mm) bonded in a 10.6 +/-0.5 mm clearance pocket 5.2 mm deep, the glue gap filled by the epoxy (DR-040) in the tie tab (GHA-0006, @tab-s and @tab-m), 2 per part, coupling face up on the bench, seated on the pocket standoffs with a 0.2 mm glue gap, held flush by a flat plate or weight on release film (DR-026); same epoxy, cure and coupon criteria as IF-010."
+    },
+    {
+     "path": "functional.variation.contributors[0]",
+     "from": null,
+     "to": "manufacture"
+    },
+    {
+     "path": "functional.variation.contributors[1]",
+     "from": null,
+     "to": "assembly"
+    },
+    {
+     "path": "functional.variation.contributors[2]",
+     "from": null,
+     "to": "adhesive"
+    },
+    {
+     "path": "functional.variation.method",
+     "from": null,
+     "to": "worst_case"
+    },
+    {
+     "path": "functional.variation.stack_case",
+     "from": null,
+     "to": "if-019-pocket-fit"
+    },
+    {
+     "path": "limits.locating_fit.fit",
+     "from": "10 H11/h11",
+     "to": "10.6 +/-0.5 adhesive-filled clearance"
+    },
+    {
+     "path": "limits.locating_fit.hole.PN",
+     "from": "GHA-0006",
+     "to": null
+    },
+    {
+     "path": "limits.locating_fit.hole.feature",
+     "from": "magnet_pocket",
+     "to": null
+    },
+    {
+     "path": "limits.locating_fit.hole.occurrence",
+     "from": "@tab-s",
+     "to": null
+    },
+    {
+     "path": "limits.locating_fit.note",
+     "from": "slip pocket printed at 10.08 mm (inside H11) for an epoxy bond; split from IF-010 because one fit binds one hole feature",
+     "to": "adhesive-filled clearance, not an ISO 286 fit: pocket 10.6 +/-0.5 mm (the FDM print band), magnet 10.0 +/-0.1 mm (ASM-007); radial glue gap 0 to 0.6 mm with the magnet centred, up to 1.2 mm on the far side when it sits against the wall. Bison Kombi Metaal TDS (https://www.bison.net/getmedia/2e2aca17-8bf8-454c-ac1e-fc2c80287511/Print%20PDF.pdf, read 2026-11-25): gap filling 'zeer goed', consumption quoted for a 1 mm layer; no maximum bond line is stated"
+    },
+    {
+     "path": "limits.locating_fit.pair[0]",
+     "from": null,
+     "to": "@mag-sc1"
+    },
+    {
+     "path": "limits.locating_fit.pair[1]",
+     "from": null,
+     "to": "@tab-s"
+    },
+    {
+     "path": "limits.locating_fit.shaft.PN",
+     "from": "GHA-0102",
+     "to": null
+    },
+    {
+     "path": "limits.locating_fit.shaft.feature",
+     "from": "magnet_od",
+     "to": null
+    },
+    {
+     "path": "limits.locating_fit.shaft.occurrence",
+     "from": "@mag-sc1",
+     "to": null
+    }
+   ]
+  }
+ ]
+}

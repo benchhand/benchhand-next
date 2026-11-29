@@ -1,0 +1,1023 @@
+{
+ "interfaces": [
+  {
+   "id": "IF-001",
+   "from": "GHA-0001",
+   "to": "GHA-0901",
+   "type": "mounting",
+   "description": "Class S V-seat clamp (DR-043, DR-050, DR-051): the collar (GHA-0001) sits on the counterweight shaft in its printed 90 deg V, a line contact on each V face along the whole 27.4 mm from the standoff end face to the hub end, and four brass knurled thumbscrews (GHA-0112, DIN 653 M4 x 20, 16 x 3.5 mm head), turned by hand into four M4 heat-set inserts (GHA-0107, IF-007) opposite the V, push the shaft into it. The pair, @thumb-s1 (+x) and @thumb-s2 (-x), stands at one station at the V centre (13.8 mm from the mount face, collar y 15.8), each axis 25 deg to one side of the V bisector; the two axes meet on the bisector 3.80 mm below the collar axis, under every class S shaft. The two optional side knobs, @thumb-s3 (+x) and @thumb-s4 (-x), stand 14.0 mm from the mount face (collar y 16.0), horizontal, at the collar-axis height. Each pair flat end meets the shaft face-on (0 deg) at 18 and 20 mm and on its edge 2.6 deg off the shaft normal at 25 mm; its push leans 25 to 27.6 deg off the bisector, 44.3 deg at most with a friction coefficient of 0.3, inside the 45 deg half angle, so both V faces stay loaded (where the screw axis itself meets the shaft the angle is 1.1 to 10.4 deg). Each side flat end meets the shaft at or above its centre, so it seats the shaft and never lifts it: 10.8 deg off the equator point at 18 mm, 1.6 deg at 20 mm and square at 25 mm. The heads stand 10.7 mm apart across the pair (10.4 mm with the V printed 0.25 mm out), 15.1 mm (14.9) from the side knob next to them, 5.8 to 6.0 mm from the mount face and 8.5 to 8.7 mm from the ring (the model checks at least 8 mm of finger room across every head at 18 and 25 mm and both V print limits). One collar takes 18 to 25 mm shafts (DR-050: no threaded rods) with one screw length at every position, the M4 x 20, at least 0.5 mm under each head with the full insert engaged (computed for 8.1 mm; the 8.0 mm insert of DR-060 ends 0.1 mm nearer the face, so this holds) at every size. The V is centred on 22.8 mm (detail-vseat-s2, REQ-008 walls): a shaft of diameter d seats with its axis (d - 22.8) / 2 / sin 45 deg off the collar axis along the V bisector: +1.56 mm (25), -1.98 (20, the reference shaft GHA-0901), -3.39 (18), positive toward the thumbscrews. The bore beyond the hub clears every size by 0.7 mm and leaves at least 3.94 mm of wall under the journal (3.44 at the worst print). Standoff (DR-045): the mount side of the collar runs on as a 33 mm tube (1.74 mm over the cap arc, 1.24 mm at the worst print), to an end face square to the shaft that rests on the mount body; it only locates the collar along the shaft and carries no clamp load. With the end face on the mount body the hinge axis (J-002) stands 34.9 mm from it; the record models the end face 0.1 mm off the mount face, which keeps every horizontal face on the 0.2 mm layer grid, with the hinge at 35.0 mm (J-009). Both lie inside the DR-044 window of about 34.2 to 35.9 mm. The end face has two blind shim peg holes, 2.3 mm across and 2.0 mm deep, one on each side of the V plane (DR-052, for a later horseshoe shim; no shim at revision X1), and a right-triangle groove 2.0 mm long, 0.8 mm deep, with its faces normal to the frame axes, on the upper part of each V face at each end of the V (four notches), which later locate a drop-in V inset (DR-050); the notches lie beyond every shaft's contact line, so the contact length stays 27.4 mm. The pair alone holds the collar (the REQ-002 pull test uses the pair only); fit the pair first, in turn, then the side knobs, which are optional, lightly, then in turn, and check the pair again; loosen the side knobs first to remove the collar. It fits and comes off by hand with no tool, leaves no mark on the shaft (brass end, DR-043) and does not modify the mount. Screw travel and thread engagement over the size range: stack case if-001-clamp-stack. Class M is IF-017.",
+   "functional": {
+    "critical": {
+     "status": "known",
+     "value": true,
+     "sources": [
+      {
+       "kind": "user",
+       "reference": "GROUND answer: snag consequence \"Major\"",
+       "origin": "user (project owner)",
+       "date": "2026-11-23"
+      }
+     ],
+     "basis": "user_declared"
+    },
+    "functions": [
+     {
+      "function": "structural",
+      "description": "Holds the anchor on the shaft without axial slip or rotation (fixed variant) under the harness load, by the hand-tight thumbscrews pressing the shaft into the two V faces (ASM-013)",
+      "requirements": [
+       "REQ-002",
+       "REQ-007"
+      ]
+     },
+     {
+      "function": "locating",
+      "description": "Places the anchor at the shaft root, nearest the RA axis; the V locates the collar on any class S shaft without centring it",
+      "requirements": [
+       "REQ-001",
+       "REQ-008"
+      ]
+     }
+    ],
+    "requirements": [
+     "REQ-001",
+     "REQ-002",
+     "REQ-004",
+     "REQ-005",
+     "REQ-007",
+     "REQ-008"
+    ],
+    "failure_consequence": {
+     "status": "known",
+     "value": "The anchor slides or drops and the harness can snag.",
+     "sources": [
+      {
+       "kind": "user",
+       "reference": "GROUND failure answer",
+       "origin": "user (project owner)",
+       "date": "2026-11-23"
+      }
+     ],
+     "basis": "user_declared"
+    },
+    "loads": [
+     "harness_weight",
+     "harness_snag_pull"
+    ],
+    "environment": "-10 to 40 deg C, dew and frost on smooth steel.",
+    "variation": {
+     "stack_case": "if-001-clamp-stack",
+     "contributors": [
+      "manufacture",
+      "assembly",
+      "thermal"
+     ],
+     "method": "worst_case"
+    }
+   }
+  },
+  {
+   "id": "IF-002",
+   "from": "harness bundle (10 to 35 mm outer diameter)",
+   "to": "drop tie tab V seat (two narrow releasable ties through the tab tunnels)",
+   "type": "mounting",
+   "description": "Two narrow releasable cable ties (7.6 mm wide, GHA-0113, DR-044) pass through the tab's two tunnels, centred 23.1 mm apart along the bundle next to the magnet band, and cinch the bundle into the tab's V seat (10 to 35 mm bundles; under 12 mm open, Q-030). Each tie opens at its release tab, so no connector passes through a closed loop. The bundle must not slip along its axis at a pull up to the release class force (REQ-003). The tab detaches from the hanger at its release force (IF-006).",
+   "functional": {
+    "critical": {
+     "status": "known",
+     "value": true,
+     "sources": [
+      {
+       "kind": "user",
+       "reference": "SPECIFY answer to Q-015: \"Firm hold + strain relief\"",
+       "origin": "user (project owner)",
+       "date": "2026-11-23"
+      }
+     ],
+     "basis": "user_declared"
+    },
+    "functions": [
+     {
+      "function": "structural",
+      "description": "Holds the bundle firmly in the tab's V seat",
+      "requirements": [
+       "REQ-003",
+       "REQ-007"
+      ]
+     }
+    ],
+    "requirements": [
+     "REQ-001",
+     "REQ-003",
+     "REQ-007"
+    ],
+    "failure_consequence": {
+     "status": "known",
+     "value": "The bundle slides or drops; a pull reaches the power box connectors or the harness snags.",
+     "sources": [
+      {
+       "kind": "user",
+       "reference": "GROUND failure answer and Q-015 answer",
+       "origin": "user (project owner)",
+       "date": "2026-11-23"
+      }
+     ],
+     "basis": "user_declared"
+    },
+    "loads": [
+     "harness_weight",
+     "harness_snag_pull"
+    ],
+    "environment": "-10 to 40 deg C, dew and frost; cable jacket material varies by user."
+   }
+  },
+  {
+   "id": "IF-005",
+   "from": "harness path (power box, OTA-side strain relief, shaft anchor, battery)",
+   "to": "mount, tripod and OTA in every pose used",
+   "type": "clearance",
+   "description": "The harness route keeps clear of the tripod legs, mount and OTA over the RA and Dec range used, including a meridian flip. Over the gimbal range (swivel continuous, hinge -15 to +70 deg, Q-021) the swept hanger, tie tab, ties and bundle stub of each class touch neither the shaft, the collar, the counterweight at its class minimum distance nor the mount face; per-pair minimum clearances are set with the fits at L3.",
+   "functional": {
+    "critical": {
+     "status": "known",
+     "value": true,
+     "sources": [
+      {
+       "kind": "user",
+       "reference": "GROUND brief and severity answer",
+       "origin": "user (project owner)",
+       "date": "2026-11-23"
+      }
+     ],
+     "basis": "user_declared"
+    },
+    "functions": [
+     {
+      "function": "other",
+      "description": "Keeps the harness from catching anywhere in the slew range",
+      "requirements": [
+       "REQ-001"
+      ]
+     }
+    ],
+    "requirements": [
+     "REQ-001"
+    ],
+    "loads": [
+     "harness_weight"
+    ],
+    "environment": "Unattended meridian flips."
+   }
+  },
+  {
+   "id": "IF-006",
+   "from": "drop tie tab (lower magnets, holds the bundle)",
+   "to": "hinge hanger on the gimbal (upper magnets)",
+   "type": "mounting",
+   "description": "Breakaway coupling: the tie tab's flat top face meets the hanger plate through the bought tape shim (5 x 80 um tesa 50600, 0.40 mm) and is held by 2 bought magnet pairs in the outer pockets (magnets in both parts, opposite polarity across the gap, alternating along the row); the 2 inner pockets take 2 more pairs for a stronger release (DR-059). The gimbal keeps the pull along the magnet axis. It releases at its class force (20/30/45 N, set by the pairs bonded and the shim layers) and reseats by hand. Pull tests set each class; the catalogue rating is only a ceiling at contact.",
+   "functional": {
+    "critical": {
+     "status": "known",
+     "value": true,
+     "sources": [
+      {
+       "kind": "user",
+       "reference": "SPECIFY direction: \"this should be for a generic setup, it should cover any mount ... any serious strain causes a drop\"",
+       "origin": "user (project owner)",
+       "date": "2026-11-23"
+      }
+     ],
+     "basis": "user_declared"
+    },
+    "functions": [
+     {
+      "function": "other",
+      "description": "Releases the cradle at a defined force and reseats by hand",
+      "requirements": [
+       "REQ-007"
+      ]
+     }
+    ],
+    "requirements": [
+     "REQ-002",
+     "REQ-007"
+    ],
+    "loads": [
+     "harness_weight",
+     "harness_snag_pull"
+    ],
+    "environment": "-10 to 40 deg C, dew and frost.",
+    "variation": {
+     "stack_case": "if-006-coupling-gap",
+     "contributors": [
+      "manufacture",
+      "assembly",
+      "deformation",
+      "adhesive"
+     ],
+     "method": "worst_case"
+    }
+   }
+  },
+  {
+   "id": "IF-007",
+   "from": "GHA-0001",
+   "to": "GHA-0107",
+   "type": "mounting",
+   "description": "Class S: four M4 heat-set inserts in the collar opposite the V seat, for the four thumbscrews GHA-0112 (DR-008, DR-043, DR-051): two in the insert boss at one station at the V centre (collar y 15.8, 13.8 mm from the mount face), each axis 25 deg to one side of the V bisector (@insert-s1 on +x, @insert-s2 on -x), and two horizontal ones for the optional side knobs, 14.0 mm from the mount face (collar y 16.0), at the collar-axis height (@insert-s3 on +x, @insert-s4 on -x), each in its own side boss. Each is pressed in along its pocket axis from its own boss face, square to that axis, with the collar on its side on the bench and rolled until that face lies level, and ends flush with it; the 4.5 mm clearance hole beyond lets melt escape and passes the thumbscrew to the shaft. The thumbscrew's push on the shaft pulls each insert toward its boss face, out of its pocket, so the knurl grip in the printed wall carries the load.",
+   "limits": {
+    "heat_set": [
+     {
+      "pair": [
+       "GHA-0001",
+       "@insert-s1"
+      ],
+      "feature": "insert_bore_plus",
+      "hole_d": 5.4,
+      "hole_tol": [
+       -0.5,
+       0.5
+      ],
+      "depth_min": 8.1,
+      "engagement_length_mm": 8.0,
+      "insert": "generic brass heat-set insert M4, OD 6.0 mm, length 8.0 mm (DR-060)",
+      "source": "https://www.cnckitchen.com/s/CNCKitchen_Heat-Set-Insert-Dimensions-and-Design-Guidelines.pdf",
+      "note": "Plus-side pair pocket (+x, 25 deg off the V bisector). The 5.4 mm hole gives the 6.0 mm insert the 0.3 mm a side of melt-in that the CNC Kitchen guideline gives its 6.3 mm insert in a 5.7 mm hole (DR-060), and the 2.1 mm minimum wall of the guideline applies; the pocket keeps at least 3.0 mm round the insert (DR-042, measured for the former 5.7 mm hole, which adds about 0.15 mm at 5.4: 3.15 to the boss side, 3.20 to the boss back, 3.05 to the skirt plane under the boss shoulders, 11.49 to the other pocket) and a 1.55 mm floor web toward the bore, through which the clearance hole passes. hole_tol is the DR-042 print band, not a calibration. Retention risk at the +0.5 print: a 5.9 mm pocket is only 0.1 mm under the 6.0 mm insert OD, so the melt-in grip that resists the outward thumbscrew load is much less than in the CNC Kitchen test the record relies on (ASM-009); a pocket at the -0.5 limit (4.9 mm) displaces more melt toward the crown and the floor. Neither corner is evidenced; insp_insert_bore and the REQ-002 pull test before use cover it."
+     },
+     {
+      "pair": [
+       "GHA-0001",
+       "@insert-s2"
+      ],
+      "feature": "insert_bore_minus",
+      "hole_d": 5.4,
+      "hole_tol": [
+       -0.5,
+       0.5
+      ],
+      "depth_min": 8.1,
+      "engagement_length_mm": 8.0,
+      "insert": "generic brass heat-set insert M4, OD 6.0 mm, length 8.0 mm (DR-060)",
+      "source": "https://www.cnckitchen.com/s/CNCKitchen_Heat-Set-Insert-Dimensions-and-Design-Guidelines.pdf",
+      "note": "Minus-side pair pocket (-x), the mirror of the plus-side entry: 5.4 +/-0.5 mm (DR-042 print band), at least 3.0 mm of wall round the insert, a 1.55 mm floor web, and the same retention risk at the +0.5 print (5.9 mm pocket against the 6.0 mm insert OD) under the outward thumbscrew load, not evidenced."
+     },
+     {
+      "pair": [
+       "GHA-0001",
+       "@insert-s3"
+      ],
+      "feature": "insert_bore_side_plus",
+      "hole_d": 5.4,
+      "hole_tol": [
+       -0.5,
+       0.5
+      ],
+      "depth_min": 8.1,
+      "engagement_length_mm": 8.0,
+      "insert": "generic brass heat-set insert M4, OD 6.0 mm, length 8.0 mm (DR-060)",
+      "source": "https://www.cnckitchen.com/s/CNCKitchen_Heat-Set-Insert-Dimensions-and-Design-Guidelines.pdf",
+      "note": "Plus side-knob pocket (+x, DR-051), horizontal at the collar-axis height, collar y 16.0 (14.0 mm from the mount face): 5.4 +/-0.5 mm (DR-042 print band), at least 3.0 mm of wall round the insert (measured for the former 5.7 mm hole, which adds about 0.15 mm at 5.4: 3.15 to the side boss faces at their 1 mm round, 3.00 to the boss back, 3.25 to the skirt plane, 10.4 to the pair pockets) and a 1.50 mm floor web over the bore cap (floor at x 16.26), through which the clearance hole passes; its boss face (x 24.36) is square to the axis. The same retention risk at the +0.5 print (5.9 mm pocket against the 6.0 mm insert OD) under the outward thumbscrew load applies and is not evidenced. The side knobs are optional; the pocket is made on every collar."
+     },
+     {
+      "pair": [
+       "GHA-0001",
+       "@insert-s4"
+      ],
+      "feature": "insert_bore_side_minus",
+      "hole_d": 5.4,
+      "hole_tol": [
+       -0.5,
+       0.5
+      ],
+      "depth_min": 8.1,
+      "engagement_length_mm": 8.0,
+      "insert": "generic brass heat-set insert M4, OD 6.0 mm, length 8.0 mm (DR-060)",
+      "source": "https://www.cnckitchen.com/s/CNCKitchen_Heat-Set-Insert-Dimensions-and-Design-Guidelines.pdf",
+      "note": "Minus side-knob pocket (-x, DR-051), the mirror of the plus one: 5.4 +/-0.5 mm (DR-042 print band), at least 3.0 mm of wall round the insert, a 1.50 mm floor web over the bore cap, and the same retention risk at the +0.5 print (5.9 mm pocket against the 6.0 mm insert OD) under the outward thumbscrew load, not evidenced."
+     }
+    ]
+   },
+   "functional": {
+    "critical": {
+     "status": "known",
+     "value": true,
+     "sources": [
+      {
+       "kind": "user",
+       "reference": "L1 answer: \"use heatset inserts please\"",
+       "origin": "user (project owner)",
+       "date": "2026-11-23"
+      }
+     ],
+     "basis": "user_declared"
+    },
+    "functions": [
+     {
+      "function": "structural",
+      "description": "Carries the thumbscrew push on the shaft into the collar boss",
+      "requirements": [
+       "REQ-002"
+      ]
+     }
+    ],
+    "requirements": [
+     "REQ-002",
+     "REQ-004"
+    ],
+    "environment": "-10 to 40 deg C, dew and frost.",
+    "variation": {
+     "stack_case": "if-007-insert-depth",
+     "contributors": [
+      "manufacture",
+      "joining",
+      "thermal"
+     ],
+     "method": "worst_case"
+    }
+   }
+  },
+  {
+   "id": "IF-010",
+   "from": "GHA-0102",
+   "to": "GHA-0005 and GHA-0006 magnet pockets",
+   "type": "mounting",
+   "description": "Each NdFeB disc magnet (10 x 5 mm) is bonded with Bison Kombi Metaal 2K epoxy (art. 6305951; Bison TDS of 2026-07-10, https://www.bison.net/getmedia/2e2aca17-8bf8-454c-ac1e-fc2c80287511/Print%20PDF.pdf: 1:1, 45 min pot life at +20 deg C, 10 h handling time, final strength after 24 h, worked and cured between +5 and +35 deg C, service -40 to +120 deg C) in a 10.6 +/-0.5 mm clearance pocket 5.2 mm deep, the glue gap filled by the epoxy (DR-040) in the hanger plate or the tie tab, 2 per part and 8 in the two class kits (DR-026). Each part is bonded on the bench, coupling face up: the magnet seats on the pocket standoffs (0.2 mm tall, leaving a 0.2 mm glue gap under it), flush with the coupling face, and a flat plate or weight on release film holds it while the epoxy cures. The bond must hold each magnet against the pull of its partner at contact (about 25 N, supplier adhesive force, unverified): pull-out coupons of at least 50 N at -10 deg C and at 40 deg C before use.",
+   "limits": {
+    "locating_fit": {
+     "fit": "10.6 +/-0.5 adhesive-filled clearance",
+     "pair": [
+      "@mag-sh1",
+      "@hanger-s"
+     ],
+     "engagement_length_mm": 5.0,
+     "note": "adhesive-filled clearance, not an ISO 286 fit: pocket 10.6 +/-0.5 mm (the FDM print band), magnet 10.0 +/-0.1 mm (ASM-007); radial glue gap 0 to 0.6 mm with the magnet centred, up to 1.2 mm on the far side when it sits against the wall. Bison Kombi Metaal TDS (https://www.bison.net/getmedia/2e2aca17-8bf8-454c-ac1e-fc2c80287511/Print%20PDF.pdf, read 2026-11-25): gap filling 'zeer goed', consumption quoted for a 1 mm layer; no maximum bond line is stated",
+     "axial_retainer": {
+      "type": "adhesive",
+      "decision": "DR-026"
+     }
+    }
+   },
+   "functional": {
+    "critical": {
+     "status": "known",
+     "value": true,
+     "sources": [
+      {
+       "kind": "decision",
+       "reference": "DR-003 controlled breakaway: the release class is set by the magnet pairs",
+       "decision": "DR-003"
+      }
+     ],
+     "basis": "user_declared"
+    },
+    "functions": [
+     {
+      "function": "structural",
+      "description": "Holds each magnet in its pocket through every release",
+      "requirements": [
+       "REQ-007"
+      ]
+     }
+    ],
+    "requirements": [
+     "REQ-005",
+     "REQ-007"
+    ],
+    "environment": "-10 to 40 deg C, dew and frost.",
+    "variation": {
+     "stack_case": "if-010-pocket-fit",
+     "contributors": [
+      "manufacture",
+      "assembly",
+      "adhesive"
+     ],
+     "method": "worst_case"
+    }
+   }
+  },
+  {
+   "id": "IF-019",
+   "from": "GHA-0102",
+   "to": "GHA-0006 magnet pockets",
+   "type": "mounting",
+   "description": "The tie tab half of IF-010: each disc magnet (10 x 5 mm) bonded in a 10.6 +/-0.5 mm clearance pocket 5.2 mm deep, the glue gap filled by the epoxy (DR-040) in the tie tab (GHA-0006, @tab-s and @tab-m), 2 per part, coupling face up on the bench, seated on the pocket standoffs with a 0.2 mm glue gap, held flush by a flat plate or weight on release film (DR-026); same epoxy, cure and coupon criteria as IF-010.",
+   "limits": {
+    "locating_fit": {
+     "fit": "10.6 +/-0.5 adhesive-filled clearance",
+     "pair": [
+      "@mag-sc1",
+      "@tab-s"
+     ],
+     "engagement_length_mm": 5.0,
+     "note": "adhesive-filled clearance, not an ISO 286 fit: pocket 10.6 +/-0.5 mm (the FDM print band), magnet 10.0 +/-0.1 mm (ASM-007); radial glue gap 0 to 0.6 mm with the magnet centred, up to 1.2 mm on the far side when it sits against the wall. Bison Kombi Metaal TDS (https://www.bison.net/getmedia/2e2aca17-8bf8-454c-ac1e-fc2c80287511/Print%20PDF.pdf, read 2026-11-25): gap filling 'zeer goed', consumption quoted for a 1 mm layer; no maximum bond line is stated",
+     "axial_retainer": {
+      "type": "adhesive",
+      "decision": "DR-026"
+     }
+    }
+   },
+   "functional": {
+    "critical": {
+     "status": "known",
+     "value": true,
+     "sources": [
+      {
+       "kind": "decision",
+       "reference": "DR-003 controlled breakaway: the release class is set by the magnet pairs",
+       "decision": "DR-003"
+      }
+     ],
+     "basis": "user_declared"
+    },
+    "functions": [
+     {
+      "function": "structural",
+      "description": "Holds each magnet in its pocket through every release",
+      "requirements": [
+       "REQ-007"
+      ]
+     }
+    ],
+    "requirements": [
+     "REQ-005",
+     "REQ-007"
+    ],
+    "environment": "-10 to 40 deg C, dew and frost.",
+    "variation": {
+     "stack_case": "if-019-pocket-fit",
+     "contributors": [
+      "manufacture",
+      "assembly",
+      "adhesive"
+     ],
+     "method": "worst_case"
+    }
+   }
+  },
+  {
+   "id": "IF-018",
+   "from": "GHA-0103",
+   "to": "GHA-0118 bore",
+   "type": "motion",
+   "description": "Class S (class M is IF-029): the hinge hanger (GHA-0005, @hanger-s) swings on the ground 5 mm shoulder of the ISO 7379 shoulder screw (GHA-0103, d1 5 f9) through the sintered bronze plain bush GHA-0118 (@bush-s) pressed into its tongue (IF-027), hinge J-002 over -20 to +90 deg. The bush is the one joint that turns; the tongue no longer rides on a printed bore (user decision 2026-11-27: at the -0.5 mm print the old d5.07 bore was smaller than the pin). Running fit of the bush ID on the shoulder, plain-language limits: bush ID 5.000 to 5.018 (ASSUMED 5 H8 as pressed in, no supplier data) on shoulder 4.960 to 4.990 (5 f9, J.W. Winco ISO 7379), clearance 0.010 to 0.058 mm. The locknut is snug only, so the hanger turns on the shoulder and is not clamped by the lugs. The tongue's printed thrust bosses (9.70 mm across) locate the hanger axially between the lugs.",
+   "limits": {
+    "running_fit": {
+     "fit": "bush ID 5.000 to 5.018 (assumed) on shoulder 4.960 to 4.990: clearance 0.010 to 0.058 mm",
+     "hole": {
+      "PN": "GHA-0118",
+      "occurrence": "@bush-s",
+      "feature": "bore"
+     },
+     "shaft": {
+      "PN": "GHA-0103",
+      "occurrence": "@bolt-s",
+      "feature": "shoulder"
+     },
+     "engagement_length_mm": 8.0,
+     "limits_mm": {
+      "hole": [
+       5.0,
+       5.018
+      ],
+      "shaft": [
+       4.96,
+       4.99
+      ],
+      "decision": "DR-046"
+     },
+     "note": "the bush ID limits are an ASSUMPTION, not supplier data: typical sintered ISO 2795 bushes run tight on a 5 f class shaft, taken here as 5 H8 after pressing (5.000 to 5.018); the ID after pressing into the crush ribs (IF-027) is not known and may close by part of the rib interference, which the pressing sample must measure; confirm both at sourcing. The shoulder f9 is the GHA-0103 supplier specification (J.W. Winco 7379 catalogue). The bush and its assumed ID are DR-046."
+    }
+   },
+   "functional": {
+    "critical": {
+     "status": "known",
+     "value": true,
+     "sources": [
+      {
+       "kind": "decision",
+       "reference": "DR-009 compact gimbal pendulum: hinge -15 to +70 deg",
+       "decision": "DR-009"
+      }
+     ],
+     "basis": "user_declared"
+    },
+    "functions": [
+     {
+      "function": "rotating",
+      "description": "Lets the hanger swing freely on the shoulder so the coupling hangs plumb",
+      "requirements": [
+       "REQ-009"
+      ]
+     }
+    ],
+    "requirements": [
+     "REQ-005",
+     "REQ-009"
+    ],
+    "environment": "-10 to 40 deg C, dew and frost.",
+    "variation": {
+     "stack_case": "if-018-hinge-fit",
+     "contributors": [
+      "manufacture",
+      "assembly",
+      "thermal",
+      "wear"
+     ],
+     "method": "worst_case"
+    }
+   }
+  },
+  {
+   "id": "IF-027",
+   "from": "GHA-0118",
+   "to": "@hanger-s",
+   "type": "mounting",
+   "description": "Class S: the sintered bronze plain bush GHA-0118 (5 x 8 x 8, @bush-s) is pressed into the crush-rib seat of the hanger tongue (GHA-0005, @hanger-s) from the +x boss face until it stands on the stop face, 0.4 mm inside the +x boss face and inside the 8.9 mm tongue (user decision 2026-11-27; tongue narrowed from 9.0 and stop face moved 0.05 mm toward +x, user 2026-11-29). Same rule as the DR-042 bearing seats (IF-011): 3 tapered axial crush ribs within 30 deg of the floor, 0.6 mm at the base and 0.3 mm at the tip (a rib further round would overhang more than 45 deg in the print pose), in a 9.0 relief bore; the rib-tip circle 7.523 +/-0.5 mm on the bush OD. The bush OD is ASSUMED 8 s6 (8.023 to 8.032), no supplier data; confirm at sourcing.",
+   "limits": {
+    "press_fit": {
+     "fit": "crush-rib interference, rib tips 7.523 +/-0.5 on the bush OD 8.023 to 8.032 (assumed): 0 to 1.009 mm on the diameter",
+     "pair": [
+      "@hanger-s",
+      "@bush-s"
+     ],
+     "engagement_length_mm": 8.4,
+     "limits_mm": {
+      "hole": [
+       7.023,
+       8.023
+      ],
+      "shaft": [
+       8.023,
+       8.032
+      ],
+      "decision": "DR-042"
+     },
+     "note": "DR-042 rule on a printed seat, no ISO class: the rib-tip circle meets the least bush line to line at the +0.5 print and crushes the largest bush 1.009 mm on the diameter at the -0.5 print (0.504 a side, 68 % of the 0.739 mm rib height; the seat rule allows 70 %). The user's aim of 0.5 to 0.8 mm at the -0.5 print cannot hold with 0 at +0.5: the print band alone spans 1.0 mm. At the +0.5 print the ribs do not grip the bush; a cyanoacrylate bond on its OD (ASM-014) keeps it from turning, and the stop face and the fork lug 0.50 mm from its other end hold it axially. The three ribs sit on the floor side, where the hanging load presses the bush: the bush axis can sit up to the rib crush (0 to 0.5 mm radially) off the seat axis toward the roof, so the hanger plate can stand up to 0.5 mm closer to the lug ends than the model. The relief bore 9.0 clears the largest bush (8.032) by 0.47 mm at the -0.5 print. The retaining wall round the seat is 1.2 mm at the worst print (guideline fdm.nozzle.d0_4). The decision pointer DR-042 sets the limits_mm form; the bush, its seat and the glue are DR-046.",
+     "axial_retainer": {
+      "type": "shoulder",
+      "decision": "DR-042"
+     }
+    }
+   },
+   "functional": {
+    "critical": {
+     "status": "known",
+     "value": true,
+     "sources": [
+      {
+       "kind": "decision",
+       "reference": "DR-042 printable fits without reaming, applied to the bush seat",
+       "decision": "DR-042"
+      }
+     ],
+     "basis": "user_declared"
+    },
+    "functions": [
+     {
+      "function": "rotating",
+      "description": "Holds the bush in the tongue so that the bush, not the print, is the joint that turns",
+      "requirements": [
+       "REQ-009"
+      ]
+     }
+    ],
+    "requirements": [
+     "REQ-005",
+     "REQ-009"
+    ],
+    "environment": "-10 to 40 deg C, dew and frost.",
+    "variation": {
+     "stack_case": "if-027-bush-seat",
+     "contributors": [
+      "manufacture",
+      "assembly"
+     ],
+     "method": "worst_case"
+    }
+   }
+  },
+  {
+   "id": "IF-011",
+   "from": "GHA-0101",
+   "to": "GHA-0002",
+   "type": "mounting",
+   "description": "Class S: the NSK 6808DD outer race sits in the rotating ring between the ring's lip (mount side) and the threaded retaining ring GHA-0114, screwed hand tight against the outer race face at the ring's counterweight end and locked by its pawl (IF-030, detail-ring-thread, user decision 2026-11-27; it replaces the snap-in plate GHA-0007 of DR-025). A load on the ring toward the counterweight runs lip, outer race, balls, inner race and C-ring; a load toward the mount runs from the ring through its thread and GHA-0114 into the outer race. The outer race has 0 to 0.08 mm of axial play (one lock click of P3/36); GHA-0114 seats on the race, never on the ring end (flange gap 0.18 to 0.5 mm, stack case if-011-race-axial).",
+   "limits": {
+    "press_fit": {
+     "fit": "crush-rib interference, rib tips 51.487 +/-0.5 on the 6808DD outer race 52 0/-0.013: 0 to 1.013 mm on the diameter",
+     "pair": [
+      "GHA-0002",
+      "GHA-0101"
+     ],
+     "engagement_length_mm": 7.0,
+     "limits_mm": {
+      "hole": [
+       50.987,
+       51.987
+      ],
+      "shaft": [
+       51.987,
+       52.0
+      ],
+      "decision": "DR-042"
+     },
+     "note": "DR-042, no ISO class on a printed bore: 10 tapered axial crush ribs, 1.0 mm at the base and 0.2 mm at the tip, in a 53.2 relief bore (GHA-0002 crush_rib_tip and bearing_seat; critical surfaces seat_ribs and seat_bore). The rib-tip circle 50.987 to 51.987 grips the race from 0.000 at the +0.5 print to 1.013 mm at the -0.5 print; the relief bore and the 52.6 thread crest (thread_minor) clear the race at a -0.5 print. Axial location by the lip and the threaded retaining ring GHA-0114 (IF-030).",
+     "axial_retainer": {
+      "type": "nut",
+      "parts": [
+       "GHA-0114"
+      ]
+     }
+    }
+   },
+   "functional": {
+    "critical": {
+     "status": "known",
+     "value": true,
+     "sources": [
+      {
+       "kind": "decision",
+       "reference": "DR-007 ring bearing; DR-013 class bearing",
+       "decision": "DR-007"
+      }
+     ],
+     "basis": "user_declared"
+    },
+    "functions": [
+     {
+      "function": "rotating",
+      "description": "Carries the rotating ring on the bearing",
+      "requirements": [
+       "REQ-009"
+      ]
+     }
+    ],
+    "requirements": [
+     "REQ-005",
+     "REQ-009"
+    ],
+    "environment": "-10 to 40 deg C, dew and frost.",
+    "variation": {
+     "stack_case": "if-011-race-axial",
+     "contributors": [
+      "manufacture",
+      "assembly",
+      "thermal",
+      "deformation"
+     ],
+     "method": "worst_case"
+    }
+   }
+  },
+  {
+   "id": "IF-012",
+   "from": "GHA-0101",
+   "to": "GHA-0001",
+   "type": "mounting",
+   "description": "Class S: the NSK 6808DD inner race is pressed onto twelve printed crush ribs on the collar journal (DR-042) between the flange and the C-ring (GHA-0003) in a 1.8 mm groove, with 0 to 0.45 mm axial play (DR-038; 0.10 to 0.42 mm by stack case if-012-axial-play; the C-ring locates, it does not clamp). The collar does not turn on the shaft, so the load rotates relative to the inner race; creep is resisted by the crushed rib tips. The shaft does not touch the collar under the journal (IF-001), so the thumbscrew load never reaches the race. A wave washer or shim to preload the race is the L3 option if the creep or play check fails.",
+   "limits": {
+    "press_fit": {
+     "fit": "crush-rib interference, twelve rib tips 40.5 +/-0.5 on the 6808DD bore 40 0/-0.012: 0 to 1.012 mm on the diameter",
+     "pair": [
+      "GHA-0101",
+      "GHA-0001"
+     ],
+     "engagement_length_mm": 7.0,
+     "limits_mm": {
+      "hole": [
+       39.988,
+       40.0
+      ],
+      "shaft": [
+       40.0,
+       41.0
+      ],
+      "decision": "DR-042"
+     },
+     "note": "DR-042, no ISO class on a printed journal: twelve 1.2 mm wide printed ASA axial ribs on a 39.0 core (GHA-0001 bearing_journal, rib_side_a, rib_side_b), from the flange shoulder to 0.2 mm short of the groove, each with a 1.0 mm lead-in to 39.4 at the race's entry end (rib_lead_in). The rib-tip circle 40.0 to 41.0 grips the race from 0.000 at the -0.5 print to 1.012 mm at the +0.5 print. The ribs crush as the race is pressed on with the push tube on the inner race. The core and the end land (39.4 +/-0.5, end_land) clear the race by at least 0.088 mm at the +0.5 print.",
+     "axial_retainer": {
+      "type": "circlip",
+      "parts": [
+       "GHA-0003"
+      ]
+     }
+    },
+    "retaining_ring": {
+     "pair": [
+      "GHA-0001",
+      "GHA-0003"
+     ],
+     "groove_d": "37.4 +/-0.5",
+     "ring": "printed C-ring GHA-0003, class S; its bore is IF-023. Groove root 37.4 +/-0.5 mm (DR-042 print band, no ISO class); the outboard groove wall that backs the ring stands from the root to the 39.4 +/-0.5 end land, 1.0 mm (0.5 mm at the worst print); the groove is 1.8 mm wide and its outboard wall 8.7 to 8.8 mm from the flange shoulder, both on the 0.2 mm layer grid"
+    }
+   },
+   "functional": {
+    "critical": {
+     "status": "known",
+     "value": true,
+     "sources": [
+      {
+       "kind": "decision",
+       "reference": "DR-006 snap-ring capture; DR-007 clamp hub",
+       "decision": "DR-006"
+      }
+     ],
+     "basis": "user_declared"
+    },
+    "functions": [
+     {
+      "function": "locating",
+      "description": "Locates and clamps the bearing inner race on the collar",
+      "requirements": [
+       "REQ-009"
+      ]
+     }
+    ],
+    "requirements": [
+     "REQ-005",
+     "REQ-009"
+    ],
+    "environment": "-10 to 40 deg C, dew and frost.",
+    "variation": {
+     "stack_case": "if-012-axial-play",
+     "contributors": [
+      "manufacture",
+      "assembly",
+      "thermal",
+      "moisture",
+      "deformation"
+     ],
+     "method": "worst_case"
+    }
+   }
+  },
+  {
+   "id": "IF-015",
+   "from": "GHA-0002",
+   "to": "@hanger-s",
+   "type": "clearance",
+   "description": "Class S: the ring's fork lugs and the hinge hanger keep clear over the hinge range -15 to +70 deg; the tongue runs between the lugs with about 0.45 mm side clearance and the rounded lug ends clear the hanger plate (part-gimbal finding: the L1 box lugs touched the plate between about +18 and +66 deg). This pair shares hinge J-002/J-004, so the requirement makes the sweep measure it. At L3 the hanger tongue gained printed thrust bosses (0.35 mm proud, 9.60 mm across on the 8.9 mm tongue since 2026-11-29) that bear on the lugs (user choice 2026-11-25): the pair's closest faces are now the boss running faces, 0.10 mm per side nominal (0.05 mm before the user narrowed the hanger by 0.1 mm after a tight first print, 2026-11-29), so the pair minimum is 0.03 mm; the tongue body keeps at least 0.35 mm from each lug even with a boss on its lug, which the stack case carries.",
+   "pair": [
+    "GHA-0002",
+    "@hanger-s"
+   ],
+   "min_clearance_mm": 0.03,
+   "margin_mm": 0.01,
+   "functional": {
+    "critical": {
+     "status": "known",
+     "value": true,
+     "sources": [
+      {
+       "kind": "decision",
+       "reference": "DR-009 compact gimbal pendulum: hinge -15 to +70 deg",
+       "decision": "DR-009"
+      }
+     ],
+     "basis": "user_declared"
+    },
+    "functions": [
+     {
+      "function": "rotating",
+      "description": "Lets the hanger swing freely in the ring fork over the hinge range",
+      "requirements": [
+       "REQ-009"
+      ]
+     }
+    ],
+    "requirements": [
+     "REQ-009"
+    ],
+    "environment": "-10 to 40 deg C, dew and frost.",
+    "variation": {
+     "stack_case": "if-015-body-clearance",
+     "contributors": [
+      "manufacture",
+      "thermal"
+     ],
+     "method": "worst_case"
+    }
+   }
+  },
+  {
+   "id": "IF-022",
+   "from": "GHA-0002",
+   "to": "GHA-0103",
+   "type": "mounting",
+   "description": "Class S: the ISO 7379 shoulder screw (GHA-0103, d1 5 f9, @bolt-s) passes through both fork lugs of the rotating ring (GHA-0002) and carries the hinge; the shoulder stands still in the lugs and the prevailing-torque nut (@nut-s) clamps the lugs on it (ASM-011). Crush-rib locating fit (detail-ring-thread, replacing the 5 H11 intent that had no allowance for the +/-0.5 mm print band): three tapered ribs per lug in a 6.0 relief bore, rib-tip circle 4.45 +/-0.5, so the shoulder (4.960/4.990) is gripped from 0.01 mm at the +0.5 print to 1.04 mm on the diameter at the -0.5 print, over the 19.8 mm lug span; a 1.0 mm conical rib lead-in at every lug face guides it; it is pressed through in the bench vise or drawn in by the nut (s-bolt, m-bolt), an estimated 130 N at the nominal print and up to about 190 N at the tight corner (fully plastic rib contact, an upper bound, not measured).",
+   "limits": {
+    "locating_fit": {
+     "fit": "crush-rib locating fit, three rib tips per lug 4.45 +/-0.5 on the ISO 7379 5 f9 shoulder: 0.01 to 1.04 mm interference on the diameter",
+     "hole": {
+      "PN": "GHA-0002",
+      "feature": "lug_rib_tip"
+     },
+     "shaft": {
+      "PN": "GHA-0103",
+      "occurrence": "@bolt-s",
+      "feature": "shoulder"
+     },
+     "engagement_length_mm": 19.8,
+     "limits_mm": {
+      "hole": [
+       3.95,
+       4.95
+      ],
+      "shaft": [
+       4.96,
+       4.99
+      ],
+      "decision": "DR-042"
+     },
+     "note": "DR-042, no ISO class on a printed bore: three ribs per lug, 0.8 mm at the base and 0.2 mm at the tip, at 120, 180 and 240 deg from the print top (+Y), so no rib flank faces more than 39 deg down; toward the print top (along the shaft) the relief flat 2.5 above the axis, just outside the largest shoulder, locates it; 6.0 relief bore (hinge_bore) clears the largest shoulder at its -0.5 print and leaves 1.5 mm of lug wall; at most 67 % of the 0.775 mm rib height is crushed. Axis in the layer plane; no XY hole calibration exists, so the band is the DR-042 one. GHA-0002 critical surface lug_ribs.",
+     "axial_retainer": {
+      "type": "nut",
+      "parts": [
+       "@nut-s"
+      ]
+     }
+    }
+   },
+   "functional": {
+    "critical": {
+     "status": "known",
+     "value": true,
+     "sources": [
+      {
+       "kind": "decision",
+       "reference": "DR-006 snap-ring capture and hinge hardware",
+       "decision": "DR-006"
+      }
+     ],
+     "basis": "user_declared"
+    },
+    "functions": [
+     {
+      "function": "structural",
+      "description": "Carries the hanger load from the shoulder screw into the ring lugs",
+      "requirements": [
+       "REQ-007",
+       "REQ-009"
+      ]
+     }
+    ],
+    "requirements": [
+     "REQ-007",
+     "REQ-009"
+    ],
+    "environment": "-10 to 40 deg C, dew and frost.",
+    "variation": {
+     "stack_case": "if-022-lug-bore-fit",
+     "contributors": [
+      "manufacture",
+      "assembly",
+      "thermal"
+     ],
+     "method": "worst_case"
+    }
+   }
+  },
+  {
+   "id": "IF-023",
+   "from": "GHA-0003",
+   "to": "GHA-0001",
+   "type": "mounting",
+   "description": "Class S: the printed C-ring (GHA-0003) bore on the collar's groove root (GHA-0001 cring_groove), both 37.4 +/-0.5 mm (DR-042 print band, no ISO class); the groove walls locate it axially (IF-012). The root went from 38 to 37.4 so the outboard groove wall that backs the ring stands 1.0 mm above it (0.5 mm at the worst print) below the 39.4 mm end land that the crush-rib journal needs.",
+   "limits": {
+    "locating_fit": {
+     "fit": "C-ring bore 37.4 +/-0.5 on groove root 37.4 +/-0.5: from 1.0 mm loose to 1.0 mm spread on the diameter",
+     "pair": [
+      "GHA-0003",
+      "GHA-0001"
+     ],
+     "engagement_length_mm": 1.4,
+     "limits_mm": {
+      "hole": [
+       36.9,
+       37.9
+      ],
+      "shaft": [
+       36.9,
+       37.9
+      ],
+      "decision": "DR-042"
+     },
+     "note": "partial bore, modelled line to line with the root at 37.4. Spread, the ring grips the root and its OD grows by the spread; loose, it can sit up to 0.5 mm off centre. Either way its outboard face bears on the outboard groove wall between the root and the end land: at least 0.5 mm radially with the ring centred at the worst print (stack case if-023-cring-seat).",
+     "axial_retainer": {
+      "type": "captured"
+     }
+    }
+   },
+   "functional": {
+    "critical": {
+     "status": "known",
+     "value": true,
+     "sources": [
+      {
+       "kind": "decision",
+       "reference": "DR-006 snap-ring capture",
+       "decision": "DR-006"
+      }
+     ],
+     "basis": "user_declared"
+    },
+    "functions": [
+     {
+      "function": "locating",
+      "description": "Seats the C-ring on the groove root so its face bears on the inner race",
+      "requirements": [
+       "REQ-009"
+      ]
+     }
+    ],
+    "requirements": [
+     "REQ-005",
+     "REQ-009"
+    ],
+    "environment": "-10 to 40 deg C, dew and frost.",
+    "variation": {
+     "stack_case": "if-023-cring-seat",
+     "contributors": [
+      "manufacture",
+      "thermal"
+     ],
+     "method": "worst_case"
+    }
+   }
+  },
+  {
+   "id": "IF-030",
+   "from": "GHA-0114",
+   "to": "GHA-0002",
+   "type": "mounting",
+   "description": "Class S retaining-ring thread (detail-ring-thread, user decision 2026-11-27): the printed retaining ring GHA-0114 screws into the internal thread at the counterweight end of the rotating ring GHA-0002 and clamps the 6808DD outer race on the lip (IF-011). Single start, right hand, pitch 3, 94 deg included angle (flanks 43 deg from the axis, so they print without support with the axis vertical), crest and root flats 0.21, no standard designation. GHA-0002 crest 52.6 (the bearing passes it) and root 55.0; GHA-0114 crest 54.0 and root 51.6: 0.5 mm radial allowance and 0.54 mm axially per flank side when centred (seated, the race preload closes it on the counterweight-side flanks), so the threads still assemble line to line at the tight print corner and keep 0.7 mm of radial engagement at nominal, 0.2 mm at the loose corner; 3.15 mm (1.05 turns) of full thread engaged at the pitch line below the lock band, and 1.0 mm more beside 36 lock slots; the GHA-0002 groove floor stands 0.4 above the outer race, clear of the land step, and the GHA-0114 teeth start on a 45 deg chamfer 0.2 above its race face and run out on a conical face under the flange, 0.29 mm above the ring end (the flange 0.4); the ring end is at 46.7 and the retaining ring top at 48.3, kept 1.0 mm clear of the hinge tab at the +90 deg stop (lead decision); the mount-side faces are unchanged. Hand tight 0.3 to 1.0 N m by the knurl or with the spanner GHA-0116; the GHA-0114 pawl clicks into the lock slots (10 deg, 0.08 mm of travel each) and its tooth face blocks a loosening turn; a screwdriver set against the GHA-0002 OD lifts its lift lip to release it (DR-057). The wall behind the GHA-0002 root is 2.0 mm (1.5 mm at the worst print).",
+   "functional": {
+    "critical": {
+     "status": "known",
+     "value": true,
+     "sources": [
+      {
+       "kind": "user",
+       "reference": "detail-ring-thread brief: user decision 2026-11-27 to replace the snap-in plates by a threaded retaining ring with a snap lock",
+       "origin": "user (project owner)",
+       "date": "2026-11-27"
+      }
+     ],
+     "basis": "user_declared"
+    },
+    "functions": [
+     {
+      "function": "structural",
+      "description": "Holds the outer race on the lip toward the counterweight end with no axial play, against the REQ-002 pull toward the mount",
+      "requirements": [
+       "REQ-002",
+       "REQ-009"
+      ]
+     },
+     {
+      "function": "locating",
+      "description": "Locks the retaining ring against loosening in one of 36 positions per turn",
+      "requirements": [
+       "REQ-009"
+      ]
+     }
+    ],
+    "requirements": [
+     "REQ-002",
+     "REQ-005",
+     "REQ-009"
+    ],
+    "failure_consequence": {
+     "status": "known",
+     "value": "The retaining ring backs off, the outer race walks toward the counterweight end and the ring and cradle can come off the bearing.",
+     "sources": [
+      {
+       "kind": "user",
+       "reference": "GROUND failure answer",
+       "origin": "user (project owner)",
+       "date": "2026-11-23"
+      }
+     ],
+     "basis": "user_declared"
+    },
+    "loads": [
+     "harness_weight",
+     "harness_snag_pull"
+    ],
+    "environment": "-10 to 40 deg C, dew and frost.",
+    "variation": {
+     "stack_case": "if-011-race-axial",
+     "contributors": [
+      "manufacture",
+      "assembly",
+      "thermal"
+     ],
+     "method": "worst_case"
+    },
+    "assembly_operations": [
+     "s-retainer",
+     "s-retainer-lock"
+    ]
+   }
+  }
+ ]
+}

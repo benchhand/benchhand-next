@@ -1,0 +1,117 @@
+{
+ "id": "IF-005",
+ "history": [
+  {
+   "version": "v1",
+   "change": "added",
+   "fields": [
+    {
+     "path": "description",
+     "from": null,
+     "to": "The harness route keeps clear of the tripod legs, mount and OTA over the RA and Dec range used, including a meridian flip. The minimum clearance is set at L1 LAYOUT once the range (Q-021) is known."
+    },
+    {
+     "path": "from",
+     "from": null,
+     "to": "harness path (power box, dovetail guide, shaft anchor, battery)"
+    },
+    {
+     "path": "functional.critical.basis",
+     "from": null,
+     "to": "user_declared"
+    },
+    {
+     "path": "functional.critical.sources[0].date",
+     "from": null,
+     "to": "2026-11-23"
+    },
+    {
+     "path": "functional.critical.sources[0].kind",
+     "from": null,
+     "to": "user"
+    },
+    {
+     "path": "functional.critical.sources[0].origin",
+     "from": null,
+     "to": "user (project owner)"
+    },
+    {
+     "path": "functional.critical.sources[0].reference",
+     "from": null,
+     "to": "GROUND brief and severity answer"
+    },
+    {
+     "path": "functional.critical.status",
+     "from": null,
+     "to": "known"
+    },
+    {
+     "path": "functional.critical.value",
+     "from": null,
+     "to": true
+    },
+    {
+     "path": "functional.environment",
+     "from": null,
+     "to": "Unattended meridian flips."
+    },
+    {
+     "path": "functional.functions[0].description",
+     "from": null,
+     "to": "Keeps the harness from catching anywhere in the slew range"
+    },
+    {
+     "path": "functional.functions[0].function",
+     "from": null,
+     "to": "other"
+    },
+    {
+     "path": "functional.functions[0].requirements[0]",
+     "from": null,
+     "to": "REQ-001"
+    },
+    {
+     "path": "functional.loads[0]",
+     "from": null,
+     "to": "harness_weight"
+    },
+    {
+     "path": "functional.requirements[0]",
+     "from": null,
+     "to": "REQ-001"
+    },
+    {
+     "path": "id",
+     "from": null,
+     "to": "IF-005"
+    },
+    {
+     "path": "to",
+     "from": null,
+     "to": "mount, tripod and OTA in every pose used"
+    },
+    {
+     "path": "type",
+     "from": null,
+     "to": "clearance"
+    }
+   ]
+  },
+  {
+   "version": "v2",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "description",
+     "from": "The harness route keeps clear of the tripod legs, mount and OTA over the RA and Dec range used, including a meridian flip. The minimum clearance is set at L1 LAYOUT once the range (Q-021) is known.",
+     "to": "The harness route keeps clear of the tripod legs, mount and OTA over the RA and Dec range used, including a meridian flip. Over the gimbal range (swivel continuous, hinge -15 to +70 deg, Q-021) the swept hanger, tie tab, ties and bundle stub of each class touch neither the shaft, the collar, the counterweight at its class minimum distance nor the mount face; per-pair minimum clearances are set with the fits at L3."
+    },
+    {
+     "path": "from",
+     "from": "harness path (power box, dovetail guide, shaft anchor, battery)",
+     "to": "harness path (power box, OTA-side strain relief, shaft anchor, battery)"
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,507 @@
+{
+ "id": "IF-011",
+ "history": [
+  {
+   "version": "v3",
+   "change": "added",
+   "fields": [
+    {
+     "path": "description",
+     "from": null,
+     "to": "Class S: the 6808-2RS outer race seats in the rotating ring against its lip. The hanging load stays stationary relative to the ring (it always acts down through the fork), so the outer race takes a locating fit; the ring is captured axially between the lip and the collar shoulder."
+    },
+    {
+     "path": "from",
+     "from": null,
+     "to": "GHA-0101"
+    },
+    {
+     "path": "functional.critical.basis",
+     "from": null,
+     "to": "user_declared"
+    },
+    {
+     "path": "functional.critical.sources[0].decision",
+     "from": null,
+     "to": "DR-007"
+    },
+    {
+     "path": "functional.critical.sources[0].kind",
+     "from": null,
+     "to": "decision"
+    },
+    {
+     "path": "functional.critical.sources[0].reference",
+     "from": null,
+     "to": "DR-007 ring bearing; DR-013 class bearing"
+    },
+    {
+     "path": "functional.critical.status",
+     "from": null,
+     "to": "known"
+    },
+    {
+     "path": "functional.critical.value",
+     "from": null,
+     "to": true
+    },
+    {
+     "path": "functional.environment",
+     "from": null,
+     "to": "-10 to 40 deg C, dew and frost."
+    },
+    {
+     "path": "functional.functions[0].description",
+     "from": null,
+     "to": "Carries the rotating ring on the bearing"
+    },
+    {
+     "path": "functional.functions[0].function",
+     "from": null,
+     "to": "rotating"
+    },
+    {
+     "path": "functional.functions[0].requirements[0]",
+     "from": null,
+     "to": "REQ-009"
+    },
+    {
+     "path": "functional.requirements[0]",
+     "from": null,
+     "to": "REQ-005"
+    },
+    {
+     "path": "functional.requirements[1]",
+     "from": null,
+     "to": "REQ-009"
+    },
+    {
+     "path": "id",
+     "from": null,
+     "to": "IF-011"
+    },
+    {
+     "path": "limits.locating_fit.axial_retainer.type",
+     "from": null,
+     "to": "shoulder"
+    },
+    {
+     "path": "limits.locating_fit.engagement_length_mm",
+     "from": null,
+     "to": 7.0
+    },
+    {
+     "path": "limits.locating_fit.fit",
+     "from": null,
+     "to": "52 H7/h6"
+    },
+    {
+     "path": "limits.locating_fit.note",
+     "from": null,
+     "to": "ISO 286 intent for the printed housing bore; the bearing outer diameter tolerance is the catalogue value cited at L2"
+    },
+    {
+     "path": "limits.locating_fit.pair[0]",
+     "from": null,
+     "to": "GHA-0002"
+    },
+    {
+     "path": "limits.locating_fit.pair[1]",
+     "from": null,
+     "to": "GHA-0101"
+    },
+    {
+     "path": "to",
+     "from": null,
+     "to": "GHA-0002"
+    },
+    {
+     "path": "type",
+     "from": null,
+     "to": "mounting"
+    }
+   ]
+  },
+  {
+   "version": "v4",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "description",
+     "from": "Class S: the 6808-2RS outer race seats in the rotating ring against its lip. The hanging load stays stationary relative to the ring (it always acts down through the fork), so the outer race takes a locating fit; the ring is captured axially between the lip and the collar shoulder.",
+     "to": "Class S: the 6808-2RS outer race is pressed into the rotating ring against its lip (DR-007). The lip holds it toward the mount; toward the counterweight only the press fit holds it, and at a +70 deg hinge pose about 94 % of the hanging load acts that way, so the axial pull-off margin of the printed press fit is checked at L2, with an internal circlip (DIN 472) in the ring as the fallback."
+    },
+    {
+     "path": "limits.locating_fit.axial_retainer.type",
+     "from": "shoulder",
+     "to": null
+    },
+    {
+     "path": "limits.locating_fit.engagement_length_mm",
+     "from": 7.0,
+     "to": null
+    },
+    {
+     "path": "limits.locating_fit.fit",
+     "from": "52 H7/h6",
+     "to": null
+    },
+    {
+     "path": "limits.locating_fit.note",
+     "from": "ISO 286 intent for the printed housing bore; the bearing outer diameter tolerance is the catalogue value cited at L2",
+     "to": null
+    },
+    {
+     "path": "limits.locating_fit.pair[0]",
+     "from": "GHA-0002",
+     "to": null
+    },
+    {
+     "path": "limits.locating_fit.pair[1]",
+     "from": "GHA-0101",
+     "to": null
+    },
+    {
+     "path": "limits.press_fit.axial_retainer.type",
+     "from": null,
+     "to": "shoulder"
+    },
+    {
+     "path": "limits.press_fit.engagement_length_mm",
+     "from": null,
+     "to": 7.0
+    },
+    {
+     "path": "limits.press_fit.fit",
+     "from": null,
+     "to": "52 H7/n6"
+    },
+    {
+     "path": "limits.press_fit.note",
+     "from": null,
+     "to": "ISO 286 intent for a light press of the printed housing bore; the bearing outer diameter tolerance is the catalogue value cited at L2"
+    },
+    {
+     "path": "limits.press_fit.pair[0]",
+     "from": null,
+     "to": "GHA-0002"
+    },
+    {
+     "path": "limits.press_fit.pair[1]",
+     "from": null,
+     "to": "GHA-0101"
+    }
+   ]
+  },
+  {
+   "version": "v5",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "description",
+     "from": "Class S: the 6808-2RS outer race is pressed into the rotating ring against its lip (DR-007). The lip holds it toward the mount; toward the counterweight only the press fit holds it, and at a +70 deg hinge pose about 94 % of the hanging load acts that way, so the axial pull-off margin of the printed press fit is checked at L2, with an internal circlip (DIN 472) in the ring as the fallback.",
+     "to": "Class S: the NSK 6808DD outer race sits in the rotating ring between the ring's lip (mount side) and a printed retaining plate (GHA-0007) snapped into a groove at the ring's counterweight end (DR-025). A load on the ring toward the counterweight runs lip, outer race, balls, inner race and C-ring; a load toward the mount is held by the plate."
+    },
+    {
+     "path": "limits.locating_fit.axial_retainer.decision",
+     "from": null,
+     "to": "DR-025"
+    },
+    {
+     "path": "limits.locating_fit.axial_retainer.parts[0]",
+     "from": null,
+     "to": "GHA-0007"
+    },
+    {
+     "path": "limits.locating_fit.axial_retainer.type",
+     "from": null,
+     "to": "circlip"
+    },
+    {
+     "path": "limits.locating_fit.engagement_length_mm",
+     "from": null,
+     "to": 7.0
+    },
+    {
+     "path": "limits.locating_fit.fit",
+     "from": null,
+     "to": "52 H7/h6"
+    },
+    {
+     "path": "limits.locating_fit.note",
+     "from": null,
+     "to": "ISO 286 intent for the printed housing bore; the bearing OD is ISO Normal 0/-13 um; axial location by the lip and the retaining plate"
+    },
+    {
+     "path": "limits.locating_fit.pair[0]",
+     "from": null,
+     "to": "GHA-0002"
+    },
+    {
+     "path": "limits.locating_fit.pair[1]",
+     "from": null,
+     "to": "GHA-0101"
+    },
+    {
+     "path": "limits.press_fit.axial_retainer.type",
+     "from": "shoulder",
+     "to": null
+    },
+    {
+     "path": "limits.press_fit.engagement_length_mm",
+     "from": 7.0,
+     "to": null
+    },
+    {
+     "path": "limits.press_fit.fit",
+     "from": "52 H7/n6",
+     "to": null
+    },
+    {
+     "path": "limits.press_fit.note",
+     "from": "ISO 286 intent for a light press of the printed housing bore; the bearing outer diameter tolerance is the catalogue value cited at L2",
+     "to": null
+    },
+    {
+     "path": "limits.press_fit.pair[0]",
+     "from": "GHA-0002",
+     "to": null
+    },
+    {
+     "path": "limits.press_fit.pair[1]",
+     "from": "GHA-0101",
+     "to": null
+    }
+   ]
+  },
+  {
+   "version": "v12",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "limits.locating_fit.hole.PN",
+     "from": null,
+     "to": "GHA-0002"
+    },
+    {
+     "path": "limits.locating_fit.hole.feature",
+     "from": null,
+     "to": "bearing_seat"
+    },
+    {
+     "path": "limits.locating_fit.pair[0]",
+     "from": "GHA-0002",
+     "to": null
+    },
+    {
+     "path": "limits.locating_fit.pair[1]",
+     "from": "GHA-0101",
+     "to": null
+    },
+    {
+     "path": "limits.locating_fit.shaft.PN",
+     "from": null,
+     "to": "GHA-0101"
+    },
+    {
+     "path": "limits.locating_fit.shaft.feature",
+     "from": null,
+     "to": "outer_race"
+    }
+   ]
+  },
+  {
+   "version": "v15",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "functional.variation.contributors[0]",
+     "from": null,
+     "to": "manufacture"
+    },
+    {
+     "path": "functional.variation.contributors[1]",
+     "from": null,
+     "to": "assembly"
+    },
+    {
+     "path": "functional.variation.contributors[2]",
+     "from": null,
+     "to": "thermal"
+    },
+    {
+     "path": "functional.variation.contributors[3]",
+     "from": null,
+     "to": "deformation"
+    },
+    {
+     "path": "functional.variation.method",
+     "from": null,
+     "to": "worst_case"
+    },
+    {
+     "path": "functional.variation.stack_case",
+     "from": null,
+     "to": "if-011-race-axial"
+    },
+    {
+     "path": "limits.locating_fit.note",
+     "from": "ISO 286 intent for the printed housing bore; the bearing OD is ISO Normal 0/-13 um; axial location by the lip and the retaining plate",
+     "to": "ISO 286 intent for the printed housing bore; the bearing OD is ISO Normal 0/-13 um; axial location by the lip and the retaining plate; the fit applies after reaming the printed seat (DR-041)"
+    }
+   ]
+  },
+  {
+   "version": "v16",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "limits.locating_fit.axial_retainer.decision",
+     "from": "DR-025",
+     "to": null
+    },
+    {
+     "path": "limits.locating_fit.axial_retainer.parts[0]",
+     "from": "GHA-0007",
+     "to": null
+    },
+    {
+     "path": "limits.locating_fit.axial_retainer.type",
+     "from": "circlip",
+     "to": null
+    },
+    {
+     "path": "limits.locating_fit.engagement_length_mm",
+     "from": 7.0,
+     "to": null
+    },
+    {
+     "path": "limits.locating_fit.fit",
+     "from": "52 H7/h6",
+     "to": null
+    },
+    {
+     "path": "limits.locating_fit.hole.PN",
+     "from": "GHA-0002",
+     "to": null
+    },
+    {
+     "path": "limits.locating_fit.hole.feature",
+     "from": "bearing_seat",
+     "to": null
+    },
+    {
+     "path": "limits.locating_fit.note",
+     "from": "ISO 286 intent for the printed housing bore; the bearing OD is ISO Normal 0/-13 um; axial location by the lip and the retaining plate; the fit applies after reaming the printed seat (DR-041)",
+     "to": null
+    },
+    {
+     "path": "limits.locating_fit.shaft.PN",
+     "from": "GHA-0101",
+     "to": null
+    },
+    {
+     "path": "limits.locating_fit.shaft.feature",
+     "from": "outer_race",
+     "to": null
+    },
+    {
+     "path": "limits.press_fit.axial_retainer.decision",
+     "from": null,
+     "to": "DR-025"
+    },
+    {
+     "path": "limits.press_fit.axial_retainer.parts[0]",
+     "from": null,
+     "to": "GHA-0007"
+    },
+    {
+     "path": "limits.press_fit.axial_retainer.type",
+     "from": null,
+     "to": "circlip"
+    },
+    {
+     "path": "limits.press_fit.engagement_length_mm",
+     "from": null,
+     "to": 7.0
+    },
+    {
+     "path": "limits.press_fit.fit",
+     "from": null,
+     "to": "crush-rib interference, rib tips 51.487 +/-0.5 on the 6808DD outer race 52 0/-0.013: 0 to 1.013 mm on the diameter"
+    },
+    {
+     "path": "limits.press_fit.limits_mm.decision",
+     "from": null,
+     "to": "DR-042"
+    },
+    {
+     "path": "limits.press_fit.limits_mm.hole[0]",
+     "from": null,
+     "to": 50.987
+    },
+    {
+     "path": "limits.press_fit.limits_mm.hole[1]",
+     "from": null,
+     "to": 51.987
+    },
+    {
+     "path": "limits.press_fit.limits_mm.shaft[0]",
+     "from": null,
+     "to": 51.987
+    },
+    {
+     "path": "limits.press_fit.limits_mm.shaft[1]",
+     "from": null,
+     "to": 52.0
+    },
+    {
+     "path": "limits.press_fit.note",
+     "from": null,
+     "to": "DR-042, no ISO class on a printed bore: 10 tapered axial crush ribs, 1.0 mm at the base and 0.2 mm at the tip, in a 53.2 relief bore (GHA-0002 crush_rib_tip and bearing_seat; critical surfaces seat_ribs and seat_bore). The rib-tip circle 50.987 to 51.987 grips the race from 0.000 at the +0.5 print to 1.013 mm at the -0.5 print; the relief bore and the 52.6 land clear the race at a -0.5 print. Axial location by the lip and the retaining plate."
+    },
+    {
+     "path": "limits.press_fit.pair[0]",
+     "from": null,
+     "to": "GHA-0002"
+    },
+    {
+     "path": "limits.press_fit.pair[1]",
+     "from": null,
+     "to": "GHA-0101"
+    }
+   ]
+  },
+  {
+   "version": "v19",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "description",
+     "from": "Class S: the NSK 6808DD outer race sits in the rotating ring between the ring's lip (mount side) and a printed retaining plate (GHA-0007) snapped into a groove at the ring's counterweight end (DR-025). A load on the ring toward the counterweight runs lip, outer race, balls, inner race and C-ring; a load toward the mount is held by the plate.",
+     "to": "Class S: the NSK 6808DD outer race sits in the rotating ring between the ring's lip (mount side) and the threaded retaining ring GHA-0114, screwed hand tight against the outer race face at the ring's counterweight end and locked by its pawl (IF-030, detail-ring-thread, user decision 2026-11-27; it replaces the snap-in plate GHA-0007 of DR-025). A load on the ring toward the counterweight runs lip, outer race, balls, inner race and C-ring; a load toward the mount runs from the ring through its thread and GHA-0114 into the outer race. The outer race has 0 to 0.08 mm of axial play (one lock click of P3/36); GHA-0114 seats on the race, never on the ring end (flange gap 0.18 to 0.5 mm, stack case if-011-race-axial)."
+    },
+    {
+     "path": "limits.press_fit.axial_retainer.decision",
+     "from": "DR-025",
+     "to": null
+    },
+    {
+     "path": "limits.press_fit.axial_retainer.parts[0]",
+     "from": "GHA-0007",
+     "to": "GHA-0114"
+    },
+    {
+     "path": "limits.press_fit.axial_retainer.type",
+     "from": "circlip",
+     "to": "nut"
+    },
+    {
+     "path": "limits.press_fit.note",
+     "from": "DR-042, no ISO class on a printed bore: 10 tapered axial crush ribs, 1.0 mm at the base and 0.2 mm at the tip, in a 53.2 relief bore (GHA-0002 crush_rib_tip and bearing_seat; critical surfaces seat_ribs and seat_bore). The rib-tip circle 50.987 to 51.987 grips the race from 0.000 at the +0.5 print to 1.013 mm at the -0.5 print; the relief bore and the 52.6 land clear the race at a -0.5 print. Axial location by the lip and the retaining plate.",
+     "to": "DR-042, no ISO class on a printed bore: 10 tapered axial crush ribs, 1.0 mm at the base and 0.2 mm at the tip, in a 53.2 relief bore (GHA-0002 crush_rib_tip and bearing_seat; critical surfaces seat_ribs and seat_bore). The rib-tip circle 50.987 to 51.987 grips the race from 0.000 at the +0.5 print to 1.013 mm at the -0.5 print; the relief bore and the 52.6 thread crest (thread_minor) clear the race at a -0.5 print. Axial location by the lip and the threaded retaining ring GHA-0114 (IF-030)."
+    }
+   ]
+  }
+ ]
+}

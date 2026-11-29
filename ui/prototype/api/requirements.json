@@ -1,0 +1,1107 @@
+{
+ "requirements": [
+  {
+   "id": "REQ-001",
+   "text": "The harness does not catch on the tripod, mount or OTA anywhere in the slew range used, including a meridian flip.",
+   "rationale": "Primary function; a snag is a major-severity outcome and flips can run unattended.",
+   "source": "user GROUND brief 2026-11-23: \"not snagging any cables during a meridian flip or while moving the telescope\"",
+   "priority": "must",
+   "verification": {
+    "method": "T",
+    "criteria": "With the holder fitted, slew through a meridian flip and to the RA/Dec limits used; the harness never catches or pulls taut.",
+    "step": "physical"
+   },
+   "risk": {
+    "severity": "major",
+    "consequence": "Harness snag can yank the power box or OTA, pull connectors, or stall or tip the setup."
+   }
+  },
+  {
+   "id": "REQ-002",
+   "text": "The holder stays fixed on its mount point (no slip along or around it) under the harness load across -10 to 40 deg C.",
+   "rationale": "A holder that slides or drops releases the harness slack the routing depends on.",
+   "source": "user GROUND accuracy, failure and temperature answers 2026-11-23",
+   "priority": "must",
+   "verification": {
+    "method": "T",
+    "criteria": "With only the angled pair of brass thumbscrews tightened by hand and the optional side knobs left out, the weaker setup (DR-043, DR-051, ASM-013), the anchor shows no slip greater than 0.5 mm along the shaft and no rotation of the collar about it under an axial pull of at least 90 N applied at the hinge pin along the shaft in each direction (twice the 45 N release class; the peak axial load is about 0.94 x (20 N + 45 N), roughly 61 N), held for 5 minutes, at -10 deg C wet and at 40 deg C, on a smooth 20 mm steel shaft (class S); the pull also loads the C-ring and the retaining plate."
+   },
+   "risk": {
+    "severity": "major",
+    "consequence": "The harness drops and can snag."
+   }
+  },
+  {
+   "id": "REQ-003",
+   "text": "The holder retains the harness bundle under its weight and during slews, and accepts a variable bundle size.",
+   "rationale": "The bundle grows when other setups add cables; a lost bundle is a forbidden outcome.",
+   "source": "user GROUND cable-scope answer 2026-11-23: \"account for variable size\"",
+   "priority": "must",
+   "verification": {
+    "method": "T",
+    "criteria": "Bundle outer diameters from 10 to 35 mm are retained under the harness load and during slews, and do not slip along their axis at a pull up to the cradle's release class force, so a snag trips the magnets before cable slides through (pull test on PVC and TPE jackets, 10 and 35 mm bundles, wet and at -10 deg C; source-bundle-retention BR-01, BR-03)."
+   },
+   "risk": {
+    "severity": "major",
+    "consequence": "The harness drops and can snag."
+   }
+  },
+  {
+   "id": "REQ-004",
+   "text": "The holder fits and removes with hands or hex keys and needs no permanent modification to the mount, OTA or tripod.",
+   "rationale": "Portable setup that is torn down each session.",
+   "source": "user GROUND setup answer 2026-11-23: \"should not be permanently fixed, but allen wrenches etc are acceptable\"",
+   "priority": "must",
+   "verification": {
+    "method": "I",
+    "criteria": "Inspection of the fitting operations; no drilling, adhesive or replacement of mount parts."
+   }
+  },
+  {
+   "id": "REQ-005",
+   "text": "The holder keeps its function across -10 to 40 deg C with dew and frost.",
+   "rationale": "Stated operating environment.",
+   "source": "user GROUND temperature and exposure answers 2026-11-23",
+   "priority": "must",
+   "verification": {
+    "method": "A",
+    "criteria": "Selected material and hardware are rated for the range and condensation; criteria set at SPECIFY."
+   }
+  },
+  {
+   "id": "REQ-006",
+   "text": "The harness carries power from the battery directly to the OTA power box; the mount's AUX PWR path is not used.",
+   "rationale": "The mount's through-mount power does not supply enough power for the power box load.",
+   "source": "user INTENT answer 2026-11-23: \"we dont run power through the mount as it's not providing enough power\"",
+   "priority": "must",
+   "verification": {
+    "method": "I",
+    "criteria": "Inspection of the power path. The battery harness feeds the power box, and the saddle AUX PWR port stays unused."
+   }
+  },
+  {
+   "id": "REQ-007",
+   "text": "The shaft cradle holds the bundle under normal loads and detaches from the shaft anchor at a defined release force set by bought magnet pairs, independent of the cable, and resets by hand; OTA-side strain relief is the user's own cable management (DR-010).",
+   "rationale": "Controlled breakaway: any serious strain causes a drop instead of loading the OTA, mount or connectors (user, 2026-11-23); a generic design cannot rely on cable friction.",
+   "source": "user SPECIFY answers 2026-11-23: \"any serious strain causes a drop\"; release ~30 N with 20/45 N classes; guide releases second at a higher force",
+   "priority": "must",
+   "verification": {
+    "method": "T",
+    "criteria": "Luggage-scale pull tests set each class, not the catalogue rating: the cradle stays on under at least 2x its static load in the weakest direction over every shaft pose; it releases at its class force (20/30/45 N nominal; band set at L2) at 0, 45 and 90 deg pulls, also after wetting and freezing at -10 deg C. Each class carries static loads up to half its weakest-direction hold (20 N class: 10 N or less). The cradle reseats by hand.",
+    "step": "physical"
+   },
+   "risk": {
+    "severity": "major",
+    "consequence": "No release: a snag pull reaches the OTA, mount or connectors. Early release: the harness drops under normal loads and can snag."
+   }
+  },
+  {
+   "id": "REQ-008",
+   "text": "The holder fits any GEM with a counterweight shaft of 18 to 25 mm and relies on no mount-specific feature. This project is class S, on a 6808 bearing, with one collar whose printed V-seat and brass thumbscrews take every shaft of the class (DR-043, DR-050). Class M (26 to 35 mm, on a 6810) is the separate class M project (DR-054). Threaded rods and bars under 18 mm are not covered; each V has end notches for a drop-in inset that can add them later (DR-050). Class L (36 to 50 mm, 6813) is deferred (DR-012, DR-013, DR-015).",
+   "rationale": "Generic design for other users' mounts and setups.",
+   "source": "user 2026-11-23: \"it should cover any mount, so we cant depend on the wave 150i\"; common shafts 18 to 31.5 mm (EQ6-R 18 mm per the Sky-Watcher manual; Wave/AM5 20 mm and CEM40 28 mm per supplier pages; CGX-L 31.5 mm unverified; source-short-shaft SS-02)",
+   "priority": "must",
+   "verification": {
+    "method": "A",
+    "criteria": "The class S collar is placed in its V-seat on 25, 20 and 18 mm shafts. At each size every thumbscrew (the angled pair and the two side knobs of DR-051, one screw length per position) reaches the shaft with the full insert length of thread engaged, the shaft clears the collar bore under the journal, and the collar wall under the journal is at least 3 mm. Each V carries the inset end notches of DR-050. This release physically verifies the 20 mm shaft only."
+   }
+  },
+  {
+   "id": "REQ-009",
+   "text": "The drop cradle hangs from a gimbal, a free rotating ring about the shaft (continuous) plus a hinge across it (at least -20 to +90 deg, latitudes of 0 deg and up, DR-044), so its magnet coupling is loaded in pull-off in every mount pose, including a meridian flip, without colliding with the shaft, collar, counterweight or mount face.",
+   "rationale": "A magnet pair releases sideways at about 20 % of its pull-off force (source-release-magnets SAFE-04); the needed swing is the shaft elevation, up to 90 deg minus latitude (lead kinematic estimate, latitudes of 0 deg and above, 15 deg past-meridian tracking, DR-009, DR-044).",
+   "source": "user proposal 2026-11-23 (DR-005); .cad-work/lead/gimbal_kinematics.py",
+   "priority": "must",
+   "verification": {
+    "method": "A",
+    "criteria": "The sweep over the RA range at latitudes 0 to 60 deg, with bundles of 10, 25 and 35 mm and the counterweight 95 mm from the mount face, shows the hinge within its range and no collision of the gimbal or cradle envelope; the pull test confirms the cradle hangs within 10 deg of plumb wet and frozen.",
+    "step": "motion"
+   }
+  }
+ ],
+ "preferences": [
+  {
+   "id": "PRF-001",
+   "text": "The harness moves as little as possible during slews and flips.",
+   "source": {
+    "kind": "user",
+    "reference": "GROUND brief: \"Ideally the cable moves as little as possible\"",
+    "origin": "user (project owner)",
+    "date": "2026-11-23"
+   },
+   "weight": 40
+  },
+  {
+   "id": "PRF-002",
+   "text": "As little assembly on the telescope as possible.",
+   "source": {
+    "kind": "user",
+    "reference": "GROUND brief: \"Ideally we would have as little assembly on the telescope as possible\"",
+    "origin": "user (project owner)",
+    "date": "2026-11-23"
+   },
+   "weight": 30
+  },
+  {
+   "id": "PRF-003",
+   "text": "The user's starting idea is a counterweight-shaft clamp that holds the harness flexibly; alternatives are welcome.",
+   "source": {
+    "kind": "user",
+    "reference": "GROUND brief: \"a clamp attached to the counterweight bar ... alternatives are great to research\"",
+    "origin": "user (project owner)",
+    "date": "2026-11-23"
+   },
+   "weight": 10
+  }
+ ],
+ "assumptions": [
+  {
+   "id": "ASM-003",
+   "text": "The static load on the shaft cradle is at most about 12 N (a 35 mm bundle hanging about 1 m to the battery).",
+   "origin": "lead estimate, scaling the ASM-001 per-metre estimate by bundle cross-section",
+   "reason": "Sets the hold side of the release-force window; no generic harness mass is sourced.",
+   "bounds": {
+    "lower": 0,
+    "upper": 12,
+    "units": "N"
+   },
+   "requirements": [
+    "REQ-007"
+   ],
+   "owner": "lead",
+   "validation": "Pull test with the user's harness; other users check against their own harness weight.",
+   "status": "open"
+  },
+  {
+   "id": "ASM-004",
+   "text": "The tesa 50600 shim stack keeps its thickness and stays bonded to the hanger coupling face at -10 deg C with dew and frost.",
+   "origin": "lead assumption; PET film and silicone pressure-sensitive adhesives are commonly used well below -10 deg C, but tesa publishes only the upper limit (220 deg C for 30 min)",
+   "reason": "Sets whether the bought shim holds the release class in the cold; no minimum temperature is sourced (DR-019).",
+   "bounds": {
+    "lower": -10,
+    "upper": 40,
+    "units": "deg_C"
+   },
+   "requirements": [
+    "REQ-005",
+    "REQ-007"
+   ],
+   "owner": "lead",
+   "validation": "REQ-007 pull tests wet and at -10 deg C with the shim stack fitted, including that the stack stays on the tab; ask tesa technical support for the minimum service temperature.",
+   "status": "open"
+  },
+  {
+   "id": "ASM-005",
+   "text": "The contact-seal drag of the NSK 6808DD and 6810DDU at -10 deg C, wet or frosted, is low enough for the tie tab to hang within 10 deg of plumb.",
+   "origin": "lead assumption; NSK publishes load and speed ratings but no seal drag or grease temperature range (source-bearings SB-05)",
+   "reason": "At about 1 min-1 the seal and grease drag, not the load rating, sets the plumb offset of REQ-009.",
+   "bounds": {
+    "lower": -10,
+    "upper": 40,
+    "units": "deg_C"
+   },
+   "requirements": [
+    "REQ-005",
+    "REQ-009"
+   ],
+   "owner": "lead",
+   "validation": "Wet and frozen breakaway-torque test of the fitted ring, DD/DDU against the non-contact VV seals; the REQ-009 plumb test.",
+   "status": "open"
+  },
+  {
+   "id": "ASM-008",
+   "text": "The printed ASA has at least the properties of Polymaker PolyLite ASA (TDS V5.1) - tensile strength 43.8 MPa in X-Y and glass transition 97.8 deg C - and serves continuously to 80 deg C.",
+   "origin": "lead assumption at the user's direction of 2026-11-25 (be pragmatic on strength and torque); the user's ASA brand is not named (Q-018)",
+   "reason": "The joint retention of the snap plates and C-rings, the heat-set host temperature limit and the insert retention rest on these values.",
+   "bounds": {
+    "lower": 80,
+    "upper": 80,
+    "units": "deg_C"
+   },
+   "requirements": [
+    "REQ-002",
+    "REQ-005",
+    "REQ-007"
+   ],
+   "owner": "lead",
+   "validation": "Replace with the user's filament datasheet when Q-018 is answered.",
+   "status": "open"
+  },
+  {
+   "id": "ASM-009",
+   "text": "The M4 brass heat-set insert GHA-0107 (generic, OD 6.0, DR-060) in ASA holds at least what the CNC Kitchen test measured for M3 brass inserts in PLA: about 1.8 kN pull-out and 3 to 4 N m torque-out.",
+   "origin": "lead assumption at the user's direction of 2026-11-25 (be pragmatic on strength and torque); CNC Kitchen publishes no M4 strength data",
+   "reason": "The insert retention of the pinch-screw joints rests on it.",
+   "bounds": {
+    "lower": 3,
+    "upper": 4,
+    "units": "N_m"
+   },
+   "requirements": [
+    "REQ-002"
+   ],
+   "owner": "lead",
+   "validation": "The J-1 insert coupon, an optional check before use.",
+   "status": "open"
+  },
+  {
+   "id": "ASM-010",
+   "text": "The M4 pinch screw is tightened to 1.0 N m, usual practice for M4 heat-set inserts in plastic and well under the insert torque-out (ASM-009) and the 1.85 N m Bossard value for M4 A2-70; this gives about 1.2 kN preload.",
+   "origin": "lead assumption at the user's direction of 2026-11-25",
+   "reason": "The collar clamp (REQ-002) and the pinch-screw joint torque rest on it.",
+   "bounds": {
+    "lower": 1.0,
+    "upper": 1.0,
+    "units": "N_m"
+   },
+   "requirements": [
+    "REQ-002"
+   ],
+   "owner": "lead",
+   "validation": "A check before use, the clamp slip test of REQ-002.",
+   "status": "open"
+  },
+  {
+   "id": "ASM-011",
+   "text": "The hinge locknut is tightened to 1.0 N m: the ISO 7379 shoulder seats on the far lug, so the torque clamps the lugs on the shoulder and leaves the hanger free.",
+   "origin": "lead assumption at the user's direction of 2026-11-25",
+   "reason": "The hinge-nut joint torque rests on it.",
+   "bounds": {
+    "lower": 1.0,
+    "upper": 1.0,
+    "units": "N_m"
+   },
+   "requirements": [
+    "REQ-009"
+   ],
+   "owner": "lead",
+   "validation": "The hanger swings free after tightening (step s-nut or m-nut).",
+   "status": "open"
+  },
+  {
+   "id": "ASM-012",
+   "text": "Printed ASA carries half its tensile strength in shear, about 22 MPa from the PolyLite ASA 43.8 MPa (ASM-008).",
+   "origin": "lead assumption at the user's direction of 2026-11-25; usual ratio for thermoplastics",
+   "reason": "The snap-plate and C-ring retention estimates rest on it.",
+   "bounds": {
+    "lower": 22,
+    "upper": 22,
+    "units": "MPa"
+   },
+   "requirements": [
+    "REQ-002"
+   ],
+   "owner": "lead",
+   "validation": "A check before use, the snap test on the first printed ring.",
+   "status": "open"
+  },
+  {
+   "id": "ASM-013",
+   "text": "A brass M4 knurled thumbscrew tightened by hand reaches 0.3 to 0.5 N m and pushes the shaft with about 375 N; brass and printed ASA on a steel shaft have a friction coefficient of about 0.3.",
+   "origin": "lead assumption at the user's direction of 2026-11-25 to be pragmatic on strength and torque; usual hand torque on a 12 mm knurled head, nut factor 0.2, and usual dry friction of brass and plastics on steel",
+   "reason": "The V-seat grip estimate of DR-043 rests on it: two screws in a 90 deg V resist about 540 N along the shaft against the 90 N of REQ-002. The DR-051 tipping margins rest on it too, at 0.3 N m and scaled to 0.40 N m on the 16 mm head.",
+   "bounds": {
+    "lower": 0.3,
+    "upper": 0.5,
+    "units": "N_m"
+   },
+   "requirements": [
+    "REQ-002"
+   ],
+   "owner": "lead",
+   "validation": "A check before use, the REQ-002 pull test on the first built anchor.",
+   "status": "open"
+  },
+  {
+   "id": "ASM-014",
+   "text": "Medium-viscosity cyanoacrylate glue bonds the sintered bronze bush GHA-0118 to the printed ASA crush-rib tips of the hanger GHA-0005 strongly enough that the bush does not turn in the tongue under the hinge friction torque, at most about 0.033 N m (friction coefficient 0.2 for bronze on steel, assumed, times the peak hinge load of about 65 N from REQ-002, at the 2.5 mm shoulder radius).",
+   "origin": "lead assumption, proposed to the user on 2026-11-27 with no objection; usual practice for bonding metal sleeves into printed parts",
+   "reason": "At the +0.5 print the crush ribs give no interference, so the bond alone keeps the bush from turning.",
+   "bounds": {
+    "lower": 0,
+    "upper": 0.033,
+    "units": "N_m"
+   },
+   "requirements": [
+    "REQ-009"
+   ],
+   "owner": "lead",
+   "validation": "A check before use: after pressing, turn the shoulder screw by hand in the bush and confirm that the bush does not turn in the tongue.",
+   "status": "open"
+  },
+  {
+   "id": "ASM-015",
+   "text": "A printed ASA flexure bent across its thickness with its lines along its length (the pawls of GHA-0114 and GHA-0115) takes 1.0 % peak strain repeatedly without cracking or taking a set; the GHA-0114 pawl (DR-057) is sized to 0.39 % when it ratchets and when its lift lip is raised the 1.0 mm the release needs, 0.78 % at a 2 mm lift (the most the steps allow), and 1.0 % at 2.57 mm.",
+   "origin": "detail-ring-thread designer assumption; DR-006 leaves the ASA snap-fit strain allowable open and no ASA value is published; 1.0 % is 40 % of the 2.5 % single-use limit commonly used for moulded ABS, for a printed part and repeated use",
+   "reason": "The retaining-ring snap lock (IF-030, IF-031) rests on it.",
+   "bounds": {
+    "lower": 1.0,
+    "upper": 1.0,
+    "units": "percent"
+   },
+   "requirements": [
+    "REQ-009"
+   ],
+   "owner": "lead",
+   "validation": "ASA snap-strain coupon (DR-006): lift the pawl of the first printed GHA-0114 1 mm two hundred times; it springs back flat into the flange plane and still clicks into the GHA-0002 lock slots.",
+   "status": "open"
+  },
+  {
+   "id": "ASM-007",
+   "text": "The disc magnets GHA-0102 measure 10.0 +/-0.1 mm in diameter.",
+   "origin": "lead assumption from the supermagnete S-10-05-N product page, read through a page summary on 2026-11-25 (not verbatim)",
+   "reason": "The magnet pockets are an adhesive-filled clearance (DR-040), and the line-to-line entry at a -0.5 mm print relies on this tolerance.",
+   "bounds": {
+    "lower": 9.9,
+    "upper": 10.1,
+    "units": "mm"
+   },
+   "requirements": [
+    "REQ-007"
+   ],
+   "owner": "lead",
+   "validation": "Measure the magnets before bonding (the dry-fit step); the generic N35 magnets of DR-061 have no tolerance statement.",
+   "status": "open"
+  },
+  {
+   "id": "ASM-006",
+   "text": "The printed parts are sliced with 0.20 mm layers on the 0.4 mm nozzle.",
+   "origin": "lead assumption; the usual layer height for a 0.4 mm nozzle; the user has not stated one",
+   "reason": "The 0.2 mm pocket standoffs, the 1.2 mm bridged window roofs and the C-ring groove ledge are sized to whole 0.2 mm layers.",
+   "bounds": {
+    "lower": 0.2,
+    "upper": 0.2,
+    "units": "mm"
+   },
+   "requirements": [
+    "REQ-005",
+    "REQ-007"
+   ],
+   "owner": "lead",
+   "validation": "The print trials and the magnet bond coupon use the same slicer settings; the user confirms the layer height.",
+   "status": "open"
+  },
+  {
+   "id": "ASM-001",
+   "text": "The harness weight acting on the holder lies between 3 N and 20 N.",
+   "origin": "lead estimate for bundled 5521 DC power cable, at the user's request",
+   "reason": "The user does not know the harness mass and asked for a typical-cable estimate.",
+   "bounds": {
+    "lower": 3,
+    "upper": 20,
+    "units": "N"
+   },
+   "requirements": [
+    "REQ-002",
+    "REQ-003"
+   ],
+   "owner": "user",
+   "validation": "Weigh the coiled harness on a kitchen scale and replace the estimate with the measured mass.",
+   "status": "open"
+  },
+  {
+   "id": "ASM-002",
+   "text": "The holder must open around the bundle, so no connector is threaded through a closed loop.",
+   "origin": "lead, from the user's connector answer",
+   "reason": "The holder is generic, so connector types vary (the user's crimped yellow connector, possibly XT60 or XT90, 5521 barrels, USB); opening around the bundle works for any connector.",
+   "requirements": [
+    "REQ-003",
+    "REQ-004"
+   ],
+   "owner": "user",
+   "validation": "The user asked the lead to check what works for the connector (2026-11-23); recorded in DR-001.",
+   "status": "validated",
+   "decision": "DR-001"
+  }
+ ],
+ "open_questions": [
+  {
+   "id": "Q-001",
+   "question": "Which service class applies?",
+   "subjects": [
+    {
+     "product": true
+    }
+   ],
+   "owner": "user",
+   "material_to_choice": true,
+   "safety_relevant": true,
+   "status": "resolved",
+   "resolution": {
+    "answer": "production (working production item, one unit, hobby use)",
+    "source": {
+     "kind": "user",
+     "reference": "GROUND answer: \"Working production item\"",
+     "origin": "user (project owner)",
+     "date": "2026-11-23"
+    }
+   }
+  },
+  {
+   "id": "Q-002",
+   "question": "What must the product do, and who uses it?",
+   "subjects": [
+    {
+     "product": true
+    }
+   ],
+   "owner": "user",
+   "material_to_choice": true,
+   "safety_relevant": false,
+   "status": "resolved",
+   "resolution": {
+    "answer": "Anchor the OTA-to-battery harness to minimise slack and prevent snags during flips and slews; used by the owner on a portable setup, adaptable to other cable setups.",
+    "source": {
+     "kind": "user",
+     "reference": "GROUND brief and cable-scope answer",
+     "origin": "user (project owner)",
+     "date": "2026-11-23"
+    }
+   }
+  },
+  {
+   "id": "Q-003",
+   "question": "What operating temperature range and heat sources apply?",
+   "subjects": [
+    {
+     "product": true
+    }
+   ],
+   "owner": "user",
+   "material_to_choice": true,
+   "safety_relevant": true,
+   "status": "resolved",
+   "resolution": {
+    "answer": "-10 to 40 deg C; heat sources carried in Q-020.",
+    "source": {
+     "kind": "user",
+     "reference": "GROUND answer: \"Temp ranges from -10 to 40 degrees\"",
+     "origin": "user (project owner)",
+     "date": "2026-11-23"
+    }
+   }
+  },
+  {
+   "id": "Q-004",
+   "question": "What moisture, chemical, UV and corrosion exposure applies?",
+   "subjects": [
+    {
+     "product": true
+    }
+   ],
+   "owner": "user",
+   "material_to_choice": true,
+   "safety_relevant": false,
+   "status": "resolved",
+   "resolution": {
+    "answer": "Dew and frost at night; packed away by day; chemicals carried in Q-020.",
+    "source": {
+     "kind": "user",
+     "reference": "GROUND answer: \"Dew/frost, packed by day\"",
+     "origin": "user (project owner)",
+     "date": "2026-11-23"
+    }
+   }
+  },
+  {
+   "id": "Q-005",
+   "question": "Which loads act on it: magnitude, direction, static or sustained, cyclic, impact and vibration?",
+   "subjects": [
+    {
+     "product": true
+    }
+   ],
+   "owner": "user",
+   "material_to_choice": true,
+   "safety_relevant": true,
+   "status": "resolved",
+   "resolution": {
+    "answer": "Harness weight only (\"all it needs to do is carry the cable to the bottom\"); magnitude estimated in ASM-001; snag pull carried in Q-015.",
+    "source": {
+     "kind": "user",
+     "reference": "GROUND answers: limited loads; mass \"take an estimate for a typical 5521 dc power cable\"",
+     "origin": "user (project owner)",
+     "date": "2026-11-23"
+    }
+   }
+  },
+  {
+   "id": "Q-006",
+   "question": "Which motions occur: speed, range, duty cycle, friction, wear and expected service life?",
+   "subjects": [
+    {
+     "product": true
+    }
+   ],
+   "owner": "user",
+   "material_to_choice": true,
+   "safety_relevant": false,
+   "status": "resolved",
+   "resolution": {
+    "answer": "The holder is static on its mount point; the harness moves. Mount speed and range carried in Q-021; duty and life in Q-019.",
+    "source": {
+     "kind": "user",
+     "reference": "GROUND answer: \"The device itself has no motion but the cable would obviously be moving.\"",
+     "origin": "user (project owner)",
+     "date": "2026-11-23"
+    }
+   }
+  },
+  {
+   "id": "Q-007",
+   "question": "What accuracy, repeatability, surface finish and dimensional stability are required?",
+   "subjects": [
+    {
+     "product": true
+    }
+   ],
+   "owner": "user",
+   "material_to_choice": true,
+   "safety_relevant": false,
+   "status": "resolved",
+   "resolution": {
+    "answer": "Only secure attachment; no precision, repeatability or finish requirement.",
+    "source": {
+     "kind": "user",
+     "reference": "GROUND answer: \"relatively straightforward, as long as it can attach to something\"",
+     "origin": "user (project owner)",
+     "date": "2026-11-23"
+    }
+   }
+  },
+  {
+   "id": "Q-008",
+   "question": "What are the consequences of failure, the forbidden outcomes, the applicable standards or safety requirements, the supervision and the approving authority?",
+   "subjects": [
+    {
+     "product": true
+    }
+   ],
+   "owner": "user",
+   "material_to_choice": true,
+   "safety_relevant": true,
+   "status": "resolved",
+   "resolution": {
+    "answer": "Harness drops and can snag; severity major; no standards; flips attended and unattended; the user approves.",
+    "source": {
+     "kind": "user",
+     "reference": "GROUND failure, severity, constraints and supervision answers",
+     "origin": "user (project owner)",
+     "date": "2026-11-23"
+    }
+   }
+  },
+  {
+   "id": "Q-009",
+   "question": "What quantity, budget, lead time, maintenance and repair needs apply?",
+   "subjects": [
+    {
+     "product": true
+    }
+   ],
+   "owner": "user",
+   "material_to_choice": true,
+   "safety_relevant": false,
+   "status": "resolved",
+   "resolution": {
+    "answer": "Quantity 1; no budget or deadline; maintenance and repair carried in Q-019.",
+    "source": {
+     "kind": "user",
+     "reference": "GROUND quantity and constraints answers",
+     "origin": "user (project owner)",
+     "date": "2026-11-23"
+    }
+   }
+  },
+  {
+   "id": "Q-010",
+   "question": "Which equipment and operators are available, and is outsourcing acceptable?",
+   "subjects": [
+    {
+     "product": true
+    }
+   ],
+   "owner": "user",
+   "material_to_choice": true,
+   "safety_relevant": false,
+   "status": "resolved",
+   "resolution": {
+    "answer": "The user's own Bambu Lab H2D with standard filaments including ASA, ABS and their CF/GF grades; purchased hardware is acceptable.",
+    "source": {
+     "kind": "user",
+     "reference": "GROUND equipment and outsourcing answers",
+     "origin": "user (project owner)",
+     "date": "2026-11-23"
+    }
+   }
+  },
+  {
+   "id": "Q-011",
+   "question": "What may a release claim: its purpose, operating limits, exclusions and the evidence each requirement needs?",
+   "subjects": [
+    {
+     "product": true
+    }
+   ],
+   "owner": "lead",
+   "material_to_choice": false,
+   "safety_relevant": true,
+   "status": "resolved",
+   "resolution": {
+    "answer": "The release claims CAD and simulation evidence only; the physical tests are checks before use in the build guide (use_case.evidence_policy).",
+    "decision": "DR-016"
+   }
+  },
+  {
+   "id": "Q-012",
+   "question": "How is the assembly installed: which operations, in which order, with which tools, access and closure?",
+   "subjects": [
+    {
+     "product": true
+    }
+   ],
+   "owner": "lead",
+   "material_to_choice": true,
+   "safety_relevant": true,
+   "status": "resolved",
+   "resolution": {
+    "answer": "Bench: heat-set the M4 insert into the collar boss from its outer face (soldering iron, M4 insert tip); press the 6808 (class M: 6810) into the ring against its lip; slide the ring onto the collar journal against the flange and snap the C-ring into its groove; press 2 magnets each into the hanger and the tie tab, opposite polarity, checked with the shim off; hang the hanger in the ring fork and fit the shoulder bolt, washer and locknut (hex key and 7 mm spanner) so it swings freely; apply the tape shim (5 strips of tesa 50600) to the tab face. At the mount: remove the counterweight and its safety stop, slide the sleeve (if the shaft needs one), the TPU ring and the kit onto the shaft up to the mount body, and tighten the M4 pinch screw (3 mm hex key); refit the counterweight at its class minimum distance; seat the bundle in the tab V, close two REL250S ties through the tunnels and offer the tab to the hanger. Removal reverses this; the ties release at their tab. The per-operation record with order, access and joint evidence is entered at L2 (Q-031).",
+    "source": {
+     "kind": "estimate",
+     "reference": "lead installation plan from the accepted joint choices (DR-006 snap ring and shoulder bolt, DR-007 ring bearing and clamp hub, DR-008 heat-set inserts, DR-011 shim, DR-012 sleeves, DR-015 class M)",
+     "reason": "derived from the laid-out parts; the order and access checks at L2 and L3 test it",
+     "date": "2026-11-24"
+    }
+   }
+  },
+  {
+   "id": "Q-013",
+   "question": "Which general tolerance must the drawings state for dimensions without their own tolerance: a standard tolerance class or a linear value in mm?",
+   "subjects": [
+    {
+     "product": true
+    }
+   ],
+   "owner": "user",
+   "material_to_choice": true,
+   "safety_relevant": false,
+   "status": "resolved",
+   "resolution": {
+    "answer": "ISO 2768-m for dimensions without their own tolerance; fits (bearing seat, insert holes, magnet pockets) carry their own tolerances.",
+    "source": {
+     "kind": "user",
+     "reference": "answer 2026-11-24: \"ISO 2768-m\"",
+     "origin": "user (project owner)",
+     "date": "2026-11-24"
+    }
+   }
+  },
+  {
+   "id": "Q-014",
+   "question": "Which harness bundle outer-diameter range must the holder accept (current bundle 25 mm; other setups thicker)?",
+   "subjects": [
+    {
+     "product": true
+    }
+   ],
+   "owner": "user",
+   "material_to_choice": false,
+   "safety_relevant": true,
+   "status": "resolved",
+   "resolution": {
+    "answer": "10 to 35 mm bundle outer diameter.",
+    "source": {
+     "kind": "user",
+     "reference": "INTENT gate answer: 10-35 mm",
+     "origin": "user (project owner)",
+     "date": "2026-11-23"
+    }
+   }
+  },
+  {
+   "id": "Q-015",
+   "question": "If the harness snags, should the holder hold it (transfer the pull into the mount point) or let it slip or release at a set force?",
+   "subjects": [
+    {
+     "product": true
+    }
+   ],
+   "owner": "user",
+   "material_to_choice": true,
+   "safety_relevant": true,
+   "status": "resolved",
+   "resolution": {
+    "answer": "Controlled breakaway (supersedes the earlier firm-hold answer): the cradle holds under normal loads and drops at a defined release force (~30 N, 20/45 N classes) from a bought rated part; the dovetail guide releases second at a higher force.",
+    "decision": "DR-003"
+   }
+  },
+  {
+   "id": "Q-016",
+   "question": "With the setup balanced, how much free shaft length lies between the Dec body and the counterweight, and does a measurement confirm the \u00d820 mm shaft? (Sourced so far: \u00d820 mm x 314 mm, retailer FLO, https://www.firstlightoptics.com/sky-watcher-mount-accessories/sky-watcher-wave-counterweight-kit.html, accessed 2026-11-23; end stop is a security cap or screw, Wave 150i manual.)",
+   "subjects": [
+    {
+     "product": true
+    }
+   ],
+   "owner": "lead",
+   "material_to_choice": false,
+   "safety_relevant": true,
+   "status": "resolved",
+   "resolution": {
+    "answer": "Free shaft length is the maximum the mount supports; the holder must also suit other mounts, so it should take as little shaft length as possible. \u00d820 mm stays a retailer figure until measured.",
+    "source": {
+     "kind": "user",
+     "reference": "INTENT answer: \"free shaft length is the max supported by the mount\"",
+     "origin": "user (project owner)",
+     "date": "2026-11-23"
+    }
+   }
+  },
+  {
+   "id": "Q-017",
+   "question": "Must the holder fit other mounts' counterweight shafts or mount points, and if so which diameter range?",
+   "subjects": [
+    {
+     "product": true
+    }
+   ],
+   "owner": "user",
+   "material_to_choice": false,
+   "safety_relevant": false,
+   "status": "resolved",
+   "resolution": {
+    "answer": "Yes: a generic option for other mounts with a counterweight shaft; the shaft diameter becomes a design parameter (range in Q-022).",
+    "source": {
+     "kind": "user",
+     "reference": "INTENT answer: \"it needs to be a generic option for other people with other mounts with a CW\"",
+     "origin": "user (project owner)",
+     "date": "2026-11-23"
+    }
+   }
+  },
+  {
+   "id": "Q-018",
+   "question": "Which exact filament brand and grade would be used for the printed parts?",
+   "subjects": [
+    {
+     "product": true
+    }
+   ],
+   "owner": "user",
+   "material_to_choice": true,
+   "safety_relevant": false,
+   "status": "resolved",
+   "resolution": {
+    "answer": "Generic white-label ASA, no brand (user, 2026-11-26); design for generic unfilled ASA (profile asa_generic_fdm, family level), with the PolyLite ASA values standing in under ASM-008.",
+    "source": {
+     "kind": "user",
+     "reference": "user answer 2026-11-26: \"for filament brand use generic whitelabel\"",
+     "origin": "user (project owner)",
+     "date": "2026-11-26"
+    }
+   }
+  },
+  {
+   "id": "Q-019",
+   "question": "How many years or sessions of service, how often do flips happen, and how is the holder maintained or repaired?",
+   "subjects": [
+    {
+     "product": true
+    }
+   ],
+   "owner": "user",
+   "material_to_choice": false,
+   "safety_relevant": false,
+   "status": "open"
+  },
+  {
+   "id": "Q-020",
+   "question": "Are there heat sources (dew heaters) or chemicals (solvents, lens cleaner) near the holder?",
+   "subjects": [
+    {
+     "product": true
+    }
+   ],
+   "owner": "user",
+   "material_to_choice": false,
+   "safety_relevant": false,
+   "status": "open"
+  },
+  {
+   "id": "Q-021",
+   "question": "What RA/Dec travel limits does the Wave 150i use, including the meridian flip? (Slew speed is sourced; SynScan limit values are user settings and are not published.)",
+   "subjects": [
+    {
+     "product": true
+    }
+   ],
+   "owner": "lead",
+   "material_to_choice": false,
+   "safety_relevant": true,
+   "status": "resolved",
+   "resolution": {
+    "answer": "The swivel is continuous and the hinge covers -15 to +70 deg, which spans latitudes of 20 deg and above with tracking up to 15 deg past the meridian; mount-specific travel limits are not needed (use_case.motion.range).",
+    "decision": "DR-009"
+   }
+  },
+  {
+   "id": "Q-022",
+   "question": "Which counterweight shaft diameter range must the generic holder support, and how (one parametric print per diameter, or reducer inserts)?",
+   "subjects": [
+    {
+     "product": true
+    }
+   ],
+   "owner": "user",
+   "material_to_choice": false,
+   "safety_relevant": true,
+   "status": "resolved",
+   "resolution": {
+    "answer": "Parametric shaft bore set before printing, with the TPU compression ring sized per diameter; this release verifies \u00d820 mm (Wave 150i) only.",
+    "source": {
+     "kind": "user",
+     "reference": "INTENT gate answer: \"1. we also need to consider the TPU compression ring sizes\"",
+     "origin": "user (project owner)",
+     "date": "2026-11-23"
+    }
+   }
+  },
+  {
+   "id": "Q-023",
+   "question": "Which TPU brand and grade would be used (Shore 95A is set by the user)?",
+   "subjects": [
+    {
+     "product": true
+    }
+   ],
+   "owner": "user",
+   "material_to_choice": true,
+   "safety_relevant": false,
+   "status": "resolved",
+   "resolution": {
+    "answer": "Any TPU 95A; the design relies on no TPU property beyond Shore 95A, and the clamp and pull checks use the spool printed (material profile tpu_generic_fdm).",
+    "source": {
+     "kind": "user",
+     "reference": "answer 2026-11-24: \"Any TPU 95A\"",
+     "origin": "user (project owner)",
+     "date": "2026-11-24"
+    }
+   }
+  },
+  {
+   "id": "Q-024",
+   "question": "How hard can the Wave 150i pull on a snagged harness before it stalls or stops? Torque and overload behaviour are not published (stepper, belt and harmonic reducer, RA power-off brake per the manual and product page). It sets the hold-force criterion of REQ-007.",
+   "subjects": [
+    {
+     "product": true
+    }
+   ],
+   "owner": "lead",
+   "material_to_choice": true,
+   "safety_relevant": true,
+   "status": "resolved",
+   "resolution": {
+    "answer": "Not needed: the design is mount-independent and the release force caps the pull; no mount drive force is relied on.",
+    "decision": "DR-003"
+   }
+  },
+  {
+   "id": "Q-025",
+   "question": "Which release force class does the dovetail guide use (proposal one class above the shaft cradle, e.g. 45 N with a 30 N cradle), and what tolerance band is acceptable for each class?",
+   "subjects": [
+    {
+     "product": true
+    }
+   ],
+   "owner": "user",
+   "material_to_choice": true,
+   "safety_relevant": true,
+   "status": "resolved",
+   "resolution": {
+    "answer": "Superseded: the guide does not release (firm M5 dovetail clamp, DR-005); only the shaft cradle has classes, with bands set at L2 from pull tests.",
+    "decision": "DR-005"
+   }
+  },
+  {
+   "id": "Q-026",
+   "question": "How does the coupling keep its pull axis along gravity in every shaft pose: an added hinge so the cradle hangs plumb (a 2-axis gimbal with the swivel), or a tip-mode cone seat with wide magnet spacing? A sideways weight component otherwise releases a magnet pair at about 20 % of its pull-off force (source-release-magnets SAFE-04/05).",
+   "subjects": [
+    {
+     "product": true
+    }
+   ],
+   "owner": "user",
+   "material_to_choice": false,
+   "safety_relevant": true,
+   "status": "resolved",
+   "resolution": {
+    "answer": "Gimbal: a free rotating ring captured on the collar plus a print-in-place hinge across the shaft hangs the magnet coupling, so the magnets face the load in every pose (DR-005).",
+    "decision": "DR-005"
+   }
+  },
+  {
+   "id": "Q-027",
+   "question": "How does the rotating ring turn freely enough? A printed ASA plain bearing (mu about 0.5 to 0.78, transferred from moulded ABS data) at a 17 mm journal radius and a 55 mm hang holds the cradle about 9 to 14 deg off plumb, above the REQ-009 limit of 10 deg. Options: a sealed stainless thin-section ball bearing, a PTFE or POM bushing, or a longer hang.",
+   "subjects": [
+    {
+     "product": true
+    }
+   ],
+   "owner": "user",
+   "material_to_choice": true,
+   "safety_relevant": true,
+   "status": "resolved",
+   "resolution": {
+    "answer": "One sealed 6807-2RS ball bearing in the rotating ring, inner race on a solid collar journal; slotted clamp hub beyond a relief groove (DR-007).",
+    "decision": "DR-007"
+   }
+  },
+  {
+   "id": "Q-028",
+   "question": "How is each shaft diameter fitted inside the fixed collar outside: a collar bore generated from the shaft diameter with a constant 2 mm TPU ring (lead recommendation), or one collar bore per bearing class with TPU rings of varying thickness?",
+   "subjects": [
+    {
+     "product": true
+    }
+   ],
+   "owner": "user",
+   "material_to_choice": false,
+   "safety_relevant": false,
+   "status": "resolved",
+   "resolution": {
+    "answer": "Superseded by DR-012: the collar bore is fixed per size class (S 29 mm after DR-013) with a 2 mm TPU ring, and printed split sleeves adapt smaller shafts and threaded rods.",
+    "decision": "DR-012"
+   }
+  },
+  {
+   "id": "Q-029",
+   "question": "Which bearings carry classes M and L? Lead proposal from the rule bearing bore at least the largest shaft plus 15 mm: M (26 to 35 mm) on a 6810 (50 x 65 x 7), L (36 to 50 mm) on a 6813 (65 x 85 x 10); or L split into L1 on a 6811 (55 x 72 x 9) and L2 on a 6813.",
+   "subjects": [
+    {
+     "product": true
+    }
+   ],
+   "owner": "user",
+   "material_to_choice": true,
+   "safety_relevant": false,
+   "status": "resolved",
+   "resolution": {
+    "answer": "Class M (26 to 35 mm) on a 6810 in this release; class L (36 to 50 mm) on a 6813, deferred to a later release.",
+    "decision": "DR-015"
+   }
+  },
+  {
+   "id": "Q-030",
+   "question": "How are bundles under 12 mm held? The REL250S tie closes down to a 12 mm bundle (HellermannTyton TDS 111-00074), and REQ-003 asks for 10 mm. Options: a smaller releasable tie for thin harnesses, or a CAD loop check that the REL250S still cinches a 10 mm bundle in the V seat.",
+   "subjects": [
+    {
+     "product": true
+    }
+   ],
+   "owner": "user",
+   "material_to_choice": true,
+   "safety_relevant": false,
+   "status": "resolved",
+   "resolution": {
+    "answer": "The REL250S holds 10 to 35 mm bundles on the revised tie tab (28 mm wide tie bands, tapered sides, 4 mm deep V). The lead CAD tie check on the built v1 tab gives a 68 to 128 mm inner loop against about 157 mm (the tie's 50 mm bundle limit), a wrap of 85 to 199 deg, and 9 to 16 N per tie to hold 30 N at an assumed friction coefficient of 0.3 (.cad-work/lead/tie_check.py, .cad-work/lead/tie-check-13.txt); the REQ-003 pull test confirms it.",
+    "source": {
+     "kind": "user",
+     "reference": "answer 2026-11-24: \"check in cad please. if it's such a small cable it also would likely need less tension.\"",
+     "origin": "user (project owner)",
+     "date": "2026-11-24"
+    }
+   }
+  },
+  {
+   "id": "Q-031",
+   "question": "How is the installation sequence entered as assembly.yaml operations, given that the kit is built on the bench (magnets into the tab before it meets the hanger) and then fitted on the shaft, while the record orders operations from a single base part?",
+   "subjects": [
+    {
+     "product": true
+    }
+   ],
+   "owner": "lead",
+   "material_to_choice": false,
+   "safety_relevant": false,
+   "status": "resolved",
+   "resolution": {
+    "answer": "assembly.yaml operations record one sequence per class station from the mount face: shaft, sleeve, TPU ring, collar, heat-set insert, bearing onto the journal (IF-012/IF-014), ring over the bearing (IF-011/IF-013), C-ring, hanger, shoulder bolt, washer, locknut, pinch screw, hanger magnets (IF-010), counterweight, harness, tie tab onto the harness, ties, tab magnets, shim, then the tab offered to the hanger (adjust). Each step is physically possible in this order; the build guide recommends the heat-set and magnet steps on the bench before the first fitting. The pure order check passes all 47 operations; the access check runs at L3.",
+    "source": {
+     "kind": "estimate",
+     "reference": "lead installation plan in assembly.yaml operations",
+     "reason": "the record orders operations from a single base part, so the bench steps are recorded in place",
+     "date": "2026-11-24"
+    }
+   }
+  },
+  {
+   "id": "Q-032",
+   "question": "Which reamers finish the printed bores (DIN 859 adjustable hand reamers covering 29, 39, 52 and 65 mm, or fixed H9/H7 reamers), and does hand-reaming printed ASA hold H9 and H7 (DR-041)? No capability profile exists for them.",
+   "subjects": [
+    {
+     "PN": "GHA-0001"
+    },
+    {
+     "PN": "GHA-0002"
+    }
+   ],
+   "owner": "user",
+   "material_to_choice": false,
+   "safety_relevant": false,
+   "status": "resolved",
+   "resolution": {
+    "answer": "No reaming: the bearing seats and journals get crush ribs and the clamp stack is printed with clearance (DR-042).",
+    "source": {
+     "kind": "decision",
+     "reference": "DR-042 printable fits without reaming",
+     "decision": "DR-042"
+    }
+   }
+  },
+  {
+   "id": "Q-033",
+   "question": "The ream allowance leaves up to about 1.1 mm of diametral stock over the +/-0.5 mm print band, more than one hand-reamer pass should take in ASA. Stepped adjustable passes of at most 0.2 mm, a boring pass on a lathe first, or a tighter print limit from the optional hole coupon?",
+   "subjects": [
+    {
+     "PN": "GHA-0001"
+    },
+    {
+     "PN": "GHA-0002"
+    }
+   ],
+   "owner": "user",
+   "material_to_choice": false,
+   "safety_relevant": false,
+   "status": "resolved",
+   "resolution": {
+    "answer": "No reaming: the bearing seats and journals get crush ribs and the clamp stack is printed with clearance (DR-042).",
+    "source": {
+     "kind": "decision",
+     "reference": "DR-042 printable fits without reaming",
+     "decision": "DR-042"
+    }
+   }
+  },
+  {
+   "id": "Q-034",
+   "question": "Keep the bearing seats at their recorded 52 H7 and 65 H7 (0 to 43 um clearance on the h6 outer race), or loosen them to H9 (0 to 87 um, an easier push-in; the outer race carries a stationary load)?",
+   "subjects": [
+    {
+     "interface": "IF-011"
+    }
+   ],
+   "owner": "user",
+   "material_to_choice": false,
+   "safety_relevant": false,
+   "status": "resolved",
+   "resolution": {
+    "answer": "No reaming: the bearing seats and journals get crush ribs and the clamp stack is printed with clearance (DR-042).",
+    "source": {
+     "kind": "decision",
+     "reference": "DR-042 printable fits without reaming",
+     "decision": "DR-042"
+    }
+   }
+  }
+ ]
+}

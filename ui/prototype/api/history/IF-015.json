@@ -1,0 +1,180 @@
+{
+ "id": "IF-015",
+ "history": [
+  {
+   "version": "v5",
+   "change": "added",
+   "fields": [
+    {
+     "path": "description",
+     "from": null,
+     "to": "Class S: the ring's fork lugs and the hinge hanger keep clear over the hinge range -15 to +70 deg; the tongue runs between the lugs with about 0.4 mm side clearance and the rounded lug ends clear the hanger plate (part-gimbal finding: the L1 box lugs touched the plate between about +18 and +66 deg). This pair shares hinge J-002/J-004, so the requirement makes the sweep measure it."
+    },
+    {
+     "path": "from",
+     "from": null,
+     "to": "GHA-0002"
+    },
+    {
+     "path": "functional.critical.basis",
+     "from": null,
+     "to": "user_declared"
+    },
+    {
+     "path": "functional.critical.sources[0].decision",
+     "from": null,
+     "to": "DR-009"
+    },
+    {
+     "path": "functional.critical.sources[0].kind",
+     "from": null,
+     "to": "decision"
+    },
+    {
+     "path": "functional.critical.sources[0].reference",
+     "from": null,
+     "to": "DR-009 compact gimbal pendulum: hinge -15 to +70 deg"
+    },
+    {
+     "path": "functional.critical.status",
+     "from": null,
+     "to": "known"
+    },
+    {
+     "path": "functional.critical.value",
+     "from": null,
+     "to": true
+    },
+    {
+     "path": "functional.environment",
+     "from": null,
+     "to": "-10 to 40 deg C, dew and frost."
+    },
+    {
+     "path": "functional.functions[0].description",
+     "from": null,
+     "to": "Lets the hanger swing freely in the ring fork over the hinge range"
+    },
+    {
+     "path": "functional.functions[0].function",
+     "from": null,
+     "to": "rotating"
+    },
+    {
+     "path": "functional.functions[0].requirements[0]",
+     "from": null,
+     "to": "REQ-009"
+    },
+    {
+     "path": "functional.requirements[0]",
+     "from": null,
+     "to": "REQ-009"
+    },
+    {
+     "path": "id",
+     "from": null,
+     "to": "IF-015"
+    },
+    {
+     "path": "margin_mm",
+     "from": null,
+     "to": 0.05
+    },
+    {
+     "path": "min_clearance_mm",
+     "from": null,
+     "to": 0.3
+    },
+    {
+     "path": "pair[0]",
+     "from": null,
+     "to": "GHA-0002"
+    },
+    {
+     "path": "pair[1]",
+     "from": null,
+     "to": "@hanger-s"
+    },
+    {
+     "path": "to",
+     "from": null,
+     "to": "@hanger-s"
+    },
+    {
+     "path": "type",
+     "from": null,
+     "to": "clearance"
+    }
+   ]
+  },
+  {
+   "version": "v13",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "description",
+     "from": "Class S: the ring's fork lugs and the hinge hanger keep clear over the hinge range -15 to +70 deg; the tongue runs between the lugs with about 0.4 mm side clearance and the rounded lug ends clear the hanger plate (part-gimbal finding: the L1 box lugs touched the plate between about +18 and +66 deg). This pair shares hinge J-002/J-004, so the requirement makes the sweep measure it.",
+     "to": "Class S: the ring's fork lugs and the hinge hanger keep clear over the hinge range -15 to +70 deg; the tongue runs between the lugs with about 0.4 mm side clearance and the rounded lug ends clear the hanger plate (part-gimbal finding: the L1 box lugs touched the plate between about +18 and +66 deg). This pair shares hinge J-002/J-004, so the requirement makes the sweep measure it. At L3 the hanger tongue gained printed thrust bosses (0.35 mm proud, 9.70 mm across) that bear on the lugs (user choice 2026-11-25): the pair's closest faces are now the boss running faces, 0.05 mm per side nominal, so the pair minimum is 0.03 mm; the tongue body keeps at least 0.35 mm from each lug even with a boss on its lug, which the stack case carries."
+    },
+    {
+     "path": "margin_mm",
+     "from": 0.05,
+     "to": 0.01
+    },
+    {
+     "path": "min_clearance_mm",
+     "from": 0.3,
+     "to": 0.03
+    }
+   ]
+  },
+  {
+   "version": "v15",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "functional.variation.contributors[0]",
+     "from": null,
+     "to": "manufacture"
+    },
+    {
+     "path": "functional.variation.contributors[1]",
+     "from": null,
+     "to": "thermal"
+    },
+    {
+     "path": "functional.variation.method",
+     "from": null,
+     "to": "worst_case"
+    },
+    {
+     "path": "functional.variation.stack_case",
+     "from": null,
+     "to": "if-015-body-clearance"
+    }
+   ]
+  },
+  {
+   "version": "v34",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "description",
+     "from": "Class S: the ring's fork lugs and the hinge hanger keep clear over the hinge range -15 to +70 deg; the tongue runs between the lugs with about 0.4 mm side clearance and the rounded lug ends clear the hanger plate (part-gimbal finding: the L1 box lugs touched the plate between about +18 and +66 deg). This pair shares hinge J-002/J-004, so the requirement makes the sweep measure it. At L3 the hanger tongue gained printed thrust bosses (0.35 mm proud, 9.70 mm across) that bear on the lugs (user choice 2026-11-25): the pair's closest faces are now the boss running faces, 0.05 mm per side nominal, so the pair minimum is 0.03 mm; the tongue body keeps at least 0.35 mm from each lug even with a boss on its lug, which the stack case carries.",
+     "to": "Class S: the ring's fork lugs and the hinge hanger keep clear over the hinge range -15 to +70 deg; the tongue runs between the lugs with about 0.5 mm side clearance and the rounded lug ends clear the hanger plate (part-gimbal finding: the L1 box lugs touched the plate between about +18 and +66 deg). This pair shares hinge J-002/J-004, so the requirement makes the sweep measure it. At L3 the hanger tongue gained printed thrust bosses (0.35 mm proud, 9.70 mm across) that bear on the lugs (user choice 2026-11-25): the pair's closest faces are now the boss running faces, 0.15 mm per side nominal in the 10.0 H11 fork gap (widened from 9.8 after the first print of the hanger was tight in the fork, user 2026-11-29), so the pair minimum is 0.03 mm; the tongue body keeps at least 0.35 mm from each lug even with a boss on its lug, which the stack case carries."
+    }
+   ]
+  },
+  {
+   "version": "v36",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "description",
+     "from": "Class S: the ring's fork lugs and the hinge hanger keep clear over the hinge range -15 to +70 deg; the tongue runs between the lugs with about 0.5 mm side clearance and the rounded lug ends clear the hanger plate (part-gimbal finding: the L1 box lugs touched the plate between about +18 and +66 deg). This pair shares hinge J-002/J-004, so the requirement makes the sweep measure it. At L3 the hanger tongue gained printed thrust bosses (0.35 mm proud, 9.70 mm across) that bear on the lugs (user choice 2026-11-25): the pair's closest faces are now the boss running faces, 0.15 mm per side nominal in the 10.0 H11 fork gap (widened from 9.8 after the first print of the hanger was tight in the fork, user 2026-11-29), so the pair minimum is 0.03 mm; the tongue body keeps at least 0.35 mm from each lug even with a boss on its lug, which the stack case carries.",
+     "to": "Class S: the ring's fork lugs and the hinge hanger keep clear over the hinge range -15 to +70 deg; the tongue runs between the lugs with about 0.45 mm side clearance and the rounded lug ends clear the hanger plate (part-gimbal finding: the L1 box lugs touched the plate between about +18 and +66 deg). This pair shares hinge J-002/J-004, so the requirement makes the sweep measure it. At L3 the hanger tongue gained printed thrust bosses (0.35 mm proud, 9.60 mm across on the 8.9 mm tongue since 2026-11-29) that bear on the lugs (user choice 2026-11-25): the pair's closest faces are now the boss running faces, 0.10 mm per side nominal (0.05 mm before the user narrowed the hanger by 0.1 mm after a tight first print, 2026-11-29), so the pair minimum is 0.03 mm; the tongue body keeps at least 0.35 mm from each lug even with a boss on its lug, which the stack case carries."
+    }
+   ]
+  }
+ ]
+}

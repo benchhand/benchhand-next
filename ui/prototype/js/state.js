@@ -1,0 +1,25 @@
+// SPDX-FileCopyrightText: 2026 Sjors Robroek
+//
+// SPDX-License-Identifier: MPL-2.0
+
+// One selection for the whole page: the 3D view, the assembly tree, the record tables and the inspector
+// read and write the same {kind, id}. Also the version being viewed and the compare version.
+
+const subs = new Set();
+export const state = {
+  selection: null, // {kind: "part" | "interface" | "requirement" | "decision", id}
+  version: null, // the version the page shows, "v36"
+  compare: null, // the version compared against, or null
+  scenario: "recorded", // "recorded" | "mock-pass": which detail-gate packet the gate card shows
+};
+
+export function set(patch) {
+  Object.assign(state, patch);
+  for (const fn of subs) fn(state, patch);
+}
+export function subscribe(fn) {
+  subs.add(fn);
+  return () => subs.delete(fn);
+}
+export const select = (kind, id) => set({ selection: kind && id ? { kind, id } : null });
+export const isSelected = (kind, id) => state.selection?.kind === kind && state.selection?.id === id;

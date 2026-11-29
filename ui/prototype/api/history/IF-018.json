@@ -1,0 +1,264 @@
+{
+ "id": "IF-018",
+ "history": [
+  {
+   "version": "v12",
+   "change": "added",
+   "fields": [
+    {
+     "path": "description",
+     "from": null,
+     "to": "Both classes: the hinge hanger (GHA-0005, @hanger-s and @hanger-m) swings on the ground 5 mm shoulder of the ISO 7379 shoulder screw (GHA-0103, d1 5 f9) through its tongue bore, hinge J-002/J-004 over -15 to +70 deg. Running fit 5 H11/f9, clearance 0.010 to 0.115 mm (cad-fits fits.py, ISO 286-1). The locknut is snug only, so the hanger turns on the shoulder and is not clamped by the lugs."
+    },
+    {
+     "path": "from",
+     "from": null,
+     "to": "GHA-0103"
+    },
+    {
+     "path": "functional.critical.basis",
+     "from": null,
+     "to": "user_declared"
+    },
+    {
+     "path": "functional.critical.sources[0].decision",
+     "from": null,
+     "to": "DR-009"
+    },
+    {
+     "path": "functional.critical.sources[0].kind",
+     "from": null,
+     "to": "decision"
+    },
+    {
+     "path": "functional.critical.sources[0].reference",
+     "from": null,
+     "to": "DR-009 compact gimbal pendulum: hinge -15 to +70 deg"
+    },
+    {
+     "path": "functional.critical.status",
+     "from": null,
+     "to": "known"
+    },
+    {
+     "path": "functional.critical.value",
+     "from": null,
+     "to": true
+    },
+    {
+     "path": "functional.environment",
+     "from": null,
+     "to": "-10 to 40 deg C, dew and frost."
+    },
+    {
+     "path": "functional.functions[0].description",
+     "from": null,
+     "to": "Lets the hanger swing freely on the shoulder so the coupling hangs plumb"
+    },
+    {
+     "path": "functional.functions[0].function",
+     "from": null,
+     "to": "rotating"
+    },
+    {
+     "path": "functional.functions[0].requirements[0]",
+     "from": null,
+     "to": "REQ-009"
+    },
+    {
+     "path": "functional.requirements[0]",
+     "from": null,
+     "to": "REQ-005"
+    },
+    {
+     "path": "functional.requirements[1]",
+     "from": null,
+     "to": "REQ-009"
+    },
+    {
+     "path": "id",
+     "from": null,
+     "to": "IF-018"
+    },
+    {
+     "path": "limits.running_fit.engagement_length_mm",
+     "from": null,
+     "to": 9.0
+    },
+    {
+     "path": "limits.running_fit.fit",
+     "from": null,
+     "to": "5 H11/f9"
+    },
+    {
+     "path": "limits.running_fit.hole.PN",
+     "from": null,
+     "to": "GHA-0005"
+    },
+    {
+     "path": "limits.running_fit.hole.feature",
+     "from": null,
+     "to": "hinge_bore"
+    },
+    {
+     "path": "limits.running_fit.hole.occurrence",
+     "from": null,
+     "to": "@hanger-s"
+    },
+    {
+     "path": "limits.running_fit.note",
+     "from": null,
+     "to": "the bore is printed with its axis in the layer plane and a truncated 45 deg relief on its unloaded side; modelled at 5.07, inside H11; the shoulder f9 is the GHA-0103 supplier specification (J.W. Winco 7379 catalogue); the as-printed bore needs the XY hole deviation calibration before the fit is known"
+    },
+    {
+     "path": "limits.running_fit.shaft.PN",
+     "from": null,
+     "to": "GHA-0103"
+    },
+    {
+     "path": "limits.running_fit.shaft.feature",
+     "from": null,
+     "to": "shoulder"
+    },
+    {
+     "path": "limits.running_fit.shaft.occurrence",
+     "from": null,
+     "to": "@bolt-s"
+    },
+    {
+     "path": "to",
+     "from": null,
+     "to": "GHA-0005 hinge bore"
+    },
+    {
+     "path": "type",
+     "from": null,
+     "to": "motion"
+    }
+   ]
+  },
+  {
+   "version": "v13",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "description",
+     "from": "Both classes: the hinge hanger (GHA-0005, @hanger-s and @hanger-m) swings on the ground 5 mm shoulder of the ISO 7379 shoulder screw (GHA-0103, d1 5 f9) through its tongue bore, hinge J-002/J-004 over -15 to +70 deg. Running fit 5 H11/f9, clearance 0.010 to 0.115 mm (cad-fits fits.py, ISO 286-1). The locknut is snug only, so the hanger turns on the shoulder and is not clamped by the lugs.",
+     "to": "Both classes: the hinge hanger (GHA-0005, @hanger-s and @hanger-m) swings on the ground 5 mm shoulder of the ISO 7379 shoulder screw (GHA-0103, d1 5 f9) through its tongue bore, hinge J-002/J-004 over -15 to +70 deg. Running fit 5 H11/f9, clearance 0.010 to 0.115 mm (cad-fits fits.py, ISO 286-1). The locknut is snug only, so the hanger turns on the shoulder and is not clamped by the lugs. The tongue's printed thrust bosses (9.70 mm across) locate the hanger axially between the lugs."
+    },
+    {
+     "path": "limits.running_fit.engagement_length_mm",
+     "from": 9.0,
+     "to": 9.7
+    }
+   ]
+  },
+  {
+   "version": "v15",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "functional.variation.contributors[0]",
+     "from": null,
+     "to": "manufacture"
+    },
+    {
+     "path": "functional.variation.contributors[1]",
+     "from": null,
+     "to": "assembly"
+    },
+    {
+     "path": "functional.variation.contributors[2]",
+     "from": null,
+     "to": "thermal"
+    },
+    {
+     "path": "functional.variation.contributors[3]",
+     "from": null,
+     "to": "wear"
+    },
+    {
+     "path": "functional.variation.method",
+     "from": null,
+     "to": "worst_case"
+    },
+    {
+     "path": "functional.variation.stack_case",
+     "from": null,
+     "to": "if-018-hinge-fit"
+    }
+   ]
+  },
+  {
+   "version": "v19",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "description",
+     "from": "Both classes: the hinge hanger (GHA-0005, @hanger-s and @hanger-m) swings on the ground 5 mm shoulder of the ISO 7379 shoulder screw (GHA-0103, d1 5 f9) through its tongue bore, hinge J-002/J-004 over -15 to +70 deg. Running fit 5 H11/f9, clearance 0.010 to 0.115 mm (cad-fits fits.py, ISO 286-1). The locknut is snug only, so the hanger turns on the shoulder and is not clamped by the lugs. The tongue's printed thrust bosses (9.70 mm across) locate the hanger axially between the lugs.",
+     "to": "Class S (class M is IF-029): the hinge hanger (GHA-0005, @hanger-s) swings on the ground 5 mm shoulder of the ISO 7379 shoulder screw (GHA-0103, d1 5 f9) through the sintered bronze plain bush GHA-0118 (@bush-s) pressed into its tongue (IF-027), hinge J-002 over -20 to +90 deg. The bush is the one joint that turns; the tongue no longer rides on a printed bore (user decision 2026-11-27: at the -0.5 mm print the old d5.07 bore was smaller than the pin). Running fit of the bush ID on the shoulder, plain-language limits: bush ID 5.000 to 5.018 (ASSUMED 5 H8 as pressed in, no supplier data) on shoulder 4.960 to 4.990 (5 f9, J.W. Winco ISO 7379), clearance 0.010 to 0.058 mm. The locknut is snug only, so the hanger turns on the shoulder and is not clamped by the lugs. The tongue's printed thrust bosses (9.70 mm across) locate the hanger axially between the lugs."
+    },
+    {
+     "path": "limits.running_fit.engagement_length_mm",
+     "from": 9.7,
+     "to": 8.0
+    },
+    {
+     "path": "limits.running_fit.fit",
+     "from": "5 H11/f9",
+     "to": "bush ID 5.000 to 5.018 (assumed) on shoulder 4.960 to 4.990: clearance 0.010 to 0.058 mm"
+    },
+    {
+     "path": "limits.running_fit.hole.PN",
+     "from": "GHA-0005",
+     "to": "GHA-0118"
+    },
+    {
+     "path": "limits.running_fit.hole.feature",
+     "from": "hinge_bore",
+     "to": "bore"
+    },
+    {
+     "path": "limits.running_fit.hole.occurrence",
+     "from": "@hanger-s",
+     "to": "@bush-s"
+    },
+    {
+     "path": "limits.running_fit.limits_mm.decision",
+     "from": null,
+     "to": "DR-046"
+    },
+    {
+     "path": "limits.running_fit.limits_mm.hole[0]",
+     "from": null,
+     "to": 5.0
+    },
+    {
+     "path": "limits.running_fit.limits_mm.hole[1]",
+     "from": null,
+     "to": 5.018
+    },
+    {
+     "path": "limits.running_fit.limits_mm.shaft[0]",
+     "from": null,
+     "to": 4.96
+    },
+    {
+     "path": "limits.running_fit.limits_mm.shaft[1]",
+     "from": null,
+     "to": 4.99
+    },
+    {
+     "path": "limits.running_fit.note",
+     "from": "the bore is printed with its axis in the layer plane and a truncated 45 deg relief on its unloaded side; modelled at 5.07, inside H11; the shoulder f9 is the GHA-0103 supplier specification (J.W. Winco 7379 catalogue); the as-printed bore needs the XY hole deviation calibration before the fit is known",
+     "to": "the bush ID limits are an ASSUMPTION, not supplier data: typical sintered ISO 2795 bushes run tight on a 5 f class shaft, taken here as 5 H8 after pressing (5.000 to 5.018); the ID after pressing into the crush ribs (IF-027) is not known and may close by part of the rib interference, which the pressing sample must measure; confirm both at sourcing. The shoulder f9 is the GHA-0103 supplier specification (J.W. Winco 7379 catalogue). The bush and its assumed ID are DR-046."
+    },
+    {
+     "path": "to",
+     "from": "GHA-0005 hinge bore",
+     "to": "GHA-0118 bore"
+    }
+   ]
+  }
+ ]
+}

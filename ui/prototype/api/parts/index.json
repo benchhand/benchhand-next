@@ -1,0 +1,114 @@
+{
+ "parts": [
+  {
+   "PN": "GHA-0001",
+   "title": "Shaft collar, class S (6808)",
+   "make_buy": "make"
+  },
+  {
+   "PN": "GHA-0002",
+   "title": "Rotating ring with hinge fork, class S",
+   "make_buy": "make"
+  },
+  {
+   "PN": "GHA-0003",
+   "title": "Snap ring (C-ring), class S",
+   "make_buy": "make"
+  },
+  {
+   "PN": "GHA-0005",
+   "title": "Hinge hanger, upper coupling",
+   "make_buy": "make"
+  },
+  {
+   "PN": "GHA-0006",
+   "title": "Drop tie tab, lower coupling",
+   "make_buy": "make"
+  },
+  {
+   "PN": "GHA-0011",
+   "title": "Coupling shim, tesa 50600 PET tape, 5 layers 50 x 13 mm",
+   "make_buy": "buy"
+  },
+  {
+   "PN": "GHA-0101",
+   "title": "Ball bearing 6808DD (NSK)",
+   "make_buy": "buy"
+  },
+  {
+   "PN": "GHA-0102",
+   "title": "Disc magnet 10 x 5 N35 (generic)",
+   "make_buy": "buy"
+  },
+  {
+   "PN": "GHA-0103",
+   "title": "Shoulder screw ISO 7379 d1 5 l1 20 M4, stainless",
+   "make_buy": "buy"
+  },
+  {
+   "PN": "GHA-0104",
+   "title": "Prevailing-torque hex nut ISO 10511 M4 A2",
+   "make_buy": "buy"
+  },
+  {
+   "PN": "GHA-0105",
+   "title": "Washer M4",
+   "make_buy": "buy"
+  },
+  {
+   "PN": "GHA-0107",
+   "title": "Heat-set insert M4, brass, OD 6.0 x 8.0 (generic)",
+   "make_buy": "buy"
+  },
+  {
+   "PN": "GHA-0112",
+   "title": "Knurled thumb screw DIN 653 M4 x 20, brass, flat end",
+   "make_buy": "buy"
+  },
+  {
+   "PN": "GHA-0113",
+   "title": "Releasable cable tie 7.6 mm wide, envelope (product not selected)",
+   "make_buy": "buy"
+  },
+  {
+   "PN": "GHA-0114",
+   "title": "Threaded bearing retaining ring, class S",
+   "make_buy": "make"
+  },
+  {
+   "PN": "GHA-0116",
+   "title": "Retaining ring spanner, class S",
+   "make_buy": "make"
+  },
+  {
+   "PN": "GHA-0118",
+   "title": "Plain bush 5 x 8 x 8, sintered bronze, oil-impregnated (ISO 2795 style)",
+   "make_buy": "buy"
+  },
+  {
+   "PN": "GHA-0120",
+   "title": "Bearing push tube, class S",
+   "make_buy": "make"
+  },
+  {
+   "PN": "GHA-0901",
+   "title": "REF counterweight shaft 20 mm",
+   "make_buy": "buy"
+  },
+  {
+   "PN": "GHA-0902",
+   "title": "REF mount body face envelope, class S station",
+   "make_buy": "buy"
+  },
+  {
+   "PN": "GHA-0903",
+   "title": "REF counterweight envelope",
+   "make_buy": "buy"
+  },
+  {
+   "PN": "GHA-0905",
+   "title": "REF harness bundle at the tie tab",
+   "make_buy": "buy"
+  }
+ ]
+}

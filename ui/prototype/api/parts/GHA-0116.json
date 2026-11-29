@@ -1,0 +1,719 @@
+{
+ "part": {
+  "PN": "GHA-0116",
+  "rev": "X1",
+  "title": "Retaining ring spanner, class S",
+  "material": "ASA (generic, unfilled)",
+  "process": "fdm",
+  "finish": "as printed",
+  "mass_target": null,
+  "make_buy": "make",
+  "decisions": [
+   "DR-042",
+   "DR-047"
+  ],
+  "intent": {
+   "functions": [
+    {
+     "function": "other",
+     "description": "Printed face spanner of the class S kit; its four lugs drop into the rim notches of the retaining ring GHA-0114 to tighten it hand tight on the outer race and to turn it out after its pawl is lifted (s-retainer, s-retainer-lock); its head passes over the collar end and the C-ring, so it also works with the anchor on the shaft",
+     "requirements": [
+      "REQ-004",
+      "REQ-009"
+     ]
+    }
+   ],
+   "material_profile": "asa_generic_fdm",
+   "color": "#2F6FB0",
+   "service": {
+    "requirements": [
+     "REQ-004"
+    ],
+    "environment": "bench and field use, -10 to 40 deg C"
+   },
+   "critical_surfaces": [
+    {
+     "id": "drive_lug_0",
+     "feature": "lug0_ccw",
+     "role": "fastener",
+     "requirements": [
+      "REQ-004"
+     ],
+     "dimension_state": "as_manufactured",
+     "inspection": "lug_check",
+     "criteria": [
+      {
+       "id": "lug_width_0",
+       "property": "thickness",
+       "operator": "between",
+       "value": [
+        1.9,
+        2.9
+       ],
+       "units": "mm",
+       "state": "as_manufactured",
+       "source": {
+        "kind": "calculation",
+        "reference": "GHA-0114 spanner slots 3.6 +/-0.5 (detail-ring-thread)",
+        "reason": "Lug 2.4 with the +/-0.5 mm print band (DR-042) still enters the narrowest 3.1 mm slot with 0.2 mm to spare"
+       }
+      }
+     ]
+    },
+    {
+     "id": "drive_lug_1",
+     "feature": "lug1_ccw",
+     "role": "fastener",
+     "requirements": [
+      "REQ-004"
+     ],
+     "dimension_state": "as_manufactured",
+     "inspection": "lug_check",
+     "criteria": [
+      {
+       "id": "lug_width_1",
+       "property": "thickness",
+       "operator": "between",
+       "value": [
+        1.9,
+        2.9
+       ],
+       "units": "mm",
+       "state": "as_manufactured",
+       "source": {
+        "kind": "calculation",
+        "reference": "GHA-0114 spanner slots 3.6 +/-0.5 (detail-ring-thread)",
+        "reason": "Lug 2.4 with the +/-0.5 mm print band (DR-042) still enters the narrowest 3.1 mm slot with 0.2 mm to spare"
+       }
+      }
+     ]
+    },
+    {
+     "id": "drive_lug_2",
+     "feature": "lug2_ccw",
+     "role": "fastener",
+     "requirements": [
+      "REQ-004"
+     ],
+     "dimension_state": "as_manufactured",
+     "inspection": "lug_check",
+     "criteria": [
+      {
+       "id": "lug_width_2",
+       "property": "thickness",
+       "operator": "between",
+       "value": [
+        1.9,
+        2.9
+       ],
+       "units": "mm",
+       "state": "as_manufactured",
+       "source": {
+        "kind": "calculation",
+        "reference": "GHA-0114 spanner slots 3.6 +/-0.5 (detail-ring-thread)",
+        "reason": "Lug 2.4 with the +/-0.5 mm print band (DR-042) still enters the narrowest 3.1 mm slot with 0.2 mm to spare"
+       }
+      }
+     ]
+    },
+    {
+     "id": "drive_lug_3",
+     "feature": "lug3_ccw",
+     "role": "fastener",
+     "requirements": [
+      "REQ-004"
+     ],
+     "dimension_state": "as_manufactured",
+     "inspection": "lug_check",
+     "criteria": [
+      {
+       "id": "lug_width_3",
+       "property": "thickness",
+       "operator": "between",
+       "value": [
+        1.9,
+        2.9
+       ],
+       "units": "mm",
+       "state": "as_manufactured",
+       "source": {
+        "kind": "calculation",
+        "reference": "GHA-0114 spanner slots 3.6 +/-0.5 (detail-ring-thread)",
+        "reason": "Lug 2.4 with the +/-0.5 mm print band (DR-042) still enters the narrowest 3.1 mm slot with 0.2 mm to spare"
+       }
+      }
+     ]
+    },
+    {
+     "id": "head_bore",
+     "feature": "head_bore",
+     "role": "bore",
+     "requirements": [
+      "REQ-004"
+     ],
+     "dimension_state": "as_manufactured",
+     "inspection": "lug_check",
+     "criteria": [
+      {
+       "id": "head_bore_diameter",
+       "property": "diameter",
+       "operator": "between",
+       "value": [
+        43.5,
+        44.5
+       ],
+       "units": "mm",
+       "state": "as_manufactured",
+       "source": {
+        "kind": "calculation",
+        "reference": "GHA-0001 collar end 39.4, GHA-0003 C-ring 41.6 OD (detail-ring-thread)",
+        "reason": "The 44.0 bore passes the C-ring with 1.2 mm a side at nominal and 0.95 at a -0.5 print, so the spanner fits with the anchor on the shaft"
+       }
+      }
+     ]
+    }
+   ],
+   "route": [
+    {
+     "id": "print",
+     "kind": "fdm",
+     "title": "FDM print",
+     "capability": "bambu_h2d_owner",
+     "provider": "local",
+     "orientation": {
+      "status": "approved",
+      "rotation": {
+       "axis": [
+        1,
+        0,
+        0
+       ],
+       "angle_deg": -90
+      },
+      "note": "Proposed by detail-ring-thread and approved by the user at the provisional DETAIL gate (DR-048). Flat on its top face: the head and the handle print as a 4 mm plate and the four lugs stand up on it; nothing needs support.",
+      "decision": "DR-048"
+     },
+     "supports": {
+      "strategy": "none"
+     },
+     "post_processing": [
+      "trim any elephant-foot lip at the bed face edges and deburr the lugs"
+     ],
+     "inspection": [
+      {
+       "id": "lug_check",
+       "method": "Measure each lug across its width and the head bore at two clockings; then set the spanner on a GHA-0114 print, all four lugs drop into the slots without force",
+       "instrument": "calipers",
+       "state": "as_manufactured"
+      }
+     ]
+    }
+   ]
+  },
+  "model_frame": "part_local",
+  "drawing": {
+   "type": "detail",
+   "tolerance_policy": "general_m",
+   "datum_features": {
+    "A": {
+     "feature": "spanner_bottom",
+     "role": "plane"
+    },
+    "B": {
+     "feature": "head_bore",
+     "role": "axis"
+    }
+   },
+   "coordinate_frame": {
+    "origin": {
+     "intersection": [
+      "A",
+      "B"
+     ]
+    },
+    "y": {
+     "normal_to": "A",
+     "toward": "spanner_top"
+    },
+    "x": {
+     "toward": "handle_end_outer"
+    }
+   },
+   "views": [
+    {
+     "id": "principal",
+     "kind": "orthographic",
+     "normal_to": "A"
+    },
+    {
+     "id": "front",
+     "kind": "orthographic",
+     "perpendicular_to": "B"
+    }
+   ],
+   "features": {
+    "finger_side": {
+     "profile": "controlled_model",
+     "profile_tolerance_mm": 0.5
+    },
+    "handle_end_outer": {
+     "size": "general"
+    },
+    "handle_root_ccw": {
+     "size": "general"
+    },
+    "handle_root_cw": {
+     "size": "general"
+    },
+    "handle_side_ccw": {
+     "size": "general"
+    },
+    "handle_side_cw": {
+     "size": "general"
+    },
+    "head_bore": {
+     "size": "general"
+    },
+    "head_chamfer": {
+     "size": "general",
+     "presentation": "general_note"
+    },
+    "head_od": {
+     "size": "general"
+    },
+    "lug0_ccw": {
+     "size": "general"
+    },
+    "lug0_cw": {
+     "size": "general"
+    },
+    "lug0_inner": {
+     "size": "general"
+    },
+    "lug0_outer": {
+     "size": "general"
+    },
+    "lug1_ccw": {
+     "size": "general"
+    },
+    "lug1_cw": {
+     "size": "general"
+    },
+    "lug1_inner": {
+     "size": "general"
+    },
+    "lug1_outer": {
+     "size": "general"
+    },
+    "lug2_ccw": {
+     "size": "general"
+    },
+    "lug2_cw": {
+     "size": "general"
+    },
+    "lug2_inner": {
+     "size": "general"
+    },
+    "lug2_outer": {
+     "size": "general"
+    },
+    "lug3_ccw": {
+     "size": "general"
+    },
+    "lug3_cw": {
+     "size": "general"
+    },
+    "lug3_inner": {
+     "size": "general"
+    },
+    "lug3_outer": {
+     "size": "general"
+    },
+    "lug_tip": {
+     "size": "general"
+    },
+    "spanner_bottom": {
+     "size": "general"
+    },
+    "spanner_top": {
+     "size": "general"
+    }
+   },
+   "dimensions": [
+    {
+     "id": "wall_1_thickness",
+     "operation": "thickness",
+     "features": [
+      "spanner_bottom",
+      "spanner_top"
+     ],
+     "tolerance": {
+      "deviation_mm": [
+       -0.2,
+       0.2
+      ]
+     }
+    },
+    {
+     "id": "lug0_width",
+     "operation": "plane_separation",
+     "features": [
+      "lug0_cw",
+      "lug0_ccw"
+     ],
+     "tolerance": {
+      "deviation_mm": [
+       -0.5,
+       0.5
+      ]
+     }
+    },
+    {
+     "id": "lug1_width",
+     "operation": "plane_separation",
+     "features": [
+      "lug1_cw",
+      "lug1_ccw"
+     ],
+     "tolerance": {
+      "deviation_mm": [
+       -0.5,
+       0.5
+      ]
+     }
+    },
+    {
+     "id": "lug2_width",
+     "operation": "plane_separation",
+     "features": [
+      "lug2_ccw",
+      "lug2_cw"
+     ],
+     "tolerance": {
+      "deviation_mm": [
+       -0.5,
+       0.5
+      ]
+     }
+    },
+    {
+     "id": "lug3_width",
+     "operation": "plane_separation",
+     "features": [
+      "lug3_ccw",
+      "lug3_cw"
+     ],
+     "tolerance": {
+      "deviation_mm": [
+       -0.5,
+       0.5
+      ]
+     }
+    },
+    {
+     "id": "handle_width",
+     "operation": "plane_separation",
+     "features": [
+      "handle_side_cw",
+      "handle_side_ccw"
+     ],
+     "tolerance": {
+      "deviation_mm": [
+       -0.5,
+       0.5
+      ]
+     }
+    },
+    {
+     "id": "head_chamfer_size",
+     "operation": "chamfer",
+     "features": [
+      "head_chamfer"
+     ],
+     "tolerance": {
+      "deviation_mm": [
+       -0.2,
+       0.2
+      ]
+     }
+    }
+   ],
+   "edges": {
+    "external": [
+     -0.2,
+     0.1
+    ],
+    "internal": [
+     -0.1,
+     0.2
+    ]
+   },
+   "surface_texture": {
+    "open": "No surface texture requirement is stated (product use_case accuracy.surface_finish is not applicable) and no as-printed roughness of ASA on the owner's H2D is measured; set it from a print trial."
+   },
+   "notes": [
+    {
+     "kind": "finish",
+     "text": "As printed, no coating; trim any elephant-foot lip at the top face edge and any strings between the lugs."
+    },
+    {
+     "kind": "process",
+     "text": "FDM on the owner's Bambu Lab H2D (capability bambu_h2d_owner), top face on the bed with the lugs up (orientation proposed for the DETAIL gate), no supports."
+    },
+    {
+     "kind": "material",
+     "text": "ASA, generic unfilled (material profile asa_generic_fdm); brand and grade not selected (Q-018)."
+    },
+    {
+     "kind": "general",
+     "text": "Face spanner for GHA-0114 (four lugs into its rim notches); the part.yaml critical-surface criteria govern (lug width 1.9 to 2.9, head bore 43.5 to 44.5); every size applies as printed."
+    }
+   ],
+   "manufacturing": {
+    "build_direction": {
+     "normal_to": "A"
+    },
+    "interface_condition": "as_printed",
+    "post_processing": [
+     "trim any elephant-foot lip at the top face edge"
+    ],
+    "inspection_stage": "after printing, before use"
+   },
+   "sheet": {
+    "sizes": [
+     "A3",
+     "A2"
+    ],
+    "orientation": "landscape",
+    "scale": "1:1",
+    "multi_sheet": true
+   }
+  }
+ },
+ "bom": {
+  "level": "1",
+  "PN": "GHA-0116",
+  "rev": "X1",
+  "qty": "1",
+  "title": "Retaining ring spanner, class S",
+  "material": "ASA (generic, unfilled)",
+  "process": "fdm",
+  "make_buy": "make",
+  "supplier": "",
+  "mass": "",
+  "unit": "pcs",
+  "designation": "",
+  "manufacturer": "",
+  "manufacturer_part_number": "",
+  "supplier_part_number": "",
+  "specification_ref": "",
+  "specification_rev": ""
+ },
+ "params": {
+  "chamfer": 0.4,
+  "collar_r": 19.7,
+  "cring_r": 20.8,
+  "finger_w": 4.0,
+  "handle_deg": 180.0,
+  "handle_fillet": 3.0,
+  "handle_r0": 23.0,
+  "handle_r1": 86.0,
+  "handle_w": 12.0,
+  "lug_deg0": 0.0,
+  "lug_embed": 0.2,
+  "lug_h": 1.2,
+  "lug_n": 4,
+  "lug_r0": 28.5,
+  "lug_r1": 29.7,
+  "lug_w": 2.4,
+  "notch_r0": 28.0,
+  "pawl_r0": 27.1,
+  "print_tol": 0.5,
+  "r_in": 22.0,
+  "r_out": 26.9,
+  "retainer_top": 48.3,
+  "ring_end": 46.7,
+  "slot_w": 3.6,
+  "t": 4.0,
+  "x_off": 0.0,
+  "y0": 48.4
+ },
+ "interfaces": [],
+ "decisions": [
+  "DR-042",
+  "DR-047",
+  "DR-048",
+  "DR-053",
+  "DR-055",
+  "DR-057"
+ ],
+ "history": [
+  {
+   "version": "v19",
+   "change": "added",
+   "params": [
+    {
+     "name": "chamfer",
+     "from": null,
+     "to": 0.4
+    },
+    {
+     "name": "collar_r",
+     "from": null,
+     "to": 19.7
+    },
+    {
+     "name": "cring_r",
+     "from": null,
+     "to": 20.8
+    },
+    {
+     "name": "finger_w",
+     "from": null,
+     "to": 4.0
+    },
+    {
+     "name": "handle_deg",
+     "from": null,
+     "to": 180.0
+    },
+    {
+     "name": "handle_r0",
+     "from": null,
+     "to": 24.0
+    },
+    {
+     "name": "handle_r1",
+     "from": null,
+     "to": 86.0
+    },
+    {
+     "name": "handle_w",
+     "from": null,
+     "to": 12.0
+    },
+    {
+     "name": "lug_deg0",
+     "from": null,
+     "to": 0.0
+    },
+    {
+     "name": "lug_embed",
+     "from": null,
+     "to": 0.2
+    },
+    {
+     "name": "lug_h",
+     "from": null,
+     "to": 1.2
+    },
+    {
+     "name": "lug_n",
+     "from": null,
+     "to": 4
+    },
+    {
+     "name": "lug_r0",
+     "from": null,
+     "to": 28.5
+    },
+    {
+     "name": "lug_r1",
+     "from": null,
+     "to": 29.7
+    },
+    {
+     "name": "lug_w",
+     "from": null,
+     "to": 2.4
+    },
+    {
+     "name": "notch_r0",
+     "from": null,
+     "to": 28.0
+    },
+    {
+     "name": "pawl_r0",
+     "from": null,
+     "to": 27.1
+    },
+    {
+     "name": "print_tol",
+     "from": null,
+     "to": 0.5
+    },
+    {
+     "name": "r_in",
+     "from": null,
+     "to": 22.0
+    },
+    {
+     "name": "r_out",
+     "from": null,
+     "to": 26.9
+    },
+    {
+     "name": "retainer_top",
+     "from": null,
+     "to": 48.3
+    },
+    {
+     "name": "ring_end",
+     "from": null,
+     "to": 46.7
+    },
+    {
+     "name": "slot_w",
+     "from": null,
+     "to": 3.6
+    },
+    {
+     "name": "t",
+     "from": null,
+     "to": 4.0
+    },
+    {
+     "name": "x_off",
+     "from": null,
+     "to": 0.0
+    },
+    {
+     "name": "y0",
+     "from": null,
+     "to": 48.4
+    }
+   ]
+  },
+  {
+   "version": "v20",
+   "change": "changed",
+   "params": []
+  },
+  {
+   "version": "v21",
+   "change": "changed",
+   "params": []
+  },
+  {
+   "version": "v24",
+   "change": "changed",
+   "params": []
+  },
+  {
+   "version": "v33",
+   "change": "changed",
+   "params": [
+    {
+     "name": "handle_fillet",
+     "from": null,
+     "to": 3.0
+    },
+    {
+     "name": "handle_r0",
+     "from": 24.0,
+     "to": 23.0
+    }
+   ]
+  }
+ ]
+}

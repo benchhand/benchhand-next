@@ -1,0 +1,366 @@
+{
+ "part": {
+  "PN": "GHA-0101",
+  "rev": "X1",
+  "title": "Ball bearing 6808DD (NSK)",
+  "material": "bearing steel, 2RS seals",
+  "process": "purchased",
+  "finish": "as supplied",
+  "mass_target": null,
+  "make_buy": "buy",
+  "decisions": [
+   "DR-005",
+   "DR-006",
+   "DR-007"
+  ],
+  "procurement": {
+   "mode": "catalog",
+   "manufacturer": "NSK",
+   "manufacturer_part_number": "6808DD",
+   "designation": "6808DD deep-groove ball bearing 40 x 52 x 7, rubber contact seals both sides",
+   "specification": {
+    "reference": "NSK product page 6808DD single-row deep-groove ball bearing (dimensions, Cr 7000 N, C0r 5550 N, grease limiting speed 6700 min-1)",
+    "revision": "no revision printed; HTML page as served 2026-11-27 (the NSK PDF needs a member login)",
+    "artifact": "parts/GHA-0101/sources/nsk-6808dd-product-page-2026-11-27.html",
+    "url": "https://www.nsk.com/engineering/products/bearings/ball-bearings/deep-groove-ball-bearings/single-row-deep-groove-ball-bearings/6808dd-dgbb-sr.html",
+    "sha256": "b06f8d0897783ee90e1a8521616479d28ee0bfaab798d21de17533ceb88ad86f"
+   },
+   "open": {
+    "supplier_part_number": "no European distributor order code verified (source-bearings); NSK 6808VV (non-contact seals) is the low-drag fallback (ASM-005)"
+   }
+  },
+  "intent": {
+   "functions": [
+    {
+     "function": "rotating",
+     "description": "Carries the rotating ring on the collar journal",
+     "requirements": [
+      "REQ-009"
+     ]
+    }
+   ],
+   "material_profile": {
+    "status": "not_applicable",
+    "reason": "purchased item"
+   },
+   "service": {
+    "requirements": [
+     "REQ-005",
+     "REQ-009"
+    ],
+    "environment": "-10 to 40 deg C, dew and frost at night"
+   },
+   "critical_surfaces": {
+    "status": "not_applicable",
+    "reason": "purchased catalogue item"
+   },
+   "route": [
+    {
+     "id": "purchase",
+     "kind": "purchased",
+     "title": "Purchase",
+     "purchase": {
+      "identity": {
+       "status": "known",
+       "value": "NSK 6808DD",
+       "sources": [
+        {
+         "kind": "supplier",
+         "reference": "NSK 6808DD specification table",
+         "url": "https://www.nsk.com/engineering/products/bearings/ball-bearings/deep-groove-ball-bearings/single-row-deep-groove-ball-bearings/6808dd-dgbb-sr.html",
+         "accessed": "2026-11-24"
+        }
+       ],
+       "basis": "supplier_typical"
+      },
+      "specification": {
+       "status": "known",
+       "value": "40 x 52 x 7 mm, r min 0.3 mm, pressed steel cage, rubber contact seal both sides; ISO Normal tolerances, bore 0/-12 um and OD 0/-13 um; abutment da max 42.0 mm, Da max 50.0 mm",
+       "sources": [
+        {
+         "kind": "supplier",
+         "reference": "NSK 6808DD specification table",
+         "url": "https://www.nsk.com/engineering/products/bearings/ball-bearings/deep-groove-ball-bearings/single-row-deep-groove-ball-bearings/6808dd-dgbb-sr.html",
+         "accessed": "2026-11-24"
+        },
+        {
+         "kind": "standard",
+         "reference": "JTEKT bearing knowledge Table 7-3 (JIS B 1514-1 class 0 = ISO Normal tolerances)",
+         "url": "https://www.jtekt.co.jp/products/bearing/en/support/bearing-knowledge/7-1000.html",
+         "accessed": "2026-11-24"
+        }
+       ],
+       "basis": "supplier_typical"
+      },
+      "ratings": {
+       "status": "known",
+       "value": "Cr 7000 N, C0r 5550 N, limiting speed 6700 min-1; grease and its temperature range not published (ASM-005)",
+       "sources": [
+        {
+         "kind": "supplier",
+         "reference": "NSK 6808DD specification table",
+         "url": "https://www.nsk.com/engineering/products/bearings/ball-bearings/deep-groove-ball-bearings/single-row-deep-groove-ball-bearings/6808dd-dgbb-sr.html",
+         "accessed": "2026-11-24"
+        }
+       ],
+       "basis": "supplier_typical"
+      },
+      "availability": {
+       "status": "known",
+       "value": "Simply Bearings (UK, ships to the EU in 1 to 14 working days, IOSS VAT up to EUR 150): NSK 6808DD 40x52x7 rubber sealed listed as available on 2026-11-24; equivalents SKF 61808-2RS1 and FAG 61808-2RSR listed at the same shop",
+       "sources": [
+        {
+         "kind": "supplier",
+         "reference": "Simply Bearings listing: NSK 6808DD 40x52x7 rubber sealed",
+         "url": "https://simplybearings.co.uk/search/suggest.json?q=6808DD&resources[type]=product&resources[limit]=10",
+         "accessed": "2026-11-24"
+        },
+        {
+         "kind": "supplier",
+         "reference": "Simply Bearings delivery policy (Europe 1 to 14 working days)",
+         "url": "https://simplybearings.co.uk/pages/delivery-policy",
+         "accessed": "2026-11-24"
+        }
+       ],
+       "basis": "supplier_typical"
+      }
+     }
+    }
+   ]
+  }
+ },
+ "bom": {
+  "level": "1",
+  "PN": "GHA-0101",
+  "rev": "X1",
+  "qty": "1",
+  "title": "Ball bearing 6808DD (NSK)",
+  "material": "bearing steel, 2RS seals",
+  "process": "purchased",
+  "make_buy": "buy",
+  "supplier": "",
+  "mass": "",
+  "unit": "pcs",
+  "designation": "6808DD deep-groove ball bearing 40 x 52 x 7, rubber contact seals both sides",
+  "manufacturer": "NSK",
+  "manufacturer_part_number": "6808DD",
+  "supplier_part_number": "",
+  "specification_ref": "NSK product page 6808DD single-row deep-groove ball bearing (dimensions, Cr 7000 N, C0r 5550 N, grease limiting speed 6700 min-1)",
+  "specification_rev": "no revision printed; HTML page as served 2026-11-27 (the NSK PDF needs a member login)"
+ },
+ "params": {
+  "B": 7.0,
+  "D": 52.0,
+  "d": 40.0,
+  "y0": 34.5
+ },
+ "interfaces": [
+  {
+   "id": "IF-011",
+   "from": "GHA-0101",
+   "to": "GHA-0002",
+   "type": "mounting",
+   "description": "Class S: the NSK 6808DD outer race sits in the rotating ring between the ring's lip (mount side) and the threaded retaining ring GHA-0114, screwed hand tight against the outer race face at the ring's counterweight end and locked by its pawl (IF-030, detail-ring-thread, user decision 2026-11-27; it replaces the snap-in plate GHA-0007 of DR-025). A load on the ring toward the counterweight runs lip, outer race, balls, inner race and C-ring; a load toward the mount runs from the ring through its thread and GHA-0114 into the outer race. The outer race has 0 to 0.08 mm of axial play (one lock click of P3/36); GHA-0114 seats on the race, never on the ring end (flange gap 0.18 to 0.5 mm, stack case if-011-race-axial).",
+   "limits": {
+    "press_fit": {
+     "fit": "crush-rib interference, rib tips 51.487 +/-0.5 on the 6808DD outer race 52 0/-0.013: 0 to 1.013 mm on the diameter",
+     "pair": [
+      "GHA-0002",
+      "GHA-0101"
+     ],
+     "engagement_length_mm": 7.0,
+     "limits_mm": {
+      "hole": [
+       50.987,
+       51.987
+      ],
+      "shaft": [
+       51.987,
+       52.0
+      ],
+      "decision": "DR-042"
+     },
+     "note": "DR-042, no ISO class on a printed bore: 10 tapered axial crush ribs, 1.0 mm at the base and 0.2 mm at the tip, in a 53.2 relief bore (GHA-0002 crush_rib_tip and bearing_seat; critical surfaces seat_ribs and seat_bore). The rib-tip circle 50.987 to 51.987 grips the race from 0.000 at the +0.5 print to 1.013 mm at the -0.5 print; the relief bore and the 52.6 thread crest (thread_minor) clear the race at a -0.5 print. Axial location by the lip and the threaded retaining ring GHA-0114 (IF-030).",
+     "axial_retainer": {
+      "type": "nut",
+      "parts": [
+       "GHA-0114"
+      ]
+     }
+    }
+   },
+   "functional": {
+    "critical": {
+     "status": "known",
+     "value": true,
+     "sources": [
+      {
+       "kind": "decision",
+       "reference": "DR-007 ring bearing; DR-013 class bearing",
+       "decision": "DR-007"
+      }
+     ],
+     "basis": "user_declared"
+    },
+    "functions": [
+     {
+      "function": "rotating",
+      "description": "Carries the rotating ring on the bearing",
+      "requirements": [
+       "REQ-009"
+      ]
+     }
+    ],
+    "requirements": [
+     "REQ-005",
+     "REQ-009"
+    ],
+    "environment": "-10 to 40 deg C, dew and frost.",
+    "variation": {
+     "stack_case": "if-011-race-axial",
+     "contributors": [
+      "manufacture",
+      "assembly",
+      "thermal",
+      "deformation"
+     ],
+     "method": "worst_case"
+    }
+   }
+  },
+  {
+   "id": "IF-012",
+   "from": "GHA-0101",
+   "to": "GHA-0001",
+   "type": "mounting",
+   "description": "Class S: the NSK 6808DD inner race is pressed onto twelve printed crush ribs on the collar journal (DR-042) between the flange and the C-ring (GHA-0003) in a 1.8 mm groove, with 0 to 0.45 mm axial play (DR-038; 0.10 to 0.42 mm by stack case if-012-axial-play; the C-ring locates, it does not clamp). The collar does not turn on the shaft, so the load rotates relative to the inner race; creep is resisted by the crushed rib tips. The shaft does not touch the collar under the journal (IF-001), so the thumbscrew load never reaches the race. A wave washer or shim to preload the race is the L3 option if the creep or play check fails.",
+   "limits": {
+    "press_fit": {
+     "fit": "crush-rib interference, twelve rib tips 40.5 +/-0.5 on the 6808DD bore 40 0/-0.012: 0 to 1.012 mm on the diameter",
+     "pair": [
+      "GHA-0101",
+      "GHA-0001"
+     ],
+     "engagement_length_mm": 7.0,
+     "limits_mm": {
+      "hole": [
+       39.988,
+       40.0
+      ],
+      "shaft": [
+       40.0,
+       41.0
+      ],
+      "decision": "DR-042"
+     },
+     "note": "DR-042, no ISO class on a printed journal: twelve 1.2 mm wide printed ASA axial ribs on a 39.0 core (GHA-0001 bearing_journal, rib_side_a, rib_side_b), from the flange shoulder to 0.2 mm short of the groove, each with a 1.0 mm lead-in to 39.4 at the race's entry end (rib_lead_in). The rib-tip circle 40.0 to 41.0 grips the race from 0.000 at the -0.5 print to 1.012 mm at the +0.5 print. The ribs crush as the race is pressed on with the push tube on the inner race. The core and the end land (39.4 +/-0.5, end_land) clear the race by at least 0.088 mm at the +0.5 print.",
+     "axial_retainer": {
+      "type": "circlip",
+      "parts": [
+       "GHA-0003"
+      ]
+     }
+    },
+    "retaining_ring": {
+     "pair": [
+      "GHA-0001",
+      "GHA-0003"
+     ],
+     "groove_d": "37.4 +/-0.5",
+     "ring": "printed C-ring GHA-0003, class S; its bore is IF-023. Groove root 37.4 +/-0.5 mm (DR-042 print band, no ISO class); the outboard groove wall that backs the ring stands from the root to the 39.4 +/-0.5 end land, 1.0 mm (0.5 mm at the worst print); the groove is 1.8 mm wide and its outboard wall 8.7 to 8.8 mm from the flange shoulder, both on the 0.2 mm layer grid"
+    }
+   },
+   "functional": {
+    "critical": {
+     "status": "known",
+     "value": true,
+     "sources": [
+      {
+       "kind": "decision",
+       "reference": "DR-006 snap-ring capture; DR-007 clamp hub",
+       "decision": "DR-006"
+      }
+     ],
+     "basis": "user_declared"
+    },
+    "functions": [
+     {
+      "function": "locating",
+      "description": "Locates and clamps the bearing inner race on the collar",
+      "requirements": [
+       "REQ-009"
+      ]
+     }
+    ],
+    "requirements": [
+     "REQ-005",
+     "REQ-009"
+    ],
+    "environment": "-10 to 40 deg C, dew and frost.",
+    "variation": {
+     "stack_case": "if-012-axial-play",
+     "contributors": [
+      "manufacture",
+      "assembly",
+      "thermal",
+      "moisture",
+      "deformation"
+     ],
+     "method": "worst_case"
+    }
+   }
+  }
+ ],
+ "decisions": [
+  "DR-005",
+  "DR-006",
+  "DR-007",
+  "DR-048",
+  "DR-053",
+  "DR-055",
+  "DR-058"
+ ],
+ "history": [
+  {
+   "version": "v1",
+   "change": "added",
+   "params": [
+    {
+     "name": "B",
+     "from": null,
+     "to": 7.0
+    },
+    {
+     "name": "D",
+     "from": null,
+     "to": 52.0
+    },
+    {
+     "name": "d",
+     "from": null,
+     "to": 40.0
+    },
+    {
+     "name": "y0",
+     "from": null,
+     "to": 34.5
+    }
+   ]
+  },
+  {
+   "version": "v5",
+   "change": "changed",
+   "params": []
+  },
+  {
+   "version": "v6",
+   "change": "changed",
+   "params": []
+  },
+  {
+   "version": "v22",
+   "change": "changed",
+   "params": []
+  }
+ ]
+}

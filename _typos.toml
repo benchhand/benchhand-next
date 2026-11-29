@@ -24,6 +24,9 @@ extend-exclude = [
   # Recorded experiment output; its inputs misspell field names on purpose to see how each evaluator fails.
   "research/",
   "tools/equiv/results/",
+  # The UI prototype's vendored three.js and fonts, and the API responses built from a test record.
+  "ui/prototype/vendor/",
+  "ui/prototype/api/",
 ]
 
 [default]
@@ -37,5 +40,8 @@ Pn = "Pn"
 pn = "pn"
 # `ded` is a process code in contracts/record/product.tsp.
 ded = "ded"
+# A collet is a clamping sleeve (a concept image in ui/prototype/data); `metalness` is three.js's material term.
+collet = "collet"
+metalness = "metalness"
 # docs/adr/0020-cel-rule-pipeline.md misspells the enum value on purpose: the checker accepts it.
 aproved = "aproved"

@@ -1,0 +1,767 @@
+{
+ "schema_version": 2,
+ "glb": "assembly.glb",
+ "match": "a node belongs to the occurrence whose instance name it carries: `<PN> <title>` for a part placed once without an id, `<PN> <title> [@id]` for an explicit occurrence",
+ "parts": {
+  "GHA-0001": {
+   "product": "GHA-0001 Shaft collar, class S (6808)",
+   "occurrences": [
+    "GHA-0001"
+   ],
+   "nodes": [
+    "GHA-0001 Shaft collar, class S (6808)"
+   ],
+   "node_indices": [
+    4
+   ],
+   "meshes": [
+    "GHA-0001 Shaft collar, class S (6808)"
+   ]
+  },
+  "GHA-0002": {
+   "product": "GHA-0002 Rotating ring with hinge fork, class S",
+   "occurrences": [
+    "GHA-0002"
+   ],
+   "nodes": [
+    "GHA-0002 Rotating ring with hinge fork, class S"
+   ],
+   "node_indices": [
+    6
+   ],
+   "meshes": [
+    "GHA-0002 Rotating ring with hinge fork, class S"
+   ]
+  },
+  "GHA-0003": {
+   "product": "GHA-0003 Snap ring (C-ring), class S",
+   "occurrences": [
+    "GHA-0003"
+   ],
+   "nodes": [
+    "GHA-0003 Snap ring (C-ring), class S"
+   ],
+   "node_indices": [
+    7
+   ],
+   "meshes": [
+    "GHA-0003 Snap ring (C-ring), class S"
+   ]
+  },
+  "GHA-0005": {
+   "product": "GHA-0005 Hinge hanger, upper coupling",
+   "occurrences": [
+    "hanger-s"
+   ],
+   "nodes": [
+    "GHA-0005 Hinge hanger, upper coupling [@hanger-s]"
+   ],
+   "node_indices": [
+    13
+   ],
+   "meshes": [
+    "GHA-0005 Hinge hanger, upper coupling"
+   ]
+  },
+  "GHA-0006": {
+   "product": "GHA-0006 Drop tie tab, lower coupling",
+   "occurrences": [
+    "tab-s"
+   ],
+   "nodes": [
+    "GHA-0006 Drop tie tab, lower coupling [@tab-s]"
+   ],
+   "node_indices": [
+    26
+   ],
+   "meshes": [
+    "GHA-0006 Drop tie tab, lower coupling"
+   ]
+  },
+  "GHA-0011": {
+   "product": "GHA-0011 Coupling shim, tesa 50600 PET tape, 5 layers 50 x 13 mm",
+   "occurrences": [
+    "shim-s"
+   ],
+   "nodes": [
+    "GHA-0011 Coupling shim, tesa 50600 PET tape, 5 layers 50 x 13 mm [@shim-s]"
+   ],
+   "node_indices": [
+    23
+   ],
+   "meshes": [
+    "GHA-0011 Coupling shim, tesa 50600 PET tape, 5 layers 50 x 13 mm"
+   ]
+  },
+  "GHA-0101": {
+   "product": "GHA-0101 Ball bearing 6808DD (NSK)",
+   "occurrences": [
+    "GHA-0101"
+   ],
+   "nodes": [
+    "GHA-0101 Ball bearing 6808DD (NSK)"
+   ],
+   "node_indices": [
+    8
+   ],
+   "meshes": [
+    "GHA-0101 Ball bearing 6808DD (NSK)"
+   ]
+  },
+  "GHA-0102": {
+   "product": "GHA-0102 Disc magnet 10 x 5 N42",
+   "occurrences": [
+    "mag-sc1",
+    "mag-sc2",
+    "mag-sh1",
+    "mag-sh2"
+   ],
+   "nodes": [
+    "GHA-0102 Disc magnet 10 x 5 N42 [@mag-sc1]",
+    "GHA-0102 Disc magnet 10 x 5 N42 [@mag-sc2]",
+    "GHA-0102 Disc magnet 10 x 5 N42 [@mag-sh1]",
+    "GHA-0102 Disc magnet 10 x 5 N42 [@mag-sh2]"
+   ],
+   "node_indices": [
+    27,
+    28,
+    20,
+    21
+   ],
+   "meshes": [
+    "GHA-0102 Disc magnet 10 x 5 N42",
+    "GHA-0102 Disc magnet 10 x 5 N42",
+    "GHA-0102 Disc magnet 10 x 5 N42",
+    "GHA-0102 Disc magnet 10 x 5 N42"
+   ]
+  },
+  "GHA-0103": {
+   "product": "GHA-0103 Shoulder screw ISO 7379 d1 5 l1 20 M4, stainless",
+   "occurrences": [
+    "bolt-s"
+   ],
+   "nodes": [
+    "GHA-0103 Shoulder screw ISO 7379 d1 5 l1 20 M4, stainless [@bolt-s]"
+   ],
+   "node_indices": [
+    14
+   ],
+   "meshes": [
+    "GHA-0103 Shoulder screw ISO 7379 d1 5 l1 20 M4, stainless"
+   ]
+  },
+  "GHA-0104": {
+   "product": "GHA-0104 Prevailing-torque hex nut ISO 10511 M4 A2",
+   "occurrences": [
+    "nut-s"
+   ],
+   "nodes": [
+    "GHA-0104 Prevailing-torque hex nut ISO 10511 M4 A2 [@nut-s]"
+   ],
+   "node_indices": [
+    25
+   ],
+   "meshes": [
+    "GHA-0104 Prevailing-torque hex nut ISO 10511 M4 A2"
+   ]
+  },
+  "GHA-0105": {
+   "product": "GHA-0105 Washer M4",
+   "occurrences": [
+    "washer-s"
+   ],
+   "nodes": [
+    "GHA-0105 Washer M4 [@washer-s]"
+   ],
+   "node_indices": [
+    24
+   ],
+   "meshes": [
+    "GHA-0105 Washer M4"
+   ]
+  },
+  "GHA-0107": {
+   "product": "GHA-0107 Heat-set insert M4",
+   "occurrences": [
+    "insert-s1",
+    "insert-s2",
+    "insert-s3",
+    "insert-s4"
+   ],
+   "nodes": [
+    "GHA-0107 Heat-set insert M4 [@insert-s1]",
+    "GHA-0107 Heat-set insert M4 [@insert-s2]",
+    "GHA-0107 Heat-set insert M4 [@insert-s3]",
+    "GHA-0107 Heat-set insert M4 [@insert-s4]"
+   ],
+   "node_indices": [
+    9,
+    10,
+    11,
+    12
+   ],
+   "meshes": [
+    "GHA-0107 Heat-set insert M4",
+    "GHA-0107 Heat-set insert M4",
+    "GHA-0107 Heat-set insert M4",
+    "GHA-0107 Heat-set insert M4"
+   ]
+  },
+  "GHA-0112": {
+   "product": "GHA-0112 Knurled thumb screw DIN 653 M4 x 20, brass, flat end",
+   "occurrences": [
+    "thumb-s1",
+    "thumb-s2",
+    "thumb-s3",
+    "thumb-s4"
+   ],
+   "nodes": [
+    "GHA-0112 Knurled thumb screw DIN 653 M4 x 20, brass, flat end [@thumb-s1]",
+    "GHA-0112 Knurled thumb screw DIN 653 M4 x 20, brass, flat end [@thumb-s2]",
+    "GHA-0112 Knurled thumb screw DIN 653 M4 x 20, brass, flat end [@thumb-s3]",
+    "GHA-0112 Knurled thumb screw DIN 653 M4 x 20, brass, flat end [@thumb-s4]"
+   ],
+   "node_indices": [
+    16,
+    17,
+    18,
+    19
+   ],
+   "meshes": [
+    "GHA-0112 Knurled thumb screw DIN 653 M4 x 20, brass, flat end",
+    "GHA-0112 Knurled thumb screw DIN 653 M4 x 20, brass, flat end",
+    "GHA-0112 Knurled thumb screw DIN 653 M4 x 20, brass, flat end",
+    "GHA-0112 Knurled thumb screw DIN 653 M4 x 20, brass, flat end"
+   ]
+  },
+  "GHA-0113": {
+   "product": "GHA-0113 Releasable cable tie 7.6 mm wide, envelope (product not selected)",
+   "occurrences": [
+    "tie-s1",
+    "tie-s2"
+   ],
+   "nodes": [
+    "GHA-0113 Releasable cable tie 7.6 mm wide, envelope (product not selected) [@tie-s1]",
+    "GHA-0113 Releasable cable tie 7.6 mm wide, envelope (product not selected) [@tie-s2]"
+   ],
+   "node_indices": [
+    30,
+    31
+   ],
+   "meshes": [
+    "GHA-0113 Releasable cable tie 7.6 mm wide, envelope (product not selected)",
+    "GHA-0113 Releasable cable tie 7.6 mm wide, envelope (product not selected)"
+   ]
+  },
+  "GHA-0114": {
+   "product": "GHA-0114 Threaded bearing retaining ring, class S",
+   "occurrences": [
+    "GHA-0114"
+   ],
+   "nodes": [
+    "GHA-0114 Threaded bearing retaining ring, class S"
+   ],
+   "node_indices": [
+    15
+   ],
+   "meshes": [
+    "GHA-0114 Threaded bearing retaining ring, class S"
+   ]
+  },
+  "GHA-0116": {
+   "product": "GHA-0116 Retaining ring spanner, class S",
+   "occurrences": [
+    "spanner-s-stowed"
+   ],
+   "nodes": [
+    "GHA-0116 Retaining ring spanner, class S [@spanner-s-stowed]"
+   ],
+   "node_indices": [
+    5
+   ],
+   "meshes": [
+    "GHA-0116 Retaining ring spanner, class S"
+   ]
+  },
+  "GHA-0118": {
+   "product": "GHA-0118 Plain bush 5 x 8 x 8, sintered bronze, oil-impregnated (ISO 2795 style)",
+   "occurrences": [
+    "bush-s"
+   ],
+   "nodes": [
+    "GHA-0118 Plain bush 5 x 8 x 8, sintered bronze, oil-impregnated (ISO 2795 style) [@bush-s]"
+   ],
+   "node_indices": [
+    22
+   ],
+   "meshes": [
+    "GHA-0118 Plain bush 5 x 8 x 8, sintered bronze, oil-impregnated (ISO 2795 style)"
+   ]
+  },
+  "GHA-0901": {
+   "product": "GHA-0901 REF counterweight shaft 20 mm",
+   "occurrences": [
+    "GHA-0901"
+   ],
+   "nodes": [
+    "GHA-0901 REF counterweight shaft 20 mm"
+   ],
+   "node_indices": [
+    2
+   ],
+   "meshes": [
+    "GHA-0901 REF counterweight shaft 20 mm"
+   ]
+  },
+  "GHA-0902": {
+   "product": "GHA-0902 REF mount body face envelope, class S station",
+   "occurrences": [
+    "GHA-0902"
+   ],
+   "nodes": [
+    "GHA-0902 REF mount body face envelope, class S station"
+   ],
+   "node_indices": [
+    1
+   ],
+   "meshes": [
+    "GHA-0902 REF mount body face envelope, class S station"
+   ]
+  },
+  "GHA-0903": {
+   "product": "GHA-0903 REF counterweight envelope",
+   "occurrences": [
+    "GHA-0903"
+   ],
+   "nodes": [
+    "GHA-0903 REF counterweight envelope"
+   ],
+   "node_indices": [
+    3
+   ],
+   "meshes": [
+    "GHA-0903 REF counterweight envelope"
+   ]
+  },
+  "GHA-0905": {
+   "product": "GHA-0905 REF harness bundle at the tie tab",
+   "occurrences": [
+    "bundle-s"
+   ],
+   "nodes": [
+    "GHA-0905 REF harness bundle at the tie tab [@bundle-s]"
+   ],
+   "node_indices": [
+    29
+   ],
+   "meshes": [
+    "GHA-0905 REF harness bundle at the tie tab"
+   ]
+  }
+ },
+ "occurrences": {
+  "GHA-0902": {
+   "PN": "GHA-0902",
+   "ref": "GHA-0902",
+   "nodes": [
+    "GHA-0902 REF mount body face envelope, class S station"
+   ],
+   "node_indices": [
+    1
+   ],
+   "meshes": [
+    "GHA-0902 REF mount body face envelope, class S station"
+   ]
+  },
+  "GHA-0901": {
+   "PN": "GHA-0901",
+   "ref": "GHA-0901",
+   "nodes": [
+    "GHA-0901 REF counterweight shaft 20 mm"
+   ],
+   "node_indices": [
+    2
+   ],
+   "meshes": [
+    "GHA-0901 REF counterweight shaft 20 mm"
+   ]
+  },
+  "GHA-0903": {
+   "PN": "GHA-0903",
+   "ref": "GHA-0903",
+   "nodes": [
+    "GHA-0903 REF counterweight envelope"
+   ],
+   "node_indices": [
+    3
+   ],
+   "meshes": [
+    "GHA-0903 REF counterweight envelope"
+   ]
+  },
+  "GHA-0001": {
+   "PN": "GHA-0001",
+   "ref": "GHA-0001",
+   "nodes": [
+    "GHA-0001 Shaft collar, class S (6808)"
+   ],
+   "node_indices": [
+    4
+   ],
+   "meshes": [
+    "GHA-0001 Shaft collar, class S (6808)"
+   ]
+  },
+  "spanner-s-stowed": {
+   "PN": "GHA-0116",
+   "ref": "@spanner-s-stowed",
+   "nodes": [
+    "GHA-0116 Retaining ring spanner, class S [@spanner-s-stowed]"
+   ],
+   "node_indices": [
+    5
+   ],
+   "meshes": [
+    "GHA-0116 Retaining ring spanner, class S"
+   ]
+  },
+  "GHA-0002": {
+   "PN": "GHA-0002",
+   "ref": "GHA-0002",
+   "nodes": [
+    "GHA-0002 Rotating ring with hinge fork, class S"
+   ],
+   "node_indices": [
+    6
+   ],
+   "meshes": [
+    "GHA-0002 Rotating ring with hinge fork, class S"
+   ]
+  },
+  "GHA-0003": {
+   "PN": "GHA-0003",
+   "ref": "GHA-0003",
+   "nodes": [
+    "GHA-0003 Snap ring (C-ring), class S"
+   ],
+   "node_indices": [
+    7
+   ],
+   "meshes": [
+    "GHA-0003 Snap ring (C-ring), class S"
+   ]
+  },
+  "GHA-0101": {
+   "PN": "GHA-0101",
+   "ref": "GHA-0101",
+   "nodes": [
+    "GHA-0101 Ball bearing 6808DD (NSK)"
+   ],
+   "node_indices": [
+    8
+   ],
+   "meshes": [
+    "GHA-0101 Ball bearing 6808DD (NSK)"
+   ]
+  },
+  "insert-s1": {
+   "PN": "GHA-0107",
+   "ref": "@insert-s1",
+   "nodes": [
+    "GHA-0107 Heat-set insert M4 [@insert-s1]"
+   ],
+   "node_indices": [
+    9
+   ],
+   "meshes": [
+    "GHA-0107 Heat-set insert M4"
+   ]
+  },
+  "insert-s2": {
+   "PN": "GHA-0107",
+   "ref": "@insert-s2",
+   "nodes": [
+    "GHA-0107 Heat-set insert M4 [@insert-s2]"
+   ],
+   "node_indices": [
+    10
+   ],
+   "meshes": [
+    "GHA-0107 Heat-set insert M4"
+   ]
+  },
+  "insert-s3": {
+   "PN": "GHA-0107",
+   "ref": "@insert-s3",
+   "nodes": [
+    "GHA-0107 Heat-set insert M4 [@insert-s3]"
+   ],
+   "node_indices": [
+    11
+   ],
+   "meshes": [
+    "GHA-0107 Heat-set insert M4"
+   ]
+  },
+  "insert-s4": {
+   "PN": "GHA-0107",
+   "ref": "@insert-s4",
+   "nodes": [
+    "GHA-0107 Heat-set insert M4 [@insert-s4]"
+   ],
+   "node_indices": [
+    12
+   ],
+   "meshes": [
+    "GHA-0107 Heat-set insert M4"
+   ]
+  },
+  "hanger-s": {
+   "PN": "GHA-0005",
+   "ref": "@hanger-s",
+   "nodes": [
+    "GHA-0005 Hinge hanger, upper coupling [@hanger-s]"
+   ],
+   "node_indices": [
+    13
+   ],
+   "meshes": [
+    "GHA-0005 Hinge hanger, upper coupling"
+   ]
+  },
+  "bolt-s": {
+   "PN": "GHA-0103",
+   "ref": "@bolt-s",
+   "nodes": [
+    "GHA-0103 Shoulder screw ISO 7379 d1 5 l1 20 M4, stainless [@bolt-s]"
+   ],
+   "node_indices": [
+    14
+   ],
+   "meshes": [
+    "GHA-0103 Shoulder screw ISO 7379 d1 5 l1 20 M4, stainless"
+   ]
+  },
+  "GHA-0114": {
+   "PN": "GHA-0114",
+   "ref": "GHA-0114",
+   "nodes": [
+    "GHA-0114 Threaded bearing retaining ring, class S"
+   ],
+   "node_indices": [
+    15
+   ],
+   "meshes": [
+    "GHA-0114 Threaded bearing retaining ring, class S"
+   ]
+  },
+  "thumb-s1": {
+   "PN": "GHA-0112",
+   "ref": "@thumb-s1",
+   "nodes": [
+    "GHA-0112 Knurled thumb screw DIN 653 M4 x 20, brass, flat end [@thumb-s1]"
+   ],
+   "node_indices": [
+    16
+   ],
+   "meshes": [
+    "GHA-0112 Knurled thumb screw DIN 653 M4 x 20, brass, flat end"
+   ]
+  },
+  "thumb-s2": {
+   "PN": "GHA-0112",
+   "ref": "@thumb-s2",
+   "nodes": [
+    "GHA-0112 Knurled thumb screw DIN 653 M4 x 20, brass, flat end [@thumb-s2]"
+   ],
+   "node_indices": [
+    17
+   ],
+   "meshes": [
+    "GHA-0112 Knurled thumb screw DIN 653 M4 x 20, brass, flat end"
+   ]
+  },
+  "thumb-s3": {
+   "PN": "GHA-0112",
+   "ref": "@thumb-s3",
+   "nodes": [
+    "GHA-0112 Knurled thumb screw DIN 653 M4 x 20, brass, flat end [@thumb-s3]"
+   ],
+   "node_indices": [
+    18
+   ],
+   "meshes": [
+    "GHA-0112 Knurled thumb screw DIN 653 M4 x 20, brass, flat end"
+   ]
+  },
+  "thumb-s4": {
+   "PN": "GHA-0112",
+   "ref": "@thumb-s4",
+   "nodes": [
+    "GHA-0112 Knurled thumb screw DIN 653 M4 x 20, brass, flat end [@thumb-s4]"
+   ],
+   "node_indices": [
+    19
+   ],
+   "meshes": [
+    "GHA-0112 Knurled thumb screw DIN 653 M4 x 20, brass, flat end"
+   ]
+  },
+  "mag-sh1": {
+   "PN": "GHA-0102",
+   "ref": "@mag-sh1",
+   "nodes": [
+    "GHA-0102 Disc magnet 10 x 5 N42 [@mag-sh1]"
+   ],
+   "node_indices": [
+    20
+   ],
+   "meshes": [
+    "GHA-0102 Disc magnet 10 x 5 N42"
+   ]
+  },
+  "mag-sh2": {
+   "PN": "GHA-0102",
+   "ref": "@mag-sh2",
+   "nodes": [
+    "GHA-0102 Disc magnet 10 x 5 N42 [@mag-sh2]"
+   ],
+   "node_indices": [
+    21
+   ],
+   "meshes": [
+    "GHA-0102 Disc magnet 10 x 5 N42"
+   ]
+  },
+  "bush-s": {
+   "PN": "GHA-0118",
+   "ref": "@bush-s",
+   "nodes": [
+    "GHA-0118 Plain bush 5 x 8 x 8, sintered bronze, oil-impregnated (ISO 2795 style) [@bush-s]"
+   ],
+   "node_indices": [
+    22
+   ],
+   "meshes": [
+    "GHA-0118 Plain bush 5 x 8 x 8, sintered bronze, oil-impregnated (ISO 2795 style)"
+   ]
+  },
+  "shim-s": {
+   "PN": "GHA-0011",
+   "ref": "@shim-s",
+   "nodes": [
+    "GHA-0011 Coupling shim, tesa 50600 PET tape, 5 layers 50 x 13 mm [@shim-s]"
+   ],
+   "node_indices": [
+    23
+   ],
+   "meshes": [
+    "GHA-0011 Coupling shim, tesa 50600 PET tape, 5 layers 50 x 13 mm"
+   ]
+  },
+  "washer-s": {
+   "PN": "GHA-0105",
+   "ref": "@washer-s",
+   "nodes": [
+    "GHA-0105 Washer M4 [@washer-s]"
+   ],
+   "node_indices": [
+    24
+   ],
+   "meshes": [
+    "GHA-0105 Washer M4"
+   ]
+  },
+  "nut-s": {
+   "PN": "GHA-0104",
+   "ref": "@nut-s",
+   "nodes": [
+    "GHA-0104 Prevailing-torque hex nut ISO 10511 M4 A2 [@nut-s]"
+   ],
+   "node_indices": [
+    25
+   ],
+   "meshes": [
+    "GHA-0104 Prevailing-torque hex nut ISO 10511 M4 A2"
+   ]
+  },
+  "tab-s": {
+   "PN": "GHA-0006",
+   "ref": "@tab-s",
+   "nodes": [
+    "GHA-0006 Drop tie tab, lower coupling [@tab-s]"
+   ],
+   "node_indices": [
+    26
+   ],
+   "meshes": [
+    "GHA-0006 Drop tie tab, lower coupling"
+   ]
+  },
+  "mag-sc1": {
+   "PN": "GHA-0102",
+   "ref": "@mag-sc1",
+   "nodes": [
+    "GHA-0102 Disc magnet 10 x 5 N42 [@mag-sc1]"
+   ],
+   "node_indices": [
+    27
+   ],
+   "meshes": [
+    "GHA-0102 Disc magnet 10 x 5 N42"
+   ]
+  },
+  "mag-sc2": {
+   "PN": "GHA-0102",
+   "ref": "@mag-sc2",
+   "nodes": [
+    "GHA-0102 Disc magnet 10 x 5 N42 [@mag-sc2]"
+   ],
+   "node_indices": [
+    28
+   ],
+   "meshes": [
+    "GHA-0102 Disc magnet 10 x 5 N42"
+   ]
+  },
+  "bundle-s": {
+   "PN": "GHA-0905",
+   "ref": "@bundle-s",
+   "nodes": [
+    "GHA-0905 REF harness bundle at the tie tab [@bundle-s]"
+   ],
+   "node_indices": [
+    29
+   ],
+   "meshes": [
+    "GHA-0905 REF harness bundle at the tie tab"
+   ]
+  },
+  "tie-s1": {
+   "PN": "GHA-0113",
+   "ref": "@tie-s1",
+   "nodes": [
+    "GHA-0113 Releasable cable tie 7.6 mm wide, envelope (product not selected) [@tie-s1]"
+   ],
+   "node_indices": [
+    30
+   ],
+   "meshes": [
+    "GHA-0113 Releasable cable tie 7.6 mm wide, envelope (product not selected)"
+   ]
+  },
+  "tie-s2": {
+   "PN": "GHA-0113",
+   "ref": "@tie-s2",
+   "nodes": [
+    "GHA-0113 Releasable cable tie 7.6 mm wide, envelope (product not selected) [@tie-s2]"
+   ],
+   "node_indices": [
+    31
+   ],
+   "meshes": [
+    "GHA-0113 Releasable cable tie 7.6 mm wide, envelope (product not selected)"
+   ]
+  }
+ }
+}

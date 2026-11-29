@@ -1,0 +1,92 @@
+{
+  "_note": "MOCK. The guidance the preview host would serve for each stage (ADR-0011: guidance comes from the server). Written for the prototype; the stage list, gates and edges come from flow.yaml via /api/flow.",
+  "stages": {
+    "ground": {
+      "see": ["The use case the agent captured: purpose, users, environment, loads, consequences", "Which answers are still open"],
+      "decide": ["Confirm the use case, or correct it in chat"],
+      "surfaces": [["Use case", "#/record/usecase"], ["Open questions", "#/record/questions"]],
+      "data": ["GET /api/project (use_case)", "GET /api/requirements (open_questions)"]
+    },
+    "intent": {
+      "see": ["The chosen approach and the alternatives set aside", "The intent decision record"],
+      "decide": ["Approve the intent gate, or request changes"],
+      "surfaces": [["Gate card: intent", "#/gate/intent"], ["Decisions", "#/record/decisions"]],
+      "data": ["GET /api/flow (gate intent)", "GET /api/decisions"]
+    },
+    "specify": {
+      "see": ["Requirements with priority, rationale and verification method", "Assumptions with bounds and status", "Interfaces between parts"],
+      "decide": ["Nothing to approve: the stage moves on once requirements and interfaces exist"],
+      "surfaces": [["Requirements", "#/record/requirements"], ["Interfaces", "#/record/interfaces"]],
+      "data": ["GET /api/requirements", "GET /api/interfaces", "GET /api/verification"]
+    },
+    "concept": {
+      "see": ["Design alternatives side by side, with their scores", "The variant handed to layout"],
+      "decide": ["Pick one variant at the variant gate"],
+      "surfaces": [["Concepts", "#/concept"], ["Gate card: variant", "#/gate/variant"]],
+      "data": ["GET /api/concepts"]
+    },
+    "layout": {
+      "see": ["The assembly in 3D: parts, joints and placements", "Fast and full check results per version", "Provisional and void history of the layout freeze"],
+      "decide": ["Approve the layout freeze once its full check passes"],
+      "surfaces": [["Viewer", "#/viewer"], ["Gate card: layout freeze", "#/gate/layout_freeze"], ["Versions", "#/versions"]],
+      "data": ["GET /api/assembly", "GET /api/versions", "GET /data/glb/vN.glb"]
+    },
+    "parts": {
+      "see": ["Each part: parameters, material, process, interfaces and checks", "What changed between builds"],
+      "decide": ["Approve the parts gate after the light mechanical review"],
+      "surfaces": [["Viewer", "#/viewer"], ["Compare versions", "#/diff"], ["Gate card: parts", "#/gate/parts"]],
+      "data": ["GET /api/parts/<PN>", "GET /api/diff?from=&to="]
+    },
+    "detail": {
+      "see": ["Drawings for every made part", "Fits and tolerances on each interface", "Every full-check finding, and what it blocks"],
+      "decide": ["Approve the detail gate, or name a VOID"],
+      "surfaces": [["Gate card: detail", "#/gate/detail"], ["Gallery", "#/gallery"], ["Compare versions", "#/diff"]],
+      "data": ["GET /api/versions (checks)", "GET /api/flow (gate detail)"]
+    },
+    "bom": {
+      "see": ["The bill of materials against the assembly: quantities, make or buy, suppliers"],
+      "decide": ["Nothing to approve: the stage moves on once the BOM reconciles"],
+      "surfaces": [["BOM", "#/record/bom"]],
+      "data": ["GET /api/bom"],
+      "mock": "The record has a BOM but has not reached this stage, so the reconciliation result is mocked.",
+      "panel": {"title": "BOM reconciliation", "rows": [["22 rows", "match the assembly's 24 occurrences", "pass"], ["GHA-0120", "in the assembly from v33, BOM row present", "pass"], ["GHA-0112", "quantity 4 in the BOM, 4 occurrences", "pass"]]}
+    },
+    "analysis": {
+      "see": ["Stack-ups, joint sweeps and load cases, each against its requirement", "Which cases are proved and which are assumed"],
+      "decide": ["Approve the analysis gate"],
+      "surfaces": [["Analysis", "#/record/analysis"], ["Gate card: analysis", "#/gate/analysis"]],
+      "data": ["GET /api/analysis"],
+      "mock": "The analysis cases are the record's own; the gate state is not reached yet."
+    },
+    "critique": {
+      "see": ["Mechanical and DFM critique verdicts, and their findings by severity"],
+      "decide": ["Nothing to approve: the stage moves on once both verdicts exist"],
+      "surfaces": [["Critique findings", "#/stage/critique"]],
+      "data": ["GET /api/critique (proposed)"],
+      "mock": "The record has no critique yet. These findings are invented to show the layout.",
+      "panel": {"title": "Critique findings", "rows": [["MECH-01", "Hanger hinge pin shears at 3x the rated load; margin 1.4", "major"], ["DFM-03", "Push-tube nose wall is 0.7 mm, under the 0.8 mm FDM minimum", "minor"], ["DFM-05", "Collar V-seat needs supports at 45 deg", "minor"]]}
+    },
+    "reconcile": {
+      "see": ["Every critique finding with its disposition: fixed, accepted with a reason, or deferred"],
+      "decide": ["Give each finding a disposition"],
+      "surfaces": [["Dispositions", "#/stage/reconcile"]],
+      "data": ["GET /api/critique (proposed)"],
+      "mock": "Invented dispositions for the invented critique findings.",
+      "panel": {"title": "Dispositions", "rows": [["MECH-01", "Fixed in v37: pin 4 mm to 5 mm", "fixed"], ["DFM-03", "Accepted: waiver DR-058", "accepted"], ["DFM-05", "Deferred to the print profile", "deferred"]]}
+    },
+    "design_freeze": {
+      "see": ["The version to seal, its manifest digest, and every gate it rests on", "What changed since each gate's approval"],
+      "decide": ["Approve the design freeze: one version becomes the design of record"],
+      "surfaces": [["Gate card: design freeze", "#/gate/design_freeze"], ["Versions", "#/versions"]],
+      "data": ["GET /api/flow", "GET /api/versions"],
+      "mock": "Not reached. The packet shows what the gate would ask."
+    },
+    "release": {
+      "see": ["The frozen version and its release bundle: drawings, BOM, manufacturing files"],
+      "decide": ["Approve the release"],
+      "surfaces": [["Gate card: release", "#/gate/release"], ["Gallery", "#/gallery"]],
+      "data": ["GET /api/flow", "GET /api/versions"],
+      "mock": "Not reached. The packet shows what the gate would ask."
+    }
+  }
+}
