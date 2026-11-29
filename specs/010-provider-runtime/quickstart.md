@@ -132,7 +132,8 @@ Expected:
 - An invalid manifest is reported with its path and the schema path, and isn't used.
 - Two providers with one name: the built-in one is used, and a `provider.name_collision` finding names both sources.
 - Two `cli` entries with one name in a manifest are both refused with `provider.cli_name_taken`, and the provider's other entries stay. A provider named like a core command, such as `doctor`, is spec 009's rule: it isn't mounted, and doctor shows the finding.
-- A manifest location that only the project's `benchhand.toml` names is listed with its reason, and nothing is installed, built or started for it.
+- A manifest location that only the project's `benchhand.toml` names is listed with its reason and the fix `benchhand provider trust <location>`, and nothing is installed, built or started for it.
+- `read_manifest_identity()` on that location returns its path, the manifest's `name` and its SHA-256. An open spy shows the manifest as the only file opened, and zero processes start (spec 009 FR-078).
 - The inspection of every provider starts zero processes, counted by the test.
 
 ## 9. A long call runs as a job (B10; US6; FR-047 to FR-050; SC-010)

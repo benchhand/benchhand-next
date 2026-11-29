@@ -97,6 +97,25 @@ Each entry states what was decided, why, and what else was weighed. The plan has
   - **One build per key across servers.** The builder holds `fcntl.flock` on `<cache>/envs/<key>.lock` while it builds. A second caller, in the same server or another, waits for the lock and then finds the finished folder (FR-038). On the next build, a partial folder whose lock is free is removed (edge case: the server killed mid-build).
   - **Prebuilt environments.** The builder looks for `<key>` first under `BENCHHAND_PREBUILT_ENVS`, which the container image sets to a read-only folder. It uses that folder, or a ready one in the cache, only when its marker records the complete key and each pinned file's sha256 matches again before launch. A shared or prebuilt environment takes no `admin` subcommand (FR-039).
   - **Bounds.** One build, the lock wait and each download have a time limit, a download has a byte cap, and the warm-up pool has a size. The queue in front of the pool holds one entry per key, at most 16 distinct keys across all providers, and each provider's queue of waiting requests has a length; a request past either bound gets `provider-busy`. The starting values are estimates, constants in the host, measured at the Phase 4 gate. A build has 15 minutes, and the lock wait 15 minutes. A download has 10 minutes and 2 GiB. The pool holds 4 builds, its queue 16 keys, and each provider's queue 64 requests (FR-075).
+  - **The registry** (ADR-0024; owner, 2026-11-29). Each bound above and each host timer is an entry of spec 009's limit registry, a field of the `providers` table (`ProviderSettings`, FR-044), project-settable. No default changes. The ceiling is 16 times the default (ADR-0024, decision 7), except that the stderr tail can't pass the ring:
+
+    | Name | Default | Ceiling | FR |
+    | --- | --- | --- | --- |
+    | `providers.initialize_timeout_s` | 60 | 960 | FR-019, protocol §8 |
+    | `providers.cancel_grace_s` | 5 | 80 | FR-020 |
+    | `providers.shutdown_timeout_s` | 5 | 80 | FR-022 |
+    | `providers.exit_timeout_s` | 2 | 32 | FR-022 |
+    | `providers.stderr_ring_bytes` | 65,536 (64 KiB); minimum 65,536 | 1,048,576 (1 MiB) | FR-004 |
+    | `providers.stderr_tail_bytes` | 4,096 (4 KiB) | 65,536, the ring's minimum | FR-004, FR-073 |
+    | `providers.build_timeout_s` | 900 (15 minutes) | 14,400 | FR-075 |
+    | `providers.build_lock_wait_s` | 900 (15 minutes) | 14,400 | FR-038, FR-075 |
+    | `providers.download_timeout_s` | 600 (10 minutes) | 9,600 | FR-075 |
+    | `providers.download_max_bytes` | 2 GiB | 32 GiB | FR-075 |
+    | `providers.warm_pool_size` | 4 | 64 | FR-036, FR-075 |
+    | `providers.build_queue_keys` | 16 | 256 | FR-075 |
+    | `providers.request_queue_length` | 64 | 1,024 | FR-075 |
+
+    Two kinds of value aren't registry entries. The hook deadlines stay per method in the manifest's and the settings' `timeouts` (FR-019), with protocol §8's defaults of 300 s and 3,600 s. The protocol's framing limits, its 1 MiB before `initialize` and its `maxInFlight` cap of 16 (protocol §1, §8) are fixed, because both ends must agree on them.
   - **The cache root** is `BENCHHAND_CACHE_DIR`, or else the platform's user cache folder. It is per user and outside every project (A-3, FR-034). Nothing lists or deletes environments, and deleting one costs a rebuild.
 - **Rationale**: FR-030 to FR-039. A lock makes a rebuild after a delete give the same set, which is what FR-034 needs. Without one, a newer transitive version could be resolved.
 - **Alternatives**:
@@ -131,7 +150,8 @@ Each entry states what was decided, why, and what else was weighed. The plan has
   - **Providers that installed packages register**: the entry-point group `benchhand.providers`. The host finds the entry point's distribution with `importlib.metadata` and reads `benchhand-provider.toml` from the distribution's installed files (`Distribution.locate_file`). It imports nothing, so a dotted entry point can't import its parent package, which `importlib.util.find_spec` would. The host never loads the entry point (FR-040, FR-042).
   - **Collisions**: the built-in provider wins, then `benchhand.toml`, then an entry point. Every other provider of that name is refused with `provider.name_collision`, which names both sources. A tie inside the winning class refuses every tied provider, and the finding names each source (FR-043, A-7).
   - **Authority**: built-in and package-registered providers are authorized. A listed manifest location is authorized only when the user's file names it, which spec 009's loader decides. Discovery resolves each location again at launch under its root, and refuses `..` or a link out (FR-074; spec 009 FR-061).
-  - **The unauthorized list**: spec 009's loader also hands over, read-only, each location it did not authorize and its reason, as `UnauthorizedLocation` values. Discovery reads no manifest at those locations and gives them no authority. The inspection lists them, and a hook that no authorized provider serves gives UNKNOWN with `infra.provider.unauthorized`, naming each listed location (FR-074).
+  - **The unauthorized list**: spec 009's loader also hands over, read-only, each location it did not authorize and its reason, as `UnauthorizedLocation` values. Discovery reads no manifest at those locations and gives them no authority. The inspection lists them, and a hook that no authorized provider serves gives UNKNOWN with `infra.provider.unauthorized`, naming each listed location, with the fix `benchhand provider trust <location>` (FR-074).
+  - **The manifest identity read** (owner, 2026-11-29): `read_manifest_identity(location, root)` serves spec 009's `provider trust`. It resolves the location under its root as launch does, refusing `..` or a link out. It opens the manifest once, as a regular file with no link followed, validates it against the manifest contract, and returns a `ManifestIdentity`: the location, the `name` and the SHA-256 of the bytes read. It opens no other file, imports nothing, resolves nothing and starts nothing (FR-074).
   - **`cli` entry names** repeated within one manifest are refused with `provider.cli_name_taken`. The provider's other entries stay (FR-053). A provider named like a core command is spec 009's rule.
   - **Inspection**: `ProviderHost.inspect()` reads and validates every manifest and reports each provider's source, kinds, hooks, environment state, external needs and CLI entries, each unauthorized location with its reason, and the findings. It starts no process (FR-045, SC-009).
 - **Rationale**: ADR-0006 asks for addable providers. Reading a file by package location keeps third-party code out of the host's process.

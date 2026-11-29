@@ -47,7 +47,7 @@ Source: `contracts/provider/settings.tsp`, namespace `Provider.Settings`, model 
 
 | Field | Meaning | Rule | FR |
 | --- | --- | --- | --- |
-| `manifests` | the providers a user or project adds, by manifest file | optional list of non-empty paths, relative to the file that holds them | FR-042 |
+| `manifests` | the providers a user or project adds, by manifest file | optional list of non-empty paths, relative to the file that holds them; the user's file may also hold an absolute path, which `provider trust` writes (spec 009 FR-078) | FR-042 |
 | `timeouts` | deadline overrides in seconds | optional map; each key is `<method>` or `<provider>:<method>`; each value an integer of at least 1 | FR-019 |
 
 The key rule of `timeouts` is a `propertyNames` pattern, written as an `@extension` value (`contracts/main.tsp`, conventions).
@@ -103,10 +103,11 @@ These are Python types. They cross no process boundary as data, and aren't writt
 | `ProviderFailure` | the diagnostic code, a message, the stderr tail (last 4 KiB), the schema path for a contract violation, and `data.fix` for `external-missing` | the calling tool turns it into a finding with a `provider.*` code (R5) |
 | `ProviderUse` | name and version from the registered manifest, code digest or none, and `started` | one per provider a call used; for spec 011's provenance step and spec 008's builder (FR-066, R8) |
 | `ProviderFileRead` | a settings, manifest or lock file the host read: a project path, or a named root (`user-config`, `package`, `provider`) and a path under it, and the sha256 of the bytes discovery validated, or the lock's sha256 | the tool opens each through spec 011's step-interface opener, and the host uses that handle's bytes; differing manifest bytes give `infra.provider.manifest_changed`, before negotiation (FR-066) |
-| `UnauthorizedLocation` | a manifest location that spec 009's loader did not authorize: the location as written, the file that named it, and the reason | read-only. The host reads no manifest there, and starts, builds and installs nothing for it. The inspection lists it, and `infra.provider.unauthorized` names it (FR-045, FR-074) |
+| `UnauthorizedLocation` | a manifest location that spec 009's loader did not authorize: the location as written, the file that named it, and the reason | read-only. The host reads no manifest there, and starts, builds and installs nothing for it. The inspection lists it with the fix `benchhand provider trust <location>`, and `infra.provider.unauthorized` names it (FR-045, FR-074) |
+| `ManifestIdentity` | one location's resolved path, the manifest's `name` and the SHA-256 of the bytes read | returned by `read_manifest_identity()` for spec 009's `provider trust`, the one read allowed at an unauthorized location; it opens only the manifest and grants nothing (FR-074, R13) |
 | `Connection` | the process, the negotiated version, hooks, features and limits, the code digest, the requests in flight and their ids | one provider process from `initialize` to `exit` |
-| `ProviderProcess` | the supervisor and its three pipes, and the stderr ring of 64 KiB | signals only its own supervisor (FR-025, R3) |
-| `Deadlines` | the timer values for one provider | from `ProviderSettings`, the manifest and protocol §8, in R6's order |
+| `ProviderProcess` | the supervisor and its three pipes, and the stderr ring, `providers.stderr_ring_bytes` (64 KiB) | signals only its own supervisor (FR-025, R3) |
+| `Deadlines` | the timer values for one provider | from `ProviderSettings`, the manifest and protocol §8, in R6's order; the host timers are registry entries (R9) |
 | `EnvironmentKey` | the sha256 of the interpreter version, the platform tag, the resolved set with each distribution's name, version, wheel sha256 and source, and each pinned file's name and sha256 | R9; FR-030 |
 | `EnvironmentState` | the warm-up state, one of `missing`, `running` with its progress line, `stopped` or `finished`; apart from it, availability (`ready`, `prebuilt`, `unavailable`) and the failure with its filtered output tail | read by the inspection; the four warm-up values are spec 009's (FR-036, ledger 009-M6) |
 | `WarmStart` | whether a warm-up start reused one that was running | `env.warm` and `doctor --warm` read it (FR-036) |
@@ -178,7 +179,7 @@ A partial build left by a killed server is `missing` again on the next start (R9
 | An `admin` entry doesn't run on a shared or prebuilt environment | the mount's tool body | FR-039 |
 | A provider name appears once after precedence, and a tie inside one class refuses every tied provider | discovery | FR-043 |
 | A manifest location is authorized by the user's file and resolves under its root at launch | discovery | FR-074 |
-| A location on spec 009's unauthorized list is never read, built or started | discovery | FR-074 |
+| A location on spec 009's unauthorized list is never built or started, and is read only by the manifest identity read, which opens the manifest alone | discovery | FR-074 |
 | A lock path is relative, contained, reached through no link and a regular file, and its bytes match its sha256 | the builder | FR-076 |
 | A provider's waiting requests stay within its queue bound, and the pool's queue holds one entry per key, at most 16 keys | the host | FR-075 |
 | `maxInFlight` is at most 16 | `Connection` | FR-010 |

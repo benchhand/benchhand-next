@@ -170,3 +170,11 @@ Recorded from the Plannotator Inbox reply `msg_01M8JM09P9ZTKBQ7B5S5PGW0FB`, 2026
 - Q5 filtered 4 KiB output tail: accepted.
 - Q6 starting limits: Owner: accept for now; make the values tuneable and re-verify them later. Applied through the shared tunable-limits registry (spec 009) and the re-verification bead; the lead's read-back of the registry design is pending in `msg_01M8JM24A8XJTV534E64ERQK26`.
 - Approval: approved for implementation.
+
+### Owner decisions: applied (2026-11-29)
+
+Recorded from the Plannotator Inbox reply `msg_01M8KDKC7846J17BX5HXGJJ69C`.
+
+- Q2 unauthorized provider locations: the owner chose `benchhand provider trust <location>`. It shows the location, the manifest's name and its SHA-256, and adds the location to the user's `benchhand.toml` only after the user confirms in a terminal, or gives `--yes` in one; over MCP it is refused. Applied in FR-045, FR-074, the clarification of 2026-11-29, data-model (`ManifestIdentity`, `UnauthorizedLocation`, `manifests`, the validation rule), research R13 and quickstart 8. Spec 009 owns the command (its FR-078, bead `bhn-kfd6`). This spec's manifest identity read is bead `bhn-w043`. Its tests show that nothing past the manifest is read and nothing starts. Spec 009's command tests show that nothing runs before the confirmation and that an MCP call is refused.
+- Lead, 2026-11-29: the user's file may name a location by an absolute path, which `provider trust` writes; a project's file keeps relative paths.
+- Q6 starting limits: applied through [ADR-0024](../../docs/adr/0024-settings-tunable-limits.md). Each FR-075 bound and host timer is a `providers.*` registry entry, listed in research R9 with its default and ceiling. The hook deadlines and the protocol's framing limits and `maxInFlight` cap stay outside the registry, for the reasons R9 gives. The task beads that set them carry a note pointing to the registry.
