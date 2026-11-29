@@ -1,0 +1,274 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The tool registry target of the generator (spec 011, research R2 and R3; FR-001, FR-003, FR-009)."""
+
+from __future__ import annotations
+
+import copy
+import json
+import shutil
+from pathlib import Path
+from typing import Any
+
+import pytest
+from benchhand_contracts import violations
+from contracts_gen.emit import TSP, TypeSpecError, compile_bundle
+from contracts_gen.generate import drift, generate
+from contracts_gen.normalise import LiftedTool, NormaliseError, lift_tools
+from contracts_gen.sources import CONTRACTS_DIR, REPO_ROOT, SCHEMAS_OUT, TOOLS_OUT, Contract, load_contracts
+from contracts_gen.tools import ToolRegistryError, write_tool_registry
+
+needs_tsp = pytest.mark.skipif(
+    shutil.which("node") is None or not (REPO_ROOT / CONTRACTS_DIR / TSP).is_file(),
+    reason="needs node and `pnpm install` in contracts/",
+)
+
+BASE = "https://benchhand.github.io/benchhand/contracts"
+REGISTRY_ID = f"{BASE}/tool/registry.schema.json"
+# A directory no real contract uses, so the copied contracts tree can never already have it.
+TOOL_DIR = "generator-tool-test"
+TOOL_ID = f"{BASE}/{TOOL_DIR}/widget.schema.json"
+
+WIDGET_GET = """#{
+  name: "widget.get",
+  title: "Read a widget",
+  description: "Returns the widget.",
+  access: "read",
+  stage_gate_class: "none",
+  execution_mode: "sync",
+  phase: 3,
+  annotations: #{ read_only: true, destructive: false, idempotent: true, open_world: false },
+}"""
+
+# Two tools in one contract: widget.set's input model is the contract's root and its payload a local $def;
+# widget.get's input is a $def and its payload another contract's. widget.set comes first, so the registry
+# has to sort them.
+TOOL_TYPESPEC = f"""import "@typespec/json-schema";
+import "../tool/descriptor.tsp";
+
+using TypeSpec.JsonSchema;
+
+@jsonSchema
+@baseUri("{BASE}/{TOOL_DIR}/widget/")
+namespace GeneratorToolTest.Widget;
+
+const widgetSet: Tool.Descriptor.ToolDescriptor = #{{
+  name: "widget.set",
+  title: "Change a widget",
+  description: "Sets the widget's size.",
+  access: "write",
+  stage_gate_class: "none",
+  execution_mode: "sync",
+  idempotency_key: "key",
+  phase: 3,
+  annotations: #{{ read_only: false, destructive: true, idempotent: false, open_world: false }},
+}};
+
+const widgetGet: Tool.Descriptor.ToolDescriptor = {WIDGET_GET};
+
+/** The arguments of widget.set */
+@summary("widget arguments")
+@id("{TOOL_ID}")
+@extension("x-version", "0.2.0")
+@extension("x-tool", widgetSet)
+@extension("x-tool-payload", WidgetPayload)
+model WidgetSetArguments {{
+  key: string;
+  size: integer;
+}}
+
+@extension("x-tool", widgetGet)
+@extension("x-tool-payload", Tool.Descriptor.NoPayload)
+model WidgetGetArguments {{
+  part: string;
+}}
+
+model WidgetPayload {{
+  size: integer;
+}}
+"""
+
+
+@pytest.fixture
+def contracts_dir(tmp_path: Path) -> Path:
+    """The repository's TypeSpec contracts plus the two-tool contract."""
+    target = tmp_path / CONTRACTS_DIR
+    source = REPO_ROOT / CONTRACTS_DIR
+    shutil.copytree(source, target, ignore=shutil.ignore_patterns("node_modules", "tsp-output"))
+    (target / "node_modules").symlink_to(source / "node_modules")
+    (target / TOOL_DIR).mkdir()
+    _write_tool(target, TOOL_TYPESPEC)
+    main = target / "main.tsp"
+    main.write_text(main.read_text() + f'import "./{TOOL_DIR}/widget.tsp";\n')
+    return target
+
+
+def _write_tool(contracts_dir: Path, source: str) -> None:
+    (contracts_dir / TOOL_DIR / "widget.tsp").write_text(source)
+
+
+def _keys(node: Any) -> set[str]:
+    if isinstance(node, list):
+        return {key for item in node for key in _keys(item)}
+    if not isinstance(node, dict):
+        return set()
+    return set(node) | {key for value in node.values() for key in _keys(value)}
+
+
+def _descriptor_version() -> str:
+    schema = json.loads((REPO_ROOT / SCHEMAS_OUT / "tool/descriptor.schema.json").read_text())
+    return schema["x-version"]
+
+
+@needs_tsp
+def test_a_tool_declared_in_typespec_gets_a_registry_entry(contracts_dir: Path, tmp_path: Path) -> None:
+    tree = tmp_path / "tree"
+    generate(tree, contracts_dir)
+    registry_file = tree / TOOLS_OUT / "registry.json"
+    registry = json.loads(registry_file.read_text())
+    descriptors = [entry.pop("descriptor") for entry in registry["tools"]]
+    assert [descriptor["name"] for descriptor in descriptors] == ["widget.get", "widget.set"]
+    assert descriptors[1] == {
+        "name": "widget.set",
+        "title": "Change a widget",
+        "description": "Sets the widget's size.",
+        "access": "write",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "idempotency_key": "key",
+        "phase": 3,
+        "annotations": {"read_only": False, "destructive": True, "idempotent": False, "open_world": False},
+    }
+    assert registry["tools"] == [
+        {
+            "input": {"id": f"{TOOL_ID}#/$defs/WidgetGetArguments", "version": "0.2.0"},
+            "payload": {
+                "id": f"{BASE}/tool/descriptor.schema.json#/$defs/NoPayload",
+                "version": _descriptor_version(),
+            },
+            "input_schema": "widget.get.input.schema.json",
+            "output_schema": "widget.get.output.schema.json",
+        },
+        {
+            "input": {"id": TOOL_ID, "version": "0.2.0"},
+            "payload": {"id": f"{TOOL_ID}#/$defs/WidgetPayload", "version": "0.2.0"},
+            "input_schema": "widget.set.input.schema.json",
+            "output_schema": "widget.set.output.schema.json",
+        },
+    ]
+    assert violations(REGISTRY_ID, json.loads(registry_file.read_text())) == []
+
+    # No published schema keeps the extensions; the payload model stays published for the registry to name.
+    published = {path: json.loads(path.read_text()) for path in (tree / SCHEMAS_OUT).rglob("*.schema.json")}
+    assert not any({"x-tool", "x-tool-payload"} & _keys(schema) for schema in published.values())
+    widget = published[tree / SCHEMAS_OUT / TOOL_DIR / "widget.schema.json"]
+    assert set(widget["$defs"]) == {"WidgetGetArguments", "WidgetPayload"}
+
+    # The drift check covers the registry.
+    assert drift(tree, contracts_dir) == []
+    registry_file.write_text(registry_file.read_text().replace("widget.get", "widget.read"))
+    assert drift(tree, contracts_dir) == [f"changed  {TOOLS_OUT}/registry.json"]
+
+
+@needs_tsp
+@pytest.mark.parametrize(
+    ("change", "code"),
+    [
+        (('access: "read"', 'access: "dev"'), "unassignable"),
+        (("phase: 3,\n  annotations", 'phase: 3,\n  colour: "red",\n  annotations'), "unexpected-property"),
+    ],
+)
+def test_a_descriptor_const_that_breaks_its_model_does_not_compile(
+    contracts_dir: Path, tmp_path: Path, change: tuple[str, str], code: str
+) -> None:
+    broken = WIDGET_GET.replace(*change)
+    assert broken != WIDGET_GET
+    _write_tool(contracts_dir, TOOL_TYPESPEC.replace(WIDGET_GET, broken))
+    with pytest.raises(TypeSpecError, match=code):
+        compile_bundle(contracts_dir, tmp_path / "out")
+
+
+@needs_tsp
+def test_a_descriptor_failing_its_checks_fails_generation(contracts_dir: Path, tmp_path: Path) -> None:
+    _write_tool(contracts_dir, TOOL_TYPESPEC.replace("destructive: false", "destructive: true"))
+    tree = tmp_path / "tree"
+    with pytest.raises(
+        ToolRegistryError, match=r"tool\.read_destructive contracts/generator-tool-test/widget"
+    ):
+        generate(tree, contracts_dir)
+    assert not (tree / TOOLS_OUT).exists()
+
+
+# --- without the compiler: the lift, and the target on the repository's published schemas ------------------
+
+DESCRIPTOR = {
+    "name": "widget.get",
+    "title": "Read a widget",
+    "description": "Returns the widget.",
+    "access": "read",
+    "stage_gate_class": "none",
+    "execution_mode": "sync",
+    "phase": 3,
+    "annotations": {"read_only": True, "destructive": False, "idempotent": True, "open_world": False},
+}
+PAYLOAD = {"$ref": "#/$defs/WidgetPayload"}
+INPUT_REL = f"{TOOL_DIR}/widget.schema.json"
+
+
+def _input_schema(**extensions: Any) -> dict[str, Any]:
+    return {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": TOOL_ID,
+        "x-version": "0.2.0",
+        "type": "object",
+        "properties": {"part": {"type": "string"}},
+        "$defs": {"WidgetPayload": {"type": "object"}, "Other": {"type": "object", **extensions}},
+    }
+
+
+def test_lift_tools_takes_the_extensions_off_a_root_and_a_def() -> None:
+    root = {**_input_schema(**{"x-tool": {**DESCRIPTOR, "name": "widget.other"}}), "x-tool": DESCRIPTOR}
+    root["x-tool-payload"] = PAYLOAD
+    published = {INPUT_REL: root}
+    assert lift_tools(published) == [
+        LiftedTool(INPUT_REL, None, DESCRIPTOR, "#/$defs/WidgetPayload"),
+        LiftedTool(INPUT_REL, "Other", {**DESCRIPTOR, "name": "widget.other"}, None),
+    ]
+    assert published == {INPUT_REL: _input_schema()}
+
+
+@pytest.mark.parametrize(
+    ("schema", "message"),
+    [
+        (
+            {**_input_schema(), "properties": {"part": {"type": "string", "x-tool": DESCRIPTOR}}},
+            r"widget\.schema\.json#/properties/part: x-tool and x-tool-payload belong on a model",
+        ),
+        ({**_input_schema(), "x-tool-payload": PAYLOAD}, "x-tool-payload without x-tool"),
+        ({**_input_schema(), "x-tool": DESCRIPTOR, "x-tool-payload": "WidgetPayload"}, "must name a model"),
+    ],
+)
+def test_lift_tools_refuses_an_extension_it_cant_lift(schema: dict[str, Any], message: str) -> None:
+    with pytest.raises(NormaliseError, match=message):
+        lift_tools({INPUT_REL: copy.deepcopy(schema)})
+
+
+def _contracts(input_schema: dict[str, Any]) -> list[Contract]:
+    return [*load_contracts(REPO_ROOT / SCHEMAS_OUT), Contract(INPUT_REL, input_schema)]
+
+
+def test_a_tool_without_a_payload_contract_fails_the_registry(tmp_path: Path) -> None:
+    tool = LiftedTool(INPUT_REL, None, DESCRIPTOR, None)
+    with pytest.raises(ToolRegistryError, match=r"tool\.payload_missing"):
+        write_tool_registry([tool], _contracts(_input_schema()), tmp_path)
+    assert not (tmp_path / "registry.json").exists()
+
+
+def test_a_registry_that_fails_its_contract_fails_generation(tmp_path: Path) -> None:
+    # tool/registry refuses a reference to a contract without x-version.
+    input_schema = {key: value for key, value in _input_schema().items() if key != "x-version"}
+    tool = LiftedTool(INPUT_REL, None, DESCRIPTOR, "#/$defs/WidgetPayload")
+    with pytest.raises(ToolRegistryError, match=r"registry\.json fails .*\n  /tools/0/input/version: None"):
+        write_tool_registry([tool], _contracts(input_schema), tmp_path)

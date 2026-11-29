@@ -18,7 +18,7 @@ repos:
       - id: check-added-large-files
         args: [--maxkb=1024]
         # A generated validator is up to 900 KiB, and grows with its schema.
-        exclude: ^(reference/|research/|ui/shared/contracts/|packages/benchhand-contracts/src/benchhand_contracts/(schemas|models|examples)/|docs/contract/generated/)
+        exclude: ^(reference/|research/|ui/shared/contracts/|packages/benchhand-contracts/src/benchhand_contracts/(schemas|models|examples|tools)/|docs/contract/generated/)
       - id: check-yaml
         exclude: ^reference/
       - id: check-toml
@@ -30,7 +30,7 @@ repos:
       # That includes the Spec Kit install under .specify/ (all but memory/, which this project writes) and the
       # metadata bd rewrites.
       - id: trailing-whitespace
-        exclude: &verbatim ^((.*/)?LICENSE$|LICENSES/|reference/|research/|ui/shared/contracts/|packages/benchhand-contracts/src/benchhand_contracts/(schemas|models|examples)/|docs/contract/generated/|tools/probe/runs/|tools/equiv/results/|\.pi/|\.specify/(?!memory/)|\.beads/metadata\.json$|packages/benchhand-core/tests/record/evidence/lamp_arm_[a-z_]*\.412b5d9\.json$|uv\.lock$|mise\.lock$|pnpm-lock\.yaml$)
+        exclude: &verbatim ^((.*/)?LICENSE$|LICENSES/|reference/|research/|ui/shared/contracts/|packages/benchhand-contracts/src/benchhand_contracts/(schemas|models|examples|tools)/|docs/contract/generated/|tools/probe/runs/|tools/equiv/results/|\.pi/|\.specify/(?!memory/)|\.beads/metadata\.json$|packages/benchhand-core/tests/record/evidence/lamp_arm_[a-z_]*\.412b5d9\.json$|uv\.lock$|mise\.lock$|pnpm-lock\.yaml$)
       - id: end-of-file-fixer
         exclude: *verbatim
 
@@ -80,7 +80,7 @@ repos:
         entry: just contracts-validate
         language: system
         pass_filenames: false
-        files: ^(contracts/|tools/gen/|packages/benchhand-contracts/src/benchhand_contracts/(schemas|models|examples)/|ui/shared/contracts/|docs/contract/generated/)
+        files: ^(contracts/|tools/gen/|packages/benchhand-contracts/src/benchhand_contracts/(schemas|models|examples|tools)/|ui/shared/contracts/|docs/contract/generated/)
       - id: pyright
         name: pyright
         entry: just typecheck-python
