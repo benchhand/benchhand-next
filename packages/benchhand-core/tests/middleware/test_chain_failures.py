@@ -487,19 +487,19 @@ def test_an_envelope_a_failing_step_changed_in_place_is_restored() -> None:
 
 def test_a_report_a_failing_step_changed_in_place_is_restored() -> None:
     scenario = Scenario()
-    seen: list[dict[str, object]] = []
+    seen: list[tuple[int, int]] = []
 
     def change(call: CallState) -> None:
-        vars(call.report)["opened"] = ["outside.txt"]
+        call.report.refusals.append(note("example.refused", Severity.error))
 
     def body(call: CallState) -> Envelope:
-        seen.append(dict(vars(call.report)))
+        seen.append((len(call.report.inputs), len(call.report.refusals)))
         return fresh_body_result()
 
     scenario.steps.audit.inbound = mutate_then_raise(change)  # type: ignore[method-assign]
     call_with_body(scenario, body)
 
-    assert seen == [{}]
+    assert seen == [(0, 0)]
 
 
 def test_findings_a_failing_step_removed_from_the_added_list_are_restored() -> None:
