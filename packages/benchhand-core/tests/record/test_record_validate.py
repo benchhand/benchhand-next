@@ -40,7 +40,7 @@ def write_decision(root: Path, front: dict[str, Any], slug: str = "test") -> Non
     (root / "hw/decisions" / f"{front['id']}-{slug}.md").write_text(text, encoding="utf-8")
 
 
-def found(findings: list[Finding]) -> set[tuple[str, str, str | None]]:
+def found(findings: list[Finding]) -> set[tuple[str, str | None, str | None]]:
     return {(finding.code, finding.path, finding.pointer) for finding in findings}
 
 

@@ -1,16 +1,34 @@
 ...@../../classes
 direction: right
 
-"common_finding": {
-  class: document
-  label: "finding  «document»"
-  shape: sql_table
-  "code": "string" { constraint: "req" }
-  "severity": "enum error|warning|info" { constraint: "req" }
-  "path": "string" { constraint: "req" }
-  "pointer": "string"
-  "message": "string" { constraint: "req" }
-  "action": "string"
-  "subject": "string"
+"aggregate__common_finding": {
+  class: aggregate
+  label: "finding"
+  "common_finding": {
+    class: document
+    label: "finding  «document»"
+    shape: sql_table
+    "code": "string" { constraint: "req" }
+    "severity": "enum error|warning|info" { constraint: "req" }
+    "path": "ProjectPath"
+    "argument": "FindingArgument"
+    "pointer": "string"
+    "line": "integer"
+    "column": "integer"
+    "host_path": "string"
+    "message": "string" { constraint: "req" }
+    "action": "string"
+    "subject": "string"
+    "synthetic": "const true"
+    "after_cut": "const true"
+  }
+  "common_finding__FindingArgument": {
+    class: owned
+    label: "FindingArgument  «type»"
+    shape: sql_table
+    "pointer": "string" { constraint: "req" }
+    "schema_path": "string" { constraint: "req" }
+  }
 }
 
+"aggregate__common_finding"."common_finding"."argument" -> "aggregate__common_finding"."common_finding__FindingArgument": "argument [0..1]" { class: composition }

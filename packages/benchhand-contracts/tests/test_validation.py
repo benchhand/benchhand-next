@@ -66,14 +66,16 @@ def test_violations_lists_every_violation_with_the_most_relevant_first() -> None
 
 
 def test_of_two_violations_at_one_place_the_first_keyword_is_reported() -> None:
-    # {"extra": 1} breaks both additionalProperties and required at the root. The validator reports the
-    # keyword that comes first in the schema, so the published keyword order is part of the diagnostic.
+    # {"extra": 1, "path": ...} breaks both additionalProperties and required at the root. The validator reports
+    # the keyword that comes first in the schema, so the published keyword order is part of the diagnostic. The
+    # path keeps the finding's if/then (no path and no argument needs a subject) out of the comparison.
     finding_id = f"{CONTRACTS}common/finding.schema.json"
+    instance = {"extra": 1, "path": "hw/product.yaml"}
     with pytest.raises(ContractViolation) as caught:
-        validate(finding_id, {"extra": 1})
+        validate(finding_id, instance)
     assert caught.value.pointer == ""
     assert caught.value.schema_path == f"{finding_id}#/additionalProperties"
-    paths = [violation.schema_path.partition("#")[2] for violation in violations(finding_id, {"extra": 1})]
+    paths = [violation.schema_path.partition("#")[2] for violation in violations(finding_id, instance)]
     assert paths[0] == "/additionalProperties"
     assert set(paths[1:]) == {"/required"}
 

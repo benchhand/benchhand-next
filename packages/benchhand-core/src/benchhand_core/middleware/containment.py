@@ -29,10 +29,10 @@ from io import BufferedReader
 from pathlib import Path, PurePath
 from typing import TYPE_CHECKING
 
-from pydantic import ValidationError
+from benchhand_contracts import violations
 
-from benchhand_core.middleware.findings import PROVENANCE_INPUT_OUTSIDE_ROOTS, UNNAMED_FINDING_PATH
-from benchhand_core.record.finding import Finding, error
+from benchhand_core.middleware.findings import INPUT_PATH_SUBJECT, PROVENANCE_INPUT_OUTSIDE_ROOTS
+from benchhand_core.record.finding import Finding, Severity, error
 
 if TYPE_CHECKING:
     from benchhand_core.middleware.step import CallContext
@@ -53,6 +53,9 @@ _ROOT_MOVED = "lies under a root folder that changed while it was opened"
 _WINDOWS_STYLE = "is a Windows-style path"
 _UNREADABLE_NAME = "is empty or holds a NUL character"
 _OUTSIDE_ACTION = "Add the file to the record as a user-supplied source in design/ before a tool reads it."
+_PROJECT_PATH = (
+    "https://benchhand.github.io/benchhand/contracts/common/finding.schema.json#/$defs/ProjectPath"
+)
 
 
 class NamedRoot(StrEnum):
@@ -209,12 +212,15 @@ def _require_regular(fd: int, given: str) -> None:
 
 
 def _refusal(given: str, reason: str, action: str | None = None) -> InputOutsideRoots:
+    """The refusal of ``given``. Its finding names ``given`` as its path when it fits the finding's path rule,
+    and otherwise names no project file and has the subject ``INPUT_PATH_SUBJECT``."""
     message = f"input {given!r} {reason}"
-    subject = given or None
-    try:
-        finding = error(PROVENANCE_INPUT_OUTSIDE_ROOTS, given, message, subject=subject, action=action)
-    except ValidationError:
-        finding = error(
-            PROVENANCE_INPUT_OUTSIDE_ROOTS, UNNAMED_FINDING_PATH, message, subject=subject, action=action
+    if not violations(_PROJECT_PATH, given):
+        return InputOutsideRoots(
+            error(PROVENANCE_INPUT_OUTSIDE_ROOTS, given, message, subject=given, action=action)
         )
-    return InputOutsideRoots(finding)
+    fields = {"code": PROVENANCE_INPUT_OUTSIDE_ROOTS, "severity": Severity.error.value}
+    fields |= {"subject": INPUT_PATH_SUBJECT, "message": message}
+    if action is not None:
+        fields["action"] = action
+    return InputOutsideRoots(Finding.model_validate(fields))

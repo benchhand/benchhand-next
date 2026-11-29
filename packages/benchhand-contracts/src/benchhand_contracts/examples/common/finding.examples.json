@@ -19,6 +19,33 @@
           "pointer": "/3/PN",
           "message": "BOM PN LMP-0099 has no hw/parts/LMP-0099/part.yaml and is not an assembly",
           "subject": "LMP-0099"
+        },
+        {
+          "code": "chain.validation.argument_invalid",
+          "severity": "error",
+          "argument": {
+            "pointer": "/PN",
+            "schema_path": "https://benchhand.github.io/benchhand/contracts/record/common.schema.json#/$defs/pn/pattern"
+          },
+          "message": "argument PN 'lmp-1' does not match the part number pattern",
+          "action": "Pass a part number such as LMP-0001."
+        },
+        {
+          "code": "config.unreadable",
+          "severity": "warning",
+          "host_path": "~/.config/benchhand/user.toml",
+          "message": "user.toml can't be read: permission denied",
+          "action": "Give your user read access to ~/.config/benchhand/user.toml.",
+          "subject": "user.toml"
+        },
+        {
+          "code": "record.unreadable",
+          "severity": "error",
+          "path": "hw/parts/LMP-0001/part.yaml",
+          "line": 4,
+          "column": 7,
+          "message": "hw/parts/LMP-0001/part.yaml line 4 column 7: expected a value after ':'",
+          "subject": "LMP-0001"
         }
       ],
       "invalid": [
@@ -98,6 +125,132 @@
             "pointer": "/3/PN",
             "message": "BOM PN LMP-0099 has no hw/parts/LMP-0099/part.yaml and is not an assembly",
             "subject": "LMP-0099"
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "remove-property",
+          "pointer": "/code",
+          "instance": {
+            "severity": "error",
+            "argument": {
+              "pointer": "/PN",
+              "schema_path": "https://benchhand.github.io/benchhand/contracts/record/common.schema.json#/$defs/pn/pattern"
+            },
+            "message": "argument PN 'lmp-1' does not match the part number pattern",
+            "action": "Pass a part number such as LMP-0001."
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "code": "chain.validation.argument_invalid",
+            "severity": "error",
+            "argument": {
+              "pointer": "/PN",
+              "schema_path": "https://benchhand.github.io/benchhand/contracts/record/common.schema.json#/$defs/pn/pattern"
+            },
+            "message": "argument PN 'lmp-1' does not match the part number pattern",
+            "action": "Pass a part number such as LMP-0001.",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "wrong-type",
+          "pointer": "/code",
+          "instance": {
+            "code": 12345,
+            "severity": "error",
+            "argument": {
+              "pointer": "/PN",
+              "schema_path": "https://benchhand.github.io/benchhand/contracts/record/common.schema.json#/$defs/pn/pattern"
+            },
+            "message": "argument PN 'lmp-1' does not match the part number pattern",
+            "action": "Pass a part number such as LMP-0001."
+          }
+        },
+        {
+          "example": 3,
+          "mutation": "remove-property",
+          "pointer": "/code",
+          "instance": {
+            "severity": "warning",
+            "host_path": "~/.config/benchhand/user.toml",
+            "message": "user.toml can't be read: permission denied",
+            "action": "Give your user read access to ~/.config/benchhand/user.toml.",
+            "subject": "user.toml"
+          }
+        },
+        {
+          "example": 3,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "code": "config.unreadable",
+            "severity": "warning",
+            "host_path": "~/.config/benchhand/user.toml",
+            "message": "user.toml can't be read: permission denied",
+            "action": "Give your user read access to ~/.config/benchhand/user.toml.",
+            "subject": "user.toml",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 3,
+          "mutation": "wrong-type",
+          "pointer": "/code",
+          "instance": {
+            "code": 12345,
+            "severity": "warning",
+            "host_path": "~/.config/benchhand/user.toml",
+            "message": "user.toml can't be read: permission denied",
+            "action": "Give your user read access to ~/.config/benchhand/user.toml.",
+            "subject": "user.toml"
+          }
+        },
+        {
+          "example": 4,
+          "mutation": "remove-property",
+          "pointer": "/code",
+          "instance": {
+            "severity": "error",
+            "path": "hw/parts/LMP-0001/part.yaml",
+            "line": 4,
+            "column": 7,
+            "message": "hw/parts/LMP-0001/part.yaml line 4 column 7: expected a value after ':'",
+            "subject": "LMP-0001"
+          }
+        },
+        {
+          "example": 4,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "code": "record.unreadable",
+            "severity": "error",
+            "path": "hw/parts/LMP-0001/part.yaml",
+            "line": 4,
+            "column": 7,
+            "message": "hw/parts/LMP-0001/part.yaml line 4 column 7: expected a value after ':'",
+            "subject": "LMP-0001",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 4,
+          "mutation": "wrong-type",
+          "pointer": "/code",
+          "instance": {
+            "code": 12345,
+            "severity": "error",
+            "path": "hw/parts/LMP-0001/part.yaml",
+            "line": 4,
+            "column": 7,
+            "message": "hw/parts/LMP-0001/part.yaml line 4 column 7: expected a value after ':'",
+            "subject": "LMP-0001"
           }
         }
       ]
