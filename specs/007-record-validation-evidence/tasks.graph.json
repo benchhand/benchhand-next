@@ -115,7 +115,8 @@
         "phase": "2",
         "external_dependency": "spec 003 (bhn-zmoz) B9 (bhn-9rr9) owns path_judge.py and lands first (ledger 003-M8). Merge order, not a stub.",
         "execution_agent_type": "worker"
-      }
+      },
+      "notes": "ADR-0024 (owner, 2026-11-29): the git observation bounds are registry entries `evidence.git_timeout_s` (10, ceiling 160) and `evidence.git_max_output_bytes` (1 MiB, ceiling 16 MiB), per research R16. Read the values from spec 009's registry (bhn-5gsb). If this task lands first, keep the defaults as constants marked `# STUB(bhn-5gsb)`; spec 009's swap (bhn-ektj) moves them."
     },
     {
       "key": "T011",
@@ -136,7 +137,8 @@
         "phase": "2",
         "external_dependency": "named wait: spec 003 (bhn-zmoz) B3 bhn-4upx (003 FR-065) supplies the escaping helper; no local fallback. Related, not blocked.",
         "execution_agent_type": "worker"
-      }
+      },
+      "notes": "ADR-0024 (owner, 2026-11-29): the quoted text cut is the registry entry `record.quote_max_chars` (120, ceiling 1,920), per research R16. Read the values from spec 009's registry (bhn-5gsb). If this task lands first, keep the defaults as constants marked `# STUB(bhn-5gsb)`; spec 009's swap (bhn-ektj) moves them."
     },
     {
       "key": "T012",
@@ -156,7 +158,8 @@
         "phase": "2",
         "external_dependency": "spec 003 (bhn-zmoz) B5/B6 resource bounds (bhn-fn9s): cite its budgets where they apply. Not a wait.",
         "execution_agent_type": "worker"
-      }
+      },
+      "notes": "ADR-0024 (owner, 2026-11-29): the validate bounds are registry entries `record.max_matrix_bytes`, `record.max_matrix_rows`, `record.max_document_bytes`, `record.max_document_depth`, `record.max_document_aliases` and `record.max_part_folders`, with the defaults and ceilings of research R16. The alias default, 1,000 here and 100 in spec 005, waits on the owner. Read the values from spec 009's registry (bhn-5gsb). If this task lands first, keep the defaults as constants marked `# STUB(bhn-5gsb)`; spec 009's swap (bhn-ektj) moves them."
     },
     {
       "key": "T014",
@@ -314,7 +317,8 @@
         "phase": "3",
         "external_dependency": "spec 004 (bhn-xh0h) B5 JobKinds registry (bhn-hnix) and operations (bhn-rgjg); spec 011 (bhn-pbxi) B2 ResultFinaliser (bhn-zjg6)",
         "execution_agent_type": "worker"
-      }
+      },
+      "notes": "ADR-0024 (owner, 2026-11-29): the job threshold is the registry entries `evidence.job_threshold_packets` (200, ceiling 3,200) and `evidence.job_threshold_bytes` (256 MiB, ceiling 4 GiB), per research R16. Read the values from spec 009's registry (bhn-5gsb). If this task lands first, keep the defaults as constants marked `# STUB(bhn-5gsb)`; spec 009's swap (bhn-ektj) moves them."
     },
     {
       "key": "T029",
@@ -391,7 +395,8 @@
         "phase": "2",
         "external_dependency": "spec 003 (bhn-zmoz) B5/B6 resource budgets bhn-fn9s (003 FR-064): cite them. Related, not a wait.",
         "execution_agent_type": "worker"
-      }
+      },
+      "notes": "ADR-0024 (owner, 2026-11-29): the assessment bounds are registry entries `evidence.max_files` (10,000, ceiling 160,000) and `evidence.max_hashed_bytes` (1 GiB, ceiling 16 GiB), per research R16. Read the values from spec 009's registry (bhn-5gsb). If this task lands first, keep the defaults as constants marked `# STUB(bhn-5gsb)`; spec 009's swap (bhn-ektj) moves them."
     }
   ],
   "edges": [

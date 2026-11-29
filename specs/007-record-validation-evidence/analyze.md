@@ -211,7 +211,7 @@ decided here.
 
 Recorded from the Plannotator Inbox reply `msg_01M8JM09P9ZTKBQ7B5S5PGW0FB`, 2026-11-28. The owner approved this spec for implementation.
 
-- Q1 work bounds and refusals: Owner: accept for now; make the values tuneable and re-verify them later. Applied through the shared tunable-limits registry (spec 009) and the re-verification bead; the lead's read-back of the registry design is pending in `msg_01M8JM24A8XJTV534E64ERQK26`. Owner: add a future task to revalidate these.
+- Q1 work bounds and refusals: Owner: accept for now; make the values tuneable and re-verify them later. Applied through the shared tunable-limits registry (spec 009) and the re-verification bead; the owner confirmed the registry design in `msg_01M8KDKC7846J17BX5HXGJJ69C` (ADR-0024), and research R16 lists each limit with its registry name, default and ceiling. Owner: add a future task to revalidate these.
 - Q2 masked 120-character criteria excerpts: kept.
-- Q3 the `pending` threshold and `evidence.inputs_unresolved`: Owner: accept for now; make the values tuneable and re-verify them later. Applied through the shared tunable-limits registry (spec 009) and the re-verification bead; the lead's read-back of the registry design is pending in `msg_01M8JM24A8XJTV534E64ERQK26`.
+- Q3 the `pending` threshold and `evidence.inputs_unresolved`: Owner: accept for now; make the values tuneable and re-verify them later. Applied through the shared tunable-limits registry (spec 009) and the re-verification bead; the owner confirmed the registry design in `msg_01M8KDKC7846J17BX5HXGJJ69C` (ADR-0024), and research R16 lists each limit with its registry name, default and ceiling.
 - Approval: approved for implementation.
