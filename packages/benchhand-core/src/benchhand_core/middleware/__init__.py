@@ -6,6 +6,14 @@
 
 from benchhand_core.middleware.chain import BoundTool, Chain, ChainSlots, ToolBody
 from benchhand_core.middleware.containment import InputOutsideRoots, NamedRoot
+from benchhand_core.middleware.policy import (
+    PolicyStep,
+    StageAllowed,
+    StageCheck,
+    StageCheckUnavailable,
+    StageDecision,
+    StageRefused,
+)
 from benchhand_core.middleware.step import (
     CallContext,
     CallState,
@@ -29,8 +37,14 @@ __all__ = [
     "InputOutsideRoots",
     "JsonObject",
     "NamedRoot",
+    "PolicyStep",
     "RefusedArgument",
     "ReportedInput",
+    "StageAllowed",
+    "StageCheck",
+    "StageCheckUnavailable",
+    "StageDecision",
+    "StageRefused",
     "Step",
     "Surface",
     "ToolBody",
