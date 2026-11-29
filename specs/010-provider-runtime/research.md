@@ -61,13 +61,18 @@ Each entry states what was decided, why, and what else was weighed. The plan has
 
 - **Decision**:
   - All timers use the monotonic clock. A hook's deadline comes from the first of these that names it:
-    1. `benchhand.toml`, as `<provider>:<method>`;
-    2. `benchhand.toml`, as `<method>`;
+    1. the user's `benchhand.toml`, as `<provider>:<method>`;
+    2. the user's `benchhand.toml`, as `<method>`;
     3. the manifest's `timeouts`;
-    4. the protocol §8 default.
-  - The cancel grace, shutdown and exit timers are the protocol's and aren't configurable.
+    4. the class default: `providers.long_hook_timeout_s` for `solver/solve`, `collision/sweep` and `cad-app/*`,
+       and `providers.hook_timeout_s` for every other hook (R9).
+  - The project's `benchhand.toml`, by the same two key forms, may then lower that deadline and never raise it. A
+    higher project value is ignored with `settings.limit_project_raise` (spec 009 FR-074). Every value, from any
+    source, must be within its class entry's ceiling, or it is refused with `settings.limit_out_of_range`.
+  - The cancel grace, shutdown and exit timers are registry entries too (R9).
   - The deadline starts once the provider's environment is ready, before the wait for a `maxInFlight` slot. The slot wait counts against the deadline (edge case), and the environment wait doesn't (FR-037, A-8). A deadline that passes before dispatch fails the request unsent. A reply during the cancel grace ends the request with that reply. A kill fails the other requests in flight with `provider-exited` (analyze, critique C2; FR-019, FR-020, FR-023).
-- **Rationale**: FR-019, with the project's override above the provider's own value. `ProviderSettings` carries the overrides (data model).
+- **Rationale**: FR-019. A project's file is data from a clone, so it may shorten a deadline and never lengthen
+  one (ADR-0024, decision 5). `ProviderSettings` carries the overrides (data model).
 - **Alternatives**: one global override. A project that needs a longer `solver/solve` would then lengthen every hook.
 
 ## R7. Residency, leases and the restart rule
@@ -102,6 +107,8 @@ Each entry states what was decided, why, and what else was weighed. The plan has
     | Name | Default | Ceiling | Project may raise | FR |
     | --- | --- | --- | --- | --- |
     | `providers.initialize_timeout_s` | 60 | 960 | no | FR-019, protocol §8 |
+    | `providers.hook_timeout_s` | 300 | 4,800 | no | FR-019, protocol §8 |
+    | `providers.long_hook_timeout_s` | 3,600, for `solver/solve`, `collision/sweep` and `cad-app/*` | 57,600 | no | FR-019, protocol §8 |
     | `providers.cancel_grace_s` | 5 | 80 | no | FR-020 |
     | `providers.shutdown_timeout_s` | 5 | 80 | no | FR-022 |
     | `providers.exit_timeout_s` | 2 | 32 | no | FR-022 |
@@ -115,7 +122,7 @@ Each entry states what was decided, why, and what else was weighed. The plan has
     | `providers.build_queue_keys` | 16 | 256 | no | FR-075 |
     | `providers.request_queue_length` | 64 | 1,024 | no | FR-075 |
 
-    Two kinds of value aren't registry entries. The hook deadlines stay per method in the manifest's and the settings' `timeouts` (FR-019), with protocol §8's defaults of 300 s and 3,600 s. The protocol's framing limits, its 1 MiB before `initialize` and its `maxInFlight` cap of 16 (protocol §1, §8) are fixed, because both ends must agree on them.
+    A method's own deadline in the manifest's or the settings' `timeouts` (FR-019) is bounded by its class entry's ceiling, and a project's value for it may only lower it (R6). The protocol's framing limits, its 1 MiB before `initialize` and its `maxInFlight` cap of 16 (protocol §1, §8) are fixed, because both ends must agree on them.
   - **The cache root** is `BENCHHAND_CACHE_DIR`, or else the platform's user cache folder. It is per user and outside every project (A-3, FR-034). Nothing lists or deletes environments, and deleting one costs a rebuild.
 - **Rationale**: FR-030 to FR-039. A lock makes a rebuild after a delete give the same set, which is what FR-034 needs. Without one, a newer transitive version could be resolved.
 - **Alternatives**:

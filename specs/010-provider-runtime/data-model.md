@@ -48,7 +48,7 @@ Source: `contracts/provider/settings.tsp`, namespace `Provider.Settings`, model 
 | Field | Meaning | Rule | FR |
 | --- | --- | --- | --- |
 | `manifests` | the providers a user or project adds, by manifest file | optional list; each item a non-empty path, relative to the file that holds it, or a `PinnedManifest` | FR-042, FR-074 |
-| `timeouts` | deadline overrides in seconds | optional map; each key is `<method>` or `<provider>:<method>`; each value an integer of at least 1 | FR-019 |
+| `timeouts` | deadline overrides in seconds | optional map; each key is `<method>` or `<provider>:<method>`; each value an integer of at least 1 and at most the ceiling of its class entry, `providers.hook_timeout_s` or `providers.long_hook_timeout_s`; a project's value may only lower a deadline (spec 009 FR-074) | FR-019 |
 
 The key rule of `timeouts` is a `propertyNames` pattern, written as an `@extension` value (`contracts/main.tsp`, conventions).
 
