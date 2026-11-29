@@ -333,16 +333,17 @@ other specs at the tips listed in [plan.md, Cross-spec interfaces](plan.md#cross
 
 - **Decision** (owner, 2026-11-29, Plannotator Inbox `msg_01M8KDKC7846J17BX5HXGJJ69C`): each limit below is a
   named entry in spec 009's limit registry (009 FR-071), a field of the `assembly` table in `benchhand.toml`. Its
-  default is unchanged. Its ceiling follows ADR-0024's starting rule, 16 times the default and 256 for a
-  nesting depth, unless the table gives another value and its reason. A project may set each one.
+  default is unchanged. Its ceiling follows ADR-0024's starting rule, 16 times the default and 256 for a nesting
+  depth, unless the table gives another value and its reason. A project's file may lower each one, and may raise
+  only the ones the table marks (009 FR-074).
 
-  | Name | Default | Ceiling | Source |
-  | --- | --- | --- | --- |
-  | `assembly.max_occurrences` | 5,000 | 80,000 | FR-055, R20 |
-  | `assembly.max_subassemblies` | 1,000 | 16,000 | FR-055, R20 |
-  | `assembly.max_steps` | 2,000 | 32,000 | FR-055, R20 |
-  | `assembly.max_retained_by_ids` | 10,000 | 160,000 | FR-055, R20 |
-  | `assembly.max_depth` | 32 | 256 | FR-055, R20 |
+  | Name | Default | Ceiling | Project may raise | Source |
+  | --- | --- | --- | --- | --- |
+  | `assembly.max_occurrences` | 5,000 | 80,000 | no | FR-055, R20 |
+  | `assembly.max_subassemblies` | 1,000 | 16,000 | no | FR-055, R20 |
+  | `assembly.max_steps` | 2,000 | 32,000 | no | FR-055, R20 |
+  | `assembly.max_retained_by_ids` | 10,000 | 160,000 | no | FR-055, R20 |
+  | `assembly.max_depth` | 32 | 256 | no | FR-055, R20 |
 
 - **Before the registry**: a task that builds a limit before spec 009's registry (bead `bhn-5gsb`) keeps its
   default as a constant marked `# STUB(bhn-5gsb)`, and spec 009's swap (bead `bhn-ektj`) moves it. Bead
