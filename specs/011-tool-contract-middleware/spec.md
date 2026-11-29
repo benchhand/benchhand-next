@@ -643,8 +643,8 @@ their calls, and compare the envelopes.
   and sealed manifests. (Source: ADR-0023 §1, §5 and §6; constitution VI; lead, 2026-11-28; ledger 003-M11.)
 - **FR-046**: No step, tool, validation rule or gate MAY read the audit to decide anything. (Source: ADR-0023
   §5.)
-- **FR-047**: The audit MUST NOT grow without bound. Old audit files MUST be removed by an age limit that a
-  setting in `benchhand.toml` controls, and the byte budget of FR-071 MUST hold. Spec 009 owns that file.
+- **FR-047**: The audit MUST NOT grow without bound. Old audit files MUST be removed by an age limit, default 30
+  days (registry entry `audit.retention_days`; ceiling 480), and the byte budget of FR-071 MUST hold. Spec 009 owns that file.
   (Source: assumption, following spec 004, FR-009; lead, 2026-11-28; analyze S8.)
 
 **The provenance step**
@@ -896,11 +896,12 @@ their calls, and compare the envelopes.
   MUST start with one. The partial line then stays one unreadable line and never joins the next entry. The
   check and the append MUST happen under one exclusive lock on the file, held for that one write. Retention and deletion are deliberate gaps. (Source:
   owner, 2026-11-28, analyze S5; ADR-0003.)
-- **FR-069**: The chain MUST refuse arguments over 1 MiB or nested deeper than 64 levels, before validation,
+- **FR-069**: The chain MUST refuse arguments over its byte bound, default 1 MiB (registry entry `chain.max_arguments_bytes`; ceiling 16 MiB), or nested
+  deeper than its depth bound, default 64 levels (registry entry `chain.max_arguments_depth`; ceiling 256), before validation,
   with `chain.validation.arguments_too_large`. Spec 24 MUST set the request and concurrency budgets, and spec 008
   the saved-result budgets. The chain MUST pass `result.retrieve` the call's project and session from the call
   context, so that spec 008 can refuse a handle from another project or session. Spec 008 owns the handle's
-  scope, its limits and the refusals. (Source: analyze S6; CWE-400; CWE-770.) Each limit is a named entry of spec 009's limit registry (009 FR-071, ADR-0024), with its default unchanged and a hard ceiling; research R21 lists them.
+  scope, its limits and the refusals. (Source: analyze S6; CWE-400; CWE-770.) Each number here is a default, held in spec 009's limit registry with its ceiling, the non-tunable maximum. The user's file and `--limit` may raise a value up to its ceiling, and a project's file may lower it and raise only an entry marked `project_may_raise` (009 FR-071, FR-072, FR-074; ADR-0024). Research R21 lists the entries.
 - **FR-070**: Loading the registry MUST refuse to start the chain when:
   - `registry.json` fails its contract;
   - a bundled schema is missing, lies outside the installed package, or holds a `$ref` that isn't local;
@@ -909,10 +910,11 @@ their calls, and compare the envelopes.
 
   A smoke test MUST install the built packages into a clean environment and load the registry there. (Source:
   analyze S7; CWE-345.)
-- **FR-071**: The audit MUST hold a byte budget, 64 MiB by default, with files rotated at 8 MiB or at the UTC
+- **FR-071**: The audit MUST hold a byte budget, default 64 MiB (registry entry `audit.budget_bytes`; ceiling 1 GiB), with files rotated
+  at default 8 MiB (registry entry `audit.rotate_bytes`; ceiling 128 MiB and at most the budget) or at the UTC
   day, whichever comes first. The oldest files MUST be removed at chain start and at each rotation. When the
   budget can't be met, the step MUST stop writing and add `chain.audit.not_written`, and the tool's outcome MUST
-  stay. (Source: analyze S8; CWE-400.) Each limit is a named entry of spec 009's limit registry (009 FR-071, ADR-0024), with its default unchanged and a hard ceiling; research R21 lists them.
+  stay. (Source: analyze S8; CWE-400.) Each number here is a default, held in spec 009's limit registry with its ceiling, the non-tunable maximum. The user's file and `--limit` may raise a value up to its ceiling, and a project's file may lower it and raise only an entry marked `project_may_raise` (009 FR-071, FR-072, FR-074; ADR-0024). Research R21 lists the entries.
 
 ### Key Entities
 
