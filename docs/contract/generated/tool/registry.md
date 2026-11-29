@@ -26,7 +26,7 @@ Example:
       "descriptor": {
         "name": "policy.get",
         "title": "Read the gate policy",
-        "description": "Returns the gate policy in hw/policy.yaml: each gate's approval mode and the rigor policy. Needs an open project; an absent file reads as every gate asking and standard rigor.",
+        "description": "Returns each gate's effective mode, the decision each relaxation cites, and the rigor. Without a policy file, every gate reads ask and the rigor standard.",
         "access": "read",
         "stage_gate_class": "none",
         "execution_mode": "sync",

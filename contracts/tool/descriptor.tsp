@@ -112,7 +112,7 @@ model NoPayload {}
   #{
     name: "policy.get",
     title: "Read the gate policy",
-    description: "Returns the gate policy in hw/policy.yaml: each gate's approval mode and the rigor policy. Needs an open project; an absent file reads as every gate asking and standard rigor.",
+    description: "Returns each gate's effective mode, the decision each relaxation cites, and the rigor. Without a policy file, every gate reads ask and the rigor standard.",
     access: "read",
     stage_gate_class: "none",
     execution_mode: "sync",
@@ -130,7 +130,7 @@ model NoPayload {}
   #{
     name: "version.seal",
     title: "Seal a version",
-    description: "Seals the built output of a version into its sealed directory and writes the manifest. The version's fast checks must have passed.",
+    description: "Seals the latest staged build and the authored record as a new version vN, carrying forward that build's check results. Needs a completed staged build whose recorded record inputs match the record, the main line, and no unresolved label collision.",
     access: "write",
     stage_gate_class: "seal",
     execution_mode: "sync-or-job",
@@ -149,7 +149,7 @@ model NoPayload {}
   #{
     name: "policy.set",
     title: "Change the gate policy",
-    description: "Sets the approval mode of the default or of one gate in hw/policy.yaml. A mode other than ask cites the decision that records it.",
+    description: "Sets one gate's mode, the default or the rigor, and records the decision that holds the change. Refuses auto on design_freeze and release.",
     access: "admin",
     stage_gate_class: "none",
     execution_mode: "sync",
