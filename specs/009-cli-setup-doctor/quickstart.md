@@ -43,11 +43,14 @@ Expected: all pass, and `just check` reports no lint, type or drift errors.
 ### 2a. Tunable limits (B13)
 
 1. In the user file, set `[jobs] result_max_bytes = 16777216` under a comment line. In the project file, set
-   `[cel] max_source_bytes = 1048576`. Load them. Expected: `jobs.result_max_bytes` is 16 MiB from the user
-   file, and `cel.max_source_bytes` keeps its default with one `settings.limit_user_only` warning that names the
-   project file and the key.
+   `[cel] max_source_bytes = 1048576` and `[cel] max_json_depth = 32`. Load them. Expected:
+   `jobs.result_max_bytes` is 16 MiB from the user file; `cel.max_json_depth` is 32 from the project file,
+   because a project may lower a limit; `cel.max_source_bytes` keeps its default with one
+   `settings.limit_project_raise` warning that names the project file and the key.
 2. Set `[jobs] result_max_bytes = 999999999999` in the project file. Expected: `settings.limit_out_of_range`
-   names the project file, its line, the key and the range, and the value stays the user file's.
+   names the project file, its line, the key and the range, and the value stays the user file's. Set it to
+   `33554432` instead, within the ceiling. Expected: `settings.limit_project_raise`, and the value stays the
+   user file's.
 3. Run `uv run benchhand config list --project "$SCRATCH/project" --json`. Expected: one envelope whose
    `LimitList` shows each limit's value, default, minimum, ceiling and source.
 4. Run `uv run benchhand config set jobs.journal_retention_days 60`. Expected: the user file gains the key, and
@@ -162,10 +165,13 @@ Record the commands and their outcomes, without record content, in the phase doc
    `benchhand provider trust <location>`.
 2. Run that command in a terminal and answer no. Expected: it shows the location, the manifest's `name` and
    its SHA-256, writes nothing, and starts no process.
-3. Run it again and answer yes. Expected: the user file gains the location, with its comments kept, and the
-   next `doctor` reports the provider.
+3. Run it again and answer yes. Expected: the user file gains a pinned entry, the location and its SHA-256,
+   with its comments kept, and the next `doctor` reports the provider.
 4. Run it with `--yes` and standard input from `/dev/null`. Expected: `provider.trust.needs_terminal`,
    nothing written.
+5. Change one byte of the trusted manifest, then run `doctor` and a tool that launches the provider.
+   Expected: both refuse it with `provider.trust_stale`, start nothing, and give the fix
+   `benchhand provider trust <location>`. Running that command again replaces the pin.
 
 ## Clean up
 

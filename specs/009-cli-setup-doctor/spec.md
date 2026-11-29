@@ -101,11 +101,16 @@ The owner's answers in Plannotator Inbox `msg_01M8KDKC7846J17BX5HXGJJ69C`, appli
   and a value outside them is refused with `settings.limit_out_of_range`. `benchhand config get|set|list`
   reads and writes the values, and `doctor` lists each value that isn't its default, with its source.
   (FR-061, FR-071 to FR-077)
-- Lead, 2026-11-29, confirmed by the supervisor: an entry carries whether a project may set it. Spec 002's CEL
-  bounds can't be set by a project, which keeps 002 FR-052. The ceiling binds the user's file and `config set`
-  too. (FR-073, FR-074)
-- `benchhand provider trust <location>` authorizes a manifest location in the user's file after the user
-  confirms in a terminal. `doctor`'s fix for an unauthorized location names it. (FR-001, FR-078; spec 010,
+- Lead, 2026-11-29, confirmed by the supervisor: the ceiling binds the user's file and `config set` too.
+  (FR-073)
+- Lead review rulings, 2026-11-29: a project's file may lower any limit, and may raise one only when its entry
+  sets `project_may_raise`, false by default and true only for retention and text lengths. An MCP caller can't
+  pass a limit per call. `provider trust` pins the SHA-256 of the manifest the user reviewed, and a manifest
+  whose bytes differ later is refused with `provider.trust_stale`. (FR-071, FR-072, FR-074, FR-078; spec 010,
+  FR-045 and FR-074)
+- `benchhand provider trust <location>` authorizes a manifest location, pinned by its SHA-256, in the user's
+  file after the user confirms in a terminal. `doctor`'s fix for an unauthorized location names it. (FR-001,
+  FR-078; spec 010,
   FR-045 and FR-074)
 
 ## User Scenarios & Testing *(mandatory)*
@@ -595,18 +600,22 @@ install one whose name matches a core command.
   project's file writes it. The command MUST:
   - read only the manifest at that location, through spec 010's manifest identity read, and show the location
     by FR-065, the manifest's `name` and the SHA-256 of the bytes it read;
-  - add the location, resolved to an absolute path, to the `providers` table of the user's file, through the
-    writer of FR-075, only after the user confirms at the prompt, or gives `--yes`;
+  - add a pinned entry to `providers.manifests` in the user's file: the location, resolved to an absolute
+    path, and the SHA-256 the user saw. It writes through the writer of FR-075, only after the user confirms at
+    the prompt, or gives `--yes`;
   - refuse with `provider.trust.needs_terminal`, writing nothing, when its standard input isn't a terminal,
     with `--yes` or without it;
   - carry the SHA-256 the user saw into the write, and refuse with `provider.trust.manifest_changed` and the
     new identity, writing nothing, when the manifest's bytes differ by then;
   - start, build, install and download nothing, before or after the confirmation.
 
-  A declined prompt writes nothing. A location that the user's file already names gives `ok` and writes
-  nothing. The terminal rule keeps an agent's tool calls out. It isn't a security control (ADR-0003). Its
+  A declined prompt writes nothing. A location that the user's file already pins with the same SHA-256 gives
+  `ok` and writes nothing. One pinned with another SHA-256, which launch and `doctor` refuse with
+  `provider.trust_stale` (spec 010 FR-074), gets its pin replaced after the same confirmation. The terminal
+  rule keeps an agent's tool calls out. It isn't a security control (ADR-0003). Its
   descriptor `provider.trust` has access `admin`, so an MCP call and a `debug call` of it are refused
-  (FR-055). (Source: owner, `msg_01M8KDKC7846J17BX5HXGJJ69C`; spec 010, FR-045 and FR-074.)
+  (FR-055). (Source: owner, `msg_01M8KDKC7846J17BX5HXGJJ69C`; lead review rulings, 2026-11-29; spec 010,
+  FR-045 and FR-074.)
 
 **Tool descriptors and the chain**
 
@@ -700,14 +709,16 @@ install one whose name matches a core command.
   - its default and its minimum, from the owner's generated settings model (FR-062);
   - a hard ceiling, in code beside the entry;
   - its unit;
-  - whether a project may set it, true unless the entry says otherwise.
+  - whether a project may raise it, `project_may_raise`, false unless the entry says otherwise.
 
   A value that a published contract, a protocol or a computed budget fixes MUST NOT be registered. Its owner
   lists it as non-tunable, with the reason. (Source: ADR-0024, decisions 2 and 6.)
 - **FR-072**: A limit's value MUST come from these sources, each overriding the ones before it: its default,
   the user's `benchhand.toml`, the project's `benchhand.toml`, and a `--limit <name>=<value>` option. Every
-  command MUST accept `--limit`, more than once. A `--limit` MUST apply only to the command it is given on,
-  and MUST never be written. No environment variable sets a limit. (Source: ADR-0024, decision 3.)
+  command MUST accept `--limit`, more than once. A `--limit` MUST apply only to the CLI command it is given on,
+  and MUST never be written. On `benchhand mcp`, which the user runs, it applies to that server for its life.
+  An MCP caller MUST NOT be able to pass a limit per call, so no tool input carries one. No environment
+  variable sets a limit. (Source: ADR-0024, decision 3.)
 - **FR-073**: The loader MUST check each layer's value against the entry's minimum and ceiling, after the
   contract check of FR-063 for that file. The check MUST hold for every layer, the user's file and `config set`
   included. A value outside them MUST be refused with `settings.limit_out_of_range`, naming the source, the key
@@ -718,10 +729,13 @@ install one whose name matches a core command.
     error by FR-064.
 
   (Source: ADR-0024, decision 4; lead, 2026-11-29.)
-- **FR-074**: A project file's value for an entry that isn't project-settable MUST be ignored, with the warning
-  `settings.limit_user_only` naming the file and the key. The user's file and `--limit` MUST still set it. The
-  entries that aren't project-settable are spec 002's `cel.*` bounds (002 FR-052). (Source: ADR-0024,
-  decision 5; lead, 2026-11-29.)
+- **FR-074**: A project file's value MAY lower any limit. A project value above the value of the layers below
+  it, the default and the user's file, MUST be ignored unless the entry sets `project_may_raise`. The warning
+  `settings.limit_project_raise` names the file, the key and the value in force. The user's file and `--limit`
+  MUST still raise any limit up to its ceiling. So a project's file can't widen the MCP server's argument cap
+  or any other cap. Only the retention and text-length entries of ADR-0024 decision 5 set `project_may_raise`;
+  none of this spec's limits does (research R16). (Source: ADR-0024, decision 5; lead review rulings,
+  2026-11-29.)
 - **FR-075**: `config list`, `config get <name>` and `config set <name> <value>` MUST read and write the
   registry's values:
   - `list` and `get` MUST show each limit's value, default, minimum, ceiling and source. The source is the
@@ -730,8 +744,8 @@ install one whose name matches a core command.
   - `set` MUST write the user's file, or with `--project DIR` that project's file. It MUST write through
     `tomlkit`, so the file keeps its comments, its order and its layout, and it MUST change no other key. It
     MUST create a missing file;
-  - `set` MUST refuse, before it writes, a name that no entry has, a value out of range, and `--project` for
-    an entry that isn't project-settable, with the codes of FR-073 and FR-074.
+  - `set` MUST refuse, before it writes, a name that no entry has, a value out of range, and with `--project`
+    a value that FR-074 would ignore, with the codes of FR-073 and FR-074.
 
   (Source: ADR-0024, decisions 1 and 8.)
 - **FR-076**: `doctor`'s `config` check MUST list, as facts, each limit whose value isn't its default, with
@@ -815,7 +829,7 @@ install one whose name matches a core command.
 - **Configuration file**: `benchhand.toml`, a user's and a project's, whose tables hold the settings other
   specs define, such as audit retention and the provider list.
 - **Limit**: one registry entry: its name, owner, default, minimum, ceiling, unit, and whether a project may
-  set it.
+  raise it.
 - **Limit value**: a limit's value in force for one command, with the source that set it.
 - **Doctor report**: the checks, their statuses and fixes, the overall status folded from the required checks,
   the benchhand version and the elapsed time. `doctor --json` and `env.doctor` give the same report.
@@ -872,7 +886,8 @@ install one whose name matches a core command.
 - **SC-013**: `config set` on a file with comments leaves every comment and every other key byte for byte. In
   the loader tests, 100% of values above a ceiling or below a minimum are refused, at each of the three layers.
 - **SC-014**: `provider trust` opens no file other than the manifest and runs no provider code. Before the
-  confirmation it writes 0 bytes, and 100% of its MCP and `debug call` calls are refused.
+  confirmation it writes 0 bytes, and 100% of its MCP and `debug call` calls are refused. After a trusted
+  manifest changes, 100% of launches and `doctor` runs refuse it with `provider.trust_stale`.
 
 ## Assumptions
 

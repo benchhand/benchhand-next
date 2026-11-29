@@ -266,9 +266,9 @@ and added `benchhand provider trust`.
   pydantic-settings rejected for losing provenance). Applied in FR-061, FR-071 to FR-077, SC-013, data-model
   (configuration rules, `Limit list`, `LimitEntry`, `LimitValue`), plan (B13, contracts 6), research R6 and
   R16, and quickstart scenario 2a. Bead `bhn-3muc.1` re-verifies the values.
-- Lead, 2026-11-29, confirmed by the supervisor: an entry carries `project_settable`, false for spec 002's
-  `cel.*` bounds, which keeps 002 FR-052; the ceiling binds every layer, the user's file and `config set`
-  included (FR-073, FR-074).
+- Lead, 2026-11-29, confirmed by the supervisor: the ceiling binds every layer, the user's file and
+  `config set` included (FR-073). The first rule for a project's values, `project_settable`, was replaced
+  under the review rulings below.
 - `benchhand provider trust <location>`: FR-001, FR-002, FR-054, FR-078, SC-014, data-model `Provider trust`,
   plan (B14, contracts 7), research R17 and quickstart scenario 11. Spec 010 owns the manifest identity read
   and the fix line (its FR-045 and FR-074).
@@ -277,3 +277,28 @@ and added `benchhand provider trust`.
   `bhn-tmul`, `bhn-kfd6`).
 - For the owner: the starting ceilings follow one rule, 16 times the default and 256 for a depth, which the
   owner hasn't seen yet (ADR-0024, decision 7).
+
+### Review of the owner-decisions branch: applied (2026-11-29)
+
+An independent review found the branch not ready. The lead ruled on each high and medium finding:
+
+- **High, trust named a path, not the bytes reviewed.** `provider trust` now writes a pinned entry, the
+  location and the SHA-256 the user saw. Launch and `doctor` refuse a manifest whose bytes differ with
+  `provider.trust_stale`, whose fix runs the command again. Applied in FR-078, SC-014, data-model
+  (`ProviderTrustResult`), research R17 and quickstart 11, and spec 010's FR-045, FR-046 and FR-074. Beads
+  `bhn-kfd6` and `bhn-w043` each test a change to the manifest after confirmation, then a launch.
+- **High, a project could raise safety caps.** `project_may_raise` replaces `project_settable`. A project's
+  file may lower any limit and may raise only the entries marked, all of them retention or text lengths.
+  Applied in ADR-0024 decisions 2 and 5, FR-071, FR-074, FR-075, data-model, research R16, quickstart 2a, and
+  every spec's limits table. None of this spec's limits may be raised by a project.
+- **Medium, MCP.** An MCP caller can't pass a limit per call. A `--limit` on the user's own `benchhand mcp`
+  launch applies to that server. ADR-0024 decision 3 and FR-072.
+- **Medium, the YAML alias bound.** Specs 005 and 007 each keep their approved value as their own entry,
+  `record.yaml_aliases` (100) and `evidence.yaml_aliases` (1,000), and the shared reader takes the bound
+  from its caller.
+- **Medium, the trust command's dependency.** `bhn-kfd6` uses spec 010's manifest identity read, `bhn-w043`,
+  in another spec. By the ledger rule it has a `related` edge to it and the `external_dependency` note
+  "spec 010 (bhn-cy83): manifest identity read and pin check bhn-w043 (010 FR-074)".
+- **Low, tomlkit layout.** tomlkit can move an array-of-tables subtable that a file writes out of order when
+  it rewrites the file (ADR-0024, decision 1). Under the owner's rule for low findings it isn't fixed here.
+  It is one acceptance line in `bhn-obnl`, for the writer `bhn-j4lx`, which now waits on that bead.

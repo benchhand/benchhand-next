@@ -348,10 +348,12 @@ imports change when `cli.py` becomes a package.
     `tomlkit` is MIT, has no dependencies, and joins `tests/test_package_licences.py`.
   - **The registry** is `benchhand_core.config.limits`: a `LimitEntry` per limit, with its name, its owner,
     its owner's generated settings field (which gives the default and the minimum), its ceiling, its unit and
-    `project_settable`. An owner registers its entries in its own module through one `register()` call, and
+    `project_may_raise`. An owner registers its entries in its own module through one `register()` call, and
     the registry refuses a second entry with one name at import. Core takes values. The edge parses `--limit`.
   - **Resolution.** After R6's per-file contract check, `resolve_limits(layers)` walks default, user file,
-    project file and `--limit` for each entry. It returns a `LimitValue` per entry, with its value and its
+    project file and `--limit` for each entry. A project value above the value the default and the user's
+    file give is ignored unless the entry sets `project_may_raise`. It returns a `LimitValue` per entry, with
+    its value and its
     source, and a finding for each refused or ignored value (FR-073, FR-074). A file finding carries the line
     from R6's locator. A `--limit` finding is a usage error at the edge.
   - **`benchhand config`.** `config.list` and `config.get` return a `Config.Limits.LimitList` payload from
@@ -368,19 +370,20 @@ imports change when `cli.py` becomes a package.
 - **This spec's limits** (FR-077). Each ceiling is 16 times the default, and a depth's ceiling is 256
   (ADR-0024, decision 7):
 
-  | Name | Default | Ceiling | FR |
-  | --- | --- | --- | --- |
-  | `doctor.probe_timeout_s` | 5 | 80 | FR-066 |
-  | `doctor.probe_max_output_bytes` | 65,536 (64 KiB) | 1,048,576 (1 MiB) | FR-066 |
-  | `setup.download_timeout_s` | 1,800 (30 minutes) | 28,800 (8 hours) | FR-068 |
-  | `setup.download_max_bytes` | 2 GiB | 32 GiB | FR-068 |
-  | `setup.extract_max_bytes` | 8 GiB | 128 GiB | FR-068 |
-  | `setup.extract_max_entries` | 200,000 | 3,200,000 | FR-068 |
-  | `rules.max_walk_entries` | 10,000 | 160,000 | FR-069 |
-  | `rules.max_walk_depth` | 32 | 256 | FR-069 |
-  | `rules.max_lists` | 256 | 4,096 | FR-069 |
+  | Name | Default | Ceiling | Project may raise | FR |
+  | --- | --- | --- | --- | --- |
+  | `doctor.probe_timeout_s` | 5 | 80 | no | FR-066 |
+  | `doctor.probe_max_output_bytes` | 65,536 (64 KiB) | 1,048,576 (1 MiB) | no | FR-066 |
+  | `setup.download_timeout_s` | 1,800 (30 minutes) | 28,800 (8 hours) | no | FR-068 |
+  | `setup.download_max_bytes` | 2 GiB | 32 GiB | no | FR-068 |
+  | `setup.extract_max_bytes` | 8 GiB | 128 GiB | no | FR-068 |
+  | `setup.extract_max_entries` | 200,000 | 3,200,000 | no | FR-068 |
+  | `rules.max_walk_entries` | 10,000 | 160,000 | no | FR-069 |
+  | `rules.max_walk_depth` | 32 | 256 | no | FR-069 |
+  | `rules.max_lists` | 256 | 4,096 | no | FR-069 |
 
-  Each is project-settable. A check that declares a smaller probe limit keeps it, under FR-066.
+  A project's file may lower each one (FR-074). A check that declares a smaller probe limit keeps it, under
+  FR-066.
 - **Rationale**: FR-071 to FR-077. The resolution keeps each layer's findings apart, so `doctor` can name the
   file and the line of a refused value.
 - **Alternatives**: pydantic-settings' sources, rejected in ADR-0024; a `[limits]` table of its own, which
@@ -397,11 +400,15 @@ imports change when `cli.py` becomes a package.
     without `--yes`. Otherwise it prints the identity and asks, or takes `--yes`.
   - The second call carries `consent: true` and the SHA-256 shown. The body reads the manifest again and
     refuses with `provider.trust.manifest_changed` and the new identity when the digest differs. Otherwise it
-    adds the absolute location to `providers.manifests` in the user's file through R16's writer.
+    writes a `PinnedManifest`, `{ path, sha256 }` with the absolute location and that SHA-256, into
+    `providers.manifests` in the user's file through R16's writer, replacing a stale pin for the same path.
+  - **The pin is checked later.** At launch and in `doctor`, spec 010's discovery compares each pinned
+    manifest's bytes with its pin and refuses a mismatch with `provider.trust_stale`, whose fix is to run
+    `benchhand provider trust <location>` again (spec 010 FR-074).
   - The input is `Config.Trust.ProviderTrustInput` and the payload `Config.Trust.ProviderTrustResult`, in
     `contracts/config/trust.tsp`. The manifest's `name` takes spec 010's `ProviderName` type.
 - **Rationale**: FR-078 and spec 010's FR-074. The two calls bind the write to the bytes the user saw, as
-  FR-067 binds setup. Reading the manifest alone shows the user what they authorize, and runs no provider
-  code.
-- **Alternatives**: hand-editing the user's file, which the owner found harder; pinning the SHA-256 in the
-  file, which no rule of spec 010 reads yet.
+  FR-067 binds setup, and the pin keeps binding them at each launch. Reading the manifest alone shows the user
+  what they authorize, and runs no provider code.
+- **Alternatives**: hand-editing the user's file, which the owner found harder; a bare path without a pin,
+  which the review rejected because it authorizes whatever the path later holds.

@@ -39,8 +39,8 @@ Rules:
 - Each finding names the file, the line, the key and the expected type, and never copies the value (FR-063,
   FR-065, research R6).
 - A field that is a registered limit takes its default and its minimum from its owner's model. The registry
-  adds its ceiling and whether a project may set it, and a layer's value outside the range is refused per
-  layer (FR-071 to FR-074, research R16).
+  adds its ceiling and whether a project may raise it. A layer's value outside the range is refused per layer,
+  and a project's raise of an entry without `project_may_raise` is ignored (FR-071 to FR-074, research R16).
 - `config set` and `provider trust` write a file through `tomlkit`, which keeps its comments and layout
   (FR-075, FR-078).
 
@@ -62,11 +62,12 @@ holds one `LimitReport` per limit, sorted by name. `get` and `set` return the on
 | `unit` | `bytes`, `entries`, `levels`, `seconds`, `milliseconds` or `days` | enum | FR-071 |
 | `source` | `default`, `user`, `project` or `cli` | enum | FR-075 |
 | `file` | the file that set it | for `user` and `project` only; shown by FR-065 | FR-075 |
-| `project_settable` | whether a project may set it | boolean | FR-074 |
+| `project_may_raise` | whether a project's file may raise it; it may always lower it | boolean | FR-074 |
 
-**The envelope**: `ok` with the list. `config.set` with a name no entry has, a value out of range, or `project`
-for an entry that isn't project-settable gives `refused` with `settings.limit_unknown`,
-`settings.limit_out_of_range` or `settings.limit_user_only`, and the file is unchanged (FR-075).
+**The envelope**: `ok` with the list. `config.set` with a name no entry has, a value out of range, or for
+`project` a value above the lower layers' value on an entry without `project_may_raise` gives `refused` with
+`settings.limit_unknown`, `settings.limit_out_of_range` or `settings.limit_project_raise`, and the file is
+unchanged (FR-075).
 
 ### Provider trust (Phase 4)
 
@@ -87,13 +88,18 @@ Source: `contracts/config/trust.tsp`, namespace `Config.Trust`.
 | `location` | the resolved location | shown by FR-065 | FR-078 |
 | `name` | the manifest's provider name | spec 010's `ProviderName` | FR-078 |
 | `manifest_sha256` | the SHA-256 of the manifest's bytes | `Provider.Protocol.Sha256` | FR-078 |
-| `written` | whether this call added the location to the user's file | boolean | FR-078 |
-| `already_trusted` | the user's file already names it | boolean | FR-078 |
+| `written` | whether this call wrote the pinned entry to the user's file | boolean | FR-078 |
+| `already_trusted` | the user's file already pins it with this SHA-256 | boolean | FR-078 |
+| `previous_sha256` | the stale pin that this call replaced | present only when one was replaced; `Provider.Protocol.Sha256` | FR-078 |
 
-**The envelope**: `ok` with `written: false` for the first call and for a location already named. `consent` with
-a different digest gives `refused` with `provider.trust.manifest_changed` and the new identity, and writes
-nothing. A manifest that doesn't read or validate gives spec 010's manifest finding and writes nothing. The
-edge refuses `provider.trust.needs_terminal` before any call when standard input isn't a terminal.
+The entry written is spec 010's `PinnedManifest`, `{ path, sha256 }`, in `providers.manifests` (spec 010
+data-model, Provider settings).
+
+**The envelope**: `ok` with `written: false` for the first call and for a location already pinned with this
+SHA-256. `consent` with a different digest gives `refused` with `provider.trust.manifest_changed` and the new
+identity, and writes nothing. A manifest that doesn't read or validate gives spec 010's manifest finding and
+writes nothing. The edge refuses `provider.trust.needs_terminal` before any call when standard input isn't a
+terminal.
 
 ### Doctor input and report
 
@@ -250,7 +256,7 @@ Each input model carries its descriptor as a `const` typed by `Tool.Descriptor.T
 | Entity | What it holds | Rule |
 | --- | --- | --- |
 | `Edge` | the flag decisions, the loaded configuration, the `--limit` values, the project root or none, the registry and the chain | built once in `main()`, before any command runs; FR-013, FR-072 |
-| `LimitEntry` | one registered limit: name, owner, settings field, ceiling, unit, `project_settable` | registered once by its owner; a second entry with one name is refused at import; FR-071 |
+| `LimitEntry` | one registered limit: name, owner, settings field, ceiling, unit, `project_may_raise` | registered once by its owner; a second entry with one name is refused at import; FR-071 |
 | `LimitValue` | a limit's value for one command and its source | from `resolve_limits()`, with a finding per refused or ignored value; FR-072 to FR-074 |
 | Command table | each fixed command with its role: launcher, admin, read-only, provider or dev | the names of FR-001; provider names that collide are refused; FR-053 |
 | `READ_ONLY_COMMANDS` | the command words of FR-049 and the tool name of each | names only; checked against the catalogue and the registry; research R3 |
