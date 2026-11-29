@@ -122,8 +122,9 @@ class CallState:
     """The findings steps added that the chain hasn't yet placed in the envelope."""
 
     def add_finding(self, finding: Finding) -> None:
-        """Add a finding to the envelope through the chain, which places it by severity (FR-027, FR-028)."""
-        self.added.append(finding)
+        """Add a copy of a finding to the envelope through the chain, which places it (FR-027, FR-028). The
+        copy keeps a later edit in the chain off an object the step keeps."""
+        self.added.append(finding.model_copy(deep=True))
 
     def __post_init__(self) -> None:
         self.report = ToolReport(self.context)

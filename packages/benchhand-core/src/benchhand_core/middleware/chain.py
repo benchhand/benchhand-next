@@ -123,14 +123,19 @@ class Chain:
         self._steps = steps
 
     def call(self, tool_name: str, arguments: JsonObject, context: CallContext) -> Envelope:
-        """Run the tool ``tool_name`` on ``arguments`` through the six steps, and return its envelope."""
+        """Run the tool ``tool_name`` on ``arguments`` through the six steps, and return its envelope.
+
+        The chain owns what it works on: it copies the caller's arguments, the registry's descriptor, the body's
+        envelope and a step's answer as each comes in, and the envelope it returns, so no step or body can change
+        an object the caller, the registry or a step keeps."""
         tool = self._tools[tool_name]  # STUB(bhn-hrzx): dispatch refuses an unknown name with a finding.
-        run = _Run(CallState(descriptor=tool.descriptor, context=context))
-        answer = self._inbound(run, arguments)
-        run.call.envelope = _run_body(tool, run) if answer is None else answer
+        call = CallState(descriptor=tool.descriptor.model_copy(deep=True), context=context)
+        run = _Run(call)
+        answer = self._inbound(run, copy.deepcopy(arguments))
+        call.envelope = _run_body(tool, run) if answer is None else answer.model_copy(deep=True)
         self._outbound(run)
         self._commit(run)
-        return _envelope(run.call)
+        return _envelope(call).model_copy(deep=True)
 
     def _inbound(self, run: _Run, raw: JsonObject) -> Envelope | None:
         steps = self._steps
@@ -238,7 +243,7 @@ def _run_body(tool: BoundTool, run: _Run) -> Envelope:
     except Exception as error:
         before.restore(run.call)
         return failures.tool_failed(run.call, error)
-    return envelope
+    return envelope.model_copy(deep=True)
 
 
 def _place_added(call: CallState, placement: Placement) -> None:

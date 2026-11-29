@@ -530,6 +530,96 @@ def test_an_added_finding_a_failing_step_edited_in_place_is_restored() -> None:
     assert SEED not in result.model_dump_json()
 
 
+# The chain owns what it works on: an object that crosses into or out of it is copied (PR #10 re-check).
+
+
+def test_the_callers_arguments_stay_unchanged() -> None:
+    scenario = Scenario()
+    arguments: JsonObject = {"value": "argument", "nested": ["kept"]}
+
+    def change(call: CallState) -> None:
+        assert call.arguments is not None
+        call.arguments["nested"].append("changed")
+
+    scenario.steps.audit.inbound = mutate_then_raise(change)  # type: ignore[method-assign]
+    chain = Chain._with_steps({TOOL: BoundTool(descriptor(), scenario.body)}, scenario.steps)
+    chain.call(TOOL, arguments, context(None))
+
+    assert arguments == {"value": "argument", "nested": ["kept"]}
+
+
+def test_the_descriptor_in_the_registry_stays_unchanged() -> None:
+    scenario = Scenario()
+    registered = descriptor()
+
+    def change(call: CallState) -> None:
+        call.descriptor.title = "changed"
+
+    scenario.steps.audit.inbound = mutate_then_raise(change)  # type: ignore[method-assign]
+    chain = Chain._with_steps({TOOL: BoundTool(registered, scenario.body)}, scenario.steps)
+    chain.call(TOOL, RAW, context(None))
+
+    assert registered == descriptor()
+
+
+def test_the_envelope_the_body_returned_stays_unchanged() -> None:
+    scenario = Scenario()
+    kept = fresh_body_result()
+
+    def change(call: CallState) -> None:
+        assert call.envelope is not None
+        assert isinstance(call.envelope.payload, dict)
+        call.envelope.payload["value"] = "changed"
+
+    scenario.steps.provenance.outbound = mutate_then_raise(change)  # type: ignore[method-assign]
+    call_with_body(scenario, lambda call: kept)
+
+    assert kept == fresh_body_result()
+
+
+def test_a_cache_answer_stays_unchanged() -> None:
+    scenario = Scenario("cached")
+    stored = CACHE_ANSWER.model_copy(deep=True)
+
+    def change(call: CallState) -> None:
+        assert call.envelope is not None
+        assert isinstance(call.envelope.payload, dict)
+        call.envelope.payload["value"] = "changed"
+
+    scenario.steps = scenario.steps._replace(cache=StandInCache("cache", answer=stored))
+    scenario.steps.provenance.outbound = mutate_then_raise(change)  # type: ignore[method-assign]
+    scenario.call(None)
+
+    assert stored == CACHE_ANSWER
+
+
+def test_a_finding_a_step_added_stays_unchanged() -> None:
+    scenario = Scenario()
+    added = note("example.added", Severity.warning)
+
+    def add(call: CallState) -> None:
+        call.add_finding(added)
+
+    def change(call: CallState) -> None:
+        call.added[0].message = "changed"
+
+    scenario.steps.audit.inbound = add  # type: ignore[method-assign]
+    scenario.steps.provenance.inbound = mutate_then_raise(change)  # type: ignore[method-assign]
+    scenario.call(None)
+
+    assert added == note("example.added", Severity.warning)
+
+
+def test_the_returned_envelope_is_the_callers_own() -> None:
+    scenario = Scenario()
+
+    result = scenario.call(None)
+    assert isinstance(result.payload, dict)
+    result.payload["value"] = "changed by the caller"
+
+    assert scenario.cache().stored == [fresh_body_result()]
+
+
 # The chain log is opened from the project root and follows no link (PR #10 review).
 
 
