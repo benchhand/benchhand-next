@@ -39,7 +39,7 @@ A prototype on 2026-11-29 tested the two read routes. pydantic-settings with a u
 
    | Project may raise | Entries |
    |---|---|
-   | yes | retention: `flow.settled_retention_days`, `jobs.journal_retention_days`, `jobs.journal_max_rows`, `envelope.handle_retention_days`, `envelope.handle_max_rows` and `audit.retention_days`; excerpt and quote lengths: `flow.excerpt_max_chars`, `record.quote_max_chars` and `envelope.quote_max_chars`; the reported issue count `flow.max_issues` |
+   | yes | retention: `flow.settled_retention_days`, `jobs.journal_retention_days`, `jobs.journal_max_rows`, `envelope.handle_retention_days`, `envelope.handle_max_rows` and `audit.retention_days`; excerpt and quote lengths: `flow.excerpt_max_chars`, `record.quote_max_chars` and `envelope.quote_max_chars` |
    | no | every other entry. These include spec 009's probe, download, extraction and rules-walk caps, spec 010's build, download and queue caps and its timers, every `cel.*` bound of spec 002 (002 FR-052), and spec 011's argument caps |
 
    Each spec's limits table states the value for its entries.
