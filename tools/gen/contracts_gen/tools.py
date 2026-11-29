@@ -2,17 +2,25 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The tool registry, ``tools/registry.json``, from the tools the normaliser lifted (spec 011, research R3).
+"""The tool registry, ``tools/registry.json``, and each tool's bundled schemas, from the tools the normaliser lifted
+(spec 011, research R3; FR-010).
 
 Each tool's descriptor must validate against the ``tool/descriptor`` schema of the same run, and then passes the
 descriptor checks of ``benchhand_core.middleware.descriptors`` as an instance of the model generated in that run,
 so a contract change takes effect in one run. Any finding fails generation. The registry then holds one entry
 per tool, sorted by name, and must validate against the published ``tool/registry`` contract. An entry names the
-paths of the tool's bundled input and output schemas, which the schema bundler writes beside the registry.
+paths of the tool's bundled input and output schemas, which are written beside the registry.
+
+A bundled schema is one self-contained document for a host: every ``$ref`` of the published contracts of the same
+run is inlined into its local ``$defs``. The input schema is the input contract; the output schema is the result
+envelope with ``payload`` narrowed to the payload contract and still optional, since a refused or failed result
+carries none. ``x-contract`` (and ``x-payload`` on the output schema) name the published contracts a bundle was
+built from, and ``x-version`` is the version of the input or payload contract, as in the tool's registry entry.
 """
 
 from __future__ import annotations
 
+import copy
 import importlib
 import importlib.util
 import json
@@ -24,6 +32,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from types import ModuleType
 from typing import Any
+from urllib.parse import unquote
 
 from benchhand_contracts.validation import ContractValidator
 from benchhand_core.middleware.descriptors import (
@@ -31,22 +40,26 @@ from benchhand_core.middleware.descriptors import (
     check_descriptors,
     defined_flags,
 )
+from jsonschema.exceptions import SchemaError
 from pydantic import BaseModel, ValidationError
 from referencing import Registry
 
 from .examples import contract_registry
-from .normalise import LiftedTool
+from .normalise import BASE_URI, DATA_KEYWORDS, SCHEMA_DIALECT, SCHEMA_MAPS, LiftedTool
 from .sources import REPO_ROOT, Contract
 
 REGISTRY_FILE = "registry.json"
 REGISTRY_CONTRACT = "tool/registry.schema.json"
 DESCRIPTOR_CONTRACT = "tool/descriptor.schema.json"
 DESCRIPTOR_MODULE = "tool.descriptor_schema"
+ENVELOPE_CONTRACT = "envelope/envelope.schema.json"
+TOOLS_BASE_URI = f"{BASE_URI}tools/"
+"""The ``$id`` of a bundled schema is its file name below this base, so it never collides with a contract's."""
 FLAGS_FILE = REPO_ROOT / "packages" / "benchhand" / "src" / "benchhand" / "flags.yaml"
 
 
 class ToolRegistryError(Exception):
-    """A tool fails the descriptor checks, or the registry fails its contract."""
+    """A tool fails the descriptor checks, the registry fails its contract, or a tool's schemas can't be bundled."""
 
 
 def write_tool_registry(
@@ -57,7 +70,8 @@ def write_tool_registry(
     flags_file: Path = FLAGS_FILE,
 ) -> None:
     """Check ``tools`` against the contracts and models generated with them (``models_dir``) and the flags
-    ``flags_file`` defines, and write ``registry.json`` into ``out_dir``."""
+    ``flags_file`` defines, and write ``registry.json`` and each tool's bundled input and output schemas into
+    ``out_dir``."""
     by_path = {contract.rel_path: contract for contract in contracts}
     schemas = contract_registry(contracts)
     for tool in tools:
@@ -71,9 +85,19 @@ def write_tool_registry(
     entries = [_entry(tool, by_path) for tool in tools]
     registry = {"tools": sorted(entries, key=lambda entry: entry["descriptor"]["name"])}
     _check_contract(registry, by_path[REGISTRY_CONTRACT], schemas, REGISTRY_FILE)
+    bundles = {
+        file: bundle
+        for tool, entry in zip(tools, entries, strict=True)
+        for file, bundle in _bundles(tool, entry, by_path)
+    }
     out_dir.mkdir(parents=True, exist_ok=True)
-    text = json.dumps(registry, indent=2, ensure_ascii=False) + "\n"
-    (out_dir / REGISTRY_FILE).write_text(text, encoding="utf-8")
+    _write_json(out_dir / REGISTRY_FILE, registry)
+    for file, bundle in sorted(bundles.items()):
+        _write_json(out_dir / file, bundle)
+
+
+def _write_json(path: Path, value: Any) -> None:
+    path.write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
 @contextmanager
@@ -150,12 +174,18 @@ def _entry(tool: LiftedTool, by_path: dict[str, Contract]) -> dict[str, Any]:
 
 def _reference(rel_path: str, ref: str, by_path: dict[str, Contract]) -> dict[str, Any]:
     """The published ``$id`` and ``x-version`` of the schema that ``ref``, relative to ``rel_path``, names."""
+    target, fragment = _resolve(rel_path, ref, by_path)
+    schema_id = f"{by_path[target].schema_id}#{fragment}" if fragment else by_path[target].schema_id
+    return {"id": schema_id, "version": by_path[target].schema.get("x-version")}
+
+
+def _resolve(rel_path: str, ref: str, by_path: dict[str, Contract]) -> tuple[str, str]:
+    """The contract (its path below schemas/) and the fragment that ``ref``, relative to ``rel_path``, names."""
     file, _, fragment = ref.partition("#")
-    target = by_path[
-        posixpath.normpath(posixpath.join(posixpath.dirname(rel_path), file)) if file else rel_path
-    ]
-    schema_id = f"{target.schema_id}#{fragment}" if fragment else target.schema_id
-    return {"id": schema_id, "version": target.schema.get("x-version")}
+    target = posixpath.normpath(posixpath.join(posixpath.dirname(rel_path), file)) if file else rel_path
+    if target not in by_path:
+        raise ToolRegistryError(f"{rel_path}: $ref {ref!r} names no published contract")
+    return target, fragment
 
 
 def _check_contract(instance: Any, contract: Contract, schemas: Registry, what: str) -> None:
@@ -164,3 +194,167 @@ def _check_contract(instance: Any, contract: Contract, schemas: Registry, what: 
     if errors:
         lines = [f"  /{'/'.join(map(str, error.absolute_path))}: {error.message}" for error in errors]
         raise ToolRegistryError(f"{what} fails {contract.schema_id}:\n" + "\n".join(lines))
+
+
+# --- the bundled schemas -----------------------------------------------------------------------------------
+
+
+def _bundles(tool: LiftedTool, entry: dict[str, Any], by_path: dict[str, Contract]) -> list[tuple[str, Any]]:
+    """The file name and contents of the tool's bundled input schema and bundled output schema."""
+    if tool.payload_ref is None:  # _entry refuses it first
+        raise ToolRegistryError(f"tool {entry['descriptor']['name']}: it names no payload contract")
+    input_ref = "#" if tool.name is None else f"#/$defs/{tool.name}"
+    input_path, input_fragment = _resolve(tool.rel_path, input_ref, by_path)
+    inputs = _Bundler(by_path, (input_path, unquote(input_fragment)))
+    input_header = {"x-version": entry["input"]["version"], "x-contract": entry["input"]}
+    input_bundle = _finish(entry["input_schema"], input_header, inputs.root_body(), inputs)
+
+    outputs = _Bundler(by_path, (ENVELOPE_CONTRACT, ""))
+    envelope = outputs.root_body()
+    envelope.pop("examples", None)  # the envelope's own examples carry other tools' payloads
+    payload = envelope.get("properties", {}).get("payload")
+    if not isinstance(payload, dict):
+        raise ToolRegistryError(f"{ENVELOPE_CONTRACT}: the envelope has no payload property to narrow")
+    # Only the property's schema changes: payload stays out of required, so a refused or failed result is valid.
+    envelope["properties"]["payload"] = {**payload, "$ref": outputs.ref(tool.rel_path, tool.payload_ref)}
+    output_header = {
+        "x-version": entry["payload"]["version"],
+        "x-contract": _reference(ENVELOPE_CONTRACT, "#", by_path),
+        "x-payload": entry["payload"],
+    }
+    output_bundle = _finish(entry["output_schema"], output_header, envelope, outputs)
+    return [(entry["input_schema"], input_bundle), (entry["output_schema"], output_bundle)]
+
+
+def _finish(file: str, header: dict[str, Any], body: dict[str, Any], bundler: _Bundler) -> dict[str, Any]:
+    """The bundle written as ``file``: its own ``$id``, ``header``, ``body`` and the inlined ``$defs``. It must
+    hold no ``$ref`` that leaves the document, and must be a valid schema."""
+    bundle: dict[str, Any] = {
+        "$schema": SCHEMA_DIALECT,
+        "$id": f"{TOOLS_BASE_URI}{file}",
+        **copy.deepcopy(header),
+    }
+    bundle |= {key: value for key, value in body.items() if key not in bundle}
+    if bundler.defs:
+        bundle["$defs"] = dict(sorted(bundler.defs.items()))
+    non_local = _non_local(bundle, "")
+    if non_local:
+        raise ToolRegistryError(
+            f"{file}: the bundled schema refers outside itself at " + ", ".join(non_local)
+        )
+    try:
+        ContractValidator.check_schema(bundle)
+    except SchemaError as error:
+        raise ToolRegistryError(
+            f"{file}: the bundled schema is not a valid schema: {error.message}"
+        ) from error
+    return bundle
+
+
+class _Bundler:
+    """Copies a schema of the published contracts with every ``$ref`` it reaches inlined into local ``$defs``.
+
+    A target is a contract's path below schemas/ and a JSON pointer into it. ``root`` is the target the bundle
+    is, so a ``$ref`` to it becomes ``#``. Any other target becomes the ``$defs`` entry ``<area>.<contract>`` for
+    a whole contract, ``<area>.<contract>.<Name>`` for its ``$defs/<Name>``, and the contract followed by the
+    pointer's segments, joined with dots, for any other schema in it.
+    """
+
+    def __init__(self, by_path: dict[str, Contract], root: tuple[str, str]) -> None:
+        self._by_path = by_path
+        self._root = root
+        self._keys: dict[tuple[str, str], str] = {}
+        self.defs: dict[str, Any] = {}
+
+    def root_body(self) -> dict[str, Any]:
+        return self._body(self._root)
+
+    def ref(self, rel_path: str, ref: str) -> str:
+        """The local ``$ref`` for ``ref``, relative to ``rel_path``, inlining its target on first use."""
+        target_path, fragment = _resolve(rel_path, ref, self._by_path)
+        target = (target_path, unquote(fragment))
+        if target == self._root:
+            return "#"
+        if target not in self._keys:
+            key = _def_key(self._by_path[target_path], target[1])
+            if key in self._keys.values():
+                raise ToolRegistryError(f"{target_path}#{target[1]}: its $defs name {key} is already taken")
+            self._keys[target] = key  # before the body, so a recursive $ref finds it
+            self.defs[key] = self._body(target)
+        return "#/$defs/" + _escape(self._keys[target])
+
+    def _body(self, target: tuple[str, str]) -> dict[str, Any]:
+        rel_path, pointer = target
+        node = _at_pointer(self._by_path[rel_path].schema, pointer, rel_path)
+        if not pointer:  # a whole contract: its $defs are inlined one by one, as $refs reach them
+            node = {key: value for key, value in node.items() if key not in ("$id", "$schema", "$defs")}
+        return self._inline(rel_path, node)
+
+    def _inline(self, rel_path: str, node: Any) -> Any:
+        if isinstance(node, list):
+            return [self._inline(rel_path, item) for item in node]
+        if not isinstance(node, dict):
+            return node
+        out: dict[str, Any] = {}
+        for key, value in node.items():
+            if key == "$ref" and isinstance(value, str):
+                out[key] = self.ref(rel_path, value)
+            elif key in DATA_KEYWORDS or key.startswith("x-"):
+                out[key] = copy.deepcopy(value)
+            elif key in SCHEMA_MAPS and isinstance(value, dict):
+                out[key] = {name: self._inline(rel_path, item) for name, item in value.items()}
+            else:
+                out[key] = self._inline(rel_path, value)
+        return out
+
+
+def _escape(segment: str) -> str:
+    return segment.replace("~", "~0").replace("/", "~1")
+
+
+def _segments(pointer: str) -> list[str]:
+    return [segment.replace("~1", "/").replace("~0", "~") for segment in pointer.split("/")[1:]]
+
+
+def _at_pointer(schema: dict[str, Any], pointer: str, rel_path: str) -> dict[str, Any]:
+    if pointer and not pointer.startswith("/"):
+        raise ToolRegistryError(f"{rel_path}#{pointer}: the bundler follows JSON pointers only")
+    node: Any = schema
+    for segment in _segments(pointer):
+        if isinstance(node, list) and segment.isdigit() and int(segment) < len(node):
+            node = node[int(segment)]
+        elif isinstance(node, dict) and segment in node:
+            node = node[segment]
+        else:
+            raise ToolRegistryError(f"{rel_path}#{pointer}: no such schema")
+    if not isinstance(node, dict):
+        raise ToolRegistryError(f"{rel_path}#{pointer}: not a schema object")
+    return node
+
+
+def _def_key(contract: Contract, pointer: str) -> str:
+    segments = _segments(pointer)
+    if len(segments) == 2 and segments[0] == "$defs":
+        segments = segments[1:]
+    return ".".join([contract.stem.replace("/", "."), *segments])
+
+
+def _non_local(node: Any, pointer: str) -> list[str]:
+    """The pointer of each ``$ref`` below ``node`` that leaves the document, and of each nested ``$id``, which
+    would change what a local ``$ref`` below it means."""
+    if isinstance(node, list):
+        return [found for index, item in enumerate(node) for found in _non_local(item, f"{pointer}/{index}")]
+    if not isinstance(node, dict):
+        return []
+    found = []
+    if not str(node.get("$ref", "#")).startswith("#") or (pointer and "$id" in node):
+        found.append(pointer or "/")
+    for key, value in node.items():
+        if key in DATA_KEYWORDS or key.startswith("x-"):
+            continue
+        if key in SCHEMA_MAPS and isinstance(value, dict):
+            for name, item in value.items():
+                found += _non_local(item, f"{pointer}/{_escape(key)}/{_escape(name)}")
+        else:
+            found += _non_local(value, f"{pointer}/{_escape(key)}")
+    return found
