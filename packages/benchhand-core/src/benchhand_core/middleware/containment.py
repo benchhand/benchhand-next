@@ -23,6 +23,7 @@ import fcntl
 import os
 import re
 import stat
+from contextlib import ExitStack, suppress
 from dataclasses import dataclass
 from enum import StrEnum
 from io import BufferedReader
@@ -105,24 +106,44 @@ def open_contained(reported: str | os.PathLike[str], context: CallContext) -> Co
     refused. Where roots nest, the first that holds the file names it, in the order project, user-config,
     package, provider."""
     given = os.fspath(reported)
-    pinned = _pin_roots(context)
-    try:
-        located = _locate(given, context, pinned)
-        fd = _open_beneath(located, given)
-    finally:
-        for root in pinned:
-            os.close(root.fd)
+    fd, located = _open_file(given, context)
     try:
         _require_regular(fd, given)
         fcntl.fcntl(fd, fcntl.F_SETFL, fcntl.fcntl(fd, fcntl.F_GETFL) & ~os.O_NONBLOCK)
+        handle = os.fdopen(fd, "rb")
     except BaseException:
-        os.close(fd)
+        _close_quietly(fd)
         raise
-    return ContainedFile(handle=os.fdopen(fd, "rb"), root=located.root.name, path="/".join(located.parts))
+    return ContainedFile(handle=handle, root=located.root.name, path="/".join(located.parts))
+
+
+def _open_file(given: str, context: CallContext) -> tuple[int, _Located]:
+    """Steps 1 and 2: the descriptor of the file and where it lies. Every root descriptor is closed before
+    this returns, and the file's own descriptor too when anything fails, even a close."""
+    fd = -1
+    try:
+        with ExitStack() as held_roots:
+            pinned = _pin_roots(context)
+            for root in pinned:
+                held_roots.callback(os.close, root.fd)
+            located = _locate(given, context, pinned)
+            fd = _open_beneath(located, given)
+    except BaseException:
+        if fd >= 0:
+            _close_quietly(fd)
+        raise
+    return fd, located
+
+
+def _close_quietly(fd: int) -> None:
+    """Close a descriptor while another failure is on its way out; that failure is the one to report."""
+    with suppress(OSError):
+        os.close(fd)
 
 
 def _pin_roots(context: CallContext) -> list[_PinnedRoot]:
-    """Open each allowed root once and record what it opened. A root that can't be opened holds nothing."""
+    """Open each allowed root once and record what it opened. A root that can't be opened holds nothing.
+    When a root's ``fstat`` fails, every root pinned so far is closed before the error propagates."""
     roots = [
         (None, context.project_root),
         (NamedRoot.user_config, context.user_config_root),
@@ -134,11 +155,30 @@ def _pin_roots(context: CallContext) -> list[_PinnedRoot]:
         if folder is None:
             continue
         try:
-            fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | _CLOEXEC)
-        except OSError:
+            pinned.append(_pin(name, folder))
+        except _Unopenable:
             continue
-        pinned.append(_PinnedRoot(name=name, folder=folder, fd=fd, identity=_identity(os.fstat(fd))))
+        except BaseException:
+            for earlier in pinned:
+                _close_quietly(earlier.fd)
+            raise
     return pinned
+
+
+class _Unopenable(Exception):
+    """A root's folder could not be opened."""
+
+
+def _pin(name: NamedRoot | None, folder: Path) -> _PinnedRoot:
+    try:
+        fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | _CLOEXEC)
+    except OSError:
+        raise _Unopenable from None
+    try:
+        return _PinnedRoot(name=name, folder=folder, fd=fd, identity=_identity(os.fstat(fd)))
+    except BaseException:
+        _close_quietly(fd)
+        raise
 
 
 def _identity(status: os.stat_result) -> tuple[int, int]:
@@ -184,22 +224,37 @@ def _still_pinned(folder: str, root: _PinnedRoot) -> bool:
 
 def _open_beneath(located: _Located, given: str) -> int:
     """Step 2: open each part relative to the folder before it, from the pinned root, following no link."""
-    root_fd = located.root.fd
-    parent = root_fd
     try:
-        for part in located.parts[:-1]:
-            child = os.open(part, _FOLDER_FLAGS, dir_fd=parent)
-            if parent != root_fd:
-                os.close(parent)
-            parent = child
-        return os.open(located.parts[-1], _FILE_FLAGS, dir_fd=parent)
+        return _walk(located)
     except OSError as failure:
         if failure.errno in _LINK_ERRNOS:
             raise _refusal(given, _CHANGED) from None
         raise
-    finally:
+
+
+def _walk(located: _Located) -> int:
+    """The descriptor of the last part. A folder descriptor the walk opened is closed on every path, and a
+    close that fails never leaves the next descriptor open."""
+    root_fd = located.root.fd
+    parent = root_fd
+    file_fd = -1
+    try:
+        for part in located.parts[:-1]:
+            child = os.open(part, _FOLDER_FLAGS, dir_fd=parent)
+            previous, parent = parent, child
+            if previous != root_fd:
+                os.close(previous)
+        file_fd = os.open(located.parts[-1], _FILE_FLAGS, dir_fd=parent)
+        last, parent = parent, root_fd
+        if last != root_fd:
+            os.close(last)
+    except BaseException:
         if parent != root_fd:
-            os.close(parent)
+            _close_quietly(parent)
+        if file_fd >= 0:
+            _close_quietly(file_fd)
+        raise
+    return file_fd
 
 
 def _require_regular(fd: int, given: str) -> None:

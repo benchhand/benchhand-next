@@ -852,8 +852,13 @@ their calls, and compare the envelopes.
   stamp's digest MUST be of the bytes read through that handle. A file under a named root is stamped by that
   root's name and a path relative to it. A path outside every root, a link out of them, a part that became a
   link, or a file that isn't regular MUST give a finding `chain.provenance.input_outside_roots` that names the
-  path as given. It MUST NOT produce a digest or an outside path. (Source: analyze S2, ledger 009-M2 and verify
-  2026-11-28; CWE-22, CWE-59 and CWE-367.)
+  path as given. It MUST NOT produce a digest or an outside path.
+
+  The walk guards against a link put in place after step 1. It doesn't guard against someone who moves a folder
+  that the walk already holds open, out of the root, while the walk runs: the walk pins each folder's identity,
+  not its ancestry. Whoever can do that already has the user's own write access, so the limit stands under the
+  single-user model. (Source: analyze S2, ledger 009-M2 and verify 2026-11-28; PR #9 review;
+  CWE-22, CWE-59 and CWE-367.)
 - **FR-066**: Each output MUST take its fields from its own allowlist, and copy no other value:
   - the audit entry: the fields of FR-043, codes and digests only, and no free text;
   - the stamp: the fields of FR-049. A provider's name and version come from the manifest that spec 010's host

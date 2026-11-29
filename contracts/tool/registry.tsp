@@ -56,8 +56,10 @@ model ContractReference {
 @extension("not", #{ pattern: "(^|/)\\.\\.(/|$)|^[A-Za-z]:" })
 scalar ToolSchemaPath extends string;
 
-// The payload id is hypothetical. policy.get's payload is the effective policy, which spec 001 owns and plans as
-// EffectivePolicy in contracts/policy/effective.tsp (001 FR-052 and FR-053). That contract doesn't exist yet.
+// The input and payload ids are hypothetical. policy.get's input is its own model, which extends NoArguments
+// (`model PolicyGetInput is Tool.Descriptor.NoArguments`) and carries the tool's x-tool. Its payload is the
+// effective policy, which spec 001 owns and plans as EffectivePolicy in contracts/policy/effective.tsp (001
+// FR-052 and FR-053). Neither contract exists yet.
 
 @@example(
   ToolRegistry,
@@ -80,7 +82,7 @@ scalar ToolSchemaPath extends string;
           },
         },
         input: #{
-          id: "https://benchhand.github.io/benchhand/contracts/tool/descriptor.schema.json#/$defs/NoArguments",
+          id: "https://benchhand.github.io/benchhand/contracts/policy/get.schema.json#/$defs/PolicyGetInput",
           version: "0.1.0",
         },
         payload: #{

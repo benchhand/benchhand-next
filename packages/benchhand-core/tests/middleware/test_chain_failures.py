@@ -12,6 +12,7 @@ part with a named finding and no traceback" (``reference/skills/cad-model/tests/
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -696,6 +697,21 @@ def test_a_link_on_the_chain_log_path_writes_nothing_outside_the_project(tmp_pat
     assert result == baseline("body", tmp_path)
     assert files_under(outside) == before
     assert sorted(path.name for path in outside.iterdir()) == ["existing.log"]
+
+
+def test_a_hard_link_at_the_chain_log_path_is_not_written_through(tmp_path: Path) -> None:
+    project, outside = tmp_path / "project", tmp_path / "outside"
+    outside.mkdir()
+    (project / CHAIN_LOG.parent).mkdir(parents=True)
+    (outside / "existing.log").write_text("before\n", encoding="utf-8")
+    os.link(outside / "existing.log", project / CHAIN_LOG)
+    scenario = Scenario(failing="telemetry", fails_on="outbound")
+
+    result = scenario.call(project)
+
+    assert result == baseline("body", tmp_path)
+    assert (outside / "existing.log").read_text(encoding="utf-8") == "before\n"
+    assert (project / CHAIN_LOG).read_text(encoding="utf-8") == "before\n"
 
 
 # Where added findings go (FR-028, FR-061; PR #10 review).
