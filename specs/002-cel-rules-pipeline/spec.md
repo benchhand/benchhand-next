@@ -629,10 +629,14 @@ A source given as a quoted section name alone, such as "Structural scopes", is t
   (Source: security review S3; CWE-426; spec 009, research R9; lead decision on the analyze check's tool-lookup
   item.)
 - **FR-048**: The pipeline MUST bound what it reads and runs, and refuse past a bound with
-  `cel.limit.exceeded` naming the bound, before a partial result exists. The default bounds are:
-  - a rule-list source of 256 KiB, and a bundle, manifest or descriptor set of 4 MiB;
-  - a JSON nesting depth of 64 and an expression nesting depth of 64;
-  - a compile of 10 seconds, with 1 MiB of the tool's output and 64 KiB of its error stream.
+  `cel.limit.exceeded` naming the bound, before a partial result exists. The bounds are:
+  - a rule-list source: default 256 KiB (registry entry `cel.max_source_bytes`; ceiling 4 MiB);
+  - a bundle, manifest or descriptor set: default 4 MiB (registry entry `cel.max_artifact_bytes`; ceiling 64 MiB);
+  - the JSON nesting depth: default 64 (registry entry `cel.max_json_depth`; ceiling 256);
+  - the expression nesting depth: default 64 (registry entry `cel.max_expression_depth`; ceiling 256);
+  - a compile's time: default 10 seconds (registry entry `cel.compile_timeout_seconds`; ceiling 160);
+  - the tool's output: default 1 MiB (registry entry `cel.max_output_bytes`; ceiling 16 MiB);
+  - the tool's error stream: default 64 KiB (registry entry `cel.max_error_bytes`; ceiling 1 MiB).
 
   Each is a setting of FR-052. The defaults are estimates that no workload has validated yet. The Phase 2
   review gate measures the shipped lists and a real record against them. The host stops a compile tool that
@@ -650,7 +654,7 @@ A source given as a quoted section name alone, such as "Structural scopes", is t
   plan, "Kubernetes controls", and ADR-0020; the lead's limits and evaluation-cost rulings at the analyze
   check.)
 
-  Each limit is a named entry of spec 009's limit registry (009 FR-071, ADR-0024), with its default unchanged and a hard ceiling; research R20 lists them.
+  Each number here is a default, held in spec 009's limit registry with its ceiling, the non-tunable maximum. The user's file and `--limit` may raise a value up to its ceiling, and a project's file may lower it and raise only an entry marked `project_may_raise` (009 FR-071, FR-072, FR-074; ADR-0024). Research R20 lists the entries.
 - **FR-049**: A finding MUST carry its code, its file, its line and column where they apply, and a message
   built from the scope's names and types. It MUST NOT carry the compile tool's raw error stream, an activation
   value, the per-user key, or source text beyond the names of the identifiers involved. The host MUST drop the
@@ -661,7 +665,7 @@ A source given as a quoted section name alone, such as "Structural scopes", is t
   - a design-parameter rule's message (FR-044) is a literal of the part record. Its finding adds the names of
     the part, the rule and the parameters, never their values.
 
-  The host MUST bound authored text to 1 KiB and escape control characters in it. No contract that a scope
+  The host MUST bound authored text to its bound, default 1 KiB (registry entry `cel.max_authored_text_bytes`; ceiling 16 KiB), and escape control characters in it. No contract that a scope
   points at MAY hold a credential, as no tool input may (spec 011, FR-066), so authored text can show design
   data but never a secret. (Source: security review S5; CWE-532; analyze check S5.)
 - **FR-050**: A load MUST return a `RuleLoadReport` to its caller, a refused load included. It lists every
