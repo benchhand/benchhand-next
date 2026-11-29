@@ -39,7 +39,7 @@ Example:
         }
       },
       "input": {
-        "id": "https://benchhand.github.io/benchhand/contracts/policy/get.schema.json#/$defs/PolicyGetInput",
+        "id": "https://benchhand.github.io/benchhand/contracts/policy/effective.schema.json#/$defs/PolicyGetInput",
         "version": "0.1.0"
       },
       "payload": {

@@ -26,7 +26,7 @@ import stat
 from contextlib import ExitStack, suppress
 from dataclasses import dataclass
 from enum import StrEnum
-from io import BufferedReader
+from io import BufferedReader, FileIO
 from pathlib import Path, PurePath
 from typing import TYPE_CHECKING
 
@@ -110,11 +110,25 @@ def open_contained(reported: str | os.PathLike[str], context: CallContext) -> Co
     try:
         _require_regular(fd, given)
         fcntl.fcntl(fd, fcntl.F_SETFL, fcntl.fcntl(fd, fcntl.F_GETFL) & ~os.O_NONBLOCK)
-        handle = os.fdopen(fd, "rb")
     except BaseException:
         _close_quietly(fd)
         raise
-    return ContainedFile(handle=handle, root=located.root.name, path="/".join(located.parts))
+    return ContainedFile(handle=_adopt(fd), root=located.root.name, path="/".join(located.parts))
+
+
+def _adopt(fd: int) -> BufferedReader:
+    """A buffered reader that owns ``fd``. Until the raw file object exists, the descriptor is still ours and
+    is closed on failure; from then on closing the raw object closes it, so it is never closed twice."""
+    try:
+        raw = FileIO(fd, "rb", closefd=True)
+    except BaseException:
+        _close_quietly(fd)
+        raise
+    try:
+        return BufferedReader(raw)
+    except BaseException:
+        raw.close()
+        raise
 
 
 def _open_file(given: str, context: CallContext) -> tuple[int, _Located]:

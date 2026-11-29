@@ -845,7 +845,7 @@ their calls, and compare the envelopes.
   roots `user-config`, `package` and `provider`, whose folders the edge sets in the call context. The chain:
   1. resolves the path, links followed, and checks that the result lies inside a root;
   2. opens that resolved path one part at a time, starting from the root's open folder, and refuses a link at
-     any part, so that a folder changed after step 1 can't move the open outside the root;
+     any part, so that a link put in place after step 1 can't move the open outside the root;
   3. checks that the opened file is a regular file.
 
   A body MUST read a reported input only through the file handle that the step interface returns for it, and the

@@ -425,7 +425,8 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
   anyway.
 
   The open never leaves the root, because each part is opened inside the folder before it and no part may be a
-  link. A parent that changes after step 1 makes the walk fail, and never redirects it. The handle that
+  link. A parent swapped for a link after step 1 makes the walk fail, and never redirects it. A parent moved
+  out of the root while the walk holds it open is not stopped: the walk pins identity, not ancestry (FR-065). The handle that
   `ToolReport.open_input` returns is that descriptor, so the stamp hashes the file the body reads, never another
   file that took its path. Hashing reads that file and rewinds it, and doesn't snapshot it: a process that writes
   the file in place while the body runs can make the bytes the body reads differ from the digest. The stamp then
