@@ -171,7 +171,7 @@ This puts the tool on the host's load path for a project's lists, which the firs
 
 ### Standalone expressions
 
-A standalone CEL expression is checked at load by cel-expr-python, against the manifest of its scope. These are the flow `when` expressions, the gate `requires`, the edge guards, `void_scope` and the approval-scope selector (ADR-0019). The loader returns all issues at once, each with the expression's path in its file (for example `flow.yaml#/gates/PROVISIONAL/requires/0`), the line, the column and a caret. It also checks each slot's output type: `requires`, guards and `when` are `bool`. Standalone expressions don't enter the rules bundle.
+A standalone CEL expression is checked at load by cel-expr-python, against the manifest of its scope. These are the gate `requires`, the edge guards, `void_scope`, the stage checks and the approval-scope selector (ADR-0019). The loader returns all issues at once, each with the expression's path in its file (for example `flow.yaml#/gates/PROVISIONAL/requires/0`), the line, the column and a caret. It also checks each slot's output type: `requires`, guards and `when` are `bool`. Standalone expressions don't enter the rules bundle.
 
 ### Engine roles
 

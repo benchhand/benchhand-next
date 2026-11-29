@@ -1,6 +1,6 @@
 # Flow definition and rule lists
 
-Status: provisional, version `0.1.0`. Phase 2 writes `flow/flow.yaml`, the `flow/*.celpolicy` files and the interpreter that runs them. Decisions: [ADR-0003](../adr/0003-gates-guide.md), [ADR-0014](../adr/0014-flow-rules-cel.md), [ADR-0018](../adr/0018-baseline-and-no-forms.md), [ADR-0019](../adr/0019-scoped-reapproval.md), [ADR-0020](../adr/0020-cel-rule-pipeline.md). Sources: [`contracts/flow/flow.tsp`](../../contracts/flow/flow.tsp), [`contracts/flow/rules.tsp`](../../contracts/flow/rules.tsp) and [`contracts/common/cel.tsp`](../../contracts/common/cel.tsp). Reference: [the generated flow reference](generated/flow/flow.md) and [the generated rule-list reference](generated/flow/rules.md).
+Status: provisional, version `0.2.0`. Phase 2 writes `flow/flow.yaml`, the `flow/*.celpolicy` files and the interpreter that runs them. Decisions: [ADR-0003](../adr/0003-gates-guide.md), [ADR-0014](../adr/0014-flow-rules-cel.md), [ADR-0018](../adr/0018-baseline-and-no-forms.md), [ADR-0019](../adr/0019-scoped-reapproval.md), [ADR-0020](../adr/0020-cel-rule-pipeline.md). Sources: [`contracts/flow/flow.tsp`](../../contracts/flow/flow.tsp), [`contracts/flow/rules.tsp`](../../contracts/flow/rules.tsp) and [`contracts/common/cel.tsp`](../../contracts/common/cel.tsp). Reference: [the generated flow reference](generated/flow/flow.md) and [the generated rule-list reference](generated/flow/rules.md).
 
 `flow.yaml` holds the stage and gate graph as data. Every condition in the graph is a CEL expression. The schema checks the shape. Each expression is a `$ref` to the one CEL type, [`common/cel`](generated/common/cel.md), and that `$ref` is how the interpreter finds every expression. The type also carries `x-cel: true`, a readable annotation that nothing depends on. The generator refuses a plain string whose description says CEL. The flow interpreter checks every standalone expression when it loads the file, so a typo fails at load and not in the middle of a flow. Rule lists are compiled before load instead (ADR-0020).
 
@@ -98,3 +98,8 @@ The decision contract doesn't refer to `ApprovalScope` yet. Phase 2 adds the ref
 The fixture holds the prototype's rules only. benchhand's `policy.mode == "auto"`, ADR-0019's `reapproval_scope` and the veto on an item that is `changed_since_approval` came after the prototype, so the schema's example shows them instead.
 
 `tests/test_flow_contract.py` validates each file, and `tests/test_policy_contract.py` runs the merge on the fixture's lists. The fixture tests the schemas. Phase 2 writes the real flow.
+
+## Stage outputs and stage checks
+
+- A stage may list its `outputs`: the record documents it produces, relative to `hw/`. Each is a file, such as `requirements.yaml`, or a directory that ends in `/`, such as `parts/`. Record validation reports a missing document only from the stage that produces it on.
+- `stage_checks` says at which stages a tool of each stage-gate class may run. It has one condition for each of `seal`, `freeze` and `release`, and no other key. Class `none` is never checked. Each condition sees the current stage and the gate state, and holds where the class may run. A flow without `stage_checks` refuses every seal, freeze and release, and so does a condition that can't be evaluated.

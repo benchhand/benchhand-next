@@ -3,13 +3,36 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Dict, Literal
-from pydantic import ConfigDict, Field, StringConstraints
 from benchhand_contracts.base import ContractModel
+from pydantic import ConfigDict, Field, StringConstraints
 from ..common import cel_schema
+from typing import Annotated, Dict, Literal
 from ..record import common_schema, decision_schema
 from enum import Enum
 from . import rules_schema
+
+
+class FlowStageChecks(ContractModel):
+    """
+    One condition for each stage-gate class the stage check runs (tool/descriptor.schema.json#/$defs/StageGateClass; class none is never checked). Each is evaluated against Flow.Activation.StageCheckActivation, the current stage and the gate state, and holds where a tool of the class may run. A condition that can't be evaluated refuses
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    seal: Annotated[str, Field(examples=['version.fast_checks.all(c, c.status == "pass")'], min_length=1)]
+    """
+    A CEL expression. A standalone one, in flow.yaml or a policy contribution, is checked at load by cel-expr-python against the activation types generated from the contracts; one in a rule list is compiled before load by the pinned cel-go tool (ADR-0020). The schema only checks that it is a non-empty string. x-cel is a readable annotation that nothing depends on
+    """
+    freeze: Annotated[str, Field(examples=['version.fast_checks.all(c, c.status == "pass")'], min_length=1)]
+    """
+    A CEL expression. A standalone one, in flow.yaml or a policy contribution, is checked at load by cel-expr-python against the activation types generated from the contracts; one in a rule list is compiled before load by the pinned cel-go tool (ADR-0020). The schema only checks that it is a non-empty string. x-cel is a readable annotation that nothing depends on
+    """
+    release: Annotated[str, Field(examples=['version.fast_checks.all(c, c.status == "pass")'], min_length=1)]
+    """
+    A CEL expression. A standalone one, in flow.yaml or a policy contribution, is checked at load by cel-expr-python against the activation types generated from the contracts; one in a rule list is compiled before load by the pinned cel-go tool (ADR-0020). The schema only checks that it is a non-empty string. x-cel is a readable annotation that nothing depends on
+    """
 
 
 class Requires(ContractModel):
@@ -243,6 +266,18 @@ class FlowStage(ContractModel):
         populate_by_name=True,
     )
     guides: FlowGuides
+    outputs: Annotated[
+        list[
+            Annotated[
+                str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_-]*(/[a-z0-9][a-z0-9_-]*)*(\.[a-z0-9]+|/)$")
+            ]
+        ]
+        | None,
+        Field(min_length=1),
+    ] = None
+    """
+    The record documents the stage produces. Record validation reports a missing one only from this stage on
+    """
 
 
 class ApprovalScope(ContractModel):
@@ -283,7 +318,7 @@ class FlowStages(ContractModel):
 
 class BenchhandFlowDefinitionFlowYamlProvisional(ContractModel):
     """
-    Provisional: the flow definition, flow.yaml (ADR-0014). The stage and gate graph is data, and every condition in it is a CEL expression: the edge guards, the gate requirements and the VOID cascade scope. The rule lists are files of their own (flow/rules.schema.json), and rules names them by kind. A gate of kind single-human advances its edge when the user approves it; a gate of kind provisional+full+human advances its edge at the provisional gate, and its human gate opens after the full check. The schema checks the shape of one file: every stage of the record's stage enum, once, with at least one gate and one edge. The flow loader checks what refers across the file when it loads it: it refuses a duplicate YAML key, two gates with the same id, an edge that names a gate the file doesn't declare, a standalone CEL expression that doesn't compile or type-check, and a fidelity rule list with an output that is the literal "none", the no-match value only a contributed list gives. No schema can refuse it, as a rule-list file doesn't say its kind; the evaluator records a computed "none" from the flow's list as UNKNOWN
+    Provisional: the flow definition, flow.yaml (ADR-0014). The stage and gate graph is data, and every condition in it is a CEL expression: the edge guards, the gate requirements, the VOID cascade scope and the stage checks. The rule lists are files of their own (flow/rules.schema.json), and rules names them by kind. A gate of kind single-human advances its edge when the user approves it; a gate of kind provisional+full+human advances its edge at the provisional gate, and its human gate opens after the full check. The schema checks the shape of one file: every stage of the record's stage enum, once, with at least one gate and one edge. The flow loader checks what refers across the file when it loads it: it refuses a duplicate YAML key, two gates with the same id, an edge that names a gate the file doesn't declare, a standalone CEL expression that doesn't compile or type-check, and a fidelity rule list with an output that is the literal "none", the no-match value only a contributed list gives. No schema can refuse it, as a rule-list file doesn't say its kind; the evaluator records a computed "none" from the flow's list as UNKNOWN
     """
 
     model_config = ConfigDict(
@@ -312,4 +347,8 @@ class BenchhandFlowDefinitionFlowYamlProvisional(ContractModel):
     ] = None
     """
     Provisional (ADR-0019, owned by Phase 2): selects the approved items a change affects, next to void_scope. An affected item whose fingerprint differs from its approval is changed_since_approval
+    """
+    stage_checks: FlowStageChecks | None = None
+    """
+    The stages at which a tool of each stage-gate class may run. A flow without stage_checks refuses every seal, freeze and release
     """
