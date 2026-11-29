@@ -328,3 +328,22 @@ other specs at the tips listed in [plan.md, Cross-spec interfaces](plan.md#cross
   faster than the record, and truncating a tool result later doesn't bound it. The limits are more than ten
   times the largest synthetic fixture, which stays under 100 steps.
 - **Alternatives.** A time budget was rejected, because the result would depend on the machine.
+
+## R21. Tunable limits (ADR-0024)
+
+- **Decision** (owner, 2026-11-29, Plannotator Inbox `msg_01M8KDKC7846J17BX5HXGJJ69C`): each limit below is a
+  named entry in spec 009's limit registry (009 FR-071), a field of the `assembly` table in `benchhand.toml`. Its
+  default is unchanged. Its ceiling follows ADR-0024's starting rule, 16 times the default and 256 for a
+  nesting depth, unless the table gives another value and its reason. A project may set each one.
+
+  | Name | Default | Ceiling | Source |
+  | --- | --- | --- | --- |
+  | `assembly.max_occurrences` | 5,000 | 80,000 | FR-055, R20 |
+  | `assembly.max_subassemblies` | 1,000 | 16,000 | FR-055, R20 |
+  | `assembly.max_steps` | 2,000 | 32,000 | FR-055, R20 |
+  | `assembly.max_retained_by_ids` | 10,000 | 160,000 | FR-055, R20 |
+  | `assembly.max_depth` | 32 | 256 | FR-055, R20 |
+
+- **Before the registry**: a task that builds a limit before spec 009's registry (bead `bhn-5gsb`) keeps its
+  default as a constant marked `# STUB(bhn-5gsb)`, and spec 009's swap (bead `bhn-ektj`) moves it. Bead
+  `bhn-3muc.1` measures the values.

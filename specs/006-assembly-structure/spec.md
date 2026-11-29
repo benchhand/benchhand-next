@@ -608,7 +608,7 @@ The viewer spec (list item 39) consumes these. Its filter and part-selector UI i
   tree paths or the build state are built, and the nesting walk MUST be iterative. After the refusal no
   resolved occurrence, tree path, order report or evidence row is given, so no reader acts on a partial result.
   A build or export MUST run the same check before it dispatches anything to a provider, so a refused record
-  reaches no kernel (Phase 4, the Build kernel, spec 29). (Source: security S2; analyze check S2.)
+  reaches no kernel (Phase 4, the Build kernel, spec 29). (Source: security S2; analyze check S2.) Each limit is a named entry of spec 009's limit registry (009 FR-071, ADR-0024), with its default unchanged and a hard ceiling; research R21 lists them.
 - **FR-056**: The build guide, the assembly sheets, the viewer and the CAD labels (Phase 4, specs 29, 37 and 39)
   MUST treat `instructions`, titles, labels and finding text as plain text, encoded for each output, and source
   references as data, never as markup or commands. Shared logs and public manifests MUST NOT copy raw
