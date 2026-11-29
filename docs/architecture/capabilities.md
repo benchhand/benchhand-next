@@ -496,72 +496,72 @@ flowchart LR
 
 ## MCP tools
 
-Every tool returns the result envelope (`envelope/envelope.schema.json`); *output* is its payload. *Envelope* `sync-or-job` returns `ok`, or `pending` with a job handle when the work would pass the long-call threshold (ADR-0018). *Gate* `unspecified` means the tool writes and no source says whether the call is checked against the stage.
+Every tool returns the result envelope (`envelope/envelope.schema.json`); *output* is its payload. *Envelope* is the execution mode: `sync-or-job` returns `ok`, or `pending` with a job handle when the work would pass the long-call threshold (ADR-0018). *Gate* is the stage-gate class (`tool/descriptor.schema.json`). The chain checks only `seal`, `freeze` and `release` tools against the stage. A tool that builds, checks or reads is `none`.
 
 | Tool | Capability | Access | Input | Output | Envelope | Gate | Phase | Status | Source | Replaces |
 |---|---|---|---|---|---|---|---|---|---|---|
-| `bom.rollup` | [bom](#bom) | write | not yet defined | `record/bom-row.schema.json` | sync-or-job | unspecified | P4 | proposed | catalogue: `bom.py, under the plan's bom.*` | `bom.py` |
-| `checks.form` | [process-checks](#process-checks) | write | not yet defined | not yet defined | sync-or-job | unspecified | P4 | proposed | catalogue: `form_check.py` | `form_check.py` |
-| `checks.run` | [check-orchestration](#check-orchestration) | write | not yet defined | not yet defined | sync-or-job | unspecified | P4 | proposed | catalogue: `evidence.py` | `evidence.py run` |
-| `concept.add_variant` | [concept-scene](#concept-scene) | write | not yet defined | not yet defined | sync | unspecified | P5 | planned | plan: `docs/design-plan.md:375` | – |
+| `bom.rollup` | [bom](#bom) | write | not yet defined | `record/bom-row.schema.json` | sync-or-job | none | P4 | proposed | catalogue: `bom.py, under the plan's bom.*` | `bom.py` |
+| `checks.form` | [process-checks](#process-checks) | write | not yet defined | not yet defined | sync-or-job | none | P4 | proposed | catalogue: `form_check.py` | `form_check.py` |
+| `checks.run` | [check-orchestration](#check-orchestration) | write | not yet defined | not yet defined | sync-or-job | none | P4 | proposed | catalogue: `evidence.py` | `evidence.py run` |
+| `concept.add_variant` | [concept-scene](#concept-scene) | write | not yet defined | not yet defined | sync | none | P5 | planned | plan: `docs/design-plan.md:375` | – |
 | `concept.check` | [concept-scene](#concept-scene) | read | not yet defined | not yet defined | sync | none | P5 | proposed | catalogue: `concept.py` | `concept.py check` |
-| `concept.set_primitive` | [concept-scene](#concept-scene) | write | not yet defined | not yet defined | sync | unspecified | P5 | planned | plan: `docs/design-plan.md:375` | – |
+| `concept.set_primitive` | [concept-scene](#concept-scene) | write | not yet defined | not yet defined | sync | none | P5 | planned | plan: `docs/design-plan.md:375` | – |
 | `concept.snapshot` | [concept-scene](#concept-scene) | read | not yet defined | not yet defined | sync | none | P5 | planned | plan: `docs/design-plan.md:375` | – |
 | `docs.get` | [docs-index](#docs-index) | read | not yet defined | not yet defined | sync | none | P3 | proposed | study: `lane8-agentcad.md section 6, item 5` | – |
-| `docset.build` | [product-docs](#product-docs) | write | not yet defined | not yet defined | job-handle | unspecified | P4 | proposed | study: `lane8b-product-docs.md section 5.3` | `build_guide.py` |
+| `docset.build` | [product-docs](#product-docs) | write | not yet defined | not yet defined | job | none | P4 | proposed | study: `lane8b-product-docs.md section 5.3` | `build_guide.py` |
 | `docset.list` | [product-docs](#product-docs) | read | not yet defined | not yet defined | sync | none | P4 | proposed | study: `lane8b-product-docs.md section 5.3` | – |
 | `docset.show` | [product-docs](#product-docs) | read | not yet defined | not yet defined | sync | none | P4 | proposed | study: `lane8b-product-docs.md section 5.3` | – |
 | `docset.unknowns` | [product-docs](#product-docs) | read | not yet defined | not yet defined | sync | none | P4 | proposed | study: `lane8b-product-docs.md section 5.3` | – |
-| `drawing.assembly` | [drawings](#drawings) | write | not yet defined | not yet defined | sync-or-job | unspecified | P4 | proposed | catalogue: `assembly_drawing.py, under the plan's drawing.*` | `assembly_drawing.py` |
+| `drawing.assembly` | [drawings](#drawings) | write | not yet defined | not yet defined | sync-or-job | none | P4 | proposed | catalogue: `assembly_drawing.py, under the plan's drawing.*` | `assembly_drawing.py` |
 | `drawing.check` | [drawings](#drawings) | read | not yet defined | not yet defined | sync-or-job | none | P4 | proposed | catalogue: `assembly_check.py, under the plan's drawing.*` | `assembly_check.py` |
 | `drawing.draft` | [drawings](#drawings) | read | not yet defined | not yet defined | sync-or-job | none | P4 | proposed | catalogue: `drawing_draft.py, under the plan's drawing.*` | `drawing_draft.py` |
-| `drawing.merge` | [drawings](#drawings) | write | not yet defined | not yet defined | sync | unspecified | P4 | proposed | catalogue: `drawing_merge.py, under the plan's drawing.*` | `drawing_merge.py` |
-| `drawing.part` | [drawings](#drawings) | write | not yet defined | not yet defined | sync-or-job | unspecified | P4 | proposed | catalogue: `drawing.py, under the plan's drawing.*` | `drawing.py` |
+| `drawing.merge` | [drawings](#drawings) | write | not yet defined | not yet defined | sync | none | P4 | proposed | catalogue: `drawing_merge.py, under the plan's drawing.*` | `drawing_merge.py` |
+| `drawing.part` | [drawings](#drawings) | write | not yet defined | not yet defined | sync-or-job | none | P4 | proposed | catalogue: `drawing.py, under the plan's drawing.*` | `drawing.py` |
 | `env.doctor` | [env-doctor](#env-doctor) | read | not yet defined | not yet defined | sync | none | P3 | planned | plan: `docs/design-plan.md:258` | `preflight.py` |
 | `evidence.assess` | [evidence-assessment](#evidence-assessment) | read | not yet defined | `record/evidence-assessment.schema.json` | sync-or-job | none | P3 | proposed | catalogue: `evidence.py` | `evidence.py check` |
 | `evidence.digest` | [evidence-assessment](#evidence-assessment) | read | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `evidence.py` | `evidence.py digest` |
-| `fea.case_from_requirement` | [fea-analysis](#fea-analysis) | write | not yet defined | not yet defined | sync | unspecified | P4 | planned | plan: `docs/design-plan.md:379` | – |
-| `fea.static` | [fea-analysis](#fea-analysis) | write | not yet defined | not yet defined | sync-or-job | unspecified | P4 | proposed | catalogue: `fea_static.py` | `fea_static.py` |
-| `fea.stop_reaction` | [fea-analysis](#fea-analysis) | write | not yet defined | not yet defined | sync-or-job | unspecified | P4 | proposed | catalogue: `stop_reaction.py` | `stop_reaction.py` |
+| `fea.case_from_requirement` | [fea-analysis](#fea-analysis) | write | not yet defined | not yet defined | sync | none | P4 | planned | plan: `docs/design-plan.md:379` | – |
+| `fea.static` | [fea-analysis](#fea-analysis) | write | not yet defined | not yet defined | sync-or-job | none | P4 | proposed | catalogue: `fea_static.py` | `fea_static.py` |
+| `fea.stop_reaction` | [fea-analysis](#fea-analysis) | write | not yet defined | not yet defined | sync-or-job | none | P4 | proposed | catalogue: `stop_reaction.py` | `stop_reaction.py` |
 | `fits.lookup` | [fits-calculators](#fits-calculators) | read | not yet defined | not yet defined | sync | none | P4 | planned | plan: `docs/design-plan.md:379` | `fits.py` |
-| `fits.stackup` | [fits-calculators](#fits-calculators) | write | not yet defined | not yet defined | sync | unspecified | P4 | planned | plan: `docs/design-plan.md:379` | `stackup.py` |
-| `flow.advance` | [flow-engine](#flow-engine) | write | not yet defined | not yet defined | sync | requests-transition | P3 | dropped | catalogue: `c7q.2, the stage CLI` | – |
+| `fits.stackup` | [fits-calculators](#fits-calculators) | write | not yet defined | not yet defined | sync | none | P4 | planned | plan: `docs/design-plan.md:379` | `stackup.py` |
+| `flow.advance` | [flow-engine](#flow-engine) | write | not yet defined | not yet defined | sync | none | P3 | dropped | catalogue: `c7q.2, the stage CLI` | – |
 | `flow.gate_packet` | [gate-packet](#gate-packet) | read | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `the chat baseline of the human gate` | – |
 | `flow.guide` | [guide-service](#guide-service) | read | not yet defined | not yet defined | sync | none | P3 | planned | plan: `docs/design-plan.md:309` | – |
 | `flow.impact` | [change-impact](#change-impact) | read | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `impact.py` | `impact.py` |
-| `flow.record_decision` | [decision-records](#decision-records) | write | `flow/flow.schema.json#/$defs/GateDecisionRequest` | not yet defined | sync | records-decision | P3 | dropped | contract: `docs/contract/flow.md:62` | – |
-| `flow.record_provisional` | [decision-records](#decision-records) | write | not yet defined | not yet defined | sync | records-decision | P3 | dropped | contract: `contracts/envelope/envelope.tsp:105` | – |
-| `flow.transition` | [flow-engine](#flow-engine) | write | not yet defined | not yet defined | sync | requests-transition | P3 | planned | contract: `docs/contract/flow.md:62` | – |
+| `flow.record_decision` | [decision-records](#decision-records) | write | `flow/flow.schema.json#/$defs/GateDecisionRequest` | not yet defined | sync | none | P3 | dropped | contract: `docs/contract/flow.md:62` | – |
+| `flow.record_provisional` | [decision-records](#decision-records) | write | not yet defined | not yet defined | sync | none | P3 | dropped | contract: `contracts/envelope/envelope.tsp:105` | – |
+| `flow.transition` | [flow-engine](#flow-engine) | write | not yet defined | not yet defined | sync | none | P3 | planned | contract: `docs/contract/flow.md:62` | – |
 | `jobs.cancel` | [job-service](#job-service) | write | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `tasks/cancel without its baseline` | – |
 | `jobs.result` | [job-service](#job-service) | read | not yet defined | not yet defined | sync | none | P3 | planned | plan: `docs/design-plan.md:345` | – |
-| `jobs.start` | [job-service](#job-service) | write | not yet defined | not yet defined | job-handle | unspecified | P3 | planned | plan: `docs/design-plan.md:345` | – |
+| `jobs.start` | [job-service](#job-service) | write | not yet defined | not yet defined | job | none | P3 | planned | plan: `docs/design-plan.md:345` | – |
 | `jobs.status` | [job-service](#job-service) | read | not yet defined | not yet defined | sync | none | P3 | planned | plan: `docs/design-plan.md:345` | – |
 | `jobs.strays` | [job-service](#job-service) | read | not yet defined | not yet defined | sync | none | P4 | proposed | catalogue: `process_lifecycle.py` | `process_lifecycle.py strays` |
-| `layout.from_concept` | [layout-skeleton](#layout-skeleton) | write | not yet defined | not yet defined | sync | unspecified | P5 | planned | plan: `docs/design-plan.md:380` | `concept.py handoff` |
+| `layout.from_concept` | [layout-skeleton](#layout-skeleton) | write | not yet defined | not yet defined | sync | none | P5 | planned | plan: `docs/design-plan.md:380` | `concept.py handoff` |
 | `model.build` | [model-build](#model-build) | write | not yet defined | not yet defined | sync-or-job | none | P4 | planned | plan: `docs/design-plan.md:363` | `cad_model.py run` |
-| `model.check` | [model-inspect](#model-inspect) | write | not yet defined | not yet defined | sync-or-job | unspecified | P4 | proposed | catalogue: `cad_model.py` | `cad_model.py check` |
+| `model.check` | [model-inspect](#model-inspect) | write | not yet defined | not yet defined | sync-or-job | none | P4 | proposed | catalogue: `cad_model.py` | `cad_model.py check` |
 | `model.diff` | [model-diff](#model-diff) | read | not yet defined | not yet defined | sync-or-job | none | P4 | proposed | study: `lane8-agentcad.md section 6, item 4` | `cad_model.py diff` |
-| `model.edit_loop` | [edit-loop](#edit-loop) | write | not yet defined | not yet defined | job-handle | unspecified | P4 | proposed | design: `docs/design/edit-loop-performance.md:147` | – |
-| `model.export` | [model-export](#model-export) | write | not yet defined | not yet defined | sync-or-job | unspecified | P4 | planned | plan: `docs/design-plan.md:364` | – |
+| `model.edit_loop` | [edit-loop](#edit-loop) | write | not yet defined | not yet defined | job | none | P4 | proposed | design: `docs/design/edit-loop-performance.md:147` | – |
+| `model.export` | [model-export](#model-export) | write | not yet defined | not yet defined | sync-or-job | none | P4 | planned | plan: `docs/design-plan.md:364` | – |
 | `model.inspect` | [model-inspect](#model-inspect) | read | not yet defined | not yet defined | sync-or-job | none | P4 | proposed | study: `lane8-agentcad.md section 6, item 3` | – |
 | `model.interference` | [model-inspect](#model-inspect) | read | not yet defined | not yet defined | sync-or-job | none | P4 | planned | plan: `docs/design-plan.md:373` | – |
 | `model.mass_props` | [model-inspect](#model-inspect) | read | not yet defined | not yet defined | sync-or-job | none | P4 | planned | plan: `docs/design-plan.md:373` | – |
 | `model.measure` | [model-inspect](#model-inspect) | read | not yet defined | not yet defined | sync-or-job | none | P4 | planned | plan: `docs/design-plan.md:373` | – |
 | `model.section` | [model-inspect](#model-inspect) | read | not yet defined | not yet defined | sync-or-job | none | P4 | planned | plan: `docs/design-plan.md:373` | – |
-| `motion.access` | [motion-analysis](#motion-analysis) | write | not yet defined | not yet defined | sync-or-job | unspecified | P4 | proposed | catalogue: `access.py` | `access.py` |
-| `motion.check` | [motion-analysis](#motion-analysis) | write | not yet defined | not yet defined | sync-or-job | unspecified | P4 | dropped | catalogue: `motion.py` | – |
-| `motion.plan` | [motion-analysis](#motion-analysis) | write | not yet defined | not yet defined | sync-or-job | unspecified | P4 | proposed | catalogue: `motion.py` | `motion.py plan` |
-| `motion.play` | [motion-analysis](#motion-analysis) | write | not yet defined | not yet defined | sync-or-job | unspecified | P4 | proposed | catalogue: `play.py` | `play.py` |
-| `motion.pose` | [motion-analysis](#motion-analysis) | write | not yet defined | not yet defined | sync-or-job | unspecified | P4 | planned | plan: `docs/design-plan.md:379` | `pose.py` |
-| `motion.render` | [motion-analysis](#motion-analysis) | write | not yet defined | not yet defined | sync-or-job | unspecified | P4 | planned | plan: `docs/design-plan.md:365` | `motion.py render` |
-| `motion.simulate` | [motion-analysis](#motion-analysis) | write | not yet defined | not yet defined | sync-or-job | unspecified | P4 | proposed | catalogue: `freecad_assembly.py` | `freecad_assembly.py` |
+| `motion.access` | [motion-analysis](#motion-analysis) | write | not yet defined | not yet defined | sync-or-job | none | P4 | proposed | catalogue: `access.py` | `access.py` |
+| `motion.check` | [motion-analysis](#motion-analysis) | write | not yet defined | not yet defined | sync-or-job | none | P4 | dropped | catalogue: `motion.py` | – |
+| `motion.plan` | [motion-analysis](#motion-analysis) | write | not yet defined | not yet defined | sync-or-job | none | P4 | proposed | catalogue: `motion.py` | `motion.py plan` |
+| `motion.play` | [motion-analysis](#motion-analysis) | write | not yet defined | not yet defined | sync-or-job | none | P4 | proposed | catalogue: `play.py` | `play.py` |
+| `motion.pose` | [motion-analysis](#motion-analysis) | write | not yet defined | not yet defined | sync-or-job | none | P4 | planned | plan: `docs/design-plan.md:379` | `pose.py` |
+| `motion.render` | [motion-analysis](#motion-analysis) | write | not yet defined | not yet defined | sync-or-job | none | P4 | planned | plan: `docs/design-plan.md:365` | `motion.py render` |
+| `motion.simulate` | [motion-analysis](#motion-analysis) | write | not yet defined | not yet defined | sync-or-job | none | P4 | proposed | catalogue: `freecad_assembly.py` | `freecad_assembly.py` |
 | `motion.spot_check` | [motion-analysis](#motion-analysis) | read | not yet defined | not yet defined | sync-or-job | none | P4 | proposed | catalogue: `spot_check.py` | `spot_check.py` |
-| `motion.sweep` | [motion-analysis](#motion-analysis) | write | not yet defined | not yet defined | sync-or-job | unspecified | P4 | proposed | catalogue: `sweep.py` | `sweep.py`, `merge_sweeps.py` |
-| `part.import_step` | [step-import](#step-import) | write | not yet defined | not yet defined | sync-or-job | unspecified | P4 | proposed | study: `lane8-agentcad.md section 6, item 8` | – |
+| `motion.sweep` | [motion-analysis](#motion-analysis) | write | not yet defined | not yet defined | sync-or-job | none | P4 | proposed | catalogue: `sweep.py` | `sweep.py`, `merge_sweeps.py` |
+| `part.import_step` | [step-import](#step-import) | write | not yet defined | not yet defined | sync-or-job | none | P4 | proposed | study: `lane8-agentcad.md section 6, item 8` | – |
 | `parts.search` | [standards-parts-data](#standards-parts-data) | read | not yet defined | not yet defined | sync | none | P4 | proposed | study: `lane8-agentcad.md section 6, item 7` | – |
 | `parts.show` | [standards-parts-data](#standards-parts-data) | read | not yet defined | not yet defined | sync | none | P4 | proposed | study: `lane8-agentcad.md section 6, item 7` | – |
 | `policy.get` | [gate-policy](#gate-policy) | read | not yet defined | `record/policy.schema.json` | sync | none | P3 | proposed | catalogue: `D3 policy.* resources` | – |
-| `policy.set` | [gate-policy](#gate-policy) | write | not yet defined | not yet defined | sync | records-policy-change | P3 | proposed | catalogue: `D3 policy.* resources` | – |
+| `policy.set` | [gate-policy](#gate-policy) | write | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `D3 policy.* resources` | – |
 | `preview.assembly` | [draft-preview](#draft-preview) | read | not yet defined | not yet defined | sync-or-job | none | P5 | planned | plan: `docs/design-plan.md:374` | – |
 | `preview.list` | [preview-host](#preview-host) | read | not yet defined | not yet defined | sync | none | P5 | planned | plan: `docs/design-plan.md:377` | – |
 | `preview.part` | [draft-preview](#draft-preview) | read | not yet defined | not yet defined | sync-or-job | none | P5 | planned | plan: `docs/design-plan.md:374` | – |
@@ -572,7 +572,7 @@ Every tool returns the result envelope (`envelope/envelope.schema.json`); *outpu
 | `project.questions` | [project-profile](#project-profile) | read | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `flow_profile.py` | `flow_profile.py questions` |
 | `project.record_profile` | [project-profile](#project-profile) | write | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `flow_profile.py` | `flow_profile.py record` |
 | `recheck.diff` | [design-recheck](#design-recheck) | read | not yet defined | not yet defined | sync | none | no phase | dropped | catalogue: `stamp.py` | – |
-| `recheck.stamp` | [design-recheck](#design-recheck) | write | not yet defined | not yet defined | sync | unspecified | no phase | proposed | catalogue: `stamp.py` | `stamp.py` |
+| `recheck.stamp` | [design-recheck](#design-recheck) | write | not yet defined | not yet defined | sync | none | no phase | proposed | catalogue: `stamp.py` | `stamp.py` |
 | `recheck.verify` | [design-recheck](#design-recheck) | read | not yet defined | not yet defined | sync | none | no phase | proposed | catalogue: `stamp.py` | `stamp.py --verify`, `stamp.py --verify --committed` |
 | `record.add_bom_row` | [record-ops](#record-ops) | write | not yet defined | not yet defined | sync | none | P3 | planned | plan: `docs/design-plan.md:378` | – |
 | `record.add_evidence` | [record-ops](#record-ops) | write | not yet defined | not yet defined | sync | none | P3 | planned | plan: `docs/design-plan.md:378` | – |
@@ -580,23 +580,23 @@ Every tool returns the result envelope (`envelope/envelope.schema.json`); *outpu
 | `record.add_part` | [record-ops](#record-ops) | write | not yet defined | not yet defined | sync | none | P3 | planned | plan: `docs/design-plan.md:378` | – |
 | `record.add_requirement` | [record-ops](#record-ops) | write | not yet defined | not yet defined | sync | none | P3 | planned | plan: `docs/design-plan.md:378` | – |
 | `record.check_machine_profile` | [machine-profile](#machine-profile) | read | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `machine_profile.py` | `machine_profile.py check` |
-| `record.cite_source` | [standards-parts-data](#standards-parts-data) | write | not yet defined | not yet defined | sync | unspecified | P4 | proposed | study: `lane8-agentcad.md section 6, item 7` | – |
-| `record.migrate` | [record-migrate](#record-migrate) | write | not yet defined | not yet defined | sync | unspecified | no phase | dropped | contract: `docs/contract/record-migration.md:8` | – |
-| `record.propose_coupons` | [assembly-steps-and-coupons](#assembly-steps-and-coupons) | write | not yet defined | not yet defined | sync | unspecified | P3 | proposed | catalogue: `plan section 12b, coupons from the requirement` | – |
+| `record.cite_source` | [standards-parts-data](#standards-parts-data) | write | not yet defined | not yet defined | sync | none | P4 | proposed | study: `lane8-agentcad.md section 6, item 7` | – |
+| `record.migrate` | [record-migrate](#record-migrate) | write | not yet defined | not yet defined | sync | none | no phase | dropped | contract: `docs/contract/record-migration.md:8` | – |
+| `record.propose_coupons` | [assembly-steps-and-coupons](#assembly-steps-and-coupons) | write | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `plan section 12b, coupons from the requirement` | – |
 | `record.read` | [record-store](#record-store) | read | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `ADR-0018 readable content` | – |
-| `record.set_machine_profile` | [machine-profile](#machine-profile) | write | not yet defined | not yet defined | sync | unspecified | P3 | proposed | catalogue: `machine_profile.py` | `machine_profile.py write` |
+| `record.set_machine_profile` | [machine-profile](#machine-profile) | write | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `machine_profile.py` | `machine_profile.py write` |
 | `record.set_route` | [record-ops](#record-ops) | write | not yet defined | not yet defined | sync | none | P3 | planned | plan: `docs/design-plan.md:378` | – |
 | `record.validate` | [record-validate](#record-validate) | read | not yet defined | `common/finding.schema.json` | sync | none | P3 | proposed | catalogue: `validate.py` | `validate.py` |
-| `release.package` | [release-packaging](#release-packaging) | write | not yet defined | `record/bundle-manifest.schema.json` | sync-or-job | unspecified | P4 | proposed | catalogue: `release.py, the plan's release tools` | `release.py` |
+| `release.package` | [release-packaging](#release-packaging) | write | not yet defined | `record/bundle-manifest.schema.json` | sync-or-job | release | P4 | proposed | catalogue: `release.py, the plan's release tools` | `release.py` |
 | `render.compare` | [render-output](#render-output) | read | not yet defined | not yet defined | sync | none | P4 | proposed | catalogue: `compare_renders.py, under the plan's render.*` | `compare_renders.py` |
-| `render.product` | [render-output](#render-output) | write | not yet defined | not yet defined | sync-or-job | unspecified | P4 | proposed | catalogue: `render.py, under the plan's render.*` | `render.py` |
+| `render.product` | [render-output](#render-output) | write | not yet defined | not yet defined | sync-or-job | none | P4 | proposed | catalogue: `render.py, under the plan's render.*` | `render.py` |
 | `selection.assess` | [selection-assessment](#selection-assessment) | read | not yet defined | `record/manufacturing-selection.schema.json` | sync | none | P3 | proposed | catalogue: `selection.py` | `selection.py` |
 | `standards.search` | [standards-parts-data](#standards-parts-data) | read | not yet defined | not yet defined | sync | none | P4 | proposed | study: `lane8-agentcad.md section 6, item 7` | – |
 | `standards.show` | [standards-parts-data](#standards-parts-data) | read | not yet defined | not yet defined | sync | none | P4 | proposed | study: `lane8-agentcad.md section 6, item 7` | – |
 | `version.parts` | [version-snapshots](#version-snapshots) | read | not yet defined | not yet defined | sync | none | P3 | proposed | study: `lane8-agentcad.md section 3, CLI table` | – |
 | `viewer.animate` | [viewer](#viewer) | read | not yet defined | not yet defined | sync | none | P5 | proposed | catalogue: `viewer.py` | `viewer.py animate` |
 | `viewer.camera` | [viewer](#viewer) | read | not yet defined | not yet defined | sync | none | P5 | planned | plan: `docs/design-plan.md:376` | – |
-| `viewer.capture` | [viewer](#viewer) | write | not yet defined | not yet defined | sync | unspecified | P5 | planned | plan: `docs/design-plan.md:376` | `viewer.py capture` |
+| `viewer.capture` | [viewer](#viewer) | write | not yet defined | not yet defined | sync | none | P5 | planned | plan: `docs/design-plan.md:376` | `viewer.py capture` |
 | `viewer.compare` | [viewer](#viewer) | read | not yet defined | not yet defined | sync | none | P5 | planned | plan: `docs/design-plan.md:376` | `viewer.py compare` |
 | `viewer.export` | [live-project-viewer](#live-project-viewer) | read | not yet defined | not yet defined | sync | none | P5 | proposed | study: `lane8-agentcad.md section 6, item 10` | – |
 | `viewer.mode` | [viewer](#viewer) | read | not yet defined | not yet defined | sync | none | P5 | proposed | catalogue: `viewer.py` | `viewer.py mode` |
@@ -604,9 +604,9 @@ Every tool returns the result envelope (`envelope/envelope.schema.json`); *outpu
 | `viewer.parts` | [viewer](#viewer) | read | not yet defined | not yet defined | sync | none | P5 | proposed | catalogue: `viewer.py` | `viewer.py parts` |
 | `viewer.show` | [viewer](#viewer) | read | not yet defined | not yet defined | sync | none | P5 | planned | plan: `docs/design-plan.md:376` | `viewer.py show` |
 | `viewer.studio` | [viewer](#viewer) | read | not yet defined | not yet defined | sync | none | P5 | proposed | catalogue: `viewer.py` | `viewer.py studio` |
-| `work.build` | [scratch-workspaces](#scratch-workspaces) | write | not yet defined | not yet defined | sync-or-job | unspecified | no phase | proposed | catalogue: `scratch.py` | `scratch.py build` |
-| `work.deliver` | [scratch-workspaces](#scratch-workspaces) | write | not yet defined | not yet defined | sync | unspecified | no phase | proposed | catalogue: `scratch.py` | `scratch.py deliver` |
-| `work.init` | [scratch-workspaces](#scratch-workspaces) | write | not yet defined | not yet defined | sync | unspecified | no phase | proposed | catalogue: `scratch.py` | `scratch.py init` |
+| `work.build` | [scratch-workspaces](#scratch-workspaces) | write | not yet defined | not yet defined | sync-or-job | none | no phase | proposed | catalogue: `scratch.py` | `scratch.py build` |
+| `work.deliver` | [scratch-workspaces](#scratch-workspaces) | write | not yet defined | not yet defined | sync | none | no phase | proposed | catalogue: `scratch.py` | `scratch.py deliver` |
+| `work.init` | [scratch-workspaces](#scratch-workspaces) | write | not yet defined | not yet defined | sync | none | no phase | proposed | catalogue: `scratch.py` | `scratch.py init` |
 
 ## MCP resources, prompts and Apps
 

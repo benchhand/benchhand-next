@@ -593,11 +593,8 @@
           "$ref": "#/$defs/Id"
         },
         "access": {
-          "description": "read: changes nothing in the project. write: writes hw/, .benchhand/ or the flow state.",
-          "enum": [
-            "read",
-            "write"
-          ]
+          "description": "The tool's access (spec 011, FR-016).",
+          "$ref": "https://benchhand.github.io/benchhand/contracts/tool/descriptor.schema.json#/$defs/Access"
         },
         "input": {
           "$ref": "#/$defs/ToolContract"
@@ -607,22 +604,12 @@
           "$ref": "#/$defs/ToolContract"
         },
         "envelope": {
-          "description": "sync: the result comes back in the call. sync-or-job: ok in the call, or pending with a job handle when the work would pass the long-call threshold (ADR-0018, docs/contract/envelope.md). job-handle: always returns a handle.",
-          "enum": [
-            "sync",
-            "sync-or-job",
-            "job-handle"
-          ]
+          "description": "The execution mode (spec 011, FR-011 and FR-016; ADR-0018).",
+          "$ref": "https://benchhand.github.io/benchhand/contracts/tool/descriptor.schema.json#/$defs/ExecutionMode"
         },
         "gate": {
-          "description": "none: no flow effect. records-decision: records a gate decision, with the user's words unless the gate is auto (needs_user). requests-transition: moves the flow, refused out of order with a reason and next action. records-policy-change: a relaxation recorded in a DR (D3). unspecified: writes, and no source says whether the call is checked against the stage.",
-          "enum": [
-            "none",
-            "records-decision",
-            "requests-transition",
-            "records-policy-change",
-            "unspecified"
-          ]
+          "description": "The stage-gate class (spec 011, FR-008, FR-016 and FR-017).",
+          "$ref": "https://benchhand.github.io/benchhand/contracts/tool/descriptor.schema.json#/$defs/StageGateClass"
         },
         "phase": {
           "$ref": "#/$defs/Phase"
@@ -839,10 +826,8 @@
           }
         },
         "access": {
-          "enum": [
-            "read",
-            "write"
-          ]
+          "description": "The command's access (spec 011, FR-016).",
+          "$ref": "https://benchhand.github.io/benchhand/contracts/tool/descriptor.schema.json#/$defs/Access"
         },
         "role": {
           "description": "Its place under ADR-0001: launcher (starts the server or the preview host), admin (administers the install or the project), dev (development only), provider (mounted from a provider manifest), read-only-adapter (lane 8's proposed ADR-0001 amendment: a read-only command over the same core as an MCP tool).",

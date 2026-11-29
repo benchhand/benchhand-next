@@ -13,8 +13,12 @@ from typing import Any
 
 import jsonschema
 import yaml
+from referencing import Registry, Resource
 
 SCHEMA_FILE = Path(__file__).with_name("capabilities.schema.json")
+SCHEMAS_DIR = "packages/benchhand-contracts/src/benchhand_contracts/schemas"
+"""The published contract schemas, relative to the repository root."""
+_REPO_ROOT = Path(__file__).resolve().parents[3]
 PHASE_OPEN = "no phase"
 """How a null phase is shown."""
 
@@ -74,7 +78,9 @@ def load_catalogue(path: Path) -> Catalogue:
     except yaml.YAMLError as error:
         raise CatalogueError([f"{path}: not valid YAML: {error}"]) from error
     schema = json.loads(SCHEMA_FILE.read_text(encoding="utf-8"))
-    validator = jsonschema.Draft202012Validator(schema, format_checker=jsonschema.FormatChecker())
+    validator = jsonschema.Draft202012Validator(
+        schema, registry=_contract_registry(), format_checker=jsonschema.FormatChecker()
+    )
     problems = [
         f"{path}: /{'/'.join(str(part) for part in error.absolute_path)}: {error.message}"
         for error in sorted(validator.iter_errors(data), key=lambda error: list(error.absolute_path))
@@ -82,6 +88,16 @@ def load_catalogue(path: Path) -> Catalogue:
     if problems:
         raise CatalogueError(problems)
     return Catalogue(data)
+
+
+def _contract_registry() -> Registry:
+    """The published contract schemas by ``$id``: the catalogue schema takes the tool/descriptor vocabularies
+    (access, stage-gate class, execution mode) by ``$ref`` (spec 011, research R12)."""
+    resources = []
+    for path in sorted((_REPO_ROOT / SCHEMAS_DIR).rglob("*.schema.json")):
+        contents = json.loads(path.read_text(encoding="utf-8"))
+        resources.append((contents["$id"], Resource.from_contents(contents)))
+    return Registry().with_resources(resources)
 
 
 def phase_label(phase: int | None) -> str:

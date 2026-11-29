@@ -81,7 +81,7 @@ def _catalogue() -> dict[str, Any]:
                 "input": "not yet defined",
                 "output": "not yet defined",
                 "envelope": "sync-or-job",
-                "gate": "unspecified",
+                "gate": "none",
                 "phase": 4,
                 "status": "planned",
                 "source": {"kind": "plan", "ref": "docs/design-plan.md:363"},
@@ -321,6 +321,47 @@ def test_a_schema_violation_is_reported_with_its_path(tmp_path: Path) -> None:
     )
     assert "/capabilities/1/phase: None is not of type 'integer'" in text, "a baseline capability has a phase"
     assert "/open_questions/0: 'owner' is a required property" in text, "a blocking question has an owner"
+
+
+def _load(data: dict[str, Any], tmp_path: Path) -> Catalogue:
+    path = tmp_path / "capabilities.yaml"
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    return load_catalogue(path)
+
+
+def test_the_catalogue_takes_the_published_descriptor_vocabularies(tmp_path: Path) -> None:
+    data = _catalogue()
+    data["tools"][0].update(gate="seal", envelope="job")
+    data["cli"][0]["access"] = "admin"
+    catalogue = _load(data, tmp_path)
+    assert (catalogue.tools[0]["gate"], catalogue.tools[0]["envelope"]) == ("seal", "job")
+    assert catalogue.cli[0]["access"] == "admin"
+
+
+GATE_CLASSES = "['none', 'seal', 'freeze', 'release']"
+EXECUTION_MODES = "['sync', 'sync-or-job', 'job']"
+
+
+@pytest.mark.parametrize(
+    ("field", "retired", "allowed"),
+    [
+        ("gate", "unspecified", GATE_CLASSES),
+        ("gate", "records-decision", GATE_CLASSES),
+        ("gate", "requests-transition", GATE_CLASSES),
+        ("gate", "records-policy-change", GATE_CLASSES),
+        ("envelope", "job-handle", EXECUTION_MODES),
+    ],
+)
+def test_a_retired_gate_or_envelope_value_is_a_schema_violation(
+    field: str, retired: str, allowed: str, tmp_path: Path
+) -> None:
+    data = _catalogue()
+    data["tools"][0][field] = retired
+    with pytest.raises(CatalogueError) as raised:
+        _load(data, tmp_path)
+    assert raised.value.problems == [
+        f"{tmp_path / 'capabilities.yaml'}: /tools/0/{field}: '{retired}' is not one of {allowed}"
+    ]
 
 
 @pytest.mark.parametrize(
