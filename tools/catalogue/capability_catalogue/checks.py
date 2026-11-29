@@ -16,9 +16,8 @@ from typing import Any
 
 from reference_map.entries import load_map
 
-from .catalogue import Catalogue
+from .catalogue import SCHEMAS_DIR, Catalogue
 
-SCHEMAS_DIR = "packages/benchhand-contracts/src/benchhand_contracts/schemas"
 REFERENCE_MAP = "docs/architecture/reference-map.yaml"
 ARCHITECTURE_DIR = "docs/architecture"
 REPO_SOURCES = ("plan", "adr", "contract", "architecture", "code", "design")

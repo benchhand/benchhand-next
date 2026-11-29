@@ -200,9 +200,10 @@ def _tool_catalogue(catalogue: Catalogue) -> list[str]:
         "## MCP tools",
         "",
         "Every tool returns the result envelope (`envelope/envelope.schema.json`); *output* is its payload. "
-        "*Envelope* `sync-or-job` returns `ok`, or `pending` with a job handle when the work would pass "
-        "the long-call threshold (ADR-0018). *Gate* `unspecified` means the tool writes and no source says "
-        "whether the call is checked against the stage.",
+        "*Envelope* is the execution mode: `sync-or-job` returns `ok`, or `pending` with a job handle when the "
+        "work would pass the long-call threshold (ADR-0018). *Gate* is the stage-gate class "
+        "(`tool/descriptor.schema.json`). The chain checks only `seal`, `freeze` and `release` tools against "
+        "the stage. A tool that builds, checks or reads is `none`.",
         "",
         "| Tool | Capability | Access | Input | Output | Envelope | Gate | Phase | Status | Source | Replaces |",
         "|---|---|---|---|---|---|---|---|---|---|---|",
