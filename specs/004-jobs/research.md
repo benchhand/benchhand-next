@@ -190,20 +190,21 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
 ## R21. Tunable limits (ADR-0024)
 
 - **Decision** (owner, 2026-11-29, Plannotator Inbox `msg_01M8KDKC7846J17BX5HXGJJ69C`): each limit below is a
-  named entry in spec 009's limit registry (009 FR-071), a field of the `jobs` table (`JobSettings`) in `benchhand.toml`. Its
-  default is unchanged. Its ceiling follows ADR-0024's starting rule, 16 times the default and 256 for a
-  nesting depth, unless the table gives another value and its reason. A project may set each one.
+  named entry in spec 009's limit registry (009 FR-071), a field of the `jobs` table (`JobSettings`) in
+  `benchhand.toml`. Its default is unchanged. Its ceiling follows ADR-0024's starting rule, 16 times the default
+  and 256 for a nesting depth, unless the table gives another value and its reason. A project's file may lower
+  each one, and may raise only the ones the table marks (009 FR-074).
 
-  | Name | Default | Ceiling | Source |
-  | --- | --- | --- | --- |
-  | `jobs.journal_retention_days` | 30, minimum 1 | 480 | FR-009, A-4, R15 |
-  | `jobs.journal_max_rows` | 20,000 | 320,000 | FR-055 |
-  | `jobs.max_running_jobs` | 8 | 128 | data model, Job settings |
-  | `jobs.max_arguments_bytes` | 65,536 | 1,048,576, spec 011's argument bound | data model, Job settings |
-  | `jobs.log_max_bytes` | 16 MiB | 256 MiB | FR-055 |
-  | `jobs.result_max_bytes` | 8 MiB | 128 MiB | FR-032, FR-055 |
-  | `jobs.writer_wait_ms` | 5,000 | 80,000 | data model, Job settings |
-  | `jobs.writer_hold_ms` | 2,000 | 32,000 | data model, Job settings |
+  | Name | Default | Ceiling | Project may raise | Source |
+  | --- | --- | --- | --- | --- |
+  | `jobs.journal_retention_days` | 30, minimum 1 | 480 | yes | FR-009, A-4, R15 |
+  | `jobs.journal_max_rows` | 20,000 | 320,000 | yes | FR-055 |
+  | `jobs.max_running_jobs` | 8 | 128 | no | data model, Job settings |
+  | `jobs.max_arguments_bytes` | 65,536 | 1,048,576, spec 011's argument bound | no | data model, Job settings |
+  | `jobs.log_max_bytes` | 16 MiB | 256 MiB | no | FR-055 |
+  | `jobs.result_max_bytes` | 8 MiB | 128 MiB | no | FR-032, FR-055 |
+  | `jobs.writer_wait_ms` | 5,000 | 80,000 | no | data model, Job settings |
+  | `jobs.writer_hold_ms` | 2,000 | 32,000 | no | data model, Job settings |
 
 - **Not tunable**: `JOB_HANDLE_MAX_BYTES`, about 11 KiB, which this spec owns (FR-058). It is the largest
   RFC 8785 form of a `JobHandle` that the contract's field bounds allow, so it is a wire budget, not a tunable.
