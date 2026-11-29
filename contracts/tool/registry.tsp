@@ -51,10 +51,13 @@ model ContractReference {
   version: string;
 }
 
-/** A generated schema file, relative to the directory of the registry file, with no .. segment and no backslash */
+/** A generated schema file, relative to the directory of the registry file: no leading / or backslash, no drive letter, no .. segment and no backslash anywhere */
 @pattern("^[^/\\\\][^\\\\]*$")
-@extension("not", #{ pattern: "(^|/)\\.\\.(/|$)" })
+@extension("not", #{ pattern: "(^|/)\\.\\.(/|$)|^[A-Za-z]:" })
 scalar ToolSchemaPath extends string;
+
+// The payload id is hypothetical. policy.get's payload is the effective policy, which spec 001 owns and plans as
+// EffectivePolicy in contracts/policy/effective.tsp (001 FR-052 and FR-053). That contract doesn't exist yet.
 
 @@example(
   ToolRegistry,
@@ -81,8 +84,8 @@ scalar ToolSchemaPath extends string;
           version: "0.1.0",
         },
         payload: #{
-          id: "https://benchhand.github.io/benchhand/contracts/record/policy.schema.json",
-          version: "1.1.0",
+          id: "https://benchhand.github.io/benchhand/contracts/policy/effective.schema.json#/$defs/EffectivePolicy",
+          version: "0.1.0",
         },
         input_schema: "policy.get.input.schema.json",
         output_schema: "policy.get.output.schema.json",

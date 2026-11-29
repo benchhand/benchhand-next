@@ -87,11 +87,27 @@ def test_no_arguments_and_no_payload_accept_only_an_empty_object(definition: str
 
 
 @pytest.mark.parametrize("field", ["input_schema", "output_schema"])
-@pytest.mark.parametrize("path", ["../policy.get.input.schema.json", "tools\\policy.get.input.schema.json"])
+@pytest.mark.parametrize(
+    "path",
+    [
+        "../policy.get.input.schema.json",
+        "tools\\policy.get.input.schema.json",
+        "\\\\server\\share\\policy.get.input.schema.json",
+        "C:/tools/policy.get.input.schema.json",
+        "c:policy.get.input.schema.json",
+        "/tools/policy.get.input.schema.json",
+    ],
+)
 def test_a_generated_schema_path_stays_under_the_registry(field: str, path: str) -> None:
     registry = _registry()
     registry["tools"][0][field] = path
     assert _pointers(REGISTRY_ID, registry) == [f"/tools/0/{field}"]
+
+
+def test_a_generated_schema_path_may_name_a_subdirectory() -> None:
+    registry = _registry()
+    registry["tools"][0]["input_schema"] = "policy/get:input.schema.json"
+    assert violations(REGISTRY_ID, registry) == []
 
 
 @pytest.mark.parametrize(

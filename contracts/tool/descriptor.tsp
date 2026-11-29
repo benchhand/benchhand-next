@@ -135,11 +135,11 @@ model NoPayload {}
     stage_gate_class: "seal",
     execution_mode: "sync-or-job",
     idempotency_key: "idempotency_key",
-    phase: 2,
+    phase: 3,
     annotations: #{
       read_only: false,
       destructive: false,
-      idempotent: true,
+      idempotent: false,
       open_world: false,
     },
   }
@@ -156,8 +156,8 @@ model NoPayload {}
     phase: 3,
     annotations: #{
       read_only: false,
-      destructive: true,
-      idempotent: true,
+      destructive: false,
+      idempotent: false,
       open_world: false,
     },
   }

@@ -43,8 +43,8 @@ Example:
         "version": "0.1.0"
       },
       "payload": {
-        "id": "https://benchhand.github.io/benchhand/contracts/record/policy.schema.json",
-        "version": "1.1.0"
+        "id": "https://benchhand.github.io/benchhand/contracts/policy/effective.schema.json#/$defs/EffectivePolicy",
+        "version": "0.1.0"
       },
       "input_schema": "policy.get.input.schema.json",
       "output_schema": "policy.get.output.schema.json"
@@ -86,8 +86,8 @@ No other properties are allowed.
 
 ### `ToolSchemaPath`
 
-A generated schema file, relative to the directory of the registry file, with no .. segment and no backslash
+A generated schema file, relative to the directory of the registry file: no leading / or backslash, no drive letter, no .. segment and no backslash anywhere
 
 Type: string
 
-Constraints: `pattern: "^[^/\\\\][^\\\\]*$"`, `not: {"pattern": "(^|/)\\.\\.(/|$)"}`
+Constraints: `pattern: "^[^/\\\\][^\\\\]*$"`, `not: {"pattern": "(^|/)\\.\\.(/|$)|^[A-Za-z]:"}`

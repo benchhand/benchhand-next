@@ -2,7 +2,7 @@
 // Source: contracts/tool/registry.tsp
 
 /**
- * A generated schema file, relative to the directory of the registry file, with no .. segment and no backslash
+ * A generated schema file, relative to the directory of the registry file: no leading / or backslash, no drive letter, no .. segment and no backslash anywhere
  */
 export type ToolSchemaPath = string;
 
