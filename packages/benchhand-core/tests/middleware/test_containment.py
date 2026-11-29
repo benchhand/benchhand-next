@@ -16,6 +16,7 @@ import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import pytest
 from benchhand_core.middleware import (
@@ -171,12 +172,63 @@ def swap_after_check(monkeypatch: pytest.MonkeyPatch, swap: Callable[[], None]) 
     """Run ``swap`` after the realpath check passed and before the walk opens anything."""
     check = containment._locate
 
-    def check_then_swap(given: str, context: CallContext) -> containment._Located:
-        located = check(given, context)
+    def check_then_swap(*arguments: Any) -> Any:
+        located = check(*arguments)
         swap()
         return located
 
     monkeypatch.setattr(containment, "_locate", check_then_swap)
+
+
+@dataclass(frozen=True)
+class Decoy:
+    """A project below a base folder, and an outside decoy tree laid out like it."""
+
+    base: Path
+    project: Path
+    decoy: Path
+
+
+@pytest.fixture
+def decoy(tmp_path: Path) -> Decoy:
+    base, decoy = tmp_path / "base", tmp_path / "decoy"
+    for top, content in ((base, PROJECT_BYTES), (decoy, OUTSIDE_BYTES)):
+        (top / "project" / "hw").mkdir(parents=True)
+        (top / "project" / "hw" / "part.yaml").write_bytes(content)
+    return Decoy(base=base, project=base / "project", decoy=decoy)
+
+
+def swap_for_decoy(decoy: Decoy) -> None:
+    """Swap the project's parent folder for a link to the decoy tree."""
+    decoy.base.rename(decoy.base.with_name("base-before"))
+    decoy.base.symlink_to(decoy.decoy, target_is_directory=True)
+
+
+def test_a_root_ancestor_swapped_for_a_link_after_the_check_does_not_move_the_open(
+    decoy: Decoy, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    swap_after_check(monkeypatch, lambda: swap_for_decoy(decoy))
+    report = ToolReport(call_context(decoy.project))
+    assert read_all(report, "hw/part.yaml") == PROJECT_BYTES
+    assert report.inputs[0].sha256 == hashlib.sha256(PROJECT_BYTES).hexdigest()
+
+
+def test_a_root_ancestor_swapped_for_a_link_after_the_root_was_pinned_is_refused(
+    decoy: Decoy, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pin = containment._pin_roots
+
+    def pin_then_swap(context: CallContext) -> list[containment._PinnedRoot]:
+        pinned = pin(context)
+        swap_for_decoy(decoy)
+        return pinned
+
+    monkeypatch.setattr(containment, "_pin_roots", pin_then_swap)
+    report = ToolReport(call_context(decoy.project))
+    with pytest.raises(InputOutsideRoots) as refused:
+        report.open_input("hw/part.yaml")
+    assert "root folder that changed" in refused.value.finding.message
+    assert report.inputs == []
 
 
 def test_a_parent_folder_swapped_for_an_outside_link_after_the_check_fails_the_open(
