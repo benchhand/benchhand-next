@@ -16,6 +16,7 @@ the outbound and commit passes like any envelope."""
 
 from __future__ import annotations
 
+import copy
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import NamedTuple
@@ -23,7 +24,7 @@ from typing import NamedTuple
 from benchhand_core.middleware import bounding, failures
 from benchhand_core.middleware.descriptors import ToolDescriptor
 from benchhand_core.middleware.failures import ChainPass, StepFailure
-from benchhand_core.middleware.findings import order_findings
+from benchhand_core.middleware.findings import Placement, place_findings
 from benchhand_core.middleware.step import (
     CallContext,
     CallState,
@@ -31,8 +32,10 @@ from benchhand_core.middleware.step import (
     JsonObject,
     RefusedArgument,
     Step,
+    ToolReport,
     ValidationStep,
 )
+from benchhand_core.record.finding import Finding
 
 ToolBody = Callable[[CallState], Envelope]
 """A tool's body: it reads the validated ``call.arguments``, never the raw value, and returns its envelope."""
@@ -144,15 +147,17 @@ class Chain:
         steps = self._steps
         for name in ("telemetry", "cache", "provenance"):
             _attempt(run, name, ChainPass.outbound, _outbound_of(getattr(steps, name)))
-        _place_added(run.call)
+        _place_added(run.call, Placement.before_cut)
         bounding.cut(run.call)
         for name in ("audit", "policy", "validation"):
             _attempt(run, name, ChainPass.outbound, _outbound_of(getattr(steps, name)))
-        _place_added(run.call)
+            _place_added(
+                run.call, Placement.validation_first if name == "validation" else Placement.after_cut
+            )
 
     def _commit(self, run: _Run) -> None:
         _attempt(run, "audit", ChainPass.commit, _commit_of(self._steps.audit))
-        _place_added(run.call)
+        _place_added(run.call, Placement.after_cut)
         _attempt(run, "telemetry", ChainPass.commit, _commit_of(self._steps.telemetry))
 
 
@@ -167,20 +172,25 @@ class _Run:
 
 @dataclass(frozen=True)
 class _Snapshot:
-    """What a step can change of a call, kept so that a step that fails leaves no change behind."""
+    """A deep copy of what a step can change of a call, so that a step that fails leaves no change behind,
+    even one it made in place."""
 
     arguments: JsonObject | None
     refusal: tuple[RefusedArgument, ...] | None
     envelope: Envelope | None
-    added: int
+    report: ToolReport
+    added: list[Finding]
 
     @classmethod
     def of(cls, call: CallState) -> _Snapshot:
-        return cls(call.arguments, call.refusal, call.envelope, len(call.added))
+        envelope = None if call.envelope is None else call.envelope.model_copy(deep=True)
+        report = copy.deepcopy(call.report)
+        return cls(copy.deepcopy(call.arguments), call.refusal, envelope, report, list(call.added))
 
     def restore(self, call: CallState) -> None:
         call.arguments, call.refusal, call.envelope = self.arguments, self.refusal, self.envelope
-        del call.added[self.added :]
+        call.report = self.report
+        call.added[:] = self.added
 
 
 StepAct = Callable[[CallState], Envelope | None]
@@ -230,11 +240,11 @@ def _run_body(tool: BoundTool, run: _Run) -> Envelope:
     return envelope
 
 
-def _place_added(call: CallState) -> None:
-    """Move the findings steps added into the envelope, in order, dropping none (FR-028, FR-029)."""
+def _place_added(call: CallState, placement: Placement) -> None:
+    """Move the findings steps added into the envelope by ``placement``, dropping none (FR-028, FR-029)."""
     envelope = _envelope(call)
     if call.added:
-        findings = order_findings([*envelope.findings, *call.added])
+        findings = place_findings(envelope.findings, call.added, placement)
         call.envelope = envelope.model_copy(update={"findings": findings})
         call.added.clear()
 

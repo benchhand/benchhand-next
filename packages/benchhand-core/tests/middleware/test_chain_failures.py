@@ -12,6 +12,7 @@ part with a named finding and no traceback" (``reference/skills/cad-model/tests/
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -186,8 +187,7 @@ class Scenario:
         return BODY_RESULT
 
     def call(self, project_root: Path | None) -> Envelope:
-        chain = Chain._with_steps({TOOL: BoundTool(descriptor(), self.body)}, self.steps)
-        return chain.call(TOOL, RAW, context(project_root))
+        return call_with_body(self, self.body, project_root)
 
     def cache(self) -> StandInCache:
         assert isinstance(self.steps.cache, StandInCache)
@@ -196,6 +196,30 @@ class Scenario:
     def audit(self) -> StandInAudit:
         assert isinstance(self.steps.audit, StandInAudit)
         return self.steps.audit
+
+
+def call_with_body(
+    scenario: Scenario, body: Callable[[CallState], Envelope], project_root: Path | None = None
+) -> Envelope:
+    """One call through the scenario's steps to ``body``, on a fresh copy of the arguments."""
+    chain = Chain._with_steps({TOOL: BoundTool(descriptor(), body)}, scenario.steps)
+    return chain.call(TOOL, dict(RAW), context(project_root))
+
+
+def mutate_then_raise(mutate: Callable[[CallState], None]) -> Callable[[CallState], None]:
+    """A step pass that changes the call in place, then raises."""
+
+    def act(call: CallState) -> None:
+        mutate(call)
+        raise StepBroke(f"broke on {SEED}")
+
+    return act
+
+
+def fresh_body_result(*found: Finding) -> Envelope:
+    return Envelope(
+        status=EnvelopeStatus.ok, payload={"value": "from the body"}, findings=list(found), next_actions=[]
+    )
 
 
 def baseline(kind: str, tmp_path: Path) -> Envelope:
@@ -420,6 +444,164 @@ def test_a_call_with_no_project_writes_no_chain_log_yet(
 
     assert result == Scenario().call(None)
     assert list(tmp_path.iterdir()) == []
+
+
+# A step that changes the call in place and then raises leaves no change behind (PR #10 review).
+
+
+def test_arguments_a_failing_step_changed_in_place_are_restored() -> None:
+    scenario = Scenario()
+    seen: list[JsonObject | None] = []
+
+    def change(call: CallState) -> None:
+        assert call.arguments is not None
+        call.arguments["value"] = "changed"
+
+    def body(call: CallState) -> Envelope:
+        seen.append(call.arguments)
+        return fresh_body_result()
+
+    scenario.steps.audit.inbound = mutate_then_raise(change)  # type: ignore[method-assign]
+    call_with_body(scenario, body)
+
+    assert seen == [RAW]
+
+
+def test_an_envelope_a_failing_step_changed_in_place_is_restored() -> None:
+    scenario = Scenario()
+    kept = Finding(code="example.kept", severity=Severity.info, path="benchhand.toml", message="m")
+
+    def change(call: CallState) -> None:
+        assert call.envelope is not None
+        payload = call.envelope.payload
+        assert isinstance(payload, dict)
+        payload["value"] = "changed"
+        call.envelope.findings.clear()
+
+    scenario.steps.provenance.outbound = mutate_then_raise(change)  # type: ignore[method-assign]
+    result = call_with_body(scenario, lambda call: fresh_body_result(kept))
+
+    assert result.payload == {"value": "from the body"}
+    assert [item.code for item in result.findings] == ["example.kept", codes.PROVENANCE_NOT_STAMPED]
+
+
+def test_a_report_a_failing_step_changed_in_place_is_restored() -> None:
+    scenario = Scenario()
+    seen: list[dict[str, object]] = []
+
+    def change(call: CallState) -> None:
+        vars(call.report)["opened"] = ["outside.txt"]
+
+    def body(call: CallState) -> Envelope:
+        seen.append(dict(vars(call.report)))
+        return fresh_body_result()
+
+    scenario.steps.audit.inbound = mutate_then_raise(change)  # type: ignore[method-assign]
+    call_with_body(scenario, body)
+
+    assert seen == [{}]
+
+
+def test_findings_a_failing_step_removed_from_the_added_list_are_restored() -> None:
+    scenario = Scenario(failing="audit", fails_on="inbound")
+
+    def change(call: CallState) -> None:
+        call.added.clear()
+
+    scenario.steps.provenance.inbound = mutate_then_raise(change)  # type: ignore[method-assign]
+    result = scenario.call(None)
+
+    assert [item.code for item in result.findings] == [codes.AUDIT_NOT_WRITTEN, codes.PROVENANCE_NOT_STAMPED]
+
+
+# The chain log is opened from the project root and follows no link (PR #10 review).
+
+
+def files_under(folder: Path) -> dict[str, bytes]:
+    return {str(path.relative_to(folder)): path.read_bytes() for path in folder.rglob("*") if path.is_file()}
+
+
+@pytest.mark.parametrize("link", [".benchhand", "logs", "chain.log", "chain.log, dangling"])
+def test_a_link_on_the_chain_log_path_writes_nothing_outside_the_project(tmp_path: Path, link: str) -> None:
+    project, outside = tmp_path / "project", tmp_path / "outside"
+    project.mkdir()
+    outside.mkdir()
+    (outside / "existing.log").write_text("before\n", encoding="utf-8")
+    logs = project / CHAIN_LOG.parent
+    if link == ".benchhand":
+        (project / ".benchhand").symlink_to(outside, target_is_directory=True)
+    elif link == "logs":
+        logs.parent.mkdir()
+        logs.symlink_to(outside, target_is_directory=True)
+    else:
+        logs.mkdir(parents=True)
+        target = "existing.log" if link == "chain.log" else "missing.log"
+        (project / CHAIN_LOG).symlink_to(outside / target)
+    before = files_under(outside)
+    scenario = Scenario(failing="telemetry", fails_on="outbound")
+
+    result = scenario.call(project)
+
+    assert result == baseline("body", tmp_path)
+    assert files_under(outside) == before
+    assert sorted(path.name for path in outside.iterdir()) == ["existing.log"]
+
+
+# Where added findings go (FR-028, FR-061; PR #10 review).
+
+
+def note(code: str, severity: Severity) -> Finding:
+    return Finding(code=code, severity=severity, path="benchhand.toml", message="m")
+
+
+def test_a_warning_on_a_refused_call_follows_all_the_refusals_findings(tmp_path: Path) -> None:
+    refusal = REFUSAL.model_copy(
+        update={"findings": [*REFUSAL.findings, note("example.hint", Severity.info)]}
+    )
+    scenario = Scenario("refused", "cache", "outbound")
+    scenario.steps = scenario.steps._replace(policy=StandIn("policy", "outbound", refusal))
+
+    result = scenario.call(tmp_path)
+
+    assert result.status is EnvelopeStatus.refused
+    assert [item.code for item in result.findings] == [
+        "example.refused",
+        "example.hint",
+        codes.CACHE_FAILED,
+        codes.POLICY_FAILED,
+    ]
+
+
+@dataclass
+class StandInValidationRefusingResult(StandInValidation):
+    """An outbound validation that finds the result invalid."""
+
+    def outbound(self, call: CallState) -> None:
+        call.add_finding(note(codes.VALIDATION_RESULT_INVALID, Severity.error))
+
+
+@pytest.mark.parametrize("how", ["finds the result invalid", "fails"])
+def test_outbound_validations_error_goes_first_and_the_rest_keep_their_order(
+    tmp_path: Path, how: str
+) -> None:
+    scenario = Scenario("body", "cache", "outbound")
+    validation = StandInValidationRefusingResult("validation")
+    if how == "fails":
+        validation = StandInValidation("validation", "outbound")
+    scenario.steps = scenario.steps._replace(validation=validation)
+    body_findings = [note("b.error", Severity.error), note("b.warning", Severity.warning)]
+    body_findings.append(note("b.info", Severity.info))
+
+    result = call_with_body(scenario, lambda call: fresh_body_result(*body_findings), tmp_path)
+
+    first = codes.VALIDATION_RESULT_INVALID if how == "finds the result invalid" else codes.VALIDATION_FAILED
+    assert [item.code for item in result.findings] == [
+        first,
+        "b.error",
+        "b.warning",
+        "b.info",
+        codes.CACHE_FAILED,
+    ]
 
 
 # A tool body that raises (bhn-43ib, lead decision).
