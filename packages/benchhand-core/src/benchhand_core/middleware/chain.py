@@ -182,20 +182,22 @@ class _Snapshot:
 
     arguments: JsonObject | None
     refusal: tuple[RefusedArgument, ...] | None
+    descriptor: ToolDescriptor
     envelope: Envelope | None
     report: ToolReport
     added: list[Finding]
 
     @classmethod
     def of(cls, call: CallState) -> _Snapshot:
+        arguments, descriptor = copy.deepcopy(call.arguments), call.descriptor.model_copy(deep=True)
         envelope = None if call.envelope is None else call.envelope.model_copy(deep=True)
         report = copy.deepcopy(call.report)
         added = [finding.model_copy(deep=True) for finding in call.added]
-        return cls(copy.deepcopy(call.arguments), call.refusal, envelope, report, added)
+        return cls(arguments, call.refusal, descriptor, envelope, report, added)
 
     def restore(self, call: CallState) -> None:
         call.arguments, call.refusal, call.envelope = self.arguments, self.refusal, self.envelope
-        call.report = self.report
+        call.descriptor, call.report = self.descriptor, self.report
         call.added[:] = self.added
 
 

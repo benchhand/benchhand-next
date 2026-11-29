@@ -25,7 +25,16 @@ from benchhand_contracts.models.tool.descriptor_schema import (
     StageGateClass,
     ToolAnnotations,
 )
-from benchhand_core.middleware import BoundTool, CallContext, CallState, Chain, Envelope, JsonObject, Surface
+from benchhand_core.middleware import (
+    BoundTool,
+    CallContext,
+    CallState,
+    Chain,
+    Envelope,
+    InputOutsideRoots,
+    JsonObject,
+    Surface,
+)
 from benchhand_core.middleware import findings as codes
 from benchhand_core.middleware.chain import ChainSteps
 from benchhand_core.middleware.chain_log import CHAIN_LOG
@@ -500,6 +509,42 @@ def test_a_report_a_failing_step_changed_in_place_is_restored() -> None:
     call_with_body(scenario, body)
 
     assert seen == [(0, 0)]
+
+
+def test_a_descriptor_a_failing_step_changed_in_place_is_restored() -> None:
+    scenario = Scenario()
+    seen: list[str] = []
+
+    def change(call: CallState) -> None:
+        call.descriptor.title = "changed"
+
+    def body(call: CallState) -> Envelope:
+        seen.append(call.descriptor.title)
+        return fresh_body_result()
+
+    scenario.steps.audit.inbound = mutate_then_raise(change)  # type: ignore[method-assign]
+    call_with_body(scenario, body)
+
+    assert seen == [descriptor().title]
+
+
+def test_the_report_keeps_its_own_copy_of_a_refused_inputs_finding(tmp_path: Path) -> None:
+    project, outside = tmp_path / "project", tmp_path / "outside.txt"
+    project.mkdir()
+    outside.write_text("outside\n", encoding="utf-8")
+    kept: list[str] = []
+
+    def body(call: CallState) -> Envelope:
+        with pytest.raises(InputOutsideRoots) as refused:
+            call.report.open_input(outside)
+        original = refused.value.finding.message
+        refused.value.finding.message = "changed by the body"
+        kept.extend([original, call.report.refusals[0].message])
+        return fresh_body_result()
+
+    call_with_body(Scenario(), body, project)
+
+    assert kept[1] == kept[0]
 
 
 def test_findings_a_failing_step_removed_from_the_added_list_are_restored() -> None:
