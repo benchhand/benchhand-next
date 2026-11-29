@@ -328,17 +328,18 @@ relies on, in the form decision, rationale, alternatives.
 
 - **Decision** (owner, 2026-11-29, Plannotator Inbox `msg_01M8KDKC7846J17BX5HXGJJ69C`): each limit below is a
   named entry in spec 009's limit registry (009 FR-071), a field of the `flow` table in `benchhand.toml`. Its
-  default is unchanged. Its ceiling follows ADR-0024's starting rule: 16 times the default, and 256 for a
-  nesting depth. A project may set each one. `limits.py` reads them from the registry instead of holding them.
+  default is unchanged. Its ceiling follows ADR-0024's starting rule: 16 times the default, and 256 for a nesting
+  depth. A project's file may lower each one, and may raise only the ones the table marks (009 FR-074).
+  `limits.py` reads them from the registry instead of holding them.
 
-  | Name | Default | Ceiling | Source |
-  | --- | --- | --- | --- |
-  | `flow.max_file_bytes` | 1,048,576 (1 MiB) | 16,777,216 (16 MiB) | FR-063 |
-  | `flow.max_depth` | 64 | 256 | FR-063 |
-  | `flow.max_issues` | 100 | 1,600 | FR-063 |
-  | `flow.max_activation_entries` | 10,000 | 160,000 | FR-063 |
-  | `flow.excerpt_max_chars` | 200 | 3,200 | FR-064 |
-  | `flow.settled_retention_days` | 14 | 224 | FR-061, R17 |
+  | Name | Default | Ceiling | Project may raise | Source |
+  | --- | --- | --- | --- | --- |
+  | `flow.max_file_bytes` | 1,048,576 (1 MiB) | 16,777,216 (16 MiB) | no | FR-063 |
+  | `flow.max_depth` | 64 | 256 | no | FR-063 |
+  | `flow.max_issues` | 100 | 1,600 | yes | FR-063 |
+  | `flow.max_activation_entries` | 10,000 | 160,000 | no | FR-063 |
+  | `flow.excerpt_max_chars` | 200 | 3,200 | yes | FR-064 |
+  | `flow.settled_retention_days` | 14 | 224 | yes | FR-061, R17 |
 
 - **Before the registry**: a task that builds a limit before spec 009's registry (bead `bhn-5gsb`) keeps its
   default as a constant marked `# STUB(bhn-5gsb)`, and spec 009's swap (bead `bhn-ektj`) moves it. Bead
