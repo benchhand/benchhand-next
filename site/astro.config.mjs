@@ -162,6 +162,7 @@ export default defineConfig({
                 { label: "Versioning", link: "/reference/contracts/versioning/" },
                 { label: "Record migration", link: "/reference/contracts/record-migration/" },
                 { label: "Provider protocol", link: "/reference/contracts/provider-protocol/" },
+                { label: "Declare a tool", link: "/reference/contracts/tool-descriptor/" },
                 { label: "Record documents", collapsed: true, items: [{ autogenerate: { directory: "reference/contracts/record" } }] },
                 {
                   label: "Provider, jobs and findings",
