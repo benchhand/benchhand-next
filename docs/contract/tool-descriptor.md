@@ -224,7 +224,7 @@ The registry holds one entry per tool, sorted by name. The entry for `part.summa
 
 No component reads the bundles yet. The server that hands them to a host is planned.
 
-The generator's tests run the same steps on a scratch contract with two tools: [`tests/test_contracts_gen_tools.py`](../../tests/test_contracts_gen_tools.py) for the registry and `tests/test_contracts_gen_bundles.py` for the bundles.
+The generator's tests run the same steps on a scratch contract with two tools: [`tests/test_contracts_gen_tools.py`](../../tests/test_contracts_gen_tools.py) for the registry and [`tests/test_contracts_gen_bundles.py`](../../tests/test_contracts_gen_bundles.py) for the bundles.
 
 ## What fails generation
 
