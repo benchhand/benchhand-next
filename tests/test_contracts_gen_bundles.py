@@ -71,6 +71,8 @@ del WIDGET_GET["idempotency_key"]
 
 # widget.set's input is the contract's root and reaches a local $def, a recursive $def and another contract;
 # its payload reaches a $def of a third contract. widget.get's input is a $def, and its payload is NoPayload.
+# part resolves only against the widget's $id: the part contract's file lies in another directory.
+# framed has keywords beside its $ref, and odd reaches a $def whose name needs escaping and percent-encoding.
 WIDGET_SCHEMA: dict[str, Any] = {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "$id": TOOL_ID,
@@ -84,8 +86,16 @@ WIDGET_SCHEMA: dict[str, Any] = {
         "shape": {"$ref": "#/$defs/Shape"},
         "tree": {"$ref": "#/$defs/Node"},
         "finding": {"$ref": "../common/finding.schema.json"},
+        "part": {"$ref": "../generator-bundle-part/part.schema.json"},
+        "framed": {
+            "$ref": "#/$defs/Shape",
+            "properties": {"width": {"type": "integer"}},
+            "unevaluatedProperties": False,
+        },
+        "odd": {"$ref": "#/$defs/odd%20name~150%25"},
     },
     "$defs": {
+        "odd name/50%": {"type": "string", "maxLength": 3},
         "Shape": {
             "type": "object",
             "required": ["kind"],
@@ -123,6 +133,27 @@ def _published() -> list[Contract]:
     return load_contracts(REPO_ROOT / SCHEMAS_OUT)
 
 
+# Its file lies beside the widget's, but its $id is in a directory of its own.
+PART_REL = f"{TOOL_DIR}/part.schema.json"
+PART_SCHEMA: dict[str, Any] = {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": f"{BASE}/generator-bundle-part/part.schema.json",
+    "x-version": "0.1.0",
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["code"],
+    "properties": {"code": {"type": "string", "pattern": "^[A-Z]+$"}},
+}
+
+
+def _contracts(widget: dict[str, Any] = WIDGET_SCHEMA) -> list[Contract]:
+    return [
+        *_published(),
+        Contract(TOOL_REL, copy.deepcopy(widget)),
+        Contract(PART_REL, copy.deepcopy(PART_SCHEMA)),
+    ]
+
+
 def _example(rel_path: str, index: int = 0) -> Any:
     schema = json.loads((REPO_ROOT / SCHEMAS_OUT / rel_path).read_text())
     return copy.deepcopy(schema["examples"][index])
@@ -137,14 +168,13 @@ def _envelope(status: str) -> dict[str, Any]:
 @pytest.fixture
 def bundles(tmp_path: Path) -> dict[str, Any]:
     """Every file the registry target writes for ``TOOLS``, by name."""
-    contracts = [*_published(), Contract(TOOL_REL, copy.deepcopy(WIDGET_SCHEMA))]
+    contracts = _contracts()
     write_tool_registry(TOOLS, contracts, REPO_ROOT / MODELS_OUT, tmp_path)
     return {path.name: json.loads(path.read_text()) for path in tmp_path.iterdir()}
 
 
 def _unbundled(schema_id: str) -> Validator:
-    contracts = [*_published(), Contract(TOOL_REL, copy.deepcopy(WIDGET_SCHEMA))]
-    return ContractValidator({"$ref": schema_id}, registry=contract_registry(contracts))
+    return ContractValidator({"$ref": schema_id}, registry=contract_registry(_contracts()))
 
 
 def _bundled(bundle: dict[str, Any]) -> Validator:
@@ -185,9 +215,14 @@ def test_the_registry_target_writes_two_self_contained_bundles_per_tool(bundles:
             ContractValidator.check_schema(bundle)
     assert set(bundles["widget.set.input.schema.json"]["$defs"]) == {
         "common.finding",
+        "generator-bundle-test.part",
         "generator-bundle-test.widget.Node",
         "generator-bundle-test.widget.Shape",
+        "generator-bundle-test.widget.odd name/50%",
     }
+    # The JSON pointer token is escaped (~1 for /), then percent-encoded (RFC 3986).
+    odd = bundles["widget.set.input.schema.json"]["properties"]["odd"]
+    assert odd == {"$ref": "#/$defs/generator-bundle-test.widget.odd%20name~150%25"}
     # The input of widget.get is a $def; the bundle is that definition, not the contract's root.
     assert bundles["widget.get.input.schema.json"]["required"] == ["part"]
 
@@ -203,6 +238,9 @@ def _set_arguments() -> dict[str, Any]:
         "shape": {"kind": "round"},
         "tree": {"children": [{"children": [{}]}]},
         "finding": _example("common/finding.schema.json"),
+        "part": {"code": "AB"},
+        "framed": {"kind": "round"},
+        "odd": "abc",
     }
 
 
@@ -212,6 +250,13 @@ def _broken_finding() -> dict[str, Any]:
     return arguments
 
 
+VALID_SET_ARGUMENTS = {
+    "every property": _set_arguments,
+    "a framed shape with a width beside its $ref": lambda: {
+        **_set_arguments(),
+        "framed": {"kind": "flat", "width": 2},
+    },
+}
 INVALID_SET_ARGUMENTS = {
     "missing key": lambda: {key: value for key, value in _set_arguments().items() if key != "key"},
     "size below its minimum": lambda: {**_set_arguments(), "size": 0},
@@ -219,14 +264,29 @@ INVALID_SET_ARGUMENTS = {
     "a shape outside its enum": lambda: {**_set_arguments(), "shape": {"kind": "square"}},
     "a recursive node with a stray key": lambda: {**_set_arguments(), "tree": {"children": [{"leaf": 1}]}},
     "a finding of another contract without its severity": _broken_finding,
+    "a part, by a ref relative to the widget's $id, off its pattern": lambda: {
+        **_set_arguments(),
+        "part": {"code": "ab"},
+    },
+    "a framed shape with a property neither it nor its $ref evaluates": lambda: {
+        **_set_arguments(),
+        "framed": {"kind": "flat", "depth": 1},
+    },
+    "a framed shape with a width of the wrong type": lambda: {
+        **_set_arguments(),
+        "framed": {"kind": "flat", "width": "wide"},
+    },
+    "a framed shape without the kind its $ref requires": lambda: {**_set_arguments(), "framed": {"width": 2}},
+    "an odd value over its percent-encoded $def's maxLength": lambda: {**_set_arguments(), "odd": "abcd"},
 }
 
 
 def test_the_input_bundle_gives_the_input_contracts_verdict(bundles: dict[str, Any]) -> None:
     published = _unbundled(TOOL_ID)
     bundled = _bundled(bundles["widget.set.input.schema.json"])
-    assert published.is_valid(_set_arguments())
-    assert bundled.is_valid(_set_arguments())
+    for reason, make in VALID_SET_ARGUMENTS.items():
+        assert published.is_valid(make()), reason
+        assert bundled.is_valid(make()), reason
     for reason, make in INVALID_SET_ARGUMENTS.items():
         assert not published.is_valid(make()), reason
         assert not bundled.is_valid(make()), reason
@@ -317,20 +377,50 @@ def test_every_bundle_resolves_beside_the_published_contracts_without_an_id_clas
         assert validator.is_valid(instance), name
 
 
-def _write(schema: dict[str, Any], out_dir: Path) -> None:
-    contracts = [*_published(), Contract(TOOL_REL, schema)]
+def _write(schema: dict[str, Any], out_dir: Path, part: dict[str, Any] = PART_SCHEMA) -> None:
+    contracts = [*_published(), Contract(TOOL_REL, schema), Contract(PART_REL, copy.deepcopy(part))]
     write_tool_registry(TOOLS[:1], contracts, REPO_ROOT / MODELS_OUT, out_dir)
 
 
-def test_a_nested_id_fails_the_bundle(tmp_path: Path) -> None:
-    # A $id inside an inlined definition would make the local $refs below it point elsewhere.
+def test_a_def_with_its_own_id_fails_the_bundle(tmp_path: Path) -> None:
+    # Its relative $ref resolves against its own $id, not the contract's; the bundler refuses rather than guess.
     schema = copy.deepcopy(WIDGET_SCHEMA)
-    schema["$defs"]["Shape"]["$id"] = "https://example.invalid/shape.schema.json"
-    with pytest.raises(
-        ToolRegistryError, match=r"widget\.set\.input\.schema\.json: .*refers outside itself at "
-    ):
+    schema["$defs"]["Shape"] = {
+        "$id": f"{BASE}/generator-bundle-part/shape.schema.json",
+        "$ref": "part.schema.json",
+    }
+    match = r"generator-bundle-test/widget\.schema\.json#/\$defs/Shape: a \$id below the contract's root"
+    with pytest.raises(ToolRegistryError, match=match):
         _write(schema, tmp_path)
     assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize(
+    ("kind", "reason"),
+    [
+        ({"$dynamicRef": "#meta"}, r"\$dynamicRef is not supported"),
+        ({"$dynamicAnchor": "meta"}, r"\$dynamicAnchor is not supported"),
+        ({"$recursiveRef": "#"}, r"\$recursiveRef is not supported"),
+        ({"$anchor": "kind"}, r"\$anchor is not supported"),
+        ({"$ref": "#kind"}, r"the \$ref fragment 'kind' is not a JSON pointer"),
+    ],
+)
+def test_a_keyword_outside_the_bundlers_subset_fails_the_bundle(
+    tmp_path: Path, kind: dict[str, Any], reason: str
+) -> None:
+    schema = copy.deepcopy(WIDGET_SCHEMA)
+    schema["$defs"]["Shape"]["properties"]["kind"] = kind
+    match = rf"generator-bundle-test/widget\.schema\.json#/\$defs/Shape/properties/kind: {reason}"
+    with pytest.raises(ToolRegistryError, match=match):
+        _write(schema, tmp_path)
+    assert not list(tmp_path.iterdir())
+
+
+def test_a_keyword_outside_the_subset_in_an_inlined_contract_names_that_contract(tmp_path: Path) -> None:
+    part = {**PART_SCHEMA, "properties": {"code": {"$anchor": "code", "type": "string"}}}
+    match = r"generator-bundle-test/part\.schema\.json#/properties/code: \$anchor is not supported"
+    with pytest.raises(ToolRegistryError, match=match):
+        _write(copy.deepcopy(WIDGET_SCHEMA), tmp_path, part)
 
 
 def test_a_ref_to_no_published_contract_fails_the_bundle(tmp_path: Path) -> None:

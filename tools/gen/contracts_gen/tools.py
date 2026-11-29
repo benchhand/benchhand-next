@@ -24,7 +24,6 @@ import copy
 import importlib
 import importlib.util
 import json
-import posixpath
 import sys
 import uuid
 from collections.abc import Iterator, Sequence
@@ -32,7 +31,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from types import ModuleType
 from typing import Any
-from urllib.parse import unquote
+from urllib.parse import quote, unquote, urljoin
 
 from benchhand_contracts.validation import ContractValidator
 from benchhand_core.middleware.descriptors import (
@@ -53,6 +52,9 @@ REGISTRY_CONTRACT = "tool/registry.schema.json"
 DESCRIPTOR_CONTRACT = "tool/descriptor.schema.json"
 DESCRIPTOR_MODULE = "tool.descriptor_schema"
 ENVELOPE_CONTRACT = "envelope/envelope.schema.json"
+UNSUPPORTED_KEYWORDS = ("$anchor", "$dynamicAnchor", "$dynamicRef", "$recursiveAnchor", "$recursiveRef")
+FRAGMENT_SAFE = "/!$&'()*+,;=:@?"
+"""The characters RFC 3986 allows in a fragment besides the unreserved ones; any other is percent-encoded."""
 TOOLS_BASE_URI = f"{BASE_URI}tools/"
 """The ``$id`` of a bundled schema is its file name below this base, so it never collides with a contract's."""
 FLAGS_FILE = REPO_ROOT / "packages" / "benchhand" / "src" / "benchhand" / "flags.yaml"
@@ -180,12 +182,14 @@ def _reference(rel_path: str, ref: str, by_path: dict[str, Contract]) -> dict[st
 
 
 def _resolve(rel_path: str, ref: str, by_path: dict[str, Contract]) -> tuple[str, str]:
-    """The contract (its path below schemas/) and the fragment that ``ref``, relative to ``rel_path``, names."""
+    """The contract (its path below schemas/) and the fragment that ``ref`` names, resolved against the ``$id``
+    of the contract at ``rel_path``, as a validator resolves it."""
     file, _, fragment = ref.partition("#")
-    target = posixpath.normpath(posixpath.join(posixpath.dirname(rel_path), file)) if file else rel_path
-    if target not in by_path:
+    target_id = urljoin(by_path[rel_path].schema_id, file)
+    targets = [path for path, contract in by_path.items() if contract.schema_id == target_id]
+    if not targets:
         raise ToolRegistryError(f"{rel_path}: $ref {ref!r} names no published contract")
-    return target, fragment
+    return targets[0], fragment
 
 
 def _check_contract(instance: Any, contract: Contract, schemas: Registry, what: str) -> None:
@@ -258,12 +262,15 @@ class _Bundler:
     is, so a ``$ref`` to it becomes ``#``. Any other target becomes the ``$defs`` entry ``<area>.<contract>`` for
     a whole contract, ``<area>.<contract>.<Name>`` for its ``$defs/<Name>``, and the contract followed by the
     pointer's segments, joined with dots, for any other schema in it.
+
+    It supports a narrow subset of JSON Schema: each contract it reaches must pass ``_unsupported`` first.
     """
 
     def __init__(self, by_path: dict[str, Contract], root: tuple[str, str]) -> None:
         self._by_path = by_path
         self._root = root
         self._keys: dict[tuple[str, str], str] = {}
+        self._checked: set[str] = set()
         self.defs: dict[str, Any] = {}
 
     def root_body(self) -> dict[str, Any]:
@@ -281,10 +288,18 @@ class _Bundler:
                 raise ToolRegistryError(f"{target_path}#{target[1]}: its $defs name {key} is already taken")
             self._keys[target] = key  # before the body, so a recursive $ref finds it
             self.defs[key] = self._body(target)
-        return "#/$defs/" + _escape(self._keys[target])
+        return "#" + quote(f"/$defs/{_escape(self._keys[target])}", safe=FRAGMENT_SAFE)
 
     def _body(self, target: tuple[str, str]) -> dict[str, Any]:
         rel_path, pointer = target
+        if rel_path not in self._checked:
+            unsupported = _unsupported(self._by_path[rel_path].schema, "")
+            if unsupported:
+                raise ToolRegistryError(
+                    "the bundler can't inline this:\n"
+                    + "\n".join(f"  {rel_path}#{where}: {why}" for where, why in unsupported)
+                )
+            self._checked.add(rel_path)
         node = _at_pointer(self._by_path[rel_path].schema, pointer, rel_path)
         if not pointer:  # a whole contract: its $defs are inlined one by one, as $refs reach them
             node = {key: value for key, value in node.items() if key not in ("$id", "$schema", "$defs")}
@@ -310,6 +325,38 @@ class _Bundler:
 
 def _escape(segment: str) -> str:
     return segment.replace("~", "~0").replace("/", "~1")
+
+
+def _unsupported_here(node: dict[str, Any], pointer: str) -> list[tuple[str, str]]:
+    found = [(pointer or "/", f"{key} is not supported") for key in UNSUPPORTED_KEYWORDS if key in node]
+    if pointer and "$id" in node:
+        found.append((pointer, "a $id below the contract's root is not supported"))
+    fragment = str(node.get("$ref", "")).partition("#")[2]
+    if fragment and not fragment.startswith("/"):
+        found.append((pointer or "/", f"the $ref fragment {fragment!r} is not a JSON pointer"))
+    return found
+
+
+def _unsupported(node: Any, pointer: str) -> list[tuple[str, str]]:
+    """``(pointer, reason)`` for each place in a contract outside the subset the bundler inlines: a ``$id`` other
+    than the contract's own, an anchor or a dynamic or recursive reference, or a ``$ref`` whose fragment is not
+    a JSON pointer."""
+    if isinstance(node, list):
+        return [
+            found for index, item in enumerate(node) for found in _unsupported(item, f"{pointer}/{index}")
+        ]
+    if not isinstance(node, dict):
+        return []
+    found = _unsupported_here(node, pointer)
+    for key, value in node.items():
+        if key in DATA_KEYWORDS or key.startswith("x-"):
+            continue
+        if key in SCHEMA_MAPS and isinstance(value, dict):
+            for name, item in value.items():
+                found += _unsupported(item, f"{pointer}/{_escape(key)}/{_escape(name)}")
+        else:
+            found += _unsupported(value, f"{pointer}/{_escape(key)}")
+    return found
 
 
 def _segments(pointer: str) -> list[str]:
