@@ -11,6 +11,7 @@ Decision: [ADR-0017](../adr/0017-contracts.md). The TypeSpec files under `contra
 | pydantic v2 models, one module per schema | `packages/benchhand-contracts/src/benchhand_contracts/models/` | datamodel-code-generator, pinned in `pyproject.toml` |
 | Published schemas, also read by the runtime validator | `benchhand_contracts/schemas/<path>.schema.json` | `@typespec/json-schema` with sealed objects, then `tools/gen/contracts_gen/normalise.py` |
 | Conformance fixtures | `benchhand_contracts/examples/<path>.examples.json` | `tools/gen/contracts_gen/examples.py` |
+| Tool registry: each tool's `x-tool` descriptor and `x-tool-payload` contract, lifted out of its input schema | `benchhand_contracts/tools/registry.json` | `tools/gen/contracts_gen/tools.py` |
 | TypeScript types | `ui/shared/contracts/<path>.ts` | json-schema-to-typescript, pinned in `ui/shared/package.json` |
 | Ajv standalone validators | `ui/shared/contracts/<path>.validate.js` and `.validate.d.ts` | Ajv, pinned in `ui/shared/package.json` |
 | Reference pages | `docs/contract/generated/` | `tools/gen/contracts_gen/docs.py` |

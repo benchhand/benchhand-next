@@ -12,11 +12,13 @@ from __future__ import annotations
 import filecmp
 import shutil
 import tempfile
+from collections.abc import Sequence
 from pathlib import Path
 
 from .docs import write_docs
 from .emit import write_published_schemas
 from .examples import write_examples
+from .normalise import LiftedTool
 from .python_models import write_python
 from .sources import (
     CONTRACTS_DIR,
@@ -26,9 +28,11 @@ from .sources import (
     OUTPUT_DIRS,
     REPO_ROOT,
     SCHEMAS_OUT,
+    TOOLS_OUT,
     TYPESCRIPT_OUT,
     load_contracts,
 )
+from .tools import write_tool_registry
 from .typescript import write_typescript
 
 
@@ -50,14 +54,17 @@ def generate(out_root: Path, contracts_dir: Path = REPO_ROOT / CONTRACTS_DIR) ->
 
 def _generate_into(out_root: Path, contracts_dir: Path) -> None:
     schemas_dir = out_root / SCHEMAS_OUT
-    write_published_schemas(contracts_dir, schemas_dir)
-    generate_from_schemas(schemas_dir, out_root)
+    tools = write_published_schemas(contracts_dir, schemas_dir)
+    generate_from_schemas(schemas_dir, out_root, tools)
 
 
-def generate_from_schemas(schemas_dir: Path, out_root: Path) -> None:
-    """Write the models, fixtures, TypeScript and docs of the published schemas in ``schemas_dir``."""
+def generate_from_schemas(schemas_dir: Path, out_root: Path, tools: Sequence[LiftedTool] = ()) -> None:
+    """Write the models, the tool registry of ``tools``, and the fixtures, TypeScript and docs of the published
+    schemas in ``schemas_dir``. The registry follows the models, since the descriptor checks read the models
+    generated in the same run."""
     contracts = load_contracts(schemas_dir)
     write_python(contracts, schemas_dir, out_root / MODELS_OUT)
+    write_tool_registry(tools, contracts, out_root / MODELS_OUT, out_root / TOOLS_OUT)
     write_examples(contracts, out_root / EXAMPLES_OUT)
     write_typescript(contracts, schemas_dir, out_root / TYPESCRIPT_OUT)
     write_docs(contracts, out_root / DOCS_OUT)

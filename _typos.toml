@@ -9,6 +9,7 @@ extend-exclude = [
   "packages/benchhand-contracts/src/benchhand_contracts/schemas/",
   "packages/benchhand-contracts/src/benchhand_contracts/models/",
   "packages/benchhand-contracts/src/benchhand_contracts/examples/",
+  "packages/benchhand-contracts/src/benchhand_contracts/tools/",
   "ui/shared/contracts/",
   "docs/contract/generated/",
   "docs/**/*.svg",

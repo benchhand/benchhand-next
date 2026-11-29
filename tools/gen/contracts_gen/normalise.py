@@ -32,6 +32,9 @@ emitter happened to write a schema. ``@extension("x-keyword-order", #[...])`` li
 each other's places in another order: on a contract's namespace for each of its schemas, on a declaration
 or a property for that schema alone. ``x-required-order`` puts a ``required`` list, which the emitter writes
 in property order, in the order the validator should report missing properties in.
+
+``lift_tools`` then takes each tool's ``x-tool`` descriptor and ``x-tool-payload`` reference off its input
+model (spec 011, research R2), so that no published schema carries them and the tool registry holds them.
 """
 
 from __future__ import annotations
@@ -55,6 +58,8 @@ SCHEMA_MAPS = frozenset(("properties", "patternProperties", "$defs", "dependentS
 JSON_TYPES = {"string": str, "boolean": bool, "null": type(None)}
 KEYWORD_ORDER_KEY = "x-keyword-order"
 REQUIRED_ORDER_KEY = "x-required-order"
+TOOL_KEY = "x-tool"
+TOOL_PAYLOAD_KEY = "x-tool-payload"
 _EXTENSIONS = "x-*"
 KEYWORD_ORDER = (
     *("$schema", "$id", "title", "description", "$comment", _EXTENSIONS, "type"),
@@ -139,6 +144,63 @@ def normalise(bundle: dict[str, Any], source: Source) -> dict[str, dict[str, Any
     for rel, schema in published.items():
         _check_refs(schema, rel, published)
     return published
+
+
+@dataclass(frozen=True)
+class LiftedTool:
+    """A tool's descriptor and payload reference, as ``lift_tools`` took them off its input model."""
+
+    rel_path: str
+    """The contract that holds the input model, e.g. ``policy/get.schema.json``."""
+    name: str | None
+    """The input model's ``$defs`` name, or ``None`` when it is the contract's root."""
+    descriptor: Any
+    """The ``x-tool`` value: the descriptor const, as plain JSON."""
+    payload_ref: str | None
+    """The ``$ref`` of ``x-tool-payload``, relative to ``rel_path``, or ``None`` when the tool names none."""
+
+
+def lift_tools(published: dict[str, dict[str, Any]]) -> list[LiftedTool]:
+    """Remove ``x-tool`` and ``x-tool-payload`` from each contract root and ``$defs`` entry of ``published``,
+    in place; the tools they declared. Either key anywhere else is refused, as is a payload without a
+    descriptor or one that isn't a ``$ref``."""
+    tools: list[LiftedTool] = []
+    for rel, schema in published.items():
+        defs = schema.get("$defs", {})
+        for name, node in [(None, schema), *defs.items()]:
+            tool = _lift_tool(rel, name, node)
+            if tool is not None:
+                tools.append(tool)
+        for pointer in _tool_keys(schema, ""):
+            raise NormaliseError(
+                f"{rel}#{pointer}: {TOOL_KEY} and {TOOL_PAYLOAD_KEY} belong on a model that is a contract's "
+                "root or one of its $defs"
+            )
+    return tools
+
+
+def _lift_tool(rel: str, name: str | None, node: dict[str, Any]) -> LiftedTool | None:
+    where = rel if name is None else f"{rel}#/$defs/{name}"
+    has_payload = TOOL_PAYLOAD_KEY in node
+    payload = node.pop(TOOL_PAYLOAD_KEY, None)
+    if TOOL_KEY not in node:
+        if has_payload:
+            raise NormaliseError(f"{where}: {TOOL_PAYLOAD_KEY} without {TOOL_KEY}")
+        return None
+    descriptor = node.pop(TOOL_KEY)
+    if has_payload and (not isinstance(payload, dict) or not isinstance(payload.get("$ref"), str)):
+        raise NormaliseError(f"{where}: {TOOL_PAYLOAD_KEY} must name a model, not {payload!r}")
+    return LiftedTool(rel, name, descriptor, payload["$ref"] if has_payload else None)
+
+
+def _tool_keys(node: Any, pointer: str) -> list[str]:
+    """The pointer of each schema below ``node`` that still has ``x-tool`` or ``x-tool-payload``."""
+    if isinstance(node, list):
+        return [found for index, item in enumerate(node) for found in _tool_keys(item, f"{pointer}/{index}")]
+    if not isinstance(node, dict):
+        return []
+    found = [pointer] if TOOL_KEY in node or TOOL_PAYLOAD_KEY in node else []
+    return found + [hit for suffix, value in _subschemas(node) for hit in _tool_keys(value, pointer + suffix)]
 
 
 def _map_subschemas(node: dict[str, Any], change: Any, skip_extensions: bool = False) -> dict[str, Any]:

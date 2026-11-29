@@ -13,7 +13,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from .normalise import Source, normalise
+from .normalise import LiftedTool, Source, lift_tools, normalise
 
 TSP = Path("node_modules") / ".bin" / "tsp"
 DECLARATIONS = Path("scripts") / "declarations.mjs"
@@ -49,11 +49,15 @@ def read_source(contracts_dir: Path) -> Source:
     return Source.from_json(json.loads(result.stdout))
 
 
-def write_published_schemas(contracts_dir: Path, out_dir: Path) -> None:
-    """Write each contract's published schema, ``<dir>/<contract>.schema.json``, into ``out_dir``."""
+def write_published_schemas(contracts_dir: Path, out_dir: Path) -> list[LiftedTool]:
+    """Write each contract's published schema, ``<dir>/<contract>.schema.json``, into ``out_dir``; the tools
+    lifted out of them, for the tool registry."""
     with tempfile.TemporaryDirectory(prefix="contracts-tsp-") as scratch:
         bundle = compile_bundle(contracts_dir, Path(scratch))
-    for rel_path, schema in normalise(bundle, read_source(contracts_dir)).items():
+    published = normalise(bundle, read_source(contracts_dir))
+    tools = lift_tools(published)
+    for rel_path, schema in published.items():
         target = out_dir / rel_path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(json.dumps(schema, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return tools

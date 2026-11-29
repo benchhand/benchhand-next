@@ -7,9 +7,15 @@ finding that names the tool, and a valid read, write and admin descriptor pass."
 
 from __future__ import annotations
 
+import dataclasses
+import importlib.util
+import sys
+import uuid
 from pathlib import Path
 from typing import TypedDict, Unpack
 
+import pytest
+from benchhand_contracts.models.tool import descriptor_schema
 from benchhand_contracts.models.tool.descriptor_schema import (
     Access,
     BenchhandToolDescriptorProvisional,
@@ -150,3 +156,46 @@ def test_defined_flags_reads_the_keys_of_flags_yaml() -> None:
     flags = defined_flags(REPO_ROOT / "packages/benchhand/src/benchhand/flags.yaml")
     assert "record-migration" in flags
     assert check_descriptors([declared(flag="record-migration")], flags) == []
+
+
+def _separate_copy(tool: DeclaredTool, monkeypatch: pytest.MonkeyPatch) -> DeclaredTool:
+    """``tool`` with its descriptor rebuilt from a second, separately imported copy of the generated module, as
+    the generator builds it from the models of its own run: every enum class differs from the committed one."""
+    path = Path(descriptor_schema.__file__)
+    name = f"descriptor_schema_copy_{uuid.uuid4().hex}"
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, name, module)  # pydantic resolves the annotations in the module
+    spec.loader.exec_module(module)
+    descriptor = module.BenchhandToolDescriptorProvisional.model_validate(
+        tool.descriptor.model_dump(mode="json")
+    )
+    assert type(descriptor.access) is not Access
+    return dataclasses.replace(tool, descriptor=descriptor)
+
+
+@pytest.mark.parametrize(
+    ("tools", "expected"),
+    [
+        ([declared("flow.guide", destructive=True)], [("tool.read_destructive", "flow.guide")]),
+        ([declared("flow.guide", read_only=False)], [("tool.read_not_read_only", "flow.guide")]),
+        ([declared("flow.guide", idempotent=False)], [("tool.read_not_idempotent", "flow.guide")]),
+        (
+            [declared("flow.guide", stage_gate_class=StageGateClass.release)],
+            [("tool.read_class_not_none", "flow.guide")],
+        ),
+        (
+            [declared("record.write", Access.write, read_only=True)],
+            [("tool.write_read_only", "record.write")],
+        ),
+        (
+            [declared("policy.get"), declared("policy.get", Access.admin)],
+            [("tool.admin_name_is_mcp", "policy.get")],
+        ),
+    ],
+)
+def test_a_descriptor_from_another_copy_of_the_models_is_checked_by_value(
+    tools: list[DeclaredTool], expected: list[tuple[str, str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert refusals(*[_separate_copy(tool, monkeypatch) for tool in tools]) == expected
