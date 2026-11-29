@@ -220,7 +220,7 @@
         "phase": "2",
         "execution_agent_type": "worker"
       },
-      "notes": "analyze: needs-analyze resolved as FR-047; no migrate subject (owner 003-Q4)."
+      "notes": "analyze: needs-analyze resolved as FR-047; no migrate subject (owner 003-Q4).\n\nADR-0024 (owner, 2026-11-29): the lease timing is the registry entries `storage.lease_heartbeat_s` (5, range 1 to 10) and `storage.lease_stale_s` (30, range 30 to 480), per research R18; the ranges keep the expiry at least 3 heartbeats. Read the values from spec 009's registry (bhn-5gsb). If this task lands first, keep the defaults as constants marked `# STUB(bhn-5gsb)`; spec 009's swap (bhn-ektj) moves them."
     },
     {
       "key": "T014",
@@ -380,7 +380,7 @@
         "phase": "2",
         "execution_agent_type": "worker"
       },
-      "notes": "analyze: needs-analyze resolved as FR-064; split into this primitive and per-consumer adoption (task-review T6); its docs check moved to bhn-exmc."
+      "notes": "analyze: needs-analyze resolved as FR-064; split into this primitive and per-consumer adoption (task-review T6); its docs check moved to bhn-exmc.\n\nADR-0024 (owner, 2026-11-29): the parse and walk budgets are registry entries `storage.max_manifest_bytes` (16 MiB, ceiling 256 MiB), `storage.max_manifest_entries` (100,000, ceiling 1,600,000), `storage.max_walk_depth` (64, ceiling 256), `storage.max_walk_entries` (200,000, ceiling 3,200,000) and `storage.max_path_bytes` (4,096, ceiling 4,096), per research R18. `storage.bounds` reads them from the registry. Read the values from spec 009's registry (bhn-5gsb). If this task lands first, keep the defaults as constants marked `# STUB(bhn-5gsb)`; spec 009's swap (bhn-ektj) moves them."
     },
     {
       "key": "T022",
@@ -418,7 +418,7 @@
         "phase": "2",
         "execution_agent_type": "worker"
       },
-      "notes": "analyze: needs-analyze resolved as FR-023 (task-review T12)."
+      "notes": "analyze: needs-analyze resolved as FR-023 (task-review T12).\n\nADR-0024 (owner, 2026-11-29): the git metadata read bound is the registry entry `storage.max_git_file_bytes` (64 KiB, ceiling 1 MiB), per research R18. Read the values from spec 009's registry (bhn-5gsb). If this task lands first, keep the defaults as constants marked `# STUB(bhn-5gsb)`; spec 009's swap (bhn-ektj) moves them."
     },
     {
       "key": "T024",

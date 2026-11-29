@@ -760,7 +760,7 @@ seal the same label, merge them, and validate.
   breach MUST give a named finding without reading further. A full disk or a cancellation during a publish, a
   `put`, or a seal before its commit point MUST leave the target unpublished, MUST NOT remove a live or cited
   artifact, and MUST give a named refusal. After a seal's commit point, FR-060 applies. The seal's result MUST
-  report the bytes that staging still holds. (Source: plan-review S4; analyze check S4; CWE-400, CWE-703.)
+  report the bytes that staging still holds. (Source: plan-review S4; analyze check S4; CWE-400, CWE-703.) Each limit is a named entry of spec 009's limit registry (009 FR-071, ADR-0024), with its default unchanged and a hard ceiling; research R18 lists them.
 - **FR-065**: The state subfolder, its `project` file and the database MUST be private to the user: folders
   mode 0700 and files 0600, and so MUST `.benchhand/logs/` when this spec creates it. A storage finding MUST
   name a host path relative to the project, or with `~` for the home folder through spec 008's `host_path`. It
