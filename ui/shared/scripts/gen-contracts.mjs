@@ -185,8 +185,9 @@ async function writeOutputs(ajv, relPath, schema) {
   await writeFile(`${base}.validate.d.ts`, header(source) + "\n" + validatorDeclarations(exports));
 }
 
+// A fresh Ajv per file: one shared instance numbers its generated functions across every file it compiles,
+// so a new schema would renumber, and change, every validator written after it.
 const schemas = await loadSchemas();
-const ajv = newAjv(schemas);
 for (const [relPath, schema] of schemas) {
-  await writeOutputs(ajv, relPath, schema);
+  await writeOutputs(newAjv(schemas), relPath, schema);
 }
