@@ -34,4 +34,4 @@ Every benchhand MCP tool returns one envelope as its `structuredContent`. Each p
 
 ## Long calls
 
-A call that would run past a host's tool timeout returns `pending` with a job handle, and the agent follows it with `jobs.status` and `jobs.result`. The envelope schema sets no threshold. The design documents give two numbers: plan section 11 says about 50 s, and ADR-0018 says about 30 s. Phase 3 settles the number with the MCP tools.
+A call that the tool estimates at over 30 s of wall time returns `pending` with a job handle, and the agent follows it with `jobs.status` and `jobs.result`. The envelope schema sets no threshold. The threshold is 30 s, measured from the start of the tool's body, and the tool's body estimates its work before it starts it (spec 011, FR-011; [declare a tool](tool-descriptor.md#sync-or-job-and-the-30-s-rule)).
