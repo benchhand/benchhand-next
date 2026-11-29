@@ -778,9 +778,10 @@ install one whose name matches a core command.
   A tool's own findings follow their producer (spec 011, FR-066). (Source: constitution X; analyze S3;
   CWE-532.)
 - **FR-066**: Each doctor check MUST either inspect passively, by reading a file or looking up a path, or run
-  one named local probe, such as `uv --version`. A probe MUST NOT use the network, MUST NOT import provider code
-  into core, and MUST end within a time limit and an output cap, 5 seconds and 64 KiB unless the check
-  declares smaller ones. A probe that passes either limit MUST give the check `unknown` with the finding
+  one named local probe, such as `uv --version`. A probe MUST NOT use the network and MUST NOT import provider code
+  into core. It MUST end within a time limit, default 5 seconds (registry entry `doctor.probe_timeout_s`;
+  ceiling 80). Its output cap is default 64 KiB (registry entry `doctor.probe_max_output_bytes`; ceiling
+  1 MiB). A check MAY declare smaller ones. A probe that passes either limit MUST give the check `unknown` with the finding
   `doctor.<check id>.probe_timeout` or `doctor.<check id>.probe_output`. (Source: analyze S6; CWE-400;
   CWE-426.)
 - **FR-067**: A setup plan MUST carry a digest of what the user reviewed: the project root it was planned
@@ -795,21 +796,28 @@ install one whose name matches a core command.
 - **FR-068**: Spec 28's managed download MUST stage privately, extract only inside the staging folder, refuse
   a path that escapes it and a link that leaves it, and publish only verified contents in one atomic step into
   a destination that it resolves again at publication, refusing a destination that has become a link. A failed
-  or interrupted download MUST clean up its staging and leave a working install as it was. It MUST hold a
-  transfer deadline of 30 minutes, at most 2 GiB fetched, and at most 8 GiB and 200,000 entries extracted.
-  These numbers are unvalidated estimates, to be measured when spec 28's download lands in Phase 4. Passing
+  or interrupted download MUST clean up its staging and leave a working install as it was. It MUST hold these bounds:
+  - the transfer deadline: default 30 minutes (registry entry `setup.download_timeout_s`; ceiling 8 hours);
+  - the bytes fetched: default 2 GiB (registry entry `setup.download_max_bytes`; ceiling 32 GiB);
+  - the bytes extracted: default 8 GiB (registry entry `setup.extract_max_bytes`; ceiling 128 GiB);
+  - the entries extracted: default 200,000 (registry entry `setup.extract_max_entries`; ceiling 3,200,000).
+
+  The defaults are unvalidated estimates, to be measured when spec 28's download lands in Phase 4. Passing
   one MUST fail only that step, with a finding, while setup runs the other steps it may (FR-035). (Source:
   analyze S4 and S7; analyze check T3, S4 and S7; CWE-22, CWE-59 and CWE-400.)
 - **FR-069**: `rules compile` MUST read and write only under its root, with links resolved, also when it
   writes a bundle. It MUST refuse a link that leaves the root. A project's list is the one exception for
   writes. Spec 002's compile writes its bundle and MAC under the project's `.benchhand/rules/`, confined by
   spec 002's FR-046, and the per-user key in benchhand's user state folder (FR-043). Its walk of the root
-  MUST visit at most 10,000 directory entries, descend at most 32 levels and follow no link to a directory, and
-  it MUST compile at most 256 rule lists in one run. Passing a walk bound or the list count MUST give a named
+  MUST visit at most its entry bound, default 10,000 directory entries (registry entry `rules.max_walk_entries`; ceiling 160,000),
+  descend at most its depth bound, default 32 levels (registry entry `rules.max_walk_depth`; ceiling 256), and follow no link to a
+  directory. It MUST compile at most its list bound, default 256 rule lists (registry entry `rules.max_lists`; ceiling 4,096), in
+  one run. Passing a walk bound or the list count MUST give a named
   finding for the run and write no bundle. Spec 002's compile operation bounds each list: its source size, its
-  compile time of 10 seconds and the tool's output (spec 002, FR-048), and passing one gives spec 002's finding
-  for that list and no bundle for it. The walk bounds and the list count are unvalidated estimates, to be
-  measured by the Phase 3 review run. (Source: analyze S5 and S7; analyze check S7; CWE-22, CWE-59 and
+  compile time, default 10 seconds (registry entry `cel.compile_timeout_seconds`), and the tool's output (spec
+  002, FR-048), and passing one gives spec 002's finding
+  for that list and no bundle for it. The defaults of the walk bounds and the list count are unvalidated
+  estimates, to be measured by the Phase 3 review run. (Source: analyze S5 and S7; analyze check S7; CWE-22, CWE-59 and
   CWE-770.)
 - **FR-070**: Each call that a command makes through the chain MUST leave one audit entry when the audit log
   can be written, and spec 011's `chain.audit.not_written` finding when it can't, with the outcome unchanged.
