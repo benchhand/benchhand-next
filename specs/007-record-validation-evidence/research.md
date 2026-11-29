@@ -269,29 +269,32 @@ the findings, and a copy is a second shape (checklist item 4).
 ## R16. Tunable limits (ADR-0024)
 
 - **Decision** (owner, 2026-11-29, Plannotator Inbox `msg_01M8KDKC7846J17BX5HXGJJ69C`): each limit below is a
-  named entry in spec 009's limit registry (009 FR-071), a field of the `record` and `evidence` tables in `benchhand.toml`. Its
-  default is unchanged. Its ceiling follows ADR-0024's starting rule, 16 times the default and 256 for a
-  nesting depth, unless the table gives another value and its reason. A project may set each one.
+  named entry in spec 009's limit registry (009 FR-071), a field of the `record` and `evidence` tables in
+  `benchhand.toml`. Its default is unchanged. Its ceiling follows ADR-0024's starting rule, 16 times the default
+  and 256 for a nesting depth, unless the table gives another value and its reason. A project's file may lower
+  each one, and may raise only the ones the table marks (009 FR-074).
 
-  | Name | Default | Ceiling | Source |
-  | --- | --- | --- | --- |
-  | `record.max_matrix_bytes` | 4 MiB | 64 MiB | FR-041 |
-  | `record.max_matrix_rows` | 10,000 | 160,000 | FR-041 |
-  | `record.max_document_bytes` | 4 MiB | 64 MiB | FR-041 |
-  | `record.max_document_depth` | 64 | 256 | FR-041 |
-  | `record.max_document_aliases` | 1,000 | 16,000 | FR-041 |
-  | `record.max_part_folders` | 5,000 | 80,000 | FR-041 |
-  | `record.quote_max_chars` | 120 | 1,920 | FR-040 |
-  | `evidence.max_files` | 10,000 | 160,000 | FR-041 |
-  | `evidence.max_hashed_bytes` | 1 GiB | 16 GiB | FR-041 |
-  | `evidence.job_threshold_packets` | 200 | 3,200 | FR-044 |
-  | `evidence.job_threshold_bytes` | 256 MiB | 4 GiB | FR-044 |
-  | `evidence.git_timeout_s` | 10 | 160 | FR-042 |
-  | `evidence.git_max_output_bytes` | 1 MiB | 16 MiB | FR-042 |
+  | Name | Default | Ceiling | Project may raise | Source |
+  | --- | --- | --- | --- | --- |
+  | `record.max_matrix_bytes` | 4 MiB | 64 MiB | no | FR-041 |
+  | `record.max_matrix_rows` | 10,000 | 160,000 | no | FR-041 |
+  | `record.max_document_bytes` | 4 MiB | 64 MiB | no | FR-041 |
+  | `record.max_document_depth` | 64 | 256 | no | FR-041 |
+  | `evidence.yaml_aliases` | 1,000 | 16,000 | no | FR-041 |
+  | `record.max_part_folders` | 5,000 | 80,000 | no | FR-041 |
+  | `record.quote_max_chars` | 120 | 1,920 | yes | FR-040 |
+  | `evidence.max_files` | 10,000 | 160,000 | no | FR-041 |
+  | `evidence.max_hashed_bytes` | 1 GiB | 16 GiB | no | FR-041 |
+  | `evidence.job_threshold_packets` | 200 | 3,200 | no | FR-044 |
+  | `evidence.job_threshold_bytes` | 256 MiB | 4 GiB | no | FR-044 |
+  | `evidence.git_timeout_s` | 10 | 160 | no | FR-042 |
+  | `evidence.git_max_output_bytes` | 1 MiB | 16 MiB | no | FR-042 |
 
-- **Shared entries**: the three `record.max_document_*` entries are the shared reader's, which spec 005 also
-  reads. Spec 005's data model gives 100 aliases where FR-041 gives 1,000, and the owner settles which. The
-  sealed manifest parse and tree walk use spec 003's `storage.*` entries (003 FR-064).
+- **Shared entries**: the shared YAML reader takes each bound from its caller. `record.max_document_bytes`
+  and `record.max_document_depth` are also what spec 005's checks pass. The alias bound is the caller's
+  own: validate and the assessment pass `evidence.yaml_aliases` (1,000, FR-041), and spec 005 passes
+  `record.yaml_aliases` (100), so each approved value stays (lead review ruling, 2026-11-29). The sealed
+  manifest parse and tree walk use spec 003's `storage.*` entries (003 FR-064).
 - **Before the registry**: a task that builds a limit before spec 009's registry (bead `bhn-5gsb`) keeps its
   default as a constant marked `# STUB(bhn-5gsb)`, and spec 009's swap (bead `bhn-ektj`) moves it. Bead
   `bhn-3muc.1` measures the values.

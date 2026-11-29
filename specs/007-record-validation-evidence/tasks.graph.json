@@ -159,7 +159,7 @@
         "external_dependency": "spec 003 (bhn-zmoz) B5/B6 resource bounds (bhn-fn9s): cite its budgets where they apply. Not a wait.",
         "execution_agent_type": "worker"
       },
-      "notes": "ADR-0024 (owner, 2026-11-29): the validate bounds are registry entries `record.max_matrix_bytes`, `record.max_matrix_rows`, `record.max_document_bytes`, `record.max_document_depth`, `record.max_document_aliases` and `record.max_part_folders`, with the defaults and ceilings of research R16. The alias default, 1,000 here and 100 in spec 005, waits on the owner. Read the values from spec 009's registry (bhn-5gsb). If this task lands first, keep the defaults as constants marked `# STUB(bhn-5gsb)`; spec 009's swap (bhn-ektj) moves them."
+      "notes": "ADR-0024 (owner, 2026-11-29): the validate bounds are registry entries `record.max_matrix_bytes`, `record.max_matrix_rows`, `record.max_document_bytes`, `record.max_document_depth`, `record.max_document_aliases` and `record.max_part_folders`, with the defaults and ceilings of research R16. The alias default, 1,000 here and 100 in spec 005, waits on the owner. Read the values from spec 009's registry (bhn-5gsb). If this task lands first, keep the defaults as constants marked `# STUB(bhn-5gsb)`; spec 009's swap (bhn-ektj) moves them.\n\nLead review rulings, 2026-11-29 (supersedes the earlier note where they differ): the alias bound is this spec's own registry entry `evidence.yaml_aliases` (1,000, ceiling 16,000; research R16), which validate and the assessment pass to the shared YAML reader; `record.max_document_aliases` is gone. The reader takes every bound from its caller, and spec 005 passes `record.yaml_aliases` (100). No owner decision is pending."
     },
     {
       "key": "T014",
