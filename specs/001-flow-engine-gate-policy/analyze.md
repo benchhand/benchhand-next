@@ -387,6 +387,6 @@ Recorded from the Plannotator Inbox reply `msg_01M8JM09P9ZTKBQ7B5S5PGW0FB`, 2026
 - Q3 pending VOID shown at once, recorded on the next allowed transition: accepted.
 - Q4 transition out of a hand-edited, unapproved stage refused: accepted.
 - Q5 Phase 3 ships with late-fact gates closed until Phase 4: accepted.
-- Q6 limits, excerpts, conflict reporting and 14-day retention, with the named open-handle limit: Owner: accept for now; make the values tuneable and re-verify them later. Applied through the shared tunable-limits registry (spec 009) and the re-verification bead; the lead's read-back of the registry design is pending in `msg_01M8JM24A8XJTV534E64ERQK26`.
+- Q6 limits, excerpts, conflict reporting and 14-day retention, with the named open-handle limit: Owner: accept for now; make the values tuneable and re-verify them later. Applied through the shared tunable-limits registry (spec 009) and the re-verification bead; the owner confirmed the registry design in `msg_01M8KDKC7846J17BX5HXGJJ69C` (ADR-0024), and research R19 lists each limit with its registry name, default and ceiling.
 - Q7 `GateState` split into its own Phase 2 contract task: chosen.
 - Approval: approved for implementation.
