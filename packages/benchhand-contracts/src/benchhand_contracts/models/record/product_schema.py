@@ -114,6 +114,16 @@ class Manufacturing(ContractModel):
     """
 
 
+class SealedBinaries(StrEnum):
+    """
+    Where the sealed generated binaries are kept; absent means ignored. ignored leaves them out of git, so a clone expects them absent; lfs tracks them in git LFS; git tracks them in plain git. The sealed text and each version's record snapshot are tracked whatever the choice
+    """
+
+    ignored = "ignored"
+    lfs = "lfs"
+    git = "git"
+
+
 class Storage(ContractModel):
     """
     Repository storage choices the user made
@@ -126,6 +136,14 @@ class Storage(ContractModel):
     results_in_git: bool | None = None
     """
     Whether generated results (STEP, GLB, renders, check bundles) are tracked in git; absent means the user has not been asked
+    """
+    sealed_binaries: SealedBinaries | None = None
+    """
+    Where the sealed generated binaries are kept; absent means ignored. ignored leaves them out of git, so a clone expects them absent; lfs tracks them in git LFS; git tracks them in plain git. The sealed text and each version's record snapshot are tracked whatever the choice
+    """
+    main_line: Annotated[str | None, Field(min_length=1)] = None
+    """
+    The git branch that versions are sealed on, written by the storage setup; a seal elsewhere, on a detached HEAD, or in git with no recorded branch is refused
     """
 
 

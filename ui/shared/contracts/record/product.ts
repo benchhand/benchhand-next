@@ -440,6 +440,14 @@ export interface BenchhandProductRecordHwProductYaml {
      * Whether generated results (STEP, GLB, renders, check bundles) are tracked in git; absent means the user has not been asked
      */
     results_in_git?: boolean;
+    /**
+     * Where the sealed generated binaries are kept; absent means ignored. ignored leaves them out of git, so a clone expects them absent; lfs tracks them in git LFS; git tracks them in plain git. The sealed text and each version's record snapshot are tracked whatever the choice
+     */
+    sealed_binaries?: "ignored" | "lfs" | "git";
+    /**
+     * The git branch that versions are sealed on, written by the storage setup; a seal elsewhere, on a detached HEAD, or in git with no recorded branch is refused
+     */
+    main_line?: string;
   };
   drawing?: ProductDrawing;
   use_case: UseCase;
