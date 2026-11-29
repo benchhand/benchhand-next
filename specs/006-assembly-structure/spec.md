@@ -603,12 +603,18 @@ The viewer spec (list item 39) consumes these. Its filter and part-selector UI i
 **Limits and authored text**
 
 - **FR-055**: Validate and the resolver MUST refuse, with `assembly.too_large` naming the limit and the count, a
-  record with more than 5,000 occurrences, 1,000 subassemblies, 2,000 steps or 10,000 `retained_by` ids in
-  total, or with subassemblies nested more than 32 deep. The counts MUST be taken before the inventory, the
+  record over any of these bounds:
+  - occurrences: default 5,000 (registry entry `assembly.max_occurrences`; ceiling 80,000);
+  - subassemblies: default 1,000 (registry entry `assembly.max_subassemblies`; ceiling 16,000);
+  - steps: default 2,000 (registry entry `assembly.max_steps`; ceiling 32,000);
+  - `retained_by` ids in total: default 10,000 (registry entry `assembly.max_retained_by_ids`; ceiling 160,000);
+  - subassembly nesting: default 32 levels (registry entry `assembly.max_depth`; ceiling 256).
+
+  The counts MUST be taken before the inventory, the
   tree paths or the build state are built, and the nesting walk MUST be iterative. After the refusal no
   resolved occurrence, tree path, order report or evidence row is given, so no reader acts on a partial result.
   A build or export MUST run the same check before it dispatches anything to a provider, so a refused record
-  reaches no kernel (Phase 4, the Build kernel, spec 29). (Source: security S2; analyze check S2.) Each limit is a named entry of spec 009's limit registry (009 FR-071, ADR-0024), with its default unchanged and a hard ceiling; research R21 lists them.
+  reaches no kernel (Phase 4, the Build kernel, spec 29). (Source: security S2; analyze check S2.) Each number here is a default, held in spec 009's limit registry with its ceiling, the non-tunable maximum. The user's file and `--limit` may raise a value up to its ceiling, and a project's file may lower it and raise only an entry marked `project_may_raise` (009 FR-071, FR-072, FR-074; ADR-0024). Research R21 lists the entries.
 - **FR-056**: The build guide, the assembly sheets, the viewer and the CAD labels (Phase 4, specs 29, 37 and 39)
   MUST treat `instructions`, titles, labels and finding text as plain text, encoded for each output, and source
   references as data, never as markup or commands. Shared logs and public manifests MUST NOT copy raw
