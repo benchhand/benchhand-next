@@ -1,6 +1,6 @@
 # ADR-0024: Settings and tunable limits
 
-Status: accepted 2026-11-29, owner-decided. Source: the owner's answers in Plannotator Inbox `msg_01M8JM09P9ZTKBQ7B5S5PGW0FB` (001 Q6, 004 Q1, 007 Q1 and Q3, 010 Q6) and `msg_01M8KDKC7846J17BX5HXGJJ69C`, which confirmed this design, and the lead's library research of 2026-11-29. It adds to spec 009's FR-061 to FR-063, which own `benchhand.toml`, and to [ADR-0017](0017-contracts.md). Bead `bhn-3muc.1` re-verifies every value.
+Status: accepted 2026-11-29, owner-decided. Decisions 2, 3 and 5 were revised the same day under the lead's review rulings. Source: the owner's answers in Plannotator Inbox `msg_01M8JM09P9ZTKBQ7B5S5PGW0FB` (001 Q6, 004 Q1, 007 Q1 and Q3, 010 Q6) and `msg_01M8KDKC7846J17BX5HXGJJ69C`, which confirmed this design, and the lead's library research of 2026-11-29. It adds to spec 009's FR-061 to FR-063, which own `benchhand.toml`, and to [ADR-0017](0017-contracts.md). Bead `bhn-3muc.1` re-verifies every value.
 
 ## Context
 
@@ -31,15 +31,18 @@ A prototype on 2026-11-29 tested the two read routes. pydantic-settings with a u
    - **owner**: the spec that registers it;
    - **default** and **minimum**: from the owner's settings model, generated from its TypeSpec table (ADR-0017). An owner without a table adds one to the config contract as a minor version when it registers its first limit (009 FR-062);
    - **ceiling**: a hard maximum, written in code beside the entry;
-   - **project settable**: true unless the entry says otherwise;
+   - **project may raise**: false unless the entry says otherwise. A project's file may always lower a limit, and may raise it only when this is true;
    - **unit**: bytes, entries, levels, seconds, milliseconds or days, carried by the field name's suffix.
-3. **Precedence.** A built-in default, then the user's `benchhand.toml`, then the project's `benchhand.toml`, then a `--limit <name>=<value>` option on the command. Each later source overrides the earlier ones. A `--limit` applies only to the command it is given on, and is never written. No environment variable sets a limit.
+3. **Precedence.** A built-in default, then the user's `benchhand.toml`, then the project's `benchhand.toml`, then a `--limit <name>=<value>` option on the command. Each later source overrides the earlier ones, within the rule of decision 5 for the project's file. A `--limit` applies only to the CLI command it is given on, and is never written. That includes `benchhand mcp`: a `--limit` on the launch the user runs applies to that server for its life. An MCP caller can't pass a limit per call, because no tool input carries one. No environment variable sets a limit.
 4. **The ceiling is hard, and so is the minimum.** The loader checks every layer against both, the user's file and `config set` included. A value above the ceiling or below the minimum is refused with `settings.limit_out_of_range`, naming the source, the key and the allowed range. The limit then takes the value of the layer below. A `--limit` out of range, or one that names no limit (`settings.limit_unknown`), is a usage error. Only a code change raises a ceiling.
-5. **Limits that a project can't set.** A project value for an entry that isn't project-settable is ignored, with the warning `settings.limit_user_only` naming the file and the key. The user's file and `--limit` still set it. These entries aren't project-settable:
+5. **A project lowers limits, and raises only the marked ones.** A project's file is data from a clone. Its value for a limit can't exceed the value of the layers below it, the default and the user's file. A higher value is ignored, with the warning `settings.limit_project_raise` naming the file, the key and the value in force, unless the entry has `project may raise` set. The user's file and `--limit` still raise any limit up to its ceiling. So a project can't widen an MCP server's argument cap, or any other cap, that the user didn't widen. An entry may raise only where a higher value can't widen resource use or trust:
 
-   | Entries | Reason |
+   | Project may raise | Entries |
    |---|---|
-   | every `cel.*` bound: `cel.max_source_bytes`, `cel.max_artifact_bytes`, `cel.max_json_depth`, `cel.max_expression_depth`, `cel.compile_timeout_seconds`, `cel.max_output_bytes`, `cel.max_error_bytes` and `cel.max_authored_text_bytes` | a project is data, so it can't raise the bounds on the compile and evaluation of its own rules (002 FR-052) |
+   | yes | retention: `flow.settled_retention_days`, `jobs.journal_retention_days`, `jobs.journal_max_rows`, `envelope.handle_retention_days`, `envelope.handle_max_rows` and `audit.retention_days`; excerpt and quote lengths: `flow.excerpt_max_chars`, `record.quote_max_chars` and `envelope.quote_max_chars`; the reported issue count `flow.max_issues` |
+   | no | every other entry. These include spec 009's probe, download, extraction and rules-walk caps, spec 010's build, download and queue caps and its timers, every `cel.*` bound of spec 002 (002 FR-052), and spec 011's argument caps |
+
+   Each spec's limits table states the value for its entries.
 
 6. **Values that aren't limits.** A value that a published contract, a protocol or a computed budget fixes isn't registered, because changing it breaks a reader or a guarantee. Each spec lists its non-tunable values with a reason. The first are:
    - `JOB_HANDLE_MAX_BYTES` (spec 004): the largest RFC 8785 form of a `JobHandle` that the contract's field bounds allow. It is a wire budget, which spec 011's fallback reserves inside spec 008's result bound. A larger value can't be reached, and a smaller one would refuse valid handles;
@@ -47,14 +50,14 @@ A prototype on 2026-11-29 tested the two read routes. pydantic-settings with a u
    - the provider protocol's framing limits and its `maxInFlight` cap of 16 (protocol §1, §8), which both ends must agree on;
    - the Git LFS pointer's 1 KiB, which the pointer format fixes (spec 003).
 7. **Starting ceilings.** An entry's first ceiling is 16 times its default unless the entry states another value and its reason. A nesting depth's ceiling is 256, well under Python's default recursion limit of 1,000. Where two limits must keep an order, such as a lease's heartbeat and its expiry, the owner gives them ranges that can't cross. Bead `bhn-3muc.1` measures defaults and ceilings together.
-8. **`benchhand config`.** `benchhand config list`, `config get <name>` and `config set <name> <value>` read and write the registry's values. `set` writes the user's file, or with `--project DIR` the project's file, through tomlkit, and refuses a value out of range before it writes. `list` and `get` show each value with its default, minimum, ceiling and source. All three are spec 011 descriptors with access `admin`, so they run only from the CLI, through the chain.
+8. **`benchhand config`.** `benchhand config list`, `config get <name>` and `config set <name> <value>` read and write the registry's values. `set` writes the user's file, or with `--project DIR` the project's file, through tomlkit. Before it writes, it refuses a value out of range, and for the project's file a value that decision 5 would ignore. `list` and `get` show each value with its default, minimum, ceiling and source. All three are spec 011 descriptors with access `admin`, so they run only from the CLI, through the chain.
 9. **`doctor` reports provenance.** The `config` check lists each limit whose value isn't its default, with the value and its source: the user's file, the project's file or `--limit`. It reports a refused or ignored value as a finding.
 
 ## Consequences
 
-- Spec 009 gains the registry, `--limit`, `benchhand config` and the `doctor` listing, in Phase 2 with its loader (`bhn-un52`). Spec 010's `benchhand provider trust`, which adds a manifest location to the user's file, uses the same tomlkit writer.
+- Spec 009 gains the registry, `--limit`, `benchhand config` and the `doctor` listing, in Phase 2 with its loader (`bhn-un52`). Spec 010's `benchhand provider trust`, which adds a manifest location and the SHA-256 of the manifest the user reviewed to the user's file, uses the same tomlkit writer.
 - Each spec lists its limits in one table with the name, the default and the ceiling. A spec task that builds a limit before the registry exists keeps the default as a constant, marked `# STUB(<registry bead>)`, and spec 009's swap task moves each one into the registry.
 - Research R6 of spec 009 changes in two places. The defaults of a limit come from the owner's generated model, as before, and the registry adds its ceiling. tomlkit, which R6 set aside for reading, is now the writer.
-- A user can now raise a limit that a security review set, up to its ceiling, and so can a project for the project-settable ones. The ceilings are what bound a hostile project file. A ceiling that turns out too high needs a code change and a release.
+- A user can now raise a limit that a security review set, up to its ceiling. A project can lower any limit, and raise only the retention and text-length entries of decision 5, so a hostile project file can't widen resource use. The ceilings bound the user's file and `--limit`. A ceiling that turns out too high needs a code change and a release.
 - No default value changes. The open question `cel-evaluation-cost` stays deferred, so it has no entry yet.
 - Each `benchhand.toml` stays validated on its own before the merge (009 FR-063). The range check runs per layer after that validation.
