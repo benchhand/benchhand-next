@@ -22,16 +22,16 @@ import uuid
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 from benchhand_contracts.validation import ContractValidator
 from benchhand_core.middleware.descriptors import (
     DeclaredTool,
-    ToolDescriptor,
     check_descriptors,
     defined_flags,
 )
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 from referencing import Registry
 
 from .examples import contract_registry
@@ -62,7 +62,7 @@ def write_tool_registry(
     schemas = contract_registry(contracts)
     for tool in tools:
         _check_contract(tool.descriptor, by_path[DESCRIPTOR_CONTRACT], schemas, by_path[tool.rel_path].source)
-    with _generated_descriptor_model(models_dir) as model:
+    with _generated_descriptor_model(models_dir, by_path[DESCRIPTOR_CONTRACT]) as model:
         declared = [_declared(tool, model, by_path) for tool in tools]
         findings = check_descriptors(declared, defined_flags(flags_file))
     if findings:
@@ -77,9 +77,9 @@ def write_tool_registry(
 
 
 @contextmanager
-def _generated_descriptor_model(models_dir: Path) -> Iterator[type[Any]]:
-    """The descriptor model of the models package at ``models_dir``, imported under a name of its own, so the
-    committed ``benchhand_contracts.models`` stays as it is."""
+def _generated_descriptor_model(models_dir: Path, contract: Contract) -> Iterator[type[Any]]:
+    """The root model of ``contract`` in the models package at ``models_dir``, imported under a name of its own,
+    so the committed ``benchhand_contracts.models`` stays as it is."""
     package = f"_contracts_gen_models_{uuid.uuid4().hex}"
     spec = importlib.util.spec_from_file_location(
         package, models_dir / "__init__.py", submodule_search_locations=[str(models_dir)]
@@ -92,11 +92,29 @@ def _generated_descriptor_model(models_dir: Path) -> Iterator[type[Any]]:
         sys.modules[package] = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(sys.modules[package])
         module = importlib.import_module(f"{package}.{DESCRIPTOR_MODULE}")
-        yield getattr(module, ToolDescriptor.__name__)
+        yield _root_model(module, contract)
     finally:
         sys.dont_write_bytecode = writes_bytecode
         for name in [name for name in sys.modules if name == package or name.startswith(f"{package}.")]:
             del sys.modules[name]
+
+
+def _root_model(module: ModuleType, contract: Contract) -> type[Any]:
+    """The one model ``module`` defines for the root of ``contract``, not for one of its ``$defs``. Its name comes
+    from the schema's title, which the run may have changed."""
+    defs = set(contract.schema.get("$defs", {}))
+    roots = [
+        value
+        for name, value in vars(module).items()
+        if isinstance(value, type)
+        and issubclass(value, BaseModel)
+        and value.__module__ == module.__name__
+        and name not in defs
+    ]
+    if len(roots) != 1:
+        names = ", ".join(sorted(root.__name__ for root in roots)) or "none"
+        raise ToolRegistryError(f"{contract.source}: expected one root model in its models, found {names}")
+    return roots[0]
 
 
 def _declared(tool: LiftedTool, model: type[Any], by_path: dict[str, Contract]) -> DeclaredTool:
