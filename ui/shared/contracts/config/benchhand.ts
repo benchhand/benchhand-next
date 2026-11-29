@@ -4,4 +4,4 @@
 /**
  * Provisional: one benchhand.toml, the user's or the project's, and their merge. Every table is optional, and a missing table or file gives each owner's defaults. The object is closed, so an unknown table or key is refused
  */
-export interface BenchhandConfigurationFileProvisional {}
+export interface BenchhandConfig {}

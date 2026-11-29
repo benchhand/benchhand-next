@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 from benchhand_contracts import violations
-from benchhand_contracts.models.config.benchhand_schema import BenchhandConfigurationFileProvisional
+from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from pydantic import ValidationError
 
 CONFIG_ID = "https://benchhand.github.io/benchhand/contracts/config/benchhand.schema.json"
@@ -16,7 +16,7 @@ CONFIG_ID = "https://benchhand.github.io/benchhand/contracts/config/benchhand.sc
 
 def test_an_empty_config_is_valid() -> None:
     assert violations(CONFIG_ID, {}) == []
-    BenchhandConfigurationFileProvisional.model_validate({})
+    BenchhandConfig.model_validate({})
 
 
 @pytest.mark.parametrize("key", ["audits", "container"])
@@ -25,4 +25,4 @@ def test_an_unknown_top_level_key_is_refused(key: str) -> None:
     assert [violation.pointer for violation in found] == [""]
     assert key in str(found[0])
     with pytest.raises(ValidationError, match=key):
-        BenchhandConfigurationFileProvisional.model_validate({key: {}})
+        BenchhandConfig.model_validate({key: {}})
