@@ -900,7 +900,7 @@ their calls, and compare the envelopes.
   with `chain.validation.arguments_too_large`. Spec 24 MUST set the request and concurrency budgets, and spec 008
   the saved-result budgets. The chain MUST pass `result.retrieve` the call's project and session from the call
   context, so that spec 008 can refuse a handle from another project or session. Spec 008 owns the handle's
-  scope, its limits and the refusals. (Source: analyze S6; CWE-400; CWE-770.)
+  scope, its limits and the refusals. (Source: analyze S6; CWE-400; CWE-770.) Each limit is a named entry of spec 009's limit registry (009 FR-071, ADR-0024), with its default unchanged and a hard ceiling; research R21 lists them.
 - **FR-070**: Loading the registry MUST refuse to start the chain when:
   - `registry.json` fails its contract;
   - a bundled schema is missing, lies outside the installed package, or holds a `$ref` that isn't local;
@@ -912,7 +912,7 @@ their calls, and compare the envelopes.
 - **FR-071**: The audit MUST hold a byte budget, 64 MiB by default, with files rotated at 8 MiB or at the UTC
   day, whichever comes first. The oldest files MUST be removed at chain start and at each rotation. When the
   budget can't be met, the step MUST stop writing and add `chain.audit.not_written`, and the tool's outcome MUST
-  stay. (Source: analyze S8; CWE-400.)
+  stay. (Source: analyze S8; CWE-400.) Each limit is a named entry of spec 009's limit registry (009 FR-071, ADR-0024), with its default unchanged and a hard ceiling; research R21 lists them.
 
 ### Key Entities
 

@@ -458,3 +458,29 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
   line (spec 009).
 - **Alternatives**: `import-linter`. It states layer contracts well, but needs a new dev dependency and a
   licence check for a single rule.
+
+## R21. Tunable limits (ADR-0024)
+
+- **Decision** (owner, 2026-11-29, Plannotator Inbox `msg_01M8KDKC7846J17BX5HXGJJ69C`): each limit below is a
+  named entry in spec 009's limit registry (009 FR-071), a field of the `chain` and `audit` tables in `benchhand.toml`. Its
+  default is unchanged. Its ceiling follows ADR-0024's starting rule, 16 times the default and 256 for a
+  nesting depth, unless the table gives another value and its reason. A project may set each one.
+
+  | Name | Default | Ceiling | Source |
+  | --- | --- | --- | --- |
+  | `chain.max_arguments_bytes` | 1 MiB | 16 MiB | FR-069 |
+  | `chain.max_arguments_depth` | 64 | 256 | FR-069 |
+  | `audit.retention_days` | 30 | 480 | FR-047 |
+  | `audit.budget_bytes` | 64 MiB | 1 GiB | FR-071 |
+  | `audit.rotate_bytes` | 8 MiB | 128 MiB, and at most `audit.budget_bytes` | FR-071 |
+  | `audit.lock_wait_ms` | 1,000 | 16,000 | R9 |
+
+- **Not tunable**:
+  - `CHAIN_RESERVE_BYTES`, `FALLBACK_BYTES` and `FALLBACK_REASON_BYTES` (R17), which a test computes from the
+    chain's fixed messages and the contracts' bounds, and checks against spec 008's bound;
+  - spec 004's `JOB_HANDLE_MAX_BYTES`, a wire budget (004 research R21);
+  - the 30 s threshold of FR-011, which is ADR-0018's figure under the hosts' 60 s timeouts. A change to it
+    goes through that ADR.
+- **Before the registry**: a task that builds a limit before spec 009's registry (bead `bhn-5gsb`) keeps its
+  default as a constant marked `# STUB(bhn-5gsb)`, and spec 009's swap (bead `bhn-ektj`) moves it. Bead
+  `bhn-3muc.1` measures the values.
