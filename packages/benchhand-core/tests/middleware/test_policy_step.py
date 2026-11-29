@@ -28,6 +28,7 @@ from benchhand_core.middleware import (
     ChainSlots,
     Envelope,
     JsonObject,
+    PolicyStep,
     StageAllowed,
     StageCheckUnavailable,
     StageDecision,
@@ -276,16 +277,19 @@ class Kept:
 def test_a_refusal_and_the_envelope_built_from_it_share_no_next_action() -> None:
     given = EnvelopeNextAction(tool="flow.guide", arguments={"to": "layout"}, reason="Ask.", needs_user=False)
     refusal = StageRefused(code=STAND_IN_CODE, reason="Not now.", next_actions=(given,))
-    given.arguments = {"to": "changed by the caller"}
-    tool = Tool(descriptor(StageGateClass.seal))
-    slots = ChainSlots(stage_check=Kept(refusal))
+    assert given.arguments is not None
+    given.arguments["to"] = "changed by the caller"
+    step = PolicyStep(Kept(refusal))
+    call = CallState(descriptor=descriptor(StageGateClass.seal), context=context())
 
-    first = tool.call(slots)
+    first = step.inbound(call)
+    assert first is not None
     assert first.next_actions[0].arguments is not None
     first.next_actions[0].arguments["to"] = "changed by the client"
-    second = tool.call(slots)
+    second = step.inbound(call)
 
     assert refusal.next_actions[0].arguments == {"to": "layout"}
+    assert second is not None
     assert second.next_actions[0].arguments == {"to": "layout"}
 
 

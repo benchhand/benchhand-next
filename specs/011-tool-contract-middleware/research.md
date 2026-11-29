@@ -424,9 +424,13 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
   reaches the type check (verify 2026-11-28). It has no effect on a regular file's reads, and step 4 clears it
   anyway.
 
-  The open never leaves the root, because each part is opened inside the folder before it and no part may be a
-  link. A parent that changes after step 1 makes the walk fail, and never redirects it. The handle that
-  `ToolReport.open_input` returns is that descriptor, so the bytes the stamp hashes are the bytes the body read.
+  No link in the path redirects the open, because each part is opened inside the folder before it and no part may be a
+  link. A parent swapped for a link after step 1 makes the walk fail, and never redirects it. A parent moved
+  out of the root while the walk holds it open is not stopped: the walk pins identity, not ancestry (FR-065). The handle that
+  `ToolReport.open_input` returns is that descriptor, so the stamp hashes the file the body reads, never another
+  file that took its path. Hashing reads that file and rewinds it, and doesn't snapshot it: a process that writes
+  the file in place while the body runs can make the bytes the body reads differ from the digest. The stamp then
+  digests what the file held when it was hashed. Under the single-user model, that writer is the user.
   `dir_fd` and `O_NOFOLLOW` are POSIX. Windows runs the core in spec 010's container, so they're available there
   too. The allowed roots are the project folder and the named roots
   `user-config`, `package` and `provider`, whose folders the edge sets in `CallContext`. A file under a named root

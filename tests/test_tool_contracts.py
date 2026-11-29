@@ -45,6 +45,12 @@ def test_the_registry_example_is_valid() -> None:
     assert violations(REGISTRY_ID, _registry()) == []
 
 
+def test_the_registry_example_names_the_tools_own_input_model() -> None:
+    entry = _registry()["tools"][0]
+    assert entry["descriptor"]["name"] == "policy.get"
+    assert entry["input"]["id"].endswith("/contracts/policy/effective.schema.json#/$defs/PolicyGetInput")
+
+
 @pytest.mark.parametrize(
     ("field", "value"),
     [("access", "dev"), ("stage_gate_class", "build"), ("execution_mode", "async")],

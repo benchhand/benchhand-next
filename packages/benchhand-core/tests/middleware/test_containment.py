@@ -8,12 +8,13 @@ project or a named root, through a walk that follows no link, and only as a regu
 
 from __future__ import annotations
 
+import errno
 import fcntl
 import hashlib
 import os
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -311,3 +312,116 @@ def test_a_missing_file_inside_the_project_raises_file_not_found(tree: Tree) -> 
         report.open_input("hw/absent.yaml")
     assert report.inputs == []
     assert report.refusals == []
+
+
+# No descriptor leaks when a handoff fails (PR #9 review, CWE-775).
+
+
+def open_descriptors() -> set[str]:
+    return set(os.listdir("/dev/fd"))
+
+
+@pytest.fixture
+def no_leak() -> Iterator[None]:
+    """Fails the test when it left a descriptor open that it didn't have at the start."""
+    before = open_descriptors()
+    yield
+    assert open_descriptors() == before
+
+
+@pytest.mark.usefixtures("no_leak")
+def test_a_failed_fdopen_before_it_takes_the_descriptor_closes_it(
+    tree: Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(*arguments: Any, **keywords: Any) -> Any:
+        raise OSError(errno.ENOMEM, "no file object")
+
+    monkeypatch.setattr(containment, "FileIO", refuse)
+    with pytest.raises(OSError, match="no file object"):
+        ToolReport(call_context(tree.project)).open_input("hw/part.yaml")
+
+
+@pytest.mark.usefixtures("no_leak")
+def test_a_failure_after_the_file_object_owns_the_descriptor_closes_it_once(
+    tree: Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_close = os.close
+    closed: list[int] = []
+    owned: list[int] = []
+
+    def refuse_buffer(raw: Any) -> Any:
+        owned.append(raw.fileno())
+        raise OSError(errno.ENOMEM, "no buffer")
+
+    def spy_close(fd: int) -> None:
+        closed.append(fd)
+        real_close(fd)
+
+    monkeypatch.setattr(containment, "BufferedReader", refuse_buffer)
+    monkeypatch.setattr(os, "close", spy_close)
+    with pytest.raises(OSError, match="no buffer"):
+        ToolReport(call_context(tree.project)).open_input("hw/part.yaml")
+    assert len(owned) == 1
+    assert owned[0] not in closed, "closed a descriptor its file object owns"
+
+
+@pytest.mark.usefixtures("no_leak")
+def test_a_failed_fstat_on_a_later_root_closes_every_pinned_root(
+    tree: Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_fstat = os.fstat
+    calls: list[int] = []
+
+    def second_fstat_fails(fd: int) -> os.stat_result:
+        calls.append(fd)
+        if len(calls) == 2:
+            raise OSError(errno.EIO, "fstat failed")
+        return real_fstat(fd)
+
+    monkeypatch.setattr(os, "fstat", second_fstat_fails)
+    with pytest.raises(OSError, match="fstat failed"):
+        ToolReport(call_context(tree.project, config=tree.config)).open_input("hw/part.yaml")
+    assert len(calls) == 2
+
+
+def fail_closing(monkeypatch: pytest.MonkeyPatch, kind: str) -> None:
+    """Make the close of a ``walked`` folder or a pinned ``root`` fail, after the descriptor is released."""
+    real_open, real_close = os.open, os.close
+    failing: set[int] = set()
+
+    def record(path: Any, flags: int, *arguments: Any, **keywords: Any) -> int:
+        fd = real_open(path, flags, *arguments, **keywords)
+        in_walk = keywords.get("dir_fd") is not None
+        if flags & os.O_DIRECTORY and in_walk == (kind == "walked"):
+            failing.add(fd)
+        return fd
+
+    def close(fd: int) -> None:
+        real_close(fd)
+        if fd in failing:
+            failing.discard(fd)
+            raise OSError(errno.EIO, "close failed")
+
+    monkeypatch.setattr(os, "open", record)
+    monkeypatch.setattr(os, "close", close)
+
+
+@pytest.mark.usefixtures("no_leak")
+@pytest.mark.parametrize("given", ["hw/part.yaml", "hw/deep/part.yaml"])
+def test_a_failed_folder_close_during_the_walk_leaves_no_descriptor_open(
+    tree: Tree, monkeypatch: pytest.MonkeyPatch, given: str
+) -> None:
+    (tree.project / "hw" / "deep").mkdir()
+    (tree.project / "hw" / "deep" / "part.yaml").write_bytes(PROJECT_BYTES)
+    fail_closing(monkeypatch, "walked")
+    with pytest.raises(OSError, match="close failed"):
+        ToolReport(call_context(tree.project)).open_input(given)
+
+
+@pytest.mark.usefixtures("no_leak")
+def test_a_failed_root_close_after_the_file_is_open_leaves_no_descriptor_open(
+    tree: Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fail_closing(monkeypatch, "root")
+    with pytest.raises(OSError, match="close failed"):
+        ToolReport(call_context(tree.project, config=tree.config)).open_input("hw/part.yaml")

@@ -63,8 +63,11 @@ def _append(root: Path, text: str) -> None:
     finally:
         os.close(folder)
     try:
-        if not stat.S_ISREG(os.fstat(log).st_mode):
+        status = os.fstat(log)
+        if not stat.S_ISREG(status.st_mode):
             raise OSError(f"{CHAIN_LOG} is not a regular file")
+        if status.st_nlink > 1:
+            raise OSError(f"{CHAIN_LOG} has another hard link")
         os.write(log, text.encode("utf-8"))
     finally:
         os.close(log)

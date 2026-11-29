@@ -12,6 +12,7 @@ import io
 import json
 import struct
 from pathlib import Path
+from typing import BinaryIO
 
 import pytest
 from benchhand_core.middleware.digest import arguments_digest, canonical_json, canonical_sha256, file_sha256
@@ -25,9 +26,32 @@ def sha256_hex(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+class BoundedReads(io.RawIOBase):
+    """A binary stream over ``inner`` that fails a read to the end with no size, as ``stream.read()`` makes."""
+
+    def __init__(self, inner: BinaryIO) -> None:
+        super().__init__()
+        self._inner = inner
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buffer: bytearray | memoryview) -> int:  # type: ignore[override]
+        return self._inner.readinto(buffer)  # type: ignore[attr-defined, no-any-return]
+
+    def read(self, size: int | None = -1) -> bytes | None:
+        if size is None or size < 0:
+            raise AssertionError("read the stream to its end with no size")
+        return self._inner.read(size)
+
+    def close(self) -> None:
+        self._inner.close()
+        super().close()
+
+
 class TestRfc8785Vectors:
     def test_the_rfc_section_3_2_4_example_gives_the_rfc_bytes(self) -> None:
-        # RFC 8785 section 3.2.4 ("Putting it all together"), input and output verbatim.
+        # RFC 8785 section 3.2.4 ("UTF-8 Generation"), input and output verbatim.
         source = (
             '{"numbers": [333333333.33333329, 1E30, 4.50, 2e-3, 0.000000000000000000000000001],'
             ' "string": "\\u20ac$\\u000F\\u000aA\'\\u0042\\u0022\\u005c\\\\\\"\\/",'
@@ -207,6 +231,19 @@ class TestFileSha256:
         monkeypatch.setattr(Path, "read_bytes", refuse)
         assert file_sha256(path) == SHA256_OF_ABC
 
+    def test_it_does_not_read_the_stream_to_its_end_without_a_size(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        path = tmp_path / "abc.bin"
+        path.write_bytes(b"abc")
+        opened = Path.open
+
+        def open_bounded(self: Path, mode: str = "r", *arguments: object, **keywords: object) -> BoundedReads:
+            return BoundedReads(opened(self, mode, *arguments, **keywords))  # type: ignore[arg-type]
+
+        monkeypatch.setattr(Path, "open", open_bounded)
+        assert file_sha256(path) == SHA256_OF_ABC
+
 
 class TestFileSha256OfAHandle:
     def test_an_open_handle_gives_the_sha256_of_its_bytes_and_stays_open(self, tmp_path: Path) -> None:
@@ -215,6 +252,12 @@ class TestFileSha256OfAHandle:
         with path.open("rb") as handle:
             assert file_sha256(handle) == SHA256_OF_ABC
             assert not handle.closed
+
+    def test_it_does_not_read_a_handle_to_its_end_without_a_size(self, tmp_path: Path) -> None:
+        path = tmp_path / "abc.bin"
+        path.write_bytes(b"abc")
+        with path.open("rb") as inner:
+            assert file_sha256(BoundedReads(inner)) == SHA256_OF_ABC
 
     def test_it_hashes_from_the_handle_position_without_seeking_back(self, tmp_path: Path) -> None:
         path = tmp_path / "abcdef.bin"
