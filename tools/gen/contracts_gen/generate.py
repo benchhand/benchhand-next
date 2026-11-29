@@ -59,11 +59,12 @@ def _generate_into(out_root: Path, contracts_dir: Path) -> None:
 
 
 def generate_from_schemas(schemas_dir: Path, out_root: Path, tools: Sequence[LiftedTool] = ()) -> None:
-    """Write the tool registry of ``tools``, and the models, fixtures, TypeScript and docs of the published
-    schemas in ``schemas_dir``."""
+    """Write the models, the tool registry of ``tools``, and the fixtures, TypeScript and docs of the published
+    schemas in ``schemas_dir``. The registry follows the models, since the descriptor checks read the models
+    generated in the same run."""
     contracts = load_contracts(schemas_dir)
-    write_tool_registry(tools, contracts, out_root / TOOLS_OUT)
     write_python(contracts, schemas_dir, out_root / MODELS_OUT)
+    write_tool_registry(tools, contracts, out_root / MODELS_OUT, out_root / TOOLS_OUT)
     write_examples(contracts, out_root / EXAMPLES_OUT)
     write_typescript(contracts, schemas_dir, out_root / TYPESCRIPT_OUT)
     write_docs(contracts, out_root / DOCS_OUT)

@@ -16,6 +16,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Collection, Iterable, Iterator
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
 
 import yaml
@@ -58,6 +59,12 @@ def check_descriptors(tools: Iterable[DeclaredTool], flags: Collection[str]) -> 
     return findings
 
 
+def _is(member: Enum, expected: Enum) -> bool:
+    """Whether ``member`` is ``expected``, by value: the generator checks descriptors built from the models it
+    has just generated, whose enum classes differ from the ones imported here."""
+    return member.value == expected.value
+
+
 def _refusal(tool: DeclaredTool, code: str, message: str) -> Finding:
     name = tool.descriptor.name
     return error(code, tool.source, f"tool {name}: {message}", subject=name)
@@ -65,10 +72,12 @@ def _refusal(tool: DeclaredTool, code: str, message: str) -> Finding:
 
 def _name_findings(tools: list[DeclaredTool]) -> Iterator[Finding]:
     counts = Counter(tool.descriptor.name for tool in tools)
-    mcp_names = {tool.descriptor.name for tool in tools if tool.descriptor.access is not Access.admin}
-    clashes = {tool.descriptor.name for tool in tools if tool.descriptor.access is Access.admin} & mcp_names
+    mcp_names = {tool.descriptor.name for tool in tools if not _is(tool.descriptor.access, Access.admin)}
+    clashes = {
+        tool.descriptor.name for tool in tools if _is(tool.descriptor.access, Access.admin)
+    } & mcp_names
     for tool in tools:
-        if tool.descriptor.access is Access.admin and tool.descriptor.name in clashes:
+        if _is(tool.descriptor.access, Access.admin) and tool.descriptor.name in clashes:
             yield _refusal(tool, "tool.admin_name_is_mcp", "an admin command's name equals an MCP tool's")
     for name in sorted(n for n, count in counts.items() if count > 1 and n not in clashes):
         first = next(tool for tool in tools if tool.descriptor.name == name)
@@ -88,20 +97,20 @@ def _tool_findings(tool: DeclaredTool, flags: Collection[str]) -> Iterator[Findi
 def _hint_findings(tool: DeclaredTool) -> Iterator[Finding]:
     descriptor = tool.descriptor
     hints = descriptor.annotations
-    if descriptor.access is Access.read:
+    if _is(descriptor.access, Access.read):
         if not hints.read_only:
             yield _refusal(tool, "tool.read_not_read_only", "a read tool must be read-only")
         if hints.destructive:
             yield _refusal(tool, "tool.read_destructive", "a read tool must not be destructive")
         if not hints.idempotent:
             yield _refusal(tool, "tool.read_not_idempotent", "a read tool must be idempotent")
-        if descriptor.stage_gate_class is not StageGateClass.none:
+        if not _is(descriptor.stage_gate_class, StageGateClass.none):
             yield _refusal(
                 tool,
                 "tool.read_class_not_none",
                 f"a read tool has class none, not {descriptor.stage_gate_class.value}",
             )
-    elif descriptor.access is Access.write and hints.read_only:
+    elif _is(descriptor.access, Access.write) and hints.read_only:
         yield _refusal(tool, "tool.write_read_only", "a write tool must not be read-only")
 
 

@@ -17,7 +17,15 @@ from benchhand_contracts import violations
 from contracts_gen.emit import TSP, TypeSpecError, compile_bundle
 from contracts_gen.generate import drift, generate
 from contracts_gen.normalise import LiftedTool, NormaliseError, lift_tools
-from contracts_gen.sources import CONTRACTS_DIR, REPO_ROOT, SCHEMAS_OUT, TOOLS_OUT, Contract, load_contracts
+from contracts_gen.sources import (
+    CONTRACTS_DIR,
+    MODELS_OUT,
+    REPO_ROOT,
+    SCHEMAS_OUT,
+    TOOLS_OUT,
+    Contract,
+    load_contracts,
+)
 from contracts_gen.tools import ToolRegistryError, write_tool_registry
 
 needs_tsp = pytest.mark.skipif(
@@ -201,6 +209,27 @@ def test_a_descriptor_failing_its_checks_fails_generation(contracts_dir: Path, t
     assert not (tree / TOOLS_OUT).exists()
 
 
+@needs_tsp
+def test_a_new_descriptor_field_is_checked_in_the_run_that_adds_it(
+    contracts_dir: Path, tmp_path: Path
+) -> None:
+    # The committed descriptor model has no such field; the model generated in the same run has it.
+    descriptor_tsp = contracts_dir / "tool" / "descriptor.tsp"
+    source = descriptor_tsp.read_text()
+    field = '  flag?: string;\n\n  /** Who the tool is for */\n  audience?: "agent" | "user";\n'
+    descriptor_tsp.write_text(source.replace("  flag?: string;\n", field, 1))
+    assert descriptor_tsp.read_text() != source
+    _write_tool(
+        contracts_dir,
+        TOOL_TYPESPEC.replace(WIDGET_GET, WIDGET_GET.replace("phase: 3,", 'phase: 3,\n  audience: "agent",')),
+    )
+    tree = tmp_path / "tree"
+    generate(tree, contracts_dir)
+    registry = json.loads((tree / TOOLS_OUT / "registry.json").read_text())
+    assert registry["tools"][0]["descriptor"]["audience"] == "agent"
+    assert not list(tree.rglob("__pycache__"))
+
+
 # --- without the compiler: the lift, and the target on the repository's published schemas ------------------
 
 DESCRIPTOR = {
@@ -259,10 +288,21 @@ def _contracts(input_schema: dict[str, Any]) -> list[Contract]:
     return [*load_contracts(REPO_ROOT / SCHEMAS_OUT), Contract(INPUT_REL, input_schema)]
 
 
+def _write_registry(tool: LiftedTool, input_schema: dict[str, Any], out_dir: Path) -> None:
+    write_tool_registry([tool], _contracts(input_schema), REPO_ROOT / MODELS_OUT, out_dir)
+
+
+def test_a_descriptor_that_fails_the_descriptor_contract_fails_the_registry(tmp_path: Path) -> None:
+    tool = LiftedTool(INPUT_REL, None, {**DESCRIPTOR, "colour": "red"}, "#/$defs/WidgetPayload")
+    match = rf"contracts/{TOOL_DIR}/widget\.tsp fails .*/tool/descriptor\.schema\.json:\n  /: .*'colour'"
+    with pytest.raises(ToolRegistryError, match=match):
+        _write_registry(tool, _input_schema(), tmp_path)
+
+
 def test_a_tool_without_a_payload_contract_fails_the_registry(tmp_path: Path) -> None:
     tool = LiftedTool(INPUT_REL, None, DESCRIPTOR, None)
     with pytest.raises(ToolRegistryError, match=r"tool\.payload_missing"):
-        write_tool_registry([tool], _contracts(_input_schema()), tmp_path)
+        _write_registry(tool, _input_schema(), tmp_path)
     assert not (tmp_path / "registry.json").exists()
 
 
@@ -271,4 +311,4 @@ def test_a_registry_that_fails_its_contract_fails_generation(tmp_path: Path) -> 
     input_schema = {key: value for key, value in _input_schema().items() if key != "x-version"}
     tool = LiftedTool(INPUT_REL, None, DESCRIPTOR, "#/$defs/WidgetPayload")
     with pytest.raises(ToolRegistryError, match=r"registry\.json fails .*\n  /tools/0/input/version: None"):
-        write_tool_registry([tool], _contracts(input_schema), tmp_path)
+        _write_registry(tool, input_schema, tmp_path)

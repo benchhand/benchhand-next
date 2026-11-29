@@ -4,17 +4,23 @@
 
 """The tool registry, ``tools/registry.json``, from the tools the normaliser lifted (spec 011, research R3).
 
-Each tool's descriptor first passes the descriptor checks of ``benchhand_core.middleware.descriptors``, and
-any finding fails generation. The registry then holds one entry per tool, sorted by name, and must validate
-against the published ``tool/registry`` contract. An entry names the paths of the tool's bundled input and
-output schemas, which the schema bundler writes beside the registry.
+Each tool's descriptor must validate against the ``tool/descriptor`` schema of the same run, and then passes the
+descriptor checks of ``benchhand_core.middleware.descriptors`` as an instance of the model generated in that run,
+so a contract change takes effect in one run. Any finding fails generation. The registry then holds one entry
+per tool, sorted by name, and must validate against the published ``tool/registry`` contract. An entry names the
+paths of the tool's bundled input and output schemas, which the schema bundler writes beside the registry.
 """
 
 from __future__ import annotations
 
+import importlib
+import importlib.util
 import json
 import posixpath
-from collections.abc import Sequence
+import sys
+import uuid
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +32,7 @@ from benchhand_core.middleware.descriptors import (
     defined_flags,
 )
 from pydantic import ValidationError
+from referencing import Registry
 
 from .examples import contract_registry
 from .normalise import LiftedTool
@@ -33,6 +40,8 @@ from .sources import REPO_ROOT, Contract
 
 REGISTRY_FILE = "registry.json"
 REGISTRY_CONTRACT = "tool/registry.schema.json"
+DESCRIPTOR_CONTRACT = "tool/descriptor.schema.json"
+DESCRIPTOR_MODULE = "tool.descriptor_schema"
 FLAGS_FILE = REPO_ROOT / "packages" / "benchhand" / "src" / "benchhand" / "flags.yaml"
 
 
@@ -41,27 +50,59 @@ class ToolRegistryError(Exception):
 
 
 def write_tool_registry(
-    tools: Sequence[LiftedTool], contracts: list[Contract], out_dir: Path, flags_file: Path = FLAGS_FILE
+    tools: Sequence[LiftedTool],
+    contracts: list[Contract],
+    models_dir: Path,
+    out_dir: Path,
+    flags_file: Path = FLAGS_FILE,
 ) -> None:
-    """Check ``tools`` against the flags ``flags_file`` defines, and write ``registry.json`` into ``out_dir``."""
+    """Check ``tools`` against the contracts and models generated with them (``models_dir``) and the flags
+    ``flags_file`` defines, and write ``registry.json`` into ``out_dir``."""
     by_path = {contract.rel_path: contract for contract in contracts}
-    declared = [_declared(tool, by_path) for tool in tools]
-    findings = check_descriptors(declared, defined_flags(flags_file))
+    schemas = contract_registry(contracts)
+    for tool in tools:
+        _check_contract(tool.descriptor, by_path[DESCRIPTOR_CONTRACT], schemas, by_path[tool.rel_path].source)
+    with _generated_descriptor_model(models_dir) as model:
+        declared = [_declared(tool, model, by_path) for tool in tools]
+        findings = check_descriptors(declared, defined_flags(flags_file))
     if findings:
         lines = [f"  {finding.code} {finding.path}: {finding.message}" for finding in findings]
         raise ToolRegistryError("the tool descriptors fail their checks:\n" + "\n".join(lines))
     entries = [_entry(tool, by_path) for tool in tools]
     registry = {"tools": sorted(entries, key=lambda entry: entry["descriptor"]["name"])}
-    _check_registry(registry, contracts)
+    _check_contract(registry, by_path[REGISTRY_CONTRACT], schemas, REGISTRY_FILE)
     out_dir.mkdir(parents=True, exist_ok=True)
     text = json.dumps(registry, indent=2, ensure_ascii=False) + "\n"
     (out_dir / REGISTRY_FILE).write_text(text, encoding="utf-8")
 
 
-def _declared(tool: LiftedTool, by_path: dict[str, Contract]) -> DeclaredTool:
+@contextmanager
+def _generated_descriptor_model(models_dir: Path) -> Iterator[type[Any]]:
+    """The descriptor model of the models package at ``models_dir``, imported under a name of its own, so the
+    committed ``benchhand_contracts.models`` stays as it is."""
+    package = f"_contracts_gen_models_{uuid.uuid4().hex}"
+    spec = importlib.util.spec_from_file_location(
+        package, models_dir / "__init__.py", submodule_search_locations=[str(models_dir)]
+    )
+    if spec is None or spec.loader is None:
+        raise ToolRegistryError(f"{models_dir} is not a generated models package")
+    writes_bytecode = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True  # no __pycache__ among the generated files
+    try:
+        sys.modules[package] = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(sys.modules[package])
+        module = importlib.import_module(f"{package}.{DESCRIPTOR_MODULE}")
+        yield getattr(module, ToolDescriptor.__name__)
+    finally:
+        sys.dont_write_bytecode = writes_bytecode
+        for name in [name for name in sys.modules if name == package or name.startswith(f"{package}.")]:
+            del sys.modules[name]
+
+
+def _declared(tool: LiftedTool, model: type[Any], by_path: dict[str, Contract]) -> DeclaredTool:
     contract = by_path[tool.rel_path]
     try:
-        descriptor = ToolDescriptor.model_validate(tool.descriptor)
+        descriptor = model.model_validate(tool.descriptor)
     except ValidationError as error:
         raise ToolRegistryError(
             f"{contract.source}: its x-tool is not a tool descriptor:\n{error}"
@@ -99,10 +140,9 @@ def _reference(rel_path: str, ref: str, by_path: dict[str, Contract]) -> dict[st
     return {"id": schema_id, "version": target.schema.get("x-version")}
 
 
-def _check_registry(registry: dict[str, Any], contracts: list[Contract]) -> None:
-    schema_id = next(contract.schema_id for contract in contracts if contract.rel_path == REGISTRY_CONTRACT)
-    validator = ContractValidator({"$ref": schema_id}, registry=contract_registry(contracts))
-    errors = sorted(validator.iter_errors(registry), key=lambda error: list(error.absolute_path))
+def _check_contract(instance: Any, contract: Contract, schemas: Registry, what: str) -> None:
+    validator = ContractValidator({"$ref": contract.schema_id}, registry=schemas)
+    errors = sorted(validator.iter_errors(instance), key=lambda error: list(error.absolute_path))
     if errors:
         lines = [f"  /{'/'.join(map(str, error.absolute_path))}: {error.message}" for error in errors]
-        raise ToolRegistryError(f"{REGISTRY_FILE} fails {schema_id}:\n" + "\n".join(lines))
+        raise ToolRegistryError(f"{what} fails {contract.schema_id}:\n" + "\n".join(lines))
