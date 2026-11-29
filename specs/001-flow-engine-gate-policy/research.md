@@ -336,7 +336,7 @@ relies on, in the form decision, rationale, alternatives.
   | --- | --- | --- | --- | --- |
   | `flow.max_file_bytes` | 1,048,576 (1 MiB) | 16,777,216 (16 MiB) | no | FR-063 |
   | `flow.max_depth` | 64 | 256 | no | FR-063 |
-  | `flow.max_issues` | 100 | 1,600 | yes | FR-063 |
+  | `flow.max_issues` | 100 | 1,600 | no | FR-063 |
   | `flow.max_activation_entries` | 10,000 | 160,000 | no | FR-063 |
   | `flow.excerpt_max_chars` | 200 | 3,200 | yes | FR-064 |
   | `flow.settled_retention_days` | 14 | 224 | yes | FR-061, R17 |
