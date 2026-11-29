@@ -246,7 +246,7 @@ def test_after_a_validation_refusal_later_steps_see_only_codes_and_pointers() ->
         assert SEED not in state, event
 
 
-def test_added_findings_keep_errors_first_and_producer_order_within_a_severity() -> None:
+def test_added_findings_keep_the_present_order_errors_before_the_cut_and_append_after_it() -> None:
     log = Log()
     steps = recorders(log).later
     steps["telemetry"].adds["outbound"] = [finding("t.warning", Severity.warning)]
@@ -267,7 +267,8 @@ def test_added_findings_keep_errors_first_and_producer_order_within_a_severity()
     result = chain.call(TOOL, RAW, context())
 
     codes = [item.code for item in result.findings]
-    assert codes == ["p.error", "o.error", "b.warning", "t.warning", "a.warning", "b.info", "p.info"]
+    before_cut = ["p.error", "b.warning", "b.info", "t.warning", "p.info"]
+    assert codes == [*before_cut, "o.error", "a.warning"]
 
 
 def test_empty_slots_pass_the_call_through_to_the_body_and_add_nothing() -> None:

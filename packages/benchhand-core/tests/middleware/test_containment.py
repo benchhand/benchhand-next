@@ -152,7 +152,7 @@ def test_an_absolute_given_path_is_named_only_in_the_subject_and_message(tree: T
     with pytest.raises(InputOutsideRoots) as refused:
         report.open_input(outside_file(tree))
     finding = refused.value.finding
-    assert finding.path == containment.UNNAMED_FINDING_PATH
+    assert finding.path == findings.UNNAMED_FINDING_PATH
     assert finding.subject == outside_file(tree)
     assert outside_file(tree) in finding.message
 

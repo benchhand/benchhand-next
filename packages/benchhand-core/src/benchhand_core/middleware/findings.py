@@ -2,12 +2,13 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The chain's stable finding codes (spec 011, research R7), and the order of the findings steps add
-(FR-028, FR-029). Each code matches the finding code pattern of ``contracts/common/finding.tsp``."""
+"""The chain's stable finding codes (spec 011, research R7), and where the findings steps add go (FR-028, FR-029,
+FR-061). Each code matches the finding code pattern of ``contracts/common/finding.tsp``."""
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Sequence
+from enum import StrEnum
 
 from benchhand_core.record.finding import Finding, Severity
 
@@ -29,11 +30,46 @@ AUDIT_FAILED = "chain.audit.failed"
 PROVENANCE_FAILED = "chain.provenance.failed"
 CACHE_FAILED = "chain.cache.failed"
 TELEMETRY_FAILED = "chain.telemetry.failed"
+TOOL_FAILED = "chain.tool.failed"
+"""A tool body raised (bhn-43ib, lead decision): the call ends with status ``error``."""
 
-_SEVERITY_RANK = {Severity.error: 0, Severity.warning: 1, Severity.info: 2}
+UNNAMED_FINDING_PATH = "."
+"""The ``path`` of a finding that names no project file: one the chain adds about itself, or one about a path
+that doesn't fit the finding's path rule, which the subject and the message name instead."""
+# STUB(bhn-ivuq): finding 1.1.0 makes ``path`` optional, and such a finding then names only its subject.
 
 
-def order_findings(findings: Iterable[Finding]) -> list[Finding]:
-    """Every finding, errors first, then warnings, then info, each severity in the producer's order."""
-    # STUB(bhn-lplr): spec 008's envelope builder orders the findings; this stable severity sort stands in.
-    return sorted(findings, key=lambda finding: _SEVERITY_RANK[finding.severity])
+class Placement(StrEnum):
+    """Where the findings a step added go among the findings the envelope already holds (FR-028, FR-061)."""
+
+    before_cut = "before_cut"
+    """Added before the cut: errors after the errors present, warnings and info at the end."""
+    after_cut = "after_cut"
+    """Added after the cut: appended after the findings present."""
+    validation_first = "validation_first"
+    """Added by outbound validation: its errors go first, the rest at the end."""
+
+
+def chain_finding(code: str, severity: Severity, subject: str, message: str) -> Finding:
+    """A finding the chain adds about one of its steps or the tool, named by ``subject``."""
+    return Finding(code=code, severity=severity, path=UNNAMED_FINDING_PATH, subject=subject, message=message)
+
+
+def place_findings(
+    present: Sequence[Finding], added: Sequence[Finding], placement: Placement
+) -> list[Finding]:
+    """The findings ``present`` with ``added`` placed by ``placement``. The findings present keep their order,
+    and the added ones keep the producer's order, so a warning a step adds on a refused call follows the
+    refusal's findings (FR-061) and the chain drops none (FR-029)."""
+    # STUB(bhn-lplr): spec 008's envelope builder places the findings added before the cut.
+    errors = [finding for finding in added if finding.severity is Severity.error]
+    others = [finding for finding in added if finding.severity is not Severity.error]
+    if placement is Placement.after_cut:
+        return [*present, *added]
+    if placement is Placement.validation_first:
+        return [*errors, *present, *others]
+    split = next(
+        (index for index, finding in enumerate(present) if finding.severity is not Severity.error), None
+    )
+    split = len(present) if split is None else split
+    return [*present[:split], *errors, *present[split:], *others]

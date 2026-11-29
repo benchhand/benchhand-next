@@ -91,7 +91,7 @@ class ToolReport:
         try:
             contained = open_contained(path, self.context)
         except InputOutsideRoots as refused:
-            self.refusals.append(refused.finding)
+            self.refusals.append(refused.finding.model_copy(deep=True))
             raise
         handle = contained.handle
         try:
@@ -122,15 +122,21 @@ class CallState:
     """The findings steps added that the chain hasn't yet placed in the envelope."""
 
     def add_finding(self, finding: Finding) -> None:
-        """Add a finding to the envelope through the chain, which places it by severity (FR-027, FR-028)."""
-        self.added.append(finding)
+        """Add a copy of a finding to the envelope through the chain, which places it (FR-027, FR-028). The
+        copy keeps a later edit in the chain off an object the step keeps."""
+        self.added.append(finding.model_copy(deep=True))
 
     def __post_init__(self) -> None:
         self.report = ToolReport(self.context)
 
 
 class Step(Protocol):
-    """One of the chain's six steps (FR-020, FR-021, FR-026)."""
+    """One of the chain's six steps (FR-020, FR-021, FR-026).
+
+    The chain isolates the state it owns: the arguments, the descriptor, the envelope, the report and the added
+    findings. It copies each as it comes in, and puts back its copy when a step fails. A step MUST NOT keep a
+    reference to the call's state past its pass, and MUST store a copy of anything it keeps, such as a cached
+    envelope."""
 
     def inbound(self, call: CallState) -> Envelope | None:
         """Before the body: None to go on, or an envelope that ends the inbound pass."""

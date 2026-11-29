@@ -31,15 +31,12 @@ from typing import TYPE_CHECKING
 
 from pydantic import ValidationError
 
-from benchhand_core.middleware.findings import PROVENANCE_INPUT_OUTSIDE_ROOTS
+from benchhand_core.middleware.findings import PROVENANCE_INPUT_OUTSIDE_ROOTS, UNNAMED_FINDING_PATH
 from benchhand_core.record.finding import Finding, error
 
 if TYPE_CHECKING:
     from benchhand_core.middleware.step import CallContext
 
-UNNAMED_FINDING_PATH = "."  # STUB(bhn-ivuq): finding 1.1.0 lets a finding name only its subject.
-"""The finding's path when the given path doesn't fit the finding's path rule (an absolute or Windows-style
-path); the given path is then named only in the subject and the message."""
 
 _WINDOWS_DRIVE = re.compile(r"^[A-Za-z]:")
 _CLOEXEC = getattr(os, "O_CLOEXEC", 0)
