@@ -157,13 +157,13 @@ disk, so ADR-0017 doesn't apply. Whatever of them reaches the wire goes through 
 | Entity | Holds | Notes |
 | --- | --- | --- |
 | `CallContext` | project root or none, the named roots' folders (`user-config`, `package`, `provider`), session id, call id, benchhand version, surface (`mcp`, `debug`, `cli`) | built by trusted edge code, never from a client value; dispatch reads the surface, and only `cli` reaches an admin descriptor; FR-024, FR-064, FR-065 |
-| `CallState` | the descriptor, the context, the `ToolReport`, the envelope and the findings steps added; `arguments`, the validated plain JSON value, set only when validation passed and never changed after; `refusal`, the codes and pointers of a refused validation, with no values. It holds no raw arguments: the chain hands the raw value to the validation step alone, through `check(raw, call)`. | the one argument of every other step method; FR-024, FR-067, research R4, R6 |
+| `CallState` | the descriptor, the context, the `ToolReport`, the envelope and the findings steps added; `arguments`, the validated plain JSON value, set only when validation passed and never changed after; `refusal`, the codes and pointers of a refused validation, with no values. It holds no raw arguments: the chain hands the raw value to the validation step alone, through `check(raw, call)`. The descriptor is none only on a `chain.dispatch.unknown_tool` refusal, and then `unknown_tool_digest` holds the sha256 of the UTF-8 name the caller sent. The chain keeps the raw name out of the call's state, which `test_an_unknown_name_reaches_the_steps_only_as_its_digest` checks. | the one argument of every other step method; FR-024, FR-043, FR-066, FR-067, research R4, R6 |
 | `ToolReport` | reported input files with their digests, and reported providers | the body opens each input through `open_input(path)`, which runs the containment walk and hashes the bytes read; read by provenance; FR-051, FR-065 |
 | `Step` | `inbound(call) -> Envelope or None`, `outbound(call) -> None`, `commit(call) -> None` | a Protocol; `commit` runs after the outbound pass; FR-021, FR-026, research R6 |
 | `ChainSlots` | `stage_check`, `cache` and `telemetry` | the only configurable part; FR-030 |
 | `StageCheck` | `check(context, stage_gate_class) -> StageDecision` | spec 001 supplies the real one; research R8 |
 | `ResultFinaliser` | spec 004's protocol, `finalise(finished: FinishedJob) -> bytes`; the chain's implementation holds the starting call's `CallContext`, descriptor, arguments digest and `ToolReport` | built per job start by `CallState.job_finaliser()` and passed by the body in spec 004's `JobStart`; returns RFC 8785 bytes; a second call returns the same bytes and runs nothing; FR-062, research R11 |
-| `ToolRegistry` (runtime) | the descriptors from `registry.json`, each bound to its body | a lookup per surface: `mcp` and `debug` leave out admin descriptors, `cli` includes them (ledger 009-M7); refuses a body without a descriptor and an inconsistent registry or schema at load; FR-001, FR-007, FR-064, FR-070 |
+| `ToolRegistry` (runtime) | the descriptors from `registry.json`, each bound to its body | `tools()` holds every tool whose flag is on, admin included, and the chain is built over it, so dispatch's surface check refuses admin on `mcp` and `debug`. `view(surface)` lists tools for a surface: `mcp` and `debug` leave out admin descriptors, `cli` includes them (ledger 009-M7). The registry refuses a body without a descriptor and an inconsistent registry or schema at load; FR-001, FR-007, FR-064, FR-070 |
 
 ## State of one call
 
@@ -183,8 +183,10 @@ received ─ dispatch ─┬─ refused: unknown tool, admin on mcp or debug, ov
 job ends ─ ResultFinaliser.finalise, once per job ─ outbound steps and commit with the starting tool's descriptor
 ```
 
-- Dispatch looks up the tool and checks the surface and the argument budget before validation (FR-064,
-  FR-069). Its refusal still gets an audit entry and a stamp.
+- Dispatch acts before validation, in this order: it looks up the tool, checks the surface, then parses the raw
+  argument bytes against the argument budget (FR-064, FR-067, FR-069). The name and the surface don't depend on
+  the arguments, so arguments that fail to parse never hide `chain.dispatch.unknown_tool` or
+  `chain.dispatch.admin_refused`. Its refusal still gets an audit entry and a stamp.
 - A refusal on the way in skips the later inbound steps and the body. Audit, provenance and telemetry still act on
   the way out (FR-021). After a validation refusal they see only the refusal data, never the raw arguments
   (FR-024).

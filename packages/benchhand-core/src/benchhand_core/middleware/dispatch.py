@@ -5,8 +5,10 @@
 """Dispatch, the chain's first act on a call, before validation (spec 011, FR-064, FR-067, FR-069; analyze S1,
 S6).
 
-In order, dispatch parses the raw arguments with the strict parser, looks up the tool and checks that the call's
-surface may reach it. Surfaces ``mcp`` and ``debug`` leave out ``admin`` descriptors, and ``cli`` includes them.
+In order, dispatch looks up the tool, checks that the call's surface may reach it, and only then parses the raw
+arguments with the strict parser, so arguments that fail to parse never hide an unknown name or an admin refusal:
+neither depends on the arguments. Surfaces ``mcp`` and ``debug`` leave out ``admin`` descriptors, and ``cli``
+includes them.
 The surface comes from the ``CallContext`` that edge code sets: dispatch reads no client value, and a request a
 provider forwards never has surface ``cli``. A refusal is an error envelope that skips every inbound step and the
 body, and still takes the outbound and commit passes, so it gets its audit entry and stamp. The admin refusal
@@ -61,14 +63,9 @@ def admin_command(tool_name: str) -> str:
 def dispatch(
     tools: Mapping[str, BoundTool], tool_name: str, raw_arguments: bytes, surface: Surface
 ) -> Dispatched | DispatchRefused:
-    """Dispatch the call of ``tool_name`` on ``raw_arguments`` from ``surface`` among ``tools``."""
+    """Dispatch the call of ``tool_name`` on ``raw_arguments`` from ``surface`` among ``tools``, the whole
+    registry: the surface check here, not the set of tools, keeps an admin tool off ``mcp`` and ``debug``."""
     tool = tools.get(tool_name)
-    try:
-        arguments = parse_arguments(raw_arguments)
-    except ArgumentsRefused as refused:
-        subject = codes.DISPATCH_SUBJECT if tool is None else tool.descriptor.name
-        finding = codes.chain_finding(refused.code, Severity.error, subject, refused.message)
-        return DispatchRefused(tool, _error(finding))
     if tool is None:
         message = f"No tool of this name is offered on surface {surface}."
         finding = codes.chain_finding(
@@ -77,6 +74,11 @@ def dispatch(
         return DispatchRefused(None, _error(finding))
     if not surface_admits(tool.descriptor, surface):
         return DispatchRefused(tool, _admin_refused(tool.descriptor, surface))
+    try:
+        arguments = parse_arguments(raw_arguments)
+    except ArgumentsRefused as refused:
+        finding = codes.chain_finding(refused.code, Severity.error, tool.descriptor.name, refused.message)
+        return DispatchRefused(tool, _error(finding))
     return Dispatched(tool, arguments)
 
 

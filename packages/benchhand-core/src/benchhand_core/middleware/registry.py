@@ -100,8 +100,14 @@ class ToolRegistry:
         }
         return cls(tools, {tool.entry.descriptor.name: tool.schemas for tool in loaded})
 
+    def tools(self) -> dict[str, BoundTool]:
+        """Copies of every flag-on tool, admin tools included, by name: what the chain is built over. Dispatch,
+        not this set, keeps an admin tool off ``mcp`` and ``debug`` (FR-064)."""
+        return {name: _copied(tool) for name, tool in self._tools.items()}
+
     def view(self, surface: Surface) -> dict[str, BoundTool]:
-        """The tools ``surface`` may dispatch, by name: ``mcp`` and ``debug`` leave out admin descriptors."""
+        """The tools ``surface`` may dispatch, by name, for listing them (an MCP ``tools/list``): ``mcp`` and
+        ``debug`` leave out admin descriptors. Build the chain over ``tools()``, not a view."""
         return {
             name: _copied(tool)
             for name, tool in self._tools.items()

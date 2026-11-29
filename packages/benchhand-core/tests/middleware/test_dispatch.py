@@ -9,10 +9,12 @@ passes, where audit and provenance act."""
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import pytest
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
@@ -22,13 +24,14 @@ from benchhand_core.middleware import (
     CallContext,
     CallState,
     Chain,
+    ChainSlots,
     Envelope,
     JsonObject,
     Surface,
     ToolRegistry,
     findings,
 )
-from benchhand_core.middleware.chain import ChainSteps
+from benchhand_core.middleware.chain import ChainSteps, _steps_for
 from benchhand_core.middleware.dispatch import admin_command
 from benchhand_core.middleware.parse import MAX_ARGUMENTS_BYTES, MAX_ARGUMENTS_DEPTH
 
@@ -82,10 +85,9 @@ class Recorder:
 
     def record(self, call: CallState) -> Record:
         assert call.envelope is not None
-        known = call.descriptor is not None
         return Record(
-            tool=call.tool_name if known else None,
-            tool_sha256=None if known else hashlib.sha256(call.tool_name.encode()).hexdigest(),
+            tool=None if call.descriptor is None else call.descriptor.name,
+            tool_sha256=call.unknown_tool_digest,
             status=call.envelope.status.value,
             codes=[finding.code for finding in call.envelope.findings],
         )
@@ -145,9 +147,10 @@ def registry(tmp_path: Path) -> ToolRegistry:
 
 
 def chain(registry: ToolRegistry, recorder: Recorder) -> Chain:
-    def recording(name: str) -> BoundTool:
-        tool = registry.view(Surface.cli)[name]
+    """A chain over the whole registry, as an edge builds it, with recording steps and bodies."""
+    tools = registry.tools()
 
+    def recording(tool: BoundTool) -> BoundTool:
         def run(call: CallState) -> Envelope:
             recorder.events.append("body")
             recorder.bodies.append(call)
@@ -155,7 +158,7 @@ def chain(registry: ToolRegistry, recorder: Recorder) -> Chain:
 
         return BoundTool(tool.descriptor, run)
 
-    return Chain._with_steps({name: recording(name) for name in registry.view(Surface.cli)}, steps(recorder))
+    return Chain._with_steps({name: recording(tool) for name, tool in tools.items()}, steps(recorder))
 
 
 def codes_of(result: Envelope) -> list[str]:
@@ -237,6 +240,102 @@ def test_a_flag_off_tool_is_an_unknown_name(registry: ToolRegistry) -> None:
     assert_refused(result, recorder, findings.DISPATCH_UNKNOWN_TOOL)
 
 
+def test_the_chain_the_mcp_server_builds_refuses_admin_and_flag_off_tools(registry: ToolRegistry) -> None:
+    # The server builds its chain over the whole registry and lists tools from view(mcp): the chain's own
+    # surface check, not a filtered set of tools, refuses an admin tool.
+    server = Chain(registry.tools(), ChainSlots())
+
+    assert ADMIN not in registry.view(Surface.mcp)
+    assert codes_of(server.call(ADMIN, encoded({}), context(Surface.mcp))) == [
+        findings.DISPATCH_ADMIN_REFUSED
+    ]
+    assert codes_of(server.call("flagged.tool", encoded({}), context(Surface.mcp))) == [
+        findings.DISPATCH_UNKNOWN_TOOL
+    ]
+    assert server.call(READ, encoded({}), context(Surface.mcp)).status is EnvelopeStatus.ok
+
+
+@pytest.mark.parametrize("raw", [b'{"a": 1, "a": 2}', b"[", b'{"a": NaN}', b"x" * (MAX_ARGUMENTS_BYTES + 1)])
+def test_arguments_that_fail_to_parse_never_hide_an_unknown_name(registry: ToolRegistry, raw: bytes) -> None:
+    recorder = Recorder()
+
+    result = chain(registry, recorder).call("no.such_tool", raw, context(Surface.mcp))
+
+    assert_refused(result, recorder, findings.DISPATCH_UNKNOWN_TOOL)
+    assert [(entry.tool, entry.tool_sha256) for entry in recorder.audit] == [
+        (None, hashlib.sha256(b"no.such_tool").hexdigest())
+    ]
+
+
+@pytest.mark.parametrize("raw", [b'{"a": 1, "a": 2}', b"[", b'{"a": NaN}', b"x" * (MAX_ARGUMENTS_BYTES + 1)])
+def test_arguments_that_fail_to_parse_never_hide_an_admin_refusal(registry: ToolRegistry, raw: bytes) -> None:
+    recorder = Recorder()
+
+    result = chain(registry, recorder).call(ADMIN, raw, context(Surface.mcp))
+
+    assert_refused(result, recorder, findings.DISPATCH_ADMIN_REFUSED)
+    assert [(entry.tool, entry.tool_sha256) for entry in recorder.audit] == [(ADMIN, None)]
+
+
+@dataclass
+class Spy:
+    """A real step, wrapped so that every call of it records everything the step can see of the call."""
+
+    step: Any
+    seen: list[str]
+    fails_on_commit: bool = False
+
+    def _see(self, call: CallState) -> None:
+        self.seen.append(repr(call))
+        self.seen.append(repr(copy.deepcopy(vars(call))))
+        if call.envelope is not None:
+            self.seen.append(call.envelope.model_dump_json())
+
+    def check(self, raw: JsonObject, call: CallState) -> Envelope | None:
+        self._see(call)
+        return self.step.check(raw, call)
+
+    def inbound(self, call: CallState) -> Envelope | None:
+        self._see(call)
+        return self.step.inbound(call)
+
+    def outbound(self, call: CallState) -> None:
+        self._see(call)
+        self.step.outbound(call)
+
+    def commit(self, call: CallState) -> None:
+        self._see(call)
+        self.step.commit(call)
+        if self.fails_on_commit:
+            raise RuntimeError("telemetry is down")
+
+
+def test_an_unknown_name_reaches_the_steps_only_as_its_digest(registry: ToolRegistry, tmp_path: Path) -> None:
+    # STUB(bhn-mjd7, bhn-r4e5): the audit and provenance positions hold the shipped default steps until those
+    # steps land; their beads rerun this check through the real audit entry and stamp.
+    name = f"secret.{SEED.replace('-', '_')}"
+    seen: list[str] = []
+    real = _steps_for(ChainSlots())
+    spied = ChainSteps(
+        **{field_name: Spy(getattr(real, field_name), seen) for field_name in ChainSteps._fields[:-1]},
+        telemetry=Spy(real.telemetry, seen, fails_on_commit=True),
+    )
+
+    result = Chain._with_steps(registry.tools(), spied).call(
+        name, encoded({}), context(Surface.mcp, tmp_path)
+    )
+
+    digest = hashlib.sha256(name.encode()).hexdigest()
+    assert len(seen) == 3 * len(OUTBOUND_AND_COMMIT)
+    assert all(name not in state for state in seen)
+    assert any(digest in state for state in seen)
+    assert codes_of(result) == [findings.DISPATCH_UNKNOWN_TOOL]
+    assert name not in result.model_dump_json()
+    [line] = (tmp_path / ".benchhand" / "logs" / "chain.log").read_text().splitlines()
+    assert "tool" not in json.loads(line)
+    assert name not in line
+
+
 def test_an_unknown_name_is_digested_in_the_audit_and_the_stamp_and_never_copied(
     registry: ToolRegistry,
 ) -> None:
@@ -249,24 +348,6 @@ def test_an_unknown_name_is_digested_in_the_audit_and_the_stamp_and_never_copied
     assert [(entry.tool, entry.tool_sha256) for entry in recorder.audit] == [(None, digest)]
     assert [(stamp.tool, stamp.tool_sha256) for stamp in recorder.stamps] == [(None, digest)]
     assert name not in result.model_dump_json()
-
-
-def test_an_unknown_name_writes_no_name_to_the_chain_log(registry: ToolRegistry, tmp_path: Path) -> None:
-    recorder = Recorder()
-    failing = steps(recorder)
-
-    def fail(call: CallState) -> None:
-        raise RuntimeError("telemetry is down")
-
-    failing.telemetry.commit = fail  # type: ignore[method-assign]
-    name = f"secret.{SEED.replace('-', '_')}"
-    tools = {READ: registry.view(Surface.cli)[READ]}
-
-    Chain._with_steps(tools, failing).call(name, encoded({}), context(Surface.mcp, tmp_path))
-
-    [line] = (tmp_path / ".benchhand" / "logs" / "chain.log").read_text().splitlines()
-    assert "tool" not in json.loads(line)
-    assert name not in line
 
 
 def test_arguments_one_byte_over_the_bound_are_refused_before_validation(registry: ToolRegistry) -> None:
