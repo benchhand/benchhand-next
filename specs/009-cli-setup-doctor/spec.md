@@ -230,7 +230,7 @@ synthetic project's `design/rules/` and compare its bundles with the ones a host
 2. **Given** a rule list with a type error, **When** the author runs `rules compile`, **Then** it reports the file, line and column, writes no entry for that list, and exits 1.
 3. **Given** an install that carries the pinned tool, **When** `rules compile` runs, **Then** it uses that tool and downloads nothing.
 4. **Given** a project with its own rule lists and no bundle, **When** the server loads the flow, **Then** the server compiles them, and the user runs no command.
-5. **Given** a project with its own rule lists, **When** the user runs `rules compile` on its `design/rules/` folder, **Then** the command writes each bundle and its MAC under `.benchhand/rules/` and nothing into `design/`. Each file matches the server's load byte for byte.
+5. **Given** a project with its own rule lists, **When** the user runs `rules compile` on `design/rules/`, **Then** the command writes each bundle under `.benchhand/rules/`. It writes each MAC beside its bundle, and nothing into `design/`. Each file matches the server's load byte for byte.
 
 ---
 

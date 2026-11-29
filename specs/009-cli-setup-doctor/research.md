@@ -218,17 +218,16 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
     under it, runs spec 002's one compile operation on each (002, FR-041; `compile_rule_list`, bead `bhn-9143`),
     and returns one `Cel.Bundle.RuleListCompile` per list, with reason `requested` (ledger 002-M7).
   - The walk and the writes stay under `root` with links resolved, and the body refuses a link that leaves it.
-    The one exception is a project list's bundle and MAC, which spec 002's compile writes under
-    `.benchhand/rules/`. The walk visits at most 10,000 entries, descends at most 32 levels and follows no link
-    to a directory, and one
-    run compiles at most 256 lists. Spec 002's operation bounds each list's source size, its compile time of 10
-    seconds and the tool's output (002, FR-048; spec FR-069). The walk bounds and the count are estimates, well
-    above benchhand's own four lists, to be measured by the Phase 3 review run.
-  - For a root under a project's `design/rules/`, the body calls `compile_rule_list` with origin `project`, as
-    a load does (002 FR-040 and FR-041, spec FR-043, owner 009 Q6). That call writes each bundle and its MAC
-    under the project's `.benchhand/rules/`, signed with the user's key (002, FR-045). Without a usable key it
-    writes no MAC and gives `cel.bundle.key_unavailable`. The command and a load then write the same bytes for
-    the same list, key and tool, through one compile path.
+    The one exception is a project list's bundle and MAC, which spec 002's compile writes under the project's
+    `.benchhand/rules/` folder. The walk visits at most 10,000 entries, descends at most 32 levels and follows
+    no link to a directory, and one run compiles at most 256 lists. Spec 002's operation bounds each list's
+    source size, its compile time of 10 seconds and the tool's output (002, FR-048; spec FR-069). The walk bounds
+    and the count are estimates, well above benchhand's own four lists, to be measured by the Phase 3 review run.
+  - For a root under `design/rules/`, the body calls `compile_rule_list` with origin `project`, as a load does
+    (002 FR-040 and FR-041; owner 009 Q6). That call writes each bundle and its MAC under the project's
+    `.benchhand/rules/`, signed with the user's key (002, FR-045). Without a usable key it writes no MAC and
+    gives `cel.bundle.key_unavailable`. The command and a load then write the same bytes for the same list, key
+    and tool, through one compile path.
   - The compile tool is found by spec 002's lookup: the installed `benchhand-celcheck` distribution's binary
     first, then only an explicitly selected repository build, never a binary from the root, the working
     directory or `PATH` (002, `bhn-9143`; spec FR-044).
