@@ -33,7 +33,7 @@ test("the home page names its base in the site title", () => {
 
 for (const [component, className, count] of [
   ["Hero", "bh-actions", 3],
-  ["SectionMap", "bh-map", 5],
+  ["SectionMap", "bh-map", 6],
   ["SocialIcons", "bh-sections", 3],
 ]) {
   test(`every ${component} link is a page of the built site`, () => {
