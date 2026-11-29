@@ -381,3 +381,29 @@ Each entry says what this plan decides, why, and which alternatives it weighed. 
 - **Alternatives**:
   - cut everywhere, which prints handles that can't be fetched;
   - on the CLI, write the whole result to a file and print the cut part with that file as an artifact.
+
+## R19. Tunable limits (ADR-0024)
+
+- **Decision** (owner, 2026-11-29, Plannotator Inbox `msg_01M8KDKC7846J17BX5HXGJJ69C`): each limit below is a
+  named entry in spec 009's limit registry (009 FR-071), a field of the `envelope` table in `benchhand.toml`. Its
+  default is unchanged. Its ceiling follows ADR-0024's starting rule, 16 times the default and 256 for a
+  nesting depth, unless the table gives another value and its reason. A project may set each one.
+
+  | Name | Default | Ceiling | Source |
+  | --- | --- | --- | --- |
+  | `envelope.result_bound_bytes` | 20,000, minimum 16,384 | 320,000 | R9 |
+  | `envelope.store_max_result_bytes` | 16 MiB | 256 MiB | FR-048, R12 |
+  | `envelope.store_max_session_bytes` | 64 MiB | 1 GiB | FR-048, R12 |
+  | `envelope.store_max_session_results` | 256 | 4,096 | FR-048, R12 |
+  | `envelope.handle_retention_days` | 14 | 224 | R12 |
+  | `envelope.handle_max_rows` | 1,000 | 16,000 | R12 |
+  | `envelope.quote_max_chars` | 200 | 3,200 | FR-035, FR-051 |
+
+- **The bound's minimum**: spec 011's largest fallback plus its reserve must fit, about 15,750 bytes (011
+  research R17), so the minimum is 16,384. Spec 011's T025 measures it.
+- **Not tunable**: `warm_reason`'s 200 characters, a contract bound that the fallback counts (FR-003); the first
+  512 characters of the instructions, which is Codex's cut (FR-029); and the bootstrap skill's 25 lines
+  (SC-008).
+- **Before the registry**: a task that builds a limit before spec 009's registry (bead `bhn-5gsb`) keeps its
+  default as a constant marked `# STUB(bhn-5gsb)`, and spec 009's swap (bead `bhn-ektj`) moves it. Bead
+  `bhn-3muc.1` measures the values.
