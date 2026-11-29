@@ -278,7 +278,8 @@
         "phase": "3",
         "external_dependency": "spec 005 (bhn-h1c3) B9 bhn-lmoa: the profile's fea block and its check (IR-164); producer-owned later swaps: the viewer-cache check under spec 39 (bhn-u6x1) and the host-registration and startup-timeout check under spec 41 (bhn-udyv, Phase 6)",
         "execution_agent_type": "worker"
-      }
+      },
+      "notes": "ADR-0024 (owner, 2026-11-29): the probe limits are registry entries `doctor.probe_timeout_s` (default 5, ceiling 80) and `doctor.probe_max_output_bytes` (default 64 KiB, ceiling 1 MiB), which bhn-9ljy registers. Read them from the registry (bhn-5gsb). If this task lands first, keep the defaults as constants marked `# STUB(bhn-5gsb)`. A check that declares a smaller limit keeps it (FR-066, FR-077)."
     },
     {
       "key": "T017",
@@ -413,7 +414,8 @@
         "phase": "3",
         "external_dependency": "spec 002 (bhn-r94l) bhn-9143: the compile operation, its tool lookup (installed wheel first, repository build only when selected), its bounds and its time limit (002 FR-040, FR-041, FR-048; ledger 009-M9, 002-M7); spec 011 (bhn-pbxi) bhn-r4e5: input reporting with named roots",
         "execution_agent_type": "worker"
-      }
+      },
+      "notes": "ADR-0024 (owner, 2026-11-29): the walk bounds and the list count are registry entries `rules.max_walk_entries` (default 10,000, ceiling 160,000), `rules.max_walk_depth` (32, ceiling 256) and `rules.max_lists` (256, ceiling 4,096), which bhn-9ljy registers. Read them from the registry (bhn-5gsb). If this task lands first, keep the defaults as constants marked `# STUB(bhn-5gsb)` (FR-069, FR-077)."
     },
     {
       "key": "T024",
@@ -511,7 +513,8 @@
         "phase": "3",
         "external_dependency": "spec 011 (bhn-pbxi) B1 bhn-vwie: catalogue check against registry.json (011 M11)",
         "execution_agent_type": "worker"
-      }
+      },
+      "notes": "Owner msg_01M8KDKC7846J17BX5HXGJJ69C: the catalogue gains `config list`, `config get`, `config set` and `provider trust`, each with access `admin` (FR-001, FR-060)."
     },
     {
       "key": "T030",
@@ -530,7 +533,8 @@
       "metadata": {
         "phase": "3",
         "execution_agent_type": "worker"
-      }
+      },
+      "notes": "ADR-0024 (owner, 2026-11-29): `docs/cli.md` also documents `--limit`, `config list|get|set [--project DIR]`, the registry with each limit's default, minimum, ceiling and source, and `provider trust` (FR-071 to FR-078; beads bhn-ut5o, bhn-4fhw, bhn-kfd6)."
     },
     {
       "key": "T031",
@@ -589,7 +593,8 @@
         "phase": "4",
         "external_dependency": "spec 010 (bhn-cy83) bhn-zpcr: manifest inspection and ProviderHost (010 FR-045); bhn-utti: environment builder (010 FR-036); bhn-itzf: input-file report",
         "execution_agent_type": "worker"
-      }
+      },
+      "notes": "Owner msg_01M8KDKC7846J17BX5HXGJJ69C: the fix for an unauthorized manifest location is `benchhand provider trust <location>` (spec 010 FR-074; this spec FR-078; bead bhn-kfd6)."
     },
     {
       "key": "T034",
@@ -650,7 +655,8 @@
         "phase": "4",
         "external_dependency": "spec 28 (bhn-ynwu): managed FreeCAD download with consent and SHA-256 (ledger 009-M11)",
         "execution_agent_type": "worker"
-      }
+      },
+      "notes": "ADR-0024 (owner, 2026-11-29): the download bounds are registry entries `setup.download_timeout_s` (default 1,800, ceiling 28,800), `setup.download_max_bytes` (2 GiB, ceiling 32 GiB), `setup.extract_max_bytes` (8 GiB, ceiling 128 GiB) and `setup.extract_max_entries` (200,000, ceiling 3,200,000), which bhn-9ljy registers. Read them from the registry (bhn-5gsb) (FR-068, FR-077)."
     },
     {
       "key": "T037",
@@ -745,7 +751,8 @@
       "metadata": {
         "phase": "3",
         "execution_agent_type": "worker"
-      }
+      },
+      "notes": "ADR-0024 (owner, 2026-11-29): the write allowlist adds `config set`, which writes only a `benchhand.toml`, and `provider trust`, which writes only the user's (FR-002). The admin audit matrix adds `config.list`, `config.get`, `config.set` and `provider.trust`."
     },
     {
       "key": "T042",
@@ -842,6 +849,188 @@
         "phase": "4",
         "external_dependency": "spec 010 (bhn-cy83) bhn-mh02: ProviderFailure codes put an `infra.` finding first at the report boundary (010 research R16, ledger 010-M4)",
         "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T047",
+      "type": "task",
+      "priority": 1,
+      "title": "Limit registry: LimitEntry, register() and resolve_limits(), with per-layer ranges and the source of each value",
+      "description": "B13 (ADR-0024 decisions 2 to 5; FR-071 to FR-074; research R16; data-model.md, Runtime entities). Add `packages/benchhand-core/src/benchhand_core/config/limits.py`.\n\n- `LimitEntry`: name (`<table>.<field>` in `benchhand.toml`), owner, the owner's generated settings field (which gives the default and the minimum), the ceiling in code, the unit, and `project_settable` (default true). `register(*entries)` is the one call an owner makes from its own module; a second entry with one name is refused at import.\n- `resolve_limits(layers)`: runs after bhn-un52's per-file contract check. For each entry it walks the default, the user file, the project file and the `--limit` values, in that order, and returns a `LimitValue` (value and source) and the findings.\n- A value above the ceiling or below the minimum, at any layer, is refused with `settings.limit_out_of_range`, naming the source, the key and the allowed range, never the value; the limit takes the layer below. The line comes from bhn-un52's locator.\n- A project value for an entry that isn't project-settable is ignored with the warning `settings.limit_user_only`, naming the file and the key. The `cel.*` entries are the only ones, registered by spec 002.\n- A `--limit` naming no entry gives `settings.limit_unknown`, which the edge (T049) turns into a usage error.\n- Each owner whose limit is built before this lands keeps the default as a constant marked `# STUB(bhn-5gsb)`; T054 moves them.\n\nTests (unit, `packages/benchhand-core/tests/config/test_limits.py`): the precedence over four layers; a value over the ceiling and one under the minimum refused at each layer, with the file, line, key and range; a non-project-settable entry ignored from the project file and set from the user file and from `--limit`; a duplicate name refused; every `LimitValue` carries its source.\n\nFRs: FR-071 to FR-074. Owner: msg_01M8KDKC7846J17BX5HXGJJ69C.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`packages/benchhand-core/tests/config/test_limits.py` passes: default < user < project < `--limit` precedence; `settings.limit_out_of_range` for a value over the ceiling and one under the minimum at the user, project and `--limit` layers, each naming source, line, key and range and falling back to the layer below; `settings.limit_user_only` for a project value of a non-project-settable entry, which the user file and `--limit` still set; a duplicate registration refused at import; each resolved value carries its source. `just typecheck` reports no errors.",
+      "parent_id": "bhn-mol-rk7c",
+      "spec_id": "009-cli-setup-doctor",
+      "labels": [
+        "b13",
+        "spec-009"
+      ],
+      "metadata": {
+        "phase": "2",
+        "execution_agent_type": "worker",
+        "execution_reasoning_effort": "high"
+      }
+    },
+    {
+      "key": "T048",
+      "type": "task",
+      "priority": 2,
+      "title": "Config tables: doctor, setup and rules, this spec's limits as registry entries",
+      "description": "B13 (FR-077; research R16, the table of this spec's limits). Add the `doctor`, `setup` and `rules` tables to `contracts/config/benchhand.tsp` as a minor version, each field with its default and minimum, and register the nine entries of research R16 with their ceilings: `doctor.probe_timeout_s` (5, ceiling 80), `doctor.probe_max_output_bytes` (64 KiB, 1 MiB), `setup.download_timeout_s` (1,800, 28,800), `setup.download_max_bytes` (2 GiB, 32 GiB), `setup.extract_max_bytes` (8 GiB, 128 GiB), `setup.extract_max_entries` (200,000, 3,200,000), `rules.max_walk_entries` (10,000, 160,000), `rules.max_walk_depth` (32, 256), `rules.max_lists` (256, 4,096). No default changes.\n\nThe probe budget (bhn-cegg), the `rules.compile` walk (bhn-iby0) and the managed download (bhn-unr7) read these values from the registry; each of those tasks that lands first keeps its constant under `# STUB(bhn-5gsb)`.\n\nTests: `tests/test_config_contract.py` covers the three tables; `test_limits.py` checks the nine entries' defaults, minimums and ceilings.\n\nFRs: FR-062, FR-077.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`tests/test_config_contract.py` validates a `benchhand.toml` with `doctor`, `setup` and `rules` tables and refuses an unknown key in each; `packages/benchhand-core/tests/config/test_limits.py` shows the nine entries of research R16 with their defaults, minimums and ceilings; the contract drift check is clean.",
+      "parent_id": "bhn-mol-rk7c",
+      "spec_id": "009-cli-setup-doctor",
+      "labels": [
+        "b13",
+        "spec-009"
+      ],
+      "metadata": {
+        "phase": "3",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T049",
+      "type": "task",
+      "priority": 2,
+      "title": "Edge: --limit <name>=<value> on every command, a usage error when unknown or out of range",
+      "description": "B13 (FR-072, FR-073; research R16). In `packages/benchhand/src/benchhand/cli/edge.py`, accept `--limit <name>=<value>`, more than once, on every command, and hand the values to `resolve_limits()` (T047) as the top layer. A `--limit` applies only to the command it is given on and is never written.\n\n- A malformed value, a name no entry has (`settings.limit_unknown`) or a value out of range (`settings.limit_out_of_range`) is a usage error by FR-064: nothing on stdout, the finding on stderr, exit 2, and no call.\n- A refused or ignored file value (T047) is printed on stderr and the command goes on (FR-073).\n\nTests (CLI kind, `packages/benchhand/tests/test_cli_config.py`): `--limit` overrides the project file for one run and changes no file; an unknown name and an out-of-range value each exit 2 with the code on stderr and make no chain call; a project file value out of range is printed on stderr while the command runs.\n\nFRs: FR-064, FR-072, FR-073.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`packages/benchhand/tests/test_cli_config.py` passes: a `--limit` value is in force for that run only and no file changes; `--limit` with an unknown name or an out-of-range value exits 2 with `settings.limit_unknown` or `settings.limit_out_of_range` on stderr, prints nothing on stdout and makes no chain call; an out-of-range file value is printed on stderr and the command still runs.",
+      "parent_id": "bhn-mol-rk7c",
+      "spec_id": "009-cli-setup-doctor",
+      "labels": [
+        "b13",
+        "spec-009"
+      ],
+      "metadata": {
+        "phase": "3",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T050",
+      "type": "task",
+      "priority": 2,
+      "title": "Writer: benchhand_core.config.write edits one key of a benchhand.toml with tomlkit and keeps the rest",
+      "description": "B13 (ADR-0024 decision 1; FR-075; research R16). Add `packages/benchhand-core/src/benchhand_core/config/write.py` and `tomlkit` 0.15 as a direct dependency of `benchhand-core`; pass `tests/test_package_licences.py`.\n\n- `set_key(path, table, key, value)` and `append_to_list(path, table, key, item)` parse the file with `tomlkit`, change the one key, create the table or the file when missing, and write through a temporary file and a rename in the same folder.\n- The target must be a regular file or absent; a link or another kind of file is refused with a named finding and nothing is written.\n- Nothing else in the file changes: comments, order, spacing and the other keys stay byte for byte.\n\n`config set` (T052) and `provider trust` (T056) are its only callers.\n\nTests (unit, `packages/benchhand-core/tests/config/test_config_write.py`): a file with a header comment, comment lines and inline comments keeps every byte outside the changed key; a missing file and a missing table are created; a target that is a link is refused; a write interrupted before the rename leaves the old file.\n\nFRs: FR-075.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`packages/benchhand-core/tests/config/test_config_write.py` passes: after `set_key` and `append_to_list`, every byte outside the changed key is unchanged in a file with header, line and inline comments; a missing file and table are created; a link target is refused with nothing written; a failure before the rename leaves the old file intact; `tomlkit` is a direct dependency and `tests/test_package_licences.py` passes.",
+      "parent_id": "bhn-mol-rk7c",
+      "spec_id": "009-cli-setup-doctor",
+      "labels": [
+        "b13",
+        "spec-009"
+      ],
+      "metadata": {
+        "phase": "3",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T051",
+      "type": "task",
+      "priority": 2,
+      "title": "Contract: config/limits 0.1.0 with configListTool, configGetTool and configSetTool",
+      "description": "B13 (plan.md, Contracts 6; data-model.md, Limit list). Add `contracts/config/limits.tsp`, namespace `Config.Limits`: `LimitListInput`, `LimitGetInput` (`name`) and `LimitSetInput` (`name`, `value`, `target`: `user` or `project`), each carrying its descriptor const (access `admin`, stage-gate class `none`, mode `sync`, phase 3) and the payload `LimitList` of `LimitReport` entries: `name`, `owner`, `value`, `default`, `minimum`, `ceiling`, `unit`, `source` (`default`, `user`, `project` or `cli`), `file` (for `user` and `project`), `project_settable`. Start at 0.1.0 with an entry in `docs/contract/versioning.md`, migration note none. Regenerate the models, the types and the reference docs.\n\nTests: `tests/test_env_contracts.py` (or a new `tests/test_config_limits_contract.py`) validates an example of each input and a payload, and refuses a `file` on a `default` source.\n\nFRs: FR-054, FR-056, FR-075. ADR-0017.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`contracts/config/limits.tsp` compiles with `--warn-as-error`; the generated models and reference docs are committed and the drift check is clean; a contract test validates the three inputs and a `LimitList` example and refuses a `LimitReport` whose `source` is `default` with a `file`; the three descriptors pass spec 011's descriptor check with access `admin`.",
+      "parent_id": "bhn-mol-rk7c",
+      "spec_id": "009-cli-setup-doctor",
+      "labels": [
+        "b13",
+        "spec-009"
+      ],
+      "metadata": {
+        "phase": "3",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T052",
+      "type": "task",
+      "priority": 2,
+      "title": "config.list, config.get and config.set bodies, and `benchhand config list|get|set [--project DIR]`",
+      "description": "B13 (FR-001, FR-002, FR-054, FR-075; research R16). Bodies in `packages/benchhand-core/src/benchhand_core/config/tools.py`, commands in the `cli` package, each through `Chain.call` as `admin` operations (FR-055).\n\n- `list` and `get` return the resolved values (T047) as a `LimitList` (T051). `--project DIR` names the project whose file joins the merge; outside a project the merge has no project layer.\n- `set` writes the user's file, or with `--project DIR` that project's file, through T050's writer. Before it writes it refuses an unknown name (`settings.limit_unknown`), a value out of range (`settings.limit_out_of_range`) and `--project` for an entry that isn't project-settable (`settings.limit_user_only`), each as a `refused` envelope with the file unchanged.\n- Each body reports the files it reads and the one it writes to the `ToolReport` (FR-058).\n\nTests (CLI kind, `packages/benchhand/tests/test_cli_config.py`): `list --json` prints one envelope with every registered limit and its source; `set` then `get` shows the new value from the user file; `set --project` writes the project file; each refusal exits 1 with its code and leaves the file byte for byte; none of the three is an MCP tool.\n\nFRs: FR-054, FR-055, FR-058, FR-075.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`packages/benchhand/tests/test_cli_config.py` passes: `config list --json` prints one envelope listing every registered limit with value, default, minimum, ceiling and source; `config set` then `config get` shows the value with source `user`; `config set --project DIR` writes that project's file; an unknown name, an out-of-range value and `--project` on a `cel.*` entry each exit 1 with `settings.limit_unknown`, `settings.limit_out_of_range` or `settings.limit_user_only` and leave the file byte for byte; `config.list`, `config.get` and `config.set` are absent from the MCP registry.",
+      "parent_id": "bhn-mol-rk7c",
+      "spec_id": "009-cli-setup-doctor",
+      "labels": [
+        "b13",
+        "spec-009"
+      ],
+      "metadata": {
+        "phase": "3",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T053",
+      "type": "task",
+      "priority": 2,
+      "title": "Doctor: the config check lists each limit that isn't its default, with its source",
+      "description": "B13 (FR-076; research R16; data-model.md, `DoctorCheck.facts`). Extend the `config` check source of bhn-cegg: one fact per limit whose value isn't its default, named by the limit, with the value and its source (user file, project file or `--limit`), a file shown by FR-065. A refused value (`settings.limit_out_of_range`) fails the check with its finding; an ignored one (`settings.limit_user_only`) warns.\n\nTests (`packages/benchhand-core/tests/env/test_doctor.py`): with a user value, a project value and a `--limit`, the facts list exactly those three with their sources; with no files the check passes with no limit facts; an out-of-range project value fails the check; a project value for a `cel.*` entry warns.\n\nFRs: FR-065, FR-073, FR-074, FR-076.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`packages/benchhand-core/tests/env/test_doctor.py` passes: the `config` check's facts name exactly the limits that differ from their defaults, each with value and source (`user`, `project` or `cli`) and the file shown by `host_path` or project-relative; no files gives no limit facts; an out-of-range value fails the check with `settings.limit_out_of_range`; a project `cel.*` value warns with `settings.limit_user_only`.",
+      "parent_id": "bhn-mol-rk7c",
+      "spec_id": "009-cli-setup-doctor",
+      "labels": [
+        "b13",
+        "spec-009"
+      ],
+      "metadata": {
+        "phase": "3",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T054",
+      "type": "task",
+      "priority": 2,
+      "title": "Swap: move every limit constant marked STUB(bhn-5gsb) into the registry",
+      "description": "B13 (ADR-0024, Consequences; research R16). Specs 001 to 011 register their limits in the registry (T047). A task that built a limit before the registry existed kept the default as a constant marked `# STUB(bhn-5gsb)`. Find each marker, add the field to its owner's settings table in `contracts/config/benchhand.tsp` where it is missing, register the entry with the default, minimum and ceiling that the owner's spec lists, and read the value from the registry. No default changes.\n\nRun at the Phase 3 review gate, and again at the Phase 4 gate for the Phase 4 owners.\n\nTests: a repository test finds no `STUB(bhn-5gsb)` marker; `test_limits.py` lists each moved entry with the default, minimum and ceiling of its owner's table (each spec's spec.md or research.md).\n\nFRs: FR-071. Bead bhn-3muc.1 measures the values later.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "A repository grep test finds no `STUB(` marker naming T047's bead id; each moved limit appears in `packages/benchhand-core/tests/config/test_limits.py` with the default, minimum and ceiling its owner's spec lists; every default is unchanged; `just check` passes.",
+      "parent_id": "bhn-mol-rk7c",
+      "spec_id": "009-cli-setup-doctor",
+      "labels": [
+        "b13",
+        "spec-009"
+      ],
+      "metadata": {
+        "phase": "3",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T055",
+      "type": "task",
+      "priority": 2,
+      "title": "Contract: config/trust 0.1.0 with providerTrustTool",
+      "description": "B14 (plan.md, Contracts 7; data-model.md, Provider trust). Add `contracts/config/trust.tsp`, namespace `Config.Trust`: `ProviderTrustInput` (`location`, `consent` default false, `manifest_sha256` required with `consent`), carrying `providerTrustTool` (access `admin`, stage-gate class `none`, mode `sync`, phase 4), and the payload `ProviderTrustResult` (`location`, `name` as spec 010's `ProviderName`, `manifest_sha256` as the protocol's `Sha256`, `written`, `already_trusted`). Start at 0.1.0 with an entry in `docs/contract/versioning.md`, migration note none. Regenerate.\n\nTests: a contract test validates examples and refuses `consent: true` without `manifest_sha256`.\n\nFRs: FR-054, FR-056, FR-078. ADR-0017.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`contracts/config/trust.tsp` compiles with `--warn-as-error`; the generated models and reference docs are committed and drift-clean; a contract test accepts the examples and refuses `consent: true` without `manifest_sha256`; `providerTrustTool` passes spec 011's descriptor check with access `admin`.",
+      "parent_id": "bhn-mol-rk7c",
+      "spec_id": "009-cli-setup-doctor",
+      "labels": [
+        "b14",
+        "spec-009"
+      ],
+      "metadata": {
+        "phase": "4",
+        "execution_agent_type": "worker"
+      }
+    },
+    {
+      "key": "T056",
+      "type": "task",
+      "priority": 2,
+      "title": "`benchhand provider trust <location>`: show the manifest identity, confirm in a terminal, then write the user file",
+      "description": "B14 (FR-078; research R17; owner msg_01M8KDKC7846J17BX5HXGJJ69C). The `provider.trust` body and the `provider trust [--project DIR] [--yes] <location>` command.\n\n- The edge refuses with `provider.trust.needs_terminal` before any call when standard input isn't a terminal, with `--yes` or without it.\n- Call 1, without consent: resolve the location (relative to the project root), read the manifest identity through spec 010's `read_manifest_identity()` (location, `name`, SHA-256), and print it. Nothing is written.\n- Prompt, or take `--yes`. A no writes nothing.\n- Call 2, with `consent` and the SHA-256 shown: read the identity again; a different digest refuses with `provider.trust.manifest_changed` and the new identity. Otherwise append the absolute location to `providers.manifests` in the user's file through T050's writer. A location already named gives `ok` with `already_trusted` and no write.\n- The command starts, builds, installs and downloads nothing, before or after the confirmation. `provider.trust` is `admin`, so it isn't an MCP tool (FR-055).\n\nTests (CLI kind, `packages/benchhand/tests/test_cli_provider_trust.py`):\n- `test_trust_reads_only_the_manifest`: an open spy shows that the only files opened are the manifest and the user's `benchhand.toml`; no lock, package or pinned file is opened;\n- `test_trust_runs_nothing_before_confirmation`: a subprocess and process-spawn spy records zero spawns across both calls and a declined prompt, and the user file is byte for byte unchanged until the yes;\n- `test_trust_refused_over_mcp`: `provider.trust` is absent from the MCP tool list, a `tools/call` for it is refused, and `debug call provider.trust` is refused;\n- `test_trust_needs_terminal`: with standard input not a terminal, with and without `--yes`, it exits 1 with `provider.trust.needs_terminal` and writes nothing;\n- `test_trust_manifest_changed`: a manifest changed between the two calls is refused and nothing is written;\n- `test_trust_keeps_comments`: the written user file keeps its comments.\n\nFRs: FR-001, FR-002, FR-054, FR-055, FR-058, FR-078. Spec 010: FR-045, FR-074.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`packages/benchhand/tests/test_cli_provider_trust.py` passes: only the manifest and the user's `benchhand.toml` are opened; zero processes are spawned across the show, a declined prompt and a confirmed write; the user file is byte for byte unchanged before the confirmation; `provider.trust` is absent from the MCP tool list, and a `tools/call` and a `debug call` for it are refused; without a terminal, with or without `--yes`, it exits 1 with `provider.trust.needs_terminal` and writes nothing; a manifest changed between the calls gives `provider.trust.manifest_changed` and no write; the written file keeps its comments.",
+      "parent_id": "bhn-mol-rk7c",
+      "spec_id": "009-cli-setup-doctor",
+      "labels": [
+        "b14",
+        "spec-009"
+      ],
+      "metadata": {
+        "phase": "4",
+        "execution_agent_type": "worker",
+        "execution_reasoning_effort": "high"
       }
     }
   ],
@@ -1970,6 +2159,121 @@
       "type": "related",
       "from_key": "T046",
       "to_id": "bhn-mh02"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T047",
+      "to_id": "bhn-un52"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T048",
+      "to_key": "T047"
+    },
+    {
+      "type": "related",
+      "from_key": "T048",
+      "to_id": "bhn-cegg"
+    },
+    {
+      "type": "related",
+      "from_key": "T048",
+      "to_id": "bhn-iby0"
+    },
+    {
+      "type": "related",
+      "from_key": "T048",
+      "to_id": "bhn-unr7"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T049",
+      "to_key": "T047"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T049",
+      "to_id": "bhn-5z9q"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T050",
+      "to_id": "bhn-un52"
+    },
+    {
+      "type": "related",
+      "from_key": "T051",
+      "to_id": "bhn-py0d"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T052",
+      "to_key": "T047"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T052",
+      "to_key": "T050"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T052",
+      "to_key": "T051"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T052",
+      "to_id": "bhn-5z9q"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T053",
+      "to_key": "T047"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T053",
+      "to_key": "T049"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T053",
+      "to_id": "bhn-cegg"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T054",
+      "to_key": "T047"
+    },
+    {
+      "type": "related",
+      "from_key": "T054",
+      "to_id": "bhn-3muc.1"
+    },
+    {
+      "type": "related",
+      "from_key": "T055",
+      "to_id": "bhn-py0d"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T056",
+      "to_key": "T050"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T056",
+      "to_key": "T055"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T056",
+      "to_id": "bhn-ikuf"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T056",
+      "to_id": "bhn-5z9q"
     }
   ]
 }

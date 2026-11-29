@@ -20,6 +20,7 @@ in this order:
 
 1. The `benchhand.toml` contract and loader. Specs 004, 010 and 011 read their settings from it, so the base
    contract and the loader land first, in Phase 2, and each composed table follows as its own minor version.
+   The limit registry of ADR-0024 lands with the loader, so every spec can register its limits (research R16).
 2. The edge: the command package, the exit mapping, the output rules, the project and configuration resolution,
    and the flags decided once.
 3. The contracts and descriptors of `env.doctor`, `env.setup`, `env.warm` and `rules.compile`.
@@ -28,12 +29,13 @@ in this order:
 5. `setup`, with its two-call consent protocol (research R8), bound to the reviewed plan by its digest
    (FR-067).
 6. `policy get` and `policy set` over spec 001's `policy.get` and `policy.set`, `rules compile` over spec 002's
-   compile operation, and `debug call` over spec 011's registry.
+   compile operation, `debug call` over spec 011's registry, and `config list|get|set` over the registry.
 7. The generator of the read-only subcommands, each of which appears when its tool is registered.
-8. In Phase 4: provider subcommands, `doctor --warm`, and the checks and setup steps that spec 010, spec 28 and
-   the render provider own.
+8. In Phase 4: provider subcommands, `provider trust`, `doctor --warm`, and the checks and setup steps that spec
+   010, spec 28 and the render provider own.
 
-Block B1 is Phase 2. Blocks B2 to B10 are Phase 3, and B11 and B12 are Phase 4. `serve` arrives with spec 38 in
+Block B1 and B13's registry are Phase 2. Blocks B2 to B10 and the rest of B13 are Phase 3, and B11, B12 and B14
+are Phase 4. `serve` arrives with spec 38 in
 Phase 5, and `install` with spec 41 in Phase 6.
 
 ## Technical Context
@@ -51,13 +53,15 @@ Phase 5, and `install` with spec 41 in Phase 6.
 - `benchhand-core`: spec 011's chain (`benchhand_core.middleware`), spec 008's envelope builder, spec 001's
   policy service, spec 003's storage services, spec 002's compile operation, and from Phase 4 spec 010's host.
 - `tomllib` from the standard library, to read `benchhand.toml`.
-- New: `platformdirs` for the user configuration directory (research R6). Its licence is checked by
-  `tests/test_package_licences.py` when it is added.
+- New: `platformdirs` for the user configuration directory (research R6), and `tomlkit` 0.15 to write a
+  `benchhand.toml` with its comments kept (ADR-0024, research R16). `tests/test_package_licences.py` checks both
+  licences when they are added.
 
 **Storage**: none of its own. `doctor` writes only the audit entry that the chain writes. `setup` writes through
 spec 003's services: the managed files, and `storage.main_line` in the record's `product.yaml`. `rules compile`
 writes the bundles next to the lists, or for a project's lists under `.benchhand/rules/` through the host's
-compile (spec 002). The configuration is read, never written.
+compile (spec 002). `config set` and `provider trust` write a `benchhand.toml` through `tomlkit`, and nothing else
+writes the configuration.
 
 **Code layout**:
 
@@ -65,7 +69,8 @@ compile (spec 002). The configuration is read, never written.
   `benchhand.cli:main`.
 - `packages/benchhand-core/src/benchhand_core/env/`: the doctor service, the check sources, the setup planner and
   its step sources, and the `env.*` tool bodies.
-- `packages/benchhand-core/src/benchhand_core/config/`: the `benchhand.toml` loader.
+- `packages/benchhand-core/src/benchhand_core/config/`: the `benchhand.toml` loader, the limit registry
+  (`limits.py`) and the `tomlkit` writer (`write.py`).
 - The `rules.compile` body sits beside spec 002's compile operation, in the module spec 002's plan names.
 
 **Testing**: pytest, with the kinds in `docs/testing.md`:
@@ -104,8 +109,8 @@ and reported in the phase doc.
 - The edge evaluates flags and reads environment variables. Core takes values.
 - Until bead `bhn-aef` lands, the record folder is `hw/` (spec, Assumptions).
 
-**Scale/Scope**: 30 catalogue CLI entries. This spec builds 9 fixed commands, 13 generated read-only subcommands as
-their tools land, and the provider mount. It declares 4 descriptors.
+**Scale/Scope**: 30 catalogue CLI entries. This spec builds 13 fixed commands, 13 generated read-only subcommands
+as their tools land, and the provider mount. It declares 8 descriptors.
 
 ## Constitution Check (before design)
 
@@ -237,6 +242,15 @@ and `rules/*` contracts move to `1.0.0` when spec 24 registers `env.doctor` in P
 5. `contracts/env/warm.tsp`, namespace `Env.Warm`, in B11 (Phase 4):
    - `WarmInput is Tool.Descriptor.NoArguments`, carrying `envWarmTool` and `WarmReport`;
    - `WarmReport`: `environments`, each with spec 010's state model (M6) and `reused`.
+6. `contracts/config/limits.tsp`, namespace `Config.Limits`, in B13 (Phase 3): `LimitListInput`,
+   `LimitGetInput` and `LimitSetInput`, carrying `configListTool`, `configGetTool` and `configSetTool`, and the
+   payload `LimitList` of `LimitReport` entries (ADR-0024).
+7. `contracts/config/trust.tsp`, namespace `Config.Trust`, in B14 (Phase 4): `ProviderTrustInput`, carrying
+   `providerTrustTool`, and the payload `ProviderTrustResult`. It reuses spec 010's `ProviderName` and the
+   protocol's `Sha256`.
+
+An owner without a settings table adds one to `contracts/config/benchhand.tsp` as a minor version when it
+registers its first limit (ADR-0024; research R16).
 
 Every contract reuses the shared shapes and copies none: spec 008's finding through the envelope, spec 011's
 descriptor and settings, spec 004's settings, spec 002's compile result, and the protocol's `Sha256`.
@@ -253,7 +267,7 @@ Cited, not requested: spec 003's `storage.main_line` in `contracts/record/produc
 FR-053).
 
 **Generated** (never written): the pydantic models, the TypeScript types and the reference docs of the new
-contracts, the registry entries and bundled schemas of the four tools, and `docs/architecture/capabilities.md`.
+contracts, the registry entries and bundled schemas of the eight tools, and `docs/architecture/capabilities.md`.
 
 ## Build order and phases
 
@@ -278,6 +292,8 @@ and the final Phase 4 gate after every task of the spec.
 | **B10. Catalogue, docs and the CLI-wide checks** | 3 | B3; spec 011's catalogue check (`bhn-vwie`) | None. FR-060's catalogue edits, the CLI entries' vocabularies (011 M11), `docs/cli.md`, the flagd record of FR-017 (bead `bhn-2dm`), and the CLI-wide tests: the admin audit matrix, the write allowlist, and the help and fix inventory. |
 | **B11. `env/warm`, `env.warm` and `doctor --warm`** | 4 | B4; spec 010's warm-up and its state (`bhn-wav`), inspection (`bhn-zpcr`) and input report (`bhn-itzf`) | None. Phase 4 only. The contract is its own task. |
 | **B12. The Phase 4 checks and steps, one task per owner, and the provider-name rule** | 4 | B4 and B5. Spec 010's inspection, builder, mount, discovery and failure codes (`bhn-zpcr`, `bhn-utti`, `bhn-07u5`, `bhn-j2yg`, `bhn-mh02`). Spec 28's lookup and download (M11). The render provider and the solver provider | None. The checks swap from `unknown` to their real sources here. Two swaps check spec 010's real discovery and host at this spec's boundary: the provider authority rule at launch (FR-061), and a provider-start failure exiting 2 (FR-006). |
+| **B13. The limit registry, `--limit`, `config` and the doctor listing** (ADR-0024) | registry 2; the rest 3 | Registry: B1's loader. `--limit`: B2's edge. `config`: B2, B3 and the `tomlkit` writer. Listing: B4's `config` check | Each owner's limit that lands before the registry keeps its default as a constant marked `# STUB(<registry bead>)`. **Swap**: one B13 task moves every marked constant into the registry. |
+| **B14. `provider trust`** | 4 | B13's writer; B1's `providers` table; spec 010's manifest identity read (its B9) | None. |
 
 What each block holds:
 
@@ -311,6 +327,13 @@ What each block holds:
   and the solver provider's FEA check. The provider-name rule of FR-053 is its own task; spec 010 builds the
   mount (`bhn-07u5`). Two swaps run spec 010's real discovery and host: the authority rule at launch, and the
   provider-start failure's exit code.
+- **B13**:
+  - `benchhand_core/config/limits.py`, with `LimitEntry`, `register()` and `resolve_limits()`;
+  - `write.py`, the `tomlkit` writer, and `--limit` at the edge;
+  - the `config.*` contract, bodies and commands, and the `config` check's listing;
+  - the swap of the marked constants;
+  - `test_limits.py`, `test_config_write.py` and `test_cli_config.py`.
+- **B14**: the `provider.trust` contract, body and command; `test_cli_provider_trust.py`.
 
 **FRs by block**:
 
@@ -328,6 +351,8 @@ What each block holds:
 | B10 | FR-017, FR-060, and the CLI-wide checks of FR-002, FR-010, FR-012 and FR-070 |
 | B11 | FR-024 |
 | B12 | FR-019 (Phase 4 sources), FR-025, FR-028, FR-034, FR-035, FR-037, FR-052, FR-053, FR-068 |
+| B13 | FR-071 to FR-077 |
+| B14 | FR-078 |
 
 The `serve` and `install` commands of FR-003, and doctor's viewer and host checks of FR-019, are tasks under
 specs 38, 39 and 41, each linked to the task here that consumes it.

@@ -91,6 +91,23 @@ The analyze step applied the plan and task reviews and the settled lead and owne
   binding of setup consent to the reviewed plan, the FreeCAD download handoff, the compile confinement, the
   audit rule for admin calls and the project authority rule. (FR-061, FR-064 to FR-070)
 
+### Session 2026-11-29 (owner decisions)
+
+The owner's answers in Plannotator Inbox `msg_01M8KDKC7846J17BX5HXGJJ69C`, applied here:
+
+- Tunable limits ([ADR-0024](../../docs/adr/0024-settings-tunable-limits.md)): this spec's loader owns one
+  registry of named limits, and every spec registers its limits there. A limit's value comes from its default,
+  the user's file, the project's file, then `--limit`. A hard ceiling and a minimum in code bound every layer,
+  and a value outside them is refused with `settings.limit_out_of_range`. `benchhand config get|set|list`
+  reads and writes the values, and `doctor` lists each value that isn't its default, with its source.
+  (FR-061, FR-071 to FR-077)
+- Lead, 2026-11-29, confirmed by the supervisor: an entry carries whether a project may set it. Spec 002's CEL
+  bounds can't be set by a project, which keeps 002 FR-052. The ceiling binds the user's file and `config set`
+  too. (FR-073, FR-074)
+- `benchhand provider trust <location>` authorizes a manifest location in the user's file after the user
+  confirms in a terminal. `doctor`'s fix for an unauthorized location names it. (FR-001, FR-078; spec 010,
+  FR-045 and FR-074)
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - The user checks the machine, and every failed check names its fix (Priority: P1)
@@ -300,6 +317,7 @@ install one whose name matches a core command.
 - **FR-001**: The CLI MUST offer these commands, and no others of its own:
   - `mcp`, `serve` and `install`, the launchers and the host registration;
   - `doctor`, `setup`, `policy get`, `policy set`, `rules compile` and `debug call`;
+  - `config list`, `config get` and `config set`, and `provider trust`;
   - `version`;
   - `record migrate`, behind the `record-migration` flag;
   - each provider's declared subcommands;
@@ -312,8 +330,9 @@ install one whose name matches a core command.
   through the server's tools. Only `policy set`, `record migrate` and `debug call` MAY write under the
   project's record folder, and `setup` MAY write only the main line of FR-039. `rules compile` MUST write
   only the bundle of each list it compiles, where spec 002 places it. For a project's list it MAY also write
-  the MAC and the per-user key that spec 002's compile writes. (Source: ADR-0001; constitution I;
-  spec 002, clarify 2026-11-28; spec 003, plan Q2; owner, 009 Q6.)
+  the MAC and the per-user key that spec 002's compile writes. `config set` MAY write only a `benchhand.toml`,
+  and `provider trust` only the user's. (Source: ADR-0001; constitution I;
+  spec 002, clarify 2026-11-28; spec 003, plan Q2; owner, 009 Q6; ADR-0024.)
 - **FR-003**: `mcp [--http] [--project DIR]` MUST start the MCP server of spec 24. `serve [--project DIR]
   [--open]` MUST start the preview host of spec 38. `install --harness X [--user|--project DIR]` MUST write
   the host registration that spec 41 defines, and spec 41 declares its descriptor. For each of the three,
@@ -343,8 +362,8 @@ install one whose name matches a core command.
   pointer, and for an unreadable file it is the file alone. It MUST never print a traceback. For a command
   that runs a tool, the validation step of spec 011 gives that finding, and the CLI adds no validation of its
   own. A finding this spec produces MUST follow FR-065. (Source: RULE-08; IR-085; spec 011; analyze C5, S3.)
-- **FR-008**: `doctor`, `setup`, `policy get`, `policy set`, `rules compile`, `debug call` and the
-  read-only subcommands MUST offer `--json`. With it, stdout MUST hold exactly one result envelope in the
+- **FR-008**: `doctor`, `setup`, `policy get`, `policy set`, `rules compile`, `debug call`, the `config`
+  commands, `provider trust` and the read-only subcommands MUST offer `--json`. With it, stdout MUST hold exactly one result envelope in the
   envelope contract of spec 008, and progress and logs MUST go to stderr, on every row of FR-064 that prints an
   envelope. FR-064 is the authority for both modes: a usage error prints nothing on stdout, with `--json` or
   without. The CLI MUST print the whole result:
@@ -570,7 +589,24 @@ install one whose name matches a core command.
   of FR-001 MUST NOT be mounted: this spec owns that rule, because it owns the command list. The core command
   keeps the name, the refusal is a finding, and `doctor` MUST show the finding in that provider's manifest
   check. Spec 010 owns the mount itself and the rules for the names of a provider's `[cli]` entries. (Source:
-  spec 010, clarify 2026-11-28, and its FR-053; ADR-0001; lead decision 009-M4.)
+  spec 010's FR-053; ADR-0001; lead decision 009-M4.)
+- **FR-078**: `provider trust [--project DIR] [--yes] <location>` MUST authorize one manifest location in the
+  user's `benchhand.toml`, for spec 010's FR-074. A relative location resolves from the project root, as the
+  project's file writes it. The command MUST:
+  - read only the manifest at that location, through spec 010's manifest identity read, and show the location
+    by FR-065, the manifest's `name` and the SHA-256 of the bytes it read;
+  - add the location, resolved to an absolute path, to the `providers` table of the user's file, through the
+    writer of FR-075, only after the user confirms at the prompt, or gives `--yes`;
+  - refuse with `provider.trust.needs_terminal`, writing nothing, when its standard input isn't a terminal,
+    with `--yes` or without it;
+  - carry the SHA-256 the user saw into the write, and refuse with `provider.trust.manifest_changed` and the
+    new identity, writing nothing, when the manifest's bytes differ by then;
+  - start, build, install and download nothing, before or after the confirmation.
+
+  A declined prompt writes nothing. A location that the user's file already names gives `ok` and writes
+  nothing. The terminal rule keeps an agent's tool calls out. It isn't a security control (ADR-0003). Its
+  descriptor `provider.trust` has access `admin`, so an MCP call and a `debug call` of it are refused
+  (FR-055). (Source: owner, `msg_01M8KDKC7846J17BX5HXGJJ69C`; spec 010, FR-045 and FR-074.)
 
 **Tool descriptors and the chain**
 
@@ -581,7 +617,10 @@ install one whose name matches a core command.
   - `env.setup`: access `admin`, phase 3, run by `benchhand setup`;
   - `env.warm`: access `admin`, phase 4 with the provider environments, run by `benchhand doctor --warm`;
   - `rules.compile`: access `admin`, phase 3, run by `benchhand rules compile`, because a policy provider's
-    rules change the gate policy.
+    rules change the gate policy;
+  - `config.list`, `config.get` and `config.set`: access `admin`, phase 3, run by `benchhand config`. The
+    agent reads the values that aren't defaults through `env.doctor` (FR-076);
+  - `provider.trust`: access `admin`, phase 4 with spec 010's discovery, run by `benchhand provider trust`.
 
   The read tool behind `policy get` is spec 001's `policy.get`. The admin operation behind `policy set` is
   spec 001's `policy.set`, which this spec runs and doesn't declare. The descriptor of `install` is spec 41's.
@@ -592,8 +631,10 @@ install one whose name matches a core command.
 - **FR-056**: Each descriptor's input contract and payload contract MUST live in TypeSpec under
   `contracts/`. The payloads of `env.doctor`, `env.setup`, `env.warm` and `rules.compile` are
   the doctor report of FR-027, the setup plan and its outcome, the warm-up state, and one compile result per
-  list, spec 002's `RuleListCompile`. The result MUST be the envelope. (Source: spec 011, FR-003,
-  FR-009 and FR-010; ADR-0017; lead decision 002-M7.)
+  list, spec 002's `RuleListCompile`. The payloads of the `config` operations are the limit list of FR-075,
+  and `provider.trust`'s is the manifest identity and whether it was written (FR-078). The result MUST be the
+  envelope. (Source: spec 011, FR-003,
+  FR-009 and FR-010; ADR-0017; lead decision 002-M7; ADR-0024.)
 - **FR-057**: Each descriptor's description MUST say what the operation does and its preconditions, not when
   to use it. (Source: spec 011, FR-005; design plan section 9.)
 - **FR-058**: Each operation MUST report every input file it reads and every provider it calls, for the
@@ -612,7 +653,8 @@ install one whose name matches a core command.
   with a reason and a next action, never a raised error. No operation MAY use an audit entry as an input.
   (Source: spec 011, conformance items 10 and 11.)
 - **FR-060**: The catalogue entries of this spec's commands MUST use the descriptor vocabularies: `setup`,
-  `doctor --warm`, `policy set` and `rules compile` access `admin`, and `doctor` access `read`. `mcp
+  `doctor --warm`, `policy set`, `rules compile`, the `config` commands and `provider trust` access `admin`,
+  and `doctor` access `read`. `mcp
   --container`, `install --container` and `doctor --clean` MUST move to the distribution capability. (Source:
   spec 011, FR-016; owner, 2026-11-28, clarify.)
 
@@ -620,9 +662,9 @@ install one whose name matches a core command.
 
 - **FR-061**: This spec MUST own `benchhand.toml`, the configuration file. A project's file MUST live at the
   project root, beside the record folder. A user's file MUST live in the user configuration directory of the
-  platform. A setting in the project's file MUST override the same setting in the user's file, and a command
-  option or an environment variable MUST override both, where the setting's owner defines one. No setting of
-  the first version has such an option or variable. A project's file MAY select among the providers the user
+  platform. A setting in the project's file MUST override the same setting in the user's file, and a `--limit`
+  option MUST override both for a registered limit (FR-072). No other setting has an option or an environment
+  variable. A project's file MAY select among the providers the user
   installed or authorized, and MAY override their deadlines. It MUST NOT make a provider runnable by itself: a
   manifest location that only a project's file names MUST stay unstarted until the user authorizes it in the
   user's file, and an authorized location MUST resolve under its configured root before launch. This spec's
@@ -647,6 +689,57 @@ install one whose name matches a core command.
   contract MUST give a named finding with its file, its line, the key and the expected type, and MUST NOT copy
   the value (FR-065). `doctor` MUST report it as a failed check with that finding. A missing file MUST give
   every setting its default. (Source: RULE-08; IR-085; analyze C9, S3.)
+
+**Tunable limits (ADR-0024)**
+
+- **FR-071**: This spec's loader MUST own one registry of named limits, in `benchhand_core.config.limits`.
+  Every spec MUST register each of its limits there, and MUST NOT hard-code a limit's value in its own module.
+  An entry MUST hold:
+  - its name, `<table>.<field>` in `benchhand.toml`, such as `jobs.result_max_bytes`;
+  - its owner;
+  - its default and its minimum, from the owner's generated settings model (FR-062);
+  - a hard ceiling, in code beside the entry;
+  - its unit;
+  - whether a project may set it, true unless the entry says otherwise.
+
+  A value that a published contract, a protocol or a computed budget fixes MUST NOT be registered. Its owner
+  lists it as non-tunable, with the reason. (Source: ADR-0024, decisions 2 and 6.)
+- **FR-072**: A limit's value MUST come from these sources, each overriding the ones before it: its default,
+  the user's `benchhand.toml`, the project's `benchhand.toml`, and a `--limit <name>=<value>` option. Every
+  command MUST accept `--limit`, more than once. A `--limit` MUST apply only to the command it is given on,
+  and MUST never be written. No environment variable sets a limit. (Source: ADR-0024, decision 3.)
+- **FR-073**: The loader MUST check each layer's value against the entry's minimum and ceiling, after the
+  contract check of FR-063 for that file. The check MUST hold for every layer, the user's file and `config set`
+  included. A value outside them MUST be refused with `settings.limit_out_of_range`, naming the source, the key
+  and the allowed range, and the limit MUST take the value of the layer below.
+  - `doctor` MUST report a refused file value as a failed `config` check. Other commands MUST print its
+    finding on stderr and go on.
+  - A `--limit` out of range, or one whose name no entry has (`settings.limit_unknown`), MUST be a usage
+    error by FR-064.
+
+  (Source: ADR-0024, decision 4; lead, 2026-11-29.)
+- **FR-074**: A project file's value for an entry that isn't project-settable MUST be ignored, with the warning
+  `settings.limit_user_only` naming the file and the key. The user's file and `--limit` MUST still set it. The
+  entries that aren't project-settable are spec 002's `cel.*` bounds (002 FR-052). (Source: ADR-0024,
+  decision 5; lead, 2026-11-29.)
+- **FR-075**: `config list`, `config get <name>` and `config set <name> <value>` MUST read and write the
+  registry's values:
+  - `list` and `get` MUST show each limit's value, default, minimum, ceiling and source. The source is the
+    default, the user's file, the project's file or `--limit`. `--project DIR` names the project whose file
+    joins the merge, as FR-011 says, and outside a project the merge has no project layer;
+  - `set` MUST write the user's file, or with `--project DIR` that project's file. It MUST write through
+    `tomlkit`, so the file keeps its comments, its order and its layout, and it MUST change no other key. It
+    MUST create a missing file;
+  - `set` MUST refuse, before it writes, a name that no entry has, a value out of range, and `--project` for
+    an entry that isn't project-settable, with the codes of FR-073 and FR-074.
+
+  (Source: ADR-0024, decisions 1 and 8.)
+- **FR-076**: `doctor`'s `config` check MUST list, as facts, each limit whose value isn't its default, with
+  its value and its source. A file is shown by FR-065. The check MUST report each refused or ignored value as a
+  finding. (Source: ADR-0024, decision 9.)
+- **FR-077**: This spec's own limits MUST be registry entries: the probe limits of FR-066, the download bounds
+  of FR-068, and the walk bounds and list count of FR-069. Research R16 gives each its name, default and
+  ceiling. (Source: ADR-0024; bead `bhn-3muc.1`.)
 
 **Output, diagnostics and limits**
 
@@ -721,6 +814,9 @@ install one whose name matches a core command.
 - **Flag decisions**: every flag, decided once for a run and passed on.
 - **Configuration file**: `benchhand.toml`, a user's and a project's, whose tables hold the settings other
   specs define, such as audit retention and the provider list.
+- **Limit**: one registry entry: its name, owner, default, minimum, ceiling, unit, and whether a project may
+  set it.
+- **Limit value**: a limit's value in force for one command, with the source that set it.
 - **Doctor report**: the checks, their statuses and fixes, the overall status folded from the required checks,
   the benchhand version and the elapsed time. `doctor --json` and `env.doctor` give the same report.
 - **Doctor check**: one thing checked, with its owner, whether it is required, its status, its reason for a
@@ -770,9 +866,13 @@ install one whose name matches a core command.
 - **SC-010**: On macOS arm64 and Linux x86_64, a user with only uv and an agent host gets a passing
   `doctor` by running only the commands that the fixes name.
 - **SC-011**: The acceptance tests of IR-085 and IR-164 pass.
-- **SC-012**: The four descriptors of FR-054 pass spec 011's descriptor check, and 0 `admin` descriptors are
+- **SC-012**: The descriptors of FR-054 pass spec 011's descriptor check, and 0 `admin` descriptors are
   registered as MCP tools. Every chained call of an `admin` command leaves an audit entry when the log can be
   written, and spec 011's `chain.audit.not_written` finding when it can't; help and usage errors make 0 calls.
+- **SC-013**: `config set` on a file with comments leaves every comment and every other key byte for byte. In
+  the loader tests, 100% of values above a ceiling or below a minimum are refused, at each of the three layers.
+- **SC-014**: `provider trust` opens no file other than the manifest and runs no provider code. Before the
+  confirmation it writes 0 bytes, and 100% of its MCP and `debug call` calls are refused.
 
 ## Assumptions
 

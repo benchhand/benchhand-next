@@ -135,10 +135,13 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
     violation's line comes from a small locator that maps the violation's JSON pointer to the line of its key or
     table header in the source text. The finding names the key and the expected type, never the value (spec
     FR-063, FR-065).
-  - No setting of this spec has an option or an environment variable. An owner that adds one, such as spec 42's
-    `BENCHHAND_CONTAINER_RUNTIME`, applies it over the loaded value at the edge.
+  - No setting of this spec has an environment variable. `--limit` sets a registered limit for one command
+    (R16). An owner that adds a variable, such as spec 42's `BENCHHAND_CONTAINER_RUNTIME`, applies it over
+    the loaded value at the edge.
 - **Rationale**: FR-061 to FR-063. `tomllib` is in the standard library, so reading needs no dependency.
-- **Alternatives**: `tomlkit`, which keeps positions. It isn't in the lock, and only error lines need positions.
+- **Alternatives**: `tomlkit` for reading, which keeps positions. Only error lines need positions, so reading
+  stays on `tomllib`. Since ADR-0024, `tomlkit` is the writer of `config set` and `provider trust` (R16,
+  R17).
 
 ## R7. The doctor service
 
@@ -334,3 +337,71 @@ Not ported:
 
 The existing tests `packages/benchhand/tests/test_cli_record_migrate.py` and `test_flags.py` stay. Only their
 imports change when `cli.py` becomes a package.
+
+## R16. The limit registry (ADR-0024)
+
+- **Decision**:
+  - **Libraries.** `tomllib` reads each layer and pydantic validates it, as R6 says. `tomlkit` 0.15 writes
+    a `benchhand.toml`, keeping its comments and layout. `platformdirs` places the user's file. The ADR
+    compares pydantic-settings, `tomlkit`, `tomllib`, dynaconf and `platformdirs`, and gives its reasons for
+    not using pydantic-settings or dynaconf: both lose or don't type the provenance that `doctor` reports.
+    `tomlkit` is MIT, has no dependencies, and joins `tests/test_package_licences.py`.
+  - **The registry** is `benchhand_core.config.limits`: a `LimitEntry` per limit, with its name, its owner,
+    its owner's generated settings field (which gives the default and the minimum), its ceiling, its unit and
+    `project_settable`. An owner registers its entries in its own module through one `register()` call, and
+    the registry refuses a second entry with one name at import. Core takes values. The edge parses `--limit`.
+  - **Resolution.** After R6's per-file contract check, `resolve_limits(layers)` walks default, user file,
+    project file and `--limit` for each entry. It returns a `LimitValue` per entry, with its value and its
+    source, and a finding for each refused or ignored value (FR-073, FR-074). A file finding carries the line
+    from R6's locator. A `--limit` finding is a usage error at the edge.
+  - **`benchhand config`.** `config.list` and `config.get` return a `Config.Limits.LimitList` payload from
+    the resolved values. `config.set` resolves the target file and checks the value against the entry. It
+    then edits the file with `tomlkit`: it parses the file, sets the one key in its table, and creates the
+    table when missing. It writes the result through a temporary file and a rename in the same folder. Nothing else
+    in the file changes.
+  - **`doctor`.** The `config` check adds one fact per limit whose value isn't its default: the name, then
+    the value and its source, with a file shown by FR-065.
+  - **Owners' tables.** The settings model of each owner gives its limits' types, defaults and minimums
+    (ADR-0017). An owner without a table adds one to `contracts/config/benchhand.tsp` as a minor version, as
+    FR-062 allows. A task that builds a limit before the registry exists keeps the default as a constant
+    marked `# STUB(<registry bead>)`, and this spec's swap task moves each one.
+- **This spec's limits** (FR-077). Each ceiling is 16 times the default, and a depth's ceiling is 256
+  (ADR-0024, decision 7):
+
+  | Name | Default | Ceiling | FR |
+  | --- | --- | --- | --- |
+  | `doctor.probe_timeout_s` | 5 | 80 | FR-066 |
+  | `doctor.probe_max_output_bytes` | 65,536 (64 KiB) | 1,048,576 (1 MiB) | FR-066 |
+  | `setup.download_timeout_s` | 1,800 (30 minutes) | 28,800 (8 hours) | FR-068 |
+  | `setup.download_max_bytes` | 2 GiB | 32 GiB | FR-068 |
+  | `setup.extract_max_bytes` | 8 GiB | 128 GiB | FR-068 |
+  | `setup.extract_max_entries` | 200,000 | 3,200,000 | FR-068 |
+  | `rules.max_walk_entries` | 10,000 | 160,000 | FR-069 |
+  | `rules.max_walk_depth` | 32 | 256 | FR-069 |
+  | `rules.max_lists` | 256 | 4,096 | FR-069 |
+
+  Each is project-settable. A check that declares a smaller probe limit keeps it, under FR-066.
+- **Rationale**: FR-071 to FR-077. The resolution keeps each layer's findings apart, so `doctor` can name the
+  file and the line of a refused value.
+- **Alternatives**: pydantic-settings' sources, rejected in ADR-0024; a `[limits]` table of its own, which
+  would move the limits of specs 002, 004 and 011 out of their tables.
+
+## R17. `benchhand provider trust` (FR-078)
+
+- **Decision**:
+  - The command runs `provider.trust` twice, as `setup` runs `env.setup` (R8). The first call, without
+    consent, resolves the location and returns its identity: the location, the manifest's `name` and the
+    SHA-256 of its bytes. Spec 010's `read_manifest_identity()` reads them: one no-follow, bounded read of
+    the manifest file, with no lock, package, pinned file or dependency read.
+  - The edge refuses at once with `provider.trust.needs_terminal` when `sys.stdin.isatty()` is false, with or
+    without `--yes`. Otherwise it prints the identity and asks, or takes `--yes`.
+  - The second call carries `consent: true` and the SHA-256 shown. The body reads the manifest again and
+    refuses with `provider.trust.manifest_changed` and the new identity when the digest differs. Otherwise it
+    adds the absolute location to `providers.manifests` in the user's file through R16's writer.
+  - The input is `Config.Trust.ProviderTrustInput` and the payload `Config.Trust.ProviderTrustResult`, in
+    `contracts/config/trust.tsp`. The manifest's `name` takes spec 010's `ProviderName` type.
+- **Rationale**: FR-078 and spec 010's FR-074. The two calls bind the write to the bytes the user saw, as
+  FR-067 binds setup. Reading the manifest alone shows the user what they authorize, and runs no provider
+  code.
+- **Alternatives**: hand-editing the user's file, which the owner found harder; pinning the SHA-256 in the
+  file, which no rule of spec 010 reads yet.

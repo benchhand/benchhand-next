@@ -38,6 +38,62 @@ Rules:
 - A later spec adds its table as a minor version, such as spec 42's `container`.
 - Each finding names the file, the line, the key and the expected type, and never copies the value (FR-063,
   FR-065, research R6).
+- A field that is a registered limit takes its default and its minimum from its owner's model. The registry
+  adds its ceiling and whether a project may set it, and a layer's value outside the range is refused per
+  layer (FR-071 to FR-074, research R16).
+- `config set` and `provider trust` write a file through `tomlkit`, which keeps its comments and layout
+  (FR-075, FR-078).
+
+### Limit list
+
+Source: `contracts/config/limits.tsp`, namespace `Config.Limits`. `LimitListInput` carries `config.list`;
+`LimitGetInput` adds `name` and carries `config.get`; `LimitSetInput` adds `name`, `value` and `target`
+(`user` or `project`) and carries `config.set`. The payload of all three is `LimitList`, whose `limits` field
+holds one `LimitReport` per limit, sorted by name. `get` and `set` return the one limit.
+
+`LimitReport`:
+
+| Field | Meaning | Rule | FR |
+| --- | --- | --- | --- |
+| `name` | `<table>.<field>` | the segment pattern, joined by one dot | FR-071 |
+| `owner` | the spec that registered it | non-empty | FR-071 |
+| `value` | the value in force | integer | FR-072 |
+| `default`, `minimum`, `ceiling` | the entry's range | integers; `minimum` at most `default`, and `default` at most `ceiling` | FR-071 |
+| `unit` | `bytes`, `entries`, `levels`, `seconds`, `milliseconds` or `days` | enum | FR-071 |
+| `source` | `default`, `user`, `project` or `cli` | enum | FR-075 |
+| `file` | the file that set it | for `user` and `project` only; shown by FR-065 | FR-075 |
+| `project_settable` | whether a project may set it | boolean | FR-074 |
+
+**The envelope**: `ok` with the list. `config.set` with a name no entry has, a value out of range, or `project`
+for an entry that isn't project-settable gives `refused` with `settings.limit_unknown`,
+`settings.limit_out_of_range` or `settings.limit_user_only`, and the file is unchanged (FR-075).
+
+### Provider trust (Phase 4)
+
+Source: `contracts/config/trust.tsp`, namespace `Config.Trust`.
+
+`ProviderTrustInput`, which carries the `provider.trust` descriptor:
+
+| Field | Meaning | Rule | FR |
+| --- | --- | --- | --- |
+| `location` | the manifest location, as the user or the project's file wrote it | non-empty; relative to the project root | FR-078 |
+| `consent` | the user confirmed in a terminal | boolean, default false | FR-078 |
+| `manifest_sha256` | the digest the user saw | required with `consent`; `Provider.Protocol.Sha256` | FR-078 |
+
+`ProviderTrustResult`, the payload:
+
+| Field | Meaning | Rule | FR |
+| --- | --- | --- | --- |
+| `location` | the resolved location | shown by FR-065 | FR-078 |
+| `name` | the manifest's provider name | spec 010's `ProviderName` | FR-078 |
+| `manifest_sha256` | the SHA-256 of the manifest's bytes | `Provider.Protocol.Sha256` | FR-078 |
+| `written` | whether this call added the location to the user's file | boolean | FR-078 |
+| `already_trusted` | the user's file already names it | boolean | FR-078 |
+
+**The envelope**: `ok` with `written: false` for the first call and for a location already named. `consent` with
+a different digest gives `refused` with `provider.trust.manifest_changed` and the new identity, and writes
+nothing. A manifest that doesn't read or validate gives spec 010's manifest finding and writes nothing. The
+edge refuses `provider.trust.needs_terminal` before any call when standard input isn't a terminal.
 
 ### Doctor input and report
 
@@ -193,7 +249,9 @@ Each input model carries its descriptor as a `const` typed by `Tool.Descriptor.T
 
 | Entity | What it holds | Rule |
 | --- | --- | --- |
-| `Edge` | the flag decisions, the loaded configuration, the project root or none, the registry and the chain | built once in `main()`, before any command runs; FR-013 |
+| `Edge` | the flag decisions, the loaded configuration, the `--limit` values, the project root or none, the registry and the chain | built once in `main()`, before any command runs; FR-013, FR-072 |
+| `LimitEntry` | one registered limit: name, owner, settings field, ceiling, unit, `project_settable` | registered once by its owner; a second entry with one name is refused at import; FR-071 |
+| `LimitValue` | a limit's value for one command and its source | from `resolve_limits()`, with a finding per refused or ignored value; FR-072 to FR-074 |
 | Command table | each fixed command with its role: launcher, admin, read-only, provider or dev | the names of FR-001; provider names that collide are refused; FR-053 |
 | `READ_ONLY_COMMANDS` | the command words of FR-049 and the tool name of each | names only; checked against the catalogue and the registry; research R3 |
 | Exit mapping | an envelope to 0, 1 or 2 | one function, documented in `docs/cli.md`; 2 for an `error` whose first finding is under `infra.`; research R4 |
@@ -208,7 +266,9 @@ Every body reports the files it reads and the providers it calls to spec 011's `
   `product.yaml` for the FEA gate;
 - `env.setup`: the same, plus the managed files and `product.yaml` that it writes through spec 003;
 - `env.warm`: the provider manifests and the providers whose environments it builds;
-- `rules.compile`: each rule list and the environment profile manifest.
+- `rules.compile`: each rule list and the environment profile manifest;
+- `config.list`, `config.get` and `config.set`: each `benchhand.toml` read, and the one `set` writes;
+- `provider.trust`: the manifest it reads and the user's `benchhand.toml`.
 
 A file outside the project, such as the user's `benchhand.toml`, is stamped under spec 011's named roots
 `user-config`, `package` and `provider`, whose folders the edge sets in the call context (spec 011, FR-065).

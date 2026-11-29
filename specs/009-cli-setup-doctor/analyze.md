@@ -255,3 +255,25 @@ Recorded from the Plannotator Inbox reply `msg_01M8JM09P9ZTKBQ7B5S5PGW0FB`, 2026
 - Q6 `benchhand rules compile` on a project's `design/rules/`: **changed by the owner**: the CLI compiles project lists too, through the host's compile path (spec 002). The `rules.compile.project_list` refusal is removed. Applied in FR-002, FR-043, FR-069, SC-008, User Story 6 (scenario 5), data-model `RulesCompileInput`, research R9, plan and quickstart. Beads `bhn-iby0` and `bhn-tkym` test that the command's bundles and MACs equal a host load's, byte for byte.
 - Approval: approved for implementation.
 - Owner direction for every spec's limits: tuneable, configurable per project and through the CLI, and re-verified later. 009 owns the registry (design read-back pending in `msg_01M8JM24A8XJTV534E64ERQK26`).
+
+### Owner decisions: applied (2026-11-29)
+
+Recorded from the Plannotator Inbox reply `msg_01M8KDKC7846J17BX5HXGJJ69C`, which confirmed the registry design
+and added `benchhand provider trust`.
+
+- Tunable limits: [ADR-0024](../../docs/adr/0024-settings-tunable-limits.md) records the design and the
+  library choice (`tomllib` and pydantic to read, `tomlkit` to write, `platformdirs` for the user file;
+  pydantic-settings rejected for losing provenance). Applied in FR-061, FR-071 to FR-077, SC-013, data-model
+  (configuration rules, `Limit list`, `LimitEntry`, `LimitValue`), plan (B13, contracts 6), research R6 and
+  R16, and quickstart scenario 2a. Bead `bhn-3muc.1` re-verifies the values.
+- Lead, 2026-11-29, confirmed by the supervisor: an entry carries `project_settable`, false for spec 002's
+  `cel.*` bounds, which keeps 002 FR-052; the ceiling binds every layer, the user's file and `config set`
+  included (FR-073, FR-074).
+- `benchhand provider trust <location>`: FR-001, FR-002, FR-054, FR-078, SC-014, data-model `Provider trust`,
+  plan (B14, contracts 7), research R17 and quickstart scenario 11. Spec 010 owns the manifest identity read
+  and the fix line (its FR-045 and FR-074).
+- Task beads: B13 and B14 under the implement step `bhn-mol-rk7c`, listed in `tasks.graph.json` as T047 to
+  T056 (`bhn-5gsb`, `bhn-9ljy`, `bhn-ut5o`, `bhn-j4lx`, `bhn-rftr`, `bhn-4fhw`, `bhn-do6n`, `bhn-ektj`,
+  `bhn-tmul`, `bhn-kfd6`).
+- For the owner: the starting ceilings follow one rule, 16 times the default and 256 for a depth, which the
+  owner hasn't seen yet (ADR-0024, decision 7).

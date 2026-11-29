@@ -40,6 +40,24 @@ Expected: all pass, and `just check` reports no lint, type or drift errors.
 2. Add an unknown table `[audti]`. Expected: one finding that names the file, its line and `audti`.
 3. Remove both files. Expected: the defaults of spec 011 and spec 004, 30 days each.
 
+### 2a. Tunable limits (B13)
+
+1. In the user file, set `[jobs] result_max_bytes = 16777216` under a comment line. In the project file, set
+   `[cel] max_source_bytes = 1048576`. Load them. Expected: `jobs.result_max_bytes` is 16 MiB from the user
+   file, and `cel.max_source_bytes` keeps its default with one `settings.limit_user_only` warning that names the
+   project file and the key.
+2. Set `[jobs] result_max_bytes = 999999999999` in the project file. Expected: `settings.limit_out_of_range`
+   names the project file, its line, the key and the range, and the value stays the user file's.
+3. Run `uv run benchhand config list --project "$SCRATCH/project" --json`. Expected: one envelope whose
+   `LimitList` shows each limit's value, default, minimum, ceiling and source.
+4. Run `uv run benchhand config set jobs.journal_retention_days 60`. Expected: the user file gains the key, and
+   its comment line and other keys are byte for byte unchanged.
+5. Run `uv run benchhand doctor --project "$SCRATCH/project" --limit jobs.max_running_jobs=4`. Expected: the
+   `config` check lists `jobs.result_max_bytes` from the user file and `jobs.max_running_jobs` from
+   `--limit`, and fails on the out-of-range value of step 2.
+6. Run `uv run benchhand doctor --limit jobs.max_running_jobs=100000`. Expected: a usage error, exit 2, with
+   `settings.limit_out_of_range`.
+
 ### 3. Doctor on the synthetic project (B4)
 
 ```bash
@@ -129,12 +147,25 @@ each, `--help` shows the options of its tool's input contract, and `--json` prin
 
 Each phase gate copies the test project's record into `$SCRATCH/project` and runs its commands there:
 
-- Phase 2: the loader on `$SCRATCH/project/benchhand.toml` and a user file in `$SCRATCH`, as in scenario 2.
-- Phase 3: scenarios 3, 5 (first run only), 6 (`policy get` only), 7 and 8.
-- Phase 4: scenario 3 with the Phase 4 sources present, `doctor --warm`, and scenario 5 with the download
-  stand-in.
+- Phase 2: the loader on `$SCRATCH/project/benchhand.toml` and a user file in `$SCRATCH`, as in scenarios 2
+  and 2a (steps 1 and 2).
+- Phase 3: scenarios 2a, 3, 5 (first run only), 6 (`policy get` only), 7 and 8.
+- Phase 4: scenario 3 with the Phase 4 sources present, `doctor --warm`, scenario 5 with the download
+  stand-in, and scenario 11.
 
 Record the commands and their outcomes, without record content, in the phase doc of `docs/phases/`.
+
+### 11. Provider trust (B14, Phase 4)
+
+1. Name a synthetic manifest location only in the project's file. Run `uv run benchhand doctor --project
+   "$SCRATCH/project"`. Expected: the location shows with its reason, and the fix is
+   `benchhand provider trust <location>`.
+2. Run that command in a terminal and answer no. Expected: it shows the location, the manifest's `name` and
+   its SHA-256, writes nothing, and starts no process.
+3. Run it again and answer yes. Expected: the user file gains the location, with its comments kept, and the
+   next `doctor` reports the provider.
+4. Run it with `--yes` and standard input from `/dev/null`. Expected: `provider.trust.needs_terminal`,
+   nothing written.
 
 ## Clean up
 
