@@ -54,6 +54,7 @@ This file declares `part.summary`, a read tool with one argument and its own pay
 ```typespec
 import "@typespec/json-schema";
 import "../tool/descriptor.tsp";
+import "../record/common.tsp";
 
 using TypeSpec.JsonSchema;
 
@@ -85,18 +86,17 @@ const partSummary: Tool.Descriptor.ToolDescriptor = #{
 @extension("x-tool-payload", PartSummaryPayload)
 model PartSummaryArguments {
   /** The part number */
-  @pattern("^[A-Z]{2,5}-[0-9]{4}$")
-  part_number: string;
+  part_number: Records.Common.pn;
 }
 
 /** What part.summary returns in the envelope's payload */
 model PartSummaryPayload {
   title: string;
-  rev: string;
+  rev: Records.Common.revision;
 }
 ```
 
-Import the file from `contracts/main.tsp`, as every contract is.
+Import the file from `contracts/main.tsp`, as every contract is. `Records.Common.pn` and `Records.Common.revision` are the record's own part-number and revision types. A tool that takes or returns one reuses the shared type and doesn't copy its pattern (FR-003).
 
 ### A tool without arguments
 
@@ -129,7 +129,7 @@ model PartListArguments is Tool.Descriptor.NoArguments;
 
 /** What part.list returns in the envelope's payload */
 model PartListPayload {
-  part_numbers: string[];
+  part_numbers: Records.Common.pn[];
 }
 ```
 
@@ -163,8 +163,7 @@ const partRename: Tool.Descriptor.ToolDescriptor = #{
 @extension("x-tool-payload", PartRenamePayload)
 model PartRenameArguments {
   /** The part number */
-  @pattern("^[A-Z]{2,5}-[0-9]{4}$")
-  part_number: string;
+  part_number: Records.Common.pn;
 
   /** The new title */
   @minLength(1)
@@ -251,24 +250,28 @@ The checks live in [`benchhand_core.middleware.descriptors`](../../packages/benc
 
 ## The body
 
-A body is a function from the call to an envelope. It reads `call.arguments`, which the chain sets before it runs the body and types as optional. The chain passes the arguments as given. The planned validation step will check them against the input contract first. A body reads a reported input file only through `call.report.open_input(path)` (FR-065), and reads the record through the generated model of its contract:
+A body is a function from the call to an envelope. It reads `call.arguments`, which the chain sets before it runs the body and types as optional. The chain passes the arguments as given. The planned validation step will check them against the input contract first. A body reads a reported input file only through `call.report.open_input(path)` (FR-065), and reads the record through the repo's record reader, `document_from_text`. It checks the text against the part's published schema, then builds the generated model:
 
 ```python
-import yaml
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
-from benchhand_contracts.models.record.part_schema import BenchhandPartRecordHwPartsPnPartYaml as Part
 from benchhand_core.middleware import CallState, Envelope
+from benchhand_core.record import documents, store
+from benchhand_core.record.model import Part
 
 
 def part_summary(call: CallState) -> Envelope:
     if call.arguments is None:
         raise RuntimeError("a body runs only after validation has set the arguments")
     part_number = call.arguments["part_number"]
-    with call.report.open_input(f"hw/parts/{part_number}/part.yaml") as handle:
-        part = Part.model_validate(yaml.safe_load(handle))
+    spec = documents.part(part_number)
+    with call.report.open_input(spec.path) as handle:
+        text = handle.read().decode("utf-8")
+    part: Part = store.document_from_text(spec, text)
     payload = {"title": part.title, "rev": part.rev}
     return Envelope(status=EnvelopeStatus.ok, payload=payload, findings=[], next_actions=[])
 ```
+
+A part record that breaks its schema, such as `mass_target: "12"`, raises `RecordSchemaError` before any model exists. The chain reports that as the error finding `chain.tool.failed`.
 
 `open_input` works in three steps:
 
