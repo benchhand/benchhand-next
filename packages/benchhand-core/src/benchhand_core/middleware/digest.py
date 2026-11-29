@@ -5,14 +5,16 @@
 """The digests of spec 011 (research R5, FR-049): the sha256 of a JSON value in RFC 8785 (JCS) canonical JSON,
 the arguments digest, and the sha256 of a file read in chunks. Specs 002, 003 and 004 reuse these.
 
-Every digest is 64 lowercase hex digits. A value outside the I-JSON domain of RFC 8785 (a ``NaN``, an integer
-beyond ±2^53, a type JSON has no form for) raises ``rfc8785.CanonicalizationError``, a ``ValueError``; the
-validation step has refused such a value before it digests anything."""
+Every digest is 64 lowercase hex digits. A caller must pass only values inside the I-JSON domain of RFC 8785.
+A value outside it (a ``NaN``, an integer beyond ±2^53, a type JSON has no form for) raises
+``rfc8785.CanonicalizationError``, a ``ValueError``. This module doesn't check the domain first: the validation
+step (bead ``bhn-prte``) refuses such values, and lone surrogates, with the FR-067 finding before it digests."""
 
 from __future__ import annotations
 
 import hashlib
 from collections.abc import Mapping
+from io import BufferedIOBase, RawIOBase
 from pathlib import Path
 
 import rfc8785
@@ -37,7 +39,13 @@ def arguments_digest(arguments: Mapping[str, JsonValue], idempotency_key_field: 
     return canonical_sha256(kept)
 
 
-def file_sha256(path: Path) -> str:
-    """The sha256 of the file's bytes, read in chunks so that a large file is never held in memory."""
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
+def file_sha256(source: Path | BufferedIOBase | RawIOBase) -> str:
+    """The sha256 of a file's bytes, read in chunks so that a large file is never held in memory.
+
+    A ``Path`` is opened and closed here. An open binary file object is hashed from its current position to its
+    end, so a caller that opened a file can hash that handle and never reopen the path; it is neither moved
+    back nor closed, and its position is left at the end."""
+    if isinstance(source, Path):
+        with source.open("rb") as stream:
+            return hashlib.file_digest(stream, "sha256").hexdigest()
+    return hashlib.file_digest(source, "sha256").hexdigest()

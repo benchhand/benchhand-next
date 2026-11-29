@@ -205,3 +205,46 @@ class TestFileSha256:
 
         monkeypatch.setattr(Path, "read_bytes", refuse)
         assert file_sha256(path) == SHA256_OF_ABC
+
+
+class TestFileSha256OfAHandle:
+    def test_an_open_handle_gives_the_sha256_of_its_bytes_and_stays_open(self, tmp_path: Path) -> None:
+        path = tmp_path / "abc.bin"
+        path.write_bytes(b"abc")
+        with path.open("rb") as handle:
+            assert file_sha256(handle) == SHA256_OF_ABC
+            assert not handle.closed
+
+    def test_it_hashes_from_the_handle_position_without_seeking_back(self, tmp_path: Path) -> None:
+        path = tmp_path / "abcdef.bin"
+        path.write_bytes(b"abcdef")
+        with path.open("rb") as handle:
+            handle.read(3)
+            assert file_sha256(handle) == sha256_hex(b"def")
+            assert handle.tell() == 6
+
+    def test_it_hashes_the_opened_file_after_the_path_is_replaced(self, tmp_path: Path) -> None:
+        path = tmp_path / "part.bin"
+        path.write_bytes(b"abc")
+        with path.open("rb") as handle:
+            path.unlink()
+            path.write_bytes(b"other")
+            assert file_sha256(handle) == SHA256_OF_ABC
+
+    def test_a_large_handle_matches_the_one_shot_digest_and_is_read_in_chunks(self, tmp_path: Path) -> None:
+        data = b"".join(hashlib.sha256(str(index).encode()).digest() for index in range(150_000))
+        path = tmp_path / "large.bin"
+        path.write_bytes(data)
+        with path.open("rb", buffering=0) as handle:
+            sizes: list[int] = []
+            original = handle.readinto
+
+            def spy(buffer: bytearray | memoryview) -> int | None:
+                count = original(buffer)
+                sizes.append(count or 0)
+                return count
+
+            handle.readinto = spy  # type: ignore[method-assign]
+            assert file_sha256(handle) == sha256_hex(data)
+        assert len(sizes) > 2
+        assert max(sizes) < len(data)
