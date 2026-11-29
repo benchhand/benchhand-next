@@ -424,7 +424,7 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
   reaches the type check (verify 2026-11-28). It has no effect on a regular file's reads, and step 4 clears it
   anyway.
 
-  The open never leaves the root, because each part is opened inside the folder before it and no part may be a
+  No link in the path redirects the open, because each part is opened inside the folder before it and no part may be a
   link. A parent swapped for a link after step 1 makes the walk fail, and never redirects it. A parent moved
   out of the root while the walk holds it open is not stopped: the walk pins identity, not ancestry (FR-065). The handle that
   `ToolReport.open_input` returns is that descriptor, so the stamp hashes the file the body reads, never another
