@@ -1,0 +1,223 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""Containment of reported files (spec 011, FR-065; research R18; CWE-22, CWE-59, CWE-367).
+
+A tool's reported input is opened only inside an allowed root: the project folder, or a named root
+(``user-config``, ``package``, ``provider``) whose folder the edge set in ``CallContext``. The open has three
+steps. ``os.path.realpath`` resolves the path, links followed, and the result must lie under a root. Then the
+resolved path is opened one part at a time from a descriptor of the root's folder, each part relative to the one
+before and with ``O_NOFOLLOW``, so a folder that changed after the check fails the open and never moves it
+outside the root. ``O_NONBLOCK`` keeps a FIFO from blocking the open. Last, ``fstat`` must show a regular file,
+and only then is ``O_NONBLOCK`` cleared for the reads.
+
+A refusal raises ``InputOutsideRoots`` with the finding ``chain.provenance.input_outside_roots``. It names the
+path as the tool gave it and never the resolved path. A file missing inside a root raises the
+``FileNotFoundError`` of the open."""
+
+from __future__ import annotations
+
+import errno
+import fcntl
+import os
+import re
+import stat
+from dataclasses import dataclass
+from enum import StrEnum
+from io import BufferedReader
+from pathlib import Path, PurePath
+from typing import TYPE_CHECKING
+
+from pydantic import ValidationError
+
+from benchhand_core.middleware.findings import PROVENANCE_INPUT_OUTSIDE_ROOTS
+from benchhand_core.record.finding import Finding, error
+
+if TYPE_CHECKING:
+    from benchhand_core.middleware.step import CallContext
+
+UNNAMED_FINDING_PATH = "."  # STUB(bhn-ivuq): finding 1.1.0 lets a finding name only its subject.
+"""The finding's path when the given path doesn't fit the finding's path rule (an absolute or Windows-style
+path); the given path is then named only in the subject and the message."""
+
+_WINDOWS_DRIVE = re.compile(r"^[A-Za-z]:")
+_CLOEXEC = getattr(os, "O_CLOEXEC", 0)
+_FILE_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | _CLOEXEC
+_FOLDER_FLAGS = _FILE_FLAGS | os.O_DIRECTORY
+_LINK_ERRNOS = frozenset({errno.ELOOP, errno.EMLINK, errno.ENOTDIR})
+"""What an ``O_NOFOLLOW`` open of a link gives: ``ELOOP`` (Linux, macOS), ``EMLINK`` (FreeBSD), and
+``ENOTDIR`` for a folder part that is now a link or a file."""
+
+_OUTSIDE = "lies outside the project and every named root"
+_NOT_REGULAR = "is not a regular file"
+_CHANGED = "changed into a link while it was opened"
+_ROOT_MOVED = "lies under a root folder that changed while it was opened"
+_WINDOWS_STYLE = "is a Windows-style path"
+_UNREADABLE_NAME = "is empty or holds a NUL character"
+_OUTSIDE_ACTION = "Add the file to the record as a user-supplied source in design/ before a tool reads it."
+
+
+class NamedRoot(StrEnum):
+    """A root other than the project, named in a stamp's input (FR-065; ledger 009-M2)."""
+
+    user_config = "user-config"
+    package = "package"
+    provider = "provider"
+
+
+@dataclass(frozen=True)
+class ContainedFile:
+    """A reported file opened inside a root: its read-only handle in blocking mode, the root, and its path
+    relative to that root with ``/`` separators. ``root`` is None for the project."""
+
+    handle: BufferedReader
+    root: NamedRoot | None
+    path: str
+
+
+class InputOutsideRoots(Exception):
+    """A reported file that may not be opened; ``finding`` is its ``chain.provenance.input_outside_roots``."""
+
+    def __init__(self, finding: Finding) -> None:
+        super().__init__(finding.message)
+        self.finding = finding
+
+
+@dataclass(frozen=True)
+class _PinnedRoot:
+    """An allowed root, opened once: the walk starts from ``fd``, never from the root's path."""
+
+    name: NamedRoot | None
+    folder: Path
+    fd: int
+    identity: tuple[int, int]
+    """``(st_dev, st_ino)`` of the folder ``fd`` opened."""
+
+
+@dataclass(frozen=True)
+class _Located:
+    root: _PinnedRoot
+    parts: tuple[str, ...]
+
+
+def open_contained(reported: str | os.PathLike[str], context: CallContext) -> ContainedFile:
+    """Open ``reported`` read-only inside an allowed root of ``context``, or raise ``InputOutsideRoots``.
+
+    A relative path is taken from the project folder, never the working folder; with no project it is
+    refused. Where roots nest, the first that holds the file names it, in the order project, user-config,
+    package, provider."""
+    given = os.fspath(reported)
+    pinned = _pin_roots(context)
+    try:
+        located = _locate(given, context, pinned)
+        fd = _open_beneath(located, given)
+    finally:
+        for root in pinned:
+            os.close(root.fd)
+    try:
+        _require_regular(fd, given)
+        fcntl.fcntl(fd, fcntl.F_SETFL, fcntl.fcntl(fd, fcntl.F_GETFL) & ~os.O_NONBLOCK)
+    except BaseException:
+        os.close(fd)
+        raise
+    return ContainedFile(handle=os.fdopen(fd, "rb"), root=located.root.name, path="/".join(located.parts))
+
+
+def _pin_roots(context: CallContext) -> list[_PinnedRoot]:
+    """Open each allowed root once and record what it opened. A root that can't be opened holds nothing."""
+    roots = [
+        (None, context.project_root),
+        (NamedRoot.user_config, context.user_config_root),
+        (NamedRoot.package, context.package_root),
+        (NamedRoot.provider, context.provider_root),
+    ]
+    pinned: list[_PinnedRoot] = []
+    for name, folder in roots:
+        if folder is None:
+            continue
+        try:
+            fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | _CLOEXEC)
+        except OSError:
+            continue
+        pinned.append(_PinnedRoot(name=name, folder=folder, fd=fd, identity=_identity(os.fstat(fd))))
+    return pinned
+
+
+def _identity(status: os.stat_result) -> tuple[int, int]:
+    return (status.st_dev, status.st_ino)
+
+
+def _candidate(given: str, context: CallContext) -> str:
+    """The path to resolve: ``given`` itself when absolute, else ``given`` below the project folder."""
+    if not given or "\0" in given:
+        raise _refusal(given, _UNREADABLE_NAME)
+    if "\\" in given or _WINDOWS_DRIVE.match(given):
+        raise _refusal(given, _WINDOWS_STYLE)
+    if os.path.isabs(given):
+        return given
+    if context.project_root is not None:
+        return os.path.join(context.project_root, given)
+    raise _refusal(given, _OUTSIDE, action=_OUTSIDE_ACTION)
+
+
+def _locate(given: str, context: CallContext, pinned: list[_PinnedRoot]) -> _Located:
+    """Step 1: the resolved path, links followed, as a pinned root and the parts below it. The root's folder
+    must still be the folder that was pinned, so the parts are below the folder the walk starts from."""
+    resolved = PurePath(os.path.realpath(_candidate(given, context)))
+    for root in pinned:
+        folder = os.path.realpath(root.folder)
+        if not resolved.is_relative_to(folder):
+            continue
+        if not _still_pinned(folder, root):
+            raise _refusal(given, _ROOT_MOVED)
+        parts = resolved.relative_to(folder).parts
+        if not parts:
+            raise _refusal(given, _NOT_REGULAR)
+        return _Located(root=root, parts=parts)
+    raise _refusal(given, _OUTSIDE, action=_OUTSIDE_ACTION)
+
+
+def _still_pinned(folder: str, root: _PinnedRoot) -> bool:
+    try:
+        return _identity(os.stat(folder)) == root.identity
+    except OSError:
+        return False
+
+
+def _open_beneath(located: _Located, given: str) -> int:
+    """Step 2: open each part relative to the folder before it, from the pinned root, following no link."""
+    root_fd = located.root.fd
+    parent = root_fd
+    try:
+        for part in located.parts[:-1]:
+            child = os.open(part, _FOLDER_FLAGS, dir_fd=parent)
+            if parent != root_fd:
+                os.close(parent)
+            parent = child
+        return os.open(located.parts[-1], _FILE_FLAGS, dir_fd=parent)
+    except OSError as failure:
+        if failure.errno in _LINK_ERRNOS:
+            raise _refusal(given, _CHANGED) from None
+        raise
+    finally:
+        if parent != root_fd:
+            os.close(parent)
+
+
+def _require_regular(fd: int, given: str) -> None:
+    """Step 3: the opened file must be a regular file."""
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        raise _refusal(given, _NOT_REGULAR)
+
+
+def _refusal(given: str, reason: str, action: str | None = None) -> InputOutsideRoots:
+    message = f"input {given!r} {reason}"
+    subject = given or None
+    try:
+        finding = error(PROVENANCE_INPUT_OUTSIDE_ROOTS, given, message, subject=subject, action=action)
+    except ValidationError:
+        finding = error(
+            PROVENANCE_INPUT_OUTSIDE_ROOTS, UNNAMED_FINDING_PATH, message, subject=subject, action=action
+        )
+    return InputOutsideRoots(finding)
