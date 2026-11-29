@@ -595,19 +595,20 @@ carried them name the answer. R16 and R17 were added at analyze, for plan-review
 
 - **Decision** (owner, 2026-11-29, Plannotator Inbox `msg_01M8KDKC7846J17BX5HXGJJ69C`): each limit below is a
   named entry in spec 009's limit registry (009 FR-071), a field of the `storage` table in `benchhand.toml`. Its
-  default is unchanged. Its ceiling follows ADR-0024's starting rule, 16 times the default and 256 for a
-  nesting depth, unless the table gives another value and its reason. A project may set each one.
+  default is unchanged. Its ceiling follows ADR-0024's starting rule, 16 times the default and 256 for a nesting
+  depth, unless the table gives another value and its reason. A project's file may lower each one, and may raise
+  only the ones the table marks (009 FR-074).
 
-  | Name | Default | Ceiling | Source |
-  | --- | --- | --- | --- |
-  | `storage.max_manifest_bytes` | 16 MiB | 256 MiB | FR-064, R17 |
-  | `storage.max_manifest_entries` | 100,000 | 1,600,000 | FR-064, R17 |
-  | `storage.max_walk_depth` | 64 | 256 | FR-064, R17 |
-  | `storage.max_walk_entries` | 200,000 | 3,200,000 | FR-064, R17 |
-  | `storage.max_path_bytes` | 4,096 | 4,096: Linux's `PATH_MAX`, the longest path that opens | R17 |
-  | `storage.max_git_file_bytes` | 65,536 (64 KiB) | 1,048,576 (1 MiB) | FR-066, R8 |
-  | `storage.lease_heartbeat_s` | 5, minimum 1 | 10, so that the expiry stays at least 3 heartbeats | R12 |
-  | `storage.lease_stale_s` | 30, minimum 30 | 480 | R12 |
+  | Name | Default | Ceiling | Project may raise | Source |
+  | --- | --- | --- | --- | --- |
+  | `storage.max_manifest_bytes` | 16 MiB | 256 MiB | no | FR-064, R17 |
+  | `storage.max_manifest_entries` | 100,000 | 1,600,000 | no | FR-064, R17 |
+  | `storage.max_walk_depth` | 64 | 256 | no | FR-064, R17 |
+  | `storage.max_walk_entries` | 200,000 | 3,200,000 | no | FR-064, R17 |
+  | `storage.max_path_bytes` | 4,096 | 4,096: Linux's `PATH_MAX`, the longest path that opens | no | R17 |
+  | `storage.max_git_file_bytes` | 65,536 (64 KiB) | 1,048,576 (1 MiB) | no | FR-066, R8 |
+  | `storage.lease_heartbeat_s` | 5, minimum 1 | 10, so that the expiry stays at least 3 heartbeats | no | R12 |
+  | `storage.lease_stale_s` | 30, minimum 30 | 480 | no | R12 |
 
 - **Not tunable**: an LFS pointer's 1 KiB, which the Git LFS pointer format fixes (R10). The fence hold times
   and SQLite's `busy_timeout` have no number yet. Each becomes an entry when the task that sets it lands.
