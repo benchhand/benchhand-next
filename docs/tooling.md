@@ -260,3 +260,8 @@ Trivy's SARIF upload puts the findings in the Security tab. osv-scanner can emit
 - `jscpd` as a duplication report.
 - `mypy` is in the dev group and unused since pyright is the gate; drop it if the owner agrees.
 - Hooks live in the clone's `.git/hooks`, which the worktrees share. This machine's `core.hooksPath` points at a system-wide directory, so `prek install` refuses without `--force`. `just hooks-install` doesn't pass it: it is the owner's call whether to chain the system hooks.
+
+## Worktrees
+
+- Pi packages (`.pi/settings.json`) install into `.pi/npm/`, which git ignores, so a fresh worktree has none and its agents (`ui-ux-specialist`, `design-critic` and the rest of the design plugin) don't resolve. Pi must trust the worktree's project first; on an untrusted checkout `pi install -l` refuses. Then run `just setup-worktree` in each new worktree: it runs `pi install -l` for every listed package. Don't symlink `.pi/npm` from another checkout.
+- The design plugin's Playwright server (`.pi/mcp.json`) needs `~/.cache/pi-design-playwright` to exist, `npx` on PATH and Google Chrome. The server's `--browser chrome` flag takes precedence over `PLAYWRIGHT_MCP_BROWSER`, so Chromium is no fallback. The impeccable detector needs `mise use -g npm:impeccable` (4.10.0 or later); its skill pack comes from `impeccable install -y --providers=pi --scope=project --no-hooks`.

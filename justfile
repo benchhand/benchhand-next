@@ -292,6 +292,12 @@ capabilities *args:
 specs *args:
     PYTHONPATH=tools/specs uv run python -m capability_specs {{args}}
 
+# Install the pi packages that .pi/settings.json lists into this checkout's .pi/npm, which git ignores and so a fresh
+# worktree lacks. Without it the packages' agents (ui-ux-specialist, design-critic and so on) don't resolve there.
+# `pi install -l` is idempotent: it leaves .pi/settings.json as it is when the package is listed already.
+setup-worktree:
+    jq -r '.packages[]' .pi/settings.json | xargs -n1 pi install -l
+
 # Install the git hooks (.pre-commit-config.yaml) for pre-commit and pre-push. Run `mise install` first: the
 # hooks call the tools pinned in mise.toml. Git keeps hooks per clone, so every worktree of it shares them.
 hooks-install:
