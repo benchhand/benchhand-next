@@ -1,0 +1,182 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/tool/descriptor.schema.json",
+  "title": "benchhand tool descriptor, provisional",
+  "description": "Provisional: what a benchhand tool declares about itself. Every MCP tool and every admin command has exactly one. The descriptor sits on the tool's input model as the x-tool extension, beside x-tool-payload, which names the payload contract; the generator lifts both into the tool registry. annotations are the MCP hints, and must agree with access: a read tool is read-only, not destructive and idempotent, and a write tool is not read-only",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "name",
+    "title",
+    "description",
+    "access",
+    "stage_gate_class",
+    "execution_mode",
+    "phase",
+    "annotations"
+  ],
+  "properties": {
+    "name": {
+      "$ref": "#/$defs/ToolName"
+    },
+    "title": {
+      "description": "A short human title",
+      "type": "string",
+      "minLength": 1
+    },
+    "description": {
+      "description": "What the tool does and its preconditions. It never says when to use the tool, which is the guide's job",
+      "type": "string",
+      "minLength": 1
+    },
+    "access": {
+      "$ref": "#/$defs/Access"
+    },
+    "stage_gate_class": {
+      "$ref": "#/$defs/StageGateClass"
+    },
+    "execution_mode": {
+      "$ref": "#/$defs/ExecutionMode"
+    },
+    "idempotency_key": {
+      "description": "The input field that carries the idempotency key. The field must exist in the input contract",
+      "type": "string",
+      "minLength": 1
+    },
+    "phase": {
+      "description": "The design-plan phase that delivers the tool",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 7
+    },
+    "flag": {
+      "description": "The feature flag that gates the tool. It must name a flag in packages/benchhand/src/benchhand/flags.yaml, whose keys are lowercase words joined by hyphens, such as record-migration",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*$"
+    },
+    "annotations": {
+      "$ref": "#/$defs/ToolAnnotations"
+    }
+  },
+  "examples": [
+    {
+      "name": "policy.get",
+      "title": "Read the gate policy",
+      "description": "Returns each gate's effective mode, the decision each relaxation cites, and the rigor. Without a policy file, every gate reads ask and the rigor standard.",
+      "access": "read",
+      "stage_gate_class": "none",
+      "execution_mode": "sync",
+      "phase": 3,
+      "annotations": {
+        "read_only": true,
+        "destructive": false,
+        "idempotent": true,
+        "open_world": false
+      }
+    },
+    {
+      "name": "version.seal",
+      "title": "Seal a version",
+      "description": "Seals the latest staged build and the authored record as a new version vN, carrying forward that build's check results. Needs a completed staged build whose recorded record inputs match the record, the main line, and no unresolved label collision.",
+      "access": "write",
+      "stage_gate_class": "seal",
+      "execution_mode": "sync-or-job",
+      "idempotency_key": "idempotency_key",
+      "phase": 3,
+      "annotations": {
+        "read_only": false,
+        "destructive": false,
+        "idempotent": false,
+        "open_world": false
+      }
+    },
+    {
+      "name": "policy.set",
+      "title": "Change the gate policy",
+      "description": "Sets one gate's mode, the default or the rigor, and records the decision that holds the change. Refuses auto on design_freeze and release.",
+      "access": "admin",
+      "stage_gate_class": "none",
+      "execution_mode": "sync",
+      "phase": 3,
+      "annotations": {
+        "read_only": false,
+        "destructive": false,
+        "idempotent": false,
+        "open_world": false
+      }
+    }
+  ],
+  "$defs": {
+    "ToolName": {
+      "description": "A tool's name, such as flow.guide: lowercase words of letters, digits and underscores, joined by dots. A next action names a tool by it",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$"
+    },
+    "Access": {
+      "description": "read changes nothing in the record, the sealed output or the flow state. write changes the record, the sealed output, the releases or the flow state. admin is a command only the user runs, from the command line, and is never an MCP tool",
+      "enum": [
+        "read",
+        "write",
+        "admin"
+      ]
+    },
+    "StageGateClass": {
+      "description": "The stage gate the tool is checked against. Only seal, freeze and release are checked against the stage. A read tool, and a tool that builds or checks, is none",
+      "enum": [
+        "none",
+        "seal",
+        "freeze",
+        "release"
+      ]
+    },
+    "ExecutionMode": {
+      "description": "sync: the result comes back in the call and is never pending. sync-or-job: the result comes back in the call, or as pending with a job handle when the tool estimates its work at over 30 s. job: the result is always pending with a job handle",
+      "enum": [
+        "sync",
+        "sync-or-job",
+        "job"
+      ]
+    },
+    "ToolAnnotations": {
+      "description": "The MCP tool annotations the descriptor declares. The hints guide the host and are not a security control",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "read_only",
+        "destructive",
+        "idempotent",
+        "open_world"
+      ],
+      "properties": {
+        "read_only": {
+          "description": "The tool changes nothing",
+          "type": "boolean"
+        },
+        "destructive": {
+          "description": "The tool may overwrite or delete what is there",
+          "type": "boolean"
+        },
+        "idempotent": {
+          "description": "A second call with the same arguments has no further effect",
+          "type": "boolean"
+        },
+        "open_world": {
+          "description": "The tool reaches beyond the project and the local machine",
+          "type": "boolean"
+        }
+      }
+    },
+    "NoArguments": {
+      "description": "The input contract of a tool without arguments: only an empty object",
+      "type": "object",
+      "additionalProperties": false
+    },
+    "NoPayload": {
+      "description": "The payload contract of a tool with no payload of its own: only an empty object",
+      "type": "object",
+      "additionalProperties": false
+    }
+  }
+}

@@ -64,3 +64,5 @@ import "./record/policy.tsp";
 import "./record/product.tsp";
 import "./record/requirements.tsp";
 import "./record/verification-row.tsp";
+import "./tool/descriptor.tsp";
+import "./tool/registry.tsp";

@@ -25,6 +25,7 @@ const cell = (text) =>
 const AREAS = [
   { dir: "record", title: "Record documents", intro: "The files of a project's `hw/` record, and the definitions they share." },
   { dir: "envelope", title: "Tool result envelope", intro: "The result that every benchhand MCP tool call returns." },
+  { dir: "tool", title: "Tool", intro: "What each benchhand tool declares about itself, and the registry of built tools generated from those declarations." },
   { dir: "flow", title: "Flow", intro: "The flow definition, `flow.yaml`, and the rule-list files it references. Every condition in them is a CEL expression." },
   { dir: "policy", title: "Policy", intro: "What a policy provider contributes to the flow: rule lists and gate requirements." },
   { dir: "provider", title: "Provider", intro: "The provider manifest and the JSON-RPC protocol between benchhand and a provider." },
