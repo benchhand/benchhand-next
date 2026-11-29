@@ -1,17 +1,35 @@
 # Declare a tool
 
-Status: `tool/descriptor` and `tool/registry` are provisional, version `0.1.0`. The contracts, the generator's lift, `registry.json` and the descriptor checks are built. The chain's steps (validation, policy, audit, provenance, cache and telemetry) are not built yet. A declared tool is checked and listed in the registry, and the chain runs its body without those steps. Decisions: [ADR-0003](../adr/0003-gates-guide.md), [ADR-0017](../adr/0017-contracts.md), [ADR-0018](../adr/0018-baseline-and-no-forms.md). Sources: [`contracts/tool/descriptor.tsp`](../../contracts/tool/descriptor.tsp) and [`contracts/tool/registry.tsp`](../../contracts/tool/registry.tsp). Reference: [the generated descriptor reference](generated/tool/descriptor.md) and [the generated registry reference](generated/tool/registry.md).
+Status: `tool/descriptor` and `tool/registry` are provisional, version `0.1.0`. Built: the two contracts, the generator's lift, `registry.json`, each tool's bundled input and output schema, the descriptor checks, and the chain that runs a tool's body. Planned: the chain's steps and the server ([what is built](#what-is-built-and-what-is-planned)). Decisions: [ADR-0003](../adr/0003-gates-guide.md), [ADR-0017](../adr/0017-contracts.md), [ADR-0018](../adr/0018-baseline-and-no-forms.md). Sources: [`contracts/tool/descriptor.tsp`](../../contracts/tool/descriptor.tsp) and [`contracts/tool/registry.tsp`](../../contracts/tool/registry.tsp). Reference: [the generated descriptor reference](generated/tool/descriptor.md) and [the generated registry reference](generated/tool/registry.md).
 
-A spec that owns a tool declares it as a descriptor. The chain that every tool call passes does the tool's validation, stage check, audit, provenance, caching and telemetry from the descriptor, so the spec specifies none of them (spec 011, FR-057). The author writes three things: the descriptor, the contracts for the arguments and the payload, and the body.
+A spec that owns a tool declares it as a descriptor. Spec 011 gives the chain that every tool call passes the job of validation, stage check, audit, provenance, caching and telemetry, driven by the descriptor. The tool's spec therefore specifies none of them (FR-057). The author writes three things: the descriptor, the contracts for the arguments and the payload, and the body.
+
+## What is built and what is planned
+
+Built:
+
+- the descriptor contract with `NoArguments` and `NoPayload`, and the registry contract
+- the generator's lift of `x-tool` and `x-tool-payload`, which writes `registry.json` and the bundled schemas
+- the descriptor checks
+- `BoundTool` and `Chain`, which run a tool's body, and `open_input`, which the body reads input files through
+
+Planned, so nothing in the code does it yet:
+
+- the chain's steps: argument validation, the policy and stage check, the audit, provenance, the cache and telemetry
+- dispatch, including the refusal of an `admin` descriptor on the MCP and debug surfaces
+- the server, which registers MCP tools from the registry and leaves out a tool whose flag is off
+- the host receiving the bundled schemas
+
+Each of the six step positions of `Chain` passes the call through. The body receives its arguments as given, and `Chain` runs an admin body on any surface. A name the chain doesn't know raises `KeyError`. The sections below mark each planned behaviour.
 
 ## What the author writes
 
-1. A TypeSpec `const` typed by `Tool.Descriptor.ToolDescriptor`, in the contract file of the tool's input and payload models. The compiler checks it. An unknown union member fails as `unassignable`, and an extra property fails as `unexpected-property`.
+1. A TypeSpec `const` typed by `Tool.Descriptor.ToolDescriptor`, in the contract file of the tool's input and payload models. The compiler checks that each union member and property exists. An unknown union member fails as `unassignable`, and an extra property fails as `unexpected-property`.
 2. The input model, which validates the whole arguments object. It carries two extensions:
    - `@extension("x-tool", <the const>)` attaches the descriptor.
    - `@extension("x-tool-payload", <payload model>)` names the payload contract, which narrows the envelope's `payload`.
 3. The payload model, in the same file or another contract.
-4. The body, a Python function that reads the validated arguments and returns the [result envelope](envelope.md).
+4. The body, a Python function that reads the arguments and returns the [result envelope](envelope.md).
 
 The input model must be a contract's root or one of its definitions.
 
@@ -19,14 +37,14 @@ The input model must be a contract's root or one of its definitions.
 
 | Field | Meaning |
 |---|---|
-| `name` | Lowercase words of letters, digits and underscores, joined by dots, such as `policy.get`. A next action names a tool by it. |
+| `name` | Dot-separated segments. Each segment starts with a lowercase letter and holds lowercase letters, digits and underscores, such as `policy.get`. A next action names a tool by it. |
 | `title`, `description` | A short title, and what the tool does with its preconditions. The description never says when to use the tool. That is the guide's job. |
-| `access` | `read` changes nothing. `write` changes the record, the sealed output, the releases or the flow state. `admin` is a command only the user runs, from the command line, and is never an MCP tool. |
+| `access` | `read` changes nothing in the record, the sealed output or the flow state. `write` changes the record, the sealed output, the releases or the flow state. `admin` is a command only the user runs, from the command line, and is never an MCP tool. |
 | `stage_gate_class` | `none`, `seal`, `freeze` or `release`. Only the last three are checked against the stage. A read tool, and a tool that builds or checks, is `none`. |
 | `execution_mode` | `sync`, `sync-or-job` or `job`. See [the 30 s rule](#sync-or-job-and-the-30-s-rule). |
 | `idempotency_key` | Optional. The input field that carries the key. |
 | `phase` | The design-plan phase that delivers the tool, 0 to 7. |
-| `flag` | Optional. A feature flag key from `packages/benchhand/src/benchhand/flags.yaml`. The server doesn't register the tool while the flag is off. |
+| `flag` | Optional. A feature flag key from `packages/benchhand/src/benchhand/flags.yaml`. The check refuses a flag that file doesn't define. The planned server leaves out a tool whose flag is off. |
 | `annotations` | The MCP hints `read_only`, `destructive`, `idempotent` and `open_world`. They guide the host and are not a security control. |
 
 ## Worked example
@@ -46,7 +64,7 @@ namespace Part.Summary;
 const partSummary: Tool.Descriptor.ToolDescriptor = #{
   name: "part.summary",
   title: "Summarise a part",
-  description: "Returns the part's name and status. Needs the part to exist in the record.",
+  description: "Returns the part's title and revision. Needs the part to exist in the record.",
   access: "read",
   stage_gate_class: "none",
   execution_mode: "sync",
@@ -67,38 +85,63 @@ const partSummary: Tool.Descriptor.ToolDescriptor = #{
 @extension("x-tool-payload", PartSummaryPayload)
 model PartSummaryArguments {
   /** The part number */
-  @pattern("^[A-Za-z0-9][A-Za-z0-9_-]*$")
+  @pattern("^[A-Z]{2,5}-[0-9]{4}$")
   part_number: string;
 }
 
 /** What part.summary returns in the envelope's payload */
 model PartSummaryPayload {
-  name: string;
-  status: string;
+  title: string;
+  rev: string;
 }
 ```
 
 Import the file from `contracts/main.tsp`, as every contract is.
 
-### A tool without arguments or a payload
+### A tool without arguments
 
-`NoArguments` and `NoPayload` are closed empty objects: they accept only `{}`. A tool without a payload of its own names `Tool.Descriptor.NoPayload` in `x-tool-payload`. A tool without arguments declares its own input model with `is Tool.Descriptor.NoArguments`, because the extensions sit on that model, and the shared `NoArguments` can't carry the descriptor of every tool:
+`NoArguments` and `NoPayload` are closed empty objects: they accept only `{}`. The extensions sit on the tool's own input model, and one shared `NoArguments` can't carry every tool's descriptor. A tool without arguments therefore declares its own model with `is Tool.Descriptor.NoArguments`. A tool without a payload of its own names `Tool.Descriptor.NoPayload` in `x-tool-payload`. This file, with the header of the example above and the namespace `Part.List`, declares `part.list`:
 
 ```typespec
+const partList: Tool.Descriptor.ToolDescriptor = #{
+  name: "part.list",
+  title: "List the parts",
+  description: "Returns the part numbers in the record.",
+  access: "read",
+  stage_gate_class: "none",
+  execution_mode: "sync",
+  phase: 3,
+  annotations: #{
+    read_only: true,
+    destructive: false,
+    idempotent: true,
+    open_world: false,
+  },
+};
+
+/** The arguments of part.list: none */
+@summary("part.list arguments")
+@id("https://benchhand.github.io/benchhand/contracts/part/list.schema.json")
+@extension("x-version", "0.1.0")
 @extension("x-tool", partList)
-@extension("x-tool-payload", Tool.Descriptor.NoPayload)
+@extension("x-tool-payload", PartListPayload)
 model PartListArguments is Tool.Descriptor.NoArguments;
+
+/** What part.list returns in the envelope's payload */
+model PartListPayload {
+  part_numbers: string[];
+}
 ```
 
 ### A write tool
 
-A write tool is not read-only. The idempotency key names a field of the input model:
+A write tool is not read-only. The idempotency key names a field of the input model, so the model declares that field. This file, with the header of the first example and the namespace `Part.Rename`, declares `part.rename`:
 
 ```typespec
 const partRename: Tool.Descriptor.ToolDescriptor = #{
   name: "part.rename",
   title: "Rename a part",
-  description: "Changes the part's name in the record. Needs the part to exist.",
+  description: "Changes the part's title in the record. Needs the part to exist.",
   access: "write",
   stage_gate_class: "none",
   execution_mode: "sync",
@@ -111,11 +154,36 @@ const partRename: Tool.Descriptor.ToolDescriptor = #{
     open_world: false,
   },
 };
+
+/** The arguments of part.rename */
+@summary("part.rename arguments")
+@id("https://benchhand.github.io/benchhand/contracts/part/rename.schema.json")
+@extension("x-version", "0.1.0")
+@extension("x-tool", partRename)
+@extension("x-tool-payload", PartRenamePayload)
+model PartRenameArguments {
+  /** The part number */
+  @pattern("^[A-Z]{2,5}-[0-9]{4}$")
+  part_number: string;
+
+  /** The new title */
+  @minLength(1)
+  title: string;
+
+  /** Identifies this change, so that a repeated call has no further effect */
+  @minLength(1)
+  idempotency_key: string;
+}
+
+/** What part.rename returns in the envelope's payload */
+model PartRenamePayload {
+  title: string;
+}
 ```
 
 ## Regenerate and find the entry
 
-`just contracts` runs the generator. It compiles the contracts, lifts `x-tool` and `x-tool-payload` off each input model so that no published schema carries them, checks every descriptor, and writes `packages/benchhand-contracts/src/benchhand_contracts/tools/registry.json`. `just contracts-drift` fails when the committed file differs from a fresh run.
+`just contracts` runs the generator. It compiles the contracts and lifts `x-tool` and `x-tool-payload` off each input model, so that no published schema carries them. It checks every descriptor, then writes `registry.json` and the bundled schemas of each tool into `packages/benchhand-contracts/src/benchhand_contracts/tools/`. `just contracts-drift` fails when any file there differs from a fresh run.
 
 The registry holds one entry per tool, sorted by name. The entry for `part.summary` reads:
 
@@ -124,7 +192,7 @@ The registry holds one entry per tool, sorted by name. The entry for `part.summa
   "descriptor": {
     "name": "part.summary",
     "title": "Summarise a part",
-    "description": "Returns the part's name and status. Needs the part to exist in the record.",
+    "description": "Returns the part's title and revision. Needs the part to exist in the record.",
     "access": "read",
     "stage_gate_class": "none",
     "execution_mode": "sync",
@@ -149,19 +217,25 @@ The registry holds one entry per tool, sorted by name. The entry for `part.summa
 }
 ```
 
-`input` and `payload` name a contract, or a definition in one, by its `$id` and `x-version`. `input_schema` and `output_schema` name the bundled schemas that the host receives, relative to the registry's folder. The generator doesn't write those two files yet.
+`input` and `payload` name a contract, or a definition in one, by its `$id` and `x-version`. `input_schema` and `output_schema` name the two bundled schemas, which sit beside `registry.json`. Each bundle is one self-contained document: the generator inlines every `$ref` into the bundle's own `$defs`.
 
-The generator's tests run the same steps on a scratch contract with two tools: [`tests/test_contracts_gen_tools.py`](../../tests/test_contracts_gen_tools.py).
+- The input schema is the input contract.
+- The output schema is the result envelope with `payload` narrowed to the payload contract. `payload` stays optional, because a refused or failed result carries none.
+- `x-contract` names the published contract that a bundle comes from. The output schema's `x-payload` names the payload contract.
+
+No component reads the bundles yet. The server that hands them to a host is planned.
+
+The generator's tests run the same steps on a scratch contract with two tools: [`tests/test_contracts_gen_tools.py`](../../tests/test_contracts_gen_tools.py) for the registry and `tests/test_contracts_gen_bundles.py` for the bundles.
 
 ## What fails generation
 
-The generator refuses to write the registry when a descriptor fails one of these checks. Each finding names the tool and the file that declares it.
+The generator refuses to write anything when a tool fails one of these checks. The findings of the descriptor checks name the tool and the file that declares it. The other errors name the file, and for a schema error the pointer to the value.
 
 | Failure | Caught by |
 |---|---|
-| A value outside the model: a name outside the pattern, an unknown union member or an extra property | The TypeSpec compiler, as `unassignable` or `unexpected-property` |
-| A descriptor that doesn't validate against the `tool/descriptor` schema of the same run | The generator |
-| `x-tool` or `x-tool-payload` on anything but a contract's root or one of its definitions, a payload without a descriptor, or a payload that isn't a model | The generator's lift |
+| An unknown union member or an extra property in the descriptor const | The TypeSpec compiler, as `unassignable` or `unexpected-property` |
+| A descriptor value that breaks the `tool/descriptor` schema of the same run, such as a name outside its pattern or an empty title | The generator |
+| `x-tool` or `x-tool-payload` on anything but a contract's root or one of its definitions, a payload without a descriptor, or a payload that isn't a `$ref` | The generator's lift |
 | `tool.name_duplicate`: two descriptors share a name | The descriptor checks |
 | `tool.admin_name_is_mcp`: an admin command has the name of an MCP tool | The descriptor checks |
 | `tool.read_not_read_only`, `tool.read_destructive`, `tool.read_not_idempotent`: a read tool's hints disagree with its access | The descriptor checks |
@@ -171,28 +245,38 @@ The generator refuses to write the registry when a descriptor fails one of these
 | `tool.flag_unknown`: the flag isn't a key in `flags.yaml` | The descriptor checks |
 | `tool.payload_missing`: the tool names no payload contract | The descriptor checks |
 | A registry that doesn't validate against `tool/registry` | The generator |
+| A `$ref` that names no published contract, or a bundle that refers outside itself or isn't a valid schema | The generator's bundler |
 
 The checks live in [`benchhand_core.middleware.descriptors`](../../packages/benchhand-core/src/benchhand_core/middleware/descriptors.py). The generator runs them on the model it generated in the same run, so a change to the descriptor contract takes effect at once.
 
 ## The body
 
-A body is a function from the call to an envelope. It reads `call.arguments`, the arguments after validation, never the raw value. It reads a reported input file only through `call.report.open_input(path)` (FR-065):
+A body is a function from the call to an envelope. It reads `call.arguments`, which the chain sets before it runs the body and types as optional. The chain passes the arguments as given. The planned validation step will check them against the input contract first. A body reads a reported input file only through `call.report.open_input(path)` (FR-065), and reads the record through the generated model of its contract:
 
 ```python
 import yaml
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
+from benchhand_contracts.models.record.part_schema import BenchhandPartRecordHwPartsPnPartYaml as Part
 from benchhand_core.middleware import CallState, Envelope
 
 
 def part_summary(call: CallState) -> Envelope:
+    if call.arguments is None:
+        raise RuntimeError("a body runs only after validation has set the arguments")
     part_number = call.arguments["part_number"]
     with call.report.open_input(f"hw/parts/{part_number}/part.yaml") as handle:
-        part = yaml.safe_load(handle)
-    payload = {"name": part["name"], "status": part["status"]}
+        part = Part.model_validate(yaml.safe_load(handle))
+    payload = {"title": part.title, "rev": part.rev}
     return Envelope(status=EnvelopeStatus.ok, payload=payload, findings=[], next_actions=[])
 ```
 
-`open_input` resolves the path inside an allowed root, opens it one part at a time without following links, and returns a read-only handle. The stamp's digest is of the bytes read through that handle. A path outside every root, a link, or a file that isn't regular gives the finding `chain.provenance.input_outside_roots` and raises `InputOutsideRoots`. The body mustn't open the same path another way.
+`open_input` works in three steps:
+
+1. It resolves the path with links followed, and requires the result to lie inside an allowed root. A link inside a root is allowed.
+2. It opens the resolved path one part at a time with `O_NOFOLLOW`, so a folder that changes after step 1 can't move the open outside the root.
+3. It checks that the file is regular, hashes the whole file, and returns a read-only handle rewound to the start.
+
+The sha256 of the handle's bytes goes into `call.report.inputs`. The planned provenance step reads it into the stamp. A path outside every root, a part that became a link, or a file that isn't regular raises `InputOutsideRoots` and keeps the finding `chain.provenance.input_outside_roots` in `call.report.refusals`. No step places that finding yet, and an uncaught `InputOutsideRoots` becomes the error finding `chain.tool.failed`. The body mustn't open the same path another way.
 
 `BoundTool(descriptor, body)` binds the body to the descriptor, and `Chain` runs it:
 
@@ -201,10 +285,10 @@ from benchhand_core.middleware import BoundTool, Chain
 from benchhand_core.middleware.descriptors import ToolDescriptor
 
 tool = BoundTool(ToolDescriptor.model_validate(entry["descriptor"]), part_summary)
-result = Chain({"part.summary": tool}).call("part.summary", {"part_number": "P-100"}, context)
+result = Chain({"part.summary": tool}).call("part.summary", {"part_number": "LMP-0011"}, context)
 ```
 
-Here `entry` is the tool's entry in `registry.json`, and `context` is a `CallContext` that the server's edge code builds. The chain copies the arguments, the descriptor and the envelope at each boundary, so the body can't change an object the caller keeps. The containment tests cover `open_input`: [`test_containment.py`](../../packages/benchhand-core/tests/middleware/test_containment.py). The chain tests cover binding and running a body: [`test_chain.py`](../../packages/benchhand-core/tests/middleware/test_chain.py).
+Here `entry` is the tool's entry in `registry.json`, and `context` is a `CallContext` that edge code builds. The chain copies the arguments, the descriptor and the envelope at each boundary, so the body can't change an object the caller keeps. The containment tests cover `open_input`: [`test_containment.py`](../../packages/benchhand-core/tests/middleware/test_containment.py). The chain tests cover binding and running a body: [`test_chain.py`](../../packages/benchhand-core/tests/middleware/test_chain.py).
 
 ## Sync-or-job and the 30 s rule
 
@@ -214,11 +298,11 @@ Here `entry` is the tool's entry in `registry.json`, and `context` is a `CallCon
 
 The threshold is 30 s of wall time, measured from the start of the tool's body to the end of its work (FR-011). It is ADR-0018's figure, and it leaves a margin under the 60 s host timeouts. A `sync-or-job` body estimates its work before it starts it. Over 30 s, the body returns `pending`. Otherwise the result comes back in the call. The chain doesn't time a call and doesn't turn a slow one into a job.
 
-## What the author never writes
+## What the chain will do for the author
 
-The chain does each of these for every tool, from the descriptor alone (FR-057). A tool's spec doesn't specify them:
+Each of these is planned and belongs to the chain, not to the tool's spec (FR-057). A tool's spec doesn't specify them:
 
-- argument validation
+- argument validation against the input contract
 - the policy and stage check
 - the audit entry
 - provenance, the stamp of the contract versions and input digests
@@ -227,5 +311,7 @@ The chain does each of these for every tool, from the descriptor alone (FR-057).
 
 ## Two limits
 
-- **The audit is best-effort local history.** It isn't tamper-evident. Anyone who can write the user's folder can change it (FR-068).
-- **The admin refusal guides the agent and proves no human presence.** The chain refuses an `admin` descriptor on the MCP and debug surfaces, and the refusal names the command to run. A process that runs as the user can run the command line itself (FR-064, ADR-0003).
+Both limits are in the spec for steps that are planned. They bind those steps when they land.
+
+- **The audit will be best-effort local history.** It will not be tamper-evident. Anyone who can write the user's folder can change it (FR-068).
+- **The admin refusal will guide the agent and prove no human presence.** The chain will refuse an `admin` descriptor on the MCP and debug surfaces, and the refusal will name the command to run. A process that runs as the user can run the command line itself (FR-064, ADR-0003).
