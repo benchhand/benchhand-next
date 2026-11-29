@@ -1,0 +1,60 @@
+# ADR-0024: Settings and tunable limits
+
+Status: accepted 2026-11-29, owner-decided. Source: the owner's answers in Plannotator Inbox `msg_01M8JM09P9ZTKBQ7B5S5PGW0FB` (001 Q6, 004 Q1, 007 Q1 and Q3, 010 Q6) and `msg_01M8KDKC7846J17BX5HXGJJ69C`, which confirmed this design, and the lead's library research of 2026-11-29. It adds to spec 009's FR-061 to FR-063, which own `benchhand.toml`, and to [ADR-0017](0017-contracts.md). Bead `bhn-3muc.1` re-verifies every value.
+
+## Context
+
+Specs 001 to 011 set about 100 limits on work, size, time, count and retention. Every value is an estimate that no real workload has checked. Each spec states its limits as module constants or as fields of its own settings table. Raising one takes a code change, and no command shows which value is in force.
+
+Spec 009 already owns `benchhand.toml`, a user file and a project file, each validated on its own against one TypeSpec contract before the merge (009 FR-061 to FR-063). The tables `audit`, `jobs`, `cel` and `providers` hold settings of specs 011, 004, 002 and 010. A project's file is data from a clone, so spec 002 keeps its CEL bounds out of a project's reach (002 FR-052).
+
+The candidate libraries, checked on 2026-11-29 against PyPI and the upstream docs:
+
+| Library | Version, date | Licence | Wheel | What it gives here | What it lacks here |
+|---|---|---|---|---|---|
+| `tomllib` | standard library, Python 3.11 | PSF | none | reads TOML; R6 already uses it | no writer |
+| `pydantic` | 2.14.4, already locked | MIT | in use | validates each layer with the generated models | no layering |
+| `pydantic-settings` | 2.16.3, 2026-11-13 | MIT | 81 KB, adds `python-dotenv` | ordered sources, `TomlConfigSettingsSource` with several files and `deep_merge` | provenance: its merge drops which source set a value |
+| `tomlkit` | 0.15.3, 2026-11-24 | MIT | 54 KB, no dependencies | parses and rewrites TOML with comments, order and spacing kept | not needed for reading |
+| `dynaconf` | 3.3.5, 2026-08-05 | MIT | 265 KB | layered files, validators with `lte`, and a loading history | untyped values; its history API is a tech preview; its TOML writer merges through `tomllib`, so comments are lost |
+| `platformdirs` | 4.14.9, 2026-11-27 | MIT | 92 KB, no dependencies | the user configuration folder per platform; R6 already plans it | nothing |
+
+A prototype on 2026-11-29 tested the two read routes. pydantic-settings with a user and a project TOML source merged them correctly. A value over its `le` bound in the project file raised a validation error that named the field and not the file. Upstream issue [pydantic/pydantic-settings#756](https://github.com/pydantic/pydantic-settings/issues/756), "expose setting value origins", was closed as a duplicate on 2026-01-15. The documented answer is `PYDANTIC_SETTINGS_DEBUG`, which logs each source's dictionary at DEBUG level, and `settings_sources_data`, which a custom source can read. tomlkit changed one value and added another in a file with a header comment, a comment line and an inline comment, and kept all three.
+
+## Decision
+
+1. **Libraries.** Reading stays as spec 009's research R6 has it: `tomllib` reads each layer, and pydantic validates it with the models generated from `contracts/config/` (ADR-0017). `tomlkit` is the only writer of a `benchhand.toml`, so a written file keeps the user's comments and layout. `platformdirs.user_config_path("benchhand")` places the user's file. Both become direct dependencies of `benchhand`.
+   - pydantic-settings isn't used. The loader needs, for each value, the layer that set it, and the file and line of a refused value. The library's merge loses both, so the loader would rebuild them around it. It also adds `python-dotenv` and a CLI source that overlaps Typer.
+   - dynaconf isn't used. Its values are untyped beside the generated models, its history is a tech preview, and its writer drops comments.
+2. **One registry of named limits.** Spec 009's settings loader owns it, in `benchhand_core.config.limits`. Every spec registers its limits there, and no spec hard-codes a limit's value in its own module. Each entry has these fields:
+   - **name**: `<table>.<field>`, the limit's place in `benchhand.toml`, such as `jobs.result_max_bytes`;
+   - **owner**: the spec that registers it;
+   - **default** and **minimum**: from the owner's settings model, generated from its TypeSpec table (ADR-0017). An owner without a table adds one to the config contract as a minor version when it registers its first limit (009 FR-062);
+   - **ceiling**: a hard maximum, written in code beside the entry;
+   - **project settable**: true unless the entry says otherwise;
+   - **unit**: bytes, entries, levels, seconds, milliseconds or days, carried by the field name's suffix.
+3. **Precedence.** A built-in default, then the user's `benchhand.toml`, then the project's `benchhand.toml`, then a `--limit <name>=<value>` option on the command. Each later source overrides the earlier ones. A `--limit` applies only to the command it is given on, and is never written. No environment variable sets a limit.
+4. **The ceiling is hard, and so is the minimum.** The loader checks every layer against both, the user's file and `config set` included. A value above the ceiling or below the minimum is refused with `settings.limit_out_of_range`, naming the source, the key and the allowed range. The limit then takes the value of the layer below. A `--limit` out of range, or one that names no limit (`settings.limit_unknown`), is a usage error. Only a code change raises a ceiling.
+5. **Limits that a project can't set.** A project value for an entry that isn't project-settable is ignored, with the warning `settings.limit_user_only` naming the file and the key. The user's file and `--limit` still set it. These entries aren't project-settable:
+
+   | Entries | Reason |
+   |---|---|
+   | every `cel.*` bound: `cel.max_source_bytes`, `cel.max_artifact_bytes`, `cel.max_json_depth`, `cel.max_expression_depth`, `cel.compile_timeout_seconds`, `cel.max_output_bytes`, `cel.max_error_bytes` and `cel.max_authored_text_bytes` | a project is data, so it can't raise the bounds on the compile and evaluation of its own rules (002 FR-052) |
+
+6. **Values that aren't limits.** A value that a published contract, a protocol or a computed budget fixes isn't registered, because changing it breaks a reader or a guarantee. Each spec lists its non-tunable values with a reason. The first are:
+   - `JOB_HANDLE_MAX_BYTES` (spec 004): the largest RFC 8785 form of a `JobHandle` that the contract's field bounds allow. It is a wire budget, which spec 011's fallback reserves inside spec 008's result bound. A larger value can't be reached, and a smaller one would refuse valid handles;
+   - spec 011's `CHAIN_RESERVE_BYTES`, `FALLBACK_BYTES` and `FALLBACK_REASON_BYTES`, which are computed from the chain's fixed messages and the contracts' bounds and tested against spec 008's bound;
+   - the provider protocol's framing limits and its `maxInFlight` cap of 16 (protocol §1, §8), which both ends must agree on;
+   - the Git LFS pointer's 1 KiB, which the pointer format fixes (spec 003).
+7. **Starting ceilings.** An entry's first ceiling is 16 times its default unless the entry states another value and its reason. A nesting depth's ceiling is 256, well under Python's default recursion limit of 1,000. Where two limits must keep an order, such as a lease's heartbeat and its expiry, the owner gives them ranges that can't cross. Bead `bhn-3muc.1` measures defaults and ceilings together.
+8. **`benchhand config`.** `benchhand config list`, `config get <name>` and `config set <name> <value>` read and write the registry's values. `set` writes the user's file, or with `--project DIR` the project's file, through tomlkit, and refuses a value out of range before it writes. `list` and `get` show each value with its default, minimum, ceiling and source. All three are spec 011 descriptors with access `admin`, so they run only from the CLI, through the chain.
+9. **`doctor` reports provenance.** The `config` check lists each limit whose value isn't its default, with the value and its source: the user's file, the project's file or `--limit`. It reports a refused or ignored value as a finding.
+
+## Consequences
+
+- Spec 009 gains the registry, `--limit`, `benchhand config` and the `doctor` listing, in Phase 2 with its loader (`bhn-un52`). Spec 010's `benchhand provider trust`, which adds a manifest location to the user's file, uses the same tomlkit writer.
+- Each spec lists its limits in one table with the name, the default and the ceiling. A spec task that builds a limit before the registry exists keeps the default as a constant, marked `# STUB(<registry bead>)`, and spec 009's swap task moves each one into the registry.
+- Research R6 of spec 009 changes in two places. The defaults of a limit come from the owner's generated model, as before, and the registry adds its ceiling. tomlkit, which R6 set aside for reading, is now the writer.
+- A user can now raise a limit that a security review set, up to its ceiling, and so can a project for the project-settable ones. The ceilings are what bound a hostile project file. A ceiling that turns out too high needs a code change and a release.
+- No default value changes. The open question `cel-evaluation-cost` stays deferred, so it has no entry yet.
+- Each `benchhand.toml` stays validated on its own before the merge (009 FR-063). The range check runs per layer after that validation.
