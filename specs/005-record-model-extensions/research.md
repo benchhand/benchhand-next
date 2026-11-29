@@ -341,18 +341,21 @@ choices the spec leaves to the plan. Four of them wait on the owner (plan, Quest
 
 - **Decision** (owner, 2026-11-29, Plannotator Inbox `msg_01M8KDKC7846J17BX5HXGJJ69C`): each limit below is a
   named entry in spec 009's limit registry (009 FR-071), a field of the `record` table in `benchhand.toml`. Its
-  default is unchanged. Its ceiling follows ADR-0024's starting rule, 16 times the default and 256 for a
-  nesting depth, unless the table gives another value and its reason. A project may set each one.
+  default is unchanged. Its ceiling follows ADR-0024's starting rule, 16 times the default and 256 for a nesting
+  depth, unless the table gives another value and its reason. A project's file may lower each one, and may raise
+  only the ones the table marks (009 FR-074).
 
-  | Name | Default | Ceiling | Source |
-  | --- | --- | --- | --- |
-  | `record.max_profile_part_files` | 2,000 (`PROFILE_PART_FILE_LIMIT`) | 32,000 | FR-083 |
-  | `record.max_annotation_references` | 10,000 (`ANNOTATION_REFERENCE_LIMIT`) | 160,000 | FR-083 |
+  | Name | Default | Ceiling | Project may raise | Source |
+  | --- | --- | --- | --- | --- |
+  | `record.max_profile_part_files` | 2,000 (`PROFILE_PART_FILE_LIMIT`) | 32,000 | no | FR-083 |
+  | `record.max_annotation_references` | 10,000 (`ANNOTATION_REFERENCE_LIMIT`) | 160,000 | no | FR-083 |
+  | `record.yaml_aliases` | 100 | 1,600 | no | FR-083, data model |
 
-- **The shared reader's bounds**: the bytes, depth and alias count of each file read are the shared reader's
-  entries `record.max_document_bytes`, `record.max_document_depth` and `record.max_document_aliases`, which
-  spec 007 lists (its research R16). This spec's data model gives 100 aliases, and spec 007's FR-041 gives
-  1,000. The registry holds one default, so the owner settles which before either task lands.
+- **The shared reader's bounds**: the shared YAML reader takes each bound from its caller. This spec's
+  profile check and annotation rules pass `record.yaml_aliases`, 100 as the data model gives, and the
+  file bytes and depth of spec 007's `record.max_document_bytes` and `record.max_document_depth` (its
+  research R16). Spec 007's validate passes its own alias bound, `evidence.yaml_aliases` (1,000), so each
+  approved value stays (lead review ruling, 2026-11-29).
 - **Before the registry**: a task that builds a limit before spec 009's registry (bead `bhn-5gsb`) keeps its
   default as a constant marked `# STUB(bhn-5gsb)`, and spec 009's swap (bead `bhn-ektj`) moves it. Bead
   `bhn-3muc.1` measures the values.
