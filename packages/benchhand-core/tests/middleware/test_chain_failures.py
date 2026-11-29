@@ -514,6 +514,22 @@ def test_findings_a_failing_step_removed_from_the_added_list_are_restored() -> N
     assert [item.code for item in result.findings] == [codes.AUDIT_NOT_WRITTEN, codes.PROVENANCE_NOT_STAMPED]
 
 
+def test_an_added_finding_a_failing_step_edited_in_place_is_restored() -> None:
+    scenario = Scenario(failing="audit", fails_on="inbound")
+
+    def change(call: CallState) -> None:
+        call.added[0].message = f"edited with {SEED}"
+        call.added[0].severity = Severity.info
+
+    scenario.steps.provenance.inbound = mutate_then_raise(change)  # type: ignore[method-assign]
+    result = scenario.call(None)
+    unchanged = Scenario(failing="audit", fails_on="inbound").call(None)
+
+    assert result.findings[0] == unchanged.findings[0]
+    assert result.findings[0].severity is Severity.warning
+    assert SEED not in result.model_dump_json()
+
+
 # The chain log is opened from the project root and follows no link (PR #10 review).
 
 

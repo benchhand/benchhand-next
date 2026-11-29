@@ -185,7 +185,8 @@ class _Snapshot:
     def of(cls, call: CallState) -> _Snapshot:
         envelope = None if call.envelope is None else call.envelope.model_copy(deep=True)
         report = copy.deepcopy(call.report)
-        return cls(copy.deepcopy(call.arguments), call.refusal, envelope, report, list(call.added))
+        added = [finding.model_copy(deep=True) for finding in call.added]
+        return cls(copy.deepcopy(call.arguments), call.refusal, envelope, report, added)
 
     def restore(self, call: CallState) -> None:
         call.arguments, call.refusal, call.envelope = self.arguments, self.refusal, self.envelope
