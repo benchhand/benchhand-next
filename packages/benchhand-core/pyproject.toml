@@ -5,7 +5,7 @@ license = "MPL-2.0"
 license-files = ["LICENSE"]
 description = "benchhand core: flow engine, guide, record service, jobs, middleware and provider host. No CAD dependencies."
 requires-python = ">=3.12"
-dependencies = ["benchhand-contracts", "benchhand-provider", "pyyaml>=6.0", "pydantic>=2.9"]
+dependencies = ["benchhand-contracts", "benchhand-provider", "pyyaml>=6.0", "pydantic>=2.9", "rfc8785>=0.1.4"]
 
 [tool.uv.sources]
 benchhand-contracts = { workspace = true }
