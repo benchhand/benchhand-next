@@ -25,6 +25,7 @@ from benchhand_core.middleware import bounding, failures
 from benchhand_core.middleware.descriptors import ToolDescriptor
 from benchhand_core.middleware.failures import ChainPass, StepFailure
 from benchhand_core.middleware.findings import Placement, place_findings
+from benchhand_core.middleware.policy import PolicyStep, StageCheck, StageCheckUnavailable
 from benchhand_core.middleware.step import (
     CallContext,
     CallState,
@@ -53,8 +54,9 @@ class BoundTool:
 class ChainSlots:
     """The only configurable part of the chain (FR-030). An empty slot passes the call through."""
 
-    stage_check: None = None
-    """The policy step's stage check; bhn-k3n1 gives the slot its type."""
+    stage_check: StageCheck = field(default_factory=StageCheckUnavailable)
+    """The policy step's stage check, asked about every ``seal``, ``freeze`` and ``release`` call (FR-040). The
+    default refuses each of them (FR-032)."""
     cache: None = None
     """The cache; bhn-w1l5 gives the slot its type."""
     telemetry: None = None
@@ -94,10 +96,10 @@ class PassThroughValidation(PassThroughStep):
 
 
 def _steps_for(slots: ChainSlots) -> ChainSteps:
-    # Every slot is empty until bhn-k3n1 and bhn-w1l5 give them types, so each position passes through.
+    # The cache and telemetry slots are empty until bhn-w1l5 gives them types, so those positions pass through.
     return ChainSteps(
         validation=PassThroughValidation(),
-        policy=PassThroughStep(),
+        policy=PolicyStep(slots.stage_check),
         audit=PassThroughStep(),
         provenance=PassThroughStep(),
         cache=PassThroughStep(),

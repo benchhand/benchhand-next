@@ -282,7 +282,7 @@ def test_empty_slots_pass_the_call_through_to_the_body_and_add_nothing() -> None
 
     result = Chain({TOOL: BoundTool(descriptor(), body)}, slots).call(TOOL, RAW, context())
 
-    assert (slots.stage_check, slots.cache, slots.telemetry) == (None, None, None)
+    assert (slots.cache, slots.telemetry) == (None, None)
     assert result == result_of_body
     assert seen == [RAW]
 
