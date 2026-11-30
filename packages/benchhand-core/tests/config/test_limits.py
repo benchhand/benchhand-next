@@ -272,6 +272,20 @@ def test_a_limit_of_the_wrong_type_keeps_its_contract_finding(tmp_path: Path) ->
     assert resolved.values[HOOK.name].source is LimitSource.default
 
 
+def test_only_a_minimum_is_left_to_the_registry(tmp_path: Path) -> None:
+    loaded = load_config(
+        _paths(tmp_path, user="manifests = 5\n"),
+        schema_id=SETTINGS_ID,
+        model=BenchhandProviderSettingsProvisional,
+        limit_paths=[("manifests",)],
+    )
+
+    assert _only(loaded.findings).code == SETTINGS_INVALID_VALUE, (
+        "an integer that breaks its type stays refused"
+    )
+    assert loaded.layers[0].values == {}
+
+
 def test_a_cli_name_no_entry_has_is_unknown(tmp_path: Path) -> None:
     _, resolved = _resolve(tmp_path, cli={"providers.hook_timeout": 5, "not a name": 1})
 
