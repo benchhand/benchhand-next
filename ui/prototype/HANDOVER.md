@@ -498,6 +498,11 @@ The design critic and the accessibility auditor both returned **MAJOR**. Each fi
 | 2.5.3: "2 sources" is named "Sources" | fixed | The summary has no separate name |
 | 1.3.1: `/` and `#/` lack `aria-current` | fixed | The empty route resolves to the current stage before the rail marks it |
 | Policy: CEL disclosures | kept | Native `<details>`. Each summary reads "CEL for: <rule>" |
+| Round-4 re-check: content scrolls under the sticky strip | fixed | `--strip-h` sets both the strip's height and the page's `scroll-padding-top` (through `--sticky-h`). A route change scrolls the stage heading to just below the strip, and a focused control under it scrolls out. Tabbing through Detail, Ground, Concept, History and Files at 1024 and 375 covered no focused control. The strip clips its own content, so the compare legend no longer paints over the page |
+| Round-4 re-check, 2.4.11: the expanded viewer covers History after a resize | fixed | A breakpoint change collapses the expanded viewer (checked: expand at 800, resize to 320) |
+| Round-4 re-check, 2.4.3: the stage-list toggle loses focus | fixed | The toggle changes in place; focus stays on it |
+| Round-4 re-check, 1.4.10: the record tabs need 404px at 320 | fixed | The tab strip wraps |
+| Round-4 re-check: theme default | fixed | The theme follows `prefers-color-scheme`; the switch overrides it for the session |
 
 `tools/shots.py` now also fails when the page is wider than the viewport. It checks every stage route at 375
 and 320, Ground at 375 with Sources open, and shoots dark mode at 1440 and 375.

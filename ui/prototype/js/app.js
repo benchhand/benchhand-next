@@ -33,8 +33,26 @@ function restoreFocus(key) {
 
 function settle(isNew, keep) {
   if (keep) restoreFocus(keep);
-  else if (isNew) { main.focus({ preventScroll: true }); main.scrollTop = 0; }
+  else if (isNew) { main.focus({ preventScroll: true }); reveal(main.querySelector("h1"), true); }
 }
+
+/** The height the sticky top bar, stage row and viewer strip cover: the page's `scroll-padding-top`, which CSS
+ * derives from the same `--sticky-h` the strip's height uses. */
+const covered = () => parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
+/** Scroll `el` to just below the sticky strip when the strip covers it, or it is below the viewport.
+ * `top` puts it at the top of the visible area in either case. */
+function reveal(el, top = false) {
+  if (!el) return;
+  const r = el.getBoundingClientRect();
+  const edge = covered();
+  if (r.top < edge || (top && r.top > window.innerHeight - 40)) window.scrollBy(0, r.top - edge);
+  else if (r.bottom > window.innerHeight) window.scrollBy(0, r.bottom - window.innerHeight + 8);
+}
+// A control focused by Tab under the strip scrolls out from under it (WCAG 2.4.11). It runs a frame later,
+// after the browser's own focus scroll, which ignores the sticky strip.
+document.addEventListener("focusin", (e) => {
+  if (e.target instanceof Element && main.contains(e.target) && e.target !== main) requestAnimationFrame(() => reveal(e.target));
+});
 
 /** The route's path, with the empty hash resolved to the current stage. */
 const routePath = (flow) => {
@@ -53,9 +71,10 @@ async function rail() {
   const shown = flow.stages.find((s) => s.id === here);
   const nav = document.getElementById("rail");
   nav.classList.toggle("open", railOpen);
-  // Under 768 the stage list folds behind this button; History and Files stay beside it.
+  // Under 768 the stage list folds behind this button; History and Files stay beside it. The button changes in
+  // place, so focus stays on it.
   const toggle = h("button.btn.stages-toggle", { type: "button", "aria-expanded": String(railOpen), "aria-controls": "stage-list",
-    onClick: () => { railOpen = !railOpen; rail(); } },
+    onClick: (e) => { railOpen = !railOpen; nav.classList.toggle("open", railOpen); e.currentTarget.setAttribute("aria-expanded", String(railOpen)); } },
   shown ? `Stage ${String(shown.index + 1).padStart(2, "0")} · ${shown.title}` : "Stages");
   nav.replaceChildren(
     toggle,
@@ -150,13 +169,21 @@ onConnection((s) => {
   if (was !== s && s !== "busy") announce(s === "open" ? "Live updates connected." : "Live updates lost. Reconnecting.");
 });
 document.getElementById("simulate").addEventListener("click", () => { set({ version: "v33" }); simulate("build"); showLiveMenu(false); });
+// Theme: follows the system's colour scheme until the switch sets it for the session.
 const theme = document.getElementById("theme");
-theme.addEventListener("click", () => {
-  const dark = document.documentElement.dataset.theme !== "dark";
+const systemDark = window.matchMedia("(prefers-color-scheme: dark)");
+let themeChosen = false;
+function applyTheme(dark) {
   document.documentElement.dataset.theme = dark ? "dark" : "light";
   theme.setAttribute("aria-checked", String(dark));
   theme.querySelector(".switch-state").textContent = dark ? "On" : "Off";
-  set({ theme: dark ? "dark" : "light" });
+  if (state.theme !== (dark ? "dark" : "light")) set({ theme: dark ? "dark" : "light" });
+}
+applyTheme(systemDark.matches);
+systemDark.addEventListener("change", (e) => { if (!themeChosen) applyTheme(e.matches); });
+theme.addEventListener("click", () => {
+  themeChosen = true;
+  applyTheme(document.documentElement.dataset.theme !== "dark");
 });
 
 // The sticky offsets: the dock sits under the top bar (768 and up) or under the stage row (under 768).

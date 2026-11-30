@@ -29,6 +29,11 @@ function setExpanded(on) {
   if (btn) { btn.setAttribute("aria-expanded", String(on)); btn.textContent = on ? "Shrink viewer" : "Expand viewer"; }
   requestAnimationFrame(() => stage?.fit(true));
 }
+// A breakpoint change collapses an expanded viewer, so a full-screen viewer never sits over a page that
+// takes focus again (WCAG 2.4.11).
+for (const q of ["(max-width: 47.99rem)", "(max-width: 79.99rem)"]) {
+  window.matchMedia(q).addEventListener("change", () => { if (expanded) setExpanded(false); });
+}
 
 const FLIP = { added: "removed", removed: "added", changed: "changed" };
 
