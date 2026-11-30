@@ -8,7 +8,8 @@
 import { get, diff, DIFF_PAIRS, onEvent } from "../api.js";
 import { state, select, subscribe } from "../state.js";
 import { renderInspector } from "../inspector.js";
-import { h, badge, button, panel, empty, errorState, toast } from "../ui.js";
+import { h, badge, button, panel, empty, errorState, toast, props } from "../ui.js";
+import { liveGates } from "./flow.js";
 
 let stage = null; // the three.js Stage, created on first visit and kept
 let changes = new Map(); // PN -> added | removed | changed, for the compare pair
@@ -48,12 +49,13 @@ function look(viewIndex) {
     const c = window.__bhColours;
     const sel = isPicked(pn);
     if (isolate && state.selection && !sel) return { visible: false };
-    if (sel) return { color: c.select, emissive: c.select };
+    if (sel) return { color: c.select, emissive: c.select, glow: 0.6 };
     const ch = mode === "single" ? null : changes.get(pn);
     if (ch) return changeLook(ch, viewIndex, c);
     if (mode !== "single") return { color: c.ghost, opacity: 0.25 };
     if (ghostRest && state.selection) return { color: c.ghost, opacity: 0.25 };
-    return window.__bhRef?.has(pn) ? { color: c.ghost, opacity: 0.3 } : null; // customer-furnished reference geometry
+    if (window.__bhRef?.has(pn)) return { color: c.ghost, opacity: 0.3 }; // customer-furnished reference geometry
+    return state.selection ? { dim: c.ghost } : null; // the rest steps back while a part is selected
   };
 }
 const isPicked = (pn) => (state.selection?.kind === "part" && state.selection.id === pn)
@@ -125,7 +127,7 @@ function treeView(groups, titles) {
         const li = h("li", { role: "treeitem", tabindex: "-1", "data-pn": pn, "aria-selected": String(state.selection?.id === pn) },
           h("div.row", { onClick: () => select("part", pn) },
             ch && mode !== "single" ? h(`span.dot.${ch}`, { "aria-hidden": "true" }) : null,
-            h("span.pn", {}, pn), h("span", {}, titles.get(pn) ?? ""),
+            h("span.pn", {}, pn), h("span.name", { title: titles.get(pn) ?? null }, titles.get(pn) ?? ""),
             ch && mode !== "single" ? h("span.visually-hidden", {}, `, ${ch}`) : null));
         items.push(li);
         return li;
@@ -175,12 +177,12 @@ export async function viewerPage(main, params) {
     window.__bhIfParts = i ? [i.from, i.to] : null;
   }
   const inspector = h("div");
+  const idle = () => assemblySummary(cur, list, asm, ifs, flow);
   const progress = h("div.progress", { role: "progressbar", "aria-label": "Build", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": "0", hidden: true }, h("span"));
   const compareSel = h("select", { id: "cmp", onChange: (e) => { mode = nextMode(e.target.value); goto({ cmp: e.target.value }); } },
     h("option", { value: "" }, "No compare"), glbVersions.filter((l) => l !== state.version).map((l) => h("option", { value: l, selected: state.compare === l ? true : null }, `Compare with ${l}`)));
   const toggle = (text, on, fn) => button(text, { pressed: on, onClick: () => { fn(); rerender(); } });
   const tools = h("div.btn-row", {},
-    button("Fit", { onClick: () => stage?.fit(true) }),
     toggle("Isolate", isolate, () => { isolate = !isolate; }),
     toggle("Ghost the rest", ghostRest, () => { ghostRest = !ghostRest; }),
     button("Show all", { onClick: () => { isolate = false; ghostRest = false; select(null); rerender(); } }),
@@ -198,7 +200,7 @@ export async function viewerPage(main, params) {
       h("section.panel.inspector", { "aria-labelledby": "insp-h" }, h("header", {}, h("h2.label", { id: "insp-h" }, "Inspector")),
         h("div.content.scroll", { "aria-live": "polite" }, inspector))),
     panel("Versions", timeline(list, flow.gates)));
-  renderInspector(inspector);
+  renderInspector(inspector, { idle });
   const pressed = main.querySelector(".timeline [aria-pressed='true']");
   if (pressed) pressed.parentElement.scrollLeft = pressed.offsetLeft - pressed.parentElement.clientWidth / 2;
   if (cur.glb) {
@@ -216,7 +218,7 @@ export async function viewerPage(main, params) {
       for (const li of main.querySelectorAll("[data-pn]")) li.setAttribute("aria-selected", String(s.selection?.id === li.dataset.pn));
       if (s.selection?.kind === "part") stage?.focus(s.selection.id);
       repaint();
-      renderInspector(inspector);
+      renderInspector(inspector, { idle });
     }
   }));
   unsub.push(onEvent((e) => live(e, progress)));
@@ -251,7 +253,43 @@ function canvasPanel(cur, tools, progress, glbVersions, latest) {
       button(`View ${latest}`, { onClick: () => goto({ v: latest }) })));
   const legend = mode === "single" ? null : h("div.legend", { style: "padding: 0 0.75rem" },
     badge("added"), badge("removed"), badge("changed"), h("span.muted", {}, `${state.compare} → ${state.version}`));
-  return h("section.panel.canvas-wrap", { "aria-label": "3D view" }, h("header", {}, tools), progress, body, legend);
+  return h("section.panel.canvas-wrap", { "aria-label": "3D view" }, h("header", {}, tools), progress, body,
+    cur.glb ? cameraControls() : null, legend);
+}
+
+/** Camera buttons, so orbit, pan and zoom need no drag. The focused view takes the same moves from the keyboard. */
+function cameraControls() {
+  const cam = (text, label, move) => h("button.btn.cam", { type: "button", "aria-label": label, title: label, onClick: () => stage && move(stage) }, text);
+  const arrows = (verb, fn) => [cam("←", `${verb} left`, (s) => fn(s, -1, 0)), cam("→", `${verb} right`, (s) => fn(s, 1, 0)),
+    cam("↑", `${verb} up`, (s) => fn(s, 0, 1)), cam("↓", `${verb} down`, (s) => fn(s, 0, -1))];
+  return h("div.camera", { role: "group", "aria-label": "Camera" },
+    h("span.label", { "aria-hidden": "true" }, "Orbit"), arrows("Orbit", (s, x, y) => s.orbit(x, y)),
+    h("span.label", { "aria-hidden": "true" }, "Pan"), arrows("Pan", (s, x, y) => s.pan(x, y)),
+    h("span.label", { "aria-hidden": "true" }, "Zoom"), cam("+", "Zoom in", (s) => s.zoom(1)), cam("−", "Zoom out", (s) => s.zoom(-1)),
+    h("button.btn", { type: "button", onClick: () => stage?.fit(true) }, "Reset view"),
+    h("span.muted", {}, "Keyboard: focus the view, then arrows, Shift+arrows, + and −."));
+}
+
+/** The inspector with nothing selected: the assembly's totals, its last change, the current gate and checks. */
+async function assemblySummary(cur, list, asm, ifs, flow) {
+  const prev = list.slice(0, list.indexOf(cur)).filter((v) => v.glb).at(-1);
+  const changed = prev ? await pairChanges(prev.label, cur.label, list) : new Map();
+  const count = (c) => [...changed.values()].filter((x) => x === c).length;
+  const gate = flow.gates.find((g) => g.stage === flow.stage);
+  const stageTitle = flow.stages.find((s) => s.id === flow.stage)?.title ?? flow.stage;
+  return h("div.stack", {},
+    h("div", {}, h("span.label", {}, "Assembly · nothing selected"), h("h3", {}, `${cur.label} · ${cur.parts.length} parts`)),
+    props([["Subassemblies", String(asm.subassemblies.length)], ["Interfaces", String(ifs.interfaces.length)],
+      ["Operations", String(asm.operations.length)]]),
+    h("h3.label", {}, "Last change"),
+    prev ? h("div.stack", {}, h("p", {}, `Since ${prev.label}: ${count("changed")} parts changed, ${count("added")} added, ${count("removed")} removed.`),
+      cur.glb ? button(`Compare with ${prev.label}`, { onClick: () => goto({ cmp: prev.label }) }) : null)
+      : h("p.muted", {}, "No earlier model to compare with."),
+    gate ? h("h3.label", {}, `Gate: ${stageTitle}`) : null,
+    gate ? h("div.btn-row", {}, badge(liveGates[gate.id]?.state ?? gate.state), h("a", { href: `#/gate/${gate.id}` }, "Open the gate card")) : null,
+    h("h3.label", {}, `Checks on ${cur.label}`),
+    cur.checks.length ? h("div.btn-row", {}, cur.checks.map((c) => badge(c.result, c.family))) : h("p.muted", {}, "No check ran on this version."),
+    h("p.muted", {}, "Pick a part in the 3D view or the tree to inspect it."));
 }
 
 function rerender() {

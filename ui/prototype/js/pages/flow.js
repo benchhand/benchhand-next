@@ -6,7 +6,7 @@
 
 import { get, diff, dispatch } from "../api.js";
 import { state, set } from "../state.js";
-import { h, badge, mockBadge, button, panel, table, empty, toast } from "../ui.js";
+import { h, badge, mockBadge, button, panel, table, empty, toast, diffRow } from "../ui.js";
 
 
 /** Gate state as the page shows it: the recorded state, overridden by events in this session. */
@@ -47,7 +47,7 @@ export async function flowPage(main) {
     h("div.page-head", {}, h("h1", {}, project.id), h("p", {}, `Stage ${stageIdx(flow, { stage: flow.stage }) + 1} of 13: ${title(flow, flow.stage)}`)),
     flowStrip(flow),
     h("div.legend", { "aria-label": "Gate legend" }, ["approved", "provisional", "full_passed", "void", "open"].map((s) => badge(s))),
-    h("div.grid.two", {},
+    h("div.grid.two", { style: "align-items: start" },
       panel("Needs you", open.length
         ? h("div.stack", {}, open.map((g) => h("div.btn-row", {}, badge(gateState(g)),
           h("a", { href: `#/gate/${g.id}` }, `${title(flow, g.stage)} gate`), h("span.muted", {}, lastVersion(g)))))
@@ -73,12 +73,16 @@ function gateHistory(flow) {
 
 export async function stagePage(main, id) {
   const [flow, guide] = await Promise.all([get("flow"), get("mock/stages")]);
-  const s = flow.stages.find((x) => x.id === id) || flow.stages[0];
+  const s = flow.stages.find((x) => x.id === (id || flow.stages[0].id));
+  if (!s) {
+    main.replaceChildren(stageNotFound(flow, id));
+    return;
+  }
   const g = guide.stages[s.id];
   const gate = flow.gates.find((x) => x.stage === s.id);
   const prev = flow.stages[s.index - 1];
   const next = flow.stages[s.index + 1];
-  main.replaceChildren(
+  main.replaceChildren(...[
     h("div.page-head", {}, h("span.label", {}, `Stage ${s.index + 1} of 13`), h("h1", {}, s.title), mockBadge("Stage guidance is written for the prototype")),
     flowStrip(flow, { focus: s.id }),
     h("p", {}, s.purpose),
@@ -89,12 +93,21 @@ export async function stagePage(main, id) {
         gate ? h("div.btn-row", {}, badge(gateState(gate)), h("a.btn.primary", { href: `#/gate/${gate.id}` }, `Open the ${gate.id.replace("_", " ")} gate`))
           : h("p.muted", {}, "No gate. The stage moves on when this holds: ", h("code", {}, flow.edges.find((e) => e.from === s.id)?.guard ?? "the release approval")))),
       panel("Where to look", h("div.btn-row", {}, g.surfaces.map(([label, href]) => h("a.btn", { href }, label)))),
-      panel("Data", h("ul.checklist", {}, g.data.map((x) => h("li", {}, h("code", {}, x))))),
       g.panel ? panel(g.panel.title, table(["Item", "Detail", "Result"], g.panel.rows.map(([a, b, c]) => [a, b, badge(SEVERITY[c] ?? c, c)])), { actions: [mockBadge(g.mock)] }) : null),
+    h("details.dev", {}, h("summary", {}, "Developer: the API calls behind this stage"),
+      h("ul.checklist", {}, g.data.map((x) => h("li", {}, h("code", {}, x))))),
     h("nav.stage-nav", { "aria-label": "Stage walkthrough" },
       prev ? h("a.btn", { href: `#/stage/${prev.id}` }, `◀ ${prev.title}`) : h("span"),
       next ? h("a.btn.primary", { href: `#/stage/${next.id}` }, `${next.title} ▶`) : h("a.btn", { href: "#/flow" }, "Back to the flow")),
-  );
+  ].filter(Boolean));
+}
+
+/** An unknown stage id: say so, and offer the stage whose id contains it (`freeze` → `design_freeze`). */
+function stageNotFound(flow, id) {
+  const near = flow.stages.find((x) => x.id.includes(id));
+  return empty("No such stage", `flow.yaml has no stage called ${id}.`, h("div.btn-row", {},
+    near ? h("a.btn.primary", { href: `#/stage/${near.id}` }, `Open ${near.title}`) : null,
+    h("a.btn", { href: "#/flow" }, "Back to the flow")));
 }
 
 // The gate card. One page serves the MCP App card (?embed=1, no chrome) and the standalone page
@@ -138,12 +151,12 @@ export async function gatePage(main, id, params) {
     h("p", {}, gateBlurb(gate)),
     panel("What this gate needs", h("ul.requires", {}, checks.map((c) =>
       h("li", {}, badge(c.result), h("span.label", {}, c.step), h("code", {}, c.rule))))),
+    await sinceLast(gate),
     v ? panel(`Evidence on ${v.label}`, evidence(v, scenario)) : null,
     panel("Renders", h("div.thumbs", {},
       h("figure", {}, h("img", { src: "data/drawings/v36/GHA-0001-1.png", alt: "Drawing sheet 1 of GHA-0001 on v36" }), h("figcaption", {}, h("span.label", {}, "GHA-0001 · sheet 1 · v36"))),
       h("figure", {}, h("img", { src: "data/renders/v10/iso.png", alt: "Iso render of the assembly on v10" }), h("figcaption", {}, h("span.label", {}, "Assembly · iso · v10 (latest render in the record)"))))),
     panel("Flow", flowStrip(flow, { focus: gate.stage })),
-    await sinceLast(gate),
     panel("This gate's history", gate.history.length ? table(["Decision", "Version", "Step"], gate.history.map((x) => [x.decision, x.version ?? "—", badge(x.state)]))
       : empty("No step yet", "This gate hasn't opened on any version.")),
     decideBar(gate, v, blocking, decided)));
@@ -184,15 +197,35 @@ function findingsTable(findings) {
     h("details", {}, h("summary", {}, `${sorted.length - 4} more findings`), rows(sorted.slice(4))));
 }
 
+/** Re-approval: the parts that changed since the gate's last step, each row opening to its field changes. */
 async function sinceLast(gate) {
   const last = gate.history.filter((x) => x.version).at(-1);
   if (!last) return null;
   const ref = ["v26", "v29", "v33"].includes(last.version) ? last.version : "v26";
   const d = await diff(ref, "v36");
-  const note = ref === last.version ? `Since the ${last.state} step on ${last.version}` : `Since ${ref}: the prototype has no diff from ${last.version}`;
-  return panel(`What changed: ${ref} to v36`, h("div.stack", {}, h("p.muted", {}, `${note} (${last.decision}).`),
-    table(["Part", "Change", "Fields"], d.parts.map((p) => [p.PN, badge(p.change), String(p.params.length)])),
+  const parts = `${d.parts.length} part${d.parts.length === 1 ? "" : "s"}`;
+  const step = `${STEP_WORDS[last.state] ?? last.state} on ${last.version} (${last.decision})`;
+  const lead = ref === last.version
+    ? `${parts} changed since this gate's last step, ${step}.`
+    : `This gate's last step was ${step}. The prototype has no model for ${last.version}, so this compares ${ref}, the closest version it has, with v36: ${parts} differ.`;
+  return panel(`What changed since the last step: ${ref} to v36`, h("div.stack", {}, h("p", {}, lead),
+    h("ul.changes", {}, d.parts.map(partChange)),
     h("a.btn", { href: `#/diff?from=${ref}&to=v36` }, "Open the full comparison")));
+}
+const STEP_WORDS = { approved: "approved", provisional: "provisional", void: "void", full_passed: "checks passed" };
+
+/** How many fields a part change carries: a dash for a removed part, which has none to compare. */
+function changedFields(p) {
+  if (p.change === "removed") return "—";
+  if (!p.params.length) return p.change === "added" ? "new part" : "model source only";
+  return `${p.params.length} field${p.params.length === 1 ? "" : "s"}`;
+}
+
+function partChange(p) {
+  const head = [h("span.mono", {}, p.PN), badge(p.change), h("span.muted", {}, changedFields(p))];
+  if (!p.params.length) return h("li", {}, h("div.btn-row", {}, head));
+  return h("li", {}, h("details", {}, h("summary", {}, head),
+    table(["Field", "Before", "After"], p.params.map((x) => diffRow(x.name, x.from, x.to)))));
 }
 
 function decideBar(gate, v, blocking, decided) {
@@ -203,8 +236,9 @@ function decideBar(gate, v, blocking, decided) {
   const result = h("div", { role: "status", "aria-live": "polite" });
   const act = (decision) => async (e) => {
     const btn = e.currentTarget;
+    if (btn.getAttribute("aria-busy") === "true") return;
     btn.setAttribute("aria-busy", "true");
-    btn.disabled = true;
+    btn.setAttribute("aria-disabled", "true"); // not `disabled`, which would drop focus to the body
     await new Promise((r) => setTimeout(r, 700));
     liveGates[gate.id] = { state: decision === "approved" ? "approved" : "open" };
     dispatch("gate.decided", { gate: gate.id, version: v?.label, decision, channel: "app", note: document.getElementById(noteId).value || null });
@@ -220,5 +254,5 @@ function decideBar(gate, v, blocking, decided) {
       h("a.btn", { href: `#/gate/${gate.id}?embed=${document.body.classList.contains("embed") ? "0" : "1"}` },
         document.body.classList.contains("embed") ? "Open the full page" : "Show as the App card")),
     why, result,
-    h("p.muted", {}, "Without Apps, the agent shows this packet's link in chat, asks, and passes your words on with channel chat."));
+    h("p.muted", {}, "If your chat app can't show this card, the agent posts a link to this page in the chat and asks you there. Your reply there counts the same as these buttons."));
 }

@@ -34,6 +34,7 @@ async function partView(pn) {
   const params = Object.entries(body.params || {});
   return h("div.stack", {},
     h("div", {}, h("span.label", {}, "Part"), h("h3", {}, `${pn} · ${p.title}`)),
+    historyJump(body.history),
     props([["Revision", p.rev], ["Material", p.material], ["Process", p.process], ["Finish", p.finish],
       ["Make or buy", p.make_buy], ["Supplier", body.bom?.supplier], ["BOM quantity", body.bom?.qty]]),
     h("h3.label", {}, `Checks on ${state.version}`),
@@ -48,10 +49,18 @@ async function partView(pn) {
     params.length ? table(["Name", "Value"], params.slice(0, 40).map(([k, v]) => [k, fmt(v)])) : h("p.muted", {}, "This part has no parameters."),
     h("h3.label", {}, `Decisions (${body.decisions.length})`),
     h("div.btn-row", {}, body.decisions.map((d) => link("decision", d))),
-    h("h3.label", {}, "History"),
+    historyHeading(),
     history(body.history),
   );
 }
+
+/** The history sits at the end of a long inspector; this button at the top jumps to it. */
+const historyJump = (rows) => h("div", {}, h("button.btn", { type: "button", onClick: (e) => {
+  const target = e.currentTarget.closest(".stack").querySelector(".insp-history");
+  target.scrollIntoView({ block: "start" });
+  target.focus({ preventScroll: true });
+} }, `History (${rows?.length ?? 0})`));
+const historyHeading = () => h("h3.label.insp-history", { tabindex: "-1" }, "History");
 
 /** Per-object history: each version where the object changed, with its field changes. */
 export function history(rows) {
@@ -71,10 +80,11 @@ async function interfaceView(id) {
   try { hist = await get(`history/${id}`); } catch { hist = { history: [] }; }
   return h("div.stack", {},
     h("div", {}, h("span.label", {}, "Interface"), h("h3", {}, `${id} · ${i.type}`)),
+    historyJump(hist.history),
     h("p", {}, i.description),
     props([["From", link("part", i.from)], ["To", link("part", i.to)], ["Type", i.type]]),
     i.functional ? table(["Functional", "Value"], Object.entries(i.functional).map(([k, v]) => [k, fmt(v)])) : null,
-    h("h3.label", {}, "History"), history(hist.history));
+    historyHeading(), history(hist.history));
 }
 
 async function requirementView(id) {
@@ -104,11 +114,13 @@ async function decisionView(id) {
 
 const VIEWS = { part: partView, interface: interfaceView, requirement: requirementView, decision: decisionView };
 
-/** Render the inspector into `host` for the current selection. */
-export async function renderInspector(host) {
+/** Render the inspector into `host` for the current selection. `idle` builds what shows when nothing is selected. */
+export async function renderInspector(host, { idle } = {}) {
   const sel = state.selection;
   if (!sel) {
-    host.replaceChildren(empty("Nothing selected", "Pick a part in the 3D view or the tree, or a row in a record table."));
+    const fallback = () => empty("Nothing selected", "Pick a part in the 3D view or the tree, or a row in a record table.");
+    const node = idle ? await idle().catch(fallback) : fallback();
+    if (!state.selection) host.replaceChildren(node);
     return;
   }
   host.replaceChildren(loading(`Loading ${sel.id}`));

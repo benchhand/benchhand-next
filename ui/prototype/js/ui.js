@@ -110,15 +110,61 @@ export function tabs(list, initial, onChange) {
   return root;
 }
 
-/** One field change: path, old value struck through, new value. */
-export const diffRow = (path, from, to) => [
-  h("span.diff-path", {}, path),
-  from === undefined || from === null ? h("span.muted", {}, "(none)") : h("span.diff-from", {}, fmt(from)),
-  to === undefined || to === null ? h("span.muted", {}, "(none)") : h("span.diff-to", {}, fmt(to)),
-];
+/** One field change: path, then the old and new values. Two long strings get a word-level diff; long text folds. */
+export function diffRow(path, from, to) {
+  const parts = typeof from === "string" && typeof to === "string" && Math.max(from.length, to.length) > 40 ? wordDiff(from, to) : null;
+  if (parts) return [diffPath(path), fold(wordSide(parts, "del")), fold(wordSide(parts, "ins"))];
+  return [diffPath(path), diffValue(from, "diff-from"), diffValue(to, "diff-to")];
+}
+/** A field path that may break after each `.` or `]`, so a narrow column wraps it at its parts. */
+const diffPath = (path) => h("span.diff-path", {}, String(path).split(/(?<=[.\]])/).flatMap((seg, i) => (i ? [h("wbr"), seg] : [seg])));
+const diffValue = (v, cls) => (v === undefined || v === null ? h("span.muted", {}, "(none)") : fold(h(`span.${cls}`, {}, fmt(v))));
+/** One side of a word diff: the words both share, plus this side's removed (`del`) or added (`ins`) words. */
+const wordSide = (parts, op) => h("span.diff-words", {}, parts.filter((p) => p.op === "same" || p.op === op)
+  .map((p) => (p.op === "same" ? p.text : h(op === "del" ? "del.diff-from" : "ins.diff-to", {}, p.text))));
+
+/** Word-level diff of two strings as runs of {op: same | del | ins, text}; null when too long to compare. */
+export function wordDiff(a, b) {
+  const x = a.split(/(\s+)/);
+  const y = b.split(/(\s+)/);
+  if (x.length * y.length > 2_500_000) return null;
+  const t = lcsTable(x, y);
+  const out = [];
+  const push = (op, text) => { if (out.at(-1)?.op === op) out.at(-1).text += text; else out.push({ op, text }); };
+  let i = 0;
+  let j = 0;
+  while (i < x.length && j < y.length) {
+    if (x[i] === y[j]) { push("same", x[i]); i += 1; j += 1; }
+    else if (t[i + 1][j] >= t[i][j + 1]) push("del", x[i++]);
+    else push("ins", y[j++]);
+  }
+  for (; i < x.length; i += 1) push("del", x[i]);
+  for (; j < y.length; j += 1) push("ins", y[j]);
+  return out;
+}
+/** t[i][j]: the longest common subsequence of x[i..] and y[j..]. */
+function lcsTable(x, y) {
+  const t = Array.from({ length: x.length + 1 }, () => new Uint32Array(y.length + 1));
+  for (let i = x.length - 1; i >= 0; i -= 1) {
+    for (let j = y.length - 1; j >= 0; j -= 1) t[i][j] = x[i] === y[j] ? t[i + 1][j + 1] + 1 : Math.max(t[i + 1][j], t[i][j + 1]);
+  }
+  return t;
+}
+
+/** Long text shows its first lines behind "Show full text". Short text passes through. */
+export function fold(node) {
+  if (node.textContent.length <= 240) return node;
+  const body = h("div.fold.folded", {}, node);
+  const toggle = h("button.btn.fold-toggle", { type: "button", "aria-expanded": "false", onClick: () => {
+    const open = !body.classList.toggle("folded");
+    toggle.setAttribute("aria-expanded", String(open));
+    toggle.textContent = open ? "Show less" : "Show full text";
+  } }, "Show full text");
+  return h("div", {}, body, toggle);
+}
 export const fmt = (v) => (typeof v === "number" ? String(Math.round(v * 1000) / 1000) : typeof v === "object" ? JSON.stringify(v) : String(v));
 
-/** Before/after slider over two images, driven by a range input. */
+/** Before/after slider over two images, both letterboxed into one frame, driven by a range input. */
 export function beforeAfter(before, after, labels) {
   const wrap = h("div.slider", { style: "--split: 50%" },
     h("img", { src: before, alt: labels[0] }),
@@ -135,4 +181,12 @@ export function toast(text) {
   const el = h("div.toast", {}, text);
   region.append(el);
   setTimeout(() => el.remove(), 5000);
+}
+
+/** Speak `text` in the page's polite live region without showing it. */
+export function announce(text) {
+  const region = document.getElementById("announcer");
+  if (!region) return;
+  region.textContent = "";
+  requestAnimationFrame(() => { region.textContent = text; });
 }

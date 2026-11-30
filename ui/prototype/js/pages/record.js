@@ -88,10 +88,23 @@ export async function diffPage(main, params) {
         r.count ? table(["Field", "Before", "After"], r.changes.map((c) => diffRow(c.path, c.from, c.to))) : h("p.muted", {}, "No change."))))),
       panel("Checks before and after", props([[from, checkRows("from")], [to, checkRows("to")]])),
       h("div.grid.two", {},
-        panel("Drawing: GHA-0001 sheet 1", beforeAfter("data/drawings/v29/GHA-0001-1.png", "data/drawings/v36/GHA-0001-1.png", ["v29", "v36"]),
-          { actions: [h("span.muted", {}, "Fixed pair: the record has drawings from v21")] }),
-        panel("Render: assembly iso", beforeAfter("data/renders/v4/iso.png", "data/renders/v10/iso.png", ["v4", "v10"]),
-          { actions: [h("span.muted", {}, "Fixed pair: renders stop at v10")] }))));
+        mediaPanel("Drawing: GHA-0001 sheet 1", (v) => `data/drawings/${v}/GHA-0001-1.png`, DRAWINGS, from, to,
+          "drawing", "the prototype carries this sheet for v29 and v36 only"),
+        mediaPanel("Render: assembly iso", (v) => `data/renders/${v}/iso.png`, RENDERS, from, to,
+          "render", "the record's renders stop at v10"))));
+}
+const DRAWINGS = ["v29", "v36"];
+const RENDERS = ["v4", "v10"];
+
+/** A before/after slider for the compare pair when the prototype has both images; else the closest pair it has, and why. */
+function mediaPanel(title, src, have, from, to, what, why) {
+  const num = (v) => Number(v.slice(1));
+  const nearest = (v) => have.reduce((x, y) => (Math.abs(num(y) - num(v)) < Math.abs(num(x) - num(v)) ? y : x));
+  let [a, b] = [nearest(from), nearest(to)];
+  if (a === b) [a, b] = [have[0], have.at(-1)];
+  const missing = [from, to].filter((v) => !have.includes(v));
+  const note = missing.length ? `No ${what} for ${missing.join(" or ")}: ${why}, so this shows ${a} and ${b}.` : `${from} and ${to}, as compared.`;
+  return panel(`${title} · ${a} → ${b}`, h("div.stack", {}, beforeAfter(src(a), src(b), [a, b]), h("p.muted", {}, note)));
 }
 
 export async function versionsPage(main) {

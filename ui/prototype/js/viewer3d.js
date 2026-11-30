@@ -29,9 +29,12 @@ export class View {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
     this.renderer.setClearColor(0x000000, 0);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    this.renderer.domElement.setAttribute("role", "img");
-    this.renderer.domElement.setAttribute("aria-label", label);
-    container.append(this.renderer.domElement);
+    const el = this.renderer.domElement;
+    el.tabIndex = 0;
+    el.setAttribute("role", "application");
+    el.setAttribute("aria-roledescription", "3D view");
+    el.setAttribute("aria-label", `${label}. Arrow keys orbit, Shift with the arrows pans, plus and minus zoom, 0 resets.`);
+    container.append(el);
     this.scene = new THREE.Scene();
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8a80, 2.2));
     const key = new THREE.DirectionalLight(0xffffff, 1.6);
@@ -85,29 +88,32 @@ export class View {
     return this.root;
   }
 
-  /** Paint every mesh: `look(pn)` returns {color, opacity, visible} or null for the GLB's own material. */
+  /** Paint every mesh: `look(pn)` returns {color, opacity, visible, emissive, glow, dim} or null for the GLB's own material. */
   paint(look) {
     for (const [pn, meshes] of this.parts) {
       const spec = look(pn);
       for (const mesh of meshes) {
         mesh.visible = spec?.visible ?? true;
-        if (!spec || (!spec.color && spec.opacity === undefined)) {
-          mesh.material = mesh.userData.base;
-          continue;
-        }
-        mesh.material = new THREE.MeshStandardMaterial({
-          color: spec.color ? new THREE.Color(spec.color) : mesh.userData.base.color,
-          transparent: spec.opacity !== undefined && spec.opacity < 1, opacity: spec.opacity ?? 1,
-          depthWrite: (spec.opacity ?? 1) >= 1, metalness: 0.1, roughness: 0.7,
-          emissive: spec.emissive ? new THREE.Color(spec.emissive) : new THREE.Color(0),
-          emissiveIntensity: spec.emissive ? 0.35 : 0,
-        });
+        const own = !spec || (!spec.color && !spec.dim && spec.opacity === undefined);
+        mesh.material = own ? mesh.userData.base : materialFor(spec, mesh.userData.base);
       }
     }
   }
 
   render() { this.renderer.render(this.scene, this.camera); }
   dispose() { this.renderer.dispose(); this.renderer.forceContextLoss(); this.renderer.domElement.remove(); }
+}
+
+/** A material for one paint spec. `dim` names a colour the part's own colour fades toward. */
+function materialFor(spec, base) {
+  const color = spec.color ? new THREE.Color(spec.color) : (base.color?.clone() ?? new THREE.Color(0x999999));
+  if (spec.dim) color.lerp(new THREE.Color(spec.dim), 0.4);
+  const opacity = spec.opacity ?? 1;
+  return new THREE.MeshStandardMaterial({
+    color, transparent: opacity < 1, opacity, depthWrite: opacity >= 1, metalness: 0.1, roughness: 0.7,
+    emissive: spec.emissive ? new THREE.Color(spec.emissive) : new THREE.Color(0),
+    emissiveIntensity: spec.emissive ? (spec.glow ?? 0.35) : 0,
+  });
 }
 
 /** Load a GLB scene without a renderer (the overlay's removed parts). */
@@ -146,6 +152,7 @@ export class Stage {
       this.host.append(cell);
       return new View(cell, { camera: this.camera, onPick: this.onPick, label: `3D view, ${label}` });
     });
+    for (const v of this.views) v.renderer.domElement.addEventListener("keydown", (e) => this.key(e));
     this.controls = new OrbitControls(this.camera, this.views[0].renderer.domElement);
     this.controls.enableDamping = true;
     for (const v of this.views.slice(1)) v.renderer.domElement.addEventListener("pointerdown", () => {
@@ -185,7 +192,47 @@ export class Stage {
   }
 
   capture() { return this.views[0].renderer.domElement.toDataURL("image/png"); }
+
+  /** Turn the camera round the target by whole steps: `left` and `up` are -1, 0 or 1. */
+  orbit(left, up) {
+    const offset = this.camera.position.clone().sub(this.controls.target);
+    const s = new THREE.Spherical().setFromVector3(offset);
+    s.theta -= left * ORBIT_STEP;
+    s.phi = THREE.MathUtils.clamp(s.phi - up * ORBIT_STEP, 0.05, Math.PI - 0.05);
+    this.camera.position.copy(this.controls.target).add(offset.setFromSpherical(s));
+  }
+
+  /** Slide the camera and the target together by whole steps, each a fraction of their distance. */
+  pan(right, up) {
+    const d = this.camera.position.distanceTo(this.controls.target) * PAN_STEP;
+    const move = new THREE.Vector3().setFromMatrixColumn(this.camera.matrix, 0).multiplyScalar(right * d)
+      .add(new THREE.Vector3().setFromMatrixColumn(this.camera.matrix, 1).multiplyScalar(up * d));
+    this.camera.position.add(move);
+    this.controls.target.add(move);
+    this.target = this.controls.target.clone();
+  }
+
+  /** Move the camera toward the target (`steps` above 0) or away from it. */
+  zoom(steps) {
+    const offset = this.camera.position.clone().sub(this.controls.target).multiplyScalar(ZOOM_STEP ** steps);
+    this.camera.position.copy(this.controls.target).add(offset);
+  }
+
+  /** The keyboard on a focused view: arrows orbit, Shift and arrows pan, + and - zoom, 0 resets. */
+  key(e) {
+    const dir = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key];
+    if (dir && e.shiftKey) this.pan(...dir);
+    else if (dir) this.orbit(...dir);
+    else if (e.key === "+" || e.key === "=") this.zoom(1);
+    else if (e.key === "-" || e.key === "_") this.zoom(-1);
+    else if (e.key === "0" || e.key === "Home") this.fit(true);
+    else return;
+    e.preventDefault();
+  }
 }
+const ORBIT_STEP = Math.PI / 24;
+const PAN_STEP = 0.05;
+const ZOOM_STEP = 0.85;
 
 export const colours = () => ({
   select: css("--sl-color-accent") || "#1b4b9b", added: css("--bh-added"), removed: css("--bh-removed"),
