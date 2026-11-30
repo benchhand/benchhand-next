@@ -43,6 +43,7 @@ from __future__ import annotations
 import copy
 import json
 import shutil
+import types
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -65,6 +66,7 @@ from .conftest import REFERENCE_ROOT
 from .evidence.conftest import build, seal
 
 COMMON = "https://benchhand.github.io/benchhand/contracts/record/common.schema.json"
+ASSEMBLY_SCHEMA = "https://benchhand.github.io/benchhand/contracts/record/assembly.schema.json"
 ASSEMBLY_YAML = "hw/assembly.yaml"
 TODAY = date(2026, 6, 1)
 
@@ -167,6 +169,18 @@ class TestNormalize:
         """test_assembly_operations.py:67 test_malformed_operations_are_refused."""
         with pytest.raises(ops.OperationsError):
             ops.normalize({"operations": items})
+
+    def test_a_step_given_as_read_only_mappings_normalizes_as_a_dict_does(self) -> None:
+        """assembly_operations.py:299 and :334 at 412b5d9: a step is any Mapping, and its acceptance is read in
+        place, so a read-only proxy normalizes as a dict does. The step keeps its own shallow copy, so a key the
+        caller adds afterwards doesn't reach it."""
+        entry = {**PRESS, "acceptance": types.MappingProxyType(dict(PRESS["acceptance"]))}
+        [op] = ops.normalize({"operations": [types.MappingProxyType(entry)]}).items
+        assert ops.summary(ops.Operations("operations", (op,))) == ops.summary(
+            ops.normalize({"operations": [PRESS]})
+        )
+        entry["inspection"] = "look"
+        assert "inspection" not in op.raw
 
     def test_a_tool_envelope_names_its_solid_only_when_its_fact_cites_one(self) -> None:
         """test_assembly_operations.py:85 test_a_tool_envelope_names_its_solid_only_when_its_fact_cites_one."""
@@ -621,6 +635,56 @@ class TestOrder:
             in plan["fasten-cover"].unknown
         )
 
+    def test_the_access_plan_names_the_moving_part_and_a_removal(self) -> None:
+        """cad-motion access.py:360 and :370 at 412b5d9 read `moving` (whether a part path is planned) and
+        `removal` (whether it runs away from the receiver) from each request (assembly_operations.py:589): an
+        install moves its part, an inspection moves none, and a disassemble moves its part out."""
+        look = {
+            "id": "look-bearing",
+            "kind": "inspect",
+            "part": "TST-0102",
+            "acceptance": {"kind": "inspected", "features": ["outer_face"]},
+        }
+        pull = {
+            "id": "pull-bearing",
+            "kind": "disassemble",
+            "part": "TST-0102",
+            "into": "TST-0101",
+            "direction": [0, 0, 1],
+        }
+        items = [fixture_steps("blocked_socket.yaml")[0], look, pull]
+        requests = ops.access_plan(ops.normalize({"operations": items}), access_inventory())
+        plan = {request.operation.id: (request.moving, request.removal) for request in requests}
+        assert plan == {
+            "seat-bearing": ("TST-0102", False),
+            "look-bearing": (None, False),
+            "pull-bearing": ("TST-0102", True),
+        }
+
+    def test_an_unresolved_reference_keeps_its_step_unknown_and_lists_what_it_could_name(self) -> None:
+        """assembly_data.py:130-146 at 412b5d9: an `@id` that names no occurrence lists the explicit ones, a PN
+        with no occurrence lists every occurrence, and a PN placed twice names its occurrences. The step's order
+        stays unknown with that reason (assembly_operations.py:483), and its access request keeps it."""
+        record = {
+            "occurrences": [{"id": "left", "PN": "TST-0102"}, {"id": "right", "PN": "TST-0102"}],
+            "subassemblies": [
+                {"id": "main", "title": "Main", "parts": ["TST-0101"], "occurrences": ["@left", "@right"]}
+            ],
+        }
+        placed = tst_inventory(record)
+        seat = fixture_steps("blocked_socket.yaml")[0]
+        cases = {
+            "@missing": "@missing names no occurrence; explicit occurrences: @left, @right",
+            "TST-0109": "TST-0109 names no occurrence; occurrences: TST-0101, @left, @right",
+            "TST-0102": "TST-0102 is ambiguous: it is placed 2 times; name one of @left, @right",
+        }
+        for ref, reason in cases.items():
+            operations = ops.normalize({"operations": [{**seat, "part": ref}]})
+            row = ops.check_order(operations, placed).outcome("assembly.order@op:seat-bearing")
+            assert (row["outcome"], row["uncertainty"]) == ("unknown", f"seat-bearing: {reason}"), ref
+            [request] = ops.access_plan(operations, placed)
+            assert reason in request.unknown, ref
+
     def test_a_step_on_a_part_not_in_place_and_a_closure_over_a_removed_part_fail(self) -> None:
         """assembly_operations.py:521 and :526 at 412b5d9, which no pin test reaches: an adjust of a part not
         yet installed, and a close over a part a disassemble took out, each fail `assembly.part_absent`."""
@@ -823,6 +887,22 @@ def zero_length_leg(steps: list[dict[str, Any]]) -> None:
     steps[0]["path"] = {"start": [0, 0, 30], "via": [[0, 0, 30]]}
 
 
+def blank_tool_name(steps: list[dict[str, Any]]) -> None:
+    steps[0]["tools"] = ["  "]
+
+
+def blank_consumable(steps: list[dict[str, Any]]) -> None:
+    steps[0]["consumables"] = [" "]
+
+
+def blank_tool_access_tool(steps: list[dict[str, Any]]) -> None:
+    steps[0]["tool_access"] = [{"tool": "   "}]
+
+
+def blank_inspection(steps: list[dict[str, Any]]) -> None:
+    steps[0]["inspection"] = "\t"
+
+
 @pytest.mark.parametrize(
     ("change", "message"),
     [
@@ -833,14 +913,20 @@ def zero_length_leg(steps: list[dict[str, Any]]) -> None:
         (last_leg_across, "operations/0/path: the last leg must arrive along direction"),
         (last_leg_against, "operations/0/path: the last leg must arrive along direction"),
         (zero_length_leg, "operations/0/path: leg 1 has zero length"),
+        (blank_tool_name, "operations/0/tools must be a non-empty string"),
+        (blank_consumable, "operations/0/consumables must be a non-empty string"),
+        (blank_tool_access_tool, "operations/0/tool_access/0/tool must be a non-empty string"),
+        (blank_inspection, "operations/0/inspection must be a non-empty string"),
     ],
 )
 def test_steps_the_contract_admits_but_normalize_refuses_are_one_validate_error(
     lamp_arm: Path, change: Any, message: str
 ) -> None:
     """Each OperationsError a contract-valid assembly.yaml can raise (assembly_operations.py:185-340) is one
-    intent.schema error at assembly.yaml: validate doesn't raise, and runs no order check on those steps."""
+    intent.schema error at assembly.yaml: validate doesn't raise, and runs no order check on those steps. A
+    whitespace-only text is one: the contract admits it, and the pin's `_text` strips it (:229)."""
     lamp_arm_steps(lamp_arm, change)
+    assert violations(ASSEMBLY_SCHEMA, read_yaml(lamp_arm, "assembly.yaml")) == []
     [finding] = validate(lamp_arm)
     assert (finding.code, finding.path, finding.pointer, finding.message) == (
         "intent.schema",

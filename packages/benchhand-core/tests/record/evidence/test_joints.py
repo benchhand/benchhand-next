@@ -9,8 +9,8 @@ release.toml reference_commit 412b5d9. The pin's TST record is the lamp-arm reco
 `fit_bearing` seats LMP-0008 into LMP-0001, whose material profile, petg, takes the place of tst_polymer_printed.
 
 joint_results gives each joint's result and the reasons that decide it, not producer findings. So each pin
-assertion on a finding's code reads the code from its reason (`codes`), and an assertion on a finding's
-criterion value reads that value in the reason. The pin's assertions on a finding's severity, criterion source
+assertion on a finding's code and outcome is an assertion on the joint's outcome and its exact reasons, one
+reason per finding of the pin, and an assertion on a finding's criterion value reads that value in the reason. The pin's assertions on a finding's severity, criterion source
 and id, and on an outcome row's level, have no counterpart: a record-decided joint result carries none of them.
 The host-without-a-material-profile branch of the pin's :194 case is test_evidence.py
 test_record_obligations_come_from_the_record (the press_base_pin row of the lamp-arm golden).
@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from benchhand_core.record.evidence.assess import _part_of as part_of_inventory
-from benchhand_core.record.evidence.joints import PartOf, joint_results
+from benchhand_core.record.evidence.joints import JOINT_METHOD, PartOf, joint_results
 from benchhand_core.record.evidence.obligations import JOINING_KINDS
 from benchhand_core.record.evidence.view import RecordView, view
 from benchhand_core.record.rules import assembly_steps
@@ -131,34 +131,27 @@ def fasten(**fields: Any) -> list[dict[str, Any]]:
     return [{**item, **fields}]
 
 
-def _code(text: str, outcome: str) -> str:
-    """The pin's finding code for one reason of joint_results (assembly_operations.py:633-760)."""
-    if "retention of the" in text:
-        return "assembly.retention_unknown"
-    for name in ("engagement", "torque"):
-        if f"thread {name}" in text:
-            return f"assembly.{name}_unknown"
-    code = "assembly.edge_distance" if "edge distance" in text else "assembly.joint_temperature"
-    return code if outcome == "fail" else f"{code}_unknown"
-
-
-def codes(results: dict[str, tuple[str, str]], obligation: str) -> dict[str, str]:
-    """Each reason's code and outcome, as the pin's JointTests.codes gives them, for the only joint judged."""
+def result(results: dict[str, tuple[str, str]], obligation: str) -> tuple[str, list[str]]:
+    """The one joint judged: its outcome and each reason that decides it, in the order joints.py gives them."""
     assert set(results) == {obligation}, "every result names its step's assembly.joint obligation"
     outcome, reason = results[obligation]
-    if outcome == "pass":
-        return {}
-    return {_code(text, outcome): outcome for text in reason.split("; ")}
+    return outcome, [] if outcome == "pass" else reason.split("; ")
+
+
+UNQUALIFIED = (
+    "is not a qualified limit (an estimate, or no calibration, datasheet, standard, supplier, test source): it "
+    "cannot show the host holds up to 40 deg_C"
+)
 
 
 def test_a_press_fit_without_retention_evidence_stays_unknown(lamp_arm: Path) -> None:
     """test_assembly_operations.py:171 test_a_press_fit_without_retention_evidence_stays_unknown."""
     record = joint_record(lamp_arm, fit_bearing(), degrees(10, 40))
     results = joint_results(record, lamp_arm_part_of(lamp_arm))
-    assert codes(results, JOINT) == {"assembly.retention_unknown": "unknown"}
-    outcome, reason = results[JOINT]
-    assert outcome == "unknown"
-    assert "retention" in reason
+    assert result(results, JOINT) == (
+        "unknown",
+        ["fit_bearing: retention of the press_fit is not a sourced fact"],
+    )
     assert assembly_steps.JOINING == JOINING_KINDS, (
         "the record's joint obligations and this check cover one set"
     )
@@ -170,10 +163,12 @@ def test_a_host_that_resolves_to_no_part_keeps_the_joint_unknown(lamp_arm: Path)
     no part_of resolution stays unknown."""
     record = joint_record(lamp_arm, fit_bearing(into="@frame", retention=PULL_OUT), degrees(10, 40))
     results = joint_results(record, lamp_arm_part_of(lamp_arm))
-    assert codes(results, JOINT) == {"assembly.joint_temperature_unknown": "unknown"}
-    assert "@frame resolves to no part" in results[JOINT][1]
+    assert result(results, JOINT) == (
+        "unknown",
+        ["fit_bearing: the host is unknown: @frame resolves to no part"],
+    )
     resolved = joint_results(record, lambda ref: "LMP-0001" if ref == "@frame" else ref)
-    assert resolved[JOINT][0] == "pass"
+    assert resolved[JOINT] == ("pass", JOINT_METHOD)
 
 
 def test_an_estimated_host_limit_can_fail_a_joint_but_never_pass_it(lamp_arm: Path) -> None:
@@ -184,14 +179,16 @@ def test_an_estimated_host_limit_can_fail_a_joint_but_never_pass_it(lamp_arm: Pa
     within = joint_results(
         joint_record(lamp_arm, fit_bearing(retention=PULL_OUT), degrees(10, 40), sourced=False), part_of
     )
-    assert codes(within, JOINT) == {"assembly.joint_temperature_unknown": "unknown"}
-    assert "max_service_temperature 60 deg_C (estimate) is not a qualified limit" in within[JOINT][1]
-    assert within[JOINT][0] == "unknown"
+    reason = f"fit_bearing: petg max_service_temperature 60 deg_C (estimate) {UNQUALIFIED}"
+    assert result(within, JOINT) == ("unknown", [reason])
     above = joint_results(
         joint_record(lamp_arm, fit_bearing(retention=PULL_OUT), degrees(10, 80), sourced=False), part_of
     )
-    assert codes(above, JOINT) == {"assembly.joint_temperature": "fail"}
-    assert above[JOINT][0] == "fail"
+    reason = (
+        "fit_bearing: the use-case temperature reaches 80 deg_C, above petg max_service_temperature 60 deg_C "
+        "(estimate)"
+    )
+    assert result(above, JOINT) == ("fail", [reason])
 
 
 def test_a_guideline_sourced_host_limit_never_passes_a_joint(lamp_arm: Path) -> None:
@@ -199,8 +196,8 @@ def test_a_guideline_sourced_host_limit_never_passes_a_joint(lamp_arm: Path) -> 
     guideline = source("guideline", "fdm.generic", revision="1", sha256="a" * 64)
     record = joint_record(lamp_arm, fit_bearing(retention=PULL_OUT), degrees(10, 40), limit_source=guideline)
     within = joint_results(record, lamp_arm_part_of(lamp_arm))
-    assert codes(within, JOINT) == {"assembly.joint_temperature_unknown": "unknown"}
-    assert within[JOINT][0] == "unknown"
+    reason = f"fit_bearing: petg max_service_temperature 60 deg_C (supplier_typical) {UNQUALIFIED}"
+    assert result(within, JOINT) == ("unknown", [reason])
 
 
 def test_a_fastener_needs_sourced_engagement_torque_and_edge_distance(lamp_arm: Path) -> None:
@@ -215,13 +212,16 @@ def test_a_fastener_needs_sourced_engagement_torque_and_edge_distance(lamp_arm: 
         "torque": unknown("not specified"),
     }
     record = joint_record(lamp_arm, [screw], limit=None)
-    found = codes(joint_results(record, lamp_arm_part_of(lamp_arm)), "assembly.joint@op:screw")
-    assert found == {
-        "assembly.retention_unknown": "unknown",
-        "assembly.engagement_unknown": "unknown",
-        "assembly.torque_unknown": "unknown",
-        "assembly.edge_distance_unknown": "unknown",
-    }
+    found = result(joint_results(record, lamp_arm_part_of(lamp_arm)), "assembly.joint@op:screw")
+    assert found == (
+        "unknown",
+        [
+            "screw: retention of the fasten is not a sourced fact",
+            "screw: thread engagement is not a sourced fact",
+            "screw: thread torque is not a sourced fact",
+            "screw: the fasten records no edge distance",
+        ],
+    )
 
 
 def edge_distance(criterion: dict[str, Any], distance: dict[str, Any]) -> list[dict[str, Any]]:
@@ -232,46 +232,40 @@ def criterion(operator: str, value: Any, **extra: Any) -> dict[str, Any]:
     return {"property": "edge_distance", "operator": operator, "value": value, "units": "mm", **extra}
 
 
-def screw_result(lamp_arm: Path, operations: list[dict[str, Any]]) -> dict[str, tuple[str, str]]:
-    return joint_results(joint_record(lamp_arm, operations, limit=None), lamp_arm_part_of(lamp_arm))
+def screw_result(lamp_arm: Path, operations: list[dict[str, Any]]) -> tuple[str, list[str]]:
+    results = joint_results(joint_record(lamp_arm, operations, limit=None), lamp_arm_part_of(lamp_arm))
+    return result(results, "assembly.joint@op:screw")
 
 
 def test_the_edge_distance_is_judged_against_its_criterion(lamp_arm: Path) -> None:
     """test_assembly_operations.py:243 test_the_edge_distance_is_judged_against_its_criterion."""
-    screw = "assembly.joint@op:screw"
     minimum = criterion(">=", 4.5, source=source("standard", "TST-STD-2 insert edge distance"))
     cases = {
-        "meets its minimum": (known({"lower": 4.5, "upper": 5.0, "units": "mm"}), "pass", {}),
+        "meets its minimum": (known({"lower": 4.5, "upper": 5.0, "units": "mm"}), ("pass", [])),
         "short of its minimum": (
             known({"value": 4200, "units": "um"}),
-            "fail",
-            {"assembly.edge_distance": "fail"},
+            ("fail", ["screw: the edge distance is 4.2..4.2 mm, the criterion >= 4.5 mm"]),
         ),
         "not measured": (
             unknown("not measured on the model"),
-            "unknown",
-            {"assembly.edge_distance_unknown": "unknown"},
+            ("unknown", ["screw: the edge distance is unknown: not measured on the model"]),
         ),
     }
-    for name, (distance, outcome, expected) in cases.items():
-        results = screw_result(lamp_arm, edge_distance(minimum, distance))
-        assert codes(results, screw) == expected, name
-        assert results[screw][0] == outcome, name
+    for name, (distance, expected) in cases.items():
+        assert screw_result(lamp_arm, edge_distance(minimum, distance)) == expected, name
     failed = screw_result(lamp_arm, edge_distance(minimum, known({"value": 4, "units": "mm"})))
-    assert "the edge distance is 4..4 mm, the criterion >= 4.5 mm" in failed[screw][1]
+    assert failed == ("fail", ["screw: the edge distance is 4..4 mm, the criterion >= 4.5 mm"])
     between = criterion("between", [3, 6])
     wide = screw_result(lamp_arm, edge_distance(between, known({"lower": 5, "upper": 7, "units": "mm"})))
-    assert codes(wide, screw) == {"assembly.edge_distance": "fail"}, (
+    assert wide == ("fail", ["screw: the edge distance is 5..7 mm, the criterion between 3 and 6 mm"]), (
         "a between criterion bounds the upper end too"
     )
 
 
 def test_a_strict_edge_distance_criterion_is_refused_never_read_as_a_minimum(lamp_arm: Path) -> None:
     """test_assembly_operations.py:265 test_a_strict_edge_distance_criterion_is_refused_never_read_as_a_minimum."""
-    screw = "assembly.joint@op:screw"
     for operator in (">", "<", "<="):
-        results = screw_result(
+        found = screw_result(
             lamp_arm, edge_distance(criterion(operator, 4.5), known({"value": 9, "units": "mm"}))
         )
-        assert codes(results, screw) == {"assembly.edge_distance_unknown": "unknown"}, operator
-        assert results[screw][0] == "unknown", operator
+        assert found == ("unknown", ["screw: the edge distance criterion is not a length bound"]), operator

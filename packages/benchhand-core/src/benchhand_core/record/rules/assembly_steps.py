@@ -19,7 +19,6 @@ start: the base, which with an inventory is the first such occurrence the sequen
 
 from __future__ import annotations
 
-import copy
 import math
 import types
 from collections import Counter
@@ -363,10 +362,11 @@ def _kind(raw: Any, where: str) -> str:
 
 
 def _operation(entry: Any, index: int, where: str) -> AssemblyOperation:
-    """One step (assembly_operations.py:288), read from a copy of `entry` so the caller keeps its own. The
-    fields are read in the prototype's order, so a step with several faults names the same one first."""
+    """One step (assembly_operations.py:288). `raw` is a shallow copy of `entry` behind a read-only proxy, as
+    at the pin (:334), so any Mapping is read as it is. The fields are read in the prototype's order, so a step
+    with several faults names the same one first."""
     kind = _kind(entry, where)
-    raw: dict[str, Any] = copy.deepcopy(dict(entry))
+    raw: dict[str, Any] = dict(entry)
     acceptance, features = _acceptance(raw, where)
     tools = _tools(raw, where)
     if "edge_distance" in raw and kind not in JOINING:
@@ -426,6 +426,23 @@ class AssemblyState:
 Resolved = tuple[AssemblyOperation, str, str | None, tuple[str, ...]]
 
 
+def resolve_reference(inventory: Inventory, ref: str) -> Occurrence | str:
+    """The occurrence `ref` names (`@id`, or a PN placed once), or the pin's reason it names none, which lists
+    the occurrences it could have named (assembly_data.py:130-146 at 412b5d9)."""
+    found = inventory.resolve(ref)
+    if isinstance(found, Occurrence):
+        return found
+    occurrences = list(inventory.occurrences.values())
+    if ref.startswith("@"):
+        known = ", ".join(o.ref for o in occurrences if o.explicit) or "none"
+        return f"{ref} names no occurrence; explicit occurrences: {known}"
+    placed = inventory.of(ref)
+    if not placed:
+        return f"{ref} names no occurrence; occurrences: {', '.join(o.ref for o in occurrences)}"
+    refs = ", ".join(o.ref for o in placed)
+    return f"{ref} is ambiguous: it is placed {len(placed)} times; name one of {refs}"
+
+
 def _resolved(
     operations: Operations, inventory: Inventory | None, unresolved: dict[str, str]
 ) -> list[Resolved]:
@@ -435,7 +452,7 @@ def _resolved(
     def resolve(ref: str, op: AssemblyOperation) -> str:
         if inventory is None:
             return ref
-        found = inventory.resolve(ref)
+        found = resolve_reference(inventory, ref)
         if isinstance(found, Occurrence):
             return found.id
         unresolved.setdefault(op.id, found)
@@ -817,12 +834,11 @@ def validator_findings(assembly: Mapping[str, Any], inventory: Inventory | None)
 @dataclass(frozen=True)
 class AccessRequest:
     """What a geometric access check of one step needs (assembly_operations.py:575): the operated occurrence
-    (`part`) and its direction in the `frame` occurrence's model frame, the tools, and the occurrences present
-    at that state as obstacles (the moving part and its receiver excluded for the part path; the operated part
-    excluded for the tools). `path` is the declared insertion path (receiver frame), None for the default
-    straight line along `direction`. `unknown` lists what keeps reach unknown. The pin's `moving` and
-    `removal` fields, which only its access.py reads, are left to the Phase 4 access check: they are `part`
-    when `travels(operation)`, and `operation.removes`."""
+    (`part`), the one that travels (`moving`, None when the step moves no part) and its direction in the
+    `frame` occurrence's model frame, the tools, and the occurrences present at that state as obstacles (the
+    moving part and its receiver excluded for the part path; the operated part excluded for the tools).
+    `path` is the declared insertion path (receiver frame), None for the default straight line along
+    `direction`. `unknown` lists what keeps reach unknown."""
 
     operation: AssemblyOperation
     part: str
@@ -833,6 +849,16 @@ class AccessRequest:
     tools: tuple[Tool, ...]
     unknown: tuple[str, ...]
     path: tuple[Vec, ...] | None = None
+
+    @property
+    def moving(self) -> str | None:
+        """The occurrence that travels: the part of a joining, close or disassemble step, else None."""
+        return self.part if travels(self.operation) else None
+
+    @property
+    def removal(self) -> bool:
+        """Whether the part path runs away from the receiver (along direction): a disassemble."""
+        return self.operation.removes
 
 
 def travels(op: AssemblyOperation) -> bool:
