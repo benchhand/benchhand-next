@@ -46,7 +46,7 @@
     },
     {
       "key": "T003",
-      "title": "Contract: provider/protocol 1.2.0 (codeDigest, CliCommandName, CliRunParams input)",
+      "title": "Contract: provider/protocol 2.0.0 (codeDigest, CliCommandName, CliRunParams input)",
       "type": "task",
       "priority": 1,
       "parent_id": "bhn-mol-psm3",
