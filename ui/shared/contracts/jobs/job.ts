@@ -2,7 +2,7 @@
 // Source: contracts/jobs/job.tsp
 
 /**
- * A long-running job of the job service. JobRecord is the run record kept at <project>/.benchhand/runs/<jobId>.json; JobHandle is what jobs.start, jobs.status and jobs.result return to the agent.
+ * A long-running job of the job service. JobRecord is the run record kept at <project>/.benchhand/runs/<jobId>.json; JobHandle is what jobs.start, jobs.status and jobs.result return to the agent. JobJournalEntry is the entry of one row of the jobs table in the state database, which replaces JobRecord.
  */
 export type BenchhandJob = JobRecord | JobHandle;
 export type JobId = string;
@@ -11,9 +11,9 @@ export type JobId = string;
  */
 export type JobKind = string;
 /**
- * queued: recorded, process not started. running. succeeded: the process exited 0. failed: it exited otherwise. cancelled: cancellation stopped it.
+ * queued: recorded, process not started. running. succeeded: the process exited 0. failed: it exited otherwise. cancelled: cancellation stopped it. interrupted: it was queued or running when its owner went, judged once the judging service holds the job's fence, with finishedAt set at the judgement. succeeded, failed, cancelled and interrupted are final.
  */
-export type JobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled";
+export type JobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled" | "interrupted";
 /**
  * The job's exit status. A negative value is the signal that ended it. Null until it ends.
  */
@@ -23,6 +23,14 @@ export type ExitCode = number | null;
  */
 export type Timestamp = string;
 export type OptionalTimestamp = Timestamp | null;
+/**
+ * The caller's key for one start. With the same tool and inputs digest, the key replays a queued, running or succeeded job, returning its handle, and starts a fresh run after a failed, cancelled or interrupted one. With another tool or digest it is refused.
+ */
+export type IdempotencyKey = string;
+/**
+ * A job kind that only its own tool starts, so jobs.start refuses it. The tool is the kind with / read as .: version.seal and release.package.
+ */
+export type OwnToolJobKind = "version/seal" | "release/package";
 
 export interface JobRecord {
   jobId: JobId;
@@ -81,6 +89,14 @@ export interface ProcessIdentity1 {
 export interface JobHandle {
   jobId: JobId;
   kind: JobKind;
+  /**
+   * The key the job runs under, or null. Required from 3.0.0.
+   */
+  idempotencyKey?: IdempotencyKey | null;
+  /**
+   * The sha256 of the starting call's arguments without the idempotency key, in RFC 8785 JSON. Required from 3.0.0.
+   */
+  inputsDigest?: string;
   status: JobStatus;
   progress: JobProgress;
   /**
@@ -93,4 +109,113 @@ export interface JobHandle {
   createdAt: Timestamp;
   startedAt: OptionalTimestamp;
   finishedAt: OptionalTimestamp;
+}
+/**
+ * The jobs table of benchhand.toml. Each field is the limit jobs.<field> of the settings registry, which holds its ceiling.
+ */
+export interface JobSettings {
+  /**
+   * Days a finished entry is kept. Older ones are pruned at start and after each final write.
+   */
+  journal_retention_days?: number;
+  /**
+   * Finished entries kept. The oldest ones, and their files, are pruned at start and after each final write.
+   */
+  journal_max_rows?: number;
+  /**
+   * Jobs one service runs at once. One more start is refused with jobs.too_many_running.
+   */
+  max_running_jobs?: number;
+  /**
+   * Bytes of a start's arguments in RFC 8785 JSON. Larger arguments are refused with jobs.arguments_too_large.
+   */
+  max_arguments_bytes?: number;
+  /**
+   * Bytes of a job's log. A longer log is cut, ending with the line benchhand: log truncated at <N> bytes.
+   */
+  log_max_bytes?: number;
+  /**
+   * Bytes of a worker's output and of a finalised result. A larger output isn't read and the job fails; a larger finalised result isn't kept, and jobs.result answers jobs.result_too_large.
+   */
+  result_max_bytes?: number;
+  /**
+   * Milliseconds a start waits for the journal's writer. Past it the start answers jobs.journal_busy and nothing is spawned.
+   */
+  writer_wait_ms?: number;
+  /**
+   * Milliseconds the start transaction may hold the journal's writer. Past it the transaction rolls back, nothing is spawned, and the start answers jobs.journal_busy.
+   */
+  writer_hold_ms?: number;
+}
+/**
+ * A tool call that recovers a job, which the service turns into an envelope next action.
+ */
+export interface ReRunCall {
+  /**
+   * A tool's name, such as flow.guide: lowercase words of letters, digits and underscores, joined by dots. A next action names a tool by it
+   */
+  tool: string;
+  arguments: {
+    [k: string]: unknown;
+  };
+}
+export interface JobJournalEntry {
+  jobId: JobId;
+  /**
+   * A tool's name, such as flow.guide: lowercase words of letters, digits and underscores, joined by dots. A next action names a tool by it
+   */
+  tool: string;
+  kind: JobKind;
+  /**
+   * The starting call's arguments, the idempotency key included.
+   */
+  arguments: {
+    [k: string]: unknown;
+  };
+  idempotencyKey: IdempotencyKey | null;
+  /**
+   * The sha256 of the starting call's arguments without the idempotency key, in RFC 8785 JSON.
+   */
+  inputsDigest: string;
+  status: JobStatus;
+  /**
+   * The host the job ran on. An entry of another host cannot be checked.
+   */
+  host: string;
+  owner: ProcessIdentity2;
+  /**
+   * The job's supervisor, judged and never signalled. Null while queued.
+   */
+  process: ProcessIdentity1 | null;
+  /**
+   * The job's log, under .benchhand/logs/jobs/. Absolute.
+   */
+  logPath: string;
+  /**
+   * The kept result file, once written. Absolute. Null with resultSha256 set means the finalised result was over result_max_bytes and wasn't kept.
+   */
+  resultPath: string | null;
+  /**
+   * The sha256 of the finalised result's bytes, which are RFC 8785 JSON. Set for every finalised job, kept or not.
+   */
+  resultSha256: string | null;
+  /**
+   * What to call when the kept result is gone: null to re-run the original call under a fresh key, otherwise the call the originating tool recorded at start.
+   */
+  recoveryAction: ReRunCall | null;
+  exitCode: ExitCode;
+  /**
+   * Why the job failed, was cancelled or was interrupted.
+   */
+  error: string | null;
+  createdAt: Timestamp;
+  startedAt: OptionalTimestamp;
+  finishedAt: OptionalTimestamp;
+}
+/**
+ * A process id with its start identity. The kernel reuses ids, so a pid proves nothing once its process is gone: the process runs only while some process has that pid and that identity. On Linux the identity is the boot id and the start time, elsewhere ps lstart.
+ */
+export interface ProcessIdentity2 {
+  pid: number;
+  identity: string;
 }

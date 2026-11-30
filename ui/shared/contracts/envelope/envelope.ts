@@ -130,9 +130,17 @@ export interface JobHandle {
    */
   kind: string;
   /**
-   * queued: recorded, process not started. running. succeeded: the process exited 0. failed: it exited otherwise. cancelled: cancellation stopped it.
+   * The key the job runs under, or null. Required from 3.0.0.
    */
-  status: "queued" | "running" | "succeeded" | "failed" | "cancelled";
+  idempotencyKey?: string | null;
+  /**
+   * The sha256 of the starting call's arguments without the idempotency key, in RFC 8785 JSON. Required from 3.0.0.
+   */
+  inputsDigest?: string;
+  /**
+   * queued: recorded, process not started. running. succeeded: the process exited 0. failed: it exited otherwise. cancelled: cancellation stopped it. interrupted: it was queued or running when its owner went, judged once the judging service holds the job's fence, with finishedAt set at the judgement. succeeded, failed, cancelled and interrupted are final.
+   */
+  status: "queued" | "running" | "succeeded" | "failed" | "cancelled" | "interrupted";
   progress: JobProgress;
   /**
    * The job's result file. Set only once the job succeeded and wrote it; null otherwise.

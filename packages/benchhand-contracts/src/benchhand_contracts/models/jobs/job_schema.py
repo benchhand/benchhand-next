@@ -3,15 +3,15 @@
 
 from __future__ import annotations
 
-from typing import Annotated
-from pydantic import AwareDatetime, ConfigDict, Field, RootModel
+from typing import Annotated, Any
+from pydantic import AwareDatetime, ConfigDict, Field, RootModel, StringConstraints
 from enum import Enum
 from benchhand_contracts.base import ContractModel
 
 
 class JobStatus(Enum):
     """
-    queued: recorded, process not started. running. succeeded: the process exited 0. failed: it exited otherwise. cancelled: cancellation stopped it.
+    queued: recorded, process not started. running. succeeded: the process exited 0. failed: it exited otherwise. cancelled: cancellation stopped it. interrupted: it was queued or running when its owner went, judged once the judging service holds the job's fence, with finishedAt set at the judgement. succeeded, failed, cancelled and interrupted are final.
     """
 
     queued = "queued"
@@ -19,6 +19,75 @@ class JobStatus(Enum):
     succeeded = "succeeded"
     failed = "failed"
     cancelled = "cancelled"
+    interrupted = "interrupted"
+
+
+class OwnToolJobKind(Enum):
+    """
+    A job kind that only its own tool starts, so jobs.start refuses it. The tool is the kind with / read as .: version.seal and release.package.
+    """
+
+    version_seal = "version/seal"
+    release_package = "release/package"
+
+
+class JobSettings(ContractModel):
+    """
+    The jobs table of benchhand.toml. Each field is the limit jobs.<field> of the settings registry, which holds its ceiling.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    journal_retention_days: Annotated[int, Field(ge=1)] = 30
+    """
+    Days a finished entry is kept. Older ones are pruned at start and after each final write.
+    """
+    journal_max_rows: Annotated[int, Field(ge=1)] = 20000
+    """
+    Finished entries kept. The oldest ones, and their files, are pruned at start and after each final write.
+    """
+    max_running_jobs: Annotated[int, Field(ge=1)] = 8
+    """
+    Jobs one service runs at once. One more start is refused with jobs.too_many_running.
+    """
+    max_arguments_bytes: Annotated[int, Field(ge=1)] = 65536
+    """
+    Bytes of a start's arguments in RFC 8785 JSON. Larger arguments are refused with jobs.arguments_too_large.
+    """
+    log_max_bytes: Annotated[int, Field(ge=1)] = 16777216
+    """
+    Bytes of a job's log. A longer log is cut, ending with the line benchhand: log truncated at <N> bytes.
+    """
+    result_max_bytes: Annotated[int, Field(ge=1)] = 8388608
+    """
+    Bytes of a worker's output and of a finalised result. A larger output isn't read and the job fails; a larger finalised result isn't kept, and jobs.result answers jobs.result_too_large.
+    """
+    writer_wait_ms: Annotated[int, Field(ge=1)] = 5000
+    """
+    Milliseconds a start waits for the journal's writer. Past it the start answers jobs.journal_busy and nothing is spawned.
+    """
+    writer_hold_ms: Annotated[int, Field(ge=1)] = 2000
+    """
+    Milliseconds the start transaction may hold the journal's writer. Past it the transaction rolls back, nothing is spawned, and the start answers jobs.journal_busy.
+    """
+
+
+class ReRunCall(ContractModel):
+    """
+    A tool call that recovers a job, which the service turns into an envelope next action.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    tool: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$")]
+    """
+    A tool's name, such as flow.guide: lowercase words of letters, digits and underscores, joined by dots. A next action names a tool by it
+    """
+    arguments: dict[str, Any]
 
 
 class JobProgress(ContractModel):
@@ -104,6 +173,17 @@ class JobHandle(ContractModel):
     """
     What the job does, named by whoever starts it, for example collision/sweep.
     """
+    idempotency_key: Annotated[
+        Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")] | None,
+        Field(alias="idempotencyKey"),
+    ] = None
+    """
+    The key the job runs under, or null. Required from 3.0.0.
+    """
+    inputs_digest: Annotated[str | None, Field(alias="inputsDigest", pattern="^[0-9a-f]{64}$")] = None
+    """
+    The sha256 of the starting call's arguments without the idempotency key, in RFC 8785 JSON. Required from 3.0.0.
+    """
     status: JobStatus
     progress: JobProgress
     result_path: Annotated[str | None, Field(alias="resultPath")]
@@ -116,6 +196,79 @@ class JobHandle(ContractModel):
     The job's exit status. A negative value is the signal that ended it. Null until it ends.
     """
     error: str | None
+    created_at: Annotated[AwareDatetime, Field(alias="createdAt")]
+    """
+    A date-time, RFC 3339-shaped with an explicit offset: Z or a numeric one, after an uppercase T. The pattern refuses a lowercase t or z, which the validators of each language disagree on; it doesn't check that the date exists. The job service writes UTC.
+    """
+    started_at: Annotated[AwareDatetime | None, Field(alias="startedAt")]
+    finished_at: Annotated[AwareDatetime | None, Field(alias="finishedAt")]
+
+
+class JobJournalEntry(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    job_id: Annotated[str, Field(alias="jobId", pattern="^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")]
+    tool: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$")]
+    """
+    The tool whose call started the job, such as jobs.start or version.seal.
+    """
+    kind: Annotated[str, Field(pattern="^[a-z][a-z0-9./-]{0,63}$")]
+    """
+    What the job does, named by whoever starts it, for example collision/sweep.
+    """
+    arguments: dict[str, Any]
+    """
+    The starting call's arguments, the idempotency key included.
+    """
+    idempotency_key: Annotated[
+        Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")] | None,
+        Field(alias="idempotencyKey"),
+    ]
+    inputs_digest: Annotated[str, Field(alias="inputsDigest", pattern="^[0-9a-f]{64}$")]
+    """
+    The sha256 of the starting call's arguments without the idempotency key, in RFC 8785 JSON.
+    """
+    status: JobStatus
+    host: Annotated[str, Field(min_length=1)]
+    """
+    The host the job ran on. An entry of another host cannot be checked.
+    """
+    owner: ProcessIdentity
+    """
+    The server process that started the job.
+    """
+    process: ProcessIdentity | None
+    """
+    The job's supervisor, judged and never signalled. Null while queued.
+    """
+    log_path: Annotated[str, Field(alias="logPath")]
+    """
+    The job's log, under .benchhand/logs/jobs/. Absolute.
+    """
+    result_path: Annotated[str | None, Field(alias="resultPath")]
+    """
+    The kept result file, once written. Absolute. Null with resultSha256 set means the finalised result was over result_max_bytes and wasn't kept.
+    """
+    result_sha256: Annotated[
+        Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")] | None, Field(alias="resultSha256")
+    ]
+    """
+    The sha256 of the finalised result's bytes, which are RFC 8785 JSON. Set for every finalised job, kept or not.
+    """
+    recovery_action: Annotated[ReRunCall | None, Field(alias="recoveryAction")]
+    """
+    What to call when the kept result is gone: null to re-run the original call under a fresh key, otherwise the call the originating tool recorded at start.
+    """
+    exit_code: Annotated[int | None, Field(alias="exitCode")]
+    """
+    The job's exit status. A negative value is the signal that ended it. Null until it ends.
+    """
+    error: str | None
+    """
+    Why the job failed, was cancelled or was interrupted.
+    """
     created_at: Annotated[AwareDatetime, Field(alias="createdAt")]
     """
     A date-time, RFC 3339-shaped with an explicit offset: Z or a numeric one, after an uppercase T. The pattern refuses a lowercase t or z, which the validators of each language disagree on; it doesn't check that the date exists. The job service writes UTC.
@@ -173,10 +326,25 @@ class BenchhandJob(RootModel[JobRecord | JobHandle]):
                     "startedAt": "2026-03-02T09:20:00+00:00",
                     "finishedAt": "2026-03-02T09:20:12+00:00",
                 },
+                {
+                    "jobId": "5b07d3e8c912",
+                    "kind": "fem/solve",
+                    "idempotencyKey": "fem:LMP-0007:2",
+                    "inputsDigest": "e5dcba957637c82e896d977f8942b2ba5bf8bb79884eea97ae9400b3239af5f0",
+                    "status": "interrupted",
+                    "progress": {"fraction": 0.25, "message": "case 3 of 12"},
+                    "resultPath": None,
+                    "logPath": "/work/lamp/.benchhand/logs/jobs/5b07d3e8c912.log",
+                    "exitCode": None,
+                    "error": "the server that ran the job stopped before it finished",
+                    "createdAt": "2026-03-02T10:02:00Z",
+                    "startedAt": "2026-03-02T10:02:01Z",
+                    "finishedAt": "2026-03-02T10:41:37Z",
+                },
             ],
             title="benchhand job",
         ),
     ]
     """
-    A long-running job of the job service. JobRecord is the run record kept at <project>/.benchhand/runs/<jobId>.json; JobHandle is what jobs.start, jobs.status and jobs.result return to the agent.
+    A long-running job of the job service. JobRecord is the run record kept at <project>/.benchhand/runs/<jobId>.json; JobHandle is what jobs.start, jobs.status and jobs.result return to the agent. JobJournalEntry is the entry of one row of the jobs table in the state database, which replaces JobRecord.
     """

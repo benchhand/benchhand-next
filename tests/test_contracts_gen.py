@@ -18,6 +18,7 @@ from typing import Any
 
 import pytest
 from benchhand_contracts import ContractViolation, validate
+from benchhand_contracts.models.jobs.job_schema import JobSettings
 from benchhand_contracts.validation import ContractValidator
 from contracts_gen.docs import type_expr, write_docs
 from contracts_gen.emit import TSP, TypeSpecError, read_source, write_published_schemas
@@ -541,6 +542,68 @@ console.log(JSON.stringify(results));
 
 
 CONTRACTS_BASE = "https://benchhand.github.io/benchhand/contracts/"
+JOB_CONTRACT = f"{CONTRACTS_BASE}jobs/job.schema.json"
+
+
+def _job_examples(name: str) -> list[Any]:
+    fixture = json.loads((REPO_ROOT / EXAMPLES_OUT / "jobs" / "job.examples.json").read_text())
+    schema_id = JOB_CONTRACT if name == "Job" else f"{JOB_CONTRACT}#/$defs/{name}"
+    return next(case["valid"] for case in fixture["cases"] if case["schema_id"] == schema_id)
+
+
+_JOB_ENTRY = next(entry for entry in _job_examples("JobJournalEntry") if entry["recoveryAction"] is None)
+# A handle without the two new fields, which stay optional until 3.0.0 (bhn-5qa).
+_JOB_HANDLE = next(job for job in _job_examples("Job") if "argv" not in job and "idempotencyKey" not in job)
+_SHA256 = "e5dcba957637c82e896d977f8942b2ba5bf8bb79884eea97ae9400b3239af5f0"
+_JOB_CASES: list[tuple[str, str, Any, bool]] = [
+    # jobs/job 1.1.0 (spec 004 FR-026): an idempotency key is at most 128 characters and starts alphanumeric.
+    ("jobs/job", "IdempotencyKey", "seal:2026-03-02:01", True),
+    ("jobs/job", "IdempotencyKey", "k" * 128, True),
+    ("jobs/job", "IdempotencyKey", "k" * 129, False),
+    ("jobs/job", "IdempotencyKey", ".seal", False),
+    ("jobs/job", "IdempotencyKey", "seal key", False),
+    # Spec 004 FR-048: only version.seal and release.package start their own kinds.
+    ("jobs/job", "OwnToolJobKind", "version/seal", True),
+    ("jobs/job", "OwnToolJobKind", "release/package", True),
+    ("jobs/job", "OwnToolJobKind", "collision/sweep", False),
+    ("jobs/job", "OwnToolJobKind", "version.seal", False),
+    ("jobs/job", "ReRunCall", {"tool": "version.parts", "arguments": {"version": "v3"}}, True),
+    ("jobs/job", "ReRunCall", {"tool": "Version.Parts", "arguments": {}}, False),
+    ("jobs/job", "ReRunCall", {"tool": "version.parts", "arguments": []}, False),
+    ("jobs/job", "JobSettings", {}, True),
+    # Every setting is at least 1 (spec 004 data-model.md, Job settings); the ceilings are spec 009's registry's.
+    *[
+        ("jobs/job", "JobSettings", {field: value}, value >= 1)
+        for field in JobSettings.model_fields
+        for value in (1, 0, -1)
+    ],
+    # The journal entry: a non-empty host, a ReRunCall or null recovery action, sha256 digests.
+    ("jobs/job", "JobJournalEntry", _JOB_ENTRY, True),
+    ("jobs/job", "JobJournalEntry", {**_JOB_ENTRY, "host": ""}, False),
+    (
+        "jobs/job",
+        "JobJournalEntry",
+        {**_JOB_ENTRY, "recoveryAction": {"tool": "version.parts", "arguments": {}}},
+        True,
+    ),
+    ("jobs/job", "JobJournalEntry", {**_JOB_ENTRY, "recoveryAction": {"tool": "version.parts"}}, False),
+    ("jobs/job", "JobJournalEntry", {**_JOB_ENTRY, "recoveryAction": {"arguments": {}}}, False),
+    ("jobs/job", "JobJournalEntry", {**_JOB_ENTRY, "recoveryAction": "version.parts"}, False),
+    (
+        "jobs/job",
+        "JobJournalEntry",
+        {**_JOB_ENTRY, "recoveryAction": {"tool": "Bad Tool", "arguments": {}}},
+        False,
+    ),
+    ("jobs/job", "JobJournalEntry", {**_JOB_ENTRY, "inputsDigest": _SHA256.upper()}, False),
+    ("jobs/job", "JobJournalEntry", {**_JOB_ENTRY, "inputsDigest": _SHA256[:-1]}, False),
+    ("jobs/job", "JobJournalEntry", {**_JOB_ENTRY, "resultSha256": _SHA256 + "0"}, False),
+    ("jobs/job", "JobJournalEntry", {**_JOB_ENTRY, "resultSha256": None}, True),
+    ("jobs/job", "JobHandle", _JOB_HANDLE, True),
+    ("jobs/job", "JobHandle", {**_JOB_HANDLE, "idempotencyKey": None, "inputsDigest": _SHA256}, True),
+    ("jobs/job", "JobHandle", {**_JOB_HANDLE, "inputsDigest": "sha256:" + _SHA256}, False),
+    ("jobs/job", "JobHandle", {**_JOB_HANDLE, "idempotencyKey": ".seal"}, False),
+]
 EDGE_CASES: list[tuple[str, str, Any, bool]] = [
     ("provider/protocol", "HookId", "kernel", True),
     # Python's re lets $ match before a final newline; ECMAScript doesn't
@@ -555,6 +618,7 @@ EDGE_CASES: list[tuple[str, str, Any, bool]] = [
     ("jobs/job", "Timestamp", "2026-11-25t05:08:13Z", False),
     ("jobs/job", "Timestamp", "2026-11-25T05:08:13z", False),
     ("jobs/job", "Timestamp", "2026-11-25 05:08:13Z", False),
+    *_JOB_CASES,
 ]
 
 
@@ -584,6 +648,40 @@ def test_python_and_ajv_validators_agree_on_edge_cases(tmp_path: Path) -> None:
     expected = [valid for *_, valid in EDGE_CASES]
     assert json.loads(output) == expected
     assert [_python_accepts(stem, name, instance) for stem, name, instance, _ in EDGE_CASES] == expected
+
+
+def test_jobs_job_1_1_0_adds_the_journal_entry_and_keeps_the_run_record() -> None:
+    """jobs/job 1.1.0 (spec 004 B1) is additive: JobRecord stays in the root union, the entry stays outside it."""
+    schema = json.loads((REPO_ROOT / SCHEMAS_OUT / "jobs" / "job.schema.json").read_text())
+    defs = schema["$defs"]
+    assert schema["x-version"] == "1.1.0"
+    assert schema["oneOf"] == [{"$ref": "#/$defs/JobRecord"}, {"$ref": "#/$defs/JobHandle"}]
+    assert "interrupted" in defs["JobStatus"]["enum"]
+    tool_name = "../tool/descriptor.schema.json#/$defs/ToolName"
+    assert defs["JobJournalEntry"]["properties"]["tool"]["$ref"] == tool_name
+    assert defs["ReRunCall"]["properties"]["tool"]["$ref"] == tool_name
+
+    # Research R6: an interrupted job has finishedAt set at the judgement.
+    interrupted = [handle for handle in _job_examples("Job") if handle["status"] == "interrupted"]
+    assert interrupted
+    assert all(handle["finishedAt"] is not None for handle in interrupted)
+    entries = _job_examples("JobJournalEntry")
+    assert {entry["recoveryAction"] is None for entry in entries} == {True, False}
+    assert len(JobSettings.model_fields) == 8
+
+
+def test_jobs_job_settings_have_the_data_model_defaults() -> None:
+    """The eight JobSettings fields and their defaults, from spec 004 data-model.md, Job settings."""
+    assert JobSettings().model_dump() == {
+        "journal_retention_days": 30,
+        "journal_max_rows": 20_000,
+        "max_running_jobs": 8,
+        "max_arguments_bytes": 65_536,
+        "log_max_bytes": 16 * 1024 * 1024,
+        "result_max_bytes": 8 * 1024 * 1024,
+        "writer_wait_ms": 5_000,
+        "writer_hold_ms": 2_000,
+    }
 
 
 @needs_node

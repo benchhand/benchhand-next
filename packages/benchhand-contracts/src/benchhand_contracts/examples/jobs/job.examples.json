@@ -68,6 +68,24 @@
           "createdAt": "2026-03-02T09:20:00+00:00",
           "startedAt": "2026-03-02T09:20:00+00:00",
           "finishedAt": "2026-03-02T09:20:12+00:00"
+        },
+        {
+          "jobId": "5b07d3e8c912",
+          "kind": "fem/solve",
+          "idempotencyKey": "fem:LMP-0007:2",
+          "inputsDigest": "e5dcba957637c82e896d977f8942b2ba5bf8bb79884eea97ae9400b3239af5f0",
+          "status": "interrupted",
+          "progress": {
+            "fraction": 0.25,
+            "message": "case 3 of 12"
+          },
+          "resultPath": null,
+          "logPath": "/work/lamp/.benchhand/logs/jobs/5b07d3e8c912.log",
+          "exitCode": null,
+          "error": "the server that ran the job stopped before it finished",
+          "createdAt": "2026-03-02T10:02:00Z",
+          "startedAt": "2026-03-02T10:02:01Z",
+          "finishedAt": "2026-03-02T10:41:37Z"
         }
       ],
       "invalid": [
@@ -309,6 +327,380 @@
             "createdAt": "2026-03-02T09:20:00+00:00",
             "startedAt": "2026-03-02T09:20:00+00:00",
             "finishedAt": "2026-03-02T09:20:12+00:00"
+          }
+        },
+        {
+          "example": 3,
+          "mutation": "remove-property",
+          "pointer": "/jobId",
+          "instance": {
+            "kind": "fem/solve",
+            "idempotencyKey": "fem:LMP-0007:2",
+            "inputsDigest": "e5dcba957637c82e896d977f8942b2ba5bf8bb79884eea97ae9400b3239af5f0",
+            "status": "interrupted",
+            "progress": {
+              "fraction": 0.25,
+              "message": "case 3 of 12"
+            },
+            "resultPath": null,
+            "logPath": "/work/lamp/.benchhand/logs/jobs/5b07d3e8c912.log",
+            "exitCode": null,
+            "error": "the server that ran the job stopped before it finished",
+            "createdAt": "2026-03-02T10:02:00Z",
+            "startedAt": "2026-03-02T10:02:01Z",
+            "finishedAt": "2026-03-02T10:41:37Z"
+          }
+        },
+        {
+          "example": 3,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "jobId": "5b07d3e8c912",
+            "kind": "fem/solve",
+            "idempotencyKey": "fem:LMP-0007:2",
+            "inputsDigest": "e5dcba957637c82e896d977f8942b2ba5bf8bb79884eea97ae9400b3239af5f0",
+            "status": "interrupted",
+            "progress": {
+              "fraction": 0.25,
+              "message": "case 3 of 12"
+            },
+            "resultPath": null,
+            "logPath": "/work/lamp/.benchhand/logs/jobs/5b07d3e8c912.log",
+            "exitCode": null,
+            "error": "the server that ran the job stopped before it finished",
+            "createdAt": "2026-03-02T10:02:00Z",
+            "startedAt": "2026-03-02T10:02:01Z",
+            "finishedAt": "2026-03-02T10:41:37Z",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 3,
+          "mutation": "wrong-type",
+          "pointer": "/jobId",
+          "instance": {
+            "jobId": 12345,
+            "kind": "fem/solve",
+            "idempotencyKey": "fem:LMP-0007:2",
+            "inputsDigest": "e5dcba957637c82e896d977f8942b2ba5bf8bb79884eea97ae9400b3239af5f0",
+            "status": "interrupted",
+            "progress": {
+              "fraction": 0.25,
+              "message": "case 3 of 12"
+            },
+            "resultPath": null,
+            "logPath": "/work/lamp/.benchhand/logs/jobs/5b07d3e8c912.log",
+            "exitCode": null,
+            "error": "the server that ran the job stopped before it finished",
+            "createdAt": "2026-03-02T10:02:00Z",
+            "startedAt": "2026-03-02T10:02:01Z",
+            "finishedAt": "2026-03-02T10:41:37Z"
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/jobs/job.schema.json#/$defs/JobJournalEntry",
+      "valid": [
+        {
+          "jobId": "3f9c1a7b02de",
+          "tool": "jobs.start",
+          "kind": "collision/sweep",
+          "arguments": {
+            "kind": "collision/sweep",
+            "arguments": {
+              "version": "LMP-0003"
+            },
+            "idempotency_key": "sweep:LMP-0003:7f1c"
+          },
+          "idempotencyKey": "sweep:LMP-0003:7f1c",
+          "inputsDigest": "d007b8aba1d6c8265d215195734f1b6e07cb7f64dbad97fb305530b94b67edc5",
+          "status": "succeeded",
+          "host": "workstation",
+          "owner": {
+            "pid": 4121,
+            "identity": "6f3a0c1e-9d1b-4a52-8d0e-0b7d2f5f1c11:48213377"
+          },
+          "process": {
+            "pid": 4188,
+            "identity": "6f3a0c1e-9d1b-4a52-8d0e-0b7d2f5f1c11:48213391"
+          },
+          "logPath": "/work/lamp/.benchhand/logs/jobs/3f9c1a7b02de.log",
+          "resultPath": "/work/lamp/.benchhand/logs/jobs/3f9c1a7b02de.result.json",
+          "resultSha256": "59837fe0c16aa5c04db4ca0cabfd0af6164522fd3187b4725c66474acfd90692",
+          "recoveryAction": null,
+          "exitCode": 0,
+          "error": null,
+          "createdAt": "2026-03-02T09:14:07Z",
+          "startedAt": "2026-03-02T09:14:07Z",
+          "finishedAt": "2026-03-02T09:16:41Z"
+        },
+        {
+          "jobId": "9e41b6a2f0c5",
+          "tool": "version.seal",
+          "kind": "version/seal",
+          "arguments": {
+            "idempotency_key": "seal:2026-03-02:01"
+          },
+          "idempotencyKey": "seal:2026-03-02:01",
+          "inputsDigest": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+          "status": "succeeded",
+          "host": "workstation",
+          "owner": {
+            "pid": 4121,
+            "identity": "6f3a0c1e-9d1b-4a52-8d0e-0b7d2f5f1c11:48213377"
+          },
+          "process": {
+            "pid": 4302,
+            "identity": "6f3a0c1e-9d1b-4a52-8d0e-0b7d2f5f1c11:48219004"
+          },
+          "logPath": "/work/lamp/.benchhand/logs/jobs/9e41b6a2f0c5.log",
+          "resultPath": "/work/lamp/.benchhand/logs/jobs/9e41b6a2f0c5.result.json",
+          "resultSha256": "416b739ae9f9f12a539514511587c2697806cfd501961f03dac1f42810bf435a",
+          "recoveryAction": {
+            "tool": "version.parts",
+            "arguments": {
+              "version": "v3"
+            }
+          },
+          "exitCode": 0,
+          "error": null,
+          "createdAt": "2026-03-02T11:30:00Z",
+          "startedAt": "2026-03-02T11:30:00Z",
+          "finishedAt": "2026-03-02T11:31:12Z"
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/jobId",
+          "instance": {
+            "tool": "jobs.start",
+            "kind": "collision/sweep",
+            "arguments": {
+              "kind": "collision/sweep",
+              "arguments": {
+                "version": "LMP-0003"
+              },
+              "idempotency_key": "sweep:LMP-0003:7f1c"
+            },
+            "idempotencyKey": "sweep:LMP-0003:7f1c",
+            "inputsDigest": "d007b8aba1d6c8265d215195734f1b6e07cb7f64dbad97fb305530b94b67edc5",
+            "status": "succeeded",
+            "host": "workstation",
+            "owner": {
+              "pid": 4121,
+              "identity": "6f3a0c1e-9d1b-4a52-8d0e-0b7d2f5f1c11:48213377"
+            },
+            "process": {
+              "pid": 4188,
+              "identity": "6f3a0c1e-9d1b-4a52-8d0e-0b7d2f5f1c11:48213391"
+            },
+            "logPath": "/work/lamp/.benchhand/logs/jobs/3f9c1a7b02de.log",
+            "resultPath": "/work/lamp/.benchhand/logs/jobs/3f9c1a7b02de.result.json",
+            "resultSha256": "59837fe0c16aa5c04db4ca0cabfd0af6164522fd3187b4725c66474acfd90692",
+            "recoveryAction": null,
+            "exitCode": 0,
+            "error": null,
+            "createdAt": "2026-03-02T09:14:07Z",
+            "startedAt": "2026-03-02T09:14:07Z",
+            "finishedAt": "2026-03-02T09:16:41Z"
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "jobId": "3f9c1a7b02de",
+            "tool": "jobs.start",
+            "kind": "collision/sweep",
+            "arguments": {
+              "kind": "collision/sweep",
+              "arguments": {
+                "version": "LMP-0003"
+              },
+              "idempotency_key": "sweep:LMP-0003:7f1c"
+            },
+            "idempotencyKey": "sweep:LMP-0003:7f1c",
+            "inputsDigest": "d007b8aba1d6c8265d215195734f1b6e07cb7f64dbad97fb305530b94b67edc5",
+            "status": "succeeded",
+            "host": "workstation",
+            "owner": {
+              "pid": 4121,
+              "identity": "6f3a0c1e-9d1b-4a52-8d0e-0b7d2f5f1c11:48213377"
+            },
+            "process": {
+              "pid": 4188,
+              "identity": "6f3a0c1e-9d1b-4a52-8d0e-0b7d2f5f1c11:48213391"
+            },
+            "logPath": "/work/lamp/.benchhand/logs/jobs/3f9c1a7b02de.log",
+            "resultPath": "/work/lamp/.benchhand/logs/jobs/3f9c1a7b02de.result.json",
+            "resultSha256": "59837fe0c16aa5c04db4ca0cabfd0af6164522fd3187b4725c66474acfd90692",
+            "recoveryAction": null,
+            "exitCode": 0,
+            "error": null,
+            "createdAt": "2026-03-02T09:14:07Z",
+            "startedAt": "2026-03-02T09:14:07Z",
+            "finishedAt": "2026-03-02T09:16:41Z",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/jobId",
+          "instance": {
+            "jobId": 12345,
+            "tool": "jobs.start",
+            "kind": "collision/sweep",
+            "arguments": {
+              "kind": "collision/sweep",
+              "arguments": {
+                "version": "LMP-0003"
+              },
+              "idempotency_key": "sweep:LMP-0003:7f1c"
+            },
+            "idempotencyKey": "sweep:LMP-0003:7f1c",
+            "inputsDigest": "d007b8aba1d6c8265d215195734f1b6e07cb7f64dbad97fb305530b94b67edc5",
+            "status": "succeeded",
+            "host": "workstation",
+            "owner": {
+              "pid": 4121,
+              "identity": "6f3a0c1e-9d1b-4a52-8d0e-0b7d2f5f1c11:48213377"
+            },
+            "process": {
+              "pid": 4188,
+              "identity": "6f3a0c1e-9d1b-4a52-8d0e-0b7d2f5f1c11:48213391"
+            },
+            "logPath": "/work/lamp/.benchhand/logs/jobs/3f9c1a7b02de.log",
+            "resultPath": "/work/lamp/.benchhand/logs/jobs/3f9c1a7b02de.result.json",
+            "resultSha256": "59837fe0c16aa5c04db4ca0cabfd0af6164522fd3187b4725c66474acfd90692",
+            "recoveryAction": null,
+            "exitCode": 0,
+            "error": null,
+            "createdAt": "2026-03-02T09:14:07Z",
+            "startedAt": "2026-03-02T09:14:07Z",
+            "finishedAt": "2026-03-02T09:16:41Z"
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "remove-property",
+          "pointer": "/jobId",
+          "instance": {
+            "tool": "version.seal",
+            "kind": "version/seal",
+            "arguments": {
+              "idempotency_key": "seal:2026-03-02:01"
+            },
+            "idempotencyKey": "seal:2026-03-02:01",
+            "inputsDigest": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+            "status": "succeeded",
+            "host": "workstation",
+            "owner": {
+              "pid": 4121,
+              "identity": "6f3a0c1e-9d1b-4a52-8d0e-0b7d2f5f1c11:48213377"
+            },
+            "process": {
+              "pid": 4302,
+              "identity": "6f3a0c1e-9d1b-4a52-8d0e-0b7d2f5f1c11:48219004"
+            },
+            "logPath": "/work/lamp/.benchhand/logs/jobs/9e41b6a2f0c5.log",
+            "resultPath": "/work/lamp/.benchhand/logs/jobs/9e41b6a2f0c5.result.json",
+            "resultSha256": "416b739ae9f9f12a539514511587c2697806cfd501961f03dac1f42810bf435a",
+            "recoveryAction": {
+              "tool": "version.parts",
+              "arguments": {
+                "version": "v3"
+              }
+            },
+            "exitCode": 0,
+            "error": null,
+            "createdAt": "2026-03-02T11:30:00Z",
+            "startedAt": "2026-03-02T11:30:00Z",
+            "finishedAt": "2026-03-02T11:31:12Z"
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "jobId": "9e41b6a2f0c5",
+            "tool": "version.seal",
+            "kind": "version/seal",
+            "arguments": {
+              "idempotency_key": "seal:2026-03-02:01"
+            },
+            "idempotencyKey": "seal:2026-03-02:01",
+            "inputsDigest": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+            "status": "succeeded",
+            "host": "workstation",
+            "owner": {
+              "pid": 4121,
+              "identity": "6f3a0c1e-9d1b-4a52-8d0e-0b7d2f5f1c11:48213377"
+            },
+            "process": {
+              "pid": 4302,
+              "identity": "6f3a0c1e-9d1b-4a52-8d0e-0b7d2f5f1c11:48219004"
+            },
+            "logPath": "/work/lamp/.benchhand/logs/jobs/9e41b6a2f0c5.log",
+            "resultPath": "/work/lamp/.benchhand/logs/jobs/9e41b6a2f0c5.result.json",
+            "resultSha256": "416b739ae9f9f12a539514511587c2697806cfd501961f03dac1f42810bf435a",
+            "recoveryAction": {
+              "tool": "version.parts",
+              "arguments": {
+                "version": "v3"
+              }
+            },
+            "exitCode": 0,
+            "error": null,
+            "createdAt": "2026-03-02T11:30:00Z",
+            "startedAt": "2026-03-02T11:30:00Z",
+            "finishedAt": "2026-03-02T11:31:12Z",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/jobId",
+          "instance": {
+            "jobId": 12345,
+            "tool": "version.seal",
+            "kind": "version/seal",
+            "arguments": {
+              "idempotency_key": "seal:2026-03-02:01"
+            },
+            "idempotencyKey": "seal:2026-03-02:01",
+            "inputsDigest": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+            "status": "succeeded",
+            "host": "workstation",
+            "owner": {
+              "pid": 4121,
+              "identity": "6f3a0c1e-9d1b-4a52-8d0e-0b7d2f5f1c11:48213377"
+            },
+            "process": {
+              "pid": 4302,
+              "identity": "6f3a0c1e-9d1b-4a52-8d0e-0b7d2f5f1c11:48219004"
+            },
+            "logPath": "/work/lamp/.benchhand/logs/jobs/9e41b6a2f0c5.log",
+            "resultPath": "/work/lamp/.benchhand/logs/jobs/9e41b6a2f0c5.result.json",
+            "resultSha256": "416b739ae9f9f12a539514511587c2697806cfd501961f03dac1f42810bf435a",
+            "recoveryAction": {
+              "tool": "version.parts",
+              "arguments": {
+                "version": "v3"
+              }
+            },
+            "exitCode": 0,
+            "error": null,
+            "createdAt": "2026-03-02T11:30:00Z",
+            "startedAt": "2026-03-02T11:30:00Z",
+            "finishedAt": "2026-03-02T11:31:12Z"
           }
         }
       ]
