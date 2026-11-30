@@ -12,10 +12,12 @@ the value, the source text or a full host path (security S3, FR-065)."""
 
 from __future__ import annotations
 
+import copy
 import json
 import re
 import tomllib
-from dataclasses import dataclass, field
+from collections.abc import Collection
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, overload
 
@@ -81,11 +83,38 @@ class ConfigPaths:
 
 @dataclass(frozen=True)
 class LoadedConfig[ModelT: ContractModel]:
-    """The merged configuration, with every setting a file leaves out at its default, and a finding for each
-    file or value that was refused."""
+    """The merged configuration, with every setting a file leaves out at its default, a finding for each file
+    or value that was refused, and each file that was read as its own layer, user file first."""
 
     config: ModelT
     findings: tuple[Finding, ...]
+    layers: tuple[ConfigLayer, ...] = ()
+
+
+@dataclass(frozen=True)
+class ConfigLayer:
+    """One file's document after its contract check, for the limit registry to resolve per layer (FR-073). It
+    holds what the contract allows, and also each registered limit's value that broke only its minimum: the
+    registry refuses that value with the range, and the merged ``config`` never holds it. ``values`` is the
+    layer's own copy; nothing reads a value of it into a finding."""
+
+    file: Path
+    in_project: bool
+    display: str
+    """How a finding names the file: its name in a project, or ``~/…`` for the user's (FR-065)."""
+    values: dict[str, Any]
+    positions: dict[KeyPath, Position]
+
+    def finding(self, code: str, severity: Severity, parts: KeyPath, what: str) -> Finding:
+        """A finding about the key at ``parts`` in this file, at the line the source names it on."""
+        found = locate(self.positions, parts)
+        place = _Place(
+            line=found.line if found else None,
+            column=found.column if found else None,
+            pointer=_pointer(parts),
+        )
+        source = _Source(self.file, self.in_project, self.display)
+        return _finding(source, code, what, place, severity)
 
 
 @dataclass(frozen=True)
@@ -104,6 +133,8 @@ class _Problem:
     code: str
     parts: KeyPath
     expected: str
+    keyword: str = ""
+    """The schema keyword the value broke, such as ``minimum``."""
 
 
 @dataclass(frozen=True)
@@ -116,12 +147,14 @@ class _Place:
 
 
 @overload
-def load_config(paths: ConfigPaths) -> LoadedConfig[BenchhandConfig]: ...
+def load_config(
+    paths: ConfigPaths, *, limit_paths: Collection[KeyPath] = ()
+) -> LoadedConfig[BenchhandConfig]: ...
 
 
 @overload
 def load_config[ModelT: ContractModel](
-    paths: ConfigPaths, *, schema_id: str, model: type[ModelT]
+    paths: ConfigPaths, *, schema_id: str, model: type[ModelT], limit_paths: Collection[KeyPath] = ()
 ) -> LoadedConfig[ModelT]: ...
 
 
@@ -130,17 +163,24 @@ def load_config(
     *,
     schema_id: str = BENCHHAND_CONFIG_SCHEMA_ID,
     model: type[ContractModel] = BenchhandConfig,
+    limit_paths: Collection[KeyPath] = (),
 ) -> LoadedConfig[Any]:
     """Load the user's file, then the project's over it per key within a table (FR-061). A missing file adds
     nothing; settings no file sets take the defaults of the generated ``model``. Never raises on bad input: a
-    file or value that is refused gives a finding and adds nothing."""
+    file or value that is refused gives a finding and adds nothing.
+
+    ``limit_paths`` are the key paths of the registered limits. A value there that breaks only its minimum
+    gets no finding here: it stays in its layer, and the registry refuses it with the allowed range (FR-073)."""
     merged: dict[str, Any] = {}
     findings: list[Finding] = []
+    layers: list[ConfigLayer] = []
     for source in _sources(paths):
-        data, found = _load_source(source, schema_id)
+        data, found, layer = _load_source(source, schema_id, frozenset(limit_paths))
         findings.extend(found)
         merged = _merge(merged, data)
-    return LoadedConfig(config=model.model_validate(merged), findings=tuple(findings))
+        if layer is not None:
+            layers.append(layer)
+    return LoadedConfig(config=model.model_validate(merged), findings=tuple(findings), layers=tuple(layers))
 
 
 def _sources(paths: ConfigPaths) -> list[_Source]:
@@ -160,20 +200,22 @@ def _host_path(file: Path, home: Path | None) -> str:
     return f"{USER_CONFIG_LABEL}/{file.name}"
 
 
-def _load_source(source: _Source, schema_id: str) -> tuple[dict[str, Any], list[Finding]]:
-    """The valid part of one file, and a finding for each part that isn't."""
+def _load_source(
+    source: _Source, schema_id: str, limit_paths: frozenset[KeyPath]
+) -> tuple[dict[str, Any], list[Finding], ConfigLayer | None]:
+    """The valid part of one file, a finding for each part that isn't, and the file as a layer."""
     try:
         raw = source.file.read_bytes()
     except FileNotFoundError:
-        return {}, []
+        return {}, [], None
     except OSError as error:
         reason = error.strerror or type(error).__name__
-        return {}, [_finding(source, SETTINGS_UNREADABLE, f"can't be read: {reason}")]
+        return {}, [_finding(source, SETTINGS_UNREADABLE, f"can't be read: {reason}")], None
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError as error:
         line = raw.count(b"\n", 0, error.start) + 1
-        return {}, [_finding(source, SETTINGS_UNREADABLE, "isn't UTF-8 text", _Place(line=line))]
+        return {}, [_finding(source, SETTINGS_UNREADABLE, "isn't UTF-8 text", _Place(line=line))], None
     try:
         data = tomllib.loads(text)
     except (
@@ -182,18 +224,69 @@ def _load_source(source: _Source, schema_id: str) -> tuple[dict[str, Any], list[
     ) as error:  # TOMLDecodeError is a ValueError, as is an overlong integer.
         # The parser's message can quote the source, so only its position is kept.
         line, column = _error_position(error, text)
-        return {}, [_finding(source, SETTINGS_PARSE_ERROR, "isn't valid TOML", _Place(line, column))]
+        return {}, [_finding(source, SETTINGS_PARSE_ERROR, "isn't valid TOML", _Place(line, column))], None
     try:
+        parsed = copy.deepcopy(data)
         problems = _Pruner(data, schema_id).run()
         positions = key_positions(text)
-        found = [_problem_finding(source, problem, positions) for problem in problems]
     except (ValueError, RecursionError):
         # Input tomllib holds but the checks can't, such as a 5000-digit integer or a table nested near the
         # parser's depth. The error's text can quote the value, so it is never kept.
-        return {}, [
-            _finding(source, SETTINGS_INVALID_VALUE, "can't be checked: a value is too large or too deep")
-        ]
-    return data, sorted(found, key=lambda finding: (finding.line or 0, finding.column or 0))
+        return (
+            {},
+            [_finding(source, SETTINGS_INVALID_VALUE, "can't be checked: a value is too large or too deep")],
+            None,
+        )
+    values, reported = _layer_values(data, parsed, problems, limit_paths)
+    found = [_problem_finding(source, problem, positions) for problem in reported]
+    layer = ConfigLayer(source.file, source.in_project, source.display, values, positions)
+    return data, sorted(found, key=lambda finding: (finding.line or 0, finding.column or 0)), layer
+
+
+def _layer_values(
+    data: dict[str, Any], parsed: dict[str, Any], problems: list[_Problem], limit_paths: frozenset[KeyPath]
+) -> tuple[dict[str, Any], list[_Problem]]:
+    """A copy of the pruned ``data`` with each registered limit's integer that broke only its minimum put back
+    from ``parsed``, and the problems still to report. A float on a registered limit's path is removed from
+    ``data`` first, with its own problem. A limit whose table was refused as a whole keeps its contract
+    finding."""
+    reported = [
+        _refuse_float(data, parts) for parts in sorted(limit_paths, key=str) if _is_float_at(data, parts)
+    ]
+    values = copy.deepcopy(data)
+    for problem in problems:
+        if not _restore_limit(values, parsed, problem, limit_paths):
+            reported.append(problem)
+    return values, reported
+
+
+def _is_float_at(data: dict[str, Any], parts: KeyPath) -> bool:
+    """Whether ``data`` holds a TOML float at ``parts``. The contract's ``integer`` type takes a whole-number
+    float such as ``4801.0``, but a registered limit is an integer, so the float is refused."""
+    return type(_value_at(data, parts)) is float
+
+
+def _refuse_float(data: dict[str, Any], parts: KeyPath) -> _Problem:
+    """Remove the float at ``parts`` from ``data``, so the merge never coerces it, and say what it broke."""
+    parent = _value_at(data, parts[:-1])
+    if isinstance(parent, dict):
+        del parent[parts[-1]]
+    return _Problem(SETTINGS_INVALID_VALUE, parts, "must be an integer", "type")
+
+
+def _restore_limit(
+    values: dict[str, Any], parsed: dict[str, Any], problem: _Problem, limit_paths: frozenset[KeyPath]
+) -> bool:
+    """Put a registered limit's integer that broke only its minimum back into ``values``, and say whether it
+    was put back."""
+    if problem.keyword != "minimum" or problem.parts not in limit_paths:
+        return False
+    raw = _value_at(parsed, problem.parts)
+    parent = _value_at(values, problem.parts[:-1])
+    if type(raw) is not int or not isinstance(parent, dict):
+        return False
+    parent[problem.parts[-1]] = raw
+    return True
 
 
 def _error_position(error: ValueError | RecursionError, text: str) -> tuple[int | None, int | None]:
@@ -243,7 +336,7 @@ class _Pruner:
             for problem in current:
                 original = self._original(problem.parts)
                 if not any(_is_within(earlier.parts, original) for earlier in self.problems):
-                    self.problems.append(_Problem(problem.code, original, problem.expected))
+                    self.problems.append(replace(problem, parts=original))
             # The deepest values and the last array items go first, so a removal moves no index still to remove.
             paths = sorted({problem.parts for problem in current}, key=_removal_order, reverse=True)
             removed = [self._remove(parts) for parts in paths]
@@ -293,7 +386,7 @@ def _problems(violation: ContractViolation, data: dict[str, Any]) -> list[_Probl
         unknown = [key for key in owner if _is_additional(location, key, owner[key])]
         if unknown:
             return [_Problem(SETTINGS_UNKNOWN_KEY, (*parts, key), "is not a setting") for key in unknown]
-    return [_Problem(SETTINGS_INVALID_VALUE, parts, _expected(keyword, _schema_node(location)))]
+    return [_Problem(SETTINGS_INVALID_VALUE, parts, _expected(keyword, _schema_node(location)), keyword)]
 
 
 def _is_additional(location: str, key: str, value: Any) -> bool:
@@ -348,12 +441,14 @@ def _problem_finding(source: _Source, problem: _Problem, positions: dict[KeyPath
     return _finding(source, problem.code, f"{key} {problem.expected}", place)
 
 
-def _finding(source: _Source, code: str, what: str, place: _Place | None = None) -> Finding:
+def _finding(
+    source: _Source, code: str, what: str, place: _Place | None = None, severity: Severity = Severity.error
+) -> Finding:
     place = place or _Place()
     where = source.display if place.line is None else f"{source.display} line {place.line}"
     fields: dict[str, Any] = {
         "code": code,
-        "severity": Severity.error,
+        "severity": severity,
         "message": f"{where}: {what}",
         "subject": source.file.name,
     }
