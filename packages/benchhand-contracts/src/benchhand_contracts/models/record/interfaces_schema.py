@@ -100,15 +100,6 @@ class Verification(ContractModel):
     stage: common_schema.Stage
 
 
-class AcceptanceItem(ContractModel):
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    criterion: common_schema.Criterion
-    verification: Verification
-
-
 class Contributor(Enum):
     manufacture = "manufacture"
     assembly = "assembly"
@@ -145,6 +136,52 @@ class Variation(ContractModel):
     """
     A decision record id; hw/decisions/DR-###-<slug>.md holds it
     """
+
+
+class Joint(Enum):
+    hinge = "hinge"
+    pin = "pin"
+    ball = "ball"
+    captive = "captive"
+    living_hinge = "living_hinge"
+
+
+class GapFeature(RootModel[list[Face]]):
+    root: Annotated[list[Face], Field(max_length=2, min_length=2)]
+
+
+class BreakFree(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    method: Annotated[str, Field(min_length=1)]
+    force_n: Annotated[float | None, Field(gt=0.0)] = None
+
+
+class PrintInPlaceItem(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    joint: Joint
+    print_pose: Annotated[
+        dict[Annotated[str, StringConstraints(pattern=r"^J-[0-9]{3}$")], float], Field(min_length=1)
+    ]
+    """
+    the value each assembly.yaml joint prints at, in that joint's units
+    """
+    gap_features: Annotated[list[GapFeature], Field(min_length=1)]
+    break_free: BreakFree
+
+
+class AcceptanceItem(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    criterion: common_schema.Criterion
+    verification: Verification
 
 
 class Contact(ContractModel):
@@ -240,43 +277,6 @@ class Play(ContractModel):
     """
     hw/motion/cases/<ID> case ids
     """
-
-
-class Joint(Enum):
-    hinge = "hinge"
-    pin = "pin"
-    ball = "ball"
-    captive = "captive"
-    living_hinge = "living_hinge"
-
-
-class GapFeature(RootModel[list[Face]]):
-    root: Annotated[list[Face], Field(max_length=2, min_length=2)]
-
-
-class BreakFree(ContractModel):
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    method: Annotated[str, Field(min_length=1)]
-    force_n: Annotated[float | None, Field(gt=0.0)] = None
-
-
-class PrintInPlaceItem(ContractModel):
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    joint: Joint
-    print_pose: Annotated[
-        dict[Annotated[str, StringConstraints(pattern=r"^J-[0-9]{3}$")], float], Field(min_length=1)
-    ]
-    """
-    the value each assembly.yaml joint prints at, in that joint's units
-    """
-    gap_features: Annotated[list[GapFeature], Field(min_length=1)]
-    break_free: BreakFree
 
 
 class Functional(ContractModel):

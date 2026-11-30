@@ -37,6 +37,7 @@
 
 import "./common/cel.tsp";
 import "./common/finding.tsp";
+import "./common/quantity.tsp";
 import "./config/benchhand.tsp";
 import "./envelope/envelope.tsp";
 import "./flow/flow.tsp";

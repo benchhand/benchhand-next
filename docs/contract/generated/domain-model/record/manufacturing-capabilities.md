@@ -47,11 +47,11 @@ Relationships in diagram 1:
 | profile.tools | composition via `parameters` | parameters | 1 |
 | profile | composition via `tools` | profile.tools | 0..* |
 | profile | association via `workholding` | text_fact (record/common) | 0..1 |
-| calibration.scope | association via `size` | quantity (record/common) | 0..1 |
-| calibration.scope | association via `thickness` | quantity (record/common) | 0..1 |
+| calibration.scope | association via `size` | quantity (common/quantity) | 0..1 |
+| calibration.scope | association via `thickness` | quantity (common/quantity) | 0..1 |
 | calibration | composition via `scope` | calibration.scope | 1 |
-| calibration.result | association via `limits` | quantity (record/common) | 1 |
-| calibration.result | association via `uncertainty` | quantity (record/common) | 0..1 |
+| calibration.result | association via `limits` | quantity (common/quantity) | 1 |
+| calibration.result | association via `uncertainty` | quantity (common/quantity) | 0..1 |
 | calibration | composition via `result` | calibration.result | 1 |
 | calibration | association via `source` | source (record/common) | 1 |
 | profile | composition via `calibrations` | calibration | 0..* |
@@ -75,7 +75,7 @@ Relationships in diagram 2:
 
 Diagram 3 has no relationships.
 
-Types of other contracts, drawn as stubs: [`record/common`](common.md), [`record/manufacturing-guideline`](manufacturing-guideline.md).
+Types of other contracts, drawn as stubs: [`common/quantity`](../common/quantity.md), [`record/common`](common.md), [`record/manufacturing-guideline`](manufacturing-guideline.md).
 
 ## Types
 

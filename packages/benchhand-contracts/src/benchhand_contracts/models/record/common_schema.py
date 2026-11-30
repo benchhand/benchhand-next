@@ -7,6 +7,7 @@ from typing import Annotated, Any, Literal
 from pydantic import ConfigDict, Field, RootModel, StringConstraints
 from enum import Enum, StrEnum
 from benchhand_contracts.base import ContractModel
+from ..common import quantity_schema
 
 
 class DefinitionsSharedByEveryBenchhandRecordDocument(RootModel[Any]):
@@ -82,83 +83,6 @@ class Date(RootModel[str]):
 
 class Vector(RootModel[list[float]]):
     root: Annotated[list[float], Field(max_length=3, min_length=3)]
-
-
-class Units(Enum):
-    """
-    The closed unit set; manufacturing_intent.UNITS gives each its dimension and conversion. An unlisted unit is refused, never guessed
-    """
-
-    mm = "mm"
-    um = "um"
-    m = "m"
-    mm2 = "mm2"
-    mm3 = "mm3"
-    deg = "deg"
-    rad = "rad"
-    n = "N"
-    k_n = "kN"
-    n_mm = "N_mm"
-    n_m = "N_m"
-    m_pa = "MPa"
-    g_pa = "GPa"
-    bar = "bar"
-    g = "g"
-    kg = "kg"
-    kg_m3 = "kg_m3"
-    g_cm3 = "g_cm3"
-    deg_c = "deg_C"
-    k = "K"
-    s = "s"
-    min = "min"
-    h = "h"
-    d = "d"
-    cycles = "cycles"
-    count_ = "count"
-    rpm = "rpm"
-    hz = "Hz"
-    mm_s = "mm_s"
-    m_s = "m_s"
-    percent = "percent"
-    dimensionless = "dimensionless"
-    j = "J"
-    j_m = "J_m"
-    k_j_m2 = "kJ_m2"
-    w = "W"
-    k_w = "kW"
-    w_m_k = "W_m_K"
-    um_m_k = "um_m_K"
-    per_k = "per_K"
-
-
-class Quantity1(ContractModel):
-    """
-    A value or a closed interval (lower <= upper) in one unit
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    value: float
-    lower: float | None = None
-    upper: float | None = None
-    units: Units
-
-
-class Quantity2(ContractModel):
-    """
-    A value or a closed interval (lower <= upper) in one unit
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    value: float | None = None
-    lower: float
-    upper: float
-    units: Units
 
 
 class Money(ContractModel):
@@ -336,17 +260,6 @@ class TextsFact2(FactKnown):
     status: Literal["known"]
 
 
-class QuantityFact2(FactKnown):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    value: Quantity1 | Quantity2
-    """
-    A value or a closed interval (lower <= upper) in one unit
-    """
-    status: Literal["known"]
-
-
 class BooleanFact2(FactKnown):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -503,32 +416,6 @@ class Operator(Enum):
     one_of = "one_of"
 
 
-class Criterion(ContractModel):
-    """
-    A measurable or categorical acceptance criterion with its source
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    id: Annotated[str | None, Field(pattern="^[a-z][a-z0-9_]*$")] = None
-    property: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*$")]
-    """
-    what is measured or judged, such as service_temperature or clearance
-    """
-    operator: Operator
-    """
-    > and < are strict: a value equal to the limit does not meet them
-    """
-    value: Any
-    units: Units | None = None
-    state: DimensionState | None = None
-    source: Source
-    conditions: Annotated[str | None, Field(min_length=1)] = None
-    note: Annotated[str | None, Field(min_length=1)] = None
-
-
 class Subject1(ContractModel):
     """
     What a statement, finding or evidence is about: the product, a part (with an optional occurrence, component, operation, feature and region), an interface or an assembly operation. Faces and solids are named semantically, never by persistent index
@@ -677,40 +564,6 @@ class Kind4(Enum):
     cyclic = "cyclic"
     impact = "impact"
     vibration = "vibration"
-
-
-class Load(ContractModel):
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    id: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*$")]
-    kind: Kind4
-    magnitude: Annotated[QuantityFact2 | FactUnknown | FactNotApplicable, Field(discriminator="status")]
-    """
-    a force (N, kN) or torque (N_mm, N_m)
-    """
-    direction: Annotated[list[float], Field(max_length=3, min_length=3)]
-    """
-    The unit vector [x, y, z] along which the load acts (the force direction, or a torque's axis by the right-hand rule), in the model frame of the part that `application` names, or the assembly frame when `application` names the product, an interface or no part. Its norm must be 1 within 1e-6: validation reports load.direction_not_unit otherwise
-    """
-    application: Subject1 | Subject2 | Subject3 | Subject4 | None = None
-    """
-    What a statement, finding or evidence is about: the product, a part (with an optional occurrence, component, operation, feature and region), an interface or an assembly operation. Faces and solids are named semantically, never by persistent index
-    """
-    duration: Annotated[
-        QuantityFact2 | FactUnknown | FactNotApplicable | None, Field(discriminator="status")
-    ] = None
-    frequency: Annotated[
-        QuantityFact2 | FactUnknown | FactNotApplicable | None, Field(discriminator="status")
-    ] = None
-    cycles: Annotated[
-        QuantityFact2 | FactUnknown | FactNotApplicable | None, Field(discriminator="status")
-    ] = None
-    requirements: Annotated[
-        list[Annotated[str, StringConstraints(pattern=r"^REQ-[0-9]{3}$")]] | None, Field(min_length=1)
-    ] = None
-    note: Annotated[str | None, Field(min_length=1)] = None
 
 
 class Obligation(ContractModel):
@@ -907,6 +760,94 @@ class ProjectPath(RootModel[str]):
     """
 
 
+class Units(RootModel[quantity_schema.Units]):
+    root: quantity_schema.Units
+
+
+class Quantity(RootModel[quantity_schema.Quantity | quantity_schema.Quantity4]):
+    root: Annotated[
+        quantity_schema.Quantity | quantity_schema.Quantity4,
+        Field(examples=[{"value": 3, "units": "mm"}, {"lower": 20, "upper": 60, "units": "deg_C"}]),
+    ]
+    """
+    A value or a closed interval (lower <= upper) in one unit
+    """
+
+
+class QuantityFact2(FactKnown):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    value: Annotated[
+        quantity_schema.Quantity | quantity_schema.Quantity4,
+        Field(examples=[{"value": 3, "units": "mm"}, {"lower": 20, "upper": 60, "units": "deg_C"}]),
+    ]
+    """
+    A value or a closed interval (lower <= upper) in one unit
+    """
+    status: Literal["known"]
+
+
+class Criterion(ContractModel):
+    """
+    A measurable or categorical acceptance criterion with its source
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    id: Annotated[str | None, Field(pattern="^[a-z][a-z0-9_]*$")] = None
+    property: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*$")]
+    """
+    what is measured or judged, such as service_temperature or clearance
+    """
+    operator: Operator
+    """
+    > and < are strict: a value equal to the limit does not meet them
+    """
+    value: Any
+    units: Units | None = None
+    state: DimensionState | None = None
+    source: Source
+    conditions: Annotated[str | None, Field(min_length=1)] = None
+    note: Annotated[str | None, Field(min_length=1)] = None
+
+
+class Load(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    id: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*$")]
+    kind: Kind4
+    magnitude: Annotated[QuantityFact2 | FactUnknown | FactNotApplicable, Field(discriminator="status")]
+    """
+    a force (N, kN) or torque (N_mm, N_m)
+    """
+    direction: Annotated[list[float], Field(max_length=3, min_length=3)]
+    """
+    The unit vector [x, y, z] along which the load acts (the force direction, or a torque's axis by the right-hand rule), in the model frame of the part that `application` names, or the assembly frame when `application` names the product, an interface or no part. Its norm must be 1 within 1e-6: validation reports load.direction_not_unit otherwise
+    """
+    application: Subject1 | Subject2 | Subject3 | Subject4 | None = None
+    """
+    What a statement, finding or evidence is about: the product, a part (with an optional occurrence, component, operation, feature and region), an interface or an assembly operation. Faces and solids are named semantically, never by persistent index
+    """
+    duration: Annotated[
+        QuantityFact2 | FactUnknown | FactNotApplicable | None, Field(discriminator="status")
+    ] = None
+    frequency: Annotated[
+        QuantityFact2 | FactUnknown | FactNotApplicable | None, Field(discriminator="status")
+    ] = None
+    cycles: Annotated[
+        QuantityFact2 | FactUnknown | FactNotApplicable | None, Field(discriminator="status")
+    ] = None
+    requirements: Annotated[
+        list[Annotated[str, StringConstraints(pattern=r"^REQ-[0-9]{3}$")]] | None, Field(min_length=1)
+    ] = None
+    note: Annotated[str | None, Field(min_length=1)] = None
+
+
 class FileHash(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -959,7 +900,7 @@ class Finding(ContractModel):
     severity: Severity
     outcome: Outcome
     reason: NotAssessedReason | None = None
-    measured: Measured | FactUnknown | Quantity1 | Quantity2
+    measured: Measured | FactUnknown | quantity_schema.Quantity | quantity_schema.Quantity4
     criterion: Criterion | FactUnknown
     requirements: Annotated[
         list[Annotated[str, StringConstraints(pattern=r"^REQ-[0-9]{3}$")]] | None, Field(min_length=1)

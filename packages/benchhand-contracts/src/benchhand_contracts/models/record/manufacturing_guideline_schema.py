@@ -5,63 +5,20 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 from pydantic import ConfigDict, Field, RootModel, StringConstraints
-from enum import Enum
+from .manufacturing_capabilities_schema import QtyNozzleDiameter
 from benchhand_contracts.base import ContractModel
 from . import common_schema
+from enum import Enum
 from typing_extensions import TypeAliasType
+from ..common import quantity_schema
 
 
-class Units(Enum):
-    """
-    The closed unit set; manufacturing_intent.UNITS gives each its dimension and conversion. An unlisted unit is refused, never guessed
-    """
-
-    mm = "mm"
-    um = "um"
-    m = "m"
-
-
-class NozzleDiameter(ContractModel):
-    """
-    Nozzle diameter: above 0 and at most 3 mm
-    """
-
+class NozzleDiameter45Base(QtyNozzleDiameter):
     model_config = ConfigDict(
-        extra="forbid",
         populate_by_name=True,
     )
-    value: float | None = None
-    lower: float
-    upper: float
-    units: Units
-    """
-    The closed unit set; manufacturing_intent.UNITS gives each its dimension and conversion. An unlisted unit is refused, never guessed
-    """
-
-
-class Scope(ContractModel):
-    """
-    What the set applies to. Every selector present must match; a set with more selectors is more specific. nozzle_diameter is the interval of nozzle diameters it covers
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    process: common_schema.RouteKind
-    material_family: Annotated[
-        list[Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_.-]*$")]] | None, Field(min_length=1)
-    ] = None
-    filler: Annotated[
-        list[Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_.-]*$")]] | None, Field(min_length=1)
-    ] = None
-    shore: Annotated[
-        list[Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_.-]*$")]] | None, Field(min_length=1)
-    ] = None
-    nozzle_diameter: NozzleDiameter | None = None
-    nozzle_material: Annotated[
-        list[Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_.-]*$")]] | None, Field(min_length=1)
-    ] = None
+    lower: Any
+    upper: Any
 
 
 class AppliesTo(ContractModel):
@@ -78,69 +35,11 @@ class RelativeTo(Enum):
     line_width = "line_width"
 
 
-class Floor51Base(ContractModel):
-    """
-    A value or a closed interval (lower <= upper) in one unit
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    value: float
-    lower: float | None = None
-    upper: float | None = None
-    units: common_schema.Units
-
-
-class Floor52Base(ContractModel):
-    """
-    A value or a closed interval (lower <= upper) in one unit
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    value: float | None = None
-    lower: float
-    upper: float
-    units: common_schema.Units
-
-
 class Floor5Base(ContractModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
     value: Any
-
-
-class Floor51(Floor51Base, Floor5Base):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    value: float
-
-
-class Floor52(Floor52Base, Floor5Base):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    value: float
-
-
-class Relative(ContractModel):
-    """
-    factor times the profile's line width (or nozzle diameter), never below floor
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    relative_to: RelativeTo
-    factor: Annotated[float, Field(gt=0.0)]
-    floor: Floor51 | Floor52
 
 
 class Relaxes(ContractModel):
@@ -185,22 +84,11 @@ class Operator(Enum):
     one_of = "one_of"
 
 
-class Quantity(ContractModel):
-    """
-    Nozzle diameter: above 0 and at most 3 mm
-    """
-
+class Quantity25Base(QtyNozzleDiameter):
     model_config = ConfigDict(
-        extra="forbid",
         populate_by_name=True,
     )
-    value: float
-    lower: float | None = None
-    upper: float | None = None
-    units: Units
-    """
-    The closed unit set; manufacturing_intent.UNITS gives each its dimension and conversion. An unlisted unit is refused, never guessed
-    """
+    value: Any
 
 
 class ValueItem(RootModel[Annotated[str, Field(min_length=1)] | bool]):
@@ -210,6 +98,179 @@ class ValueItem(RootModel[Annotated[str, Field(min_length=1)] | bool]):
 ValueArray = TypeAliasType(
     "ValueArray", Annotated[list[Annotated[str, Field(min_length=1)] | bool], Field(min_length=1)]
 )
+
+
+class NozzleDiameter451Base(ContractModel):
+    """
+    A value or a closed interval (lower <= upper) in one unit
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    value: float
+    lower: float | None = None
+    upper: float | None = None
+    units: quantity_schema.Units
+
+
+class NozzleDiameter452Base(ContractModel):
+    """
+    A value or a closed interval (lower <= upper) in one unit
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    value: float | None = None
+    lower: float
+    upper: float
+    units: quantity_schema.Units
+
+
+class NozzleDiameter451(NozzleDiameter451Base, NozzleDiameter45Base):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    lower: float
+    upper: float
+
+
+class NozzleDiameter452(NozzleDiameter452Base, NozzleDiameter45Base):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    lower: float
+    upper: float
+
+
+class Scope(ContractModel):
+    """
+    What the set applies to. Every selector present must match; a set with more selectors is more specific. nozzle_diameter is the interval of nozzle diameters it covers
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    process: common_schema.RouteKind
+    material_family: Annotated[
+        list[Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_.-]*$")]] | None, Field(min_length=1)
+    ] = None
+    filler: Annotated[
+        list[Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_.-]*$")]] | None, Field(min_length=1)
+    ] = None
+    shore: Annotated[
+        list[Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_.-]*$")]] | None, Field(min_length=1)
+    ] = None
+    nozzle_diameter: NozzleDiameter451 | NozzleDiameter452 | None = None
+    nozzle_material: Annotated[
+        list[Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_.-]*$")]] | None, Field(min_length=1)
+    ] = None
+
+
+class Floor51Base(ContractModel):
+    """
+    A value or a closed interval (lower <= upper) in one unit
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    value: float
+    lower: float | None = None
+    upper: float | None = None
+    units: quantity_schema.Units
+
+
+class Floor52Base(ContractModel):
+    """
+    A value or a closed interval (lower <= upper) in one unit
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    value: float | None = None
+    lower: float
+    upper: float
+    units: quantity_schema.Units
+
+
+class Floor51(Floor51Base, Floor5Base):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    value: float
+
+
+class Floor52(Floor52Base, Floor5Base):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    value: float
+
+
+class Relative(ContractModel):
+    """
+    factor times the profile's line width (or nozzle diameter), never below floor
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    relative_to: RelativeTo
+    factor: Annotated[float, Field(gt=0.0)]
+    floor: Floor51 | Floor52
+
+
+class Quantity251Base(ContractModel):
+    """
+    A value or a closed interval (lower <= upper) in one unit
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    value: float
+    lower: float | None = None
+    upper: float | None = None
+    units: quantity_schema.Units
+
+
+class Quantity252Base(ContractModel):
+    """
+    A value or a closed interval (lower <= upper) in one unit
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    value: float | None = None
+    lower: float
+    upper: float
+    units: quantity_schema.Units
+
+
+class Quantity251(Quantity251Base, Quantity25Base):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    value: float
+
+
+class Quantity252(Quantity252Base, Quantity25Base):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    value: float
 
 
 class Limit(ContractModel):
@@ -222,12 +283,12 @@ class Limit(ContractModel):
     only a characteristic whose quantity the capability schema bounds, so no limit holds an unbounded value
     """
     operator: Operator
-    quantity: common_schema.Quantity1 | common_schema.Quantity2 | None = None
+    quantity: common_schema.Quantity | None = None
     """
     the limit as a value (>=, <=) or an interval (between), in one unit
     """
     relative: Relative | None = None
-    quantities: Annotated[list[Quantity] | None, Field(min_length=1)] = None
+    quantities: Annotated[list[Quantity251 | Quantity252] | None, Field(min_length=1)] = None
     """
     the discrete nozzle diameters a one_of limit on nozzle_diameter allows, each one value; compared as whole micrometres
     """

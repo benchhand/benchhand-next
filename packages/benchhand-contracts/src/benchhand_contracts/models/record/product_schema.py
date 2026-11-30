@@ -344,75 +344,6 @@ class ServiceClass(FactKnown):
     value: common_schema.ServiceClass
 
 
-class Environment(ContractModel):
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    temperature: Annotated[
-        common_schema.QuantityFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable,
-        Field(discriminator="status"),
-    ]
-    """
-    the operating temperature range, deg_C
-    """
-    heat_sources: Annotated[
-        common_schema.TextFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable,
-        Field(discriminator="status"),
-    ]
-    moisture: Annotated[
-        common_schema.TextFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable,
-        Field(discriminator="status"),
-    ]
-    chemicals: Annotated[
-        common_schema.TextFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable,
-        Field(discriminator="status"),
-    ]
-    uv: Annotated[
-        common_schema.TextFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable,
-        Field(discriminator="status"),
-    ]
-    corrosion: Annotated[
-        common_schema.TextFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable,
-        Field(discriminator="status"),
-    ]
-
-
-class Loads(RootModel[list[common_schema.Load]]):
-    root: Annotated[list[common_schema.Load], Field(min_length=1)]
-
-
-class Motion(ContractModel):
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    speed: Annotated[
-        common_schema.QuantityFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable,
-        Field(discriminator="status"),
-    ]
-    range: Annotated[
-        common_schema.QuantityFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable,
-        Field(discriminator="status"),
-    ]
-    duty_cycle: Annotated[
-        common_schema.TextFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable,
-        Field(discriminator="status"),
-    ]
-    friction: Annotated[
-        common_schema.TextFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable,
-        Field(discriminator="status"),
-    ]
-    wear: Annotated[
-        common_schema.TextFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable,
-        Field(discriminator="status"),
-    ]
-    service_life: Annotated[
-        common_schema.QuantityFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable,
-        Field(discriminator="status"),
-    ]
-
-
 class Accuracy(ContractModel):
     """
     Required accuracy: these are requirements, never manufacturing capability
@@ -470,36 +401,6 @@ class Consequences(ContractModel):
         Field(discriminator="status"),
     ]
     approval_authority: Annotated[
-        common_schema.TextFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable,
-        Field(discriminator="status"),
-    ]
-
-
-class Logistics(ContractModel):
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    quantity: Annotated[
-        common_schema.QuantityFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable,
-        Field(discriminator="status"),
-    ]
-    """
-    how many, in count
-    """
-    budget: Annotated[
-        common_schema.MoneyFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable,
-        Field(discriminator="status"),
-    ]
-    lead_time: Annotated[
-        common_schema.QuantityFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable,
-        Field(discriminator="status"),
-    ]
-    maintenance: Annotated[
-        common_schema.TextFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable,
-        Field(discriminator="status"),
-    ]
-    repair: Annotated[
         common_schema.TextFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable,
         Field(discriminator="status"),
     ]
@@ -596,46 +497,6 @@ class EvidencePolicy(ContractModel):
     """
 
 
-class UseCase(ContractModel):
-    """
-    What the product must actually do, recorded before any process or material is chosen. Every field is a fact: known with its sources, unknown with the open question that would answer it, or not applicable. confirmed needs the approving decision; a service class never replaces governing safety or regulatory policy
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    status: Status
-    decision: Annotated[str | None, Field(pattern="^DR-[0-9]{3}$")] = None
-    """
-    A decision record id; hw/decisions/DR-###-<slug>.md holds it
-    """
-    service_class: ServiceClass | common_schema.FactUnknown
-    purpose: Annotated[
-        common_schema.TextFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable,
-        Field(discriminator="status"),
-    ]
-    users: Annotated[
-        common_schema.TextFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable,
-        Field(discriminator="status"),
-    ]
-    environment: Environment
-    loads: Loads | common_schema.FactUnknown | common_schema.FactNotApplicable
-    motion: Motion
-    accuracy: Accuracy
-    """
-    Required accuracy: these are requirements, never manufacturing capability
-    """
-    consequences: Consequences
-    logistics: Logistics
-    capability: Capability
-    """
-    What is available to make it. Availability is not a requirement
-    """
-    release_scope: ReleaseScope
-    evidence_policy: common_schema.FactUnknown | EvidencePolicy
-
-
 class Processes(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -676,6 +537,145 @@ class Profile(ContractModel):
     How each project-start question was settled, keyed by its field path below flow.profile (fea, stack_up, processes/fdm/orientation, processes/fdm/pip_clearance_mm/xy, ...)
     """
     processes: Processes
+
+
+class Environment(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    temperature: Annotated[
+        common_schema.QuantityFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable,
+        Field(discriminator="status"),
+    ]
+    """
+    the operating temperature range, deg_C
+    """
+    heat_sources: Annotated[
+        common_schema.TextFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable,
+        Field(discriminator="status"),
+    ]
+    moisture: Annotated[
+        common_schema.TextFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable,
+        Field(discriminator="status"),
+    ]
+    chemicals: Annotated[
+        common_schema.TextFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable,
+        Field(discriminator="status"),
+    ]
+    uv: Annotated[
+        common_schema.TextFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable,
+        Field(discriminator="status"),
+    ]
+    corrosion: Annotated[
+        common_schema.TextFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable,
+        Field(discriminator="status"),
+    ]
+
+
+class Loads(RootModel[list[common_schema.Load]]):
+    root: Annotated[list[common_schema.Load], Field(min_length=1)]
+
+
+class Motion(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    speed: Annotated[
+        common_schema.QuantityFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable,
+        Field(discriminator="status"),
+    ]
+    range: Annotated[
+        common_schema.QuantityFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable,
+        Field(discriminator="status"),
+    ]
+    duty_cycle: Annotated[
+        common_schema.TextFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable,
+        Field(discriminator="status"),
+    ]
+    friction: Annotated[
+        common_schema.TextFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable,
+        Field(discriminator="status"),
+    ]
+    wear: Annotated[
+        common_schema.TextFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable,
+        Field(discriminator="status"),
+    ]
+    service_life: Annotated[
+        common_schema.QuantityFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable,
+        Field(discriminator="status"),
+    ]
+
+
+class Logistics(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    quantity: Annotated[
+        common_schema.QuantityFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable,
+        Field(discriminator="status"),
+    ]
+    """
+    how many, in count
+    """
+    budget: Annotated[
+        common_schema.MoneyFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable,
+        Field(discriminator="status"),
+    ]
+    lead_time: Annotated[
+        common_schema.QuantityFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable,
+        Field(discriminator="status"),
+    ]
+    maintenance: Annotated[
+        common_schema.TextFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable,
+        Field(discriminator="status"),
+    ]
+    repair: Annotated[
+        common_schema.TextFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable,
+        Field(discriminator="status"),
+    ]
+
+
+class UseCase(ContractModel):
+    """
+    What the product must actually do, recorded before any process or material is chosen. Every field is a fact: known with its sources, unknown with the open question that would answer it, or not applicable. confirmed needs the approving decision; a service class never replaces governing safety or regulatory policy
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    status: Status
+    decision: Annotated[str | None, Field(pattern="^DR-[0-9]{3}$")] = None
+    """
+    A decision record id; hw/decisions/DR-###-<slug>.md holds it
+    """
+    service_class: ServiceClass | common_schema.FactUnknown
+    purpose: Annotated[
+        common_schema.TextFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable,
+        Field(discriminator="status"),
+    ]
+    users: Annotated[
+        common_schema.TextFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable,
+        Field(discriminator="status"),
+    ]
+    environment: Environment
+    loads: Loads | common_schema.FactUnknown | common_schema.FactNotApplicable
+    motion: Motion
+    accuracy: Accuracy
+    """
+    Required accuracy: these are requirements, never manufacturing capability
+    """
+    consequences: Consequences
+    logistics: Logistics
+    capability: Capability
+    """
+    What is available to make it. Availability is not a requirement
+    """
+    release_scope: ReleaseScope
+    evidence_policy: common_schema.FactUnknown | EvidencePolicy
 
 
 class Flow(ContractModel):

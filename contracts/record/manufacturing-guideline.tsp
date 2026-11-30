@@ -410,7 +410,7 @@ model manufacturing_guideline_limit {
   operator: ">=" | "<=" | ">" | "<" | "between" | "equals" | "one_of";
 
   /** the limit as a value (>=, <=) or an interval (between), in one unit */
-  quantity?: Common.quantity;
+  quantity?: Common.quantity_alias;
 
   relative?: relative;
 

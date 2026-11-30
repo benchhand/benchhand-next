@@ -24,8 +24,26 @@ Source: `contracts/common/quantity.tsp`, namespace `Common.Quantity` (new, 1.0.0
 | --- | --- | --- | --- |
 | `quantity` | `value`, or `lower` and `upper`, and `units` | exactly one of the two forms; finite numbers; `lower <= upper` (the record service checks the last two) | FR-049, FR-052 |
 | `units` | the closed list of 40 unit names, unchanged | an unlisted unit is `record.unit_unknown` | FR-050, FR-054 |
-| `dimension` | the 22 dimension names of the spec's table | closed | FR-050 |
-| `x-units` (on `units`) | per unit: `dimension`, `factor`, and `offset` for `deg_C` only; per dimension: its canonical unit | every listed unit has one entry, and every entry a listed unit; factor above 0 | FR-050, FR-051, FR-059 |
+| `dimension` | the 22 dimension names of the spec's table, as the identifiers below | closed | FR-050 |
+| `x-units` (on `units`) | `{units: {<unit>: {dimension, factor, offset?}}, canonical: {<dimension>: <unit>}}`: per unit its `dimension`, `factor`, and `offset` for `deg_C` only; per dimension its canonical unit | every listed unit has one entry, and every entry a listed unit; factor above 0; each dimension has one canonical unit, of factor 1 and no offset | FR-050, FR-051, FR-059 |
+
+**Dimension identifiers.** The `dimension` names are short snake_case forms of the spec's table. Stress shares
+`pressure`, and rotation rate shares `frequency`.
+
+| Spec's dimension | Identifier |
+| --- | --- |
+| length, area, volume | `length`, `area`, `volume` |
+| plane angle | `plane_angle` |
+| force, torque | `force`, `torque` |
+| pressure and stress | `pressure` |
+| mass, density, temperature, time | `mass`, `density`, `temperature`, `time` |
+| frequency and rotation rate | `frequency` |
+| speed, energy, power | `speed`, `energy`, `power` |
+| energy per length, energy per area | `energy_per_length`, `energy_per_area` |
+| thermal conductivity, thermal expansion | `thermal_conductivity`, `thermal_expansion` |
+| ratio | `ratio` |
+| cycle count | `cycle_count` |
+| count | `count` |
 
 **Expected dimension.** A property that holds a quantity, a quantity fact or an interval of one declares
 `x-dimension`. The value is one dimension, a list of them, or `any` where the contract can't fix it (research R4).

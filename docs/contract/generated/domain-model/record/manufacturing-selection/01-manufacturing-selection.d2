@@ -123,6 +123,11 @@ direction: right
     "proposed_changes": "texts"
   }
 }
+"stub__common_quantity__quantity": {
+  class: stub
+  label: "quantity\n(common/quantity)"
+  link: "../../common/quantity/01-quantity.svg"
+}
 "stub__record_common__criterion": {
   class: stub
   label: "criterion\n(record/common)"
@@ -142,11 +147,6 @@ direction: right
   class: stub
   label: "money_fact\n(record/common)"
   link: "../common/02-fact.svg"
-}
-"stub__record_common__quantity": {
-  class: stub
-  label: "quantity\n(record/common)"
-  link: "../common/03-function-entry.svg"
 }
 "stub__record_common__quantity_fact": {
   class: stub
@@ -178,7 +178,7 @@ direction: right
 "aggregate__record_manufacturing_selection"."record_manufacturing_selection__candidate_part"."proposed" -> "aggregate__record_manufacturing_selection"."record_manufacturing_selection__proposed_part": "proposed [0..1]" { class: composition }
 "aggregate__record_manufacturing_selection"."record_manufacturing_selection__candidate"."parts" -> "aggregate__record_manufacturing_selection"."record_manufacturing_selection__candidate_part": "parts [1..*]" { class: composition }
 "aggregate__record_manufacturing_selection"."record_manufacturing_selection__candidate__evaluations"."criterion" -> "stub__record_common__criterion": "criterion [0..1]" { class: association }
-"aggregate__record_manufacturing_selection"."record_manufacturing_selection__candidate__evaluations"."value" -> "stub__record_common__quantity": "value [0..1]" { class: association }
+"aggregate__record_manufacturing_selection"."record_manufacturing_selection__candidate__evaluations"."value" -> "stub__common_quantity__quantity": "value [0..1]" { class: association }
 "aggregate__record_manufacturing_selection"."record_manufacturing_selection__candidate__evaluations"."source" -> "stub__record_common__source": "source [0..1]" { class: association }
 "aggregate__record_manufacturing_selection"."record_manufacturing_selection__candidate"."evaluations" -> "aggregate__record_manufacturing_selection"."record_manufacturing_selection__candidate__evaluations": "evaluations [0..*]" { class: composition }
 "aggregate__record_manufacturing_selection"."record_manufacturing_selection__candidate"."changes" -> "aggregate__record_manufacturing_selection"."record_manufacturing_selection__candidate__changes": "changes [0..1]" { class: composition }

@@ -103,7 +103,7 @@ export type Quantity = {
   lower?: number;
   upper?: number;
   /**
-   * The closed unit set; manufacturing_intent.UNITS gives each its dimension and conversion. An unlisted unit is refused, never guessed
+   * The closed unit set. x-units gives each unit its dimension and its factor to the dimension's canonical unit (canonical = value * factor + offset; only deg_C has an offset), and each dimension its canonical unit. An unlisted unit is refused, never guessed
    */
   units:
     | "mm"
@@ -194,7 +194,7 @@ export type Quantity1 = {
   lower?: number;
   upper?: number;
   /**
-   * The closed unit set; manufacturing_intent.UNITS gives each its dimension and conversion. An unlisted unit is refused, never guessed
+   * The closed unit set. x-units gives each unit its dimension and its factor to the dimension's canonical unit (canonical = value * factor + offset; only deg_C has an offset), and each dimension its canonical unit. An unlisted unit is refused, never guessed
    */
   units:
     | "mm"
@@ -248,7 +248,7 @@ export type Quantity2 = {
   lower?: number;
   upper?: number;
   /**
-   * The closed unit set; manufacturing_intent.UNITS gives each its dimension and conversion. An unlisted unit is refused, never guessed
+   * The closed unit set. x-units gives each unit its dimension and its factor to the dimension's canonical unit (canonical = value * factor + offset; only deg_C has an offset), and each dimension its canonical unit. An unlisted unit is refused, never guessed
    */
   units:
     | "mm"

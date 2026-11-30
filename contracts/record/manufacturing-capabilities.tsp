@@ -1456,8 +1456,8 @@ model calibration {
 
     condition?: Common.text;
     feature?: Common.text;
-    size?: Common.quantity;
-    thickness?: Common.quantity;
+    size?: Common.quantity_alias;
+    thickness?: Common.quantity_alias;
     orientation?: Common.text;
     setup?: Common.text;
     tool?: Common.semantic_id;
@@ -1465,12 +1465,12 @@ model calibration {
   };
   result: {
     /** the measured range of the characteristic */
-    limits: Common.quantity;
+    limits: Common.quantity_alias;
 
     distribution?: Common.text;
 
     /** the measurement uncertainty */
-    uncertainty?: Common.quantity;
+    uncertainty?: Common.quantity_alias;
 
     @minValue(1)
     @extension("x-plausible", #{ min: 3 })

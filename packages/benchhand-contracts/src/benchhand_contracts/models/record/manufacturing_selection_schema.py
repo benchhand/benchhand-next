@@ -33,27 +33,6 @@ class Assessment(ContractModel):
     """
 
 
-class Evaluation(ContractModel):
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    requirement: Annotated[str, Field(pattern="^REQ-[0-9]{3}$")]
-    outcome: common_schema.Outcome
-    reason: common_schema.NotAssessedReason | None = None
-    method: Annotated[str, Field(min_length=1)]
-    criterion: common_schema.Criterion | None = None
-    value: (
-        common_schema.Quantity1
-        | common_schema.Quantity2
-        | Annotated[str, StringConstraints(min_length=1)]
-        | None
-    ) = None
-    uncertainty: Annotated[str | None, Field(min_length=1)] = None
-    source: common_schema.Source | None = None
-    note: Annotated[str | None, Field(min_length=1)] = None
-
-
 class Changes(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -123,6 +102,22 @@ class Recommendation(ContractModel):
     """
     what_would_change: Annotated[list[common_schema.Text], Field(min_length=1)]
     proposed_changes: Annotated[list[common_schema.Text] | None, Field(min_length=1)] = None
+
+
+class Evaluation(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    requirement: Annotated[str, Field(pattern="^REQ-[0-9]{3}$")]
+    outcome: common_schema.Outcome
+    reason: common_schema.NotAssessedReason | None = None
+    method: Annotated[str, Field(min_length=1)]
+    criterion: common_schema.Criterion | None = None
+    value: common_schema.Quantity | Annotated[str, StringConstraints(min_length=1)] | None = None
+    uncertainty: Annotated[str | None, Field(min_length=1)] = None
+    source: common_schema.Source | None = None
+    note: Annotated[str | None, Field(min_length=1)] = None
 
 
 class ProposedPart(ContractModel):

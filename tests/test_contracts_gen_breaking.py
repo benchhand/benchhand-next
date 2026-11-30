@@ -236,6 +236,223 @@ def test_a_widening_change_is_accepted(old: dict[str, Any], new: dict[str, Any])
     assert _changes(old, new) == []
 
 
+AMOUNT: dict[str, Any] = {
+    "description": "an amount",
+    "type": "object",
+    "properties": {"value": {"type": "number"}, "units": {"enum": ["mm", "m"]}},
+    "required": ["units"],
+}
+AMOUNT_USERS = [
+    {"properties": {"a": {"$ref": "#/$defs/amount"}}},
+    {"oneOf": [{"$ref": "#/$defs/amount"}, {"type": "string"}]},
+]
+BOX: dict[str, Any] = {
+    "box": {
+        "type": "object",
+        "properties": {
+            "wide": {"type": "number"},
+            "narrow": {"type": "integer"},
+            "a/b~c": {"type": "number"},
+        },
+    }
+}
+"""common/lib's definitions, which nested $refs point into."""
+
+
+def _moved_amount(
+    user: dict[str, Any],
+    target: dict[str, Any],
+    name: str = "amount",
+    old_amount: dict[str, Any] = AMOUNT,
+    fragment: str | None = None,
+) -> list[tuple[str, str]]:
+    """The changes when record/common's amount becomes a bare $ref to ``name`` in common/amount, which
+    defines ``target``, or to ``fragment`` there when given. common/lib defines BOX for both sides."""
+    old = {
+        "record/common.schema.json": {"$defs": {"amount": old_amount}, **user},
+        "common/lib.schema.json": {"$defs": BOX},
+    }
+    alias = {"$ref": f"../common/amount.schema.json#{fragment or f'/$defs/{name}'}"}
+    new = {
+        "record/common.schema.json": {"$defs": {"amount": alias}, **user},
+        "common/amount.schema.json": {"$defs": {"amount": target}},
+        "common/lib.schema.json": {"$defs": BOX},
+    }
+    return [
+        (change.rule, change.pointer) for report in compare_contracts(old, new) for change in report.changes
+    ]
+
+
+@pytest.mark.parametrize("user", AMOUNT_USERS, ids=["property", "oneOf"])
+def test_a_bare_ref_to_an_equal_definition_is_unchanged(user: dict[str, Any]) -> None:
+    assert _moved_amount(user, {**AMOUNT, "description": "moved, and described again"}) == []
+
+
+@pytest.mark.parametrize("user", AMOUNT_USERS, ids=["property", "oneOf"])
+def test_a_bare_ref_to_a_definition_that_differs_in_one_keyword_is_reported(user: dict[str, Any]) -> None:
+    changes = _moved_amount(user, {**AMOUNT, "required": ["units", "value"]})
+    assert ("ref-changed", "/$defs/amount/$ref") in changes
+
+
+@pytest.mark.parametrize("user", AMOUNT_USERS, ids=["property", "oneOf"])
+def test_a_bare_ref_that_names_no_definition_is_reported(user: dict[str, Any]) -> None:
+    assert _moved_amount(user, AMOUNT, name="missing") == [("ref-unresolved", "/$defs/amount/$ref")]
+
+
+@pytest.mark.parametrize(("before", "after"), [(True, 1), (1, True), (1, 1.0), (0, False)])
+def test_a_bare_ref_to_a_target_whose_value_differs_in_json_type_is_reported(before: Any, after: Any) -> None:
+    """Python's == says True == 1 == 1.0; as JSON they are different values."""
+    old_amount = {**AMOUNT, "properties": {**AMOUNT["properties"], "flag": {"const": before}}}
+    target = {**AMOUNT, "properties": {**AMOUNT["properties"], "flag": {"const": after}}}
+    changes = _moved_amount({}, target, old_amount=old_amount)
+    assert ("ref-changed", "/$defs/amount/$ref") in changes
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "rule", "pointer"),
+    [
+        ({"const": True}, {"const": 1}, "const-changed", "/const"),
+        ({"const": 1}, {"const": 1.0}, "const-changed", "/const"),
+        ({"enum": [True, "a"]}, {"enum": [1, "a"]}, "enum-value-removed", "/enum"),
+        ({"not": {"const": False}}, {"not": {"const": 0}}, "unproven-change", "/not"),
+    ],
+)
+def test_an_inline_value_that_differs_in_json_type_is_reported(
+    old: dict[str, Any], new: dict[str, Any], rule: str, pointer: str
+) -> None:
+    assert [(change.rule, change.pointer) for change in compare(old, new)] == [(rule, pointer)]
+
+
+def _moved_inline(target: dict[str, Any], fragment: str = "/$defs/amount") -> list[tuple[str, str]]:
+    """The changes when record/widget's inline property ``a``, AMOUNT, becomes a bare $ref to
+    ``fragment`` in common/amount, which defines ``target``."""
+    old = {"record/widget.schema.json": {"type": "object", "properties": {"a": AMOUNT}}}
+    alias = {"$ref": f"../common/amount.schema.json#{fragment}"}
+    new = {
+        "record/widget.schema.json": {"type": "object", "properties": {"a": alias}},
+        "common/amount.schema.json": {"$defs": {"amount": target}},
+    }
+    return [
+        (change.rule, change.pointer) for report in compare_contracts(old, new) for change in report.changes
+    ]
+
+
+def test_an_inline_schema_replaced_by_a_bare_ref_to_an_equal_definition_is_unchanged() -> None:
+    assert _moved_inline({**AMOUNT, "description": "moved"}) == []
+
+
+def test_an_inline_schema_replaced_by_a_bare_ref_to_a_different_definition_is_reported() -> None:
+    changes = _moved_inline({**AMOUNT, "required": ["units", "value"]})
+    assert ("ref-changed", "/properties/a/$ref") in changes
+
+
+def test_an_inline_schema_replaced_by_a_dangling_bare_ref_is_reported() -> None:
+    assert _moved_inline(AMOUNT, "/$defs/missing") == [("ref-unresolved", "/properties/a/$ref")]
+
+
+def test_a_bare_ref_to_a_narrower_nested_target_is_reported() -> None:
+    """The $refs inside both sides point into one definition, common/lib's box, at different properties:
+    the old amount's value is box's number, the target's is box's integer."""
+    old_amount = {
+        **AMOUNT,
+        "properties": {
+            **AMOUNT["properties"],
+            "value": {"$ref": "../common/lib.schema.json#/$defs/box/properties/wide"},
+        },
+    }
+    target = {
+        **AMOUNT,
+        "properties": {
+            **AMOUNT["properties"],
+            "value": {"$ref": "lib.schema.json#/$defs/box/properties/narrow"},
+        },
+    }
+    changes = _moved_amount({}, target, old_amount=old_amount)
+    assert ("ref-changed", "/$defs/amount/$ref") in changes
+
+
+def test_a_bare_ref_to_an_equal_nested_target_is_unchanged() -> None:
+    """The alias names a property inside a definition, with an RFC 6901 escaped name."""
+    new = {
+        "record/widget.schema.json": {
+            "$defs": {"n": {"$ref": "../common/lib.schema.json#/$defs/box/properties/a~1b~0c"}}
+        },
+        "common/lib.schema.json": {"$defs": BOX},
+    }
+    old = {"record/widget.schema.json": {"$defs": {"n": {"type": "number", "description": "n"}}}}
+    assert [change.rule for report in compare_contracts(old, new) for change in report.changes] == []
+
+
+def test_a_bare_ref_to_a_dangling_nested_target_is_reported() -> None:
+    changes = _moved_amount({}, AMOUNT, fragment="/$defs/amount/properties/missing")
+    assert changes == [("ref-unresolved", "/$defs/amount/$ref")]
+
+
+def _aliased_branch(index: str) -> list[tuple[str, str]]:
+    """The changes when record/widget's ``n``, a number, becomes a bare $ref to branch ``index`` of an
+    eleven-branch anyOf in common/lib, whose every branch is a number."""
+    branches = [{"type": "number"}] * 11
+    old = {"record/widget.schema.json": {"$defs": {"n": {"type": "number"}}}}
+    new = {
+        "record/widget.schema.json": {
+            "$defs": {"n": {"$ref": f"../common/lib.schema.json#/$defs/any/anyOf/{index}"}}
+        },
+        "common/lib.schema.json": {"$defs": {"any": {"anyOf": branches}}},
+    }
+    return [
+        (change.rule, change.pointer) for report in compare_contracts(old, new) for change in report.changes
+    ]
+
+
+@pytest.mark.parametrize("index", ["0", "10"])
+def test_a_bare_ref_to_an_array_index_resolves(index: str) -> None:
+    assert _aliased_branch(index) == []
+
+
+@pytest.mark.parametrize("index", ["00", "01", "-1"])
+def test_a_bare_ref_to_an_index_outside_rfc_6901_is_dangling(index: str) -> None:
+    """An RFC 6901 array index is 0 or digits without a leading zero, as Ajv reads it."""
+    assert _aliased_branch(index) == [("ref-unresolved", "/$defs/n/$ref")]
+
+
+def test_an_equal_alias_under_not_is_reported_as_a_change() -> None:
+    """A limit, pinned so that changing it is deliberate: the equal-definition exemption doesn't reach
+    under ``not``, a strict keyword that must match, so an equivalent alias there is reported."""
+    old = {"record/widget.schema.json": {"not": {"type": "string"}}}
+    new = {
+        "record/widget.schema.json": {"not": {"$ref": "../common/lib.schema.json#/$defs/s"}},
+        "common/lib.schema.json": {"$defs": {"s": {"type": "string"}}},
+    }
+    changes = [
+        (change.rule, change.pointer) for report in compare_contracts(old, new) for change in report.changes
+    ]
+    assert changes == [("unproven-change", "/not")]
+
+
+@pytest.mark.parametrize(
+    ("before", "target", "rule"),
+    [(True, True, "schema-constrained"), ({}, True, "ref-changed")],
+    ids=["boolean-old", "boolean-target"],
+)
+def test_an_equal_alias_with_a_boolean_schema_is_reported_as_a_change(
+    before: Any, target: Any, rule: str
+) -> None:
+    """A limit, pinned so that changing it is deliberate: the exemption compares object schemas only,
+    so ``true`` or ``{}`` replaced by a bare $ref to ``true`` is reported."""
+    old = {"record/widget.schema.json": {"type": "object", "properties": {"a": before}}}
+    new = {
+        "record/widget.schema.json": {
+            "type": "object",
+            "properties": {"a": {"$ref": "../common/lib.schema.json#/$defs/anything"}},
+        },
+        "common/lib.schema.json": {"$defs": {"anything": target}},
+    }
+    changes = [
+        (change.rule, change.pointer) for report in compare_contracts(old, new) for change in report.changes
+    ]
+    assert [change_rule for change_rule, _ in changes] == [rule]
+
+
 def _git(repo: Path, *args: str) -> None:
     subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
 

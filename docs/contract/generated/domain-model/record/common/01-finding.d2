@@ -132,6 +132,11 @@ direction: right
   "date": "date"
   "locator": "text"
 }
+"stub__common_quantity__quantity": {
+  class: stub
+  label: "quantity\n(common/quantity)"
+  link: "../../common/quantity/01-quantity.svg"
+}
 "stub__record_assembly__assembly_operation__edge_distance__criterion": {
   class: stub
   label: "assembly_operation.edge_distance.criterion\n(record/assembly)"
@@ -156,11 +161,6 @@ direction: right
   class: stub
   label: "money_fact"
   link: "./02-fact.svg"
-}
-"stub__record_common__quantity": {
-  class: stub
-  label: "quantity"
-  link: "./03-function-entry.svg"
 }
 "stub__record_common__quantity_fact": {
   class: stub
@@ -203,7 +203,7 @@ direction: right
 "record_common__fact_unknown" -> "stub__record_common__money_fact": { class: inheritance }
 "aggregate__record_common__finding"."record_common__criterion" -> "aggregate__record_common__finding"."record_common__criterion_or_unknown": { class: inheritance }
 "record_common__fact_unknown" -> "aggregate__record_common__finding"."record_common__criterion_or_unknown": { class: inheritance }
-"stub__record_common__quantity" -> "aggregate__record_common__finding"."record_common__finding__measured": { class: inheritance }
+"stub__common_quantity__quantity" -> "aggregate__record_common__finding"."record_common__finding__measured": { class: inheritance }
 "aggregate__record_common__finding"."record_common__finding__measured__2" -> "aggregate__record_common__finding"."record_common__finding__measured": { class: inheritance }
 "record_common__fact_unknown" -> "aggregate__record_common__finding"."record_common__finding__measured": { class: inheritance }
 "record_common__fact_unknown" -> "stub__record_product__use_case__service_class": { class: inheritance }

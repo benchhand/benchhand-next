@@ -125,6 +125,11 @@ direction: right
     "samples": "integer" { constraint: "req" }
   }
 }
+"stub__common_quantity__quantity": {
+  class: stub
+  label: "quantity\n(common/quantity)"
+  link: "../../common/quantity/01-quantity.svg"
+}
 "stub__record_common__fact": {
   class: stub
   label: "fact\n(record/common)"
@@ -134,11 +139,6 @@ direction: right
   class: stub
   label: "fact_open\n(record/common)"
   link: "../common/02-fact.svg"
-}
-"stub__record_common__quantity": {
-  class: stub
-  label: "quantity\n(record/common)"
-  link: "../common/03-function-entry.svg"
 }
 "stub__record_common__quantity_fact": {
   class: stub
@@ -170,9 +170,9 @@ direction: right
 "aggregate__record_manufacturing_capabilities"."record_manufacturing_capabilities__profile"."parameters" -> "aggregate__record_manufacturing_capabilities"."record_manufacturing_capabilities__parameters": "parameters [1]" { class: composition }
 "aggregate__record_manufacturing_capabilities"."record_manufacturing_capabilities__profile__tools"."parameters" -> "aggregate__record_manufacturing_capabilities"."record_manufacturing_capabilities__parameters": "parameters [1]" { class: composition }
 "aggregate__record_manufacturing_capabilities"."record_manufacturing_capabilities__profile"."tools" -> "aggregate__record_manufacturing_capabilities"."record_manufacturing_capabilities__profile__tools": "tools [0..*]" { class: composition }
-"aggregate__record_manufacturing_capabilities"."record_manufacturing_capabilities__calibration__scope" -> "stub__record_common__quantity": "size, thickness [0..1]" { class: association }
+"aggregate__record_manufacturing_capabilities"."record_manufacturing_capabilities__calibration__scope" -> "stub__common_quantity__quantity": "size, thickness [0..1]" { class: association }
 "aggregate__record_manufacturing_capabilities"."record_manufacturing_capabilities__calibration"."scope" -> "aggregate__record_manufacturing_capabilities"."record_manufacturing_capabilities__calibration__scope": "scope [1]" { class: composition }
-"aggregate__record_manufacturing_capabilities"."record_manufacturing_capabilities__calibration__result" -> "stub__record_common__quantity": "limits [1]\nuncertainty [0..1]" { class: association }
+"aggregate__record_manufacturing_capabilities"."record_manufacturing_capabilities__calibration__result" -> "stub__common_quantity__quantity": "limits [1]\nuncertainty [0..1]" { class: association }
 "aggregate__record_manufacturing_capabilities"."record_manufacturing_capabilities__calibration"."result" -> "aggregate__record_manufacturing_capabilities"."record_manufacturing_capabilities__calibration__result": "result [1]" { class: composition }
 "aggregate__record_manufacturing_capabilities"."record_manufacturing_capabilities__calibration"."source" -> "stub__record_common__source": "source [1]" { class: association }
 "aggregate__record_manufacturing_capabilities"."record_manufacturing_capabilities__profile"."calibrations" -> "aggregate__record_manufacturing_capabilities"."record_manufacturing_capabilities__calibration": "calibrations [0..*]" { class: composition }
