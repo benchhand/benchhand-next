@@ -65,7 +65,8 @@ def test_an_empty_main_line_is_refused() -> None:
 
 
 @pytest.mark.parametrize(
-    "branch", ["main", "feature/x", "release/1.2/rc.1", "a./b", "@", "a{b", "wip@home", "résumé"]
+    "branch",
+    ["main", "feature/x", "release/1.2/rc.1", "a./b", "@", "a{b", "wip@home", "résumé", "HEAD/x", "a.locked"],
 )
 def test_a_git_branch_name_is_a_main_line(branch: str) -> None:
     assert violations(PRODUCT_ID, _with_storage(main_line=branch)) == []
@@ -87,6 +88,8 @@ def test_a_git_branch_name_is_a_main_line(branch: str) -> None:
         "a@{b",
         "tab\there",
         "del\x7f",
+        "HEAD",
+        "a.lock/b",
         *(f"a{character}b" for character in "~^:?*[\\"),
     ],
 )
