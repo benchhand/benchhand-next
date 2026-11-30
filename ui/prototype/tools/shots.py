@@ -5,7 +5,7 @@
 
 Each shot also fails the run when the page text shows raw JSON (`{"`) or `[object Object]`, when the page is
 wider than the viewport, or when any table wrapper, the reading pane or the viewer scrolls sideways. At 375 and
-320 every stage route is checked for width; at 375 also with Sources open.
+320 every stage and phase route is checked for width; at 375 also with Sources open.
 
 uv run --with playwright==1.65.2 python ui/prototype/tools/shots.py [base-url]
 """
@@ -33,7 +33,13 @@ STAGES = [
     "design_freeze",
     "release",
 ]
-PHASES = [("phase-develop", "#/phase/develop"), ("phase-brief", "#/phase/brief")]
+PHASES = [
+    ("phase-develop", "#/phase/develop"),
+    ("phase-brief", "#/phase/brief"),
+    ("phase-choose", "#/phase/choose"),
+    ("phase-issue", "#/phase/issue"),
+    ("phase-make", "&make=on#/phase/make"),
+]
 WIDE = [
     *PHASES,
     ("bom", "#/bom"),
@@ -88,11 +94,15 @@ def check_width(page: Page, name: str) -> None:
 
 
 def reflow(page: Page, base: str, width: int) -> None:
-    """Every stage route at a narrow width, and at 375 the Ground stage with a Sources popover open."""
+    """Every stage and phase route at a narrow width, and at 375 the Ground stage with a Sources popover open."""
     for s in STAGES:
         page.goto(f"{base}/?w={width}#/stage/{s}")
         page.wait_for_timeout(700)
         check_text(page, f"stage-{s}@{width}")
+    for name, route in PHASES:
+        page.goto(f"{base}/?w={width}{route}")
+        page.wait_for_timeout(700)
+        check_text(page, f"{name}@{width}")
     if width == 375:
         page.goto(f"{base}/?sources#/stage/ground")
         page.wait_for_timeout(900)
@@ -118,15 +128,15 @@ def drawer(page: Page, base: str, name: str, route: str, ref: str) -> None:
     page.screenshot(path=str(OUT / f"{name}-{width}.png"))
 
 
-def dark(page: Page, base: str, width: int) -> None:
-    page.goto(f"{base}/?dark#/stage/detail")
+def dark(page: Page, base: str, width: int, name: str = "stage-detail", route: str = "#/stage/detail") -> None:
+    page.goto(f"{base}/?dark{route}")
     page.reload()
     page.wait_for_timeout(1500)
     if page.get_attribute("#theme", "aria-checked") != "true":
         page.click("#theme")
     page.wait_for_timeout(1500)
-    check_text(page, "dark")
-    page.screenshot(path=str(OUT / f"dark-stage-detail-{width}.png"))
+    check_text(page, f"dark-{name}")
+    page.screenshot(path=str(OUT / f"dark-{name}-{width}.png"))
 
 
 def side_by_side(page: Page, base: str) -> None:
@@ -156,6 +166,8 @@ def main(base: str) -> None:
                 shot(page, base, name, route, width)
             if width in (1440, 375):
                 dark(page, base, width)
+                dark(page, base, width, "phase-develop", "#/phase/develop")
+                dark(page, base, width, "phase-issue", "#/phase/issue")
             if width in (1024, 768, 375):
                 drawer(page, base, "drawer-if-027", "#/stage/detail", "IF-027")
                 drawer(

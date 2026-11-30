@@ -8,13 +8,21 @@
 
 const cache = new Map();
 
+/** Mock toggle: `?make=on` in the page URL turns on the optional Make and test phase, as a project would in
+ * its flow profile. */
+const MAKE_ON = new URLSearchParams(location.search).get("make") === "on";
+const withToggles = (path, body) => {
+  if (path === "flow" && MAKE_ON) for (const p of body.phases ?? []) if (p.id === "make") p.enabled = true;
+  return body;
+};
+
 /** GET /api/<path>. Endpoints with a query (diff, history) map to a file named after the query. */
 export async function get(path) {
   if (!cache.has(path)) {
     cache.set(path, fetch(`api/${path}.json`).then((res) => {
       if (!res.ok) throw new Error(`GET /api/${path} returned ${res.status}`);
       return res.json();
-    }));
+    }).then((body) => withToggles(path, body)));
   }
   try {
     return await cache.get(path);

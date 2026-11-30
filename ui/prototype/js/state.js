@@ -14,9 +14,6 @@ export const state = {
   theme: "light",
 };
 
-/** How the stage rail groups the 13 stages: "phases" shows the four working phases of GET /api/flow `phases`
- * (proposed) as headings with the stages under them; "stages" shows the flat list of 13. */
-export const RAIL_GROUPING = "phases";
 
 export function set(patch) {
   Object.assign(state, patch);

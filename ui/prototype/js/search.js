@@ -2,18 +2,20 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-// Global search, opened with Ctrl-K or Cmd-K: parts, interfaces, joints, decisions, requirements, checks and
-// the selected version's files. A result opens the same drawer as any reference ID.
+// Global search, opened with Ctrl-K or Cmd-K: stages, parts, interfaces, joints, decisions, requirements, checks
+// and the selected version's files. A stage opens its page; any other result opens the same drawer as a reference ID.
 
 import { get } from "./api.js";
 import { state } from "./state.js";
 import { h, openRef } from "./ui.js";
 
 async function index() {
-  const [parts, ifs, asm, dec, req, versions, files] = await Promise.all([get("parts/index"), get("interfaces"), get("assembly"), get("decisions"),
+  const [flow, parts, ifs, asm, dec, req, versions, files] = await Promise.all([get("flow"), get("parts/index"), get("interfaces"), get("assembly"), get("decisions"),
     get("requirements"), get("versions"), get(`files/${state.version}`)]);
   const v = versions.versions.find((x) => x.label === state.version);
+  const phaseOf = (sid) => flow.phases?.find((p) => p.stages.includes(sid))?.title ?? "";
   return [
+    ...flow.stages.map((s) => ({ id: s.id, kind: "Stage", label: s.title, text: phaseOf(s.id), href: `#/stage/${s.id}` })),
     ...parts.parts.map((p) => ({ id: p.PN, kind: "Part", text: p.title })),
     ...ifs.interfaces.map((i) => ({ id: i.id, kind: "Interface", text: `${i.type} · ${i.from} to ${i.to}` })),
     ...asm.joints.map((j) => ({ id: j.id, kind: "Joint", text: `${j.type} · ${j.parent} to ${j.child}` })),
@@ -26,6 +28,9 @@ async function index() {
   ];
 }
 
+/** Open a result: a stage's page, else the drawer for the reference. */
+const go = (it) => (it.href ? location.assign(it.href) : openRef(it.id));
+
 export function openSearch() {
   if (document.getElementById("search")) return;
   const back = document.activeElement;
@@ -33,10 +38,10 @@ export function openSearch() {
   const results = h("ul", { id: "search-results", role: "listbox", "aria-label": "Results" });
   const status = h("p.muted", { role: "status" });
   const dlg = h("dialog.search", { id: "search", "aria-label": "Search" },
-    h("label.label", { for: "search-q" }, "Search parts, interfaces, decisions, requirements, checks and files"), input, status, results);
+    h("label.label", { for: "search-q" }, "Search stages, parts, interfaces, decisions, requirements, checks and files"), input, status, results);
   let items = [];
   let active = 0;
-  const pickItem = (it) => { dlg.close(); openRef(it.id); };
+  const pickItem = (it) => { dlg.close(); go(it); };
   const draw = () => {
     const q = input.value.trim().toLowerCase();
     const hits = q ? items.filter((it) => `${it.id} ${it.label ?? ""} ${it.text}`.toLowerCase().includes(q)).slice(0, 30) : items.slice(0, 0);

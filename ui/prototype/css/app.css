@@ -282,15 +282,15 @@ html, body { height: 100%; overflow: hidden; }
 .live { display: inline-flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-sm); color: var(--muted); white-space: nowrap; }
 .theme[aria-checked="true"] { border-color: var(--accent); color: var(--accent); }
 
-/* The stage rail: phases as headings, stages under them, each with one status line. */
+/* The phase rail: the five phases, each with what it committed. Stages are not listed here; History and search
+ * reach them. */
 .rail { grid-area: rail; overflow-y: auto; border-right: var(--rule); padding: var(--sp-3) var(--sp-2); background: var(--bg); }
 .rail ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 1px; }
-.rail .phases { gap: var(--sp-4); }
-.phase-name { font-size: var(--fs-xs); line-height: 1.33; font-weight: 600; color: var(--muted); padding: 0 var(--sp-2) var(--sp-1); }
-.rail a.stage { display: grid; gap: 0; padding: var(--sp-1) var(--sp-2); min-height: 2.75rem; align-content: center; color: var(--text); text-decoration: none; border-radius: var(--radius); }
-.rail a.stage:hover { background: var(--surface); }
-.rail a.stage[aria-current="page"] { box-shadow: inset 3px 0 0 var(--accent); background: var(--surface); }
-.rail a.stage[aria-current="page"] .name { color: var(--accent); font-weight: 600; }
+.rail .phases { gap: var(--sp-3); }
+.rail a.phase-link { display: grid; gap: 0; padding: var(--sp-1) var(--sp-2); min-height: 2.75rem; align-content: center; color: var(--text); font-weight: 600; text-decoration: none; border-radius: var(--radius); }
+.rail a.phase-link:hover { background: var(--surface); }
+.rail a.phase-link[aria-current="page"] { box-shadow: inset 3px 0 0 var(--accent); background: var(--surface); color: var(--accent); }
+.phase-now { font-size: var(--fs-xs); font-weight: 400; color: var(--muted); }
 .rail .status { font-size: var(--fs-xs); line-height: 1.33; }
 
 /* The reading pane: the one region that scrolls through records. The detail view takes its place. */
@@ -332,7 +332,7 @@ details.sub > summary { font-weight: 600; }
 .status.met { color: var(--bh-ok); }
 .status.failing, .status.blocked { color: var(--bh-color-pencil); }
 .status.waiting, .status.not_reached, .status.not_run, .status.conditional { color: var(--muted); }
-.status.reopened { color: var(--bh-warn); }
+.status.reopened, .status.accepted, .status.stale { color: var(--bh-warn); }
 
 /* The gate. */
 .gate { display: grid; gap: var(--sp-3); padding: var(--sp-4) 0; border-top: var(--rule-strong); border-bottom: var(--rule); }
@@ -388,6 +388,10 @@ ul.groups li { display: grid; gap: var(--sp-1); }
   background-size: 16px 16px; }
 .view .tag { position: absolute; z-index: 1; top: var(--sp-2); left: var(--sp-2); background: var(--bg); padding: 0 var(--sp-2); border: var(--rule); }
 .legend { display: flex; gap: var(--sp-3); flex-wrap: wrap; padding: var(--sp-2) var(--sp-3); }
+.dock-findings { padding: var(--sp-2) var(--sp-3); margin: 0; font-size: var(--fs-sm); }
+.dock-findings ul { list-style: none; margin: var(--sp-2) 0 0; padding: 0; display: grid; gap: var(--sp-1); }
+.dock-findings li { display: flex; flex-wrap: wrap; gap: 0 var(--sp-2); align-items: baseline; overflow-wrap: anywhere; }
+.dock-findings li[aria-current="true"] { box-shadow: inset 3px 0 0 var(--accent); padding-left: var(--sp-2); }
 details.camera { position: relative; }
 details.camera > summary { display: inline-flex; align-items: center; min-height: var(--hit); padding: 0 var(--sp-2); }
 .camera-pad { position: absolute; bottom: 100%; right: 0; z-index: 4; display: grid; gap: var(--sp-1); padding: var(--sp-2); background: var(--bg); border: var(--rule-strong); border-radius: var(--radius); width: max-content; }
@@ -433,7 +437,7 @@ details.camera > summary { display: inline-flex; align-items: center; min-height
   h1 { font-size: var(--fs-lg); line-height: 1.3; }
 }
 
-/* Phase headings, what each phase committed, and the version chips. */
+/* What each phase committed, and the version chips. */
 .phase-link { color: inherit; text-decoration: none; }
 .phase-link:hover, .phase-link[aria-current="page"] { color: var(--accent); text-decoration: underline; }
 ul.commits { list-style: none; margin: 0 0 var(--sp-1); padding: 0 var(--sp-2); display: grid; gap: 0; }
@@ -447,8 +451,33 @@ a.chip-link[data-mark="from"] { border-style: dashed; border-color: var(--accent
 .chip-label { font-family: var(--font-mono); font-weight: 600; }
 .chip-tags { font-size: var(--fs-xs); color: var(--muted); }
 .blocker { margin: 0; font-size: var(--fs-md); font-weight: 600; }
-ul.stage-links { margin: 0; padding-left: var(--sp-4); display: grid; gap: var(--sp-1); }
+
+/* Phase views: the blocker panel, obligations, risks, decision lines and the packet. Each item is a labelled
+ * row that wraps; nothing in them scrolls sideways. */
+.blocker-panel { padding: var(--sp-3) var(--sp-4); border: var(--rule-strong); border-left: 3px solid var(--bh-color-pencil); border-radius: var(--radius); background: var(--surface); }
+.blocker-panel > p { margin: 0; }
+ul.blockers, ol.obligations, ol.risks, ul.decision-lines { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-3); }
+ul.decision-lines { gap: var(--sp-1); }
+li.blocker-item { display: grid; grid-template-columns: minmax(0, 9rem) minmax(0, 1fr); gap: var(--sp-1) var(--sp-3); align-items: baseline; }
+li.blocker-item > :not(.status) { grid-column: 2; }
+li.blocker-item > .status { grid-row: 1 / span 3; }
+.blocker-what { font-weight: 600; overflow-wrap: anywhere; }
+ul.blocker-findings { margin: 0; padding-left: var(--sp-4); display: grid; gap: var(--sp-1); overflow-wrap: anywhere; }
+li.obligation, li.risk { display: grid; gap: var(--sp-1); padding-bottom: var(--sp-3); border-bottom: var(--rule); }
+li.obligation p, li.risk p { margin: 0; }
+.obligation-head { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); align-items: baseline; }
+.obligation-head h3 { font-size: var(--fs-md); }
+.severity { font-size: var(--fs-xs); color: var(--muted); }
+ul.decision-lines > li { display: flex; flex-wrap: wrap; gap: 0 var(--sp-2); align-items: baseline; padding: var(--sp-1) 0; border-bottom: var(--rule); }
+ul.decision-lines > li.accepted { display: grid; gap: var(--sp-1); }
+.choice { padding-bottom: var(--sp-3); border-bottom: var(--rule-strong); }
+.choice p { margin: 0; }
+@container pane (max-width: 36rem) {
+  li.blocker-item { grid-template-columns: minmax(0, 1fr); }
+  li.blocker-item > :not(.status), li.blocker-item > .status { grid-column: 1; grid-row: auto; }
+}
 td .status, .commit .mono, .status-strip .status { white-space: nowrap; }
+.commit .status { white-space: normal; }
 .status-strip .status { white-space: normal; }
 .rail .phase.off { font-size: var(--fs-xs); color: var(--muted); padding: 0 var(--sp-2); }
 @media (max-width: 29.99rem) { .topbar .project { display: none; } }

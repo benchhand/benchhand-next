@@ -35,7 +35,14 @@ export async function historyPage(main, params) {
     h("button.btn", { type: "button", onClick: () => go({ from: to, to: from }) }, "Swap"),
     obj ? h("span.btn-row", {}, h("span.label", {}, "Only"), ref(obj), h("button.btn", { type: "button", onClick: () => go({ obj: "" }) }, "Show all")) : null);
   fill(main, h("header.page-head", {}, h("p.meta", {}, "History"), h("h1", {}, `Compare ${from} and ${to}`)), timeline(list, flow, from, to), picker,
-    obj ? await objectHistory(obj, from, to, list) : await pairBody(from, to, list, flow));
+    obj ? await objectHistory(obj, from, to, list) : await pairBody(from, to, list, flow), stageList(flow));
+}
+
+/** The engine's stages, each linked to its page, under the phase that groups it. The rail shows phases only. */
+function stageList(flow) {
+  const phaseOf = (sid) => flow.phases?.find((p) => p.stages.includes(sid))?.title ?? "";
+  return h("details.sub", {}, h("summary", {}, `Stages (${flow.stages.length})`),
+    table(["Stage", "Phase"], flow.stages.map((s) => [h("a", { href: `#/stage/${s.id}` }, s.title, s.id === flow.stage ? " · current" : ""), phaseOf(s.id)])));
 }
 
 /** The last ten versions as chips: a chip makes that version To, and the chip before it From. */
@@ -70,7 +77,7 @@ async function pairBody(from, to, list, flow) {
       h("summary", {}, h("code", {}, r.file), ` · ${r.count} field${r.count === 1 ? "" : "s"}`),
       table(["Field", "Before", "After"], r.changes.map((c) => diffRow(c.path, c.from, c.to))))))) : null,
     section("Gate changes", between.length ? table(["Review", "Step", "Decision"], between.map((x) =>
-      [stageTitle(flow, flow.gates.find((g) => g.id === x.gate).stage), `${STEP[x.state] ?? x.state} · ${x.version}`, ref(x.decision)])) : h("p", {}, "No gate changes.")),
+      [h("a", { href: `#/stage/${flow.gates.find((g) => g.id === x.gate).stage}` }, stageTitle(flow, flow.gates.find((g) => g.id === x.gate).stage)), `${STEP[x.state] ?? x.state} · ${x.version}`, ref(x.decision)])) : h("p", {}, "No gate changes.")),
     section("Checks", table(["Check", from, to], [...new Set([...fv.checks, ...tv.checks].map((c) => c.family))].map((f) =>
       [f, check(fv, f), check(tv, f)]))),
     section("Drawing and render", media(from, to)));

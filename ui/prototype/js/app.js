@@ -7,7 +7,7 @@
 // the agent conversation: structured access to the record and live views. A decision shows only once the record holds it.
 
 import { get, refresh, onConnection, onEvent, simulate } from "./api.js";
-import { state, set, subscribe, RAIL_GROUPING } from "./state.js";
+import { state, set, subscribe } from "./state.js";
 import { stagePage } from "./pages/stage.js";
 import { historyPage } from "./pages/history.js";
 import { filesPage } from "./pages/files.js";
@@ -16,7 +16,7 @@ import { phasePage, hasView, agentNow } from "./pages/phase.js";
 import { initDock, syncDock } from "./dock.js";
 import { initDrawer, closeDetail } from "./drawer.js";
 import { initSearch, openSearch } from "./search.js";
-import { railStatus, stageTitle } from "./gates.js";
+import { stageTitle } from "./gates.js";
 import { h, fill, errorState, loading, status, toast, announce, loadNames } from "./ui.js";
 
 const main = document.getElementById("main");
@@ -59,47 +59,43 @@ function showRail(open, { focus = false } = {}) {
 }
 
 async function rail() {
-  const [flow, versions] = await Promise.all([get("flow"), get("versions")]);
-  const version = versions.versions.find((v) => v.label === state.version);
+  const [flow, phases] = await Promise.all([get("flow"), get("mock/phases")]);
   const [path] = routePath(flow);
   const [name, id] = path.split("/");
   const here = name === "stage" ? id || flow.stage : null;
-  const row = (s) => {
-    const st = railStatus(s, flow, version);
-    return h("li", {}, h("a.stage", { href: `#/stage/${s.id}`, "aria-current": s.id === here ? "page" : null },
-      h("span.name", {}, s.title, s.id === flow.stage ? h("span.visually-hidden", {}, ", current stage") : null),
-      status(st.status, st.text)));
-  };
-  const grouped = RAIL_GROUPING === "phases" && flow.phases?.length;
-  const phaseHead = (p) => {
-    const title = hasView(p) ? h("a.phase-link", { href: `#/phase/${p.id}`, "aria-current": name === "phase" && id === p.id ? "page" : null }, p.title) : p.title;
-    return [h("h2.phase-name", { id: `phase-${p.id}` }, title), commitments(flow, p)];
-  };
+  const current = currentPhase(flow);
   const off = (p) => p.optional && !p.enabled;
-  const list = grouped
-    ? h("ol.phases", {}, flow.phases.map((p) => (off(p) ? h("li.phase.off", {}, `${p.title} · off for this project`) : h("li.phase", {}, phaseHead(p),
-      h("ol.stages", { "aria-labelledby": `phase-${p.id}` }, p.stages.map((sid) => row(flow.stages.find((s) => s.id === sid))))))))
-    : h("ol.stages", {}, flow.stages.map(row));
+  const phaseRow = (p) => h("li.phase", {},
+    h("a.phase-link", { href: `#/phase/${p.id}`, "aria-current": (name === "phase" && id === p.id) || (here && p.stages.includes(here)) ? "page" : null },
+      h("span.name", {}, p.title),
+      p === current ? h("span.phase-now", {}, "Current phase") : null),
+    commitments(flow, p, phases.stale));
   const nav = document.getElementById("rail");
-  nav.replaceChildren(list);
+  nav.replaceChildren(h("h2.visually-hidden", {}, "Phases"),
+    h("ol.phases", {}, flow.phases.map((p) => (off(p) ? h("li.phase.off", {}, `${p.title} · off for this project`) : phaseRow(p)))));
   nav.classList.toggle("open", railOpen);
-  places(name, flow, here);
+  places(name);
 }
 
-/** What was committed in a phase: each approved gate step in its stages, with version and decision. */
-function commitments(flow, phase) {
+/** What was committed in a phase: each approved gate step in its stages, with version and decision. An approval
+ * whose results have changed since (GET /api/phases `stale`, proposed) shows as stale, not as approved. */
+function commitments(flow, phase, stale = []) {
   const steps = flow.gates.filter((g) => phase.stages.includes(g.stage))
-    .flatMap((g) => g.history.filter((x) => x.state === "approved").map((x) => ({ stage: stageTitle(flow, g.stage), ...x })));
+    .flatMap((g) => g.history.filter((x) => x.state === "approved").map((x) => ({ gate: g.id, stage: stageTitle(flow, g.stage), ...x })));
   if (!steps.length) return h("p.commit.none", {}, "Nothing committed");
-  return h("ul.commits", {}, steps.map((x) => h("li.commit", {}, `${x.stage} approved${x.version ? ` · ${x.version}` : ""} · `, h("span.mono", {}, x.decision))));
+  return h("ul.commits", {}, steps.map((x) => {
+    const old = stale.find((s) => s.gate === x.gate && s.decision === x.decision);
+    if (old) return h("li.commit", {}, `${x.stage} `, status("stale", `approved on ${old.approved_on} · ${old.changed.length} results changed since`), " · ", h("span.mono", {}, x.decision));
+    return h("li.commit", {}, `${x.stage} approved${x.version ? ` · ${x.version}` : ""} · `, h("span.mono", {}, x.decision));
+  }));
 }
 
-/** The views in the top bar. Under 1280 the first one opens the stage rail. */
-function places(name, flow, here) {
+/** The views in the top bar. Under 1280 the first one opens the phase rail. */
+function places(name) {
   const link = (href, text, on) => h("a.place", { href, "aria-current": on ? "page" : null }, text);
   fill(document.getElementById("places"),
     h("button.btn.stages-toggle", { type: "button", id: "stages-toggle", "aria-expanded": String(railOpen), "aria-controls": "rail",
-      onClick: () => showRail(!railOpen, { focus: true }) }, here ? stageTitle(flow, here) : "Stages"),
+      onClick: () => showRail(!railOpen, { focus: true }) }, "Phases"),
     link("#/bom", "Parts list", name === "bom"), link("#/files", "Files", name === "files"), link("#/history", "History", name === "history"));
 }
 
