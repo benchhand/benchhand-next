@@ -15,6 +15,8 @@ The stable API:
 - ``Finding`` is the model of the packaged schema ``schemas/common/finding.schema.json``. Building one checks
   the schema's rules the generated model can't express, and raises pydantic's ``ValidationError`` on a break.
 - ``Envelope`` is the model of the packaged schema ``schemas/envelope/envelope.schema.json``, checked the same way.
+- ``ProvenanceStamp`` is the model of the packaged schema ``schemas/tool/provenance.schema.json``, checked the
+  same way.
 
 The schemas ship as package data in ``benchhand_contracts/schemas`` and the conformance fixtures in
 ``benchhand_contracts/examples``, so an installed wheel needs no repository checkout.
@@ -22,6 +24,15 @@ The schemas ship as package data in ``benchhand_contracts/schemas`` and the conf
 
 from .envelope import Envelope
 from .finding import Finding
+from .provenance import ProvenanceStamp
 from .validation import ContractViolation, UnknownSchemaError, validate, violations
 
-__all__ = ["ContractViolation", "Envelope", "Finding", "UnknownSchemaError", "validate", "violations"]
+__all__ = [
+    "ContractViolation",
+    "Envelope",
+    "Finding",
+    "ProvenanceStamp",
+    "UnknownSchemaError",
+    "validate",
+    "violations",
+]

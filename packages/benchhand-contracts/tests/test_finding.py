@@ -45,12 +45,22 @@ def test_a_keyword_built_finding_that_breaks_a_rule_is_refused() -> None:
         Finding(code="chain.dispatch.unknown_tool", severity=Severity.error, message="no such tool")
 
 
-def test_a_finding_that_matches_the_schema_builds_and_a_none_field_is_absent() -> None:
-    finding = Finding.model_validate(
-        BASE | {"path": "hw/product.yaml", "line": 2, "column": 1, "argument": None}
-    )
-    assert finding.model_dump(mode="json", exclude_none=True) == BASE | {
+def test_a_finding_that_matches_the_schema_builds() -> None:
+    finding = Finding.model_validate(BASE | {"path": "hw/product.yaml", "line": 2, "column": 1})
+    assert finding.model_dump(mode="json", exclude_unset=True) == BASE | {
         "path": "hw/product.yaml",
         "line": 2,
         "column": 1,
     }
+
+
+def test_a_field_given_as_none_is_refused_and_one_left_out_is_not() -> None:
+    # The contract has no null: a field given as None is not a field left out.
+    BenchhandFinding.model_validate(BASE | {"path": "hw/product.yaml", "argument": None})
+    with pytest.raises(ValidationError, match="finding.schema.json"):
+        Finding.model_validate(BASE | {"path": "hw/product.yaml", "argument": None})
+    with pytest.raises(ValidationError, match="finding.schema.json"):
+        Finding(
+            code="record.schema", severity=Severity.error, message="bad value", path="hw/x.yaml", line=None
+        )
+    Finding(code="record.schema", severity=Severity.error, message="bad value", path="hw/x.yaml")

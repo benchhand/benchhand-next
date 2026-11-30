@@ -4,6 +4,13 @@ direction: right
 "aggregate__tool_registry": {
   class: aggregate
   label: "registry"
+  "tool_registry__ContractReference": {
+    class: owned
+    label: "ContractReference  «type»"
+    shape: sql_table
+    "id": "string" { constraint: "req" }
+    "version": "string" { constraint: "req" }
+  }
   "tool_registry": {
     class: document
     label: "registry  «document»"
@@ -19,13 +26,6 @@ direction: right
     "payload": "ContractReference" { constraint: "req" }
     "input_schema": "ToolSchemaPath" { constraint: "req" }
     "output_schema": "ToolSchemaPath" { constraint: "req" }
-  }
-  "tool_registry__ContractReference": {
-    class: owned
-    label: "ContractReference  «type»"
-    shape: sql_table
-    "id": "string" { constraint: "req" }
-    "version": "string" { constraint: "req" }
   }
 }
 "stub__tool_descriptor": {

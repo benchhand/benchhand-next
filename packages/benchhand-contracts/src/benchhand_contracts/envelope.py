@@ -29,11 +29,10 @@ class Envelope(BenchhandMcpToolResultEnvelopeProvisional):
 
     @model_validator(mode="after")
     def _matches_the_published_schema(self) -> Self:
-        # A field set to None is absent, as the envelope and its findings have no null. The job handle has
-        # required nulls, such as resultPath, so it keeps every field it was given.
-        instance = self.model_dump(mode="json", by_alias=True, exclude_none=True)
-        if self.job is not None:
-            instance["job"] = self.job.model_dump(mode="json", by_alias=True, exclude_unset=True)
+        # Only the fields the caller gave, at every level: a field given as None stays, so the envelope and its
+        # findings, which have no null, refuse it, and the job handle keeps its required nulls, such as
+        # resultPath.
+        instance = self.model_dump(mode="json", by_alias=True, exclude_unset=True)
         found = violations(ENVELOPE_SCHEMA_ID, instance)
         if found:
             raise ValueError("; ".join(str(violation) for violation in found))

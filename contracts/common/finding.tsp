@@ -13,7 +13,7 @@ namespace Common.Finding;
 /** One problem a service reports, such as a record validation finding. code is stable and names the rule; message is for people and may change. error blocks; warning and info never do. A finding names at most one of a project file (path) and a tool argument (argument), and one that names neither names its subject */
 @summary("benchhand finding")
 @id("https://benchhand.github.io/benchhand/contracts/common/finding.schema.json")
-@extension("x-version", "1.1.0")
+@extension("x-version", "1.1.1")
 @extension(
   "if",
   #{
@@ -80,10 +80,10 @@ model Finding {
   after_cut?: true;
 }
 
-/** A file path relative to the project root, with / separators and no .. segment */
+/** A file path relative to the project root, with / separators, no .. segment and no drive letter */
 @minLength(1)
 @pattern("^[^/\\\\][^\\\\]*$")
-@extension("not", #{ pattern: "(^|/)\\.\\.(/|$)" })
+@extension("not", #{ pattern: "(^|/)\\.\\.(/|$)|^[A-Za-z]:" })
 scalar ProjectPath extends string;
 
 /** The tool argument a finding is about */

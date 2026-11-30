@@ -1,0 +1,136 @@
+// SPDX-FileCopyrightText: 2026 Sjors Robroek
+//
+// SPDX-License-Identifier: MPL-2.0
+
+// A result's provenance stamp (spec 011, FR-048 to FR-052). The provenance step builds it from its own
+// allowlist (FR-066), and spec 008 places it in the envelope as the optional provenance part. Determinism is the
+// stamp's rule (FR-050): the same arguments, input bytes and provider code give an equal stamp, so it holds no
+// time and no call id, which go in the audit entry.
+
+import "@typespec/json-schema";
+import "../common/finding.tsp";
+import "../provider/protocol.tsp";
+import "./descriptor.tsp";
+import "./registry.tsp";
+
+using TypeSpec.JsonSchema;
+
+@jsonSchema
+@baseUri("https://benchhand.github.io/benchhand/contracts/tool/provenance/")
+namespace Tool.Provenance;
+
+/** Provisional: what a result was made from. A known tool is named by tool, with its input and payload contracts; an unknown tool name only by tool_sha256, the sha256 of the UTF-8 name the caller sent, with no contracts. A stamp holds no time and no call id, so two calls with the same arguments, input bytes and provider code give equal stamps, and a cache hit's stamp differs from its miss's only in cached */
+@summary("benchhand provenance stamp, provisional")
+@id("https://benchhand.github.io/benchhand/contracts/tool/provenance.schema.json")
+@extension("x-version", "0.1.0")
+@extension("x-status", "provisional")
+@extension(
+  "oneOf",
+  #[#{ required: #["tool"] }, #{ required: #["tool_sha256"] }]
+)
+@extension("dependentRequired", #{ tool: #["contracts"], contracts: #["tool"] })
+model ProvenanceStamp {
+  tool?: Tool.Descriptor.ToolName;
+
+  /** The sha256 of the UTF-8 bytes of an unknown tool name, in place of the name */
+  tool_sha256?: Provider.Protocol.Sha256;
+
+  /** The running benchhand version */
+  @minLength(1)
+  benchhand_version: string;
+
+  contracts?: ProvenanceContracts;
+
+  /** The sha256 of the validated arguments in RFC 8785 canonical JSON, less the descriptor's idempotency key field; absent when validation refused the call */
+  arguments_sha256?: Provider.Protocol.Sha256;
+
+  /** Each input file the tool reported it read, sorted by root and path */
+  inputs: ProvenanceInput[];
+
+  /** Each provider the call used, policy providers included, sorted by name */
+  providers: ProvenanceProvider[];
+
+  /** The result came from the cache */
+  cached: boolean;
+}
+
+/** The tool's input and payload contracts, as in the tool registry */
+model ProvenanceContracts {
+  input: Tool.Registry.ContractReference;
+  payload: Tool.Registry.ContractReference;
+}
+
+/** One input file the tool read, and the sha256 of its bytes. Without root, path is relative to the project root; with root, it is relative to that root */
+model ProvenanceInput {
+  /** The named root of a file outside the project: the user's configuration folder, benchhand's package, or a provider's package */
+  root?: "user-config" | "package" | "provider";
+
+  path: Common.Finding.ProjectPath;
+  sha256: Provider.Protocol.Sha256;
+}
+
+/** One provider the call used, with the fields the provider host reports */
+model ProvenanceProvider {
+  @minLength(1)
+  name: string;
+
+  @minLength(1)
+  version: string;
+
+  /** The sha256 of the provider's code, when the provider reports one */
+  code_sha256?: Provider.Protocol.Sha256;
+}
+
+// The contract ids are hypothetical, as in tool/registry's example: spec 24 owns version.seal's contracts.
+
+@@example(
+  ProvenanceStamp,
+  #{
+    tool: "version.seal",
+    benchhand_version: "0.3.0",
+    contracts: #{
+      input: #{
+        id: "https://benchhand.github.io/benchhand/contracts/versioning/seal.schema.json#/$defs/VersionSealInput",
+        version: "0.1.0",
+      },
+      payload: #{
+        id: "https://benchhand.github.io/benchhand/contracts/versioning/seal.schema.json#/$defs/VersionSealPayload",
+        version: "0.1.0",
+      },
+    },
+    arguments_sha256: "3f2a9c1e7b5d40868a1f6e2c9d3b7a5014e8c6f2a9d3b1e7c5f08a2d4b6e9c13",
+    inputs: #[
+      #{
+        path: "hw/parts/LMP-0001/part.yaml",
+        sha256: "9b1e4c7a2d5f8036b9e2a4c7d1f5b8e3a6c9d2f4b7e1a5c8d3f6b9e2a4c7d1f5",
+      },
+      #{
+        path: "hw/product.yaml",
+        sha256: "c4e7a1d3f6b9e2a5c8d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6",
+      },
+      #{
+        root: "user-config",
+        path: "benchhand.toml",
+        sha256: "e2a5c8d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6c9d2f5b8e1a4",
+      }
+    ],
+    providers: #[
+      #{
+        name: "kicad-drc",
+        version: "1.4.2",
+        code_sha256: "a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8",
+      }
+    ],
+    cached: false,
+  }
+);
+@@example(
+  ProvenanceStamp,
+  #{
+    tool_sha256: "5d8f1b4e7a2c9036d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6c9",
+    benchhand_version: "0.3.0",
+    inputs: #[],
+    providers: #[],
+    cached: false,
+  }
+);
