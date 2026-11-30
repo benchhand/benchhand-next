@@ -116,3 +116,5 @@ def test_schema_at_an_unknown_id_is_an_error() -> None:
         schema_at(f"{CONTRACTS}nothing.schema.json")
     with pytest.raises(UnknownSchemaError):
         schema_at(f"{HOOK_KIND_ID}/no/such/part")
+    with pytest.raises(UnknownSchemaError):
+        schema_at(f"{CONTRACTS}provider/settings.schema.json#/$defs/PinnedManifest/required/not-an-index")

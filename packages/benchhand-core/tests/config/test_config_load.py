@@ -10,6 +10,7 @@ root instead: it has defaults (``hook_timeout_s``), a table (``timeouts``) and a
 
 from __future__ import annotations
 
+import tomllib
 from pathlib import Path
 
 from benchhand_contracts import Finding
@@ -305,7 +306,52 @@ def test_a_parse_error_at_the_end_of_the_document_is_on_the_last_line(tmp_path: 
 
     finding = _only(_load(_paths(tmp_path, project=project)).findings)
 
-    assert (finding.code, finding.line) == (SETTINGS_PARSE_ERROR, 3)
+    assert (finding.code, finding.line, finding.column) == (SETTINGS_PARSE_ERROR, 3, 22)
+
+
+def test_a_line_separator_in_a_comment_starts_no_line(tmp_path: Path) -> None:
+    project = "hook_timeout_s = 600 # a\u2028b\r\nlong_hook_timeout_s ="
+
+    finding = _only(_load(_paths(tmp_path, project=project)).findings)
+
+    assert (finding.code, finding.line, finding.column) == (SETTINGS_PARSE_ERROR, 2, 22)
+
+
+def _dotted_header(depth: int) -> str:
+    return "[" + ".".join(["a"] * depth) + "]\n"
+
+
+def _deepest_header_tomllib_reads() -> int:
+    low, high = 1, 5000
+    while low < high:
+        middle = (low + high + 1) // 2
+        try:
+            tomllib.loads(_dotted_header(middle))
+            low = middle
+        except RecursionError:
+            high = middle - 1
+    return low
+
+
+def test_a_header_tomllib_reads_but_too_deep_to_check_gives_one_finding(tmp_path: Path) -> None:
+    # A few frames under the parser's own limit, so tomllib reads it inside load_config and the checks can't.
+    depth = _deepest_header_tomllib_reads() - 5
+
+    loaded = load_config(_paths(tmp_path, project=_dotted_header(depth)))
+
+    finding = _only(loaded.findings)
+    assert (finding.code, finding.path, finding.line) == (SETTINGS_INVALID_VALUE, "benchhand.toml", None)
+    assert finding.message == "benchhand.toml: can't be checked: a value is too large or too deep"
+    assert loaded.config == BenchhandConfig()
+
+
+def test_an_integer_too_long_to_check_gives_one_finding(tmp_path: Path) -> None:
+    loaded = _load(_paths(tmp_path, project="hook_timeout_s = 600\nmanifests = 0x" + "f" * 5000 + "\n"))
+
+    finding = _only(loaded.findings)
+    assert finding.code == SETTINGS_INVALID_VALUE
+    assert "f" * 20 not in finding.model_dump_json()
+    assert loaded.config.hook_timeout_s == 300, "a file the checks can't hold adds nothing"
 
 
 def test_one_bad_key_of_a_map_drops_only_that_key(tmp_path: Path) -> None:

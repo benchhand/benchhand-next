@@ -183,9 +183,16 @@ def _load_source(source: _Source, schema_id: str) -> tuple[dict[str, Any], list[
         # The parser's message can quote the source, so only its position is kept.
         line, column = _error_position(error, text)
         return {}, [_finding(source, SETTINGS_PARSE_ERROR, "isn't valid TOML", _Place(line, column))]
-    problems = _Pruner(data, schema_id).run()
-    positions = key_positions(text)
-    found = [_problem_finding(source, problem, positions) for problem in problems]
+    try:
+        problems = _Pruner(data, schema_id).run()
+        positions = key_positions(text)
+        found = [_problem_finding(source, problem, positions) for problem in problems]
+    except (ValueError, RecursionError):
+        # Input tomllib holds but the checks can't, such as a 5000-digit integer or a table nested near the
+        # parser's depth. The error's text can quote the value, so it is never kept.
+        return {}, [
+            _finding(source, SETTINGS_INVALID_VALUE, "can't be checked: a value is too large or too deep")
+        ]
     return data, sorted(found, key=lambda finding: (finding.line or 0, finding.column or 0))
 
 
@@ -203,8 +210,17 @@ def _error_position(error: ValueError | RecursionError, text: str) -> tuple[int 
     if match is not None and int(match.group(1)) >= 1 and int(match.group(2)) >= 1:
         return int(match.group(1)), int(match.group(2))
     if message.endswith(_END_OF_DOCUMENT):
-        return max(1, len(text.splitlines())), None
+        return _end_position(text)
     return None, None
+
+
+def _end_position(text: str) -> tuple[int, int]:
+    """The line and column just after the last character, counting only TOML's newlines, LF and CRLF, so a
+    character such as U+2028 in a comment starts no line. A final newline ends the last line rather than
+    starting one."""
+    normal = text.replace("\r\n", "\n").removesuffix("\n")
+    last_line = normal.rpartition("\n")[2]
+    return normal.count("\n") + 1, len(last_line) + 1
 
 
 @dataclass
