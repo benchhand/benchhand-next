@@ -13,9 +13,11 @@ The layout names paths and touches nothing on disk. Opening them safely is `stor
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from benchhand_contracts import ContractViolation, validate
 from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind
 
 _DESIGN = "design"
@@ -23,12 +25,45 @@ _RELEASES = "releases"
 _MACHINE = ".benchhand"
 _LEGACY_RECORD = "hw"
 
+_CONTRACTS = "https://benchhand.github.io/benchhand/contracts"
+_JOB_ID = f"{_CONTRACTS}/jobs/job.schema.json#/$defs/JobId"
+_DECISION = f"{_CONTRACTS}/record/common.schema.json#/$defs/decision"
+_VERSION = f"{_CONTRACTS}/record/common.schema.json#/$defs/version"
+_SHA256 = f"{_CONTRACTS}/record/common.schema.json#/$defs/sha256"
+# The label claim's name carries the first 12 hex digits of a build digest (research R9).
+_SHA12 = re.compile(r"[0-9a-f]{12}")
+
 
 def _component(value: str, what: str) -> str:
     """Return `value` if it names exactly one folder entry, so a joined path stays in its zone."""
     if not value or value in {".", ".."} or "/" in value or "\\" in value or "\0" in value:
         raise ValueError(f"{what} must be one path component, got {value!r}")
     return value
+
+
+def _matching(value: str, schema: str, what: str) -> str:
+    """Return `value` if it matches the contract scalar `schema`.
+
+    A job id that matches `JobId` can't start with a dot, so no build folder can take the name of a
+    `.seal-*` assembly or a `.removing-*` folder (FR-022, research R6).
+    """
+    try:
+        validate(schema, value)
+    except ContractViolation:
+        raise ValueError(f"{what} must match {schema}, got {value!r}") from None
+    return value
+
+
+def _job(job_id: str) -> str:
+    return _matching(job_id, _JOB_ID, "a job id")
+
+
+def _label(label: str) -> str:
+    return _matching(label, _VERSION, "a version label")
+
+
+def _sha256(digest: str) -> str:
+    return _matching(digest, _SHA256, "an object digest")
 
 
 @dataclass(frozen=True)
@@ -86,6 +121,15 @@ class ProjectLayout:
     def sealed(self, kind: BundleKind) -> Path:
         return self.sealed_root / BundleKind(kind).value
 
+    def sealed_version(self, label: str) -> Path:
+        return self.sealed(BundleKind.versions) / _label(label)
+
+    def label_claim(self, label: str, sha12: str) -> Path:
+        """`versions/<V>.<sha12>.claim.json`, the claim a seal takes on a label (research R9)."""
+        if not _SHA12.fullmatch(sha12):
+            raise ValueError(f"a claim's digest prefix must be 12 lowercase hex digits, got {sha12!r}")
+        return self.sealed(BundleKind.versions) / f"{_label(label)}.{sha12}.claim.json"
+
     @property
     def objects(self) -> Path:
         return self.machine / "objects"
@@ -94,16 +138,36 @@ class ProjectLayout:
     def object_files(self) -> Path:
         return self.objects / "sha256"
 
+    def object_file(self, sha256: str) -> Path:
+        return self.object_files / _sha256(sha256)
+
     @property
     def object_pins(self) -> Path:
         return self.objects / "pins"
+
+    def object_pin(self, holder: str, sha256: str) -> Path:
+        # STUB(research R4:74): the holder is a process identity, which has no contract yet, so only the
+        # one-component guard keeps it inside pins/.
+        return self.object_pins / _component(holder, "a pin holder") / _sha256(sha256)
 
     @property
     def staging(self) -> Path:
         return self.machine / "staging"
 
     def staged_build(self, job_id: str) -> Path:
-        return self.staging / _component(job_id, "a job id")
+        return self.staging / _job(job_id)
+
+    def staged_build_manifest(self, job_id: str) -> Path:
+        """`build.json`, the staged build's complete mark, written last (FR-022)."""
+        return self.staged_build(job_id) / "build.json"
+
+    def seal_intent(self, job_id: str) -> Path:
+        """`seal.json`, written before the seal's commit point (FR-060, research R6)."""
+        return self.staged_build(job_id) / "seal.json"
+
+    def removing_build(self, job_id: str) -> Path:
+        """`.removing-<job-id>/`, a stale build folder spec 004's start is removing; never a build (FR-022)."""
+        return self.staging / f".removing-{_job(job_id)}"
 
     def staged_results(self, job_id: str) -> Path:
         return self.staged_build(job_id) / "results"
@@ -112,7 +176,7 @@ class ProjectLayout:
         return self.staged_build(job_id) / "results.taken"
 
     def seal_assembly(self, pid: int, identity: str) -> Path:
-        return self.staging / _component(f".seal-{int(pid)}-{identity}", "a seal assembly folder")
+        return self.staging / f".seal-{int(pid)}-{_component(identity, 'a seal identity')}"
 
     def work(self, unit: str) -> Path:
         return self.machine / "work" / _component(unit, "a work unit")
@@ -138,7 +202,7 @@ class ProjectLayout:
         return self.machine / "flow"
 
     def flow_commit(self, decision_id: str) -> Path:
-        return self.flow / "commits" / _component(decision_id, "a decision id")
+        return self.flow / "commits" / _matching(decision_id, _DECISION, "a decision id")
 
     @property
     def flow_lock(self) -> Path:
@@ -149,4 +213,4 @@ class ProjectLayout:
         return self.machine / "jobs"
 
     def job_fence(self, job_id: str) -> Path:
-        return self.jobs / f"{_component(job_id, 'a job id')}.fence"
+        return self.jobs / f"{_job(job_id)}.fence"
