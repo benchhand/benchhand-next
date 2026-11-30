@@ -25,7 +25,7 @@ namespace Provider.Protocol;
 @summary("benchhand provider protocol")
 @id("https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json")
 @oneOf
-@extension("x-version", "1.1.0")
+@extension("x-version", "1.1.1")
 @extension("x-protocol-version", 1)
 union Protocol {
   Request,
@@ -66,7 +66,9 @@ scalar FeatureName extends string;
 @extension("x-keyword-order", #["pattern", "minLength"])
 scalar AbsPath extends string;
 
+/** A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines */
 @pattern("^[0-9a-f]{64}$")
+@extension("not", #{ pattern: "[\\u0000-\\u001f\\u007f]" })
 scalar Sha256 extends string;
 
 model HookDecl {

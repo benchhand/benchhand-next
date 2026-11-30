@@ -35,6 +35,10 @@
 // - Patterns use [0-9], never \d: tests/test_contracts.py holds them to the dialect ECMAScript and
 //   pydantic's Rust regex engine read alike.
 
+import "./cel/bundle.tsp";
+import "./cel/profile.tsp";
+import "./cel/scope.tsp";
+import "./cel/settings.tsp";
 import "./common/cel.tsp";
 import "./common/finding.tsp";
 import "./common/quantity.tsp";

@@ -6,7 +6,7 @@
  *
  * @minItems 1
  *
- * Items: A CEL expression. A standalone one, in flow.yaml or a policy contribution, is checked at load by cel-expr-python against the activation types generated from the contracts; one in a rule list is compiled before load by the pinned cel-go tool (ADR-0020). The schema only checks that it is a non-empty string. x-cel is a readable annotation that nothing depends on
+ * Items: A CEL expression. A standalone one, in flow.yaml or a policy contribution, is checked at load by cel-expr-python against the activation types generated from the contracts; one in a rule list is compiled before load by the pinned cel-go tool (ADR-0020), into the list's own bundle. The host compiles a project's own list when its bundle is missing or stale. The schema only checks that it is a non-empty string. x-cel is a readable annotation that nothing depends on
  */
 export type CelExpressions = [string, ...string[]];
 

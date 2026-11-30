@@ -22,10 +22,9 @@ Source: `contracts/cel/scope.tsp`, namespace `Cel.Scope`, root `RuleScopeFile`. 
 | --- | --- | --- | --- |
 | `RuleScopeFile` | `profile`, `scopes` | sealed; `scopes` has at least one entry, each name once | FR-014, FR-043 |
 | `ProfileSettings` | `extensions`, a list of `Cel.Profile.Extension`; `options`, a `Cel.Profile.CheckerOptions`; `checkers_of_record`, a list of `Cel.Profile.Checker`; `container`, a string that may be empty | shared by every scope; `checkers_of_record` has at least one entry | FR-007, FR-008 |
-| `ScopeDeclaration` | `name` (`ScopeName`); `slot` (`ScopeSlot`); `variables`, a list of `ScopeVariable`; `omit`, a list of `OmittedField` | at least one variable, each name once | FR-001, FR-002, FR-044 |
-| `ScopeVariable` | `name`, a CEL identifier that isn't a reserved word; `schema`, the published schema's `$id`; `pointer`, a JSON Pointer into it | the generator refuses a pointer that resolves to nothing | FR-001, FR-003 |
+| `ScopeDeclaration` | `name` (a `Cel.Profile.ScopeName`); `slot` (`ScopeSlot`); `variables`, a list of `ScopeVariable`; `omit`, a list of `OmittedField` | at least one variable, each name once | FR-001, FR-002, FR-044 |
+| `ScopeVariable` | `name`, a `Cel.Profile.VariableName`; `schema`, the published schema's `$id`; `pointer`, a JSON Pointer into it | the generator refuses a pointer that resolves to nothing | FR-001, FR-003 |
 | `OmittedField` | `variable`, the name of a variable of the scope; `path`, a dotted field path below it | the generator refuses a path that names no field | FR-001 |
-| `ScopeName` | scalar, `^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$`, for example `flow.gate` or `rule_list.dispatch` | also the file stem of its outputs | FR-006 |
 | `ScopeSlot` | union: `gate_requirement`, `edge_guard`, `void_scope`, `stage_check`, `approval_scope_selector`, `checks_by_iteration`, `dispatch`, `fidelity`, `rigor`, `design_parameters` | each standalone slot has a `bool` output type, and each rule-list slot the type of `flow/rules`' table | FR-002, FR-018, FR-044 |
 
 **Validation**: the generator validates the file against the contract first, and refuses a file that fails with a
@@ -34,16 +33,20 @@ named finding before it reads any scope (FR-043).
 ## Environment profile manifest
 
 Source: `contracts/cel/profile.tsp`, namespace `Cel.Profile`, root `EnvironmentProfile`. One instance per scope,
-`benchhand_contracts/cel/<scope>.profile.json`, written only by the generator (FR-006).
+`benchhand_contracts/cel/<scope>.profile.json`, written only by the generator (FR-006). `Cel.Profile` also owns
+`ScopeName` and `VariableName`, which `Cel.Scope` and `Cel.Bundle` use: contracts must not reference each other
+across files in a cycle, because datamodel-codegen breaks on that.
 
 | Model | Fields | Rules | FR |
 | --- | --- | --- | --- |
-| `EnvironmentProfile` | `manifest_version` (the integer `1`), `name` (a `Cel.Scope.ScopeName`), `descriptor_set`, `variables`, `extensions`, `options`, `checkers_of_record` and `container` | sealed, with no float, no non-ASCII string and no integer beyond ±2^53 | FR-007, FR-009 |
+| `EnvironmentProfile` | `manifest_version` (the integer `1`), `name` (a `ScopeName`), `descriptor_set`, `variables`, `extensions`, `options`, `checkers_of_record` and `container` | sealed, with no float, no non-ASCII string and no integer beyond ±2^53 | FR-007, FR-009 |
 | `DescriptorSetRef` | `file`, the descriptor set's file name beside the manifest; `sha256` | the host and the tool hash the bytes they loaded and refuse a mismatch | FR-015, FR-023 |
-| `VariableDeclaration` | `name`; `type`, a CEL type name: a primitive, or a fully qualified message of the descriptor set | each name once | FR-007 |
+| `VariableDeclaration` | `name`; `type`, a CEL type name: a `PrimitiveType` (`bool`, `int`, `uint`, `double`, `string`, `bytes`, `duration`, `timestamp`, `null_type` or `dyn`), or a `MessageTypeName`, the fully qualified name of a message of the descriptor set | each name once; the schema checks a message name's form, and the generator that it names a message of the descriptor set | FR-007 |
 | `Extension` | `name`, one of `math`, `optional`, `lists`, `sets`, `strings` and `encoders`; `version`, an integer in cel-go's numbering | `bindings` isn't a value, so no profile can enable it | FR-008, FR-016 |
 | `CheckerOptions` | `cross_type_numeric_comparisons` and `homogeneous_aggregate_literals`, each the literal `false` | sealed | FR-007 |
 | `Checker` | `engine`, `benchhand-celcheck` or `cel-expr-python`; `version`; `cel_go`, the cel-go module version, required when the engine is `benchhand-celcheck` and absent otherwise | a bundle's checker must equal one of the manifest's | FR-012, FR-024 |
+| `ScopeName` | scalar, `^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$`, for example `flow.gate` or `rule_list.dispatch` | also the file stem of its outputs | FR-006 |
+| `VariableName` | scalar, `^[A-Za-z_][A-Za-z0-9_]*$`, and not a reserved word of CEL | the name of an activation variable | FR-001, FR-007 |
 
 **Profile digest**: the SHA-256 of the manifest's RFC 8785 bytes (FR-009). It isn't stored in the manifest; each
 adapter computes it. The test vector under `tests/fixtures/cel/jcs-vector/` fixes one manifest, its canonical bytes
@@ -64,8 +67,8 @@ writes a project bundle.
 
 | Model | Fields | Rules | FR |
 | --- | --- | --- | --- |
-| `RulesBundle` | `profile_sha256`, `checker` (a `Cel.Profile.Checker`), `rule_list`, `output` and an optional `explanation` | sealed. Its identity is `profile_sha256`, `checker` and each payload's `sha256` | FR-012, FR-020 |
-| `CompiledRuleList` | `file` (the list's path relative to its origin's root: benchhand's package data, the provider's package folder, or `design/rules/` for a project's list, whose bundle is under `.benchhand/rules/`), `source_sha256` (over the list's exact bytes), `scope` (a `Cel.Scope.ScopeName`), `kind` (one of the four kinds of `flow/rules`) and `output_type` (`string` or `list(string)`) | `output_type` is the kind's slot type; the host compares `file` with the list it is loading (FR-045) | FR-012, FR-018, FR-045 |
+| `RulesBundle` | `profile_sha256`, `checker` (a `BundleChecker`: `engine` the literal `benchhand-celcheck`, `version` and `cel_go`, all required), `rule_list`, `output` and an optional `explanation` | sealed. Its identity is `profile_sha256`, `checker` and each payload's `sha256` | FR-012, FR-020 |
+| `CompiledRuleList` | `file` (the list's path relative to its origin's root: benchhand's package data, the provider's package folder, or `design/rules/` for a project's list, whose bundle is under `.benchhand/rules/`), `source_sha256` (over the list's exact bytes), `scope` (a `Cel.Profile.ScopeName`), `kind` (one of the four kinds of `flow/rules`) and `output_type` (`string` or `list(string)`) | `output_type` is the kind's slot type; the host compares `file` with the list it is loading (FR-045) | FR-012, FR-018, FR-045 |
 | `CompiledExpression` | `payload`, base64 bytes of a `google.protobuf.Any` holding a `cel.expr.CheckedExpr`; `sha256`, over the decoded bytes | `explanation` is present exactly when every choice of the list has one, and its checked type is `string` | FR-012, FR-019, FR-029 |
 | `RuleListCompile` | `file`, the list compiled; `reason`, one of `missing`, `untrusted`, `malformed`, `wrong_list`, `profile_changed`, `checker_changed`, `source_changed`, `payload_mismatch` and `requested`; `bundle`, the file written; `sha256`, over the bundle's bytes | one per compile: the host's during a load, or one that `benchhand rules compile` asked for (`requested`) | FR-040, SC-010; spec 009, FR-056 |
 

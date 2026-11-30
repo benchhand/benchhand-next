@@ -1,0 +1,46 @@
+...@../../classes
+direction: right
+
+"aggregate__cel_bundle": {
+  class: aggregate
+  label: "bundle"
+  "cel_bundle": {
+    class: document
+    label: "bundle  «document»"
+    shape: sql_table
+    "profile_sha256": "Sha256" { constraint: "req" }
+    "checker": "BundleChecker" { constraint: "req" }
+    "rule_list": "CompiledRuleList" { constraint: "req" }
+    "output": "CompiledExpression" { constraint: "req" }
+    "explanation": "CompiledExpression"
+  }
+  "cel_bundle__BundleChecker": {
+    class: owned
+    label: "BundleChecker  «type»"
+    shape: sql_table
+    "engine": "const benchhand-celcheck" { constraint: "req" }
+    "version": "Version" { constraint: "req" }
+    "cel_go": "Version" { constraint: "req" }
+  }
+  "cel_bundle__CompiledRuleList": {
+    class: owned
+    label: "CompiledRuleList  «type»"
+    shape: sql_table
+    "file": "RuleListFile" { constraint: "req" }
+    "source_sha256": "Sha256" { constraint: "req" }
+    "scope": "ScopeName" { constraint: "req" }
+    "kind": "RuleListKind = checks_by_iteration|dispatch|fidelity|rigor" { constraint: "req" }
+    "output_type": "OutputType = string|list(string)" { constraint: "req" }
+  }
+  "cel_bundle__CompiledExpression": {
+    class: owned
+    label: "CompiledExpression  «type»"
+    shape: sql_table
+    "payload": "Base64" { constraint: "req" }
+    "sha256": "Sha256" { constraint: "req" }
+  }
+}
+
+"aggregate__cel_bundle"."cel_bundle"."checker" -> "aggregate__cel_bundle"."cel_bundle__BundleChecker": "checker [1]" { class: composition }
+"aggregate__cel_bundle"."cel_bundle"."rule_list" -> "aggregate__cel_bundle"."cel_bundle__CompiledRuleList": "rule_list [1]" { class: composition }
+"aggregate__cel_bundle"."cel_bundle" -> "aggregate__cel_bundle"."cel_bundle__CompiledExpression": "output [1]\nexplanation [0..1]" { class: composition }

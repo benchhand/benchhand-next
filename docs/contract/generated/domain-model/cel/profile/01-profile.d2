@@ -1,0 +1,62 @@
+...@../../classes
+direction: right
+
+"aggregate__cel_profile": {
+  class: aggregate
+  label: "profile"
+  "cel_profile": {
+    class: document
+    label: "profile  «document»"
+    shape: sql_table
+    "manifest_version": "const 1" { constraint: "req" }
+    "name": "ScopeName" { constraint: "req" }
+    "descriptor_set": "DescriptorSetRef" { constraint: "req" }
+    "variables": "VariableDeclaration[]" { constraint: "req" }
+    "extensions": "Extension[]" { constraint: "req" }
+    "options": "CheckerOptions" { constraint: "req" }
+    "checkers_of_record": "Checker[1..*]" { constraint: "req" }
+    "container": "Container" { constraint: "req" }
+  }
+  "cel_profile__DescriptorSetRef": {
+    class: owned
+    label: "DescriptorSetRef  «type»"
+    shape: sql_table
+    "file": "string" { constraint: "req" }
+    "sha256": "Sha256" { constraint: "req" }
+  }
+  "cel_profile__VariableDeclaration": {
+    class: owned
+    label: "VariableDeclaration  «type»"
+    shape: sql_table
+    "name": "VariableName" { constraint: "req" }
+    "type": "PrimitiveType or MessageTypeName" { constraint: "req" }
+  }
+  "cel_profile__Extension": {
+    class: owned
+    label: "Extension  «type»"
+    shape: sql_table
+    "name": "ExtensionName = math|optional|lists|sets|strings|encoders" { constraint: "req" }
+    "version": "integer" { constraint: "req" }
+  }
+  "cel_profile__CheckerOptions": {
+    class: owned
+    label: "CheckerOptions  «type»"
+    shape: sql_table
+    "cross_type_numeric_comparisons": "const false" { constraint: "req" }
+    "homogeneous_aggregate_literals": "const false" { constraint: "req" }
+  }
+  "cel_profile__Checker": {
+    class: owned
+    label: "Checker  «type»"
+    shape: sql_table
+    "engine": "CheckerEngine = benchhand-celcheck|cel-expr-python" { constraint: "req" }
+    "version": "Version" { constraint: "req" }
+    "cel_go": "Version"
+  }
+}
+
+"aggregate__cel_profile"."cel_profile"."descriptor_set" -> "aggregate__cel_profile"."cel_profile__DescriptorSetRef": "descriptor_set [1]" { class: composition }
+"aggregate__cel_profile"."cel_profile"."variables" -> "aggregate__cel_profile"."cel_profile__VariableDeclaration": "variables [0..*]" { class: composition }
+"aggregate__cel_profile"."cel_profile"."extensions" -> "aggregate__cel_profile"."cel_profile__Extension": "extensions [0..*]" { class: composition }
+"aggregate__cel_profile"."cel_profile"."options" -> "aggregate__cel_profile"."cel_profile__CheckerOptions": "options [1]" { class: composition }
+"aggregate__cel_profile"."cel_profile"."checkers_of_record" -> "aggregate__cel_profile"."cel_profile__Checker": "checkers_of_record [1..*]" { class: composition }

@@ -1,0 +1,54 @@
+# CEL rules pipeline
+
+Status: `cel/scope`, `cel/profile`, `cel/bundle` and `cel/settings` are provisional, version `0.1.0`. Phase 2 builds the generator targets, the compile tool and the host's loader on them (spec 002). Decisions: [ADR-0014](../adr/0014-flow-rules-cel.md), [ADR-0017](../adr/0017-contracts.md), [ADR-0020](../adr/0020-cel-rule-pipeline.md), [ADR-0024](../adr/0024-settings-tunable-limits.md). Sources: [`contracts/cel/scope.tsp`](../../contracts/cel/scope.tsp), [`contracts/cel/profile.tsp`](../../contracts/cel/profile.tsp), [`contracts/cel/bundle.tsp`](../../contracts/cel/bundle.tsp) and [`contracts/cel/settings.tsp`](../../contracts/cel/settings.tsp). Reference: [scope](generated/cel/scope.md), [profile](generated/cel/profile.md), [bundle](generated/cel/bundle.md) and [settings](generated/cel/settings.md).
+
+Every CEL expression is checked against the environment of its scope. A standalone expression, such as a gate's `requires` or an edge guard, is checked at load by cel-expr-python. A rule list, a [`*.celpolicy` file](flow.md#rule-lists), is compiled before load by the pinned cel-go tool into a bundle (ADR-0020).
+
+## The rule-scope file
+
+`contracts/cel/scopes.yaml` declares every rule scope, in the shape of `Cel.Scope.RuleScopeFile`. Its `profile` holds the settings that every scope shares: the enabled extensions, the checker options, the checkers of record and the container. Each entry of `scopes` names one scope and gives:
+
+- the slot it types;
+- its variables, each a schema `$id` and a JSON Pointer to one node of that schema;
+- the fields it leaves out, each a variable and a dotted field path.
+
+The generator validates the file against the contract before it reads any scope.
+
+## The environment profile manifest
+
+For each scope the generator writes `benchhand_contracts/cel/<scope>.profile.json`, in the shape of `Cel.Profile.EnvironmentProfile`, beside the scope's descriptor set. Nobody writes a manifest by hand. Every engine builds its environment from it:
+
+- `descriptor_set` names the descriptor-set file and its SHA-256. The host and the tool each hash the bytes they loaded and refuse a mismatch.
+- `variables` gives each activation variable its CEL type.
+- `extensions` lists the enabled extensions at their versions. `bindings` isn't one of the names, so no profile can enable it.
+- `options` sets `cross_type_numeric_comparisons` and `homogeneous_aggregate_literals`, both `false`.
+- `checkers_of_record` lists the checkers whose bundles the host may run. The compile tool's entry also names its cel-go version.
+
+The profile digest is the SHA-256 of the manifest's RFC 8785 bytes. The manifest doesn't store it, and each adapter computes it.
+
+`Cel.Profile` also defines `ScopeName` and `VariableName`, which the scope file and the bundle refer to. Contracts don't refer to each other in a cycle, because datamodel-codegen generates wrong models from a cross-file reference cycle.
+
+## Rules bundles
+
+Each rule list has its own bundle, in the shape of `Cel.Bundle.RulesBundle`:
+
+- A bundle of one of benchhand's own lists, or of a policy provider's, is `<stem>.celbundle.json` beside `<stem>.celpolicy`.
+- A project's own list lives under `design/rules/`. Its bundle is `.benchhand/rules/<path under design/rules>/<stem>.celbundle.json`, and `<stem>.celbundle.mac` is beside it.
+
+The MAC file holds the bundle's HMAC-SHA256 as a hex string, and it isn't a contract shape. The key is 32 random bytes in `cel/bundle.key` under benchhand's user state folder, mode `0600`. The key is outside the project, so the host opens it through the confined open of FR-046, rooted at the user state folder. The open refuses a link at any part of the path and a file that isn't regular. The host's project compile creates and reads the key, and builds that open (`STUB(bhn-9143)`).
+
+A bundle's identity is its `profile_sha256`, its `checker` and the `sha256` of each payload. Only the compile tool writes a bundle, so its `checker` is always `benchhand-celcheck`, with the tool's version and its cel-go version. `rule_list` names the list it was compiled from. `file` is the list's path relative to its origin's root, which is benchhand's package data, the provider's package folder, or `design/rules/` for a project's list. `rule_list` also records the SHA-256 of the list's exact source bytes, the scope, the kind and the output type. `output` holds the list's checked expression. `explanation` is present when every choice of the list has one. Each payload is the base64 of a `google.protobuf.Any` that holds a `cel.expr.CheckedExpr`.
+
+The host refuses a missing, stale or tampered bundle of benchhand's lists or a provider's. For a project's list it compiles the list once and reports the compile as a `RuleListCompile`: the list, the bundle written, the bundle's SHA-256 and the reason. The reasons are:
+
+- `missing`, `untrusted` and `malformed`;
+- `wrong_list`;
+- `profile_changed`, `checker_changed` and `source_changed`;
+- `payload_mismatch`;
+- `requested`, for a compile that `benchhand rules compile` asked for.
+
+Spec 001's load report and spec 009's `rules.compile` payload carry it.
+
+## CEL settings
+
+`Cel.Settings.CelSettings` is the `cel` table of the user's `benchhand.toml`, which spec 009 composes into `config/benchhand`. It holds the bounds of the pipeline, each a positive integer with a default, and the optional `celcheck_path`, the absolute path of a development build of the compile tool. A project's file may lower a bound, can't raise one, and can't set `celcheck_path`. An empty table takes every default.

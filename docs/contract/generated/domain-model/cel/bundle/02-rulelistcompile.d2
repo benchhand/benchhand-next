@@ -1,0 +1,13 @@
+...@../../classes
+direction: right
+
+"cel_bundle__RuleListCompile": {
+  class: owned
+  label: "RuleListCompile  «type»"
+  shape: sql_table
+  "file": "RuleListFile" { constraint: "req" }
+  "reason": "CompileReason" { constraint: "req" }
+  "bundle": "string" { constraint: "req" }
+  "sha256": "Sha256" { constraint: "req" }
+}
+

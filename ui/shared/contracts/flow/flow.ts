@@ -15,7 +15,7 @@ export type FlowGate = FlowSingleHumanGate | FlowStagedGate;
  *
  * @minItems 1
  *
- * Items: A CEL expression. A standalone one, in flow.yaml or a policy contribution, is checked at load by cel-expr-python against the activation types generated from the contracts; one in a rule list is compiled before load by the pinned cel-go tool (ADR-0020). The schema only checks that it is a non-empty string. x-cel is a readable annotation that nothing depends on
+ * Items: A CEL expression. A standalone one, in flow.yaml or a policy contribution, is checked at load by cel-expr-python against the activation types generated from the contracts; one in a rule list is compiled before load by the pinned cel-go tool (ADR-0020), into the list's own bundle. The host compiles a project's own list when its bundle is missing or stale. The schema only checks that it is a non-empty string. x-cel is a readable annotation that nothing depends on
  */
 export type CelExpressions = [string, ...string[]];
 /**
@@ -23,7 +23,7 @@ export type CelExpressions = [string, ...string[]];
  *
  * @minItems 1
  *
- * Items: A CEL expression. A standalone one, in flow.yaml or a policy contribution, is checked at load by cel-expr-python against the activation types generated from the contracts; one in a rule list is compiled before load by the pinned cel-go tool (ADR-0020). The schema only checks that it is a non-empty string. x-cel is a readable annotation that nothing depends on
+ * Items: A CEL expression. A standalone one, in flow.yaml or a policy contribution, is checked at load by cel-expr-python against the activation types generated from the contracts; one in a rule list is compiled before load by the pinned cel-go tool (ADR-0020), into the list's own bundle. The host compiles a project's own list when its bundle is missing or stale. The schema only checks that it is a non-empty string. x-cel is a readable annotation that nothing depends on
  */
 export type CelExpressions1 = [string, ...string[]];
 export type GateDecisionStatus = "approved" | "void";
@@ -50,11 +50,11 @@ export interface BenchhandFlowDefinitionFlowYamlProvisional {
   edges: [FlowEdge, ...FlowEdge[]];
   rules: FlowRuleLists;
   /**
-   * A CEL expression. A standalone one, in flow.yaml or a policy contribution, is checked at load by cel-expr-python against the activation types generated from the contracts; one in a rule list is compiled before load by the pinned cel-go tool (ADR-0020). The schema only checks that it is a non-empty string. x-cel is a readable annotation that nothing depends on
+   * A CEL expression. A standalone one, in flow.yaml or a policy contribution, is checked at load by cel-expr-python against the activation types generated from the contracts; one in a rule list is compiled before load by the pinned cel-go tool (ADR-0020), into the list's own bundle. The host compiles a project's own list when its bundle is missing or stale. The schema only checks that it is a non-empty string. x-cel is a readable annotation that nothing depends on
    */
   void_scope: string;
   /**
-   * A CEL expression. A standalone one, in flow.yaml or a policy contribution, is checked at load by cel-expr-python against the activation types generated from the contracts; one in a rule list is compiled before load by the pinned cel-go tool (ADR-0020). The schema only checks that it is a non-empty string. x-cel is a readable annotation that nothing depends on
+   * A CEL expression. A standalone one, in flow.yaml or a policy contribution, is checked at load by cel-expr-python against the activation types generated from the contracts; one in a rule list is compiled before load by the pinned cel-go tool (ADR-0020), into the list's own bundle. The host compiles a project's own list when its bundle is missing or stale. The schema only checks that it is a non-empty string. x-cel is a readable annotation that nothing depends on
    */
   reapproval_scope?: string;
   stage_checks?: FlowStageChecks;
@@ -198,7 +198,7 @@ export interface FlowEdge {
    */
   gate?: string;
   /**
-   * A CEL expression. A standalone one, in flow.yaml or a policy contribution, is checked at load by cel-expr-python against the activation types generated from the contracts; one in a rule list is compiled before load by the pinned cel-go tool (ADR-0020). The schema only checks that it is a non-empty string. x-cel is a readable annotation that nothing depends on
+   * A CEL expression. A standalone one, in flow.yaml or a policy contribution, is checked at load by cel-expr-python against the activation types generated from the contracts; one in a rule list is compiled before load by the pinned cel-go tool (ADR-0020), into the list's own bundle. The host compiles a project's own list when its bundle is missing or stale. The schema only checks that it is a non-empty string. x-cel is a readable annotation that nothing depends on
    */
   guard?: string;
 }
@@ -229,15 +229,15 @@ export interface RuleListReference {
  */
 export interface FlowStageChecks {
   /**
-   * A CEL expression. A standalone one, in flow.yaml or a policy contribution, is checked at load by cel-expr-python against the activation types generated from the contracts; one in a rule list is compiled before load by the pinned cel-go tool (ADR-0020). The schema only checks that it is a non-empty string. x-cel is a readable annotation that nothing depends on
+   * A CEL expression. A standalone one, in flow.yaml or a policy contribution, is checked at load by cel-expr-python against the activation types generated from the contracts; one in a rule list is compiled before load by the pinned cel-go tool (ADR-0020), into the list's own bundle. The host compiles a project's own list when its bundle is missing or stale. The schema only checks that it is a non-empty string. x-cel is a readable annotation that nothing depends on
    */
   seal: string;
   /**
-   * A CEL expression. A standalone one, in flow.yaml or a policy contribution, is checked at load by cel-expr-python against the activation types generated from the contracts; one in a rule list is compiled before load by the pinned cel-go tool (ADR-0020). The schema only checks that it is a non-empty string. x-cel is a readable annotation that nothing depends on
+   * A CEL expression. A standalone one, in flow.yaml or a policy contribution, is checked at load by cel-expr-python against the activation types generated from the contracts; one in a rule list is compiled before load by the pinned cel-go tool (ADR-0020), into the list's own bundle. The host compiles a project's own list when its bundle is missing or stale. The schema only checks that it is a non-empty string. x-cel is a readable annotation that nothing depends on
    */
   freeze: string;
   /**
-   * A CEL expression. A standalone one, in flow.yaml or a policy contribution, is checked at load by cel-expr-python against the activation types generated from the contracts; one in a rule list is compiled before load by the pinned cel-go tool (ADR-0020). The schema only checks that it is a non-empty string. x-cel is a readable annotation that nothing depends on
+   * A CEL expression. A standalone one, in flow.yaml or a policy contribution, is checked at load by cel-expr-python against the activation types generated from the contracts; one in a rule list is compiled before load by the pinned cel-go tool (ADR-0020), into the list's own bundle. The host compiles a project's own list when its bundle is missing or stale. The schema only checks that it is a non-empty string. x-cel is a readable annotation that nothing depends on
    */
   release: string;
 }
@@ -246,15 +246,15 @@ export interface FlowStageChecks {
  */
 export interface FlowStageChecks1 {
   /**
-   * A CEL expression. A standalone one, in flow.yaml or a policy contribution, is checked at load by cel-expr-python against the activation types generated from the contracts; one in a rule list is compiled before load by the pinned cel-go tool (ADR-0020). The schema only checks that it is a non-empty string. x-cel is a readable annotation that nothing depends on
+   * A CEL expression. A standalone one, in flow.yaml or a policy contribution, is checked at load by cel-expr-python against the activation types generated from the contracts; one in a rule list is compiled before load by the pinned cel-go tool (ADR-0020), into the list's own bundle. The host compiles a project's own list when its bundle is missing or stale. The schema only checks that it is a non-empty string. x-cel is a readable annotation that nothing depends on
    */
   seal: string;
   /**
-   * A CEL expression. A standalone one, in flow.yaml or a policy contribution, is checked at load by cel-expr-python against the activation types generated from the contracts; one in a rule list is compiled before load by the pinned cel-go tool (ADR-0020). The schema only checks that it is a non-empty string. x-cel is a readable annotation that nothing depends on
+   * A CEL expression. A standalone one, in flow.yaml or a policy contribution, is checked at load by cel-expr-python against the activation types generated from the contracts; one in a rule list is compiled before load by the pinned cel-go tool (ADR-0020), into the list's own bundle. The host compiles a project's own list when its bundle is missing or stale. The schema only checks that it is a non-empty string. x-cel is a readable annotation that nothing depends on
    */
   freeze: string;
   /**
-   * A CEL expression. A standalone one, in flow.yaml or a policy contribution, is checked at load by cel-expr-python against the activation types generated from the contracts; one in a rule list is compiled before load by the pinned cel-go tool (ADR-0020). The schema only checks that it is a non-empty string. x-cel is a readable annotation that nothing depends on
+   * A CEL expression. A standalone one, in flow.yaml or a policy contribution, is checked at load by cel-expr-python against the activation types generated from the contracts; one in a rule list is compiled before load by the pinned cel-go tool (ADR-0020), into the list's own bundle. The host compiles a project's own list when its bundle is missing or stale. The schema only checks that it is a non-empty string. x-cel is a readable annotation that nothing depends on
    */
   release: string;
 }
