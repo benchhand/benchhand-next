@@ -25,6 +25,15 @@ Types of other contracts, drawn as stubs: [`tool/descriptor`](descriptor.md).
 
 ## Types
 
+### `ContractReference`
+
+A published benchhand contract, or a definition in one, by its $id and the contract's x-version
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `id` | `string` | yes | The contract's $id, with a #/$defs/\<name> fragment for a definition |
+| `version` | `string` | yes | The contract's x-version |
+
 ### `registry`
 
 | Field | Type | Required | Description |
@@ -42,12 +51,3 @@ One tool: its descriptor, its input and payload contracts, and the schemas gener
 | `payload` | `ContractReference` | yes | The payload contract, which narrows the envelope's payload |
 | `input_schema` | `ToolSchemaPath` | yes | The bundled input schema generated for the host |
 | `output_schema` | `ToolSchemaPath` | yes | The bundled output schema generated for the host: the envelope with its payload narrowed |
-
-### `ContractReference`
-
-A published benchhand contract, or a definition in one, by its $id and the contract's x-version
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `id` | `string` | yes | The contract's $id, with a #/$defs/\<name> fragment for a definition |
-| `version` | `string` | yes | The contract's x-version |

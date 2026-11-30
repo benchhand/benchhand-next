@@ -73,4 +73,5 @@ import "./record/requirements.tsp";
 import "./record/staged-build.tsp";
 import "./record/verification-row.tsp";
 import "./tool/descriptor.tsp";
+import "./tool/provenance.tsp";
 import "./tool/registry.tsp";

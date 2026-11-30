@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The tool/descriptor and tool/registry contracts (spec 011, plan Contracts 1 and 2)."""
+"""The tool/descriptor, tool/registry and tool/provenance contracts (spec 011, plan Contracts 1 to 3)."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from benchhand_contracts import violations
 BASE = "https://benchhand.github.io/benchhand/contracts"
 DESCRIPTOR_ID = f"{BASE}/tool/descriptor.schema.json"
 REGISTRY_ID = f"{BASE}/tool/registry.schema.json"
+PROVENANCE_ID = f"{BASE}/tool/provenance.schema.json"
 
 
 def _schema(path: str) -> dict[str, Any]:
@@ -30,6 +31,11 @@ def _descriptor(access: str) -> dict[str, Any]:
 
 def _registry() -> dict[str, Any]:
     return copy.deepcopy(_schema("tool/registry")["examples"][0])
+
+
+def _stamp(*, known: bool = True) -> dict[str, Any]:
+    examples = _schema("tool/provenance")["examples"]
+    return copy.deepcopy(next(example for example in examples if ("tool" in example) == known))
 
 
 def _pointers(schema_id: str, instance: Any) -> list[str]:
@@ -128,3 +134,90 @@ def test_a_contract_reference_names_a_published_contract_and_its_version(field: 
     registry = _registry()
     registry["tools"][0]["payload"][field] = value
     assert _pointers(REGISTRY_ID, registry) == [f"/tools/0/payload/{field}"]
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_each_provenance_example_is_valid(known: bool) -> None:
+    assert violations(PROVENANCE_ID, _stamp(known=known)) == []
+
+
+@pytest.mark.parametrize("field", ["time", "call_id"])
+def test_a_stamp_refuses_a_time_or_a_call_id(field: str) -> None:
+    stamp = {**_stamp(), field: "2026-11-28T10:00:00Z"}
+    assert _pointers(PROVENANCE_ID, stamp) == [""]
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["/home/sjors/lamp/hw/product.yaml", "\\\\server\\share\\product.yaml", "../lamp/hw/product.yaml", ""],
+)
+@pytest.mark.parametrize("root", [None, "user-config"])
+def test_an_input_path_outside_its_root_is_refused(path: str, root: str | None) -> None:
+    stamp = _stamp()
+    stamp["inputs"][0]["path"] = path
+    if root:
+        stamp["inputs"][0]["root"] = root
+    assert set(_pointers(PROVENANCE_ID, stamp)) == {"/inputs/0/path"}
+
+
+def test_an_input_under_the_user_config_root_has_a_relative_path() -> None:
+    stamp = _stamp()
+    stamp["inputs"] = [{"root": "user-config", "path": "benchhand.toml", "sha256": "0" * 64}]
+    assert violations(PROVENANCE_ID, stamp) == []
+
+
+@pytest.mark.parametrize("root", ["home", "project", "User-Config"])
+def test_an_unknown_input_root_is_refused(root: str) -> None:
+    stamp = _stamp()
+    stamp["inputs"][0]["root"] = root
+    assert _pointers(PROVENANCE_ID, stamp) == ["/inputs/0/root"]
+
+
+def test_the_input_path_is_the_findings_project_path() -> None:
+    project_path = "../common/finding.schema.json#/$defs/ProjectPath"
+    stamp_path = _schema("tool/provenance")["$defs"]["ProvenanceInput"]["properties"]["path"]
+    assert stamp_path == {"$ref": project_path}
+    assert _schema("common/finding")["properties"]["path"]["$ref"] == "#/$defs/ProjectPath"
+
+
+def test_the_arguments_digest_is_optional() -> None:
+    stamp = _stamp()
+    del stamp["arguments_sha256"]
+    assert violations(PROVENANCE_ID, stamp) == []
+
+
+@pytest.mark.parametrize("field", ["arguments_sha256", "tool_sha256"])
+def test_a_digest_is_sha256_hex(field: str) -> None:
+    stamp = {**_stamp(known=field == "arguments_sha256"), field: "A" * 64}
+    assert _pointers(PROVENANCE_ID, stamp) == [f"/{field}"]
+
+
+def test_a_stamp_names_a_tool_or_its_digest_but_not_both() -> None:
+    both = {**_stamp(), "tool_sha256": _stamp(known=False)["tool_sha256"]}
+    neither = _stamp()
+    del neither["tool"], neither["contracts"]
+    assert _pointers(PROVENANCE_ID, both) == [""]
+    assert _pointers(PROVENANCE_ID, neither) == [""]
+
+
+def test_a_known_tool_carries_its_contracts_and_an_unknown_one_none() -> None:
+    known = _stamp()
+    del known["contracts"]
+    unknown = {**_stamp(known=False), "contracts": _stamp()["contracts"]}
+    assert _pointers(PROVENANCE_ID, known) == [""]
+    assert _pointers(PROVENANCE_ID, unknown) == [""]
+
+
+@pytest.mark.parametrize("field", ["inputs", "providers", "cached", "benchhand_version"])
+def test_a_stamp_always_holds_its_inputs_providers_cache_flag_and_version(field: str) -> None:
+    stamp = _stamp(known=False)
+    del stamp[field]
+    assert _pointers(PROVENANCE_ID, stamp) == [""]
+
+
+def test_a_provider_digest_is_optional_and_its_name_and_version_are_not() -> None:
+    stamp = _stamp()
+    del stamp["providers"][0]["code_sha256"]
+    assert violations(PROVENANCE_ID, stamp) == []
+    del stamp["providers"][0]["version"]
+    assert _pointers(PROVENANCE_ID, stamp) == ["/providers/0"]
