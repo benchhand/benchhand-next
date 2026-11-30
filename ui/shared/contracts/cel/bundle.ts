@@ -32,7 +32,7 @@ export interface BenchhandCELRulesBundleProvisional {
    * The profile digest the list was compiled against: the SHA-256 of the scope manifest's RFC 8785 bytes
    */
   profile_sha256: string;
-  checker: Checker;
+  checker: BundleChecker;
   rule_list: CompiledRuleList;
   output: CompiledExpression;
   explanation?: CompiledExpression1;
@@ -40,19 +40,16 @@ export interface BenchhandCELRulesBundleProvisional {
 /**
  * The checker that compiled the list. It must equal one of the manifest's checkers of record
  */
-export interface Checker {
+export interface BundleChecker {
+  engine: "benchhand-celcheck";
   /**
-   * benchhand-celcheck is the pinned cel-go compile tool, tools/celcheck/. cel-expr-python is the host's engine
-   */
-  engine: "benchhand-celcheck" | "cel-expr-python";
-  /**
-   * The engine's version: the compile tool's version constant, or cel-expr-python's release
+   * The compile tool's version constant
    */
   version: string;
   /**
    * The cel.dev/cel-go module version the compile tool is built with
    */
-  cel_go?: string;
+  cel_go: string;
 }
 /**
  * The rule list the bundle was compiled from. The host compares file, scope, kind and output_type with the list it is loading
@@ -101,6 +98,20 @@ export interface CompiledExpression1 {
    * The SHA-256 of the decoded payload bytes
    */
   sha256: string;
+}
+/**
+ * The checker of a bundle: the pinned compile tool, its version and the cel-go version it is built with (FR-012). Only the compile tool writes bundles, so cel-expr-python can't be a bundle's checker
+ */
+export interface BundleChecker1 {
+  engine: "benchhand-celcheck";
+  /**
+   * The compile tool's version constant
+   */
+  version: string;
+  /**
+   * The cel.dev/cel-go module version the compile tool is built with
+   */
+  cel_go: string;
 }
 /**
  * One checked expression

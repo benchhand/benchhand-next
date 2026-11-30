@@ -44,6 +44,9 @@ export type FeatureName = string;
  * Absolute POSIX path.
  */
 export type AbsPath = string;
+/**
+ * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
+ */
 export type Sha256 = string;
 export type Coverage = {
   status: "pass" | "fail" | "unknown";

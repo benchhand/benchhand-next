@@ -5,6 +5,15 @@
  * An activation variable's name: an identifier of letters, digits and underscores that isn't a reserved word of the expression language
  */
 export type VariableName = string;
+/**
+ * A CEL primitive type
+ */
+export type PrimitiveType =
+  "bool" | "int" | "uint" | "double" | "string" | "bytes" | "duration" | "timestamp" | "null_type" | "dyn";
+/**
+ * The fully qualified name of a message of the scope's descriptor set: a package and a name, joined by dots, such as benchhand.contracts.record.part.Part
+ */
+export type MessageTypeName = string;
 export type ExtensionName = "math" | "optional" | "lists" | "sets" | "strings" | "encoders";
 /**
  * benchhand-celcheck is the pinned cel-go compile tool, tools/celcheck/. cel-expr-python is the host's engine
@@ -66,9 +75,9 @@ export interface DescriptorSetRef {
 export interface VariableDeclaration {
   name: VariableName;
   /**
-   * The variable's type: a primitive such as string or int, or the fully qualified name of a message of the descriptor set
+   * The variable's type: a CEL primitive, or the fully qualified name of a message of the descriptor set
    */
-  type: string;
+  type: PrimitiveType | MessageTypeName;
 }
 /**
  * One enabled CEL extension at its pinned version. bindings isn't a name, so no profile can enable it: cel-expr-python has no bindings version 1

@@ -145,9 +145,11 @@ No other properties are allowed.
 
 ### `RuleListFile`
 
+A rule-list file's path: lowercase segments joined by slashes, ending in .celpolicy. The not refuses a final newline, which a pattern's $ admits in some engines
+
 Type: string
 
-Constraints: `pattern: "^([a-z0-9][a-z0-9_-]*/)*[a-z0-9][a-z0-9_-]*\\.celpolicy$"`
+Constraints: `pattern: "^([a-z0-9][a-z0-9_-]*/)*[a-z0-9][a-z0-9_-]*\\.celpolicy$"`, `not: {"pattern": "[\\u0000-\\u001f\\u007f]"}`
 
 ### `FlowRuleLists`
 

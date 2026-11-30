@@ -95,7 +95,7 @@ Type: object
 
 | Property | Type | Required | Description |
 |---|---|---|---|
-| `file` | string | yes | The descriptor set's file name, beside the manifest `pattern: "^[a-z0-9][a-z0-9_.-]*\\.binpb$"` |
+| `file` | string | yes | The descriptor set's file name, beside the manifest `pattern: "^[a-z0-9][a-z0-9_.-]*\\.binpb$"`, `not: {"pattern": "[\\u0000-\\u001f\\u007f]"}` |
 | `sha256` | [`Sha256`](../provider/protocol.md#sha256) | yes | The SHA-256 of the descriptor set's exact bytes |
 
 No other properties are allowed.
@@ -109,9 +109,23 @@ Type: object
 | Property | Type | Required | Description |
 |---|---|---|---|
 | `name` | [`VariableName`](#variablename) | yes |  |
-| `type` | string | yes | The variable's type: a primitive such as string or int, or the fully qualified name of a message of the descriptor set `pattern: "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*$"` |
+| `type` | [`PrimitiveType`](#primitivetype) or [`MessageTypeName`](#messagetypename) | yes | The variable's type: a CEL primitive, or the fully qualified name of a message of the descriptor set |
 
 No other properties are allowed.
+
+### `PrimitiveType`
+
+A CEL primitive type
+
+Type: one of `"bool"`, `"int"`, `"uint"`, `"double"`, `"string"`, `"bytes"`, `"duration"`, `"timestamp"`, `"null_type"`, `"dyn"`
+
+### `MessageTypeName`
+
+The fully qualified name of a message of the scope's descriptor set: a package and a name, joined by dots, such as benchhand.contracts.record.part.Part
+
+Type: string
+
+Constraints: `pattern: "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)+$"`, `not: {"pattern": "[\\u0000-\\u001f\\u007f]"}`
 
 ### `Extension`
 
@@ -195,7 +209,7 @@ A scope's name, such as flow.gate or rule_list.dispatch. It is also the file ste
 
 Type: string
 
-Constraints: `pattern: "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$"`
+Constraints: `pattern: "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$"`, `not: {"pattern": "[\\u0000-\\u001f\\u007f]"}`
 
 ### `VariableName`
 
@@ -203,7 +217,7 @@ An activation variable's name: an identifier of letters, digits and underscores 
 
 Type: string
 
-Constraints: `pattern: "^[A-Za-z_][A-Za-z0-9_]*$"`, `not: {"enum": ["false", "in", "null", "true", "as", "break", "const", "continue", "else", "for", "function", "if", "import", "let", "loop", "package", "namespace", "return", "var", "void", "while"]}`
+Constraints: `pattern: "^[A-Za-z_][A-Za-z0-9_]*$"`, `not: {"anyOf": [{"pattern": "[\\u0000-\\u001f\\u007f]"}, {"enum": ["false", "in", "null", "true", "as", "break", "const", "continue", "else", "for", "function", "if", "import", "let", "loop", "package", "namespace", "return", "var", "void", "while"]}]}`
 
 ### `Version`
 
@@ -211,7 +225,7 @@ A release version, such as 0.1.4 or v0.33.4
 
 Type: string
 
-Constraints: `pattern: "^v?[0-9]+\\.[0-9]+\\.[0-9]+$"`
+Constraints: `pattern: "^v?[0-9]+\\.[0-9]+\\.[0-9]+$"`, `not: {"pattern": "[\\u0000-\\u001f\\u007f]"}`
 
 ### `Container`
 
@@ -219,4 +233,4 @@ The container that qualifies the names an expression reads, a dotted name or emp
 
 Type: string
 
-Constraints: `pattern: "^([A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*)?$"`
+Constraints: `pattern: "^([A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*)?$"`, `not: {"pattern": "[\\u0000-\\u001f\\u007f]"}`

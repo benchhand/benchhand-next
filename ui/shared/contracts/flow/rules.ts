@@ -5,6 +5,9 @@
  * A name such as checks_by_iteration or prototype.dispatch
  */
 export type RuleName = string;
+/**
+ * A rule-list file's path: lowercase segments joined by slashes, ending in .celpolicy. The not refuses a final newline, which a pattern's $ admits in some engines
+ */
 export type RuleListFile = string;
 
 /**

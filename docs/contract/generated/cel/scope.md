@@ -137,8 +137,8 @@ Type: object
 | Property | Type | Required | Description |
 |---|---|---|---|
 | `name` | [`VariableName`](profile.md#variablename) | yes |  |
-| `schema` | string | yes | The published schema's $id `pattern: "^https://benchhand\\.github\\.io/benchhand/contracts/([a-z0-9-]+/)+[a-z0-9-]+\\.schema\\.json$"` |
-| `pointer` | string | yes | A JSON Pointer into the schema; empty for its root `pattern: "^(/([^~/]\|~[01])*)*$"` |
+| `schema` | string | yes | The published schema's $id `pattern: "^https://benchhand\\.github\\.io/benchhand/contracts/([a-z0-9-]+/)+[a-z0-9-]+\\.schema\\.json$"`, `not: {"pattern": "[\\u0000-\\u001f\\u007f]"}` |
+| `pointer` | string | yes | A JSON Pointer into the schema; empty for its root `pattern: "^(/([^~/]\|~[01])*)*$"`, `not: {"pattern": "[\\u0000-\\u001f\\u007f]"}` |
 
 No other properties are allowed.
 
@@ -151,7 +151,7 @@ Type: object
 | Property | Type | Required | Description |
 |---|---|---|---|
 | `variable` | [`VariableName`](profile.md#variablename) | yes | The name of a variable of the scope |
-| `path` | string | yes | A dotted field path below the variable, such as intent.facts `pattern: "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*$"` |
+| `path` | string | yes | A dotted field path below the variable, such as intent.facts `pattern: "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*$"`, `not: {"pattern": "[\\u0000-\\u001f\\u007f]"}` |
 
 No other properties are allowed.
 

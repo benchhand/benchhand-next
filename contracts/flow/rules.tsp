@@ -62,7 +62,9 @@ model RuleListReference {
   rules_version: 1;
 }
 
+/** A rule-list file's path: lowercase segments joined by slashes, ending in .celpolicy. The not refuses a final newline, which a pattern's $ admits in some engines */
 @pattern("^([a-z0-9][a-z0-9_-]*/)*[a-z0-9][a-z0-9_-]*\\.celpolicy$")
+@extension("not", #{ pattern: "[\\u0000-\\u001f\\u007f]" })
 scalar RuleListFile extends string;
 
 /** The rule lists, one file of each kind. The key is the list's kind, which sets the type of its outputs */

@@ -24,16 +24,6 @@ Relationships in diagram 1:
 
 ## Types
 
-### `Checker`
-
-A checker: the engine and its version. cel_go is the cel-go module version, present exactly when the engine is benchhand-celcheck
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `engine` | `CheckerEngine = benchhand-celcheck\|cel-expr-python` | yes |  |
-| `version` | `Version` | yes | The engine's version: the compile tool's version constant, or cel-expr-python's release |
-| `cel_go` | `Version` | no | The cel.dev/cel-go module version the compile tool is built with |
-
 ### `profile`
 
 | Field | Type | Required | Description |
@@ -63,7 +53,7 @@ One activation variable and its CEL type
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `name` | `VariableName` | yes |  |
-| `type` | `string` | yes | The variable's type: a primitive such as string or int, or the fully qualified name of a message of the descriptor set |
+| `type` | `PrimitiveType or MessageTypeName` | yes | The variable's type: a CEL primitive, or the fully qualified name of a message of the descriptor set |
 
 ### `Extension`
 
@@ -83,11 +73,22 @@ The checker options, each set explicitly. Both are false
 | `cross_type_numeric_comparisons` | `const false` | yes | int, uint and double never mix in a comparison at check time |
 | `homogeneous_aggregate_literals` | `const false` | yes | A list or map literal may mix element types |
 
+### `Checker`
+
+A checker: the engine and its version. cel_go is the cel-go module version, present exactly when the engine is benchhand-celcheck
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `engine` | `CheckerEngine = benchhand-celcheck\|cel-expr-python` | yes |  |
+| `version` | `Version` | yes | The engine's version: the compile tool's version constant, or cel-expr-python's release |
+| `cel_go` | `Version` | no | The cel.dev/cel-go module version the compile tool is built with |
+
 ## Enums
 
 Named enum definitions, and the enums of fields that have more than 6 values, which the field's type does not spell out. Enums have no colour in the diagrams.
 
 | Enum | Values | Description |
 |---|---|---|
+| `PrimitiveType` | `bool`, `int`, `uint`, `double`, `string`, `bytes`, `duration`, `timestamp`, `null_type`, `dyn` | A CEL primitive type |
 | `ExtensionName` | `math`, `optional`, `lists`, `sets`, `strings`, `encoders` |  |
 | `CheckerEngine` | `benchhand-celcheck`, `cel-expr-python` | benchhand-celcheck is the pinned cel-go compile tool, tools/celcheck/. cel-expr-python is the host's engine |

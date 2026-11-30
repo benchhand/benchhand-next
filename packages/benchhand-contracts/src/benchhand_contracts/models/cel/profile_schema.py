@@ -5,8 +5,25 @@ from __future__ import annotations
 
 from enum import Enum
 from typing import Annotated, Literal
+from pydantic import ConfigDict, Field, StringConstraints
 from benchhand_contracts.base import ContractModel
-from pydantic import ConfigDict, Field
+
+
+class PrimitiveType(Enum):
+    """
+    A CEL primitive type
+    """
+
+    bool = "bool"
+    int = "int"
+    uint = "uint"
+    double = "double"
+    string = "string"
+    bytes = "bytes"
+    duration = "duration"
+    timestamp = "timestamp"
+    null_type = "null_type"
+    dyn = "dyn"
 
 
 class ExtensionName(Enum):
@@ -78,9 +95,12 @@ class VariableDeclaration(ContractModel):
     """
     An activation variable's name: an identifier of letters, digits and underscores that isn't a reserved word of the expression language
     """
-    type: Annotated[str, Field(pattern="^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*$")]
+    type: (
+        PrimitiveType
+        | Annotated[str, StringConstraints(pattern=r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)+$")]
+    )
     """
-    The variable's type: a primitive such as string or int, or the fully qualified name of a message of the descriptor set
+    The variable's type: a CEL primitive, or the fully qualified name of a message of the descriptor set
     """
 
 

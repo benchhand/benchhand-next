@@ -127,7 +127,10 @@
         "file": {
           "description": "The descriptor set's file name, beside the manifest",
           "type": "string",
-          "pattern": "^[a-z0-9][a-z0-9_.-]*\\.binpb$"
+          "pattern": "^[a-z0-9][a-z0-9_.-]*\\.binpb$",
+          "not": {
+            "pattern": "[\\u0000-\\u001f\\u007f]"
+          }
         },
         "sha256": {
           "description": "The SHA-256 of the descriptor set's exact bytes",
@@ -148,10 +151,39 @@
           "$ref": "#/$defs/VariableName"
         },
         "type": {
-          "description": "The variable's type: a primitive such as string or int, or the fully qualified name of a message of the descriptor set",
-          "type": "string",
-          "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*$"
+          "description": "The variable's type: a CEL primitive, or the fully qualified name of a message of the descriptor set",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PrimitiveType"
+            },
+            {
+              "$ref": "#/$defs/MessageTypeName"
+            }
+          ]
         }
+      }
+    },
+    "PrimitiveType": {
+      "description": "A CEL primitive type",
+      "enum": [
+        "bool",
+        "int",
+        "uint",
+        "double",
+        "string",
+        "bytes",
+        "duration",
+        "timestamp",
+        "null_type",
+        "dyn"
+      ]
+    },
+    "MessageTypeName": {
+      "description": "The fully qualified name of a message of the scope's descriptor set: a package and a name, joined by dots, such as benchhand.contracts.record.part.Part",
+      "type": "string",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)+$",
+      "not": {
+        "pattern": "[\\u0000-\\u001f\\u007f]"
       }
     },
     "Extension": {
@@ -253,47 +285,63 @@
     "ScopeName": {
       "description": "A scope's name, such as flow.gate or rule_list.dispatch. It is also the file stem of the scope's generated outputs",
       "type": "string",
-      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$"
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+      "not": {
+        "pattern": "[\\u0000-\\u001f\\u007f]"
+      }
     },
     "VariableName": {
       "description": "An activation variable's name: an identifier of letters, digits and underscores that isn't a reserved word of the expression language",
       "type": "string",
       "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
       "not": {
-        "enum": [
-          "false",
-          "in",
-          "null",
-          "true",
-          "as",
-          "break",
-          "const",
-          "continue",
-          "else",
-          "for",
-          "function",
-          "if",
-          "import",
-          "let",
-          "loop",
-          "package",
-          "namespace",
-          "return",
-          "var",
-          "void",
-          "while"
+        "anyOf": [
+          {
+            "pattern": "[\\u0000-\\u001f\\u007f]"
+          },
+          {
+            "enum": [
+              "false",
+              "in",
+              "null",
+              "true",
+              "as",
+              "break",
+              "const",
+              "continue",
+              "else",
+              "for",
+              "function",
+              "if",
+              "import",
+              "let",
+              "loop",
+              "package",
+              "namespace",
+              "return",
+              "var",
+              "void",
+              "while"
+            ]
+          }
         ]
       }
     },
     "Version": {
       "description": "A release version, such as 0.1.4 or v0.33.4",
       "type": "string",
-      "pattern": "^v?[0-9]+\\.[0-9]+\\.[0-9]+$"
+      "pattern": "^v?[0-9]+\\.[0-9]+\\.[0-9]+$",
+      "not": {
+        "pattern": "[\\u0000-\\u001f\\u007f]"
+      }
     },
     "Container": {
       "description": "The container that qualifies the names an expression reads, a dotted name or empty",
       "type": "string",
-      "pattern": "^([A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*)?$"
+      "pattern": "^([A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*)?$",
+      "not": {
+        "pattern": "[\\u0000-\\u001f\\u007f]"
+      }
     }
   }
 }

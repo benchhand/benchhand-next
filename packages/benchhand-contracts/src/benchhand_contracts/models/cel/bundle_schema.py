@@ -4,10 +4,9 @@
 from __future__ import annotations
 
 from enum import Enum
-from typing import Annotated
+from typing import Annotated, Literal
 from pydantic import ConfigDict, Field
 from benchhand_contracts.base import ContractModel
-from . import profile_schema
 
 
 class RuleListKind(Enum):
@@ -40,6 +39,26 @@ class CompileReason(Enum):
     source_changed = "source_changed"
     payload_mismatch = "payload_mismatch"
     requested = "requested"
+
+
+class BundleChecker(ContractModel):
+    """
+    The checker of a bundle: the pinned compile tool, its version and the cel-go version it is built with (FR-012). Only the compile tool writes bundles, so cel-expr-python can't be a bundle's checker
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    engine: Literal["benchhand-celcheck"]
+    version: Annotated[str, Field(pattern="^v?[0-9]+\\.[0-9]+\\.[0-9]+$")]
+    """
+    The compile tool's version constant
+    """
+    cel_go: Annotated[str, Field(pattern="^v?[0-9]+\\.[0-9]+\\.[0-9]+$")]
+    """
+    The cel.dev/cel-go module version the compile tool is built with
+    """
 
 
 class CompiledRuleList(ContractModel):
@@ -137,7 +156,7 @@ class BenchhandCelRulesBundleProvisional(ContractModel):
     """
     The profile digest the list was compiled against: the SHA-256 of the scope manifest's RFC 8785 bytes
     """
-    checker: profile_schema.Checker
+    checker: BundleChecker
     """
     The checker that compiled the list. It must equal one of the manifest's checkers of record
     """

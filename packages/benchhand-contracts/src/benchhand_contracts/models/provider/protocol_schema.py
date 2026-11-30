@@ -200,6 +200,9 @@ class Artifact(ContractModel):
     role: Annotated[str, Field(pattern="^[a-z][a-z0-9-]*$")]
     bytes: Annotated[int, Field(ge=0)]
     sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
+    """
+    A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
+    """
 
 
 class Status(Enum):

@@ -17,6 +17,7 @@ namespace Cel.Settings;
 @extension("x-version", "0.1.0")
 @extension("x-status", "provisional")
 model CelSettings {
+  // STUB(bhn-ektj): the defaults below are constants until spec 009's limit registry holds them.
   /** The largest rule-list source, in bytes */
   @minValue(1)
   max_source_bytes?: integer = 262144;

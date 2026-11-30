@@ -23,7 +23,7 @@ model RulesBundle {
   profile_sha256: Provider.Protocol.Sha256;
 
   /** The checker that compiled the list. It must equal one of the manifest's checkers of record */
-  checker: Cel.Profile.Checker;
+  checker: BundleChecker;
 
   rule_list: CompiledRuleList;
 
@@ -32,6 +32,17 @@ model RulesBundle {
 
   /** The list's explanation expression, the list with each output replaced by its explanation. Its checked type is string */
   explanation?: CompiledExpression;
+}
+
+/** The checker of a bundle: the pinned compile tool, its version and the cel-go version it is built with (FR-012). Only the compile tool writes bundles, so cel-expr-python can't be a bundle's checker */
+model BundleChecker {
+  engine: "benchhand-celcheck";
+
+  /** The compile tool's version constant */
+  version: Cel.Profile.Version;
+
+  /** The cel.dev/cel-go module version the compile tool is built with */
+  cel_go: Cel.Profile.Version;
 }
 
 /** The rule list the bundle was compiled from. The host compares file, scope, kind and output_type with the list it is loading */
@@ -89,6 +100,7 @@ model RuleListCompile {
 
   /** The bundle written: relative to the origin's root beside the list, or for a project's list relative to the project root under .benchhand/rules/ */
   @pattern("^(\\.benchhand/rules/)?([a-z0-9][a-z0-9_-]*/)*[a-z0-9][a-z0-9_-]*\\.celbundle\\.json$")
+  @extension("not", #{ pattern: "[\\u0000-\\u001f\\u007f]" })
   bundle: string;
 
   /** The SHA-256 of the bundle's bytes */
@@ -97,6 +109,7 @@ model RuleListCompile {
 
 /** Base64 bytes, standard alphabet with padding. TypeSpec's bytes would publish the same schema, but an example can't give a bytes value */
 @pattern("^([A-Za-z0-9+/]{4})*([A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{4})$")
+@extension("not", #{ pattern: "[\\u0000-\\u001f\\u007f]" })
 @extension("contentEncoding", "base64")
 scalar Base64 extends string;
 

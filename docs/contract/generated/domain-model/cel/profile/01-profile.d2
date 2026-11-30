@@ -4,14 +4,6 @@ direction: right
 "aggregate__cel_profile": {
   class: aggregate
   label: "profile"
-  "cel_profile__Checker": {
-    class: owned
-    label: "Checker  «type»"
-    shape: sql_table
-    "engine": "CheckerEngine = benchhand-celcheck|cel-expr-python" { constraint: "req" }
-    "version": "Version" { constraint: "req" }
-    "cel_go": "Version"
-  }
   "cel_profile": {
     class: document
     label: "profile  «document»"
@@ -37,7 +29,7 @@ direction: right
     label: "VariableDeclaration  «type»"
     shape: sql_table
     "name": "VariableName" { constraint: "req" }
-    "type": "string" { constraint: "req" }
+    "type": "PrimitiveType or MessageTypeName" { constraint: "req" }
   }
   "cel_profile__Extension": {
     class: owned
@@ -52,6 +44,14 @@ direction: right
     shape: sql_table
     "cross_type_numeric_comparisons": "const false" { constraint: "req" }
     "homogeneous_aggregate_literals": "const false" { constraint: "req" }
+  }
+  "cel_profile__Checker": {
+    class: owned
+    label: "Checker  «type»"
+    shape: sql_table
+    "engine": "CheckerEngine = benchhand-celcheck|cel-expr-python" { constraint: "req" }
+    "version": "Version" { constraint: "req" }
+    "cel_go": "Version"
   }
 }
 

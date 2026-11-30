@@ -6,7 +6,7 @@ Provisional: the rules bundle of one rule list, compiled by the pinned cel-go to
 
 ## Diagrams
 
-4 types in 1 diagrams.
+5 types in 2 diagrams.
 
 ### 1. `bundle`
 
@@ -16,26 +16,46 @@ Relationships in diagram 1:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
-| bundle | association via `checker` | Checker (cel/profile) | 1 |
+| bundle | composition via `checker` | BundleChecker | 1 |
 | bundle | composition via `rule_list` | CompiledRuleList | 1 |
 | bundle | composition via `output` | CompiledExpression | 1 |
 | bundle | composition via `explanation` | CompiledExpression | 0..1 |
 
-Types of other contracts, drawn as stubs: [`cel/profile`](profile.md).
+### 2. `RuleListCompile`
+
+![Diagram 2 of cel/bundle, RuleListCompile: the table below lists its relationships](bundle/02-rulelistcompile.svg)
+
+Diagram 2 has no relationships.
 
 ## Types
 
 ### `bundle`
 
+In diagram 1.
+
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `profile_sha256` | `Sha256` | yes | The profile digest the list was compiled against: the SHA-256 of the scope manifest's RFC 8785 bytes |
-| `checker` | `Checker` | yes | The checker that compiled the list. It must equal one of the manifest's checkers of record |
+| `checker` | `BundleChecker` | yes | The checker that compiled the list. It must equal one of the manifest's checkers of record |
 | `rule_list` | `CompiledRuleList` | yes |  |
 | `output` | `CompiledExpression` | yes | The list's output expression |
 | `explanation` | `CompiledExpression` | no | The list's explanation expression, the list with each output replaced by its explanation. Its checked type is string |
 
+### `BundleChecker`
+
+In diagram 1.
+
+The checker of a bundle: the pinned compile tool, its version and the cel-go version it is built with (FR-012). Only the compile tool writes bundles, so cel-expr-python can't be a bundle's checker
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `engine` | `const benchhand-celcheck` | yes |  |
+| `version` | `Version` | yes | The compile tool's version constant |
+| `cel_go` | `Version` | yes | The cel.dev/cel-go module version the compile tool is built with |
+
 ### `CompiledRuleList`
+
+In diagram 1.
 
 The rule list the bundle was compiled from. The host compares file, scope, kind and output_type with the list it is loading
 
@@ -49,6 +69,8 @@ The rule list the bundle was compiled from. The host compares file, scope, kind 
 
 ### `CompiledExpression`
 
+In diagram 1.
+
 One checked expression
 
 | Field | Type | Required | Description |
@@ -57,6 +79,8 @@ One checked expression
 | `sha256` | `Sha256` | yes | The SHA-256 of the decoded payload bytes |
 
 ### `RuleListCompile`
+
+In diagram 2.
 
 One compile of one rule list: by the host during a load, for a project's list whose bundle it judged missing, untrusted, malformed, of another list or stale, or one that benchhand rules compile asked for (requested)
 

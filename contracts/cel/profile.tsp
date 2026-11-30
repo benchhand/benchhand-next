@@ -39,6 +39,7 @@ model EnvironmentProfile {
 model DescriptorSetRef {
   /** The descriptor set's file name, beside the manifest */
   @pattern("^[a-z0-9][a-z0-9_.-]*\\.binpb$")
+  @extension("not", #{ pattern: "[\\u0000-\\u001f\\u007f]" })
   file: string;
 
   /** The SHA-256 of the descriptor set's exact bytes */
@@ -49,10 +50,30 @@ model DescriptorSetRef {
 model VariableDeclaration {
   name: VariableName;
 
-  /** The variable's type: a primitive such as string or int, or the fully qualified name of a message of the descriptor set */
-  @pattern("^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*$")
-  type: string;
+  /** The variable's type: a CEL primitive, or the fully qualified name of a message of the descriptor set */
+  type: PrimitiveType | MessageTypeName;
 }
+
+/** A CEL primitive type */
+union PrimitiveType {
+  "bool",
+  "int",
+  "uint",
+  "double",
+  "string",
+  "bytes",
+  "duration",
+  "timestamp",
+  "null_type",
+  "dyn",
+}
+
+// STUB(bhn-qem): the pattern checks only the name's form. The CP-1 generator checks that the name is a message of
+// the scope's descriptor set, which a schema can't.
+/** The fully qualified name of a message of the scope's descriptor set: a package and a name, joined by dots, such as benchhand.contracts.record.part.Part */
+@pattern("^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)+$")
+@extension("not", #{ pattern: "[\\u0000-\\u001f\\u007f]" })
+scalar MessageTypeName extends string;
 
 /** One enabled CEL extension at its pinned version. bindings isn't a name, so no profile can enable it: cel-expr-python has no bindings version 1 */
 model Extension {
@@ -106,6 +127,7 @@ union CheckerEngine {
 
 /** A scope's name, such as flow.gate or rule_list.dispatch. It is also the file stem of the scope's generated outputs */
 @pattern("^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$")
+@extension("not", #{ pattern: "[\\u0000-\\u001f\\u007f]" })
 scalar ScopeName extends string;
 
 /** An activation variable's name: an identifier of letters, digits and underscores that isn't a reserved word of the expression language */
@@ -113,28 +135,33 @@ scalar ScopeName extends string;
 @extension(
   "not",
   #{
-    `enum`: #[
-      "false",
-      "in",
-      "null",
-      "true",
-      "as",
-      "break",
-      "const",
-      "continue",
-      "else",
-      "for",
-      "function",
-      "if",
-      "import",
-      "let",
-      "loop",
-      "package",
-      "namespace",
-      "return",
-      "var",
-      "void",
-      "while"
+    anyOf: #[
+      #{ pattern: "[\\u0000-\\u001f\\u007f]" },
+      #{
+        `enum`: #[
+          "false",
+          "in",
+          "null",
+          "true",
+          "as",
+          "break",
+          "const",
+          "continue",
+          "else",
+          "for",
+          "function",
+          "if",
+          "import",
+          "let",
+          "loop",
+          "package",
+          "namespace",
+          "return",
+          "var",
+          "void",
+          "while"
+        ],
+      }
     ],
   }
 )
@@ -142,10 +169,12 @@ scalar VariableName extends string;
 
 /** A release version, such as 0.1.4 or v0.33.4 */
 @pattern("^v?[0-9]+\\.[0-9]+\\.[0-9]+$")
+@extension("not", #{ pattern: "[\\u0000-\\u001f\\u007f]" })
 scalar Version extends string;
 
 /** The container that qualifies the names an expression reads, a dotted name or empty */
 @pattern("^([A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*)?$")
+@extension("not", #{ pattern: "[\\u0000-\\u001f\\u007f]" })
 scalar Container extends string;
 
 @@example(

@@ -14,7 +14,7 @@ Type: object
 | Property | Type | Required | Description |
 |---|---|---|---|
 | `profile_sha256` | [`Sha256`](../provider/protocol.md#sha256) | yes | The profile digest the list was compiled against: the SHA-256 of the scope manifest's RFC 8785 bytes |
-| `checker` | [`Checker`](profile.md#checker) | yes | The checker that compiled the list. It must equal one of the manifest's checkers of record |
+| `checker` | [`BundleChecker`](#bundlechecker) | yes | The checker that compiled the list. It must equal one of the manifest's checkers of record |
 | `rule_list` | [`CompiledRuleList`](#compiledrulelist) | yes |  |
 | `output` | [`CompiledExpression`](#compiledexpression) | yes | The list's output expression |
 | `explanation` | [`CompiledExpression`](#compiledexpression) | no | The list's explanation expression, the list with each output replaced by its explanation. Its checked type is string |
@@ -74,6 +74,20 @@ Example:
 ```
 
 ## Definitions
+
+### `BundleChecker`
+
+The checker of a bundle: the pinned compile tool, its version and the cel-go version it is built with (FR-012). Only the compile tool writes bundles, so cel-expr-python can't be a bundle's checker
+
+Type: object
+
+| Property | Type | Required | Description |
+|---|---|---|---|
+| `engine` | `"benchhand-celcheck"` | yes |  |
+| `version` | [`Version`](profile.md#version) | yes | The compile tool's version constant |
+| `cel_go` | [`Version`](profile.md#version) | yes | The cel.dev/cel-go module version the compile tool is built with |
+
+No other properties are allowed.
 
 ### `CompiledRuleList`
 
@@ -155,7 +169,7 @@ Type: object
 |---|---|---|---|
 | `file` | [`RuleListFile`](../flow/rules.md#rulelistfile) | yes | The list compiled, relative to its origin's root, as CompiledRuleList.file |
 | `reason` | [`CompileReason`](#compilereason) | yes |  |
-| `bundle` | string | yes | The bundle written: relative to the origin's root beside the list, or for a project's list relative to the project root under .benchhand/rules/ `pattern: "^(\\.benchhand/rules/)?([a-z0-9][a-z0-9_-]*/)*[a-z0-9][a-z0-9_-]*\\.celbundle\\.json$"` |
+| `bundle` | string | yes | The bundle written: relative to the origin's root beside the list, or for a project's list relative to the project root under .benchhand/rules/ `pattern: "^(\\.benchhand/rules/)?([a-z0-9][a-z0-9_-]*/)*[a-z0-9][a-z0-9_-]*\\.celbundle\\.json$"`, `not: {"pattern": "[\\u0000-\\u001f\\u007f]"}` |
 | `sha256` | [`Sha256`](../provider/protocol.md#sha256) | yes | The SHA-256 of the bundle's bytes |
 
 No other properties are allowed.
@@ -177,7 +191,7 @@ Base64 bytes, standard alphabet with padding. TypeSpec's bytes would publish the
 
 Type: string
 
-Constraints: `pattern: "^([A-Za-z0-9+/]{4})*([A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{4})$"`
+Constraints: `pattern: "^([A-Za-z0-9+/]{4})*([A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{4})$"`, `not: {"pattern": "[\\u0000-\\u001f\\u007f]"}`
 
 ### `CompileReason`
 

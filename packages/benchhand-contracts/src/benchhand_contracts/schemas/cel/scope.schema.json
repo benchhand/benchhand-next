@@ -181,12 +181,18 @@
         "schema": {
           "description": "The published schema's $id",
           "type": "string",
-          "pattern": "^https://benchhand\\.github\\.io/benchhand/contracts/([a-z0-9-]+/)+[a-z0-9-]+\\.schema\\.json$"
+          "pattern": "^https://benchhand\\.github\\.io/benchhand/contracts/([a-z0-9-]+/)+[a-z0-9-]+\\.schema\\.json$",
+          "not": {
+            "pattern": "[\\u0000-\\u001f\\u007f]"
+          }
         },
         "pointer": {
           "description": "A JSON Pointer into the schema; empty for its root",
           "type": "string",
-          "pattern": "^(/([^~/]|~[01])*)*$"
+          "pattern": "^(/([^~/]|~[01])*)*$",
+          "not": {
+            "pattern": "[\\u0000-\\u001f\\u007f]"
+          }
         }
       }
     },
@@ -206,7 +212,10 @@
         "path": {
           "description": "A dotted field path below the variable, such as intent.facts",
           "type": "string",
-          "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*$"
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*$",
+          "not": {
+            "pattern": "[\\u0000-\\u001f\\u007f]"
+          }
         }
       }
     },

@@ -9,10 +9,18 @@ direction: right
     label: "bundle  «document»"
     shape: sql_table
     "profile_sha256": "Sha256" { constraint: "req" }
-    "checker": "Checker" { constraint: "req" }
+    "checker": "BundleChecker" { constraint: "req" }
     "rule_list": "CompiledRuleList" { constraint: "req" }
     "output": "CompiledExpression" { constraint: "req" }
     "explanation": "CompiledExpression"
+  }
+  "cel_bundle__BundleChecker": {
+    class: owned
+    label: "BundleChecker  «type»"
+    shape: sql_table
+    "engine": "const benchhand-celcheck" { constraint: "req" }
+    "version": "Version" { constraint: "req" }
+    "cel_go": "Version" { constraint: "req" }
   }
   "cel_bundle__CompiledRuleList": {
     class: owned
@@ -32,21 +40,7 @@ direction: right
     "sha256": "Sha256" { constraint: "req" }
   }
 }
-"cel_bundle__RuleListCompile": {
-  class: owned
-  label: "RuleListCompile  «type»"
-  shape: sql_table
-  "file": "RuleListFile" { constraint: "req" }
-  "reason": "CompileReason" { constraint: "req" }
-  "bundle": "string" { constraint: "req" }
-  "sha256": "Sha256" { constraint: "req" }
-}
-"stub__cel_profile__Checker": {
-  class: stub
-  label: "Checker\n(cel/profile)"
-  link: "../profile/01-profile.svg"
-}
 
-"aggregate__cel_bundle"."cel_bundle"."checker" -> "stub__cel_profile__Checker": "checker [1]" { class: association }
+"aggregate__cel_bundle"."cel_bundle"."checker" -> "aggregate__cel_bundle"."cel_bundle__BundleChecker": "checker [1]" { class: composition }
 "aggregate__cel_bundle"."cel_bundle"."rule_list" -> "aggregate__cel_bundle"."cel_bundle__CompiledRuleList": "rule_list [1]" { class: composition }
 "aggregate__cel_bundle"."cel_bundle" -> "aggregate__cel_bundle"."cel_bundle__CompiledExpression": "output [1]\nexplanation [0..1]" { class: composition }

@@ -118,6 +118,9 @@ export interface Artifact {
   mediaType: string;
   role: string;
   bytes: number;
+  /**
+   * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
+   */
   sha256: string;
 }
 /**

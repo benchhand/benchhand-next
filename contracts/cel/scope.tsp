@@ -53,10 +53,12 @@ model ScopeVariable {
 
   /** The published schema's $id */
   @pattern("^https://benchhand\\.github\\.io/benchhand/contracts/([a-z0-9-]+/)+[a-z0-9-]+\\.schema\\.json$")
+  @extension("not", #{ pattern: "[\\u0000-\\u001f\\u007f]" })
   schema: string;
 
   /** A JSON Pointer into the schema; empty for its root */
   @pattern("^(/([^~/]|~[01])*)*$")
+  @extension("not", #{ pattern: "[\\u0000-\\u001f\\u007f]" })
   pointer: string;
 }
 
@@ -67,6 +69,7 @@ model OmittedField {
 
   /** A dotted field path below the variable, such as intent.facts */
   @pattern("^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*$")
+  @extension("not", #{ pattern: "[\\u0000-\\u001f\\u007f]" })
   path: string;
 }
 
