@@ -6,7 +6,7 @@ A provider's manifest, benchhand-provider.toml: its name and version, the protoc
 
 ## Diagrams
 
-7 types in 1 diagrams.
+9 types in 1 diagrams.
 
 ### 1. `manifest`
 
@@ -19,6 +19,8 @@ Relationships in diagram 1:
 | manifest | composition via `protocol` | manifest.protocol | 1 |
 | manifest | association via `hooks` | HookDecl (provider/protocol) | 1..* |
 | manifest.environment | inheritance (the source is the parent) | manifest.environment.uv | — |
+| manifest.environment.freecad | composition via `addons` | FreecadAddon | 0..* |
+| manifest.environment.freecad | composition via `lock` | EnvironmentLock | 0..1 |
 | manifest.environment | inheritance (the source is the parent) | manifest.environment.freecad | — |
 | manifest.environment | inheritance (the source is the parent) | manifest.environment.system | — |
 | manifest | composition via `environment` | manifest.environment | 1 |
@@ -72,6 +74,26 @@ Types of other contracts, drawn as stubs: [`provider/protocol`](protocol.md).
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `kind` | `const freecad` | yes |  |
+| `addons` | `FreecadAddon[1..*]` | no | The FreeCAD addons the provider needs, each pinned to a full commit id |
+| `lock` | `EnvironmentLock` | no | The hashed lock of the pure-Python dependencies the addons need: a requirements file with a hash for every package |
+
+### `FreecadAddon`
+
+A FreeCAD addon pinned to one commit of its repository
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `url` | `HttpsUrl` | yes | The addon's git repository |
+| `commit` | `string` | yes | The full 40-hex git commit id, never a branch, a tag or an abbreviated id |
+
+### `EnvironmentLock`
+
+A lock file in the provider package and the sha256 of its bytes. The environment builder checks the bytes against sha256 before it installs
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `path` | `PackageRelativePath` | yes | The lock file, relative to the provider package root: / separators, no leading /, no .. segment and no drive letter |
+| `sha256` | `Sha256` | yes | The SHA-256 of exactly the lock file's bytes |
 
 ### `manifest.environment.system`
 

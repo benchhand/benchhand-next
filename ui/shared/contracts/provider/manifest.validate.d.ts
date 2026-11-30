@@ -4,3 +4,7 @@
 import type { ValidateFunction } from "ajv";
 
 export declare const validate: ValidateFunction;
+export declare const validateHttpsUrl: ValidateFunction;
+export declare const validateFreecadAddon: ValidateFunction;
+export declare const validateEnvironmentLock: ValidateFunction;
+export declare const validatePackageRelativePath: ValidateFunction;

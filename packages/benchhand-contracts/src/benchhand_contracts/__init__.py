@@ -22,6 +22,8 @@ The stable API:
   same way.
 - ``VerificationRow`` is the model of the packaged schema ``schemas/record/verification-row.schema.json``,
   checked the same way.
+- ``ProviderManifest`` is the model of the packaged schema ``schemas/provider/manifest.schema.json``, checked the
+  same way.
 
 The schemas ship as package data in ``benchhand_contracts/schemas`` and the conformance fixtures in
 ``benchhand_contracts/examples``, so an installed wheel needs no repository checkout.
@@ -30,6 +32,7 @@ The schemas ship as package data in ``benchhand_contracts/schemas`` and the conf
 from .envelope import Envelope
 from .finding import Finding
 from .provenance import ProvenanceStamp
+from .provider_manifest import ProviderManifest
 from .seal_intent import SealIntent
 from .validation import ContractViolation, UnknownSchemaError, schema_at, validate, violations
 from .verification_row import VerificationRow
@@ -39,6 +42,7 @@ __all__ = [
     "Envelope",
     "Finding",
     "ProvenanceStamp",
+    "ProviderManifest",
     "SealIntent",
     "UnknownSchemaError",
     "VerificationRow",

@@ -32,14 +32,6 @@ class Environment(ContractModel):
     dependencies: list[str]
 
 
-class Environment1(ContractModel):
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    kind: Literal["freecad"]
-
-
 class Environment2(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -55,6 +47,65 @@ class CliItem(ContractModel):
     )
     name: Annotated[str, Field(pattern="^[a-z][a-z0-9-]*$")]
     summary: str
+
+
+class FreecadAddon(ContractModel):
+    """
+    A FreeCAD addon pinned to one commit of its repository
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    url: Annotated[
+        str,
+        Field(
+            pattern="^https://[^/?#@\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]+([/?#][^\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]*)?$"
+        ),
+    ]
+    """
+    The addon's git repository
+    """
+    commit: Annotated[str, Field(pattern="^[0-9a-f]{40}$")]
+    """
+    The full 40-hex git commit id, never a branch, a tag or an abbreviated id
+    """
+
+
+class EnvironmentLock(ContractModel):
+    """
+    A lock file in the provider package and the sha256 of its bytes. The environment builder checks the bytes against sha256 before it installs
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    path: Annotated[str, Field(min_length=1, pattern="^[^/\\\\][^\\\\]*$")]
+    """
+    The lock file, relative to the provider package root: / separators, no leading /, no .. segment and no drive letter
+    """
+    sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
+    """
+    The SHA-256 of exactly the lock file's bytes
+    """
+
+
+class Environment1(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    kind: Literal["freecad"]
+    addons: Annotated[list[FreecadAddon] | None, Field(min_length=1)] = None
+    """
+    The FreeCAD addons the provider needs, each pinned to a full commit id
+    """
+    lock: EnvironmentLock | None = None
+    """
+    The hashed lock of the pure-Python dependencies the addons need: a requirements file with a hash for every package
+    """
 
 
 class BenchhandProviderToml(ContractModel):
