@@ -58,6 +58,17 @@ def _unresolved(retainer: AxialRetainer, placed: Inventory) -> list[str]:
     return [ref for ref in refs if not isinstance(placed.resolve(ref), Occurrence)]
 
 
+def _holds_itself(kind: str, retainer: AxialRetainer) -> bool:
+    """A locating fit named as its own press-fit retainer; its parts are never resolved."""
+    return retainer.type is Type4.press_fit and kind != "press_fit"
+
+
+def _names_parts(fit: Retained) -> bool:
+    """Whether the part-resolution check would resolve this fit's retainer parts."""
+    _, _, kind, retainer = fit
+    return retainer is not None and bool(retainer.parts) and not _holds_itself(kind, retainer)
+
+
 def _hardware(fit: Retained, placed: Inventory | None) -> Finding | None:
     """Why a retainer's hardware is not modelled, or None when it is or `placed` is unknown."""
     index, interface_id, kind, retainer = fit
@@ -84,7 +95,7 @@ def _fit(fit: Retained, placed: Inventory | None) -> Finding | None:
             "cap, capture, press fit or adhesive that keeps it from walking along its axis"
         )
         return _error(MISSING, message, interface_id, *where)
-    if retainer.type is Type4.press_fit and kind != "press_fit":
+    if _holds_itself(kind, retainer):
         message = (
             f"{interface_id} {kind}: a clearance or transition fit cannot be its own press-fit retainer; "
             "name the feature or hardware that holds it"
@@ -95,7 +106,7 @@ def _fit(fit: Retained, placed: Inventory | None) -> Finding | None:
 
 def _skipped(fits: list[Retained], placed: Inventory | None) -> list[Finding]:
     """One `record.check_skipped` when assembly.yaml did not read and a retainer names parts to resolve."""
-    if placed is not None or not any(retainer is not None and retainer.parts for *_, retainer in fits):
+    if placed is not None or not any(_names_parts(fit) for fit in fits):
         return []
     message = (
         f"{CHECK} skipped for retainer parts: {documents.ASSEMBLY.path} doesn't read, so no part resolves"

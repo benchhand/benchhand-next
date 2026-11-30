@@ -84,6 +84,12 @@ def test_a_fit_without_an_axial_retainer_is_an_error_from_parts_on(lamp_arm: Pat
     assert "H7/f7" not in item.message
 
 
+def test_a_fit_without_an_axial_retainer_is_an_error_at_a_later_stage(lamp_arm: Path) -> None:
+    stage(lamp_arm, "detail")
+    fit(lamp_arm, 1, "locating_fit", axial_retainer=None)
+    assert list(coded(lamp_arm, AXIAL)) == [f"{INTERFACES}#/interfaces/1/limits/locating_fit"]
+
+
 def test_a_press_fit_without_an_axial_retainer_is_an_error_too(lamp_arm: Path) -> None:
     stage(lamp_arm, "parts")
     fit(lamp_arm, 0, "press_fit", axial_retainer=None)
@@ -192,3 +198,14 @@ def test_an_unreadable_assembly_still_checks_retainers_and_names_the_part_check_
     assert retainers == [(f"{AXIAL}_missing", "/interfaces/2/limits/locating_fit")]
     skipped = [item for item in findings if item.code == "record.check_skipped"]
     assert [(item.path, item.severity) for item in skipped] == [("hw/assembly.yaml", Severity.info)]
+
+
+def test_an_unreadable_assembly_with_only_a_self_retaining_fit_names_no_skip(lamp_arm: Path) -> None:
+    stage(lamp_arm, "parts")
+    fit(lamp_arm, 1, "locating_fit", axial_retainer={"type": "shoulder"})
+    fit(lamp_arm, 2, "locating_fit", axial_retainer={"type": "press_fit", "parts": ["LMP-0011"]})
+    (lamp_arm / "hw/assembly.yaml").write_text("joints: [\n", encoding="utf-8")
+    findings = validate(lamp_arm)
+    retainers = [(item.code, item.pointer) for item in findings if item.code.startswith(AXIAL)]
+    assert retainers == [(f"{AXIAL}_self", "/interfaces/2/limits/locating_fit/axial_retainer")]
+    assert [item for item in findings if item.code == "record.check_skipped"] == []
