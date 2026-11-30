@@ -17,7 +17,7 @@ namespace Provider.Settings;
 @extension("x-version", "0.1.0")
 @extension("x-status", "provisional")
 model ProviderSettings {
-  /** The providers this file adds, each by its manifest file: a path, or a PinnedManifest that also holds the sha256 of the reviewed manifest bytes. A relative path is relative to the file that holds it. Finding a provider here gives it no authority to run */
+  /** The providers this file adds, each by its manifest file: a path relative to the file that holds it, or a PinnedManifest that also holds the sha256 of the reviewed manifest bytes. An entry authorizes its provider to run only in the user's benchhand.toml, never in a project's */
   manifests?: ProviderManifestEntry[];
 
   /** Deadline overrides in seconds, by hook method (solver/solve) or by provider and hook method (solver-casadi:solver/solve) */
@@ -29,7 +29,8 @@ model ProviderSettings {
   )
   timeouts?: Record<ProviderSettingsTimeoutsValue>;
 
-  // STUB(bhn-ektj): the defaults below are constants until spec 009's limit registry holds them.
+  // STUB(bhn-ektj): registry registration pending. Spec 009's limit registry registers these two fields as
+  // providers.hook_timeout_s and providers.long_hook_timeout_s, with their ceilings.
   /** The deadline of a hook without an override or a manifest timeout, in seconds, except the long hooks */
   @minValue(1)
   hook_timeout_s?: integer = 300;
@@ -39,13 +40,13 @@ model ProviderSettings {
   long_hook_timeout_s?: integer = 3600;
 }
 
-/** A manifest file a settings file lists: its path alone, or pinned to the bytes the user reviewed */
+/** A manifest file a settings file lists: its relative path alone, or pinned to the bytes the user reviewed */
 union ProviderManifestEntry {
-  ProviderManifestPath,
+  ProviderManifestRelativePath,
   PinnedManifest,
 }
 
-/** A manifest the user reviewed, with the sha256 of its bytes. spec 009's provider trust writes it into the user's benchhand.toml, and only a pin in the user's file authorizes the provider to run */
+/** A manifest the user reviewed, with the sha256 of its bytes. spec 009's provider trust writes it into the user's benchhand.toml. A pin grants authority only in the user's own file, as a plain path there does. A manifest whose bytes differ from its pin is refused */
 model PinnedManifest {
   /** The manifest file, an absolute path or one relative to the file that holds it */
   path: ProviderManifestPath;
@@ -57,6 +58,11 @@ model PinnedManifest {
 @extension("x-inline", true)
 @minLength(1)
 scalar ProviderManifestPath extends string;
+
+/** A non-empty manifest path relative to the file that holds it: it doesn't start with / */
+@extension("x-inline", true)
+@pattern("^[^/]")
+scalar ProviderManifestRelativePath extends string;
 
 @extension("x-inline", true)
 @minValue(1)

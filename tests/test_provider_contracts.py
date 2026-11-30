@@ -77,7 +77,12 @@ REFUSED = {
         f"{SETTINGS}#/properties/timeouts/additionalProperties/type",
     ),
     "empty-manifest-path": Refused(
-        {"manifests": [""]}, "/manifests/0", f"{SETTINGS}#/$defs/ProviderManifestEntry/anyOf/0/minLength"
+        {"manifests": [""]}, "/manifests/0", f"{SETTINGS}#/$defs/ProviderManifestEntry/anyOf/0/pattern"
+    ),
+    "absolute-plain-manifest-path": Refused(
+        {"manifests": ["/home/dev/providers/kernel-local/benchhand-provider.toml"]},
+        "/manifests/0",
+        f"{SETTINGS}#/$defs/ProviderManifestEntry/anyOf/0/pattern",
     ),
     "empty-pinned-manifest-path": Refused(
         {"manifests": [{"path": "", "sha256": DIGEST}]},
@@ -124,6 +129,23 @@ def test_an_empty_providers_table_takes_the_class_defaults() -> None:
     assert settings.model_dump(exclude_none=True) == {"hook_timeout_s": 300, "long_hook_timeout_s": 3600}
 
 
+ACCEPTED = {
+    "absolute-pinned-manifest-path": {
+        "manifests": [{"path": "/home/dev/providers/kernel-local/benchhand-provider.toml", "sha256": DIGEST}]
+    },
+    "relative-pinned-manifest-path": {"manifests": [{"path": MANIFEST, "sha256": DIGEST}]},
+    "plain-manifest-path-above-the-file": {
+        "manifests": ["../providers/kernel-local/benchhand-provider.toml"]
+    },
+}
+
+
+@pytest.mark.parametrize("instance", ACCEPTED.values(), ids=ACCEPTED.keys())
+def test_the_settings_schema_and_model_accept(instance: dict[str, Any]) -> None:
+    assert violations(SETTINGS, instance) == []
+    BenchhandProviderSettingsProvisional.model_validate(instance)
+
+
 @pytest.mark.parametrize("case", REFUSED.values(), ids=REFUSED.keys())
 def test_the_settings_schema_refuses(case: Refused) -> None:
     found = violations(SETTINGS, case.instance)
@@ -140,11 +162,12 @@ def test_the_settings_model_refuses(case: Refused) -> None:
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
 def test_the_ajv_validator_agrees_with_the_schema(tmp_path: Path) -> None:
-    instances = [*_examples(), *(case.instance for case in REFUSED.values())]
+    valid = [*_examples(), *ACCEPTED.values()]
+    instances = [*valid, *(case.instance for case in REFUSED.values())]
     runner = tmp_path / "run.mjs"
     runner.write_text(
         f"const {{ validate }} = await import({json.dumps((VALIDATORS / 'provider/settings.validate.js').as_uri())});\n"
         f"console.log(JSON.stringify({json.dumps(instances)}.map((instance) => validate(instance))));\n"
     )
     output = subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
-    assert json.loads(output) == [True] * len(_examples()) + [False] * len(REFUSED)
+    assert json.loads(output) == [True] * len(valid) + [False] * len(REFUSED)

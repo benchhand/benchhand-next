@@ -24,14 +24,14 @@ Relationships in diagram 1:
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `manifests` | `ProviderManifestEntry[]` | no | The providers this file adds, each by its manifest file: a path, or a PinnedManifest that also holds the sha256 of the reviewed manifest bytes. A relative path is relative to the file that holds it. Finding a provider here gives it no authority to run |
+| `manifests` | `ProviderManifestEntry[]` | no | The providers this file adds, each by its manifest file: a path relative to the file that holds it, or a PinnedManifest that also holds the sha256 of the reviewed manifest bytes. An entry authorizes its provider to run only in the user's benchhand.toml, never in a project's |
 | `timeouts` | `integer by key` | no | Deadline overrides in seconds, by hook method (solver/solve) or by provider and hook method (solver-casadi:solver/solve) |
 | `hook_timeout_s` | `integer` | no | The deadline of a hook without an override or a manifest timeout, in seconds, except the long hooks |
 | `long_hook_timeout_s` | `integer` | no | The deadline of solver/solve, collision/sweep and every cad-app hook without an override or a manifest timeout, in seconds |
 
 ### `PinnedManifest`
 
-A manifest the user reviewed, with the sha256 of its bytes. spec 009's provider trust writes it into the user's benchhand.toml, and only a pin in the user's file authorizes the provider to run
+A manifest the user reviewed, with the sha256 of its bytes. spec 009's provider trust writes it into the user's benchhand.toml. A pin grants authority only in the user's own file, as a plain path there does. A manifest whose bytes differ from its pin is refused
 
 | Field | Type | Required | Description |
 |---|---|---|---|

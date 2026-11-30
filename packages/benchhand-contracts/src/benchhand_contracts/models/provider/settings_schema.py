@@ -14,7 +14,7 @@ TimeoutsAdditionalProperty = TypeAliasType("TimeoutsAdditionalProperty", Annotat
 
 class PinnedManifest(ContractModel):
     """
-    A manifest the user reviewed, with the sha256 of its bytes. spec 009's provider trust writes it into the user's benchhand.toml, and only a pin in the user's file authorizes the provider to run
+    A manifest the user reviewed, with the sha256 of its bytes. spec 009's provider trust writes it into the user's benchhand.toml. A pin grants authority only in the user's own file, as a plain path there does. A manifest whose bytes differ from its pin is refused
     """
 
     model_config = ConfigDict(
@@ -40,9 +40,9 @@ class BenchhandProviderSettingsProvisional(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    manifests: list[PinnedManifest | Annotated[str, StringConstraints(min_length=1)]] | None = None
+    manifests: list[PinnedManifest | Annotated[str, StringConstraints(pattern=r"^[^/]")]] | None = None
     """
-    The providers this file adds, each by its manifest file: a path, or a PinnedManifest that also holds the sha256 of the reviewed manifest bytes. A relative path is relative to the file that holds it. Finding a provider here gives it no authority to run
+    The providers this file adds, each by its manifest file: a path relative to the file that holds it, or a PinnedManifest that also holds the sha256 of the reviewed manifest bytes. An entry authorizes its provider to run only in the user's benchhand.toml, never in a project's
     """
     timeouts: (
         dict[

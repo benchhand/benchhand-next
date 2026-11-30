@@ -9,7 +9,7 @@
   "additionalProperties": false,
   "properties": {
     "manifests": {
-      "description": "The providers this file adds, each by its manifest file: a path, or a PinnedManifest that also holds the sha256 of the reviewed manifest bytes. A relative path is relative to the file that holds it. Finding a provider here gives it no authority to run",
+      "description": "The providers this file adds, each by its manifest file: a path relative to the file that holds it, or a PinnedManifest that also holds the sha256 of the reviewed manifest bytes. An entry authorizes its provider to run only in the user's benchhand.toml, never in a project's",
       "type": "array",
       "items": {
         "$ref": "#/$defs/ProviderManifestEntry"
@@ -61,11 +61,12 @@
   ],
   "$defs": {
     "ProviderManifestEntry": {
-      "description": "A manifest file a settings file lists: its path alone, or pinned to the bytes the user reviewed",
+      "description": "A manifest file a settings file lists: its relative path alone, or pinned to the bytes the user reviewed",
       "anyOf": [
         {
+          "description": "A non-empty manifest path relative to the file that holds it: it doesn't start with /",
           "type": "string",
-          "minLength": 1
+          "pattern": "^[^/]"
         },
         {
           "$ref": "#/$defs/PinnedManifest"
@@ -73,7 +74,7 @@
       ]
     },
     "PinnedManifest": {
-      "description": "A manifest the user reviewed, with the sha256 of its bytes. spec 009's provider trust writes it into the user's benchhand.toml, and only a pin in the user's file authorizes the provider to run",
+      "description": "A manifest the user reviewed, with the sha256 of its bytes. spec 009's provider trust writes it into the user's benchhand.toml. A pin grants authority only in the user's own file, as a plain path there does. A manifest whose bytes differ from its pin is refused",
       "type": "object",
       "additionalProperties": false,
       "required": [
