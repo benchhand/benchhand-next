@@ -8,6 +8,7 @@ unit, from the `x-units` table of the packaged common/quantity.schema.json (spec
 from __future__ import annotations
 
 import json
+from dataclasses import FrozenInstanceError
 from importlib.resources import files
 from typing import Any
 
@@ -65,3 +66,11 @@ def test_canonical_units_of_named_dimensions() -> None:
 @pytest.mark.parametrize("dimension", ["stress", "Length", ""])
 def test_an_unlisted_dimension_returns_none(dimension: str) -> None:
     assert canonical_unit(dimension) is None
+
+
+def test_a_returned_entry_refuses_mutation() -> None:
+    entry = unit_entry("deg_C")
+    assert entry is not None
+    with pytest.raises(FrozenInstanceError):
+        entry.offset = 0  # type: ignore[misc]
+    assert unit_entry("deg_C") == UnitEntry("temperature", 1, 273.15)

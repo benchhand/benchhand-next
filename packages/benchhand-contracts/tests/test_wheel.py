@@ -48,6 +48,12 @@ manifest = json.loads((schemas / "provider" / "manifest.schema.json").read_text(
 validate(f"{contracts}/provider/manifest.schema.json", manifest)
 protocol_schema.HookDecl.model_validate({"kind": "kernel", "id": "build123d"})
 
+# The unit table is read from the packaged common/quantity schema.
+from benchhand_contracts.quantity import unit_entry
+
+entry = unit_entry("deg_C")
+assert entry is not None and (entry.dimension, entry.factor, entry.offset) == ("temperature", 1, 273.15), entry
+
 # A record made of the packaged examples saves and loads through the record contracts in the wheel.
 import tempfile
 from pathlib import Path
