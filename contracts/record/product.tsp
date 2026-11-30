@@ -122,8 +122,8 @@ model Product {
 
     sealed_binaries?: ProductSealedBinaries;
 
-    /** The git branch that versions are sealed on, written by the storage setup; a seal elsewhere, on a detached HEAD, or in git with no recorded branch is refused */
-    @minLength(1)
+    /** The git branch that versions are sealed on, written by the storage setup; a seal elsewhere, on a detached HEAD, or in git with no recorded branch is refused. The pattern follows `git check-ref-format --branch`: slash-separated parts, none empty or starting with a dot; no space, control character, `..`, `@{`, backslash or any of `~^:?*[`; not starting with `-` and not ending with a dot. The generated models need a pattern without look-ahead, which can't refuse a part ending in `.lock` or the name `HEAD`, so the storage setup refuses those */
+    @pattern("^(?:(?:\\{+|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{]|[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{-])\\{*(?:@*[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{]\\{*)*@*|\\{*@+)(?:\\.(?:(?:\\{+|@*[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])\\{*(?:@*[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{]\\{*)*@*|\\{*@+))*(?:\\.?/(?:(?:\\{+|@*[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])\\{*(?:@*[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{]\\{*)*@*|\\{*@+)(?:\\.(?:(?:\\{+|@*[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])\\{*(?:@*[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{]\\{*)*@*|\\{*@+))*)*$")
     main_line?: string;
   };
 

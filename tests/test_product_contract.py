@@ -18,6 +18,7 @@ from benchhand_contracts.models.record.product_schema import (
     BenchhandProductRecordHwProductYaml,
     SealedBinaries,
 )
+from pydantic import ValidationError
 
 PRODUCT_ID = "https://benchhand.github.io/benchhand/contracts/record/product.schema.json"
 
@@ -61,3 +62,39 @@ def test_a_sealed_binaries_choice_outside_ignored_lfs_and_git_is_refused() -> No
 def test_an_empty_main_line_is_refused() -> None:
     found = violations(PRODUCT_ID, _with_storage(main_line=""))
     assert [violation.pointer for violation in found] == ["/storage/main_line"]
+
+
+@pytest.mark.parametrize(
+    "branch", ["main", "feature/x", "release/1.2/rc.1", "a./b", "@", "a{b", "wip@home", "résumé"]
+)
+def test_a_git_branch_name_is_a_main_line(branch: str) -> None:
+    assert violations(PRODUCT_ID, _with_storage(main_line=branch)) == []
+
+
+# Each is refused by `git check-ref-format --branch`.
+@pytest.mark.parametrize(
+    "branch",
+    [
+        "release candidate",
+        "a..b",
+        "-x",
+        "/main",
+        "main/",
+        "feature//x",
+        ".hidden",
+        "feature/.x",
+        "main.",
+        "a@{b",
+        "tab\there",
+        "del\x7f",
+        *(f"a{character}b" for character in "~^:?*[\\"),
+    ],
+)
+def test_a_main_line_git_refuses_as_a_branch_name_is_refused(branch: str) -> None:
+    found = violations(PRODUCT_ID, _with_storage(main_line=branch))
+    assert [violation.pointer for violation in found] == ["/storage/main_line"]
+
+
+def test_the_generated_model_refuses_a_main_line_that_is_not_a_branch_name() -> None:
+    with pytest.raises(ValidationError, match="main_line"):
+        BenchhandProductRecordHwProductYaml.model_validate(_with_storage(main_line="a..b"))

@@ -141,9 +141,14 @@ class Storage(ContractModel):
     """
     Where the sealed generated binaries are kept; absent means ignored. ignored leaves them out of git, so a clone expects them absent; lfs tracks them in git LFS; git tracks them in plain git. The sealed text and each version's record snapshot are tracked whatever the choice
     """
-    main_line: Annotated[str | None, Field(min_length=1)] = None
+    main_line: Annotated[
+        str | None,
+        Field(
+            pattern="^(?:(?:\\{+|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{]|[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{-])\\{*(?:@*[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{]\\{*)*@*|\\{*@+)(?:\\.(?:(?:\\{+|@*[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])\\{*(?:@*[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{]\\{*)*@*|\\{*@+))*(?:\\.?/(?:(?:\\{+|@*[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])\\{*(?:@*[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{]\\{*)*@*|\\{*@+)(?:\\.(?:(?:\\{+|@*[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])\\{*(?:@*[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{]\\{*)*@*|\\{*@+))*)*$"
+        ),
+    ] = None
     """
-    The git branch that versions are sealed on, written by the storage setup; a seal elsewhere, on a detached HEAD, or in git with no recorded branch is refused
+    The git branch that versions are sealed on, written by the storage setup; a seal elsewhere, on a detached HEAD, or in git with no recorded branch is refused. The pattern follows `git check-ref-format --branch`: slash-separated parts, none empty or starting with a dot; no space, control character, `..`, `@{`, backslash or any of `~^:?*[`; not starting with `-` and not ending with a dot. The generated models need a pattern without look-ahead, which can't refuse a part ending in `.lock` or the name `HEAD`, so the storage setup refuses those
     """
 
 

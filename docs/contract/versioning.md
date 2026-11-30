@@ -91,7 +91,7 @@ Before the first release nothing is published, so a narrowing keeps its version.
 
 `record/policy.schema.json` 1.1.0 added the optional `rigor`, `standard` or `regulated`, where an absent value means `standard`. The change is additive, so it raised the minor version.
 
-`record/product.schema.json` 1.1.0 added two optional fields to `storage` (spec 003). `sealed_binaries` is `ignored`, `lfs` or `git`, and an absent value means `ignored` (FR-028). `main_line` names the git branch that a seal must run on. The storage setup writes it, and it can't be empty (FR-023). `results_in_git` stays until spec 005 retires it. The change is additive, so it raised the minor version. A product record without the new fields keeps its bytes and validates.
+`record/product.schema.json` 1.1.0 added two optional fields to `storage` (spec 003). `sealed_binaries` is `ignored`, `lfs` or `git`, and an absent value means `ignored` (FR-028). `main_line` names the git branch that a seal must run on, and the storage setup writes it (FR-023). Its pattern follows `git check-ref-format --branch`. The setup refuses the two names that a pattern without look-ahead can't: a part ending in `.lock`, and `HEAD`. `results_in_git` stays until spec 005 retires it. The change is additive, so it raised the minor version. A product record without the new fields keeps its bytes and validates.
 
 `record/part.schema.json` 1.1.0 added the optional `render`, `shown`, `ghost` or `hidden`, where an absent value means `shown` (prototype PR #332). The change is additive, so it raised the minor version.
 
