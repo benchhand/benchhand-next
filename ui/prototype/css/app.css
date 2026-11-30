@@ -271,7 +271,8 @@ details.cel code { display: block; overflow-wrap: anywhere; padding: var(--sp-1)
 .next-elsewhere a { margin-left: var(--sp-2); }
 .record-tabs { border-top: var(--rule-strong); padding-top: var(--sp-3); }
 /* Tables that fit their panel: the first column wraps as prose; a stacked table turns each row into a card under 768. */
-.fit-stack td:first-child, .fit-prose td:first-child { white-space: normal; font-family: inherit; min-width: 12rem; }
+.fit-stack td:first-child, .fit-prose td:first-child { white-space: normal; font-family: inherit; }
+.fit-stack td:first-child { min-width: 12rem; }
 .fit-stack td:not(:first-child), .fit-stack th:not(:first-child) { white-space: nowrap; width: 1%; text-align: right; }
 
 /* Reference IDs: the one link style for an object. Nothing else looks like this. */

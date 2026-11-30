@@ -20,7 +20,7 @@ One live page. Every route renders inside the same shell, and the 3D viewer neve
 
 | Region | Job | Content |
 |---|---|---|
-| Top bar | Set the context | wordmark, project id once, version picker, search (`/` or Ctrl-K), live status (its menu holds the build replay), theme |
+| Top bar | Set the context | wordmark, project id once, version picker, one indicator when a gate needs you, search (Ctrl-K or Cmd-K), live status (its menu holds the build replay), the dark theme switch |
 | Stage rail | Switch stages | the 13 stages with their gate states, then History and Files. The only navigation |
 | Main panel | Show what's next | "Next for you" (the open gate or question), the stage's own content, then tabs Decisions, Requirements, Checks |
 | Viewer dock | Watch the model | the live 3D view of the selected version, compare overlay or side by side, camera controls |
@@ -30,11 +30,16 @@ Breakpoints, one column grid for every route:
 
 | Width | Grid |
 |---|---|
-| 1280 and up | rail 13rem · main `minmax(0, 1fr)` · viewer `minmax(24rem, 0.9fr)`, viewer sticky |
-| 768 to 1279 | rail 12rem · one column: viewer (40vh) above the main panel |
-| under 768 | the rail becomes a scrolling strip under the top bar · viewer (35vh) · main panel |
+| 1280 and up | rail 13rem · main `minmax(0, 1fr)` · viewer `minmax(24rem, 0.9fr)`, sticky under the top bar at full height |
+| 768 to 1279 | rail 12rem · one column: a sticky viewer strip, `max(30vh, 14rem)`, above the main panel. **Expand viewer** grows it to 70vh |
+| under 768 | top bar · one row: a **Stage NN · name** button that opens the stage list, then History and Files · a sticky viewer strip, `max(28vh, 12rem)`, under that row. **Expand viewer** makes it full screen |
 
-The drawer is `min(34rem, 100vw)` wide and slides over the viewer column, so it is never a sliver.
+The collapsed strip hides the camera buttons, Isolate and Capture; Expand shows them. The focused canvas takes the
+arrow keys in either size.
+
+From 1024 up, the drawer is a non-modal dialog in its own column on the right: 26rem from 1280, 24rem from 1024.
+It pushes the page instead of covering the viewer. Under 1024 it is `min(30rem, 100vw)` and modal: the page behind
+is inert and Tab wraps inside it. A route change closes it.
 
 ```wireloom
 window "benchhand":
@@ -129,7 +134,7 @@ dialog, the image lightbox, and the provenance popover on a known value.
 | Compare two specific versions; Open in 3D duplicates | History's from and to pickers drive the docked viewer |
 | Versions combined with compare and history | one History view |
 | Data still JSON (use case) | known values render as value, status badge and a provenance popover |
-| Record inspector too narrow | the drawer is up to 34rem wide on every route |
+| Record inspector too narrow | the drawer is 24rem to 26rem in its own column from 1024, up to 30rem below |
 | Some record items clickable, others not | every reference ID is a link that opens the drawer; nothing else looks like one |
 | Remove the descriptive or hedging slop | subtitles, helper lines and repeated product ids removed |
 | Access to STEP, BOM, assembly guide (addendum) | Files, the release package, search |
@@ -152,7 +157,7 @@ The server only serves files. It needs no install, and the JSON under `ui/protot
 3. **Any underlined ID** (`GHA-0005`, `IF-027`, `DR-042`, `REQ-001`, `@bush-s`, a check, a file) opens the drawer.
    `IF-027` shows its parts, fit table, the assumption flagged ASSUMED and the decisions, with the prose under
    **Original text**. A part opens on a summary with tabs for parameters, interfaces, decisions, history and files.
-4. **Search**: press `/` or Ctrl-K, type `IF-027` or `bush`, press Enter.
+4. **Search**: press Ctrl-K (Cmd-K on a Mac), type `IF-027` or `bush`, press Enter.
 5. **Version picker** (top bar). Drawings, files, checks and the viewer follow it. v26, v29, v33 and v36 have 3D.
 6. **History** (rail). Pick any two versions. The viewer draws the compare; try **Side by side** and drag in
    either view. Below are the part and field diff, the gate steps between the two, the checks, and the drawing
@@ -308,7 +313,8 @@ go through a POST.
 | `facts.changed` | `table`, `revision` | a fact-cache commit (SQLite WAL) |
 
 On `glb.released` the viewer loads the new model into the same scene and keeps the camera and the selection.
-The prototype plays the stream from `api/mock/events.json`. **Drop stream** shows the reconnecting state.
+The prototype plays the stream from `api/mock/events.json`. For maintainers: `dropConnection()` in `js/api.js`
+shows the reconnecting state; the UI has no control for it.
 
 ## Decisions to confirm
 
@@ -338,7 +344,11 @@ its gate bead (`bhn-mol-ppm3` intent, `bhn-mol-y7a4` system).
 | R5 | The event log page is removed; the live status speaks each event and this file lists them | top-level nav cap | redesign |
 | R6 | Reference IDs are the only link-styled text: an underlined monospace button. Navigation links are plain | owner: some things clickable, others not | redesign |
 | R7 | Interface prose is structured on the client from the description and `limits`; the proposed fields below would make it exact | brief §7 | redesign |
-| R8 | Drawer width `min(34rem, 100vw)`, over the viewer column | owner: the inspector was too narrow | redesign |
+| R8 | Drawer: from 1024 a non-modal column that pushes the page, 26rem from 1280 and 24rem from 1024; under 1024 modal, `min(30rem, 100vw)`. It closes on a route change | owner: the inspector was too narrow; round 3: it covered the viewer | redesign, round 3 |
+| R9 | Viewer sizes: full height from 1280; a sticky `max(30vh, 14rem)` strip from 768 that expands to 70vh; a sticky `max(28vh, 12rem)` strip under 768 that expands to full screen. The collapsed strip hides the camera buttons | round 3: the viewer must stay visible at every width | round 3 |
+| R10 | Search opens with Ctrl-K or Cmd-K only. No single-key shortcut until a settings page can turn it off | WCAG 2.1.4 | round 3 |
+| R11 | History's From defaults to the version before To, even when that version has no model (the viewer then shows To alone). To defaults to the top-bar version | round 3: one version context | round 3 |
+| R12 | Next for you shows the stage's own state; the top bar holds the one "gate needs you" link | round 3 | round 3 |
 
 ## Mocks
 
@@ -391,7 +401,7 @@ Each note and its change. "Done" means built and seen in a screenshot or a scrip
 | Compare two specific versions; Open in 3D duplicates | History's From and To pickers drive the docked viewer; Open in 3D removed | done |
 | Versions, compare and history combined | one History view; `?obj=` for one object | done |
 | Data still JSON (use case) | known values render as value, status badge, sources popover, note; `shots.py` fails on `{"` | done |
-| Record inspector too narrow | drawer 34rem on every route | done |
+| Record inspector too narrow | drawer in its own column from 1024 (R8) | done |
 | Some things clickable, others not | every reference ID in any text is a ref; nothing else looks like one | done |
 | Remove the slop ("gem-harn…") | the project id shows once, in the top bar; the Record subtitle and its kind are gone | done |
 | Access to STEP, BOM, assembly guide (addendum) | Files by kind and part, previews in the drawer, BOM CSV, assembly guide steps, release package | done; model files mock |
@@ -459,6 +469,41 @@ record's tessellated exports, not the kernel's per-face GLB.
   children.
 - Changes outside `ui/prototype/`: `LICENSES/OFL-1.1.txt` for the vendored font, and `_typos.toml`, which now
   excludes `ui/prototype/vendor/` and `ui/prototype/api/` and allows `collet` and `metalness`.
+
+## Round 3 fixes (2026-11-30)
+
+The design critic and the accessibility auditor both returned **MAJOR**. Each finding and its fix:
+
+| Finding | Status | What changed |
+|---|---|---|
+| HIGH: 416px wide at 375; the rail strip hides History and Files | fixed | The main grid track is `minmax(0, 1fr)`. Under 768 the stage list folds behind a **Stage NN · name** button beside History and Files. All 13 stage routes, History and Files are 375 wide, and 320 at 320 |
+| HIGH: the viewer scrolls away at 1024 and under | fixed | A sticky strip with **Expand viewer** (R9) |
+| A stray "null" in `main` on Concept | fixed | Page renders go through `fill()`, which skips null. Every page-level `replaceChildren` call now uses it |
+| The Concept scoring table needs a horizontal scroll | fixed | The criterion column wraps, the score columns are narrow, and under 768 each row stacks |
+| History record fields hide the change | fixed | A folded long value starts a few words before its first change |
+| The drawer stays open, covers the viewer, has no dialog role | fixed | `role="dialog"`, closes on a route change, and pushes the page from 1024 (R8). Fit limits are two lines |
+| Next for you repeats "Waiting for you: Detail gate" | fixed | Each stage shows its own state (R12) |
+| DRAFT on every Files row | fixed | The version's state is in the header. A row carries a badge only when its check fails |
+| "NAMES" in the decision drawer | fixed | Renamed **Cites** |
+| "Drop the stream" in the Live menu | fixed | Removed; noted under the event contract |
+| Two version controls disagree | fixed | R11. The viewer label leads with the top-bar version: `v36, compared with v33` |
+| Side-by-side crops the model | fixed | The camera frames the model for the pane's aspect, again on each switch |
+| Files has no Renders section or Download | fixed | A Renders section says which versions have renders. Every row has a Download link |
+| DR and GHA chips carry no names | fixed | A chip shows a short name where no title column does; every part and decision ref has its name in its tooltip and accessible name |
+| The Dark toggle hides its state | fixed | A `role="switch"` with `aria-checked` and a visible Off or On |
+| 2.4.11: focus reaches a covered control | fixed | The drawer covers nothing from 1024; under it, the page is inert and Tab wraps (checked at 320: Shift+Tab from Close lands on the last drawer control) |
+| 1.4.10: 416px at 320, 597px with Sources open | fixed | As the first HIGH. Under 768 the Sources popover opens in the flow |
+| 4.1.2: the Live toggle exposes `status` | fixed | A button with `aria-expanded` controls the menu. The connection state is spoken by the page's live region |
+| 2.1.4: `/` opens search anywhere | fixed | R10 |
+| 2.5.3: "2 sources" is named "Sources" | fixed | The summary has no separate name |
+| 1.3.1: `/` and `#/` lack `aria-current` | fixed | The empty route resolves to the current stage before the rail marks it |
+| Policy: CEL disclosures | kept | Native `<details>`. Each summary reads "CEL for: <rule>" |
+
+`tools/shots.py` now also fails when the page is wider than the viewport. It checks every stage route at 375
+and 320, Ground at 375 with Sources open, and shoots dark mode at 1440 and 375.
+
+Not verified this round: no screen reader; Chromium only; the expanded full-screen viewer and the stacked
+scoring table were checked in a screenshot, not by a critic.
 
 ## Critique
 

@@ -208,7 +208,7 @@ async function interfaceView(id) {
       { id: "i-summary", label: "Summary", render: () => h("div.stack", {},
         section("Parts", h("div.btn-row", {}, parts.map((p) => refNamed(p)))),
         joints.length ? section("Joint", h("ul.facts", {}, joints.map((j) => h("li", {}, ref(j.id), j.type ? ` ${j.type}, ${j.min} to ${j.max} deg` : "")))) : null,
-        fits.length ? section("Fits", table(["Feature", "Limits (mm)", "Source"], fits)) : null,
+        fits.length ? section("Fits", table(["Feature", "Limits (mm)", "Source"], fits, { fit: "prose" })) : null,
         assumptions.length ? section("Assumptions", h("ul.facts", {}, assumptions.map((a) => h("li", {}, badge("provisional", "ASSUMED"), " ", linkify(a.reason || a.text))))) : null,
         decisions.length || userCalls.length ? section("Decided by", h("div.btn-row", {}, [...new Set(decisions)].map((d) => refNamed(d)), userCalls.map((u) => h("span.chip", {}, u)))) : null,
         i.functional ? section("Function", props(Object.entries(i.functional).filter(([k]) => k !== "functions").map(([k, v]) => [k.replaceAll("_", " "), knownValue(v)]))) : null,
