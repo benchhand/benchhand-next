@@ -130,6 +130,10 @@ class Provider(ContractModel):
     )
     name: str
     version: str
+    code_digest: Annotated[str | None, Field(alias="codeDigest", pattern="^[0-9a-f]{64}$")] = None
+    """
+    The provider's code digest, computed once per process. The provider reports it and the host doesn't verify it.
+    """
 
 
 class Features(ContractModel):
@@ -445,8 +449,35 @@ class PolicyEvaluateResult(RootModel[HookResultBase]):
     root: HookResultBase
 
 
-class CliRunParams(RootModel[HookParamsBase]):
-    root: HookParamsBase
+class CliRunInput(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    command: Annotated[str, Field(pattern="^[a-z][a-z0-9-]*$")]
+    """
+    A `cli` entry's name, which the manifest and `cli/run` share.
+    """
+    args: list[str]
+    """
+    The words after the entry's name, possibly none.
+    """
+
+
+class CliRunParams(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    project_root: Annotated[str, Field(alias="projectRoot", min_length=2, pattern="^/")]
+    """
+    Absolute POSIX path.
+    """
+    out_dir: Annotated[str, Field(alias="outDir", min_length=2, pattern="^/")]
+    """
+    Absolute POSIX path.
+    """
+    input: CliRunInput
 
 
 class CliRunResult(RootModel[HookResultBase]):

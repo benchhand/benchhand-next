@@ -6,7 +6,7 @@ Message shapes of the benchhand provider protocol. Prose rules: docs/contract/pr
 
 ## Diagrams
 
-26 types in 3 diagrams.
+28 types in 4 diagrams.
 
 ### 1. `protocol`
 
@@ -51,6 +51,13 @@ Relationships in diagram 3:
 | InitializeParams | composition via `limits` | Limits | 1 |
 | HookResultBase | composition via `coverage` | Coverage | 1 |
 | HookResultBase | composition via `artifacts` | Artifact | 0..* |
+| CliRunParams | composition via `input` | CliRunInput | 1 |
+
+### 4. `KernelBuildPart`
+
+![Diagram 4 of provider/protocol, KernelBuildPart: the table below lists its relationships](protocol/04-kernelbuildpart.svg)
+
+Diagram 4 has no relationships.
 
 ## Types
 
@@ -171,6 +178,7 @@ In diagram 2.
 |---|---|---|---|
 | `name` | `string` | yes |  |
 | `version` | `string` | yes |  |
+| `codeDigest` | `Sha256` | no | The provider's code digest, computed once per process. The provider reports it and the host doesn't verify it. |
 
 ### `InitializeResult.features`
 
@@ -253,6 +261,25 @@ In diagram 3.
 | `nondeterministic` | `boolean` | no |  |
 | `output` | `object` | no |  |
 
+### `CliRunInput`
+
+In diagram 3.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `command` | `CliCommandName` | yes |  |
+| `args` | `string[]` | yes | The words after the entry's name, possibly none. |
+
+### `CliRunParams`
+
+In diagram 3.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `projectRoot` | `AbsPath` | yes |  |
+| `outDir` | `AbsPath` | yes |  |
+| `input` | `CliRunInput` | yes |  |
+
 ### `CancelParams`
 
 In diagram 3.
@@ -294,7 +321,7 @@ In diagram 3.
 
 ### `KernelBuildPart`
 
-In diagram 3.
+In diagram 4.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -307,7 +334,7 @@ In diagram 3.
 
 ### `KernelBuildPartResult`
 
-In diagram 3.
+In diagram 4.
 
 | Field | Type | Required | Description |
 |---|---|---|---|

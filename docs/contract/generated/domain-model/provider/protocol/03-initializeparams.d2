@@ -60,6 +60,25 @@ direction: right
     "output": "object"
   }
 }
+"aggregate__provider_protocol__CliRunParams": {
+  class: aggregate
+  label: "CliRunParams"
+  "provider_protocol__CliRunInput": {
+    class: owned
+    label: "CliRunInput  «type»"
+    shape: sql_table
+    "command": "CliCommandName" { constraint: "req" }
+    "args": "string[]" { constraint: "req" }
+  }
+  "provider_protocol__CliRunParams": {
+    class: owned
+    label: "CliRunParams  «type»"
+    shape: sql_table
+    "projectRoot": "AbsPath" { constraint: "req" }
+    "outDir": "AbsPath" { constraint: "req" }
+    "input": "CliRunInput" { constraint: "req" }
+  }
+}
 "provider_protocol__CancelParams": {
   class: owned
   label: "CancelParams  «type»"
@@ -91,26 +110,6 @@ direction: right
   "outDir": "AbsPath" { constraint: "req" }
   "input": "object" { constraint: "req" }
 }
-"provider_protocol__KernelBuildPart": {
-  class: owned
-  label: "KernelBuildPart  «type»"
-  shape: sql_table
-  "pn": "string" { constraint: "req" }
-  "name": "string"
-  "model": "AbsPath" { constraint: "req" }
-  "modelFrame": "string"
-  "step": "AbsPath" { constraint: "req" }
-  "manufactureStep": "AbsPath"
-}
-"provider_protocol__KernelBuildPartResult": {
-  class: owned
-  label: "KernelBuildPartResult  «type»"
-  shape: sql_table
-  "pn": "string" { constraint: "req" }
-  "status": "enum pass|fail" { constraint: "req" }
-  "error": "string"
-  "seconds": "number"
-}
 "stub__provider_protocol__Limits": {
   class: stub
   label: "Limits"
@@ -122,3 +121,4 @@ direction: right
 "aggregate__provider_protocol__InitializeParams"."provider_protocol__InitializeParams"."limits" -> "stub__provider_protocol__Limits": "limits [1]" { class: composition }
 "aggregate__provider_protocol__HookResultBase"."provider_protocol__HookResultBase"."coverage" -> "aggregate__provider_protocol__HookResultBase"."provider_protocol__Coverage": "coverage [1]" { class: composition }
 "aggregate__provider_protocol__HookResultBase"."provider_protocol__HookResultBase"."artifacts" -> "aggregate__provider_protocol__HookResultBase"."provider_protocol__Artifact": "artifacts [0..*]" { class: composition }
+"aggregate__provider_protocol__CliRunParams"."provider_protocol__CliRunParams"."input" -> "aggregate__provider_protocol__CliRunParams"."provider_protocol__CliRunInput": "input [1]" { class: composition }

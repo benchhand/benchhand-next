@@ -25,7 +25,7 @@ namespace Provider.Protocol;
 @summary("benchhand provider protocol")
 @id("https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json")
 @oneOf
-@extension("x-version", "1.1.1")
+@extension("x-version", "1.2.0")
 @extension("x-protocol-version", 1)
 union Protocol {
   Request,
@@ -70,6 +70,10 @@ scalar AbsPath extends string;
 @pattern("^[0-9a-f]{64}$")
 @extension("not", #{ pattern: "[\\u0000-\\u001f\\u007f]" })
 scalar Sha256 extends string;
+
+/** A `cli` entry's name, which the manifest and `cli/run` share. */
+@pattern("^[a-z][a-z0-9-]*$")
+scalar CliCommandName extends string;
 
 model HookDecl {
   kind: HookKind;
@@ -135,6 +139,9 @@ model InitializeResult {
   provider: {
     name: string;
     version: string;
+
+    /** The provider's code digest, computed once per process. The provider reports it and the host doesn't verify it. */
+    codeDigest?: Sha256;
   };
 
   @minItems(1)
@@ -407,8 +414,16 @@ union PolicyEvaluateResult {
   HookResultBase,
 }
 
-union CliRunParams {
-  HookParamsBase,
+model CliRunInput {
+  command: CliCommandName;
+
+  /** The words after the entry's name, possibly none. */
+  args: string[];
+}
+
+model CliRunParams {
+  ...OmitProperties<HookParamsBase, "input">;
+  input: CliRunInput;
 }
 
 union CliRunResult {
@@ -575,6 +590,22 @@ union ErrorCodes {
   }
 );
 
+@@example(
+  InitializeResult,
+  #{
+    protocolVersion: 1,
+    provider: #{
+      name: "benchhand-build123d",
+      version: "0.1.0",
+      codeDigest: "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a",
+    },
+    hooks: #[#{ kind: "kernel", id: "build123d" }],
+    features: #{ required: #[], optional: #["progress"] },
+    limits: #{ maxInFlight: 4 },
+    needs: #{ freecad: false, chromium: false, network: false },
+  }
+);
+
 @@example(Needs, #{ freecad: true, chromium: false, network: false });
 
 @@example(CancelParams, #{ id: 7 });
@@ -662,6 +693,31 @@ union ErrorCodes {
       projectRoot: "/work/lamp",
       outDir: "/work/lamp/out",
       input: #{},
+    },
+  }
+);
+
+@@example(CliRunInput, #{ command: "probe", args: #[] });
+
+@@example(
+  CliRunParams,
+  #{
+    projectRoot: "/work/lamp",
+    outDir: "/work/lamp/out",
+    input: #{ command: "probe", args: #["--verbose"] },
+  }
+);
+
+@@example(
+  Request,
+  #{
+    jsonrpc: "2.0",
+    id: 8,
+    method: "cli/run",
+    params: #{
+      projectRoot: "/work/lamp",
+      outDir: "/work/lamp/out",
+      input: #{ command: "probe", args: #[] },
     },
   }
 );

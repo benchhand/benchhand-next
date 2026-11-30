@@ -502,6 +502,34 @@
             "chromium": false,
             "network": false
           }
+        },
+        {
+          "protocolVersion": 1,
+          "provider": {
+            "name": "benchhand-build123d",
+            "version": "0.1.0",
+            "codeDigest": "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a"
+          },
+          "hooks": [
+            {
+              "kind": "kernel",
+              "id": "build123d"
+            }
+          ],
+          "features": {
+            "required": [],
+            "optional": [
+              "progress"
+            ]
+          },
+          "limits": {
+            "maxInFlight": 4
+          },
+          "needs": {
+            "freecad": false,
+            "chromium": false,
+            "network": false
+          }
         }
       ],
       "invalid": [
@@ -578,6 +606,105 @@
             "provider": {
               "name": "benchhand-build123d",
               "version": "0.1.0"
+            },
+            "hooks": [
+              {
+                "kind": "kernel",
+                "id": "build123d"
+              }
+            ],
+            "features": {
+              "required": [],
+              "optional": [
+                "progress"
+              ]
+            },
+            "limits": {
+              "maxInFlight": 4
+            },
+            "needs": {
+              "freecad": false,
+              "chromium": false,
+              "network": false
+            }
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "remove-property",
+          "pointer": "/protocolVersion",
+          "instance": {
+            "provider": {
+              "name": "benchhand-build123d",
+              "version": "0.1.0",
+              "codeDigest": "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a"
+            },
+            "hooks": [
+              {
+                "kind": "kernel",
+                "id": "build123d"
+              }
+            ],
+            "features": {
+              "required": [],
+              "optional": [
+                "progress"
+              ]
+            },
+            "limits": {
+              "maxInFlight": 4
+            },
+            "needs": {
+              "freecad": false,
+              "chromium": false,
+              "network": false
+            }
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "protocolVersion": 1,
+            "provider": {
+              "name": "benchhand-build123d",
+              "version": "0.1.0",
+              "codeDigest": "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a"
+            },
+            "hooks": [
+              {
+                "kind": "kernel",
+                "id": "build123d"
+              }
+            ],
+            "features": {
+              "required": [],
+              "optional": [
+                "progress"
+              ]
+            },
+            "limits": {
+              "maxInFlight": 4
+            },
+            "needs": {
+              "freecad": false,
+              "chromium": false,
+              "network": false
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/protocolVersion",
+          "instance": {
+            "protocolVersion": "not-a-number",
+            "provider": {
+              "name": "benchhand-build123d",
+              "version": "0.1.0",
+              "codeDigest": "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a"
             },
             "hooks": [
               {
@@ -1150,6 +1277,106 @@
       ]
     },
     {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/CliRunInput",
+      "valid": [
+        {
+          "command": "probe",
+          "args": []
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/command",
+          "instance": {
+            "args": []
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "command": "probe",
+            "args": [],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/command",
+          "instance": {
+            "command": 12345,
+            "args": []
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/CliRunParams",
+      "valid": [
+        {
+          "projectRoot": "/work/lamp",
+          "outDir": "/work/lamp/out",
+          "input": {
+            "command": "probe",
+            "args": [
+              "--verbose"
+            ]
+          }
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/projectRoot",
+          "instance": {
+            "outDir": "/work/lamp/out",
+            "input": {
+              "command": "probe",
+              "args": [
+                "--verbose"
+              ]
+            }
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "projectRoot": "/work/lamp",
+            "outDir": "/work/lamp/out",
+            "input": {
+              "command": "probe",
+              "args": [
+                "--verbose"
+              ]
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/projectRoot",
+          "instance": {
+            "projectRoot": 12345,
+            "outDir": "/work/lamp/out",
+            "input": {
+              "command": "probe",
+              "args": [
+                "--verbose"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
       "schema_id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/Request",
       "valid": [
         {
@@ -1160,6 +1387,19 @@
             "projectRoot": "/work/lamp",
             "outDir": "/work/lamp/out",
             "input": {}
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "id": 8,
+          "method": "cli/run",
+          "params": {
+            "projectRoot": "/work/lamp",
+            "outDir": "/work/lamp/out",
+            "input": {
+              "command": "probe",
+              "args": []
+            }
           }
         }
       ],
@@ -1206,6 +1446,60 @@
               "projectRoot": "/work/lamp",
               "outDir": "/work/lamp/out",
               "input": {}
+            }
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "remove-property",
+          "pointer": "/jsonrpc",
+          "instance": {
+            "id": 8,
+            "method": "cli/run",
+            "params": {
+              "projectRoot": "/work/lamp",
+              "outDir": "/work/lamp/out",
+              "input": {
+                "command": "probe",
+                "args": []
+              }
+            }
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "jsonrpc": "2.0",
+            "id": 8,
+            "method": "cli/run",
+            "params": {
+              "projectRoot": "/work/lamp",
+              "outDir": "/work/lamp/out",
+              "input": {
+                "command": "probe",
+                "args": []
+              }
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/jsonrpc",
+          "instance": {
+            "jsonrpc": 12345,
+            "id": 8,
+            "method": "cli/run",
+            "params": {
+              "projectRoot": "/work/lamp",
+              "outDir": "/work/lamp/out",
+              "input": {
+                "command": "probe",
+                "args": []
+              }
             }
           }
         }

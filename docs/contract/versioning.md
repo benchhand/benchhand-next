@@ -144,6 +144,14 @@ The descriptions keep two digests apart (FR-059). The version digest is the sha2
 
 A `not` refuses an output that starts with `build/` or holds `..` anywhere, as a segment or inside a name such as `parts/gear..rev.step`. The published schema and the Ajv validator carry it, and the generated Python model carries only the pattern, so a reader checks a manifest with `benchhand_contracts.violations`. The root Python model's name follows the new title: `BenchhandSealedBundleManifestManifestJson`, where it was `BenchhandSealedDirectoryManifestManifestJsonProvisional`. No code in this repository used the old name. Every consumer validates the raw document with `benchhand_contracts.violations` at each read and write boundary (ADR-0017), and the staged build manifest follows the same rule. Migration note: none. A prototype manifest under `hw/` validates unchanged.
 
+`provider/protocol.schema.json` 1.2.0 makes these changes for spec 010 (FR-029, FR-051, FR-052):
+
+- `InitializeResult.provider` gains the optional `codeDigest`, a `Sha256`. It is the provider's code digest, computed once per provider process. The provider reports it, and the host doesn't verify it.
+- The new scalar `CliCommandName`, `^[a-z][a-z0-9-]*$`, is a `cli` entry's name. The manifest's `cli[].name` has the same pattern.
+- `CliRunParams` changes from a union over `HookParamsBase` to a model. It keeps `projectRoot` and `outDir`. Its `input` is a closed `CliRunInput`: `command` is a `CliCommandName`, and `args` is a list of strings that may be empty. `CliRunResult` stays `HookResultBase`.
+
+The breaking-change check against `main` reports the `CliRunParams` change: `required-added`, `type-narrowed` and `schema-closed`. Before the first release a contract may narrow the open `input`, and no provider implements `cli/run` yet. The change raises the minor version, and the protocol version stays 1. With no release tag reachable the check skips. Migration note: none for hosts. A provider may add `codeDigest`, and a provider that implements `cli/run` reads `input.command` and `input.args`.
+
 - A breaking change needs a higher major `x-version` than the schema had at the release tag, for example `1.4.0` to `2.0.0`. The check passes a schema whose major version went up, whatever else changed.
 - An additive change raises the minor version. A fix that changes no accepted instance, for example a description, raises the patch version. The check doesn't enforce minor and patch bumps.
 

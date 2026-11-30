@@ -48,6 +48,10 @@ export type AbsPath = string;
  * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
  */
 export type Sha256 = string;
+/**
+ * A `cli` entry's name, which the manifest and `cli/run` share.
+ */
+export type CliCommandName = string;
 export type Coverage = {
   status: "pass" | "fail" | "unknown";
   reason?: string;
@@ -143,6 +147,10 @@ export interface InitializeResult {
   provider: {
     name: string;
     version: string;
+    /**
+     * The provider's code digest, computed once per process. The provider reports it and the host doesn't verify it.
+     */
+    codeDigest?: string;
   };
   /**
    * @minItems 1
@@ -210,6 +218,18 @@ export interface KernelBuildPartResult {
   error?: string;
   seconds?: number;
 }
+export interface CliRunInput {
+  command: CliCommandName;
+  /**
+   * The words after the entry's name, possibly none.
+   */
+  args: string[];
+}
+export interface CliRunParams {
+  projectRoot: AbsPath;
+  outDir: AbsPath;
+  input: CliRunInput;
+}
 export type KernelBuildParams = HookParamsBase;
 export type KernelBuildResult = HookResultBase;
 export type KernelExportParams = HookParamsBase;
@@ -250,5 +270,4 @@ export type StoreListParams = HookParamsBase;
 export type StoreListResult = HookResultBase;
 export type PolicyEvaluateParams = HookParamsBase;
 export type PolicyEvaluateResult = HookResultBase;
-export type CliRunParams = HookParamsBase;
 export type CliRunResult = HookResultBase;
