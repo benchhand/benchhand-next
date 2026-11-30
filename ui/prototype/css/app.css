@@ -260,7 +260,7 @@ a.gate-link { display: grid; place-items: center; width: var(--hit); height: var
 .tree .dot.removed { background: var(--bh-removed); clip-path: polygon(50% 0, 100% 100%, 0 100%); }
 .scroll { max-height: 34rem; overflow: auto; }
 .camera { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); padding: var(--sp-2) var(--sp-3); border-top: var(--rule); }
-.camera .label + .btn { margin-left: var(--sp-1); }
+.camera .cam-group { display: inline-flex; align-items: center; gap: var(--sp-1); margin-right: var(--sp-2); }
 .btn.cam { min-width: var(--hit); padding: 0; }
 
 @media (max-width: 80rem) {

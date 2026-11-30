@@ -262,10 +262,11 @@ function cameraControls() {
   const cam = (text, label, move) => h("button.btn.cam", { type: "button", "aria-label": label, title: label, onClick: () => stage && move(stage) }, text);
   const arrows = (verb, fn) => [cam("←", `${verb} left`, (s) => fn(s, -1, 0)), cam("→", `${verb} right`, (s) => fn(s, 1, 0)),
     cam("↑", `${verb} up`, (s) => fn(s, 0, 1)), cam("↓", `${verb} down`, (s) => fn(s, 0, -1))];
+  const cluster = (name, ...buttons) => h("span.cam-group", {}, h("span.label", { "aria-hidden": "true" }, name), buttons);
   return h("div.camera", { role: "group", "aria-label": "Camera" },
-    h("span.label", { "aria-hidden": "true" }, "Orbit"), arrows("Orbit", (s, x, y) => s.orbit(x, y)),
-    h("span.label", { "aria-hidden": "true" }, "Pan"), arrows("Pan", (s, x, y) => s.pan(x, y)),
-    h("span.label", { "aria-hidden": "true" }, "Zoom"), cam("+", "Zoom in", (s) => s.zoom(1)), cam("−", "Zoom out", (s) => s.zoom(-1)),
+    cluster("Orbit", arrows("Orbit", (s, x, y) => s.orbit(x, y))),
+    cluster("Pan", arrows("Pan", (s, x, y) => s.pan(x, y))),
+    cluster("Zoom", cam("+", "Zoom in", (s) => s.zoom(1)), cam("−", "Zoom out", (s) => s.zoom(-1))),
     h("button.btn", { type: "button", onClick: () => stage?.fit(true) }, "Reset view"),
     h("span.muted", {}, "Keyboard: focus the view, then arrows, Shift+arrows, + and −."));
 }
