@@ -15,7 +15,7 @@ from pathlib import Path
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordMissingError
 from benchhand_core.record.finding import Finding
-from benchhand_core.record.model import as_json
+from benchhand_core.record.model import Requirements, as_json
 from benchhand_core.record.rules import (
     assembly_steps,
     bom,
@@ -27,7 +27,7 @@ from benchhand_core.record.rules import (
 )
 from benchhand_core.record.rules.assembly import Inventory, inventory, joints
 from benchhand_core.record.rules.stage_documents import StageOutputs
-from benchhand_core.record.store import RecordRead, read_record
+from benchhand_core.record.store import RecordRead, VerificationMatrix, read_record
 
 
 def _placement(read: RecordRead) -> tuple[Inventory | None, list[Finding]]:
@@ -36,6 +36,14 @@ def _placement(read: RecordRead) -> tuple[Inventory | None, list[Finding]]:
     placed, findings = inventory(read.assembly, read.parts)
     steps = assembly_steps.validator_findings(as_json(read.assembly), placed)
     return placed, findings + joints(read.assembly, placed) + steps
+
+
+def _verification(matrix: VerificationMatrix, requirements: Requirements | None) -> list[Finding]:
+    """The matrix's skips, then, when requirements.yaml read, the matrix against it."""
+    findings = verification.contract_skips(matrix)
+    if requirements is not None:
+        findings.extend(verification.check(matrix, requirements))
+    return findings
 
 
 def validate(root: Path, *, stage_outputs: StageOutputs | None = None) -> list[Finding]:
@@ -56,8 +64,8 @@ def validate(root: Path, *, stage_outputs: StageOutputs | None = None) -> list[F
         findings.extend(interfaces.check(read.interfaces, placed))
     if read.bom is not None:
         findings.extend(bom.check(read.bom, read.parts, placed))
-    if read.verification is not None and read.requirements is not None:
-        findings.extend(verification.check(read.verification, read.requirements))
+    if read.matrix is not None:
+        findings.extend(_verification(read.matrix, read.requirements))
     if read.product is not None:
         findings.extend(drawing.check(read.product, read.parts))
     return findings

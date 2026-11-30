@@ -16,6 +16,7 @@ from benchhand_contracts.base import ContractModel
 from benchhand_contracts.models.record.part_schema import FormClass, ModelFrame
 from benchhand_core.record import contracts, documents, store
 from benchhand_core.record.errors import (
+    RecordColumnError,
     RecordError,
     RecordMissingError,
     RecordReadError,
@@ -121,6 +122,8 @@ def test_the_prototype_record_is_refused_by_its_version_first(prototype_lamp_arm
     read = store.read_record(prototype_lamp_arm)
     # the old verification.csv header is reported too; reading reports every problem it meets
     assert {error.code for error in read.errors} >= {"record.version_unsupported", "record.unreadable"}
+    columns = {error.column for error in read.errors if isinstance(error, RecordColumnError)}
+    assert columns == {"requirement", "requirement_id"}
 
 
 def test_a_schema_violation_names_the_document_pointer_and_the_schema_path(lamp_arm: Path) -> None:
@@ -155,10 +158,13 @@ def test_a_bad_csv_row_is_pointed_to_by_its_row_index_and_column(lamp_arm: Path)
     assert [violation.pointer for violation in raised.value.violations] == ["/1/process"]
 
 
-def test_a_csv_with_columns_out_of_order_is_unreadable(lamp_arm: Path) -> None:
-    (lamp_arm / "hw/verification.csv").write_text(
-        "method,requirement,criteria,result,evidence\nT,REQ-001,x,planned,\n", encoding="utf-8"
-    )
+def test_a_bom_with_columns_out_of_order_is_unreadable(lamp_arm: Path) -> None:
+    # bom.csv keeps the ordered reader; only verification.csv is read by header name
+    bom_path = lamp_arm / "hw/bom.csv"
+    lines = bom_path.read_text(encoding="utf-8").splitlines()
+    level, pn, *rest = lines[0].split(",")
+    lines[0] = ",".join([pn, level, *rest])
+    bom_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     with pytest.raises(RecordReadError, match="expected CSV columns in order"):
         store.load_record(lamp_arm)
 

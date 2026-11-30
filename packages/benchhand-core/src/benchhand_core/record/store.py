@@ -27,17 +27,22 @@ from benchhand_core.record import contracts, documents
 from benchhand_core.record.documents import DocumentSpec
 from benchhand_core.record.errors import (
     RECORD_VERSION,
+    RecordColumnError,
     RecordError,
     RecordMissingError,
     RecordReadError,
+    RecordRowWidthError,
     RecordSchemaError,
     RecordVersionError,
 )
 from benchhand_core.record.formats import (
     FormatError,
+    KeyedCsv,
+    KeyedRow,
     join_front_matter,
     ordered_like,
     parse_csv,
+    parse_csv_by_header,
     parse_yaml,
     render_csv,
     render_yaml,
@@ -67,6 +72,29 @@ DECISION_FILE = re.compile(r"(?P<id>DR-[0-9]{3})-(?P<slug>[a-z0-9]+(?:-[a-z0-9]+
 Document = ContractModel | list[ContractModel]
 
 
+@dataclass(frozen=True)
+class MatrixRow:
+    """One verification.csv data row, read by header name whether or not it meets the row contract."""
+
+    index: int  # its place among the data rows, from 0, as a finding's pointer counts it
+    line: int  # the line the row starts on
+    cells: dict[str, Any]  # each known column the header names once and the row has a field for
+    faulty: frozenset[str]  # the columns whose cell breaks the row contract
+    model: (
+        VerificationRow | None
+    )  # the row, when it is contract-valid; only such a row counts toward coverage
+
+
+@dataclass(frozen=True)
+class VerificationMatrix:
+    """verification.csv as read by header name: its header faults and every data row."""
+
+    missing: tuple[str, ...]  # the required columns the header lacks
+    unknown: tuple[str, ...]  # the header names that are no verification-row column
+    duplicated: tuple[str, ...]  # the columns the header names more than once; their cells are ambiguous
+    rows: tuple[MatrixRow, ...]
+
+
 @dataclass
 class RecordRead:
     """What `read_record` could read: each document that passed its contract, and every error met."""
@@ -77,6 +105,9 @@ class RecordRead:
     assembly: Assembly | None = None
     bom: list[BomRow] | None = None
     verification: list[VerificationRow] | None = None
+    matrix: VerificationMatrix | None = (
+        None  # every row of verification.csv, for the rules on a faulty matrix
+    )
     parts: dict[str, Part] = field(default_factory=dict)
     decisions: dict[str, Decision] = field(default_factory=dict)
     manufacturing: dict[str, ContractModel] = field(default_factory=dict)
@@ -207,6 +238,11 @@ def read_document(root: Path, spec: DocumentSpec) -> Any:
 
 def document_from_text(spec: DocumentSpec, text: str) -> Any:
     """The document `text` (read from, or upgraded from, a file) as its model, checked as read_document does."""
+    if spec == documents.VERIFICATION:
+        matrix, errors = matrix_from_text(text)
+        if errors:
+            raise errors[0]
+        return [row.model for row in matrix.rows if row.model is not None]
     data = _parse(spec, text)
     check_document(spec, data)
     if spec.format == "csv":
@@ -214,6 +250,91 @@ def document_from_text(spec: DocumentSpec, text: str) -> Any:
             _model(spec.path, spec.contract, spec.model, row, f"/{index}") for index, row in enumerate(data)
         ]
     return _model(spec.path, spec.contract, spec.model, data)
+
+
+VERIFICATION_COLUMNS = tuple(field.alias or name for name, field in VerificationRow.model_fields.items())
+
+
+def matrix_from_text(text: str) -> tuple[VerificationMatrix, list[RecordError]]:
+    """verification.csv read by header name, and every fault met: one per header fault, one per row with the
+    wrong number of fields, and the contract violations of each other row. Only unreadable CSV text raises."""
+    spec = documents.VERIFICATION
+    try:
+        table = parse_csv_by_header(text, contracts.schema(spec.contract), VERIFICATION_COLUMNS)
+    except FormatError as error:
+        raise RecordReadError(spec.path, str(error)) from error
+    errors = _column_errors(table)
+    rows = []
+    for index, row in enumerate(table.rows):
+        rows.append(_matrix_row(index, row, table, errors))
+    return VerificationMatrix(table.missing, table.unknown, table.duplicated, tuple(rows)), errors
+
+
+def _column_errors(table: KeyedCsv) -> list[RecordError]:
+    path = documents.VERIFICATION.path
+    columns = ", ".join(VERIFICATION_COLUMNS)
+    return [
+        *(RecordColumnError(path, name, f"the required column {name} is missing") for name in table.missing),
+        *(
+            RecordColumnError(
+                path, name, f"{name[:40]!r} is no verification matrix column; they are {columns}"
+            )
+            for name in table.unknown
+        ),
+        *(
+            RecordColumnError(
+                path, name, f"the column {name} is named more than once, so its cells are ambiguous"
+            )
+            for name in table.duplicated
+        ),
+    ]
+
+
+def _matrix_row(index: int, row: KeyedRow, table: KeyedCsv, errors: list[RecordError]) -> MatrixRow:
+    """The row, with its faults added to `errors`. A row with the wrong number of fields has that one fault."""
+    spec = documents.VERIFICATION
+    if row.width != len(table.header):
+        errors.append(RecordRowWidthError(spec.path, index, row.line, row.width, len(table.header)))
+        return MatrixRow(index, row.line, row.cells, frozenset(), None)
+    found = _matrix_violations(row.cells, table)
+    kept = [violation for violation in found if not _header_caused(violation, table)]
+    model = None
+    if kept:
+        errors.append(RecordSchemaError(spec.path, [_at_row(index, violation) for violation in kept]))
+    elif not found:
+        try:
+            model = _model(spec.path, spec.contract, VerificationRow, row.cells, f"/{index}")
+        except RecordSchemaError as error:
+            errors.append(error)
+    faulty = frozenset(column for violation in kept if (column := _column(violation.pointer)) is not None)
+    return MatrixRow(index, row.line, row.cells, faulty, model)
+
+
+def _matrix_violations(cells: dict[str, Any], table: KeyedCsv) -> list[ContractViolation]:
+    """The row's contract violations, with each column the header lacks or names twice stated as null: it meets
+    `required`, so the row contract doesn't repeat the header's fault, and its own violations are the header's."""
+    stated = cells | dict.fromkeys(table.missing + table.duplicated)
+    return contracts.violations(documents.VERIFICATION.contract, stated)
+
+
+def _header_caused(violation: ContractViolation, table: KeyedCsv) -> bool:
+    """Whether a header fault causes `violation`: it is in a column the header lacks or names twice, or it is on
+    the whole row while a column is named twice, as a waived row's `required` reason is."""
+    column = _column(violation.pointer)
+    if column is None:
+        return bool(table.duplicated)
+    return column in table.missing or column in table.duplicated
+
+
+def _column(at: str) -> str | None:
+    """The column a row pointer such as /criteria is in; None for the whole row."""
+    return at.split("/")[1] if at else None
+
+
+def _at_row(index: int, violation: ContractViolation) -> ContractViolation:
+    return ContractViolation(
+        violation.schema_id, f"/{index}{violation.pointer}", violation.schema_path, violation.message
+    )
 
 
 def read_decision(root: Path, file_name: str) -> Decision:
@@ -262,6 +383,18 @@ class _Reader:
 
     def optional(self, spec: DocumentSpec) -> Any:
         return self.attempt(spec) if (self.root / spec.path).exists() else None
+
+    def verification(self) -> None:
+        """The matrix, every row of it, and its faults; the strict rows only when it has no fault."""
+        try:
+            matrix, errors = matrix_from_text(read_text(self.root, documents.VERIFICATION.path))
+        except RecordError as error:
+            self.read.errors.append(error)
+            return
+        self.read.errors.extend(errors)
+        self.read.matrix = matrix
+        if not errors:
+            self.read.verification = [row.model for row in matrix.rows if row.model is not None]
 
     def parts(self) -> None:
         directory = self.root / documents.PARTS_DIR
@@ -323,7 +456,7 @@ def read_record(root: Path) -> RecordRead:
     read.interfaces = reader.attempt(documents.INTERFACES)
     read.assembly = reader.attempt(documents.ASSEMBLY)
     read.bom = reader.attempt(documents.BOM)
-    read.verification = reader.attempt(documents.VERIFICATION)
+    reader.verification()
     read.policy = reader.optional(documents.POLICY)
     reader.parts()
     reader.decisions()

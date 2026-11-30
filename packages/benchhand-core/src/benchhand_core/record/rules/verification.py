@@ -3,16 +3,41 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """verification.csv against requirements.yaml: one row per requirement, no row for an unknown one, and no
-requirement id given twice, which would let one row stand for two requirements."""
+requirement id given twice, which would let one row stand for two requirements.
+
+The matrix is read by header name (`store.matrix_from_text`). A column the header lacks or names twice leaves the
+checks that need it nothing to judge, so each such check is skipped and named once, with `record.check_skipped`.
+Only a contract-valid row counts toward coverage."""
 
 from __future__ import annotations
 
-from benchhand_core.record import documents
-from benchhand_core.record.finding import Finding, error, pointer
-from benchhand_core.record.model import Requirements, VerificationRow
+from benchhand_core.record import contracts, documents
+from benchhand_core.record.finding import Finding, error, info, pointer
+from benchhand_core.record.model import Requirements
+from benchhand_core.record.store import MatrixRow, VerificationMatrix
 
 VERIFICATION = documents.VERIFICATION.path
 REQUIREMENTS = documents.REQUIREMENTS.path
+REQUIRED_COLUMNS = tuple(contracts.schema(documents.VERIFICATION.contract)["required"])
+
+COVERAGE = "verification coverage"  # needs every required column: only a contract-valid row counts
+REQUIREMENT_IDS = "verification requirement ids"  # the unknown and duplicate requirement checks
+ROW_CONTRACT = "verification row contract"  # a row's contract check, which needs every column it judges
+
+
+def _unusable(matrix: VerificationMatrix) -> dict[str, str]:
+    """Each column the header lacks or names twice, with why."""
+    return dict.fromkeys(matrix.missing, "missing") | dict.fromkeys(matrix.duplicated, "named more than once")
+
+
+def _skipped(check: str, column: str, why: str) -> Finding:
+    message = f"the {check} check is skipped: the column {column} is {why}"
+    return info("record.check_skipped", VERIFICATION, message, line=1, subject=column)
+
+
+def contract_skips(matrix: VerificationMatrix) -> list[Finding]:
+    """The row contract can't judge a column the header names twice: one skip for each such column."""
+    return [_skipped(ROW_CONTRACT, column, "named more than once") for column in matrix.duplicated]
 
 
 def _duplicate_requirements(requirements: Requirements) -> list[Finding]:
@@ -29,13 +54,20 @@ def _duplicate_requirements(requirements: Requirements) -> list[Finding]:
     return findings
 
 
-def check(rows: list[VerificationRow], requirements: Requirements) -> list[Finding]:
-    known = dict.fromkeys(requirement.id for requirement in requirements.requirements)
-    findings = _duplicate_requirements(requirements)
+def _stated_requirement(row: MatrixRow) -> str | None:
+    """The row's requirement id, when the row has the field and its value meets the row contract."""
+    requirement = row.cells.get("requirement")
+    return requirement if isinstance(requirement, str) and "requirement" not in row.faulty else None
+
+
+def _row_requirements(rows: tuple[MatrixRow, ...], known: dict[str, None]) -> list[Finding]:
+    findings = []
     seen: set[str] = set()
-    for index, row in enumerate(rows):
-        requirement = row.requirement
-        where = pointer(index, "requirement")
+    for row in rows:
+        requirement = _stated_requirement(row)
+        if requirement is None:
+            continue
+        where = pointer(row.index, "requirement")
         if requirement in seen:
             message = f"{requirement} has more than one verification row"
             findings.append(error("verification.duplicate", VERIFICATION, message, pointer=where))
@@ -43,8 +75,33 @@ def check(rows: list[VerificationRow], requirements: Requirements) -> list[Findi
             message = f"{requirement} is not a requirement in {REQUIREMENTS}"
             findings.append(error("verification.unknown_requirement", VERIFICATION, message, pointer=where))
         seen.add(requirement)
+    return findings
+
+
+def _coverage(rows: tuple[MatrixRow, ...], known: dict[str, None]) -> list[Finding]:
+    covered = {row.model.requirement for row in rows if row.model is not None}
+    stated = {_stated_requirement(row) for row in rows}
+    findings = []
     for requirement in known:
-        if requirement not in seen:
-            message = f"requirement {requirement} has no verification row"
-            findings.append(error("verification.missing", VERIFICATION, message, subject=requirement))
+        if requirement in covered:
+            continue
+        message = f"requirement {requirement} has no verification row"
+        if requirement in stated:
+            message += " that meets its contract"
+        findings.append(error("verification.missing", VERIFICATION, message, subject=requirement))
+    return findings
+
+
+def check(matrix: VerificationMatrix, requirements: Requirements) -> list[Finding]:
+    known = dict.fromkeys(requirement.id for requirement in requirements.requirements)
+    findings = _duplicate_requirements(requirements)
+    unusable = _unusable(matrix)
+    if "requirement" in unusable:
+        findings.append(_skipped(REQUIREMENT_IDS, "requirement", unusable["requirement"]))
+    else:
+        findings.extend(_row_requirements(matrix.rows, known))
+    lacking = [column for column in unusable if column in REQUIRED_COLUMNS]
+    findings.extend(_skipped(COVERAGE, column, unusable[column]) for column in lacking)
+    if not lacking:
+        findings.extend(_coverage(matrix.rows, known))
     return findings

@@ -88,6 +88,38 @@ class RecordSchemaError(RecordError):
         ]
 
 
+class RecordColumnError(RecordError):
+    """A CSV header that lacks a required column, or names a column that is not known or names one twice. Its
+    finding is on the header, line 1, and has no pointer."""
+
+    code = "record.csv_columns"
+
+    def __init__(self, path: str, column: str, message: str) -> None:
+        super().__init__(path, message)
+        self.column = column
+
+    def findings(self) -> list[Finding]:
+        # an empty header name, as a trailing comma makes, is no subject: the contract's subject is not empty
+        return [error(self.code, self.path, self.message, line=1, subject=self.column or None)]
+
+
+class RecordRowWidthError(RecordError):
+    """A CSV data row with fewer or more fields than the header; `index` counts data rows from 0."""
+
+    code = "record.csv_row_width"
+
+    def __init__(self, path: str, index: int, line: int, width: int, expected: int) -> None:
+        super().__init__(path, f"row {index} (line {line}) has {width} fields; the header has {expected}")
+        self.index = index
+        self.line = line
+
+    def findings(self) -> list[Finding]:
+        at = f"/{self.index}"
+        return [
+            error(self.code, self.path, self.message, pointer=at, line=self.line, subject=str(self.index))
+        ]
+
+
 def _described(violation: ContractViolation) -> str:
     message = violation.message
     if len(message) > MESSAGE_LIMIT:
