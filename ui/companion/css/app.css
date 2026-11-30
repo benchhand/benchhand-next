@@ -184,6 +184,8 @@ body { display: grid; grid-template-rows: auto 1fr; min-height: 100dvh; }
 .phase-title { display: flex; align-items: center; gap: var(--space-2); font-weight: var(--weight-medium); white-space: nowrap; }
 .phase-mark { width: var(--space-2); height: var(--space-2); border-radius: var(--radius-pill); border: 2px solid var(--color-ink-muted); flex: none; }
 .phase-narrow { display: none; align-items: center; gap: var(--space-1); }
+.phase-short { margin-left: 0.25em; }
+.pad-label { font-size: var(--text-xs); color: var(--color-ink-muted); padding-right: var(--space-1); }
 .phase-narrow .term-text { white-space: nowrap; font-size: var(--text-xs); min-width: var(--size-target); }
 .phase-done { border-top-color: var(--color-ink-muted); }
 .phase-done .phase-mark { background: var(--color-ink-muted); border-color: var(--color-ink-muted); }
@@ -264,7 +266,7 @@ body { display: grid; grid-template-rows: auto 1fr; min-height: 100dvh; }
 .camera summary { list-style: none; }
 .camera summary::-webkit-details-marker { display: none; }
 .camera-pad {
-  position: absolute; right: 0; bottom: calc(100% + var(--space-2)); display: grid; grid-template-columns: repeat(4, auto); gap: var(--space-1);
+  position: absolute; right: 0; bottom: calc(100% + var(--space-2)); display: grid; grid-template-columns: auto repeat(4, auto); align-items: center; gap: var(--space-1);
   padding: var(--space-2); background: var(--color-surface); border: var(--line-1) solid var(--color-line-strong);
   border-radius: var(--radius-2); box-shadow: var(--shadow-float);
 }
@@ -385,8 +387,16 @@ body { display: grid; grid-template-rows: auto 1fr; min-height: 100dvh; }
 /* 768 to 1023: the five phases share the row and their lines wrap inside each column. */
 @media (max-width: 1023px) {
   .phase { flex: 1 1 0; }
+  .phase-done { flex-grow: 1.6; }
   .phase-title, .commit { white-space: normal; }
+  .phase-done .commit:not(.commit-stale) { white-space: nowrap; }
   .commit { display: flex; align-items: flex-start; }
+  .blocker { row-gap: 0; }
+  .blocker .link, .blocker .term-text { min-height: var(--size-target); }
+}
+/* Under 360: each phase is its number; its name and state are in its tooltip. */
+@media (max-width: 359px) {
+  .phase-short { display: none; }
 }
 @media (max-width: 767px) {
   /* On a phone a sticky band and the model would fill the screen: the band leads the page instead. */

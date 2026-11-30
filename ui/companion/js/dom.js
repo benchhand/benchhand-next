@@ -54,11 +54,11 @@ export const status = (kind, words = copy.status[kind]) =>
 
 /** A short term with its definition on hover, focus and tap. The definition stays while the pointer is on it,
  * closes on Escape, and is moved back inside the viewport when it would leave it (WCAG 1.4.13). */
-export function term(text, definition) {
+export function term(text, definition, key = null) {
   if (!definition) return text;
   const id = `tip-${Math.random().toString(36).slice(2, 8)}`;
   const tip = h("span.tip", { role: "tooltip", id }, definition);
-  const wrap = h("span.term", {}, h("button.term-text", { type: "button", "aria-describedby": id, "data-key": typeof text === "string" ? `term:${text}` : null }, text), tip);
+  const wrap = h("span.term", {}, h("button.term-text", { type: "button", "aria-describedby": id, "data-key": key ?? (typeof text === "string" ? `term:${text}` : null) }, text), tip);
   const open = () => {
     wrap.classList.add("open");
     tip.style.removeProperty("--tip-shift");

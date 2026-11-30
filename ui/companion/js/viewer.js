@@ -112,14 +112,17 @@ function cameraPad() {
   return h("details.camera", {},
     h("summary.btn.btn-icon", { "aria-label": copy.viewer.camera, title: copy.viewer.camera }, icon("move-3d")),
     h("div.camera-pad", { role: "group", "aria-label": copy.viewer.camera },
+      h("span.pad-label", { "aria-hidden": "true" }, copy.viewer.padRows.turn),
       cam("chevron-left", copy.viewer.orbit.left, (s) => s.orbit(-1, 0)),
       cam("chevron-right", copy.viewer.orbit.right, (s) => s.orbit(1, 0)),
       cam("chevron-up", copy.viewer.orbit.up, (s) => s.orbit(0, 1)),
       cam("chevron-down", copy.viewer.orbit.down, (s) => s.orbit(0, -1)),
+      h("span.pad-label", { "aria-hidden": "true" }, copy.viewer.padRows.pan),
       cam("move-left", copy.viewer.pan.left, (s) => s.pan(-1, 0)),
       cam("move-right", copy.viewer.pan.right, (s) => s.pan(1, 0)),
       cam("move-up", copy.viewer.pan.up, (s) => s.pan(0, 1)),
       cam("move-down", copy.viewer.pan.down, (s) => s.pan(0, -1)),
+      h("span.pad-label", { "aria-hidden": "true" }, copy.viewer.padRows.zoom),
       cam("zoom-in", copy.viewer.zoomIn, (s) => s.zoom(1)),
       cam("zoom-out", copy.viewer.zoomOut, (s) => s.zoom(-1))));
 }

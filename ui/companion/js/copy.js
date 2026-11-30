@@ -86,6 +86,7 @@ export const copy = {
     camera: "Move camera",
     orbit: { left: "Turn left", right: "Turn right", up: "Tilt up", down: "Tilt down" },
     pan: { left: "Pan left", right: "Pan right", up: "Pan up", down: "Pan down" },
+    padRows: { turn: "Turn", pan: "Pan", zoom: "Zoom" },
     zoomIn: "Zoom in",
     zoomOut: "Zoom out",
     keys: ". Arrow keys turn, Shift and arrows pan, plus and minus zoom, 0 fits.",

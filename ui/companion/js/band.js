@@ -45,7 +45,7 @@ function phase(p, i) {
       p.state === "off" ? h("span.commit.muted", {}, copy.phases.off) : null,
       p.commits.map(commitLine)),
     h("div.phase-narrow", {}, h("span.phase-mark", { "aria-hidden": "true" }),
-      term(`${i + 1} ${copy.phases.short[p.id]}`, narrow)));
+      term(h("span", {}, h("span.phase-num", {}, String(i + 1)), h("span.phase-short", {}, copy.phases.short[p.id])), narrow, `phase:${p.id}`)));
 }
 
 const phases = () => h("ol.phases", { "aria-label": copy.phases.label }, phaseSummary(rec).map(phase));
