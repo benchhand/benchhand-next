@@ -10,6 +10,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 from enum import StrEnum
 
+from benchhand_contracts.models.common.finding_schema import BenchhandFinding
+
 from benchhand_core.record.finding import Finding, Severity
 
 DISPATCH_UNKNOWN_TOOL = "chain.dispatch.unknown_tool"
@@ -35,10 +37,9 @@ TELEMETRY_FAILED = "chain.telemetry.failed"
 TOOL_FAILED = "chain.tool.failed"
 """A tool body raised (bhn-43ib, lead decision): the call ends with status ``error``."""
 
-UNNAMED_FINDING_PATH = "."
-"""The ``path`` of a finding that names no project file: one the chain adds about itself, or one about a path
-that doesn't fit the finding's path rule, which the subject and the message name instead."""
-# STUB(bhn-ivuq): finding 1.1.0 makes ``path`` optional, and such a finding then names only its subject.
+INPUT_PATH_SUBJECT = "input path"
+"""The ``subject`` of a refusal about an input path that doesn't fit the finding's ``path`` rule; the message
+names the path as given."""
 
 
 class Placement(StrEnum):
@@ -53,13 +54,13 @@ class Placement(StrEnum):
 
 
 def chain_finding(code: str, severity: Severity, subject: str, message: str) -> Finding:
-    """A finding the chain adds about one of its steps or the tool, named by ``subject``."""
-    return Finding(code=code, severity=severity, path=UNNAMED_FINDING_PATH, subject=subject, message=message)
+    """A finding the chain adds about one of its steps or the tool, named by ``subject`` and no project file."""
+    return Finding(code=code, severity=severity, subject=subject, message=message)
 
 
 def place_findings(
-    present: Sequence[Finding], added: Sequence[Finding], placement: Placement
-) -> list[Finding]:
+    present: Sequence[BenchhandFinding], added: Sequence[Finding], placement: Placement
+) -> list[BenchhandFinding]:
     """The findings ``present`` with ``added`` placed by ``placement``. The findings present keep their order,
     and the added ones keep the producer's order, so a warning a step adds on a refused call follows the
     refusal's findings (FR-061) and the chain drops none (FR-029)."""

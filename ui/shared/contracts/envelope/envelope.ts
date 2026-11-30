@@ -39,28 +39,62 @@ export interface BenchhandMCPToolResultEnvelopeProvisional1 {
   job?: JobHandle;
 }
 /**
- * One problem a service reports, such as a record validation finding. code is stable and names the rule; message is for people and may change. error blocks; warning and info never do
+ * One problem a service reports, such as a record validation finding. code is stable and names the rule; message is for people and may change. error blocks; warning and info never do. A finding names at most one of a project file (path) and a tool argument (argument), and one that names neither names its subject
  */
 export interface BenchhandFinding {
   code: string;
   severity: "error" | "warning" | "info";
   /**
-   * The file the finding is about, relative to the project root, with / separators
+   * The project file the finding is about
    */
-  path: string;
+  path?: string;
+  argument?: FindingArgument;
   /**
    * A JSON Pointer (RFC 6901) into the document at path; for a CSV file /<row index>/<column>
    */
   pointer?: string;
+  /**
+   * The 1-based line in the file at path
+   */
+  line?: number;
+  /**
+   * The 1-based column on line
+   */
+  column?: number;
+  /**
+   * A file outside the project, such as one in the user's configuration or a provider's package, with ~ for the home folder; never with path
+   */
+  host_path?: string;
   message: string;
   /**
    * What fixes it
    */
   action?: string;
   /**
-   * What the finding is about, for grouping: a part number or a document id
+   * What the finding is about, for grouping: a part number, a document id, or the machine or tool a host diagnostic is about
    */
   subject?: string;
+  /**
+   * The finding stands in for saved items that a part of a cut result doesn't show; only ever true
+   */
+  synthetic?: true;
+  /**
+   * A step of the tool-call chain added the finding after the result was cut, so the saved result doesn't hold it; only ever true
+   */
+  after_cut?: true;
+}
+/**
+ * The tool argument the finding is about
+ */
+export interface FindingArgument {
+  /**
+   * A JSON Pointer (RFC 6901) to the argument in the call's arguments; "" is the whole arguments object
+   */
+  pointer: string;
+  /**
+   * Where the failing rule is: the $id of the schema that holds it, a #, and a JSON Pointer
+   */
+  schema_path: string;
 }
 /**
  * A tool call the agent can make next. arguments holds the arguments the server already knows; the agent supplies the rest. needs_user is true when the call must wait for the user, such as recording a human-gate decision

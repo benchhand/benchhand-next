@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 from enum import Enum
-from typing import Annotated
+from typing import Annotated, Literal
 from pydantic import ConfigDict, Field
 from benchhand_contracts.base import ContractModel
 
@@ -15,9 +15,28 @@ class Severity(Enum):
     info = "info"
 
 
+class FindingArgument(ContractModel):
+    """
+    The tool argument a finding is about
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    pointer: Annotated[str, Field(pattern="^(/([^~/]|~[01])*)*$")]
+    """
+    A JSON Pointer (RFC 6901) to the argument in the call's arguments; "" is the whole arguments object
+    """
+    schema_path: Annotated[str, Field(min_length=1)]
+    """
+    Where the failing rule is: the $id of the schema that holds it, a #, and a JSON Pointer
+    """
+
+
 class BenchhandFinding(ContractModel):
     """
-    One problem a service reports, such as a record validation finding. code is stable and names the rule; message is for people and may change. error blocks; warning and info never do
+    One problem a service reports, such as a record validation finding. code is stable and names the rule; message is for people and may change. error blocks; warning and info never do. A finding names at most one of a project file (path) and a tool argument (argument), and one that names neither names its subject
     """
 
     model_config = ConfigDict(
@@ -26,13 +45,29 @@ class BenchhandFinding(ContractModel):
     )
     code: Annotated[str, Field(pattern="^[a-z][a-z0-9]*(\\.[a-z0-9_]+)+$")]
     severity: Severity
-    path: Annotated[str, Field(min_length=1, pattern="^[^/\\\\][^\\\\]*$")]
+    path: Annotated[str | None, Field(min_length=1, pattern="^[^/\\\\][^\\\\]*$")] = None
     """
-    The file the finding is about, relative to the project root, with / separators
+    The project file the finding is about
+    """
+    argument: FindingArgument | None = None
+    """
+    The tool argument the finding is about
     """
     pointer: Annotated[str | None, Field(pattern="^(/([^~/]|~[01])*)*$")] = None
     """
     A JSON Pointer (RFC 6901) into the document at path; for a CSV file /<row index>/<column>
+    """
+    line: Annotated[int | None, Field(ge=1)] = None
+    """
+    The 1-based line in the file at path
+    """
+    column: Annotated[int | None, Field(ge=1)] = None
+    """
+    The 1-based column on line
+    """
+    host_path: Annotated[str | None, Field(min_length=1)] = None
+    """
+    A file outside the project, such as one in the user's configuration or a provider's package, with ~ for the home folder; never with path
     """
     message: Annotated[str, Field(min_length=1)]
     action: Annotated[str | None, Field(min_length=1)] = None
@@ -41,5 +76,13 @@ class BenchhandFinding(ContractModel):
     """
     subject: Annotated[str | None, Field(min_length=1)] = None
     """
-    What the finding is about, for grouping: a part number or a document id
+    What the finding is about, for grouping: a part number, a document id, or the machine or tool a host diagnostic is about
+    """
+    synthetic: Literal[True] | None = None
+    """
+    The finding stands in for saved items that a part of a cut result doesn't show; only ever true
+    """
+    after_cut: Literal[True] | None = None
+    """
+    A step of the tool-call chain added the finding after the result was cut, so the saved result doesn't hold it; only ever true
     """

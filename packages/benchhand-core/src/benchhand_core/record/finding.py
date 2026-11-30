@@ -23,8 +23,9 @@ class FindingFields(TypedDict, total=False):
 
 
 def _finding(severity: Severity, code: str, path: str, message: str, optional: FindingFields) -> Finding:
-    present: dict[str, str] = {name: value for name, value in optional.items() if isinstance(value, str)}
-    return Finding(code=code, severity=severity, path=path, message=message, **present)
+    present = {name: value for name, value in optional.items() if isinstance(value, str)}
+    fields = {"code": code, "severity": severity, "path": path, "message": message}
+    return Finding.model_validate(fields | present)
 
 
 def error(code: str, path: str, message: str, **optional: Unpack[FindingFields]) -> Finding:

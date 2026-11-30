@@ -5,9 +5,12 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from benchhand_contracts import violations
+from benchhand_contracts.models.common.finding_schema import BenchhandFinding
 from benchhand_contracts.models.tool.descriptor_schema import (
     Access,
     BenchhandToolDescriptorProvisional,
@@ -17,6 +20,14 @@ from benchhand_contracts.models.tool.descriptor_schema import (
 )
 
 CONTRACTS = "https://benchhand.github.io/benchhand/contracts/"
+FINDING_ID = f"{CONTRACTS}common/finding.schema.json"
+
+
+def assert_findings_match_contract(found: Sequence[BenchhandFinding]) -> None:
+    """Each of ``found``, serialized as the chain sends it, matches common/finding.schema.json."""
+    assert found
+    for finding in found:
+        assert violations(FINDING_ID, finding.model_dump(mode="json", exclude_unset=True)) == []
 
 
 def encoded(arguments: Any) -> bytes:

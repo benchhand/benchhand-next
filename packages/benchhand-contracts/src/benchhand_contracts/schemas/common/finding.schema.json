@@ -2,14 +2,13 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.github.io/benchhand/contracts/common/finding.schema.json",
   "title": "benchhand finding",
-  "description": "One problem a service reports, such as a record validation finding. code is stable and names the rule; message is for people and may change. error blocks; warning and info never do",
-  "x-version": "1.0.0",
+  "description": "One problem a service reports, such as a record validation finding. code is stable and names the rule; message is for people and may change. error blocks; warning and info never do. A finding names at most one of a project file (path) and a tool argument (argument), and one that names neither names its subject",
+  "x-version": "1.1.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
     "code",
     "severity",
-    "path",
     "message"
   ],
   "properties": {
@@ -25,18 +24,32 @@
       ]
     },
     "path": {
-      "description": "The file the finding is about, relative to the project root, with / separators",
-      "type": "string",
-      "minLength": 1,
-      "pattern": "^[^/\\\\][^\\\\]*$",
-      "not": {
-        "pattern": "(^|/)\\.\\.(/|$)"
-      }
+      "description": "The project file the finding is about",
+      "$ref": "#/$defs/ProjectPath"
+    },
+    "argument": {
+      "description": "The tool argument the finding is about",
+      "$ref": "#/$defs/FindingArgument"
     },
     "pointer": {
       "description": "A JSON Pointer (RFC 6901) into the document at path; for a CSV file /<row index>/<column>",
       "type": "string",
       "pattern": "^(/([^~/]|~[01])*)*$"
+    },
+    "line": {
+      "description": "The 1-based line in the file at path",
+      "type": "integer",
+      "minimum": 1
+    },
+    "column": {
+      "description": "The 1-based column on line",
+      "type": "integer",
+      "minimum": 1
+    },
+    "host_path": {
+      "description": "A file outside the project, such as one in the user's configuration or a provider's package, with ~ for the home folder; never with path",
+      "type": "string",
+      "minLength": 1
     },
     "message": {
       "type": "string",
@@ -48,10 +61,66 @@
       "minLength": 1
     },
     "subject": {
-      "description": "What the finding is about, for grouping: a part number or a document id",
+      "description": "What the finding is about, for grouping: a part number, a document id, or the machine or tool a host diagnostic is about",
       "type": "string",
       "minLength": 1
+    },
+    "synthetic": {
+      "description": "The finding stands in for saved items that a part of a cut result doesn't show; only ever true",
+      "const": true
+    },
+    "after_cut": {
+      "description": "A step of the tool-call chain added the finding after the result was cut, so the saved result doesn't hold it; only ever true",
+      "const": true
     }
+  },
+  "dependentRequired": {
+    "pointer": [
+      "path"
+    ],
+    "line": [
+      "path"
+    ],
+    "column": [
+      "line"
+    ]
+  },
+  "not": {
+    "anyOf": [
+      {
+        "required": [
+          "path",
+          "argument"
+        ]
+      },
+      {
+        "required": [
+          "path",
+          "host_path"
+        ]
+      }
+    ]
+  },
+  "if": {
+    "not": {
+      "anyOf": [
+        {
+          "required": [
+            "path"
+          ]
+        },
+        {
+          "required": [
+            "argument"
+          ]
+        }
+      ]
+    }
+  },
+  "then": {
+    "required": [
+      "subject"
+    ]
   },
   "examples": [
     {
@@ -69,6 +138,65 @@
       "pointer": "/3/PN",
       "message": "BOM PN LMP-0099 has no hw/parts/LMP-0099/part.yaml and is not an assembly",
       "subject": "LMP-0099"
+    },
+    {
+      "code": "chain.validation.argument_invalid",
+      "severity": "error",
+      "argument": {
+        "pointer": "/PN",
+        "schema_path": "https://benchhand.github.io/benchhand/contracts/record/common.schema.json#/$defs/pn/pattern"
+      },
+      "message": "argument PN 'lmp-1' does not match the part number pattern",
+      "action": "Pass a part number such as LMP-0001."
+    },
+    {
+      "code": "config.unreadable",
+      "severity": "warning",
+      "host_path": "~/.config/benchhand/user.toml",
+      "message": "user.toml can't be read: permission denied",
+      "action": "Give your user read access to ~/.config/benchhand/user.toml.",
+      "subject": "user.toml"
+    },
+    {
+      "code": "record.unreadable",
+      "severity": "error",
+      "path": "hw/parts/LMP-0001/part.yaml",
+      "line": 4,
+      "column": 7,
+      "message": "hw/parts/LMP-0001/part.yaml line 4 column 7: expected a value after ':'",
+      "subject": "LMP-0001"
     }
-  ]
+  ],
+  "$defs": {
+    "ProjectPath": {
+      "description": "A file path relative to the project root, with / separators and no .. segment",
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[^/\\\\][^\\\\]*$",
+      "not": {
+        "pattern": "(^|/)\\.\\.(/|$)"
+      }
+    },
+    "FindingArgument": {
+      "description": "The tool argument a finding is about",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pointer",
+        "schema_path"
+      ],
+      "properties": {
+        "pointer": {
+          "description": "A JSON Pointer (RFC 6901) to the argument in the call's arguments; \"\" is the whole arguments object",
+          "type": "string",
+          "pattern": "^(/([^~/]|~[01])*)*$"
+        },
+        "schema_path": {
+          "description": "Where the failing rule is: the $id of the schema that holds it, a #, and a JSON Pointer",
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  }
 }

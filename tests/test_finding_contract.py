@@ -1,0 +1,154 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""common/finding.schema.json 1.1.0 (spec 008, B1): a finding names a project file, a tool argument, or only
+its subject, never both a file and an argument (FR-043, FR-044, FR-047), with an optional 1-based line and
+column (FR-007), and the marks synthetic and after_cut, which are only ever true (FR-036, FR-039)."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from importlib import resources
+from pathlib import Path
+from typing import Any
+
+import pytest
+from benchhand_contracts import violations
+from contracts_gen.sources import REPO_ROOT, TYPESCRIPT_OUT
+
+FINDING_ID = "https://benchhand.github.io/benchhand/contracts/common/finding.schema.json"
+SCHEMA_PATH = "https://benchhand.github.io/benchhand/contracts/record/common.schema.json#/$defs/pn/pattern"
+FILE_FINDING = {
+    "code": "record.schema",
+    "severity": "error",
+    "path": "hw/product.yaml",
+    "message": "bad value",
+}
+ARGUMENT = {"pointer": "/PN", "schema_path": SCHEMA_PATH}
+ARGUMENT_FINDING = {
+    "code": "chain.validation.argument_invalid",
+    "severity": "error",
+    "argument": ARGUMENT,
+    "message": "argument PN does not match the part number pattern",
+}
+SUBJECT_FINDING = {
+    "code": "config.unreadable",
+    "severity": "warning",
+    "subject": "user.toml",
+    "message": "no",
+}
+
+VALID: dict[str, dict[str, Any]] = {
+    "a file finding": FILE_FINDING,
+    "an argument finding with pointer and schema_path and no path": ARGUMENT_FINDING,
+    "an argument at the root of the arguments": ARGUMENT_FINDING | {"argument": {**ARGUMENT, "pointer": ""}},
+    "an argument finding that also names a subject": ARGUMENT_FINDING | {"subject": "LMP-0001"},
+    "neither path nor argument, with a subject": SUBJECT_FINDING,
+    "a host_path finding with a subject": SUBJECT_FINDING | {"host_path": "~/.config/benchhand/user.toml"},
+    "line and column on a file": FILE_FINDING | {"pointer": "/name", "line": 1, "column": 1},
+    "synthetic true": FILE_FINDING | {"synthetic": True},
+    "after_cut true": SUBJECT_FINDING | {"after_cut": True},
+}
+
+INVALID: dict[str, dict[str, Any]] = {
+    "both path and argument": FILE_FINDING | {"argument": ARGUMENT},
+    "neither path nor argument, and no subject": {k: v for k, v in FILE_FINDING.items() if k != "path"},
+    "host_path with no subject": {k: v for k, v in SUBJECT_FINDING.items() if k != "subject"}
+    | {"host_path": "~/x.toml"},
+    "host_path with path": FILE_FINDING | {"host_path": "~/x.toml"},
+    "line 0": FILE_FINDING | {"line": 0},
+    "line without path": SUBJECT_FINDING | {"line": 3},
+    "column without line": FILE_FINDING | {"column": 2},
+    "column 0": FILE_FINDING | {"line": 1, "column": 0},
+    "pointer without path": ARGUMENT_FINDING | {"pointer": "/PN"},
+    "synthetic false": FILE_FINDING | {"synthetic": False},
+    "after_cut false": FILE_FINDING | {"after_cut": False},
+    "an argument without schema_path": ARGUMENT_FINDING | {"argument": {"pointer": "/PN"}},
+    "an argument with an empty schema_path": ARGUMENT_FINDING | {"argument": {**ARGUMENT, "schema_path": ""}},
+    "an argument pointer that is not a JSON Pointer": ARGUMENT_FINDING
+    | {"argument": {**ARGUMENT, "pointer": "PN"}},
+    "an empty host_path": SUBJECT_FINDING | {"host_path": ""},
+    "a path with a .. segment": FILE_FINDING | {"path": "hw/../x.yaml"},
+    "an absolute path": FILE_FINDING | {"path": "/hw/x.yaml"},
+}
+
+
+@pytest.mark.parametrize("case", VALID.keys())
+def test_a_finding_that_names_one_location_or_its_subject_validates(case: str) -> None:
+    assert violations(FINDING_ID, VALID[case]) == []
+
+
+@pytest.mark.parametrize("case", INVALID.keys())
+def test_a_finding_that_breaks_a_location_rule_fails(case: str) -> None:
+    assert violations(FINDING_ID, INVALID[case]) != []
+
+
+AJV_VALIDATOR = REPO_ROOT / TYPESCRIPT_OUT / "common" / "finding.validate.js"
+
+
+@pytest.mark.skipif(
+    shutil.which("node") is None or not (REPO_ROOT / "ui" / "shared" / "node_modules" / "ajv").is_dir(),
+    reason="needs node and `pnpm install` in ui/",
+)
+def test_the_ajv_validator_agrees_on_every_location_rule(tmp_path: Path) -> None:
+    """The generated Ajv validator accepts every valid case and refuses every invalid one, as Python does."""
+    cases = {"valid": VALID, "invalid": INVALID}
+    runner = tmp_path / "run.mjs"
+    runner.write_text(
+        f"const {{ validate }} = await import({json.dumps(AJV_VALIDATOR.as_uri())});\n"
+        f"const cases = {json.dumps(cases)};\n"
+        "const results = {};\n"
+        "for (const [kind, named] of Object.entries(cases)) {\n"
+        "  results[kind] = Object.fromEntries(Object.entries(named).map(([name, v]) => [name, validate(v)]));\n"
+        "}\n"
+        "console.log(JSON.stringify(results));\n"
+    )
+    output = subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
+    results = json.loads(output)
+    assert results == {
+        "valid": dict.fromkeys(VALID, True),
+        "invalid": dict.fromkeys(INVALID, False),
+    }
+
+
+def _schema() -> dict[str, Any]:
+    text = resources.files("benchhand_contracts").joinpath("schemas/common/finding.schema.json").read_text()
+    return json.loads(text)
+
+
+def test_path_references_the_project_path_scalar() -> None:
+    schema = _schema()
+    assert schema["x-version"] == "1.1.0"
+    assert schema["properties"]["path"]["$ref"] == "#/$defs/ProjectPath"
+    assert "path" not in schema["required"]
+    assert violations(f"{FINDING_ID}#/$defs/ProjectPath", "hw/parts/LMP-0001/part.yaml") == []
+    assert violations(f"{FINDING_ID}#/$defs/ProjectPath", "hw/../part.yaml") != []
+
+
+# The examples of common/finding 1.0.0, as published before this change.
+EXAMPLES_1_0_0 = [
+    {
+        "code": "record.version_unsupported",
+        "severity": "error",
+        "path": "hw/product.yaml",
+        "pointer": "/record_version",
+        "message": "record_version 2 is not supported; this release reads record_version 3",
+        "action": "Use the benchhand release that wrote this record; nothing was changed.",
+    },
+    {
+        "code": "bom.unknown_part",
+        "severity": "error",
+        "path": "hw/bom.csv",
+        "pointer": "/3/PN",
+        "message": "BOM PN LMP-0099 has no hw/parts/LMP-0099/part.yaml and is not an assembly",
+        "subject": "LMP-0099",
+    },
+]
+
+
+@pytest.mark.parametrize("example", EXAMPLES_1_0_0, ids=lambda example: example["code"])
+def test_a_1_0_0_finding_still_validates(example: dict[str, Any]) -> None:
+    assert violations(FINDING_ID, example) == []
