@@ -13,24 +13,15 @@ the published schema on every finding it builds, so no finding that breaks the c
 
 from __future__ import annotations
 
-from typing import Self
+from typing import ClassVar
 
-from pydantic import model_validator
-
+from .checked import SchemaCheckedModel
 from .models.common.finding_schema import BenchhandFinding
-from .validation import violations
 
 FINDING_SCHEMA_ID = "https://benchhand.github.io/benchhand/contracts/common/finding.schema.json"
 
 
-class Finding(BenchhandFinding):
-    """A finding, refused with a pydantic ``ValidationError`` unless it matches the published schema."""
+class Finding(SchemaCheckedModel, BenchhandFinding):
+    """A finding, refused with a ``ContractRefusal`` unless it matches the published schema."""
 
-    @model_validator(mode="after")
-    def _matches_the_published_schema(self) -> Self:
-        # Only the fields the caller gave: a field given as None stays, and the contract, which has no null,
-        # refuses it.
-        found = violations(FINDING_SCHEMA_ID, self.model_dump(mode="json", exclude_unset=True))
-        if found:
-            raise ValueError("; ".join(str(violation) for violation in found))
-        return self
+    published_schema_id: ClassVar[str] = FINDING_SCHEMA_ID

@@ -26,6 +26,7 @@ import regress
 from jsonschema import Draft202012Validator, validators
 from jsonschema.exceptions import ValidationError, best_match
 from referencing import Registry, Resource
+from referencing._core import Resolver
 from referencing.exceptions import Unresolvable
 
 SCHEMA_SUFFIX = ".schema.json"
@@ -34,7 +35,9 @@ SCHEMA_SUFFIX = ".schema.json"
 class ContractViolation(ValueError):
     """An instance doesn't match its contract."""
 
-    def __init__(self, schema_id: str, pointer: str, schema_path: str, message: str) -> None:
+    def __init__(
+        self, schema_id: str, pointer: str, schema_path: str, message: str, missing: str | None = None
+    ) -> None:
         super().__init__(f"{schema_id}: {pointer or '/'}: {message}")
         self.schema_id = schema_id
         self.pointer = pointer
@@ -44,6 +47,14 @@ class ContractViolation(ValueError):
         holds it and a JSON pointer, such as ``…/record/common.schema.json#/$defs/revision/pattern``.
         ``""`` for a NaN or Infinity."""
         self.message = message
+        """The validator's message. It may quote the instance, so a refusal that leaves the process uses
+        ``public_pointer``, ``schema_path`` and ``missing`` instead."""
+        self.missing = missing
+        """For a ``required`` violation, the property the schema asks for and the instance lacks."""
+        self.public_pointer = pointer
+        """``pointer`` with every object key that no packaged contract declares as a property, such as a key
+        of a map, written as ``*``. Array indices and declared property names stay. ``violations`` sets it;
+        a violation built elsewhere keeps ``pointer``."""
 
 
 class UnknownSchemaError(LookupError):
@@ -72,9 +83,10 @@ def violations(schema_id: str, instance: Any) -> list[ContractViolation]:
 
     A NaN or Infinity is the only violation reported, since the schema can't judge one."""
     validator = _validator(schema_id)
-    pointer = _non_finite_number(instance)
-    if pointer is not None:
-        return [ContractViolation(schema_id, pointer, "", "NaN and Infinity are not JSON numbers")]
+    parts = _non_finite_number(instance)
+    if parts is not None:
+        message = "NaN and Infinity are not JSON numbers"
+        return [_with_public_pointer(ContractViolation(schema_id, _pointer(parts), "", message), parts)]
     errors = list(validator.iter_errors(instance))
     if not errors:
         return []
@@ -129,20 +141,124 @@ def _validator(schema_id: str) -> Any:
     return ContractValidator({"$ref": schema_id}, registry=registry)
 
 
-def _non_finite_number(value: Any, pointer: str = "") -> str | None:
-    """The pointer to the first NaN or infinity in ``value``: Python's json accepts them, JSON doesn't."""
+def _non_finite_number(value: Any, parts: tuple[str | int, ...] = ()) -> tuple[str | int, ...] | None:
+    """The path to the first NaN or infinity in ``value``: Python's json accepts them, JSON doesn't."""
     if isinstance(value, float) and not math.isfinite(value):
-        return pointer
+        return parts
     children: Iterable[tuple[str | int, Any]] = ()
     if isinstance(value, dict):
         children = value.items()
     elif isinstance(value, list):
         children = enumerate(value)
     for key, child in children:
-        found = _non_finite_number(child, pointer + _pointer([key]))
+        found = _non_finite_number(child, (*parts, key))
         if found is not None:
             return found
     return None
+
+
+def _with_public_pointer(violation: ContractViolation, parts: Iterable[str | int]) -> ContractViolation:
+    violation.public_pointer = redacted_pointer(violation.schema_id, parts)
+    return violation
+
+
+_Node = tuple[Any, Resolver]
+
+
+def redacted_pointer(schema_id: str, parts: Iterable[str | int]) -> str:
+    """The JSON pointer of ``parts`` in an instance of the schema at ``schema_id``, with every object key that
+    the schema doesn't name under ``properties`` written as ``*``. The walk follows the schema at each segment,
+    through ``$ref``, ``allOf``, ``anyOf``, ``oneOf``, ``then`` and ``else``. A key matched through
+    ``additionalProperties`` or ``patternProperties``, or named in one branch and open in another, came from
+    the instance and is redacted. A key no branch takes, such as a pydantic union tag, is redacted too, and
+    the walk stays where it was. Array indices stay."""
+    nodes = _lookup(_registry().resolver(), schema_id)
+    shown: list[str | int] = []
+    for part in parts:
+        leaves = _leaves(nodes)
+        if isinstance(part, int):
+            shown.append(part)
+            nodes = _items_at(leaves, part)
+            continue
+        named, mapped, below = _key_in(leaves, part)
+        shown.append(part if named and not mapped else "*")
+        if named or mapped:
+            nodes = below
+    return _pointer(shown)
+
+
+def _lookup(resolver: Resolver, ref: str) -> list[_Node]:
+    try:
+        resolved = resolver.lookup(ref)
+    except Unresolvable:
+        return []
+    return [(resolved.contents, resolved.resolver)]
+
+
+def _leaves(nodes: list[_Node]) -> list[_Node]:
+    """Every subschema that applies at the same place as ``nodes``, through references and combinators."""
+    found: list[_Node] = []
+    seen: set[int] = set()
+    stack = list(nodes)
+    while stack:
+        schema, resolver = stack.pop()
+        if not isinstance(schema, dict) or id(schema) in seen:
+            continue
+        seen.add(id(schema))
+        found.append((schema, resolver))
+        if isinstance(schema.get("$ref"), str):
+            stack.extend(_lookup(resolver, schema["$ref"]))
+        for keyword in ("allOf", "anyOf", "oneOf"):
+            stack.extend((branch, resolver) for branch in schema.get(keyword, []))
+        stack.extend((schema[keyword], resolver) for keyword in ("then", "else") if keyword in schema)
+    return found
+
+
+def _key_in(leaves: list[_Node], key: str) -> tuple[bool, bool, list[_Node]]:
+    """Whether a leaf names ``key`` under ``properties``, whether one takes it as an instance-defined key, and
+    the subschemas below it."""
+    named = mapped = False
+    below: list[_Node] = []
+    for schema, resolver in leaves:
+        properties = schema.get("properties", {})
+        if key in properties:
+            named = True
+            below.append((properties[key], resolver))
+            continue
+        taken = _map_value_schemas(schema, key)
+        if taken is not None:
+            mapped = True
+            below.extend((subschema, resolver) for subschema in taken)
+    return named, mapped, below
+
+
+def _map_value_schemas(schema: dict[str, Any], key: str) -> list[Any] | None:
+    """The subschemas an unnamed ``key`` meets in ``schema``, or None when ``schema`` takes no such key."""
+    matched = [
+        subschema
+        for pattern, subschema in schema.get("patternProperties", {}).items()
+        if _ecmascript_regex(pattern).find(key) is not None
+    ]
+    additional = schema.get("additionalProperties")
+    if matched:
+        return matched
+    if additional is False:
+        return None
+    if additional is not None:
+        return [additional]
+    # An object schema without additionalProperties is open: any other key comes from the instance.
+    return [] if schema.get("type") == "object" or "properties" in schema else None
+
+
+def _items_at(leaves: list[_Node], index: int) -> list[_Node]:
+    below: list[_Node] = []
+    for schema, resolver in leaves:
+        prefix = schema.get("prefixItems", [])
+        if index < len(prefix):
+            below.append((prefix[index], resolver))
+        elif "items" in schema:
+            below.append((schema["items"], resolver))
+    return below
 
 
 @cache
@@ -164,12 +280,27 @@ def _schema_files(directory: Traversable) -> Iterable[Traversable]:
 
 
 def _violation(schema_id: str, error: ValidationError) -> ContractViolation:
-    return ContractViolation(
+    violation = ContractViolation(
         schema_id=schema_id,
         pointer=_pointer(error.absolute_path),
         schema_path=_keyword_location(error),
         message=error.message,
+        missing=_missing_property(error),
     )
+    return _with_public_pointer(violation, error.absolute_path)
+
+
+def _missing_property(error: ValidationError) -> str | None:
+    # jsonschema yields one required error per absent property, and names it only in the message.
+    required = error.validator_value
+    if (
+        error.validator != "required"
+        or not isinstance(error.instance, dict)
+        or not isinstance(required, list)
+    ):
+        return None
+    absent = [name for name in required if name not in error.instance]
+    return next((name for name in absent if error.message.startswith(f"{name!r} ")), None)
 
 
 def _keyword_location(error: ValidationError) -> str:

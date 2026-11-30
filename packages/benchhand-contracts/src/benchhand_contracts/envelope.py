@@ -13,27 +13,16 @@ the published schema on every envelope it builds, so no envelope that breaks the
 
 from __future__ import annotations
 
-from typing import Self
+from typing import ClassVar
 
-from pydantic import model_validator
-
+from .checked import SchemaCheckedModel
 from .models.envelope.envelope_schema import BenchhandMcpToolResultEnvelopeProvisional
-from .validation import violations
 
 ENVELOPE_SCHEMA_ID = "https://benchhand.github.io/benchhand/contracts/envelope/envelope.schema.json"
 
 
-class Envelope(BenchhandMcpToolResultEnvelopeProvisional):
-    """A tool result envelope, refused with a pydantic ``ValidationError`` unless it matches the published
+class Envelope(SchemaCheckedModel, BenchhandMcpToolResultEnvelopeProvisional):
+    """A tool result envelope, refused with a ``ContractRefusal`` unless it matches the published
     schema."""
 
-    @model_validator(mode="after")
-    def _matches_the_published_schema(self) -> Self:
-        # Only the fields the caller gave, at every level: a field given as None stays, so the envelope and its
-        # findings, which have no null, refuse it, and the job handle keeps its required nulls, such as
-        # resultPath.
-        instance = self.model_dump(mode="json", by_alias=True, exclude_unset=True)
-        found = violations(ENVELOPE_SCHEMA_ID, instance)
-        if found:
-            raise ValueError("; ".join(str(violation) for violation in found))
-        return self
+    published_schema_id: ClassVar[str] = ENVELOPE_SCHEMA_ID

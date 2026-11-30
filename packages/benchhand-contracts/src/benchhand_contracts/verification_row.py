@@ -12,29 +12,18 @@ no row that breaks the contract leaves the process (ADR-0017: every boundary val
 
 from __future__ import annotations
 
-from typing import Self
+from typing import ClassVar
 
-from pydantic import model_validator
-
+from .checked import SchemaCheckedModel
 from .models.record.verification_row_schema import BenchhandVerificationMatrixRowHwVerificationCsv
-from .validation import violations
 
 VERIFICATION_ROW_SCHEMA_ID = (
     "https://benchhand.github.io/benchhand/contracts/record/verification-row.schema.json"
 )
 
 
-class VerificationRow(BenchhandVerificationMatrixRowHwVerificationCsv):
-    """A verification matrix row, refused with a pydantic ``ValidationError`` unless it matches the published
-    schema."""
+class VerificationRow(SchemaCheckedModel, BenchhandVerificationMatrixRowHwVerificationCsv):
+    """A verification matrix row, refused with a ``ContractRefusal`` unless it matches the published
+    schema. A blank reason or decision cell reads back as null, and the schema counts a null one as absent."""
 
-    @model_validator(mode="after")
-    def _matches_the_published_schema(self) -> Self:
-        # Every key the caller supplied is checked, None included: a blank reason or decision cell reads back
-        # as null, and the schema counts a null one as absent.
-        found = violations(
-            VERIFICATION_ROW_SCHEMA_ID, self.model_dump(mode="json", by_alias=True, exclude_unset=True)
-        )
-        if found:
-            raise ValueError("; ".join(str(violation) for violation in found))
-        return self
+    published_schema_id: ClassVar[str] = VERIFICATION_ROW_SCHEMA_ID

@@ -17,9 +17,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from benchhand_contracts import Finding, violations
+from benchhand_contracts import ContractRefusal, Finding, violations
 from contracts_gen.sources import REPO_ROOT, TYPESCRIPT_OUT
-from pydantic import ValidationError
 
 FINDING_ID = "https://benchhand.github.io/benchhand/contracts/common/finding.schema.json"
 SCHEMA_PATH = "https://benchhand.github.io/benchhand/contracts/record/common.schema.json#/$defs/pn/pattern"
@@ -94,7 +93,7 @@ def test_a_finding_that_breaks_a_location_rule_fails(case: str) -> None:
 def _pydantic_accepts(instance: dict[str, Any]) -> bool:
     try:
         Finding.model_validate(instance)
-    except ValidationError:
+    except ContractRefusal:
         return False
     return True
 

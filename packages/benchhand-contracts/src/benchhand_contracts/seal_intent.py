@@ -13,25 +13,15 @@ runtime)."""
 
 from __future__ import annotations
 
-from typing import Self
+from typing import ClassVar
 
-from pydantic import model_validator
-
+from .checked import SchemaCheckedModel
 from .models.record.seal_intent_schema import BenchhandSealIntentSealJsonProvisional
-from .validation import violations
 
 SEAL_INTENT_SCHEMA_ID = "https://benchhand.github.io/benchhand/contracts/record/seal-intent.schema.json"
 
 
-class SealIntent(BenchhandSealIntentSealJsonProvisional):
-    """A seal intent, refused with a pydantic ``ValidationError`` unless it matches the published schema."""
+class SealIntent(SchemaCheckedModel, BenchhandSealIntentSealJsonProvisional):
+    """A seal intent, refused with a ``ContractRefusal`` unless it matches the published schema."""
 
-    @model_validator(mode="after")
-    def _matches_the_published_schema(self) -> Self:
-        # Every key the caller supplied is checked, None included, as the seal intent has no null.
-        found = violations(
-            SEAL_INTENT_SCHEMA_ID, self.model_dump(mode="json", by_alias=True, exclude_unset=True)
-        )
-        if found:
-            raise ValueError("; ".join(str(violation) for violation in found))
-        return self
+    published_schema_id: ClassVar[str] = SEAL_INTENT_SCHEMA_ID

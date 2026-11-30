@@ -11,6 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 import pytest
+from benchhand_contracts import ContractRefusal
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
 from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_contracts.models.tool.descriptor_schema import (
@@ -37,7 +38,6 @@ from benchhand_core.middleware import (
     findings,
 )
 from benchhand_core.middleware.step import NO_PROVIDER_RAN
-from pydantic import ValidationError
 
 from .conftest import assert_findings_match_contract, encoded
 
@@ -352,5 +352,5 @@ def test_a_refusal_needs_a_next_action() -> None:
 def test_a_refusal_code_must_match_the_finding_code_pattern() -> None:
     action = EnvelopeNextAction(tool="flow.guide", reason="Ask.", needs_user=False)
 
-    with pytest.raises(ValidationError):
+    with pytest.raises(ContractRefusal):
         StageRefused(code="Not A Code", reason="Not now.", next_actions=(action,))

@@ -16,9 +16,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from benchhand_contracts import Envelope, violations
+from benchhand_contracts import ContractRefusal, Envelope, violations
 from benchhand_contracts.models.envelope.envelope_schema import BenchhandMcpToolResultEnvelopeProvisional
-from pydantic import ValidationError
 
 ENVELOPE_ID = "https://benchhand.github.io/benchhand/contracts/envelope/envelope.schema.json"
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -126,7 +125,7 @@ def _pydantic_accepts(instances: list[dict[str, Any]]) -> list[bool]:
     for instance in instances:
         try:
             Envelope.model_validate(instance)
-        except ValidationError:
+        except ContractRefusal:
             accepted.append(False)
         else:
             accepted.append(True)
@@ -169,5 +168,5 @@ def test_the_generated_model_alone_accepts_a_cold_result_without_a_reason() -> N
     # datamodel-codegen drops the schema's if/then, which is why benchhand_contracts.Envelope runs the schema.
     cold_without_reason = _refused_warm_cases()[0]
     BenchhandMcpToolResultEnvelopeProvisional.model_validate(cold_without_reason)
-    with pytest.raises(ValidationError, match="warm_reason"):
+    with pytest.raises(ContractRefusal, match="warm_reason"):
         Envelope.model_validate(cold_without_reason)

@@ -16,9 +16,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from benchhand_contracts import VerificationRow, violations
+from benchhand_contracts import ContractRefusal, VerificationRow, violations
 from benchhand_core.record.formats import parse_csv, render_csv
-from pydantic import ValidationError
 
 VERIFICATION_ROW_ID = "https://benchhand.github.io/benchhand/contracts/record/verification-row.schema.json"
 REPO = Path(__file__).resolve().parents[1]
@@ -95,7 +94,7 @@ def test_a_row_without_the_reason_or_decision_its_result_needs_is_refused(row: d
     ],
 )
 def test_the_model_refuses_what_the_schema_refuses(row: dict[str, Any]) -> None:
-    with pytest.raises(ValidationError, match="verification-row.schema.json"):
+    with pytest.raises(ContractRefusal, match="verification-row.schema.json"):
         VerificationRow.model_validate(row)
 
 

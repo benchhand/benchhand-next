@@ -13,26 +13,16 @@ runtime)."""
 
 from __future__ import annotations
 
-from typing import Self
+from typing import ClassVar
 
-from pydantic import model_validator
-
+from .checked import SchemaCheckedModel
 from .models.provider.manifest_schema import BenchhandProviderToml
-from .validation import violations
 
 PROVIDER_MANIFEST_SCHEMA_ID = "https://benchhand.github.io/benchhand/contracts/provider/manifest.schema.json"
 
 
-class ProviderManifest(BenchhandProviderToml):
-    """A provider manifest, refused with a pydantic ``ValidationError`` unless it matches the published
+class ProviderManifest(SchemaCheckedModel, BenchhandProviderToml):
+    """A provider manifest, refused with a ``ContractRefusal`` unless it matches the published
     schema."""
 
-    @model_validator(mode="after")
-    def _matches_the_published_schema(self) -> Self:
-        # Only the fields the caller gave, by their manifest names such as requires-python: a field given as
-        # None stays, and the contract, which has no null, refuses it.
-        instance = self.model_dump(mode="json", by_alias=True, exclude_unset=True)
-        found = violations(PROVIDER_MANIFEST_SCHEMA_ID, instance)
-        if found:
-            raise ValueError("; ".join(str(violation) for violation in found))
-        return self
+    published_schema_id: ClassVar[str] = PROVIDER_MANIFEST_SCHEMA_ID
