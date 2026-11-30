@@ -124,6 +124,7 @@ source = { editable = "packages/benchhand" }
 dependencies = [
     { name = "benchhand-core" },
     { name = "openfeature-sdk" },
+    { name = "platformdirs" },
     { name = "pyyaml" },
     { name = "typer" },
 ]
@@ -132,6 +133,7 @@ dependencies = [
 requires-dist = [
     { name = "benchhand-core", editable = "packages/benchhand-core" },
     { name = "openfeature-sdk", specifier = "==0.10.0" },
+    { name = "platformdirs", specifier = ">=4.14" },
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "typer", specifier = ">=0.15" },
 ]
