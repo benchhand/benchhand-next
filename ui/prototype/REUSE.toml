@@ -21,3 +21,11 @@ path = ["vendor/fonts/**"]
 precedence = "override"
 SPDX-FileCopyrightText = "2017 IBM Corp."
 SPDX-License-Identifier = "OFL-1.1"
+
+# Five Lucide icons (maximize-2, minimize-2, camera, focus, scan), vendored unmodified from lucide-static 0.468.0
+# (licence: vendor/lucide/LICENSE).
+[[annotations]]
+path = ["vendor/lucide/**"]
+precedence = "override"
+SPDX-FileCopyrightText = "2022 Lucide Contributors"
+SPDX-License-Identifier = "ISC"

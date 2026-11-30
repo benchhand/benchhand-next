@@ -39,20 +39,65 @@ GATE_WORDS = {
     "parts": "parts",
     "detail": "detail",
 }
+# Plain stage names (design panel, 2-ux-flow.md §3). The record's stage ids stay as they are.
 STAGE_TEXT = {
-    "ground": ("Ground", "Capture the use case: who uses it, where, under which loads and consequences."),
-    "intent": ("Intent", "Agree what the product must do and the approach to take."),
-    "specify": ("Specify", "Write requirements, assumptions, open questions and interfaces."),
-    "concept": ("Concept", "Compare design alternatives and pick one variant."),
-    "layout": ("Layout", "Place parts and joints; freeze the layout once checks pass."),
-    "parts": ("Parts", "Model each part to its interfaces; light mechanical review."),
-    "detail": ("Detail", "Fits, tolerances and drawings for every made part."),
-    "bom": ("BOM", "Reconcile the bill of materials with the assembly."),
-    "analysis": ("Analysis", "Stack-ups, joint sweeps and load cases against the requirements."),
-    "critique": ("Critique", "Independent mechanical and DFM critique of the design."),
-    "reconcile": ("Reconcile", "Give every critique finding a disposition."),
-    "design_freeze": ("Design freeze", "Seal one version as the design of record."),
-    "release": ("Release", "Approve the frozen version for manufacture."),
+    "ground": ("Use case", "Who will use it, where, and under what loads?"),
+    "intent": ("Approach", "The product's purpose and the proposed approach."),
+    "specify": ("Requirements", "What the product must do, how to check it, and how the parts connect."),
+    "concept": ("Concept", "The concept to develop into a layout."),
+    "layout": ("Layout", "The positions of the parts and how their joints move."),
+    "parts": ("Parts", "The part models and the results of their mechanical and manufacturing reviews."),
+    "detail": ("Detail", "How the parts fit, and the drawing for each made part."),
+    "bom": ("Parts list", "The parts and quantities to make or buy, against the assembly."),
+    "analysis": (
+        "Analysis",
+        "How the design meets its requirements under load and through its range of motion.",
+    ),
+    "critique": ("Design review", "Mechanical and manufacturing findings, listed by severity."),
+    "reconcile": (
+        "Resolve findings",
+        "Which problems were fixed, accepted with a reason, or left for later.",
+    ),
+    "design_freeze": ("Design freeze", "The version that will serve as the final design."),
+    "release": ("Release", "The frozen version and its files for manufacture."),
+}
+# Proposed `phases` field on GET /api/flow: four working phases over the 13 stages (design panel,
+# 4-phases-challenge.md §5; owner choice 2026-11-30). The page groups its stage rail by it; it changes no gate.
+# `view` names the phase's main view (obligations, risks, iterations+coverage, packets, trials). An `optional`
+# phase shows only when `enabled`.
+PHASES = [
+    {"id": "brief", "title": "Brief", "view": "obligations", "stages": ["ground", "intent", "specify"]},
+    {"id": "choose", "title": "Choose a design", "view": "risks", "stages": ["concept", "layout"]},
+    {
+        "id": "develop",
+        "title": "Develop and verify",
+        "view": "iterations+coverage",
+        "stages": ["parts", "detail", "bom", "analysis", "critique", "reconcile"],
+    },
+    {"id": "issue", "title": "Issue a revision", "view": "packets", "stages": ["design_freeze", "release"]},
+    # Optional, off unless a project turns it on (owner decision 2026-11-30). Its trials view is not built.
+    {
+        "id": "make",
+        "title": "Make and test",
+        "view": "trials",
+        "optional": True,
+        "enabled": False,
+        "stages": [],
+    },
+]
+# Proposed `milestones` field on GET /api/flow: the four commitments (agree the brief, choose the approach, freeze a
+# version, issue a revision), by gate id. The page's "next milestone" line reads it.
+MILESTONES = ["intent", "layout_freeze", "design_freeze", "release"]
+# Proposed conditional requirements: due only when the condition holds. A physical trial before freeze is
+# needed only when a requirement or the release purpose calls for one.
+CONDITIONAL = {
+    "design_freeze": [
+        {
+            "id": "physical_trial",
+            "label": "Physical trial",
+            "when": "Only when a requirement or the release purpose calls for one",
+        }
+    ]
 }
 REPORT: dict[str, Any] = {"files": [], "proposed": []}
 
@@ -212,6 +257,7 @@ def build_flow(root: Path, hw: Path, decisions: list[dict[str, Any]]) -> None:
     gates = [
         {
             **g,
+            "conditional": CONDITIONAL.get(g["id"], []),
             "history": history[g["id"]],
             "state": history[g["id"]][-1]["state"] if history[g["id"]] else "open",
         }
@@ -223,6 +269,8 @@ def build_flow(root: Path, hw: Path, decisions: list[dict[str, Any]]) -> None:
             "stage": product["flow"]["stage"],
             "profile": product["flow"].get("profile", {}),
             "stages": stages,
+            "phases": PHASES,
+            "milestones": MILESTONES,
             "gates": gates,
             "edges": flow["edges"],
             "void_scope": flow.get("void_scope"),
@@ -454,6 +502,9 @@ def main(root: Path) -> None:
     for mock in sorted((HERE / "mock").glob("*.json")):
         (API / "mock").mkdir(exist_ok=True)
         shutil.copyfile(mock, API / "mock" / mock.name)
+    # Proposed GET /api/glossary: hand-written term definitions, looked up by field context.
+    shutil.copyfile(HERE / "glossary.json", API / "glossary.json")
+    REPORT["proposed"].append("/api/glossary")
     (API / "validation.json").write_text(json.dumps(REPORT, indent=1))
 
 

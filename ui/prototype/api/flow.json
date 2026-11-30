@@ -51,81 +51,138 @@
   {
    "id": "ground",
    "index": 0,
-   "title": "Ground",
-   "purpose": "Capture the use case: who uses it, where, under which loads and consequences."
+   "title": "Use case",
+   "purpose": "Who will use it, where, and under what loads?"
   },
   {
    "id": "intent",
    "index": 1,
-   "title": "Intent",
-   "purpose": "Agree what the product must do and the approach to take."
+   "title": "Approach",
+   "purpose": "The product's purpose and the proposed approach."
   },
   {
    "id": "specify",
    "index": 2,
-   "title": "Specify",
-   "purpose": "Write requirements, assumptions, open questions and interfaces."
+   "title": "Requirements",
+   "purpose": "What the product must do, how to check it, and how the parts connect."
   },
   {
    "id": "concept",
    "index": 3,
    "title": "Concept",
-   "purpose": "Compare design alternatives and pick one variant."
+   "purpose": "The concept to develop into a layout."
   },
   {
    "id": "layout",
    "index": 4,
    "title": "Layout",
-   "purpose": "Place parts and joints; freeze the layout once checks pass."
+   "purpose": "The positions of the parts and how their joints move."
   },
   {
    "id": "parts",
    "index": 5,
    "title": "Parts",
-   "purpose": "Model each part to its interfaces; light mechanical review."
+   "purpose": "The part models and the results of their mechanical and manufacturing reviews."
   },
   {
    "id": "detail",
    "index": 6,
    "title": "Detail",
-   "purpose": "Fits, tolerances and drawings for every made part."
+   "purpose": "How the parts fit, and the drawing for each made part."
   },
   {
    "id": "bom",
    "index": 7,
-   "title": "BOM",
-   "purpose": "Reconcile the bill of materials with the assembly."
+   "title": "Parts list",
+   "purpose": "The parts and quantities to make or buy, against the assembly."
   },
   {
    "id": "analysis",
    "index": 8,
    "title": "Analysis",
-   "purpose": "Stack-ups, joint sweeps and load cases against the requirements."
+   "purpose": "How the design meets its requirements under load and through its range of motion."
   },
   {
    "id": "critique",
    "index": 9,
-   "title": "Critique",
-   "purpose": "Independent mechanical and DFM critique of the design."
+   "title": "Design review",
+   "purpose": "Mechanical and manufacturing findings, listed by severity."
   },
   {
    "id": "reconcile",
    "index": 10,
-   "title": "Reconcile",
-   "purpose": "Give every critique finding a disposition."
+   "title": "Resolve findings",
+   "purpose": "Which problems were fixed, accepted with a reason, or left for later."
   },
   {
    "id": "design_freeze",
    "index": 11,
    "title": "Design freeze",
-   "purpose": "Seal one version as the design of record."
+   "purpose": "The version that will serve as the final design."
   },
   {
    "id": "release",
    "index": 12,
    "title": "Release",
-   "purpose": "Approve the frozen version for manufacture."
+   "purpose": "The frozen version and its files for manufacture."
   }
+ ],
+ "phases": [
+  {
+   "id": "brief",
+   "title": "Brief",
+   "view": "obligations",
+   "stages": [
+    "ground",
+    "intent",
+    "specify"
+   ]
+  },
+  {
+   "id": "choose",
+   "title": "Choose a design",
+   "view": "risks",
+   "stages": [
+    "concept",
+    "layout"
+   ]
+  },
+  {
+   "id": "develop",
+   "title": "Develop and verify",
+   "view": "iterations+coverage",
+   "stages": [
+    "parts",
+    "detail",
+    "bom",
+    "analysis",
+    "critique",
+    "reconcile"
+   ]
+  },
+  {
+   "id": "issue",
+   "title": "Issue a revision",
+   "view": "packets",
+   "stages": [
+    "design_freeze",
+    "release"
+   ]
+  },
+  {
+   "id": "make",
+   "title": "Make and test",
+   "view": "trials",
+   "optional": true,
+   "enabled": false,
+   "stages": []
+  }
+ ],
+ "milestones": [
+  "intent",
+  "layout_freeze",
+  "design_freeze",
+  "release"
  ],
  "gates": [
   {
@@ -138,6 +195,7 @@
      "answer.approved"
     ]
    },
+   "conditional": [],
    "history": [
     {
      "decision": "DR-001",
@@ -159,6 +217,7 @@
      "answer.approved"
     ]
    },
+   "conditional": [],
    "history": [
     {
      "decision": "DR-004",
@@ -181,6 +240,13 @@
      "answer.approved"
     ]
    },
+   "conditional": [
+    {
+     "id": "physical_trial",
+     "label": "Physical trial",
+     "when": "Only when a requirement or the release purpose calls for one"
+    }
+   ],
    "history": [],
    "state": "open"
   },
@@ -195,6 +261,7 @@
      "answer.approved"
     ]
    },
+   "conditional": [],
    "history": [],
    "state": "open"
   },
@@ -217,6 +284,7 @@
      "full_check.sweep.unproved_intervals.size() == 0 || decisions.exists(d, d.id in answer.cites && d.accepts_unproved_intervals && d.version == version.label)"
     ]
    },
+   "conditional": [],
    "history": [
     {
      "decision": "DR-017",
@@ -284,6 +352,7 @@
      "full_check.sweep.unproved_intervals.size() == 0 || decisions.exists(d, d.id in answer.cites && d.accepts_unproved_intervals && d.version == version.label)"
     ]
    },
+   "conditional": [],
    "history": [
     {
      "decision": "DR-027",
@@ -378,6 +447,7 @@
      "full_check.sweep.unproved_intervals.size() == 0 || decisions.exists(d, d.id in answer.cites && d.accepts_unproved_intervals && d.version == version.label)"
     ]
    },
+   "conditional": [],
    "history": [
     {
      "decision": "DR-048",
@@ -423,6 +493,7 @@
      "full_check.sweep.unproved_intervals.size() == 0 || decisions.exists(d, d.id in answer.cites && d.accepts_unproved_intervals && d.version == version.label)"
     ]
    },
+   "conditional": [],
    "history": [],
    "state": "open"
   }
