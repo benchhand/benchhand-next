@@ -36,6 +36,7 @@ from benchhand_core.middleware import (
     findings,
 )
 from benchhand_core.middleware.chain import ChainSteps
+from benchhand_core.middleware.step import NO_PROVIDER_RAN
 from benchhand_core.record.finding import Finding, Severity
 
 from .conftest import encoded
@@ -75,7 +76,9 @@ def finding(code: str, severity: Severity) -> Finding:
 
 
 def envelope(status: EnvelopeStatus = EnvelopeStatus.ok, *found: Finding) -> Envelope:
-    return Envelope(status=status, findings=list(found), next_actions=[])
+    return Envelope(
+        status=status, warm=True, warm_reason=NO_PROVIDER_RAN, findings=list(found), next_actions=[]
+    )
 
 
 @dataclass

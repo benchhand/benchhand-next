@@ -9,7 +9,9 @@ direction: right
     label: "envelope  «document»"
     shape: sql_table
     "status": "EnvelopeStatus = ok|refused|pending|error" { constraint: "req" }
-    "verdict": "enum pass|fail|unknown"
+    "verdict": "enum pass|fail|unknown|not_assessed"
+    "warm": "boolean" { constraint: "req" }
+    "warm_reason": "string"
     "reason": "string"
     "payload": "any"
     "findings": "finding[]" { constraint: "req" }

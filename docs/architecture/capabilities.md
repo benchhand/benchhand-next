@@ -530,7 +530,7 @@ Every tool returns the result envelope (`envelope/envelope.schema.json`); *outpu
 | `flow.guide` | [guide-service](#guide-service) | read | not yet defined | not yet defined | sync | none | P3 | planned | plan: `docs/design-plan.md:309` | – |
 | `flow.impact` | [change-impact](#change-impact) | read | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `impact.py` | `impact.py` |
 | `flow.record_decision` | [decision-records](#decision-records) | write | `flow/flow.schema.json#/$defs/GateDecisionRequest` | not yet defined | sync | none | P3 | dropped | contract: `docs/contract/flow.md:62` | – |
-| `flow.record_provisional` | [decision-records](#decision-records) | write | not yet defined | not yet defined | sync | none | P3 | dropped | contract: `contracts/envelope/envelope.tsp:105` | – |
+| `flow.record_provisional` | [decision-records](#decision-records) | write | not yet defined | not yet defined | sync | none | P3 | dropped | contract: `contracts/envelope/envelope.tsp:119` | – |
 | `flow.transition` | [flow-engine](#flow-engine) | write | not yet defined | not yet defined | sync | none | P3 | planned | contract: `docs/contract/flow.md:62` | – |
 | `jobs.cancel` | [job-service](#job-service) | write | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `tasks/cancel without its baseline` | – |
 | `jobs.result` | [job-service](#job-service) | read | not yet defined | not yet defined | sync | none | P3 | planned | plan: `docs/design-plan.md:345` | – |
@@ -992,7 +992,7 @@ None.
 - `motion.play` ([motion-analysis](#motion-analysis), catalogue)
 - `motion.simulate` ([motion-analysis](#motion-analysis), catalogue)
 - `motion.spot_check` ([motion-analysis](#motion-analysis), catalogue)
-- `motion.sweep` ([motion-analysis](#motion-analysis), catalogue): The envelope contract's pending example is a collision/sweep job (contracts/envelope/envelope.tsp:154).
+- `motion.sweep` ([motion-analysis](#motion-analysis), catalogue): The envelope contract's pending example is a collision/sweep job (contracts/envelope/envelope.tsp:172).
 - `part.import_step` ([step-import](#step-import), study)
 - `parts.search` ([standards-parts-data](#standards-parts-data), study)
 - `parts.show` ([standards-parts-data](#standards-parts-data), study)
@@ -1516,7 +1516,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Depends on: [contracts-pipeline](#contracts-pipeline), [flow-engine](#flow-engine)
 - ADRs: ADR-0011, ADR-0017, ADR-0018
 - Evidence: `contracts/envelope/envelope.tsp`, `docs/contract/envelope.md`
-- Note: The contract is on main at 0.1.0, provisional. Phase 2 builds next_actions in the flow engine, and Phase 3 the tools that return the envelope.
+- Note: The contract is on main at 0.2.0, provisional. Phase 2 builds next_actions in the flow engine, and Phase 3 the tools that return the envelope.
 - Prototype: `skills/cad-record/scripts/emit.py`
 - Open questions: [envelope-phase](#envelope-phase), [sarif-export](#sarif-export)
 

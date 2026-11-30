@@ -13,10 +13,10 @@ using TypeSpec.JsonSchema;
 @baseUri("https://benchhand.github.io/benchhand/contracts/envelope/envelope/")
 namespace Envelope.Envelope;
 
-/** Provisional: the result of every benchhand MCP tool call, carried as structuredContent. status is the call outcome: ok (the call did what was asked), refused (a guided refusal, such as an out-of-order transition, with a reason and at least one next action), pending (the work runs as a job, and job is its handle) or error (the tool failed, with at least one finding). verdict is the outcome of a check and is set only on an ok result of a check-type tool. Each tool's own result is the payload. The flow engine fills next_actions, so the agent rarely needs flow.guide again */
+/** Provisional: the result of every benchhand MCP tool call, carried as structuredContent. status is the call outcome: ok (the call did what was asked), refused (a guided refusal, such as an out-of-order transition, with a reason and at least one next action), pending (the work runs as a job, and job is its handle) or error (the tool failed, with at least one finding). verdict is the outcome of a check and is set only on an ok result of a check-type tool. warm says whether the work ran on a warm path, and warm_reason says why not when it is false. Each tool's own result is the payload. The flow engine fills next_actions, so the agent rarely needs flow.guide again */
 @summary("benchhand MCP tool result envelope, provisional")
 @id("https://benchhand.github.io/benchhand/contracts/envelope/envelope.schema.json")
-@extension("x-version", "0.1.0")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 @extension(
   "allOf",
@@ -40,14 +40,26 @@ namespace Envelope.Envelope;
     #{
       `if`: #{ properties: #{ status: #{ `const`: "ok" } } },
       `else`: #{ not: #{ required: #["verdict"] } },
+    },
+    #{
+      `if`: #{ properties: #{ warm: #{ `const`: false } } },
+      then: #{ required: #["warm_reason"] },
     }
   ]
 )
 model Envelope {
   status: EnvelopeStatus;
 
-  /** A check's outcome: pass, fail, or unknown when coverage is missing. Never on a refused, pending or error result */
-  verdict?: "pass" | "fail" | "unknown";
+  /** A check's outcome, no stronger than its weakest assessed part in the order fail, unknown, not_assessed, pass: pass, fail, unknown when coverage is missing, or not_assessed when a part was not assessed. Never on a refused, pending or error result */
+  verdict?: "pass" | "fail" | "unknown" | "not_assessed";
+
+  /** Whether the work ran on a warm path. true when no provider ran; false when any provider the call used started cold */
+  warm: boolean;
+
+  /** Why the work was not warm, naming the first cold provider and counting the others, or "no provider ran". Required when warm is false */
+  @minLength(1)
+  @maxLength(200)
+  warm_reason?: string;
 
   /** Why the call was refused, for a refused result */
   @minLength(1)
@@ -98,6 +110,8 @@ model EnvelopeNextAction {
   #{
     status: "ok",
     verdict: "pass",
+    warm: false,
+    warm_reason: "the freecad provider started cold",
     payload: #{ pairs: 30, interferences: 0 },
     findings: #[],
     next_actions: #[
@@ -123,6 +137,8 @@ model EnvelopeNextAction {
   Envelope,
   #{
     status: "refused",
+    warm: true,
+    warm_reason: "no provider ran",
     reason: "the layout_freeze human gate opens only after the full check of v3 passed",
     findings: #[],
     next_actions: #[
@@ -140,6 +156,8 @@ model EnvelopeNextAction {
   Envelope,
   #{
     status: "pending",
+    warm: true,
+    warm_reason: "no provider ran",
     findings: #[],
     next_actions: #[
       #{
@@ -168,6 +186,8 @@ model EnvelopeNextAction {
   Envelope,
   #{
     status: "error",
+    warm: true,
+    warm_reason: "no provider ran",
     findings: #[
       #{
         code: "record.version_unsupported",

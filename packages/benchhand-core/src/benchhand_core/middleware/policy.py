@@ -19,7 +19,7 @@ from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextActi
 from benchhand_contracts.models.tool.descriptor_schema import StageGateClass
 
 from benchhand_core.middleware import findings as codes
-from benchhand_core.middleware.step import CallContext, CallState, Envelope
+from benchhand_core.middleware.step import NO_PROVIDER_RAN, CallContext, CallState, Envelope
 from benchhand_core.record.finding import Finding, Severity
 
 
@@ -103,6 +103,8 @@ class PolicyStep:
             raise TypeError("the stage check gave no stage decision")
         return Envelope(
             status=EnvelopeStatus.refused,
+            warm=True,
+            warm_reason=NO_PROVIDER_RAN,
             reason=decision.reason,
             findings=[refusal_finding(decision, subject=descriptor.name)],
             next_actions=_validated_next_actions(decision),

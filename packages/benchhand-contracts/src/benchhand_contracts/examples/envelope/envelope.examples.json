@@ -7,6 +7,8 @@
         {
           "status": "ok",
           "verdict": "pass",
+          "warm": false,
+          "warm_reason": "the freecad provider started cold",
           "payload": {
             "pairs": 30,
             "interferences": 0
@@ -35,6 +37,8 @@
         },
         {
           "status": "refused",
+          "warm": true,
+          "warm_reason": "no provider ran",
           "reason": "the layout_freeze human gate opens only after the full check of v3 passed",
           "findings": [],
           "next_actions": [
@@ -51,6 +55,8 @@
         },
         {
           "status": "pending",
+          "warm": true,
+          "warm_reason": "no provider ran",
           "findings": [],
           "next_actions": [
             {
@@ -81,6 +87,8 @@
         },
         {
           "status": "error",
+          "warm": true,
+          "warm_reason": "no provider ran",
           "findings": [
             {
               "code": "record.version_unsupported",
@@ -107,6 +115,8 @@
           "pointer": "/status",
           "instance": {
             "verdict": "pass",
+            "warm": false,
+            "warm_reason": "the freecad provider started cold",
             "payload": {
               "pairs": 30,
               "interferences": 0
@@ -141,6 +151,8 @@
           "instance": {
             "status": "ok",
             "verdict": "pass",
+            "warm": false,
+            "warm_reason": "the freecad provider started cold",
             "payload": {
               "pairs": 30,
               "interferences": 0
@@ -176,6 +188,8 @@
           "instance": {
             "status": 12345,
             "verdict": "pass",
+            "warm": false,
+            "warm_reason": "the freecad provider started cold",
             "payload": {
               "pairs": 30,
               "interferences": 0
@@ -208,6 +222,8 @@
           "mutation": "remove-property",
           "pointer": "/status",
           "instance": {
+            "warm": true,
+            "warm_reason": "no provider ran",
             "reason": "the layout_freeze human gate opens only after the full check of v3 passed",
             "findings": [],
             "next_actions": [
@@ -229,6 +245,8 @@
           "pointer": "/x-conformance-unknown",
           "instance": {
             "status": "refused",
+            "warm": true,
+            "warm_reason": "no provider ran",
             "reason": "the layout_freeze human gate opens only after the full check of v3 passed",
             "findings": [],
             "next_actions": [
@@ -251,6 +269,8 @@
           "pointer": "/status",
           "instance": {
             "status": 12345,
+            "warm": true,
+            "warm_reason": "no provider ran",
             "reason": "the layout_freeze human gate opens only after the full check of v3 passed",
             "findings": [],
             "next_actions": [
@@ -271,6 +291,8 @@
           "mutation": "remove-property",
           "pointer": "/status",
           "instance": {
+            "warm": true,
+            "warm_reason": "no provider ran",
             "findings": [],
             "next_actions": [
               {
@@ -306,6 +328,8 @@
           "pointer": "/x-conformance-unknown",
           "instance": {
             "status": "pending",
+            "warm": true,
+            "warm_reason": "no provider ran",
             "findings": [],
             "next_actions": [
               {
@@ -342,6 +366,8 @@
           "pointer": "/status",
           "instance": {
             "status": 12345,
+            "warm": true,
+            "warm_reason": "no provider ran",
             "findings": [],
             "next_actions": [
               {
@@ -376,6 +402,8 @@
           "mutation": "remove-property",
           "pointer": "/status",
           "instance": {
+            "warm": true,
+            "warm_reason": "no provider ran",
             "findings": [
               {
                 "code": "record.version_unsupported",
@@ -401,6 +429,8 @@
           "pointer": "/x-conformance-unknown",
           "instance": {
             "status": "error",
+            "warm": true,
+            "warm_reason": "no provider ran",
             "findings": [
               {
                 "code": "record.version_unsupported",
@@ -427,6 +457,8 @@
           "pointer": "/status",
           "instance": {
             "status": 12345,
+            "warm": true,
+            "warm_reason": "no provider ran",
             "findings": [
               {
                 "code": "record.version_unsupported",
