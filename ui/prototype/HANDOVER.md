@@ -24,13 +24,15 @@ The server only serves files. It needs no install, and the JSON under `ui/protot
    critical findings, so Approve is off and the page says why. Switch **Packet** to *Mock: v36 with every
    check passing* and approve. **Show as the App card** shows the MCP App form, without the page chrome.
 4. **Viewer** (`#/viewer`). This is the real v36 GLB. Click a part in 3D or in the tree: both show the same
-   selection, and the inspector shows its properties, parameters, interfaces, checks, decisions and history. Try
-   Isolate, Ghost the rest, **Compare with v29** in Overlay and in Side by side, the version timeline, and Capture.
+   selection, and the inspector shows its properties, parameters, interfaces, checks, decisions and history. With
+   nothing selected, the inspector sums up the assembly. Turn the camera with the buttons under the view, or focus
+   the view and use the arrows, Shift with the arrows, and + and −. Try Isolate, Ghost the rest,
+   **Compare with v29** in Overlay and in Side by side, the version timeline, and Capture.
 5. **Replay a build** (header). Start it from `#/viewer?v=v33`. The scripted event stream replays the v33 to v36
    build, and the viewer swaps to the v36 model with the camera and the selection kept. A failed check and a
    gate step follow as notices. **Events** shows the raw stream.
-6. **Compare** (`#/diff`). Part, parameter and record-field diffs for six version pairs, and a before/after
-   slider for a drawing and a render.
+6. **Compare** (`#/diff`). Part, parameter and record-field diffs for six version pairs, with long text compared
+   word by word, and a before/after slider for a drawing and a render.
 7. **Components** (`stories.html`). Each component alone, in every state it has.
 
 To rebuild the API from a fresh copy of the test project:
@@ -111,7 +113,7 @@ invented data, badged; **gap** means the prototype doesn't answer it.
 | All | Version timeline v1 to v36 with gate marks; pick any point | Viewer timeline, Versions | `versions.json` | built (3D for v26, v29, v33, v36 only) |
 | All | Geometry diff: overlay and side by side, colour and shape coded, one selection | Viewer compare | `diff/<a>-<b>.json`, GLBs | built |
 | All | Record and parameter diff, field by field | Compare | `versions/vN/record/*.yaml`, manifests | built |
-| All | Drawing and render before/after slider | Compare | `drawings/v29,v36`, `renders/v4,v10` | built (fixed pairs) |
+| All | Drawing and render before/after slider | Compare | `drawings/v29,v36`, `renders/v4,v10` | built; follows the compare pair only for v29 → v36 drawings, and says why otherwise |
 | All | Per-object history: each change, with its parameter or field changes | Inspector › History | manifests per version; `versions/vN/record/interfaces.yaml` | built; the decision or gate that caused each change is a gap |
 | All | Gate re-approval: what changed since the gate's last step | Gate card › What changed | `diff/<a>-v36.json` | built |
 | All | `changed_since_approval` items (ADR-0019) | Gate card | none | gap (shown as the part diff since the last step) |
@@ -197,12 +199,13 @@ its gate bead (`bhn-mol-ppm3` intent, `bhn-mol-y7a4` system).
 | I5 | The viewer uses the record's real per-version GLBs and selects per part, through mesh names `<PN> <title>` from `part-map.json` | the real export was available; the per-face GLB (D-21) doesn't exist yet | INTENT |
 | I6 | Live updates over SSE, `GET /api/events` | one-way, reconnects on its own, plain HTTP | INTENT |
 | I7 | Done means: all 13 stages walkable, a gate card that approves and requests changes, timeline, the three diff forms, per-object history, screenshots at three widths | brief | INTENT |
-| S1 | A prototype-scoped scale in `css/tokens.css`: 4px spacing, type 12/14/16/20/28, 2px radius, rules instead of shadows, 120 and 200 ms motion; colour values copied from `site/src/styles/theme.css` under the same names, plus five state colours | theme.css has colours and fonts but no spacing, type, radius, elevation or motion tokens | SYSTEM |
+| S1 | A prototype-scoped scale in `css/tokens.css`: 4px spacing, type 12/14/16/20/28, 2px radius, rules instead of shadows, 120 and 200 ms motion; colour values copied from `site/src/styles/theme.css` under the same names, plus five state colours. Labels are 0.75rem (12px), not theme.css's 0.72rem, so no text falls under 12px | theme.css has colours and fonts but no spacing, type, radius, elevation or motion tokens | SYSTEM; label size changed in the critique round |
 | D1 | Light (paper) is the default theme; dark is a toggle | the work is drafting | build |
 | D2 | The gate card takes an optional note with Request changes | ADR-0018 drops form elicitation, but a note in the App's own page is not an elicitation form. Confirm. | build |
 | D3 | Customer-furnished reference geometry (subassembly `customer-equipment`) is ghosted by default | it dwarfs the product | build |
 | D4 | Approve is off while a required check fails, and the page says why | spec 001: a failing full check gives a pending VOID | build |
 | D5 | `flow.yaml` comes from the prototype fixture | the test project has none | build |
+| D6 | The 3D canvas is a focusable `role="application"`, so it takes the arrow keys; the camera buttons are the path that needs no drag or keyboard | WCAG 2.1.1 and 2.5.7 from the critique | critique |
 
 ## Mocks
 
@@ -248,4 +251,49 @@ record's tessellated exports, not the kernel's per-face GLB.
 
 ## Critique
 
-CRITIQUE_PLACEHOLDER
+Two children reviewed the prototype at 1440, 768 and 375 wide. The design critic's verdict was **MINOR**. The
+accessibility auditor checked against WCAG 2.2 AA, and its verdict was **MAJOR**. This round fixed every major
+and medium finding, and the low findings that took one line. None was rejected or deferred.
+
+### Accessibility (WCAG 2.2 AA)
+
+| Finding | Status | What changed |
+|---|---|---|
+| 2.1.1 and 2.5.7: the 3D view needs a mouse drag | fixed | The canvas takes focus. The arrow keys orbit, Shift with the arrows pans, + and − zoom, and 0 resets. Buttons under the view do the same, and **Reset view** replaces Fit. |
+| 2.4.1: the skip link changes the route | fixed | It moves focus to the page and leaves the URL alone. |
+| 2.4.3: focus is lost after a replay step or a packet change | fixed | A re-render puts focus back on the control that caused it. If that control is now disabled, as Approve is after an approval, focus goes to the page. |
+| 1.4.10: Compare is 711px wide at 320px | fixed | Field paths break at `.` and `]`, summaries wrap, and wide tables scroll inside their panel. Every route measured at 320px, Compare included, is 320px wide. |
+| 4.1.3: replay milestones and events aren't announced | fixed | A hidden polite live region speaks each event that has no notice: a record change, build start, progress and finish, the model release, and a passing check. |
+| 1.4.3: the note placeholder is under 4.5:1 | fixed | The placeholder uses the muted text colour: 7.14:1 in light and 8.39:1 in dark. |
+| Motion policy: the live pip pulses under reduced motion | fixed | With `prefers-reduced-motion`, the live pip and the loading skeletons don't pulse. The busy spinner on a button still turns. |
+| Low: the wordmark is under 24px tall at 375 | fixed | It is 32px tall. The Needs you gate link, at 21px, is now 24px too. |
+| Low: some text is under 12px | fixed | Labels went from 0.72rem to 0.75rem (S1). |
+
+### Design
+
+| Finding | Status | What changed |
+|---|---|---|
+| Tree part names wrap to 4 lines at 1440 | fixed | A name stays on one line and ends in an ellipsis. The full name is its tooltip and stays in the accessible name. The column keeps its width. |
+| The inspector is empty with nothing selected | fixed | It shows the version, part, subassembly, interface and operation counts, the change since the previous model, the current gate and the checks. |
+| Flow: Needs you stretches, and stage 13 is hidden | fixed | Needs you fits its content. The strip still scrolls, with a shade at each edge that has more stages past it. |
+| `#/stage/*` shows a literal "null", and unknown ids fall back to Ground | fixed | The stray null is gone. An unknown id shows a not-found state that offers the stage whose id contains it: `freeze` offers Design freeze. |
+| Compare: field diffs are whole values | fixed | Long strings are compared word by word, with removed words struck through and added words underlined. Text over 240 characters folds to three lines behind **Show full text**. |
+| Gate re-approval diff is below the evidence, flat, and terse | fixed | It sits above the evidence. Each part row opens to its before and after fields, and a removed part shows a dash. The lead line says in words which step and version it compares. |
+| Per-object history sits at the end of a long inspector | fixed | A **History (N)** button at the top jumps to it. |
+| The 3D selection is a thin rim | fixed | The selected part is tinted and glows in the accent colour, and the other parts fade 40% toward grey. |
+| The slider misaligns the two images and uses the removed red | fixed | Both images are letterboxed into one 4:3 frame, and the divider is the accent colour. |
+| The render and drawing pair is fixed | fixed | Each slider uses the compare pair when the prototype has both images, and otherwise the closest pair it has, and says why. Only the v29 → v36 drawing matches. Renders stop at v10, so no render matches. |
+| The stage Data card shows raw endpoints | fixed | The API calls sit behind a **Developer** disclosure, and the stage navigation has space above it. |
+| The gate page ends on "Without Apps…" | fixed | It now says that without the card, the agent posts a link in the chat and your reply there counts the same. |
+| Low: no scroll cue on the mobile nav | fixed | The nav has the same edge shade as the flow strip. |
+| Low: a redundant 2px selection stripe in the tree | fixed | Removed. The selected row keeps its background. |
+
+### Not verified
+
+- No screen reader ran. The live region, the canvas's `role="application"` and the camera buttons' names were
+  checked in the DOM only.
+- The checks ran in headless Chromium alone: widths at 320, 375, 768 and 1440, focus after re-renders, the
+  keyboard and button camera moves (the canvas changes on each), placeholder contrast, and reduced motion.
+  Firefox and Safari weren't tried.
+- Only the placeholder contrast was measured in the dark theme. No one looked at dark screenshots.
+- Neither critic re-reviewed the fixes.
