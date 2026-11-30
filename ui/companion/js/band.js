@@ -38,7 +38,7 @@ function phase(p, i) {
   const t = copy.phases.titles[p.id];
   const extra = p.state === "off" ? [copy.phases.off] : p.commits.map(commitText);
   const narrow = [`${i + 1}. ${t} · ${copy.phases[p.state]}`, ...extra].join("\n");
-  return h(`li.phase.phase-${p.state}`, { "aria-current": p.state === "current" ? "step" : null },
+  return h(`li.phase.phase-${p.state}`, { "aria-current": p.state === "current" ? "step" : null, tabindex: p.state === "current" ? "-1" : null },
     h("div.phase-wide", {},
       h("span.phase-title", {}, h("span.phase-mark", { "aria-hidden": "true" }), t),
       p.state === "off" ? null : h("span.visually-hidden", {}, copy.phases[p.state]),
@@ -96,6 +96,46 @@ function themeSwitch() {
   }, icon(dark ? "sun" : "moon"));
 }
 
+/** Open the full band: bring it into view and put focus on the matching control. */
+function openBand(selector) {
+  const band = document.getElementById("band");
+  band.scrollIntoView({ block: "start" });
+  requestAnimationFrame(() => band.querySelector(selector)?.focus());
+}
+
+/** Under 1024 px, while the full band is scrolled away: one pinned line with the current phase and the blocker. */
+function drawPinbar() {
+  const bar = document.getElementById("pinbar");
+  const list = phaseSummary(rec);
+  const i = list.findIndex((p) => p.state === "current");
+  const cur = list[i];
+  const parts = [];
+  if (cur) {
+    const title = copy.phases.titles[cur.id];
+    parts.push(h("button.pin.pin-phase", { type: "button", "data-key": "pin:phase",
+      "aria-label": copy.phases.stepLabel(i + 1, list.length, title), onClick: () => openBand(".phase-current") },
+      h("span.pin-step", {}, copy.phases.step(i + 1, list.length)),
+      h("span.pin-text.pin-long", {}, title), h("span.pin-text.pin-short", {}, copy.phases.short[cur.id])));
+  }
+  const latest = byLabel(rec, rec.latest);
+  const b = blockerFor(rec, latest);
+  const f = b.failed[0];
+  if (f) {
+    const milestone = copy.milestones[b.milestone] ?? b.milestone;
+    const check = checkName(f.family);
+    const groups = Object.entries(f.groups).filter(([, list]) => list.length);
+    parts.push(h("button.pin.pin-blocker", { type: "button", "data-key": "pin:blocker",
+      "aria-label": copy.blocker.pinnedLabel(milestone, latest.label, check, groups.map(([k, l]) => copy.blocker.group[k](l.length)).join(", ")),
+      onClick: () => openBand(".blocker .link") },
+      icon("circle-x"), h("span.pin-text.pin-long", {}, copy.blocker.pinned(milestone, check)),
+      h("span.pin-text.pin-short", {}, copy.blocker.failed(check)),
+      h("span.pin-counts", {}, copy.blocker.pinnedCounts(groups.map(([, l]) => l.length)))));
+  }
+  bar.setAttribute("aria-label", copy.phases.pinbar);
+  bar.setAttribute("role", "region");
+  keepFocus(bar, () => fill(bar, parts));
+}
+
 export function drawBand() {
   const band = document.getElementById("band");
   keepFocus(band, () => fill(band,
@@ -104,6 +144,28 @@ export function drawBand() {
       phases(),
       h("div.band-end", {}, live(), themeSwitch())),
     blocker()));
+  drawPinbar();
+}
+
+/** The pinned bar shows only under 1024 px and only while the full band is out of view. */
+function watchPinbar() {
+  const bar = document.getElementById("pinbar");
+  const narrow = matchMedia("(max-width: 1023px)");
+  let bandVisible = true;
+  const update = () => {
+    const on = narrow.matches && !bandVisible;
+    bar.hidden = !on;
+    document.documentElement.classList.toggle("has-pinbar", on);
+  };
+  new IntersectionObserver(([e]) => { bandVisible = e.isIntersecting; update(); }).observe(document.getElementById("band"));
+  narrow.addEventListener("change", update);
+  // Keep focused content clear of the pinned bar (WCAG 2.4.11), wherever focus comes from.
+  document.addEventListener("focusin", (e) => {
+    if (bar.hidden || bar.contains(e.target)) return;
+    const cover = bar.getBoundingClientRect().bottom + 8;
+    const top = e.target.getBoundingClientRect().top;
+    if (top < cover) window.scrollBy(0, top - cover);
+  });
 }
 
 export function initBand(record) {
@@ -113,4 +175,5 @@ export function initBand(record) {
     if (patch.ready) announce(copy.live.released(patch.ready));
   });
   drawBand();
+  watchPinbar();
 }

@@ -12,6 +12,7 @@ export const copy = {
   theme: { label: "Dark theme" },
 
   phases: {
+    pinbar: "Status",
     label: "Where the design stands",
     titles: {
       brief: "Brief",
@@ -25,6 +26,8 @@ export const copy = {
     done: "Done",
     notReached: "Not reached",
     off: "Not planned",
+    step: (n, total) => `${n}/${total}`,
+    stepLabel: (n, total, title) => `Phase ${n} of ${total}: ${title}. Show all phases.`,
     approved: (dr) => `Approved · ${dr}`,
     chosen: (title, dr) => `${title} · ${dr}`,
     stale: (version, n) => `Approved on ${version} · ${n} ${n === 1 ? "result" : "results"} changed since`,
@@ -35,6 +38,9 @@ export const copy = {
   blocker: {
     blockedOn: (version) => `blocked on ${version}`,
     failed: (check) => `${check} failed`,
+    pinned: (milestone, check) => `${milestone} blocked: ${check.toLowerCase()} failed`,
+    pinnedCounts: (counts) => `(${counts.join(" · ")})`,
+    pinnedLabel: (milestone, version, check, details) => `${milestone} blocked on ${version}: ${check} failed, ${details}. Show the full status.`,
     clear: (milestone, version) => `No failed check on ${version} blocks ${milestone.toLowerCase()}`,
     noChecks: (version) => `No check results on ${version}`,
     group: {
