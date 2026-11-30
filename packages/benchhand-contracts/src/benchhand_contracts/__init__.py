@@ -17,6 +17,8 @@ The stable API:
 - ``Envelope`` is the model of the packaged schema ``schemas/envelope/envelope.schema.json``, checked the same way.
 - ``ProvenanceStamp`` is the model of the packaged schema ``schemas/tool/provenance.schema.json``, checked the
   same way.
+- ``SealIntent`` is the model of the packaged schema ``schemas/record/seal-intent.schema.json``, checked the
+  same way.
 
 The schemas ship as package data in ``benchhand_contracts/schemas`` and the conformance fixtures in
 ``benchhand_contracts/examples``, so an installed wheel needs no repository checkout.
@@ -25,6 +27,7 @@ The schemas ship as package data in ``benchhand_contracts/schemas`` and the conf
 from .envelope import Envelope
 from .finding import Finding
 from .provenance import ProvenanceStamp
+from .seal_intent import SealIntent
 from .validation import ContractViolation, UnknownSchemaError, validate, violations
 
 __all__ = [
@@ -32,6 +35,7 @@ __all__ = [
     "Envelope",
     "Finding",
     "ProvenanceStamp",
+    "SealIntent",
     "UnknownSchemaError",
     "validate",
     "violations",
