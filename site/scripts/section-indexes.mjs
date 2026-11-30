@@ -30,6 +30,7 @@ const AREAS = [
   { dir: "policy", title: "Policy", intro: "What a policy provider contributes to the flow: rule lists and gate requirements." },
   { dir: "provider", title: "Provider", intro: "The provider manifest and the JSON-RPC protocol between benchhand and a provider." },
   { dir: "jobs", title: "Jobs", intro: "A unit of work that benchhand runs on a provider." },
+  { dir: "config", title: "Config", intro: "The configuration file, `benchhand.toml`: the user's and the project's, and the settings tables other areas define." },
   { dir: "common", title: "Common", intro: "Shapes that every area uses, including the CEL expression types." },
 ];
 

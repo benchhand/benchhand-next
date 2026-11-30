@@ -487,6 +487,25 @@ def test_typescript_exports_a_type_and_a_validator_per_def(schemas_dir: Path, tm
 
 
 @needs_node
+def test_adding_a_schema_leaves_the_other_validators_unchanged(schemas_dir: Path, tmp_path: Path) -> None:
+    """Each validator is compiled on its own, so a new contract doesn't renumber the others' functions and
+    two contract changes don't conflict on every generated file."""
+    published = REPO_ROOT / SCHEMAS_OUT
+    before, after = tmp_path / "before", tmp_path / "after"
+    write_typescript(load_contracts(published), published, before)
+    write_typescript(load_contracts(schemas_dir), schemas_dir, after)
+    validators = sorted(before.rglob("*.validate.js"))
+    assert validators
+    changed = [
+        path.relative_to(before).as_posix()
+        for path in validators
+        if path.read_bytes() != (after / path.relative_to(before)).read_bytes()
+    ]
+    assert changed == []
+    assert (after / SYNTHETIC_DIR / "widget.validate.js").is_file()
+
+
+@needs_node
 def test_ajv_validators_accept_examples_and_reject_fixtures(tmp_path: Path) -> None:
     """The generated ESM validators load in Node and agree with the Python fixtures."""
     examples_root = REPO_ROOT / EXAMPLES_OUT
