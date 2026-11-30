@@ -203,6 +203,8 @@ def check_summary(hw: Path, version: str) -> list[dict[str, Any]]:
                 "producer": body.get("producer"),
                 "complete": body.get("complete"),
                 "outcomes": len(body.get("outcomes", [])),
+                "expected": len(body.get("expected", [])),
+                "outcome_counts": outcome_counts(body),
                 "findings": [
                     {
                         k: f.get(k)
@@ -222,6 +224,46 @@ def check_summary(hw: Path, version: str) -> list[dict[str, Any]]:
             }
         )
     return rows
+
+
+def outcome_counts(body: dict[str, Any]) -> dict[str, int]:
+    """How many of a check's outcomes passed, failed, stayed unknown or did not apply."""
+    counts: dict[str, int] = {}
+    for o in body.get("outcomes", []):
+        key = o.get("outcome", "unknown")
+        counts[key] = counts.get(key, 0) + 1
+    return counts
+
+
+# Proposed GET /api/metrics?version=: each part's measured geometry from the version's metrics.json, with its
+# material, print route and manufacturing state from manifest.json.
+METRIC_KEYS = ("volume_mm3", "area_mm2", "mass_g", "density_g_cm3", "bbox_mm", "solids", "material")
+
+
+def part_metrics(metrics: dict[str, Any], made: dict[str, Any]) -> dict[str, Any]:
+    row: dict[str, Any] = {k: metrics.get(k) for k in METRIC_KEYS}
+    row["mass_status"] = (metrics.get("mass") or {}).get("status")
+    if made:
+        route = (made.get("intent") or {}).get("route") or []
+        row["print"] = {
+            "process": made.get("process"),
+            "route": [{"kind": r.get("kind"), "capability": r.get("capability")} for r in route],
+            "kernel_valid": (made.get("native") or {}).get("kernel_valid"),
+            "complete": made.get("complete"),
+            "status": made.get("status"),
+        }
+    return row
+
+
+def build_metrics(hw: Path, labels: list[str]) -> None:
+    for label in labels:
+        src = hw / "versions" / label / "metrics.json"
+        if not src.exists():
+            continue
+        metrics = json.loads(src.read_text())
+        made = manifest(hw, label).get("manufacturing") or {}
+        parts = {pn: part_metrics(m, made.get(pn) or {}) for pn, m in metrics.get("parts", {}).items()}
+        emit(f"metrics/{label}", {"version": label, "units": metrics.get("units"), "parts": parts})
 
 
 def build_versions(hw: Path, decisions: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -504,6 +546,7 @@ def main(root: Path) -> None:
     build_versions(hw, decisions)
     build_parts(hw, decisions, labels)
     build_interface_history(hw, labels)
+    build_metrics(hw, labels)
     for a, b in DIFF_PAIRS:
         build_diff(hw, a, b)
     copy_assets(root, hw)

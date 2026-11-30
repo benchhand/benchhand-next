@@ -10,8 +10,9 @@
    "version": "v4",
    "sealed": true,
    "stage": "layout",
-   "size": 1170771,
-   "mock": true
+   "size": 989642,
+   "sha256": "28627970ebd470c80f85d1b79f5fa663473cd8c150c2b6d01f6c09f48c991309",
+   "url": "record/versions/v4/assembly.step"
   },
   {
    "id": "v4/bom.csv",
@@ -143,9 +144,10 @@
    "version": "v4",
    "sealed": true,
    "stage": "parts",
-   "size": 289120,
+   "size": 123123,
    "part": "GHA-0001",
-   "mock": true
+   "sha256": "f8e1b4ee71d36ea1ef26e8bdd3772c1fc4b33fb4613721348c57924e8921c344",
+   "url": "record/versions/v4/manufacturing/GHA-0001/part.step"
   },
   {
    "id": "v4/GHA-0001.stl",
@@ -155,9 +157,10 @@
    "version": "v4",
    "sealed": true,
    "stage": "parts",
-   "size": 723809,
+   "size": 320284,
    "part": "GHA-0001",
-   "mock": true
+   "sha256": "ef03e65a1b437664527b27697fc3c564a961dc82b2c5271c0b5d08028fc2a113",
+   "url": "record/versions/v4/manufacturing/GHA-0001/part.stl"
   },
   {
    "id": "v4/GHA-0001.3mf",
@@ -167,9 +170,10 @@
    "version": "v4",
    "sealed": true,
    "stage": "parts",
-   "size": 214951,
+   "size": 426080,
    "part": "GHA-0001",
-   "mock": true
+   "sha256": "ace9fbcb40e460f34e413028d3d0613c86dd67aec6baa2355695345b2201c89c",
+   "url": "record/versions/v4/manufacturing/GHA-0001/part.3mf"
   },
   {
    "id": "v4/GHA-0002.step",
@@ -179,9 +183,10 @@
    "version": "v4",
    "sealed": true,
    "stage": "parts",
-   "size": 218030,
+   "size": 65074,
    "part": "GHA-0002",
-   "mock": true
+   "sha256": "26d52b92ea037d2c4fc2eea1014af28a8afaabf6a48c5836ceab51a79a3a768c",
+   "url": "record/versions/v4/manufacturing/GHA-0002/part.step"
   },
   {
    "id": "v4/GHA-0002.stl",
@@ -191,9 +196,10 @@
    "version": "v4",
    "sealed": true,
    "stage": "parts",
-   "size": 586417,
+   "size": 141484,
    "part": "GHA-0002",
-   "mock": true
+   "sha256": "f39703d223414fd207a2c5f4684539b0d45fef4ba818da9815d0e160c13e8026",
+   "url": "record/versions/v4/manufacturing/GHA-0002/part.stl"
   },
   {
    "id": "v4/GHA-0002.3mf",
@@ -203,9 +209,10 @@
    "version": "v4",
    "sealed": true,
    "stage": "parts",
-   "size": 166647,
+   "size": 184871,
    "part": "GHA-0002",
-   "mock": true
+   "sha256": "8c90de3719f70183cf5987d5cbae62a7204b4f1ed2c653e3441c5d13a7d8edcc",
+   "url": "record/versions/v4/manufacturing/GHA-0002/part.3mf"
   },
   {
    "id": "v4/GHA-0003.step",
@@ -215,9 +222,10 @@
    "version": "v4",
    "sealed": true,
    "stage": "parts",
-   "size": 345451,
+   "size": 25141,
    "part": "GHA-0003",
-   "mock": true
+   "sha256": "e2635bee767e09933e0cc180eba9e510cb420b88bcbd4bc5b22eb0a14b1ab476",
+   "url": "record/versions/v4/manufacturing/GHA-0003/part.step"
   },
   {
    "id": "v4/GHA-0003.stl",
@@ -227,9 +235,10 @@
    "version": "v4",
    "sealed": true,
    "stage": "parts",
-   "size": 441345,
+   "size": 48684,
    "part": "GHA-0003",
-   "mock": true
+   "sha256": "a013c4a81f72c496a78f9925721460e0826fd4fa11b3855a67f43b1412871b69",
+   "url": "record/versions/v4/manufacturing/GHA-0003/part.stl"
   },
   {
    "id": "v4/GHA-0003.3mf",
@@ -239,9 +248,10 @@
    "version": "v4",
    "sealed": true,
    "stage": "parts",
-   "size": 214535,
+   "size": 63528,
    "part": "GHA-0003",
-   "mock": true
+   "sha256": "79d4341a59ba94269cda15f6c5532992ba4a3cf3a3c3195d413fa6e14b85630f",
+   "url": "record/versions/v4/manufacturing/GHA-0003/part.3mf"
   },
   {
    "id": "v4/GHA-0005.step",
@@ -251,9 +261,10 @@
    "version": "v4",
    "sealed": true,
    "stage": "parts",
-   "size": 221718,
+   "size": 44308,
    "part": "GHA-0005",
-   "mock": true
+   "sha256": "8952e5e196057db66134e73308b4af113d5d4e69127faae9da324fe628fa9c27",
+   "url": "record/versions/v4/manufacturing/GHA-0005/part.step"
   },
   {
    "id": "v4/GHA-0005.stl",
@@ -263,9 +274,10 @@
    "version": "v4",
    "sealed": true,
    "stage": "parts",
-   "size": 690977,
+   "size": 77284,
    "part": "GHA-0005",
-   "mock": true
+   "sha256": "94db09771b31cbdcd1dca5b5314ed0f0364259aed866153c6716c1c0f93237e4",
+   "url": "record/versions/v4/manufacturing/GHA-0005/part.stl"
   },
   {
    "id": "v4/GHA-0005.3mf",
@@ -275,9 +287,10 @@
    "version": "v4",
    "sealed": true,
    "stage": "parts",
-   "size": 164519,
+   "size": 99469,
    "part": "GHA-0005",
-   "mock": true
+   "sha256": "7efb3b4f5ae259051762928ecb727d03d5edad8bd0cff47294d6f18b8bafcf2b",
+   "url": "record/versions/v4/manufacturing/GHA-0005/part.3mf"
   },
   {
    "id": "v4/GHA-0006.step",
@@ -287,9 +300,10 @@
    "version": "v4",
    "sealed": true,
    "stage": "parts",
-   "size": 215192,
+   "size": 156027,
    "part": "GHA-0006",
-   "mock": true
+   "sha256": "889f3fbf00fe0c5e5ba054b07c9bc46a3052ac5b9ebce7886a85bd5305502257",
+   "url": "record/versions/v4/manufacturing/GHA-0006/part.step"
   },
   {
    "id": "v4/GHA-0006.stl",
@@ -299,9 +313,10 @@
    "version": "v4",
    "sealed": true,
    "stage": "parts",
-   "size": 571633,
+   "size": 57584,
    "part": "GHA-0006",
-   "mock": true
+   "sha256": "3b23cdd28aac87c5f6c549085c03633d07d7769c37167261dbde9cfb27b852e5",
+   "url": "record/versions/v4/manufacturing/GHA-0006/part.stl"
   },
   {
    "id": "v4/GHA-0006.3mf",
@@ -311,9 +326,10 @@
    "version": "v4",
    "sealed": true,
    "stage": "parts",
-   "size": 144631,
+   "size": 74488,
    "part": "GHA-0006",
-   "mock": true
+   "sha256": "68c2b2fb5289696d75edfe4ee3217a95221ef99c6387784f0a6dd9491a756adb",
+   "url": "record/versions/v4/manufacturing/GHA-0006/part.3mf"
   }
  ]
 }
