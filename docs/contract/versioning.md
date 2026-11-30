@@ -131,12 +131,23 @@ The breaking-change check against `main` reports `ref-changed` on `path`, `const
 
 `provider/protocol.schema.json` 1.1.1 adds a `not` to `Sha256` that refuses a control character. Python's `re.search`, which the stock `jsonschema` library uses for `pattern`, lets the pattern's `$` match before a final newline, so a stock validator accepted a digest with a trailing newline. Ajv, the generated models and `benchhand_contracts.validate` refused it already. The change refuses no instance that they accepted, so it raises the patch version. Migration note: none.
 
+`record/bundle-manifest.schema.json` 1.0.0 completes the sealed bundle manifest (spec 003, FR-006, FR-007, FR-015, FR-054 and FR-055). Every change is additive, and the breaking-change check against `main` reports none. The contract is complete, so its version is `1.0.0`. It gains these optional fields:
+
+- `path`, the bundle's own path under `.benchhand/sealed/`
+- `kind`, the union `BundleKind` of FR-006's nine kinds
+- `version`, `build_digest`, `inputs` and `binaries`
+- Each part's `rev` and `outputs`. An output is a path relative to `build/`. An output that no part lists belongs to the whole assembly.
+
+The descriptions keep two digests apart (FR-059). The version digest is the sha256 of the raw bytes of a version's `manifest.json`, which `version_manifest_sha256` holds. The build digest is the sha256 of the staged build's `build.json` in RFC 8785 canonical JSON, which `build_digest` holds. That each `binaries` entry and each part's output names a file of the bundle is a tool rule, not a schema rule.
+
+A `not` refuses an output that starts with `build/` or holds a `..` segment. The published schema and the Ajv validator carry it, and the generated Python model carries only the pattern, so a reader checks a manifest with `benchhand_contracts.violations`. The root Python model's name follows the new title: `BenchhandSealedBundleManifestManifestJson`, where it was `BenchhandSealedDirectoryManifestManifestJsonProvisional`. No code in this repository used the old name. Migration note: none. A prototype manifest under `hw/` validates unchanged.
+
 - A breaking change needs a higher major `x-version` than the schema had at the release tag, for example `1.4.0` to `2.0.0`. The check passes a schema whose major version went up, whatever else changed.
 - An additive change raises the minor version. A fix that changes no accepted instance, for example a description, raises the patch version. The check doesn't enforce minor and patch bumps.
 
 ## Provisional contracts
 
-`record/bundle-manifest.schema.json` (version `0.1.0`) is provisional. It holds only the keys of a sealed directory's `manifest.json` that the evidence service reads: `files`, `version_manifest_sha256` and each built part's `source_sha256`. It accepts every other key unread. Phase 2's versioning work (snapshot, seal and verify) owns it and extends it, and gives it version `1.0.0` when it is complete.
+`record/staged-build.schema.json` (version `0.1.0`) is provisional. It is `build.json`, the complete mark of a staged build under `.benchhand/staging/<job-id>/`, and its copy in the version that seals the build (spec 003, FR-054). It requires all six fields: `job_id`, `completed_at`, `inputs`, `outputs`, `binaries` and `parts`. `binaries` and `parts` may be empty, and the contract refuses any other key. Its sha256 in RFC 8785 canonical JSON is the build digest, a different value from the version digest. Spec 003 owns it. Migration note: none, because no file of this shape existed before.
 
 `envelope/envelope.schema.json` (version `0.1.0`) is provisional. It is the result of every MCP tool call ([result envelope](envelope.md)). Phase 2 fills its `next_actions` from the flow engine, and Phase 3 gives each tool's `payload` its own schema. Version `1.0.0` comes with the MCP tools.
 

@@ -9,6 +9,12 @@ direction: right
     label: "bundle-manifest  «document»"
     shape: sql_table
     "files": "sha256 by key" { constraint: "req" }
+    "path": "string"
+    "kind": "BundleKind"
+    "version": "version"
+    "build_digest": "sha256"
+    "inputs": "sha256 by key"
+    "binaries": "string[]"
     "version_manifest_sha256": "sha256"
     "parts": "version_part by key"
   }
@@ -17,6 +23,8 @@ direction: right
     label: "version_part  «type»"
     shape: sql_table
     "source_sha256": "sha256"
+    "rev": "revision"
+    "outputs": "build_output_path[]"
   }
 }
 

@@ -2,31 +2,78 @@
 // Source: contracts/record/bundle-manifest.tsp
 
 /**
- * Provisional: the manifest.json of a sealed directory, a built version (hw/versions/<V>/) or a version-bound bundle such as hw/checks/<V>/<S>/, with only the keys the evidence service reads. Phase 2's versioning work (snapshot, seal and verify) owns this contract and extends it; until then every other key is accepted unread
+ * A path relative to build/, with / separators and no .. segment. It never starts with build/: in a version's manifest.json, the files key of the output build/parts/LMP-0001.step is build/ followed by the path parts/LMP-0001.step
  */
-export interface BenchhandSealedDirectoryManifestManifestJsonProvisional {
+export type BuildOutputPath = string;
+/**
+ * The directory under .benchhand/sealed/ that holds a kind of bundle
+ */
+export type BundleKind =
+  "versions" | "checks" | "analysis" | "motion" | "drawings" | "renders" | "captures" | "concept" | "docsets";
+
+/**
+ * The manifest.json of a sealed bundle under .benchhand/sealed/<kind>/, a version (.benchhand/sealed/versions/<V>/) or a version-bound bundle such as .benchhand/sealed/checks/<V>/<S>/, and of a staged result beside a staged build. A version is identified by its version digest, the sha256 of the raw bytes of this file. That digest is a different value from the build digest, the sha256 of the staged build's build.json in RFC 8785 canonical JSON, even for the copy of build.json a version holds. Every key apart from files is optional, and every other key is accepted unread, so a prototype manifest under hw/ still validates. That each binaries entry and each part's output names a file of the bundle is a tool rule, not a schema rule
+ */
+export interface BenchhandSealedBundleManifestManifestJson {
   /**
-   * sha256 of every file the directory holds apart from manifest.json, by its path relative to the directory
+   * sha256 of every file the bundle holds apart from manifest.json, by its path relative to the bundle
    */
   files: {
     [k: string]: string;
   };
   /**
-   * a bundle's binding to its build: the sha256 of hw/versions/<V>/manifest.json
+   * The bundle's own project-relative path, such as .benchhand/sealed/checks/v4/LMP-0001. Every new bundle names it; only a prototype manifest and a staged result omit it
+   */
+  path?: string;
+  /**
+   * The bundle's kind: the directory under .benchhand/sealed/ that holds it
+   */
+  kind?: "versions" | "checks" | "analysis" | "motion" | "drawings" | "renders" | "captures" | "concept" | "docsets";
+  /**
+   * The version label the bundle belongs to
+   */
+  version?: string;
+  /**
+   * The build digest of the staged build the bundle sealed or ran against: the sha256 of its build.json in RFC 8785 canonical JSON. It is never the version digest
+   */
+  build_digest?: string;
+  /**
+   * sha256 of each other input a check or analysis read, by its project-relative path
+   */
+  inputs?: {
+    [k: string]: string;
+  };
+  /**
+   * The keys of files that are generated object-store binaries, which a clone may lack. Each must be a key of files and never a path under record/: a tool rule, not a schema rule
+   */
+  binaries?: string[];
+  /**
+   * A version-bound bundle's binding to its version: the version digest, the sha256 of the raw bytes of .benchhand/sealed/versions/<V>/manifest.json. It is never the build digest
    */
   version_manifest_sha256?: string;
   /**
-   * a built version's parts, by PN
+   * A version's parts, by PN
    */
   parts?: {
     [k: string]: VersionPart;
   };
   [k: string]: unknown;
 }
+/**
+ * One built part of a version or a staged build
+ */
 export interface VersionPart {
   /**
-   * sha256 of the model source the version built
+   * sha256 of the model source the build read
    */
   source_sha256?: string;
+  /**
+   * The part's revision when the version was sealed
+   */
+  rev?: string;
+  /**
+   * The outputs that belong to the part, by path relative to build/. In a version's manifest.json each is the files key under build/, and in build.json each is a key of outputs. An output that no part lists is assembly-wide
+   */
+  outputs?: BuildOutputPath[];
   [k: string]: unknown;
 }

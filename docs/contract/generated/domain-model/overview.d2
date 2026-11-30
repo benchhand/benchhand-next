@@ -86,6 +86,11 @@ direction: right
   label: "requirements"
   link: "./record/requirements/01-requirements.svg"
 }
+"record/staged-build": {
+  class: overview_document
+  label: "staged-build"
+  link: "./record/staged-build/01-staged-build.svg"
+}
 "record/verification-row": {
   class: overview_document
   label: "verification-row"
@@ -104,7 +109,7 @@ direction: right
 
 "record/assembly" -> "record/common": "31 refs" { class: reference }
 "record/bom-row" -> "record/common": "2 refs" { class: reference }
-"record/bundle-manifest" -> "record/common": "3 refs" { class: reference }
+"record/bundle-manifest" -> "record/common": "7 refs" { class: reference }
 "record/decision" -> "record/common": "12 refs" { class: reference }
 "record/drawing" -> "record/assembly": "3 refs" { class: reference }
 "record/drawing" -> "record/common": "20 refs" { class: reference }
@@ -128,4 +133,6 @@ direction: right
 "record/product" -> "record/drawing": "1 ref" { class: reference }
 "record/requirements" -> "record/assembly": "2 refs" { class: reference }
 "record/requirements" -> "record/common": "29 refs" { class: reference }
+"record/staged-build" -> "record/bundle-manifest": "2 refs" { class: reference }
+"record/staged-build" -> "record/common": "2 refs" { class: reference }
 "record/verification-row" -> "record/common": "1 ref" { class: reference }

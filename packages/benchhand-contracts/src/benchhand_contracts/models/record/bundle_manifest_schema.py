@@ -3,24 +3,53 @@
 
 from __future__ import annotations
 
-from benchhand_contracts.base import ContractModel
-from pydantic import ConfigDict, Field, StringConstraints
+from enum import Enum
 from typing import Annotated
+from pydantic import ConfigDict, Field, StringConstraints
+from benchhand_contracts.base import ContractModel
+
+
+class BundleKind(Enum):
+    """
+    The directory under .benchhand/sealed/ that holds a kind of bundle
+    """
+
+    versions = "versions"
+    checks = "checks"
+    analysis = "analysis"
+    motion = "motion"
+    drawings = "drawings"
+    renders = "renders"
+    captures = "captures"
+    concept = "concept"
+    docsets = "docsets"
 
 
 class VersionPart(ContractModel):
+    """
+    One built part of a version or a staged build
+    """
+
     model_config = ConfigDict(
         populate_by_name=True,
     )
     source_sha256: Annotated[str | None, Field(pattern="^[0-9a-f]{64}$")] = None
     """
-    sha256 of the model source the version built
+    sha256 of the model source the build read
+    """
+    rev: Annotated[str | None, Field(pattern="^(X[1-9][0-9]*|[A-HJ-NPRTUVWY])$")] = None
+    """
+    The part's revision when the version was sealed
+    """
+    outputs: list[Annotated[str, StringConstraints(min_length=1, pattern=r"^[^/\\][^\\]*$")]] | None = None
+    """
+    The outputs that belong to the part, by path relative to build/. In a version's manifest.json each is the files key under build/, and in build.json each is a key of outputs. An output that no part lists is assembly-wide
     """
 
 
-class BenchhandSealedDirectoryManifestManifestJsonProvisional(ContractModel):
+class BenchhandSealedBundleManifestManifestJson(ContractModel):
     """
-    Provisional: the manifest.json of a sealed directory, a built version (hw/versions/<V>/) or a version-bound bundle such as hw/checks/<V>/<S>/, with only the keys the evidence service reads. Phase 2's versioning work (snapshot, seal and verify) owns this contract and extends it; until then every other key is accepted unread
+    The manifest.json of a sealed bundle under .benchhand/sealed/<kind>/, a version (.benchhand/sealed/versions/<V>/) or a version-bound bundle such as .benchhand/sealed/checks/<V>/<S>/, and of a staged result beside a staged build. A version is identified by its version digest, the sha256 of the raw bytes of this file. That digest is a different value from the build digest, the sha256 of the staged build's build.json in RFC 8785 canonical JSON, even for the copy of build.json a version holds. Every key apart from files is optional, and every other key is accepted unread, so a prototype manifest under hw/ still validates. That each binaries entry and each part's output names a file of the bundle is a tool rule, not a schema rule
     """
 
     model_config = ConfigDict(
@@ -28,13 +57,37 @@ class BenchhandSealedDirectoryManifestManifestJsonProvisional(ContractModel):
     )
     files: dict[str, Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]]
     """
-    sha256 of every file the directory holds apart from manifest.json, by its path relative to the directory
+    sha256 of every file the bundle holds apart from manifest.json, by its path relative to the bundle
+    """
+    path: Annotated[str | None, Field(pattern="^\\.benchhand/sealed/[^\\\\]+$")] = None
+    """
+    The bundle's own project-relative path, such as .benchhand/sealed/checks/v4/LMP-0001. Every new bundle names it; only a prototype manifest and a staged result omit it
+    """
+    kind: BundleKind | None = None
+    """
+    The bundle's kind: the directory under .benchhand/sealed/ that holds it
+    """
+    version: Annotated[str | None, Field(pattern="^v[1-9][0-9]*$")] = None
+    """
+    The version label the bundle belongs to
+    """
+    build_digest: Annotated[str | None, Field(pattern="^[0-9a-f]{64}$")] = None
+    """
+    The build digest of the staged build the bundle sealed or ran against: the sha256 of its build.json in RFC 8785 canonical JSON. It is never the version digest
+    """
+    inputs: dict[str, Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]] | None = None
+    """
+    sha256 of each other input a check or analysis read, by its project-relative path
+    """
+    binaries: list[str] | None = None
+    """
+    The keys of files that are generated object-store binaries, which a clone may lack. Each must be a key of files and never a path under record/: a tool rule, not a schema rule
     """
     version_manifest_sha256: Annotated[str | None, Field(pattern="^[0-9a-f]{64}$")] = None
     """
-    a bundle's binding to its build: the sha256 of hw/versions/<V>/manifest.json
+    A version-bound bundle's binding to its version: the version digest, the sha256 of the raw bytes of .benchhand/sealed/versions/<V>/manifest.json. It is never the build digest
     """
     parts: dict[str, VersionPart] | None = None
     """
-    a built version's parts, by PN
+    A version's parts, by PN
     """
