@@ -40,7 +40,7 @@ on it. Bead `bhn-mol-ciqp`.
 | Item | What changed | Where |
 |---|---|---|
 | Phase views | Brief (obligations), Choose a design (risks), Issue a revision (packets) and Make and test (trials) are built from the mockups in `~/unison/benchhand-flow-mockups/phase-*.html`, with the record's data in place of the mockups' scenario data | `js/pages/phase.js` |
-| Concept choice | "D chosen · DR-004 · scored 80.0; A scored 82.0". The reason, from DR-004: the shaft-root swivel works whether a mount's shaft turns with Dec or stays fixed. The lead recommended it and the owner chose it at the variant gate. The mockups said "A chosen over D", which is wrong | Choose a design |
+| Concept choice | "D chosen · DR-004 · scored 80.0; A scored 82.0", then the chosen variant's label from `concepts.json`, the study entry the score belongs to, and DR-004's title and summary. The mockups said "A chosen over D", which is wrong | Choose a design |
 | Blocker panel | "What blocks the design freeze on v36", in Develop and in Issue. Each item names what fails or is missing, with its status and the operation it concerns. It states facts and holds no prompt | Develop, Issue |
 | v36 counts | **Corrected.** The earlier "6 tool paths not verified" was wrong. `hw/checks/v36/assembly-access/result.json` has 2 tie insertions that collide with bundle-s (s-tie-1 and s-tie-2, fail), 1 missing tool envelope (s-bush-press: the bench vise and the pusher slug have names only), and 5 paths not proven clear (s-thumb-1 to s-thumb-4 with 1 segment each, s-bolt with 440). CAD passes | `gates.js` `failureGroups` |
 | Your decisions on this version | The owner's decisions since the last approval (Parts on v10, DR-037): DR-038 to DR-063, 26 in all. One line each; the reference opens the decision. DR-049 shows as Withdrawn | Develop |
@@ -50,6 +50,53 @@ on it. Bead `bhn-mol-ciqp`.
 | Mock toggle | `/?make=on` turns on Make and test | `api.js` |
 | Screenshots | Every phase view at 1440, 1024, 768 and 375; Develop and Issue in dark at 1440 and 375. `shots.py` also checks every phase route for width at 375 and 320 | `tools/shots.py` |
 
+### Correction: the workbench and record-only text
+
+The owner's correction (`.git/agent-scratch/ui-council-round-correction.md`) overrides the round's brief in two ways.
+First, a phase view is one panel inside the workbench, not a replacement for it. Second, the page renders only
+record fields and fixed labels or templates.
+
+| Item | What changed | Where |
+|---|---|---|
+| Workbench tabs | The top bar holds Overview, Parts, Checks, Files and History / Compare, the same from every phase. Overview opens the last phase viewed. The rail keeps the five phases, and the viewer stays docked on the right (above the pane under 1024) | `js/app.js` |
+| Checks | One row per check kind on the selected version: kind, status, key numbers and findings. Assembly access shows its outcome counts (2 failed, 6 not verified, 74 passed, 11 not applicable, of 93 expected) and the three finding groups. CAD validity shows 28 of 28 passed and "Kernel valid: 8 of 8 made parts" from the manifest. Load simulation (max stress, safety factor) and motion sweep (minimum clearance) show "no result" because v36 has no such result file. A row opens the check's findings | `js/pages/checks.js` |
+| Parts | Each part with quantity, material, mass, volume, bounding box and print route, from the version's `metrics.json` and `manifest.json`. Mass reads "No result" on every part: the record has no density for `asa_generic_fdm` | `js/pages/bom.js` |
+| Part drawer | Summary gains "Metrics · v36" (mass, volume, area, bounding box, solids, material, print route, kernel validity, manufacturing outputs). Parameters gain a Unit column with glossary tooltips for mm and deg. Files reads "Files · v36", with size, SHA-256 and a download for each file. It opens the same from any phase | `js/drawer.js` |
+| Files | Every file the record holds carries its real size, its SHA-256 and a `record/...` URL: assembly STEP, each made part's STEP, STL and 3MF, and each drawing's PDF and SVG (all sheets). `serve.py --record` serves them read-only. Drawings preview inline, from the record when it serves them, else from the PNG. Develop and Issue carry "Files for v36" | `tools/build_files.py`, `tools/serve.py` |
+| Compare | Develop's candidate chips and a "Compare v36 with" select set `compare`. The viewer draws overlay and side by side, as History does. The part changes and the link to the field diff appear under the chips. A version without a GLB compares against the nearest version that has one, and the viewer title names both ("compared with v30 (model v29)") | `js/pages/phase.js`, `js/dock.js` |
+| Live | The viewer stays docked on every phase. `shots.py` replays the stream on Develop. It asserts that the viewer shows v33 while the build runs and has reloaded to v36 with a canvas after `glb.released`. Shots: `live-building-*`, `live-released-*` | `tools/shots.py` |
+
+Rule 1 audit. These rendered strings were neither a record field nor a fixed label or template. Each one is removed:
+
+- Brief: "Each requirement with the proof it needs. Status is the evidence on v36, not what was known when the brief
+  was agreed."
+- Choose: "Why D: the shaft-root swivel works whether or not a mount's shaft turns with Dec. The lead recommended it,
+  and you chose it at the variant gate." DR-004's summary now shows under "Decision summary" instead.
+- Choose: "The concept study's D is a bought clamp collar in a printed pocket. The chosen D, the shaft-root swivel, is
+  a different design, and the record does not link the two." Replaced by the field "Study entry scored".
+- Choose: "The weighted scores compare designs in the concept study. They are not test results."
+- Choose, Develop, Issue and Make: the five "The record has no ... field: ... proposed" sentences. A "Proposed data"
+  badge with a fixed tooltip replaces them.
+- Choose: the risk table's "Open" column, prose written for the mock (`risks[].open`, removed from the mock).
+- Develop: "Accepted, not verified" carried mock prose (`accepted[].item`, `evidence`, `scope`, removed). It now shows
+  DR-036's title and the version.
+- Issue: "The full check on v36 fails, so it cannot be frozen. A new version that passes can be.", "The full check on
+  v36 passes. These requirements are still open.", "The packet groups existing gate, requirement and check records.
+  Its shape is a proposed endpoint.", "Release needs a frozen version. None is recorded.", "No decision confirms the
+  set is complete.", "The v36 files are working copies.", "Planned, no evidence yet."
+- Make: "Each trial tests a printed specimen of an issued revision. A finding that needs a design change opens the next
+  revision and links back to the specimen.", "Needed only when a requirement or the release purpose calls for one."
+- `gates.js`: the long forms of three gate requirements ("Evidence for every range between tested positions, or a
+  decision accepting the unverified ranges on this version.", "At least one joint sweep passes.", "Every load
+  simulation passes."). The short labels stay.
+- Detail stage: "Not verified means the record does not establish access; it is not a collision. A decision cannot
+  waive a failed check; it passes only when the check reruns clean."
+- Parts: "The BOM is the current record, not a snapshot of the selected version." Now the template "Parts list:
+  current record · metrics: v36".
+- Files and History: four sentences in the file preview and the compare notice, rewritten as label and value
+  templates.
+- `ui.js`: none. Its strings are status words and control labels.
+
 ### Proposed fields
 
 `GET /api/phases` (proposed) is `mock/phases.json`, hand-written from the record. Each entry names its source.
@@ -57,12 +104,16 @@ on it. Bead `bhn-mol-ciqp`.
 | Field | Holds | Taken from |
 |---|---|---|
 | `stale[]` | gate, `approved_on`, decision, `compared_with`, `changed[]` (check, was, now) | `versions.json`, v4 against v36 |
-| `accepted[]` | decision, version, gate, item, evidence, scope | DR-036 |
-| `risks[]` | severity, title, linked requirement, check, decisions, what is open | DR-044, DR-036, DR-061 and the v36 check; severity is a proposed field |
+| `accepted[]` | decision, version, gate | DR-036 |
+| `risks[]` | severity, title, linked requirement, check, decisions | DR-044, DR-036, DR-061 and the v36 check; severity is a proposed field |
 | `trials[]` | title, aim, specimen part numbers | `phase-make.html`, with the record's parts and DR-044's −20 to +90° hinge range |
 | Trial register (not in the mock) | trial kind, issued revision, specimen (part, print run, material), observation, measurement, evidence reference, finding, next revision | `phase-make.html` |
 | Freeze-readiness packet | entries by criterion, state, version and source | computed in `phase.js` from `flow.json`, `versions.json`, `requirements.json` and `verification.json` |
 | Release manifest | expected deliverables, linked to the frozen version and the issue decision | previewed from `files/v36.json` |
+| `GET /api/metrics?version=` | per part: volume, area, mass, density, bounding box, solids, material, mass status, and for made parts the print process, route, kernel validity and output state | `versions/<v>/metrics.json` and `manifest.json`, by `build_api.py` `build_metrics` |
+| `versions[].checks[]` `expected`, `outcome_counts` | outcomes expected and counted by outcome | `checks/<v>/<family>/result.json` |
+| `files[]` `sha256`, `url`, `sheets` | the record file's hash, its URL under `/record/`, and each drawing sheet | `build_files.py <record>` |
+| Parameter units | a unit for each parameter | Not in the record: `part.yaml` gives `units: mm` for the model only. The page reads `_deg` as degrees, `_n` as a count and any other number as mm. The rule is proposed |
 
 `phase-brief.html` proposed a method and criterion for its scenario's REQ-007 and REQ-011. They are not needed:
 `verification.json` has both for all nine requirements. In the record REQ-007 is the controlled breakaway, and there
@@ -74,7 +125,11 @@ is no REQ-011.
 ### Left open
 
 - "Scored 80.0" is the concept study's D, a bought clamp collar in a printed pocket. The chosen D is the shaft-root
-  swivel. The page says so under the line, but the score still sits next to the wrong design.
+  swivel. The page names the study entry next to the score, but the record does not link the two designs.
+- No FEA or sweep result file exists for v36, so Checks shows "no result" for max stress, safety factor and minimum
+  clearance. Sweep data exists only in `.cad-work/study-compact/`, which is not record.
+- `api/versions.json` and `api/metrics/` come from `build_api.py` functions run on the record, not from a full
+  rebuild.
 - Risk severities are proposed. The record has no risk register.
 - The stale rule compares check results only. Changes to geometry or to requirements are not counted.
 - Only DR-036 shows as accepted, not verified. DR-023 accepted the same kind of result on v4 and is not shown.
@@ -256,10 +311,11 @@ Mock fixes: Detail's last quick-check decision is v27 / DR-055; concept totals c
 ## Five minutes: run it and what to look at
 
 ```sh
-python3 ui/prototype/tools/serve.py        # http://127.0.0.1:8765/
+python3 ui/prototype/tools/serve.py 8765 --record <copy-of-benchhand-test-project>   # http://127.0.0.1:8765/
 ```
 
-The server only serves files. It needs no install, and the JSON under `ui/prototype/api/` is committed.
+The server only serves files. It needs no install, and the JSON under `ui/prototype/api/` is committed. Without
+`--record` the page still runs, but the STEP, STL, 3MF and drawing downloads under `/record/` return 404.
 
 1. **Home** opens on the current phase, Develop and verify. The status strip says "Design freeze blocked:
    assembly-access fails on v36". Below: the blocker panel, your 26 decisions since the Parts approval, the version
@@ -276,9 +332,11 @@ The server only serves files. It needs no install, and the JSON under `ui/protot
 5. **Version picker** (top bar). Drawings, files, checks and the viewer follow it. v26, v29, v33 and v36 have 3D.
 6. **Viewer.** Click a part, or choose it in the part picker: it highlights, its detail opens, and its Parts list
    row is marked. The icon buttons fit, isolate, save an image and expand.
-7. **Parts list** (top bar). Made, Bought, Customer-furnished; open GHA-0114 and hover or focus `E`.
-8. **History** (top bar). Click a version chip, or pick any two. v27 to v36 says no diff is recorded; v33 to v36
-   shows the field diff. `?obj=GHA-0005` filters to one object.
+7. **Parts** (top bar). Made, Bought, Customer-furnished, with material, mass, volume, bounding box and print;
+   open GHA-0114 and hover or focus `E`. **Checks** (top bar): one row per check kind on the selected version.
+8. **History / Compare** (top bar). Click a version chip, or pick any two. v27 to v36 says no diff is recorded;
+   v33 to v36 shows the field diff. `?obj=GHA-0005` filters to one object. Develop's chips compare in the viewer
+   too.
    **Files** (top bar): every output of the selected version; a PDF previews inline, a STEP opens the viewer.
    The build replay runs from the console: `window.__bhReplay()`.
 9. **Components** (`stories.html`).
@@ -287,7 +345,7 @@ To rebuild the API from a fresh copy of the test project:
 
 ```sh
 uv run --all-packages python ui/prototype/tools/build_api.py <copy-of-benchhand-test-project>
-python3 ui/prototype/tools/build_files.py                                        # api/files/<v>.json
+python3 ui/prototype/tools/build_files.py <copy-of-benchhand-test-project>         # api/files/<v>.json, sizes and sha256
 uv run --no-project --with playwright==1.65.2 python ui/prototype/tools/shots.py   # screenshots, raw-JSON check
 ```
 
