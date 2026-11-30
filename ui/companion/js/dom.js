@@ -73,6 +73,9 @@ export function term(text, definition, key = null) {
     if (row && getComputedStyle(tip).left !== "0px") {
       const lift = Math.min(r.top - 8, Math.max(0, r.bottom - row.getBoundingClientRect().bottom));
       if (lift > 0) tip.style.setProperty("--tip-lift", `${-lift}px`);
+    } else if (r.bottom > innerHeight - 8 && r.top - r.height - wrap.offsetHeight > 8) {
+      // No room below: open above the term.
+      tip.style.setProperty("--tip-lift", `${-(r.height + wrap.offsetHeight)}px`);
     }
   };
   const close = () => wrap.classList.remove("open");

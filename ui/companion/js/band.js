@@ -74,7 +74,13 @@ function live() {
   if (state.pending) bits.push(h("span.live-build", {}, l.building(state.pending.version, state.pending.percent ?? 0)));
   if (state.ready && state.ready !== state.version) {
     bits.push(h("button.btn.btn-accent", { type: "button", "data-key": "ready",
-      onClick: () => { const v = state.ready; set({ ready: null }); show(v); } }, l.ready(state.ready)));
+      onClick: () => {
+        const v = state.ready;
+        set({ ready: null });
+        show(v);
+        // The pressed button is gone once the version shows: hand focus to the toggle beside it (WCAG 2.4.3).
+        requestAnimationFrame(() => document.querySelector('[data-key="follow"]')?.focus());
+      } }, l.ready(state.ready)));
   }
   bits.push(h("button.btn.follow", { type: "button", "data-key": "follow", "aria-pressed": String(state.follow), title: l.followTip,
     onClick: () => set({ follow: !state.follow }) }, icon(state.follow ? "circle-check" : "circle"), h("span", {}, l.follow)));
@@ -107,7 +113,4 @@ export function initBand(record) {
     if (patch.ready) announce(copy.live.released(patch.ready));
   });
   drawBand();
-  // The band is sticky under 1024 px: keep focused content clear of it (WCAG 2.4.11).
-  new ResizeObserver(() => document.documentElement.style.setProperty("--band-h", `${document.getElementById("band").offsetHeight}px`))
-    .observe(document.getElementById("band"));
 }

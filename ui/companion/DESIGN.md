@@ -153,10 +153,11 @@ The frame, from 1024 px wide:
 - **Record column** (right, 23rem from 1280, 20rem from 1024): tabs Changes, Checks, Parts and Files. Only the
   tab body scrolls.
 
-Under 1024 px the frame stacks: the band stays sticky and focused content scrolls clear of it; the model takes `max(22rem, 58dvh)` (`max(20rem, 52dvh)`
+Under 1024 px the frame stacks and the band leads the page instead of sticking, so the band and the model don't
+fill a tablet or phone screen; the model takes `max(22rem, 58dvh)` (`max(20rem, 52dvh)`
 under 768); the timeline and the record column follow and the page scrolls. At 768 and under every control is a 44 px target and the timeline becomes a previous/next pair and a slider. Under
-768 each phase shows its number and short name, with its full name and commitments in its tooltip; the band
-leads the page instead of sticking, so it and the model don't fill a phone screen. Compare modes keep their
+768 each phase shows its short name (its number alone under 360), with its full name and commitments in its
+tooltip. Compare modes keep their
 words at every width. Nothing scrolls sideways at 375 or 320.
 
 One home per kind of information: status and blockers in the band, changes in Changes, check results and

@@ -31,6 +31,7 @@ button, select, input { font: inherit; color: inherit; }
   position: absolute; left: var(--space-2); top: var(--space-2); z-index: 10; padding: var(--space-2) var(--space-3);
   background: var(--color-surface); color: var(--color-ink); border: var(--line-1) solid var(--color-line-strong);
   border-radius: var(--radius-2); transform: translateY(-200%);
+  display: inline-flex; align-items: center; min-height: var(--size-target);
 }
 .skip:focus { transform: none; }
 .muted { color: var(--color-ink-muted); }
@@ -268,7 +269,7 @@ body { display: grid; grid-template-rows: auto 1fr; min-height: 100dvh; }
 .camera-pad {
   position: absolute; right: 0; bottom: calc(100% + var(--space-2)); display: grid; grid-template-columns: auto repeat(4, auto); align-items: center; gap: var(--space-1);
   padding: var(--space-2); background: var(--color-surface); border: var(--line-1) solid var(--color-line-strong);
-  border-radius: var(--radius-2); box-shadow: var(--shadow-float);
+  border-radius: var(--radius-2); box-shadow: var(--shadow-float); z-index: 8;
 }
 .legend {
   position: absolute; left: var(--space-3); bottom: var(--space-3); display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3);
@@ -370,19 +371,18 @@ body { display: grid; grid-template-rows: auto 1fr; min-height: 100dvh; }
   .timeline-nav { display: flex; }
 }
 
-/* Stacked under 1024: the model leads, the record follows; the band stays on screen and focused content
-   scrolls clear of it. */
+/* Stacked under 1024: the band leads the page, then the model, then the record. A sticky band would take a
+   quarter of a tablet screen. */
 @media (max-width: 1023px) {
-  html { scroll-padding-top: calc(var(--band-h, 0px) + var(--space-2)); }
   .workbench { grid-template-columns: minmax(0, 1fr); }
   .viewer-col { border-right: 0; }
   .viewer { height: max(22rem, 58dvh); }
-  .band { position: sticky; top: 0; z-index: 5; }
   .panel-body { overflow: visible; }
 }
 @media (max-width: 1279px) {
   .band-top { flex-wrap: wrap; gap: var(--space-2) var(--space-4); }
-  .phases { order: 3; flex-basis: 100%; min-width: 0; }
+  /* Brand, then the phases, then the live controls: the visual order is the focus order (WCAG 2.4.3). */
+  .phases { flex-basis: 100%; min-width: 0; }
 }
 /* 768 to 1023: the five phases share the row and their lines wrap inside each column. */
 @media (max-width: 1023px) {
@@ -399,16 +399,14 @@ body { display: grid; grid-template-rows: auto 1fr; min-height: 100dvh; }
   .phase-short { display: none; }
 }
 @media (max-width: 767px) {
-  /* On a phone a sticky band and the model would fill the screen: the band leads the page instead. */
-  .band { padding: var(--space-2) var(--space-3); position: static; }
-  html { scroll-padding-top: var(--space-2); }
+  .band { padding: var(--space-2) var(--space-3); }
   .phases { column-gap: var(--space-1); min-width: 0; }
   .phase { padding: var(--space-1) 0 0; flex: 1 1 0; }
   .phase-wide { display: none; }
   .phase-narrow { display: flex; }
   .phase-current .term-text { font-weight: var(--weight-bold); }
   .blocker { gap: 0 var(--space-3); }
-  .viewer { height: max(20rem, 52dvh); }
+  .viewer { height: max(26rem, 60dvh); }
   .viewer-bar { padding: var(--space-2) var(--space-3); }
   .viewer-controls { margin-left: 0; }
   .seg { padding: 0 var(--space-2); }
