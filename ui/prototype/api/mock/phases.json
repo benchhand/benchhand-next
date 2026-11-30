@@ -1,5 +1,5 @@
 {
- "_note": "PROPOSED GET /api/phases/<id> fields. Hand-written from the test project's record; the record has no field for these yet. Each entry names its source. HANDOVER.md, Council round, lists them.",
+ "_note": "PROPOSED GET /api/phases fields. Hand-written from the test project's record; the record has no field for these yet. `derived_from` names each entry's source and is not rendered. HANDOVER.md, Council round, lists them.",
  "stale": [
   {
    "gate": "layout_freeze",
@@ -8,9 +8,21 @@
    "compared_with": "v36",
    "derived_from": "versions.json: v4's check results against v36's. The record keeps no hash of an approval's basis, so 'changed since' is a proposed rule.",
    "changed": [
-    { "check": "assembly-access", "was": "No result", "now": "Failed" },
-    { "check": "process", "was": "Not verified", "now": "No result" },
-    { "check": "stop-reaction", "was": "Passed", "now": "No result" }
+    {
+     "check": "assembly-access",
+     "was": "No result",
+     "now": "Failed"
+    },
+    {
+     "check": "process",
+     "was": "Not verified",
+     "now": "No result"
+    },
+    {
+     "check": "stop-reaction",
+     "was": "Passed",
+     "now": "No result"
+    }
    ]
   }
  ],
@@ -19,9 +31,6 @@
    "decision": "DR-036",
    "version": "v10",
    "gate": "parts",
-   "item": "Motion between the sampled poses of the full sweep",
-   "evidence": "No collision at the 44 sampled poses. The between-sample check proved 73,602 of 128,438 leaf intervals and left 54,836 unproved, on 43 pairs.",
-   "scope": "The v10 full sweep only. A later version that changes moving geometry sweeps again.",
    "derived_from": "hw/decisions/DR-036; the owner accepted it at the Parts gate (DR-037)."
   }
  ],
@@ -31,24 +40,26 @@
    "severity": "High",
    "title": "Assembly access",
    "requirement": "REQ-004",
-   "check": "assembly-access",
-   "open": "Tie insertion and tool access along the assembly sequence. The full check tests it on each version."
+   "check": "assembly-access"
   },
   {
    "id": "pivot-range",
    "severity": "Medium",
    "title": "Cradle pivot range",
    "requirement": "REQ-009",
-   "decisions": ["DR-044", "DR-036"],
-   "open": "DR-044 set the hinge to reach at least −20 to +90°, for latitudes from 0°. Motion between sampled poses is accepted, not verified, on v10 only (DR-036). v36 has no sweep result."
+   "decisions": [
+    "DR-044",
+    "DR-036"
+   ]
   },
   {
    "id": "release-force",
    "severity": "Medium",
    "title": "Breakaway release force",
    "requirement": "REQ-007",
-   "decisions": ["DR-061"],
-   "open": "Generic N35 magnets replaced the N42 disc (DR-061). The pull tests that set each release class are planned, with no result."
+   "decisions": [
+    "DR-061"
+   ]
   }
  ],
  "trials": [
@@ -56,19 +67,27 @@
    "id": "print-inspection",
    "title": "Print inspection",
    "aim": "Check the bearing seat on the printed shaft collar and the thread on its retaining ring.",
-   "parts": ["GHA-0001", "GHA-0114"]
+   "parts": [
+    "GHA-0001",
+    "GHA-0114"
+   ]
   },
   {
    "id": "assembly-trial",
    "title": "Assembly trial",
    "aim": "Record the installation order, and whether both ties pass the drop tie tab around the bundle.",
-   "parts": ["GHA-0006", "GHA-0113"]
+   "parts": [
+    "GHA-0006",
+    "GHA-0113"
+   ]
   },
   {
    "id": "hinge-travel",
    "title": "Hinge travel",
    "aim": "Measure hinge travel on the assembled hanger against the −20 to +90° range DR-044 set.",
-   "parts": ["GHA-0005"]
+   "parts": [
+    "GHA-0005"
+   ]
   }
  ]
 }

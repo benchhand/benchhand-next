@@ -34,6 +34,8 @@
   {"context": "finding.outcome", "token": "fail", "name": "Failed", "explanation": "The stated condition was not met."},
   {"context": "unit", "token": "\u00b5m", "name": "Micrometre", "explanation": "One thousandth of a millimetre."},
   {"context": "phase", "token": "freeze", "name": "Fix the final design", "explanation": "Freezing marks one checked version as the final design. A later change needs a new version."},
-  {"context": "phase", "token": "issue", "name": "Release for making", "explanation": "Issuing a revision releases the frozen version and its files for manufacture."}
+  {"context": "phase", "token": "issue", "name": "Release for making", "explanation": "Issuing a revision releases the frozen version and its files for manufacture."},
+  {"context": "unit", "token": "mm", "name": "Millimetre", "explanation": "Length in thousandths of a metre, the model's unit."},
+  {"context": "unit", "token": "deg", "name": "Degree", "explanation": "An angle; 360 degrees make a full turn."}
  ]
 }

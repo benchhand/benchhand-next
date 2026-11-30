@@ -29,19 +29,28 @@ export function counts(rows) {
 }
 
 export async function bomBody() {
-  const bom = await get("bom");
+  const [bom, metrics] = await Promise.all([get("bom"), get(`metrics/${state.version}`).catch(() => ({ parts: {} }))]);
   const unclassified = bom.rows.filter((r) => !GROUPS.some((g) => g.test(r)));
   const groups = [...GROUPS.map((g) => ({ ...g, rows: bom.rows.filter(g.test) })), { id: "other", title: "Not classified", rows: unclassified }].filter((g) => g.rows.length);
+  const m = (pn) => metrics.parts[pn] ?? {};
   return h("div.stack", {},
-    h("p.btn-row", {}, h("span", {}, counts(bom.rows)), h("a", { href: csvHref(bom.rows), download: "bom.csv" }, "Download CSV")),
+    h("p.btn-row", {}, h("span", {}, counts(bom.rows)), h("a", { href: csvHref(bom.rows), download: "bom.csv" }, "Download CSV"),
+      h("span.muted", {}, `Parts list: current record · metrics: ${state.version}`)),
     groups.map((g) => h("section.sub", { "aria-labelledby": `bom-${g.id}` }, h("h3", { id: `bom-${g.id}` }, `${g.title} · ${counts(g.rows)}`),
-      table(["Part", "Qty (pcs)"], g.rows.map((r) => [partCell(r.PN, r.title), qty(r) === null ? "Not recorded" : String(qty(r))]), {
-        num: [1], onRow: (i) => select("part", g.rows[i].PN), rowKey: (i) => g.rows[i].PN, selected: (i) => state.selection?.id === g.rows[i].PN,
+      table(["Part", "Qty (pcs)", "Material", "Mass (g)", "Volume (mm³)", "Bounding box (mm)", "Print"], g.rows.map((r) => [
+        partCell(r.PN, r.title), qty(r) === null ? "Not recorded" : String(qty(r)),
+        m(r.PN).material ?? r.material ?? "Not recorded", mass(m(r.PN)), volume(m(r.PN)), box(m(r.PN)), printed(m(r.PN))]), {
+        num: [1, 3, 4], onRow: (i) => select("part", g.rows[i].PN), rowKey: (i) => g.rows[i].PN, selected: (i) => state.selection?.id === g.rows[i].PN,
         caption: `${g.title} parts`,
-      }))),
-    h("p.muted", {}, "The BOM is the current record, not a snapshot of the selected version."));
+      }))));
 }
 
+// A part's metrics from GET /api/metrics (proposed): values as the record holds them, "No result" when absent.
+export const mass = (p) => (p.mass_g === null || p.mass_g === undefined ? "No result" : p.mass_g.toFixed(1));
+export const volume = (p) => (p.volume_mm3 === null || p.volume_mm3 === undefined ? "No result" : Math.round(p.volume_mm3).toLocaleString("en"));
+export const box = (p) => (p.bbox_mm?.size ? p.bbox_mm.size.map((x) => x.toFixed(1)).join(" × ") : "No result");
+export const printed = (p) => (p.print ? [p.print.process, ...p.print.route.map((r) => r.capability)].filter(Boolean).join(" · ") : "Not printed");
+
 export async function bomPage(main) {
-  fill(main, h("header.page-head", {}, h("p.meta", {}, "Bill of materials"), h("h1", {}, "Parts list")), await bomBody());
+  fill(main, h("header.page-head", {}, h("p.meta", {}, `Parts · ${state.version}`), h("h1", {}, "Parts")), await bomBody());
 }

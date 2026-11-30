@@ -175,8 +175,11 @@ export async function syncDock(force = false) {
   const list = versions.versions;
   window.__bhRef = new Set(asm.subassemblies.filter((s) => s.id === "customer-equipment").flatMap((s) => s.parts));
   const cur = list.find((v) => v.label === state.version);
-  const cmp = state.compare ? list.find((v) => v.label === state.compare && v.glb) : null;
-  const key = `${cur.label}|${cmp?.label ?? ""}|${cmp ? state.mode : ""}|${state.theme ?? ""}`;
+  const nearestTo = (v) => list.filter((x) => x.glb).reduce((a, b) => (Math.abs(b.number - v.number) < Math.abs(a.number - v.number) ? b : a));
+  // The compare version's model, or the nearest version's when it has none; the title names both.
+  const want = state.compare ? list.find((v) => v.label === state.compare) : null;
+  const cmp = want ? nearestTo(want) : null;
+  const key = `${cur.label}|${want?.label ?? ""}|${cmp?.label ?? ""}|${cmp ? state.mode : ""}|${state.theme ?? ""}`;
   if (key === loadedKey && !force) { repaint(); return; }
   loadedKey = key;
   changes = cmp ? await pairChanges(cmp.label, cur.label) : new Map();
@@ -185,10 +188,10 @@ export async function syncDock(force = false) {
   const parts = await partOptions(cur);
   const picked = state.selection?.kind === "part" ? state.selection.id : "";
   if (isolate && !picked) isolate = false;
-  const nearest = list.filter((v) => v.glb).reduce((a, b) => (Math.abs(b.number - cur.number) < Math.abs(a.number - cur.number) ? b : a));
+  const nearest = nearestTo(cur);
   fill(host(),
-    h("header.dock-head", {},
-      h("span.dock-title", {}, cmp ? `Model · ${cur.label}, compared with ${cmp.label}` : `Model · ${cur.label}`),
+    h(`header.dock-head${cmp ? ".comparing" : ""}`, {},
+      h("span.dock-title", {}, cmp ? `Model · ${cur.label}, compared with ${want.label}${cmp !== want ? ` (model ${cmp.label})` : ""}` : `Model · ${cur.label}`),
       cmp ? toggle("Overlay", state.mode === "overlay", () => set({ mode: "overlay" })) : null,
       cmp ? toggle("Side by side", state.mode === "side", () => set({ mode: "side" })) : null),
     h("div.dock-tools", { role: "toolbar", "aria-label": "Viewer" },

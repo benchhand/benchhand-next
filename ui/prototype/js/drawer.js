@@ -108,9 +108,11 @@ export async function findingsFor(pn, version) {
 }
 
 async function partView(pn) {
-  const [body, findings, files, ifs] = await Promise.all([get(`parts/${pn}`), findingsFor(pn, state.version), get(`files/${state.version}`), get("interfaces")]);
+  const [body, findings, files, ifs, metrics] = await Promise.all([get(`parts/${pn}`), findingsFor(pn, state.version), get(`files/${state.version}`), get("interfaces"),
+    get(`metrics/${state.version}`).catch(() => ({ parts: {} }))]);
   select("part", pn);
   const p = body.part;
+  const m = metrics.parts[pn];
   const params = Object.entries(body.params || {});
   const own = ifs.interfaces.filter((i) => i.from === pn || i.to === pn || i.description?.includes(pn));
   const assumed = own.filter((i) => /ASSUMED/.test(i.description ?? ""));
@@ -125,16 +127,39 @@ async function partView(pn) {
           ["Supplier", p.make_buy === "make" ? null : body.bom?.supplier || "Not recorded"],
           ["Designation", body.bom?.designation || null], ["Manufacturer", body.bom?.manufacturer || null],
           ["Manufacturer part number", body.bom?.manufacturer_part_number || null], ["Supplier part number", body.bom?.supplier_part_number || null]]),
+        section(`Metrics · ${state.version}`, partMetrics(m)),
         findings.length ? section(`Findings · ${state.version}`, table(["Finding", "Severity"], findings.map((f) => [
           ref(`finding:${state.version}/${f.family}/${f.id}`, findingTitle(f)), term("finding.severity", f.severity, cap(f.severity))]))) : null,
         assumed.length ? section("Assumptions", h("ul.facts", {}, assumed.map((i) => h("li", {}, badge("provisional", "ASSUMED"), " ", ref(i.id), " ", linkify(assumedSentences(i.description)[0]?.text ?? ""))))) : null) },
-      { id: "p-params", label: `Parameters (${params.length})`, render: () => params.length ? table(["Name", "Value"], params.map(([k, v]) => [paramName(k), plainValue(v)])) : empty("No parameters", "This part has no parametric inputs.") },
+      { id: "p-params", label: `Parameters (${params.length})`, render: () => params.length ? table(["Name", "Value", "Unit"], params.map(([k, v]) => [paramName(k), plainValue(v), paramUnit(k, v)])) : empty("No parameters", "This part has no parametric inputs.") },
       { id: "p-fits", label: `Interfaces (${own.length})`, render: () => own.length ? table(["Interface", "With", "Type"], own.map((i) => [ref(i.id), ref(i.from === pn ? i.to : i.from), i.type])) : empty("No interface", "No interface names this part.") },
       { id: "p-dec", label: `Decisions (${body.decisions.length})`, render: () => settle(decisionList(body.decisions)) },
       { id: "p-hist", label: `History (${body.history?.length ?? 0})`, render: () => history(body.history) },
-      { id: "p-files", label: `Files (${mine.length})`, render: () => fileList(mine) },
+      { id: "p-files", label: `Files · ${state.version} (${mine.length})`, render: () => fileList(mine) },
     ]));
 }
+
+/** A part's measured geometry and print route on the version (GET /api/metrics, proposed). */
+function partMetrics(m) {
+  if (!m) return h("p", {}, "No result");
+  const n = (x, digits = 1) => (x === null || x === undefined ? "No result" : Number(x).toLocaleString("en", { maximumFractionDigits: digits }));
+  return props([["Mass (g)", m.mass_g === null ? `No result · density ${m.mass_status ?? "not recorded"}` : n(m.mass_g)],
+    ["Volume (mm³)", n(m.volume_mm3, 0)], ["Surface area (mm²)", n(m.area_mm2, 0)],
+    ["Bounding box (mm)", m.bbox_mm?.size ? m.bbox_mm.size.map((x) => n(x)).join(" × ") : "No result"],
+    ["Solids", m.solids === undefined ? null : String(m.solids)], ["Material", m.material],
+    ["Print", m.print ? [m.print.process, ...m.print.route.map((r) => r.capability)].filter(Boolean).join(" · ") : null],
+    ["Kernel valid", m.print ? (m.print.kernel_valid ? "Yes" : "No") : null],
+    ["Manufacturing outputs", m.print ? `${m.print.complete ? "Complete" : "Incomplete"} · ${m.print.status ?? "no status"}` : null]]);
+}
+
+/** A parameter's unit. The record gives the model's length unit (mm) but no unit per parameter (proposed): a name
+ * ending in _deg is in degrees, one ending in _n is a count, any other number is a length. */
+const paramUnit = (k, v) => {
+  const isNumber = typeof v === "number" || (Array.isArray(v) && v.every((x) => typeof x === "number"));
+  if (!isNumber || /_n$/.test(k)) return "—";
+  const unit = /_deg$/.test(k) ? "deg" : "mm";
+  return termKnown("unit", unit) ? term("unit", unit) : unit;
+};
 
 /** A parameter name; a short engineering symbol gets its definition for this field. */
 const PARAM_CONTEXT = { E: "part.param.material", l: "part.param.fastener", l1: "part.param.fastener", d1: "part.param.fastener" };
@@ -308,10 +333,11 @@ export const fileHref = (f) => f.url ?? f.image ?? `api/files/${f.version}.json`
 /** A download link per file. Mock entries have no bytes; their link fetches the version's file list. */
 export const downloadLink = (f) => h("a", { href: fileHref(f), download: f.name, "aria-label": `Download ${f.name}` }, "Download");
 
-/** A file table: name, then format. Size and the download are in the file's detail. */
+/** A file table: name, format, size, sha256 and the download. The name opens the file's detail and preview. */
 export function fileList(files) {
   if (!files.length) return h("p", {}, "No files on this version name this object.");
-  return table(["File", "Format"], files.map((f) => [h("span.file-name", {}, ref(`file:${f.id}`, f.name)), f.format]));
+  return table(["File", "Format", "Size", "SHA-256", "Download"], files.map((f) => [h("span.file-name", {}, ref(`file:${f.id}`, f.name)), f.format,
+    f.size ? bytes(f.size) : "Not recorded", f.sha256 ? h("code", { title: f.sha256 }, f.sha256.slice(0, 12)) : "Not recorded", download(f, { compact: true })]));
 }
 
 async function fileView(fid) {
@@ -320,23 +346,35 @@ async function fileView(fid) {
   if (!f) return empty("No such file", `${v} has no file ${fid.slice(v.length + 1)}.`);
   return h("div.stack", {},
     head(KIND_WORDS[f.kind] ?? f.kind, f.name, f.sealed ? badge("sealed") : null),
-    props([["Part", f.part ? ref(f.part) : "Assembly"], ["Version", f.version], ["Size (bytes)", f.size ? String(f.size) : "Size not recorded"],
+    props([["Part", f.part ? ref(f.part) : "Assembly"], ["Version", f.version], ["Size", f.size ? `${bytes(f.size)} (${f.size} bytes)` : "Not recorded"],
+      ["SHA-256", f.sha256 ? h("code.hash", {}, f.sha256) : "Not recorded"], ["Sheets", f.sheets?.length ? String(f.sheets.length) : null],
       ["From stage", h("a", { href: `#/stage/${f.stage}` }, f.stage.replace("_", " "))]]),
     section("Preview", settle(preview(f))));
 }
 /** Download a file, with its size. A mock entry has no bytes behind it, so it says so instead. */
-const download = (f) => (f.mock && !f.url && !f.image ? h("p", {}, "File unavailable: the mock record lists this file without its bytes.")
-  : h("a.btn", { href: fileHref(f), download: f.name }, `Download ${f.name} · ${f.size ? bytes(f.size) : "Size not recorded"}`));
+const download = (f, { compact = false } = {}) => {
+  if (f.mock && !f.url && !f.image) return compact ? "Not served" : h("p", {}, "File not served: the mock lists it without its bytes.");
+  const label = compact ? "Download" : `Download ${f.name} · ${f.size ? bytes(f.size) : "Size not recorded"}`;
+  return h(compact ? "a" : "a.btn", { href: fileHref(f), download: f.name, "aria-label": compact ? `Download ${f.name}` : null }, label);
+};
 
 /** One preview rule. PDF and SVG show inline; GLB, STEP, STL and 3MF show in the viewer (the mock has only GLB,
  * so a part's other model formats show that part in the version's GLB); anything else downloads, with its size. */
 const VIEWER_FORMATS = ["GLB", "STEP", "STL", "3MF"];
-async function preview(f) {
-  if (f.format === "PDF" || f.format === "SVG") {
-    if (f.url) return h("iframe.doc", { src: f.url, title: `${f.name} · ${f.version}` });
-    if (f.image) return h("div.stack", {}, h("button.thumb", { type: "button", onClick: () => lightbox(f.image, f.name) }, h("img", { src: f.image, alt: `${f.name} · ${f.version} · sheet 1` })), download(f));
-    return h("div.stack", {}, h("p", {}, "Preview unavailable: the mock record has no bytes for this drawing."), download(f));
+const served = async (url) => { try { return (await fetch(url, { method: "HEAD" })).ok; } catch { return false; } };
+async function drawing(f) {
+  if (f.url && (await served(f.url))) {
+    const sheets = f.sheets ?? [f.url];
+    return h("div.stack", {},
+      f.format === "SVG" ? h("img.sheet", { src: f.url, alt: `${f.name} · ${f.version} · sheet 1` }) : h("iframe.doc", { src: f.url, title: `${f.name} · ${f.version}` }),
+      sheets.length > 1 ? h("p.btn-row", {}, sheets.map((s, i) => h("a", { href: s, target: "_blank", rel: "noopener" }, `Sheet ${i + 1}`))) : null, download(f));
   }
+  if (f.image) return h("div.stack", {}, h("button.thumb", { type: "button", onClick: () => lightbox(f.image, f.name) }, h("img", { src: f.image, alt: `${f.name} · ${f.version} · sheet 1` })), download(f));
+  return h("div.stack", {}, h("p", {}, "Preview: not served"), download(f));
+}
+async function preview(f) {
+  if (f.format === "PDF" || f.format === "SVG") return drawing(f);
+  if (f.kind === "render" && f.image) return h("button.thumb", { type: "button", onClick: () => lightbox(f.image, f.name) }, h("img", { src: f.image, alt: `${f.name} · ${f.version}` }));
   if (f.kind === "bom") {
     const bom = await get("bom");
     return h("div.stack", {}, h("a", { href: "#/bom" }, `Parts list (${bom.rows.length} lines)`),
@@ -347,7 +385,7 @@ async function preview(f) {
   if (f.kind === "report" && f.check) return h("div.stack", {}, h("button.btn", { type: "button", onClick: () => openDetail(`check:${f.check}`) }, `Open the ${f.check} findings`), download(f));
   if (VIEWER_FORMATS.includes(f.format)) {
     return h("div.stack", {}, h("button.btn", { type: "button", onClick: () => { if (f.part) select("part", f.part); closeDetail(); } }, f.part ? `Show ${f.part} in the viewer` : "Show the assembly in the viewer"),
-      f.format === "GLB" ? null : h("p.muted", {}, `The viewer shows the ${f.version} GLB; this ${f.format} file is the same geometry in another format.`), download(f));
+      f.format === "GLB" ? null : h("p.muted", {}, `Shown in the viewer: the ${f.version} GLB`), download(f));
   }
   return download(f);
 }

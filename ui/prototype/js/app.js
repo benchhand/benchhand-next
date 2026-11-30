@@ -12,6 +12,7 @@ import { stagePage } from "./pages/stage.js";
 import { historyPage } from "./pages/history.js";
 import { filesPage } from "./pages/files.js";
 import { bomPage } from "./pages/bom.js";
+import { checksPage } from "./pages/checks.js";
 import { phasePage, hasView, agentNow } from "./pages/phase.js";
 import { initDock, syncDock } from "./dock.js";
 import { initDrawer, closeDetail } from "./drawer.js";
@@ -25,10 +26,11 @@ const ROUTES = {
   phase: (id) => phasePage(main, id),
   stage: (id) => stagePage(main, id),
   bom: () => bomPage(main),
+  checks: () => checksPage(main),
   history: (_, q) => historyPage(main, q),
   files: (id, q) => filesPage(main, id, q),
 };
-const VIEW_TITLES = { bom: "Parts list", history: "History", files: "Files" };
+const VIEW_TITLES = { bom: "Parts", checks: "Checks", history: "History", files: "Files" };
 
 let lastRoute = "";
 const focusKey = (el) => (el.id ? `#${el.id}` : `${el.tagName}|${el.getAttribute("aria-label") ?? ""}|${el.textContent.trim()}`);
@@ -74,7 +76,7 @@ async function rail() {
   nav.replaceChildren(h("h2.visually-hidden", {}, "Phases"),
     h("ol.phases", {}, flow.phases.map((p) => (off(p) ? h("li.phase.off", {}, `${p.title} · off for this project`) : phaseRow(p)))));
   nav.classList.toggle("open", railOpen);
-  places(name);
+  places(name, id, current);
 }
 
 /** What was committed in a phase: each approved gate step in its stages, with version and decision. An approval
@@ -90,13 +92,18 @@ function commitments(flow, phase, stale = []) {
   }));
 }
 
-/** The views in the top bar. Under 1280 the first one opens the phase rail. */
-function places(name) {
+/** The workbench tabs in the top bar: the phase's overview, then Parts, Checks, Files and History / Compare,
+ * the same from every phase. Under 1280 the first control opens the phase rail. */
+let lastPhase = null;
+function places(name, id, current) {
+  if (name === "phase") lastPhase = id;
   const link = (href, text, on) => h("a.place", { href, "aria-current": on ? "page" : null }, text);
   fill(document.getElementById("places"),
     h("button.btn.stages-toggle", { type: "button", id: "stages-toggle", "aria-expanded": String(railOpen), "aria-controls": "rail",
       onClick: () => showRail(!railOpen, { focus: true }) }, "Phases"),
-    link("#/bom", "Parts list", name === "bom"), link("#/files", "Files", name === "files"), link("#/history", "History", name === "history"));
+    link(`#/phase/${lastPhase ?? current?.id}`, "Overview", name === "phase" || name === "stage"),
+    link("#/bom", "Parts", name === "bom"), link("#/checks", "Checks", name === "checks"), link("#/files", "Files", name === "files"),
+    link("#/history", ["History", h("span.place-more", {}, "\u00a0/ Compare")], name === "history"));
 }
 
 const viewTitle = (flow, name, id) => VIEW_TITLES[name] ?? (name === "phase" ? flow.phases?.find((p) => p.id === id)?.title : null) ?? stageTitle(flow, id || flow.stage);
@@ -108,8 +115,9 @@ async function route() {
   const [name, id] = path.split("/");
   const q = new URLSearchParams(query || "");
   const render = ROUTES[name] || ROUTES.stage;
-  if (name !== "history" && state.compare) set({ compare: null });
   const isNew = path !== lastRoute;
+  // A compare set on History or on Develop's candidates stays while that view stays; leaving it ends it.
+  if (isNew && name !== "history" && state.compare) set({ compare: null });
   if (isNew) { showRail(false); closeDetail({ restore: false }); }
   rail();
   document.title = `${viewTitle(flow, name, id)} · benchhand`;

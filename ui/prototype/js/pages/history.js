@@ -69,9 +69,9 @@ async function pairBody(from, to, list, flow) {
   const between = flow.gates.flatMap((g) => g.history.map((x, i) => ({ gate: g.id, i, ...x })))
     .filter((x) => x.version && inRange(x.version, fv.number, tv.number));
   return h("div.stack", {},
-    DIFF_PAIRS.some(([a, b]) => (a === from && b === to) || (a === to && b === from)) ? null : h("p.notice", {}, `No recorded diff between ${from} and ${to}. Recorded diffs: ${DIFF_PAIRS.map((x) => x.join("–")).join(", ")}. The part list below compares each version's recorded parts.`),
+    DIFF_PAIRS.some(([a, b]) => (a === from && b === to) || (a === to && b === from)) ? null : h("p.notice", {}, `Field diff ${from} → ${to}: not recorded · recorded pairs: ${DIFF_PAIRS.map((x) => x.join("–")).join(", ")} · parts compared by part list`),
     h("p.btn-row", {}, badge("added", `${count("added")} added`), badge("removed", `${count("removed")} removed`), badge("changed", `${count("changed")} changed`),
-      !fv.glb || !tv.glb ? h("span.muted", {}, `No model for ${[fv, tv].filter((v) => !v.glb).map((v) => v.label).join(" or ")}. Models: ${list.filter((v) => v.glb).map((v) => v.label).join(", ")}.`) : null),
+      !fv.glb || !tv.glb ? h("span.muted", {}, `3D model: none for ${[fv, tv].filter((v) => !v.glb).map((v) => v.label).join(", ")} · viewer uses the nearest · models: ${list.filter((v) => v.glb).map((v) => v.label).join(", ")}`) : null),
     section(`Changed parts (${changes.size})`, d ? partTable(d) : partSet(changes)),
     d ? section("Record fields", h("div.stack", {}, d.record.filter((r) => r.count).map((r) => h("details", { open: r.count < 12 ? true : null },
       h("summary", {}, h("code", {}, r.file), ` · ${r.count} field${r.count === 1 ? "" : "s"}`),
