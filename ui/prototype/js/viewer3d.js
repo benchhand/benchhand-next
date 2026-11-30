@@ -131,7 +131,7 @@ export class Stage {
     this.fitted = false;
     this.controls = null;
     const loop = () => {
-      this.controls?.update();
+      for (const c of this.allControls || []) c.update();
       for (const v of this.views) v.render();
       this.frame = requestAnimationFrame(loop);
     };
@@ -140,7 +140,7 @@ export class Stage {
 
   setViews(labels) {
     for (const v of this.views) v.dispose();
-    this.controls?.dispose();
+    for (const c of this.allControls || []) c.dispose();
     this.host.replaceChildren();
     this.views = labels.map((label) => {
       const cell = document.createElement("div");
@@ -153,14 +153,15 @@ export class Stage {
       return new View(cell, { camera: this.camera, onPick: this.onPick, label: `3D view, ${label}` });
     });
     for (const v of this.views) v.renderer.domElement.addEventListener("keydown", (e) => this.key(e));
-    this.controls = new OrbitControls(this.camera, this.views[0].renderer.domElement);
-    this.controls.enableDamping = true;
-    for (const v of this.views.slice(1)) v.renderer.domElement.addEventListener("pointerdown", () => {
-      this.controls.dispose();
-      this.controls = new OrbitControls(this.camera, v.renderer.domElement);
-      this.controls.target.copy(this.target || new THREE.Vector3());
+    // One orbit control per view, all on the shared camera and one shared target, so a drag in either view
+    // turns both. A control made on pointerdown would miss that pointerdown and never start the drag.
+    this.target = this.target || new THREE.Vector3();
+    this.allControls = this.views.map((v) => {
+      const c = new OrbitControls(this.camera, v.renderer.domElement);
+      c.target = this.target;
+      return c;
     });
-    if (this.target) this.controls.target.copy(this.target);
+    this.controls = this.allControls[0];
   }
 
   /** Frame the model once; a later load keeps the camera (the hot-swap rule). */
@@ -174,8 +175,7 @@ export class Stage {
     this.camera.near = size / 200;
     this.camera.far = size * 20;
     this.camera.updateProjectionMatrix();
-    this.target = centre;
-    this.controls.target.copy(centre);
+    this.target.copy(centre);
     this.fitted = true;
   }
 
@@ -187,8 +187,7 @@ export class Stage {
     for (const m of meshes) box.expandByObject(m);
     const centre = box.getCenter(new THREE.Vector3());
     this.camera.position.add(centre.clone().sub(this.controls.target));
-    this.controls.target.copy(centre);
-    this.target = centre;
+    this.target.copy(centre);
   }
 
   capture() { return this.views[0].renderer.domElement.toDataURL("image/png"); }
@@ -208,8 +207,7 @@ export class Stage {
     const move = new THREE.Vector3().setFromMatrixColumn(this.camera.matrix, 0).multiplyScalar(right * d)
       .add(new THREE.Vector3().setFromMatrixColumn(this.camera.matrix, 1).multiplyScalar(up * d));
     this.camera.position.add(move);
-    this.controls.target.add(move);
-    this.target = this.controls.target.clone();
+    this.target.add(move);
   }
 
   /** Move the camera toward the target (`steps` above 0) or away from it. */

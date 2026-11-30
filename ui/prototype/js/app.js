@@ -2,31 +2,27 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-// Hash router and the shell: the header's live status, replay controls and theme.
+// The shell: top bar (version picker, search, live status, theme), the stage rail, the main panel and the
+// viewer dock. Routes change only the main panel; the dock and the drawer stay mounted.
 
 import { get, onConnection, onEvent, simulate, dropConnection } from "./api.js";
-import { flowPage, stagePage, gatePage, liveGates } from "./pages/flow.js";
-import { viewerPage } from "./pages/viewer.js";
-import { recordPage, diffPage, versionsPage, conceptPage, galleryPage, eventsPage } from "./pages/record.js";
+import { state, set, subscribe } from "./state.js";
+import { stagePage, liveGates, gateState } from "./pages/stage.js";
+import { historyPage } from "./pages/history.js";
+import { filesPage } from "./pages/files.js";
+import { initDock, syncDock } from "./dock.js";
+import { initDrawer } from "./drawer.js";
+import { initSearch, openSearch } from "./search.js";
 import { h, errorState, loading, toast, announce } from "./ui.js";
 
 const main = document.getElementById("main");
 const ROUTES = {
-  flow: () => flowPage(main),
   stage: (id) => stagePage(main, id),
-  gate: (id, q) => gatePage(main, id, q),
-  viewer: (_, q) => viewerPage(main, q),
-  diff: (_, q) => diffPage(main, q),
-  versions: () => versionsPage(main),
-  record: (id, q) => recordPage(main, id, q),
-  concept: () => conceptPage(main),
-  gallery: () => galleryPage(main),
-  events: () => eventsPage(main),
+  history: (_, q) => historyPage(main, q),
+  files: (id, q) => filesPage(main, id, q),
 };
-const TITLES = { flow: "Flow", stage: "Walkthrough", gate: "Gate card", viewer: "Viewer", diff: "Compare", versions: "Versions", record: "Record", concept: "Concepts", gallery: "Gallery", events: "Events" };
 
 let lastRoute = "";
-/** A key that finds the same control after a re-render: its id, else its tag, label and text. */
 const focusKey = (el) => (el.id ? `#${el.id}` : `${el.tagName}|${el.getAttribute("aria-label") ?? ""}|${el.textContent.trim()}`);
 function restoreFocus(key) {
   for (const el of main.querySelectorAll("a, button, select, textarea, input, [tabindex]")) {
@@ -34,27 +30,47 @@ function restoreFocus(key) {
   }
   main.focus({ preventScroll: true });
 }
-/** A new page takes focus on main; a re-render keeps it on the control that triggered it. */
-function settleFocus(isNew, keep) {
-  if (keep && !isNew) restoreFocus(keep);
-  else if (isNew || document.activeElement === document.body) main.focus({ preventScroll: true });
+
+function settle(isNew, keep) {
+  if (keep) restoreFocus(keep);
+  else if (isNew) { main.focus({ preventScroll: true }); main.scrollTop = 0; }
 }
 
-function markNav(name) {
-  for (const a of document.querySelectorAll("#nav a")) {
-    a.toggleAttribute("aria-current", a.getAttribute("href").split("/")[1].split("?")[0] === name);
-    if (a.hasAttribute("aria-current")) a.setAttribute("aria-current", "page");
-  }
+async function rail() {
+  const flow = await get("flow");
+  const current = flow.stages.findIndex((s) => s.id === flow.stage);
+  const [path] = (location.hash.slice(2) || "").split("?");
+  const [name, id] = path.split("/");
+  const here = name === "stage" ? id || flow.stage : null;
+  const gateOf = (s) => flow.gates.find((g) => g.stage === s.id);
+  document.getElementById("rail").replaceChildren(
+    h("ol.stages", {}, flow.stages.map((s) => {
+      const g = gateOf(s);
+      const where = s.index < current ? "done" : s.index === current ? "now" : "later";
+      return h("li", {}, h(`a.stage.${where}`, { href: `#/stage/${s.id}`, "aria-current": s.id === here ? "page" : null },
+        h("span.idx", {}, String(s.index + 1).padStart(2, "0")), h("span.name", {}, s.title),
+        g ? h(`span.gate.${gateState(g)}`, { title: `Gate: ${gateState(g).replace("_", " ")}` }, h("span.visually-hidden", {}, `, gate ${gateState(g).replace("_", " ")}`)) : null,
+        where === "now" ? h("span.visually-hidden", {}, ", current stage") : null));
+    })),
+    h("ul.places", {},
+      h("li", {}, h("a.place", { href: "#/history", "aria-current": name === "history" ? "page" : null }, "History")),
+      h("li", {}, h("a.place", { href: "#/files", "aria-current": name === "files" ? "page" : null }, "Files"))));
 }
 
+const viewTitle = (flow, name, id) => (ROUTES[name] && name !== "stage"
+  ? name[0].toUpperCase() + name.slice(1)
+  : flow.stages.find((s) => s.id === (id || flow.stage))?.title ?? "Stage");
+
+/** Show the main panel for the hash. A re-render of the same route keeps focus on the control that caused it. */
 async function route() {
-  const [path, query] = (location.hash.slice(2) || "flow").split("?");
+  const flow = await get("flow");
+  const [path, query] = (location.hash.slice(2) || `stage/${flow.stage}`).split("?");
   const [name, id] = path.split("/");
   const q = new URLSearchParams(query || "");
-  const render = ROUTES[name] || ROUTES.flow;
-  if (name !== "gate") document.body.classList.remove("embed");
-  markNav(name);
-  document.title = `${TITLES[name] ?? "Flow"}${id ? ` · ${id}` : ""} · benchhand`;
+  const render = ROUTES[name] || ROUTES.stage;
+  if (name !== "history" && state.compare) set({ compare: null });
+  rail();
+  document.title = `${viewTitle(flow, name, id)} · benchhand`;
   const isNew = path !== lastRoute;
   lastRoute = path;
   const active = document.activeElement;
@@ -62,53 +78,57 @@ async function route() {
   if (isNew) main.replaceChildren(loading());
   try {
     await render(id, q);
-    settleFocus(isNew, keep);
+    settle(isNew, keep);
   } catch (err) {
-    main.replaceChildren(errorState("This page didn't load", `${err.message}. The preview host may have stopped.`,
-      h("button.btn", { type: "button", onClick: route }, "Try again")));
+    main.replaceChildren(errorState("This view didn't load", `${err.message}.`, h("button.btn", { type: "button", onClick: route }, "Try again")));
   }
 }
 window.addEventListener("hashchange", route);
 
-// The skip link moves focus to the page; following its href would change the route.
-document.querySelector(".skip").addEventListener("click", (e) => {
-  e.preventDefault();
-  main.focus();
-});
+document.querySelector(".skip").addEventListener("click", (e) => { e.preventDefault(); main.focus(); });
 
-// Header.
-get("project").then((p) => { document.getElementById("project").textContent = `${p.id} · ${p.units}`; })
-  .catch(() => { document.getElementById("project").textContent = "Record unavailable"; });
+// Top bar.
+async function topbar() {
+  const [p, versions] = await Promise.all([get("project"), get("versions")]);
+  document.getElementById("project").textContent = p.id;
+  state.version = state.version || versions.latest;
+  const pick = document.getElementById("version");
+  pick.replaceChildren(...versions.versions.slice().reverse().map((v) => h("option", { value: v.label, selected: v.label === state.version ? true : null },
+    `${v.label}${v.label === versions.latest ? " · latest" : ""}${v.sealed ? " · sealed" : ""}`)));
+  pick.addEventListener("change", () => set({ version: pick.value }));
+  subscribe((s, patch) => {
+    if (!("version" in patch)) return;
+    pick.value = s.version;
+    if (!location.hash.startsWith("#/history")) route();
+  });
+}
+document.getElementById("search-open").addEventListener("click", openSearch);
 const live = document.getElementById("live");
 const liveText = document.getElementById("live-text");
 onConnection((s) => {
   live.dataset.state = s;
   liveText.textContent = { open: "Live", busy: "Building", closed: "Reconnecting" }[s];
 });
-document.getElementById("simulate").addEventListener("click", () => {
-  toast("Replaying the v33 to v36 build. Open the viewer to watch the model swap.");
-  simulate("build");
-});
-document.getElementById("drop").addEventListener("click", dropConnection);
+document.getElementById("simulate").addEventListener("click", () => { set({ version: "v33" }); simulate("build"); live.open = false; });
+document.getElementById("drop").addEventListener("click", () => { dropConnection(); live.open = false; });
 const theme = document.getElementById("theme");
 theme.addEventListener("click", () => {
   const dark = document.documentElement.dataset.theme !== "dark";
   document.documentElement.dataset.theme = dark ? "dark" : "light";
   theme.setAttribute("aria-pressed", String(dark));
-  route();
+  set({ theme: dark ? "dark" : "light" });
 });
 onEvent((e) => {
   if (e.type === "gate.opened") {
     liveGates[e.data.gate] = { state: e.data.state };
     toast(`The ${e.data.gate} gate is ${e.data.state.replace("_", " ")} on ${e.data.version}.`);
-    if (/^#\/(flow|gate)/.test(location.hash || "#/flow")) route();
+    route();
   }
   if (e.type === "job.finished" && e.data.result === "fail") toast(`${e.data.family} check failed on ${e.data.version}: ${e.data.findings} finding.`);
+  if (e.type === "gate.decided") rail();
   const said = ANNOUNCE[e.type]?.(e.data);
   if (said) announce(said);
 });
-
-// Events that no toast covers, spoken in the polite live region.
 const ANNOUNCE = {
   "record.changed": (d) => `${d.path} changed.`,
   "build.started": (d) => `Build of ${d.version} started.`,
@@ -118,4 +138,9 @@ const ANNOUNCE = {
   "job.finished": (d) => (d.result === "fail" ? null : `${d.family} check passed on ${d.version}.`),
 };
 
-route();
+initDrawer();
+initSearch();
+initDock();
+topbar().then(() => Promise.all([route(), syncDock()])).catch((err) => {
+  main.replaceChildren(errorState("The record didn't load", `${err.message}.`, h("button.btn", { type: "button", onClick: () => location.reload() }, "Reload")));
+});

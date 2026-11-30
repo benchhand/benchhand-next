@@ -29,7 +29,7 @@ const STATE_WORDS = {
   approved: "Approved", provisional: "Provisional", full_passed: "Checks passed", void: "Void", open: "Open",
   pending: "Waiting for you", pass: "Pass", fail: "Fail", unknown: "Unknown", added: "Added",
   removed: "Removed", changed: "Changed", accepted: "Accepted", proposed: "Proposed", rejected: "Rejected",
-  deprecated: "Deprecated", current: "Current stage", mock: "Mock data",
+  deprecated: "Deprecated", current: "Current stage", mock: "Mock data", draft: "Draft", sealed: "Sealed", missing: "Missing",
 };
 /** A state badge: a word and a shape, never colour alone. */
 export const badge = (stateName, text) =>
@@ -162,7 +162,7 @@ export function fold(node) {
   } }, "Show full text");
   return h("div", {}, body, toggle);
 }
-export const fmt = (v) => (typeof v === "number" ? String(Math.round(v * 1000) / 1000) : typeof v === "object" ? JSON.stringify(v) : String(v));
+export const fmt = (v) => (typeof v === "number" ? String(Math.round(v * 1000) / 1000) : typeof v === "object" && v !== null ? plain(v) : String(v));
 
 /** Before/after slider over two images, both letterboxed into one frame, driven by a range input. */
 export function beforeAfter(before, after, labels) {
@@ -189,4 +189,64 @@ export function announce(text) {
   if (!region) return;
   region.textContent = "";
   requestAnimationFrame(() => { region.textContent = text; });
+}
+
+// Reference IDs. Every ID in any text opens the detail drawer; js/drawer.js listens for `bh:open`.
+export const REF_PATTERN = /\b(GHA-\d{4}|IF-\d{3}|J-\d{3}|DR-\d{3}|REQ-\d{3}|ASM-\d{3}|Q-\d{3}|PRF-\d{3})\b|(@[a-z][a-z0-9-]*-[sm])\b/g;
+export const openRef = (id) => window.dispatchEvent(new CustomEvent("bh:open", { detail: { id } }));
+
+/** A reference ID as a link-styled button that opens the drawer. The only thing styled as a link. */
+export const ref = (id, text) => h("button.ref", { type: "button", onClick: () => openRef(id) }, text ?? id);
+
+/** Text with every reference ID turned into a ref. */
+export function linkify(text) {
+  const s = String(text ?? "");
+  const out = [];
+  let last = 0;
+  for (const m of s.matchAll(REF_PATTERN)) {
+    out.push(s.slice(last, m.index), ref(m[0]));
+    last = m.index + m[0].length;
+  }
+  out.push(s.slice(last));
+  return out.filter((x) => x !== "");
+}
+
+/** A record value of the form {status, value, sources, basis, note}. */
+export const isKnown = (v) => v && typeof v === "object" && !Array.isArray(v) && "status" in v && ("value" in v || "reason" in v);
+
+const plain = (v) => {
+  if (v === null || v === undefined) return "—";
+  if (typeof v === "boolean") return v ? "yes" : "no";
+  if (typeof v === "number") return String(Math.round(v * 1000) / 1000);
+  if (Array.isArray(v)) return v.map(plain).join(", ");
+  if (typeof v === "object") {
+    if ("lower" in v || "upper" in v) return `${plain(v.lower)} to ${plain(v.upper)}${v.units ? ` ${v.units}` : ""}`;
+    if ("value" in v && "units" in v) return `${plain(v.value)} ${v.units}`;
+    return Object.entries(v).map(([k, x]) => `${k.replaceAll("_", " ")}: ${plain(x)}`).join("; ");
+  }
+  return String(v).replaceAll("_", " ");
+};
+export { plain as plainValue };
+
+/** A known value: the value, a status badge, a provenance popover with sources and basis, and the note. */
+export function knownValue(v) {
+  if (!isKnown(v)) return linkify(plain(v));
+  const status = { known: "approved", unknown: "open", assumed: "provisional", estimated: "provisional" }[v.status] ?? "unknown";
+  const sources = v.sources || [];
+  const prov = sources.length || v.basis ? h("details.prov", {}, h("summary", { "aria-label": "Sources" }, `${sources.length} source${sources.length === 1 ? "" : "s"}`),
+    h("div.prov-body", {}, v.basis ? h("p", {}, h("span.label", {}, "Basis "), plain(v.basis)) : null,
+      h("ul", {}, sources.map((s) => h("li", {}, s.decision ? ref(s.decision) : null, " ", linkify(s.reference ?? ""),
+        s.date ? h("span.muted", {}, ` · ${s.date}`) : null))))) : null;
+  return h("span.known", {}, h("span.known-value", {}, "value" in v ? linkify(plain(v.value)) : h("span.muted", {}, plain(v.reason))),
+    " ", badge(status, v.status), prov, v.note ? h("span.known-note", {}, linkify(v.note)) : null);
+}
+
+/** A full-screen image viewer over the page. Escape, the close button or a click outside closes it. */
+export function lightbox(src, alt) {
+  const back = document.activeElement;
+  const close = () => { dlg.close(); dlg.remove(); back?.focus?.(); };
+  const dlg = h("dialog.lightbox", { "aria-label": alt, onClick: (e) => { if (e.target === dlg) close(); }, onClose: () => { dlg.remove(); back?.focus?.(); } },
+    h("img", { src, alt }), h("button.btn.lightbox-close", { type: "button", onClick: close }, "Close"));
+  document.body.append(dlg);
+  dlg.showModal();
 }

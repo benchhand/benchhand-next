@@ -6,8 +6,7 @@
 // tab or press. The rest are rendered as fixed states.
 
 import { get } from "./api.js";
-import { h, badge, mockBadge, button, panel, loading, empty, errorState, table, props, tabs, diffRow, beforeAfter } from "./ui.js";
-import { flowStrip } from "./pages/flow.js";
+import { h, badge, mockBadge, button, panel, loading, empty, errorState, table, props, tabs, diffRow, beforeAfter, knownValue, linkify } from "./ui.js";
 
 const root = document.getElementById("stories");
 const story = (name, note, ...nodes) => h("section.panel", { "aria-labelledby": `s-${name}` },
@@ -23,7 +22,7 @@ function selectableTable() {
 }
 
 async function main() {
-  const flow = await get("flow");
+  const project = await get("project");
   root.replaceChildren(
     story("Button", "default · hover · focus-visible · active · disabled · loading · selected",
       h("div.btn-row", {}, button("Default"), button("Primary", { kind: "primary" }), button("Danger", { kind: "danger" }),
@@ -38,8 +37,8 @@ async function main() {
     story("Tabs", "arrow keys move; selected tab underlined", tabs([{ id: "a", label: "First", render: () => h("p", {}, "First panel") },
       { id: "b", label: "Second", render: () => h("p", {}, "Second panel") }, { id: "c", label: "Third", render: () => h("p", {}, "Third panel") }])),
     story("Diff row", "changed · added · removed", table(["Field", "Before", "After"], [diffRow("params.D", 52, 52.4), diffRow("interfaces[IF-030].fit", null, "H7/g6"), diffRow("parts.GHA-0121", "present", null)])),
-    story("Flow strip", "done · current · later; gates approved, provisional, open", flowStrip(flow)),
-    story("Flow strip, focused", "the gate card's excerpt", flowStrip(flow, { focus: "detail" })),
+    story("Known value", "value, status, sources popover, note", knownValue(project.use_case.service_class)),
+    story("Reference IDs", "every ID opens the drawer", h("p", {}, linkify("Bush GHA-0118 in IF-027, hinge J-002, per DR-042 and REQ-002."))),
     story("Before and after", "drag the range or use the arrow keys", beforeAfter("data/renders/v4/iso.png", "data/renders/v10/iso.png", ["v4", "v10"])),
   );
 }

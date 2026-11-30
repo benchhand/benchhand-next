@@ -23,35 +23,25 @@ SPDX-License-Identifier: MPL-2.0
   <a class="skip" href="#main">Skip to content</a>
   <div class="shell">
     <header class="topbar">
-      <a class="wordmark" href="#/flow">benchhand</a>
+      <a class="wordmark" href="#/">benchhand</a>
       <span class="project" id="project">…</span>
+      <label class="visually-hidden" for="version">Version</label>
+      <select id="version" class="version-pick"></select>
       <span class="spacer"></span>
-      <span class="live" id="live" data-state="open" role="status" aria-live="polite">
-        <span class="pip" aria-hidden="true"></span><span id="live-text">Live</span>
-      </span>
-      <div class="btn-row">
-        <button class="btn" type="button" id="simulate">Replay a build</button>
-        <button class="btn" type="button" id="drop" title="Drop the event stream to show reconnecting">Drop stream</button>
-        <button class="btn" type="button" id="theme" aria-pressed="false">Dark</button>
-      </div>
+      <button class="btn search-open" type="button" id="search-open" aria-keyshortcuts="/ Control+K">Search <kbd>/</kbd></button>
+      <details class="live" id="live" data-state="open">
+        <summary role="status" aria-live="polite"><span class="pip" aria-hidden="true"></span><span id="live-text">Live</span></summary>
+        <div class="live-menu">
+          <button class="btn" type="button" id="simulate">Replay the v33 to v36 build</button>
+          <button class="btn" type="button" id="drop">Drop the stream</button>
+        </div>
+      </details>
+      <button class="btn" type="button" id="theme" aria-pressed="false">Dark</button>
     </header>
-    <div class="body">
-      <nav class="rail" aria-label="Pages">
-        <ul id="nav">
-          <li><a href="#/flow">Flow</a></li>
-          <li><a href="#/stage/ground">Walkthrough</a></li>
-          <li><a href="#/gate/detail">Gate card</a></li>
-          <li><a href="#/viewer">Viewer</a></li>
-          <li><a href="#/diff">Compare</a></li>
-          <li><a href="#/versions">Versions</a></li>
-          <li><a href="#/record/requirements">Record</a></li>
-          <li><a href="#/concept">Concepts</a></li>
-          <li><a href="#/gallery">Gallery</a></li>
-          <li><a href="#/events">Events</a></li>
-        </ul>
-      </nav>
-      <main id="main" tabindex="-1"></main>
-    </div>
+    <nav class="rail" id="rail" aria-label="Stages"></nav>
+    <main id="main" tabindex="-1"></main>
+    <section class="dock" id="dock" aria-label="3D viewer"></section>
+    <aside class="drawer" id="drawer" aria-labelledby="drawer-h" hidden></aside>
   </div>
   <div class="toast-region" id="toasts" role="status" aria-live="polite"></div>
   <div class="visually-hidden" id="announcer" role="status" aria-live="polite"></div>

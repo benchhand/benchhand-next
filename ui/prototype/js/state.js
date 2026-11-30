@@ -9,7 +9,9 @@ const subs = new Set();
 export const state = {
   selection: null, // {kind: "part" | "interface" | "requirement" | "decision", id}
   version: null, // the version the page shows, "v36"
-  compare: null, // the version compared against, or null
+  compare: null, // the version compared against, or null; History sets it
+  mode: "overlay", // "overlay" | "side": how the viewer draws a compare
+  theme: "light",
   scenario: "recorded", // "recorded" | "mock-pass": which detail-gate packet the gate card shows
 };
 
