@@ -272,16 +272,25 @@ def matrix_from_text(text: str) -> tuple[VerificationMatrix, list[RecordError]]:
     return VerificationMatrix(table.missing, table.unknown, table.duplicated, tuple(rows)), errors
 
 
+PLAIN_HEADER_NAME = re.compile(r"[A-Za-z0-9_. -]{1,40}")
+
+
+def _header_label(table: KeyedCsv, name: str) -> str:
+    """How a finding names an unknown header name: the name itself when it is short and plain, otherwise its
+    1-based position, so a finding never echoes a path, an escape or a long text from the file."""
+    if PLAIN_HEADER_NAME.fullmatch(name):
+        return name
+    return f"column {table.header.index(name) + 1}"
+
+
 def _column_errors(table: KeyedCsv) -> list[RecordError]:
     path = documents.VERIFICATION.path
     columns = ", ".join(VERIFICATION_COLUMNS)
     return [
         *(RecordColumnError(path, name, f"the required column {name} is missing") for name in table.missing),
         *(
-            RecordColumnError(
-                path, name, f"{name[:40]!r} is no verification matrix column; they are {columns}"
-            )
-            for name in table.unknown
+            RecordColumnError(path, label, f"{label} is no verification matrix column; they are {columns}")
+            for label in (_header_label(table, name) for name in table.unknown)
         ),
         *(
             RecordColumnError(

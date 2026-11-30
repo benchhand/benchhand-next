@@ -99,8 +99,7 @@ class RecordColumnError(RecordError):
         self.column = column
 
     def findings(self) -> list[Finding]:
-        # an empty header name, as a trailing comma makes, is no subject: the contract's subject is not empty
-        return [error(self.code, self.path, self.message, line=1, subject=self.column or None)]
+        return [error(self.code, self.path, self.message, line=1, subject=self.column)]
 
 
 class RecordRowWidthError(RecordError):

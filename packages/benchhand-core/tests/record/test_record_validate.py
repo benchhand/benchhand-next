@@ -638,7 +638,38 @@ def test_csv_header_naming_an_unknown_column_is_one_named_finding_and_every_row_
     assert [shown(finding) for finding in findings] == [
         ("record.csv_columns", "error", MATRIX, 1, None, "notes")
     ]
-    assert "'notes'" in findings[0].message
+    assert findings[0].message.startswith("notes is no verification matrix column")
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["/private/example", "x" * 200, "notes\\x", "~notes", "notes\x07"],
+    ids=["path", "200-characters", "backslash", "tilde", "control"],
+)
+def test_csv_header_naming_an_unknown_column_that_is_not_plain_names_it_by_position(
+    lamp_arm: Path, name: str
+) -> None:
+    header = ["requirement", "method", "criteria", name, "result", "evidence"]
+    rows = [
+        [*cells[:3], "", *cells[3:]] for cells in in_order(matrix_rows(lamp_arm), [*header[:3], *header[4:]])
+    ]
+    write_matrix(lamp_arm, header, rows)
+    findings = validate(lamp_arm)
+    assert [shown(finding) for finding in findings] == [
+        ("record.csv_columns", "error", MATRIX, 1, None, "column 4")
+    ]
+    assert findings[0].message.startswith("column 4 is no verification matrix column")
+    assert name not in findings[0].model_dump_json()
+
+
+def test_csv_header_naming_an_unknown_column_of_forty_plain_characters_echoes_it(lamp_arm: Path) -> None:
+    name = "Test notes v2.1_draft - " + "x" * 16
+    header = ["requirement", "method", "criteria", "result", "evidence", name]
+    rows = [[*cells, ""] for cells in in_order(matrix_rows(lamp_arm), header[:5])]
+    write_matrix(lamp_arm, header, rows)
+    [finding] = validate(lamp_arm)
+    assert (len(name), finding.subject) == (40, name)
+    assert finding.message.startswith(f"{name} is no verification matrix column")
 
 
 def test_csv_header_naming_result_twice_skips_each_check_that_needs_it_and_counts_no_row(
@@ -711,13 +742,13 @@ def test_csv_header_missing_result_names_the_row_contract_skip_and_the_coverage_
     assert "coverage" in findings[2].message
 
 
-def test_csv_header_with_a_trailing_comma_names_its_empty_column_without_a_subject(lamp_arm: Path) -> None:
+def test_csv_header_with_a_trailing_comma_names_its_empty_column_by_position(lamp_arm: Path) -> None:
     rows = matrix_rows(lamp_arm)
     header = ["requirement", "method", "criteria", "result", "evidence"]
     write_matrix(lamp_arm, [*header, ""], [[*cells, ""] for cells in in_order(rows, header)])
     findings = validate(lamp_arm)
     assert [shown(finding) for finding in findings] == [
-        ("record.csv_columns", "error", MATRIX, 1, None, None)
+        ("record.csv_columns", "error", MATRIX, 1, None, "column 6")
     ]
     validate_contract(FINDING_ID, findings[0].model_dump(mode="json", exclude_unset=True))
 
