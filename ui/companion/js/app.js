@@ -1,0 +1,71 @@
+// SPDX-FileCopyrightText: 2026 Sjors Robroek
+//
+// SPDX-License-Identifier: MPL-2.0
+
+// Boot: read the record, draw the band, the model, the timeline and the record column, then follow the live
+// stream. A released version moves the view when the owner is watching the newest model; otherwise the band
+// offers it and the view stays where the owner put it.
+
+import { copy } from "./copy.js";
+import { connect, onConnection, onEvent, replayTarget } from "./api.js";
+import { h, fill, errorState, announce } from "./dom.js";
+import { state, set } from "./state.js";
+import { loadRecord, withModel, byLabel, previousModel } from "./record.js";
+import { initBand } from "./band.js";
+import { initViewer, drawViewer } from "./viewer.js";
+import { initTimeline, show } from "./timeline.js";
+import { initPanel } from "./panel.js";
+
+let held = [];
+
+function follow(rec) {
+  onEvent((e) => {
+    const d = e.data;
+    if (e.type === "build.started") set({ pending: { version: d.version, percent: 0 } });
+    else if (e.type === "build.progress" && state.pending) set({ pending: { ...state.pending, percent: d.percent, step: d.step } });
+    else if (e.type === "glb.released") release(rec, d.version);
+    else if (e.type === "job.finished" && d.kind === "check") {
+      announce(copy.live.checkDone(copy.checks.families[d.family] ?? d.family, d.version, copy.checks.outcome[d.result === "unknown" ? "unknown" : d.result] ?? d.result));
+    }
+  });
+}
+
+function release(rec, label) {
+  const watching = state.version === withModel(rec).at(-1)?.label;
+  const v = held.find((x) => x.label === label);
+  if (v) { rec.versions.push(v); held = held.filter((x) => x !== v); }
+  rec.latest = label;
+  set({ pending: null, versions: true });
+  if (watching) {
+    show(label);
+    announce(copy.live.announceRelease(label));
+  } else set({ ready: label });
+}
+
+async function boot() {
+  const rec = await loadRecord();
+  document.getElementById("skip").textContent = copy.skip;
+  document.querySelector(".panel").setAttribute("aria-label", copy.tabs.label);
+  // The replay builds a version the record already holds: start from the record as it stood before it.
+  const target = await replayTarget();
+  if (target) {
+    const n = byLabel(rec, target).number;
+    held = rec.versions.filter((v) => v.number >= n);
+    rec.versions = rec.versions.filter((v) => v.number < n);
+    rec.latest = rec.versions.at(-1).label;
+  }
+  const start = withModel(rec).at(-1) ?? rec.versions.at(-1);
+  Object.assign(state, { version: start.label, base: previousModel(rec, start)?.label ?? null });
+  initBand(rec);
+  initViewer(rec);
+  initTimeline(rec);
+  initPanel(rec);
+  drawViewer(true);
+  onConnection((c) => set({ connection: c }));
+  follow(rec);
+  connect();
+}
+
+boot().catch((err) => {
+  fill(document.getElementById("main"), h("div.boot-error", {}, errorState(copy.load.record, err.message, () => location.reload())));
+});

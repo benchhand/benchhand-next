@@ -1,0 +1,155 @@
+/* SPDX-FileCopyrightText: 2026 Sjors Robroek
+ *
+ * SPDX-License-Identifier: MPL-2.0
+ *
+ * The companion page's only token carrier. Components read these custom properties and hold no raw colour,
+ * spacing, radius, shadow or duration of their own. DESIGN.md records each scale and why it exists.
+ * The colour values are a neutral placeholder world; the visual world replaces the colour and type groups
+ * and leaves every name in place.
+ */
+
+:root {
+  color-scheme: light dark;
+
+  /* Type: one UI family, a 1.143 ratio from 12 to 20 px, fixed rem steps. */
+  --font-ui: "Helvetica Neue", "Segoe UI", "Roboto", "Arial", sans-serif;
+  --font-data: "SF Mono", "Cascadia Mono", "Roboto Mono", "Menlo", monospace;
+  --text-xs: 0.75rem;   /* 12: labels, tick numerals */
+  --text-sm: 0.8125rem; /* 13: table cells, secondary */
+  --text-md: 0.875rem;  /* 14: body */
+  --text-lg: 1rem;      /* 16: panel headings */
+  --text-xl: 1.25rem;   /* 20: version title in the viewer */
+  --leading-tight: 1.25;
+  --leading-body: 1.45;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-bold: 650;
+
+  /* Spacing: a 4 px base. */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+  --space-7: 3rem;
+
+  /* Sizes that are layout, not rhythm. */
+  --size-target: 1.75rem;   /* 28: the smallest control and timeline step */
+  --size-step: 1.5rem;      /* 24: a timeline step, the WCAG 2.5.8 minimum */
+  --size-icon: 1rem;
+  --size-panel: 23rem;      /* the right column at 1280 and up */
+  --size-panel-md: 20rem;   /* the right column from 1024 */
+  --size-band: 3.25rem;
+
+  /* Radii. */
+  --radius-1: 2px;
+  --radius-2: 4px;
+  --radius-pill: 999px;
+
+  /* Elevation: rules first; one shadow, for what floats over the model. */
+  --line-1: 1px;
+  --shadow-float: 0 2px 8px rgb(0 0 0 / 0.14);
+
+  /* Motion: two durations, one easing. Reduced motion sets both to 0. */
+  --dur-fast: 120ms;
+  --dur-base: 200ms;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* Colour, light. Neutrals are tinted, never pure white or black. */
+  --color-ground: #f4f4f2;
+  --color-surface: #fbfbfa;
+  --color-surface-2: #ececea;
+  --color-viewer: #e6e7e4;
+  --color-ink: #1c1d1f;
+  --color-ink-muted: #55585e;
+  --color-line: #d3d4d0;
+  --color-line-strong: #a9aba6;
+  --color-accent: #2a55a8;
+  --color-accent-ink: #fbfbfa;
+  --color-focus: #2a55a8;
+
+  /* State colours; each also has a shape and a word. */
+  --color-fail: #b3261e;
+  --color-warn: #8a5a00;
+  --color-pass: #2f6b34;
+  --color-nodata: #6b6e74;
+  --color-stale: #8a5a00;
+
+  /* Model paint. */
+  --color-changed: #c2570c;
+  --color-added: #2f6b34;
+  --color-removed: #b3261e;
+  --color-ghost: #9a9c99;
+  --color-select: #2a55a8;
+
+  /* Tints behind state text. */
+  --color-fail-tint: #f6e4e2;
+  --color-warn-tint: #f4ead6;
+  --color-changed-tint: #f6e7db;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --color-ground: #17181a;
+    --color-surface: #1e1f22;
+    --color-surface-2: #26282b;
+    --color-viewer: #222427;
+    --color-ink: #e8e8e5;
+    --color-ink-muted: #a6a8ad;
+    --color-line: #34363a;
+    --color-line-strong: #4d5055;
+    --color-accent: #8fb1f0;
+    --color-accent-ink: #17181a;
+    --color-focus: #8fb1f0;
+    --color-fail: #f2908a;
+    --color-warn: #e3b864;
+    --color-pass: #8fcf93;
+    --color-nodata: #a6a8ad;
+    --color-stale: #e3b864;
+    --color-changed: #f4a261;
+    --color-added: #8fcf93;
+    --color-removed: #f2908a;
+    --color-ghost: #6f7276;
+    --color-select: #8fb1f0;
+    --color-fail-tint: #3a2321;
+    --color-warn-tint: #33291a;
+    --color-changed-tint: #3a2a1c;
+    --shadow-float: 0 2px 10px rgb(0 0 0 / 0.5);
+  }
+}
+
+:root[data-theme="dark"] {
+  --color-ground: #17181a;
+  --color-surface: #1e1f22;
+  --color-surface-2: #26282b;
+  --color-viewer: #222427;
+  --color-ink: #e8e8e5;
+  --color-ink-muted: #a6a8ad;
+  --color-line: #34363a;
+  --color-line-strong: #4d5055;
+  --color-accent: #8fb1f0;
+  --color-accent-ink: #17181a;
+  --color-focus: #8fb1f0;
+  --color-fail: #f2908a;
+  --color-warn: #e3b864;
+  --color-pass: #8fcf93;
+  --color-nodata: #a6a8ad;
+  --color-stale: #e3b864;
+  --color-changed: #f4a261;
+  --color-added: #8fcf93;
+  --color-removed: #f2908a;
+  --color-ghost: #6f7276;
+  --color-select: #8fb1f0;
+  --color-fail-tint: #3a2321;
+  --color-warn-tint: #33291a;
+  --color-changed-tint: #3a2a1c;
+  --shadow-float: 0 2px 10px rgb(0 0 0 / 0.5);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-fast: 0ms;
+    --dur-base: 0ms;
+  }
+}
