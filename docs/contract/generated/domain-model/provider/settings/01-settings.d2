@@ -1,0 +1,25 @@
+...@../../classes
+direction: right
+
+"aggregate__provider_settings": {
+  class: aggregate
+  label: "settings"
+  "provider_settings": {
+    class: document
+    label: "settings  «document»"
+    shape: sql_table
+    "manifests": "ProviderManifestEntry[]"
+    "timeouts": "integer by key"
+    "hook_timeout_s": "integer"
+    "long_hook_timeout_s": "integer"
+  }
+  "provider_settings__PinnedManifest": {
+    class: owned
+    label: "PinnedManifest  «type»"
+    shape: sql_table
+    "path": "string" { constraint: "req" }
+    "sha256": "Sha256" { constraint: "req" }
+  }
+}
+
+"aggregate__provider_settings"."provider_settings"."manifests" -> "aggregate__provider_settings"."provider_settings__PinnedManifest": "manifests [0..*]" { class: composition }

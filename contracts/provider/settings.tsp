@@ -1,0 +1,85 @@
+// SPDX-FileCopyrightText: 2026 Sjors Robroek
+//
+// SPDX-License-Identifier: MPL-2.0
+
+import "@typespec/json-schema";
+import "./protocol.tsp";
+
+using TypeSpec.JsonSchema;
+
+@jsonSchema
+@baseUri("https://benchhand.github.io/benchhand/contracts/provider/settings/")
+namespace Provider.Settings;
+
+/** Provisional: the providers table of the user's and the project's benchhand.toml, which spec 009 composes into its settings contract. It lists the providers a file adds by manifest, the deadline overrides by hook method, and the two class defaults of a hook's deadline. Each deadline is in seconds, at least 1, and at most the ceiling of the limit registry's entry for its class, providers.hook_timeout_s or providers.long_hook_timeout_s. A project's benchhand.toml may lower a deadline and may raise none */
+@summary("benchhand provider settings, provisional")
+@id("https://benchhand.github.io/benchhand/contracts/provider/settings.schema.json")
+@extension("x-version", "0.1.0")
+@extension("x-status", "provisional")
+model ProviderSettings {
+  /** The providers this file adds, each by its manifest file: a path, or a PinnedManifest that also holds the sha256 of the reviewed manifest bytes. A relative path is relative to the file that holds it. Finding a provider here gives it no authority to run */
+  manifests?: ProviderManifestEntry[];
+
+  /** Deadline overrides in seconds, by hook method (solver/solve) or by provider and hook method (solver-casadi:solver/solve) */
+  @extension(
+    "propertyNames",
+    #{
+      pattern: "^([a-z][a-z0-9-]{1,63}:)?[a-z][a-z0-9-]*/[a-z][a-z0-9-]{0,63}$",
+    }
+  )
+  timeouts?: Record<ProviderSettingsTimeoutsValue>;
+
+  // STUB(bhn-ektj): the defaults below are constants until spec 009's limit registry holds them.
+  /** The deadline of a hook without an override or a manifest timeout, in seconds, except the long hooks */
+  @minValue(1)
+  hook_timeout_s?: integer = 300;
+
+  /** The deadline of solver/solve, collision/sweep and every cad-app hook without an override or a manifest timeout, in seconds */
+  @minValue(1)
+  long_hook_timeout_s?: integer = 3600;
+}
+
+/** A manifest file a settings file lists: its path alone, or pinned to the bytes the user reviewed */
+union ProviderManifestEntry {
+  ProviderManifestPath,
+  PinnedManifest,
+}
+
+/** A manifest the user reviewed, with the sha256 of its bytes. spec 009's provider trust writes it into the user's benchhand.toml, and only a pin in the user's file authorizes the provider to run */
+model PinnedManifest {
+  /** The manifest file, an absolute path or one relative to the file that holds it */
+  path: ProviderManifestPath;
+
+  /** The SHA-256 of the manifest bytes the user reviewed */
+  sha256: Provider.Protocol.Sha256;
+}
+
+@extension("x-inline", true)
+@minLength(1)
+scalar ProviderManifestPath extends string;
+
+@extension("x-inline", true)
+@minValue(1)
+scalar ProviderSettingsTimeoutsValue extends integer;
+
+@@example(ProviderSettings, #{});
+@@example(
+  ProviderSettings,
+  #{
+    manifests: #[
+      "providers/kernel-local/benchhand-provider.toml",
+      #{
+        path: "/home/dev/providers/solver-casadi/benchhand-provider.toml",
+        sha256: "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a",
+      }
+    ],
+  }
+);
+@@example(
+  ProviderSettings,
+  #{
+    timeouts: #{ `solver/solve`: 7200, `solver-casadi:solver/solve`: 1800 },
+    hook_timeout_s: 600,
+    long_hook_timeout_s: 7200,
+  }
+);

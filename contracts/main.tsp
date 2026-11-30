@@ -50,6 +50,7 @@ import "./jobs/job.tsp";
 import "./policy/contribution.tsp";
 import "./provider/manifest.tsp";
 import "./provider/protocol.tsp";
+import "./provider/settings.tsp";
 import "./record/assembly.tsp";
 import "./record/bom-row.tsp";
 import "./record/bundle-manifest.tsp";
