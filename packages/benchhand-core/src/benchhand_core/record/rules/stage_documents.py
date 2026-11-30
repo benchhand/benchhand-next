@@ -24,7 +24,6 @@ StageOutputs = Mapping[str, Stage]
 """Each record document, named relative to hw/ as `FlowStage.outputs` names it (a directory ends in /), to the
 stage that produces it."""
 
-PARTS = "parts/"
 # With no stage-output map, or a map that doesn't name parts/, part records are needed from the layout stage on,
 # the behaviour before FR-014.
 NO_MAP_PARTS_FROM = Stage.layout  # STUB(bhn-ebea)
@@ -36,13 +35,18 @@ def _reached(stage: Stage, producer: Stage) -> bool:
 
 
 def _producer(path: str, stage_outputs: StageOutputs) -> Stage | None:
+    """The stage that produces `path`. A map that doesn't name parts/ keeps the layout start for parts/."""
     name = path.removeprefix(f"{documents.HW}/")
-    return stage_outputs.get(name, stage_outputs.get(f"{name}/"))
+    named = stage_outputs.get(name, stage_outputs.get(f"{name}/"))
+    if named is None and path == documents.PARTS_DIR:
+        return NO_MAP_PARTS_FROM
+    return named
 
 
 def _reported(found: RecordError, stage: Stage, stage_outputs: StageOutputs) -> bool:
     """Whether `found` is a finding at `stage`: every error but a missing document whose producing stage the
-    record hasn't reached. A missing document the map doesn't name is reported, as with no map."""
+    record hasn't reached. A missing document the map doesn't name is reported, as with no map; parts/ keeps the
+    layout start."""
     if not isinstance(found, RecordMissingError):
         return True
     producer = _producer(found.path, stage_outputs)
@@ -54,7 +58,7 @@ def _no_parts(read: RecordRead, stage: Stage, stage_outputs: StageOutputs | None
     parts_unread = any(found.path.startswith(documents.PARTS_DIR) for found in read.errors)
     if read.parts or parts_unread:
         return []
-    producer = stage_outputs.get(PARTS) if stage_outputs is not None else None
+    producer = _producer(documents.PARTS_DIR, stage_outputs) if stage_outputs is not None else None
     if not _reached(stage, producer or NO_MAP_PARTS_FROM):
         return []
     message = f"no part records found; the {stage.value} stage needs {documents.PARTS_DIR}/<PN>/part.yaml"

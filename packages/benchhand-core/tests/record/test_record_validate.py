@@ -126,10 +126,16 @@ def test_the_part_records_rule_takes_its_stage_from_the_parts_output(
 
 
 def test_a_stage_output_map_without_parts_needs_part_records_from_the_layout_stage(template: Path) -> None:
-    # STUB(bhn-ebea): a map that doesn't name parts/ keeps main's layout start (FR-015).
+    # STUB(bhn-ebea): a map that doesn't name parts/ keeps main's layout start (FR-015), for an empty parts/
+    # directory and for an absent one.
     without_parts = {name: stage for name, stage in DATA_MODEL_STAGE_OUTPUTS.items() if name != "parts/"}
     assert validate(at_stage(template, Stage.specify), stage_outputs=without_parts) == []
     assert found(validate(at_stage(template, Stage.layout), stage_outputs=without_parts)) == {NO_PARTS}
+    shutil.rmtree(template / "hw/parts")
+    assert validate(at_stage(template, Stage.specify), stage_outputs=without_parts) == []
+    assert found(validate(at_stage(template, Stage.layout), stage_outputs=without_parts)) == {
+        ("record.missing", "hw/parts", None)
+    }
 
 
 def test_the_producing_stage_comes_from_the_stage_output_map_not_from_validate(template: Path) -> None:
