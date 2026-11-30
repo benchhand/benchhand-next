@@ -55,6 +55,8 @@ async function rail() {
     h("ul.places", {},
       h("li", {}, h("a.place", { href: "#/history", "aria-current": name === "history" ? "page" : null }, "History")),
       h("li", {}, h("a.place", { href: "#/files", "aria-current": name === "files" ? "page" : null }, "Files"))));
+  // On the narrow strip, keep the current entry in view.
+  document.querySelector("#rail [aria-current]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
 const viewTitle = (flow, name, id) => (ROUTES[name] && name !== "stage"

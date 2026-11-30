@@ -3,6 +3,8 @@
 # SPDX-License-Identifier: MPL-2.0
 """Capture the handover screenshots from a running prototype (tools/serve.py).
 
+Each shot also fails the run when the page text shows raw JSON (`{"`) or `[object Object]`.
+
 uv run --with playwright==1.65.2 python ui/prototype/tools/shots.py [base-url]
 """
 
@@ -30,46 +32,74 @@ STAGES = [
     "release",
 ]
 WIDE = [
-    ("flow", "#/flow"),
-    ("gate-detail", "#/gate/detail"),
-    ("gate-intent", "#/gate/intent"),
-    ("gate-design-freeze", "#/gate/design_freeze"),
-    ("gate-app-card", "#/gate/detail?embed=1"),
-    ("viewer", "#/viewer?v=v36"),
-    ("viewer-overlay", "#/viewer?v=v33&cmp=v29"),
-    ("diff", "#/diff?from=v29&to=v33"),
-    ("versions", "#/versions"),
-    ("record-requirements", "#/record/requirements"),
-    ("record-decisions", "#/record/decisions"),
-    ("concept", "#/concept"),
-    ("gallery", "#/gallery"),
-    ("events", "#/events"),
+    ("history", "#/history?from=v29&to=v36"),
+    ("history-object", "#/history?from=v26&to=v36&obj=GHA-0005"),
+    ("files", "#/files"),
+    ("release-package", "#/files/release"),
 ]
 NARROW = [
-    ("flow", "#/flow"),
-    ("gate-detail", "#/gate/detail"),
-    ("viewer", "#/viewer?v=v36"),
-    ("diff", "#/diff?from=v29&to=v33"),
+    ("stage-detail", "#/stage/detail"),
+    ("stage-concept", "#/stage/concept"),
+    ("history", "#/history?from=v29&to=v36"),
+    ("files", "#/files"),
 ]
+DRAWERS = [
+    ("drawer-if-027", "#/stage/detail", "IF-027"),
+    ("drawer-part", "#/stage/parts", "GHA-0005"),
+    ("drawer-bom", "#/files", "file:v36/bom.csv"),
+]
+RAW = ('{"', "[object Object]")
+
+
+def check_text(page: Page, name: str) -> None:
+    """Stop the run when the page shows raw JSON or an unrendered object."""
+    text = page.inner_text("body")
+    bad = [r for r in RAW if r in text]
+    if bad:
+        raise SystemExit(f"{name}: the page text contains {bad}")
 
 
 def shot(page: Page, base: str, name: str, route: str, width: int) -> None:
     page.goto(f"{base}/?shot={name}{route}")
     page.wait_for_timeout(1800)
+    check_text(page, name)
     page.screenshot(path=str(OUT / f"{name}-{width}.png"))
+
+
+def drawer(page: Page, base: str, name: str, route: str, ref: str) -> None:
+    page.goto(f"{base}/{route}")
+    page.reload()
+    page.wait_for_timeout(1500)
+    page.evaluate("(id) => window.dispatchEvent(new CustomEvent('bh:open', {detail: {id}}))", ref)
+    page.wait_for_timeout(1000)
+    check_text(page, name)
+    page.screenshot(path=str(OUT / f"{name}-1440.png"))
+
+
+def side_by_side(page: Page, base: str) -> None:
+    page.goto(f"{base}/#/history?from=v33&to=v36")
+    page.reload()
+    page.wait_for_timeout(1800)
+    page.get_by_role("button", name="Side by side").click()
+    page.wait_for_timeout(1800)
+    page.screenshot(path=str(OUT / "history-side-1440.png"))
 
 
 def main(base: str) -> None:
     OUT.mkdir(exist_ok=True)
+    for old in OUT.glob("*.png"):
+        old.unlink()
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
-        for width, routes in ((1440, WIDE), (768, NARROW), (375, NARROW)):
+        for width in (1440, 1024, 768, 375):
             page = browser.new_page(viewport={"width": width, "height": 900 if width > 400 else 812})
+            routes = [*WIDE, *((f"stage-{s}", f"#/stage/{s}") for s in STAGES)] if width == 1440 else NARROW
             for name, route in routes:
                 shot(page, base, name, route, width)
             if width == 1440:
-                for stage in STAGES:
-                    shot(page, base, f"stage-{stage}", f"#/stage/{stage}", width)
+                for name, route, ref in DRAWERS:
+                    drawer(page, base, name, route, ref)
+                side_by_side(page, base)
                 page.goto(f"{base}/stories.html")
                 page.wait_for_timeout(1500)
                 page.screenshot(path=str(OUT / "components-1440.png"), full_page=True)
