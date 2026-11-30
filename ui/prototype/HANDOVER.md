@@ -13,6 +13,77 @@ It runs on the copied record of the test project `gem-harness-anchor`.
 
 Bead: `bhn-mol-ufvj` (design-surface molecule). The visual-approval gate (`bhn-mol-688i`) is open for you.
 
+## Council round (2026-11-30)
+
+This round follows the phase-model council (`.git/agent-scratch/phases-council/MEMO.md`) and the owner's decisions
+on it. Bead `bhn-mol-ciqp`.
+
+### Owner decisions
+
+1. **Five phases, derived from the stage**: Brief, Choose a design, Develop and verify, Issue a revision, and Make and
+   test (optional, off). The rail shows the five phases and what each committed. The 13 stage rows are gone from it.
+   Stages appear in History ("Stages", under the comparison) and in search.
+2. **Accepted, not verified.** A result the check could not prove, accepted by a scoped owner decision, shows as
+   "Accepted, not verified · DR-###". The brief's example was "the pivot range 40 to 55°, accepted in DR-036". DR-036
+   accepted something else: the unproved between-sample intervals of the v10 full sweep, at the Parts gate. The sweep
+   found no collision at its 44 sampled poses. It proved 73,602 of 128,438 leaf intervals and left 54,836 unproved,
+   on 43 pairs. The page shows that. The range 40 to 55° appears in no decision or requirement in the test project.
+3. **Stale approvals** are their own state. The example is Layout, approved on v4 (DR-024): "Approved on v4 · 3
+   results changed since". The three come from the record:
+   - assembly-access: no result on v4, failed on v36;
+   - process: not verified on v4, no result on v36;
+   - stop-reaction: passed on v4, no result on v36.
+   The rule that makes this "stale" is proposed, because the record keeps no hash of an approval's basis.
+
+### Changes
+
+| Item | What changed | Where |
+|---|---|---|
+| Phase views | Brief (obligations), Choose a design (risks), Issue a revision (packets) and Make and test (trials) are built from the mockups in `~/unison/benchhand-flow-mockups/phase-*.html`, with the record's data in place of the mockups' scenario data | `js/pages/phase.js` |
+| Concept choice | "D chosen · DR-004 · scored 80.0; A scored 82.0". The reason, from DR-004: the shaft-root swivel works whether a mount's shaft turns with Dec or stays fixed. The lead recommended it and the owner chose it at the variant gate. The mockups said "A chosen over D", which is wrong | Choose a design |
+| Blocker panel | "What blocks the design freeze on v36", in Develop and in Issue. Each item names what fails or is missing, with its status and the operation it concerns. It states facts and holds no prompt | Develop, Issue |
+| v36 counts | **Corrected.** The earlier "6 tool paths not verified" was wrong. `hw/checks/v36/assembly-access/result.json` has 2 tie insertions that collide with bundle-s (s-tie-1 and s-tie-2, fail), 1 missing tool envelope (s-bush-press: the bench vise and the pusher slug have names only), and 5 paths not proven clear (s-thumb-1 to s-thumb-4 with 1 segment each, s-bolt with 440). CAD passes | `gates.js` `failureGroups` |
+| Your decisions on this version | The owner's decisions since the last approval (Parts on v10, DR-037): DR-038 to DR-063, 26 in all. One line each; the reference opens the decision. DR-049 shows as Withdrawn | Develop |
+| Status shapes | Failed ×, Not verified ?, Accepted, not verified ◐, Verified ✓, Stale △, and Missing with a short dash. Each status has its own shape and a word (WCAG 1.4.1) | `ui.js` `status` |
+| Viewer text alternative | With nothing selected, parts with findings are coloured on the model: failed in the failure colour, not verified in the warning colour. "Findings on the model" under the viewer lists the same parts as text, each with its findings linked. The selected part's row is marked `aria-current`. The part detail now also finds findings whose operation names its part by occurrence (`@bush-s`); before, it missed them | `dock.js`, `drawer.js` |
+| Plain copy | "freeze" and "issue" have glossary tooltips on first use: the blocker heading and the release package | `glossary.json` |
+| Mock toggle | `/?make=on` turns on Make and test | `api.js` |
+| Screenshots | Every phase view at 1440, 1024, 768 and 375; Develop and Issue in dark at 1440 and 375. `shots.py` also checks every phase route for width at 375 and 320 | `tools/shots.py` |
+
+### Proposed fields
+
+`GET /api/phases` (proposed) is `mock/phases.json`, hand-written from the record. Each entry names its source.
+
+| Field | Holds | Taken from |
+|---|---|---|
+| `stale[]` | gate, `approved_on`, decision, `compared_with`, `changed[]` (check, was, now) | `versions.json`, v4 against v36 |
+| `accepted[]` | decision, version, gate, item, evidence, scope | DR-036 |
+| `risks[]` | severity, title, linked requirement, check, decisions, what is open | DR-044, DR-036, DR-061 and the v36 check; severity is a proposed field |
+| `trials[]` | title, aim, specimen part numbers | `phase-make.html`, with the record's parts and DR-044's −20 to +90° hinge range |
+| Trial register (not in the mock) | trial kind, issued revision, specimen (part, print run, material), observation, measurement, evidence reference, finding, next revision | `phase-make.html` |
+| Freeze-readiness packet | entries by criterion, state, version and source | computed in `phase.js` from `flow.json`, `versions.json`, `requirements.json` and `verification.json` |
+| Release manifest | expected deliverables, linked to the frozen version and the issue decision | previewed from `files/v36.json` |
+
+`phase-brief.html` proposed a method and criterion for its scenario's REQ-007 and REQ-011. They are not needed:
+`verification.json` has both for all nine requirements. In the record REQ-007 is the controlled breakaway, and there
+is no REQ-011.
+
+`versions.json` findings now carry `uncertainty`, a field `result.json` already has. `build_api.py` emits it.
+`api/versions.json` was patched from the same result files, not rebuilt, so no other generated file changed.
+
+### Left open
+
+- "Scored 80.0" is the concept study's D, a bought clamp collar in a printed pocket. The chosen D is the shaft-root
+  swivel. The page says so under the line, but the score still sits next to the wrong design.
+- Risk severities are proposed. The record has no risk register.
+- The stale rule compares check results only. Changes to geometry or to requirements are not counted.
+- Only DR-036 shows as accepted, not verified. DR-023 accepted the same kind of result on v4 and is not shown.
+- "Your decisions on this version" lists decisions since the last approval. The record does not tie a decision to
+  a version.
+- The viewer colours findings only with nothing selected and no compare.
+- The memo's next step, a design critique and an accessibility audit, did not run this round. No one tested with a
+  screen reader. The warning colour measures 4.88:1 on the panel surface in light and 9.27:1 in dark.
+
 ## Information architecture (design panel round, 2026-11-30)
 
 The page is a read-only companion to the agent conversation. It gives structured access to the design record and
@@ -23,25 +94,25 @@ appears only when that record has the step for the same gate and version. Source
 
 ### Shell
 
-A fixed frame. Only the stage rail and the reading pane scroll. The viewer never moves and nothing covers it.
+A fixed frame. Only the phase rail and the reading pane scroll. The viewer never moves and nothing covers it.
 
 | Region | Job | Content |
 |---|---|---|
 | Top bar | Set the context | wordmark, project id, version picker, the views (Parts list, Files, History), search (Ctrl-K or Cmd-K), live status, the dark theme switch |
-| Stage rail | Find the work | the phases from `GET /api/flow` `phases` as headings; under each heading, what the phase committed (approved gate steps with version and DR id), then its stages, each with one status line |
-| Status strip | Where the design stands | on every phase and stage page: current stage, last approval with its DR, the next milestone and what blocks it ("Design freeze blocked: assembly-access fails on v36"), and the agent's current build or check from the live stream |
+| Phase rail | Find the work | the five phases from `GET /api/flow` `phases`, each linked to its main view, with what it committed (approved gate steps with version and DR id, or the stale state). No stage rows: stages are in History and search |
+| Status strip | Where the design stands | on every phase and stage page: current phase, last approval with its DR, the next milestone and what blocks it ("Design freeze blocked: assembly-access fails on v36"), and the agent's current build or check from the live stream |
 | Reading pane | Evidence | a phase's main view, a stage page, the parts list, Files or History. The detail view for any object takes the pane's place, with ◀ Back |
 | Viewer | Watch the model | the selected version's 3D model; a part picker; icon buttons for fit, isolate, save image, expand/shrink; camera moves behind "Move camera" |
 
-`js/state.js` `RAIL_GROUPING` is `"phases"` by default. Set it to `"stages"` for the flat list of 13. The rail reads
-everything from `flow.json`, so another flow concept needs only new data.
+The rail reads everything from `flow.json` and `GET /api/phases` (proposed), so another flow concept needs only new
+data. The flat 13-stage option (`RAIL_GROUPING`) is gone with the stage rows.
 
 Breakpoints:
 
 | Width | Grid |
 |---|---|
 | 1280 and up | rail 11.5rem · reading pane · viewer 34rem (1440: 184 + 712 + 544 px) |
-| 1024 to 1279 | reading pane · viewer 25rem. The rail opens over the reading pane from the **Stages** button |
+| 1024 to 1279 | reading pane · viewer 25rem. The rail opens over the reading pane from the **Phases** button |
 | under 1024 | stacked: top bar with the views on a second row; a viewer strip `clamp(10rem, 24dvh, 18rem)`; the reading pane below |
 
 **Expand viewer** gives the viewer two thirds of the width (wide) or 55dvh (stacked). The reading pane keeps the rest.
@@ -53,11 +124,11 @@ revision, plus an optional Make and test. Each phase has a `view`. The empty rou
 
 | Phase | `view` | State |
 |---|---|---|
-| Brief | `obligations` | routed; placeholder "Brief view · design in progress" |
-| Choose a design | `risks` | routed; placeholder |
-| Develop and verify | `iterations+coverage` | built: the last ten versions as chips (checks, gate decision, 3D), the diff since the last gate decision (or "no recorded diff"), and the coverage ledger |
-| Issue a revision | `packets` | routed; placeholder |
-| Make and test | `trials` | `optional: true`, `enabled: false`. The rail shows one muted line, "Make and test · off for this project". Pending |
+| Brief | `obligations` | built: each requirement with its status and its proof, folded; the Approach approval; open assumptions |
+| Choose a design | `risks` | built: D chosen per DR-004 with the reason; Layout stale since v4; the open risks (proposed); the study scores |
+| Develop and verify | `iterations+coverage` | built: the blocker panel, your decisions since the Parts approval, the last ten versions as chips (checks, gate decision, 3D), the diff since the last gate decision (or "no recorded diff"), the coverage ledger, and results accepted by your decision (DR-036) |
+| Issue a revision | `packets` | built: the blocker panel, the freeze-readiness packet and the release package (proposed shape) |
+| Make and test | `trials` | `optional: true`, `enabled: false`. The rail shows one muted line, "Make and test · off for this project". `?make=on` turns it on: the trial register and planned trials (proposed) |
 
 The **coverage ledger** lists each check and requirement on the selected version as Failed, Not verified (no evidence
 yet) or Verified, then the flagged assumptions (open ASM records) with how each gets checked. "Freeze blocked: …"
@@ -74,7 +145,7 @@ the selected version, and the design records (Decisions, Requirements, Checks).
 - a headline: Approved · v4, Blocked: full check fails, Not reached, Reopened, or "Requirements met; no approval recorded";
 - the steps: Quick checks, Full check, Approval. A single-approval gate has one step;
 - the last approval and the last quick-check decision. Detail's is v27 · DR-055, never shown as a v36 pass;
-- **Why the full check failed**: "2 insertion paths blocked, 6 tool paths not verified", each operation opening its finding;
+- **Why the full check failed**: "2 insertion paths blocked, 1 tool envelope missing, 5 paths not proven clear", each operation opening its finding;
 - **What it needs**: each requirement, its status and who can unblock it (Agent, Owner, or Agent or a decision).
   Freeze carries the conditional requirement "Physical trial", due only when a requirement or the release purpose calls for one.
 
@@ -82,7 +153,7 @@ Only the mock record's evidence is evaluated: the version's checks and the gate'
 reads "Waiting". Stages with no gate state when they complete ("No gate. …").
 
 **Status** (`ui.js` `status`): icon, words and colour come from one result. ✓ met, × failing, ⊘ blocked, ? waiting
-or not verified, a dash for not reached, ↩ reopened, ◇ conditional. "Passed" never sits next to a failed result.
+or not verified, a dash for not reached, ↩ reopened, ◇ conditional, ◐ accepted, not verified, △ stale. "Passed" never sits next to a failed result.
 
 ### Tables
 
@@ -152,7 +223,7 @@ diffs: …", then compares each version's recorded part list. It never makes up 
 | "Cites" | Removed |
 | Fields labelled E and l | Glossary terms by field context |
 | A more efficient BOM | Parts list grouped by made, bought and customer-furnished, counted as lines and pieces |
-| We cannot approve the detail gate | The gate says why: 2 insertion paths blocked, 6 tool paths not verified; the last quick-check decision is v27 · DR-055 |
+| We cannot approve the detail gate | The gate says why: 2 insertion paths blocked, 1 tool envelope missing, 5 paths not proven clear (corrected in the council round); the last quick-check decision is v27 · DR-055 |
 | A clear overview per gate and a clear step overview | Steps, requirements with status and who can unblock them, and a rail with phases, commitments and one status line per stage |
 
 Mock fixes: Detail's last quick-check decision is v27 / DR-055; concept totals come from the scoring's `total` row
@@ -172,7 +243,7 @@ Mock fixes: Detail's last quick-check decision is v27 / DR-055; concept totals c
 - **The phase model** (owner): the four phases are a UI grouping over the engine's 13 stages and their gates. The
   engine still enforces every gate; the phase model awaits a replay of the same record that shows the blocked v36
   can neither freeze nor issue under it.
-- Brief, Choose a design and Issue views: being designed; the next round ports them.
+- Brief, Choose a design and Issue views: ported in the council round.
 - Make and test: the `trials` view and how a project turns the phase on.
 - `milestones` in `flow.json` (proposed) names the four commitments by gate id. Confirm the list.
 - The physical trial before freeze is conditional data on the design_freeze gate. Which requirement field or release
@@ -191,12 +262,14 @@ python3 ui/prototype/tools/serve.py        # http://127.0.0.1:8765/
 The server only serves files. It needs no install, and the JSON under `ui/prototype/api/` is committed.
 
 1. **Home** opens on the current phase, Develop and verify. The status strip says "Design freeze blocked:
-   assembly-access fails on v36". Below: the version chips v27 to v36, then the coverage ledger (1 failed,
-   9 not verified, 1 verified) and the flagged assumptions.
-2. **Rail.** Phases with what each committed (Approach approved · DR-001, Layout approved · v4 · DR-024, …), then
-   their stages. Click **Detail**: the gate is Blocked, the full check failed on v36 (2 insertion paths blocked,
-   6 tool paths not verified), the last quick-check decision is v27 · DR-055, and each requirement says who can
-   unblock it. Brief, Choose a design and Issue open a placeholder line; Make and test is off.
+   assembly-access fails on v36". Below: the blocker panel, your 26 decisions since the Parts approval, the version
+   chips v27 to v36, the coverage ledger (1 failed, 9 not verified, 1 verified), the flagged assumptions, and the
+   DR-036 result accepted, not verified.
+2. **Rail.** The five phases with what each committed: Approach approved · DR-001; Concept approved · DR-004;
+   Layout · DR-024, approved on v4 with 3 results changed since; Parts approved · v10 · DR-037. Open Brief, Choose a
+   design and Issue a revision. Make and test is off; open `/?make=on` to see its view. Stages are under History
+   ("Stages") and in search; a stage page still shows its gate, for example Detail: Blocked, with the last
+   quick-check decision v27 · DR-055.
 3. **Any underlined ID** (`GHA-0005`, `IF-027`, `DR-042`, `REQ-001`, `s-tie-1`, a check, a file) opens its detail
    in place of the reading pane; ◀ Back returns to the same scroll position. The viewer stays.
 4. **Search**: press Ctrl-K (Cmd-K on a Mac), type `IF-027` or `bush`, press Enter.
