@@ -137,7 +137,7 @@ export interface JobHandle {
    */
   idempotencyKey?: string | null;
   /**
-   * The sha256 of the starting call's arguments without the idempotency key, in RFC 8785 JSON. Required from 3.0.0.
+   * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
    */
   inputsDigest?: string;
   /**
