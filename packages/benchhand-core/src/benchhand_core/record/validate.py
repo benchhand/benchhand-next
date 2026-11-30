@@ -12,30 +12,22 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from benchhand_contracts.models.record.common_schema import Stage
-
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordMissingError
-from benchhand_core.record.finding import Finding, error
+from benchhand_core.record.finding import Finding
 from benchhand_core.record.model import as_json
-from benchhand_core.record.rules import assembly_steps, bom, decisions, drawing, interfaces, verification
+from benchhand_core.record.rules import (
+    assembly_steps,
+    bom,
+    decisions,
+    drawing,
+    interfaces,
+    stage_documents,
+    verification,
+)
 from benchhand_core.record.rules.assembly import Inventory, inventory, joints
+from benchhand_core.record.rules.stage_documents import StageOutputs
 from benchhand_core.record.store import RecordRead, read_record
-
-PARTS_FROM_STAGE = Stage.layout
-STAGES = list(Stage)
-
-
-def _no_parts(read: RecordRead) -> list[Finding]:
-    """From the layout stage on, or at a stage the record does not name, the record has parts."""
-    parts_unread = any(error.path.startswith(documents.PARTS_DIR) for error in read.errors)
-    if read.parts or read.product is None or parts_unread:
-        return []
-    stage = read.product.flow.stage
-    if STAGES.index(stage) < STAGES.index(PARTS_FROM_STAGE):
-        return []
-    message = f"no part records found; the {stage.value} stage needs {documents.PARTS_DIR}/<PN>/part.yaml"
-    return [error("record.no_parts", documents.PARTS_DIR, message)]
 
 
 def _placement(read: RecordRead) -> tuple[Inventory | None, list[Finding]]:
@@ -46,13 +38,17 @@ def _placement(read: RecordRead) -> tuple[Inventory | None, list[Finding]]:
     return placed, findings + joints(read.assembly, placed) + steps
 
 
-def validate(root: Path) -> list[Finding]:
-    """Every finding on the record of the project at `root`; an error blocks, a warning or info never does."""
+def validate(root: Path, *, stage_outputs: StageOutputs | None = None) -> list[Finding]:
+    """Every finding on the record of the project at `root`; an error blocks, a warning or info never does.
+
+    `stage_outputs` maps each record document to the stage that produces it, from the loaded flow (FR-014): a
+    missing document is a finding only from that stage on, and with no readable product.yaml the check is named as
+    skipped. With no map, every missing document is a finding at every stage, and part records are needed from the
+    layout stage on."""
     if not (root / documents.HW).is_dir():
         return RecordMissingError(documents.HW, "the project has no hw/ directory").findings()
     read = read_record(root)
-    findings = [finding for error in read.errors for finding in error.findings()]
-    findings.extend(_no_parts(read))
+    findings = stage_documents.check(read, stage_outputs)
     findings.extend(decisions.check(read))
     placed, placement_findings = _placement(read)
     findings.extend(placement_findings)
