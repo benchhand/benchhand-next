@@ -10,7 +10,10 @@
             "ground": {
               "guides": {
                 "lead": "guides/ground.md"
-              }
+              },
+              "outputs": [
+                "product.yaml"
+              ]
             },
             "intent": {
               "guides": {
@@ -20,7 +23,12 @@
             "specify": {
               "guides": {
                 "lead": "guides/specify.md"
-              }
+              },
+              "outputs": [
+                "requirements.yaml",
+                "interfaces.yaml",
+                "verification.csv"
+              ]
             },
             "concept": {
               "guides": {
@@ -30,7 +38,12 @@
             "layout": {
               "guides": {
                 "lead": "guides/layout.md"
-              }
+              },
+              "outputs": [
+                "assembly.yaml",
+                "bom.csv",
+                "parts/"
+              ]
             },
             "parts": {
               "guides": {
@@ -102,6 +115,11 @@
           ],
           "void_scope": "stage.index > voided.stage.index && stage.built_on == voided.version",
           "reapproval_scope": "change.items.exists(c, c.kind == item.kind && c.id == item.id)",
+          "stage_checks": {
+            "seal": "stage.index >= 4",
+            "freeze": "stage.id == \"design_freeze\"",
+            "release": "stage.id == \"release\" && gates.exists(g, g.id == \"release\" && g.approved)"
+          },
           "rules": {
             "checks_by_iteration": {
               "file": "checks-by-iteration.celpolicy",
@@ -132,7 +150,10 @@
               "ground": {
                 "guides": {
                   "lead": "guides/ground.md"
-                }
+                },
+                "outputs": [
+                  "product.yaml"
+                ]
               },
               "intent": {
                 "guides": {
@@ -142,7 +163,12 @@
               "specify": {
                 "guides": {
                   "lead": "guides/specify.md"
-                }
+                },
+                "outputs": [
+                  "requirements.yaml",
+                  "interfaces.yaml",
+                  "verification.csv"
+                ]
               },
               "concept": {
                 "guides": {
@@ -152,7 +178,12 @@
               "layout": {
                 "guides": {
                   "lead": "guides/layout.md"
-                }
+                },
+                "outputs": [
+                  "assembly.yaml",
+                  "bom.csv",
+                  "parts/"
+                ]
               },
               "parts": {
                 "guides": {
@@ -224,6 +255,11 @@
             ],
             "void_scope": "stage.index > voided.stage.index && stage.built_on == voided.version",
             "reapproval_scope": "change.items.exists(c, c.kind == item.kind && c.id == item.id)",
+            "stage_checks": {
+              "seal": "stage.index >= 4",
+              "freeze": "stage.id == \"design_freeze\"",
+              "release": "stage.id == \"release\" && gates.exists(g, g.id == \"release\" && g.approved)"
+            },
             "rules": {
               "checks_by_iteration": {
                 "file": "checks-by-iteration.celpolicy",
@@ -254,7 +290,10 @@
               "ground": {
                 "guides": {
                   "lead": "guides/ground.md"
-                }
+                },
+                "outputs": [
+                  "product.yaml"
+                ]
               },
               "intent": {
                 "guides": {
@@ -264,7 +303,12 @@
               "specify": {
                 "guides": {
                   "lead": "guides/specify.md"
-                }
+                },
+                "outputs": [
+                  "requirements.yaml",
+                  "interfaces.yaml",
+                  "verification.csv"
+                ]
               },
               "concept": {
                 "guides": {
@@ -274,7 +318,12 @@
               "layout": {
                 "guides": {
                   "lead": "guides/layout.md"
-                }
+                },
+                "outputs": [
+                  "assembly.yaml",
+                  "bom.csv",
+                  "parts/"
+                ]
               },
               "parts": {
                 "guides": {
@@ -346,6 +395,11 @@
             ],
             "void_scope": "stage.index > voided.stage.index && stage.built_on == voided.version",
             "reapproval_scope": "change.items.exists(c, c.kind == item.kind && c.id == item.id)",
+            "stage_checks": {
+              "seal": "stage.index >= 4",
+              "freeze": "stage.id == \"design_freeze\"",
+              "release": "stage.id == \"release\" && gates.exists(g, g.id == \"release\" && g.approved)"
+            },
             "rules": {
               "checks_by_iteration": {
                 "file": "checks-by-iteration.celpolicy",
@@ -377,7 +431,10 @@
               "ground": {
                 "guides": {
                   "lead": "guides/ground.md"
-                }
+                },
+                "outputs": [
+                  "product.yaml"
+                ]
               },
               "intent": {
                 "guides": {
@@ -387,7 +444,12 @@
               "specify": {
                 "guides": {
                   "lead": "guides/specify.md"
-                }
+                },
+                "outputs": [
+                  "requirements.yaml",
+                  "interfaces.yaml",
+                  "verification.csv"
+                ]
               },
               "concept": {
                 "guides": {
@@ -397,7 +459,12 @@
               "layout": {
                 "guides": {
                   "lead": "guides/layout.md"
-                }
+                },
+                "outputs": [
+                  "assembly.yaml",
+                  "bom.csv",
+                  "parts/"
+                ]
               },
               "parts": {
                 "guides": {
@@ -469,6 +536,11 @@
             ],
             "void_scope": "stage.index > voided.stage.index && stage.built_on == voided.version",
             "reapproval_scope": "change.items.exists(c, c.kind == item.kind && c.id == item.id)",
+            "stage_checks": {
+              "seal": "stage.index >= 4",
+              "freeze": "stage.id == \"design_freeze\"",
+              "release": "stage.id == \"release\" && gates.exists(g, g.id == \"release\" && g.approved)"
+            },
             "rules": {
               "checks_by_iteration": {
                 "file": "checks-by-iteration.celpolicy",

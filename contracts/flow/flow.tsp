@@ -16,10 +16,10 @@ using Flow.Rules;
 @baseUri("https://benchhand.github.io/benchhand/contracts/flow/flow/")
 namespace Flow.Flow;
 
-/** Provisional: the flow definition, flow.yaml (ADR-0014). The stage and gate graph is data, and every condition in it is a CEL expression: the edge guards, the gate requirements and the VOID cascade scope. The rule lists are files of their own (flow/rules.schema.json), and rules names them by kind. A gate of kind single-human advances its edge when the user approves it; a gate of kind provisional+full+human advances its edge at the provisional gate, and its human gate opens after the full check. The schema checks the shape of one file: every stage of the record's stage enum, once, with at least one gate and one edge. The flow loader checks what refers across the file when it loads it: it refuses a duplicate YAML key, two gates with the same id, an edge that names a gate the file doesn't declare, a standalone CEL expression that doesn't compile or type-check, and a fidelity rule list with an output that is the literal "none", the no-match value only a contributed list gives. No schema can refuse it, as a rule-list file doesn't say its kind; the evaluator records a computed "none" from the flow's list as UNKNOWN */
+/** Provisional: the flow definition, flow.yaml (ADR-0014). The stage and gate graph is data, and every condition in it is a CEL expression: the edge guards, the gate requirements, the VOID cascade scope and the stage checks. The rule lists are files of their own (flow/rules.schema.json), and rules names them by kind. A gate of kind single-human advances its edge when the user approves it; a gate of kind provisional+full+human advances its edge at the provisional gate, and its human gate opens after the full check. The schema checks the shape of one file: every stage of the record's stage enum, once, with at least one gate and one edge. The flow loader checks what refers across the file when it loads it: it refuses a duplicate YAML key, two gates with the same id, an edge that names a gate the file doesn't declare, a standalone CEL expression that doesn't compile or type-check, and a fidelity rule list with an output that is the literal "none", the no-match value only a contributed list gives. No schema can refuse it, as a rule-list file doesn't say its kind; the evaluator records a computed "none" from the flow's list as UNKNOWN */
 @summary("benchhand flow definition (flow.yaml), provisional")
 @id("https://benchhand.github.io/benchhand/contracts/flow/flow.schema.json")
-@extension("x-version", "0.1.0")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 model Flow {
   flow_version: 1;
@@ -40,6 +40,16 @@ model Flow {
   /** Provisional (ADR-0019, owned by Phase 2): selects the approved items a change affects, next to void_scope. An affected item whose fingerprint differs from its approval is changed_since_approval */
   @extension("x-status", "provisional")
   reapproval_scope?: CelExpression;
+
+  /** The stages at which a tool of each stage-gate class may run. A flow without stage_checks refuses every seal, freeze and release */
+  stage_checks?: FlowStageChecks;
+}
+
+/** One condition for each stage-gate class the stage check runs (tool/descriptor.schema.json#/$defs/StageGateClass; class none is never checked). Each is evaluated against Flow.Activation.StageCheckActivation, the current stage and the gate state, and holds where a tool of the class may run. A condition that can't be evaluated refuses */
+model FlowStageChecks {
+  seal: CelExpression;
+  freeze: CelExpression;
+  release: CelExpression;
 }
 
 /** Every stage of the record's stage enum (record/common.schema.json#/$defs/stage), by its id, each once. The order of the stages is the enum's, and the graph is the edges; the order of the keys means nothing */
@@ -61,7 +71,17 @@ model FlowStages {
 
 model FlowStage {
   guides: FlowGuides;
+
+  /** The record documents the stage produces. Record validation reports a missing one only from this stage on */
+  @minItems(1)
+  @uniqueItems
+  outputs?: FlowRecordDocument[];
 }
+
+/** A record document, relative to hw/ and so never starting with hw/: a file such as requirements.yaml, or a directory that ends in /, such as parts/ */
+@pattern("^[a-z0-9][a-z0-9_-]*(/[a-z0-9][a-z0-9_-]*)*(\\.[a-z0-9]+|/)$")
+@extension("not", #{ pattern: "^hw/" })
+scalar FlowRecordDocument extends string;
 
 /** The guide fragment for each role at this stage, by role: lead is the lead agent, any other key an agent profile such as cad-part-designer. flow.guide returns a role's own fragment, else the lead's */
 @extension("propertyNames", #{ pattern: "^[a-z][a-z0-9-]*$" })
@@ -220,11 +240,20 @@ model ApprovedItemState {
   #{
     flow_version: 1,
     stages: #{
-      ground: #{ guides: #{ lead: "guides/ground.md" } },
+      ground: #{
+        guides: #{ lead: "guides/ground.md" },
+        outputs: #["product.yaml"],
+      },
       intent: #{ guides: #{ lead: "guides/intent.md" } },
-      specify: #{ guides: #{ lead: "guides/specify.md" } },
+      specify: #{
+        guides: #{ lead: "guides/specify.md" },
+        outputs: #["requirements.yaml", "interfaces.yaml", "verification.csv"],
+      },
       concept: #{ guides: #{ lead: "guides/concept.md" } },
-      layout: #{ guides: #{ lead: "guides/layout.md" } },
+      layout: #{
+        guides: #{ lead: "guides/layout.md" },
+        outputs: #["assembly.yaml", "bom.csv", "parts/"],
+      },
       parts: #{
         guides: #{
           lead: "guides/parts.md",
@@ -263,6 +292,11 @@ model ApprovedItemState {
     ],
     void_scope: "stage.index > voided.stage.index && stage.built_on == voided.version",
     reapproval_scope: "change.items.exists(c, c.kind == item.kind && c.id == item.id)",
+    stage_checks: #{
+      seal: "stage.index >= 4",
+      freeze: "stage.id == \"design_freeze\"",
+      release: "stage.id == \"release\" && gates.exists(g, g.id == \"release\" && g.approved)",
+    },
     rules: #{
       checks_by_iteration: #{
         file: "checks-by-iteration.celpolicy",

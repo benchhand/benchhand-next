@@ -15,6 +15,7 @@ direction: right
     "rules": "FlowRuleLists" { constraint: "req" }
     "void_scope": "CelExpression" { constraint: "req" }
     "reapproval_scope": "CelExpression"
+    "stage_checks": "FlowStageChecks"
   }
   "flow_flow__FlowStages": {
     class: owned
@@ -39,6 +40,7 @@ direction: right
     label: "FlowStage  «type»"
     shape: sql_table
     "guides": "FlowGuides" { constraint: "req" }
+    "outputs": "FlowRecordDocument[1..*]"
   }
   "flow_flow__FlowGuides": {
     class: owned
@@ -94,6 +96,14 @@ direction: right
     "gate": "gate_id"
     "guard": "CelExpression"
   }
+  "flow_flow__FlowStageChecks": {
+    class: owned
+    label: "FlowStageChecks  «type»"
+    shape: sql_table
+    "seal": "CelExpression" { constraint: "req" }
+    "freeze": "CelExpression" { constraint: "req" }
+    "release": "CelExpression" { constraint: "req" }
+  }
 }
 "stub__flow_rules__FlowRuleLists": {
   class: stub
@@ -111,3 +121,4 @@ direction: right
 "aggregate__flow_flow"."flow_flow"."gates" -> "aggregate__flow_flow"."flow_flow__FlowGate": "gates [1..*]" { class: composition }
 "aggregate__flow_flow"."flow_flow"."edges" -> "aggregate__flow_flow"."flow_flow__FlowEdge": "edges [1..*]" { class: composition }
 "aggregate__flow_flow"."flow_flow"."rules" -> "stub__flow_rules__FlowRuleLists": "rules [1]" { class: association }
+"aggregate__flow_flow"."flow_flow"."stage_checks" -> "aggregate__flow_flow"."flow_flow__FlowStageChecks": "stage_checks [0..1]" { class: composition }

@@ -35,6 +35,9 @@ CEL_FIELDS = [
     ("flow", "/properties/void_scope"),
     ("flow", "/properties/reapproval_scope"),
     ("flow", "/$defs/FlowEdge/properties/guard"),
+    ("flow", "/$defs/FlowStageChecks/properties/seal"),
+    ("flow", "/$defs/FlowStageChecks/properties/freeze"),
+    ("flow", "/$defs/FlowStageChecks/properties/release"),
     ("rules", "/$defs/RuleMatch/properties/condition"),
     ("rules", "/$defs/RuleMatch/properties/output"),
 ]
@@ -80,6 +83,66 @@ def test_every_cel_list_is_a_list_of_the_one_cel_type(contract: str, pointer: st
 
 def test_the_prototype_flow_validates() -> None:
     assert violations(FLOW_ID, _prototype_flow()) == []
+
+
+# The stage checks of research R14 and the stage outputs of FR-058.
+STAGE_CHECKS = {
+    "seal": 'stage.id == "layout" || stage.index > 4',
+    "freeze": 'stage.id == "design_freeze"',
+    "release": 'stage.id == "release" && gates.exists(g, g.id == "release" && g.approved)',
+}
+STAGE_OUTPUTS = {
+    "ground": ["product.yaml"],
+    "specify": ["requirements.yaml", "interfaces.yaml", "verification.csv"],
+    "layout": ["assembly.yaml", "bom.csv", "parts/"],
+}
+
+
+def _flow_with_stage_checks_and_outputs() -> dict[str, Any]:
+    flow = _prototype_flow()
+    flow["stage_checks"] = dict(STAGE_CHECKS)
+    for stage, outputs in STAGE_OUTPUTS.items():
+        flow["stages"][stage]["outputs"] = list(outputs)
+    return flow
+
+
+def test_a_flow_with_stage_checks_and_stage_outputs_validates() -> None:
+    assert violations(FLOW_ID, _flow_with_stage_checks_and_outputs()) == []
+
+
+@pytest.mark.parametrize("stage_gate_class", ["none", "build"])
+def test_an_unknown_stage_check_class_is_refused(stage_gate_class: str) -> None:
+    flow = _flow_with_stage_checks_and_outputs()
+    flow["stage_checks"][stage_gate_class] = "true"
+    assert [violation.pointer for violation in violations(FLOW_ID, flow)] == ["/stage_checks"]
+
+
+@pytest.mark.parametrize("stage_gate_class", sorted(STAGE_CHECKS))
+def test_stage_checks_without_a_condition_for_each_class_are_refused(stage_gate_class: str) -> None:
+    flow = _flow_with_stage_checks_and_outputs()
+    del flow["stage_checks"][stage_gate_class]
+    assert [violation.pointer for violation in violations(FLOW_ID, flow)] == ["/stage_checks"]
+
+
+@pytest.mark.parametrize(
+    "outputs",
+    [
+        pytest.param([], id="empty"),
+        pytest.param(["bom.csv", "bom.csv"], id="repeated"),
+        pytest.param(["hw/bom.csv"], id="under-hw"),
+        pytest.param(["/bom.csv"], id="absolute"),
+        pytest.param(["../bom.csv"], id="parent-segment"),
+        pytest.param(["parts/./x.yaml"], id="dot-segment"),
+        pytest.param(["parts"], id="neither-file-nor-directory"),
+        pytest.param(["parts\\x.yaml"], id="backslash"),
+    ],
+)
+def test_a_stage_output_that_isnt_a_record_document_is_refused(outputs: list[str]) -> None:
+    flow = _prototype_flow()
+    flow["stages"]["layout"]["outputs"] = outputs
+    assert [
+        violation.pointer.startswith("/stages/layout/outputs") for violation in violations(FLOW_ID, flow)
+    ] == [True]
 
 
 @pytest.mark.parametrize("kind", RULE_KINDS)
