@@ -60,11 +60,11 @@ Relationships in diagram 2:
 | supports | association via `contact_regions` | target (record/common) | 0..* |
 | supports | composition via `removal` | supports.removal | 0..1 |
 | supports | association via `affected_surfaces` | target (record/common) | 0..* |
-| supports | association via `allowance` | quantity (record/common) | 0..1 |
+| supports | association via `allowance` | quantity (common/quantity) | 0..1 |
 | operation.supports | inheritance (the source is the parent) | supports | — |
 | operation.supports | inheritance (the source is the parent) | fact_open (record/common) | — |
 | operation | composition via `supports` | operation.supports | 0..1 |
-| allowance | association via `amount` | quantity (record/common) | 1 |
+| allowance | association via `amount` | quantity (common/quantity) | 1 |
 | allowance | association via `source` | source (record/common) | 1 |
 | operation | composition via `allowances` | allowance | 0..* |
 | inspection | association via `criterion` | criterion (record/common) | 0..1 |
@@ -118,7 +118,7 @@ Relationships in diagram 4:
 | setup | composition via `access` | setup.access | 0..1 |
 | setup | association via `inspection_access` | text_fact (record/common) | 0..1 |
 
-Types of other contracts, drawn as stubs: [`record/common`](common.md), [`record/drawing`](drawing.md).
+Types of other contracts, drawn as stubs: [`common/quantity`](../common/quantity.md), [`record/common`](common.md), [`record/drawing`](drawing.md).
 
 ## Types
 

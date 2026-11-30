@@ -187,7 +187,7 @@ class Operator(Enum):
 
 class Units(Enum):
     """
-    The closed unit set; manufacturing_intent.UNITS gives each its dimension and conversion. An unlisted unit is refused, never guessed
+    The closed unit set. x-units gives each unit its dimension and its factor to the dimension's canonical unit (canonical = value * factor + offset; only deg_C has an offset), and each dimension its canonical unit. An unlisted unit is refused, never guessed
     """
 
     mm = "mm"
@@ -327,6 +327,56 @@ class AssemblyDrawing(ContractModel):
     subassembly_sheets: list[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]*$")]] | None = None
 
 
+class Path(ContractModel):
+    """
+    The insertion path of `part`: its offsets in mm from the installed pose, in the receiving part's model frame, keeping the installed orientation. The part starts at start, passes via in order and arrives installed; the last leg runs along direction
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    start: Annotated[list[float], Field(max_length=3, min_length=3)]
+    via: Annotated[list[common_schema.Vector] | None, Field(min_length=1)] = None
+
+
+class Occurrence(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    id: Annotated[str, Field(pattern="^[a-z][a-z0-9_-]*$")]
+    pn: Annotated[str, Field(alias="PN", pattern="^[A-Z]{2,5}-[0-9]{4}$")]
+    """
+    A part number
+    """
+    placement: Placement | None = None
+
+
+class TorquePath(ContractModel):
+    """
+    What carries the drive torque across a torque: transmitted joint; required on a fixed joint, optional on a revolute driven through an unmodelled shaft. Hardware types (key, set_screw, pin) name their modelled occurrences in parts
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    type: Type2
+    parts: Annotated[
+        list[
+            Annotated[str, StringConstraints(pattern=r"^[A-Z]{2,5}-[0-9]{4}$")]
+            | Annotated[str, StringConstraints(pattern=r"^@[a-z][a-z0-9_-]*$")]
+        ]
+        | None,
+        Field(min_length=1),
+    ] = None
+    decision: Annotated[str | None, Field(pattern="^DR-[0-9]{3}$")] = None
+    """
+    A decision record id; hw/decisions/DR-###-<slug>.md holds it
+    """
+
+
 class ToolAccessItem(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -360,9 +410,9 @@ class Criterion(Criterion_1):
     """
     > and < are strict: a value equal to the limit does not meet them
     """
-    units: Units
+    units: Annotated[Units, Field(examples=["N_m"])]
     """
-    The closed unit set; manufacturing_intent.UNITS gives each its dimension and conversion. An unlisted unit is refused, never guessed
+    The closed unit set. x-units gives each unit its dimension and its factor to the dimension's canonical unit (canonical = value * factor + offset; only deg_C has an offset), and each dimension its canonical unit. An unlisted unit is refused, never guessed
     """
 
 
@@ -380,19 +430,6 @@ class EdgeDistance(ContractModel):
         common_schema.QuantityFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable,
         Field(discriminator="status"),
     ]
-
-
-class Path(ContractModel):
-    """
-    The insertion path of `part`: its offsets in mm from the installed pose, in the receiving part's model frame, keeping the installed orientation. The part starts at start, passes via in order and arrives installed; the last leg runs along direction
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    start: Annotated[list[float], Field(max_length=3, min_length=3)]
-    via: Annotated[list[common_schema.Vector] | None, Field(min_length=1)] = None
 
 
 class AssemblyOperation(ContractModel):
@@ -467,43 +504,6 @@ class AssemblyOperation(ContractModel):
     The insertion path of `part`: its offsets in mm from the installed pose, in the receiving part's model frame, keeping the installed orientation. The part starts at start, passes via in order and arrives installed; the last leg runs along direction
     """
     inspection: Annotated[str | None, Field(min_length=1)] = None
-
-
-class Occurrence(ContractModel):
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    id: Annotated[str, Field(pattern="^[a-z][a-z0-9_-]*$")]
-    pn: Annotated[str, Field(alias="PN", pattern="^[A-Z]{2,5}-[0-9]{4}$")]
-    """
-    A part number
-    """
-    placement: Placement | None = None
-
-
-class TorquePath(ContractModel):
-    """
-    What carries the drive torque across a torque: transmitted joint; required on a fixed joint, optional on a revolute driven through an unmodelled shaft. Hardware types (key, set_screw, pin) name their modelled occurrences in parts
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    type: Type2
-    parts: Annotated[
-        list[
-            Annotated[str, StringConstraints(pattern=r"^[A-Z]{2,5}-[0-9]{4}$")]
-            | Annotated[str, StringConstraints(pattern=r"^@[a-z][a-z0-9_-]*$")]
-        ]
-        | None,
-        Field(min_length=1),
-    ] = None
-    decision: Annotated[str | None, Field(pattern="^DR-[0-9]{3}$")] = None
-    """
-    A decision record id; hw/decisions/DR-###-<slug>.md holds it
-    """
 
 
 class Joints(ContractModel):

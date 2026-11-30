@@ -130,7 +130,7 @@ model ManufacturingSelectionCandidateEvaluationsItem {
   criterion?: Common.criterion;
 
   @oneOf
-  value?: Common.quantity | Common.text;
+  value?: Common.quantity_alias | Common.text;
 
   uncertainty?: Common.text;
   source?: Common.source;

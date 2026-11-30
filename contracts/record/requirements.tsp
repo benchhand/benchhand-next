@@ -137,7 +137,7 @@ model RequirementsAssumptionsItem {
   reason: Common.text;
 
   @oneOf
-  bounds?: Common.quantity | Common.text;
+  bounds?: Common.quantity_alias | Common.text;
 
   requirements?: Common.requirement_ids;
   owner: Common.text;

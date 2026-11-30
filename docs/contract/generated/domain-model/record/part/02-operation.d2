@@ -121,6 +121,11 @@ direction: right
     "evidence": "evidence_id[1..*]"
   }
 }
+"stub__common_quantity__quantity": {
+  class: stub
+  label: "quantity\n(common/quantity)"
+  link: "../../common/quantity/01-quantity.svg"
+}
 "stub__record_common__criterion": {
   class: stub
   label: "criterion\n(record/common)"
@@ -135,11 +140,6 @@ direction: right
   class: stub
   label: "fact_unknown\n(record/common)"
   link: "../common/01-finding.svg"
-}
-"stub__record_common__quantity": {
-  class: stub
-  label: "quantity\n(record/common)"
-  link: "../common/03-function-entry.svg"
 }
 "stub__record_common__source": {
   class: stub
@@ -175,9 +175,9 @@ direction: right
 "aggregate__record_part__operation"."record_part__operation"."orientation" -> "aggregate__record_part__operation"."record_part__operation__orientation": "orientation [0..1]" { class: composition }
 "aggregate__record_part__operation"."record_part__supports" -> "stub__record_common__target": "start_regions, contact_regions, affected_surfaces [0..*]" { class: association }
 "aggregate__record_part__operation"."record_part__supports"."removal" -> "aggregate__record_part__operation"."record_part__supports__removal": "removal [0..1]" { class: composition }
-"aggregate__record_part__operation"."record_part__supports"."allowance" -> "stub__record_common__quantity": "allowance [0..1]" { class: association }
+"aggregate__record_part__operation"."record_part__supports"."allowance" -> "stub__common_quantity__quantity": "allowance [0..1]" { class: association }
 "aggregate__record_part__operation"."record_part__operation"."supports" -> "aggregate__record_part__operation"."record_part__operation__supports": "supports [0..1]" { class: composition }
-"aggregate__record_part__operation"."record_part__allowance"."amount" -> "stub__record_common__quantity": "amount [1]" { class: association }
+"aggregate__record_part__operation"."record_part__allowance"."amount" -> "stub__common_quantity__quantity": "amount [1]" { class: association }
 "aggregate__record_part__operation"."record_part__allowance"."source" -> "stub__record_common__source": "source [1]" { class: association }
 "aggregate__record_part__operation"."record_part__operation"."allowances" -> "aggregate__record_part__operation"."record_part__allowance": "allowances [0..*]" { class: composition }
 "aggregate__record_part__operation"."record_part__inspection"."criterion" -> "stub__record_common__criterion": "criterion [0..1]" { class: association }

@@ -25,6 +25,7 @@ from dataclasses import dataclass
 from itertools import combinations
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 from .sources import SCHEMA_SUFFIX, SCHEMAS_OUT, load_contracts
 
@@ -113,8 +114,8 @@ class Scope:
         for _ in range(MAX_REF_DEPTH):
             if not (isinstance(schema, dict) and isinstance(schema.get("$ref"), str)):
                 break
-            target_path, name = _ref_target(scope.rel_path, schema["$ref"])
-            target = _definition(scope.contracts.get(target_path), name)
+            target_path, fragment = _ref_target(scope.rel_path, schema["$ref"])
+            target = _pointer_target(scope.contracts.get(target_path), fragment)
             if target is None:
                 break
             schema, scope = target, Scope(scope.contracts, target_path)
@@ -171,7 +172,8 @@ def strict_definitions(contracts: dict[str, Any]) -> dict[str, set[str]]:
     ]
     while pending:
         rel_path, ref = pending.pop()
-        target_path, name = _ref_target(rel_path, ref)
+        target_path, fragment = _ref_target(rel_path, ref)
+        name = _definition_name(fragment)
         target = _definition(contracts.get(target_path), name)
         if target is None or name in found.setdefault(target_path, set()):
             continue
@@ -242,8 +244,90 @@ def _compare_contract(
     old_defs, new_defs = old.get("$defs", {}), new.get("$defs", {})
     shared = sorted(strict & old_defs.keys() & new_defs.keys())
     for name in shared:
-        yield from _must_match(old_defs[name], new_defs[name], f"/$defs/{_escape(name)}")
+        pointer = f"/$defs/{_escape(name)}"
+        alias = _alias_changes(old_defs[name], new_defs[name], pointer, scope)
+        yield from _must_match(old_defs[name], new_defs[name], pointer) if alias is None else alias
     yield from compare(_without_definitions(old, shared), _without_definitions(new, shared), "", scope)
+
+
+def _alias_changes(old: Any, new: Any, pointer: str, scope: Scope) -> list[BreakingChange] | None:
+    """The alias rule (docs/contract/versioning.md): a schema, a ``$defs`` entry or an inline one,
+    replaced by a bare ``$ref`` to a schema equal to the old one apart from annotations, is unchanged.
+
+    ``[]`` when ``new`` is such an alias, a ``ref-unresolved`` change when its ``$ref`` resolves to no
+    schema, and ``None`` when the rule doesn't apply and the schemas are compared as usual. The
+    ``$ref``s inside both schemas are compared by the schema they end at, through aliases, so a target
+    equal in text but pointing at other schemas isn't equal. Values compare by JSON type (``_same``).
+
+    Limit: the equal-definition exemption covers object schemas only; an alias under ``not`` or to a
+    boolean schema is reported as a change, so review it by hand. The error is conservative: it reports
+    too much, never too little.
+    """
+    if not scope.contracts or not _is_alias(new) or _same(_semantic(old), _semantic(new)):
+        return None
+    target = _alias_target(scope.rel_path, new["$ref"], scope.contracts)
+    if target is None:
+        return [BreakingChange(f"{pointer}/$ref", "ref-unresolved", f"{new['$ref']} names no schema")]
+    target_path, target_schema = target
+    old_refs = _absolute_refs(old, scope.rel_path, scope.contracts)
+    if _same(_semantic(old_refs), _semantic(_absolute_refs(target_schema, target_path, scope.contracts))):
+        return []
+    return None
+
+
+def _is_alias(schema: Any) -> bool:
+    """Whether ``schema``'s one validation keyword is a ``$ref``."""
+    return (
+        isinstance(schema, dict)
+        and isinstance(schema.get("$ref"), str)
+        and set(_semantic(schema)) == {"$ref"}
+    )
+
+
+def _alias_target(rel_path: str, ref: str, contracts: dict[str, Any]) -> tuple[str, Any] | None:
+    """``(contract path, schema)`` that ``ref`` in contract ``rel_path`` names, following the aliases it
+    passes, or ``None`` when one of them names no schema."""
+    for _ in range(MAX_REF_DEPTH):
+        target_path, fragment = _ref_target(rel_path, ref)
+        target = _pointer_target(contracts.get(target_path), fragment)
+        if target is None:
+            return None
+        if not _is_alias(target):
+            return target_path, target
+        rel_path, ref = target_path, target["$ref"]
+    return None
+
+
+def _absolute_refs(node: Any, rel_path: str, contracts: dict[str, Any]) -> Any:
+    """``node`` with each ``$ref`` replaced by ``<contract path>#<JSON pointer>`` of the schema it ends at,
+    through aliases; a ``$ref`` that names no schema is made absolute as it is."""
+    if isinstance(node, list):
+        return [_absolute_refs(item, rel_path, contracts) for item in node]
+    if not isinstance(node, dict):
+        return node
+    result = {}
+    for key, value in node.items():
+        if key in DATA_KEYWORDS or key in ANNOTATIONS or key.startswith("x-"):
+            result[key] = value
+        elif key == "$ref" and isinstance(value, str):
+            result[key] = _absolute_ref(rel_path, value, contracts)
+        elif key in SCHEMA_MAPS and isinstance(value, dict):
+            result[key] = {
+                name: _absolute_refs(schema, rel_path, contracts) for name, schema in value.items()
+            }
+        else:
+            result[key] = _absolute_refs(value, rel_path, contracts)
+    return result
+
+
+def _absolute_ref(rel_path: str, ref: str, contracts: dict[str, Any]) -> str:
+    target_path, fragment = _ref_target(rel_path, ref)
+    for _ in range(MAX_REF_DEPTH):
+        target = _pointer_target(contracts.get(target_path), fragment)
+        if not _is_alias(target):
+            break
+        target_path, fragment = _ref_target(target_path, target["$ref"])
+    return f"{target_path}#{fragment}"
 
 
 def compare(old: Any, new: Any, pointer: str = "", scope: Scope = _NO_SCOPE) -> Iterator[BreakingChange]:
@@ -251,13 +335,17 @@ def compare(old: Any, new: Any, pointer: str = "", scope: Scope = _NO_SCOPE) -> 
 
     A ``$defs`` entry that another schema references under a strict keyword needs
     :func:`compare_contracts`, which compares it for equality instead. ``scope`` resolves the
-    ``$ref``s of a ``oneOf`` for the disjointness proof.
+    ``$ref``s of a ``oneOf`` for the disjointness proof and of the alias rule.
     """
     if isinstance(old, bool) or isinstance(new, bool):
         yield from _boolean_schema(old, new, pointer)
         return
     if not isinstance(old, dict) or not isinstance(new, dict):
         yield from _must_match(old, new, pointer)
+        return
+    alias = _alias_changes(old, new, pointer, scope)
+    if alias is not None:
+        yield from alias
         return
     for rule in RULES:
         yield from rule(old, new, pointer, scope)
@@ -275,7 +363,7 @@ def _boolean_schema(old: Any, new: Any, pointer: str) -> Iterator[BreakingChange
 
 
 def _must_match(old: Any, new: Any, pointer: str) -> Iterator[BreakingChange]:
-    if _semantic(old) != _semantic(new):
+    if not _same(_semantic(old), _semantic(new)):
         yield BreakingChange(
             pointer,
             "unproven-change",
@@ -328,7 +416,8 @@ def _enum_narrowed(
     if "enum" not in old:
         yield BreakingChange(f"{pointer}/enum", "enum-added", "values are now restricted to an enum")
         return
-    removed = [value for value in old["enum"] if value not in new["enum"]]
+    kept = {_json_text(value) for value in new["enum"]}
+    removed = [value for value in old["enum"] if _json_text(value) not in kept]
     if removed:
         yield BreakingChange(f"{pointer}/enum", "enum-value-removed", f"removed: {json.dumps(removed)}")
 
@@ -337,7 +426,7 @@ def _exact_changed(
     old: dict[str, Any], new: dict[str, Any], pointer: str, _scope: Scope
 ) -> Iterator[BreakingChange]:
     for keyword in EXACT_KEYWORDS:
-        if keyword in new and old.get(keyword, _MISSING) != new[keyword]:
+        if keyword in new and (keyword not in old or not _same(old[keyword], new[keyword])):
             yield BreakingChange(
                 f"{pointer}/{_escape(keyword)}",
                 f"{keyword.lstrip('$')}-changed",
@@ -511,16 +600,64 @@ def _is_strict(keyword: str, value: Any, scope: Scope) -> bool:
     return keyword in STRICT_KEYWORDS
 
 
+def _same(old: Any, new: Any) -> bool:
+    """Whether two JSON values are equal as JSON texts: ``true`` is not ``1``, and ``1`` is not ``1.0``,
+    where Python's ``==`` says both are. Object key order doesn't count."""
+    return _json_text(old) == _json_text(new)
+
+
+def _json_text(value: Any) -> str:
+    return json.dumps(value, sort_keys=True, default=repr)
+
+
 def _ref_target(rel_path: str, ref: str) -> tuple[str, str]:
-    """``(contract path, $defs name or ROOT)`` that ``ref`` in contract ``rel_path`` points into."""
+    """``(contract path, JSON pointer)`` that ``ref`` in contract ``rel_path`` points at; the pointer is
+    the whole fragment, percent-decoded, and ``ROOT`` for the contract itself."""
     target, _, fragment = ref.partition("#")
     target_path = rel_path
     if target:
         target_path = posixpath.normpath(posixpath.join(posixpath.dirname(rel_path), target))
-    parts = fragment.split("/")
-    if len(parts) > 2 and parts[0] == "" and parts[1] == "$defs":
-        return target_path, parts[2].replace("~1", "/").replace("~0", "~")
-    return target_path, ROOT
+    return target_path, unquote(fragment)
+
+
+def _pointer_tokens(pointer: str) -> list[str] | None:
+    """The reference tokens of JSON pointer ``pointer``, with ``~1`` and ``~0`` unescaped (RFC 6901), or
+    ``None`` when it isn't a pointer."""
+    if not pointer.startswith("/"):
+        return None
+    return [token.replace("~1", "/").replace("~0", "~") for token in pointer[1:].split("/")]
+
+
+def _pointer_target(schema: Any, pointer: str) -> Any:
+    """The schema at ``pointer`` in contract ``schema`` (the root, without ``$defs``, for ``ROOT``), or
+    ``None`` when the pointer names nothing."""
+    if pointer == ROOT:
+        return _definition(schema, ROOT)
+    tokens = _pointer_tokens(pointer)
+    if tokens is None:
+        return None
+    node = schema
+    for token in tokens:
+        if isinstance(node, dict) and token in node:
+            node = node[token]
+        elif isinstance(node, list) and _is_array_index(token) and int(token) < len(node):
+            node = node[int(token)]
+        else:
+            return None
+    return node
+
+
+def _is_array_index(token: str) -> bool:
+    """Whether ``token`` is an RFC 6901 array index: ``0``, or digits without a leading zero."""
+    return token == "0" or (token.isascii() and token.isdigit() and not token.startswith("0"))
+
+
+def _definition_name(pointer: str) -> str:
+    """The ``$defs`` entry that JSON pointer ``pointer`` points into, or ``ROOT`` for any other place."""
+    tokens = _pointer_tokens(pointer)
+    if tokens is not None and len(tokens) > 1 and tokens[0] == "$defs":
+        return tokens[1]
+    return ROOT
 
 
 def _definition(schema: Any, name: str) -> Any:

@@ -25,7 +25,7 @@ Relationships in diagram 1:
 | candidate_part | composition via `proposed` | proposed_part | 0..1 |
 | candidate | composition via `parts` | candidate_part | 1..* |
 | candidate.evaluations | association via `criterion` | criterion (record/common) | 0..1 |
-| candidate.evaluations | association via `value` | quantity (record/common) | 0..1 |
+| candidate.evaluations | association via `value` | quantity (common/quantity) | 0..1 |
 | candidate.evaluations | association via `source` | source (record/common) | 0..1 |
 | candidate | composition via `evaluations` | candidate.evaluations | 0..* |
 | candidate | composition via `changes` | candidate.changes | 0..1 |
@@ -37,7 +37,7 @@ Relationships in diagram 1:
 | manufacturing-selection | composition via `candidates` | candidate | 0..* |
 | manufacturing-selection | composition via `recommendation` | recommendation | 0..1 |
 
-Types of other contracts, drawn as stubs: [`record/common`](common.md), [`record/part`](part.md).
+Types of other contracts, drawn as stubs: [`common/quantity`](../common/quantity.md), [`record/common`](common.md), [`record/part`](part.md).
 
 ## Types
 

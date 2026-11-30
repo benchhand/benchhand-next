@@ -20,7 +20,7 @@ Relationships in diagram 1:
 | requirements.preferences | association via `criterion` | criterion (record/common) | 0..1 |
 | requirements.preferences | association via `subjects` | subject (record/common) | 0..* |
 | requirements | composition via `preferences` | requirements.preferences | 0..* |
-| requirements.assumptions | association via `bounds` | quantity (record/common) | 0..1 |
+| requirements.assumptions | association via `bounds` | quantity (common/quantity) | 0..1 |
 | requirements | composition via `assumptions` | requirements.assumptions | 0..* |
 | requirements.open_questions | association via `subjects` | subject (record/common) | 0..* |
 | requirements.open_questions.resolution | association via `source` | source (record/common) | 0..1 |
@@ -33,7 +33,7 @@ Relationships in diagram 1:
 | requirements.requirements | composition via `visibility` | requirements.requirements.visibility | 0..* |
 | requirements | composition via `requirements` | requirements.requirements | 1..* |
 
-Types of other contracts, drawn as stubs: [`record/common`](common.md).
+Types of other contracts, drawn as stubs: [`common/quantity`](../common/quantity.md), [`record/common`](common.md).
 
 ## Types
 

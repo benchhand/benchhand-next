@@ -569,7 +569,7 @@ model supports {
   @minItems(1)
   affected_surfaces?: Common.target[];
 
-  allowance?: Common.quantity;
+  allowance?: Common.quantity_alias;
   finish?: Common.text;
   inspection?: Common.semantic_ids;
 }
@@ -578,7 +578,7 @@ model allowance {
   feature: Common.semantic_id;
   region?: Common.semantic_id;
   dimension?: Common.semantic_id;
-  amount: Common.quantity;
+  amount: Common.quantity_alias;
   purpose:
     | "stock"
     | "finish"

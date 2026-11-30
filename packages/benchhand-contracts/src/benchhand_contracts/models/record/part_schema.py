@@ -121,28 +121,6 @@ class Functions(RootModel[list[common_schema.FunctionEntry]]):
     root: Annotated[list[common_schema.FunctionEntry], Field(min_length=1)]
 
 
-class Service(ContractModel):
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    requirements: Annotated[list[common_schema.RequirementId] | None, Field(min_length=1)] = None
-    loads: Annotated[list[common_schema.SemanticId] | None, Field(min_length=1)] = None
-    """
-    product.yaml use_case.loads ids
-    """
-    environment: Annotated[str | None, Field(min_length=1)] = None
-    duty: Annotated[str | None, Field(min_length=1)] = None
-    life: Annotated[
-        common_schema.QuantityFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable | None,
-        Field(discriminator="status"),
-    ] = None
-    differences: Annotated[str | None, Field(min_length=1)] = None
-    """
-    where this part's service differs from the product use case
-    """
-
-
 class Rationale(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -219,29 +197,6 @@ class Role(Enum):
     other = "other"
 
 
-class CriticalSurface(ContractModel):
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    id: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*$")]
-    feature: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*$")]
-    region: Annotated[str | None, Field(pattern="^[a-z][a-z0-9_]*$")] = None
-    component: Annotated[str | None, Field(pattern="^[a-z][a-z0-9_]*$")] = None
-    role: Role
-    interfaces: Annotated[
-        list[Annotated[str, StringConstraints(pattern=r"^IF-[0-9]{3}$")]] | None, Field(min_length=1)
-    ] = None
-    requirements: Annotated[list[common_schema.RequirementId] | None, Field(min_length=1)] = None
-    criteria: Annotated[list[common_schema.Criterion] | None, Field(min_length=1)] = None
-    finish: Annotated[str | None, Field(min_length=1)] = None
-    inspection: Annotated[str | None, Field(pattern="^[a-z][a-z0-9_]*$")] = None
-    """
-    the route inspection id that verifies it
-    """
-    dimension_state: common_schema.DimensionState
-
-
 class Provider(Enum):
     local = "local"
     outsourced = "outsourced"
@@ -302,110 +257,6 @@ class Designation2(ContractModel):
     finish: Annotated[str | None, Field(min_length=1)] = None
 
 
-class Stock(ContractModel):
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    material_profile: (
-        Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]*$")]
-        | common_schema.FactUnknown
-        | common_schema.FactNotApplicable
-        | None
-    ) = None
-    grade: Annotated[
-        common_schema.TextFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable | None,
-        Field(discriminator="status"),
-    ] = None
-    form: Annotated[
-        common_schema.TextFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable | None,
-        Field(discriminator="status"),
-    ] = None
-    dimensions: Annotated[
-        common_schema.TextFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable | None,
-        Field(discriminator="status"),
-    ] = None
-    thickness: Annotated[
-        common_schema.QuantityFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable | None,
-        Field(discriminator="status"),
-    ] = None
-    state: Annotated[str | None, Field(min_length=1)] = None
-    supplier: Annotated[str | None, Field(min_length=1)] = None
-
-
-class Workholding(ContractModel):
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    method: Annotated[
-        common_schema.TextFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable,
-        Field(discriminator="status"),
-    ]
-    contact_regions: Annotated[list[common_schema.Target] | None, Field(min_length=1)] = None
-    fixture: Annotated[str | None, Field(min_length=1)] = None
-    clamping_force: Annotated[
-        common_schema.QuantityFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable | None,
-        Field(discriminator="status"),
-    ] = None
-    allowable_deformation: Annotated[
-        common_schema.QuantityFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable | None,
-        Field(discriminator="status"),
-    ] = None
-
-
-class Tool(ContractModel):
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    description: Annotated[str, Field(min_length=1)]
-    capability: Annotated[str | None, Field(pattern="^[a-z][a-z0-9_]*$")] = None
-    """
-    A capability or material profile id: it names a record, never a process
-    """
-    diameter: Annotated[
-        common_schema.QuantityFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable | None,
-        Field(discriminator="status"),
-    ] = None
-    reach: Annotated[
-        common_schema.QuantityFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable | None,
-        Field(discriminator="status"),
-    ] = None
-    holder: Annotated[
-        common_schema.TextFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable | None,
-        Field(discriminator="status"),
-    ] = None
-
-
-class Access(ContractModel):
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    sides: Annotated[list[common_schema.Text] | None, Field(min_length=1)] = None
-    tools: Annotated[list[Tool] | None, Field(min_length=1)] = None
-
-
-class Setup(ContractModel):
-    """
-    Stock, datums, workholding and access of one operation. Nothing here is guessed from a bounding box
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    stock: Stock | None = None
-    datums: Annotated[list[common_schema.SemanticId] | None, Field(min_length=1)] = None
-    workholding: Workholding | None = None
-    access: Access | None = None
-    inspection_access: Annotated[
-        common_schema.TextFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable | None,
-        Field(discriminator="status"),
-    ] = None
-
-
 class Status(Enum):
     proposed = "proposed"
     approved = "approved"
@@ -463,29 +314,6 @@ class Removal(ContractModel):
     path: Annotated[str | None, Field(min_length=1)] = None
 
 
-class Supports(ContractModel):
-    """
-    Where supports start, touch and come off. reachable_noncritical keeps them on reachable non-critical surfaces; finished_critical names the finishing, allowance and inspection that restore a critical surface. Absent supports are unknown, never none
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    strategy: Strategy
-    start_regions: Annotated[list[common_schema.Target] | None, Field(min_length=1)] = None
-    contact_regions: Annotated[list[common_schema.Target] | None, Field(min_length=1)] = None
-    material: Annotated[str | None, Field(min_length=1)] = None
-    removal: Removal | None = None
-    affected_surfaces: Annotated[list[common_schema.Target] | None, Field(min_length=1)] = None
-    allowance: common_schema.Quantity1 | common_schema.Quantity2 | None = None
-    """
-    A value or a closed interval (lower <= upper) in one unit
-    """
-    finish: Annotated[str | None, Field(min_length=1)] = None
-    inspection: Annotated[list[common_schema.SemanticId] | None, Field(min_length=1)] = None
-
-
 class Purpose(Enum):
     stock = "stock"
     finish = "finish"
@@ -495,51 +323,49 @@ class Purpose(Enum):
     other = "other"
 
 
-class Allowance(ContractModel):
+class Service(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
     )
-    feature: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*$")]
-    region: Annotated[str | None, Field(pattern="^[a-z][a-z0-9_]*$")] = None
-    dimension: Annotated[str | None, Field(pattern="^[a-z][a-z0-9_]*$")] = None
-    amount: common_schema.Quantity1 | common_schema.Quantity2
+    requirements: Annotated[list[common_schema.RequirementId] | None, Field(min_length=1)] = None
+    loads: Annotated[list[common_schema.SemanticId] | None, Field(min_length=1)] = None
     """
-    A value or a closed interval (lower <= upper) in one unit
+    product.yaml use_case.loads ids
     """
-    purpose: Purpose
-    limits: Annotated[str | None, Field(min_length=1)] = None
-    source: common_schema.Source
+    environment: Annotated[str | None, Field(min_length=1)] = None
+    duty: Annotated[str | None, Field(min_length=1)] = None
+    life: Annotated[
+        common_schema.QuantityFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable | None,
+        Field(discriminator="status"),
+    ] = None
+    differences: Annotated[str | None, Field(min_length=1)] = None
+    """
+    where this part's service differs from the product use case
+    """
 
 
-class Inspection(ContractModel):
+class CriticalSurface(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
     )
     id: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*$")]
-    feature: Annotated[str | None, Field(pattern="^[a-z][a-z0-9_]*$")] = None
+    feature: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*$")]
     region: Annotated[str | None, Field(pattern="^[a-z][a-z0-9_]*$")] = None
-    requirement: Annotated[str | None, Field(pattern="^REQ-[0-9]{3}$")] = None
-    criterion: common_schema.Criterion | None = None
-    method: Annotated[str, Field(min_length=1)]
-    instrument: Annotated[str | None, Field(min_length=1)] = None
-    capability: Annotated[str | None, Field(pattern="^[a-z][a-z0-9_]*$")] = None
-    """
-    A capability or material profile id: it names a record, never a process
-    """
-    state: common_schema.DimensionState
-    coupon: bool | None = None
-    """
-    true when a representative coupon or test piece is the inspected item
-    """
-    evidence: Annotated[
-        list[Annotated[str, StringConstraints(pattern=r"^EV-[0-9]{3}$")]] | None, Field(min_length=1)
+    component: Annotated[str | None, Field(pattern="^[a-z][a-z0-9_]*$")] = None
+    role: Role
+    interfaces: Annotated[
+        list[Annotated[str, StringConstraints(pattern=r"^IF-[0-9]{3}$")]] | None, Field(min_length=1)
     ] = None
-
-
-class CriticalSurfaces(RootModel[list[CriticalSurface]]):
-    root: Annotated[list[CriticalSurface], Field(min_length=1)]
+    requirements: Annotated[list[common_schema.RequirementId] | None, Field(min_length=1)] = None
+    criteria: Annotated[list[common_schema.Criterion] | None, Field(min_length=1)] = None
+    finish: Annotated[str | None, Field(min_length=1)] = None
+    inspection: Annotated[str | None, Field(pattern="^[a-z][a-z0-9_]*$")] = None
+    """
+    the route inspection id that verifies it
+    """
+    dimension_state: common_schema.DimensionState
 
 
 class Purchase1(ContractModel):
@@ -658,6 +484,174 @@ class Purchase2(ContractModel):
     a named supplier, or `commodity` (any supplier) for a standard or family designation
     """
     supplier_evidence: Annotated[list[common_schema.Source] | None, Field(min_length=1)] = None
+
+
+class Stock(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    material_profile: (
+        Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]*$")]
+        | common_schema.FactUnknown
+        | common_schema.FactNotApplicable
+        | None
+    ) = None
+    grade: Annotated[
+        common_schema.TextFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable | None,
+        Field(discriminator="status"),
+    ] = None
+    form: Annotated[
+        common_schema.TextFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable | None,
+        Field(discriminator="status"),
+    ] = None
+    dimensions: Annotated[
+        common_schema.TextFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable | None,
+        Field(discriminator="status"),
+    ] = None
+    thickness: Annotated[
+        common_schema.QuantityFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable | None,
+        Field(discriminator="status"),
+    ] = None
+    state: Annotated[str | None, Field(min_length=1)] = None
+    supplier: Annotated[str | None, Field(min_length=1)] = None
+
+
+class Workholding(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    method: Annotated[
+        common_schema.TextFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable,
+        Field(discriminator="status"),
+    ]
+    contact_regions: Annotated[list[common_schema.Target] | None, Field(min_length=1)] = None
+    fixture: Annotated[str | None, Field(min_length=1)] = None
+    clamping_force: Annotated[
+        common_schema.QuantityFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable | None,
+        Field(discriminator="status"),
+    ] = None
+    allowable_deformation: Annotated[
+        common_schema.QuantityFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable | None,
+        Field(discriminator="status"),
+    ] = None
+
+
+class Tool(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    description: Annotated[str, Field(min_length=1)]
+    capability: Annotated[str | None, Field(pattern="^[a-z][a-z0-9_]*$")] = None
+    """
+    A capability or material profile id: it names a record, never a process
+    """
+    diameter: Annotated[
+        common_schema.QuantityFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable | None,
+        Field(discriminator="status"),
+    ] = None
+    reach: Annotated[
+        common_schema.QuantityFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable | None,
+        Field(discriminator="status"),
+    ] = None
+    holder: Annotated[
+        common_schema.TextFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable | None,
+        Field(discriminator="status"),
+    ] = None
+
+
+class Access(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    sides: Annotated[list[common_schema.Text] | None, Field(min_length=1)] = None
+    tools: Annotated[list[Tool] | None, Field(min_length=1)] = None
+
+
+class Setup(ContractModel):
+    """
+    Stock, datums, workholding and access of one operation. Nothing here is guessed from a bounding box
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    stock: Stock | None = None
+    datums: Annotated[list[common_schema.SemanticId] | None, Field(min_length=1)] = None
+    workholding: Workholding | None = None
+    access: Access | None = None
+    inspection_access: Annotated[
+        common_schema.TextFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable | None,
+        Field(discriminator="status"),
+    ] = None
+
+
+class Supports(ContractModel):
+    """
+    Where supports start, touch and come off. reachable_noncritical keeps them on reachable non-critical surfaces; finished_critical names the finishing, allowance and inspection that restore a critical surface. Absent supports are unknown, never none
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    strategy: Strategy
+    start_regions: Annotated[list[common_schema.Target] | None, Field(min_length=1)] = None
+    contact_regions: Annotated[list[common_schema.Target] | None, Field(min_length=1)] = None
+    material: Annotated[str | None, Field(min_length=1)] = None
+    removal: Removal | None = None
+    affected_surfaces: Annotated[list[common_schema.Target] | None, Field(min_length=1)] = None
+    allowance: common_schema.Quantity | None = None
+    finish: Annotated[str | None, Field(min_length=1)] = None
+    inspection: Annotated[list[common_schema.SemanticId] | None, Field(min_length=1)] = None
+
+
+class Allowance(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    feature: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*$")]
+    region: Annotated[str | None, Field(pattern="^[a-z][a-z0-9_]*$")] = None
+    dimension: Annotated[str | None, Field(pattern="^[a-z][a-z0-9_]*$")] = None
+    amount: common_schema.Quantity
+    purpose: Purpose
+    limits: Annotated[str | None, Field(min_length=1)] = None
+    source: common_schema.Source
+
+
+class Inspection(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    id: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*$")]
+    feature: Annotated[str | None, Field(pattern="^[a-z][a-z0-9_]*$")] = None
+    region: Annotated[str | None, Field(pattern="^[a-z][a-z0-9_]*$")] = None
+    requirement: Annotated[str | None, Field(pattern="^REQ-[0-9]{3}$")] = None
+    criterion: common_schema.Criterion | None = None
+    method: Annotated[str, Field(min_length=1)]
+    instrument: Annotated[str | None, Field(min_length=1)] = None
+    capability: Annotated[str | None, Field(pattern="^[a-z][a-z0-9_]*$")] = None
+    """
+    A capability or material profile id: it names a record, never a process
+    """
+    state: common_schema.DimensionState
+    coupon: bool | None = None
+    """
+    true when a representative coupon or test piece is the inspected item
+    """
+    evidence: Annotated[
+        list[Annotated[str, StringConstraints(pattern=r"^EV-[0-9]{3}$")]] | None, Field(min_length=1)
+    ] = None
+
+
+class CriticalSurfaces(RootModel[list[CriticalSurface]]):
+    root: Annotated[list[CriticalSurface], Field(min_length=1)]
 
 
 class Operation(ContractModel):

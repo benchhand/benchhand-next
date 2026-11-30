@@ -103,15 +103,15 @@ direction: right
     "min_visible_fraction": "number"
   }
 }
+"stub__common_quantity__quantity": {
+  class: stub
+  label: "quantity\n(common/quantity)"
+  link: "../../common/quantity/01-quantity.svg"
+}
 "stub__record_common__criterion": {
   class: stub
   label: "criterion\n(record/common)"
   link: "../common/01-finding.svg"
-}
-"stub__record_common__quantity": {
-  class: stub
-  label: "quantity\n(record/common)"
-  link: "../common/03-function-entry.svg"
 }
 "stub__record_common__source": {
   class: stub
@@ -128,7 +128,7 @@ direction: right
 "aggregate__record_requirements"."record_requirements__preferences"."criterion" -> "stub__record_common__criterion": "criterion [0..1]" { class: association }
 "aggregate__record_requirements"."record_requirements__preferences"."subjects" -> "stub__record_common__subject": "subjects [0..*]" { class: association }
 "aggregate__record_requirements"."record_requirements"."preferences" -> "aggregate__record_requirements"."record_requirements__preferences": "preferences [0..*]" { class: composition }
-"aggregate__record_requirements"."record_requirements__assumptions"."bounds" -> "stub__record_common__quantity": "bounds [0..1]" { class: association }
+"aggregate__record_requirements"."record_requirements__assumptions"."bounds" -> "stub__common_quantity__quantity": "bounds [0..1]" { class: association }
 "aggregate__record_requirements"."record_requirements"."assumptions" -> "aggregate__record_requirements"."record_requirements__assumptions": "assumptions [0..*]" { class: composition }
 "aggregate__record_requirements"."record_requirements__open_questions"."subjects" -> "stub__record_common__subject": "subjects [0..*]" { class: association }
 "aggregate__record_requirements"."record_requirements__open_questions__resolution"."source" -> "stub__record_common__source": "source [0..1]" { class: association }

@@ -31,29 +31,6 @@ class Machine(ContractModel):
     location: Annotated[str | None, Field(min_length=1)] = None
 
 
-class Envelope(ContractModel):
-    """
-    The usable working envelope in the machine frame
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    x: Annotated[
-        common_schema.QuantityFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable,
-        Field(discriminator="status"),
-    ]
-    y: Annotated[
-        common_schema.QuantityFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable,
-        Field(discriminator="status"),
-    ]
-    z: Annotated[
-        common_schema.QuantityFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable,
-        Field(discriminator="status"),
-    ]
-
-
 class Units(Enum):
     mm = "mm"
     m = "m"
@@ -409,102 +386,6 @@ class Operation(Enum):
     other = "other"
 
 
-class MaterialApproval(ContractModel):
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    material: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*$")]
-    """
-    a material profile id
-    """
-    status: Status
-    thickness: Annotated[
-        common_schema.QuantityFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable | None,
-        Field(discriminator="status"),
-    ] = None
-    coating: Annotated[
-        common_schema.TextFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable | None,
-        Field(discriminator="status"),
-    ] = None
-    extraction: Annotated[
-        common_schema.TextFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable | None,
-        Field(discriminator="status"),
-    ] = None
-    operations: Annotated[list[Operation] | None, Field(min_length=1)] = None
-    reason: Annotated[str | None, Field(min_length=1)] = None
-    source: common_schema.Source
-
-
-class Scope(ContractModel):
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    material: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*$")]
-    """
-    a material profile id
-    """
-    condition: Annotated[str | None, Field(min_length=1)] = None
-    feature: Annotated[str | None, Field(min_length=1)] = None
-    size: common_schema.Quantity1 | common_schema.Quantity2 | None = None
-    """
-    A value or a closed interval (lower <= upper) in one unit
-    """
-    thickness: common_schema.Quantity1 | common_schema.Quantity2 | None = None
-    """
-    A value or a closed interval (lower <= upper) in one unit
-    """
-    orientation: Annotated[str | None, Field(min_length=1)] = None
-    setup: Annotated[str | None, Field(min_length=1)] = None
-    tool: Annotated[str | None, Field(pattern="^[a-z][a-z0-9_]*$")] = None
-    finish: Annotated[str | None, Field(min_length=1)] = None
-
-
-class Result(ContractModel):
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    limits: common_schema.Quantity1 | common_schema.Quantity2
-    """
-    the measured range of the characteristic
-    """
-    distribution: Annotated[str | None, Field(min_length=1)] = None
-    uncertainty: common_schema.Quantity1 | common_schema.Quantity2 | None = None
-    """
-    the measurement uncertainty
-    """
-    samples: Annotated[int, Field(ge=1)]
-
-
-class Calibration(ContractModel):
-    """
-    One demonstrated capability: the characteristic measured, its exact scope and the measured limits with their uncertainty and evidence
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    id: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*$")]
-    characteristic: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*$")]
-    """
-    such as hole_diameter_deviation, min_wall, kerf, flatness or bridge_span
-    """
-    scope: Scope
-    result: Result
-    source: common_schema.Source
-    date: Annotated[str, Field(pattern="^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$")]
-    valid_until: Annotated[
-        str | None, Field(pattern="^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$")
-    ] = None
-    decision: Annotated[str | None, Field(pattern="^DR-[0-9]{3}$")] = None
-    """
-    A decision record id; hw/decisions/DR-###-<slug>.md holds it
-    """
-
-
 class NozzleDiameter3FactKnown(FactKnown):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -769,11 +650,27 @@ class Parameters(ContractModel):
     ) = None
 
 
-class Materials(RootModel[list[MaterialApproval]]):
-    root: Annotated[list[MaterialApproval], Field(min_length=1)]
+class Envelope(ContractModel):
     """
-    The exact materials and stock the profile is approved or forbidden for; for laser, waterjet and plasma also its thickness, coating and extraction approval. An unidentified material is never approved
+    The usable working envelope in the machine frame
     """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    x: Annotated[
+        common_schema.QuantityFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable,
+        Field(discriminator="status"),
+    ]
+    y: Annotated[
+        common_schema.QuantityFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable,
+        Field(discriminator="status"),
+    ]
+    z: Annotated[
+        common_schema.QuantityFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable,
+        Field(discriminator="status"),
+    ]
 
 
 class Tool(ContractModel):
@@ -784,6 +681,103 @@ class Tool(ContractModel):
     id: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*$")]
     description: Annotated[str, Field(min_length=1)]
     parameters: Parameters
+
+
+class MaterialApproval(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    material: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*$")]
+    """
+    a material profile id
+    """
+    status: Status
+    thickness: Annotated[
+        common_schema.QuantityFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable | None,
+        Field(discriminator="status"),
+    ] = None
+    coating: Annotated[
+        common_schema.TextFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable | None,
+        Field(discriminator="status"),
+    ] = None
+    extraction: Annotated[
+        common_schema.TextFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable | None,
+        Field(discriminator="status"),
+    ] = None
+    operations: Annotated[list[Operation] | None, Field(min_length=1)] = None
+    reason: Annotated[str | None, Field(min_length=1)] = None
+    source: common_schema.Source
+
+
+class Scope(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    material: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*$")]
+    """
+    a material profile id
+    """
+    condition: Annotated[str | None, Field(min_length=1)] = None
+    feature: Annotated[str | None, Field(min_length=1)] = None
+    size: common_schema.Quantity | None = None
+    thickness: common_schema.Quantity | None = None
+    orientation: Annotated[str | None, Field(min_length=1)] = None
+    setup: Annotated[str | None, Field(min_length=1)] = None
+    tool: Annotated[str | None, Field(pattern="^[a-z][a-z0-9_]*$")] = None
+    finish: Annotated[str | None, Field(min_length=1)] = None
+
+
+class Result(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    limits: common_schema.Quantity
+    """
+    the measured range of the characteristic
+    """
+    distribution: Annotated[str | None, Field(min_length=1)] = None
+    uncertainty: common_schema.Quantity | None = None
+    """
+    the measurement uncertainty
+    """
+    samples: Annotated[int, Field(ge=1)]
+
+
+class Calibration(ContractModel):
+    """
+    One demonstrated capability: the characteristic measured, its exact scope and the measured limits with their uncertainty and evidence
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    id: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*$")]
+    characteristic: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*$")]
+    """
+    such as hole_diameter_deviation, min_wall, kerf, flatness or bridge_span
+    """
+    scope: Scope
+    result: Result
+    source: common_schema.Source
+    date: Annotated[str, Field(pattern="^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$")]
+    valid_until: Annotated[
+        str | None, Field(pattern="^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$")
+    ] = None
+    decision: Annotated[str | None, Field(pattern="^DR-[0-9]{3}$")] = None
+    """
+    A decision record id; hw/decisions/DR-###-<slug>.md holds it
+    """
+
+
+class Materials(RootModel[list[MaterialApproval]]):
+    root: Annotated[list[MaterialApproval], Field(min_length=1)]
+    """
+    The exact materials and stock the profile is approved or forbidden for; for laser, waterjet and plasma also its thickness, coating and extraction approval. An unidentified material is never approved
+    """
 
 
 class Profile(ContractModel):

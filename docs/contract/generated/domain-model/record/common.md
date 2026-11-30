@@ -6,7 +6,7 @@ Record version 3 contracts. A fact is known (with sources and a basis), unknown 
 
 ## Diagrams
 
-35 types in 3 diagrams.
+34 types in 3 diagrams.
 
 ### 1. `finding`
 
@@ -28,7 +28,7 @@ Relationships in diagram 1:
 | criterion_or_unknown | inheritance (the source is the parent) | criterion | — |
 | criterion_or_unknown | inheritance (the source is the parent) | fact_unknown | — |
 | finding | composition via `subject` | subject | 1 |
-| finding.measured | inheritance (the source is the parent) | quantity | — |
+| finding.measured | inheritance (the source is the parent) | quantity (common/quantity) | — |
 | finding.measured | inheritance (the source is the parent) | finding.measured.2 | — |
 | finding.measured | inheritance (the source is the parent) | fact_unknown | — |
 | finding | composition via `measured` | finding.measured | 1 |
@@ -98,7 +98,7 @@ Relationships in diagram 3:
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
 | fact_known | inheritance (the source is the parent) | quantity_fact.known | — |
-| quantity_fact.known | composition via `value` | quantity | 1 |
+| quantity_fact.known | association via `value` | quantity (common/quantity) | 1 |
 | quantity_fact | inheritance (the source is the parent) | quantity_fact.known | — |
 | quantity_fact | inheritance (the source is the parent) | fact_not_applicable | — |
 | fact_known | inheritance (the source is the parent) | text_fact.known | — |
@@ -114,14 +114,10 @@ Relationships in diagram 3:
 | boolean_fact | inheritance (the source is the parent) | fact_not_applicable | — |
 | money_fact | inheritance (the source is the parent) | fact_not_applicable | — |
 | obligation | composition via `subject` | subject | 1 |
-| finding.measured | inheritance (the source is the parent) | quantity | — |
 | obligation_outcome | composition via `source` | source | 0..1 |
 | waiver | composition via `subject` | subject | 1 |
-| quantity | inheritance (the source is the parent) | scope.nozzle_diameter (record/manufacturing-guideline) | — |
-| quantity | inheritance (the source is the parent) | relative.floor (record/manufacturing-guideline) | — |
-| quantity | inheritance (the source is the parent) | limit.quantities (record/manufacturing-guideline) | — |
 
-Types of other contracts, drawn as stubs: [`record/assembly`](assembly.md), [`record/manufacturing-guideline`](manufacturing-guideline.md), [`record/part`](part.md), [`record/product`](product.md).
+Types of other contracts, drawn as stubs: [`common/quantity`](../common/quantity.md), [`record/assembly`](assembly.md), [`record/part`](part.md), [`record/product`](product.md).
 
 ## Types
 
@@ -516,19 +512,6 @@ In diagram 3.
 |---|---|---|---|
 | `value` | `boolean` | yes |  |
 
-### `quantity`
-
-In diagram 3.
-
-A value or a closed interval (lower <= upper) in one unit
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `value` | `number` | no |  |
-| `lower` | `number` | no |  |
-| `upper` | `number` | no |  |
-| `units` | `units` | yes |  |
-
 ## Enums
 
 Named enum definitions, and the enums of fields that have more than 6 values, which the field's type does not spell out. Enums have no colour in the diagrams.
@@ -536,7 +519,6 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 | Enum | Values | Description |
 |---|---|---|
 | `stage` | `ground`, `intent`, `specify`, `concept`, `layout`, `parts`, `detail`, `bom`, `analysis`, `critique`, `reconcile`, `design_freeze`, `release` | A flow stage, in flow order |
-| `units` | `mm`, `um`, `m`, `mm2`, `mm3`, `deg`, `rad`, `N`, `kN`, `N_mm`, `N_m`, `MPa`, `GPa`, `bar`, `g`, `kg`, `kg_m3`, `g_cm3`, `deg_C`, `K`, `s`, `min`, `h`, `d`, `cycles`, `count`, `rpm`, `Hz`, `mm_s`, `m_s`, `percent`, `dimensionless`, `J`, `J_m`, `kJ_m2`, `W`, `kW`, `W_m_K`, `um_m_K`, `per_K` | The closed unit set; manufacturing_intent.UNITS gives each its dimension and conversion. An unlisted unit is refused, never guessed |
 | `basis` | `measured`, `supplier_typical`, `allowable`, `estimate`, `user_declared`, `assumed`, `standard`, `calculated` | What kind of value a known fact holds. supplier_typical and estimate are never allowables; allowable needs its conditions and derivation; assumed names the bounded assumption it rests on |
 | `service_class` | `appearance_concept`, `fit_assembly`, `functional_demo`, `working_prototype`, `production`, `safety_critical`, `unknown` |  |
 | `consequence_severity` | `negligible`, `minor`, `major`, `critical` |  |

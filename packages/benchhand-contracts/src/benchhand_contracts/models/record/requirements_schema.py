@@ -3,64 +3,17 @@
 
 from __future__ import annotations
 
-from typing import Annotated
-from pydantic import ConfigDict, Field, StringConstraints
-from benchhand_contracts.base import ContractModel
-from . import common_schema
 from enum import Enum, StrEnum
-
-
-class Preference(ContractModel):
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    id: Annotated[str, Field(pattern="^PRF-[0-9]{3}$")]
-    text: Annotated[str, Field(min_length=1)]
-    source: common_schema.Source
-    weight: Annotated[float, Field(gt=0.0, le=1000.0)]
-    criterion: common_schema.Criterion | None = None
-    subjects: Annotated[
-        list[
-            common_schema.Subject1 | common_schema.Subject2 | common_schema.Subject3 | common_schema.Subject4
-        ]
-        | None,
-        Field(min_length=1),
-    ] = None
+from benchhand_contracts.base import ContractModel
+from pydantic import ConfigDict, Field, StringConstraints
+from . import common_schema
+from typing import Annotated
 
 
 class Status(Enum):
     open = "open"
     validated = "validated"
     invalidated = "invalidated"
-
-
-class Assumption(ContractModel):
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    id: Annotated[str, Field(pattern="^ASM-[0-9]{3}$")]
-    text: Annotated[str, Field(min_length=1)]
-    origin: Annotated[str, Field(min_length=1)]
-    reason: Annotated[str, Field(min_length=1)]
-    bounds: (
-        common_schema.Quantity1
-        | common_schema.Quantity2
-        | Annotated[str, StringConstraints(min_length=1)]
-        | None
-    ) = None
-    requirements: Annotated[list[common_schema.RequirementId] | None, Field(min_length=1)] = None
-    owner: Annotated[str, Field(min_length=1)]
-    validation: Annotated[str, Field(min_length=1)]
-    """
-    the check, test or answer that would confirm or refute it
-    """
-    status: Status
-    decision: Annotated[str | None, Field(pattern="^DR-[0-9]{3}$")] = None
-    """
-    A decision record id; hw/decisions/DR-###-<slug>.md holds it
-    """
 
 
 class Status11(Enum):
@@ -174,6 +127,48 @@ class Risk(ContractModel):
 class WaiverPolicy(Enum):
     forbidden = "forbidden"
     approval_required = "approval_required"
+
+
+class Preference(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    id: Annotated[str, Field(pattern="^PRF-[0-9]{3}$")]
+    text: Annotated[str, Field(min_length=1)]
+    source: common_schema.Source
+    weight: Annotated[float, Field(gt=0.0, le=1000.0)]
+    criterion: common_schema.Criterion | None = None
+    subjects: Annotated[
+        list[
+            common_schema.Subject1 | common_schema.Subject2 | common_schema.Subject3 | common_schema.Subject4
+        ]
+        | None,
+        Field(min_length=1),
+    ] = None
+
+
+class Assumption(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    id: Annotated[str, Field(pattern="^ASM-[0-9]{3}$")]
+    text: Annotated[str, Field(min_length=1)]
+    origin: Annotated[str, Field(min_length=1)]
+    reason: Annotated[str, Field(min_length=1)]
+    bounds: common_schema.Quantity | Annotated[str, StringConstraints(min_length=1)] | None = None
+    requirements: Annotated[list[common_schema.RequirementId] | None, Field(min_length=1)] = None
+    owner: Annotated[str, Field(min_length=1)]
+    validation: Annotated[str, Field(min_length=1)]
+    """
+    the check, test or answer that would confirm or refute it
+    """
+    status: Status
+    decision: Annotated[str | None, Field(pattern="^DR-[0-9]{3}$")] = None
+    """
+    A decision record id; hw/decisions/DR-###-<slug>.md holds it
+    """
 
 
 class VisibilityItem(ContractModel):
