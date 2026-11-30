@@ -195,13 +195,15 @@ figure button:focus-visible { outline: 2px solid var(--accent); outline-offset: 
 .progress { height: 4px; background: var(--surface); }
 .progress > span { display: block; height: 100%; background: var(--accent); width: var(--p, 0%); transition: width var(--dur) var(--ease); }
 
-/* The shell: one grid on every route. Top bar, stage rail, main panel, viewer dock; the drawer overlays. */
+/* The shell: one grid on every route. Top bar, stage rail, then the work area: main panel and viewer dock. */
+:root { --drawer-w: 0px; --top-h: 3.5rem; --rail-h: 3rem; }
 .shell {
-  display: grid; min-height: 100vh;
-  grid-template-columns: 13rem minmax(0, 1fr) minmax(24rem, 0.9fr);
+  display: grid; min-height: 100vh; padding-right: var(--drawer-w);
+  grid-template-columns: 13rem minmax(0, 1fr);
   grid-template-rows: auto 1fr;
-  grid-template-areas: "top top top" "rail main dock";
+  grid-template-areas: "top top" "rail work";
 }
+.work { grid-area: work; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(24rem, 0.9fr); grid-template-areas: "main dock"; align-items: start; }
 .topbar {
   grid-area: top; position: sticky; top: 0; z-index: 5; background: var(--bg);
   display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap;
@@ -216,9 +218,16 @@ figure button:focus-visible { outline: 2px solid var(--accent); outline-offset: 
 .live { position: relative; }
 .live > summary { display: inline-flex; align-items: center; gap: var(--sp-2); min-height: var(--hit); padding: 0 var(--sp-2); list-style: none; font: var(--bh-label); text-transform: uppercase; }
 .live > summary::-webkit-details-marker { display: none; }
-.live-menu { position: absolute; right: 0; top: 100%; z-index: 6; display: grid; gap: var(--sp-2); padding: var(--sp-3); background: var(--bg); border: var(--rule-strong); border-radius: var(--radius); width: max-content; }
+.live-menu { position: absolute; right: 0; top: 100%; z-index: 6; display: grid; gap: var(--sp-2); padding: var(--sp-3); background: var(--bg); border: var(--rule-strong); border-radius: var(--radius); width: max-content; max-width: calc(100vw - 2rem); }
+.live-menu[hidden] { display: none; }
+.live-toggle { font: var(--bh-label); text-transform: uppercase; }
+.theme .switch-state { font: var(--bh-label); border: var(--rule); border-radius: var(--radius); padding: 0 var(--sp-1); }
+.theme[aria-checked="true"] { border-color: var(--accent); color: var(--accent); }
+.theme[aria-checked="true"] .switch-state { background: var(--accent); color: var(--sl-color-text-invert); border-color: var(--accent); }
+.needs { display: inline-flex; align-items: center; min-height: var(--hit); padding: 0 var(--sp-2); border: 2px solid var(--accent); border-radius: var(--radius); color: var(--accent); font: var(--bh-label); text-transform: uppercase; text-decoration: none; }
+.needs[hidden], .stages-toggle { display: none; }
 
-.rail { grid-area: rail; border-right: var(--rule); padding: var(--sp-3) var(--sp-2); position: sticky; top: 3.5rem; align-self: start; max-height: calc(100vh - 3.5rem); overflow-y: auto; }
+.rail { grid-area: rail; border-right: var(--rule); padding: var(--sp-3) var(--sp-2); position: sticky; top: var(--top-h); align-self: start; max-height: calc(100vh - var(--top-h)); overflow-y: auto; }
 .rail ol, .rail ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 1px; }
 .rail .places { margin-top: var(--sp-3); padding-top: var(--sp-3); border-top: var(--rule); }
 .rail a {
@@ -261,6 +270,9 @@ details.cel code { display: block; overflow-wrap: anywhere; padding: var(--sp-1)
 .changes summary > * + * { margin-left: var(--sp-2); }
 .next-elsewhere a { margin-left: var(--sp-2); }
 .record-tabs { border-top: var(--rule-strong); padding-top: var(--sp-3); }
+/* Tables that fit their panel: the first column wraps as prose; a stacked table turns each row into a card under 768. */
+.fit-stack td:first-child, .fit-prose td:first-child { white-space: normal; font-family: inherit; min-width: 12rem; }
+.fit-stack td:not(:first-child), .fit-stack th:not(:first-child) { white-space: nowrap; width: 1%; text-align: right; }
 
 /* Reference IDs: the one link style for an object. Nothing else looks like this. */
 button.ref {
@@ -279,11 +291,12 @@ td:first-child button.ref { white-space: nowrap; }
 details.prov { display: inline-block; position: relative; }
 details.prov > summary { font: var(--bh-label); color: var(--muted); list-style: none; text-decoration: underline dotted; }
 details.prov > summary::-webkit-details-marker { display: none; }
-.prov-body { position: absolute; z-index: 4; left: 0; top: 100%; width: min(28rem, 80vw); padding: var(--sp-3); background: var(--bg); border: var(--rule-strong); border-radius: var(--radius); font-size: var(--fs-sm); }
+.prov-body { position: absolute; z-index: 4; left: 0; top: 100%; width: min(28rem, calc(100vw - 2rem)); padding: var(--sp-3); background: var(--bg); border: var(--rule-strong); border-radius: var(--radius); font-size: var(--fs-sm); }
 .prov-body ul { margin: 0; padding-left: var(--sp-4); }
 
 /* The viewer dock. */
-.dock { grid-area: dock; position: sticky; top: 3.5rem; align-self: start; height: calc(100vh - 3.5rem); display: flex; flex-direction: column; border-left: var(--rule); min-width: 0; }
+.dock { grid-area: dock; position: sticky; top: var(--top-h); height: calc(100vh - var(--top-h)); display: flex; flex-direction: column; border-left: var(--rule); min-width: 0; background: var(--bg); z-index: 3; }
+.dock-expand { display: none; }
 .dock-head { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; padding: var(--sp-2) var(--sp-3); border-bottom: var(--rule); }
 .views { flex: 1; display: grid; grid-template-columns: 1fr; grid-auto-rows: 1fr; position: relative; min-height: 14rem; }
 .views.side { grid-template-columns: 1fr 1fr; gap: 2px; }
@@ -298,11 +311,15 @@ details.prov > summary::-webkit-details-marker { display: none; }
 .camera .cam-group { display: inline-flex; align-items: center; gap: var(--sp-1); margin-right: var(--sp-2); }
 .btn.cam { min-width: var(--hit); padding: 0; }
 
-/* The detail drawer: over the dock column, never narrower than the dock. */
+/* The detail drawer. From 1024 up it takes a column on the right and pushes the page (non-modal); below 1024
+ * it covers the page and is modal. */
+.drawer-open { --drawer-w: 26rem; }
 .drawer {
-  position: fixed; z-index: 8; top: 3.5rem; right: 0; bottom: 0; width: min(34rem, 100vw);
+  position: fixed; z-index: 8; top: 0; right: 0; bottom: 0; width: var(--drawer-w);
   background: var(--bg); border-left: var(--rule-strong); overflow-y: auto; display: flex; flex-direction: column;
 }
+.limits { display: grid; }
+.limits > span { white-space: nowrap; }
 .drawer[hidden] { display: none; }
 .drawer-head { position: sticky; top: 0; background: var(--bg); display: flex; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); border-bottom: var(--rule); }
 .drawer-body { padding: var(--sp-3) var(--sp-4) var(--sp-6); }
@@ -336,28 +353,44 @@ dialog.search input { width: 100%; font: inherit; padding: var(--sp-2); border: 
 #search-results li[aria-selected="true"], #search-results li:hover { background: var(--surface); }
 .version-pair select { min-width: 9rem; }
 
-/* 768 to 1279: the viewer docks above the main panel. */
+/* 1024 to 1279: the viewer is a sticky strip over the main panel, 30vh, that expands to 70vh on request. */
 @media (max-width: 79.99rem) {
-  .shell { grid-template-columns: 12rem minmax(0, 1fr); grid-template-rows: auto auto 1fr; grid-template-areas: "top top" "rail dock" "rail main"; }
-  .dock { position: relative; top: 0; height: auto; border-left: 0; border-bottom: var(--rule); }
-  .dock .views { flex: none; height: 40vh; min-height: 16rem; }
-  .rail { grid-row: 2 / 4; }
+  .shell { grid-template-columns: 12rem minmax(0, 1fr); }
+  .work { grid-template-columns: minmax(0, 1fr); grid-template-areas: "dock" "main"; }
+  .dock { height: max(30vh, 14rem); border-left: 0; border-bottom: var(--rule); }
+  .dock.expanded { height: 70vh; }
+  .dock-expand { display: inline-flex; }
+  .dock:not(.expanded) .camera, .dock:not(.expanded) .dock-extra { display: none; }
+  .drawer-open { --drawer-w: 24rem; }
 }
-/* Under 768: the rail is a strip under the top bar. */
+/* Under 1024: the drawer covers the page and is modal. */
+@media (max-width: 63.99rem) {
+  .drawer-open { --drawer-w: 0px; }
+  .drawer { width: min(30rem, 100vw); box-shadow: 0 0 0 100vmax color-mix(in srgb, var(--sl-color-black) 40%, transparent); }
+}
+/* Under 768: the stage list folds behind one button beside History and Files; the viewer is a 28vh sticky
+ * strip under that row and expands to the full screen. */
 @media (max-width: 47.99rem) {
-  .shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto 1fr; grid-template-areas: "top" "rail" "dock" "main"; }
-  .rail { grid-row: auto; position: sticky; top: 0; max-height: none; border-right: 0; border-bottom: var(--rule); padding: var(--sp-1); overflow-x: auto; background: var(--bg) var(--scroll-cue); z-index: 4; display: flex; }
+  .shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto 1fr; grid-template-areas: "top" "rail" "work"; }
+  .rail { position: sticky; top: 0; max-height: none; border-right: 0; border-bottom: var(--rule); padding: var(--sp-1) var(--sp-2); background: var(--bg); z-index: 4; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); overflow: visible; }
+  .stages-toggle { display: inline-flex; flex: 1 1 auto; justify-content: flex-start; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rail ol.stages { display: none; order: 3; flex-basis: 100%; max-height: 60vh; overflow-y: auto; }
+  .rail.open ol.stages { display: grid; }
+  .rail ul.places { display: flex; margin: 0; padding: 0; border-top: 0; }
+  .topbar { position: static; padding: var(--sp-2) var(--sp-3); gap: var(--sp-2); }
   .topbar .project { display: none; }
-  .rail ol, .rail ul { display: flex; }
-  .rail .places { margin: 0 0 0 var(--sp-2); padding: 0 0 0 var(--sp-2); border-top: 0; border-left: var(--rule); }
-  .rail a { white-space: nowrap; }
-  .topbar { position: static; }
-  .dock .views { height: 35vh; min-height: 13rem; }
-  .views.side { grid-template-columns: 1fr 1fr; }
+  .dock { top: var(--rail-h); height: max(28vh, 12rem); }
+  .dock.expanded { position: fixed; inset: 0; height: auto; z-index: 9; }
   .camera .cam-group > .label { display: none; }
   main { padding: var(--sp-3) var(--sp-3) var(--sp-6); }
-  .drawer { top: 0; }
   #search-results li { grid-template-columns: 5rem 1fr; }
   #search-results li > .muted { display: none; }
   details.cel { margin-left: 0; }
+  details.prov { position: static; display: inline; }
+  .prov-body { position: static; width: auto; margin-top: var(--sp-1); }
+  .fit-stack thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .fit-stack tr { display: grid; grid-template-columns: repeat(auto-fill, minmax(5.5rem, 1fr)); border-bottom: var(--rule); padding: var(--sp-1) 0; }
+  .fit-stack td { border: 0; text-align: left !important; width: auto !important; }
+  .fit-stack td:first-child { grid-column: 1 / -1; min-width: 0; font-weight: 600; }
+  .fit-stack td:not(:first-child)::before { content: attr(data-label) " "; font: var(--bh-label); color: var(--muted); }
 }

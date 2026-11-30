@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-// Global search, opened with `/` or Ctrl-K: parts, interfaces, joints, decisions, requirements, checks and
+// Global search, opened with Ctrl-K or Cmd-K: parts, interfaces, joints, decisions, requirements, checks and
 // the selected version's files. A result opens the same drawer as any reference ID.
 
 import { get } from "./api.js";
@@ -62,8 +62,9 @@ export function openSearch() {
 }
 
 export function initSearch() {
+  // Only the modifier shortcut: a single-key one fires while speech input types (WCAG 2.1.4), and the
+  // prototype has no settings page to turn one off.
   document.addEventListener("keydown", (e) => {
-    const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName ?? "");
-    if ((e.key === "k" && (e.ctrlKey || e.metaKey)) || (e.key === "/" && !typing)) { e.preventDefault(); openSearch(); }
+    if (e.key.toLowerCase() === "k" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); openSearch(); }
   });
 }

@@ -164,16 +164,21 @@ export class Stage {
     this.controls = this.allControls[0];
   }
 
-  /** Frame the model once; a later load keeps the camera (the hot-swap rule). */
+  /** Frame the model once; a later load keeps the camera (the hot-swap rule). A pane taller than wide moves
+   * the camera back by its aspect, so the model fits the pane's width too. */
   fit(force = false) {
     const root = this.views[0]?.root;
     if (!root || (this.fitted && !force)) return;
+    for (const v of this.views) v.resize();
     const box = new THREE.Box3().setFromObject(root);
     const size = box.getSize(new THREE.Vector3()).length();
     const centre = box.getCenter(new THREE.Vector3());
-    this.camera.position.copy(centre).add(new THREE.Vector3(0.9, 0.6, 1.1).multiplyScalar(size));
+    const pane = this.views[0].container;
+    const aspect = pane.clientWidth && pane.clientHeight ? pane.clientWidth / pane.clientHeight : 1;
+    const back = Math.max(1, 1.2 / aspect);
+    this.camera.position.copy(centre).add(new THREE.Vector3(0.9, 0.6, 1.1).multiplyScalar(size * back));
     this.camera.near = size / 200;
-    this.camera.far = size * 20;
+    this.camera.far = size * 20 * back;
     this.camera.updateProjectionMatrix();
     this.target.copy(centre);
     this.fitted = true;

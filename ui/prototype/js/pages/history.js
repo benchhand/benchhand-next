@@ -7,7 +7,7 @@
 
 import { get, diff, DIFF_PAIRS } from "../api.js";
 import { state, set } from "../state.js";
-import { h, badge, table, empty, diffRow, beforeAfter, ref } from "../ui.js";
+import { h, fill, badge, table, empty, diffRow, beforeAfter, ref } from "../ui.js";
 import { pairChanges } from "../dock.js";
 import { history } from "../drawer.js";
 
@@ -16,8 +16,9 @@ export async function historyPage(main, params) {
   const list = versions.versions;
   const labels = list.map((v) => v.label);
   const to = labels.includes(params.get("to")) ? params.get("to") : state.version;
+  // From defaults to the version just before To; the top-bar picker is To.
   const earlier = list.filter((v) => v.number < list.find((x) => x.label === to).number);
-  const from = labels.includes(params.get("from")) ? params.get("from") : (earlier.filter((v) => v.glb).at(-1) ?? earlier.at(-1) ?? list[0]).label;
+  const from = labels.includes(params.get("from")) ? params.get("from") : (earlier.at(-1) ?? list[0]).label;
   const obj = params.get("obj") || "";
   if (state.version !== to || state.compare !== from) set({ version: to, compare: from });
   const go = (patch) => {
@@ -32,7 +33,7 @@ export async function historyPage(main, params) {
     h("label.label", { for: "h-to" }, "To"), pick("h-to", to, (x) => go({ to: x })),
     h("button.btn", { type: "button", onClick: () => go({ from: to, to: from }) }, "Swap"),
     obj ? h("span.btn-row", {}, h("span.label", {}, "Only"), ref(obj), h("button.btn", { type: "button", onClick: () => go({ obj: "" }) }, "Show all")) : null);
-  main.replaceChildren(h("div.stage-head", {}, h("span.label", {}, "History"), h("h1", {}, `${from} → ${to}`)), picker,
+  fill(main, h("div.stage-head", {}, h("span.label", {}, "History"), h("h1", {}, `${from} → ${to}`)), picker,
     obj ? await objectHistory(obj, from, to, list) : await pairBody(from, to, list, flow));
 }
 

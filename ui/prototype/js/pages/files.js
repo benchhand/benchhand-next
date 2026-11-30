@@ -6,9 +6,9 @@
 // package: what ships and what is still missing. Each row opens the file in the drawer.
 
 import { get } from "../api.js";
-import { state } from "../state.js";
-import { h, badge, table, empty, ref } from "../ui.js";
-import { KIND_WORDS, bytes, csvHref } from "../drawer.js";
+import { state, set } from "../state.js";
+import { h, fill, badge, table, empty, ref } from "../ui.js";
+import { KIND_WORDS, bytes, csvHref, downloadLink } from "../drawer.js";
 
 export async function filesPage(main, sub, params) {
   if (sub === "release") return releasePage(main);
@@ -32,17 +32,25 @@ export async function filesPage(main, sub, params) {
       parts.map((p) => h("option", { value: p, selected: p === part ? true : null }, p))),
     h("a.btn", { href: csvHref(bom.rows), download: `bom-${state.version}.csv` }, "BOM as CSV"),
     h("a.btn", { href: "#/files/release" }, "Release package"));
-  main.replaceChildren(h("div.stage-head", {}, h("span.label", {}, "Files"), h("h1", {}, `${state.version} · ${data.files.length} files`),
+  fill(main, h("div.stage-head", {}, h("span.label", {}, "Files"), h("h1", {}, `${state.version} · ${data.files.length} files`),
     badge(data.sealed ? "sealed" : "draft")), filters,
-    shown.length ? h("div.stack", {}, kinds.filter((k) => shown.some((f) => f.kind === k)).map((k) => group(k, shown.filter((f) => f.kind === k))))
+    shown.length ? h("div.stack", {}, kinds.filter((k) => shown.some((f) => f.kind === k)).map((k) => group(k, shown.filter((f) => f.kind === k))),
+      !kind || kind === "render" ? (kinds.includes("render") ? null : noRenders()) : null)
       : empty("No file matches", "Clear a filter to see more.", h("button.btn", { type: "button", onClick: () => go({ kind: "", part: "" }) }, "Clear filters")));
 }
 
+/** Renders exist only where the record has them; say where. */
+const RENDER_VERSIONS = ["v4", "v10"];
+const noRenders = () => h("section.sub", {}, h("h2.label", {}, "Renders (0)"),
+  empty(`No renders on ${state.version}`, `The record has renders for ${RENDER_VERSIONS.join(" and ")}.`,
+    h("button.btn", { type: "button", onClick: () => set({ version: RENDER_VERSIONS.at(-1) }) }, `Show ${RENDER_VERSIONS.at(-1)} files`)));
+
+/** One kind's files. The version's state is in the header; a row carries a badge only when its check fails. */
 function group(kind, files) {
   return h("section.sub", {}, h("h2.label", {}, `${KIND_WORDS[kind]} (${files.length})`),
-    table(["File", "Part", "Format", "Size", "Made in", "State"], files.map((f) => [
-      ref(`file:${f.id}`, f.name), f.part ? ref(f.part) : "Assembly", f.format, bytes(f.size),
-      h("a", { href: `#/stage/${f.stage}` }, f.stage.replace("_", " ")), f.result ? badge(f.result) : badge(f.sealed ? "sealed" : "draft")])));
+    table(["File", "Part", "Format", "Size", "Made in", ""], files.map((f) => [
+      h("span.btn-row", {}, ref(`file:${f.id}`, f.name), f.result === "fail" ? badge("fail", "Check fails") : null), f.part ? ref(f.part) : "Assembly", f.format, bytes(f.size),
+      h("a", { href: `#/stage/${f.stage}` }, f.stage.replace("_", " ")), downloadLink(f)])));
 }
 
 /** What a release ships, checked against the selected version's files and gates. */
@@ -66,9 +74,9 @@ async function releasePage(main) {
     { label: "Sealed version", ok: v.sealed, why: v.sealed ? null : `${v.label} is a draft` },
   ];
   const missing = rows.filter((r) => !r.ok);
-  main.replaceChildren(h("div.stage-head", {}, h("span.label", {}, "Release package"), h("h1", {}, `${v.label}: ${missing.length ? `${missing.length} missing` : "ready to ship"}`)),
+  fill(main, h("div.stage-head", {}, h("span.label", {}, "Release package"), h("h1", {}, `${v.label}: ${missing.length ? `${missing.length} missing` : "ready to ship"}`), badge(v.sealed ? "sealed" : "draft")),
     h("p.btn-row", {}, h("a", { href: "#/files" }, "All files"), h("a", { href: "#/stage/release" }, "Release stage")),
     missing.length ? h("section.sub", {}, h("h2.label", {}, "Missing"), table(["Item", "Why"], missing.map((r) => [r.part ? ref(r.part, r.label) : r.label, r.why ?? "—"]))) : null,
-    h("section.sub", {}, h("h2.label", {}, "Ships"), table(["Item", "File", "State"], rows.filter((r) => r.ok).map((r) => [r.label, r.file ? ref(`file:${r.file.id}`, r.file.name) : r.link ?? "—", badge(r.file?.sealed ? "sealed" : "draft")]))));
+    h("section.sub", {}, h("h2.label", {}, "Ships"), table(["Item", "File", ""], rows.filter((r) => r.ok).map((r) => [r.label, r.file ? ref(`file:${r.file.id}`, r.file.name) : r.link ?? "—", r.file ? downloadLink(r.file) : ""]))));
 }
 const item = (label, file, part) => ({ label, file, part, ok: !!file, why: file ? null : "not produced on this version" });

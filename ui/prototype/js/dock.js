@@ -8,13 +8,27 @@
 
 import { get, diff, DIFF_PAIRS, onEvent } from "./api.js";
 import { state, select, subscribe, set } from "./state.js";
-import { h, badge, button, empty, errorState, toast } from "./ui.js";
+import { h, fill, badge, button, empty, errorState, toast } from "./ui.js";
 
 let stage = null; // the three.js Stage
 let changes = new Map(); // PN -> added | removed | changed, for the compare pair
 let isolate = false;
+let expanded = false;
+let lastSide = false;
 let loadedKey = "";
 const host = () => document.getElementById("dock");
+
+/** Grow the viewer strip (1279 and under): to 70vh from 768, to the full screen below 768, where the page
+ * behind is inert until it shrinks. */
+function setExpanded(on) {
+  expanded = on;
+  host().classList.toggle("expanded", on);
+  const full = on && window.matchMedia("(max-width: 47.99rem)").matches;
+  for (const el of document.querySelectorAll(".topbar, .rail, #main")) el.inert = full;
+  const btn = document.getElementById("dock-expand");
+  if (btn) { btn.setAttribute("aria-expanded", String(on)); btn.textContent = on ? "Shrink viewer" : "Expand viewer"; }
+  requestAnimationFrame(() => stage?.fit(true));
+}
 
 const FLIP = { added: "removed", removed: "added", changed: "changed" };
 
@@ -73,7 +87,9 @@ async function loadViews(cur, cmp) {
   stage.setViews(side ? [cmp.label, cur.label] : [cur.label]);
   await Promise.all(stage.views.map((v, i) => v.load((side ? [cmp.glb, cur.glb] : [cur.glb])[i])));
   if (state.mode === "overlay" && cmp) await overlayRemoved(three, cmp);
-  stage.fit();
+  // A switch between one pane and two changes the pane's aspect, so frame the model again for it.
+  stage.fit(!!side !== lastSide);
+  lastSide = !!side;
   repaint();
 }
 
@@ -107,14 +123,17 @@ export async function syncDock(force = false) {
   changes = cmp ? await pairChanges(cmp.label, cur.label) : new Map();
   const toggle = (text, on, fn) => button(text, { pressed: on, onClick: () => { fn(); syncDock(true); } });
   const nearest = list.filter((v) => v.glb).reduce((a, b) => (Math.abs(b.number - cur.number) < Math.abs(a.number - cur.number) ? b : a));
-  host().replaceChildren(
+  fill(host(),
     h("header.dock-head", {},
-      h("span.label", {}, cmp ? `${cmp.label} → ${cur.label}` : cur.label),
+      h("span.label", {}, cmp ? `${cur.label}, compared with ${cmp.label}` : cur.label),
       cmp ? toggle("Overlay", state.mode === "overlay", () => set({ mode: "overlay" })) : null,
       cmp ? toggle("Side by side", state.mode === "side", () => set({ mode: "side" })) : null,
       h("span.spacer"),
-      button("Isolate", { pressed: isolate, onClick: () => { isolate = !isolate; repaint(); syncDock(true); } }),
-      button("Capture", { onClick: capture, title: "Save the view as a PNG" })),
+      h("span.btn-row.dock-extra", {},
+        button("Isolate", { pressed: isolate, onClick: () => { isolate = !isolate; repaint(); syncDock(true); } }),
+        button("Capture", { onClick: capture, title: "Save the view as a PNG" })),
+      h("button.btn.dock-expand", { type: "button", id: "dock-expand", "aria-expanded": String(expanded), "aria-controls": "dock", onClick: () => setExpanded(!expanded) },
+        expanded ? "Shrink viewer" : "Expand viewer")),
     h("div.progress", { id: "build-progress", role: "progressbar", "aria-label": "Build", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": "0", hidden: true }, h("span")),
     cur.glb ? h("div.views", { id: "views" })
       : h("div.views.no-model", {}, empty(`No 3D model for ${cur.label}`, `${nearest.label} is the nearest version with a model.`,
@@ -151,6 +170,11 @@ function cameraControls() {
 }
 
 export function initDock() {
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || !expanded || document.querySelector("dialog[open]")) return;
+    setExpanded(false);
+    document.getElementById("dock-expand")?.focus();
+  });
   subscribe((s, patch) => {
     if ("version" in patch || "compare" in patch || "mode" in patch) { syncDock(); return; }
     if ("selection" in patch) {
