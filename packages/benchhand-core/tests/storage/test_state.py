@@ -65,8 +65,10 @@ def _open(
     root: Path,
     state_dir: Path | None = None,
     registry: TableRegistry | None = None,
+    limits: state.StateLimits | None = None,
 ) -> StateOpening:
-    opening = (registry or storage_registry()).open(ProjectLayout(root), state_dir, state.StateLimits(0.2))
+    limits = limits or state.StateLimits(busy_timeout_s=0.2)
+    opening = (registry or storage_registry()).open(ProjectLayout(root), state_dir, limits)
     opened.append(opening)
     return opening
 
@@ -548,3 +550,378 @@ def test_a_machine_folder_swapped_between_check_and_open_is_refused(
 
     monkeypatch.setattr(state.sqlite3, "connect", swapping)
     _refusal(_open(opened, project), StateUnavailableReason.path_refused)
+
+
+# The review of PR #42: identity after the open, hard links, the reset's evidence, ownership and budgets.
+
+
+def _on_wal(monkeypatch: pytest.MonkeyPatch, hook: Callable[[], None]) -> None:
+    """Run `hook` as the open's first statement on the file, after FR-063's second check has passed."""
+    real = sqlite3.connect
+
+    class Hooked(sqlite3.Connection):
+        def execute(self, sql: str, *args: object) -> sqlite3.Cursor:  # type: ignore[override]
+            if sql.startswith("PRAGMA journal_mode=WAL"):
+                hook()
+            return super().execute(sql, *args)  # type: ignore[arg-type]
+
+    def hooked(database: str, *args: object, **kwargs: object) -> sqlite3.Connection:
+        return real(database, *args, factory=Hooked, **kwargs)  # type: ignore[arg-type, misc]
+
+    monkeypatch.setattr(state.sqlite3, "connect", hooked)
+
+
+def test_a_database_swapped_for_a_link_to_itself_is_refused(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, opened: list[StateOpening]
+) -> None:
+    """The second check follows no link: a link to the same inode is another entry, so it's refused."""
+    path = ProjectLayout(project).state_database
+    _database(_open(opened, project)).close()
+    before = path.read_bytes()
+    moved = tmp_path / "moved.sqlite"
+    real = sqlite3.connect
+
+    def swapping(database: str, *args: object, **kwargs: object) -> sqlite3.Connection:
+        path.rename(moved)
+        path.symlink_to(moved)
+        return real(database, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(state.sqlite3, "connect", swapping)
+    _refusal(_open(opened, project), StateUnavailableReason.path_refused)
+    assert moved.read_bytes() == before
+
+
+def _hard_link(project: Path, tmp_path: Path, name: str) -> tuple[Path, bytes]:
+    outside = tmp_path / "outside"
+    outside.write_bytes(b"another file's bytes")
+    os.link(outside, ProjectLayout(project).machine / name)
+    return outside, outside.read_bytes()
+
+
+@pytest.mark.parametrize("name", ["state.sqlite", *_SIDECARS])
+def test_a_hard_linked_database_or_sidecar_is_state_unsafe(
+    project: Path, tmp_path: Path, opened: list[StateOpening], connects: list[str], name: str
+) -> None:
+    """An inode shared with another path is refused before SQLite opens anything; the other file is kept."""
+    (project / ".benchhand").mkdir()
+    outside, before = _hard_link(project, tmp_path, name)
+    opening = _open(opened, project)
+    _refusal(opening, StateUnavailableReason.state_unsafe)
+    assert _codes(opening) == [("storage.state_unsafe", "error")]
+    assert opening.findings[0].path == f".benchhand/{name}"
+    assert connects == [] and outside.read_bytes() == before
+
+
+def test_a_hard_linked_project_marker_is_state_unsafe(
+    project: Path, tmp_path: Path, opened: list[StateOpening], connects: list[str]
+) -> None:
+    """An empty marker that is a hard link isn't written through, so the other file keeps its bytes."""
+    state_dir = tmp_path / "state"
+    layout = ProjectLayout(project.resolve())
+    layout.state_subfolder(state_dir).mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.write_bytes(b"")
+    os.link(outside, layout.state_project_file(state_dir))
+    opening = _open(opened, project, state_dir)
+    _refusal(opening, StateUnavailableReason.state_unsafe)
+    assert connects == [] and outside.read_bytes() == b""
+
+
+def test_a_create_that_meets_an_inserted_file_checks_it(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, opened: list[StateOpening]
+) -> None:
+    """O_EXCL: a file put under the name at the create is never taken as the one the create made."""
+    (project / ".benchhand").mkdir()
+    outside = tmp_path / "outside"
+    outside.write_bytes(b"another file's bytes")
+    real_open = os.open
+    excl: list[int] = []
+
+    def inserting(path: str, flags: int, *args: object, **kwargs: object) -> int:
+        if path == "state.sqlite" and flags & os.O_EXCL:
+            excl.append(flags)
+            os.link(outside, ProjectLayout(project).state_database)
+        return real_open(path, flags, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(state.os, "open", inserting)
+    opening = _open(opened, project)
+    monkeypatch.undo()
+    assert excl, "the database wasn't created with O_EXCL"
+    _refusal(opening, StateUnavailableReason.state_unsafe)
+    assert outside.read_bytes() == b"another file's bytes"
+
+
+def test_a_reset_deletes_nothing_it_did_not_inspect(
+    project: Path, monkeypatch: pytest.MonkeyPatch, opened: list[StateOpening]
+) -> None:
+    """Another opener's fresh file under the name after this one inspected a torn file: refused, kept."""
+    path = ProjectLayout(project).state_database
+    path.parent.mkdir()
+    _torn(path)
+    fresh = path.with_name("fresh")
+
+    def replace_with_fresh() -> None:
+        fresh.write_bytes(b"another opener's fresh database")
+        fresh.replace(path)
+
+    _on_wal(monkeypatch, replace_with_fresh)
+    opening = _open(opened, project)
+    _refusal(opening, StateUnavailableReason.path_refused)
+    assert path.read_bytes() == b"another opener's fresh database"
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root opens an unreadable file")
+def test_a_file_sqlite_cant_open_is_unavailable_and_kept(project: Path, opened: list[StateOpening]) -> None:
+    """SQLITE_CANTOPEN says nothing about the bytes, so the file isn't reset even in a writable folder."""
+    path = ProjectLayout(project).state_database
+    path.parent.mkdir()
+    _torn(path)
+    path.chmod(0o000)
+    try:
+        opening = _open(opened, project)
+    finally:
+        path.chmod(0o600)
+    _refusal(opening, StateUnavailableReason.io_error)
+    assert _codes(opening) == [("state.unavailable", "info")]
+    assert path.read_bytes() == b"not a database, torn mid-write " * 64
+
+
+_SQLITE_CANTOPEN, _SQLITE_IOERR, _SQLITE_IOERR_READ, _SQLITE_IOERR_CORRUPTFS = 14, 10, 266, 8458
+_SQLITE_PERM, _SQLITE_READONLY, _SQLITE_READONLY_DBMOVED = 3, 8, 1032
+
+
+@pytest.mark.parametrize(
+    ("code", "reason"),
+    [
+        (_SQLITE_CANTOPEN, StateUnavailableReason.io_error),
+        (_SQLITE_IOERR, StateUnavailableReason.io_error),
+        (_SQLITE_IOERR_READ, StateUnavailableReason.io_error),
+        (_SQLITE_IOERR_CORRUPTFS, StateUnavailableReason.io_error),
+        (_SQLITE_PERM, StateUnavailableReason.read_only),
+        (_SQLITE_READONLY, StateUnavailableReason.read_only),
+        (_SQLITE_READONLY_DBMOVED, StateUnavailableReason.read_only),
+    ],
+    ids=["cantopen", "ioerr", "ioerr_read", "ioerr_corruptfs", "perm", "readonly", "readonly_dbmoved"],
+)
+def test_an_error_that_is_no_evidence_of_damage_never_resets(
+    project: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    opened: list[StateOpening],
+    code: int,
+    reason: StateUnavailableReason,
+) -> None:
+    """FR-041's reset needs SQLITE_CORRUPT or SQLITE_NOTADB; these extended codes leave the file as it was."""
+    path = ProjectLayout(project).state_database
+    _database(_open(opened, project)).close()
+    before = (path.stat().st_ino, path.read_bytes())
+
+    def failing() -> None:
+        error = sqlite3.OperationalError("injected")
+        error.sqlite_errorcode = code  # type: ignore[attr-defined]
+        raise error
+
+    _on_wal(monkeypatch, failing)
+    opening = _open(opened, project)
+    _refusal(opening, reason)
+    assert _codes(opening) == [("state.unavailable", "info")]
+    assert (path.stat().st_ino, path.read_bytes()) == before
+
+
+def test_a_slow_integrity_check_is_unavailable_not_reset(project: Path, opened: list[StateOpening]) -> None:
+    """quick_check_s is the check's deadline; past it the file and its rows are kept."""
+    database = _database(_open(opened, project))
+    rows = [(f"{index:064x}", f"design/part-{index}.step") for index in range(2000)]
+    database.connection.executemany("INSERT INTO object_uses VALUES (?, ?)", rows)
+    database.close()
+    opening = _open(opened, project, limits=state.StateLimits(busy_timeout_s=0.2, quick_check_s=0.0))
+    _refusal(opening, StateUnavailableReason.check_timeout)
+    assert _codes(opening) == [("state.unavailable", "info")]
+    kept = _database(_open(opened, project))
+    assert kept.connection.execute("SELECT count(*) FROM object_uses").fetchone() == (2000,)
+
+
+@pytest.mark.parametrize("held", [("state.sqlite",), ("state.sqlite-wal",), ("project", "state.sqlite")])
+def test_an_unclaimed_subfolder_with_state_is_never_adopted(
+    project: Path, opened: list[StateOpening], connects: list[str], held: tuple[str, ...]
+) -> None:
+    """FR-042: a subfolder with no project path recorded, absent or empty, that holds state is left unread."""
+    state_dir = project.parent / "state"
+    subfolder = ProjectLayout(project.resolve()).state_subfolder(state_dir)
+    subfolder.mkdir(parents=True)
+    for name in held:
+        (subfolder / name).write_bytes(b"" if name == "project" else b"someone's state")
+    before = {entry.name: entry.read_bytes() for entry in subfolder.iterdir()}
+    opening = _open(opened, project, state_dir)
+    _refusal(opening, StateUnavailableReason.foreign_project)
+    assert _codes(opening) == [("state.foreign_project", "info")]
+    assert connects == []
+    assert {entry.name: entry.read_bytes() for entry in subfolder.iterdir()} == before
+
+
+def test_existing_state_files_are_made_private(project: Path, opened: list[StateOpening]) -> None:
+    """FR-065: an existing subfolder, marker, database and sidecar of this user lose group and other bits."""
+    state_dir = project.parent / "state"
+    database = _database(_open(opened, project, state_dir))
+    database.close()
+    layout = ProjectLayout(project.resolve())
+    subfolder, marker = layout.state_subfolder(state_dir), layout.state_project_file(state_dir)
+    wal = database.path.with_name("state.sqlite-wal")
+    wal.touch()
+    for entry, mode in ((subfolder, 0o755), (marker, 0o644), (database.path, 0o644), (wal, 0o666)):
+        entry.chmod(mode)
+    _database(_open(opened, project, state_dir))
+    assert stat.S_IMODE(subfolder.stat().st_mode) == 0o700
+    for entry in (marker, database.path, wal):
+        assert stat.S_IMODE(entry.stat().st_mode) == 0o600, entry.name
+
+
+def test_state_another_user_owns_is_state_unsafe(
+    project: Path, monkeypatch: pytest.MonkeyPatch, opened: list[StateOpening], connects: list[str]
+) -> None:
+    """A database folder or file not owned by this user is refused before any open."""
+    _database(_open(opened, project)).close()
+    connects.clear()
+    owner = os.geteuid()
+    monkeypatch.setattr(state.os, "geteuid", lambda: owner + 1)
+    opening = _open(opened, project)
+    monkeypatch.undo()
+    _refusal(opening, StateUnavailableReason.state_unsafe)
+    assert _codes(opening) == [("storage.state_unsafe", "error")]
+    assert connects == []
+
+
+@pytest.mark.parametrize("through_link", [False, True], ids=["direct", "link"])
+def test_a_state_directory_inside_the_project_is_refused(
+    project: Path, tmp_path: Path, opened: list[StateOpening], connects: list[str], through_link: bool
+) -> None:
+    """FR-042: with the override set no database is written inside the project, however the path reaches it."""
+    state_dir = project / "nested" / "state"
+    if through_link:
+        (tmp_path / "alias").symlink_to(project)
+        state_dir = tmp_path / "alias" / "nested" / "state"
+    opening = _open(opened, project, state_dir)
+    _refusal(opening, StateUnavailableReason.inside_project)
+    assert _codes(opening) == [("storage.path_refused", "error")]
+    assert connects == [] and sorted(project.iterdir()) == []
+    assert str(tmp_path) not in opening.findings[0].model_dump_json()
+
+
+def test_a_state_directory_that_cant_be_resolved_names_no_host_path(
+    project: Path, tmp_path: Path, opened: list[StateOpening]
+) -> None:
+    """FR-065: a link loop's resolution error, which names host paths, becomes a finding without them."""
+    loop = tmp_path / "loop"
+    loop.symlink_to(loop)
+    opening = _open(opened, project, loop / "state")
+    _refusal(opening, StateUnavailableReason.path_refused)
+    text = opening.findings[0].model_dump_json()
+    assert str(tmp_path.resolve()) not in text and str(tmp_path) not in text
+
+
+def test_a_marker_swapped_for_a_hard_link_at_its_open_is_not_written_through(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, opened: list[StateOpening]
+) -> None:
+    """The opened marker's handle is checked again, so a hard link put there after the first check is refused."""
+    state_dir = tmp_path / "state"
+    layout = ProjectLayout(project.resolve())
+    layout.state_subfolder(state_dir).mkdir(parents=True)
+    marker = layout.state_project_file(state_dir)
+    marker.write_bytes(b"")
+    marker.chmod(0o600)
+    outside = tmp_path / "outside"
+    outside.write_bytes(b"")
+    outside.chmod(0o600)
+    real_open = os.open
+
+    def swapping(path: str, flags: int, *args: object, **kwargs: object) -> int:
+        if path == "project" and not outside.stat().st_nlink > 1:
+            marker.unlink()
+            os.link(outside, marker)
+        return real_open(path, flags, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(state.os, "open", swapping)
+    opening = _open(opened, project, state_dir)
+    monkeypatch.undo()
+    _refusal(opening, StateUnavailableReason.state_unsafe)
+    assert outside.read_bytes() == b""
+
+
+@pytest.mark.parametrize("name", ["state.sqlite", "state.sqlite-wal"])
+def test_a_state_file_another_user_owns_is_state_unsafe(
+    project: Path, monkeypatch: pytest.MonkeyPatch, opened: list[StateOpening], connects: list[str], name: str
+) -> None:
+    """Only the file is another user's, as fstatat reports it; the folder is this user's."""
+    _database(_open(opened, project)).close()
+    (ProjectLayout(project).machine / "state.sqlite-wal").touch()
+    connects.clear()
+    real_stat = os.stat
+
+    def foreign(path: str, *args: object, **kwargs: object) -> os.stat_result:
+        found = real_stat(path, *args, **kwargs)  # type: ignore[arg-type]
+        if path != name:
+            return found
+        fields = list(found)
+        fields[4] = found.st_uid + 1  # st_uid
+        return os.stat_result(fields)
+
+    monkeypatch.setattr(state.os, "stat", foreign)
+    opening = _open(opened, project)
+    monkeypatch.undo()
+    _refusal(opening, StateUnavailableReason.state_unsafe)
+    assert opening.findings[0].path == f".benchhand/{name}"
+    assert connects == []
+
+
+def test_a_machine_folder_swapped_for_a_link_to_itself_is_refused(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, opened: list[StateOpening]
+) -> None:
+    """The folder is looked up again without following a link: the same folder behind a link is refused."""
+    machine = ProjectLayout(project).machine
+    _database(_open(opened, project)).close()
+    real = sqlite3.connect
+
+    def swapping(database: str, *args: object, **kwargs: object) -> sqlite3.Connection:
+        machine.rename(tmp_path / "moved")
+        machine.symlink_to(tmp_path / "moved")
+        return real(database, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(state.sqlite3, "connect", swapping)
+    _refusal(_open(opened, project), StateUnavailableReason.path_refused)
+
+
+def test_an_unknown_version_is_reset_without_a_full_scan(project: Path, opened: list[StateOpening]) -> None:
+    """The version is read before quick_check, so a deadline that a scan would miss still resets the file."""
+    path = ProjectLayout(project).state_database
+    path.parent.mkdir()
+    connection = sqlite3.connect(path)
+    connection.execute("CREATE TABLE leftover (x)")
+    connection.executemany("INSERT INTO leftover VALUES (?)", [("x" * 200,) for _ in range(2000)])
+    connection.execute("PRAGMA user_version = 7")
+    connection.commit()
+    connection.close()
+    opening = _open(opened, project, limits=state.StateLimits(busy_timeout_s=0.2, quick_check_s=0.0))
+    assert _codes(opening)[0] == ("state.database_reset", "info")
+
+
+def test_a_database_folder_another_user_owns_is_state_unsafe(
+    project: Path, monkeypatch: pytest.MonkeyPatch, opened: list[StateOpening], connects: list[str]
+) -> None:
+    """Only the folder is another user's, as fstat of its handle reports it; the files are this user's."""
+    _database(_open(opened, project)).close()
+    connects.clear()
+    real_fstat = os.fstat
+
+    def foreign(fd: int) -> os.stat_result:
+        found = real_fstat(fd)
+        if not stat.S_ISDIR(found.st_mode):
+            return found
+        fields = list(found)
+        fields[4] = found.st_uid + 1  # st_uid
+        return os.stat_result(fields)
+
+    monkeypatch.setattr(state.os, "fstat", foreign)
+    opening = _open(opened, project)
+    monkeypatch.undo()
+    _refusal(opening, StateUnavailableReason.state_unsafe)
+    assert opening.findings[0].path == ".benchhand"
+    assert connects == []

@@ -4,14 +4,16 @@
 
 """The state database: one SQLite file of disposable rows (spec 003, FR-039 to FR-043, research R11).
 
-No table holds the only copy of anything (FR-040). So a file that won't open, fails `quick_check` or has
-another schema version is deleted and started afresh (FR-041). A locked or read-only file leaves the work
-running without it. Either way the open returns a state and findings, never an exception.
+No table holds the only copy of anything (FR-040). So a file with positive evidence of damage, a corrupt or
+not-a-database error, a failed `quick_check` or another schema version, is deleted and started afresh
+(FR-041). A file that is locked, read-only, can't be opened or checks too slowly leaves the work running
+without it, and is kept. Either way the open returns a state and findings, never an exception.
 
 stdlib `sqlite3` opens by path, so the boundary is the one FR-063 can enforce. The walk reaches the
-database's folder without following a link, and checks `state.sqlite` and each sidecar by
-`fstatat(AT_SYMLINK_NOFOLLOW)`. Then SQLite opens the anchored path, and device, inode and
-`PRAGMA database_list` are checked again.
+database's folder without following a link and keeps its handle. It checks the `project` marker,
+`state.sqlite` and each sidecar by `fstatat(AT_SYMLINK_NOFOLLOW)` relative to that handle: a regular file,
+with one link, owned by this user, and private. Then SQLite opens the anchored path, and the device and
+inode of the folder and the file, and `PRAGMA database_list`, are checked again.
 """
 
 from __future__ import annotations
@@ -23,7 +25,8 @@ import os
 import re
 import sqlite3
 import stat
-from collections.abc import Iterable, Iterator
+import time
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, replace
 from enum import StrEnum
@@ -55,10 +58,14 @@ _PRIVATE_FILE = 0o600
 _FOLDER = 0o777
 _TABLE_NAME = re.compile(r"[a-z_][a-z0-9_]*")
 _NO_FOLLOW = os.O_NOFOLLOW | os.O_CLOEXEC
-# SQLite's primary result codes (https://sqlite.org/rescode.html).
+# SQLite's primary result codes (https://sqlite.org/rescode.html). `sqlite_errorcode` is the extended code;
+# its low byte is the primary one, so SQLITE_IOERR_CORRUPTFS (an I/O error) never counts as damage.
 _BUSY_CODES = frozenset({5, 6})  # SQLITE_BUSY, SQLITE_LOCKED
 _READ_ONLY_CODES = frozenset({3, 8, 23})  # SQLITE_PERM, SQLITE_READONLY, SQLITE_AUTH
-_UNREADABLE_CODES = frozenset({11, 14, 26})  # SQLITE_CORRUPT, SQLITE_CANTOPEN, SQLITE_NOTADB
+_DAMAGED_CODES = frozenset({11, 26})  # SQLITE_CORRUPT, SQLITE_NOTADB: the only codes that allow a reset
+_INTERRUPTED = 9  # SQLITE_INTERRUPT, from the integrity check's deadline
+# The virtual machine steps between two looks at the integrity check's deadline.
+_PROGRESS_STEPS = 100
 _READ_ONLY_ERRNOS = frozenset({errno.EACCES, errno.EPERM, errno.EROFS})
 _LINK_ERRNOS = frozenset({errno.ELOOP, errno.ENOTDIR, errno.EMLINK})
 
@@ -73,6 +80,9 @@ class StateLimits:
     # STUB(bhn-ektj): spec 009's limit registry gives `storage.max_path_bytes` (research R18), which bounds
     # the read of a state subfolder's `project` file.
     max_path_bytes: int = 4096
+    # STUB(bhn-ektj): spec 009's limit registry gives the value; the integrity check's deadline has no entry
+    # yet. A check past it leaves the database unavailable, never reset.
+    quick_check_s: float = 10.0
 
 
 class StateUnavailableReason(StrEnum):
@@ -81,7 +91,9 @@ class StateUnavailableReason(StrEnum):
     locked = "locked"
     read_only = "read_only"
     io_error = "io_error"
+    check_timeout = "check_timeout"
     foreign_project = "foreign_project"
+    inside_project = "inside_project"
     path_refused = "path_refused"
     state_unsafe = "state_unsafe"
 
@@ -183,9 +195,13 @@ class TableRegistry:
         self, layout: ProjectLayout, state_dir: Path | None = None, limits: StateLimits | None = None
     ) -> StateOpening:
         """Open the database of `layout`'s project, in `.benchhand/` or in the state directory `state_dir`."""
-        location = _location(layout, state_dir)
         tables = _Tables(self.names, self.schema_version, tuple(self._statements()))
-        opening = _open(location, tables, limits or StateLimits())
+        try:
+            location = _location(layout, state_dir)
+        except _Refusal as refusal:
+            opening = StateOpening(StateUnavailable(refusal.reason), (refusal.finding,))
+        else:
+            opening = _open(location, tables, limits or StateLimits())
         self._state = opening.state
         return opening
 
@@ -251,10 +267,17 @@ class _Location:
     anchor: Path  # the folder opened by its path: the project, or the state directory; the user's choice
     folder: tuple[str, ...]  # the parts walked from the anchor to the database's folder, no link followed
     name: str  # the database file in that folder
-    folder_mode: int
     project_file: str | None  # in a state subfolder, the file that records the project path
     project: bytes  # the resolved project path, as the project file holds it
-    in_project: bool  # findings name a project path; outside the project, only the state subfolder's name
+
+    @property
+    def in_project(self) -> bool:
+        """Findings name a project path; outside the project only the state subfolder's hex name."""
+        return self.project_file is None
+
+    @property
+    def folder_mode(self) -> int:
+        return _FOLDER if self.in_project else _PRIVATE_FOLDER
 
     def shown(self, *names: str) -> str:
         return "/".join((*self.folder, *names))
@@ -265,14 +288,23 @@ def _location(layout: ProjectLayout, state_dir: Path | None) -> _Location:
         root = Path(os.path.abspath(layout.root))
         database = replace(layout, root=root).state_database
         folder = database.parent.relative_to(root).parts
-        return _Location(root, folder, database.name, _FOLDER, None, b"", True)
-    resolved = replace(layout, root=layout.root.resolve())
+        return _Location(root, folder, database.name, None, b"")
+    try:
+        root = layout.root.resolve()
+        inside = state_dir.resolve().is_relative_to(root)
+    except (OSError, RuntimeError):
+        # The error names host paths, so the finding doesn't carry it (FR-065).
+        message = "The project path or the state directory can't be resolved, so no database was opened."
+        raise _bare_refusal(StateUnavailableReason.path_refused, "storage.path_refused", message) from None
+    if inside:
+        message = "The state directory lies inside the project, so no database was opened there (FR-042)."
+        raise _bare_refusal(StateUnavailableReason.inside_project, "storage.path_refused", message)
+    resolved = replace(layout, root=root)
     anchor = Path(os.path.abspath(state_dir))
     database = resolved.moved_state_database(anchor)
     folder = database.parent.relative_to(anchor).parts
     project_file = resolved.state_project_file(anchor).name
-    recorded = os.fsencode(resolved.root) + b"\n"
-    return _Location(anchor, folder, database.name, _PRIVATE_FOLDER, project_file, recorded, False)
+    return _Location(anchor, folder, database.name, project_file, os.fsencode(root) + b"\n")
 
 
 @dataclass(frozen=True)
@@ -280,6 +312,16 @@ class _Tables:
     names: tuple[str, ...]
     version: int
     statements: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class _Checked:
+    """What the walk checked before the open: the folder's handle, and the identities of folder and file."""
+
+    folder_fd: int
+    folder: Path
+    folder_id: tuple[int, int]
+    database_id: tuple[int, int]
 
 
 # The outcomes that end an open attempt.
@@ -301,16 +343,24 @@ class _ResetReason(StrEnum):
 
 
 class _Reset(Exception):
-    def __init__(self, reason: _ResetReason) -> None:
+    """Positive evidence of damage, with the identity of the file it was found in, if known."""
+
+    def __init__(self, reason: _ResetReason, file_id: tuple[int, int] | None = None) -> None:
         super().__init__(reason.value)
         self.reason = reason
+        self.file_id = file_id
 
 
 _UNAVAILABLE_MESSAGES = {
     StateUnavailableReason.locked: "is locked by another process",
     StateUnavailableReason.read_only: "can't be written",
     StateUnavailableReason.io_error: "can't be opened",
+    StateUnavailableReason.check_timeout: "took longer than its integrity check's deadline",
 }
+_LINKED = "is a link or not a regular file or folder"
+_HARD_LINKED = "has another hard link"
+_NOT_OWNED = "isn't owned by this user"
+_CHANGED = "changed between its check and its use"
 
 
 def _finding(location: _Location, severity: Severity, code: str, shown: str, message: str) -> Finding:
@@ -320,6 +370,14 @@ def _finding(location: _Location, severity: Severity, code: str, shown: str, mes
     return Finding.model_validate(fields)
 
 
+def _bare_refusal(reason: StateUnavailableReason, code: str, message: str) -> _Refusal:
+    """A refusal before any location is known; it names no path at all."""
+    finding = Finding.model_validate(
+        {"code": code, "severity": Severity.error, "subject": _SUBJECT, "message": message}
+    )
+    return _Refusal(reason, finding)
+
+
 def _unavailable(location: _Location, reason: StateUnavailableReason, shown: str) -> _Refusal:
     message = (
         f"{_where(location, shown)} {_UNAVAILABLE_MESSAGES[reason]}; the work runs without the database."
@@ -327,21 +385,21 @@ def _unavailable(location: _Location, reason: StateUnavailableReason, shown: str
     return _Refusal(reason, _finding(location, Severity.info, "state.unavailable", shown, message))
 
 
-def _path_refused(location: _Location, shown: str) -> _Refusal:
-    message = f"{_where(location, shown)} is a link or not a regular file or folder, so it wasn't opened."
+def _path_refused(location: _Location, shown: str, why: str = _LINKED) -> _Refusal:
+    message = f"{_where(location, shown)} {why}, so it wasn't used."
     finding = _finding(location, Severity.error, "storage.path_refused", shown, message)
     return _Refusal(StateUnavailableReason.path_refused, finding)
 
 
-def _state_unsafe(location: _Location, shown: str) -> _Refusal:
-    message = f"{_where(location, shown)} is a link or not a regular file, so the database wasn't opened."
+def _state_unsafe(location: _Location, shown: str, why: str = _LINKED) -> _Refusal:
+    message = f"{_where(location, shown)} {why}, so the database wasn't opened."
     finding = _finding(location, Severity.error, "storage.state_unsafe", shown, message)
     return _Refusal(StateUnavailableReason.state_unsafe, finding)
 
 
-def _foreign_project(location: _Location) -> _Refusal:
+def _foreign_project(location: _Location, why: str) -> _Refusal:
     shown = location.shown()
-    message = f"State subfolder {shown} records another project's path, so it was left unread."
+    message = f"{_where(location, shown)} {why}, so it was left unread."
     finding = _finding(location, Severity.info, "state.foreign_project", shown, message)
     return _Refusal(StateUnavailableReason.foreign_project, finding)
 
@@ -353,7 +411,12 @@ def _database_reset(location: _Location, reason: _ResetReason) -> Finding:
 
 
 def _where(location: _Location, shown: str) -> str:
-    return shown if location.in_project else f"{shown} in the state directory"
+    """How a message names `shown`: the project path, or a name in the state subfolder named by its hex."""
+    if location.in_project:
+        return shown
+    subfolder = "/".join(location.folder)
+    name = shown[len(subfolder) + 1 :]
+    return f"{name} in state subfolder {subfolder}" if name else f"State subfolder {subfolder}"
 
 
 @contextmanager
@@ -373,14 +436,19 @@ def _guard(location: _Location, shown: str) -> Iterator[None]:
 
 
 def _sqlite_outcome(location: _Location, exc: sqlite3.Error) -> _Refusal | _Reset:
-    code = (getattr(exc, "sqlite_errorcode", None) or 0) & 0xFF
+    """Only a corrupt or not-a-database code is evidence for a reset; every other code leaves the file be."""
+    extended = getattr(exc, "sqlite_errorcode", None)
+    primary = extended & 0xFF if isinstance(extended, int) else None
     shown = location.shown(location.name)
-    if code in _BUSY_CODES:
-        return _unavailable(location, StateUnavailableReason.locked, shown)
-    if code in _READ_ONLY_CODES:
-        return _unavailable(location, StateUnavailableReason.read_only, shown)
-    if code in _UNREADABLE_CODES:
+    if primary in _DAMAGED_CODES:
         return _Reset(_ResetReason.unreadable)
+    if primary in _BUSY_CODES:
+        return _unavailable(location, StateUnavailableReason.locked, shown)
+    if primary in _READ_ONLY_CODES:
+        return _unavailable(location, StateUnavailableReason.read_only, shown)
+    if primary == _INTERRUPTED:
+        return _unavailable(location, StateUnavailableReason.check_timeout, shown)
+    # SQLITE_CANTOPEN, SQLITE_IOERR and the rest say nothing about the file's bytes.
     return _unavailable(location, StateUnavailableReason.io_error, shown)
 
 
@@ -388,63 +456,67 @@ def _sqlite_outcome(location: _Location, exc: sqlite3.Error) -> _Refusal | _Rese
 
 
 def _open(location: _Location, tables: _Tables, limits: StateLimits) -> StateOpening:
-    """One attempt, and after a reset one more on the fresh file (FR-041)."""
+    """Walk to the database's folder once, and keep its handle for every check, the open and a reset."""
     findings: list[Finding] = []
+    try:
+        folder_fd = _walk(location)
+    except _Refusal as refusal:
+        return StateOpening(StateUnavailable(refusal.reason), (refusal.finding,))
+    try:
+        return _open_in(location, folder_fd, tables, limits, findings)
+    except _Refusal as refusal:
+        return StateOpening(StateUnavailable(refusal.reason), (*findings, refusal.finding))
+    finally:
+        os.close(folder_fd)
+
+
+def _open_in(
+    location: _Location, folder_fd: int, tables: _Tables, limits: StateLimits, findings: list[Finding]
+) -> StateOpening:
+    """One attempt, and after a reset one more on the fresh file (FR-041)."""
     for attempt in range(2):
         try:
-            connection, path = _open_once(location, tables, limits)
-        except _Refusal as refusal:
-            return StateOpening(StateUnavailable(refusal.reason), (*findings, refusal.finding))
+            connection, path = _open_once(location, folder_fd, tables, limits)
         except _Reset as reset:
-            refusal = _after_reset(location, reset, attempt)
-            if refusal is not None:
-                return StateOpening(StateUnavailable(refusal.reason), (*findings, refusal.finding))
+            if attempt:
+                raise _unavailable(
+                    location, StateUnavailableReason.io_error, location.shown(location.name)
+                ) from None
+            _remove_database(location, folder_fd, reset.file_id)
             findings.append(_database_reset(location, reset.reason))
             continue
         return StateOpening(StateDatabase(connection, path, tables.names), tuple(findings))
-    raise AssertionError("unreachable: the second attempt returns")
+    raise AssertionError("unreachable: the second attempt returns or raises")
 
 
-def _after_reset(location: _Location, reset: _Reset, attempt: int) -> _Refusal | None:
-    """Delete the file and its sidecars, or say why the database stays unavailable."""
-    if attempt:
-        return _unavailable(location, StateUnavailableReason.io_error, location.shown(location.name))
-    try:
-        _remove_database(location)
-    except _Refusal as refusal:
-        return refusal
-    return None
-
-
-def _open_once(location: _Location, tables: _Tables, limits: StateLimits) -> tuple[sqlite3.Connection, Path]:
-    try:
-        connection, path = _checked_connection(location, limits)
-    except sqlite3.Error as exc:
-        raise _sqlite_outcome(location, exc) from None
-    try:
-        _prepare(connection, tables)
-    except BaseException as exc:
-        connection.close()
-        if isinstance(exc, sqlite3.Error):
-            raise _sqlite_outcome(location, exc) from None
-        raise
-    return connection, path
-
-
-def _checked_connection(location: _Location, limits: StateLimits) -> tuple[sqlite3.Connection, Path]:
-    """FR-063's boundary: check every name by the folder handle, open by path, then check the path again."""
-    folder_fd = _walk(location)
-    try:
-        if location.project_file is not None:
-            _claim_subfolder(location, folder_fd, location.project_file, limits)
-        file_id = _database_file(location, folder_fd)
-        _check_sidecars(location, folder_fd)
-        folder_id = _identity(os.fstat(folder_fd))
-    finally:
-        os.close(folder_fd)
+def _open_once(
+    location: _Location, folder_fd: int, tables: _Tables, limits: StateLimits
+) -> tuple[sqlite3.Connection, Path]:
+    if location.project_file is not None:
+        _claim_subfolder(location, folder_fd, location.project_file, limits)
+    file_id = _database_file(location, folder_fd)
+    _check_sidecars(location, folder_fd)
     folder = location.anchor.joinpath(*location.folder)
-    path = folder / location.name
-    listed = os.path.join(os.path.realpath(folder), location.name)
+    checked = _Checked(folder_fd, folder, _identity(os.fstat(folder_fd)), file_id)
+    try:
+        connection = _connect(location, checked, limits)
+        try:
+            _prepare(connection, tables, limits)
+        except BaseException:
+            connection.close()
+            raise
+    except sqlite3.Error as exc:
+        outcome = _sqlite_outcome(location, exc)
+        if isinstance(outcome, _Reset):
+            raise _Reset(outcome.reason, file_id) from None
+        raise outcome from None
+    except _Reset as reset:
+        raise _Reset(reset.reason, file_id) from None
+    return connection, folder / location.name
+
+
+def _connect(location: _Location, checked: _Checked, limits: StateLimits) -> sqlite3.Connection:
+    path = checked.folder / location.name
     connection = sqlite3.connect(
         f"file:{quote(os.fsdecode(path))}?mode=rw",
         uri=True,
@@ -452,11 +524,34 @@ def _checked_connection(location: _Location, limits: StateLimits) -> tuple[sqlit
         isolation_level=None,
     )
     try:
-        _confirm(location, connection, (folder, folder_id), (path, file_id), listed)
+        _confirm(location, checked, connection)
     except BaseException:
         connection.close()
         raise
-    return connection, path
+    return connection
+
+
+def _confirm(location: _Location, checked: _Checked, connection: sqlite3.Connection) -> None:
+    """FR-063's second check, after the open: the same folder and file, and SQLite names the checked path.
+
+    The file is looked up again without following a link, both relative to the walked folder's handle and
+    by its path, and the folder by its path; each device and inode must be the one recorded before the
+    open. What this can't see is FR-063's stated remainder: a swap by another process of the same user
+    after this check, or a sidecar swapped between the check before the open and SQLite's own open of it
+    by path. Both are outside the single-user threat model, and FR-063 doesn't guard against them.
+    """
+    shown = location.shown(location.name)
+    path = checked.folder / location.name
+    listed = os.path.join(os.path.realpath(checked.folder), location.name)
+    try:
+        by_handle = _identity(os.stat(location.name, dir_fd=checked.folder_fd, follow_symlinks=False))
+        by_path = _identity(os.lstat(path))
+        folder = _identity(os.lstat(checked.folder))
+    except OSError:
+        raise _path_refused(location, shown, _CHANGED) from None
+    same_file = by_handle == checked.database_id and by_path == checked.database_id
+    if not same_file or folder != checked.folder_id or _main_file(connection) != listed:
+        raise _path_refused(location, shown, _CHANGED)
 
 
 def _walk(location: _Location) -> int:
@@ -474,6 +569,11 @@ def _walk(location: _Location) -> int:
         finally:
             os.close(fd)
         fd = child
+    try:
+        _own_folder(location, fd)
+    except BaseException:
+        os.close(fd)
+        raise
     return fd
 
 
@@ -499,52 +599,105 @@ def _open_folder(location: _Location, parent_fd: int, name: str, shown: str) -> 
     return fd
 
 
-def _claim_subfolder(location: _Location, folder_fd: int, project_file: str, limits: StateLimits) -> None:
-    """Record the project path in a new subfolder, or refuse one that records another (FR-042)."""
-    shown = location.shown(project_file)
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NO_FOLLOW
-    with _guard(location, shown):
+def _own_folder(location: _Location, folder_fd: int) -> None:
+    """The database's folder is this user's; a state subfolder is also made private (FR-065)."""
+    shown = location.shown()
+    found = os.fstat(folder_fd)
+    if found.st_uid != os.geteuid():
+        raise _state_unsafe(location, shown, _NOT_OWNED)
+    mode = stat.S_IMODE(found.st_mode)
+    if not location.in_project and mode & ~_PRIVATE_FOLDER:
+        with _guard(location, shown):
+            os.fchmod(folder_fd, mode & _PRIVATE_FOLDER)
+
+
+def _existing_file(
+    location: _Location, folder_fd: int, name: str, not_regular: Callable[[_Location, str], _Refusal]
+) -> os.stat_result:
+    """The file `name` in the folder, by fstatat(AT_SYMLINK_NOFOLLOW): regular, one link, this user's, and
+    private, its mode narrowed through a handle if needed (FR-063, FR-065). Raises FileNotFoundError if absent.
+    """
+    shown = location.shown(name)
+    found = os.stat(name, dir_fd=folder_fd, follow_symlinks=False)
+    if not stat.S_ISREG(found.st_mode):
+        raise not_regular(location, shown)
+    if found.st_nlink > 1:
+        raise _state_unsafe(location, shown, _HARD_LINKED)
+    if found.st_uid != os.geteuid():
+        raise _state_unsafe(location, shown, _NOT_OWNED)
+    mode = stat.S_IMODE(found.st_mode)
+    if mode & ~_PRIVATE_FILE:
+        fd = os.open(name, os.O_RDONLY | os.O_NONBLOCK | _NO_FOLLOW, dir_fd=folder_fd)
         try:
-            fd = os.open(project_file, flags, _PRIVATE_FILE, dir_fd=folder_fd)
-        except FileExistsError:
-            recorded = _read_regular(location, folder_fd, project_file, limits.max_path_bytes + 1)
+            if _identity(os.fstat(fd)) != _identity(found):
+                raise _path_refused(location, shown, _CHANGED)
+            os.fchmod(fd, mode & _PRIVATE_FILE)
+        finally:
+            os.close(fd)
+    return found
+
+
+def _claim_subfolder(location: _Location, folder_fd: int, project_file: str, limits: StateLimits) -> None:
+    """Record the project path in a new, empty subfolder, or refuse one that isn't this project's (FR-042).
+
+    A subfolder whose marker is absent or empty is claimed only if it holds nothing else: state with no
+    record of its project is never adopted.
+    """
+    shown = location.shown(project_file)
+    with _guard(location, shown):
+        entries = set(os.listdir(folder_fd))
+        exists = project_file in entries
+        if exists:
+            _existing_file(location, folder_fd, project_file, _path_refused)
+            recorded = _read_marker(location, folder_fd, project_file, limits.max_path_bytes + 1)
             if recorded == location.project:
                 return
             if recorded:
-                raise _foreign_project(location) from None
-            # An empty file is a create that stopped before its write.
-            fd = os.open(project_file, os.O_WRONLY | _NO_FOLLOW, dir_fd=folder_fd)
-        with os.fdopen(fd, "wb") as file:
-            file.write(location.project)
+                raise _foreign_project(location, "records another project's path")
+        if entries - {project_file}:
+            raise _foreign_project(location, "holds state but no record of its project")
+        _write_marker(location, folder_fd, project_file, exists)
 
 
-def _read_regular(location: _Location, folder_fd: int, name: str, limit: int) -> bytes:
+def _read_marker(location: _Location, folder_fd: int, name: str, limit: int) -> bytes:
     fd = os.open(name, os.O_RDONLY | os.O_NONBLOCK | _NO_FOLLOW, dir_fd=folder_fd)
     with os.fdopen(fd, "rb") as file:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            raise _path_refused(location, location.shown(name))
+        _one_regular_file(location, os.fstat(fd), name)
         return file.read(limit)
 
 
+def _write_marker(location: _Location, folder_fd: int, name: str, exists: bool) -> None:
+    """Create the marker with O_EXCL, or fill the empty one a stopped create left."""
+    flags = os.O_WRONLY | os.O_NONBLOCK | _NO_FOLLOW | (0 if exists else os.O_CREAT | os.O_EXCL)
+    fd = os.open(name, flags, _PRIVATE_FILE, dir_fd=folder_fd)
+    with os.fdopen(fd, "wb") as file:
+        _one_regular_file(location, os.fstat(fd), name)
+        file.write(location.project)
+
+
+def _one_regular_file(location: _Location, found: os.stat_result, name: str) -> None:
+    """The check of an opened handle: still a regular file with one link."""
+    if not stat.S_ISREG(found.st_mode) or found.st_nlink > 1:
+        raise _state_unsafe(location, location.shown(name), _HARD_LINKED)
+
+
 def _database_file(location: _Location, folder_fd: int) -> tuple[int, int]:
-    """Create `state.sqlite` with O_EXCL, or find the one there a regular file; its device and inode."""
+    """Create `state.sqlite` with O_EXCL through the folder handle, or check the one there; its identity.
+
+    A file this create made is this process's by construction; any name already there, whatever put it
+    there, goes through every check of an existing file.
+    """
     shown = location.shown(location.name)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NO_FOLLOW
     with _guard(location, shown):
         try:
-            fd = os.open(
-                location.name,
-                os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NO_FOLLOW,
-                _PRIVATE_FILE,
-                dir_fd=folder_fd,
-            )
+            fd = os.open(location.name, flags, _PRIVATE_FILE, dir_fd=folder_fd)
         except FileExistsError:
-            found = os.stat(location.name, dir_fd=folder_fd, follow_symlinks=False)
-        else:
-            found = os.fstat(fd)
+            return _identity(_existing_file(location, folder_fd, location.name, _path_refused))
+        try:
+            return _identity(os.fstat(fd))
+        finally:
             os.close(fd)
-    if not stat.S_ISREG(found.st_mode):
-        raise _path_refused(location, shown)
-    return _identity(found)
 
 
 def _check_sidecars(location: _Location, folder_fd: int) -> None:
@@ -552,26 +705,9 @@ def _check_sidecars(location: _Location, folder_fd: int) -> None:
         name = location.name + suffix
         with _guard(location, location.shown(name)):
             try:
-                found = os.stat(name, dir_fd=folder_fd, follow_symlinks=False)
+                _existing_file(location, folder_fd, name, _state_unsafe)
             except FileNotFoundError:
                 continue
-        if not stat.S_ISREG(found.st_mode):
-            raise _state_unsafe(location, location.shown(name))
-
-
-def _confirm(
-    location: _Location,
-    connection: sqlite3.Connection,
-    folder: tuple[Path, tuple[int, int]],
-    database: tuple[Path, tuple[int, int]],
-    listed: str,
-) -> None:
-    """The second check: the same folder and file by path, and SQLite names the path it was given."""
-    shown = location.shown(location.name)
-    with _guard(location, shown):
-        same = all(_identity(os.stat(path)) == identity for path, identity in (folder, database))
-    if not same or _main_file(connection) != listed:
-        raise _path_refused(location, shown)
 
 
 def _main_file(connection: sqlite3.Connection) -> str:
@@ -582,12 +718,14 @@ def _identity(found: os.stat_result) -> tuple[int, int]:
     return (found.st_dev, found.st_ino)
 
 
-def _prepare(connection: sqlite3.Connection, tables: _Tables) -> None:
-    """WAL, the integrity check, then the schema in one write that also proves the file writable."""
+def _prepare(connection: sqlite3.Connection, tables: _Tables, limits: StateLimits) -> None:
+    """WAL, the version, the integrity check, then the schema in one write that also proves the file writable."""
     if connection.execute("PRAGMA journal_mode=WAL").fetchone()[0] != "wal":
         raise sqlite3.OperationalError("the database can't use WAL")
-    if connection.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
-        raise _Reset(_ResetReason.integrity)
+    # The version first: a file this benchhand can't read is replaced without a full scan.
+    if connection.execute("PRAGMA user_version").fetchone()[0] not in (0, tables.version):
+        raise _Reset(_ResetReason.version)
+    _quick_check(connection, limits)
     connection.execute("BEGIN IMMEDIATE")
     try:
         _settle_schema(connection, tables)
@@ -595,6 +733,18 @@ def _prepare(connection: sqlite3.Connection, tables: _Tables) -> None:
     finally:
         if connection.in_transaction:
             connection.execute("ROLLBACK")
+
+
+def _quick_check(connection: sqlite3.Connection, limits: StateLimits) -> None:
+    """`PRAGMA quick_check` under a deadline; past it SQLite stops with SQLITE_INTERRUPT, never a reset."""
+    deadline = time.monotonic() + limits.quick_check_s
+    connection.set_progress_handler(lambda: time.monotonic() > deadline, _PROGRESS_STEPS)
+    try:
+        rows = connection.execute("PRAGMA quick_check").fetchall()
+    finally:
+        connection.set_progress_handler(None, 0)
+    if rows != [("ok",)]:
+        raise _Reset(_ResetReason.integrity)
 
 
 def _settle_schema(connection: sqlite3.Connection, tables: _Tables) -> None:
@@ -617,12 +767,20 @@ def _stamp(version: int) -> str:
     return f"PRAGMA user_version = {version:d}"
 
 
-def _remove_database(location: _Location) -> None:
-    """Delete the database and its sidecars through the folder handle; the project file stays."""
-    folder_fd = _walk(location)
-    try:
-        for name in (location.name, *(location.name + suffix for suffix in _SIDECAR_SUFFIXES)):
-            with _guard(location, location.shown(name)), suppress(FileNotFoundError):
-                os.unlink(name, dir_fd=folder_fd)
-    finally:
-        os.close(folder_fd)
+def _remove_database(location: _Location, folder_fd: int, file_id: tuple[int, int] | None) -> None:
+    """Delete the inspected database and its sidecars by unlinkat through the walked folder's handle.
+
+    The file under the name must still be the one the open inspected: another file there, such as a fresh
+    database another opener made after its own reset, is refused and nothing is deleted.
+    """
+    shown = location.shown(location.name)
+    with _guard(location, shown):
+        try:
+            found = _identity(os.stat(location.name, dir_fd=folder_fd, follow_symlinks=False))
+        except FileNotFoundError:
+            found = None
+    if file_id is None or found != file_id:
+        raise _path_refused(location, shown, _CHANGED)
+    for name in (location.name, *(location.name + suffix for suffix in _SIDECAR_SUFFIXES)):
+        with _guard(location, location.shown(name)), suppress(FileNotFoundError):
+            os.unlink(name, dir_fd=folder_fd)
