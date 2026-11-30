@@ -1,0 +1,85 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# The draft hybrid profile that the phase replay runs, beside the pinned
+# legacy flow (tests/fixtures/flow/prototype-412b5d9/flow.yaml), which keeps
+# its 13 stages, gates and edges. This file holds only what the hybrid adds:
+# the phases the server derives, the four default commitments, the runs a
+# freeze expects, and where findings are routed. It is replay input, not a
+# contract: docs/contract/flow-hybrid-delta.md proposes the contract change
+# that would carry it.
+
+# Every legacy stage sits in exactly one phase. Issue is also the phase of
+# design_freeze once a current freeze commitment exists. Make and test is the
+# phase after a current issue commitment, when the project switches it on.
+phases:
+  - id: brief
+    label: Brief
+    view: obligations
+    stages: [ground, intent, specify]
+  - id: choose
+    label: Choose a design
+    view: risks_and_options
+    stages: [concept, layout]
+  - id: develop
+    label: Develop and verify
+    view: iterations_and_coverage
+    stages: [parts, detail, bom, analysis, critique, reconcile, design_freeze]
+  - id: issue
+    label: Issue a revision
+    view: packets
+    stages: [release]
+  - id: make_and_test
+    label: Make and test
+    view: trials
+    stages: []
+    optional: true
+
+make_and_test: false
+
+# The four default commitments. A brief or approach basis is a set of record
+# files, compared on the version being assessed. A freeze or issue basis is
+# the frozen version's runs and outputs. The brief binds the obligations after
+# SPECIFY, so no legacy gate migrates into it: INTENT picks a route before the
+# obligations exist. The approach takes the layout_freeze approval, which
+# stays unconfirmed until the owner re-confirms it in chat.
+commitments:
+  brief:
+    basis: [record/requirements.yaml, record/interfaces.yaml]
+  approach:
+    basis: [record/interfaces.yaml]
+    migrate_from_gate: layout_freeze
+  freeze: {}
+  issue: {}
+
+# The runs a freeze or an issue expects on the sealed version: each must be
+# present, current and passing. Mapped from the prototype's full-check rule
+# list (checks-by-iteration.celpolicy, "full" and "design_freeze"), plus the
+# access check the record runs at DETAIL:
+#   build and validate -> cad        form_check.due -> process
+#   sweep.full -> motion             drawings.all -> drawings
+#   assembly access -> assembly-access
+#   fea.all_cases (the stop-reaction case) -> stop-reaction
+freeze_expects:
+  - cad
+  - process
+  - motion
+  - drawings
+  - assembly-access
+  - stop-reaction
+
+# A finding goes to the activity that owns it, by the first matching code
+# prefix. After escalate_after attempts in a row, counted on versions where
+# the same run kind ran, it goes to chat for the owner.
+routes:
+  - {prefix: assembly., activity: detail/cad-part-designer}
+  - {prefix: process., activity: parts/cad-dfm-reviewer}
+  - {prefix: route., activity: parts/cad-dfm-reviewer}
+  - {prefix: purchase., activity: parts/cad-sourcing-researcher}
+  - {prefix: cad., activity: detail/cad-part-designer}
+  - {prefix: export., activity: detail/cad-part-designer}
+  - {prefix: motion., activity: layout/lead}
+  - {prefix: engineering., activity: analysis/cad-analyst}
+  - {prefix: drawings., activity: detail/cad-part-designer}
+escalate_after: 3

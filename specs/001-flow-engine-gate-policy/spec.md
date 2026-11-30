@@ -10,7 +10,7 @@ SPDX-License-Identifier: MPL-2.0
 
 **Created**: 2026-11-28
 
-**Status**: Draft
+**Status**: Draft, amended 2026-11-30 by the hybrid amendment (bead `bhn-db47`), pending the owner's review. See [2026-11-30 hybrid amendment](#2026-11-30-hybrid-amendment).
 
 **Input**: User description: "Platform spec 14 of the owner's list, Flow engine and gate policy. It covers the
 `flow-engine`, `gate-policy` and `middleware-chain` capabilities and their tools, and replaces the draft
@@ -42,6 +42,14 @@ Actors:
 - Q: How does the agent read and change the gate modes over MCP? → A: It reads them with `policy.get`. They change only through `benchhand policy set`, which the user runs from the command line. No MCP tool changes them.
 - Q: Do the approvals blocks AP-1 to AP-9 stay in their own spec? → A: Yes. The approvals spec, item 16 of the owner's list, owns them and depends only on 011's descriptor. This spec specifies no approval, decision record or approval scope, and names item 16 as the boundary.
 - Q: Does this spec build the result envelope and order its findings? → A: No. Spec 008 owns the envelope builder and the finding order. This spec keeps only the next actions it derives from the gate state.
+
+### Session 2026-11-30 (hybrid amendment)
+
+- Q: Which phase model does benchhand adopt? → A: The hybrid. The engine keeps the 13 stages, the CEL policies and the single transition writer. It adds findings with dispositions, commitments with basis hashes that go stale, and trials tied to a revision and a specimen. The user sees phases that the server derives and never stores: Brief, Choose a design, Develop and verify, Issue a revision, and an optional Make and test. There is no separate Verify phase. (Owner, 2026-11-30, decision 1.)
+- Q: Which steps interrupt the owner by default? → A: Four commitments: the brief, the approach, freeze and issue. The brief binds the obligations that SPECIFY defines. The INTENT route is a separate, earlier choice. (Owner, 2026-11-30.)
+- Q: May an unverified result be accepted? → A: Yes, by an explicit owner decision scoped to one requirement, shown as "accepted, not verified". A failed result never can be. (Owner, 2026-11-30, decision 2.)
+- Q: How does a stale approval show? → A: As its own state, for example "Approved on v4 · 3 results changed since". Re-confirming is an explicit act in chat, even when no result changed. (Owner, 2026-11-30, decisions 3 and 4.)
+- Q: When is a physical trial required? → A: Only when a requirement or the release purpose calls for one. A release that claims trial evidence needs it. (Owner, 2026-11-30.)
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -110,6 +118,7 @@ reopen.
 4. **Given** a failing full check on the provisional version, **When** the next transition call for the project that the reopened state allows processes it, **Then** the engine records one VOID for that gate. The voided stage and the stages the VOID scope selects reopen, earlier stages keep their state, and the stage moves back to the voided stage.
 5. **Given** a failing full check that already gave its VOID, **When** it is offered again, **Then** no second VOID is written.
 6. **Given** a failing full check whose VOID is still pending, **When** the agent asks for a transition that the reopened state refuses, **Then** the call is refused and makes no write of its own, its first next action is the reopened gate's first step, and the stage check and the gate state already read the gate as void and the stage as the voided stage.
+7. *(Added 2026-11-30, H-4.)* **Given** a version whose full check failed, **When** it is rerun to a pass and the fail is waived, **Then** it still can't freeze or issue, and a new candidate whose full check passes can.
 
 ---
 
@@ -155,6 +164,7 @@ without its decision, with `auto` on design freeze, and with `default: auto`. Th
 5. **Given** a key-gates policy, **When** the detail gate's full check passes, **Then** the gate closes without the user, and its decision cites the relaxation decision and the full-check packet.
 6. **Given** a change made with `benchhand policy set`, **When** it is saved, **Then** a decision record holds it.
 7. **Given** any policy, **When** the agent reads it with `policy.get`, **Then** it gets every gate's effective mode and the rigor, and no MCP tool can change them.
+8. *(Added 2026-11-30, H-2 and H-6.)* **Given** the hybrid profile, **When** the `detail` gate's full check passes, **Then** the gate closes without the user, because its human step has `asks_user: false`, and the brief, approach, freeze and issue commitments still need the user.
 
 ---
 
@@ -198,6 +208,7 @@ with a passing assessment and with a refusing one.
 3. **Given** the design-freeze approval and an assessment that passes, **When** the freeze is recorded, **Then** the frozen marker names the sealed version and carries the evidence digest.
 4. **Given** an assessment that refuses, **When** the freeze is asked for, **Then** it is refused, names the refusal, and records no frozen marker.
 5. **Given** a record at `release` without the release gate's approval, **When** the stage check is asked about a release, **Then** it refuses, and the first next action is the release gate's transition call (`to: release`, the frozen version, and a decision request for gate `release` with status `approved`) with `needs_user` true. Replayed with the user's approval, that call records the release gate's decision, the stage stays `release`, and the same ask is allowed.
+6. *(Added 2026-11-30, H-3.)* **Given** a sealed version whose present runs all pass but which lacks a run the profile expects, **When** the freeze is asked for, **Then** it is refused, naming the missing run.
 
 ---
 
@@ -236,6 +247,91 @@ frozen version, through the services only.
 
 ---
 
+### User Story 10 - The owner sees a phase, never a stage id (Priority: P2, added 2026-11-30, H-1)
+
+The server derives the phase from the stage and the records: Brief, Choose a design, Develop and verify, Issue
+a revision, and Make and test when the project switches it on. Each phase has its own read-only view. The phase
+is never written to the record.
+
+**Why this priority**: The owner's complaint was an unreadable blocker, not the graph (memo, "Accepted findings").
+A stage id answers none of "what did I last agree to", "what stops this version" and "is this mine or the agent's".
+
+**Independent Test**: Replay the test-project record (`tools/replay`) and check each version's phase. Load a
+profile that leaves a stage out of every phase.
+
+**Acceptance Scenarios**:
+
+1. **Given** the test-project record, **When** it is replayed, **Then** v1 to v4 (`layout`) show Choose a design, and v5 to v36 (`parts`, `detail`) show Develop and verify.
+2. **Given** a record at `design_freeze` with a current freeze commitment on the version, **When** the phase is derived, **Then** it is Issue a revision, and it falls back to Develop and verify when the freeze goes stale.
+3. **Given** a profile whose phases leave a stage out or name it twice, **When** it loads, **Then** it is refused.
+
+---
+
+### User Story 11 - A stale approval shows as stale and is re-confirmed in chat (Priority: P2, added 2026-11-30, H-5)
+
+Each commitment records the hashes of its basis. When the basis changes, the commitment shows as stale, with
+what changed, until the owner re-confirms it in chat.
+
+**Why this priority**: Without it, an approval silently covers a design it never saw, or every change reopens a gate.
+
+**Independent Test**: Freeze a synthetic candidate, change one output, and read the commitment state.
+
+**Acceptance Scenarios**:
+
+1. **Given** a freeze on v37, **When** one of its outputs changes, **Then** the freeze reads "approved on v37 · 1 result changed since" and issue is refused.
+2. **Given** a stale commitment whose results are later restored, **When** the owner hasn't re-confirmed it, **Then** re-confirming is still an explicit act in chat.
+
+---
+
+### User Story 12 - Findings go to the activity that owns them, and unverified results can be accepted, never fails (Priority: P2, added 2026-11-30, H-7 and H-8)
+
+Each finding carries a disposition and a route. It goes to the activity that owns it, and to the owner in chat
+after K attempts in a row. The owner may accept an unverified result on one requirement, which shows as "accepted,
+not verified". A fail can never be accepted.
+
+**Why this priority**: DR-038 to DR-063 are about 25 owner decisions made in Develop. The owner needs to see them,
+and a fail must never become a pass by decision.
+
+**Independent Test**: On synthetic candidates, accept an unknown on the version, accept one on another version, and
+accept a fail.
+
+**Acceptance Scenarios**:
+
+1. **Given** one unknown result and an `accepted_not_verified` disposition on the same version and requirement, **When** the freeze is asked for, **Then** it is allowed, and the result is listed as accepted, not verified.
+2. **Given** the same disposition recorded on another version, **When** the freeze is asked for, **Then** it is refused.
+3. **Given** a failed result and a disposition that accepts it, **When** the freeze is asked for, **Then** it is refused, naming the refused disposition.
+
+---
+
+### User Story 13 - A release that claims trial evidence needs a trial (Priority: P3, added 2026-11-30, H-9)
+
+A trial records an observation on a specimen of a revision. Freeze and issue need a trial only when a requirement
+or the release purpose calls for one.
+
+**Independent Test**: Issue a frozen synthetic candidate whose release claims trial evidence, without a trial and
+then with one.
+
+**Acceptance Scenarios**:
+
+1. **Given** a release that claims trial evidence and no trial of its revision, **When** issue is asked for, **Then** it is refused.
+2. **Given** a passing trial of that revision on a named specimen, **When** issue is asked for, **Then** it is allowed.
+
+---
+
+### User Story 14 - A project opts into the hybrid profile after a preview (Priority: P3, added 2026-11-30, H-10)
+
+An existing project stays on its pinned legacy profile. The owner sees a read-only preview of the migration and
+opts in. The migration never backfills consent.
+
+**Independent Test**: Preview and migrate the test-project record.
+
+**Acceptance Scenarios**:
+
+1. **Given** the test-project record, **When** the migration is previewed, **Then** it writes nothing, shows no brief commitment (DR-001 is the INTENT route), an approach commitment from DR-024 marked unconfirmed, and every failed version still failed.
+2. **Given** a migration that already ran, **When** it runs again, **Then** it writes no second decision.
+
+---
+
 ### Edge Cases
 
 - A transition names a target the flow does not declare: refused with a reason and the next valid call.
@@ -254,6 +350,8 @@ frozen version, through the services only.
 - A write fails after the decision and before its effect: the decision relaxes nothing, and the next call for the same step completes the effect without a second decision.
 - Two calls write the same project at once, such as `benchhand policy set` and an agent's transition: one commits, and the other is refused with a conflict and changes nothing.
 - A cited file changes between the freeze's assessment and its marker: the freeze is refused, and no marker is written.
+- *(Added 2026-11-30.)* A version has no runs at all, as v11, v14 and v18 of the test project don't: its phase still derives from the stage, and freeze names every expected run as missing.
+- *(Added 2026-11-30.)* A legacy decision accepts a version's unproved results without naming a requirement (DR-023, DR-036): it migrates as an accepted-not-verified item that names no requirement, and freeze doesn't count it until the owner scopes it.
 ## Requirements *(mandatory)*
 
 ### Functional Requirements
@@ -268,6 +366,8 @@ frozen version, through the services only.
 
   It MUST validate against the flow contract. (Source: ADR-0014; constitution IV; `docs/contract/flow.md`, "Stages, gates and edges".)
 - **FR-002**: The shipped flow MUST reproduce the prototype's graph at the reference commit: every stage, the four single human gates (`intent`, `variant`, `design_freeze`, `release`), the staged gates at L1 to L4 (`layout_freeze`, `parts`, `detail`, `analysis`), every edge and the VOID scope. Its human requirements MUST read the gate's mode. (Source: ADR-0012; constitution VIII; the prototype fixture at `412b5d9`.)
+
+  *Amended 2026-11-30 (H-10).* That graph is the pinned legacy profile and stays loadable unchanged. The shipped hybrid profile keeps the same stages, gates, edges and VOID scope, and adds the phases, the commitments, the expected runs and each human step's `asks_user` (FR-066 to FR-075).
 - **FR-003**: Loading MUST refuse:
   - a duplicate YAML key;
   - two gates with one id;
@@ -285,21 +385,31 @@ frozen version, through the services only.
 - **FR-007**: Every record file the engine reads MUST be validated against its schema, through the record store's contract read (`record/store.py`, `read_record`), before the engine builds an activation from it. A malformed record MUST give findings, never a crash. Spec 002's `eval` validates each activation against its scope's schema (002, FR-027). Spec 008 defines how a result carries the findings. (Source: design plan §5; ADR-0020, "Presence semantics"; RULE-08; ledger 002-M4.)
 - **FR-008**: One transition call, with an optional target, version, decision and approval, MUST be the only way the flow moves. It replaces the dropped `flow.advance`, `flow.record_decision` and `flow.record_provisional`. (Source: owner, 2026-11-27, `docs/contract/flow.md`, "Decided 2026-11-27: one transition tool".)
 - **FR-009**: Which steps need an approval MUST come from the gate's kind in the flow and its mode in the policy. A plain edge MUST need no approval. (Source: owner, 2026-11-27.)
+
+  *Amended 2026-11-30 (H-2).* A human step needs the user only when its `asks_user` is true in the active profile (FR-074). The mode then sets how it asks.
 - **FR-010**: An out-of-order transition MUST be refused with status `refused`, a reason and at least one next action that names the missing step or approval. The stage MUST NOT move. (Source: ADR-0003; `docs/contract/envelope.md`; design plan, Verification.)
 - **FR-011**: A human gate MUST be refused without an approval, unless its mode is `auto`, when the engine records the decision with channel `auto`. What an approval holds, its channels, who decided and the quote, is the transition request of the approvals spec (item 16, AP-9). (Source: owner, 2026-11-27; `docs/contract/flow.md`, "Gate decisions".)
+
+  *Amended 2026-11-30 (H-2, H-6).* A human step whose `asks_user` is false is agent-owned: the engine records its decision with channel `auto` once the step's requirements hold, citing the profile, as it does under mode `auto`.
 - **FR-012**: An empty, blank or declined answer MUST leave the gate open and record no approval. (Source: design plan §11; `docs/contract/flow.md`, "Gate decisions".)
 - **FR-013**: A single human gate MUST advance on the user's approval. (Source: `docs/contract/flow.md`, "Stages, gates and edges".)
 - **FR-014**: The provisional step of a staged gate MUST name its version and MUST be refused unless every fast check for that version passed and is current, its fingerprints matching. The engine MUST record the provisional decision itself with channel `auto`, through the approvals spec's decision writer. The step MUST be idempotent per gate and version, MUST never take an approval, and the edge MUST advance there. (Source: owner, 2026-11-27.)
 - **FR-015**: The full check of a staged gate MUST run on the provisional version, and a full check on another version MUST NOT count for the gate. The human step MUST open only after the full check passes. (Source: `docs/contract/flow.md`, "Stages, gates and edges".)
 - **FR-016**: A staged gate's human step MUST require that the full sweep left no unproved between-sample intervals, or that a decision on the same version accepts them. What the human decision cites is the approvals spec's. (Source: owner, 2026-11-27, `docs/contract/flow.md`, "Gate decisions" and "The prototype fixture".)
 - **FR-017**: A VOID MUST reopen the voided stage and every later stage the VOID scope selects, and MUST leave earlier stages as they are. When `flow.stage` is later than the voided stage, the VOID MUST move it back to the voided stage, and the first next action MUST be the reopened gate's first step. A VOID the user names MUST come as a transition with decision `void` and an approval. A failing full check or a MAJOR light-review finding on a gate's provisional version MUST give one VOID that the engine records itself. Until the engine records it, the VOID is pending. A pending VOID takes effect for every reader as soon as the result exists, so gate-state derivation, the stage check, next actions and the guide read the gate as `void` and the stage as the voided stage. The transition service, the one writer, records it at the next transition call for the project that the reopened state allows. It writes through the write boundary of FR-061, before that call's own step. A call that the reopened state refuses MUST make no write of its own, the pending VOID included. Settling an earlier commit is recovery (FR-061), which runs before the call validates its step and is reported apart in its result. The refused call MUST return the refusal of FR-010 with the reopened gate's first step as its first next action. The check that produced the result writes nothing. Offering the same result again MUST write no second VOID. What a VOID decision cites is the approvals spec's. (Source: `docs/contract/flow.md`; ADR-0019, decision 5; design plan, Verification; critique C6 and analyze check C6.)
+
+  *Amended 2026-11-30 (H-4).* A failing full check also writes the failure to the version's findings (FR-070). That version stays ineligible for freeze and issue for good (FR-072), whatever later reruns, dispositions or profile changes say.
 - **FR-018**: The engine MUST be the normal writer of the stage and the gate decisions, and MUST write decisions through the approvals spec's decision writer (item 16, AP-1), inside the write boundary of FR-061. A stage advance MUST be approved only by its gate's decision record, which names the transition it approves. A direct edit of the record MUST NOT be prevented; validation reports it. (Source: RULE-35; ADR-0003; design plan §5.)
 
 **Gate obligations**
 
 - **FR-019**: A gate MUST judge each obligation from the evidence assessment, which applies approved and scoped dispositions, and never from the raw packet outcomes. (Source: IR-001.)
+
+  *Amended 2026-11-30 (H-7).* The dispositions are `waived`, which settles a process-check fail as before, and `accepted_not_verified` (FR-071). No disposition turns a fail into a pass for freeze or issue (FR-072).
 - **FR-020**: The gates MUST apply the service-class scope at every stage, through spec 007's `scope.in_scope()` over its one service-class table (007, FR-032 and FR-033), and MUST keep no class list of their own. An unknown or absent class MUST keep every obligation in scope. An out-of-scope obligation MUST show as an information finding that names the rule and the class. Its result MUST NOT be rewritten, and a known fail out of scope MUST block no gate. (Source: IR-048, IR-049, RULE-27; lead 001-Q4; ledger 007-M6.)
 - **FR-021**: Unknown MUST never count as pass, and a gate MUST NOT drop an obligation without a finding. An aggregate of passes and not-assessed checks MUST report not_assessed. Results MUST order fail, unknown, not_assessed, pass. (Source: RULE-05; RULE-34; constitution V.)
+
+  *Amended 2026-11-30 (H-7).* An unknown accepted by an `accepted_not_verified` disposition still reads unknown, and shows as "accepted, not verified", never as pass.
 - **FR-022**: A merged fidelity outside `F0` to `F3`, a dispatch handler id that no handler has, or a computed `"none"` from the flow's own fidelity list MUST give UNKNOWN with a finding that names the value, never a pass. (Source: `docs/contract/flow.md`, "Rule lists"; RULE-05.)
 - **FR-023**: Evidence stamped as a concept overlay MUST never count as record geometry toward a gate obligation. (Source: RULE-47.)
 - **FR-024**: Removed at clarification. Refusing freeze and release while an approved item is changed since its approval, or a migrated decision is unconfirmed, is the approvals spec's (item 16, AP-7). (Source: owner, 2026-11-28.)
@@ -314,7 +424,11 @@ frozen version, through the services only.
 - **FR-030**: Every policy change MUST write a decision record, through one policy service and the approvals spec's decision writer, inside the write boundary of FR-061. The admin tool `policy.set`, which the user runs as `benchhand policy set`, MUST be that service's only caller outside tests, and no MCP tool MAY change the policy. (Source: design plan D3 and Verification; ADR-0003; owner, 2026-11-28; lead 001-Q3.)
 - **FR-031**: Under `regulated`, the rigor lists' requirements MUST apply as well as each gate's own. Rigor MUST be the union of every list's messages, each once, in the order first given, and MUST hold only when that union is empty. No list MAY waive a message. (Source: owner, 2026-11-27; `docs/contract/policy.md`.)
 - **FR-032**: Under a key-gates policy, a middle gate whose mode is `auto` MUST close without the user when its full check passes, and its decision MUST cite the relaxation decision and the full-check packet. The key gates, `intent`, `variant`, `design_freeze` and `release`, MUST still need the user, and in that profile the variant gate means CONCEPT. (Source: IR-061; RULE-14; owner, 2026-11-28.)
+
+  *Amended 2026-11-30 (H-2).* This holds for the legacy profile. Under the hybrid profile the steps that ask by default are the four commitments of FR-068: the brief, the approach (the `layout_freeze` human step), the design freeze and release. The `intent`, `variant`, `parts`, `detail` and `analysis` human steps are agent-owned (`asks_user: false`), and a policy may set any of them back to ask. FR-027 still holds: design freeze and release always need the user.
 - **FR-033**: A migrated project MUST ask at every gate until someone adds a policy, and the migration report MUST tell a project that used the prototype's key-gates profile how to set its policy. This is met on `main`. Migrate is deprecated (owner, 003-Q4), so this spec builds nothing for it and keeps a regression case only. (Source: `docs/contract/policy.md`; `docs/contract/record-migration.md`.)
+
+  *Amended 2026-11-30 (H-10).* A project moves to the hybrid profile only through the opt-in migration of FR-075.
 - **FR-034**: Validation MUST report a gate decision with channel `auto` on the design-freeze or release gate as a finding, whatever the policy says. (Source: owner, 2026-11-28; ADR-0003.)
 
 **Policy-provider contributions**
@@ -328,6 +442,8 @@ frozen version, through the services only.
 - **FR-038**: The engine MUST derive next actions from the gate state, for its own results and for any result that changes what the gate state allows next, such as a check. Each is a call that makes sense next, most useful first, with the arguments the record fills, a reason, and `needs_user` when the call needs the user. The next-action shape is spec 008's. (Source: ADR-0011; design plan §9.)
 - **FR-039**: A refused transition MUST name the missing step or approval as a transition call. The call MUST carry the target and the version that the record gives, and `needs_user` true when the step needs an approval. (Source: `docs/contract/flow.md`, "Gate decisions"; owner, 2026-11-27.)
 - **FR-040**: A result that leaves a human gate open, such as a passing full check, MUST list that gate's transition call with `needs_user` true. A result with passing fast checks on a staged gate MUST list the provisional step with its version and `needs_user` false. (Source: owner, 2026-11-28.)
+
+  *Amended 2026-11-30 (H-5, H-8).* A result that leaves a commitment stale MUST list its re-confirmation in chat with `needs_user` true. A finding routed to an activity MUST list that activity's next step, and a finding escalated to chat MUST list the question for the owner with `needs_user` true (FR-070).
 - **FR-041**: Spec 008 owns the finding order and the guidance that names the first actionable finding. The engine's findings MUST carry the subject and the `path:line` that the order reads. (Source: owner, 2026-11-28; constitution V.)
 - **FR-042**: Spec 008 owns how a YAML error becomes a finding with its file, its line and the offending value (IR-085; 008, FR-035). The loader MUST report its parse errors through it. (Source: owner, 2026-11-28; RULE-08; critique C5.)
 
@@ -346,8 +462,12 @@ frozen version, through the services only.
   - the version's label collides, by spec 003's collision check (003, FR-024).
 
   The digest MUST hash the cited files' bytes, never a fingerprint memo. This spec owns the frozen-marker reader, which returns the frozen version's label, and spec 003's baselines read it (003, FR-021; ledger 003-M1). (Source: owner, 2026-11-28; constitution V; ADR-0023 §5, IR-191.)
+
+  *Amended 2026-11-30 (H-3).* The evidence assessment MUST also refuse unless the invariant of FR-072 holds on the sealed version.
 - **FR-048**: Before the design-freeze approval, the frozen marker MUST be unset, and no built version MAY stand in for a freeze. (Source: IR-086.)
 - **FR-049**: Only the user's approval MAY freeze a version, including a version that went through a provisional step and a VOID. (Source: constitution IV; prototype `test_validate.py:454`.)
+
+  *Amended 2026-11-30 (H-4).* A version voided by a failing full check, or by a MAJOR light-review finding, is ineligible (FR-072) and can't be frozen even with the user's approval. A version whose VOID the user named, without a fail, can be.
 
 **The flow tools, as spec 011 descriptors**
 
@@ -378,6 +498,8 @@ frozen version, through the services only.
 **Added at analyze**
 
 - **FR-057**: The release gate, which sits on no edge, MUST be approved by a `flow.transition` step at stage `release` that records the release gate's human decision and leaves the stage at `release`. The shipped `release` stage-check condition MUST hold only at stage `release` with that decision approved. Without it, the stage check MUST refuse a `release` ask with the release gate's transition call, `needs_user` true, as the first next action. That call MUST carry `to: release`, the frozen version from `flow.frozen.version` as `version`, and a decision request for gate `release` with status `approved`, and the user supplies the approval. The transition service MUST run it as the release step, never through edge resolution. The step moves no stage and records exactly one release gate decision on that version. Without a frozen version, the call MUST be refused with the design-freeze gate's step as its next action. `auto` MUST never apply to the release gate (FR-027). The packaging tool stays with its own spec. (Source: critique C1; analyze check C1; constitution IV.)
+
+  *Amended 2026-11-30 (H-3, H-9).* The release step is the issue commitment. It MUST also be refused unless the invariant of FR-072 still holds on the frozen version, the freeze commitment is current (FR-069), and, when the release claims trial evidence, a trial of the revision names a specimen (FR-073).
 - **FR-058**: A stage of the flow definition MAY list the record documents it produces, which spec 007's validation reads (007, FR-014). The shipped flow MUST list `product.yaml` for `ground`; `requirements.yaml`, `interfaces.yaml` and `verification.csv` for `specify`; and `assembly.yaml`, `bom.csv` and `parts/` for `layout`. (Source: lead 001-Q5; ledger 007-M3; spec 007 data model, "Stage outputs".)
 - **FR-059**: The shipped flow MUST place spec 005's profile-check findings at a stage: an open profile finding MUST block the edge out of `specify` and every gate after it, and MUST block nothing earlier. The profile that stage guidance reads (IR-166) is spec 008's. (Source: ledger 005-M10 and 001-M12; spec 005, FR-008, "from specify on".)
 - **FR-060**: A fact that the shipped flow reads and whose producer lands after Phase 2 MUST be an optional field of its activation model, and the shipped requirement that reads it MUST guard it with `has()`, so an absent fact fails the requirement and never passes it. The engine MUST read each such fact through one named read interface: the concept handoff, the light reviews of a version, and the critique verdicts. The concept selection's decision MUST be read from the manufacturing-selection record on `main`. (Source: ledger 002-M3; critique C7; RULE-05.)
@@ -402,6 +524,38 @@ frozen version, through the services only.
 - **FR-064**: A finding the engine returns MUST name a file by its project-relative path, or by a named root (`package`, `provider`) and a path relative to it, never by a host path. Its excerpt MUST be the one source line of the expression it locates, cut to the excerpt bound, default 200 characters (registry entry `flow.excerpt_max_chars`; ceiling 3,200), around the column, with the caret. An excerpt, and any message the engine takes from the CEL checker, MUST show each string and bytes literal with its content elided, keeping its quotes and the caret's column, so that a sensitive literal in an expression never reaches a finding. A finding MUST NOT carry the value of a field that is not a standalone expression, or an approval's quote. Raw parser exceptions and source lines MUST NOT reach a log. A read error goes through spec 008's finding, which redacts a value that matches a sensitive pattern (FR-042). (Source: security review S4; analyze check S4; ledger 009-M2, 010-Q3.)
 - **FR-065**: The freeze MUST bind its assessment, the sealed version's manifest sha256 and the evidence digest to one snapshot: the digest MUST hash the same bytes the assessment judged, and the commit (FR-061) MUST hold the marker with that digest. Just before it publishes the commit, the freeze MUST verify the manifest identity and the cited files' bytes again, and MUST refuse with `flow.freeze.changed`, publishing nothing, when either changed since the assessment. Once the commit is published, the marker keeps the snapshot's digest, so every later check of the freeze sees a later change to the cited bytes as a digest mismatch. (Source: security review S5; analyze check S5; spec 003, FR-009.)
 
+**Added by the 2026-11-30 hybrid amendment** (each maps to the memo in [the amendment](#2026-11-30-hybrid-amendment))
+
+- **FR-066** (H-1): The engine MUST derive the phase from the stage, the commitments and the profile on every read, and MUST NOT write it to the record. The profile MUST put every stage of the flow in exactly one phase, and loading MUST refuse a profile that leaves a stage out or names it twice. The shipped hybrid profile MUST map `ground`, `intent` and `specify` to Brief; `concept` and `layout` to Choose a design; `parts` to `design_freeze` to Develop and verify; and `release` to Issue a revision. A record at `design_freeze` MUST show Issue a revision only while a current freeze commitment on its version exists. Make and test MUST show only when the project switches it on and a current issue commitment exists. (Source: memo, "Recommendation"; owner, 2026-11-30; `4-phases-challenge.md` §6.)
+- **FR-067** (H-1): Each phase of the profile MUST name its read-only view and the record data the view reads:
+  - Brief: the obligations, with their verification method;
+  - Choose a design: the risks and the options;
+  - Develop and verify: the iterations, the coverage, and "your decisions on this version";
+  - Issue a revision: the packets and their entry criteria;
+  - Make and test: the trials.
+
+  The engine MUST give each view's data from one server-side assessment, so the page and the agent read the same blockers. The page MUST ask nothing. (Source: memo, "Recommendation" and "Accepted findings"; owner notes on `bhn-db47`.)
+- **FR-068** (H-2): The shipped hybrid profile MUST define four default commitments, each a human step that asks the user:
+  - **the brief**, a new human step on the edge out of `specify`, whose basis is the requirements, the interfaces and the verification plan, never the INTENT route;
+  - **the approach**, the `layout_freeze` human step, whose basis is the chosen variant and the interfaces it fixes;
+  - **freeze**, the `design_freeze` human step;
+  - **issue**, the release step of FR-057.
+
+  (Source: memo, "Rejected from A"; owner, 2026-11-30.)
+- **FR-069** (H-5): A commitment MUST record the sha256 of each item of its basis. A reader MUST show a commitment whose basis no longer matches as stale, with the count and list of the changed items ("Approved on v4 · 3 results changed since"). A stale commitment MUST NOT count for any later step, and re-confirming it MUST be an explicit owner act in chat, also when the basis has changed back. A stale freeze MUST refuse issue. (Source: owner, 2026-11-30, decisions 3 and 4; ADR-0019.)
+- **FR-070** (H-8): Every finding a run gives MUST be recorded against its version, with its disposition and the activity that owns it, which the profile's route table sets. A finding open on K versions in a row on which its run kind ran MUST go to chat for the owner. K defaults to 3 (registry entry `flow.escalate_after_attempts`). The findings MUST be append-only: a rerun adds findings and never removes a fail. (Source: memo, "These come from B", items 2 and 4.)
+- **FR-071** (H-7): An `accepted_not_verified` disposition MUST name one requirement, one obligation and one version, and the owner's decision. It MUST count only for that obligation on that version, and a result it covers MUST still read unknown. A disposition that names a failed result MUST be refused, naming it, and MUST NOT count. (Source: owner, 2026-11-30, decision 2; DR-023 and DR-036.)
+- **FR-072** (H-3, H-4): Freeze and issue MUST be refused unless the exact sealed version has a complete, current full check:
+  - every run the profile expects is present (`freeze_expects`), not only the runs that happened;
+  - every run is bound to the version's manifest and is complete, with an outcome for every expected obligation;
+  - every result is a pass, or an unknown that FR-071 accepts;
+  - every applicable output is present, such as each made part's manufacturing outputs and drawing.
+
+  A version with a failed result in its findings MUST stay ineligible for good. No rerun, waiver or profile change makes it eligible, and only a new candidate can qualify. Diagnostics on such a version MAY still run. (Source: memo, "The invariant"; owner, 2026-11-30.)
+- **FR-073** (H-9): A trial MUST record the revision, the specimen, the requirement, the conditions and the observed result. Freeze MUST need a passing trial only for a requirement whose verification says a trial is due before freeze. Issue MUST need one for each requirement whose trial is due before issue, and, when the release claims trial evidence, at least one trial of that revision that names a specimen. (Source: owner, 2026-11-30; DR-016.)
+- **FR-074** (H-2, H-6): Every human step in the flow definition MUST carry `asks_user`, a boolean. A step with `asks_user: false` is agent-owned (FR-011). The design-freeze and release steps MUST have `asks_user: true`, and loading MUST refuse a profile that sets either to false. A policy MAY set an agent-owned step to ask, which needs no citation, since it adds assurance. (Source: bead `bhn-db47`, acceptance 3; FR-027.)
+- **FR-075** (H-10): The legacy profile MUST stay pinned for every existing project. The record MUST name the profile it runs under and its revision. A project MUST move to the hybrid profile only after a read-only preview, which shows the phase, the commitments it would migrate, each one's state, the failed versions and the newly expected runs. The migration MUST NOT backfill consent: INTENT never becomes the brief, a migrated approval becomes an unconfirmed commitment, a failed version stays failed, and running it twice writes no second decision. (Source: `4-phases-challenge.md` §6; bead `bhn-db47`, acceptance 3.)
+
 ### Key Entities
 
 - **Flow definition**: the stage and gate graph as data. It holds the stages, the gates, the edges, the VOID scope and references to one rule list of each kind.
@@ -425,6 +579,10 @@ frozen version, through the services only.
 - **Commit**: a folder under `.benchhand/flow/commits/`, named by its decision id and published by spec 003's no-replace rename. It holds its parent commit, the base hashes of its targets, the decision's text and its effect's text, and ends done or superseded (FR-061).
 - **Pending VOID**: a VOID that a failing full check or a MAJOR light-review finding gives, in force for readers before the transition service records it (FR-017).
 - **Late fact**: a fact the shipped flow reads whose producer lands after Phase 2, read through one named interface and absent until then (FR-060).
+- **Phase** (added 2026-11-30): Brief, Choose a design, Develop and verify, Issue a revision or Make and test, derived from the stage and the commitments and never stored (FR-066).
+- **Commitment** (added 2026-11-30): an owner approval of the brief, the approach, a freeze or an issue, with the sha256 of each item of its basis. It is current or stale (FR-068, FR-069).
+- **Finding with disposition** (added 2026-11-30): one result of a run on a version, with its disposition (`open`, `waived` or `accepted_not_verified`), its route and its attempt count. Append-only (FR-070, FR-071).
+- **Trial** (added 2026-11-30): an observation on a specimen of a revision, against a requirement (FR-073).
 
 ## Success Criteria *(mandatory)*
 
@@ -434,14 +592,18 @@ frozen version, through the services only.
 - **SC-002**: The shipped flow loads with 0 issues, and 100% of the prototype flow's edges at the reference commit are present in it.
 - **SC-003**: A parseable flow file seeded with several independent errors reports every one of them in a single load, up to 100, each with its location. A file with more than 100 gives 100 of them and one finding with the count of the rest. A file that can't be parsed gives exactly one structural finding.
 - **SC-004**: Across the gate tests, 0 gates pass on an unknown obligation, and 100% of aggregates of passes and not-assessed checks report not_assessed.
-- **SC-005**: 0 policies that set the design-freeze or release gate to `auto` in their own entry load. A policy with a cited `default: auto` loads, and under it both gates need the user's approval in 100% of the gate tests.
-- **SC-006**: A synthetic project goes from `ground` to a frozen version with 0 hand edits of the record, under the shipped rules on spec 002's adapter, with each late fact fed through its read interface.
+- **SC-005**: 0 policies that set the design-freeze or release gate to `auto` in their own entry load. A policy with a cited `default: auto` loads, and under it both gates need the user's approval in 100% of the gate tests. *Amended 2026-11-30 (H-6):* 0 profiles that set `asks_user: false` on either gate load.
+- **SC-006**: A synthetic project goes from `ground` to a frozen version with 0 hand edits of the record, under the shipped rules on spec 002's adapter, with each late fact fed through its read interface. *Amended 2026-11-30 (H-2):* under the hybrid profile, the owner is asked exactly 3 times on the way: the brief, the approach and the freeze.
 - **SC-007**: In every flow test that leaves a step open, the first next action is that step's call, with `needs_user` true exactly when the step needs the user.
 - **SC-008**: Across all 13 stages, with the release gate approved, the stage check allows `seal`, `freeze` and `release` only at the stages the flow allows, refuses 100% of the other asks, and holds 0 rules for class `none`. At `release` without the release gate's approval, it refuses every `release` ask.
 - **SC-009**: After the state database and every cache are deleted, the stage, every gate decision and the policy read back unchanged.
 - **SC-010**: Every flow tool's descriptor passes spec 011's descriptor check, and 0 MCP tools change the gate policy.
 - **SC-011**: The acceptance test of each register entry this spec closes (IR-001, IR-048, IR-061, IR-083) passes.
 - **SC-012**: Across the write-boundary tests, a failure is injected at each point of a commit. After each, a fresh read shows the whole write in force or none of it: 0 failures leave a relaxation, a stage move, a gate approval or a frozen marker in force without its committed decision. Of two or more calls that read the same state, 0 cases commit more than one, and 0 recoveries overwrite a file that changed after its commit's caller read it.
+- **SC-013** (added 2026-11-30): Replayed under both profiles, 0 of the test project's 36 versions can freeze or issue, and v36 is refused under each.
+- **SC-014** (added 2026-11-30): 0 failed versions become eligible after a rerun, a waiver or a profile change, and 0 dispositions turn a fail into an accepted result.
+- **SC-015** (added 2026-11-30): 100% of freezes that miss an expected run are refused, naming the run.
+- **SC-016** (added 2026-11-30): 0 record writes hold a phase, and 100% of stale commitments read as stale, with their changed items, until the owner re-confirms them.
 
 ## Assumptions
 
@@ -555,3 +717,94 @@ Each FR against the block of `docs/specs/flow-engine.md` it came from. "New" mar
 | FR-063 | FE-1 | new, analyze (security review S3) |
 | FR-064 | FE-1, FE-3 | new, analyze (security review S4) |
 | FR-065 | FE-12 | new, analyze (security review S5) |
+| FR-066 to FR-075 | none | new, the 2026-11-30 hybrid amendment |
+
+## 2026-11-30 hybrid amendment
+
+The owner adopted the hybrid phase model on 2026-11-30, after a `/council-product` review. Its memo is
+`.git/agent-scratch/phases-council/MEMO.md`, and the owner's decisions are on bead `bhn-db47`. The replay that this
+amendment rests on is [docs/phases/phase-hybrid-replay.md](../../docs/phases/phase-hybrid-replay.md), and the
+contract changes it needs are proposed in
+[docs/contract/flow-hybrid-delta.md](../../docs/contract/flow-hybrid-delta.md). No contract or engine code changes
+before the owner approves both.
+
+### Changes and where the memo decides them
+
+| Id | Change | Memo section or owner decision | FRs | Stories and criteria |
+|---|---|---|---|---|
+| H-1 | Phases are derived on the server and never stored. There are five, with Make and test opt-in, and each has its own view. No Verify phase. | "Recommendation"; "Rejected from B", first two items; owner decision 1 | FR-066, FR-067 (added) | US10, SC-016 (added) |
+| H-2 | Four default commitments ask the owner: the brief (after SPECIFY), the approach (`layout_freeze`), freeze and issue. Every other human step is agent-owned by default. | "Rejected from A", first item; bead `bhn-db47` | FR-009, FR-011, FR-032 (changed); FR-068, FR-074 (added) | US5 scenario 8, SC-006 (changed) |
+| H-3 | The invariant: freeze and issue need every expected run present and passing on the exact sealed version, and every applicable output. | "The invariant, stated precisely" | FR-047, FR-057 (changed); FR-072 (added) | US7 scenario 6, SC-015 (added) |
+| H-4 | A failed version stays ineligible for good. Only a new candidate qualifies. | "The invariant", second paragraph | FR-017, FR-049 (changed); FR-072 (added) | US3 scenario 7, SC-014 (added) |
+| H-5 | A commitment carries basis hashes and goes stale when its basis changes. Stale is its own state, and re-confirming is an explicit act in chat. | "These come from B", item 3; owner decisions 3 and 4 | FR-040 (changed); FR-069 (added) | US11 (added) |
+| H-6 | `asks_user` per human step. Freeze and release can never be agent-owned. | bead `bhn-db47`, acceptance 3; FR-027 | FR-011 (changed); FR-074 (added) | SC-005 (changed) |
+| H-7 | An unverified result may be accepted, scoped to one requirement, as "accepted, not verified". A fail never can be. | owner decision 2; "The invariant" ("scoped dispositions never turn a fail into a pass") | FR-019, FR-021 (changed); FR-071 (added) | US12, SC-014 (added) |
+| H-8 | Findings with dispositions, routed to the owning activity, with escalation to chat after K attempts. | "These come from B", items 2 and 4 | FR-040 (changed); FR-070 (added) | US12 (added) |
+| H-9 | Trials are tied to a revision and a specimen. They are required only when a requirement or the release purpose calls for them, and a release that claims trial evidence needs one. | "The invariant", last paragraph; bead `bhn-db47` | FR-057 (changed); FR-073 (added) | US13 (added) |
+| H-10 | The legacy profile stays pinned. Opt-in migration with a preview, which never backfills consent. | "Rejected from B", fourth item (no rewrite); bead `bhn-db47`, acceptance 3 | FR-002, FR-033 (changed); FR-075 (added) | US14, SC-013 (added) |
+
+Count: 12 FRs changed (FR-002, FR-009, FR-011, FR-017, FR-019, FR-021, FR-032, FR-033, FR-040, FR-047, FR-049 and
+FR-057), 10 added (FR-066 to FR-075) and 0 removed. 3 user stories changed (US3, US5, US7), and 5 added (US10 to
+US14). 2 success criteria changed (SC-005, SC-006), and 4 added (SC-013 to SC-016). Two edge cases are added. Old
+ids are kept. A changed FR keeps its text and carries an *Amended 2026-11-30* note.
+
+### Effect on the spec 001 task beads
+
+Read from `bd list --spec 001-flow-engine-gate-policy` on 2026-11-30: 43 task beads, not counting the epic
+`bhn-k8ci`, the molecule `bhn-mol-s7y` and `bhn-db47` itself. The beads aren't edited here. Retargeting them waits
+for the owner's approval.
+
+**Unchanged (23).** The amendment doesn't touch their scope.
+
+- `bhn-4hxg`, policy 2.0.0: freeze and release are still never `auto`.
+- `bhn-3srt`, `bhn-0yrk`, `bhn-3ki5`, `bhn-dgln`, `bhn-ftjx`, `bhn-gxp0`, `bhn-jg26`, `bhn-zmw6`.
+- `bhn-ixp` (FE-11), because the stage check stays, and `bhn-crd` (FE-8).
+- `bhn-1mgn` and `bhn-atn9`, the Phase 3 and 4 review gates.
+- `bhn-oqqy`, `bhn-e3aj`, `bhn-2pbd`, `bhn-51k4`, `bhn-58gb`, `bhn-6en6`, `bhn-8y9r`, `bhn-bnny`, `bhn-bwew` and `bhn-fl87`.
+
+**Retargeted (20).** The same work, with a wider target.
+
+| Bead | Retarget |
+|---|---|
+| `bhn-5xx` FE-1 loader | load the hybrid profile's phases, commitments and `asks_user`; refuse a stage in no phase or two (FR-066), and `asks_user: false` on freeze or release (FR-074) |
+| `bhn-cqv` FE-2 shipped flow | ship the hybrid profile beside the pinned legacy one (FR-002, FR-075) |
+| `bhn-fcc` FE-4 interpreter | read `asks_user`; record agent-owned steps (FR-011) |
+| `bhn-5yn` FE-5 obligations | add `accepted_not_verified` and refuse it on a fail (FR-019, FR-021, FR-071) |
+| `bhn-bq8` FE-6 VOID | a failing full check also marks the version failed for good (FR-017, FR-072) |
+| `bhn-et3` FE-7 modes | modes apply only to steps that ask; a policy may make an agent-owned step ask (FR-074) |
+| `bhn-ice` FE-9 key gates | the defaults become the four commitments (FR-032, FR-068) |
+| `bhn-pfx` FE-10 next actions | re-confirm a stale commitment; finding routes and escalation (FR-040) |
+| `bhn-u6w` FE-12 design freeze | the invariant: expected runs, outputs, never failed (FR-047, FR-072) |
+| `bhn-lnu` FE-13 end to end | the synthetic project passes the brief and approach commitments (SC-006) |
+| `bhn-g9x` FE-14 freeze after VOID | a VOID from a fail blocks the freeze for good; a VOID the user names doesn't (FR-049) |
+| `bhn-bmzl` gate state and activations | add the commitment state, findings and expected runs to the activation; derive the phase (FR-066) |
+| `bhn-glzn` staged gates | agent-owned human steps; a failed version can't reach them again (FR-011, FR-072) |
+| `bhn-9fbb` release step | the issue commitment: invariant, current freeze, trial evidence (FR-057, FR-073) |
+| `bhn-sock` flow/activation | the new variables: commitments, findings, trials and expected runs |
+| `bhn-p7y1` transition and policy contracts | the transition payload carries the phase, the commitment states and the blockers |
+| `bhn-sbmn` write boundary | commitments, findings and trials are effect targets |
+| `bhn-v4jn` write-boundary consumers | the same, for the new writes |
+| `bhn-qgpq` transition integration | the next actions and obligations above, through the public transition |
+| `bhn-ur0w` Phase 2 review gate | the real-record run includes the replay's assertions (SC-013) |
+
+**New (7)**, proposed and not created:
+
+1. Contract: the finding-with-disposition record (FR-070, FR-071).
+2. Contract: the commitment record, with basis hashes and the stale state (FR-068, FR-069).
+3. Contract: the trial record and the release purpose (FR-073).
+4. The phase projection and the per-phase view data, from one server assessment (FR-066, FR-067).
+5. The invariant's expected-run completeness and the failed-version ledger (FR-072).
+6. Finding routing and bounded escalation, with the registry entry `flow.escalate_after_attempts` (FR-070).
+7. The opt-in migration to the hybrid profile, with its preview (FR-075).
+
+**Dropped (0).**
+
+### Open for the owner
+
+Neither the memo nor the bead decides these. In each case the amendment takes the first reading.
+
+1. **Where the approach commitment sits.** It sits at the `layout_freeze` human step, with the variant in its basis, so the `variant` gate stops asking by default. The other reading keeps `variant` as the approach, and makes `layout_freeze` agent-owned.
+2. **Can a policy relax the brief or the approach to `auto`?** The amendment says nothing. FR-027 only fixes freeze and release.
+3. **The approach basis.** A whole-file hash of `interfaces.yaml` went stale at v5 and stayed stale. The file changed in 19 versions after v4. The basis likely needs per-interface items (replay, finding 4).
+4. **K and the attempt count.** With K=3, every open finding on v36 has escalated (replay, finding 3).
+5. **The expected-run mapping.** The replay mapped the prototype's full-check list to run kinds itself (replay, finding 1).

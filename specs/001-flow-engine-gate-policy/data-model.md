@@ -247,3 +247,34 @@ commit's publish and before the marker write leaves the marker pending, so reade
 crash after the marker write and before `.done` leaves the marker effective, since `product.yaml` holds the
 commit's text. Either way the next write's recovery marks the commit done without a second decision. When
 `product.yaml` changed since the freeze read it, recovery marks the commit superseded and writes nothing (FR-061).
+
+## 2026-11-30 hybrid amendment: new entities
+
+Proposed only. The shapes are proposed in [docs/contract/flow-hybrid-delta.md](../../docs/contract/flow-hybrid-delta.md),
+and none is a contract until the owner approves it. The replay's draft profile and draft record
+(`tools/replay/phase_replay/hybrid-profile.yaml` and the copy's `hybrid.yaml`) show them as data.
+
+| Entity | Holds | Stored | FR |
+| --- | --- | --- | --- |
+| Phase | the phase id and label, its view, and the stages it covers | the profile holds the mapping; a record's phase is *derived* and never stored | FR-066, FR-067 |
+| `asks_user` | one boolean per human step of a gate | the profile | FR-074 |
+| Commitment | `kind` (`brief`, `approach`, `freeze` or `issue`), `version`, `decision`, and `basis`, a map from basis item to sha256 | the record | FR-068 |
+| Commitment state | `current` or `stale`, the changed basis items, and whether it was migrated and is unconfirmed | *derived* | FR-069 |
+| Finding with disposition | `version`, run, `obligation`, `code`, `outcome`, `disposition` (`open`, `waived` or `accepted_not_verified`), `requirement` and `decision` for an accepted one, `route`, `attempts` | the record, append-only | FR-070, FR-071 |
+| Failed version | a version with a failed result in its findings | *derived* from the findings | FR-072 |
+| Expected runs | the run kinds a freeze or an issue expects | the profile (`freeze_expects`) | FR-072 |
+| Trial | `revision`, `version`, `specimen`, `requirement`, `conditions`, `result` | the record | FR-073 |
+| Release purpose | `revision`, `claims_trial_evidence` | the record | FR-073 |
+| Profile identity | the profile id and revision a record runs under | the record | FR-075 |
+
+### A commitment
+
+```text
+  none ── owner approves in chat ──▶ current ── a basis item changes ──▶ stale
+                                       ▲                                    │
+                                       └──── owner re-confirms in chat ────┘
+```
+
+A stale commitment counts for no later step. When the basis changes back, the commitment stays stale until the
+owner re-confirms it (FR-069). A migrated approval is marked unconfirmed, and counts for no later step until the owner
+re-confirms it (FR-075).
