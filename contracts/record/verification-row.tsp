@@ -10,10 +10,44 @@ using TypeSpec.JsonSchema;
 @baseUri("https://benchhand.github.io/benchhand/contracts/record/verification-row/")
 namespace Records.VerificationRow;
 
-/** One hw/verification.csv row; the column order is the property order */
+/**
+ * One hw/verification.csv row; the column order is the property order. A not_applicable row states a reason
+ * or a decision id, and a waived row states both. A blank cell reads back as null, so a null reason or
+ * decision counts as absent.
+ */
 @summary("benchhand verification matrix row (hw/verification.csv)")
 @id("https://benchhand.github.io/benchhand/contracts/record/verification-row.schema.json")
-@extension("x-version", "1.0.0")
+@extension("x-version", "2.0.0")
+@extension(
+  "allOf",
+  #[
+    #{
+      `if`: #{ properties: #{ result: #{ `const`: "not_applicable" } } },
+      then: #{
+        anyOf: #[
+          #{
+            required: #["reason"],
+            properties: #{ reason: #{ type: "string" } },
+          },
+          #{
+            required: #["decision"],
+            properties: #{ decision: #{ type: "string" } },
+          }
+        ],
+      },
+    },
+    #{
+      `if`: #{ properties: #{ result: #{ `const`: "waived" } } },
+      then: #{
+        required: #["reason", "decision"],
+        properties: #{
+          reason: #{ type: "string" },
+          decision: #{ type: "string" },
+        },
+      },
+    }
+  ]
+)
 model VerificationRow {
   requirement: Common.requirement_id;
   method: VerificationRowMethod;
@@ -23,6 +57,13 @@ model VerificationRow {
 
   result: VerificationRowResult;
   evidence: string;
+
+  /** Why the row is not_applicable or waived */
+  @minLength(1)
+  reason?: string | null;
+
+  /** The decision record that makes the row not_applicable or waived */
+  decision?: Common.decision | null;
 }
 
 @extension("x-inline", true)
@@ -40,6 +81,7 @@ enum VerificationRowResult {
   fail,
   waived,
   not_assessed,
+  not_applicable,
 }
 
 @@example(
@@ -60,5 +102,41 @@ enum VerificationRowResult {
     criteria: "Sweep the elbow joint and verify both endpoints.",
     result: VerificationRowResult.planned,
     evidence: "",
+  }
+);
+@@example(
+  VerificationRow,
+  #{
+    requirement: "REQ-003",
+    method: VerificationRowMethod.I,
+    criteria: "Inspect the mains inlet for its certification mark.",
+    result: VerificationRowResult.not_applicable,
+    evidence: "",
+    reason: "The lamp runs from a USB supply and has no mains inlet.",
+    decision: null,
+  }
+);
+@@example(
+  VerificationRow,
+  #{
+    requirement: "REQ-004",
+    method: VerificationRowMethod.T,
+    criteria: "Drop the base from 1 m onto concrete.",
+    result: VerificationRowResult.not_applicable,
+    evidence: "",
+    reason: null,
+    decision: "DR-004",
+  }
+);
+@@example(
+  VerificationRow,
+  #{
+    requirement: "REQ-005",
+    method: VerificationRowMethod.T,
+    criteria: "Run the arm through 10000 elbow cycles.",
+    result: VerificationRowResult.waived,
+    evidence: "",
+    reason: "The prototype run is too short for a fatigue test.",
+    decision: "DR-005",
   }
 );

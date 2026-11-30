@@ -161,6 +161,10 @@ Migration note:
 - In `benchhand_contracts.models.provider.protocol_schema`, `CliRunParams` was a `RootModel` over `HookParamsBase`, read through `.root`. It is now a model with `project_root`, `out_dir` and `input`, a `CliRunInput`. No code in this repository used the old model.
 - The generated model admits `codeDigest: null`, which the schema refuses. A reader validates the raw message with `benchhand_contracts.violations` at the boundary.
 
+`record/verification-row.schema.json` 2.0.0 adds the `not_applicable` result and two optional columns, `reason` and `decision` (spec 007, FR-005, FR-009 and FR-031). `reason` is non-empty text, and `decision` is a decision record id such as `DR-004`. Either may be null, because a blank cell in `hw/verification.csv` reads back as null, and a null column counts as absent. An `allOf` of two `if` and `then` rules asks a `not_applicable` row for a `reason` or a `decision`, and a `waived` row for both. The generated Python model leaves the rules out, so `benchhand_contracts.VerificationRow` checks each row it builds against the published schema, as `Envelope` and `Finding` do.
+
+The `waived` rule narrows the contract: a 1.0.0 row that is `waived` with no reason is now refused. Before the first release a narrowing may keep its version, but lead decision 007-Q3 announces it with a major version. The breaking-change check against `main` reports `/allOf/0` and `/allOf/1` as `schema-constrained`, and accepts them with the major bump. Migration note: a `waived` row needs a reason and a decision id. A prototype matrix with a `waived` row fails its contract until both columns are filled. The migrated reference records hold no `waived` row, so `migrate` needs no new rule.
+
 - A breaking change needs a higher major `x-version` than the schema had at the release tag, for example `1.4.0` to `2.0.0`. The check passes a schema whose major version went up, whatever else changed.
 - An additive change raises the minor version. A fix that changes no accepted instance, for example a description, raises the patch version. The check doesn't enforce minor and patch bumps.
 

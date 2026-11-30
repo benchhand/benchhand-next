@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+import benchhand_contracts
 from benchhand_contracts.base import ContractModel
 from benchhand_contracts.models.record import (
     assembly_schema,
@@ -25,7 +26,6 @@ from benchhand_contracts.models.record import (
     policy_schema,
     product_schema,
     requirements_schema,
-    verification_row_schema,
 )
 
 Product = product_schema.BenchhandProductRecordHwProductYaml
@@ -33,7 +33,7 @@ Requirements = requirements_schema.BenchhandRequirementsRecordHwRequirementsYaml
 Interfaces = interfaces_schema.BenchhandInterfacesRecordHwInterfacesYaml
 Assembly = assembly_schema.BenchhandAssemblyRecordHwAssemblyYaml
 BomRow = bom_row_schema.BenchhandEbomRowHwBomCsv
-VerificationRow = verification_row_schema.BenchhandVerificationMatrixRowHwVerificationCsv
+VerificationRow = benchhand_contracts.VerificationRow  # the generated row model, checked against its schema
 Part = part_schema.BenchhandPartRecordHwPartsPnPartYaml
 Policy = policy_schema.BenchhandGatePolicyHwPolicyYaml
 DecisionFrontMatter = decision_schema.BenchhandDecisionRecordFrontMatterHwDecisionsDrSlugMd

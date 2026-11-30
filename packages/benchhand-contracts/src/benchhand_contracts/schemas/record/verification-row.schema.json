@@ -2,8 +2,8 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.github.io/benchhand/contracts/record/verification-row.schema.json",
   "title": "benchhand verification matrix row (hw/verification.csv)",
-  "description": "One hw/verification.csv row; the column order is the property order",
-  "x-version": "1.0.0",
+  "description": "One hw/verification.csv row; the column order is the property order. A not_applicable row states a reason\nor a decision id, and a waived row states both. A blank cell reads back as null, so a null reason or\ndecision counts as absent.",
+  "x-version": "2.0.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -37,13 +37,91 @@
         "pass",
         "fail",
         "waived",
-        "not_assessed"
+        "not_assessed",
+        "not_applicable"
       ]
     },
     "evidence": {
       "type": "string"
+    },
+    "reason": {
+      "description": "Why the row is not_applicable or waived",
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1
+    },
+    "decision": {
+      "description": "The decision record that makes the row not_applicable or waived",
+      "anyOf": [
+        {
+          "$ref": "common.schema.json#/$defs/decision"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "result": {
+            "const": "not_applicable"
+          }
+        }
+      },
+      "then": {
+        "anyOf": [
+          {
+            "required": [
+              "reason"
+            ],
+            "properties": {
+              "reason": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "required": [
+              "decision"
+            ],
+            "properties": {
+              "decision": {
+                "type": "string"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "result": {
+            "const": "waived"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "reason",
+          "decision"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string"
+          },
+          "decision": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  ],
   "examples": [
     {
       "requirement": "REQ-001",
@@ -58,6 +136,33 @@
       "criteria": "Sweep the elbow joint and verify both endpoints.",
       "result": "planned",
       "evidence": ""
+    },
+    {
+      "requirement": "REQ-003",
+      "method": "I",
+      "criteria": "Inspect the mains inlet for its certification mark.",
+      "result": "not_applicable",
+      "evidence": "",
+      "reason": "The lamp runs from a USB supply and has no mains inlet.",
+      "decision": null
+    },
+    {
+      "requirement": "REQ-004",
+      "method": "T",
+      "criteria": "Drop the base from 1 m onto concrete.",
+      "result": "not_applicable",
+      "evidence": "",
+      "reason": null,
+      "decision": "DR-004"
+    },
+    {
+      "requirement": "REQ-005",
+      "method": "T",
+      "criteria": "Run the arm through 10000 elbow cycles.",
+      "result": "waived",
+      "evidence": "",
+      "reason": "The prototype run is too short for a fatigue test.",
+      "decision": "DR-005"
     }
   ]
 }

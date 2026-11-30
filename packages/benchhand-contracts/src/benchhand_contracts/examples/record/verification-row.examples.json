@@ -17,6 +17,33 @@
           "criteria": "Sweep the elbow joint and verify both endpoints.",
           "result": "planned",
           "evidence": ""
+        },
+        {
+          "requirement": "REQ-003",
+          "method": "I",
+          "criteria": "Inspect the mains inlet for its certification mark.",
+          "result": "not_applicable",
+          "evidence": "",
+          "reason": "The lamp runs from a USB supply and has no mains inlet.",
+          "decision": null
+        },
+        {
+          "requirement": "REQ-004",
+          "method": "T",
+          "criteria": "Drop the base from 1 m onto concrete.",
+          "result": "not_applicable",
+          "evidence": "",
+          "reason": null,
+          "decision": "DR-004"
+        },
+        {
+          "requirement": "REQ-005",
+          "method": "T",
+          "criteria": "Run the arm through 10000 elbow cycles.",
+          "result": "waived",
+          "evidence": "",
+          "reason": "The prototype run is too short for a fatigue test.",
+          "decision": "DR-005"
         }
       ],
       "invalid": [
@@ -90,6 +117,132 @@
             "criteria": "Sweep the elbow joint and verify both endpoints.",
             "result": "planned",
             "evidence": ""
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "remove-property",
+          "pointer": "/requirement",
+          "instance": {
+            "method": "I",
+            "criteria": "Inspect the mains inlet for its certification mark.",
+            "result": "not_applicable",
+            "evidence": "",
+            "reason": "The lamp runs from a USB supply and has no mains inlet.",
+            "decision": null
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "requirement": "REQ-003",
+            "method": "I",
+            "criteria": "Inspect the mains inlet for its certification mark.",
+            "result": "not_applicable",
+            "evidence": "",
+            "reason": "The lamp runs from a USB supply and has no mains inlet.",
+            "decision": null,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "wrong-type",
+          "pointer": "/requirement",
+          "instance": {
+            "requirement": 12345,
+            "method": "I",
+            "criteria": "Inspect the mains inlet for its certification mark.",
+            "result": "not_applicable",
+            "evidence": "",
+            "reason": "The lamp runs from a USB supply and has no mains inlet.",
+            "decision": null
+          }
+        },
+        {
+          "example": 3,
+          "mutation": "remove-property",
+          "pointer": "/requirement",
+          "instance": {
+            "method": "T",
+            "criteria": "Drop the base from 1 m onto concrete.",
+            "result": "not_applicable",
+            "evidence": "",
+            "reason": null,
+            "decision": "DR-004"
+          }
+        },
+        {
+          "example": 3,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "requirement": "REQ-004",
+            "method": "T",
+            "criteria": "Drop the base from 1 m onto concrete.",
+            "result": "not_applicable",
+            "evidence": "",
+            "reason": null,
+            "decision": "DR-004",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 3,
+          "mutation": "wrong-type",
+          "pointer": "/requirement",
+          "instance": {
+            "requirement": 12345,
+            "method": "T",
+            "criteria": "Drop the base from 1 m onto concrete.",
+            "result": "not_applicable",
+            "evidence": "",
+            "reason": null,
+            "decision": "DR-004"
+          }
+        },
+        {
+          "example": 4,
+          "mutation": "remove-property",
+          "pointer": "/requirement",
+          "instance": {
+            "method": "T",
+            "criteria": "Run the arm through 10000 elbow cycles.",
+            "result": "waived",
+            "evidence": "",
+            "reason": "The prototype run is too short for a fatigue test.",
+            "decision": "DR-005"
+          }
+        },
+        {
+          "example": 4,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "requirement": "REQ-005",
+            "method": "T",
+            "criteria": "Run the arm through 10000 elbow cycles.",
+            "result": "waived",
+            "evidence": "",
+            "reason": "The prototype run is too short for a fatigue test.",
+            "decision": "DR-005",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 4,
+          "mutation": "wrong-type",
+          "pointer": "/requirement",
+          "instance": {
+            "requirement": 12345,
+            "method": "T",
+            "criteria": "Run the arm through 10000 elbow cycles.",
+            "result": "waived",
+            "evidence": "",
+            "reason": "The prototype run is too short for a fatigue test.",
+            "decision": "DR-005"
           }
         }
       ]

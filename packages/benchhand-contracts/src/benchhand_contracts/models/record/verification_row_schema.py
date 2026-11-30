@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from enum import StrEnum
 from typing import Annotated
-from pydantic import ConfigDict, Field
+from pydantic import ConfigDict, Field, StringConstraints
 from benchhand_contracts.base import ContractModel
 
 
@@ -22,11 +22,14 @@ class Result(StrEnum):
     fail = "fail"
     waived = "waived"
     not_assessed = "not_assessed"
+    not_applicable = "not_applicable"
 
 
 class BenchhandVerificationMatrixRowHwVerificationCsv(ContractModel):
     """
-    One hw/verification.csv row; the column order is the property order
+    One hw/verification.csv row; the column order is the property order. A not_applicable row states a reason
+    or a decision id, and a waived row states both. A blank cell reads back as null, so a null reason or
+    decision counts as absent.
     """
 
     model_config = ConfigDict(
@@ -38,3 +41,11 @@ class BenchhandVerificationMatrixRowHwVerificationCsv(ContractModel):
     criteria: Annotated[str, Field(min_length=1)]
     result: Result
     evidence: str
+    reason: Annotated[str | None, Field(min_length=1)] = None
+    """
+    Why the row is not_applicable or waived
+    """
+    decision: Annotated[str, StringConstraints(pattern=r"^DR-[0-9]{3}$")] | None = None
+    """
+    The decision record that makes the row not_applicable or waived
+    """

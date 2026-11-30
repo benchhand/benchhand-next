@@ -2,12 +2,24 @@
 // Source: contracts/record/verification-row.tsp
 
 /**
- * One hw/verification.csv row; the column order is the property order
+ * One hw/verification.csv row; the column order is the property order. A not_applicable row states a reason
+ * or a decision id, and a waived row states both. A blank cell reads back as null, so a null reason or
+ * decision counts as absent.
  */
-export interface BenchhandVerificationMatrixRowHwVerificationCsv {
+export type BenchhandVerificationMatrixRowHwVerificationCsv = BenchhandVerificationMatrixRowHwVerificationCsv1;
+
+export interface BenchhandVerificationMatrixRowHwVerificationCsv1 {
   requirement: string;
   method: "I" | "A" | "D" | "T";
   criteria: string;
-  result: "planned" | "pass" | "fail" | "waived" | "not_assessed";
+  result: "planned" | "pass" | "fail" | "waived" | "not_assessed" | "not_applicable";
   evidence: string;
+  /**
+   * Why the row is not_applicable or waived
+   */
+  reason?: string | null;
+  /**
+   * The decision record that makes the row not_applicable or waived
+   */
+  decision?: string | null;
 }
