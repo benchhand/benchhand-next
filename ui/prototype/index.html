@@ -27,23 +27,18 @@ SPDX-License-Identifier: MPL-2.0
       <span class="project" id="project">…</span>
       <label class="visually-hidden" for="version">Version</label>
       <select id="version" class="version-pick"></select>
-      <a class="needs" id="needs" href="#/" hidden></a>
+      <nav class="places" id="places" aria-label="Views"></nav>
       <span class="spacer"></span>
       <button class="btn search-open" type="button" id="search-open" aria-keyshortcuts="Control+K Meta+K">Search <kbd id="search-kbd">Ctrl K</kbd></button>
-      <div class="live" id="live" data-state="open">
-        <button class="btn live-toggle" type="button" id="live-toggle" aria-expanded="false" aria-controls="live-menu"><span class="pip" aria-hidden="true"></span><span id="live-text">Live</span></button>
-        <div class="live-menu" id="live-menu" hidden>
-          <button class="btn" type="button" id="simulate">Replay the v33 to v36 build</button>
-        </div>
-      </div>
-      <button class="btn theme" type="button" id="theme" role="switch" aria-checked="false">Dark <span class="switch-state" aria-hidden="true">Off</span></button>
+      <span class="live" id="live" data-state="open"><span class="pip" aria-hidden="true"></span><span id="live-text">Live</span></span>
+      <button class="btn theme" type="button" id="theme" role="switch" aria-checked="false">Dark</button>
     </header>
     <nav class="rail" id="rail" aria-label="Stages"></nav>
-    <div class="work">
-      <section class="dock" id="dock" aria-label="3D viewer"></section>
+    <div class="pane" id="pane">
       <main id="main" tabindex="-1"></main>
+      <section class="drawer" id="drawer" aria-labelledby="drawer-h" tabindex="-1" hidden></section>
     </div>
-    <aside class="drawer" id="drawer" role="dialog" aria-labelledby="drawer-h" hidden></aside>
+    <section class="dock" id="dock" aria-label="3D viewer"></section>
   </div>
   <div class="toast-region" id="toasts" role="status" aria-live="polite"></div>
   <div class="visually-hidden" id="announcer" role="status" aria-live="polite"></div>

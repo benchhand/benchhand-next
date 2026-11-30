@@ -32,14 +32,20 @@ export function fill(el, ...children) {
 }
 
 const STATE_WORDS = {
-  approved: "Approved", provisional: "Provisional", full_passed: "Checks passed", void: "Void", open: "Open",
-  pending: "Waiting for you", pass: "Pass", fail: "Fail", unknown: "Unknown", added: "Added",
+  approved: "Approved", provisional: "Quick checks passed", full_passed: "Full check passed", void: "Reopened", open: "Open",
+  pending: "Waiting", pass: "Passed", fail: "Failed", unknown: "Not verified", added: "Added",
   removed: "Removed", changed: "Changed", accepted: "Accepted", proposed: "Proposed", rejected: "Rejected",
-  deprecated: "Deprecated", current: "Current stage", mock: "Mock data", draft: "Draft", sealed: "Sealed", missing: "Missing",
+  deprecated: "Deprecated", current: "Current stage", mock: "Example", draft: "Draft", sealed: "Sealed", missing: "Missing",
 };
 /** A state badge: a word and a shape, never colour alone. */
 export const badge = (stateName, text) =>
   h(`span.badge.${stateName}`, {}, text ?? STATE_WORDS[stateName] ?? stateName);
+
+/** A review status: icon, words and colour from one result (design panel, 3-layout-visual.md "status").
+ * met ✓ · failing × · blocked ⊘ · waiting ? · not_reached / not_run – ·
+ * reopened ↩ · conditional ◇ (due only if called for). */
+const STATUS_ICON = { met: "✓", failing: "×", blocked: "⊘", waiting: "?", not_reached: "–", not_run: "–", reopened: "↩", conditional: "◇" };
+export const status = (name, text) => h(`span.status.${name}`, {}, h("span.status-icon", { "aria-hidden": "true" }, STATUS_ICON[name] ?? "?"), h("span", {}, text));
 
 export const mockBadge = (why) => h("span.badge.mock", { title: why }, "Mock data");
 
@@ -69,16 +75,45 @@ export const empty = (title, text, action) =>
 export const errorState = (title, text, action) =>
   h("div.state.error", { role: "alert" }, h("span.label", {}, title), h("p", {}, text), action || null);
 
-/** A table. `rows` are arrays of cells; `onRow(index)` makes rows selectable by click and Enter.
- * `fit: "prose"` lets the first column wrap; `fit: "stack"` also stacks each row under 30rem. */
-export function table(headers, rows, { onRow, selected, caption, fit } = {}) {
+/** A table. `rows` are arrays of cells; `onRow(index)` makes rows selectable by click and Enter; `rowKey(index)`
+ * tags a row with the part number it shows, so the page's one selection highlights it. Each cell after the
+ * first carries its column name, shown only when the pane is too narrow for columns (labelled rows). `num`
+ * lists the column indexes that hold quantities, right-aligned. */
+export function table(headers, rows, { onRow, selected, caption, rowKey, num = [] } = {}) {
   const body = rows.map((cells, i) => h(onRow ? "tr.selectable" : "tr", {
     tabindex: onRow ? "0" : null, "aria-selected": onRow ? String(selected?.(i) ?? false) : null,
-    onClick: onRow ? () => onRow(i) : null,
-    onKeydown: onRow ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onRow(i); } } : null,
-  }, cells.map((c, n) => h("td", { "data-label": fit === "stack" ? headers[n] : null }, c))));
-  return h(`div.table-wrap${fit ? `.fit-${fit}` : ""}`, {}, h("table", {}, caption ? h("caption.visually-hidden", {}, caption) : null,
-    h("thead", {}, h("tr", {}, headers.map((x) => h("th", { scope: "col" }, x)))), h("tbody", {}, body)));
+    "data-pn": rowKey?.(i) ?? null,
+    onClick: onRow ? (e) => { if (!e.target.closest("button, a")) onRow(i); } : null,
+    onKeydown: onRow ? (e) => { if ((e.key === "Enter" || e.key === " ") && e.target === e.currentTarget) { e.preventDefault(); onRow(i); } } : null,
+  }, cells.map((c, n) => h(num.includes(n) ? "td.num" : "td", {},
+    n && headers[n] ? h("span.cell-label", {}, headers[n]) : null, c))));
+  return h("div.table-wrap", {}, h("table", {}, caption ? h("caption.visually-hidden", {}, caption) : null,
+    h("thead", {}, h("tr", {}, headers.map((x, n) => h(num.includes(n) ? "th.num" : "th", { scope: "col" }, x)))), h("tbody", {}, body)));
+}
+
+/** A part named for recognition, its part number below for exact lookup. Opens the part. */
+export const partCell = (pn, title) => h("span.part-cell", {}, h("span", {}, title ?? NAMES.get(pn) ?? pn), ref(pn));
+
+// Terms: a definition looked up by field context (GET /api/glossary, proposed). The term is a focusable button;
+// its definition shows on hover, focus and tap, stays while the pointer is on it, and Escape closes it.
+const GLOSSARY = new Map();
+export const termKnown = (context, token) => GLOSSARY.has(`${context}|${token}`);
+let termSeq = 0;
+export function term(context, token, label = token) {
+  const def = GLOSSARY.get(`${context}|${token}`);
+  if (!def) return label;
+  termSeq += 1;
+  const id = `term-${termSeq}`;
+  const tip = h("span.term-tip", { id, role: "tooltip", hidden: true }, h("strong", {}, `${token} — ${def.name}. `), def.explanation);
+  const wrap = h("span.term", {});
+  const show = (on) => { tip.hidden = !on; };
+  const btn = h("button.term-btn", { type: "button", "aria-describedby": id,
+    onFocus: () => show(true), onBlur: () => show(false), onClick: () => show(tip.hidden),
+    onKeydown: (e) => { if (e.key === "Escape" && !tip.hidden) { e.stopPropagation(); show(false); } } }, label);
+  wrap.addEventListener("pointerenter", () => show(true));
+  wrap.addEventListener("pointerleave", () => { if (document.activeElement !== btn) show(false); });
+  wrap.append(btn, tip);
+  return wrap;
 }
 
 export const props = (pairs) =>
@@ -237,7 +272,9 @@ const shortName = (title) => {
 export const NAMES = new Map();
 export async function loadNames() {
   const base = "api/";
-  const [parts, dec] = await Promise.all([fetch(`${base}parts/index.json`).then((r) => r.json()), fetch(`${base}decisions.json`).then((r) => r.json())]);
+  const [parts, dec, glossary] = await Promise.all([fetch(`${base}parts/index.json`).then((r) => r.json()), fetch(`${base}decisions.json`).then((r) => r.json()),
+    fetch(`${base}glossary.json`).then((r) => (r.ok ? r.json() : { terms: [] }))]);
+  for (const t of glossary.terms) GLOSSARY.set(`${t.context}|${t.token}`, t);
   for (const p of parts.parts) NAMES.set(p.PN, p.title);
   for (const d of dec.decisions) NAMES.set(d.id, d.title);
 }

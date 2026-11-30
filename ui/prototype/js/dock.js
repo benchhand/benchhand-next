@@ -18,21 +18,30 @@ let lastSide = false;
 let loadedKey = "";
 const host = () => document.getElementById("dock");
 
-/** Grow the viewer strip (1279 and under): to 70vh from 768, to the full screen below 768, where the page
- * behind is inert until it shrinks. */
+/** Give the viewer more room. The reading pane keeps at least a third of the space, so nothing is covered. */
 function setExpanded(on) {
   expanded = on;
-  host().classList.toggle("expanded", on);
-  const full = on && window.matchMedia("(max-width: 47.99rem)").matches;
-  for (const el of document.querySelectorAll(".topbar, .rail, #main")) el.inert = full;
+  document.querySelector(".shell").classList.toggle("viewer-expanded", on);
   const btn = document.getElementById("dock-expand");
-  if (btn) { btn.setAttribute("aria-expanded", String(on)); btn.textContent = on ? "Shrink viewer" : "Expand viewer"; }
+  if (btn) {
+    const label = on ? "Shrink viewer" : "Expand viewer";
+    btn.setAttribute("aria-label", label);
+    btn.title = label;
+    btn.firstChild.className = `icon icon-${on ? "minimize-2" : "maximize-2"}`;
+  }
   requestAnimationFrame(() => stage?.fit(true));
 }
-// A breakpoint change collapses an expanded viewer, so a full-screen viewer never sits over a page that
-// takes focus again (WCAG 2.4.11).
-for (const q of ["(max-width: 47.99rem)", "(max-width: 79.99rem)"]) {
-  window.matchMedia(q).addEventListener("change", () => { if (expanded) setExpanded(false); });
+
+/** An icon button: a vendored Lucide icon, with the accessible name in aria-label and the same words as tooltip. */
+const iconButton = (icon, label, { id, pressed, disabled, onClick } = {}) => h("button.btn.icon-btn", {
+  type: "button", id, "aria-label": label, title: label, disabled, onClick,
+  "aria-pressed": pressed === undefined ? null : String(pressed),
+}, h(`span.icon.icon-${icon}`, { "aria-hidden": "true" }));
+
+/** The parts of the shown version, by name, for the viewer's part picker. */
+async function partOptions(cur) {
+  const index = (await get("parts/index")).parts;
+  return index.filter((p) => cur.parts.includes(p.PN)).sort((a, b) => a.title.localeCompare(b.title));
 }
 
 const FLIP = { added: "removed", removed: "added", changed: "changed" };
@@ -127,18 +136,25 @@ export async function syncDock(force = false) {
   loadedKey = key;
   changes = cmp ? await pairChanges(cmp.label, cur.label) : new Map();
   const toggle = (text, on, fn) => button(text, { pressed: on, onClick: () => { fn(); syncDock(true); } });
+  const parts = await partOptions(cur);
+  const picked = state.selection?.kind === "part" ? state.selection.id : "";
+  if (isolate && !picked) isolate = false;
   const nearest = list.filter((v) => v.glb).reduce((a, b) => (Math.abs(b.number - cur.number) < Math.abs(a.number - cur.number) ? b : a));
   fill(host(),
     h("header.dock-head", {},
-      h("span.label", {}, cmp ? `${cur.label}, compared with ${cmp.label}` : cur.label),
+      h("span.dock-title", {}, cmp ? `Model · ${cur.label}, compared with ${cmp.label}` : `Model · ${cur.label}`),
       cmp ? toggle("Overlay", state.mode === "overlay", () => set({ mode: "overlay" })) : null,
-      cmp ? toggle("Side by side", state.mode === "side", () => set({ mode: "side" })) : null,
+      cmp ? toggle("Side by side", state.mode === "side", () => set({ mode: "side" })) : null),
+    h("div.dock-tools", { role: "toolbar", "aria-label": "Viewer" },
+      h("label.visually-hidden", { for: "dock-part" }, "Part"),
+      h("select.dock-part", { id: "dock-part", onChange: (e) => (e.target.value ? window.dispatchEvent(new CustomEvent("bh:open", { detail: { id: e.target.value } })) : select(null)) },
+        h("option", { value: "" }, "All parts"), parts.map((p) => h("option", { value: p.PN, selected: p.PN === picked ? true : null }, `${p.title} · ${p.PN}`))),
       h("span.spacer"),
-      h("span.btn-row.dock-extra", {},
-        button("Isolate", { pressed: isolate, onClick: () => { isolate = !isolate; repaint(); syncDock(true); } }),
-        button("Capture", { onClick: capture, title: "Save the view as a PNG" })),
-      h("button.btn.dock-expand", { type: "button", id: "dock-expand", "aria-expanded": String(expanded), "aria-controls": "dock", onClick: () => setExpanded(!expanded) },
-        expanded ? "Shrink viewer" : "Expand viewer")),
+      iconButton("scan", "Fit model to view", { onClick: () => stage?.fit(true) }),
+      iconButton("focus", isolate ? "Show all parts" : "Isolate selected part", { id: "dock-isolate", pressed: isolate, disabled: !picked,
+        onClick: () => { isolate = !isolate; repaint(); syncDock(true); } }),
+      iconButton("camera", "Save viewer image", { onClick: capture }),
+      iconButton(expanded ? "minimize-2" : "maximize-2", expanded ? "Shrink viewer" : "Expand viewer", { id: "dock-expand", onClick: () => setExpanded(!expanded) })),
     h("div.progress", { id: "build-progress", role: "progressbar", "aria-label": "Build", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": "0", hidden: true }, h("span")),
     cur.glb ? h("div.views", { id: "views" })
       : h("div.views.no-model", {}, empty(`No 3D model for ${cur.label}`, `${nearest.label} is the nearest version with a model.`,
@@ -158,7 +174,7 @@ function capture() {
   a.href = stage.capture();
   a.download = `capture-${state.version}.png`;
   a.click();
-  toast(`Saved ${a.download}.`);
+  toast(`Saved ${a.download}`);
 }
 
 /** Camera buttons, so orbit, pan and zoom need no drag. The focused view takes the same moves from the keyboard. */
@@ -167,11 +183,22 @@ function cameraControls() {
   const arrows = (verb, fn) => [cam("←", `${verb} left`, (s) => fn(s, -1, 0)), cam("→", `${verb} right`, (s) => fn(s, 1, 0)),
     cam("↑", `${verb} up`, (s) => fn(s, 0, 1)), cam("↓", `${verb} down`, (s) => fn(s, 0, -1))];
   const cluster = (name, ...buttons) => h("span.cam-group", {}, h("span.label", { "aria-hidden": "true" }, name), buttons);
-  return h("div.camera", { role: "group", "aria-label": "Camera" },
-    cluster("Orbit", arrows("Orbit", (s, x, y) => s.orbit(x, y))),
-    cluster("Pan", arrows("Pan", (s, x, y) => s.pan(x, y))),
-    cluster("Zoom", cam("+", "Zoom in", (s) => s.zoom(1)), cam("−", "Zoom out", (s) => s.zoom(-1))),
-    h("button.btn", { type: "button", onClick: () => stage?.fit(true) }, "Reset view"));
+  return h("details.camera", {}, h("summary", {}, "Move camera"),
+    h("div.camera-pad", { role: "group", "aria-label": "Camera" },
+      cluster("Orbit", arrows("Orbit", (s, x, y) => s.orbit(x, y))),
+      cluster("Pan", arrows("Pan", (s, x, y) => s.pan(x, y))),
+      cluster("Zoom", cam("+", "Zoom in", (s) => s.zoom(1)), cam("−", "Zoom out", (s) => s.zoom(-1)))));
+}
+
+/** One selection everywhere: the viewer's part picker, and every list row that shows the part. */
+function markSelected(s) {
+  const pn = s.selection?.kind === "part" ? s.selection.id : "";
+  const pick = document.getElementById("dock-part");
+  if (pick && [...pick.options].some((o) => o.value === pn)) pick.value = pn;
+  const iso = document.getElementById("dock-isolate");
+  if (iso) iso.disabled = !pn;
+  if (!pn && isolate) { isolate = false; iso?.setAttribute("aria-pressed", "false"); }
+  for (const row of document.querySelectorAll("[data-pn]")) row.setAttribute("aria-selected", String(row.dataset.pn === pn));
 }
 
 export function initDock() {
@@ -185,6 +212,7 @@ export function initDock() {
     if ("selection" in patch) {
       if (s.selection?.kind === "part") stage?.focus(s.selection.id);
       if (s.selection?.kind !== "interface") window.__bhIfParts = null;
+      markSelected(s);
       repaint();
     }
   });

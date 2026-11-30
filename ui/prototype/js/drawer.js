@@ -2,73 +2,55 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-// The detail drawer: one overlay for any object a reference ID names. A part, interface, joint, decision,
-// requirement, assumption, question, check family, gate step or file opens here on a compact summary,
-// with the rest in sub-tabs. Opening a part or an interface also selects it in the viewer.
+// The detail view: one panel for any object a reference ID names. A part, interface, joint, decision,
+// requirement, assumption, question, check, finding, concept or file opens here. It takes the reading pane's
+// place, with a way back, and never covers the viewer. Opening a part also selects it in the viewer.
 
 import { get } from "./api.js";
 import { state, select } from "./state.js";
-import { h, fill, badge, props, table, tabs, empty, errorState, loading, diffRow, fold, ref, refNamed, linkify, knownValue, plainValue, lightbox } from "./ui.js";
+import { h, fill, badge, status, props, table, tabs, empty, errorState, loading, diffRow, fold, ref, refNamed, linkify, knownValue, plainValue, lightbox, term, termKnown } from "./ui.js";
 
 const root = () => document.getElementById("drawer");
+const main = () => document.getElementById("main");
 let stack = [];
 let returnFocus = null;
-
-// From 1024 up the drawer is a non-modal dialog in its own grid column: it pushes the main panel and never
-// covers a control. Below 1024 it covers the page, so it is modal there: the rest is inert and Tab stays inside.
-const modalWidth = window.matchMedia("(max-width: 63.99rem)");
-const behind = () => [...document.querySelectorAll(".skip, .topbar, .rail, .work, .toast-region")];
-function applyModal() {
-  const open = !root().hidden;
-  const modal = open && modalWidth.matches;
-  if (modal) root().setAttribute("aria-modal", "true"); else root().removeAttribute("aria-modal");
-  for (const el of behind()) el.inert = modal;
-}
-
-/** Tab and Shift+Tab wrap inside the modal drawer. */
-function trapTab(e) {
-  if (e.key !== "Tab" || root().getAttribute("aria-modal") !== "true") return;
-  const items = [...root().querySelectorAll("a[href], button, select, textarea, input, summary, [tabindex='0']")].filter((el) => !el.disabled && el.checkVisibility({ contentVisibilityAuto: true }) && !el.closest("details:not([open]) > :not(summary)"));
-  if (!items.length) return;
-  const [first, last] = [items[0], items.at(-1)];
-  if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
-  else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
-}
+let scrollBack = 0;
 
 export function initDrawer() {
   window.addEventListener("bh:open", (e) => openDetail(e.detail.id));
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !root().hidden && !document.querySelector("dialog[open]")) closeDetail(); });
-  document.addEventListener("keydown", trapTab);
-  modalWidth.addEventListener("change", applyModal);
 }
 
 export function openDetail(id, { replace = false } = {}) {
-  if (root().hidden) { returnFocus = document.activeElement; stack = []; }
+  if (root().hidden) { returnFocus = document.activeElement; stack = []; scrollBack = document.getElementById("pane").scrollTop; }
   if (replace) stack.pop();
   if (stack.at(-1) !== id) stack.push(id);
   render(id);
 }
 
-/** Close the drawer. `restore: false` leaves focus alone, for a route change that moves it to the page. */
+/** Close the detail and show the page again. `restore: false` leaves focus alone, for a route change. */
 export function closeDetail({ restore = true } = {}) {
   if (root().hidden) return;
   root().hidden = true;
-  document.body.classList.remove("drawer-open");
-  applyModal();
+  main().hidden = false;
   stack = [];
-  if (restore) returnFocus?.focus?.({ preventScroll: true });
+  if (restore) {
+    document.getElementById("pane").scrollTop = scrollBack;
+    (returnFocus?.isConnected ? returnFocus : main()).focus?.({ preventScroll: true });
+  }
 }
 
 async function render(id) {
   const el = root();
   el.hidden = false;
-  document.body.classList.add("drawer-open");
-  applyModal();
+  main().hidden = true;
+  document.getElementById("pane").scrollTop = 0;
   const body = h("div.drawer-body", {}, loading(`Loading ${id}`));
-  const back = stack.length > 1 ? h("button.btn", { type: "button", onClick: () => { stack.pop(); render(stack.at(-1)); } }, `◀ ${stack.at(-2)}`) : null;
-  fill(el, h("header.drawer-head", {}, back, h("span.spacer"),
-    h("button.btn", { type: "button", id: "drawer-close", onClick: () => closeDetail() }, "Close")), body);
-  el.querySelector("#drawer-close").focus({ preventScroll: true });
+  const back = stack.length > 1
+    ? h("button.btn", { type: "button", onClick: () => { stack.pop(); render(stack.at(-1)); } }, `◀ ${stack.at(-2).replace(/^\w+:/, "")}`)
+    : h("button.btn", { type: "button", id: "drawer-close", onClick: () => closeDetail() }, "◀ Back");
+  fill(el, h("header.drawer-head", {}, back, stack.length > 1 ? h("button.btn", { type: "button", onClick: () => closeDetail() }, "Close") : null), body);
+  el.focus({ preventScroll: true });
   try {
     const node = await view(id);
     if (stack.at(-1) === id) fill(body, node);
@@ -85,8 +67,9 @@ async function view(id) {
   if (id.startsWith("DR-")) return decisionView(id);
   if (/^(REQ|ASM|Q|PRF)-/.test(id)) return requirementView(id);
   if (id.startsWith("check:")) return checkView(id.slice(6));
+  if (id.startsWith("finding:")) return findingView(id.slice(8));
+  if (id.startsWith("concept:")) return conceptView(id.slice(8));
   if (id.startsWith("file:")) return fileView(id.slice(5));
-  if (id.startsWith("gate:")) return gateView(id.slice(5));
   return empty("Not in this record", `Nothing in the record is called ${id}.`);
 }
 
@@ -127,21 +110,33 @@ async function partView(pn) {
   const assumed = own.filter((i) => /ASSUMED/.test(i.description ?? ""));
   const mine = files.files.filter((f) => f.part === pn);
   return h("div.stack", {},
-    head("Part", `${pn} · ${p.title}`, badge(p.make_buy === "make" ? "changed" : "unknown", p.make_buy === "make" ? "Made" : "Bought"),
-      findings.length ? badge("fail", `${findings.length} open finding${findings.length === 1 ? "" : "s"}`) : badge("pass", `No finding on ${state.version}`)),
+    head("Part", `${p.title}`, h("span.mono", {}, pn), h("span", {}, p.make_buy === "make" ? "Made" : "Bought"),
+      findings.length ? status("failing", `${findings.length} finding${findings.length === 1 ? "" : "s"} · ${state.version}`) : status("met", `No findings · ${state.version}`)),
     tabs([
       { id: "p-summary", label: "Summary", render: () => h("div.stack", {},
         props([["Material", p.material], ["Process", p.process], ["Finish", p.finish], ["Revision", p.rev],
-          ["BOM quantity", body.bom?.qty], ["Supplier", body.bom?.supplier || null], ["Parameters", String(params.length)]]),
-        findings.length ? section(`Findings on ${state.version}`, table(["Finding", "Severity", "Remedy"], findings.map((f) => [f.code, badge(f.severity === "major" || f.severity === "critical" ? "fail" : "unknown", f.severity), linkify(f.remedy)]))) : null,
+          ["Quantity", body.bom?.qty ? `${body.bom.qty} ${body.bom.unit || "pcs"}` : null],
+          ["Supplier", p.make_buy === "make" ? null : body.bom?.supplier || "Not recorded"],
+          ["Designation", body.bom?.designation || null], ["Manufacturer", body.bom?.manufacturer || null],
+          ["Manufacturer part number", body.bom?.manufacturer_part_number || null], ["Supplier part number", body.bom?.supplier_part_number || null]]),
+        findings.length ? section(`Findings · ${state.version}`, table(["Finding", "Severity"], findings.map((f) => [
+          ref(`finding:${state.version}/${f.family}/${f.id}`, findingTitle(f)), term("finding.severity", f.severity, cap(f.severity))]))) : null,
         assumed.length ? section("Assumptions", h("ul.facts", {}, assumed.map((i) => h("li", {}, badge("provisional", "ASSUMED"), " ", ref(i.id), " ", linkify(assumedSentences(i.description)[0]?.text ?? ""))))) : null) },
-      { id: "p-params", label: `Parameters (${params.length})`, render: () => params.length ? table(["Name", "Value"], params.map(([k, v]) => [h("code", {}, k), plainValue(v)])) : empty("No parameters", "This part has no parametric inputs.") },
+      { id: "p-params", label: `Parameters (${params.length})`, render: () => params.length ? table(["Name", "Value"], params.map(([k, v]) => [paramName(k), plainValue(v)])) : empty("No parameters", "This part has no parametric inputs.") },
       { id: "p-fits", label: `Interfaces (${own.length})`, render: () => own.length ? table(["Interface", "With", "Type"], own.map((i) => [ref(i.id), ref(i.from === pn ? i.to : i.from), i.type])) : empty("No interface", "No interface names this part.") },
       { id: "p-dec", label: `Decisions (${body.decisions.length})`, render: () => settle(decisionList(body.decisions)) },
       { id: "p-hist", label: `History (${body.history?.length ?? 0})`, render: () => history(body.history) },
       { id: "p-files", label: `Files (${mine.length})`, render: () => fileList(mine) },
     ]));
 }
+
+/** A parameter name; a short engineering symbol gets its definition for this field. */
+const PARAM_CONTEXT = { E: "part.param.material", l: "part.param.fastener", l1: "part.param.fastener", d1: "part.param.fastener" };
+const paramName = (k) => (PARAM_CONTEXT[k] && termKnown(PARAM_CONTEXT[k], k) ? term(PARAM_CONTEXT[k], k) : h("code", {}, k));
+const cap = (t) => `${String(t)[0].toUpperCase()}${String(t).slice(1)}`;
+const OUTCOME = { assembly_part_path_blocked: "Insertion path blocked", assembly_access_unknown: "Tool access not verified" };
+/** A finding in words: the operation and what is wrong with it. */
+const findingTitle = (f) => `${f.subject?.assembly_operation ?? f.subject?.part ?? f.subject?.interface ?? f.id}: ${(OUTCOME[f.code.replace(".", "_")] ?? f.code).toLowerCase()}`;
 
 async function decisionList(ids) {
   const host = h("div", {}, loading());
@@ -233,8 +228,7 @@ async function decisionView(id) {
   return h("div.stack", {},
     head("Decision", `${d.id} · ${d.title}`, badge(d.status), d.gate ? badge(d.gate.state, `${d.gate.gate} gate${d.gate.version ? ` · ${d.gate.version}` : ""}`) : null),
     props([["Date", d.date], ["Decided by", (d.makers || []).join(", ")]]),
-    h("p", {}, linkify(d.summary)),
-    d.refs.filter((r) => r !== d.id).length ? section("Cites", h("div.btn-row", {}, d.refs.filter((r) => r !== d.id).map((r) => refNamed(r)))) : null);
+    h("p", {}, linkify(d.summary)));
 }
 
 async function requirementView(id) {
@@ -268,20 +262,35 @@ async function checkView(family) {
   const v = versions.versions.find((x) => x.label === state.version);
   const c = v?.checks.find((x) => x.family === family);
   if (!c) return empty("No such check", `No ${family} check ran on ${state.version}.`);
-  return h("div.stack", {}, head("Check", `${family} on ${v.label}`, badge(c.result)),
-    props([["Outcomes", String(c.outcomes)], ["Findings", String(c.findings.length)], ["Run by", c.producer]]),
-    c.findings.length ? table(["Finding", "Severity", "Subject", "What to do"], c.findings.map((f) => [f.code, badge(f.severity === "minor" ? "unknown" : "fail", f.severity), subjectText(f.subject), linkify(f.remedy)])) : null);
+  return h("div.stack", {}, head("Check", `${family} · ${v.label}`, status(c.result === "pass" ? "met" : "failing", c.result === "pass" ? "Passed" : `Failed · ${c.findings.length} findings`)),
+    c.findings.length ? table(["Finding", "Severity"], c.findings.map((f) => [ref(`finding:${v.label}/${family}/${f.id}`, findingTitle(f)),
+      term("finding.severity", f.severity, cap(f.severity))])) : h("p", {}, "No findings."));
 }
 
-async function gateView(key) {
-  const [gid, n] = key.split(":");
-  const flow = await get("flow");
-  const g = flow.gates.find((x) => x.id === gid);
-  const step = g?.history[Number(n)];
-  if (!step) return empty("No such gate step", `The ${gid} gate has no step ${n}.`);
-  return h("div.stack", {}, head("Gate step", `${gid.replace("_", " ")} gate`, badge(step.state), step.version ? h("span.mono", {}, step.version) : null),
-    props([["Decision", ref(step.decision)], ["Date", step.date], ["Title", step.title]]),
-    h("a.btn", { href: `#/stage/${g.stage}` }, "Open the stage"));
+async function findingView(key) {
+  const [vl, family, fid] = key.split("/");
+  const v = (await get("versions")).versions.find((x) => x.label === vl);
+  const f = v?.checks.find((c) => c.family === family)?.findings.find((x) => x.id === fid);
+  if (!f) return empty("No such finding", `${family} on ${vl} has no finding ${fid}.`);
+  const asm = await get("assembly");
+  const op = asm.operations.find((o) => o.id === f.subject?.assembly_operation);
+  return h("div.stack", {}, head("Finding", findingTitle(f), term("finding.severity", f.severity, cap(f.severity)),
+    term("finding.outcome", f.outcome, f.outcome === "unknown" ? "Not verified" : "Failed")),
+  props([["Check", ref(`check:${family}`, `${family} · ${vl}`)], ["Operation", op ? h("span", {}, op.id, op.part ? [" · ", refNamed(op.part)] : null) : subjectText(f.subject)],
+    ["Consequence", linkify(f.consequence)], ["Remedy", linkify(f.remedy)]]),
+  op?.instructions?.length ? section("Operation steps", h("ol", {}, op.instructions.map((x) => h("li", {}, linkify(x))))) : null);
+}
+
+async function conceptView(letter) {
+  const c = await get("concepts");
+  const key = Object.keys(c.scoring[0]).find((k) => k.startsWith(`${letter} `));
+  if (!key) return empty("No such concept", `The concept study has no concept ${letter}.`);
+  const rows = c.scoring.filter((r) => r.criterion !== "total");
+  const total = c.scoring.find((r) => r.criterion === "total")?.[key];
+  const image = c.images.find((src) => src.includes(`concept-${letter}-`))?.replace(/^\//, "");
+  return h("div.stack", {}, head("Concept", key, h("span", {}, `Weighted score: ${Number(total).toFixed(1)}`)),
+    image ? h("button.thumb", { type: "button", onClick: () => lightbox(image, `Concept ${key}`) }, h("img", { src: image, alt: `Concept ${key}` })) : null,
+    section("Score breakdown", table(["Criterion", "Weight (%)", "Score"], rows.map((r) => [linkify(r.criterion), r.weight, r[key]]), { num: [1, 2] })));
 }
 
 // Files.
@@ -293,10 +302,10 @@ export const fileHref = (f) => f.url ?? f.image ?? `api/files/${f.version}.json`
 /** A download link per file. Mock entries have no bytes; their link fetches the version's file list. */
 export const downloadLink = (f) => h("a", { href: fileHref(f), download: f.name, "aria-label": `Download ${f.name}` }, "Download");
 
-/** A file table. The version's state is in the page header; a row carries a badge only for a check result. */
+/** A file table: name, then format. Size and the download are in the file's detail. */
 export function fileList(files) {
-  if (!files.length) return empty("No files", "Nothing on this version names this object.");
-  return table(["File", "Format", "Size", ""], files.map((f) => [ref(`file:${f.id}`, f.name), f.format, bytes(f.size), downloadLink(f)]));
+  if (!files.length) return h("p", {}, "No files on this version name this object.");
+  return table(["File", "Format"], files.map((f) => [h("span.file-name", {}, ref(`file:${f.id}`, f.name)), f.format]));
 }
 
 async function fileView(fid) {
@@ -304,25 +313,37 @@ async function fileView(fid) {
   const f = (await get(`files/${v}`)).files.find((x) => x.id === fid);
   if (!f) return empty("No such file", `${v} has no file ${fid.slice(v.length + 1)}.`);
   return h("div.stack", {},
-    head(KIND_WORDS[f.kind] ?? f.kind, f.name, f.sealed ? badge("sealed") : null, h("a.btn.primary", { href: fileHref(f), download: f.name }, `Download ${f.format}`)),
-    props([["Part", f.part ? ref(f.part) : "Assembly"], ["Version", f.version], ["Size", bytes(f.size)], ["Made in", h("a", { href: `#/stage/${f.stage}` }, f.stage.replace("_", " "))]]),
+    head(KIND_WORDS[f.kind] ?? f.kind, f.name, f.sealed ? badge("sealed") : null),
+    props([["Part", f.part ? ref(f.part) : "Assembly"], ["Version", f.version], ["Size (bytes)", f.size ? String(f.size) : "Size not recorded"],
+      ["From stage", h("a", { href: `#/stage/${f.stage}` }, f.stage.replace("_", " "))]]),
     section("Preview", settle(preview(f))));
 }
+/** Download a file, with its size. A mock entry has no bytes behind it, so it says so instead. */
+const download = (f) => (f.mock && !f.url && !f.image ? h("p", {}, "File unavailable: the mock record lists this file without its bytes.")
+  : h("a.btn", { href: fileHref(f), download: f.name }, `Download ${f.name} · ${f.size ? bytes(f.size) : "Size not recorded"}`));
 
+/** One preview rule. PDF and SVG show inline; GLB, STEP, STL and 3MF show in the viewer (the mock has only GLB,
+ * so a part's other model formats show that part in the version's GLB); anything else downloads, with its size. */
+const VIEWER_FORMATS = ["GLB", "STEP", "STL", "3MF"];
 async function preview(f) {
-  if (f.image) return h("button.thumb", { type: "button", onClick: () => lightbox(f.image, f.name) }, h("img", { src: f.image, alt: `${f.name} on ${f.version}` }));
+  if (f.format === "PDF" || f.format === "SVG") {
+    if (f.url) return h("iframe.doc", { src: f.url, title: `${f.name} · ${f.version}` });
+    if (f.image) return h("div.stack", {}, h("button.thumb", { type: "button", onClick: () => lightbox(f.image, f.name) }, h("img", { src: f.image, alt: `${f.name} · ${f.version} · sheet 1` })), download(f));
+    return h("div.stack", {}, h("p", {}, "Preview unavailable: the mock record has no bytes for this drawing."), download(f));
+  }
   if (f.kind === "bom") {
     const bom = await get("bom");
-    return h("div.stack", {}, table(["PN", "Qty", "Title", "Make or buy"], bom.rows.map((r) => [ref(r.PN), r.qty, r.title, r.make_buy])),
+    return h("div.stack", {}, h("a", { href: "#/bom" }, `Parts list (${bom.rows.length} lines)`),
       h("a.btn", { href: csvHref(bom.rows), download: "bom.csv" }, "Download CSV"));
   }
   if (f.kind === "guide") return guide();
   if (f.kind === "script") return params();
-  if (f.kind === "report" && f.check) return h("button.btn", { type: "button", onClick: () => openDetail(`check:${f.check}`) }, `Open the ${f.check} findings`);
-  if (f.format === "GLB" || f.kind === "model") {
-    return h("button.btn", { type: "button", onClick: () => { if (f.part) select("part", f.part); closeDetail(); } }, f.part ? `Show ${f.part} in the viewer` : "Show in the viewer");
+  if (f.kind === "report" && f.check) return h("div.stack", {}, h("button.btn", { type: "button", onClick: () => openDetail(`check:${f.check}`) }, `Open the ${f.check} findings`), download(f));
+  if (VIEWER_FORMATS.includes(f.format)) {
+    return h("div.stack", {}, h("button.btn", { type: "button", onClick: () => { if (f.part) select("part", f.part); closeDetail(); } }, f.part ? `Show ${f.part} in the viewer` : "Show the assembly in the viewer"),
+      f.format === "GLB" ? null : h("p.muted", {}, `The viewer shows the ${f.version} GLB; this ${f.format} file is the same geometry in another format.`), download(f));
   }
-  return empty("No preview", `${f.format} files open in their own application.`);
+  return download(f);
 }
 
 export function csvHref(rows) {

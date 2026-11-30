@@ -24,6 +24,9 @@ export async function get(path) {
   }
 }
 
+/** Drop a cached GET, so the next read fetches the record again (after an event says it changed). */
+export const refresh = (path) => cache.delete(path);
+
 /** GET /api/diff?from=&to=. The prototype ships every pair of the four versions it has GLBs for. */
 export const diff = (from, to) => get(`diff/${from}-${to}`);
 export const DIFF_PAIRS = [["v26", "v29"], ["v29", "v33"], ["v33", "v36"], ["v26", "v33"], ["v29", "v36"], ["v26", "v36"]];

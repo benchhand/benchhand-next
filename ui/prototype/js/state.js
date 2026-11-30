@@ -12,8 +12,11 @@ export const state = {
   compare: null, // the version compared against, or null; History sets it
   mode: "overlay", // "overlay" | "side": how the viewer draws a compare
   theme: "light",
-  scenario: "recorded", // "recorded" | "mock-pass": which detail-gate packet the gate card shows
 };
+
+/** How the stage rail groups the 13 stages: "phases" shows the four working phases of GET /api/flow `phases`
+ * (proposed) as headings with the stages under them; "stages" shows the flat list of 13. */
+export const RAIL_GROUPING = "phases";
 
 export function set(patch) {
   Object.assign(state, patch);
