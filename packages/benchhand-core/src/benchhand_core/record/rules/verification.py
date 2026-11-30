@@ -36,8 +36,9 @@ def _skipped(check: str, column: str, why: str) -> Finding:
 
 
 def contract_skips(matrix: VerificationMatrix) -> list[Finding]:
-    """The row contract can't judge a column the header names twice: one skip for each such column."""
-    return [_skipped(ROW_CONTRACT, column, "named more than once") for column in matrix.duplicated]
+    """The row contract can't judge a column the header lacks or names twice, nor a rule that reads it, such as
+    a waived row's reason: one skip for each such column."""
+    return [_skipped(ROW_CONTRACT, column, why) for column, why in _unusable(matrix).items()]
 
 
 def _duplicate_requirements(requirements: Requirements) -> list[Finding]:
@@ -55,9 +56,10 @@ def _duplicate_requirements(requirements: Requirements) -> list[Finding]:
 
 
 def _stated_requirement(row: MatrixRow) -> str | None:
-    """The row's requirement id, when the row has the field and its value meets the row contract."""
+    """The row's requirement id. The matrix keeps a cell only when it meets the row contract, so the id meets
+    its pattern and is safe to quote."""
     requirement = row.cells.get("requirement")
-    return requirement if isinstance(requirement, str) and "requirement" not in row.faulty else None
+    return requirement if isinstance(requirement, str) else None
 
 
 def _row_requirements(rows: tuple[MatrixRow, ...], known: dict[str, None]) -> list[Finding]:

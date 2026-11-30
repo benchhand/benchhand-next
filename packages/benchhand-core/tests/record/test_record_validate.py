@@ -22,7 +22,7 @@ from benchhand_contracts.models.flow.flow_schema import (
 )
 from benchhand_contracts.models.flow.flow_schema import FlowStage
 from benchhand_contracts.models.record.common_schema import Stage
-from benchhand_core.record.errors import RecordColumnError, RecordRowWidthError
+from benchhand_core.record.errors import RecordColumnError, RecordError, RecordRowWidthError
 from benchhand_core.record.finding import Finding, Severity
 from benchhand_core.record.store import load_record, read_record
 from benchhand_core.record.validate import validate
@@ -603,13 +603,15 @@ def test_shuffled_columns_and_a_byte_order_mark_read_every_row_and_a_missing_col
 
     assert [shown(finding) for finding in findings] == [
         ("record.csv_columns", "error", MATRIX, 1, None, "method"),
+        ("record.check_skipped", "info", MATRIX, 1, None, "method"),  # the row contract
         # every row is still read: the requirement ids are still checked
         ("verification.unknown_requirement", "error", MATRIX, None, "/7/requirement", None),
         # no row is contract-valid, so coverage names its skip instead of calling every requirement missing
         ("record.check_skipped", "info", MATRIX, 1, None, "method"),
     ]
     assert "method" in findings[0].message
-    assert "verification coverage" in findings[2].message
+    assert "row contract" in findings[1].message
+    assert "verification coverage" in findings[3].message
     for finding in findings:
         validate_contract(FINDING_ID, finding.model_dump(mode="json", exclude_unset=True))
 
@@ -662,20 +664,51 @@ def test_csv_header_naming_result_twice_skips_each_check_that_needs_it_and_count
         load_record(lamp_arm)
 
 
-def test_csv_header_naming_reason_twice_counts_no_waived_row_and_names_the_skip(lamp_arm: Path) -> None:
+def test_csv_header_naming_reason_twice_still_reports_the_waived_row_lacking_its_decision(
+    lamp_arm: Path,
+) -> None:
     header = ["requirement", "method", "criteria", "result", "evidence", "reason", "reason"]
     rows = [[*cells, "", ""] for cells in in_order(matrix_rows(lamp_arm), header[:5])]
     rows[3][3:] = ["waived", "", "Too short a run.", "Another reason."]  # REQ-004: which reason?
     write_matrix(lamp_arm, header, rows)
     findings = validate(lamp_arm)
 
-    # the waived row's ambiguous reason is no schema finding; the row contract names its skip
+    # the ambiguous reason is no schema finding and the row contract names its skip, but the decision the
+    # waived row lacks has nothing to do with the reason column, so it is still reported
     assert [shown(finding) for finding in findings] == [
         ("record.csv_columns", "error", MATRIX, 1, None, "reason"),
+        ("record.schema", "error", MATRIX, None, "/3", None),
         ("record.check_skipped", "info", MATRIX, 1, None, "reason"),
         ("verification.missing", "error", MATRIX, None, None, "REQ-004"),
     ]
-    assert findings[2].message == "requirement REQ-004 has no verification row that meets its contract"
+    assert findings[1].message.startswith("the row lacks its decision (record/verification-row.schema.json#/")
+    assert findings[3].message == "requirement REQ-004 has no verification row that meets its contract"
+
+
+def test_csv_header_naming_reason_twice_reports_no_fault_of_a_waived_row_that_states_its_decision(
+    lamp_arm: Path,
+) -> None:
+    header = ["requirement", "method", "criteria", "result", "evidence", "reason", "decision", "reason"]
+    rows = [[*cells, "", "", ""] for cells in in_order(matrix_rows(lamp_arm), header[:5])]
+    rows[3][3:] = ["waived", "", "Too short a run.", "DR-004", "Another reason."]
+    write_matrix(lamp_arm, header, rows)
+    codes = [(finding.code, finding.pointer) for finding in validate(lamp_arm)]
+    assert ("record.schema", "/3") not in codes
+    assert ("verification.missing", None) in codes  # an ambiguous row still counts toward no coverage
+
+
+def test_csv_header_missing_result_names_the_row_contract_skip_and_the_coverage_skip(lamp_arm: Path) -> None:
+    header = ["requirement", "method", "criteria", "evidence"]
+    write_matrix(lamp_arm, header, in_order(matrix_rows(lamp_arm), header))
+    findings = validate(lamp_arm)
+    assert [shown(finding) for finding in findings] == [
+        ("record.csv_columns", "error", MATRIX, 1, None, "result"),
+        ("record.check_skipped", "info", MATRIX, 1, None, "result"),
+        ("record.check_skipped", "info", MATRIX, 1, None, "result"),
+    ]
+    # without result, a waived or not_applicable row's reason and decision rules can't run: that is named
+    assert "row contract" in findings[1].message and "missing" in findings[1].message
+    assert "coverage" in findings[2].message
 
 
 def test_csv_header_with_a_trailing_comma_names_its_empty_column_without_a_subject(lamp_arm: Path) -> None:
@@ -698,7 +731,8 @@ def test_csv_header_missing_from_an_empty_matrix_names_each_required_column_and_
     required = ["requirement", "method", "criteria", "result", "evidence"]
     columns = [("record.csv_columns", "error", MATRIX, 1, None, column) for column in required]
     skips = [
-        ("record.check_skipped", "info", MATRIX, 1, None, column) for column in ["requirement", *required]
+        ("record.check_skipped", "info", MATRIX, 1, None, column)
+        for column in [*required, "requirement", *required]  # the row contract, requirement ids, coverage
     ]
     assert [shown(finding) for finding in findings] == columns + skips
 
@@ -724,9 +758,8 @@ def test_csv_row_width_of_a_short_and_a_long_row_is_one_finding_each_and_neither
     assert matrix is not None
     short, long = matrix.rows[0], matrix.rows[1]
     assert (short.model, long.model) == (None, None)
-    # the unambiguous fields stay for the checks that read only them: requirement id, criteria and evidence
-    assert short.cells == dict(zip(header[:4], rows[0], strict=True))
-    assert long.cells == dict(zip(header, rows[1][:5], strict=True))
+    # which field is which is unknown, so neither row shows a rule any cell
+    assert (short.cells, long.cells) == ({}, {})
     with pytest.raises(RecordRowWidthError):
         load_record(lamp_arm)
 
@@ -747,6 +780,53 @@ def test_a_matrix_row_that_breaks_its_contract_counts_toward_no_coverage_and_the
         ("verification.unknown_requirement", "error", MATRIX, None, "/7/requirement", None),
         ("verification.missing", "error", MATRIX, None, None, "REQ-003"),
     ]
+    assert findings[0].message.startswith("the method cell breaks the row contract (record/verification-row")
+
+
+SEEDED_PATH = "/private/example"
+SECRET_MARKER = "SEEDED-MARKER-7f3a"
+
+
+def test_no_matrix_finding_quotes_a_cell(lamp_arm: Path) -> None:
+    seeded = f"{SEEDED_PATH}/{SECRET_MARKER}"
+    header = ["requirement", "method", "criteria", "result", "evidence", "reason", "reason"]
+    rows = [[*cells, "", ""] for cells in in_order(matrix_rows(lamp_arm), header[:5])]
+    rows[0] = [seeded, "T"]  # too short: which field is which is unknown
+    rows[1] = [*rows[1], seeded]  # too long
+    rows[2][0] = seeded  # a requirement id the contract refuses
+    rows[3][1] = seeded  # a method the contract refuses
+    rows[4][3:] = ["not_applicable", seeded, seeded, seeded]  # no reason or decision it can use
+    rows[5][3] = seeded  # a result the contract refuses
+    rows.append([seeded, "T", "x", "planned", "", "", ""])
+    write_matrix(lamp_arm, header, rows)
+
+    findings = validate(lamp_arm)
+
+    assert {"record.csv_row_width", "record.schema", "record.csv_columns"} <= {f.code for f in findings}
+    for finding in findings:
+        text = finding.model_dump_json()
+        assert SEEDED_PATH not in text, text
+        assert SECRET_MARKER not in text, text
+    with pytest.raises(RecordError) as raised:
+        load_record(lamp_arm)
+    assert SEEDED_PATH not in str(raised.value)
+    assert SECRET_MARKER not in str(raised.value)
+
+
+def test_a_not_applicable_row_without_reason_or_decision_names_the_rule_and_quotes_no_cell(
+    lamp_arm: Path,
+) -> None:
+    def rows(lines: list[str]) -> None:
+        lines[1] = f"REQ-001,T,x,not_applicable,{SEEDED_PATH}/{SECRET_MARKER}"
+
+    edit_csv(lamp_arm, "verification.csv", rows)
+    [finding] = [finding for finding in validate(lamp_arm) if finding.code == "record.schema"]
+    assert finding.pointer == "/0"
+    assert finding.message.startswith(
+        "the row breaks the row contract (record/verification-row.schema.json#/allOf/0"
+    )
+    assert SEEDED_PATH not in finding.model_dump_json()
+    assert SECRET_MARKER not in finding.model_dump_json()
 
 
 # --- assembly -------------------------------------------------------------------------------------------

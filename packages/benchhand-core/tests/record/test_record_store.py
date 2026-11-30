@@ -453,6 +453,26 @@ def test_a_mixed_verification_matrix_writes_a_blank_cell_for_an_omitted_column_a
     assert path.read_bytes() == before
 
 
+def test_saving_an_unchanged_matrix_in_another_column_order_with_a_byte_order_mark_keeps_its_bytes(
+    lamp_arm: Path,
+) -> None:
+    path = lamp_arm / "hw/verification.csv"
+    lines = path.read_text(encoding="utf-8").splitlines()
+    shuffled = []
+    for line in lines:
+        requirement, method, rest = line.split(",", 2)
+        shuffled.append(f"{method},{requirement},{rest}")
+    path.write_bytes("\ufeff".encode() + ("\n".join(shuffled) + "\n").encode())
+    before = tree(lamp_arm)
+
+    store.save_record(lamp_arm, store.load_record(lamp_arm))
+    store.save_document(
+        lamp_arm, documents.VERIFICATION, store.read_document(lamp_arm, documents.VERIFICATION)
+    )
+
+    assert tree(lamp_arm) == before
+
+
 def test_a_bom_row_without_the_procurement_columns_another_row_states_is_not_saved(tmp_path: Path) -> None:
     row = {
         "level": 1,
