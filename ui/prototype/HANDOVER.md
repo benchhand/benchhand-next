@@ -1,9 +1,14 @@
 # benchhand live UI prototype: handover
 
-This prototype covers the pages a designer uses while benchhand's agent works on a product. The pages are the flow view, the
-gate card, the 3D viewer, compare, the record inspector, concepts, the gallery and the event stream. It runs on
-the copied record of the test project `gem-harness-anchor`. Where the record can't reach a state, the page uses
-mock data and carries a **Mock data** badge.
+This prototype is the live page a designer keeps open while benchhand's agent works on a product. It holds:
+
+- the stage rail;
+- what needs the designer next;
+- the current stage's content;
+- a docked 3D viewer;
+- a detail drawer for any object.
+
+It runs on the copied record of the test project `gem-harness-anchor`.
 
 Bead: `bhn-mol-ufvj` (design-surface molecule). The visual-approval gate (`bhn-mol-688i`) is open for you.
 
@@ -114,7 +119,7 @@ dialog, the image lightbox, and the provenance popover on a known value.
 | The purpose of the walkthrough | gone; each stage panel shows what is next for you |
 | Microcopy; "Developer: API calls" adds nothing | removed; copy pass over every string |
 | Several ways to switch stages | one: the rail |
-| One screen per stage, live viewer at all times | the viewer dock never unmounts |
+| One screen per stage, live viewer always | the shell mounts the viewer dock once and keeps it across routes |
 | What is the gate card for | a "Next for you" decision block: what you approve, what changed, blockers in words, CEL behind a disclosure |
 | One overview, overlays for detail, subpages only when needed | the shell, the drawer, History and Files |
 | Decisions and requirements only reachable through the viewer | tabs under every stage |
@@ -124,7 +129,7 @@ dialog, the image lightbox, and the provenance popover on a known value.
 | Compare two specific versions; Open in 3D duplicates | History's from and to pickers drive the docked viewer |
 | Versions combined with compare and history | one History view |
 | Data still JSON (use case) | known values render as value, status badge and a provenance popover |
-| Record inspector very narrow | the drawer is up to 34rem wide on every route |
+| Record inspector too narrow | the drawer is up to 34rem wide on every route |
 | Some record items clickable, others not | every reference ID is a link that opens the drawer; nothing else looks like one |
 | Remove the descriptive or hedging slop | subtitles, helper lines and repeated product ids removed |
 | Access to STEP, BOM, assembly guide (addendum) | Files, the release package, search |
@@ -138,80 +143,59 @@ python3 ui/prototype/tools/serve.py        # http://127.0.0.1:8765/
 
 The server only serves files. It needs no install, and the JSON under `ui/prototype/api/` is committed.
 
-1. **Flow** (`#/flow`). The 13 stages on one line, with the gates as diamonds between them. Stage 7, Detail, is
-   the current stage. Below the strip are the waiting gate, every gate's state, and every provisional, void and
-   approved step the record holds (DR-017 to DR-055).
-2. **Walkthrough** (`#/stage/ground`, then **Next ▶** for each stage). For each stage: what you see, what you
-   decide, which gate applies, which page to open, and which API call feeds it.
-3. **Gate card** (`#/gate/detail`). The real v36 packet: the full check `assembly-access` fails with major and
-   critical findings, so Approve is off and the page says why. Switch **Packet** to *Mock: v36 with every
-   check passing* and approve. **Show as the App card** shows the MCP App form, without the page chrome.
-4. **Viewer** (`#/viewer`). This is the real v36 GLB. Click a part in 3D or in the tree: both show the same
-   selection, and the inspector shows its properties, parameters, interfaces, checks, decisions and history. With
-   nothing selected, the inspector sums up the assembly. Turn the camera with the buttons under the view, or focus
-   the view and use the arrows, Shift with the arrows, and + and −. Try Isolate, Ghost the rest,
-   **Compare with v29** in Overlay and in Side by side, the version timeline, and Capture.
-5. **Replay a build** (header). Start it from `#/viewer?v=v33`. The scripted event stream replays the v33 to v36
-   build, and the viewer swaps to the v36 model with the camera and the selection kept. A failed check and a
-   gate step follow as notices. **Events** shows the raw stream.
-6. **Compare** (`#/diff`). Part, parameter and record-field diffs for six version pairs, with long text compared
-   word by word, and a before/after slider for a drawing and a render.
-7. **Components** (`stories.html`). Each component alone, in every state it has.
+1. **Home** opens on the current stage, Detail. **Next for you** says what you approve on v36, folds what changed
+   since the gate's last step, and lists each gate rule in words with its CEL behind **CEL**. Approve is off
+   because the full check `assembly-access` fails; the failing check is a link to its findings.
+2. **Stage rail.** Click any stage: the main panel changes and the viewer stays. Ground shows the use case as
+   values with a status and a sources popover; Concept shows the variant cards (click an image for the lightbox);
+   BOM, Analysis, Critique and Reconcile show their tables.
+3. **Any underlined ID** (`GHA-0005`, `IF-027`, `DR-042`, `REQ-001`, `@bush-s`, a check, a file) opens the drawer.
+   `IF-027` shows its parts, fit table, the assumption flagged ASSUMED and the decisions, with the prose under
+   **Original text**. A part opens on a summary with tabs for parameters, interfaces, decisions, history and files.
+4. **Search**: press `/` or Ctrl-K, type `IF-027` or `bush`, press Enter.
+5. **Version picker** (top bar). Drawings, files, checks and the viewer follow it. v26, v29, v33 and v36 have 3D.
+6. **History** (rail). Pick any two versions. The viewer draws the compare; try **Side by side** and drag in
+   either view. Below are the part and field diff, the gate steps between the two, the checks, and the drawing
+   and render slider. `?obj=GHA-0005` filters to one object.
+7. **Files** (rail). Every output of the selected version by kind, filtered by part; **Release package** lists
+   what ships and what's missing.
+8. **Live** (top bar) opens the replay: the v33 to v36 build plays as events, and the viewer swaps to v36 with the
+   camera and selection kept.
+9. **Components** (`stories.html`).
 
 To rebuild the API from a fresh copy of the test project:
 
 ```sh
 uv run --all-packages python ui/prototype/tools/build_api.py <copy-of-benchhand-test-project>
-uv run --no-project --with playwright==1.65.2 python ui/prototype/tools/shots.py   # screenshots
+python3 ui/prototype/tools/build_files.py                                        # api/files/<v>.json
+uv run --no-project --with playwright==1.65.2 python ui/prototype/tools/shots.py   # screenshots, raw-JSON check
 ```
 
 `build_api.py` expects `flow.yaml` at the copy's root. The prototype took it from
 `tests/fixtures/flow/prototype-412b5d9/flow.yaml`.
 
-## Stage walkthrough
+## Screens
 
 | | |
 |---|---|
-| ![Flow](shots/flow-1440.png) | ![Ground](shots/stage-ground-1440.png) |
-| Flow view: stages, gates and history | 1 Ground |
-| ![Intent](shots/stage-intent-1440.png) | ![Specify](shots/stage-specify-1440.png) |
-| 2 Intent | 3 Specify |
-| ![Concept](shots/stage-concept-1440.png) | ![Layout](shots/stage-layout-1440.png) |
-| 4 Concept | 5 Layout |
-| ![Parts](shots/stage-parts-1440.png) | ![Detail](shots/stage-detail-1440.png) |
-| 6 Parts | 7 Detail (current) |
-| ![BOM](shots/stage-bom-1440.png) | ![Analysis](shots/stage-analysis-1440.png) |
-| 8 BOM | 9 Analysis |
-| ![Critique](shots/stage-critique-1440.png) | ![Reconcile](shots/stage-reconcile-1440.png) |
-| 10 Critique (mock findings) | 11 Reconcile (mock dispositions) |
-| ![Design freeze](shots/stage-design_freeze-1440.png) | ![Release](shots/stage-release-1440.png) |
-| 12 Design freeze | 13 Release |
+| ![Detail](shots/stage-detail-1440.png) | ![Ground](shots/stage-ground-1440.png) |
+| Detail, the current stage: Next for you with the gate decision | Ground: the use case as known values |
+| ![Concept](shots/stage-concept-1440.png) | ![IF-027](shots/drawer-if-027-1440.png) |
+| Concept: variant cards, the chosen one marked | Drawer: IF-027 as structured facts |
+| ![Part](shots/drawer-part-1440.png) | ![BOM file](shots/drawer-bom-1440.png) |
+| Drawer: a part's summary | Drawer: the BOM file, with its table and CSV |
+| ![History](shots/history-1440.png) | ![Side by side](shots/history-side-1440.png) |
+| History: v29 to v36 | History, side by side in the viewer |
+| ![Files](shots/files-1440.png) | ![Release package](shots/release-package-1440.png) |
+| Files on v36 | Release package: what ships and what's missing |
 
-The pages:
+Every stage at 1440 is in `shots/stage-<id>-1440.png`. The shell at the other widths:
 
-| | |
-|---|---|
-| ![Gate card, detail](shots/gate-detail-1440.png) | ![App card](shots/gate-app-card-1440.png) |
-| Gate card: detail on v36, with a full check failing | The same packet as the MCP App card |
-| ![Gate card, design freeze](shots/gate-design-freeze-1440.png) | ![Viewer](shots/viewer-1440.png) |
-| A gate the record hasn't reached (mock badge) | Viewer: tree, 3D view, inspector, timeline |
-| ![Overlay](shots/viewer-overlay-1440.png) | ![Compare](shots/diff-1440.png) |
-| Viewer compare, v29 overlaid on v33 | Compare: parts, parameters, record fields, sliders |
-| ![Record](shots/record-decisions-1440.png) | ![Versions](shots/versions-1440.png) |
-| Record inspector: decisions | Versions with their gate steps and checks |
-| ![Concepts](shots/concept-1440.png) | ![Gallery](shots/gallery-1440.png) |
-| Concepts, with the chosen variant marked | Gallery |
-| ![Events](shots/events-1440.png) | ![Components](shots/components-1440.png) |
-| Event stream and event types | Components in every state |
-
-The same pages at 768 and 375:
-
-| 768 | 375 |
-|---|---|
-| ![](shots/flow-768.png) | ![](shots/flow-375.png) |
-| ![](shots/gate-detail-768.png) | ![](shots/gate-detail-375.png) |
-| ![](shots/viewer-768.png) | ![](shots/viewer-375.png) |
-| ![](shots/diff-768.png) | ![](shots/diff-375.png) |
+| 1024 | 768 | 375 |
+|---|---|---|
+| ![](shots/stage-detail-1024.png) | ![](shots/stage-detail-768.png) | ![](shots/stage-detail-375.png) |
+| ![](shots/history-1024.png) | ![](shots/history-768.png) | ![](shots/history-375.png) |
+| ![](shots/files-1024.png) | ![](shots/files-768.png) | ![](shots/files-375.png) |
 
 ## Feature inventory
 
@@ -220,27 +204,29 @@ invented data, badged; **gap** means the prototype doesn't answer it.
 
 | Stage | You see, inspect or decide | Surface | Data source | Status |
 |---|---|---|---|---|
-| 1 Ground | Use case: purpose, users, environment, loads; open questions | Record › Use case, Open questions | `hw/product.yaml` `use_case`, `hw/requirements.yaml` | built |
-| 2 Intent | The intent decision; approve the intent gate | Gate card `intent`, Record › Decisions | `flow.yaml` gate `intent`, DR-001 | built (history); approval mock |
-| 3 Specify | Requirements, assumptions, interfaces, verification methods | Record › Requirements, Interfaces, Verification | `requirements.yaml`, `interfaces.yaml`, `verification.csv` | built |
-| 4 Concept | Alternatives side by side, with scores; pick the variant | Concepts, Gate card `variant` | `.cad-work/study-clamp-concepts/*.png`, `scoring.csv`, `hw/concept/handoff.json` | built |
-| 5 Layout | Assembly in 3D; fast and full checks; provisional and void history | Viewer, Versions, Gate card `layout_freeze` | `versions/vN/assembly.glb`, `part-map.json`, DR-017 to DR-024 | built |
-| 6 Parts | Each part's parameters, material, process, interfaces, checks; build-to-build changes | Viewer inspector, Compare | `versions/vN/manifest.json` `parts.*.params`, `hw/parts/*/part.yaml` | built |
-| 7 Detail | Drawings; fits on interfaces; every full-check finding and what it blocks | Gate card `detail`, Gallery, Compare | `checks/vN/*/result.json`, `drawings/vN/` | built; "all checks pass" packet is mock |
-| 8 BOM | BOM against the assembly | Record › BOM, stage page | `bom.csv`, `assembly.yaml` | BOM built; reconciliation mock |
-| 9 Analysis | Stack-ups and sweeps against requirements | Record › Analysis, Gate card `analysis` | `hw/analysis/cases/*/case.yaml` | cases built; gate state not reached |
-| 10 Critique | Mechanical and DFM verdicts and findings | Stage page | none in the record | mock |
-| 11 Reconcile | A disposition for each finding | Stage page | none in the record | mock |
-| 12 Design freeze | The version to seal, the gates it rests on, changes since each approval | Gate card `design_freeze`, Versions | `flow.yaml`, versions | packet layout built; state not reached |
-| 13 Release | The frozen version and its release bundle | Gate card `release`, Gallery | versions, drawings | packet layout built; bundle is a gap |
-| All | Version timeline v1 to v36 with gate marks; pick any point | Viewer timeline, Versions | `versions.json` | built (3D for v26, v29, v33, v36 only) |
-| All | Geometry diff: overlay and side by side, colour and shape coded, one selection | Viewer compare | `diff/<a>-<b>.json`, GLBs | built |
-| All | Record and parameter diff, field by field | Compare | `versions/vN/record/*.yaml`, manifests | built |
-| All | Drawing and render before/after slider | Compare | `drawings/v29,v36`, `renders/v4,v10` | built; follows the compare pair only for v29 → v36 drawings, and says why otherwise |
-| All | Per-object history: each change, with its parameter or field changes | Inspector › History | manifests per version; `versions/vN/record/interfaces.yaml` | built; the decision or gate that caused each change is a gap |
-| All | Gate re-approval: what changed since the gate's last step | Gate card › What changed | `diff/<a>-v36.json` | built |
-| All | `changed_since_approval` items (ADR-0019) | Gate card | none | gap (shown as the part diff since the last step) |
-| All | Live updates: build progress, GLB hot swap, gate opened | Header status, viewer, notices | mock SSE replay | mock |
+| 1 Ground | Use case: purpose, users, environment, loads; open questions | Ground | `hw/product.yaml` `use_case`, `hw/requirements.yaml` | built |
+| 2 Intent | The intent decision; approve the intent gate | Intent, Decisions tab | `flow.yaml` gate `intent`, DR-001 | built (history); approval mock |
+| 3 Specify | Requirements, assumptions, interfaces, verification methods | Specify, Requirements tab, drawer | `requirements.yaml`, `interfaces.yaml`, `verification.csv` | built |
+| 4 Concept | Alternatives side by side, with scores; pick the variant | Concept | `.cad-work/study-clamp-concepts/*.png`, `scoring.csv`, `hw/concept/handoff.json` | built |
+| 5 Layout | Assembly in 3D; fast and full checks; provisional and void history | Layout, viewer, History | `versions/vN/assembly.glb`, `part-map.json`, DR-017 to DR-024 | built |
+| 6 Parts | Each part's parameters, material, process, interfaces, checks; build-to-build changes | Parts, drawer, History | `versions/vN/manifest.json` `parts.*.params`, `hw/parts/*/part.yaml` | built |
+| 7 Detail | Drawings; fits on interfaces; every full-check finding and what it blocks | Detail, Files, History | `checks/vN/*/result.json`, `drawings/vN/` | built; "all checks pass" packet is mock |
+| 8 BOM | BOM against the assembly | BOM, Files | `bom.csv`, `assembly.yaml` | BOM built; reconciliation mock |
+| 9 Analysis | Stack-ups and sweeps against requirements | Analysis | `hw/analysis/cases/*/case.yaml` | cases built; gate state not reached |
+| 10 Critique | Mechanical and DFM verdicts and findings | Critique | none in the record | mock |
+| 11 Reconcile | A disposition for each finding | Reconcile | none in the record | mock |
+| 12 Design freeze | The version to seal, the gates it rests on, changes since each approval | Design freeze, History | `flow.yaml`, versions | packet layout built; state not reached |
+| 13 Release | The frozen version and its release bundle | Release, Release package | versions, drawings | packet layout built; bundle is a gap |
+| All | Version timeline v1 to v36 with gate marks; pick any point | Version picker, History | `versions.json` | built (3D for v26, v29, v33, v36 only) |
+| All | Geometry diff: overlay and side by side, colour and shape coded, one selection | History, viewer | `diff/<a>-<b>.json`, GLBs | built |
+| All | Record and parameter diff, field by field | History | `versions/vN/record/*.yaml`, manifests | built |
+| All | Drawing and render before/after slider | History | `drawings/v29,v36`, `renders/v4,v10` | built; follows the compare pair only for v29 → v36 drawings, and says why otherwise |
+| All | Per-object history: each change, with its parameter or field changes | Drawer › History, History `?obj=` | manifests per version; `versions/vN/record/interfaces.yaml` | built; the decision or gate that caused each change is a gap |
+| All | Gate re-approval: what changed since the gate's last step | Next for you › Changed since | `diff/<a>-v36.json` | built |
+| All | `changed_since_approval` items (ADR-0019) | Next for you | none | gap (shown as the part diff since the last step) |
+| All | Every output of a version: models, drawings, BOM, guide, print layout, reports, script, renders | Files, drawer › Files | `/api/files?version=` | mock (no model files in the copy) |
+| All | Global search over parts, interfaces, joints, decisions, requirements, checks, files | Search | the endpoints above | built |
+| All | Live updates: build progress, GLB hot swap, gate opened | Live status, viewer, notices | mock SSE replay | mock |
 
 ## Proposed preview-host API
 
@@ -262,14 +248,30 @@ response carries a whole record file, the record contract already covers that fi
 | `GET /api/versions` | `versions/vN/manifest.json`, `checks/vN/*/result.json`, decisions | `{latest, versions[{label,parts,glb,gate_events,sealed,checks[{family,result,findings}]}]}` | proposed |
 | `GET /api/diff?from=&to=` | manifests, `versions/vN/record/*.yaml`, checks | `{from,to,parts[{PN,change,params}],record[{file,count,changes}],checks{from,to}}` | proposed |
 | `GET /api/history/<id>` | `versions/vN/record/interfaces.yaml` | `{id, history[{version,change,fields}]}` | proposed |
+| `GET /api/files?version=` | `versions/vN/` exports, drawings, renders, checks, BOM, assembly guide | `{version, sealed, files[{id,name,kind,format,part,version,size,sealed,stage,url?,image?,check?,result?}]}` | proposed; written by `tools/build_files.py`, model entries mock |
 | `GET /api/partmap/<v>` | `versions/vN/part-map.json` | the file | proposed (no record contract) |
 | `GET /api/concepts` | concept study PNGs, `scoring.csv`, `hw/concept/handoff.json` | `{study, images, scoring, handoff}` | proposed |
 | `GET /api/analysis` | `hw/analysis/**/*.yaml` | `{cases[]}` | proposed |
 | `GET /data/glb/<v>.glb` | `versions/vN/assembly.glb` | binary | n/a |
 | `GET /api/events` | see below | `text/event-stream` | proposed |
-| `POST /api/gates/<id>/decision` | → `flow.transition` | `{version, decision, note, channel: "app"}` | gap: the gate card fakes it |
+| `POST /api/gates/<id>/decision` | → `flow.transition` | `{version, decision, note, channel: "app"}` | gap: the decision block fakes it |
 
-The static server maps each call to a file: `/api/diff?from=v29&to=v33` reads `api/diff/v29-v33.json`.
+The static server maps each call to a file: `/api/diff?from=v29&to=v33` reads `api/diff/v29-v33.json`, and
+`/api/files?version=v36` reads `api/files/v36.json`.
+
+The calls behind each stage, which the old Developer disclosure listed:
+
+| Stage | Calls |
+|---|---|
+| Ground | `/api/project` (`use_case`), `/api/requirements` (`open_questions`) |
+| Intent, Concept | `/api/flow`, `/api/decisions`, `/api/concepts` |
+| Specify | `/api/requirements`, `/api/interfaces`, `/api/verification` |
+| Layout, Parts | `/api/assembly`, `/api/bom`, `/api/versions`, `/api/parts/<PN>`, `/data/glb/vN.glb` |
+| Detail | `/api/versions` (checks), `/api/files?version=`, `/api/interfaces` (limits) |
+| BOM, Analysis | `/api/bom`, `/api/analysis` |
+| Critique, Reconcile | `/api/critique` (proposed) |
+| Design freeze, Release | `/api/flow`, `/api/versions`, `/api/files?version=` |
+| History | `/api/diff?from=&to=`, `/api/history/<id>`, `/api/parts/<PN>` |
 
 ### Record files against the generated contracts
 
@@ -329,34 +331,120 @@ its gate bead (`bhn-mol-ppm3` intent, `bhn-mol-y7a4` system).
 | D4 | Approve is off while a required check fails, and the page says why | spec 001: a failing full check gives a pending VOID | build |
 | D5 | `flow.yaml` comes from the prototype fixture | the test project has none | build |
 | D6 | The 3D canvas is a focusable `role="application"`, so it takes the arrow keys; the camera buttons are the path that needs no drag or keyboard | WCAG 2.1.1 and 2.5.7 from the critique | critique |
+| R1 | One shell on every route: top bar, stage rail, main panel, docked viewer; a drawer for detail | owner review 2026-11-30 | redesign |
+| R2 | Two subpages only: History (spans two versions) and Files (outputs to fetch) | owner hard cap: rail, History, Files, Search | redesign |
+| R3 | The gate decision lives in Next for you on the gate's stage, and is judged against the version in the picker | the gate card's purpose was unclear | redesign |
+| R4 | The standalone gate card and its MCP App form (`?embed=1`) are removed. If the App card stays, it needs one bare route that renders the decision block | brief §3; confirm whether the App card is still wanted | redesign |
+| R5 | The event log page is removed; the live status speaks each event and this file lists them | top-level nav cap | redesign |
+| R6 | Reference IDs are the only link-styled text: an underlined monospace button. Navigation links are plain | owner: some things clickable, others not | redesign |
+| R7 | Interface prose is structured on the client from the description and `limits`; the proposed fields below would make it exact | brief §7 | redesign |
+| R8 | Drawer width `min(34rem, 100vw)`, over the viewer column | owner: the inspector was too narrow | redesign |
 
 ## Mocks
 
 | Mock | Stands in for | Where |
 |---|---|---|
-| Stage guidance (see, decide, where to look) | the guidance the server sends with each stage (ADR-0011) | `mock/stages.json`, Walkthrough |
-| BOM reconciliation result | the BOM stage's check | Walkthrough › BOM |
-| Critique findings MECH-01, DFM-03, DFM-05 | the critique stage's verdicts | Walkthrough › Critique |
-| Their dispositions | the reconcile stage | Walkthrough › Reconcile |
-| "v36 with every check passing" packet | a detail gate whose full check passes, so Approve works | Gate card › Packet |
-| An approval or change request, and its `gate.decided` event | `flow.transition` with `channel: app` | Gate card |
-| The build replay: job ids, revisions, progress steps | the live event stream | `mock/events.json`, header |
-| Gate cards for analysis, design freeze and release | gates the record hasn't reached | Gate card, badged |
-| Requirement evaluation marked *unknown* | CEL evaluation of the gate's requirements | Gate card › What this gate needs |
+| Stage asks (`decide`) and the BOM, critique and reconcile tables | the guidance the server sends with each stage (ADR-0011) | `mock/stages.json`; Next for you, BOM, Critique, Reconcile |
+| Critique findings MECH-01, DFM-03, DFM-05 and their dispositions | the critique and reconcile stages | Critique, Reconcile |
+| An approval or a send-back, and its `gate.decided` event | `flow.transition` with `channel: app` | Next for you |
+| The build replay: job ids, revisions, progress steps | the live event stream | `mock/events.json`, Live menu |
+| STEP, STL, 3MF, print layout, parametric script, analysis report: names, sizes, no bytes | the record's exports; the partial copy has none | `api/files/<v>.json` (`mock: true`) |
+| Gate rule results other than the full check | CEL evaluation of the gate's requirements | Next for you |
+
+The UI carries no mock badge. The `mock` flag on a file entry is for the prototype's maintainers only. To approve
+a gate whose checks all pass, choose v35 in the version picker: its full check passes.
 
 ## Gaps
 
 - The decision or gate that caused each change in an object's history. The record doesn't link a version to a
   decision, so the history shows what changed but not why.
-- `changed_since_approval` (ADR-0019). The gate card shows the part diff since the gate's last step instead.
-- 3D for any version other than v26, v29, v33 and v36. The other versions show their record and checks.
+- `changed_since_approval` (ADR-0019). Next for you shows the part diff since the gate's last step instead.
+- 3D for any version other than v26, v29, v33 and v36. The other versions show their record, checks and files.
+- Field diffs for pairs other than the six precomputed ones: History shows the part set change for those.
+- A drawing and render slider for any pair: drawings exist for v29 and v36, renders for v4 and v10.
 - Picking a face or an edge: the per-face GLB doesn't exist yet.
-- A drawing and render slider for any pair. Renders stop at v10 and drawings start at v21.
 - Measurement, section and explode, which the reference viewer had.
+- Overlaying a concept variant on the live viewer (bhn-c9e).
 - The POST for a gate decision, and how a page authenticates to the preview host.
 - A record migration: most files fail the current contracts (see above).
-- The release bundle contents at stage 13.
-- The App `postMessage` payloads between the MCP App shell and the page.
+- The App `postMessage` payloads between the MCP App shell and the page. The standalone gate card page, which
+  served the MCP App card, is gone; the App card needs its own route if it stays (see R4).
+
+## Owner review 2026-11-30
+
+Each note and its change. "Done" means built and seen in a screenshot or a scripted check this round.
+
+| Owner note | Change | State |
+|---|---|---|
+| Need an easier way to switch stages | stage rail on every route, in place | done |
+| Clicking a stage in Flow jumps to the walkthrough | Flow and Walkthrough merged into the stage panel | done |
+| Confused about the purpose of the walkthrough | gone; Next for you says what the stage asks | done |
+| Apply microcopy; "Developer: API calls" adds nothing | removed; endpoints in this file; subtitles and helper lines cut | done |
+| Several ways to switch stages | one: the rail. The stage strip, Next/Previous and the gate links are gone | done |
+| No consistent layout; one screen per stage with a live viewer | one grid; the shell mounts the viewer dock once and keeps it across routes | done |
+| What is the gate card for | Next for you: what you approve, what changed, rules in words, CEL folded, Approve and Send back | done |
+| One overview, clickable overlays, subpages only if needed | the drawer; History and Files as the only subpages | done |
+| Decisions and requirements only reachable through the viewer | Decisions, Requirements and Checks tabs under every stage; search | done |
+| Mouse controls don't work side by side | one orbit control per view on one camera and target; drag and wheel in the right view move both (scripted check) | done |
+| Text needs structure (the IF-027 example) | drawer: parts, joint, fit table, ASSUMED with reason, decided by; prose under Original text | done for interfaces; other long fields are linkified, not structured |
+| Inspector too dense; viewer and inspector separate | drawer opens on a summary; Parameters, Interfaces, Decisions, History, Files tabs | done |
+| Compare two specific versions; Open in 3D duplicates | History's From and To pickers drive the docked viewer; Open in 3D removed | done |
+| Versions, compare and history combined | one History view; `?obj=` for one object | done |
+| Data still JSON (use case) | known values render as value, status badge, sources popover, note; `shots.py` fails on `{"` | done |
+| Record inspector too narrow | drawer 34rem on every route | done |
+| Some things clickable, others not | every reference ID in any text is a ref; nothing else looks like one | done |
+| Remove the slop ("gem-harn…") | the project id shows once, in the top bar; the Record subtitle and its kind are gone | done |
+| Access to STEP, BOM, assembly guide (addendum) | Files by kind and part, previews in the drawer, BOM CSV, assembly guide steps, release package | done; model files mock |
+| One guided live page; gallery; concepts lightbox (addendum 2) | reading order rail → Next for you → stage → drawer; version picker in the top bar; Gallery removed; variant cards with a lightbox | done; concept overlay on the viewer is a gap |
+
+Round-2 critic findings carried over:
+
+| Finding | State |
+|---|---|
+| Compare auto-selects GHA-0903 and its tint buries the model | fixed: History selects nothing; the selection glow is 0.3, was 0.6 |
+| 375 px compare columns off-screen | fixed: History is one column at 375; the side-by-side views split the dock |
+| Stage 13 clipped | fixed: the rail lists all 13 at 768 and up, and scrolls at 375 |
+| The fold hides the word changes | not fixed: History opens short diffs, but a long word diff still folds to three lines and can hide its changes |
+| Raw CEL shown | fixed: behind **CEL** per rule |
+| Unchanged parts low-contrast in dark mode | changed: unchanged parts in a compare are at 0.45 opacity, were 0.25. Not checked in dark screenshots |
+
+Round-1 accessibility fixes kept: keyboard camera and buttons, the skip link, focus return after a re-render
+(and to the opener after the drawer, search and lightbox close), the polite live region, reduced motion.
+
+### Proposed contract fields (from brief §7)
+
+The drawer derives IF-027's facts from prose. These fields on `record/interfaces` would make them exact. All proposed:
+
+| Field | Shape |
+|---|---|
+| `interfaces[].parts` | `[{ref: PN or @occurrence, role}]` |
+| `interfaces[].joint` | joint id, for example `J-002` |
+| `interfaces[].fits[]` | `{feature, hole: [min, max], shaft: [min, max], clearance: [min, max], source: {kind, reference}}` |
+| `interfaces[].assumptions[]` | `{text, reason, confirm_at}`, rendered as ASSUMED |
+| `interfaces[].decisions[]` | decision ids and dated user decisions |
+| `interfaces[].description` | kept, shown as Original text |
+
+The same split applies to `analysis.cases[].note`, `decisions[].summary` and `requirements[].rationale`.
+
+## Handover: done and left
+
+Done:
+- Information architecture and wireframe (this file).
+- Shell, stage rail, Next for you with the gate decision, per-stage content.
+- Docked viewer, side-by-side mouse fix.
+- Detail drawer with sub-tabs for parts, interfaces, joints, decisions, requirements, assumptions, questions, checks, gate steps, files.
+- Reference links everywhere, known values with provenance.
+- History with any two versions; Files, release package, `/api/files?version=` mock; search.
+- Concept variant cards with a lightbox; Gallery, Flow, Walkthrough, Gate card, Viewer, Compare, Versions, Record, Events pages removed.
+- Shots at 1440, 1024, 768 and 375 with the raw-JSON check.
+
+Left:
+- Structured rendering for long fields other than interfaces (analysis notes, decision summaries).
+- Concept overlay on the live viewer (bhn-c9e).
+- A bare route for the MCP App card, if R4 keeps it.
+- Dark-theme review of every screen.
+- A design and accessibility critique of this round.
+- `mock/stages.json` still carries the old `surfaces` and `data` fields; the page reads only `decide` and `panel`.
 
 ## What the prototype left out of the record copy
 
