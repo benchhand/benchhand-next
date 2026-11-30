@@ -38,7 +38,7 @@ from benchhand_core.middleware import (
 )
 from pydantic import ValidationError
 
-from .conftest import encoded
+from .conftest import assert_findings_match_contract, encoded
 
 STAGES = list(Stage)
 CHECKED = [StageGateClass.seal, StageGateClass.freeze, StageGateClass.release]
@@ -177,6 +177,7 @@ def test_a_checked_tool_runs_only_where_the_stage_check_allows_it(
     assert result.status is EnvelopeStatus.refused
     assert result.reason == f"A {stage_gate_class.value} can't run at stage {stage.value}."
     assert [(item.code, item.subject) for item in result.findings] == [(STAND_IN_CODE, tool.descriptor.name)]
+    assert_findings_match_contract(result.findings)
     assert [action.tool for action in result.next_actions] == ["flow.transition"]
     assert tool.runs == []
 
@@ -188,6 +189,7 @@ def test_a_release_at_release_without_the_gate_approval_is_refused_with_the_user
 
     assert result.status is EnvelopeStatus.refused
     assert result.next_actions[0].needs_user is True
+    assert_findings_match_contract(result.findings)
     assert tool.runs == []
 
 
@@ -199,6 +201,7 @@ def test_a_sync_or_job_release_started_as_a_job_out_of_stage_is_refused_and_no_j
 
     assert result.status is EnvelopeStatus.refused
     assert [item.code for item in result.findings] == [STAND_IN_CODE]
+    assert_findings_match_contract(result.findings)
     assert result.next_actions
     assert tool.jobs_started == []
 
@@ -226,6 +229,7 @@ def test_the_default_refuses_every_checked_call_with_stage_unknown_and_flow_guid
     assert result.status is EnvelopeStatus.refused
     assert result.reason
     assert [item.code for item in result.findings] == [findings.POLICY_STAGE_UNKNOWN]
+    assert_findings_match_contract(result.findings)
     assert [(action.tool, action.needs_user) for action in result.next_actions] == [("flow.guide", False)]
     assert (tool.runs, tool.jobs_started) == ([], [])
 
@@ -252,6 +256,7 @@ def test_a_stage_check_that_reaches_no_answer_stops_the_call(stage_check: Raisin
 
     assert result.status is EnvelopeStatus.error
     assert [item.code for item in result.findings] == [findings.POLICY_FAILED]
+    assert_findings_match_contract(result.findings)
     assert tool.runs == []
 
 
@@ -322,6 +327,7 @@ def test_a_next_action_the_check_broke_after_returning_stops_the_call() -> None:
     assert [item.tool for item in first.next_actions] == ["flow.guide"]
     assert second.status is EnvelopeStatus.error
     assert [item.code for item in second.findings] == [findings.POLICY_FAILED]
+    assert_findings_match_contract(second.findings)
     assert second.next_actions == []
     assert tool.runs == []
 

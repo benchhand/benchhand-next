@@ -35,7 +35,7 @@ from benchhand_core.middleware.chain import ChainSteps, _steps_for
 from benchhand_core.middleware.dispatch import admin_command
 from benchhand_core.middleware.parse import MAX_ARGUMENTS_BYTES, MAX_ARGUMENTS_DEPTH
 
-from .conftest import encoded, tool_descriptor, write_registry
+from .conftest import assert_findings_match_contract, encoded, tool_descriptor, write_registry
 
 SEED = "seed-9d4e"
 ADMIN = "policy.set"
@@ -170,6 +170,7 @@ def assert_refused(result: Envelope, recorder: Recorder, code: str) -> None:
     did, and the audit entry and the stamp carry the refusal."""
     assert result.status is EnvelopeStatus.error
     assert codes_of(result) == [code]
+    assert_findings_match_contract(result.findings)
     assert recorder.events == OUTBOUND_AND_COMMIT
     assert [(entry.status, entry.codes) for entry in recorder.audit] == [("error", [code])]
     assert [(stamp.status, stamp.codes) for stamp in recorder.stamps] == [("error", [code])]

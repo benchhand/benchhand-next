@@ -20,7 +20,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from benchhand_contracts import violations
 from benchhand_core.middleware import (
     CallContext,
     InputOutsideRoots,
@@ -32,10 +31,11 @@ from benchhand_core.middleware import (
     findings,
 )
 
+from .conftest import assert_findings_match_contract
+
 PROJECT_BYTES = b"name: bracket\n"
 OUTSIDE_BYTES = b"outside-secret\n"
 CONFIG_BYTES = b"theme = 'dark'\n"
-FINDING_ID = "https://benchhand.github.io/benchhand/contracts/common/finding.schema.json"
 
 
 @dataclass(frozen=True)
@@ -85,7 +85,7 @@ def assert_refused(report: ToolReport, given: str, tree: Tree) -> None:
     finding = refused.value.finding
     assert finding.code == findings.PROVENANCE_INPUT_OUTSIDE_ROOTS
     assert finding.subject in {given, findings.INPUT_PATH_SUBJECT}
-    assert violations(FINDING_ID, finding.model_dump(mode="json", exclude_unset=True)) == []
+    assert_findings_match_contract([finding])
     assert report.inputs == []
     assert report.refusals == [finding]
     shown = finding.model_dump_json().replace(given, "") if given else finding.model_dump_json()

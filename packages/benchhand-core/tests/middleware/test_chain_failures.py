@@ -41,7 +41,7 @@ from benchhand_core.middleware.chain import ChainSteps
 from benchhand_core.middleware.chain_log import CHAIN_LOG
 from benchhand_core.record.finding import Finding, Severity
 
-from .conftest import encoded
+from .conftest import assert_findings_match_contract, encoded
 
 TOOL = "example.tool"
 SEED = "seed-5c1e"
@@ -247,10 +247,12 @@ def chain_log_lines(project_root: Path) -> list[dict[str, str]]:
 
 
 def assert_named_and_no_traceback(result: Envelope, step: str) -> None:
-    """No traceback and no exception message in the envelope; each chain finding's code names the step."""
+    """No traceback and no exception message in the envelope; each chain finding's code names the step, and every
+    finding matches the finding contract."""
     sent = result.model_dump_json()
     assert "Traceback" not in sent
     assert SEED not in sent
+    assert_findings_match_contract(result.findings)
     for added in result.findings:
         if added.code.startswith("chain."):
             assert added.code.startswith(f"chain.{step}."), added.code
@@ -411,6 +413,7 @@ def test_a_step_that_fails_inbound_acts_in_no_later_pass_so_audit_never_writes()
 
     assert scenario.audit().written == []
     assert [item.code for item in result.findings] == [codes.AUDIT_NOT_WRITTEN]
+    assert_findings_match_contract(result.findings)
 
 
 def test_a_successful_audit_write_is_not_reported_as_failed_when_a_later_step_fails(tmp_path: Path) -> None:
@@ -794,6 +797,7 @@ def test_a_body_that_raises_gives_a_named_error_and_every_later_pass_runs(tmp_pa
         (codes.TOOL_FAILED, Severity.error, TOOL)
     ]
     assert "StepBroke" in result.findings[0].message
+    assert_findings_match_contract(result.findings)
     assert SEED not in result.model_dump_json()
     assert "Traceback" not in result.model_dump_json()
     assert result.guidance == STAMP, "provenance acted outbound on the error envelope"

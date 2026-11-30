@@ -10,6 +10,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 from enum import StrEnum
 
+from benchhand_contracts.models.common.finding_schema import BenchhandFinding
+
 from benchhand_core.record.finding import Finding, Severity
 
 DISPATCH_UNKNOWN_TOOL = "chain.dispatch.unknown_tool"
@@ -57,8 +59,8 @@ def chain_finding(code: str, severity: Severity, subject: str, message: str) -> 
 
 
 def place_findings(
-    present: Sequence[Finding], added: Sequence[Finding], placement: Placement
-) -> list[Finding]:
+    present: Sequence[BenchhandFinding], added: Sequence[Finding], placement: Placement
+) -> list[BenchhandFinding]:
     """The findings ``present`` with ``added`` placed by ``placement``. The findings present keep their order,
     and the added ones keep the producer's order, so a warning a step adds on a refused call follows the
     refusal's findings (FR-061) and the chain drops none (FR-029)."""

@@ -12,13 +12,14 @@ The stable API:
 - ``benchhand_contracts.models.<dir>.<name>_schema`` holds the pydantic models of the packaged schema
   ``schemas/<dir>/<name>.schema.json``, for example ``benchhand_contracts.models.provider.protocol_schema``.
   The schema is generated from the TypeSpec source ``contracts/<dir>/<name>.tsp`` in the repository.
-- ``Finding`` is the model of the packaged schema ``schemas/common/finding.schema.json``.
+- ``Finding`` is the model of the packaged schema ``schemas/common/finding.schema.json``. Building one checks
+  the schema's rules the generated model can't express, and raises pydantic's ``ValidationError`` on a break.
 
 The schemas ship as package data in ``benchhand_contracts/schemas`` and the conformance fixtures in
 ``benchhand_contracts/examples``, so an installed wheel needs no repository checkout.
 """
 
-from .models.common.finding_schema import BenchhandFinding as Finding
+from .finding import Finding
 from .validation import ContractViolation, UnknownSchemaError, validate, violations
 
 __all__ = ["ContractViolation", "Finding", "UnknownSchemaError", "validate", "violations"]
