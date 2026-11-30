@@ -7,19 +7,26 @@
 from __future__ import annotations
 
 import csv
+import json
 import shutil
 from collections.abc import Callable
+from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
 from benchhand_contracts import validate as validate_contract
+from benchhand_contracts.models.flow.flow_schema import (
+    BenchhandFlowDefinitionFlowYamlProvisional as FlowDefinition,
+)
+from benchhand_contracts.models.flow.flow_schema import FlowStage
 from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_core.record.finding import Finding, Severity
 from benchhand_core.record.validate import validate
 
 FINDING_ID = "https://benchhand.github.io/benchhand/contracts/common/finding.schema.json"
+FLOW_ID = "https://benchhand.github.io/benchhand/contracts/flow/flow.schema.json"
 
 
 def edit(root: Path, path: str, change: Callable[[Any], None]) -> None:
@@ -118,9 +125,11 @@ def test_the_part_records_rule_takes_its_stage_from_the_parts_output(
     assert found(validate(at_stage(template, stage), stage_outputs=DATA_MODEL_STAGE_OUTPUTS)) == expected
 
 
-def test_a_stage_output_map_without_parts_needs_part_records_at_every_stage(template: Path) -> None:
+def test_a_stage_output_map_without_parts_needs_part_records_from_the_layout_stage(template: Path) -> None:
+    # STUB(bhn-ebea): a map that doesn't name parts/ keeps main's layout start (FR-015).
     without_parts = {name: stage for name, stage in DATA_MODEL_STAGE_OUTPUTS.items() if name != "parts/"}
-    assert found(validate(at_stage(template, Stage.ground), stage_outputs=without_parts)) == {NO_PARTS}
+    assert validate(at_stage(template, Stage.specify), stage_outputs=without_parts) == []
+    assert found(validate(at_stage(template, Stage.layout), stage_outputs=without_parts)) == {NO_PARTS}
 
 
 def test_the_producing_stage_comes_from_the_stage_output_map_not_from_validate(template: Path) -> None:
@@ -133,14 +142,62 @@ def test_the_producing_stage_comes_from_the_stage_output_map_not_from_validate(t
     }
 
 
-def test_a_record_whose_stage_does_not_read_reports_every_missing_document(template: Path) -> None:
-    at_stage(template, Stage.ground)
-    (template / "hw/product.yaml").unlink()
+STAGE_CHECK_SKIPPED = ("record.check_skipped", "hw/product.yaml", None)
+
+
+@pytest.mark.parametrize(
+    ("break_product", "product_finding"),
+    [
+        (lambda file: file.write_text("flow: [unclosed\n", encoding="utf-8"), "record.unreadable"),
+        (Path.unlink, "record.missing"),
+    ],
+    ids=["malformed", "deleted"],
+)
+def test_with_no_readable_product_the_stage_document_check_is_named_as_skipped(
+    template: Path, break_product: Callable[[Path], Any], product_finding: str
+) -> None:
+    break_product(template / "hw/product.yaml")
     (template / "hw/assembly.yaml").unlink()
-    assert found(validate(template, stage_outputs=DATA_MODEL_STAGE_OUTPUTS)) == {
-        ("record.missing", "hw/product.yaml", None),
+    findings = validate(template, stage_outputs=DATA_MODEL_STAGE_OUTPUTS)
+    assert found(findings) == {(product_finding, "hw/product.yaml", None), STAGE_CHECK_SKIPPED}
+    skipped = next(finding for finding in findings if finding.code == "record.check_skipped")
+    assert skipped.severity == Severity.info
+    assert "stage-document check" in skipped.message
+
+
+def test_with_no_map_and_no_readable_product_every_missing_document_is_reported(template: Path) -> None:
+    (template / "hw/product.yaml").write_text("flow: [unclosed\n", encoding="utf-8")
+    (template / "hw/assembly.yaml").unlink()
+    assert found(validate(template)) == {
+        ("record.unreadable", "hw/product.yaml", None),
         ("record.missing", "hw/assembly.yaml", None),
     }
+
+
+def flow_example() -> dict[str, Any]:
+    """The published flow/flow contract's first valid example, which lists each stage's outputs."""
+    examples = files("benchhand_contracts") / "examples" / "flow" / "flow.examples.json"
+    cases = json.loads(examples.read_text(encoding="utf-8"))["cases"]
+    return next(case for case in cases if case["schema_id"] == FLOW_ID)["valid"][0]
+
+
+def outputs_of(flow: FlowDefinition) -> dict[str, Stage]:
+    return {
+        document: Stage(name)
+        for name, stage in flow.stages
+        for document in (stage.outputs if isinstance(stage, FlowStage) and stage.outputs else [])
+    }
+
+
+def test_a_contract_valid_flow_gives_the_data_model_stage_outputs_and_they_reach_validate(
+    template: Path,
+) -> None:
+    example = flow_example()
+    validate_contract(FLOW_ID, example)
+    stage_outputs = outputs_of(FlowDefinition.model_validate(example))
+    assert stage_outputs == DATA_MODEL_STAGE_OUTPUTS
+    assert validate(at_stage(template, Stage.specify), stage_outputs=stage_outputs) == []
+    assert found(validate(at_stage(template, Stage.layout), stage_outputs=stage_outputs)) == {NO_PARTS}
 
 
 def test_with_no_stage_output_map_every_missing_document_is_reported_at_every_stage(template: Path) -> None:

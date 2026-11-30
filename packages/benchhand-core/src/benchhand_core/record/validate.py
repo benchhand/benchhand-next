@@ -42,14 +42,13 @@ def validate(root: Path, *, stage_outputs: StageOutputs | None = None) -> list[F
     """Every finding on the record of the project at `root`; an error blocks, a warning or info never does.
 
     `stage_outputs` maps each record document to the stage that produces it, from the loaded flow (FR-014): a
-    missing document is a finding only from that stage on. With no map, every missing document is a finding at
-    every stage, and part records are needed from the layout stage on."""
+    missing document is a finding only from that stage on, and with no readable product.yaml the check is named as
+    skipped. With no map, every missing document is a finding at every stage, and part records are needed from the
+    layout stage on."""
     if not (root / documents.HW).is_dir():
         return RecordMissingError(documents.HW, "the project has no hw/ directory").findings()
     read = read_record(root)
-    reported = stage_documents.reported_errors(read, stage_outputs)
-    findings = [finding for error in reported for finding in error.findings()]
-    findings.extend(stage_documents.no_parts(read, stage_outputs))
+    findings = stage_documents.check(read, stage_outputs)
     findings.extend(decisions.check(read))
     placed, placement_findings = _placement(read)
     findings.extend(placement_findings)

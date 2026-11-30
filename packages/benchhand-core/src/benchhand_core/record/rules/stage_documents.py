@@ -17,7 +17,7 @@ from benchhand_contracts.models.record.common_schema import Stage
 
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError, RecordMissingError
-from benchhand_core.record.finding import Finding, error
+from benchhand_core.record.finding import Finding, error, info
 from benchhand_core.record.store import RecordRead
 
 StageOutputs = Mapping[str, Stage]
@@ -25,17 +25,14 @@ StageOutputs = Mapping[str, Stage]
 stage that produces it."""
 
 PARTS = "parts/"
-# With no stage-output map, part records are needed from the layout stage on, the behaviour before FR-014.
+# With no stage-output map, or a map that doesn't name parts/, part records are needed from the layout stage on,
+# the behaviour before FR-014.
 NO_MAP_PARTS_FROM = Stage.layout  # STUB(bhn-ebea)
 STAGES = list(Stage)
 
 
-def _reached(read: RecordRead, producer: Stage | None) -> bool:
-    """Whether the record's stage is `producer` or later. A document no stage produces, or a record whose
-    product.yaml doesn't read, counts as reached, so a missing document is reported rather than hidden."""
-    if producer is None or read.product is None:
-        return True
-    return STAGES.index(read.product.flow.stage) >= STAGES.index(producer)
+def _reached(stage: Stage, producer: Stage) -> bool:
+    return STAGES.index(stage) >= STAGES.index(producer)
 
 
 def _producer(path: str, stage_outputs: StageOutputs) -> Stage | None:
@@ -43,29 +40,50 @@ def _producer(path: str, stage_outputs: StageOutputs) -> Stage | None:
     return stage_outputs.get(name, stage_outputs.get(f"{name}/"))
 
 
-def _not_yet_produced(record_error: RecordError, read: RecordRead, stage_outputs: StageOutputs) -> bool:
-    if not isinstance(record_error, RecordMissingError):
-        return False
-    return not _reached(read, _producer(record_error.path, stage_outputs))
+def _reported(found: RecordError, stage: Stage, stage_outputs: StageOutputs) -> bool:
+    """Whether `found` is a finding at `stage`: every error but a missing document whose producing stage the
+    record hasn't reached. A missing document the map doesn't name is reported, as with no map."""
+    if not isinstance(found, RecordMissingError):
+        return True
+    producer = _producer(found.path, stage_outputs)
+    return producer is None or _reached(stage, producer)
 
 
-def reported_errors(read: RecordRead, stage_outputs: StageOutputs | None) -> list[RecordError]:
-    """The errors of `read` that are findings at the record's stage: every one but a missing document whose
-    producing stage the record hasn't reached. With no map, every one, at every stage."""
-    if stage_outputs is None:
-        return list(read.errors)
-    return [found for found in read.errors if not _not_yet_produced(found, read, stage_outputs)]
-
-
-def no_parts(read: RecordRead, stage_outputs: StageOutputs | None) -> list[Finding]:
-    """`record.no_parts` when parts/ reads but holds no part record, from the stage that produces parts/ on.
-    A map without parts/ needs part records at every stage; with no map, they are needed from layout on."""
+def _no_parts(read: RecordRead, stage: Stage, stage_outputs: StageOutputs | None) -> list[Finding]:
+    """`record.no_parts` when parts/ reads but holds no part record, from the stage that produces parts/ on."""
     parts_unread = any(found.path.startswith(documents.PARTS_DIR) for found in read.errors)
-    if read.parts or read.product is None or parts_unread:
+    if read.parts or parts_unread:
         return []
-    producer = NO_MAP_PARTS_FROM if stage_outputs is None else stage_outputs.get(PARTS)
-    if not _reached(read, producer):
+    producer = stage_outputs.get(PARTS) if stage_outputs is not None else None
+    if not _reached(stage, producer or NO_MAP_PARTS_FROM):
         return []
-    stage = read.product.flow.stage
     message = f"no part records found; the {stage.value} stage needs {documents.PARTS_DIR}/<PN>/part.yaml"
     return [error("record.no_parts", documents.PARTS_DIR, message)]
+
+
+def _stage_unknown(read: RecordRead) -> list[Finding]:
+    """With a map but no readable product.yaml, the record's stage is unknown: product.yaml keeps its own finding,
+    no other document is reported missing, and the check is named as skipped (FR-027, FR-043)."""
+    own = [
+        found
+        for found in read.errors
+        if not isinstance(found, RecordMissingError) or found.path == documents.PRODUCT.path
+    ]
+    findings = [finding for found in own for finding in found.findings()]
+    message = f"stage-document check skipped: {documents.PRODUCT.path} doesn't read, so the record's stage is unknown"
+    return [*findings, info("record.check_skipped", documents.PRODUCT.path, message)]
+
+
+def check(read: RecordRead, stage_outputs: StageOutputs | None) -> list[Finding]:
+    """The findings of every error `read` met that holds at the record's stage, then `record.no_parts`. With no
+    map, every error is a finding at every stage and part records are needed from layout on."""
+    if stage_outputs is not None and read.product is None:
+        return _stage_unknown(read)
+    stage = read.product.flow.stage if read.product is not None else None
+    reported = [
+        found
+        for found in read.errors
+        if stage is None or stage_outputs is None or _reported(found, stage, stage_outputs)
+    ]
+    findings = [finding for found in reported for finding in found.findings()]
+    return findings if stage is None else findings + _no_parts(read, stage, stage_outputs)
