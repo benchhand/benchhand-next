@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import dataclasses
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
+from benchhand_contracts.base import ContractModel
 from benchhand_contracts.models.record.part_schema import FormClass, ModelFrame
 from benchhand_core.record import contracts, documents, store
 from benchhand_core.record.errors import (
@@ -20,7 +22,7 @@ from benchhand_core.record.errors import (
     RecordSchemaError,
     RecordVersionError,
 )
-from benchhand_core.record.model import BomRow, Policy
+from benchhand_core.record.model import BomRow, Policy, VerificationRow, as_json
 
 
 def tree(root: Path) -> dict[str, bytes]:
@@ -387,3 +389,90 @@ def test_a_gate_title_that_is_one_line_with_a_visible_character_loads(lamp_arm: 
         f"---\nid: DR-021\ndate: '2026-11-21'\n{gate}---\n", encoding="utf-8"
     )
     assert store.load_record(lamp_arm).decisions["DR-021"].front.title == "\x85"
+
+
+# --- the verification matrix's reason and decision columns ---------------------------------------------------
+
+VERIFICATION_COLUMNS = "requirement,method,criteria,result,evidence"
+
+
+def _verification_row(requirement: str, result: str, **columns: Any) -> dict[str, Any]:
+    return {
+        "requirement": requirement,
+        "method": "T",
+        "criteria": "x",
+        "result": result,
+        "evidence": "",
+        **columns,
+    }
+
+
+@pytest.mark.parametrize(
+    ("column", "value"), [("reason", "No mains inlet."), ("decision", "DR-004")], ids=["reason", "decision"]
+)
+def test_a_not_applicable_row_with_one_of_reason_and_decision_saves_and_reads_back(
+    tmp_path: Path, column: str, value: str
+) -> None:
+    row = _verification_row("REQ-003", "not_applicable", **{column: value})
+    store.save_document(tmp_path, documents.VERIFICATION, [VerificationRow.model_validate(row)])
+    text = (tmp_path / "hw/verification.csv").read_text(encoding="utf-8")
+    assert text == f"{VERIFICATION_COLUMNS},{column}\nREQ-003,T,x,not_applicable,,{value}\n"
+    assert [as_json(read) for read in store.read_document(tmp_path, documents.VERIFICATION)] == [row]
+
+
+def test_a_mixed_verification_matrix_writes_a_blank_cell_for_an_omitted_column_and_reads_it_back_as_null(
+    tmp_path: Path,
+) -> None:
+    rows = [
+        _verification_row("REQ-001", "planned"),
+        _verification_row("REQ-003", "not_applicable", reason="No mains inlet."),
+        _verification_row("REQ-004", "not_applicable", decision="DR-004"),
+        _verification_row("REQ-005", "waived", reason="Too short a run.", decision="DR-005"),
+    ]
+    store.save_document(
+        tmp_path, documents.VERIFICATION, [VerificationRow.model_validate(row) for row in rows]
+    )
+    path = tmp_path / "hw/verification.csv"
+    assert path.read_text(encoding="utf-8") == (
+        f"{VERIFICATION_COLUMNS},reason,decision\n"
+        "REQ-001,T,x,planned,,,\n"
+        "REQ-003,T,x,not_applicable,,No mains inlet.,\n"
+        "REQ-004,T,x,not_applicable,,,DR-004\n"
+        "REQ-005,T,x,waived,,Too short a run.,DR-005\n"
+    )
+    read = store.read_document(tmp_path, documents.VERIFICATION)
+    assert [as_json(row) for row in read] == [{"reason": None, "decision": None, **row} for row in rows]
+    before = path.read_bytes()
+    store.save_document(tmp_path, documents.VERIFICATION, read)
+    assert path.read_bytes() == before
+
+
+def test_a_bom_row_without_the_procurement_columns_another_row_states_is_not_saved(tmp_path: Path) -> None:
+    row = {
+        "level": 1,
+        "PN": "LMP-0001",
+        "rev": "X1",
+        "qty": 1,
+        "title": "Base plate and pivot boss",
+        "material": "PETG",
+        "process": "fdm",
+        "make_buy": "make",
+        "supplier": None,
+        "mass": 313,
+    }
+    procurement = {
+        "unit": "pcs",
+        "designation": None,
+        "manufacturer": None,
+        "manufacturer_part_number": None,
+        "supplier_part_number": None,
+        "specification_reference": None,
+        "specification_revision": None,
+    }
+    rows: list[ContractModel] = [
+        BomRow.model_validate({**row, **procurement}),
+        BomRow.model_validate({**row, "PN": "LMP-0002"}),
+    ]
+    with pytest.raises(RecordError, match="every row states the optional columns") as raised:
+        store.save_document(tmp_path, documents.BOM, rows)
+    assert raised.value.code == "record.csv_columns"

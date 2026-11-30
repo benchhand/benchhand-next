@@ -10,6 +10,7 @@ import csv
 import io
 import re
 from dataclasses import dataclass
+from itertools import combinations
 from typing import Any
 
 import yaml
@@ -120,11 +121,54 @@ def columns(row_schema: dict[str, Any]) -> tuple[Column, ...]:
     return tuple(out)
 
 
-def accepted_headers(row_schema: dict[str, Any]) -> tuple[tuple[str, ...], ...]:
-    """The column lists a file may have: the required columns, or every column, each in property order."""
+@dataclass(frozen=True)
+class _Layout:
+    """Which columns a file of one row contract states. The required columns are always there. The grouped
+    columns are there all together or not at all. Each loose column, a nullable optional column that no
+    `dependentRequired` rule ties to another, may be there or not on its own, and a row that omits it writes a
+    blank cell."""
+
+    every: tuple[str, ...]
+    required: frozenset[str]
+    grouped: frozenset[str]
+    loose: tuple[str, ...]
+
+    def header(self, stated: set[str]) -> tuple[str, ...]:
+        """The columns, in property order, of a file whose rows state the names in `stated`."""
+        group = bool(stated & self.grouped)
+        return tuple(
+            name
+            for name in self.every
+            if name in self.required
+            or (group and name in self.grouped)
+            or (name in self.loose and name in stated)
+        )
+
+
+def _layout(row_schema: dict[str, Any]) -> _Layout:
     every = tuple(row_schema["properties"])
-    required = tuple(name for name in every if name in row_schema.get("required", []))
-    return (required,) if required == every else (required, every)
+    required = frozenset(row_schema.get("required", []))
+    tied = set(row_schema.get("dependentRequired", {}))
+    for names in row_schema.get("dependentRequired", {}).values():
+        tied.update(names)
+    loose = tuple(
+        column.name
+        for column in columns(row_schema)
+        if column.nullable and column.name not in required and column.name not in tied
+    )
+    grouped = frozenset(every) - required - set(loose)
+    return _Layout(every=every, required=required, grouped=grouped, loose=loose)
+
+
+def accepted_headers(row_schema: dict[str, Any]) -> tuple[tuple[str, ...], ...]:
+    """The column lists a file may have, each in property order: the required columns, with or without the
+    grouped columns, and with any of the loose columns (see `_Layout`)."""
+    layout = _layout(row_schema)
+    groups = [set(), set(layout.grouped)] if layout.grouped else [set()]
+    subsets = [
+        set(chosen) for size in range(len(layout.loose) + 1) for chosen in combinations(layout.loose, size)
+    ]
+    return tuple(layout.header(group | subset) for group in groups for subset in subsets)
 
 
 def _csv_rows(text: str) -> list[list[str]]:
@@ -166,12 +210,13 @@ def _csv_row(
 
 
 def render_csv(rows: list[dict[str, Any]], row_schema: dict[str, Any]) -> str:
-    """The CSV text of `rows`: the required columns, or every column when a row states more. Every row then
-    states every column, since a blank cell reads back as null."""
-    required, *rest = accepted_headers(row_schema)
-    header = rest[0] if rest and any(set(row) - set(required) for row in rows) else required
+    """The CSV text of `rows`: the required columns, the grouped columns when a row states one, and each loose
+    column that a row states (see `_Layout`). Every row then states every grouped column, since a blank cell
+    reads back as null; a row that omits a loose column gets a blank cell."""
+    layout = _layout(row_schema)
+    header = layout.header(set().union(*rows))
     for index, row in enumerate(rows):
-        missing = [name for name in header if name not in row]
+        missing = [name for name in header if name not in row and name not in layout.loose]
         if missing:
             raise FormatError(
                 f"row {index} lacks the columns {', '.join(missing)} that another row states; "

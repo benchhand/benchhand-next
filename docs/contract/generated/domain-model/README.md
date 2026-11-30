@@ -43,7 +43,7 @@ Each arrow of the overview as a row. The cardinality is the number of `$ref`s fr
 | seal-intent | references | common (library) | 4 refs |
 | staged-build | references | bundle-manifest | 2 refs |
 | staged-build | references | common (library) | 2 refs |
-| verification-row | references | common (library) | 1 ref |
+| verification-row | references | common (library) | 2 refs |
 
 ## Legend
 

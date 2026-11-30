@@ -20,6 +20,8 @@ The stable API:
   same way.
 - ``SealIntent`` is the model of the packaged schema ``schemas/record/seal-intent.schema.json``, checked the
   same way.
+- ``VerificationRow`` is the model of the packaged schema ``schemas/record/verification-row.schema.json``,
+  checked the same way.
 
 The schemas ship as package data in ``benchhand_contracts/schemas`` and the conformance fixtures in
 ``benchhand_contracts/examples``, so an installed wheel needs no repository checkout.
@@ -30,6 +32,7 @@ from .finding import Finding
 from .provenance import ProvenanceStamp
 from .seal_intent import SealIntent
 from .validation import ContractViolation, UnknownSchemaError, schema_at, validate, violations
+from .verification_row import VerificationRow
 
 __all__ = [
     "ContractViolation",
@@ -38,6 +41,7 @@ __all__ = [
     "ProvenanceStamp",
     "SealIntent",
     "UnknownSchemaError",
+    "VerificationRow",
     "schema_at",
     "validate",
     "violations",

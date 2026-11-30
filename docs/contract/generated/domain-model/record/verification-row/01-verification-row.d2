@@ -8,7 +8,9 @@ direction: right
   "requirement": "requirement_id" { constraint: "req" }
   "method": "enum I|A|D|T" { constraint: "req" }
   "criteria": "string" { constraint: "req" }
-  "result": "enum planned|pass|fail|waived|not_assessed" { constraint: "req" }
+  "result": "enum planned|pass|fail|waived|not_assessed|not_applicable" { constraint: "req" }
   "evidence": "string" { constraint: "req" }
+  "reason": "string or null"
+  "decision": "decision or null"
 }
 
