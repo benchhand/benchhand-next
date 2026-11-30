@@ -3,8 +3,9 @@
 # SPDX-License-Identifier: MPL-2.0
 """Capture the handover screenshots from a running prototype (tools/serve.py).
 
-Each shot also fails the run when the page text shows raw JSON (`{"`) or `[object Object]`, or when the page
-is wider than the viewport. At 375 and 320 every stage route is checked for width; at 375 also with Sources open.
+Each shot also fails the run when the page text shows raw JSON (`{"`) or `[object Object]`, when the page is
+wider than the viewport, or when any table wrapper, the reading pane or the viewer scrolls sideways. At 375 and
+320 every stage route is checked for width; at 375 also with Sources open.
 
 uv run --with playwright==1.65.2 python ui/prototype/tools/shots.py [base-url]
 """
@@ -32,21 +33,30 @@ STAGES = [
     "design_freeze",
     "release",
 ]
+PHASES = [("phase-develop", "#/phase/develop"), ("phase-brief", "#/phase/brief")]
 WIDE = [
+    *PHASES,
+    ("bom", "#/bom"),
     ("history", "#/history?from=v29&to=v36"),
     ("history-object", "#/history?from=v26&to=v36&obj=GHA-0005"),
     ("files", "#/files"),
     ("release-package", "#/files/release"),
 ]
 NARROW = [
+    *PHASES,
     ("stage-detail", "#/stage/detail"),
     ("stage-concept", "#/stage/concept"),
+    ("bom", "#/bom"),
     ("history", "#/history?from=v29&to=v36"),
     ("files", "#/files"),
 ]
 DRAWERS = [
     ("drawer-if-027", "#/stage/detail", "IF-027"),
     ("drawer-part", "#/stage/parts", "GHA-0005"),
+    ("drawer-part-terms", "#/bom", "GHA-0114"),
+    ("drawer-finding", "#/stage/detail", "finding:v36/assembly-access/s_tie_1_part_path_1"),
+    ("drawer-concept", "#/stage/concept", "concept:A"),
+    ("drawer-file-pdf", "#/files", "file:v36/GHA-0001-drawing.pdf"),
     ("drawer-bom", "#/files", "file:v36/bom.csv"),
 ]
 RAW = ('{"', "[object Object]")
@@ -61,11 +71,20 @@ def check_text(page: Page, name: str) -> None:
     check_width(page, name)
 
 
+SIDEWAYS = """() => [...document.querySelectorAll('.table-wrap, .pane, main, .drawer, .dock, .topbar, .rail')]
+  .filter((e) => e.offsetParent !== null && e.scrollWidth > e.clientWidth + 1)
+  .map((e) => `${e.className || e.tagName}: ${e.scrollWidth} > ${e.clientWidth}`)"""
+
+
 def check_width(page: Page, name: str) -> None:
-    """Stop the run when the document is wider than the viewport (WCAG 1.4.10)."""
+    """Stop the run when the document is wider than the viewport, or any region or table wrapper scrolls
+    sideways inside it (WCAG 1.4.10)."""
     wide, view = page.evaluate("[document.documentElement.scrollWidth, window.innerWidth]")
     if wide > view:
         raise SystemExit(f"{name}: scrollWidth {wide} is wider than the {view} px viewport")
+    inner = page.evaluate(SIDEWAYS)
+    if inner:
+        raise SystemExit(f"{name}: scrolls sideways inside {inner}")
 
 
 def reflow(page: Page, base: str, width: int) -> None:
@@ -103,7 +122,8 @@ def dark(page: Page, base: str, width: int) -> None:
     page.goto(f"{base}/?dark#/stage/detail")
     page.reload()
     page.wait_for_timeout(1500)
-    page.click("#theme")
+    if page.get_attribute("#theme", "aria-checked") != "true":
+        page.click("#theme")
     page.wait_for_timeout(1500)
     check_text(page, "dark")
     page.screenshot(path=str(OUT / f"dark-stage-detail-{width}.png"))
@@ -136,8 +156,15 @@ def main(base: str) -> None:
                 shot(page, base, name, route, width)
             if width in (1440, 375):
                 dark(page, base, width)
-            if width in (1024, 375):
+            if width in (1024, 768, 375):
                 drawer(page, base, "drawer-if-027", "#/stage/detail", "IF-027")
+                drawer(
+                    page,
+                    base,
+                    "drawer-finding",
+                    "#/stage/detail",
+                    "finding:v36/assembly-access/s_tie_1_part_path_1",
+                )
             if width == 1440:
                 for name, route, ref in DRAWERS:
                     drawer(page, base, name, route, ref)
