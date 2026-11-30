@@ -217,11 +217,11 @@ No other properties are allowed.
 
 ### `FlowRecordDocument`
 
-A record document, relative to hw/: a file such as requirements.yaml, or a directory that ends in /, such as parts/
+A record document, relative to hw/ and so never starting with hw/: a file such as requirements.yaml, or a directory that ends in /, such as parts/
 
 Type: string
 
-Constraints: `pattern: "^[a-z0-9][a-z0-9_-]*(/[a-z0-9][a-z0-9_-]*)*(\\.[a-z0-9]+|/)$"`
+Constraints: `pattern: "^[a-z0-9][a-z0-9_-]*(/[a-z0-9][a-z0-9_-]*)*(\\.[a-z0-9]+|/)$"`, `not: {"pattern": "^hw/"}`
 
 ### `FlowGuides`
 

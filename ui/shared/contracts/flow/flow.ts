@@ -6,7 +6,7 @@
  */
 export type FlowGuideFragment = string;
 /**
- * A record document, relative to hw/: a file such as requirements.yaml, or a directory that ends in /, such as parts/
+ * A record document, relative to hw/ and so never starting with hw/: a file such as requirements.yaml, or a directory that ends in /, such as parts/
  */
 export type FlowRecordDocument = string;
 export type FlowGate = FlowSingleHumanGate | FlowStagedGate;

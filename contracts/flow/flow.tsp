@@ -78,8 +78,9 @@ model FlowStage {
   outputs?: FlowRecordDocument[];
 }
 
-/** A record document, relative to hw/: a file such as requirements.yaml, or a directory that ends in /, such as parts/ */
+/** A record document, relative to hw/ and so never starting with hw/: a file such as requirements.yaml, or a directory that ends in /, such as parts/ */
 @pattern("^[a-z0-9][a-z0-9_-]*(/[a-z0-9][a-z0-9_-]*)*(\\.[a-z0-9]+|/)$")
+@extension("not", #{ pattern: "^hw/" })
 scalar FlowRecordDocument extends string;
 
 /** The guide fragment for each role at this stage, by role: lead is the lead agent, any other key an agent profile such as cad-part-designer. flow.guide returns a role's own fragment, else the lead's */

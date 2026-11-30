@@ -129,6 +129,7 @@ def test_stage_checks_without_a_condition_for_each_class_are_refused(stage_gate_
     [
         pytest.param([], id="empty"),
         pytest.param(["bom.csv", "bom.csv"], id="repeated"),
+        pytest.param(["hw/bom.csv"], id="under-hw"),
         pytest.param(["/bom.csv"], id="absolute"),
         pytest.param(["../bom.csv"], id="parent-segment"),
         pytest.param(["parts/./x.yaml"], id="dot-segment"),
