@@ -141,7 +141,7 @@ button, select, input { font: inherit; color: inherit; }
 @keyframes tip-in { from { opacity: 0; } }
 /* In the band, a definition opens beside its term, clear of the blocker line and the compare controls. */
 @media (min-width: 1024px) {
-  .phase .tip { top: 0; left: 100%; margin-left: var(--space-2); max-width: 26rem; padding: var(--space-1) var(--space-2); line-height: var(--leading-tight); }
+  .phase .tip { top: 0; left: 100%; border-left: var(--space-2) solid transparent; background-clip: padding-box; max-width: 26rem; padding: var(--space-1) var(--space-2); line-height: var(--leading-tight); box-shadow: none; }
 }
 
 /* States. */
@@ -397,6 +397,7 @@ body { display: grid; grid-template-rows: auto 1fr; min-height: 100dvh; }
 /* Under 360: each phase is its number; its name and state are in its tooltip. */
 @media (max-width: 359px) {
   .phase-short { display: none; }
+  .pin-blocker .icon { display: none; }
 }
 @media (max-width: 767px) {
   .band { padding: var(--space-2) var(--space-3); }

@@ -21,9 +21,12 @@ const DEBUG = new URLSearchParams(location.search).has("debug");
 
 function follow(rec) {
   onEvent((e) => {
-    if (DEBUG) (window.__bhEvents ??= []).push([Math.round(performance.now()), e.type, e.data.version ?? "", state.version]);
+    if (DEBUG) {
+      window.__bhEvents = window.__bhEvents ?? [];
+      window.__bhEvents.push([Math.round(performance.now()), e.type, e.data.version ?? "", state.version]);
+    }
     const d = e.data;
-    if (e.type === "build.started") set({ pending: { version: d.version, percent: 0 } });
+    if (e.type === "build.started") { set({ pending: { version: d.version, percent: 0 } }); announce(copy.live.announceBuild(d.version)); }
     else if (e.type === "build.progress" && state.pending) set({ pending: { ...state.pending, percent: d.percent, step: d.step } });
     else if (e.type === "glb.released") release(rec, d.version);
     else if (e.type === "job.finished" && d.kind === "check") {

@@ -125,7 +125,7 @@ function drawPinbar() {
     const check = checkName(f.family);
     const groups = Object.entries(f.groups).filter(([, list]) => list.length);
     parts.push(h("button.pin.pin-blocker", { type: "button", "data-key": "pin:blocker",
-      "aria-label": copy.blocker.pinnedLabel(milestone, latest.label, check, groups.map(([k, l]) => copy.blocker.group[k](l.length)).join(", ")),
+      "aria-label": copy.blocker.pinnedLabel(copy.blocker.pinned(milestone, check), latest.label, groups.map(([k, l]) => copy.blocker.group[k](l.length)).join(", ")),
       onClick: () => openBand(".blocker .link") },
       icon("circle-x"), h("span.pin-text.pin-long", {}, copy.blocker.pinned(milestone, check)),
       h("span.pin-text.pin-short", {}, copy.blocker.failed(check)),
