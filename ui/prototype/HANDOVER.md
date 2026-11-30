@@ -1,144 +1,186 @@
 # benchhand live UI prototype: handover
 
-This prototype is the live page a designer keeps open while benchhand's agent works on a product. It holds:
+This prototype is the live page a designer keeps open beside the agent conversation while benchhand's agent works on a
+product. It is read-only: structured access to the design record and live views. It holds:
 
-- the stage rail;
-- what needs the designer next;
-- the current stage's content;
+- the phase rail, with what each phase committed;
+- a status strip: where the design stands and what blocks the next milestone;
+- a phase's main view or a stage's facts;
 - a docked 3D viewer;
-- a detail drawer for any object.
+- a detail view for any object.
 
 It runs on the copied record of the test project `gem-harness-anchor`.
 
 Bead: `bhn-mol-ufvj` (design-surface molecule). The visual-approval gate (`bhn-mol-688i`) is open for you.
 
-## Information architecture (redesign round, 2026-11-30)
+## Information architecture (design panel round, 2026-11-30)
 
-One live page. Every route renders inside the same shell, and the 3D viewer never unmounts.
+The page is a read-only companion to the agent conversation. It gives structured access to the design record and
+live views, and nothing else. It asks no questions, shows no prompts or suggested replies, and submits nothing.
+A decision shows only once the record holds it: a gate event makes the page reread `GET /api/flow`, and a receipt
+appears only when that record has the step for the same gate and version. Sources: the panel's
+`.git/agent-scratch/ui-panel/{1-data-ia,2-ux-flow,3-layout-visual}.md` and the owner's rulings in "Design panel round".
 
 ### Shell
 
+A fixed frame. Only the stage rail and the reading pane scroll. The viewer never moves and nothing covers it.
+
 | Region | Job | Content |
 |---|---|---|
-| Top bar | Set the context | wordmark, project id once, version picker, one indicator when a gate needs you, search (Ctrl-K or Cmd-K), live status (its menu holds the build replay), the dark theme switch |
-| Stage rail | Switch stages | the 13 stages with their gate states, then History and Files. The only navigation |
-| Main panel | Show what's next | "Next for you" (the open gate or question), the stage's own content, then tabs Decisions, Requirements, Checks |
-| Viewer dock | Watch the model | the live 3D view of the selected version, compare overlay or side by side, camera controls |
-| Drawer | Detail on demand | any part, interface, decision, requirement, check, gate step or file, in sub-tabs |
+| Top bar | Set the context | wordmark, project id, version picker, the views (Parts list, Files, History), search (Ctrl-K or Cmd-K), live status, the dark theme switch |
+| Stage rail | Find the work | the phases from `GET /api/flow` `phases` as headings; under each heading, what the phase committed (approved gate steps with version and DR id), then its stages, each with one status line |
+| Status strip | Where the design stands | on every phase and stage page: current stage, last approval with its DR, the next milestone and what blocks it ("Design freeze blocked: assembly-access fails on v36"), and the agent's current build or check from the live stream |
+| Reading pane | Evidence | a phase's main view, a stage page, the parts list, Files or History. The detail view for any object takes the pane's place, with ◀ Back |
+| Viewer | Watch the model | the selected version's 3D model; a part picker; icon buttons for fit, isolate, save image, expand/shrink; camera moves behind "Move camera" |
 
-Breakpoints, one column grid for every route:
+`js/state.js` `RAIL_GROUPING` is `"phases"` by default. Set it to `"stages"` for the flat list of 13. The rail reads
+everything from `flow.json`, so another flow concept needs only new data.
+
+Breakpoints:
 
 | Width | Grid |
 |---|---|
-| 1280 and up | rail 13rem · main `minmax(0, 1fr)` · viewer `minmax(24rem, 0.9fr)`, sticky under the top bar at full height |
-| 768 to 1279 | rail 12rem · one column: a sticky viewer strip, `max(30vh, 14rem)`, above the main panel. **Expand viewer** grows it to 70vh |
-| under 768 | top bar · one row: a **Stage NN · name** button that opens the stage list, then History and Files · a sticky viewer strip, `max(28vh, 12rem)`, under that row. **Expand viewer** makes it full screen |
+| 1280 and up | rail 11.5rem · reading pane · viewer 34rem (1440: 184 + 712 + 544 px) |
+| 1024 to 1279 | reading pane · viewer 25rem. The rail opens over the reading pane from the **Stages** button |
+| under 1024 | stacked: top bar with the views on a second row; a viewer strip `clamp(10rem, 24dvh, 18rem)`; the reading pane below |
 
-The collapsed strip hides the camera buttons, Isolate and Capture; Expand shows them. The focused canvas takes the
-arrow keys in either size.
+**Expand viewer** gives the viewer two thirds of the width (wide) or 55dvh (stacked). The reading pane keeps the rest.
 
-From 1024 up, the drawer is a non-modal dialog in its own column on the right: 26rem from 1280, 24rem from 1024.
-It pushes the page instead of covering the viewer. Under 1024 it is `min(30rem, 100vw)` and modal: the page behind
-is inert and Tab wraps inside it. A route change closes it.
+### Phases and their main views
 
-```wireloom
-window "benchhand":
-  header:
-    row:
-      text "benchhand" bold
-      text "gem-harness-anchor"
-      combo "Version" value="v36"
-      button "Search" icon=search
-      text "Live"
-      button "Dark"
-  row:
-    col 180:
-      list:
-        item "01 Ground"
-        item "02 Intent"
-        item "07 Detail (now)"
-        item "13 Release"
-      divider
-      list:
-        item "History"
-        item "Files"
-    col fill:
-      section "Next for you" accent=warning:
-        text "Approve the detail on v36"
-        row:
-          button "Approve" primary
-          button "Send back"
-      section "Detail":
-        text "Stage content, outputs, linked IDs"
-      tabs:
-        tab "Decisions" active
-        tab "Requirements"
-        tab "Checks"
-    col fill:
-      image label="Live 3D viewer" height=320
-      row:
-        button "Overlay"
-        button "Side by side"
-        button "Reset view"
-```
+`flow.json` `phases` (proposed) groups the 13 stages into Brief, Choose a design, Develop and verify, and Issue a
+revision, plus an optional Make and test. Each phase has a `view`. The empty route opens the current phase's view.
 
-Nobody rendered the wireframe: the project has no wireloom renderer installed.
+| Phase | `view` | State |
+|---|---|---|
+| Brief | `obligations` | routed; placeholder "Brief view · design in progress" |
+| Choose a design | `risks` | routed; placeholder |
+| Develop and verify | `iterations+coverage` | built: the last ten versions as chips (checks, gate decision, 3D), the diff since the last gate decision (or "no recorded diff"), and the coverage ledger |
+| Issue a revision | `packets` | routed; placeholder |
+| Make and test | `trials` | `optional: true`, `enabled: false`. The rail shows one muted line, "Make and test · off for this project". Pending |
 
-### Routes and overlays
+The **coverage ledger** lists each check and requirement on the selected version as Failed, Not verified (no evidence
+yet) or Verified, then the flagged assumptions (open ASM records) with how each gets checked. "Freeze blocked: …"
+sits on top. In the fixture: 1 failed (assembly access), 9 not verified (every REQ's verification is `planned`),
+1 verified (the CAD check).
 
-| Route | Shows |
-|---|---|
-| `#/stage/<id>` (home is the current stage) | Next for you, the stage, the Decisions, Requirements and Checks tabs |
-| `#/history?from=&to=&obj=` | the version picker (any two), the part and field diff, the drawing and render slider; the viewer shows the compare. `obj` filters to one object |
-| `#/files?kind=&part=` | every output of the selected version, grouped by kind, filtered by part |
-| `#/files/release` | the release package: what ships and what is missing |
+### Stage pages
 
-History and Files are the two subpages. History spans two versions, and the rest of the shell shows one. Files is a
-list of outputs to fetch, not a stage's work.
+In reading order: status strip, stage name and purpose, the gate as facts, the stage's own content, its files on
+the selected version, and the design records (Decisions, Requirements, Checks).
 
-Overlays: the detail drawer (part, interface, decision, requirement, check family, gate step, file), the search
-dialog, the image lightbox, and the provenance popover on a known value.
+**The gate as facts** (`js/gates.js`, a stand-in for the proposed `GET /api/gates/<id>?version=`):
+
+- a headline: Approved · v4, Blocked: full check fails, Not reached, Reopened, or "Requirements met; no approval recorded";
+- the steps: Quick checks, Full check, Approval. A single-approval gate has one step;
+- the last approval and the last quick-check decision. Detail's is v27 · DR-055, never shown as a v36 pass;
+- **Why the full check failed**: "2 insertion paths blocked, 6 tool paths not verified", each operation opening its finding;
+- **What it needs**: each requirement, its status and who can unblock it (Agent, Owner, or Agent or a decision).
+  Freeze carries the conditional requirement "Physical trial", due only when a requirement or the release purpose calls for one.
+
+Only the mock record's evidence is evaluated: the version's checks and the gate's recorded steps. Everything else
+reads "Waiting". Stages with no gate state when they complete ("No gate. …").
+
+**Status** (`ui.js` `status`): icon, words and colour come from one result. ✓ met, × failing, ⊘ blocked, ? waiting
+or not verified, a dash for not reached, ↩ reopened, ◇ conditional. "Passed" never sits next to a failed result.
+
+### Tables
+
+Columns while the pane is 544 px or wider, labelled rows below that (`@container pane`). Each cell after the first
+carries its column name in the DOM, shown only in the narrow form. Nothing scrolls sideways; long identifiers break.
+`tools/shots.py` fails on any table wrapper or region wider than its box, and on `{"` in the page text.
+
+### Parts list (BOM)
+
+`#/bom` and the Parts list stage. Groups: Made (8 lines · 8 pcs), Bought (10 lines · 20 pcs) and Customer-furnished,
+not supplied (4 lines · 4 pcs); 22 lines · 32 pcs in total. Two columns, part (name over PN) and quantity. Material,
+supplier and catalogue numbers are in the part's detail; a missing supplier reads "Not recorded". The customer-furnished
+group comes from the designation or material text naming the customer; the PN prefix is not used. A supply-responsibility
+field is proposed. A line under the BOM says it is the current record, which does not change with the version picker.
+
+### Selection, viewer and glossary
+
+- One selection: clicking a part in 3D, choosing it in the viewer's part picker, or clicking a Parts or BOM row
+  selects that part number. The model highlights it, the rows carrying `data-pn` mark it, and its detail opens.
+  Isolate needs a selection.
+- Icons: five Lucide icons (ISC, `vendor/lucide/`, licence in `LICENSES/ISC.txt`), drawn with CSS masks, so they
+  follow the theme. Each button has an aria-label and the same words as tooltip.
+- Glossary: `glossary.json`, copied to `api/glossary.json` (proposed `GET /api/glossary`), keyed by field context
+  and token. E is Young's modulus on a material parameter (GHA-0114) and Datum E on a drawing. A term is a focusable
+  button with a dotted underline; its definition opens on hover, focus and tap, stays while the pointer is on it,
+  and closes on Escape.
+
+### Files and the preview rule
+
+One rule (`drawer.js` `preview`): PDF and SVG render inline from the file; GLB, STEP, STL and 3MF open in the viewer;
+anything else downloads, with its size. The mock has only GLB bytes, so STEP, STL and 3MF show their part in the
+version's GLB and say so. A mock entry without bytes says "File unavailable" rather than offering a dead download.
+
+### History
+
+The last ten versions as chips (check result, gate decision, 3D model). A chip compares it with the version before.
+The From and To pickers still choose any pair. A pair with no recorded diff says "No recorded diff between … Recorded
+diffs: …", then compares each version's recorded part list. It never makes up field changes.
 
 ### Removed
 
-| Removed | Why |
-|---|---|
-| Flow page | its strip is the stage rail; its gate table is the rail's gate states and Next for you |
-| Walkthrough and its Next/Previous bar | the stage rail switches stages in place |
-| Gate card page | the decision block in the stage panel; a past gate step opens in the drawer |
-| Viewer page and Open in 3D | the viewer is always docked |
-| Compare and Versions pages | History |
-| Record page | Decisions, Requirements and Checks tabs; use case in Ground; BOM in the BOM stage and Files |
-| Concepts page | variant cards in the Concept stage, with a lightbox |
-| Gallery | renders and drawings follow the version, in Files and in the stage that made them |
-| Events page | the live status speaks each event; the event list is in this file |
-| Developer: API calls | the endpoints are in this file |
-| Mock-data badges, page subtitles, helper lines | they described the page instead of changing what the user does |
+- Approve, Send back, the note box and every form.
+- The "gate needs you" banner.
+- The labels "Next for you", "Now", "This stage", "Cites", "Run by" and "Outcomes".
+- The phrases "what ships and what is missing" and "use their own application".
+- The build replay button. `window.__bhReplay()` runs it from the console.
+- The modal drawer.
+- The open-questions panel, every suggested reply and every copy-to-chat box.
+- PROVISIONAL, FULL, HUMAN and VOID as user words, and raw CEL.
+
+## Design panel round (2026-11-30)
 
 ### Owner notes mapped
 
 | Owner note | Change |
 |---|---|
-| Easier way to switch stages | the stage rail, always visible, switches in place |
-| Clicking a stage in Flow jumps to the walkthrough | Flow and Walkthrough are one main panel |
-| The purpose of the walkthrough | gone; each stage panel shows what is next for you |
-| Microcopy; "Developer: API calls" adds nothing | removed; copy pass over every string |
-| Several ways to switch stages | one: the rail |
-| One screen per stage, live viewer always | the shell mounts the viewer dock once and keeps it across routes |
-| What is the gate card for | a "Next for you" decision block: what you approve, what changed, blockers in words, CEL behind a disclosure |
-| One overview, overlays for detail, subpages only when needed | the shell, the drawer, History and Files |
-| Decisions and requirements only reachable through the viewer | tabs under every stage |
-| Mouse controls don't work side by side | one orbit control per view, sharing one camera and target |
-| Text needs structure (IF-027) | interfaces render as parts, joint, fit table, assumptions and decisions; prose behind "Original text" |
-| Inspector too dense; viewer and inspector separate | the drawer, opening on a summary, with sub-tabs |
-| Compare two specific versions; Open in 3D duplicates | History's from and to pickers drive the docked viewer |
-| Versions combined with compare and history | one History view |
-| Data still JSON (use case) | known values render as value, status badge and a provenance popover |
-| Record inspector too narrow | the drawer is 24rem to 26rem in its own column from 1024, up to 30rem below |
-| Some record items clickable, others not | every reference ID is a link that opens the drawer; nothing else looks like one |
-| Remove the descriptive or hedging slop | subtitles, helper lines and repeated product ids removed |
-| Access to STEP, BOM, assembly guide (addendum) | Files, the release package, search |
-| One guided live page; gallery illogical; concepts lightbox (addendum 2) | reading order rail → Next for you → stage → drawer; Gallery removed; concept cards with a lightbox |
+| How would feedback to the agent even work? | It doesn't happen here. The page is view-only; interaction is through the agent. Decisions appear once the record holds them |
+| "Approve the detail gate, or name a VOID" | Gone. The gate shows facts: Blocked: full check fails, and what it needs |
+| PDFs and SVGs: a few render inline, the others say "use their own application" | One preview rule (Files and the preview rule) |
+| Standard icons for shrink and capture | Lucide icons with accessible names and tooltips |
+| Too much data in the main view; sideways scrolling | One evidence pane, detail in place of it; labelled narrow rows; shots.py fails on any sideways scroll |
+| Slop such as "what ships and what is missing on v36" | Cut with the panel's slop audit (Removed) |
+| "The full check passes: assembly-access, 8 findings" next to a failed icon | Status words, icon and colour come from one result: "Failing: assembly-access · 8 findings" |
+| "Run by cad-motion access.py" | Removed |
+| No way to select a part in the viewer | Part picker, 3D click and list rows share one selection |
+| "Next for you" and "Now" | Removed |
+| "Cites" | Removed |
+| Fields labelled E and l | Glossary terms by field context |
+| A more efficient BOM | Parts list grouped by made, bought and customer-furnished, counted as lines and pieces |
+| We cannot approve the detail gate | The gate says why: 2 insertion paths blocked, 6 tool paths not verified; the last quick-check decision is v27 · DR-055 |
+| A clear overview per gate and a clear step overview | Steps, requirements with status and who can unblock them, and a rail with phases, commitments and one status line per stage |
+
+Mock fixes: Detail's last quick-check decision is v27 / DR-055; concept totals come from the scoring's `total` row
+(A 82.0, D 80.0), not a sum that counted it again.
+
+### Owner rulings this round
+
+1. View-only: no Approve, Send back, note box or form.
+2. Phases: Brief, Choose a design, Develop and verify, Issue a revision, optional Make and test (off). Rail data-driven.
+3. Companion only: no questions, prompts, suggested replies or copy boxes. Q-### and ASM-### stay browsable records.
+   This supersedes the earlier `asks_user` flag and the open-questions area, both removed.
+4. Flow concept: phases (concept 1) with requirement coverage (concept 3); iterations (concept 2) under History and in
+   the Develop view. One main view per phase, set by `view`.
+
+### Open questions
+
+- **The phase model** (owner): the four phases are a UI grouping over the engine's 13 stages and their gates. The
+  engine still enforces every gate; the phase model awaits a replay of the same record that shows the blocked v36
+  can neither freeze nor issue under it.
+- Brief, Choose a design and Issue views: being designed; the next round ports them.
+- Make and test: the `trials` view and how a project turns the phase on.
+- `milestones` in `flow.json` (proposed) names the four commitments by gate id. Confirm the list.
+- The physical trial before freeze is conditional data on the design_freeze gate. Which requirement field or release
+  purpose triggers it is not modelled.
+- A supply-responsibility BOM field, to replace the text match for customer-furnished lines.
+- The concept handoff names D "Shaft-root swivel" (DR-004); the scoring's D is "Bought clamp collar in a printed
+  pocket". The page shows both as recorded and does not reconcile them.
+- No live agent-presence signal exists. The agent line shows the last build or check event, else "No build or check running".
 
 ## Five minutes: run it and what to look at
 
@@ -148,24 +190,24 @@ python3 ui/prototype/tools/serve.py        # http://127.0.0.1:8765/
 
 The server only serves files. It needs no install, and the JSON under `ui/prototype/api/` is committed.
 
-1. **Home** opens on the current stage, Detail. **Next for you** says what you approve on v36, folds what changed
-   since the gate's last step, and lists each gate rule in words with its CEL behind **CEL**. Approve is off
-   because the full check `assembly-access` fails; the failing check is a link to its findings.
-2. **Stage rail.** Click any stage: the main panel changes and the viewer stays. Ground shows the use case as
-   values with a status and a sources popover; Concept shows the variant cards (click an image for the lightbox);
-   BOM, Analysis, Critique and Reconcile show their tables.
-3. **Any underlined ID** (`GHA-0005`, `IF-027`, `DR-042`, `REQ-001`, `@bush-s`, a check, a file) opens the drawer.
-   `IF-027` shows its parts, fit table, the assumption flagged ASSUMED and the decisions, with the prose under
-   **Original text**. A part opens on a summary with tabs for parameters, interfaces, decisions, history and files.
+1. **Home** opens on the current phase, Develop and verify. The status strip says "Design freeze blocked:
+   assembly-access fails on v36". Below: the version chips v27 to v36, then the coverage ledger (1 failed,
+   9 not verified, 1 verified) and the flagged assumptions.
+2. **Rail.** Phases with what each committed (Approach approved · DR-001, Layout approved · v4 · DR-024, …), then
+   their stages. Click **Detail**: the gate is Blocked, the full check failed on v36 (2 insertion paths blocked,
+   6 tool paths not verified), the last quick-check decision is v27 · DR-055, and each requirement says who can
+   unblock it. Brief, Choose a design and Issue open a placeholder line; Make and test is off.
+3. **Any underlined ID** (`GHA-0005`, `IF-027`, `DR-042`, `REQ-001`, `s-tie-1`, a check, a file) opens its detail
+   in place of the reading pane; ◀ Back returns to the same scroll position. The viewer stays.
 4. **Search**: press Ctrl-K (Cmd-K on a Mac), type `IF-027` or `bush`, press Enter.
 5. **Version picker** (top bar). Drawings, files, checks and the viewer follow it. v26, v29, v33 and v36 have 3D.
-6. **History** (rail). Pick any two versions. The viewer draws the compare; try **Side by side** and drag in
-   either view. Below are the part and field diff, the gate steps between the two, the checks, and the drawing
-   and render slider. `?obj=GHA-0005` filters to one object.
-7. **Files** (rail). Every output of the selected version by kind, filtered by part; **Release package** lists
-   what ships and what's missing.
-8. **Live** (top bar) opens the replay: the v33 to v36 build plays as events, and the viewer swaps to v36 with the
-   camera and selection kept.
+6. **Viewer.** Click a part, or choose it in the part picker: it highlights, its detail opens, and its Parts list
+   row is marked. The icon buttons fit, isolate, save an image and expand.
+7. **Parts list** (top bar). Made, Bought, Customer-furnished; open GHA-0114 and hover or focus `E`.
+8. **History** (top bar). Click a version chip, or pick any two. v27 to v36 says no diff is recorded; v33 to v36
+   shows the field diff. `?obj=GHA-0005` filters to one object.
+   **Files** (top bar): every output of the selected version; a PDF previews inline, a STEP opens the viewer.
+   The build replay runs from the console: `window.__bhReplay()`.
 9. **Components** (`stories.html`).
 
 To rebuild the API from a fresh copy of the test project:
@@ -349,6 +391,12 @@ its gate bead (`bhn-mol-ppm3` intent, `bhn-mol-y7a4` system).
 | R10 | Search opens with Ctrl-K or Cmd-K only. No single-key shortcut until a settings page can turn it off | WCAG 2.1.4 | round 3 |
 | R11 | History's From defaults to the version before To, even when that version has no model (the viewer then shows To alone). To defaults to the top-bar version | round 3: one version context | round 3 |
 | R12 | Next for you shows the stage's own state; the top bar holds the one "gate needs you" link | round 3 | round 3 |
+| P1 | The page is view-only; nothing submits, simulates or acknowledges a decision | owner decision 2026-11-30; design plan line 354 | design panel |
+| P2 | Rail grouped by `flow.json` `phases` (proposed), `RAIL_GROUPING = "phases"` in `js/state.js`; each phase has a `view` | owner: phases with coverage; flow concept may still change | design panel |
+| P3 | No questions, prompts or suggested replies on the page; Q and ASM records stay browsable | owner: "an assistant to the agent to get structured access to data and live views" | design panel |
+| P4 | A lead ruling made `layout_freeze` the single "choose the approach" checkpoint, with `variant` as agent work (`asks_user`). The owner then removed `asks_user`; kept here for the record | superseded by P3 | design panel |
+| P5 | The detail view takes the reading pane's place instead of a drawer column or modal | panel doc 3: never cover the viewer | design panel |
+| P6 | Make and test is an optional fifth phase, off (`optional: true`, `enabled: false`, `view: "trials"`) | owner decision | design panel |
 
 ## Mocks
 

@@ -88,7 +88,7 @@ function evidence(gate, flow, version) {
   const previousApproved = previous ? approvedStep(previous) : null;
   let full = ["met", `Passed · ${version.label}`];
   if (!version.checks.length) full = ["waiting", "Waiting — no result recorded"];
-  else if (failed.length) full = ["failing", `Failing — ${failed.map((c) => `${c.family} · ${c.findings.length} findings`).join("; ")}`];
+  else if (failed.length) full = ["failing", `Failing: ${failed.map((c) => `${c.family} · ${c.findings.length} findings`).join("; ")}`];
   let prev = ["met", "No earlier gate"];
   if (previous) prev = previousApproved ? ["met", `Met · ${at(previousApproved)}`] : ["waiting", `Waiting — ${stageTitle(flow, previous.stage)} not approved`];
   return { failed, status: { fast: quickHere ? ["met", `Passed · ${at(quickHere)}`] : ["waiting", "Waiting — no gate result"], full, previous: prev } };
