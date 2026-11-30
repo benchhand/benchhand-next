@@ -28,6 +28,7 @@ const AREAS = [
   { dir: "tool", title: "Tool", intro: "What each benchhand tool declares about itself, and the registry of built tools generated from those declarations." },
   { dir: "flow", title: "Flow", intro: "The flow definition, `flow.yaml`, and the rule-list files it references. Every condition in them is a CEL expression." },
   { dir: "policy", title: "Policy", intro: "What a policy provider contributes to the flow: rule lists and gate requirements." },
+  { dir: "cel", title: "CEL", intro: "The CEL rules pipeline: the rule-scope file, each scope's environment profile manifest, each rule list's compiled bundle, and the `cel` settings table." },
   { dir: "provider", title: "Provider", intro: "The provider manifest and the JSON-RPC protocol between benchhand and a provider." },
   { dir: "jobs", title: "Jobs", intro: "A unit of work that benchhand runs on a provider." },
   { dir: "config", title: "Config", intro: "The configuration file, `benchhand.toml`: the user's and the project's, and the settings tables other areas define." },

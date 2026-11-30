@@ -226,8 +226,7 @@ can ship bundles. The fields are in [data-model.md](data-model.md).
    - `profile`, the settings every scope shares: extensions, options, checkers of record and container;
    - `scopes`, each with `name`, `slot`, `variables` (each a name, a schema `$id` and a JSON Pointer) and `omit`
      (each a variable and a field path);
-   - the scalar `ScopeName` and the union `ScopeSlot`, whose values include `stage_check` and
-     `design_parameters` (FR-002, FR-044).
+   - the union `ScopeSlot`, whose values include `stage_check` and `design_parameters` (FR-002, FR-044).
 
    **This is the first deliverable**, with the other two.
 2. `contracts/cel/profile.tsp`, namespace `Cel.Profile`, root `EnvironmentProfile`:
@@ -235,7 +234,9 @@ can ship bundles. The fields are in [data-model.md](data-model.md).
      `extensions` (`name` and `version`), `options` and `checkers_of_record`, and `container`;
    - `Checker` (`engine`, `version`, and `cel_go` for the tool) and `CheckerOptions`, with both options the literal
      `false`;
-   - the extension names leave out `bindings` (FR-008).
+   - the extension names leave out `bindings` (FR-008);
+   - the scalars `ScopeName` and `VariableName`, which the scope file and the bundle use. Contracts must not
+     reference each other across files in a cycle, because datamodel-codegen breaks on that.
 3. `contracts/cel/bundle.tsp`, namespace `Cel.Bundle`, root `RulesBundle`:
    - `profile_sha256`, `checker`, `rule_list` (`file`, `source_sha256`, `scope`, `kind` and `output_type`),
      `output` and an optional `explanation`, each a `payload` in base64 with its `sha256`;
