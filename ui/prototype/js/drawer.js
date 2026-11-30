@@ -17,7 +17,7 @@ let returnFocus = null;
 // From 1024 up the drawer is a non-modal dialog in its own grid column: it pushes the main panel and never
 // covers a control. Below 1024 it covers the page, so it is modal there: the rest is inert and Tab stays inside.
 const modalWidth = window.matchMedia("(max-width: 63.99rem)");
-const behind = () => [...document.querySelectorAll(".topbar, .rail, .work")];
+const behind = () => [...document.querySelectorAll(".skip, .topbar, .rail, .work, .toast-region")];
 function applyModal() {
   const open = !root().hidden;
   const modal = open && modalWidth.matches;
@@ -25,9 +25,20 @@ function applyModal() {
   for (const el of behind()) el.inert = modal;
 }
 
+/** Tab and Shift+Tab wrap inside the modal drawer. */
+function trapTab(e) {
+  if (e.key !== "Tab" || root().getAttribute("aria-modal") !== "true") return;
+  const items = [...root().querySelectorAll("a[href], button, select, textarea, input, summary, [tabindex='0']")].filter((el) => !el.disabled && el.checkVisibility({ contentVisibilityAuto: true }) && !el.closest("details:not([open]) > :not(summary)"));
+  if (!items.length) return;
+  const [first, last] = [items[0], items.at(-1)];
+  if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+}
+
 export function initDrawer() {
   window.addEventListener("bh:open", (e) => openDetail(e.detail.id));
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !root().hidden && !document.querySelector("dialog[open]")) closeDetail(); });
+  document.addEventListener("keydown", trapTab);
   modalWidth.addEventListener("change", applyModal);
 }
 

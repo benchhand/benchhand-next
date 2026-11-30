@@ -246,7 +246,7 @@ figure button:focus-visible { outline: 2px solid var(--accent); outline-offset: 
 .rail .gate.full_passed { background: var(--bh-warn); border-color: var(--bh-warn); }
 .rail .gate.void { background: var(--bh-removed); border-color: var(--bh-removed); }
 
-main { grid-area: main; min-width: 0; padding: var(--sp-4) var(--sp-6) var(--sp-8); display: grid; gap: var(--sp-4); align-content: start; }
+main { grid-area: main; min-width: 0; padding: var(--sp-4) var(--sp-6) var(--sp-8); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); align-content: start; }
 main:focus { outline: none; }
 .stage-head { display: flex; align-items: baseline; gap: var(--sp-3); flex-wrap: wrap; }
 .stage-head h1 { flex: 0 1 auto; }

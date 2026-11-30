@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: MPL-2.0
 """Capture the handover screenshots from a running prototype (tools/serve.py).
 
-Each shot also fails the run when the page text shows raw JSON (`{"`) or `[object Object]`.
+Each shot also fails the run when the page text shows raw JSON (`{"`) or `[object Object]`, or when the page
+is wider than the viewport. At 375 and 320 every stage route is checked for width; at 375 also with Sources open.
 
 uv run --with playwright==1.65.2 python ui/prototype/tools/shots.py [base-url]
 """
@@ -52,11 +53,32 @@ RAW = ('{"', "[object Object]")
 
 
 def check_text(page: Page, name: str) -> None:
-    """Stop the run when the page shows raw JSON or an unrendered object."""
+    """Stop the run when the page shows raw JSON or an unrendered object, or scrolls sideways."""
     text = page.inner_text("body")
     bad = [r for r in RAW if r in text]
     if bad:
         raise SystemExit(f"{name}: the page text contains {bad}")
+    check_width(page, name)
+
+
+def check_width(page: Page, name: str) -> None:
+    """Stop the run when the document is wider than the viewport (WCAG 1.4.10)."""
+    wide, view = page.evaluate("[document.documentElement.scrollWidth, window.innerWidth]")
+    if wide > view:
+        raise SystemExit(f"{name}: scrollWidth {wide} is wider than the {view} px viewport")
+
+
+def reflow(page: Page, base: str, width: int) -> None:
+    """Every stage route at a narrow width, and at 375 the Ground stage with a Sources popover open."""
+    for s in STAGES:
+        page.goto(f"{base}/?w={width}#/stage/{s}")
+        page.wait_for_timeout(700)
+        check_text(page, f"stage-{s}@{width}")
+    if width == 375:
+        page.goto(f"{base}/?sources#/stage/ground")
+        page.wait_for_timeout(900)
+        page.locator("details.prov > summary").first.click()
+        check_width(page, "ground-sources@375")
 
 
 def shot(page: Page, base: str, name: str, route: str, width: int) -> None:
@@ -67,13 +89,24 @@ def shot(page: Page, base: str, name: str, route: str, width: int) -> None:
 
 
 def drawer(page: Page, base: str, name: str, route: str, ref: str) -> None:
+    width = page.viewport_size["width"] if page.viewport_size else 1440
     page.goto(f"{base}/{route}")
     page.reload()
     page.wait_for_timeout(1500)
     page.evaluate("(id) => window.dispatchEvent(new CustomEvent('bh:open', {detail: {id}}))", ref)
     page.wait_for_timeout(1000)
     check_text(page, name)
-    page.screenshot(path=str(OUT / f"{name}-1440.png"))
+    page.screenshot(path=str(OUT / f"{name}-{width}.png"))
+
+
+def dark(page: Page, base: str, width: int) -> None:
+    page.goto(f"{base}/?dark#/stage/detail")
+    page.reload()
+    page.wait_for_timeout(1500)
+    page.click("#theme")
+    page.wait_for_timeout(1500)
+    check_text(page, "dark")
+    page.screenshot(path=str(OUT / f"dark-stage-detail-{width}.png"))
 
 
 def side_by_side(page: Page, base: str) -> None:
@@ -91,11 +124,20 @@ def main(base: str) -> None:
         old.unlink()
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
-        for width in (1440, 1024, 768, 375):
+        for width in (1440, 1024, 768, 375, 320):
             page = browser.new_page(viewport={"width": width, "height": 900 if width > 400 else 812})
+            if width < 400:
+                reflow(page, base, width)
+            if width == 320:
+                page.close()
+                continue
             routes = [*WIDE, *((f"stage-{s}", f"#/stage/{s}") for s in STAGES)] if width == 1440 else NARROW
             for name, route in routes:
                 shot(page, base, name, route, width)
+            if width in (1440, 375):
+                dark(page, base, width)
+            if width in (1024, 375):
+                drawer(page, base, "drawer-if-027", "#/stage/detail", "IF-027")
             if width == 1440:
                 for name, route, ref in DRAWERS:
                     drawer(page, base, name, route, ref)
