@@ -9,6 +9,46 @@
             "result.json": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
           },
           "version_manifest_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        {
+          "files": {
+            "record/product.yaml": "1111111111111111111111111111111111111111111111111111111111111111",
+            "record/parts/LMP-0001/part.yaml": "2222222222222222222222222222222222222222222222222222222222222222",
+            "record/parts/LMP-0001/model.py": "3333333333333333333333333333333333333333333333333333333333333333",
+            "build/parts/LMP-0001.step": "4444444444444444444444444444444444444444444444444444444444444444",
+            "build/assembly.step": "5555555555555555555555555555555555555555555555555555555555555555",
+            "build.json": "6666666666666666666666666666666666666666666666666666666666666666"
+          },
+          "path": ".benchhand/sealed/versions/v4",
+          "kind": "versions",
+          "version": "v4",
+          "build_digest": "7777777777777777777777777777777777777777777777777777777777777777",
+          "binaries": [
+            "build/parts/LMP-0001.step",
+            "build/assembly.step"
+          ],
+          "parts": {
+            "LMP-0001": {
+              "source_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+              "rev": "X2",
+              "outputs": [
+                "parts/LMP-0001.step"
+              ]
+            }
+          }
+        },
+        {
+          "files": {
+            "result.json": "8888888888888888888888888888888888888888888888888888888888888888"
+          },
+          "path": ".benchhand/sealed/checks/v4/LMP-0001",
+          "kind": "checks",
+          "version": "v4",
+          "build_digest": "7777777777777777777777777777777777777777777777777777777777777777",
+          "inputs": {
+            "design/manufacturing/capabilities.yaml": "9999999999999999999999999999999999999999999999999999999999999999"
+          },
+          "version_manifest_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         }
       ],
       "invalid": [
@@ -29,6 +69,90 @@
               "not-an-object"
             ],
             "version_manifest_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "remove-property",
+          "pointer": "/files",
+          "instance": {
+            "path": ".benchhand/sealed/versions/v4",
+            "kind": "versions",
+            "version": "v4",
+            "build_digest": "7777777777777777777777777777777777777777777777777777777777777777",
+            "binaries": [
+              "build/parts/LMP-0001.step",
+              "build/assembly.step"
+            ],
+            "parts": {
+              "LMP-0001": {
+                "source_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+                "rev": "X2",
+                "outputs": [
+                  "parts/LMP-0001.step"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/files",
+          "instance": {
+            "files": [
+              "not-an-object"
+            ],
+            "path": ".benchhand/sealed/versions/v4",
+            "kind": "versions",
+            "version": "v4",
+            "build_digest": "7777777777777777777777777777777777777777777777777777777777777777",
+            "binaries": [
+              "build/parts/LMP-0001.step",
+              "build/assembly.step"
+            ],
+            "parts": {
+              "LMP-0001": {
+                "source_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+                "rev": "X2",
+                "outputs": [
+                  "parts/LMP-0001.step"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "remove-property",
+          "pointer": "/files",
+          "instance": {
+            "path": ".benchhand/sealed/checks/v4/LMP-0001",
+            "kind": "checks",
+            "version": "v4",
+            "build_digest": "7777777777777777777777777777777777777777777777777777777777777777",
+            "inputs": {
+              "design/manufacturing/capabilities.yaml": "9999999999999999999999999999999999999999999999999999999999999999"
+            },
+            "version_manifest_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "wrong-type",
+          "pointer": "/files",
+          "instance": {
+            "files": [
+              "not-an-object"
+            ],
+            "path": ".benchhand/sealed/checks/v4/LMP-0001",
+            "kind": "checks",
+            "version": "v4",
+            "build_digest": "7777777777777777777777777777777777777777777777777777777777777777",
+            "inputs": {
+              "design/manufacturing/capabilities.yaml": "9999999999999999999999999999999999999999999999999999999999999999"
+            },
+            "version_manifest_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
           }
         }
       ]

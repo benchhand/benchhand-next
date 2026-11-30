@@ -10,26 +10,82 @@ using TypeSpec.JsonSchema;
 @baseUri("https://benchhand.github.io/benchhand/contracts/record/bundle-manifest/")
 namespace Records.BundleManifest;
 
-/** Provisional: the manifest.json of a sealed directory, a built version (hw/versions/<V>/) or a version-bound bundle such as hw/checks/<V>/<S>/, with only the keys the evidence service reads. Phase 2's versioning work (snapshot, seal and verify) owns this contract and extends it; until then every other key is accepted unread */
-@summary("benchhand sealed directory manifest (manifest.json), provisional")
+/** The manifest.json of a sealed bundle under .benchhand/sealed/<kind>/, a version (.benchhand/sealed/versions/<V>/) or a version-bound bundle such as .benchhand/sealed/checks/<V>/<S>/, and of a staged result beside a staged build. A version is identified by its version digest, the sha256 of the raw bytes of this file. That digest is a different value from the build digest, the sha256 of the staged build's build.json in RFC 8785 canonical JSON, even for the copy of build.json a version holds. Every key apart from files is optional, and every other key is accepted unread, so a prototype manifest under hw/ still validates. kind tells the two apart: a manifest that names its kind is a new bundle, and its path must be under .benchhand/sealed/. A manifest without kind is a prototype manifest, and its path may be the hw/ path the prototype's publisher wrote. That each binaries entry and each part's output names a file of the bundle is a tool rule, not a schema rule */
+@summary("benchhand sealed bundle manifest (manifest.json)")
 @id("https://benchhand.github.io/benchhand/contracts/record/bundle-manifest.schema.json")
-@extension("x-version", "0.1.0")
+@extension("x-version", "1.0.0")
+@extension("if", #{ required: #["kind"] })
+@extension(
+  "then",
+  #{ properties: #{ path: #{ $ref: "#/$defs/sealed_bundle_path" } } }
+)
 model BundleManifest {
-  /** sha256 of every file the directory holds apart from manifest.json, by its path relative to the directory */
+  /** sha256 of every file the bundle holds apart from manifest.json, by its path relative to the bundle */
   files: Record<Common.sha256>;
 
-  /** a bundle's binding to its build: the sha256 of hw/versions/<V>/manifest.json */
+  /** The bundle's own project-relative path: under .benchhand/sealed/, such as .benchhand/sealed/checks/v4/LMP-0001, or the hw/ path of a prototype manifest, such as hw/renders/v1/assembly. A manifest that names its kind must use the .benchhand/sealed/ form. Every new bundle names its path; only a prototype version manifest and a staged result omit it */
+  path?: sealed_bundle_path | Common.project_path;
+
+  /** The bundle's kind: the directory under .benchhand/sealed/ that holds it */
+  kind?: BundleKind;
+
+  /** The version label the bundle belongs to */
+  version?: Common.version;
+
+  /** The build digest of the staged build the bundle sealed or ran against: the sha256 of its build.json in RFC 8785 canonical JSON. It is never the version digest */
+  build_digest?: Common.sha256;
+
+  /** sha256 of each other input a check or analysis read, by its project-relative path */
+  inputs?: Record<Common.sha256>;
+
+  /** The keys of files that are generated object-store binaries, which a clone may lack. Each must be a key of files and never a path under record/: a tool rule, not a schema rule */
+  @uniqueItems
+  binaries?: string[];
+
+  /** A version-bound bundle's binding to its version: the version digest, the sha256 of the raw bytes of .benchhand/sealed/versions/<V>/manifest.json. It is never the build digest */
   version_manifest_sha256?: Common.sha256;
 
-  /** a built version's parts, by PN */
+  /** A version's parts, by PN */
   parts?: Record<version_part>;
 
   ...Record<unknown>;
 }
 
+/** The directory under .benchhand/sealed/ that holds a kind of bundle */
+union BundleKind {
+  "versions",
+  "checks",
+  "analysis",
+  "motion",
+  "drawings",
+  "renders",
+  "captures",
+  "concept",
+  "docsets",
+}
+
+/** A new bundle's project-relative path, under .benchhand/sealed/, with no . or .. segment */
+@pattern("^\\.benchhand/sealed/[^\\\\]+$")
+@extension("not", #{ pattern: "/\\.{1,2}(/|$)" })
+scalar sealed_bundle_path extends string;
+
+/** A path relative to build/, with / separators and no .. anywhere, as a segment or inside a name. It never starts with build/: in a version's manifest.json, the files key of the output build/parts/LMP-0001.step is build/ followed by the path parts/LMP-0001.step */
+@minLength(1)
+@pattern("^[^/\\\\][^\\\\]*$")
+@extension("not", #{ pattern: "\\.\\.|^build/" })
+scalar build_output_path extends string;
+
+/** One built part of a version or a staged build */
 model version_part {
-  /** sha256 of the model source the version built */
+  /** sha256 of the model source the build read */
   source_sha256?: Common.sha256;
+
+  /** The part's revision when the version was sealed */
+  rev?: Common.revision;
+
+  /** The outputs that belong to the part, by path relative to build/. In a version's manifest.json each is the files key under build/, and in build.json each is a key of outputs. An output that no part lists is assembly-wide */
+  @uniqueItems
+  outputs?: build_output_path[];
 
   ...Record<unknown>;
 }
@@ -41,5 +97,46 @@ model version_part {
       `result.json`: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     },
     version_manifest_sha256: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  }
+);
+@@example(
+  BundleManifest,
+  #{
+    files: #{
+      `record/product.yaml`: "1111111111111111111111111111111111111111111111111111111111111111",
+      `record/parts/LMP-0001/part.yaml`: "2222222222222222222222222222222222222222222222222222222222222222",
+      `record/parts/LMP-0001/model.py`: "3333333333333333333333333333333333333333333333333333333333333333",
+      `build/parts/LMP-0001.step`: "4444444444444444444444444444444444444444444444444444444444444444",
+      `build/assembly.step`: "5555555555555555555555555555555555555555555555555555555555555555",
+      `build.json`: "6666666666666666666666666666666666666666666666666666666666666666",
+    },
+    path: ".benchhand/sealed/versions/v4",
+    kind: "versions",
+    version: "v4",
+    build_digest: "7777777777777777777777777777777777777777777777777777777777777777",
+    binaries: #["build/parts/LMP-0001.step", "build/assembly.step"],
+    parts: #{
+      `LMP-0001`: #{
+        source_sha256: "3333333333333333333333333333333333333333333333333333333333333333",
+        rev: "X2",
+        outputs: #["parts/LMP-0001.step"],
+      },
+    },
+  }
+);
+@@example(
+  BundleManifest,
+  #{
+    files: #{
+      `result.json`: "8888888888888888888888888888888888888888888888888888888888888888",
+    },
+    path: ".benchhand/sealed/checks/v4/LMP-0001",
+    kind: "checks",
+    version: "v4",
+    build_digest: "7777777777777777777777777777777777777777777777777777777777777777",
+    inputs: #{
+      `design/manufacturing/capabilities.yaml`: "9999999999999999999999999999999999999999999999999999999999999999",
+    },
+    version_manifest_sha256: "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
   }
 );
