@@ -23,7 +23,9 @@ from pydantic import ValidationError
 ENVELOPE_ID = "https://benchhand.github.io/benchhand/contracts/envelope/envelope.schema.json"
 REPO_ROOT = Path(__file__).resolve().parents[1]
 AJV_VALIDATOR = REPO_ROOT / "ui" / "shared" / "contracts" / "envelope" / "envelope.validate.js"
-AJV_READY = shutil.which("node") is not None and (REPO_ROOT / "ui" / "shared" / "node_modules" / "ajv").is_dir()
+AJV_READY = (
+    shutil.which("node") is not None and (REPO_ROOT / "ui" / "shared" / "node_modules" / "ajv").is_dir()
+)
 
 
 def _example(status: str) -> dict[str, Any]:
@@ -151,7 +153,7 @@ VALIDATORS: dict[str, Callable[[list[dict[str, Any]]], list[bool]]] = {
 
 
 @pytest.mark.parametrize("validator", VALIDATORS.keys())
-def test_every_validator_refuses_a_cold_result_without_a_reason_of_at_most_200_characters(validator: str) -> None:
+def test_every_validator_needs_a_reason_of_at_most_200_characters_when_cold(validator: str) -> None:
     accepts = VALIDATORS[validator]
     assert accepts(_accepted_warm_cases()) == [True] * len(_accepted_warm_cases())
     assert accepts(_refused_warm_cases()) == [False, False]
