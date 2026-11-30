@@ -57,11 +57,12 @@ All additions are optional, so the prototype fixture and any 0.2.0 flow stay val
   - `version.failed`, a list of the check ids with a failed applicable result on this version;
   - `version.outputs`, a list of `{part, path, sha256, sealed}`, one per applicable output: each made part's manufacturing files and each drawing's sheets;
   - `version.expected_checks`, a list of `{check, iteration, present, bound, sealed, complete}`. The set is the `checks_by_iteration` result for this version's facts. The `release` iteration's set always holds the `design_freeze` iteration's, so issue keeps every expectation of freeze;
-  - `version.results`, a list of `{check, obligation, outcome, applicable, accepted_not_verified}`, where `outcome` is `pass`, `fail`, `unknown` or `missing`;
+  - `version.results`, a list of `{check, bundle, obligation, outcome, due, in_scope, accepted_not_verified}`, where `outcome` is `pass`, `fail`, `unknown` or `missing`, `due` is the stage predicate, and `in_scope` is spec 007's `scope.in_scope()` for the version's service class. A result is applicable only when both hold (FR-072). `accepted_not_verified` is true only on the one row a disposition names, and only while `outcome` is `unknown`;
+  - `version.frozen`, present once the version is frozen: the manifest sha256 and the evidence digest the freeze recorded (FR-065);
   - `trial_claim`, present when the release claims trial evidence: `{revision, specimen?}`, the target revision and the specimen of the trial that backs it;
-  - `trials`, a list of `{requirement, revision, version, specimen, result}`;
+  - `trials`, a list of `{requirement, revision, version, specimen, result}`, with the due trials read from the version's sealed requirements (FR-073);
   - `unconfirmed_decisions`, the migrated decisions not yet confirmed, unscoped acceptances included.
-- **The invariant is the engine's, outside CEL.** Before it evaluates the `design_freeze` or `release` step's requirements, the engine refuses the step unless the facts above show: no failed check, every expected check present, bound, sealed and complete, every applicable result a pass or an effective acceptance, every output sealed, every commitment current, no unconfirmed decision, and the trial claim met. A profile's requirements may add conditions on those steps. They can't remove or weaken the invariant. Loading refuses a profile that sets a key it doesn't know, delegates either step, or maps a full sweep that a smoke sweep would match.
+- **The invariant is the engine's, outside CEL.** Before it evaluates the `design_freeze` or `release` step's requirements, the engine refuses the step unless the facts above show: no failed check, every expected check present, bound, sealed and complete, every applicable result a pass or an effective acceptance, every output sealed, every commitment current and scoped to its owner decision, no unconfirmed decision, and the trial claim met. The engine checks the invariant against the frozen identity again when the stage check is asked for a `release`, for packaging. An approved release decision doesn't stand in for that check (FR-057). A profile's requirements may add conditions on those steps. They can't remove or weaken the invariant. Loading refuses a profile that sets a key it doesn't know, delegates either step, or maps a full sweep that a smoke sweep would match.
 
 ### `contracts/flow/transition.tsp`: planned 0.1.0 (bead `bhn-p7y1`), no bump
 
@@ -95,7 +96,7 @@ All additions are optional, so the prototype fixture and any 0.2.0 flow stay val
   - `kind`, which is `brief`, `approach`, `freeze` or `issue`;
   - `version`, a `Common.version`;
   - `decision`, a `Common.decision`;
-  - `basis`, a list of `{item, sha256}`, where `item` names one basis item, such as `requirement:REQ-001`, `verification:REQ-001`, `variant:DR-007`, `scores:<candidate id>` (a candidate's preference scores in the concept selection) or `interface:IF-002`, or a sealed file of a freeze or issue;
+  - `basis`, a list of `{item, sha256}`, where `item` names one basis item, such as `requirement:REQ-001`, `verification:REQ-001`, `variant:chosen` (the chosen candidate and its decision, read from the version's concept selection), `scores:<candidate id>` (a candidate's preference scores in the concept selection) or `interface:IF-002`, or a sealed file of a freeze or issue;
   - `migrated_from?`, the legacy decision a migration took it from, which marks it unconfirmed;
   - `invalidations?`, append-only, a list of `{observed_on, changed}`, written when the engine sees a freeze or issue item change. A later restore of the bytes adds nothing and removes nothing.
 
@@ -107,7 +108,7 @@ All additions are optional, so the prototype fixture and any 0.2.0 flow stay val
 
 This file already holds the lead's dispositions of producer findings, each bound to a producer bundle and its manifest sha256. The hybrid extends it rather than adding a second disposition record.
 
-- `disposition.status` gains `accepted_not_verified`. With it, `requirement`, `version` and `decision` are required, by a validation rule, and the finding's outcome must be `unknown`. A disposition with that status on a `fail` is refused (FR-071).
+- `disposition.status` gains `accepted_not_verified`. With it, `requirement`, `version`, the result `bundle`, `obligation` and `decision` are required, by a validation rule, and the named row's outcome must be `unknown`. A disposition with that status on a `pass` or a `fail` is refused (FR-071).
 - No failure ledger. The failed check result is the record of the failure, and a rerun publishes beside it (FR-017).
 - **Open.** The file name and its `hw/manufacturing/findings.yaml` path are narrower than their use, since access, motion and CAD findings go here too. Renaming either is a major bump, so it waits for a release boundary.
 
@@ -118,7 +119,7 @@ This file already holds the lead's dispositions of producer findings, each bound
   - `conditions`, `observed`;
   - `result`, which is `pass`, `fail` or `inconclusive`;
   - `decision?`.
-- A trial names a revision and a specimen. Geometry alone doesn't identify what was tested (memo, "The invariant"; DR-016).
+- A trial names a revision and a specimen. Geometry alone doesn't identify what was tested (memo, "The invariant"; DR-016). A trial counts only with a revision that matches and a specimen, and the due trials come from the candidate's sealed requirements (FR-073).
 
 ### `contracts/record/requirements.tsp`: 1.0.0 to 1.1.0, minor
 
@@ -126,7 +127,7 @@ This file already holds the lead's dispositions of producer findings, each bound
 
 ### `contracts/record/evidence-assessment.tsp`: 1.0.0 to 1.1.0, minor
 
-- `accepted_not_verified?: obligation_id[]`: the obligations the assessment let through on an accepted unknown, so the freeze's evidence digest covers them and the view lists them.
+- `accepted_not_verified?: {bundle, obligation}[]`: the rows the assessment let through on an accepted unknown, so the freeze's evidence digest covers them and the view lists them.
 - `missing_checks?: string[]`: the expected checks absent on the version.
 
 ### `contracts/record/policy.tsp`: planned 2.0.0 (bead `bhn-4hxg`) to 2.1.0, minor
@@ -136,10 +137,10 @@ This file already holds the lead's dispositions of producer findings, each bound
 
 ### `contracts/record/decision.tsp`: 1.0.0 to 1.1.0, minor (the approvals spec owns it)
 
-- A `gate_decision` gains `commitment?`, the commitment kind it records.
-- A `design_decision` gains `accepts?: {requirement, obligation, version, result}`, for a decision that accepts an unknown as not verified. `result` is the sha256 of the result bundle's manifest, so the acceptance covers that exact result and no rerun of it. A legacy decision without `accepts` is unscoped, and counts for no result.
+- A `gate_decision` gains `commits?: {kind, version, basis}`: the owner's commitment it records, scoped to the commitment kind, the version and the sha256 of the basis. Only a decision with that scope satisfies the commitment; an accepted decision with another scope or none authorizes nothing (FR-069).
+- A `design_decision` gains `accepts?: {requirement, obligation, version, bundle, result}`, for a decision that accepts an unknown as not verified. `bundle` names the result bundle and `result` is the sha256 of its manifest, so the acceptance covers that exact row and no rerun of it. A legacy decision without `accepts` is unscoped, and counts for no result.
 - A `design_decision` gains `confirms?: decision[]`: the owner's confirmation of migrated decisions, which lifts their block on freeze and issue.
-- Both requested here, made in the approvals spec's contract task.
+- All three requested here, made in the approvals spec's contract task.
 
 ### No change
 

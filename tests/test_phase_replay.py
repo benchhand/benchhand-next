@@ -25,7 +25,7 @@ import yaml
 from phase_replay.policy import VersionFacts
 from phase_replay.profile import HYBRID_PROFILE, commitment_modes, load_profile
 from phase_replay.record import copy_record, sha256_file
-from phase_replay.replay import Replay
+from phase_replay.replay import Replay, Verdict
 from replay_fixture import (
     FIXTURE,
     add_to_hybrid_record,
@@ -54,11 +54,19 @@ def fresh(root: Path, hybrid: Path = HYBRID_PROFILE) -> Replay:
     return replay
 
 
+def approve(replay: Replay, kind: str, label: str, number: int) -> Verdict:
+    """Records the owner's decision scoped to a ``kind`` commitment on ``label`` and its current basis, then asks
+    the replay to commit it."""
+    scope = {"kind": kind, "version": label, "basis": replay.basis_digest(kind, label)}
+    decision = write_decision(replay.root, number, f"The {kind} of {label} agreed", {"commits": scope})
+    return replay.commit(kind, label, decision)
+
+
 def confirmed(root: Path) -> Replay:
-    """A fresh replay with the brief and the approach committed on v1 by accepted decisions."""
+    """A fresh replay with the brief and the approach committed on v1 by scoped owner decisions."""
     replay = fresh(root)
-    assert replay.commit("brief", "v1", "DR-006").allowed
-    assert replay.commit("approach", "v1", "DR-007").allowed
+    assert approve(replay, "brief", "v1", 6).allowed
+    assert approve(replay, "approach", "v1", 7).allowed
     return replay
 
 
@@ -155,10 +163,10 @@ def test_the_pinned_list_selects_the_full_check_by_stage_and_joint() -> None:
 
 def test_a_clean_candidate_at_design_freeze_freezes_then_issues(root: Path) -> None:
     replay = confirmed(root)
-    assert replay.commit("freeze", "v2", "DR-008").reasons == ()
+    assert approve(replay, "freeze", "v2", 8).reasons == ()
     assert replay.assess("v2").phase == "Issue a revision"
     set_project_stage(root, "release")
-    assert replay.commit("issue", "v2", "DR-009").reasons == ()
+    assert approve(replay, "issue", "v2", 9).reasons == ()
 
 
 def test_a_candidate_at_detail_can_neither_freeze_nor_issue(root: Path) -> None:
@@ -170,7 +178,7 @@ def test_a_candidate_at_detail_can_neither_freeze_nor_issue(root: Path) -> None:
         "stage check: release runs only at release; the stage is detail",
         "no freeze commitment on v2",
     )
-    assert not replay.commit("freeze", "v2", "DR-008").allowed
+    assert not approve(replay, "freeze", "v2", 8).allowed
 
 
 def _missing_result(root: Path) -> None:
@@ -256,7 +264,7 @@ def test_a_failed_version_stays_failed_after_a_rerun_a_waiver_and_a_profile_chan
     write_json(rerun / "manifest.json", read_json(rerun / "manifest.json") | {"replaces": None})
     replay = confirmed(root)
     assert replay.evidence("v3", "freeze").allowed
-    assert replay.commit("freeze", "v3", "DR-008").allowed
+    assert approve(replay, "freeze", "v3", 8).allowed
 
 
 @pytest.mark.parametrize(("stage", "failed"), [("detail", ("assembly-access",)), ("release", ())])
@@ -281,7 +289,7 @@ def test_only_a_fail_due_by_the_versions_stage_makes_it_ineligible(
 )
 def test_a_changed_output_invalidates_the_freeze_until_it_is_reconfirmed(root: Path, output: str) -> None:
     replay = confirmed(root)
-    assert replay.commit("freeze", "v2", "DR-008").allowed
+    assert approve(replay, "freeze", "v2", 8).allowed
     path = root / output
     original = path.read_bytes()
     path.unlink()
@@ -296,7 +304,7 @@ def test_a_changed_output_invalidates_the_freeze_until_it_is_reconfirmed(root: P
     assert restored.evidence.allowed
     set_project_stage(root, "design_freeze")
     replay = fresh(root)
-    assert replay.commit("freeze", "v2", "DR-010").allowed
+    assert approve(replay, "freeze", "v2", 10).allowed
     assert replay.assess("v2").not_current == ()
 
 
@@ -324,7 +332,7 @@ def test_the_approach_stays_stale_after_its_interface_is_restored(root: Path) ->
     assert replay.assess("v4").not_current == stale
     approach = replay.latest("approach", "v4")
     assert approach is not None and approach.changed == ("interface:IF-002",)
-    assert replay.commit("approach", "v4", "DR-011").allowed
+    assert approve(replay, "approach", "v4", 11).allowed
     assert replay.assess("v4").not_current == ()
 
 
@@ -347,22 +355,87 @@ def test_a_changed_score_of_an_alternative_stales_the_approach(root: Path) -> No
     assert approach is not None and approach.changed == ("scores:slide",)
 
 
+def test_a_changed_chosen_variant_stales_the_approach_with_all_else_unchanged(root: Path) -> None:
+    confirmed(root)
+    make_candidate(root, "v2", "v3")
+    path = root / "versions/v3/record/manufacturing/selection.yaml"
+    selection = yaml.safe_load(path.read_text())
+    selection["recommendation"]["primary"] = "slide"
+    path.write_text(yaml.safe_dump(selection, sort_keys=False))
+    seal_version(root, "v3")
+    approach = fresh(root).latest("approach", "v3")
+    assert approach is not None and approach.changed == ("variant:chosen",)
+
+
+def test_an_unrelated_accepted_decision_doesnt_authorize_a_freeze(root: Path) -> None:
+    replay = confirmed(root)
+    assert replay.commit("freeze", "v2", "DR-006").reasons == (
+        "DR-006 doesn't scope a freeze commitment on v2 with its current basis",
+    )
+    scope = {"kind": "freeze", "version": "v1", "basis": replay.basis_digest("freeze", "v2")}
+    other = write_decision(root, 30, "The freeze of v1 agreed", {"commits": scope})
+    assert not replay.commit("freeze", "v2", other).allowed
+    record = yaml.safe_load((root / "hybrid.yaml").read_text())
+    brief = record["commitments"][0]
+    entry = {"kind": "freeze", "version": "v2", "decision": brief["decision"]}
+    entry["basis"] = fresh(root)._basis("freeze", "v2")
+    add_to_hybrid_record(root, "commitments", [entry])
+    frozen = fresh(root).latest("freeze", "v2")
+    assert frozen is not None and frozen.unconfirmed and not frozen.current
+
+
+@pytest.mark.parametrize(
+    ("trial", "allowed"),
+    [
+        ({"revision": "A", "specimen": ""}, False),
+        ({"revision": "", "specimen": "S1"}, False),
+        ({"revision": "A", "specimen": "S1"}, True),
+    ],
+    ids=["no-specimen", "no-revision", "identified-trial"],
+)
+def test_a_trial_due_by_the_sealed_requirements_needs_its_revision_and_specimen(
+    root: Path, trial: dict, allowed: bool
+) -> None:
+    for label in ("v1", "v2"):
+        path = root / "versions" / label / "record" / "requirements.yaml"
+        sealed = yaml.safe_load(path.read_text())
+        sealed["requirements"][1]["verification"]["trial"] = "freeze"
+        path.write_text(yaml.safe_dump(sealed, sort_keys=False))
+        seal_version(root, label)
+    confirmed(root)
+    add_to_hybrid_record(
+        root, "trials", [{"version": "v2", "requirement": "REQ-002", "result": "pass"} | trial]
+    )
+    reasons = fresh(root).hybrid_freeze("v2").reasons
+    assert reasons == (() if allowed else ("trial missing before freeze: REQ-002",))
+
+
 def test_a_migrated_approval_blocks_the_freeze_until_the_owner_confirms_it(root: Path) -> None:
     replay = fresh(root)
-    assert replay.commit("brief", "v1", "DR-006").allowed
+    assert approve(replay, "brief", "v1", 6).allowed
     assert replay.hybrid_freeze("v2").reasons == (
         "not current: approach: approved on v1 (migrated from DR-002, unconfirmed)",
     )
-    assert replay.commit("approach", "v1", "DR-007").allowed
+    assert approve(replay, "approach", "v1", 7).allowed
     assert fresh(root).hybrid_freeze("v2").allowed
 
 
-def _accept(root: Path, version: str = "v2", requirement: str = "REQ-001", result: str | None = None) -> None:
+def _accept(
+    root: Path,
+    version: str = "v2",
+    requirement: str = "REQ-001",
+    result: str | None = None,
+    bundle: str = ACCESS,
+) -> None:
+    """Accepts the OP_1 row of the access check, scoped as given; the disposition always names that row."""
     identity = result or next(b.identity for b in fresh(root).bundles("v2") if b.path == ACCESS)
-    scope = {"requirement": requirement, "obligation": OP_1, "version": version, "result": identity}
-    write_decision(root, 20, "Access of op-1 accepted, not verified", {"accepts": scope})
-    disposition = {"version": version, "obligation": OP_1, "requirement": "REQ-001", "decision": "DR-020"}
-    add_to_hybrid_record(root, "dispositions", [disposition | {"disposition": "accepted_not_verified"}])
+    scope = {"requirement": requirement, "obligation": OP_1, "version": version, "bundle": bundle}
+    write_decision(
+        root, 20, "Access of op-1 accepted, not verified", {"accepts": scope | {"result": identity}}
+    )
+    disposition = {"version": version, "bundle": ACCESS, "obligation": OP_1, "requirement": "REQ-001"}
+    disposition |= {"decision": "DR-020", "disposition": "accepted_not_verified"}
+    add_to_hybrid_record(root, "dispositions", [disposition])
 
 
 def test_an_unverified_result_accepted_by_a_scoped_decision_may_freeze(root: Path) -> None:
@@ -371,7 +444,32 @@ def test_an_unverified_result_accepted_by_a_scoped_decision_may_freeze(root: Pat
     _accept(root)
     replay = fresh(root)
     assert replay.hybrid_freeze("v2").allowed
-    assert replay.accepted_not_verified("v2") == (f"REQ-001 {OP_1}: accepted, not verified (DR-020)",)
+    accepted = (f"REQ-001 {OP_1} in {ACCESS}: accepted, not verified (DR-020)",)
+    assert replay.accepted_not_verified("v2") == accepted
+
+
+def test_an_acceptance_clears_only_the_row_it_names(root: Path) -> None:
+    edit_result(root, ACCESS, OP_1, outcome="unknown")
+    process = root / "checks/v2/process"
+    result = read_json(process / "result.json")
+    result["expected"].append({"id": OP_1, "stage": "detail"})
+    result["outcomes"].append({"obligation": OP_1, "outcome": "unknown"})
+    write_json(process / "result.json", result)
+    edit_result(root, "checks/v2/process", OP_1, outcome="unknown")
+    confirmed(root)
+    _accept(root)
+    replay = fresh(root)
+    assert replay.hybrid_freeze("v2").reasons == ("1 unverified results not accepted",)
+    assert len(replay.accepted_not_verified("v2")) == 1
+
+
+def test_a_pass_is_never_shown_as_accepted(root: Path) -> None:
+    confirmed(root)
+    _accept(root)
+    replay = fresh(root)
+    refusal = f"only an unknown result can be accepted: {OP_1} reads pass (DR-020)"
+    assert replay.hybrid_freeze("v2").reasons == (refusal,)
+    assert replay.accepted_not_verified("v2") == ()
 
 
 @pytest.mark.parametrize(
@@ -380,8 +478,9 @@ def test_an_unverified_result_accepted_by_a_scoped_decision_may_freeze(root: Pat
         ({"version": "v1"}, None),
         ({"requirement": "REQ-002"}, f"DR-020 doesn't cover REQ-001 {OP_1} on its current result"),
         ({"result": "0" * 64}, f"DR-020 doesn't cover REQ-001 {OP_1} on its current result"),
+        ({"bundle": "checks/v2/process"}, f"DR-020 doesn't cover REQ-001 {OP_1} on its current result"),
     ],
-    ids=["other-version", "other-requirement", "other-result"],
+    ids=["other-version", "other-requirement", "other-result", "other-bundle"],
 )
 def test_an_acceptance_that_doesnt_cover_the_current_result_doesnt_count(
     root: Path, scope: dict, refusal: str | None
@@ -433,7 +532,7 @@ def test_a_release_that_claims_trial_evidence_needs_a_passing_trial_of_its_revis
     root: Path, trial: dict | None, allowed: bool
 ) -> None:
     replay = confirmed(root)
-    assert replay.commit("freeze", "v2", "DR-008").allowed
+    assert approve(replay, "freeze", "v2", 8).allowed
     add_to_hybrid_record(root, "release", {"revision": "A", "claims_trial_evidence": True})
     if trial is not None:
         add_to_hybrid_record(

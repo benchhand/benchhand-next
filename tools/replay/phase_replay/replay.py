@@ -36,7 +36,6 @@ from .record import (
     read_bundles,
     read_decisions,
     read_record_file,
-    read_requirements,
     read_version,
     sha256_data,
     sha256_file,
@@ -122,9 +121,6 @@ class Replay:
         return self._cached(
             ("decisions",), lambda: {d.id: d for d in read_decisions(self.root, self.profile.edge_gates)}
         )
-
-    def requirements(self) -> list[dict]:
-        return self._cached(("requirements",), lambda: read_requirements(self.root))
 
     def labels(self) -> list[str]:
         return version_labels(self.root)
@@ -255,11 +251,12 @@ class Replay:
         return self._sealed_items(kind, label)
 
     def _approach_items(self, label: str) -> dict[str, str]:
-        number = version_number(label)
-        variants = [d for d in self.decisions().values() if d.gate == "variant" and d.step == "approved"]
-        variants = [d for d in variants if d.version is None or version_number(d.version) <= number]
-        items = {f"variant:{d.id}": d.sha for d in variants[-1:]}
         selection = read_record_file(self.root, label, "manufacturing/selection.yaml") or {}
+        chosen = {
+            "candidate": (selection.get("recommendation") or {}).get("primary"),
+            "decision": (selection.get("assessment") or {}).get("decision"),
+        }
+        items = {"variant:chosen": sha256_data(chosen)}
         candidates = selection.get("candidates") or []
         items |= {f"scores:{c['id']}": sha256_data(c.get("preference_scores")) for c in candidates}
         interfaces = (read_record_file(self.root, label, "interfaces.yaml") or {}).get("interfaces", [])
@@ -309,7 +306,12 @@ class Replay:
         return tuple(sorted(changed))
 
     def _state(self, entry: dict, label: str) -> CommitmentState:
-        decision_ok = self.accepted_decision(entry["decision"]) is not None
+        decision_ok = (
+            self._commitment_problem(
+                entry["kind"], entry["version"], entry["decision"], sha256_data(entry["basis"])
+            )
+            is None
+        )
         migrated = bool(entry.get("migrated"))
         changed = self._changed(entry, label)
         return CommitmentState(
@@ -340,16 +342,34 @@ class Replay:
             record["invalidations"] += new
             self.write_hybrid_record(record)
 
+    def _commitment_problem(self, kind: str, label: str, decision_id: str, digest: str) -> str | None:
+        """Why ``decision_id`` doesn't authorize a ``kind`` commitment on ``label`` whose basis has ``digest``."""
+        decision = self.accepted_decision(decision_id)
+        if decision is None:
+            return f"{decision_id} is not an accepted decision in the record"
+        wanted = {"kind": kind, "version": label, "basis": digest}
+        if decision.commits != wanted:
+            return f"{decision_id} doesn't scope a {kind} commitment on {label} with its current basis"
+        return None
+
+    def basis_digest(self, kind: str, label: str) -> str:
+        """The sha256 an owner decision's ``commits`` scope names for a ``kind`` commitment on ``label``."""
+        return sha256_data(self._basis(kind, label))
+
     def commit(self, kind: str, label: str, decision: str) -> Verdict:
-        """Records the owner's commitment on ``label``. A freeze or an issue must pass its verdict."""
+        """Records the owner's commitment on ``label``. A freeze or an issue must pass its verdict, and the decision
+        must scope this kind, version and basis."""
+        self._cache.pop(("decisions",), None)
         verdict = {"freeze": self.hybrid_freeze, "issue": self.hybrid_issue}.get(kind)
         result = verdict(label) if verdict else Verdict.of([])
-        if self.accepted_decision(decision) is None:
-            result = Verdict.of([*result.reasons, f"{decision} is not an accepted decision in the record"])
+        problem = self._commitment_problem(kind, label, decision, self.basis_digest(kind, label))
+        if problem:
+            result = Verdict.of([*result.reasons, problem])
         if result.allowed:
             record = self.hybrid_record()
+            basis = self._basis(kind, label)
             record["commitments"].append(
-                {"kind": kind, "version": label, "decision": decision} | {"basis": self._basis(kind, label)}
+                {"kind": kind, "version": label, "decision": decision, "basis": basis}
             )
             self.write_hybrid_record(record)
             self._cache.clear()
@@ -357,34 +377,42 @@ class Replay:
 
     # Acceptances of unverified results
 
-    def _result_identity(self, label: str, obligation: str) -> tuple[str, str] | None:
-        for bundle in current(self.bundles(label)):
-            for outcome in bundle.outcomes:
-                if outcome.obligation == obligation:
-                    return bundle.identity, outcome.outcome
+    def _row(self, entry: dict) -> tuple[Bundle, str] | None:
+        """The current bundle a disposition names, and the outcome of the row it names in that bundle."""
+        for bundle in current(self.bundles(entry["version"])):
+            if bundle.path == entry.get("bundle"):
+                rows = [o.outcome for o in bundle.outcomes if o.obligation == entry["obligation"]]
+                return (bundle, rows[0]) if rows else None
         return None
 
     def _acceptance_problem(self, entry: dict) -> str | None:
-        found = self._result_identity(entry["version"], entry["obligation"])
+        row = self._row(entry)
         decision = self.accepted_decision(entry["decision"])
         scope = (decision.accepts or {}) if decision else {}
-        wanted = {
-            "requirement": entry["requirement"],
-            "obligation": entry["obligation"],
-            "version": entry["version"],
-        }
-        if found is not None and found[1] == "fail":
+        names = f"{entry['requirement']} {entry['obligation']}"
+        wanted = {"requirement": entry["requirement"], "obligation": entry["obligation"]}
+        wanted |= {"version": entry["version"], "bundle": entry.get("bundle")}
+        if row is not None and row[1] == "fail":
             return f"a failed result can't be accepted: {entry['obligation']} ({entry['decision']})"
+        if row is not None and row[1] != "unknown":
+            return f"only an unknown result can be accepted: {entry['obligation']} reads {row[1]} ({entry['decision']})"
         if decision is None:
             return f"{entry['decision']} is not an accepted decision in the record"
-        if found is None or {k: scope.get(k) for k in wanted} != wanted or scope.get("result") != found[0]:
-            return f"{entry['decision']} doesn't cover {entry['requirement']} {entry['obligation']} on its current result"
-        if entry["requirement"] not in {r["id"] for r in self.requirements()}:
-            return f"{entry['requirement']} is not a requirement of the record"
+        if (
+            row is None
+            or {k: scope.get(k) for k in wanted} != wanted
+            or scope.get("result") != row[0].identity
+        ):
+            return f"{entry['decision']} doesn't cover {names} on its current result"
+        sealed = (read_record_file(self.root, entry["version"], "requirements.yaml") or {}).get(
+            "requirements", []
+        )
+        if entry["requirement"] not in {r["id"] for r in sealed}:
+            return f"{entry['requirement']} is not a requirement of {entry['version']}"
         return None
 
-    def acceptances(self, label: str) -> tuple[dict[str, dict], list[str]]:
-        """The effective acceptances on ``label``, by obligation, and why each other one doesn't count."""
+    def acceptances(self, label: str) -> tuple[dict[tuple[str, str], dict], list[str]]:
+        """The effective acceptances on ``label``, by bundle and obligation, and why each other one doesn't count."""
         effective, refused = {}, []
         for entry in self.hybrid_record()["dispositions"]:
             if entry.get("disposition") != "accepted_not_verified" or entry["version"] != label:
@@ -393,7 +421,7 @@ class Replay:
             if problem:
                 refused.append(problem)
             else:
-                effective[entry["obligation"]] = entry
+                effective[(str(entry["bundle"]), entry["obligation"])] = entry
         return effective, refused
 
     def needs_confirmation(self, label: str) -> tuple[str, ...]:
@@ -415,7 +443,11 @@ class Replay:
     def _result_reasons(self, label: str, results: tuple[Result, ...]) -> list[str]:
         accepted, refused = self.acceptances(label)
         fails = [r for r in results if r.outcome == "fail"]
-        unknown = [r for r in results if r.outcome in ("unknown", "missing") and r.obligation not in accepted]
+        unknown = [
+            r
+            for r in results
+            if r.outcome in ("unknown", "missing") and (r.bundle.path, r.obligation) not in accepted
+        ]
         reasons = list(dict.fromkeys(refused))
         reasons += [f"{len(fails)} failed results"] if fails else []
         reasons += [f"{len(unknown)} unverified results not accepted"] if unknown else []
@@ -452,12 +484,15 @@ class Replay:
         return reasons + list(self.needs_confirmation(label))
 
     def _trial_reasons(self, label: str, when: str) -> list[str]:
+        """The trials due before ``when`` by the version's sealed requirements that no passing trial of a named
+        revision and specimen on the version covers."""
         tried = {
             t["requirement"]
             for t in self.hybrid_record()["trials"]
-            if t["version"] == label and t["result"] == "pass"
+            if t["version"] == label and t["result"] == "pass" and t.get("revision") and t.get("specimen")
         }
-        due = [r["id"] for r in self.requirements() if (r.get("verification") or {}).get("trial") == when]
+        sealed = (read_record_file(self.root, label, "requirements.yaml") or {}).get("requirements", [])
+        due = [r["id"] for r in sealed if (r.get("verification") or {}).get("trial") == when]
         return [f"trial missing before {when}: {req}" for req in due if req not in tried]
 
     def hybrid_freeze(self, label: str) -> Verdict:
@@ -555,8 +590,8 @@ class Replay:
     def accepted_not_verified(self, label: str) -> tuple[str, ...]:
         effective, _ = self.acceptances(label)
         return tuple(
-            f"{d['requirement']} {ob}: accepted, not verified ({d['decision']})"
-            for ob, d in effective.items()
+            f"{d['requirement']} {ob} in {bundle}: accepted, not verified ({d['decision']})"
+            for (bundle, ob), d in effective.items()
         )
 
     def assess(self, label: str) -> Assessment:

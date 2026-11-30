@@ -5,14 +5,16 @@
 """Commitments: the owner's approvals of the brief, the approach, a freeze and an issue, each with basis items.
 
 A brief or approach binds named items of a version, as ADR-0019 binds approved items: each requirement and its
-verification plan, the chosen variant, and each interface. It is judged on every later version up to the one
+verification plan, the chosen variant (``variant:chosen``, read from the version's selection), each candidate's
+scores, and each interface. It is judged on every later version up to the one
 assessed, so a change on any of them invalidates it, and a later version that restores the bytes doesn't undo
 that. A freeze or issue binds the sealed bytes of its version and of the evidence it judged. A change the replay
 observes is written to the hybrid record as an invalidation, so restoring the bytes doesn't undo it either. Only a
 new commitment of the same kind, an explicit re-confirmation, makes the kind current again.
 
-A commitment is unconfirmed when it was migrated from a legacy approval or its decision isn't an accepted decision
-in the record. An unconfirmed commitment blocks freeze and issue (ADR-0019, amendment 2026-11-28).
+A commitment is unconfirmed when it was migrated from a legacy approval, or its decision isn't an accepted owner
+decision in the record whose ``commits`` scope names the commitment's kind, its version and the sha256 of its
+basis. An unconfirmed commitment blocks freeze and issue (ADR-0019, amendment 2026-11-28).
 """
 
 from __future__ import annotations
@@ -46,7 +48,7 @@ class CommitmentState:
         if self.migrated:
             how = f"migrated from {self.decision}, unconfirmed"
         elif not self.decision_ok:
-            how = f"{self.decision}, which is not an accepted decision"
+            how = f"{self.decision}, which doesn't scope this commitment"
         else:
             how = self.decision
         n = len(self.changed)

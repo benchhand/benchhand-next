@@ -11,7 +11,8 @@ a status this reader doesn't know, ``not_assessed`` included, reads ``unknown``,
 
 A gate decision's version comes from its title ("Provisional PARTS gate on v9", "... voided"), and its gate from
 the title word or the front matter's ``from``/``to`` edge. A decision's ``accepts`` front matter is the scope
-of an owner's acceptance of an unverified result.
+of an owner's acceptance of an unverified result, and its ``commits`` front matter the scope of an owner's
+commitment: its kind, its version and the sha256 of its basis.
 """
 
 from __future__ import annotations
@@ -258,6 +259,7 @@ class Decision:
     version: str | None
     accepts_unproven: str | None
     accepts: dict | None
+    commits: dict | None
     sha: str
 
 
@@ -295,6 +297,7 @@ def read_decision(path: Path, edge_gates: dict[tuple[str, str], str]) -> Decisio
         version=titled["version"] if titled else (unproven["version"] if unproven else None),
         accepts_unproven=unproven["what"] if unproven else None,
         accepts=front.get("accepts"),
+        commits=front.get("commits"),
         sha=sha256_file(path),
     )
 
@@ -302,7 +305,3 @@ def read_decision(path: Path, edge_gates: dict[tuple[str, str], str]) -> Decisio
 def read_decisions(root: Path, edge_gates: dict[tuple[str, str], str]) -> list[Decision]:
     files = sorted((root / "decisions").glob("DR-*.md"))
     return [read_decision(path, edge_gates) for path in files]
-
-
-def read_requirements(root: Path) -> list[dict]:
-    return load_yaml((root / "requirements.yaml").read_text())["requirements"]
