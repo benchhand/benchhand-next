@@ -5,15 +5,15 @@
 // The shell: top bar (version picker, search, live status, theme), the stage rail, the main panel and the
 // viewer dock. Routes change only the main panel; the dock and the drawer stay mounted.
 
-import { get, onConnection, onEvent, simulate, dropConnection } from "./api.js";
+import { get, onConnection, onEvent, simulate } from "./api.js";
 import { state, set, subscribe } from "./state.js";
-import { stagePage, liveGates, gateState } from "./pages/stage.js";
+import { stagePage, liveGates, gateState, OPEN } from "./pages/stage.js";
 import { historyPage } from "./pages/history.js";
 import { filesPage } from "./pages/files.js";
 import { initDock, syncDock } from "./dock.js";
-import { initDrawer } from "./drawer.js";
+import { initDrawer, closeDetail } from "./drawer.js";
 import { initSearch, openSearch } from "./search.js";
-import { h, errorState, loading, toast, announce } from "./ui.js";
+import { h, fill, errorState, loading, toast, announce, loadNames } from "./ui.js";
 
 const main = document.getElementById("main");
 const ROUTES = {
@@ -36,15 +36,30 @@ function settle(isNew, keep) {
   else if (isNew) { main.focus({ preventScroll: true }); main.scrollTop = 0; }
 }
 
+/** The route's path, with the empty hash resolved to the current stage. */
+const routePath = (flow) => {
+  const [path, query] = (location.hash.slice(2) || "").split("?");
+  return [path || `stage/${flow.stage}`, query];
+};
+
+let railOpen = false;
 async function rail() {
   const flow = await get("flow");
   const current = flow.stages.findIndex((s) => s.id === flow.stage);
-  const [path] = (location.hash.slice(2) || "").split("?");
+  const [path] = routePath(flow);
   const [name, id] = path.split("/");
   const here = name === "stage" ? id || flow.stage : null;
   const gateOf = (s) => flow.gates.find((g) => g.stage === s.id);
-  document.getElementById("rail").replaceChildren(
-    h("ol.stages", {}, flow.stages.map((s) => {
+  const shown = flow.stages.find((s) => s.id === here);
+  const nav = document.getElementById("rail");
+  nav.classList.toggle("open", railOpen);
+  // Under 768 the stage list folds behind this button; History and Files stay beside it.
+  const toggle = h("button.btn.stages-toggle", { type: "button", "aria-expanded": String(railOpen), "aria-controls": "stage-list",
+    onClick: () => { railOpen = !railOpen; rail(); } },
+  shown ? `Stage ${String(shown.index + 1).padStart(2, "0")} · ${shown.title}` : "Stages");
+  nav.replaceChildren(
+    toggle,
+    h("ol.stages", { id: "stage-list" }, flow.stages.map((s) => {
       const g = gateOf(s);
       const where = s.index < current ? "done" : s.index === current ? "now" : "later";
       return h("li", {}, h(`a.stage.${where}`, { href: `#/stage/${s.id}`, "aria-current": s.id === here ? "page" : null },
@@ -55,8 +70,18 @@ async function rail() {
     h("ul.places", {},
       h("li", {}, h("a.place", { href: "#/history", "aria-current": name === "history" ? "page" : null }, "History")),
       h("li", {}, h("a.place", { href: "#/files", "aria-current": name === "files" ? "page" : null }, "Files"))));
-  // On the narrow strip, keep the current entry in view.
-  document.querySelector("#rail [aria-current]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  needs(flow);
+}
+
+/** The top-bar indicator: the open gates, linking to the first one's stage. */
+function needs(flow) {
+  const open = flow.gates.filter((g) => OPEN.includes(gateState(g)));
+  const el = document.getElementById("needs");
+  el.hidden = !open.length;
+  if (!open.length) return;
+  const first = flow.stages.find((s) => s.id === open[0].stage);
+  el.href = `#/stage/${first.id}`;
+  el.textContent = open.length === 1 ? `${first.title} gate needs you` : `${open.length} gates need you`;
 }
 
 const viewTitle = (flow, name, id) => (ROUTES[name] && name !== "stage"
@@ -66,14 +91,15 @@ const viewTitle = (flow, name, id) => (ROUTES[name] && name !== "stage"
 /** Show the main panel for the hash. A re-render of the same route keeps focus on the control that caused it. */
 async function route() {
   const flow = await get("flow");
-  const [path, query] = (location.hash.slice(2) || `stage/${flow.stage}`).split("?");
+  const [path, query] = routePath(flow);
   const [name, id] = path.split("/");
   const q = new URLSearchParams(query || "");
   const render = ROUTES[name] || ROUTES.stage;
   if (name !== "history" && state.compare) set({ compare: null });
+  const isNew = path !== lastRoute;
+  if (isNew) { railOpen = false; closeDetail({ restore: false }); }
   rail();
   document.title = `${viewTitle(flow, name, id)} · benchhand`;
-  const isNew = path !== lastRoute;
   lastRoute = path;
   const active = document.activeElement;
   const keep = !isNew && active && active !== main && main.contains(active) ? focusKey(active) : null;
@@ -82,7 +108,7 @@ async function route() {
     await render(id, q);
     settle(isNew, keep);
   } catch (err) {
-    main.replaceChildren(errorState("This view didn't load", `${err.message}.`, h("button.btn", { type: "button", onClick: route }, "Try again")));
+    fill(main, errorState("This view didn't load", `${err.message}.`, h("button.btn", { type: "button", onClick: route }, "Try again")));
   }
 }
 window.addEventListener("hashchange", route);
@@ -105,21 +131,43 @@ async function topbar() {
   });
 }
 document.getElementById("search-open").addEventListener("click", openSearch);
+if (/Mac|iPhone|iPad/.test(navigator.userAgent)) document.getElementById("search-kbd").textContent = "⌘K";
+
+// Live: a disclosure button for the replay menu. Connection changes are spoken by the page's live region.
 const live = document.getElementById("live");
 const liveText = document.getElementById("live-text");
+const liveToggle = document.getElementById("live-toggle");
+const liveMenu = document.getElementById("live-menu");
+const showLiveMenu = (open) => { liveMenu.hidden = !open; liveToggle.setAttribute("aria-expanded", String(open)); };
+liveToggle.addEventListener("click", () => showLiveMenu(liveMenu.hidden));
+document.addEventListener("click", (e) => { if (!live.contains(e.target)) showLiveMenu(false); });
+live.addEventListener("keydown", (e) => { if (e.key === "Escape" && !liveMenu.hidden) { e.stopPropagation(); showLiveMenu(false); liveToggle.focus(); } });
+const LIVE_WORDS = { open: "Live", busy: "Building", closed: "Reconnecting" };
 onConnection((s) => {
+  const was = live.dataset.state;
   live.dataset.state = s;
-  liveText.textContent = { open: "Live", busy: "Building", closed: "Reconnecting" }[s];
+  liveText.textContent = LIVE_WORDS[s];
+  if (was !== s && s !== "busy") announce(s === "open" ? "Live updates connected." : "Live updates lost. Reconnecting.");
 });
-document.getElementById("simulate").addEventListener("click", () => { set({ version: "v33" }); simulate("build"); live.open = false; });
-document.getElementById("drop").addEventListener("click", () => { dropConnection(); live.open = false; });
+document.getElementById("simulate").addEventListener("click", () => { set({ version: "v33" }); simulate("build"); showLiveMenu(false); });
 const theme = document.getElementById("theme");
 theme.addEventListener("click", () => {
   const dark = document.documentElement.dataset.theme !== "dark";
   document.documentElement.dataset.theme = dark ? "dark" : "light";
-  theme.setAttribute("aria-pressed", String(dark));
+  theme.setAttribute("aria-checked", String(dark));
+  theme.querySelector(".switch-state").textContent = dark ? "On" : "Off";
   set({ theme: dark ? "dark" : "light" });
 });
+
+// The sticky offsets: the dock sits under the top bar (768 and up) or under the stage row (under 768).
+const measure = () => {
+  const root = document.documentElement.style;
+  root.setProperty("--top-h", `${document.querySelector(".topbar").offsetHeight}px`);
+  root.setProperty("--rail-h", `${document.getElementById("rail").offsetHeight}px`);
+};
+const sizes = new ResizeObserver(measure);
+sizes.observe(document.querySelector(".topbar"));
+sizes.observe(document.getElementById("rail"));
 onEvent((e) => {
   if (e.type === "gate.opened") {
     liveGates[e.data.gate] = { state: e.data.state };
@@ -143,6 +191,6 @@ const ANNOUNCE = {
 initDrawer();
 initSearch();
 initDock();
-topbar().then(() => Promise.all([route(), syncDock()])).catch((err) => {
-  main.replaceChildren(errorState("The record didn't load", `${err.message}.`, h("button.btn", { type: "button", onClick: () => location.reload() }, "Reload")));
+loadNames().then(topbar).then(() => Promise.all([route(), syncDock()])).catch((err) => {
+  fill(main, errorState("The record didn't load", `${err.message}.`, h("button.btn", { type: "button", onClick: () => location.reload() }, "Reload")));
 });

@@ -27,21 +27,23 @@ SPDX-License-Identifier: MPL-2.0
       <span class="project" id="project">…</span>
       <label class="visually-hidden" for="version">Version</label>
       <select id="version" class="version-pick"></select>
+      <a class="needs" id="needs" href="#/" hidden></a>
       <span class="spacer"></span>
-      <button class="btn search-open" type="button" id="search-open" aria-keyshortcuts="/ Control+K">Search <kbd>/</kbd></button>
-      <details class="live" id="live" data-state="open">
-        <summary role="status" aria-live="polite"><span class="pip" aria-hidden="true"></span><span id="live-text">Live</span></summary>
-        <div class="live-menu">
+      <button class="btn search-open" type="button" id="search-open" aria-keyshortcuts="Control+K Meta+K">Search <kbd id="search-kbd">Ctrl K</kbd></button>
+      <div class="live" id="live" data-state="open">
+        <button class="btn live-toggle" type="button" id="live-toggle" aria-expanded="false" aria-controls="live-menu"><span class="pip" aria-hidden="true"></span><span id="live-text">Live</span></button>
+        <div class="live-menu" id="live-menu" hidden>
           <button class="btn" type="button" id="simulate">Replay the v33 to v36 build</button>
-          <button class="btn" type="button" id="drop">Drop the stream</button>
         </div>
-      </details>
-      <button class="btn" type="button" id="theme" aria-pressed="false">Dark</button>
+      </div>
+      <button class="btn theme" type="button" id="theme" role="switch" aria-checked="false">Dark <span class="switch-state" aria-hidden="true">Off</span></button>
     </header>
     <nav class="rail" id="rail" aria-label="Stages"></nav>
-    <main id="main" tabindex="-1"></main>
-    <section class="dock" id="dock" aria-label="3D viewer"></section>
-    <aside class="drawer" id="drawer" aria-labelledby="drawer-h" hidden></aside>
+    <div class="work">
+      <section class="dock" id="dock" aria-label="3D viewer"></section>
+      <main id="main" tabindex="-1"></main>
+    </div>
+    <aside class="drawer" id="drawer" role="dialog" aria-labelledby="drawer-h" hidden></aside>
   </div>
   <div class="toast-region" id="toasts" role="status" aria-live="polite"></div>
   <div class="visually-hidden" id="announcer" role="status" aria-live="polite"></div>

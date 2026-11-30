@@ -24,6 +24,12 @@ function append(el, children) {
     el.append(child instanceof Node ? child : document.createTextNode(String(child)));
   }
 }
+/** Replace `el`'s children, skipping null, undefined and false (replaceChildren would print them as text). */
+export function fill(el, ...children) {
+  el.replaceChildren();
+  append(el, children);
+  return el;
+}
 
 const STATE_WORDS = {
   approved: "Approved", provisional: "Provisional", full_passed: "Checks passed", void: "Void", open: "Open",
@@ -63,14 +69,15 @@ export const empty = (title, text, action) =>
 export const errorState = (title, text, action) =>
   h("div.state.error", { role: "alert" }, h("span.label", {}, title), h("p", {}, text), action || null);
 
-/** A table. `rows` are arrays of cells; `onRow(index)` makes rows selectable by click and Enter. */
-export function table(headers, rows, { onRow, selected, caption } = {}) {
+/** A table. `rows` are arrays of cells; `onRow(index)` makes rows selectable by click and Enter.
+ * `fit: "prose"` lets the first column wrap; `fit: "stack"` also stacks each row under 30rem. */
+export function table(headers, rows, { onRow, selected, caption, fit } = {}) {
   const body = rows.map((cells, i) => h(onRow ? "tr.selectable" : "tr", {
     tabindex: onRow ? "0" : null, "aria-selected": onRow ? String(selected?.(i) ?? false) : null,
     onClick: onRow ? () => onRow(i) : null,
     onKeydown: onRow ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onRow(i); } } : null,
-  }, cells.map((c) => h("td", {}, c))));
-  return h("div.table-wrap", {}, h("table", {}, caption ? h("caption.visually-hidden", {}, caption) : null,
+  }, cells.map((c, n) => h("td", { "data-label": fit === "stack" ? headers[n] : null }, c))));
+  return h(`div.table-wrap${fit ? `.fit-${fit}` : ""}`, {}, h("table", {}, caption ? h("caption.visually-hidden", {}, caption) : null,
     h("thead", {}, h("tr", {}, headers.map((x) => h("th", { scope: "col" }, x)))), h("tbody", {}, body)));
 }
 
@@ -110,11 +117,22 @@ export function tabs(list, initial, onChange) {
   return root;
 }
 
-/** One field change: path, then the old and new values. Two long strings get a word-level diff; long text folds. */
+/** One field change: path, then the old and new values. Two long strings get a word-level diff; long text
+ * folds to an excerpt that starts just before the first change, so the changed words always show. */
 export function diffRow(path, from, to) {
   const parts = typeof from === "string" && typeof to === "string" && Math.max(from.length, to.length) > 40 ? wordDiff(from, to) : null;
-  if (parts) return [diffPath(path), fold(wordSide(parts, "del")), fold(wordSide(parts, "ins"))];
+  if (parts) {
+    const first = parts.findIndex((p) => p.op !== "same");
+    const side = (op) => fold(wordSide(parts, op), first > 0 ? wordSide(excerpt(parts, first), op) : null);
+    return [diffPath(path), side("del"), side("ins")];
+  }
   return [diffPath(path), diffValue(from, "diff-from"), diffValue(to, "diff-to")];
+}
+/** The runs from the first change on, led by the last few shared words before it. */
+function excerpt(parts, first) {
+  const lead = parts.slice(0, first).map((p) => p.text).join("");
+  if (lead.length <= 60) return parts;
+  return [{ op: "same", text: `…${lead.slice(lead.length - 60).replace(/^\S*\s/, " ")}` }, ...parts.slice(first)];
 }
 /** A field path that may break after each `.` or `]`, so a narrow column wraps it at its parts. */
 const diffPath = (path) => h("span.diff-path", {}, String(path).split(/(?<=[.\]])/).flatMap((seg, i) => (i ? [h("wbr"), seg] : [seg])));
@@ -151,18 +169,24 @@ function lcsTable(x, y) {
   return t;
 }
 
-/** Long text shows its first lines behind "Show full text". Short text passes through. */
-export function fold(node) {
+/** Long text shows its first lines behind "Show full text"; `short`, when given, is what the folded view shows.
+ * Short text passes through. */
+export function fold(node, short = null) {
   if (node.textContent.length <= 240) return node;
-  const body = h("div.fold.folded", {}, node);
+  const body = h("div.fold.folded", {}, short ?? node);
   const toggle = h("button.btn.fold-toggle", { type: "button", "aria-expanded": "false", onClick: () => {
     const open = !body.classList.toggle("folded");
+    if (short) body.replaceChildren(open ? node : short);
     toggle.setAttribute("aria-expanded", String(open));
     toggle.textContent = open ? "Show less" : "Show full text";
   } }, "Show full text");
   return h("div", {}, body, toggle);
 }
-export const fmt = (v) => (typeof v === "number" ? String(Math.round(v * 1000) / 1000) : typeof v === "object" && v !== null ? plain(v) : String(v));
+export const fmt = (v) => {
+  if (typeof v === "number") return String(Math.round(v * 1000) / 1000);
+  if (typeof v === "object" && v !== null) return plain(v);
+  return String(v);
+};
 
 /** Before/after slider over two images, both letterboxed into one frame, driven by a range input. */
 export function beforeAfter(before, after, labels) {
@@ -195,8 +219,28 @@ export function announce(text) {
 export const REF_PATTERN = /\b(GHA-\d{4}|IF-\d{3}|J-\d{3}|DR-\d{3}|REQ-\d{3}|ASM-\d{3}|Q-\d{3}|PRF-\d{3})\b|(@[a-z][a-z0-9-]*-[sm])\b/g;
 export const openRef = (id) => window.dispatchEvent(new CustomEvent("bh:open", { detail: { id } }));
 
-/** A reference ID as a link-styled button that opens the drawer. The only thing styled as a link. */
-export const ref = (id, text) => h("button.ref", { type: "button", onClick: () => openRef(id) }, text ?? id);
+/** A reference ID as a link-styled button that opens the drawer. The only thing styled as a link.
+ * A known part or decision carries its name on hover and in its accessible name. */
+export const ref = (id, text) => {
+  const name = NAMES.get(id);
+  return h("button.ref", { type: "button", onClick: () => openRef(id), title: name ? `${id} ${name}` : null,
+    "aria-label": name && text === undefined ? `${id} ${name}` : null }, text ?? id);
+};
+/** A reference ID followed by its short name, for rows of chips with no title column. */
+export const refNamed = (id) => (NAMES.has(id) ? ref(id, `${id} ${shortName(NAMES.get(id))}`) : ref(id));
+const shortName = (title) => {
+  const head = title.split(/[,:(]/)[0].trim();
+  return head.length > 26 ? `${head.slice(0, 25).trimEnd()}…` : head;
+};
+
+/** Part and decision titles by ID, for `ref`. Loaded once before the first route. */
+export const NAMES = new Map();
+export async function loadNames() {
+  const base = "api/";
+  const [parts, dec] = await Promise.all([fetch(`${base}parts/index.json`).then((r) => r.json()), fetch(`${base}decisions.json`).then((r) => r.json())]);
+  for (const p of parts.parts) NAMES.set(p.PN, p.title);
+  for (const d of dec.decisions) NAMES.set(d.id, d.title);
+}
 
 /** Text with every reference ID turned into a ref. */
 export function linkify(text) {
@@ -233,7 +277,7 @@ export function knownValue(v) {
   if (!isKnown(v)) return linkify(plain(v));
   const status = { known: "approved", unknown: "open", assumed: "provisional", estimated: "provisional" }[v.status] ?? "unknown";
   const sources = v.sources || [];
-  const prov = sources.length || v.basis ? h("details.prov", {}, h("summary", { "aria-label": "Sources" }, `${sources.length} source${sources.length === 1 ? "" : "s"}`),
+  const prov = sources.length || v.basis ? h("details.prov", {}, h("summary", {}, `${sources.length} source${sources.length === 1 ? "" : "s"}`),
     h("div.prov-body", {}, v.basis ? h("p", {}, h("span.label", {}, "Basis "), plain(v.basis)) : null,
       h("ul", {}, sources.map((s) => h("li", {}, s.decision ? ref(s.decision) : null, " ", linkify(s.reference ?? ""),
         s.date ? h("span.muted", {}, ` · ${s.date}`) : null))))) : null;

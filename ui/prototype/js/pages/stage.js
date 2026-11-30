@@ -7,47 +7,49 @@
 
 import { get, diff, dispatch } from "../api.js";
 import { state } from "../state.js";
-import { h, badge, button, table, tabs, empty, toast, diffRow, ref, linkify, knownValue, lightbox, plainValue } from "../ui.js";
+import { h, fill, badge, button, table, tabs, empty, toast, diffRow, ref, refNamed, linkify, knownValue, lightbox, plainValue } from "../ui.js";
 import { KIND_WORDS, fileList, subjectText } from "../drawer.js";
 
 /** Gate state as the page shows it: the recorded state, overridden by decisions in this session. */
 export const liveGates = {};
 export const gateState = (g) => liveGates[g.id]?.state ?? g.state;
-const OPEN = ["provisional", "full_passed", "void"];
+export const OPEN = ["provisional", "full_passed", "void"];
 
 export async function stagePage(main, id) {
   const [flow, guide] = await Promise.all([get("flow"), get("mock/stages")]);
   const s = flow.stages.find((x) => x.id === (id || flow.stage));
   if (!s) {
     const near = flow.stages.find((x) => x.id.includes(id));
-    main.replaceChildren(empty("No such stage", `The flow has no stage called ${id}.`, near ? h("a.btn.primary", { href: `#/stage/${near.id}` }, `Open ${near.title}`) : null));
+    fill(main, empty("No such stage", `The flow has no stage called ${id}.`, near ? h("a.btn.primary", { href: `#/stage/${near.id}` }, `Open ${near.title}`) : null));
     return;
   }
   const gate = flow.gates.find((x) => x.stage === s.id);
   const g = guide.stages[s.id];
   const current = flow.stages.findIndex((x) => x.id === flow.stage);
   const where = s.index < current ? "done" : s.index === current ? "now" : "later";
-  main.replaceChildren(
+  fill(main,
     h("div.stage-head", {}, h("span.label", {}, `Stage ${s.index + 1} of 13${where === "now" ? " · now" : where === "later" ? " · not reached" : ""}`), h("h1", {}, s.title)),
-    await nextForYou(flow, s, gate, g),
+    await nextForYou(s, gate, g, where),
     h("section.stage-body", { "aria-label": s.title }, await STAGES[s.id]?.(s, g) ?? null),
     await outputs(s.id),
     await recordTabs());
 }
 
-// Next for you: the decision block when this stage's gate is open, else one line on what the stage asks.
+// Next for you: this stage's own state. The decision block when its gate is open; otherwise what the stage
+// asks (the current stage), how its gate was decided, or that the flow has not reached it.
 
-async function nextForYou(flow, s, gate, g) {
-  const waiting = flow.gates.filter((x) => OPEN.includes(gateState(x)) && x.stage !== s.id);
-  const elsewhere = waiting.length ? h("p.next-elsewhere", {}, "Waiting for you: ", waiting.map((x) => h("a", { href: `#/stage/${x.stage}` }, `${title(flow, x.stage)} gate`))) : null;
-  if (gate && OPEN.includes(gateState(gate))) return h("section.next", { "aria-labelledby": "next-h" }, h("h2.label", { id: "next-h" }, "Next for you"), await decisionBlock(flow, gate), elsewhere);
+async function nextForYou(s, gate, g, where) {
+  const section = (cls, ...body) => h(`section.${cls}`, { "aria-labelledby": "next-h" },
+    h("h2.label", { id: "next-h" }, where === "now" ? "Next for you" : "This stage"), ...body);
   const st = gate ? gateState(gate) : null;
-  const line = gate && st === "approved"
-    ? h("p", {}, badge("approved"), ` ${gateWord(gate)} on ${lastStep(gate)?.version ?? "the record"}, `, ref(lastStep(gate).decision), ".")
-    : h("p", {}, g.decide[0], ".");
-  return h("section.next.quiet", { "aria-labelledby": "next-h" }, h("h2.label", { id: "next-h" }, "Next for you"), line, elsewhere);
+  if (gate && OPEN.includes(st)) return section("next", await decisionBlock(gate));
+  const last = gate ? lastStep(gate) : null;
+  if (st === "approved" && last) return section("next.quiet", h("p", {}, badge("approved"), ` ${gateWord(gate)} on ${last.version ?? "the record"}, `, ref(last.decision), "."));
+  if (where === "later") return section("next.quiet", h("p", {}, badge("open", "Not reached"), ` When the flow gets here: ${lower(g.decide[0])}.`));
+  if (where === "done") return section("next.quiet", h("p", {}, badge("approved", "Done"), " Nothing here needs you."));
+  return section("next.quiet", h("p", {}, g.decide[0], "."));
 }
-const title = (flow, id) => flow.stages.find((s) => s.id === id)?.title ?? id;
+const lower = (t) => t.replace(/^./, (c) => c.toLowerCase());
 const lastStep = (g) => g.history.at(-1);
 const gateWord = (g) => `${g.id.replace("_", " ")} gate`.replace(/^./, (c) => c.toUpperCase());
 
@@ -87,7 +89,7 @@ function evaluate(gate, version) {
   });
 }
 
-async function decisionBlock(flow, gate) {
+async function decisionBlock(gate) {
   const versions = await get("versions");
   const v = versions.versions.find((x) => x.label === state.version);
   const rules = evaluate(gate, v);
@@ -99,7 +101,7 @@ async function decisionBlock(flow, gate) {
     h("h3.label", {}, blocking.length ? "Blocking" : "What it needs"),
     h("ul.requires", {}, rules.map((r) => h("li", {}, badge(r.result), " ", ruleWords(r.rule),
       r.result === "fail" ? [": ", failing.map((c) => ref(`check:${c.family}`, `${c.family}, ${c.findings.length} findings`))] : null,
-      h("details.cel", {}, h("summary", {}, "CEL"), h("code", {}, r.rule))))),
+      h("details.cel", {}, h("summary", {}, "CEL", h("span.visually-hidden", {}, ` for: ${ruleWords(r.rule)}`)), h("code", {}, r.rule))))),
     decideBar(gate, v, blocking));
 }
 
@@ -111,8 +113,8 @@ async function sinceLast(gate) {
   const d = await diff(ref0, "v36");
   return h("details.since", {}, h("summary", {}, `Changed since ${last.state.replace("_", " ")} on ${last.version} (`, ref(last.decision), `): ${d.parts.length} parts`),
     h("ul.changes", {}, d.parts.map((p) => h("li", {}, p.params.length
-      ? h("details", {}, h("summary", {}, ref(p.PN), " ", badge(p.change), ` ${p.params.length} fields`), table(["Field", "Before", "After"], p.params.map((x) => diffRow(x.name, x.from, x.to))))
-      : h("div.btn-row", {}, ref(p.PN), badge(p.change))))),
+      ? h("details", {}, h("summary", {}, refNamed(p.PN), " ", badge(p.change), ` ${p.params.length} fields`), table(["Field", "Before", "After"], p.params.map((x) => diffRow(x.name, x.from, x.to))))
+      : h("div.btn-row", {}, refNamed(p.PN), badge(p.change))))),
     h("a", { href: `#/history?from=${ref0}&to=v36` }, `Compare ${ref0} and v36 in History`));
 }
 
@@ -161,7 +163,7 @@ const STAGES = {
   specify: async () => {
     const [req, ifs] = await Promise.all([get("requirements"), get("interfaces")]);
     return [
-      sub(`Interfaces (${ifs.interfaces.length})`, table(["Interface", "Between", "Type"], ifs.interfaces.map((i) => [ref(i.id), h("span.btn-row", {}, ref(i.from), ref(i.to)), i.type]))),
+      sub(`Interfaces (${ifs.interfaces.length})`, table(["Interface", "Between", "Type"], ifs.interfaces.map((i) => [ref(i.id), h("span.btn-row", {}, refNamed(i.from), refNamed(i.to)), i.type]))),
       sub(`Assumptions (${req.assumptions.length})`, table(["Assumption", "Text", "State"], req.assumptions.map((a) => [ref(a.id), linkify(a.text), badge(a.status === "open" ? "provisional" : "approved", a.status)]))),
     ];
   },
@@ -169,7 +171,7 @@ const STAGES = {
   layout: async () => {
     const asm = await get("assembly");
     return [sub("Subassemblies", table(["Subassembly", "Parts"], asm.subassemblies.map((s) => [s.title, h("span.btn-row", {}, s.parts.map((p) => ref(p)))]))),
-      sub(`Joints (${asm.joints.length})`, table(["Joint", "Type", "Between", "Range"], asm.joints.map((j) => [ref(j.id), j.type, h("span.btn-row", {}, ref(j.parent), ref(j.child)), `${j.min} to ${j.max}`])))];
+      sub(`Joints (${asm.joints.length})`, table(["Joint", "Type", "Between", "Range"], asm.joints.map((j) => [ref(j.id), j.type, h("span.btn-row", {}, refNamed(j.parent), refNamed(j.child)), `${j.min} to ${j.max}`])))];
   },
   parts: async () => {
     const bom = await get("bom");
@@ -182,7 +184,7 @@ const STAGES = {
     return [sub(`Drawings on ${state.version}`, all.length ? h("div.stack", {}, files.length ? drawingThumbs(files) : null,
         h("a", { href: "#/files?kind=drawing" }, `All ${all.length} drawings in Files`)) : empty(`No drawings on ${state.version}`, "Drawings start at v21. Pick a later version in the top bar.")),
       sub("Fits", table(["Interface", "Fit", "Limits (mm)"], ifs.interfaces.filter((i) => i.limits).flatMap((i) => Object.entries(i.limits).map(([n, l]) =>
-        [ref(i.id), n.replaceAll("_", " "), h("span.mono", {}, l.limits_mm?.hole ? `hole ${l.limits_mm.hole.join(" to ")} · shaft ${l.limits_mm.shaft?.join(" to ") ?? "—"}` : "—")]))))];
+        [ref(i.id), n.replaceAll("_", " "), limitsText(l.limits_mm)]))))];
   },
   bom: async (_s, g) => {
     const bom = await get("bom");
@@ -199,6 +201,10 @@ const STAGES = {
 };
 
 const kv = (rows) => h("dl.props", {}, rows.map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]));
+/** Fit limits as one line each for the hole and the shaft. */
+export const limitsText = (lim) => (lim?.hole || lim?.shaft
+  ? h("span.mono.limits", {}, lim.hole ? h("span", {}, `hole ${lim.hole.join(" to ")}`) : null, lim.shaft ? h("span", {}, `shaft ${lim.shaft.join(" to ")}`) : null)
+  : "—");
 const SEVERITY = { critical: "fail", major: "fail", minor: "provisional", fixed: "approved", accepted: "approved", deferred: "open", pass: "pass" };
 const mockPanel = (g) => (g.panel ? sub(g.panel.title, table(["Item", "Detail", "Result"], g.panel.rows.map(([a, b, c]) => [linkify(a), linkify(b), badge(SEVERITY[c] ?? c, c)]))) : null);
 
@@ -230,9 +236,9 @@ async function conceptStage() {
       return h(`figure.variant${name.startsWith(chosen) ? ".chosen" : ""}`, {},
         h("button.thumb", { type: "button", onClick: () => lightbox(src.replace(/^\//, ""), `Concept ${label}`) }, h("img", { src: src.replace(/^\//, ""), alt: `Concept ${label}` })),
         h("figcaption", {}, h("strong", {}, col ?? label), h("span.muted", {}, `weighted score ${total}`),
-          name.startsWith(chosen) ? h("span.btn-row", {}, badge("approved", "Chosen"), gateDecision ? ref(gateDecision.id) : null) : null));
+          name.startsWith(chosen) ? h("span.btn-row", {}, badge("approved", "Chosen"), gateDecision ? refNamed(gateDecision.id) : null) : null));
     }))),
-    sub("Scoring", table(["Criterion", "Weight", ...columns.map((k) => k.split(" ")[0])], c.scoring.map((r, i) => [linkify(crit[i]), r.weight, ...columns.map((k) => r[k])]))),
+    sub("Scoring", table(["Criterion", "Weight", ...columns.map((k) => k.split(" ")[0])], c.scoring.map((r, i) => [linkify(crit[i]), r.weight, ...columns.map((k) => r[k])]), { fit: "stack" })),
     sub("Handed to layout", kv(Object.entries(c.handoff.variant.params).map(([k, v]) => [k.replaceAll("_", " "), plainValue(v)]))),
   ];
 }

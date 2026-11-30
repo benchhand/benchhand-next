@@ -8,15 +8,27 @@
 
 import { get } from "./api.js";
 import { state, select } from "./state.js";
-import { h, badge, props, table, tabs, empty, errorState, loading, diffRow, fold, ref, linkify, knownValue, plainValue, lightbox } from "./ui.js";
+import { h, fill, badge, props, table, tabs, empty, errorState, loading, diffRow, fold, ref, refNamed, linkify, knownValue, plainValue, lightbox } from "./ui.js";
 
 const root = () => document.getElementById("drawer");
 let stack = [];
 let returnFocus = null;
 
+// From 1024 up the drawer is a non-modal dialog in its own grid column: it pushes the main panel and never
+// covers a control. Below 1024 it covers the page, so it is modal there: the rest is inert and Tab stays inside.
+const modalWidth = window.matchMedia("(max-width: 63.99rem)");
+const behind = () => [...document.querySelectorAll(".topbar, .rail, .work")];
+function applyModal() {
+  const open = !root().hidden;
+  const modal = open && modalWidth.matches;
+  if (modal) root().setAttribute("aria-modal", "true"); else root().removeAttribute("aria-modal");
+  for (const el of behind()) el.inert = modal;
+}
+
 export function initDrawer() {
   window.addEventListener("bh:open", (e) => openDetail(e.detail.id));
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !root().hidden && !document.querySelector("dialog[open]")) closeDetail(); });
+  modalWidth.addEventListener("change", applyModal);
 }
 
 export function openDetail(id, { replace = false } = {}) {
@@ -26,27 +38,31 @@ export function openDetail(id, { replace = false } = {}) {
   render(id);
 }
 
-export function closeDetail() {
+/** Close the drawer. `restore: false` leaves focus alone, for a route change that moves it to the page. */
+export function closeDetail({ restore = true } = {}) {
+  if (root().hidden) return;
   root().hidden = true;
   document.body.classList.remove("drawer-open");
+  applyModal();
   stack = [];
-  returnFocus?.focus?.({ preventScroll: true });
+  if (restore) returnFocus?.focus?.({ preventScroll: true });
 }
 
 async function render(id) {
   const el = root();
   el.hidden = false;
   document.body.classList.add("drawer-open");
+  applyModal();
   const body = h("div.drawer-body", {}, loading(`Loading ${id}`));
   const back = stack.length > 1 ? h("button.btn", { type: "button", onClick: () => { stack.pop(); render(stack.at(-1)); } }, `◀ ${stack.at(-2)}`) : null;
-  el.replaceChildren(h("header.drawer-head", {}, back, h("span.spacer"),
-    h("button.btn", { type: "button", id: "drawer-close", onClick: closeDetail }, "Close")), body);
+  fill(el, h("header.drawer-head", {}, back, h("span.spacer"),
+    h("button.btn", { type: "button", id: "drawer-close", onClick: () => closeDetail() }, "Close")), body);
   el.querySelector("#drawer-close").focus({ preventScroll: true });
   try {
     const node = await view(id);
-    if (stack.at(-1) === id) body.replaceChildren(node);
+    if (stack.at(-1) === id) fill(body, node);
   } catch (err) {
-    body.replaceChildren(errorState(`${id} didn't load`, `${err.message}.`, h("button.btn", { type: "button", onClick: () => render(id) }, "Try again")));
+    fill(body, errorState(`${id} didn't load`, `${err.message}.`, h("button.btn", { type: "button", onClick: () => render(id) }, "Try again")));
   }
 }
 
@@ -124,7 +140,7 @@ async function decisionList(ids) {
   return host;
 }
 // tabs() renders synchronously; a promise child becomes a placeholder that fills in.
-const settle = (p) => { const slot = h("div", {}, loading()); Promise.resolve(p).then((n) => slot.replaceChildren(n)); return slot; };
+const settle = (p) => { const slot = h("div", {}, loading()); Promise.resolve(p).then((n) => fill(slot, n)); return slot; };
 
 /** Per-object history: each version where the object changed, with its field changes. */
 export function history(rows) {
@@ -151,10 +167,12 @@ const range = (pair) => (Array.isArray(pair) ? `${pair[0]} to ${pair[1]}` : "—
 function fitRows(i) {
   return Object.entries(i.limits || {}).map(([name, l]) => {
     const lim = l.limits_mm || {};
-    const limits = [lim.hole ? `hole ${range(lim.hole)}` : null, lim.shaft ? `shaft ${range(lim.shaft)}` : null].filter(Boolean).join(" · ") || plainValue(l.fit ?? "");
+    const limits = lim.hole || lim.shaft
+      ? h("span.mono.limits", {}, lim.hole ? h("span", {}, `hole ${range(lim.hole)}`) : null, lim.shaft ? h("span", {}, `shaft ${range(lim.shaft)}`) : null)
+      : h("span", {}, plainValue(l.fit ?? ""));
     const source = [lim.decision ? ref(lim.decision) : null, /ASSUMED|assumed/.test(l.fit ?? "") ? badge("provisional", "ASSUMED") : null];
     return [h("span", {}, name.replaceAll("_", " "), (l.pair || []).length ? h("span.muted", {}, " · ", linkify(l.pair.join(" on "))) : null),
-      h("span.mono", {}, limits), h("span.btn-row", {}, source, l.note ? h("details.prov", {}, h("summary", {}, "Note"), h("div.prov-body", {}, linkify(l.note))) : null)];
+      limits, h("span.btn-row", {}, source, l.note ? h("details.prov", {}, h("summary", {}, "Note"), h("div.prov-body", {}, linkify(l.note))) : null)];
   });
 }
 
@@ -177,11 +195,11 @@ async function interfaceView(id) {
     head("Interface", `${id} · ${i.type}`, assumptions.length ? badge("provisional", `${assumptions.length} assumed`) : null),
     tabs([
       { id: "i-summary", label: "Summary", render: () => h("div.stack", {},
-        section("Parts", h("div.btn-row", {}, parts.map((p) => ref(p)))),
+        section("Parts", h("div.btn-row", {}, parts.map((p) => refNamed(p)))),
         joints.length ? section("Joint", h("ul.facts", {}, joints.map((j) => h("li", {}, ref(j.id), j.type ? ` ${j.type}, ${j.min} to ${j.max} deg` : "")))) : null,
         fits.length ? section("Fits", table(["Feature", "Limits (mm)", "Source"], fits)) : null,
         assumptions.length ? section("Assumptions", h("ul.facts", {}, assumptions.map((a) => h("li", {}, badge("provisional", "ASSUMED"), " ", linkify(a.reason || a.text))))) : null,
-        decisions.length || userCalls.length ? section("Decided by", h("div.btn-row", {}, [...new Set(decisions)].map((d) => ref(d)), userCalls.map((u) => h("span.chip", {}, u)))) : null,
+        decisions.length || userCalls.length ? section("Decided by", h("div.btn-row", {}, [...new Set(decisions)].map((d) => refNamed(d)), userCalls.map((u) => h("span.chip", {}, u)))) : null,
         i.functional ? section("Function", props(Object.entries(i.functional).filter(([k]) => k !== "functions").map(([k, v]) => [k.replaceAll("_", " "), knownValue(v)]))) : null,
         h("details.original", {}, h("summary", {}, "Original text"), h("p", {}, linkify(text)))) },
       { id: "i-hist", label: `History (${hist.history.length})`, render: () => history(hist.history) },
@@ -205,7 +223,7 @@ async function decisionView(id) {
     head("Decision", `${d.id} · ${d.title}`, badge(d.status), d.gate ? badge(d.gate.state, `${d.gate.gate} gate${d.gate.version ? ` · ${d.gate.version}` : ""}`) : null),
     props([["Date", d.date], ["Decided by", (d.makers || []).join(", ")]]),
     h("p", {}, linkify(d.summary)),
-    d.refs.filter((r) => r !== d.id).length ? section("Names", h("div.btn-row", {}, d.refs.filter((r) => r !== d.id).map((r) => ref(r)))) : null);
+    d.refs.filter((r) => r !== d.id).length ? section("Cites", h("div.btn-row", {}, d.refs.filter((r) => r !== d.id).map((r) => refNamed(r)))) : null);
 }
 
 async function requirementView(id) {
@@ -260,9 +278,14 @@ async function gateView(key) {
 export const KIND_WORDS = { model: "Models", drawing: "Drawings", bom: "BOM", guide: "Assembly guide", print: "Print layout", report: "Reports", script: "Parametric script", render: "Renders" };
 export const bytes = (n) => (n > 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.round(n / 1e3)} kB`);
 
+export const fileHref = (f) => f.url ?? f.image ?? `api/files/${f.version}.json`;
+/** A download link per file. Mock entries have no bytes; their link fetches the version's file list. */
+export const downloadLink = (f) => h("a", { href: fileHref(f), download: f.name, "aria-label": `Download ${f.name}` }, "Download");
+
+/** A file table. The version's state is in the page header; a row carries a badge only for a check result. */
 export function fileList(files) {
   if (!files.length) return empty("No files", "Nothing on this version names this object.");
-  return table(["File", "Format", "Size", "State"], files.map((f) => [ref(`file:${f.id}`, f.name), f.format, bytes(f.size), badge(f.sealed ? "sealed" : "draft")]));
+  return table(["File", "Format", "Size", ""], files.map((f) => [ref(`file:${f.id}`, f.name), f.format, bytes(f.size), downloadLink(f)]));
 }
 
 async function fileView(fid) {
@@ -270,7 +293,7 @@ async function fileView(fid) {
   const f = (await get(`files/${v}`)).files.find((x) => x.id === fid);
   if (!f) return empty("No such file", `${v} has no file ${fid.slice(v.length + 1)}.`);
   return h("div.stack", {},
-    head(KIND_WORDS[f.kind] ?? f.kind, f.name, badge(f.sealed ? "sealed" : "draft"), h("a.btn.primary", { href: f.url ?? f.image ?? `api/files/${v}.json`, download: f.name }, `Download ${f.format}`)),
+    head(KIND_WORDS[f.kind] ?? f.kind, f.name, f.sealed ? badge("sealed") : null, h("a.btn.primary", { href: fileHref(f), download: f.name }, `Download ${f.format}`)),
     props([["Part", f.part ? ref(f.part) : "Assembly"], ["Version", f.version], ["Size", bytes(f.size)], ["Made in", h("a", { href: `#/stage/${f.stage}` }, f.stage.replace("_", " "))]]),
     section("Preview", settle(preview(f))));
 }
