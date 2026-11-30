@@ -13,6 +13,7 @@ The Python and the generated TypeScript (Ajv) validators agree: ``format`` is an
 
 from __future__ import annotations
 
+import copy
 import json
 import math
 from collections.abc import Iterable, Iterator
@@ -54,6 +55,16 @@ def validate(schema_id: str, instance: Any) -> None:
     found = violations(schema_id, instance)
     if found:
         raise found[0]
+
+
+def schema_at(schema_id: str) -> Any:
+    """A copy of the schema at ``schema_id``, a packaged contract's ``$id`` with an optional JSON pointer
+    fragment, such as a violation's ``schema_path`` without its keyword. Raise :class:`UnknownSchemaError` if
+    no packaged contract has it."""
+    try:
+        return copy.deepcopy(_registry().resolver().lookup(schema_id).contents)
+    except Unresolvable as error:
+        raise UnknownSchemaError(schema_id) from error
 
 
 def violations(schema_id: str, instance: Any) -> list[ContractViolation]:

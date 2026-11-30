@@ -12,7 +12,7 @@ from importlib.resources import files
 from typing import Any
 
 import pytest
-from benchhand_contracts import ContractViolation, UnknownSchemaError, validate, violations
+from benchhand_contracts import ContractViolation, UnknownSchemaError, schema_at, validate, violations
 
 CONTRACTS = "https://benchhand.github.io/benchhand/contracts/"
 MANIFEST_ID = f"{CONTRACTS}provider/manifest.schema.json"
@@ -91,3 +91,28 @@ def test_a_oneof_violation_is_listed_once() -> None:
     found = violations(f"{CONTRACTS}record/decision.schema.json", front)
     listed = [(violation.pointer, violation.schema_path, violation.message) for violation in found]
     assert len(listed) == len(set(listed)) >= 1
+
+
+def test_schema_at_returns_the_subschema_a_violation_names() -> None:
+    manifest = _manifest_example()
+    manifest["name"] = 7
+    location, _, keyword = violations(MANIFEST_ID, manifest)[0].schema_path.rpartition("/")
+
+    assert keyword in schema_at(location)
+    assert schema_at(HOOK_KIND_ID) == _resolve(
+        json.loads(_schema_text("provider/protocol.schema.json")), "/$defs/HookKind"
+    )
+
+
+def test_schema_at_returns_a_copy_that_validation_does_not_see() -> None:
+    schema_at(HOOK_KIND_ID).clear()
+
+    with pytest.raises(ContractViolation):
+        validate(HOOK_KIND_ID, "not-a-hook-kind")
+
+
+def test_schema_at_an_unknown_id_is_an_error() -> None:
+    with pytest.raises(UnknownSchemaError):
+        schema_at(f"{CONTRACTS}nothing.schema.json")
+    with pytest.raises(UnknownSchemaError):
+        schema_at(f"{HOOK_KIND_ID}/no/such/part")

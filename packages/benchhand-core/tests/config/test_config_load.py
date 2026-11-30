@@ -181,11 +181,32 @@ def test_two_bad_array_items_are_both_removed_and_the_good_one_kept(tmp_path: Pa
 
 
 def test_a_multi_line_string_is_not_read_as_keys(tmp_path: Path) -> None:
-    project = 'hook_timeout_s = """\nunknown = 1\n"""\n'
+    project = 'manifests = ["""\nhook_timeout_s = 1\n"""]\nhook_timeout_s = 0\n'
 
     finding = _only(_load(_paths(tmp_path, project=project)).findings)
 
-    assert (finding.code, finding.line) == (SETTINGS_INVALID_VALUE, 1)
+    assert (finding.code, finding.line, finding.column) == (SETTINGS_INVALID_VALUE, 4, 1)
+
+
+def test_a_comment_that_holds_quotes_opens_no_string(tmp_path: Path) -> None:
+    project = 'hook_timeout_s = 600 # """\nhook_deadline_s = 1\n'
+
+    finding = _only(_load(_paths(tmp_path, project=project)).findings)
+
+    assert (finding.code, finding.line, finding.column) == (SETTINGS_UNKNOWN_KEY, 2, 1)
+
+
+def test_an_inline_table_on_its_own_line_of_an_array_gives_its_own_line(tmp_path: Path) -> None:
+    project = (
+        "manifests = [\n"
+        '  { path = "a/benchhand-provider.toml", sha256 = "' + "0" * 64 + '" },\n'
+        '  { path = "b/benchhand-provider.toml", sha256 = "short" },\n'
+        "]\n"
+    )
+
+    finding = _only(_load(_paths(tmp_path, project=project)).findings)
+
+    assert (finding.line, finding.column, finding.pointer) == (3, 41, "/manifests/1/sha256")
 
 
 def test_a_seeded_secret_in_a_bad_key_never_appears_in_a_finding(tmp_path: Path) -> None:
@@ -226,14 +247,94 @@ def test_a_file_that_cannot_be_read_gives_a_finding(tmp_path: Path) -> None:
     assert finding.host_path == "~/.config/benchhand/benchhand.toml"
 
 
-def test_a_user_file_outside_home_is_named_by_its_full_path(tmp_path: Path) -> None:
+def test_a_user_file_outside_home_never_shows_its_full_path(tmp_path: Path) -> None:
     user_file = tmp_path / "elsewhere" / "benchhand.toml"
     user_file.parent.mkdir()
     user_file.write_text("hook_timeout_s = true\n", encoding="utf-8")
 
-    finding = _only(
-        _load(ConfigPaths(user_file=user_file, project_file=None, home=tmp_path / "home")).findings
+    for home in (tmp_path / "home", None):
+        finding = _only(_load(ConfigPaths(user_file=user_file, project_file=None, home=home)).findings)
+
+        assert finding.host_path == "<user-config>/benchhand.toml"
+        assert finding.message == "<user-config>/benchhand.toml line 1: hook_timeout_s must be an integer"
+        assert str(tmp_path) not in finding.model_dump_json()
+
+
+def test_a_key_that_looks_like_a_number_is_a_key(tmp_path: Path) -> None:
+    loaded = load_config(_paths(tmp_path, project='"\u00b2" = 1\n"7" = 2\n'))
+
+    assert [(finding.code, finding.pointer, finding.line) for finding in loaded.findings] == [
+        (SETTINGS_UNKNOWN_KEY, "/\u00b2", 1),
+        (SETTINGS_UNKNOWN_KEY, "/7", 2),
+    ]
+    assert loaded.config == BenchhandConfig()
+
+
+def test_an_integer_too_long_to_read_is_a_parse_error(tmp_path: Path) -> None:
+    loaded = _load(_paths(tmp_path, project="hook_timeout_s = " + "1" * 5000 + "\n"))
+
+    finding = _only(loaded.findings)
+    assert (finding.code, finding.path, finding.message) == (
+        SETTINGS_PARSE_ERROR,
+        "benchhand.toml",
+        "benchhand.toml: isn't valid TOML",
+    )
+    assert loaded.config.hook_timeout_s == 300
+
+
+def test_input_nested_too_deep_is_a_parse_error(tmp_path: Path) -> None:
+    user = "manifests = " + "[" * 5000 + "]" * 5000 + "\n"
+
+    finding = _only(_load(_paths(tmp_path, user=user)).findings)
+
+    assert finding.code == SETTINGS_PARSE_ERROR
+    assert finding.message == "~/.config/benchhand/benchhand.toml: isn't valid TOML"
+
+
+def test_a_quoted_key_that_mimics_a_position_does_not_set_the_line(tmp_path: Path) -> None:
+    project = '\n["(at line 0, column 0)"]\n["(at line 0, column 0)"]\n'
+
+    finding = _only(load_config(_paths(tmp_path, project=project)).findings)
+
+    assert (finding.code, finding.line, finding.column) == (SETTINGS_PARSE_ERROR, 3, 25)
+    assert "(at line" not in finding.message
+
+
+def test_a_parse_error_at_the_end_of_the_document_is_on_the_last_line(tmp_path: Path) -> None:
+    project = "hook_timeout_s = 600\n\nlong_hook_timeout_s ="
+
+    finding = _only(_load(_paths(tmp_path, project=project)).findings)
+
+    assert (finding.code, finding.line) == (SETTINGS_PARSE_ERROR, 3)
+
+
+def test_one_bad_key_of_a_map_drops_only_that_key(tmp_path: Path) -> None:
+    user = '[timeouts]\n"solver/solve" = 100\n"collision/sweep" = 50\n'
+    project = '[timeouts]\n"solver/solve" = 200\n"typo" = 1\n'
+
+    loaded = _load(_paths(tmp_path, user=user, project=project))
+
+    assert loaded.config.timeouts is not None
+    assert dict(loaded.config.timeouts) == {"solver/solve": 200, "collision/sweep": 50}
+    finding = _only(loaded.findings)
+    assert (finding.code, finding.line, finding.column, finding.pointer) == (
+        SETTINGS_UNKNOWN_KEY,
+        3,
+        1,
+        "/timeouts/typo",
+    )
+    assert finding.message.startswith(
+        "benchhand.toml line 3: timeouts.typo is not a valid key here: a key must match "
     )
 
-    assert finding.host_path == user_file.as_posix()
-    assert finding.message.endswith("hook_timeout_s must be an integer")
+
+def test_items_removed_in_separate_passes_keep_their_original_indices(tmp_path: Path) -> None:
+    project = 'manifests = [nan, nan, "ok.toml"]\n'
+
+    loaded = _load(_paths(tmp_path, project=project))
+
+    assert [(finding.pointer, finding.line, finding.column) for finding in loaded.findings] == [
+        ("/manifests/0", 1, 14),
+        ("/manifests/1", 1, 19),
+    ]
+    assert loaded.config.manifests == ["ok.toml"]

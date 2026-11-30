@@ -8,30 +8,28 @@ of each finding (spec 009, FR-061 and FR-063; research R6).
 Each file is validated by itself as a partial config before the merge, so a valid project value can't hide a
 broken user value (critique C9). A value that fails the contract is dropped from its file, so the layer below
 gives the setting. A finding names the file, the line, the key and what the contract expects, and never copies
-the value or the source text (security S3)."""
+the value, the source text or a full host path (security S3, FR-065)."""
 
 from __future__ import annotations
 
 import json
 import re
 import tomllib
-from dataclasses import dataclass
-from functools import cache
-from importlib.resources import files
-from importlib.resources.abc import Traversable
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, overload
 
-from benchhand_contracts import ContractViolation, Finding, violations
+from benchhand_contracts import ContractViolation, Finding, UnknownSchemaError, schema_at, violations
 from benchhand_contracts.base import ContractModel
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 
+from benchhand_core.config.lines import KeyPath, Position, key_positions, locate
 from benchhand_core.record.finding import Severity
 
 BENCHHAND_CONFIG_SCHEMA_ID = "https://benchhand.github.io/benchhand/contracts/config/benchhand.schema.json"
 
 SETTINGS_PARSE_ERROR = "settings.parse_error"
-"""A file that isn't valid TOML."""
+"""A file that isn't valid TOML, or that the parser can't hold, such as one nested too deep."""
 SETTINGS_UNREADABLE = "settings.unreadable"
 """A file that exists but can't be read, or isn't UTF-8 text."""
 SETTINGS_UNKNOWN_KEY = "settings.unknown_key"
@@ -39,7 +37,13 @@ SETTINGS_UNKNOWN_KEY = "settings.unknown_key"
 SETTINGS_INVALID_VALUE = "settings.invalid_value"
 """A value that breaks its key's contract, such as a string where an integer belongs."""
 
-_POSITION = re.compile(r"\(at line (\d+), column (\d+)\)")
+USER_CONFIG_LABEL = "<user-config>"
+"""How a finding names the user configuration directory when the file isn't below the home folder, since a
+finding never shows a full host path (FR-065)."""
+
+_FINAL_POSITION = re.compile(r"\(at line (\d+), column (\d+)\)\Z")
+_END_OF_DOCUMENT = "(at end of document)"
+_INDEX = re.compile(r"0|[1-9][0-9]*")
 _BARE_KEY = re.compile(r"[A-Za-z0-9_-]+")
 _TYPE_NAMES = {
     "integer": "an integer",
@@ -49,6 +53,16 @@ _TYPE_NAMES = {
     "object": "a table",
     "array": "an array",
     "null": "nothing",
+}
+_BOUNDS = {
+    "minimum": "at least",
+    "exclusiveMinimum": "more than",
+    "maximum": "at most",
+    "exclusiveMaximum": "less than",
+    "minLength": "at least this many characters long:",
+    "maxLength": "at most this many characters long:",
+    "minItems": "at least this many items long:",
+    "maxItems": "at most this many items long:",
 }
 
 
@@ -88,7 +102,7 @@ class _Problem:
     """One refused value or key, without the value: the key path and what the contract expects there."""
 
     code: str
-    parts: tuple[str, ...]
+    parts: KeyPath
     expected: str
 
 
@@ -139,9 +153,11 @@ def _sources(paths: ConfigPaths) -> list[_Source]:
 
 
 def _host_path(file: Path, home: Path | None) -> str:
+    """``~/…`` below the home folder, else the file's name in the user configuration directory: never the full
+    path (FR-065)."""
     if home is not None and file.is_relative_to(home):
         return "~/" + file.relative_to(home).as_posix()
-    return file.as_posix()
+    return f"{USER_CONFIG_LABEL}/{file.name}"
 
 
 def _load_source(source: _Source, schema_id: str) -> tuple[dict[str, Any], list[Finding]]:
@@ -160,85 +176,139 @@ def _load_source(source: _Source, schema_id: str) -> tuple[dict[str, Any], list[
         return {}, [_finding(source, SETTINGS_UNREADABLE, "isn't UTF-8 text", _Place(line=line))]
     try:
         data = tomllib.loads(text)
-    except tomllib.TOMLDecodeError as error:
-        line, column = _error_position(error)
-        # tomllib's message can quote the source, so only its position is kept.
+    except (
+        ValueError,
+        RecursionError,
+    ) as error:  # TOMLDecodeError is a ValueError, as is an overlong integer.
+        # The parser's message can quote the source, so only its position is kept.
+        line, column = _error_position(error, text)
         return {}, [_finding(source, SETTINGS_PARSE_ERROR, "isn't valid TOML", _Place(line, column))]
-    problems = _prune_to_valid(data, schema_id)
-    lines = key_lines(text)
-    found = [_problem_finding(source, problem, lines) for problem in problems]
-    return data, sorted(found, key=lambda finding: finding.line or 0)
+    problems = _Pruner(data, schema_id).run()
+    positions = key_positions(text)
+    found = [_problem_finding(source, problem, positions) for problem in problems]
+    return data, sorted(found, key=lambda finding: (finding.line or 0, finding.column or 0))
 
 
-def _error_position(error: tomllib.TOMLDecodeError) -> tuple[int | None, int | None]:
-    # Python 3.12's error has no lineno; its message ends in "(at line N, column M)".
-    match = _POSITION.search(str(error))
-    if match is None:
+def _error_position(error: ValueError | RecursionError, text: str) -> tuple[int | None, int | None]:
+    """A parse error's 1-based line and column, from the error's own fields (Python 3.14 has ``lineno`` and
+    ``colno``) or from the suffix that ends the message. Text earlier in the message, such as a quoted key, is
+    never read. An error at the end of the document is on the last line."""
+    if not isinstance(error, tomllib.TOMLDecodeError):
         return None, None
-    return int(match.group(1)), int(match.group(2))
+    line, column = getattr(error, "lineno", None), getattr(error, "colno", None)
+    if isinstance(line, int) and isinstance(column, int) and line >= 1 and column >= 1:
+        return line, column
+    message = str(error)
+    match = _FINAL_POSITION.search(message)
+    if match is not None and int(match.group(1)) >= 1 and int(match.group(2)) >= 1:
+        return int(match.group(1)), int(match.group(2))
+    if message.endswith(_END_OF_DOCUMENT):
+        return max(1, len(text.splitlines())), None
+    return None, None
 
 
-def _prune_to_valid(data: dict[str, Any], schema_id: str) -> list[_Problem]:
-    """Remove from ``data`` each value the contract refuses, until what is left passes, and say what each
-    removed value broke. Each pass removes at least one value, so the loop ends. A value refused only because a
-    pass removed a part of it, such as a table missing a required key, is removed without a second problem."""
-    problems: list[_Problem] = []
-    while found := violations(schema_id, data):
-        found_now = [problem for violation in found for problem in _problems(violation, data)]
-        for problem in found_now:
-            if not any(_is_within(earlier.parts, problem.parts) for earlier in problems):
-                problems.append(problem)
-        # The deepest values and the last array items go first, so a removal moves no index still to remove.
-        paths = sorted({problem.parts for problem in found_now}, key=_removal_order, reverse=True)
-        removed = [_remove(data, parts) for parts in paths]
-        if not any(removed):
-            data.clear()
-            break
-    return problems
+@dataclass
+class _Pruner:
+    """Removes from ``data`` each value the contract refuses, until what is left passes, and says what each
+    removed value broke. A problem's path keeps the array indices of the file as written, though earlier
+    removals shift the items of an array in ``data``."""
 
+    data: dict[str, Any]
+    schema_id: str
+    problems: list[_Problem] = field(default_factory=list)
+    _kept: dict[KeyPath, list[int]] = field(default_factory=dict)
+    """For each array an item was removed from, by its original path: the original index of each item left."""
 
-def _removal_order(parts: tuple[str, ...]) -> tuple[tuple[int, int, str], ...]:
-    return tuple((0, int(part), "") if part.isdigit() else (1, 0, part) for part in parts)
+    def run(self) -> list[_Problem]:
+        """Each pass removes at least one value, so the loop ends. A value refused only because a pass removed
+        a part of it, such as a table missing a required key, is removed without a second problem."""
+        while found := violations(self.schema_id, self.data):
+            current = [problem for violation in found for problem in _problems(violation, self.data)]
+            for problem in current:
+                original = self._original(problem.parts)
+                if not any(_is_within(earlier.parts, original) for earlier in self.problems):
+                    self.problems.append(_Problem(problem.code, original, problem.expected))
+            # The deepest values and the last array items go first, so a removal moves no index still to remove.
+            paths = sorted({problem.parts for problem in current}, key=_removal_order, reverse=True)
+            removed = [self._remove(parts) for parts in paths]
+            if not any(removed):
+                self.data.clear()
+                break
+        return self.problems
 
+    def _original(self, parts: KeyPath) -> KeyPath:
+        original: KeyPath = ()
+        for part in parts:
+            kept = self._kept.get(original) if isinstance(part, int) else None
+            if isinstance(part, int) and kept is not None and part < len(kept):
+                original = (*original, kept[part])
+            else:
+                original = (*original, part)
+        return original
 
-def _is_within(parts: tuple[str, ...], ancestor: tuple[str, ...]) -> bool:
-    return parts[: len(ancestor)] == ancestor
+    def _remove(self, parts: KeyPath) -> bool:
+        """Remove the value at ``parts``, and say whether there was one. ``()`` clears the whole document."""
+        if not parts:
+            removed = bool(self.data)
+            self.data.clear()
+            return removed
+        parent = _value_at(self.data, parts[:-1])
+        last = parts[-1]
+        if isinstance(parent, dict) and isinstance(last, str) and last in parent:
+            del parent[last]
+            return True
+        if isinstance(parent, list) and isinstance(last, int) and last < len(parent):
+            kept = self._kept.setdefault(self._original(parts[:-1]), list(range(len(parent))))
+            del kept[last]
+            del parent[last]
+            return True
+        return False
 
 
 def _problems(violation: ContractViolation, data: dict[str, Any]) -> list[_Problem]:
-    parts = _pointer_parts(violation.pointer)
+    parts = _key_path(violation.pointer, data)
     location, _, keyword = violation.schema_path.rpartition("/")
-    node = _schema_node(location) if location else None
-    table = _value_at(data, parts)
-    if keyword == "additionalProperties" and node is not None and isinstance(table, dict):
-        known = set(node.get("properties", {}))
-        unknown = [key for key in table if key not in known]
+    owner = _value_at(data, parts)
+    if location.endswith("/propertyNames") and isinstance(owner, dict):
+        bad = [key for key in owner if violations(location, key)]
+        expected = "is not a valid key here: a key " + _expected(keyword, _schema_node(location))
+        return [_Problem(SETTINGS_UNKNOWN_KEY, (*parts, key), expected) for key in bad]
+    if keyword == "additionalProperties" and isinstance(owner, dict):
+        unknown = [key for key in owner if _is_additional(location, key, owner[key])]
         if unknown:
             return [_Problem(SETTINGS_UNKNOWN_KEY, (*parts, key), "is not a setting") for key in unknown]
-    return [_Problem(SETTINGS_INVALID_VALUE, parts, _expected(keyword, node, location))]
+    return [_Problem(SETTINGS_INVALID_VALUE, parts, _expected(keyword, _schema_node(location)))]
 
 
-def _expected(keyword: str, node: dict[str, Any] | None, location: str) -> str:
-    """What the rule at ``location`` asks for, in words built from the schema alone."""
+def _is_additional(location: str, key: str, value: Any) -> bool:
+    """Whether the table schema at ``location`` refuses ``key`` as a key it doesn't name, by ``properties`` or
+    ``patternProperties``."""
+    return any(
+        found.pointer == "" and found.schema_path.endswith("/additionalProperties")
+        for found in violations(location, {key: value})
+    )
+
+
+def _schema_node(location: str) -> dict[str, Any] | None:
+    if not location:
+        return None
+    try:
+        node = schema_at(location)
+    except UnknownSchemaError:
+        return None
+    return node if isinstance(node, dict) else None
+
+
+def _expected(keyword: str, node: dict[str, Any] | None) -> str:
+    """What the rule ``keyword`` of the schema ``node`` asks for, in words built from the schema alone."""
     rule = node.get(keyword) if node is not None else None
     if keyword == "type":
         kinds = rule if isinstance(rule, list) else [rule]
         return "must be " + " or ".join(_TYPE_NAMES.get(str(kind), str(kind)) for kind in kinds)
-    bounds = {
-        "minimum": "at least",
-        "exclusiveMinimum": "more than",
-        "maximum": "at most",
-        "exclusiveMaximum": "less than",
-        "minLength": "at least this many characters long:",
-        "maxLength": "at most this many characters long:",
-        "minItems": "at least this many items long:",
-        "maxItems": "at most this many items long:",
-    }
-    if keyword in bounds:
-        return f"must be {bounds[keyword]} {rule}"
+    if keyword in _BOUNDS:
+        return f"must be {_BOUNDS[keyword]} {rule}"
     if keyword == "pattern":
-        subject = "each key must" if location.endswith("/propertyNames") else "must"
-        return f"{subject} match {rule}"
+        return f"must match {rule}"
     if keyword in ("enum", "const"):
         allowed = rule if keyword == "enum" and isinstance(rule, list) else [rule]
         return "must be one of " + ", ".join(json.dumps(choice) for choice in allowed)
@@ -251,14 +321,15 @@ def _expected(keyword: str, node: dict[str, Any] | None, location: str) -> str:
     return f"must meet the contract's {keyword} rule"
 
 
-def _problem_finding(source: _Source, problem: _Problem, lines: dict[tuple[str, ...], int]) -> Finding:
+def _problem_finding(source: _Source, problem: _Problem, positions: dict[KeyPath, Position]) -> Finding:
     key = dotted_key(problem.parts) or "the file"
-    return _finding(
-        source,
-        problem.code,
-        f"{key} {problem.expected}",
-        _Place(line=locate(lines, problem.parts), pointer=_pointer(problem.parts)),
+    found = locate(positions, problem.parts)
+    place = _Place(
+        line=found.line if found else None,
+        column=found.column if found else None,
+        pointer=_pointer(problem.parts),
     )
+    return _finding(source, problem.code, f"{key} {problem.expected}", place)
 
 
 def _finding(source: _Source, code: str, what: str, place: _Place | None = None) -> Finding:
@@ -292,212 +363,58 @@ def _merge(base: dict[str, Any], over: dict[str, Any]) -> dict[str, Any]:
     return merged
 
 
-def _value_at(data: Any, parts: tuple[str, ...]) -> Any:
+def _key_path(pointer: str, data: Any) -> KeyPath:
+    """A JSON pointer into ``data`` as a key path: a part is an array index exactly where ``data`` holds an
+    array, so a table key that looks like a number stays a key."""
+    path: KeyPath = ()
+    node = data
+    for part in _pointer_parts(pointer):
+        if isinstance(node, list) and _INDEX.fullmatch(part):
+            index = int(part)
+            path = (*path, index)
+            node = node[index] if index < len(node) else None
+        else:
+            path = (*path, part)
+            node = node.get(part) if isinstance(node, dict) else None
+    return path
+
+
+def _value_at(data: Any, parts: KeyPath) -> Any:
     for part in parts:
-        if isinstance(data, dict) and part in data:
+        if isinstance(data, dict) and isinstance(part, str) and part in data:
             data = data[part]
-        elif isinstance(data, list) and part.isdigit() and int(part) < len(data):
-            data = data[int(part)]
+        elif isinstance(data, list) and isinstance(part, int) and part < len(data):
+            data = data[part]
         else:
             return None
     return data
 
 
-def _remove(data: dict[str, Any], parts: tuple[str, ...]) -> bool:
-    """Remove the value at ``parts``, and say whether there was one. The whole document is cleared."""
-    if not parts:
-        removed = bool(data)
-        data.clear()
-        return removed
-    parent = _value_at(data, parts[:-1])
-    last = parts[-1]
-    if isinstance(parent, dict) and last in parent:
-        del parent[last]
-        return True
-    if isinstance(parent, list) and last.isdigit() and int(last) < len(parent):
-        del parent[int(last)]
-        return True
-    return False
+def _removal_order(parts: KeyPath) -> tuple[tuple[int, int, str], ...]:
+    return tuple((0, part, "") if isinstance(part, int) else (1, 0, part) for part in parts)
 
 
-def _pointer_parts(pointer: str) -> tuple[str, ...]:
+def _is_within(parts: KeyPath, ancestor: KeyPath) -> bool:
+    return parts[: len(ancestor)] == ancestor
+
+
+def _pointer_parts(pointer: str) -> list[str]:
     if not pointer:
-        return ()
-    return tuple(part.replace("~1", "/").replace("~0", "~") for part in pointer[1:].split("/"))
+        return []
+    return [part.replace("~1", "/").replace("~0", "~") for part in pointer[1:].split("/")]
 
 
-def _pointer(parts: tuple[str, ...]) -> str:
-    return "".join("/" + part.replace("~", "~0").replace("/", "~1") for part in parts)
+def _pointer(parts: KeyPath) -> str:
+    return "".join("/" + str(part).replace("~", "~0").replace("/", "~1") for part in parts)
 
 
-def dotted_key(parts: tuple[str, ...]) -> str:
+def dotted_key(parts: KeyPath) -> str:
     """The TOML spelling of a key path, with an array index as ``[N]``: ``providers.manifests[0].path``."""
     text = ""
     for part in parts:
-        if part.isdigit() and text:
+        if isinstance(part, int):
             text += f"[{part}]"
             continue
         name = part if _BARE_KEY.fullmatch(part) else json.dumps(part)
         text = f"{text}.{name}" if text else name
     return text
-
-
-@cache
-def _packaged_schemas() -> dict[str, Any]:
-    schemas: dict[str, Any] = {}
-    for entry in _schema_files(files("benchhand_contracts") / "schemas"):
-        contents = json.loads(entry.read_text(encoding="utf-8"))
-        schemas[contents["$id"]] = contents
-    return schemas
-
-
-def _schema_files(directory: Traversable) -> list[Traversable]:
-    found: list[Traversable] = []
-    for entry in directory.iterdir():
-        if entry.is_dir():
-            found.extend(_schema_files(entry))
-        elif entry.name.endswith(".schema.json"):
-            found.append(entry)
-    return found
-
-
-def _schema_node(location: str) -> dict[str, Any] | None:
-    """The subschema at ``<$id>#<pointer>`` in the packaged contracts, or ``None``."""
-    schema_id, _, fragment = location.partition("#")
-    node: Any = _packaged_schemas().get(schema_id)
-    for part in _pointer_parts(fragment):
-        if isinstance(node, dict):
-            node = node.get(part)
-        elif isinstance(node, list) and part.isdigit() and int(part) < len(node):
-            node = node[int(part)]
-        else:
-            return None
-    return node if isinstance(node, dict) else None
-
-
-def locate(lines: dict[tuple[str, ...], int], parts: tuple[str, ...]) -> int | None:
-    """The line of the deepest key on ``parts`` that the source names, or ``None`` for the whole file."""
-    for end in range(len(parts), 0, -1):
-        line = lines.get(parts[:end])
-        if line is not None:
-            return line
-    return None
-
-
-def key_lines(text: str) -> dict[tuple[str, ...], int]:
-    """The 1-based line where the source first names each key path, by a table header or a key/value line.
-    An array of tables adds its element index to the path, as a JSON pointer does. The text has already
-    parsed as TOML, so only the lines that can name a key are read; a multi-line string's lines are skipped."""
-    scanner = _KeyScanner()
-    for number, line in enumerate(text.splitlines(), start=1):
-        scanner.read(line, number)
-    return scanner.lines
-
-
-class _KeyScanner:
-    def __init__(self) -> None:
-        self.lines: dict[tuple[str, ...], int] = {}
-        self._table: tuple[str, ...] = ()
-        self._array_index: dict[tuple[str, ...], int] = {}
-        self._open_string: str | None = None
-
-    def read(self, line: str, number: int) -> None:
-        if self._open_string is not None:
-            if self._open_string in line:
-                self._open_string = None
-            return
-        stripped = line.strip()
-        if stripped.startswith("[["):
-            self._array_header(stripped[2:], number)
-        elif stripped.startswith("["):
-            self._table_header(stripped[1:], number)
-        elif stripped and not stripped.startswith("#"):
-            self._key_value(stripped, number)
-
-    def _array_header(self, rest: str, number: int) -> None:
-        parsed = _parse_key(rest)
-        if parsed is None:
-            return
-        array = self._indexed(parsed[0])
-        key = tuple(parsed[0])
-        self._array_index[key] = self._array_index.get(key, -1) + 1
-        # A new element starts the arrays of tables below it afresh.
-        for nested in [
-            other for other in self._array_index if len(other) > len(key) and other[: len(key)] == key
-        ]:
-            del self._array_index[nested]
-        self._table = (*array, str(self._array_index[key]))
-        self._record(array, number)
-        self._record(self._table, number)
-
-    def _table_header(self, rest: str, number: int) -> None:
-        parsed = _parse_key(rest)
-        if parsed is None:
-            return
-        self._table = self._indexed(parsed[0])
-        self._record(self._table, number)
-
-    def _key_value(self, stripped: str, number: int) -> None:
-        parsed = _parse_key(stripped)
-        if parsed is None or not parsed[1].startswith("="):
-            return
-        self._record((*self._table, *parsed[0]), number)
-        value = parsed[1][1:]
-        for quote in ('"""', "'''"):
-            if value.count(quote) % 2 == 1:
-                self._open_string = quote
-
-    def _indexed(self, keys: list[str]) -> tuple[str, ...]:
-        """A header's key path with the current element index after each array of tables on it."""
-        path: list[str] = []
-        for end, key in enumerate(keys, start=1):
-            path.append(key)
-            index = self._array_index.get(tuple(keys[:end]))
-            if index is not None and end < len(keys):
-                path.append(str(index))
-        return tuple(path)
-
-    def _record(self, path: tuple[str, ...], number: int) -> None:
-        for end in range(1, len(path) + 1):
-            self.lines.setdefault(path[:end], number)
-
-
-def _parse_key(text: str) -> tuple[list[str], str] | None:
-    """A dotted key at the start of ``text`` and the text after it, or ``None`` if ``text`` starts with no key."""
-    keys: list[str] = []
-    rest = text
-    while True:
-        parsed = _parse_simple_key(rest.lstrip())
-        if parsed is None:
-            return None
-        keys.append(parsed[0])
-        rest = parsed[1].lstrip()
-        if not rest.startswith("."):
-            return keys, rest
-        rest = rest[1:]
-
-
-def _parse_simple_key(text: str) -> tuple[str, str] | None:
-    if text.startswith("'"):
-        end = text.find("'", 1)
-        return None if end < 0 else (text[1:end], text[end + 1 :])
-    if text.startswith('"'):
-        return _parse_basic_string(text)
-    match = _BARE_KEY.match(text)
-    return None if match is None else (match.group(), text[match.end() :])
-
-
-def _parse_basic_string(text: str) -> tuple[str, str] | None:
-    index = 1
-    while index < len(text):
-        if text[index] == "\\":
-            index += 2
-            continue
-        if text[index] == '"':
-            # TOML's basic string escapes are JSON's, apart from \UXXXXXXXX and \e, which a key hardly uses.
-            try:
-                return json.loads(text[: index + 1]), text[index + 1 :]
-            except json.JSONDecodeError:
-                return text[1:index], text[index + 1 :]
-        index += 1
-    return None
