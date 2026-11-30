@@ -716,10 +716,13 @@ entries:
       (`joint_tree`) for the motion tools, both Phase 4.
     basis: inferred
   - path: skills/cad-record/scripts/assembly_operations.py
-    home: packages/benchhand-core/src/benchhand_core/record/rules/assembly.py
+    home: packages/benchhand-core/src/benchhand_core/record/rules/assembly_steps.py
     phase: 2
-    status: planned
-    note: "assembly steps and joint evidence"
+    status: partial
+    note: >-
+      Ported: the normalizer, the sequence, the order checks and the access
+      plan (spec 006 B3). Left out here: check_joints, whose port is
+      record/evidence/joints.py (Phase 2).
     basis: inferred
   - path: skills/cad-record/scripts/build_guide.py
     home: packages/benchhand-core/src/benchhand_core/record/docs/

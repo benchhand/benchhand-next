@@ -17,7 +17,8 @@ from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordMissingError
 from benchhand_core.record.finding import Finding, error
-from benchhand_core.record.rules import bom, decisions, drawing, interfaces, verification
+from benchhand_core.record.model import as_json
+from benchhand_core.record.rules import assembly_steps, bom, decisions, drawing, interfaces, verification
 from benchhand_core.record.rules.assembly import Inventory, inventory, joints
 from benchhand_core.record.store import RecordRead, read_record
 
@@ -41,7 +42,8 @@ def _placement(read: RecordRead) -> tuple[Inventory | None, list[Finding]]:
     if read.assembly is None:
         return None, []
     placed, findings = inventory(read.assembly, read.parts)
-    return placed, findings + joints(read.assembly, placed)
+    steps = assembly_steps.validator_findings(as_json(read.assembly), placed)
+    return placed, findings + joints(read.assembly, placed) + steps
 
 
 def validate(root: Path) -> list[Finding]:

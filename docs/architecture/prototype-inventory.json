@@ -18641,12 +18641,12 @@
    "area": "cad-record",
    "map_entry": "skills/cad-record/scripts/assembly_operations.py",
    "home": [
-    "packages/benchhand-core/src/benchhand_core/record/rules/assembly.py"
+    "packages/benchhand-core/src/benchhand_core/record/rules/assembly_steps.py"
    ],
    "phase": 2,
-   "status": "planned",
+   "status": "partial",
    "reason": "",
-   "note": "assembly steps and joint evidence",
+   "note": "Ported: the normalizer, the sequence, the order checks and the access plan (spec 006 B3). Left out here: check_joints, whose port is record/evidence/joints.py (Phase 2).",
    "inferred": true,
    "summary": "Assembly operations: the one normalizer of a record's installation, closure, fastening, adjustment,",
    "entry_points": [],
