@@ -14,6 +14,8 @@ from benchhand_core.record.finding import Finding, Severity
 
 DISPATCH_UNKNOWN_TOOL = "chain.dispatch.unknown_tool"
 DISPATCH_ADMIN_REFUSED = "chain.dispatch.admin_refused"
+DISPATCH_SUBJECT = "chain.dispatch"
+"""The subject of a finding about a call with no known tool, which never names the tool the caller sent."""
 VALIDATION_ARGUMENT_INVALID = "chain.validation.argument_invalid"
 VALIDATION_ARGUMENT_NOT_JSON = "chain.validation.argument_not_json"
 VALIDATION_ARGUMENTS_TOO_LARGE = "chain.validation.arguments_too_large"

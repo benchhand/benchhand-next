@@ -6,6 +6,7 @@
 
 from benchhand_core.middleware.chain import BoundTool, Chain, ChainSlots, ToolBody
 from benchhand_core.middleware.containment import InputOutsideRoots, NamedRoot
+from benchhand_core.middleware.parse import ArgumentsRefused, parse_arguments
 from benchhand_core.middleware.policy import (
     PolicyStep,
     StageAllowed,
@@ -14,6 +15,7 @@ from benchhand_core.middleware.policy import (
     StageDecision,
     StageRefused,
 )
+from benchhand_core.middleware.registry import RegistryRefused, ToolRegistry, ToolSchemas
 from benchhand_core.middleware.step import (
     CallContext,
     CallState,
@@ -28,6 +30,7 @@ from benchhand_core.middleware.step import (
 )
 
 __all__ = [
+    "ArgumentsRefused",
     "BoundTool",
     "CallContext",
     "CallState",
@@ -39,6 +42,7 @@ __all__ = [
     "NamedRoot",
     "PolicyStep",
     "RefusedArgument",
+    "RegistryRefused",
     "ReportedInput",
     "StageAllowed",
     "StageCheck",
@@ -48,6 +52,9 @@ __all__ = [
     "Step",
     "Surface",
     "ToolBody",
+    "ToolRegistry",
     "ToolReport",
+    "ToolSchemas",
     "ValidationStep",
+    "parse_arguments",
 ]

@@ -15,7 +15,8 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
 
 - **Decision**: package `benchhand-core`, module `benchhand_core.middleware`. The chain imports neither the MCP
   SDK nor Typer. The MCP server (spec 24) and the CLI (spec 009) call it through one entry point,
-  `Chain.call(tool_name, arguments, context)`, which returns an envelope.
+  `Chain.call(tool_name, raw_arguments, context)`, which takes the request's argument bytes and returns an
+  envelope.
 - **Rationale**: the design plan puts the middleware in core (`docs/design-plan.md:65`, `:81`). FR-055 needs
   the chain to run without the server in Phase 2. The CLI, `debug call` and the server must share one path
   (FR-022), and only core sits under all three.

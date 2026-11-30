@@ -2,9 +2,11 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The chain every tool call passes (spec 011, FR-020, FR-021, FR-026, FR-027, FR-030; research R6).
+"""The chain every tool call passes (spec 011, FR-020, FR-021, FR-026, FR-027, FR-030, FR-064; research R6).
 
-The six steps sit in a fixed order: validation, policy, audit, provenance, cache, telemetry. Inbound they act in
+Dispatch acts first: it parses the raw arguments, looks up the tool and checks the surface, and a refusal there
+skips every inbound step and the body (``dispatch``). The six steps sit in a fixed order: validation, policy,
+audit, provenance, cache, telemetry. Inbound they act in
 that order, and the first envelope a step returns, a refusal or a cache answer, ends the inbound pass and skips
 the body. Outbound every step acts in reverse on whatever envelope the call has, with the cut between
 provenance and audit (FR-063). Then audit and telemetry commit, in that order, on the final envelope.
@@ -23,6 +25,8 @@ from typing import NamedTuple
 
 from benchhand_core.middleware import bounding, failures
 from benchhand_core.middleware.descriptors import ToolDescriptor
+from benchhand_core.middleware.digest import text_sha256
+from benchhand_core.middleware.dispatch import DispatchRefused, dispatch
 from benchhand_core.middleware.failures import ChainPass, StepFailure
 from benchhand_core.middleware.findings import Placement, place_findings
 from benchhand_core.middleware.policy import PolicyStep, StageCheck, StageCheckUnavailable
@@ -121,20 +125,35 @@ class Chain:
         return chain
 
     def _bind(self, tools: Mapping[str, BoundTool], steps: ChainSteps) -> None:
-        self._tools = dict(tools)
+        self._tools = {
+            name: BoundTool(tool.descriptor.model_copy(deep=True), tool.body) for name, tool in tools.items()
+        }
         self._steps = steps
 
-    def call(self, tool_name: str, arguments: JsonObject, context: CallContext) -> Envelope:
-        """Run the tool ``tool_name`` on ``arguments`` through the six steps, and return its envelope.
+    def call(self, tool_name: str, raw_arguments: bytes, context: CallContext) -> Envelope:
+        """Run the tool ``tool_name`` on the JSON bytes ``raw_arguments`` through dispatch and the six steps, and
+        return its envelope.
 
-        The chain owns what it works on: it copies the caller's arguments, the registry's descriptor, the body's
+        Dispatch refuses an unknown name, an admin tool off the ``cli`` surface, and arguments the parser refuses,
+        in that order; a refusal skips the inbound steps and the body, and takes the outbound and commit passes
+        (FR-064, FR-067, FR-069). The chain owns what it works on: it copies the registry's descriptor, the body's
         envelope and a step's answer as each comes in, and the envelope it returns, so no step or body can change
         an object the caller, the registry or a step keeps."""
-        tool = self._tools[tool_name]  # STUB(bhn-hrzx): dispatch refuses an unknown name with a finding.
-        call = CallState(descriptor=tool.descriptor.model_copy(deep=True), context=context)
+        dispatched = dispatch(self._tools, tool_name, raw_arguments, context.surface)
+        tool = dispatched.tool
+        if tool is None:
+            # The raw name stays here: the call's state holds only its digest (FR-066).
+            call = CallState(descriptor=None, unknown_tool_digest=text_sha256(tool_name), context=context)
+        else:
+            call = CallState(descriptor=tool.descriptor.model_copy(deep=True), context=context)
         run = _Run(call)
-        answer = self._inbound(run, copy.deepcopy(arguments))
-        call.envelope = _run_body(tool, run) if answer is None else answer.model_copy(deep=True)
+        if isinstance(dispatched, DispatchRefused):
+            call.envelope = dispatched.envelope.model_copy(deep=True)
+        else:
+            answer = self._inbound(run, dispatched.arguments)
+            call.envelope = (
+                _run_body(dispatched.tool, run) if answer is None else answer.model_copy(deep=True)
+            )
         self._outbound(run)
         self._commit(run)
         return _envelope(call).model_copy(deep=True)
@@ -184,22 +203,28 @@ class _Snapshot:
 
     arguments: JsonObject | None
     refusal: tuple[RefusedArgument, ...] | None
-    descriptor: ToolDescriptor
+    descriptor: ToolDescriptor | None
+    unknown_tool_digest: str | None
     envelope: Envelope | None
     report: ToolReport
     added: list[Finding]
 
     @classmethod
     def of(cls, call: CallState) -> _Snapshot:
-        arguments, descriptor = copy.deepcopy(call.arguments), call.descriptor.model_copy(deep=True)
+        arguments = copy.deepcopy(call.arguments)
+        descriptor = None if call.descriptor is None else call.descriptor.model_copy(deep=True)
         envelope = None if call.envelope is None else call.envelope.model_copy(deep=True)
         report = copy.deepcopy(call.report)
         added = [finding.model_copy(deep=True) for finding in call.added]
-        return cls(arguments, call.refusal, descriptor, envelope, report, added)
+        return cls(arguments, call.refusal, descriptor, call.unknown_tool_digest, envelope, report, added)
 
     def restore(self, call: CallState) -> None:
         call.arguments, call.refusal, call.envelope = self.arguments, self.refusal, self.envelope
-        call.descriptor, call.report = self.descriptor, self.report
+        call.descriptor, call.unknown_tool_digest, call.report = (
+            self.descriptor,
+            self.unknown_tool_digest,
+            self.report,
+        )
         call.added[:] = self.added
 
 

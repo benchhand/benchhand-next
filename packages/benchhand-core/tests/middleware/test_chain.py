@@ -38,6 +38,8 @@ from benchhand_core.middleware import (
 from benchhand_core.middleware.chain import ChainSteps
 from benchhand_core.record.finding import Finding, Severity
 
+from .conftest import encoded
+
 TOOL = "example.tool"
 SEED = "seed-7f3a"
 RAW: JsonObject = {"value": SEED}
@@ -175,7 +177,7 @@ def cut_log(monkeypatch: pytest.MonkeyPatch) -> Log:
 def test_steps_act_inbound_in_order_outbound_in_reverse_then_commit(cut_log: Log) -> None:
     chain = recording_chain(cut_log, recording_steps(cut_log))
 
-    result = chain.call(TOOL, RAW, context())
+    result = chain.call(TOOL, encoded(RAW), context())
 
     assert cut_log.events == [*INBOUND, "body", *OUTBOUND_BEFORE_CUT, "cut", *OUTBOUND_AFTER_CUT, *COMMIT]
     assert result == envelope()
@@ -183,7 +185,7 @@ def test_steps_act_inbound_in_order_outbound_in_reverse_then_commit(cut_log: Log
 
 @pytest.mark.parametrize("surface", [Surface.debug, Surface.cli])
 def test_only_the_mcp_surface_is_cut(cut_log: Log, surface: Surface) -> None:
-    recording_chain(cut_log, recording_steps(cut_log)).call(TOOL, RAW, context(surface))
+    recording_chain(cut_log, recording_steps(cut_log)).call(TOOL, encoded(RAW), context(surface))
 
     assert cut_log.events == [*INBOUND, "body", *OUTBOUND_BEFORE_CUT, *OUTBOUND_AFTER_CUT, *COMMIT]
 
@@ -192,7 +194,7 @@ def test_a_refusal_ends_the_inbound_pass_and_every_step_acts_outbound(cut_log: L
     refusal = envelope(EnvelopeStatus.error, finding("example.refused", Severity.error))
     chain = recording_chain(cut_log, recording_steps(cut_log, policy=refusal))
 
-    result = chain.call(TOOL, RAW, context())
+    result = chain.call(TOOL, encoded(RAW), context())
 
     assert cut_log.events == [
         "validation.check",
@@ -209,7 +211,7 @@ def test_a_cache_answer_ends_the_inbound_pass_and_every_step_acts_outbound(cut_l
     answer = envelope(EnvelopeStatus.ok, finding("example.cached", Severity.info))
     chain = recording_chain(cut_log, recording_steps(cut_log, cache=answer))
 
-    result = chain.call(TOOL, RAW, context())
+    result = chain.call(TOOL, encoded(RAW), context())
 
     assert cut_log.events == [*INBOUND[:-1], *OUTBOUND_BEFORE_CUT, "cut", *OUTBOUND_AFTER_CUT, *COMMIT]
     assert result == answer
@@ -218,7 +220,7 @@ def test_a_cache_answer_ends_the_inbound_pass_and_every_step_acts_outbound(cut_l
 def test_only_validation_sees_the_raw_arguments() -> None:
     log = Log()
     steps = recorders(log)
-    recording_chain(log, steps.steps()).call(TOOL, RAW, context())
+    recording_chain(log, steps.steps()).call(TOOL, encoded(RAW), context())
 
     assert steps.validation.raw_seen == [RAW]
     later = [event for event in log.events if event != "validation.check"]
@@ -236,7 +238,7 @@ def test_after_a_validation_refusal_later_steps_see_only_codes_and_pointers() ->
     steps = recorders(log)
     steps.validation = RecordingValidation(log, "validation", refusal, refusal=refused)
 
-    recording_chain(log, steps.steps()).call(TOOL, RAW, context())
+    recording_chain(log, steps.steps()).call(TOOL, encoded(RAW), context())
 
     later = [event for event in log.events if event != "validation.check"]
     assert later == [*OUTBOUND_BEFORE_CUT, *OUTBOUND_AFTER_CUT, *COMMIT]
@@ -264,7 +266,7 @@ def test_added_findings_keep_the_present_order_errors_before_the_cut_and_append_
         )
 
     chain = Chain._with_steps({TOOL: BoundTool(descriptor(), body)}, Recorders(validation, steps).steps())
-    result = chain.call(TOOL, RAW, context())
+    result = chain.call(TOOL, encoded(RAW), context())
 
     codes = [item.code for item in result.findings]
     before_cut = ["p.error", "b.warning", "b.info", "t.warning", "p.info"]
@@ -280,7 +282,7 @@ def test_empty_slots_pass_the_call_through_to_the_body_and_add_nothing() -> None
         seen.append(call.arguments)
         return result_of_body
 
-    result = Chain({TOOL: BoundTool(descriptor(), body)}, slots).call(TOOL, RAW, context())
+    result = Chain({TOOL: BoundTool(descriptor(), body)}, slots).call(TOOL, encoded(RAW), context())
 
     assert (slots.cache, slots.telemetry) == (None, None)
     assert result == result_of_body
@@ -300,7 +302,7 @@ def test_every_step_and_the_body_see_the_context_the_edge_built(tmp_path: Path) 
         provider_root=tmp_path / "provider",
     )
 
-    recording_chain(log, recording_steps(log)).call(TOOL, RAW, built)
+    recording_chain(log, recording_steps(log)).call(TOOL, encoded(RAW), built)
 
     assert set(log.contexts) == {*INBOUND, "body", *OUTBOUND_BEFORE_CUT, *OUTBOUND_AFTER_CUT, *COMMIT}
     for event, seen in log.contexts.items():

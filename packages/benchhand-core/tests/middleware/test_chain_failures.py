@@ -41,6 +41,8 @@ from benchhand_core.middleware.chain import ChainSteps
 from benchhand_core.middleware.chain_log import CHAIN_LOG
 from benchhand_core.record.finding import Finding, Severity
 
+from .conftest import encoded
+
 TOOL = "example.tool"
 SEED = "seed-5c1e"
 RAW: JsonObject = {"value": "argument"}
@@ -213,7 +215,7 @@ def call_with_body(
 ) -> Envelope:
     """One call through the scenario's steps to ``body``, on a fresh copy of the arguments."""
     chain = Chain._with_steps({TOOL: BoundTool(descriptor(), body)}, scenario.steps)
-    return chain.call(TOOL, dict(RAW), context(project_root))
+    return chain.call(TOOL, encoded(RAW), context(project_root))
 
 
 def mutate_then_raise(mutate: Callable[[CallState], None]) -> Callable[[CallState], None]:
@@ -517,9 +519,11 @@ def test_a_descriptor_a_failing_step_changed_in_place_is_restored() -> None:
     seen: list[str] = []
 
     def change(call: CallState) -> None:
+        assert call.descriptor is not None
         call.descriptor.title = "changed"
 
     def body(call: CallState) -> Envelope:
+        assert call.descriptor is not None
         seen.append(call.descriptor.title)
         return fresh_body_result()
 
@@ -589,7 +593,7 @@ def test_the_callers_arguments_stay_unchanged() -> None:
 
     scenario.steps.audit.inbound = mutate_then_raise(change)  # type: ignore[method-assign]
     chain = Chain._with_steps({TOOL: BoundTool(descriptor(), scenario.body)}, scenario.steps)
-    chain.call(TOOL, arguments, context(None))
+    chain.call(TOOL, encoded(arguments), context(None))
 
     assert arguments == {"value": "argument", "nested": ["kept"]}
 
@@ -599,11 +603,12 @@ def test_the_descriptor_in_the_registry_stays_unchanged() -> None:
     registered = descriptor()
 
     def change(call: CallState) -> None:
+        assert call.descriptor is not None
         call.descriptor.title = "changed"
 
     scenario.steps.audit.inbound = mutate_then_raise(change)  # type: ignore[method-assign]
     chain = Chain._with_steps({TOOL: BoundTool(registered, scenario.body)}, scenario.steps)
-    chain.call(TOOL, RAW, context(None))
+    chain.call(TOOL, encoded(RAW), context(None))
 
     assert registered == descriptor()
 
@@ -781,7 +786,7 @@ def test_a_body_that_raises_gives_a_named_error_and_every_later_pass_runs(tmp_pa
         raise StepBroke(f"the body broke on {SEED}")
 
     chain = Chain._with_steps({TOOL: BoundTool(descriptor(), body)}, scenario.steps)
-    result = chain.call(TOOL, RAW, context(tmp_path))
+    result = chain.call(TOOL, encoded(RAW), context(tmp_path))
 
     assert result.status is EnvelopeStatus.error
     assert result.payload is None

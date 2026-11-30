@@ -39,11 +39,12 @@ def write(call: CallState, code: str, where: str, error: Exception) -> None:
         "time": datetime.now(UTC).isoformat(),
         "session_id": call.context.session_id,
         "call_id": call.context.call_id,
-        "tool": call.descriptor.name,
         "code": code,
         "where": where,
         "error": type(error).__name__,
     }
+    if call.descriptor is not None:  # an unknown name is never copied (FR-066)
+        line["tool"] = call.descriptor.name
     try:
         _append(root, json.dumps(line, sort_keys=True) + "\n")
     except OSError:
