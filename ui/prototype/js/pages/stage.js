@@ -74,8 +74,7 @@ function whyFailed(check, v) {
   return h("section.sub.why", {}, h("h3", {}, "Why the full check failed"),
     h("p", {}, `${cap(groups.map((g) => g.text).join(", "))}.`),
     h("ul.groups", {}, groups.map((g) => h("li", {}, h("span.group-name", {}, cap(g.text)),
-      h("span.btn-row", {}, g.findings.map((f) => ref(`finding:${v}/${check.family}/${f.id}`, f.subject?.assembly_operation ?? f.id)))))),
-    h("p.muted", {}, "Not verified means the record does not establish access; it is not a collision. A decision cannot waive a failed check; it passes only when the check reruns clean."));
+      h("span.btn-row", {}, g.findings.map((f) => ref(`finding:${v}/${check.family}/${f.id}`, f.subject?.assembly_operation ?? f.id)))))));
 }
 
 // Each stage's own content.

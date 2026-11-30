@@ -42,6 +42,7 @@ PHASES = [
 ]
 WIDE = [
     *PHASES,
+    ("checks", "#/checks"),
     ("bom", "#/bom"),
     ("history", "#/history?from=v29&to=v36"),
     ("history-object", "#/history?from=v26&to=v36&obj=GHA-0005"),
@@ -52,6 +53,7 @@ NARROW = [
     *PHASES,
     ("stage-detail", "#/stage/detail"),
     ("stage-concept", "#/stage/concept"),
+    ("checks", "#/checks"),
     ("bom", "#/bom"),
     ("history", "#/history?from=v29&to=v36"),
     ("files", "#/files"),
@@ -128,6 +130,54 @@ def drawer(page: Page, base: str, name: str, route: str, ref: str) -> None:
     page.screenshot(path=str(OUT / f"{name}-{width}.png"))
 
 
+def drawer_tab(page: Page, base: str, spec: tuple[str, str, str, str]) -> None:
+    """A detail opened from a phase, on one of its tabs: the part's parameters or its files. `spec` is the shot
+    name, the route, the reference to open and the tab id."""
+    name, route, ref, tab = spec
+    width = page.viewport_size["width"] if page.viewport_size else 1440
+    page.goto(f"{base}/{route}")
+    page.reload()
+    page.wait_for_timeout(1500)
+    page.evaluate("(id) => window.dispatchEvent(new CustomEvent('bh:open', {detail: {id}}))", ref)
+    page.wait_for_timeout(1000)
+    page.click(f"#tab-{tab}")
+    page.wait_for_timeout(600)
+    check_text(page, name)
+    page.screenshot(path=str(OUT / f"{name}-{width}.png"))
+
+
+def compare_develop(page: Page, base: str, width: int) -> None:
+    """Develop's candidate chips compare a version with the selected one in the viewer, without History."""
+    page.goto(f"{base}/#/phase/develop")
+    page.reload()
+    page.wait_for_timeout(1500)
+    page.locator("ol.chips .chip-link:not([disabled])").nth(6).click()
+    page.wait_for_timeout(2500)
+    title = page.inner_text(".dock-title")
+    if "compared with" not in title:
+        raise SystemExit(f"compare-develop@{width}: the viewer shows no compare ({title!r})")
+    check_text(page, f"compare-develop@{width}")
+    page.locator("#iter-h").scroll_into_view_if_needed()
+    page.screenshot(path=str(OUT / f"compare-develop-{width}.png"))
+
+
+def live(page: Page, base: str, width: int) -> None:
+    """The viewer stays docked on a phase and reloads when the stream releases a new version's model: the
+    replay moves the view to v33, builds, then releases v36."""
+    page.goto(f"{base}/#/phase/develop")
+    page.reload()
+    page.wait_for_timeout(1500)
+    page.evaluate("window.__bhReplay()")
+    page.wait_for_timeout(900)
+    before = page.inner_text(".dock-title")
+    page.screenshot(path=str(OUT / f"live-building-{width}.png"))
+    page.wait_for_timeout(4500)
+    after = page.inner_text(".dock-title")
+    if "v33" not in before or "v36" not in after or page.query_selector("#views canvas") is None:
+        raise SystemExit(f"live@{width}: the viewer did not reload ({before!r} -> {after!r})")
+    page.screenshot(path=str(OUT / f"live-released-{width}.png"))
+
+
 def dark(
     page: Page, base: str, width: int, name: str = "stage-detail", route: str = "#/stage/detail"
 ) -> None:
@@ -150,6 +200,18 @@ def side_by_side(page: Page, base: str) -> None:
     page.screenshot(path=str(OUT / "history-side-1440.png"))
 
 
+def workbench(page: Page, base: str, width: int) -> None:
+    """At 1440 and 375: dark views, the part drawer's parameters and files from a phase, compare from Develop,
+    and the live reload."""
+    dark(page, base, width)
+    dark(page, base, width, "phase-develop", "#/phase/develop")
+    dark(page, base, width, "phase-issue", "#/phase/issue")
+    drawer_tab(page, base, ("drawer-part-params", "#/phase/issue", "GHA-0001", "p-params"))
+    drawer_tab(page, base, ("drawer-part-files", "#/phase/develop", "GHA-0001", "p-files"))
+    compare_develop(page, base, width)
+    live(page, base, width)
+
+
 def main(base: str) -> None:
     OUT.mkdir(exist_ok=True)
     for old in OUT.glob("*.png"):
@@ -167,9 +229,7 @@ def main(base: str) -> None:
             for name, route in routes:
                 shot(page, base, name, route, width)
             if width in (1440, 375):
-                dark(page, base, width)
-                dark(page, base, width, "phase-develop", "#/phase/develop")
-                dark(page, base, width, "phase-issue", "#/phase/issue")
+                workbench(page, base, width)
             if width in (1024, 768, 375):
                 drawer(page, base, "drawer-if-027", "#/stage/detail", "IF-027")
                 drawer(

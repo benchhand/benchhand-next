@@ -426,7 +426,9 @@ details.camera > summary { display: inline-flex; align-items: center; min-height
   .places { order: 9; flex: 1 0 100%; justify-content: space-between; border-top: var(--rule); padding-top: var(--sp-1); }
   .dock { border-left: 0; border-bottom: var(--rule); }
   .dock-head { display: none; }
-  .dock-head.comparing { display: flex; flex-wrap: wrap; }
+  .dock-head.comparing { display: flex; flex-wrap: wrap; gap: var(--sp-1); padding: var(--sp-1) var(--sp-2); }
+  .dock-head.comparing .dock-title { display: none; }
+  .shell:has(.dock-head.comparing) { --viewer-h: clamp(16rem, 40dvh, 24rem); }
   .search-open kbd { display: none; }
   main, .drawer { padding: var(--sp-3) var(--sp-3) var(--sp-6); }
 }
@@ -491,3 +493,5 @@ details.proof p { margin: var(--sp-1) 0 0; }
 .status-strip .status { white-space: normal; }
 .rail .phase.off { font-size: var(--fs-xs); color: var(--muted); padding: 0 var(--sp-2); }
 @media (max-width: 29.99rem) { .topbar .project { display: none; } }
+/* Under 360 the workbench tabs wrap to a second line rather than scroll sideways. */
+@media (max-width: 22.49rem) { .places { flex-wrap: wrap; justify-content: flex-start; } }

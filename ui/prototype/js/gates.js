@@ -7,12 +7,11 @@
 // and only the evidence the mock record holds is evaluated: the version's checks and the gate's recorded steps.
 // Everything else reads "Waiting". The page states what holds and what blocks; it asks nothing and submits nothing.
 
-/** Rule pattern → requirement id, label, who can unblock it, and the full wording where the label shortens it. */
+/** Rule pattern → requirement id, fixed label, and who can unblock it. */
 const RULES = [
-  [/full_check\.sweep\.unproved/, "sweep", "Evidence for motion between tested positions", "Agent, or a decision",
-    "Evidence for every range between tested positions, or a decision accepting the unverified ranges on this version."],
-  [/c\.kind == "joint_sweep"/, "joint_sweep", "Passing joint movement test", "Agent", "At least one joint sweep passes."],
-  [/c\.kind == "fea"/, "fea", "Passing load simulations", "Agent", "Every load simulation passes."],
+  [/full_check\.sweep\.unproved/, "sweep", "Evidence for motion between tested positions", "Agent, or a decision"],
+  [/c\.kind == "joint_sweep"/, "joint_sweep", "Passing joint movement test", "Agent"],
+  [/c\.kind == "fea"/, "fea", "Passing load simulations", "Agent"],
   [/full_check\.status/, "full", "Full check", "Agent"],
   [/fast_checks/, "fast", "Quick checks", "Agent"],
   [/drawings\.all/, "drawings", "Published drawings", "Agent"],
