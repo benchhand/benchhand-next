@@ -102,7 +102,8 @@ All additions are optional, so the prototype fixture and any 0.2.0 flow stay val
 
   `flow.frozen` stays. Validation checks that a freeze commitment and `flow.frozen` name the same version and decision.
 - `flow.make_and_test?: boolean`: the project's opt-in for the fifth phase.
-- `flow.release_purpose?: {revision, claims_trial_evidence}` (FR-073).
+- `flow.release_purpose?: {revision, claims_trial_evidence}` (FR-073). `revision` is the revision being issued, and every trial due before issue must name it.
+- `owner?: Common.text`: the project owner, whose approval in chat a commitment decision needs (FR-069).
 
 ### `contracts/record/manufacturing-findings.tsp`: 1.0.0 to 1.1.0, minor
 
@@ -137,7 +138,7 @@ This file already holds the lead's dispositions of producer findings, each bound
 
 ### `contracts/record/decision.tsp`: 1.0.0 to 1.1.0, minor (the approvals spec owns it)
 
-- A `gate_decision` gains `commits?: {kind, version, basis}`: the owner's commitment it records, scoped to the commitment kind, the version and the sha256 of the basis. Only a decision with that scope satisfies the commitment; an accepted decision with another scope or none authorizes nothing (FR-069).
+- A `gate_decision` gains `commits?: {kind, version, basis}`: the owner's commitment it records, scoped to the commitment kind, the version and the sha256 of the basis. Only a decision with that scope satisfies the commitment; an accepted decision with another scope or none authorizes nothing (FR-069). A decision with `commits` also needs `approval` with channel `chat`, `by` the project owner and a `quote`, a validation rule on the existing `approval` model. `auto` is refused on it. The provisional `layout_freeze` decision of FR-014 carries no `commits` and keeps channel `auto` (FR-034).
 - A `design_decision` gains `accepts?: {requirement, obligation, version, bundle, result}`, for a decision that accepts an unknown as not verified. `bundle` names the result bundle and `result` is the sha256 of its manifest, so the acceptance covers that exact row and no rerun of it. A legacy decision without `accepts` is unscoped, and counts for no result.
 - A `design_decision` gains `confirms?: decision[]`: the owner's confirmation of migrated decisions, which lifts their block on freeze and issue.
 - All three requested here, made in the approvals spec's contract task.
@@ -156,7 +157,7 @@ This file already holds the lead's dispositions of producer findings, each bound
 | `flow/activation.tsp` | typed exact-version facts of the invariant | planned 0.1.0 |
 | `flow/transition.tsp` | phase, commitment state, blockers | planned 0.1.0 |
 | `flow/view.tsp` | per-phase view payload | new 0.1.0 |
-| `record/product.tsp` | profile identity, commitments with invalidations, Make and test opt-in, release purpose | 1.1.0 → 1.2.0, minor |
+| `record/product.tsp` | profile identity, owner, commitments with invalidations, Make and test opt-in, release purpose | 1.1.0 → 1.2.0, minor |
 | `record/manufacturing-findings.tsp` | `accepted_not_verified` | 1.0.0 → 1.1.0, minor |
 | `record/trial.tsp` | trials | new 0.1.0 |
 | `record/requirements.tsp` | `verification.trial` | 1.0.0 → 1.1.0, minor |

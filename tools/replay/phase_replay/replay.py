@@ -343,10 +343,17 @@ class Replay:
             self.write_hybrid_record(record)
 
     def _commitment_problem(self, kind: str, label: str, decision_id: str, digest: str) -> str | None:
-        """Why ``decision_id`` doesn't authorize a ``kind`` commitment on ``label`` whose basis has ``digest``."""
+        """Why ``decision_id`` doesn't authorize a ``kind`` commitment on ``label`` whose basis has ``digest``. It
+        must be the project owner's approval, given in chat with their words, and scoped to this commitment."""
         decision = self.accepted_decision(decision_id)
         if decision is None:
             return f"{decision_id} is not an accepted decision in the record"
+        approval = decision.approval or {}
+        owner = self.hybrid_record().get("owner")
+        if approval.get("channel") != "chat":
+            return f"{decision_id} is not approved in chat (channel {approval.get('channel')})"
+        if not owner or approval.get("by") != owner or not approval.get("quote"):
+            return f"{decision_id} is not the project owner's quoted approval"
         wanted = {"kind": kind, "version": label, "basis": digest}
         if decision.commits != wanted:
             return f"{decision_id} doesn't scope a {kind} commitment on {label} with its current basis"
@@ -484,12 +491,18 @@ class Replay:
         return reasons + list(self.needs_confirmation(label))
 
     def _trial_reasons(self, label: str, when: str) -> list[str]:
-        """The trials due before ``when`` by the version's sealed requirements that no passing trial of a named
-        revision and specimen on the version covers."""
+        """The trials due before ``when`` by the version's sealed requirements that no passing trial on the version
+        covers. The trial must name a specimen and a revision: any revision before freeze, and the release's exact
+        revision before issue, whether or not the release claims trial evidence."""
+        revision = self.hybrid_record()["release"].get("revision") if when == "issue" else None
         tried = {
             t["requirement"]
             for t in self.hybrid_record()["trials"]
-            if t["version"] == label and t["result"] == "pass" and t.get("revision") and t.get("specimen")
+            if t["version"] == label
+            and t["result"] == "pass"
+            and t.get("specimen")
+            and t.get("revision")
+            and (when != "issue" or t.get("revision") == revision)
         }
         sealed = (read_record_file(self.root, label, "requirements.yaml") or {}).get("requirements", [])
         due = [r["id"] for r in sealed if (r.get("verification") or {}).get("trial") == when]

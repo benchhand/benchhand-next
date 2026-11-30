@@ -12,7 +12,8 @@ a status this reader doesn't know, ``not_assessed`` included, reads ``unknown``,
 A gate decision's version comes from its title ("Provisional PARTS gate on v9", "... voided"), and its gate from
 the title word or the front matter's ``from``/``to`` edge. A decision's ``accepts`` front matter is the scope
 of an owner's acceptance of an unverified result, and its ``commits`` front matter the scope of an owner's
-commitment: its kind, its version and the sha256 of its basis.
+commitment: its kind, its version and the sha256 of its basis. Its ``approval`` front matter is who approved it
+and through which channel, as ``contracts/record/decision.tsp`` defines it: ``channel``, ``by`` and ``quote``.
 """
 
 from __future__ import annotations
@@ -260,6 +261,7 @@ class Decision:
     accepts_unproven: str | None
     accepts: dict | None
     commits: dict | None
+    approval: dict | None
     sha: str
 
 
@@ -298,6 +300,7 @@ def read_decision(path: Path, edge_gates: dict[tuple[str, str], str]) -> Decisio
         accepts_unproven=unproven["what"] if unproven else None,
         accepts=front.get("accepts"),
         commits=front.get("commits"),
+        approval=front.get("approval"),
         sha=sha256_file(path),
     )
 

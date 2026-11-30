@@ -54,11 +54,15 @@ def fresh(root: Path, hybrid: Path = HYBRID_PROFILE) -> Replay:
     return replay
 
 
-def approve(replay: Replay, kind: str, label: str, number: int) -> Verdict:
-    """Records the owner's decision scoped to a ``kind`` commitment on ``label`` and its current basis, then asks
-    the replay to commit it."""
+OWNER_APPROVAL = {"channel": "chat", "by": "A. Owner", "quote": "Yes, commit it."}
+
+
+def approve(replay: Replay, kind: str, label: str, number: int, change: dict | None = None) -> Verdict:
+    """Records the project owner's approval in chat, scoped to a ``kind`` commitment on ``label`` and its current
+    basis, then asks the replay to commit it. ``change`` replaces the decision's ``approval`` or ``commits``."""
     scope = {"kind": kind, "version": label, "basis": replay.basis_digest(kind, label)}
-    decision = write_decision(replay.root, number, f"The {kind} of {label} agreed", {"commits": scope})
+    front = {"commits": scope, "approval": OWNER_APPROVAL} | (change or {})
+    decision = write_decision(replay.root, number, f"The {kind} of {label} agreed", front)
     return replay.commit(kind, label, decision)
 
 
@@ -367,14 +371,41 @@ def test_a_changed_chosen_variant_stales_the_approach_with_all_else_unchanged(ro
     assert approach is not None and approach.changed == ("variant:chosen",)
 
 
+@pytest.mark.parametrize(
+    ("change", "refusal"),
+    [
+        ({"approval": {"channel": "auto"}}, "DR-008 is not approved in chat (channel auto)"),
+        (
+            {"approval": OWNER_APPROVAL | {"by": "the cad-flow lead"}},
+            "DR-008 is not the project owner's quoted approval",
+        ),
+        (
+            {"commits": {"kind": "freeze", "version": "v2", "basis": "0" * 64}},
+            "DR-008 doesn't scope a freeze commitment on v2 with its current basis",
+        ),
+    ],
+    ids=["automatic", "not-the-owner", "wrong-basis"],
+)
+def test_a_freeze_needs_the_owners_approval_in_chat_on_its_basis(
+    root: Path, change: dict, refusal: str
+) -> None:
+    replay = confirmed(root)
+    assert approve(replay, "freeze", "v2", 8, change).reasons == (refusal,)
+    assert replay.latest("freeze", "v2") is None
+
+
 def test_an_unrelated_accepted_decision_doesnt_authorize_a_freeze(root: Path) -> None:
     replay = confirmed(root)
     assert replay.commit("freeze", "v2", "DR-006").reasons == (
         "DR-006 doesn't scope a freeze commitment on v2 with its current basis",
     )
     scope = {"kind": "freeze", "version": "v1", "basis": replay.basis_digest("freeze", "v2")}
-    other = write_decision(root, 30, "The freeze of v1 agreed", {"commits": scope})
-    assert not replay.commit("freeze", "v2", other).allowed
+    other = write_decision(
+        root, 30, "The freeze of v1 agreed", {"commits": scope, "approval": OWNER_APPROVAL}
+    )
+    assert replay.commit("freeze", "v2", other).reasons == (
+        f"{other} doesn't scope a freeze commitment on v2 with its current basis",
+    )
     record = yaml.safe_load((root / "hybrid.yaml").read_text())
     brief = record["commitments"][0]
     entry = {"kind": "freeze", "version": "v2", "decision": brief["decision"]}
@@ -570,6 +601,32 @@ def test_a_rerun_on_unchanged_inputs_is_not_an_attempt(root: Path) -> None:
     attempts = [(f.attempts, f.activity) for label in ("v2", "v3", "v4") for f in replay.routed[label]]
     owner = "chat (owner), after 2 attempts"
     assert attempts == [(1, "detail/cad-part-designer"), (1, "detail/cad-part-designer"), (2, owner)]
+
+
+@pytest.mark.parametrize(("revision", "allowed"), [("B", False), ("A", True)])
+def test_a_trial_due_before_issue_must_be_of_the_issued_revision(
+    root: Path, revision: str, allowed: bool
+) -> None:
+    for label in ("v1", "v2"):
+        path = root / "versions" / label / "record" / "requirements.yaml"
+        sealed = yaml.safe_load(path.read_text())
+        sealed["requirements"][1]["verification"]["trial"] = "issue"
+        path.write_text(yaml.safe_dump(sealed, sort_keys=False))
+        seal_version(root, label)
+    replay = confirmed(root)
+    assert approve(replay, "freeze", "v2", 8).allowed
+    add_to_hybrid_record(root, "release", {"revision": "A", "claims_trial_evidence": False})
+    trial = {
+        "version": "v2",
+        "requirement": "REQ-002",
+        "revision": revision,
+        "specimen": "S1",
+        "result": "pass",
+    }
+    add_to_hybrid_record(root, "trials", [trial])
+    set_project_stage(root, "release")
+    reasons = fresh(root).hybrid_issue("v2").reasons
+    assert reasons == (() if allowed else ("trial missing before issue: REQ-002",))
 
 
 # The real record, opt-in
