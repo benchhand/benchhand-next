@@ -30,7 +30,8 @@ _JOB_ID = f"{_CONTRACTS}/jobs/job.schema.json#/$defs/JobId"
 _DECISION = f"{_CONTRACTS}/record/common.schema.json#/$defs/decision"
 _VERSION = f"{_CONTRACTS}/record/common.schema.json#/$defs/version"
 _SHA256 = f"{_CONTRACTS}/record/common.schema.json#/$defs/sha256"
-# The label claim's name carries the first 12 hex digits of a build digest (research R9).
+# The label claim's name carries the first 12 hex digits of the version manifest digest, its
+# manifest_sha256 (data-model.md:113, research R9).
 _SHA12 = re.compile(r"[0-9a-f]{12}")
 
 
@@ -125,7 +126,10 @@ class ProjectLayout:
         return self.sealed(BundleKind.versions) / _label(label)
 
     def label_claim(self, label: str, sha12: str) -> Path:
-        """`versions/<V>.<sha12>.claim.json`, the claim a seal takes on a label (research R9)."""
+        """`versions/<V>.<sha12>.claim.json`, the claim a seal takes on a label (research R9).
+
+        `sha12` is the first 12 hex digits of the version manifest digest, the claim's `manifest_sha256`.
+        """
         if not _SHA12.fullmatch(sha12):
             raise ValueError(f"a claim's digest prefix must be 12 lowercase hex digits, got {sha12!r}")
         return self.sealed(BundleKind.versions) / f"{_label(label)}.{sha12}.claim.json"

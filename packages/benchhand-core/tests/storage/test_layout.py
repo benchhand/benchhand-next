@@ -31,9 +31,9 @@ _SAMPLE_ARGUMENTS: dict[str, object] = {
 }
 
 # Every path of data-model.md, The layout on disk (specs/003-project-storage/data-model.md:16-38), with
-# the samples above for its placeholders. Left out: a version's members record/, build/, build.json and
-# manifest.json (data-model.md:24), which storage/bundles.py and storage/seal.py name, and a staged
-# build's build/ and results/<kind>/<S>/ (data-model.md:28), which storage/staging.py names.
+# the samples above for its placeholders.
+# Scope: zone paths only; bundle members (record/, build/, build.json, manifest.json) and staged build/ and
+# results/<kind>/<S>/ belong to the bundle and staging modules (lead ruling, PR #35).
 _DATA_MODEL_LAYOUT = [
     "design",  # :18
     "releases/B",  # :19
