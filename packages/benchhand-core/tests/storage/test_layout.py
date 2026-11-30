@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import inspect
 from collections.abc import Iterator
 from pathlib import Path
@@ -14,6 +15,10 @@ import pytest
 from benchhand_core.storage import BundleKind, ProjectLayout
 
 _DIGEST = "0123456789abcdef" * 4
+# A state directory, the edge's BENCHHAND_STATE_DIR: a pure path, as the layout touches nothing on disk.
+_STATE_DIR = Path("/state-dir")
+# The members that name a path in a state directory, outside every zone of the project.
+_STATE_DIR_MEMBERS = frozenset({"state_subfolder", "state_project_file", "moved_state_database"})
 
 # One value per parameter name of a ProjectLayout method. A new method with a parameter missing
 # here fails `_every_path`, so the zone checks below cover every path the layout can return.
@@ -28,6 +33,7 @@ _SAMPLE_ARGUMENTS: dict[str, object] = {
     "sha12": _DIGEST[:12],
     "sha256": _DIGEST,
     "holder": "4242-start-77",
+    "state_dir": _STATE_DIR,
 }
 
 # Every path of data-model.md, The layout on disk (specs/003-project-storage/data-model.md:16-38), with
@@ -112,6 +118,9 @@ def test_every_path_lies_in_its_zone(layout: ProjectLayout) -> None:
     assert layout.design == layout.root / "design"
     for name, paths in _every_path(layout).items():
         for path in paths:
+            if name in _STATE_DIR_MEMBERS:
+                assert path.is_relative_to(_STATE_DIR) and not path.is_relative_to(layout.root), (name, path)
+                continue
             if name in {"design", "legacy_root"}:
                 continue
             assert path.is_relative_to(layout.machine) or path.is_relative_to(layout.releases), (name, path)
@@ -121,6 +130,7 @@ def test_every_path_lies_in_its_zone(layout: ProjectLayout) -> None:
 def test_the_layout_matches_spec_003(tmp_path: Path) -> None:
     """The paths of data-model.md, The layout on disk, that this layout names, one row per member."""
     layout = ProjectLayout(tmp_path)
+    hex32 = hashlib.sha256(str(tmp_path).encode()).hexdigest()[:32]
     rows: dict[str, tuple[list[Path], list[str]]] = {
         "design": ([layout.design], ["design"]),
         "releases": ([layout.releases], ["releases"]),
@@ -131,6 +141,9 @@ def test_the_layout_matches_spec_003(tmp_path: Path) -> None:
         "managed_gitattributes": ([layout.managed_gitattributes], [".benchhand/.gitattributes"]),
         "managed_files": (list(layout.managed_files), [".benchhand/.gitignore", ".benchhand/.gitattributes"]),
         "state_database": ([layout.state_database], [".benchhand/state.sqlite"]),
+        "state_subfolder": ([layout.state_subfolder(_STATE_DIR)], [f"$STATE/{hex32}"]),
+        "state_project_file": ([layout.state_project_file(_STATE_DIR)], [f"$STATE/{hex32}/project"]),
+        "moved_state_database": ([layout.moved_state_database(_STATE_DIR)], [f"$STATE/{hex32}/state.sqlite"]),
         "sealed_root": ([layout.sealed_root], [".benchhand/sealed"]),
         "sealed": (
             [layout.sealed(kind) for kind in BundleKind],
@@ -176,14 +189,23 @@ def test_the_layout_matches_spec_003(tmp_path: Path) -> None:
     }
     assert set(rows) == set(_every_path(layout)), "a ProjectLayout member has no row here"
     for name, (paths, expected) in rows.items():
-        assert [path.relative_to(tmp_path).as_posix() for path in paths] == expected, name
+        assert [_shown(path, tmp_path) for path in paths] == expected, name
+
+
+def _shown(path: Path, root: Path) -> str:
+    if path.is_relative_to(_STATE_DIR):
+        return f"$STATE/{path.relative_to(_STATE_DIR).as_posix()}"
+    return path.relative_to(root).as_posix()
 
 
 def test_every_data_model_path_has_an_accessor(tmp_path: Path) -> None:
     """The layout is the one source: each path of data-model.md's layout tree comes from some member."""
     layout = ProjectLayout(tmp_path, legacy_record=True)
     named = {
-        path.relative_to(tmp_path).as_posix() for paths in _every_path(layout).values() for path in paths
+        path.relative_to(tmp_path).as_posix()
+        for name, paths in _every_path(layout).items()
+        if name not in _STATE_DIR_MEMBERS
+        for path in paths
     }
     assert [path for path in _DATA_MODEL_LAYOUT if path not in named] == []
 
@@ -298,3 +320,19 @@ def test_an_object_path_needs_a_sha256(tmp_path: Path, digest: str) -> None:
         layout.object_file(digest)
     with pytest.raises(ValueError, match="sha256"):
         layout.object_pin("holder", digest)
+
+
+def test_a_state_subfolder_is_named_by_the_project_path(tmp_path: Path) -> None:
+    """FR-042: 32 hex digits of the sha256 of the project path, so two projects in one state directory differ."""
+    one, other = ProjectLayout(tmp_path / "one"), ProjectLayout(tmp_path / "other")
+    expected = hashlib.sha256(str(tmp_path / "one").encode()).hexdigest()[:32]
+    assert one.state_subfolder(_STATE_DIR) == _STATE_DIR / expected
+    assert one.state_subfolder(_STATE_DIR) != other.state_subfolder(_STATE_DIR)
+    assert one.state_project_file(_STATE_DIR).parent == one.state_subfolder(_STATE_DIR)
+    assert one.moved_state_database(_STATE_DIR).name == one.state_database.name
+
+
+def test_a_state_subfolder_needs_an_absolute_project_path() -> None:
+    """A relative root would hash to another name from another working directory."""
+    with pytest.raises(ValueError, match="absolute"):
+        ProjectLayout(Path("project")).state_subfolder(_STATE_DIR)
