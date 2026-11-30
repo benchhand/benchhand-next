@@ -84,7 +84,7 @@ A FreeCAD addon pinned to one commit of its repository
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `url` | `HttpsUrl` | yes | The addon's git repository |
-| `commit` | `string` | yes | The full 40-hex git commit id, never a branch, a tag or an abbreviated id |
+| `commit` | `GitCommitId` | yes | The full commit id, never a branch, a tag or an abbreviated id |
 
 ### `EnvironmentLock`
 
@@ -92,7 +92,7 @@ A lock file in the provider package and the sha256 of its bytes. The environment
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `path` | `PackageRelativePath` | yes | The lock file, relative to the provider package root: / separators, no leading /, no .. segment and no drive letter |
+| `path` | `ProjectPath` | yes | The lock file, relative to the provider package root, not the project root: / separators, no leading /, no .. segment and no drive letter |
 | `sha256` | `Sha256` | yes | The SHA-256 of exactly the lock file's bytes |
 
 ### `manifest.environment.system`

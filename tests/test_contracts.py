@@ -220,6 +220,8 @@ def test_the_manifest_examples_are_the_build123d_kernel_and_a_freecad_app_with_t
     assert set(freecad["environment"]["lock"]) == {"path", "sha256"}
 
 
+COMMIT = "5c2a6d3e9f0b1a4c7d8e2f3a6b9c0d1e4f5a7b8c"
+
 MANIFEST_ACCEPTED = {
     "freecad-without-addons-or-lock": {**_freecad_manifest(), "environment": {"kind": "freecad"}},
     "freecad-with-a-lock-only": {
@@ -239,9 +241,11 @@ def test_the_manifest_schema_accepts(instance: dict[str, Any]) -> None:
 
 
 ADDON = f"{MANIFEST}#/$defs/FreecadAddon"
-ADDON_COMMIT = f"{ADDON}/properties/commit/pattern"
+ADDON_COMMIT = f"{MANIFEST}#/$defs/GitCommitId/pattern"
+ADDON_COMMIT_CONTROL = f"{MANIFEST}#/$defs/GitCommitId/not"
 HTTPS_URL = f"{MANIFEST}#/$defs/HttpsUrl/pattern"
-LOCK_PATH = f"{MANIFEST}#/$defs/PackageRelativePath"
+HTTPS_URL_CONTROL = f"{MANIFEST}#/$defs/HttpsUrl/not"
+LOCK_PATH = "https://benchhand.github.io/benchhand/contracts/common/finding.schema.json#/$defs/ProjectPath"
 FREECAD = f"{MANIFEST}#/properties/environment/oneOf/1/properties"
 URL_WITH_CREDENTIALS = (
     "https://user:secret@github.com/shaise/FreeCAD_SheetMetal"  # gitleaks:allow (fake credential)
@@ -280,6 +284,52 @@ MANIFEST_REFUSED = {
     ),
     "addon-url-with-a-user-and-password": (
         _freecad_addon(0, url=URL_WITH_CREDENTIALS),
+        "/environment/addons/0/url",
+        HTTPS_URL,
+    ),
+    "addon-commit-with-a-final-newline": (
+        _freecad_addon(0, commit=f"{COMMIT}\n"),
+        "/environment/addons/0/commit",
+        ADDON_COMMIT_CONTROL,
+    ),
+    "addon-url-with-a-nul": (
+        _freecad_addon(0, url="https://github.com/shaise/FreeCAD_SheetMetal\u0000"),
+        "/environment/addons/0/url",
+        HTTPS_URL_CONTROL,
+    ),
+    "addon-url-with-a-del": (
+        _freecad_addon(0, url="https://github.com/shaise/Free\u007fCAD_SheetMetal"),
+        "/environment/addons/0/url",
+        HTTPS_URL_CONTROL,
+    ),
+    "addon-url-with-a-c1-next-line": (
+        _freecad_addon(0, url="https://github.com/shaise/FreeCAD_SheetMetal\u0085"),
+        "/environment/addons/0/url",
+        HTTPS_URL_CONTROL,
+    ),
+    "addon-url-with-a-final-newline": (
+        _freecad_addon(0, url="https://github.com/shaise/FreeCAD_SheetMetal\n"),
+        "/environment/addons/0/url",
+        HTTPS_URL_CONTROL,
+    ),
+    "addon-url-with-a-backslash-in-the-authority": (
+        _freecad_addon(0, url="https://github.com\\@evil.example/shaise/FreeCAD_SheetMetal"),
+        "/environment/addons/0/url",
+        HTTPS_URL,
+    ),
+    # A URL parser reads https:\/ as https:// and then finds the userinfo token@.
+    "addon-url-with-userinfo-behind-a-backslash-and-a-slash": (
+        _freecad_addon(0, url="https://\\/token@github.com/shaise/FreeCAD_SheetMetal"),
+        "/environment/addons/0/url",
+        HTTPS_URL,
+    ),
+    "addon-url-with-a-backslash-in-the-path": (
+        _freecad_addon(0, url="https://github.com/shaise\\FreeCAD_SheetMetal"),
+        "/environment/addons/0/url",
+        HTTPS_URL,
+    ),
+    "addon-url-with-a-port-and-no-host": (
+        _freecad_addon(0, url="https://:443/"),
         "/environment/addons/0/url",
         HTTPS_URL,
     ),
@@ -330,6 +380,20 @@ def test_the_manifest_schema_refuses(instance: dict[str, Any], pointer: str, sch
     assert [(found.pointer, found.schema_path) for found in violations(MANIFEST, instance)] == [
         (pointer, schema_path)
     ]
+
+
+@pytest.mark.parametrize("field", ["commit", "url"])
+def test_a_stock_jsonschema_validator_refuses_a_final_newline_through_the_not(field: str) -> None:
+    """Python's re lets a pattern's $ match before a final newline, so for a stock validator only the not refuses."""
+    manifest = _freecad_manifest()
+    manifest["environment"]["addons"][0][field] += "\n"
+    stock = Draft202012Validator({"$ref": MANIFEST}, registry=_registry())
+    (refused,) = stock.iter_errors(manifest)
+    (in_freecad,) = (error for error in refused.context if error.relative_schema_path[0] == 1)
+    assert (list(in_freecad.absolute_path), in_freecad.validator) == (
+        ["environment", "addons", 0, field],
+        "not",
+    )
 
 
 def test_an_environment_lock_without_sha256_is_refused_as_a_missing_field() -> None:

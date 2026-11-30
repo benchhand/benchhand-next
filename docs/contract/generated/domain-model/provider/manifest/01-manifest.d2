@@ -55,13 +55,13 @@ direction: right
     label: "FreecadAddon  «type»"
     shape: sql_table
     "url": "HttpsUrl" { constraint: "req" }
-    "commit": "string" { constraint: "req" }
+    "commit": "GitCommitId" { constraint: "req" }
   }
   "provider_manifest__EnvironmentLock": {
     class: owned
     label: "EnvironmentLock  «type»"
     shape: sql_table
-    "path": "PackageRelativePath" { constraint: "req" }
+    "path": "ProjectPath" { constraint: "req" }
     "sha256": "Sha256" { constraint: "req" }
   }
   "provider_manifest__environment__system": {

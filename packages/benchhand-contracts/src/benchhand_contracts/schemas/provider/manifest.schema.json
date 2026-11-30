@@ -272,9 +272,20 @@
   ],
   "$defs": {
     "HttpsUrl": {
-      "description": "An https URL with no userinfo before the host, so it can't carry credentials",
+      "description": "An https URL with a nonempty host, an optional port and no userinfo, so it can't carry credentials. No backslash or whitespace appears anywhere: a URL parser reads a backslash as a / and could then find userinfo in what looks like the path. The pattern leaves control characters to the not, which refuses a C0 or C1 control (U+0000 to U+001F, U+007F to U+009F) anywhere, a final newline included",
       "type": "string",
-      "pattern": "^https://[^/?#@\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]+([/?#][^\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]*)?$"
+      "pattern": "^https://[^/?#@: \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff\\\\]+(:[0-9]{1,5})?([/?#][^ \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff\\\\]*)?$",
+      "not": {
+        "pattern": "[\\u0000-\\u001f\\u007f-\\u009f]"
+      }
+    },
+    "GitCommitId": {
+      "description": "A full git commit id, 40 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines",
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$",
+      "not": {
+        "pattern": "[\\u0000-\\u001f\\u007f]"
+      }
     },
     "FreecadAddon": {
       "description": "A FreeCAD addon pinned to one commit of its repository",
@@ -285,9 +296,8 @@
           "$ref": "#/$defs/HttpsUrl"
         },
         "commit": {
-          "description": "The full 40-hex git commit id, never a branch, a tag or an abbreviated id",
-          "type": "string",
-          "pattern": "^[0-9a-f]{40}$"
+          "description": "The full commit id, never a branch, a tag or an abbreviated id",
+          "$ref": "#/$defs/GitCommitId"
         }
       },
       "required": [
@@ -301,8 +311,8 @@
       "type": "object",
       "properties": {
         "path": {
-          "description": "The lock file, relative to the provider package root: / separators, no leading /, no .. segment and no drive letter",
-          "$ref": "#/$defs/PackageRelativePath"
+          "description": "The lock file, relative to the provider package root, not the project root: / separators, no leading /, no .. segment and no drive letter",
+          "$ref": "../common/finding.schema.json#/$defs/ProjectPath"
         },
         "sha256": {
           "description": "The SHA-256 of exactly the lock file's bytes",
@@ -314,15 +324,6 @@
         "sha256"
       ],
       "additionalProperties": false
-    },
-    "PackageRelativePath": {
-      "description": "A file path relative to the provider package root, with / separators, no .. segment and no drive letter",
-      "type": "string",
-      "minLength": 1,
-      "pattern": "^[^/\\\\][^\\\\]*$",
-      "not": {
-        "pattern": "(^|/)\\.\\.(/|$)|^[A-Za-z]:"
-      }
     }
   }
 }

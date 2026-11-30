@@ -61,7 +61,7 @@ class FreecadAddon(ContractModel):
     url: Annotated[
         str,
         Field(
-            pattern="^https://[^/?#@\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]+([/?#][^\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]*)?$"
+            pattern="^https://[^/?#@: \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff\\\\]+(:[0-9]{1,5})?([/?#][^ \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff\\\\]*)?$"
         ),
     ]
     """
@@ -69,7 +69,7 @@ class FreecadAddon(ContractModel):
     """
     commit: Annotated[str, Field(pattern="^[0-9a-f]{40}$")]
     """
-    The full 40-hex git commit id, never a branch, a tag or an abbreviated id
+    The full commit id, never a branch, a tag or an abbreviated id
     """
 
 
@@ -84,7 +84,7 @@ class EnvironmentLock(ContractModel):
     )
     path: Annotated[str, Field(min_length=1, pattern="^[^/\\\\][^\\\\]*$")]
     """
-    The lock file, relative to the provider package root: / separators, no leading /, no .. segment and no drive letter
+    The lock file, relative to the provider package root, not the project root: / separators, no leading /, no .. segment and no drive letter
     """
     sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
     """

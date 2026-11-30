@@ -2,13 +2,13 @@
 // Source: contracts/provider/manifest.tsp
 
 /**
- * An https URL with no userinfo before the host, so it can't carry credentials
+ * An https URL with a nonempty host, an optional port and no userinfo, so it can't carry credentials. No backslash or whitespace appears anywhere: a URL parser reads a backslash as a / and could then find userinfo in what looks like the path. The pattern leaves control characters to the not, which refuses a C0 or C1 control (U+0000 to U+001F, U+007F to U+009F) anywhere, a final newline included
  */
 export type HttpsUrl = string;
 /**
- * A file path relative to the provider package root, with / separators, no .. segment and no drive letter
+ * A full git commit id, 40 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
  */
-export type PackageRelativePath = string;
+export type GitCommitId = string;
 
 /**
  * A provider's manifest, benchhand-provider.toml: its name and version, the protocol version and kinds it serves, its hooks, how to start it (command, environment, timeouts), what it needs, and its CLI.
@@ -113,7 +113,7 @@ export interface FreecadAddon {
    */
   url: string;
   /**
-   * The full 40-hex git commit id, never a branch, a tag or an abbreviated id
+   * The full commit id, never a branch, a tag or an abbreviated id
    */
   commit: string;
 }
@@ -122,7 +122,7 @@ export interface FreecadAddon {
  */
 export interface EnvironmentLock {
   /**
-   * The lock file, relative to the provider package root: / separators, no leading /, no .. segment and no drive letter
+   * The lock file, relative to the provider package root, not the project root: / separators, no leading /, no .. segment and no drive letter
    */
   path: string;
   /**
@@ -140,7 +140,7 @@ export interface Needs {
  */
 export interface EnvironmentLock1 {
   /**
-   * The lock file, relative to the provider package root: / separators, no leading /, no .. segment and no drive letter
+   * The lock file, relative to the provider package root, not the project root: / separators, no leading /, no .. segment and no drive letter
    */
   path: string;
   /**

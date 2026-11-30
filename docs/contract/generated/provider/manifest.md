@@ -153,11 +153,19 @@ Example:
 
 ### `HttpsUrl`
 
-An https URL with no userinfo before the host, so it can't carry credentials
+An https URL with a nonempty host, an optional port and no userinfo, so it can't carry credentials. No backslash or whitespace appears anywhere: a URL parser reads a backslash as a / and could then find userinfo in what looks like the path. The pattern leaves control characters to the not, which refuses a C0 or C1 control (U+0000 to U+001F, U+007F to U+009F) anywhere, a final newline included
 
 Type: string
 
-Constraints: `pattern: "^https://[^/?#@\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]+([/?#][^\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]*)?$"`
+Constraints: `pattern: "^https://[^/?#@: \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff\\\\]+(:[0-9]{1,5})?([/?#][^ \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff\\\\]*)?$"`, `not: {"pattern": "[\\u0000-\\u001f\\u007f-\\u009f]"}`
+
+### `GitCommitId`
+
+A full git commit id, 40 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
+
+Type: string
+
+Constraints: `pattern: "^[0-9a-f]{40}$"`, `not: {"pattern": "[\\u0000-\\u001f\\u007f]"}`
 
 ### `FreecadAddon`
 
@@ -168,7 +176,7 @@ Type: object
 | Property | Type | Required | Description |
 |---|---|---|---|
 | `url` | [`HttpsUrl`](#httpsurl) | yes | The addon's git repository |
-| `commit` | string | yes | The full 40-hex git commit id, never a branch, a tag or an abbreviated id `pattern: "^[0-9a-f]{40}$"` |
+| `commit` | [`GitCommitId`](#gitcommitid) | yes | The full commit id, never a branch, a tag or an abbreviated id |
 
 No other properties are allowed.
 
@@ -180,15 +188,7 @@ Type: object
 
 | Property | Type | Required | Description |
 |---|---|---|---|
-| `path` | [`PackageRelativePath`](#packagerelativepath) | yes | The lock file, relative to the provider package root: / separators, no leading /, no .. segment and no drive letter |
+| `path` | [`ProjectPath`](../common/finding.md#projectpath) | yes | The lock file, relative to the provider package root, not the project root: / separators, no leading /, no .. segment and no drive letter |
 | `sha256` | [`Sha256`](protocol.md#sha256) | yes | The SHA-256 of exactly the lock file's bytes |
 
 No other properties are allowed.
-
-### `PackageRelativePath`
-
-A file path relative to the provider package root, with / separators, no .. segment and no drive letter
-
-Type: string
-
-Constraints: `minLength: 1`, `pattern: "^[^/\\\\][^\\\\]*$"`, `not: {"pattern": "(^|/)\\.\\.(/|$)|^[A-Za-z]:"}`

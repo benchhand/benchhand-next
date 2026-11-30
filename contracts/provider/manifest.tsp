@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import "@typespec/json-schema";
+import "../common/finding.tsp";
 
 using TypeSpec.JsonSchema;
 
@@ -90,34 +91,33 @@ model Manifest {
 @minValue(1)
 scalar ManifestTimeoutsValue extends integer;
 
-/** An https URL with no userinfo before the host, so it can't carry credentials */
-@pattern("^https://[^/?#@\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]+([/?#][^\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]*)?$")
+/** An https URL with a nonempty host, an optional port and no userinfo, so it can't carry credentials. No backslash or whitespace appears anywhere: a URL parser reads a backslash as a / and could then find userinfo in what looks like the path. The pattern leaves control characters to the not, which refuses a C0 or C1 control (U+0000 to U+001F, U+007F to U+009F) anywhere, a final newline included */
+@pattern("^https://[^/?#@: \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff\\\\]+(:[0-9]{1,5})?([/?#][^ \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff\\\\]*)?$")
+@extension("not", #{ pattern: "[\\u0000-\\u001f\\u007f-\\u009f]" })
 scalar HttpsUrl extends string;
+
+/** A full git commit id, 40 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines */
+@pattern("^[0-9a-f]{40}$")
+@extension("not", #{ pattern: "[\\u0000-\\u001f\\u007f]" })
+scalar GitCommitId extends string;
 
 /** A FreeCAD addon pinned to one commit of its repository */
 model FreecadAddon {
   /** The addon's git repository */
   url: HttpsUrl;
 
-  /** The full 40-hex git commit id, never a branch, a tag or an abbreviated id */
-  @pattern("^[0-9a-f]{40}$")
-  commit: string;
+  /** The full commit id, never a branch, a tag or an abbreviated id */
+  commit: GitCommitId;
 }
 
 /** A lock file in the provider package and the sha256 of its bytes. The environment builder checks the bytes against sha256 before it installs */
 model EnvironmentLock {
-  /** The lock file, relative to the provider package root: / separators, no leading /, no .. segment and no drive letter */
-  path: PackageRelativePath;
+  /** The lock file, relative to the provider package root, not the project root: / separators, no leading /, no .. segment and no drive letter */
+  path: Common.Finding.ProjectPath;
 
   /** The SHA-256 of exactly the lock file's bytes */
   sha256: Protocol.Sha256;
 }
-
-/** A file path relative to the provider package root, with / separators, no .. segment and no drive letter */
-@minLength(1)
-@pattern("^[^/\\\\][^\\\\]*$")
-@extension("not", #{ pattern: "(^|/)\\.\\.(/|$)|^[A-Za-z]:" })
-scalar PackageRelativePath extends string;
 
 @@example(
   Manifest,
