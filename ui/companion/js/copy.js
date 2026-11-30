@@ -9,7 +9,7 @@
 export const copy = {
   product: "benchhand",
   skip: "Skip to the model",
-  theme: { label: "Dark theme", on: "On", off: "Off" },
+  theme: { label: "Dark theme" },
 
   phases: {
     label: "Where the design stands",
@@ -57,7 +57,6 @@ export const copy = {
     closedTip: "The page gets no live updates from this server. Reload when the preview host runs.",
     connecting: "Connecting",
     building: (v, pct) => `Building ${v} · ${pct}%`,
-    buildStep: (step) => step,
     released: (v) => `${v} is ready`,
     show: (v) => `Show ${v}`,
     checkDone: (family, v, result) => `${family} on ${v}: ${result}`,
@@ -87,17 +86,11 @@ export const copy = {
     zoomOut: "Zoom out",
     keys: ". Arrow keys turn, Shift and arrows pan, plus and minus zoom, 0 fits.",
     legend: "Colours on the model",
-    legendChanges: "Changed parts",
-    legendFindings: "Parts with findings",
-    legendSelect: "Selected part",
     paint: { changed: "Changed", added: "Added", removed: "Removed", fail: "Failed", warn: "Not verified", select: "Selected" },
-    unchanged: (base) => `No part changed since ${base}`,
-    sideLabel: (v) => v,
   },
 
   timeline: {
     label: "Versions",
-    step: (v) => v,
     stepName: (v, parts) => `${v}, ${parts.join(", ")}`,
     model: "3D model",
     noModel: "no 3D model",
@@ -107,7 +100,6 @@ export const copy = {
     latest: "Latest",
     scrub: "Version",
     building: (v) => `${v}, building`,
-    current: "shown",
     base: "compared",
   },
 
@@ -144,7 +136,6 @@ export const copy = {
       fea: "Stress and safety factor under the recorded loads.",
       sweep: "Clearance between parts over each joint's range.",
     },
-    counts: (c) => c,
     outcome: { pass: "passed", fail: "failed", unknown: "not verified", not_applicable: "not applicable" },
     of: (n) => `of ${n}`,
     noResult: (v) => `No result on ${v}`,
@@ -158,7 +149,7 @@ export const copy = {
     segments: (n) => `${n} ${n === "1" ? "segment" : "segments"}`,
   },
 
-  status: { fail: "Failed", warn: "Not verified", pass: "Passed", nodata: "No result", stale: "Stale", accepted: "Accepted, not verified" },
+  status: { fail: "Failed", warn: "Not verified", pass: "Passed", nodata: "No result" },
 
   parts: {
     heading: (v, n) => `Parts on ${v} · ${n}`,
@@ -169,9 +160,7 @@ export const copy = {
     params: "Parameters",
     paramsOf: (v) => `Values on ${v}`,
     noParams: "No parameters recorded",
-    show: "Show on model",
     material: "Material",
-    process: "Process",
   },
 
   files: {
@@ -188,7 +177,6 @@ export const copy = {
     record: "The record",
     error: (what) => `${what} didn't load`,
     retry: "Try again",
-    loading: "Loading",
   },
   units: { kb: (n) => `${n} kB`, mb: (n) => `${n} MB` },
 };
