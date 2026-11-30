@@ -1,0 +1,18 @@
+{
+  "complete": true,
+  "dependencies": {},
+  "expected": [
+    {
+      "id": "engineering.stop_reaction@SYN-0001",
+      "stage": "analysis"
+    }
+  ],
+  "findings": [],
+  "outcomes": [
+    {
+      "obligation": "engineering.stop_reaction@SYN-0001",
+      "outcome": "pass"
+    }
+  ],
+  "result": "pass"
+}

@@ -1,0 +1,17 @@
+{
+  "files": {
+    "result.json": "2f8d7e5aa2676a24edee9efb1d409d5ee2b46dc9724685a549d9cc6032ca26f7"
+  },
+  "layout": "bundle.checks",
+  "params": {
+    "S": "static.all_pairs",
+    "V": "v2"
+  },
+  "path": "hw/checks/v2/static.all_pairs",
+  "producer": "synthetic static.all_pairs",
+  "recipe": {},
+  "replaces": null,
+  "schema_version": 1,
+  "status": "pass",
+  "version_manifest_sha256": "d4855801b6eda1316e45e0504fb3b95b85f36629b5a3b1c61ca0f21446af9bed"
+}

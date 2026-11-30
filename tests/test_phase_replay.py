@@ -2,127 +2,63 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The phase replay (tools/replay) on a copy of the gem-harness-anchor record, under both flow models.
+"""The phase replay (tools/replay) under the pinned legacy flow and the draft hybrid profile.
 
-The real record is the test project at ``~/personal/dev/benchhand-test-project/hw`` (or
-``$BENCHHAND_TEST_PROJECT``). It is copied once per session and never written. Each regression edits its own
-copy: it builds a synthetic candidate ``v37`` from v36, with every run rebound to the new version, then breaks
-the one thing the case is about. Without the test project the tests that need it skip.
+The invariant cases run on a copy of the checked-in synthetic record ``tests/fixtures/replay/hw``. It has one
+made part, a moving joint and two sealed versions. v1 is at ``layout``, and v2 is the candidate, sealed at
+``reconcile``, with the project at ``design_freeze``. v2 holds a passing, sealed result for every check the
+pinned list expects of a freeze and an issue, and the staged gates are approved on it. Each case breaks one
+thing and reseals the way a producer would, except where an unsealed change is the point.
+
+The real-record replay runs only when ``BENCHHAND_TEST_PROJECT`` names a copy of the gem-harness-anchor ``hw/``.
+It copies that once, and never writes the source.
 """
 
 from __future__ import annotations
 
-import json
 import os
 import shutil
 from pathlib import Path
 
 import pytest
 import yaml
+from phase_replay.policy import VersionFacts
 from phase_replay.profile import HYBRID_PROFILE, load_profile
 from phase_replay.record import copy_record, sha256_file
-from phase_replay.replay import HYBRID_RECORD, Replay
-
-SOURCE = Path(
-    os.environ.get("BENCHHAND_TEST_PROJECT", Path.home() / "personal/dev/benchhand-test-project/hw")
+from phase_replay.replay import Replay
+from replay_fixture import (
+    FIXTURE,
+    add_to_hybrid_record,
+    edit_result,
+    make_candidate,
+    read_json,
+    reseal_bundle,
+    seal_version,
+    set_project_stage,
+    write_decision,
+    write_json,
 )
-needs_record = pytest.mark.skipif(not SOURCE.is_dir(), reason=f"the test project record is not at {SOURCE}")
 
-ACCESS_FAILS = ("assembly.access@op:s-tie-1", "assembly.access@op:s-tie-2")
-
-
-@pytest.fixture(scope="session")
-def slim_copy(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    return copy_record(SOURCE, tmp_path_factory.mktemp("record") / "hw")
+ACCESS = "checks/v2/assembly-access"
+OP_1 = "assembly.access@op:op-1"
 
 
-@pytest.fixture(scope="session")
-def replayed(slim_copy: Path) -> Replay:
-    replay = Replay(slim_copy, load_profile())
+@pytest.fixture
+def root(tmp_path: Path) -> Path:
+    return Path(shutil.copytree(FIXTURE, tmp_path / "hw"))
+
+
+def fresh(root: Path, hybrid: Path = HYBRID_PROFILE) -> Replay:
+    replay = Replay(root, load_profile(hybrid=hybrid))
     replay.observe_all()
     return replay
 
 
-@pytest.fixture
-def record(slim_copy: Path, tmp_path: Path) -> Path:
-    """A per-test copy that hard-links the session copy. Every edit below writes a new file or one under the
-    synthetic candidate, which make_candidate copies, so no edit writes through a link."""
-    return Path(shutil.copytree(slim_copy, tmp_path / "hw", symlinks=True, copy_function=os.link))
-
-
-def _write_json(path: Path, data: dict) -> None:
-    path.write_text(json.dumps(data, indent=2))
-
-
-def _rebind(bundle: Path, sha: str, keep: tuple[str, ...]) -> None:
-    """Binds a copied run to the candidate and turns every result but those in ``keep`` into a pass."""
-    manifest = json.loads((bundle / "manifest.json").read_text())
-    result_path = bundle / "result.json"
-    result = json.loads(result_path.read_text()) if result_path.is_file() else {}
-    for outcome in result.get("outcomes", []):
-        if outcome["obligation"] not in keep and outcome["outcome"] in ("fail", "unknown"):
-            outcome["outcome"] = "pass"
-    if "outcomes" in result:
-        result["findings"] = [f for f in result["findings"] if f.get("obligation") in keep]
-        worst = {o["outcome"] for o in result["outcomes"]}
-        result["result"] = next((r for r in ("fail", "unknown") if r in worst), "pass")
-        _write_json(result_path, result)
-    manifest["version_manifest_sha256"] = sha
-    manifest["status"] = result.get("result", "pass")
-    _write_json(bundle / "manifest.json", manifest)
-
-
-def make_candidate(
-    root: Path, label: str = "v37", keep: tuple[str, ...] = (), skip: tuple[str, ...] = ()
-) -> str:
-    """Seals ``label`` as a copy of v36 whose runs all pass, except the obligations in ``keep``.
-
-    It adds the process run (from v19) and the stop-reaction run (from v10) that v36 lacks, and leaves out
-    the run kinds in ``skip``.
-    """
-    shutil.copytree(root / "versions" / "v36", root / "versions" / label)
-    manifest_path = root / "versions" / label / "manifest.json"
-    manifest = json.loads(manifest_path.read_text())
-    manifest |= {"label": label, "number": int(label[1:])}
-    _write_json(manifest_path, manifest)
-    sha = sha256_file(manifest_path)
-    sources = [
-        (top, b) for top in ("checks", "motion", "drawings") for b in sorted((root / top / "v36").iterdir())
-    ]
-    sources += [
-        ("checks", root / "checks" / "v19" / "process"),
-        ("checks", root / "checks" / "v10" / "stop-reaction"),
-    ]
-    for top, bundle in sources:
-        kind = bundle.name if top == "checks" else top
-        if kind in skip or not (bundle / "manifest.json").is_file():
-            continue
-        target = Path(shutil.copytree(bundle, root / top / label / bundle.name))
-        _rebind(target, sha, keep)
-    return label
-
-
-def set_stage(root: Path, label: str, stage: str) -> None:
-    path = root / "versions" / label / "record" / "product.yaml"
-    product = yaml.safe_load(path.read_text())
-    product["flow"]["stage"] = stage
-    path.write_text(yaml.safe_dump(product, sort_keys=False))
-
-
-def add_to_hybrid_record(root: Path, key: str, entries: list[dict] | dict) -> None:
-    path = root / HYBRID_RECORD
-    data = yaml.safe_load(path.read_text()) if path.is_file() else {}
-    data = data or {}
-    if isinstance(entries, dict):
-        data[key] = entries
-    else:
-        data.setdefault(key, []).extend(entries)
-    path.write_text(yaml.safe_dump(data, sort_keys=False))
-
-
-def replay_of(root: Path) -> Replay:
-    replay = Replay(root, load_profile())
-    replay.observe_all()
+def confirmed(root: Path) -> Replay:
+    """A fresh replay with the brief and the approach committed on v1 by accepted decisions."""
+    replay = fresh(root)
+    assert replay.commit("brief", "v1", "DR-006").allowed
+    assert replay.commit("approach", "v1", "DR-007").allowed
     return replay
 
 
@@ -132,143 +68,387 @@ def test_copy_refuses_a_destination_inside_the_record(tmp_path: Path) -> None:
         copy_record(tmp_path / "hw", tmp_path / "hw" / "copy")
 
 
-def test_a_profile_that_leaves_a_stage_without_a_phase_is_refused(tmp_path: Path) -> None:
-    draft = yaml.safe_load(HYBRID_PROFILE.read_text())
+def _drop_intent(draft: dict) -> None:
     draft["phases"][0]["stages"].remove("intent")
+
+
+def _smoke_full_sweep(draft: dict) -> None:
+    draft["check_evidence"]["sweep.full"]["options"]["smoke"] = True
+
+
+@pytest.mark.parametrize(
+    ("edit", "message"),
+    [
+        (_drop_intent, r"miss stages \['intent'\]"),
+        (lambda d: d.update(invariant=False), r"unknown keys \['invariant'\]"),
+        (lambda d: d["asks_user"].remove("release"), r"\['release'\] must ask the user"),
+        (_smoke_full_sweep, "a smoke sweep would satisfy it"),
+    ],
+    ids=["stage-without-phase", "unknown-key", "release-delegated", "smoke-as-full-sweep"],
+)
+def test_a_profile_that_weakens_the_rules_is_refused(tmp_path: Path, edit, message: str) -> None:
+    draft = yaml.safe_load(HYBRID_PROFILE.read_text())
+    edit(draft)
     (tmp_path / "hybrid.yaml").write_text(yaml.safe_dump(draft))
-    with pytest.raises(ValueError, match=r"miss stages \['intent'\]"):
+    with pytest.raises(ValueError, match=message):
         load_profile(hybrid=tmp_path / "hybrid.yaml")
 
 
+def test_the_pinned_list_selects_the_full_check_by_stage_and_joint() -> None:
+    policy = load_profile().check_policy
+    detail = policy.checks("full", VersionFacts("detail", True))
+    assert {"sweep.full", "drawings.all", "form_check.due"} <= set(detail)
+    assert "fea.all_cases" not in detail
+    assert "drawings.all" not in policy.checks("full", VersionFacts("layout", True))
+    assert "sweep.full" not in policy.checks("full", VersionFacts("detail", False))
+    assert "fea.all_cases" in policy.checks("full", VersionFacts("analysis", True))
+
+
+def test_a_clean_candidate_at_design_freeze_freezes_then_issues(root: Path) -> None:
+    replay = confirmed(root)
+    assert replay.commit("freeze", "v2", "DR-008").reasons == ()
+    assert replay.assess("v2").phase == "Issue a revision"
+    set_project_stage(root, "release")
+    assert replay.commit("issue", "v2", "DR-009").reasons == ()
+
+
+def test_a_candidate_at_detail_can_neither_freeze_nor_issue(root: Path) -> None:
+    set_project_stage(root, "detail")
+    replay = confirmed(root)
+    freeze, issue = replay.hybrid_freeze("v2"), replay.hybrid_issue("v2")
+    assert freeze.reasons == ("stage check: freeze runs only at design_freeze; the stage is detail",)
+    assert issue.reasons[:2] == (
+        "stage check: release runs only at release; the stage is detail",
+        "no freeze commitment on v2",
+    )
+    assert not replay.commit("freeze", "v2", "DR-008").allowed
+
+
+def _missing_result(root: Path) -> None:
+    (root / "checks/v2/process/result.json").unlink()
+    reseal_bundle(root / "checks/v2/process")
+
+
+def _wrong_binding(root: Path) -> None:
+    reseal_bundle(root / "checks/v2/process", sha256_file(root / "versions/v1/manifest.json"))
+
+
+def _changed_drawing(root: Path) -> None:
+    (root / "drawings/v2/SYN-0001/sheet-1.pdf").write_text("a different sheet\n")
+
+
+def _not_assessed(root: Path) -> None:
+    edit_result(root, ACCESS, OP_1, outcome="not_assessed")
+
+
+def _unknown_status(root: Path) -> None:
+    bundle = root / "motion/v2/sweep-v2-full"
+    write_json(bundle / "manifest.json", read_json(bundle / "manifest.json") | {"status": "warn"})
+
+
+@pytest.mark.parametrize(
+    ("break_it", "reasons"),
+    [
+        (_missing_result, ("checks/v2/process result missing", "1 unverified results not accepted")),
+        (_wrong_binding, ("checks/v2/process is bound to another version",)),
+        (_changed_drawing, ("drawings/v2/SYN-0001 seal broken: sheet-1.pdf changed",)),
+        (_not_assessed, ("1 unverified results not accepted",)),
+        (_unknown_status, ("1 unverified results not accepted",)),
+    ],
+    ids=["missing-result", "wrong-binding", "changed-drawing", "not-assessed", "unknown-status"],
+)
+def test_incomplete_or_changed_evidence_refuses_the_freeze(
+    root: Path, break_it, reasons: tuple[str, ...]
+) -> None:
+    assert fresh(root).evidence("v2", "freeze").allowed
+    break_it(root)
+    assert fresh(root).evidence("v2", "freeze").reasons == reasons
+
+
+@pytest.mark.parametrize(
+    "recipe",
+    [
+        {"options": {"smoke": True, "changed_only": None}},
+        {"options": {"smoke": False, "changed_only": {"baseline": "v1"}}},
+        {"case": "sweep-smoke"},
+    ],
+    ids=["smoke", "changed-only", "named-smoke"],
+)
+def test_a_smoke_sweep_cannot_stand_in_for_the_full_sweep(root: Path, recipe: dict) -> None:
+    bundle = root / "motion/v2/sweep-v2-full"
+    manifest = read_json(bundle / "manifest.json")
+    manifest["recipe"] = manifest["recipe"] | {k: v for k, v in recipe.items() if k != "options"}
+    manifest["recipe"]["options"] = manifest["recipe"]["options"] | recipe.get("options", {})
+    write_json(bundle / "manifest.json", manifest)
+    assert fresh(root).evidence("v2", "freeze").reasons == ("expected checks missing: sweep.full",)
+
+
+def _fail_rerun_and_waive(root: Path) -> None:
+    edit_result(root, ACCESS, OP_1, outcome="fail")
+    rerun = Path(shutil.copytree(root / ACCESS, root / "checks/v2/assembly-access-rerun"))
+    write_json(rerun / "manifest.json", read_json(rerun / "manifest.json") | {"replaces": f"hw/{ACCESS}"})
+    edit_result(root, "checks/v2/assembly-access-rerun", OP_1, outcome="pass")
+    waiver = {"version": "v2", "obligation": OP_1, "disposition": "waived", "decision": "DR-008"}
+    add_to_hybrid_record(root, "dispositions", [waiver])
+
+
+def test_a_failed_version_stays_failed_after_a_rerun_a_waiver_and_a_profile_change(
+    root: Path, tmp_path: Path
+) -> None:
+    _fail_rerun_and_waive(root)
+    failed = ("failed on v2 (assembly-access); only a new candidate can qualify",)
+    assert fresh(root).evidence("v2", "freeze").reasons == failed
+    draft = yaml.safe_load(HYBRID_PROFILE.read_text()) | {"make_and_test": True, "escalate_after": 9}
+    (tmp_path / "other.yaml").write_text(yaml.safe_dump(draft))
+    assert fresh(root, tmp_path / "other.yaml").evidence("v2", "freeze").reasons == failed
+    make_candidate(root, "v2", "v3")
+    shutil.rmtree(root / "checks/v3/assembly-access")
+    rerun = root / "checks/v3/assembly-access-rerun"
+    write_json(rerun / "manifest.json", read_json(rerun / "manifest.json") | {"replaces": None})
+    replay = confirmed(root)
+    assert replay.evidence("v3", "freeze").allowed
+    assert replay.commit("freeze", "v3", "DR-008").allowed
+
+
+@pytest.mark.parametrize(("stage", "failed"), [("detail", ("assembly-access",)), ("release", ())])
+def test_only_a_fail_due_by_the_versions_stage_makes_it_ineligible(
+    root: Path, stage: str, failed: tuple
+) -> None:
+    edit_result(root, ACCESS, OP_1, outcome="fail", stage=stage)
+    replay = fresh(root)
+    assert replay.view("v2").failed() == failed
+    assert replay.evidence("v2", "freeze").allowed is (not failed)
+
+
+@pytest.mark.parametrize(
+    "output",
+    [
+        "versions/v2/manufacturing/SYN-0001/part.3mf",
+        "versions/v2/manufacturing/SYN-0001/part.stl",
+        "versions/v2/manufacturing/SYN-0001/manufacturing.json",
+        "drawings/v2/SYN-0001/sheet-1.pdf",
+        "motion/v2/sweep-v2-full/result.json",
+    ],
+)
+def test_a_changed_output_invalidates_the_freeze_until_it_is_reconfirmed(root: Path, output: str) -> None:
+    replay = confirmed(root)
+    assert replay.commit("freeze", "v2", "DR-008").allowed
+    path = root / output
+    original = path.read_bytes()
+    path.unlink()
+    path.write_bytes(original + b"\n")
+    replay.observe("v2")
+    stale = "freeze: approved on v2 (DR-008) · 1 item changed since"
+    set_project_stage(root, "release")
+    assert f"the freeze is not current: {stale}" in fresh(root).hybrid_issue("v2").reasons
+    path.write_bytes(original)
+    restored = fresh(root).assess("v2")
+    assert restored.not_current == (stale,)
+    assert restored.evidence.allowed
+    set_project_stage(root, "design_freeze")
+    replay = fresh(root)
+    assert replay.commit("freeze", "v2", "DR-010").allowed
+    assert replay.assess("v2").not_current == ()
+
+
+def _edit_interface(root: Path, label: str, interface: str, **changes: str) -> None:
+    path = root / "versions" / label / "record" / "interfaces.yaml"
+    data = yaml.safe_load(path.read_text())
+    found = [i for i in data["interfaces"] if i["id"] == interface]
+    if found:
+        found[0].update(changes)
+    else:
+        data["interfaces"].append({"id": interface} | changes)
+    path.write_text(yaml.safe_dump(data, sort_keys=False))
+    seal_version(root, label)
+
+
+def test_the_approach_stays_stale_after_its_interface_is_restored(root: Path) -> None:
+    confirmed(root)
+    make_candidate(root, "v2", "v3")
+    _edit_interface(root, "v3", "IF-002", description="Clamp bore moved 2 mm.")
+    stale = ("approach: approved on v1 (DR-007) · 1 item changed since",)
+    assert fresh(root).assess("v3").not_current == stale
+    make_candidate(root, "v3", "v4")
+    _edit_interface(root, "v4", "IF-002", description="Clamp bore on the base.")
+    replay = fresh(root)
+    assert replay.assess("v4").not_current == stale
+    approach = replay.latest("approach", "v4")
+    assert approach is not None and approach.changed == ("interface:IF-002",)
+    assert replay.commit("approach", "v4", "DR-011").allowed
+    assert replay.assess("v4").not_current == ()
+
+
+def test_a_new_interface_doesnt_stale_the_approach(root: Path) -> None:
+    confirmed(root)
+    make_candidate(root, "v2", "v3")
+    _edit_interface(root, "v3", "IF-003", description="A new cable clip.")
+    assert fresh(root).assess("v3").not_current == ()
+
+
+def test_a_migrated_approval_blocks_the_freeze_until_the_owner_confirms_it(root: Path) -> None:
+    replay = fresh(root)
+    assert replay.commit("brief", "v1", "DR-006").allowed
+    assert replay.hybrid_freeze("v2").reasons == (
+        "not current: approach: approved on v1 (migrated from DR-002, unconfirmed)",
+    )
+    assert replay.commit("approach", "v1", "DR-007").allowed
+    assert fresh(root).hybrid_freeze("v2").allowed
+
+
+def _accept(root: Path, version: str = "v2", requirement: str = "REQ-001", result: str | None = None) -> None:
+    identity = result or next(b.identity for b in fresh(root).bundles("v2") if b.path == ACCESS)
+    scope = {"requirement": requirement, "obligation": OP_1, "version": version, "result": identity}
+    write_decision(root, 20, "Access of op-1 accepted, not verified", {"accepts": scope})
+    disposition = {"version": version, "obligation": OP_1, "requirement": "REQ-001", "decision": "DR-020"}
+    add_to_hybrid_record(root, "dispositions", [disposition | {"disposition": "accepted_not_verified"}])
+
+
+def test_an_unverified_result_accepted_by_a_scoped_decision_may_freeze(root: Path) -> None:
+    edit_result(root, ACCESS, OP_1, outcome="unknown")
+    assert confirmed(root).hybrid_freeze("v2").reasons == ("1 unverified results not accepted",)
+    _accept(root)
+    replay = fresh(root)
+    assert replay.hybrid_freeze("v2").allowed
+    assert replay.accepted_not_verified("v2") == (f"REQ-001 {OP_1}: accepted, not verified (DR-020)",)
+
+
+@pytest.mark.parametrize(
+    ("scope", "refusal"),
+    [
+        ({"version": "v1"}, None),
+        ({"requirement": "REQ-002"}, f"DR-020 doesn't cover REQ-001 {OP_1} on its current result"),
+        ({"result": "0" * 64}, f"DR-020 doesn't cover REQ-001 {OP_1} on its current result"),
+    ],
+    ids=["other-version", "other-requirement", "other-result"],
+)
+def test_an_acceptance_that_doesnt_cover_the_current_result_doesnt_count(
+    root: Path, scope: dict, refusal: str | None
+) -> None:
+    edit_result(root, ACCESS, OP_1, outcome="unknown")
+    confirmed(root)
+    _accept(root, **scope)
+    replay = fresh(root)
+    expected = (refusal,) if refusal else ()
+    assert replay.hybrid_freeze("v2").reasons == (*expected, "1 unverified results not accepted")
+    assert replay.accepted_not_verified("v2") == ()
+
+
+def test_an_acceptance_without_its_decision_doesnt_count(root: Path) -> None:
+    edit_result(root, ACCESS, OP_1, outcome="unknown")
+    confirmed(root)
+    _accept(root)
+    (root / "decisions/DR-020-synthetic.md").unlink()
+    reasons = fresh(root).hybrid_freeze("v2").reasons
+    assert reasons == (
+        "DR-020 is not an accepted decision in the record",
+        "1 unverified results not accepted",
+    )
+
+
+def test_a_fail_accepted_by_a_decision_may_not_freeze_and_isnt_shown_accepted(root: Path) -> None:
+    edit_result(root, ACCESS, OP_1, outcome="fail")
+    confirmed(root)
+    _accept(root)
+    replay = fresh(root)
+    reasons = replay.hybrid_freeze("v2").reasons
+    assert f"a failed result can't be accepted: {OP_1} (DR-020)" in reasons
+    assert "1 failed results" in reasons
+    assert replay.accepted_not_verified("v2") == ()
+
+
+@pytest.mark.parametrize(
+    ("trial", "allowed"),
+    [
+        (None, False),
+        ({"revision": "B", "specimen": "S1"}, False),
+        ({"revision": "A", "specimen": ""}, False),
+        ({"revision": "A", "specimen": "S1", "result": "fail"}, False),
+        ({"revision": "A", "specimen": "S1"}, True),
+    ],
+    ids=["no-trial", "wrong-revision", "no-specimen", "failed-trial", "trial-of-the-revision"],
+)
+def test_a_release_that_claims_trial_evidence_needs_a_passing_trial_of_its_revision(
+    root: Path, trial: dict | None, allowed: bool
+) -> None:
+    replay = confirmed(root)
+    assert replay.commit("freeze", "v2", "DR-008").allowed
+    add_to_hybrid_record(root, "release", {"revision": "A", "claims_trial_evidence": True})
+    if trial is not None:
+        add_to_hybrid_record(
+            root, "trials", [{"version": "v2", "requirement": "REQ-002", "result": "pass"} | trial]
+        )
+    set_project_stage(root, "release")
+    reasons = fresh(root).hybrid_issue("v2").reasons
+    refusal = "the release claims trial evidence; no passing trial of revision A on v2 names a specimen"
+    assert reasons == (() if allowed else (refusal,))
+
+
+def _open_finding(root: Path, label: str) -> None:
+    bundle = root / "checks" / label / "assembly-access"
+    result = read_json(bundle / "result.json")
+    finding = {
+        "code": "assembly.access_unknown",
+        "subject": {"assembly_operation": "op-1"},
+        "obligation": OP_1,
+    }
+    result["findings"] = [finding | {"outcome": "unknown"}]
+    write_json(bundle / "result.json", result)
+    edit_result(root, f"checks/{label}/assembly-access", OP_1, outcome="unknown")
+
+
+def test_a_rerun_on_unchanged_inputs_is_not_an_attempt(root: Path) -> None:
+    _open_finding(root, "v2")
+    make_candidate(root, "v2", "v3")
+    make_candidate(root, "v3", "v4")
+    manifest = read_json(root / "versions/v4/manifest.json")
+    manifest["parts"]["SYN-0001"]["source_sha256"] = "4" * 64
+    write_json(root / "versions/v4/manifest.json", manifest)
+    seal_version(root, "v4")
+    add_to_hybrid_record(root, "limits", {"flow.escalate_after_attempts": 2})
+    replay = fresh(root)
+    attempts = [(f.attempts, f.activity) for label in ("v2", "v3", "v4") for f in replay.routed[label]]
+    owner = "chat (owner), after 2 attempts"
+    assert attempts == [(1, "detail/cad-part-designer"), (1, "detail/cad-part-designer"), (2, owner)]
+
+
+# The real record, opt-in
+
+SOURCE = os.environ.get("BENCHHAND_TEST_PROJECT")
+needs_record = pytest.mark.skipif(
+    not SOURCE, reason="set BENCHHAND_TEST_PROJECT to a copy of the test project's hw/"
+)
+
+
+@pytest.fixture(scope="session")
+def real(tmp_path_factory: pytest.TempPathFactory) -> Replay:
+    replay = Replay(copy_record(Path(str(SOURCE)), tmp_path_factory.mktemp("record") / "hw"), load_profile())
+    replay.observe_all()
+    return replay
+
+
 @needs_record
-def test_v36_can_neither_freeze_nor_issue_in_either_model(replayed: Replay) -> None:
-    v36 = replayed.assess("v36")
+def test_v36_can_neither_freeze_nor_issue_in_either_model(real: Replay) -> None:
+    v36 = real.assess("v36")
     assert not any(
         v.allowed for v in (v36.legacy_freeze, v36.legacy_issue, v36.hybrid_freeze, v36.hybrid_issue)
     )
     assert "stage check: freeze runs only at design_freeze; the stage is detail" in v36.legacy_freeze.reasons
-    assert "failed on v36 (assembly-access); only a new candidate can qualify" in v36.hybrid_freeze.reasons
-    assert {"2 failed results", "6 unverified results not accepted"} <= set(v36.hybrid_freeze.reasons)
+    assert v36.failed == ("assembly-access",)
+    assert {"2 failed results", "6 unverified results not accepted"} <= set(v36.evidence.reasons)
 
 
 @needs_record
-def test_v11_to_v36_project_to_develop_and_verify(replayed: Replay) -> None:
-    phases = {replayed.assess(f"v{n}").phase for n in range(11, 37)}
-    assert phases == {"Develop and verify"}
+def test_the_real_versions_project_to_their_phases(real: Replay) -> None:
+    phases = [real.assess(f"v{n}").phase for n in range(1, 37)]
+    assert phases == ["Choose a design"] * 4 + ["Develop and verify"] * 32
 
 
 @needs_record
-def test_layout_versions_project_to_choose_and_parts_versions_to_develop(replayed: Replay) -> None:
-    assert [replayed.assess(f"v{n}").phase for n in range(1, 5)] == ["Choose a design"] * 4
-    assert [replayed.assess(f"v{n}").phase for n in range(5, 11)] == ["Develop and verify"] * 6
-
-
-@needs_record
-def test_no_real_version_is_eligible_and_the_approach_goes_stale_after_v4(replayed: Replay) -> None:
-    assessments = [replayed.assess(f"v{n}") for n in range(1, 37)]
-    assert not any(a.hybrid_freeze.allowed or a.legacy_freeze.allowed for a in assessments)
-    assert [c.text for c in assessments[3].commitments] == [
-        "approach: approved on v4 (migrated from DR-024, unconfirmed)"
-    ]
-    assert assessments[35].stale == (
-        "approach: approved on v4 (migrated from DR-024, unconfirmed) · 1 result changed since",
+def test_no_real_version_is_eligible_and_the_approach_is_unconfirmed(real: Replay) -> None:
+    assert not any(
+        real.hybrid_freeze(f"v{n}").allowed or real.legacy_freeze(f"v{n}").allowed for n in range(1, 37)
     )
-
-
-@needs_record
-def test_a_clean_candidate_may_freeze(record: Path) -> None:
-    make_candidate(record)
-    assert replay_of(record).assess("v37").hybrid_freeze.reasons == ()
-
-
-@needs_record
-def test_a_missing_expected_run_refuses_freeze_that_legacy_allows(record: Path) -> None:
-    make_candidate(record, skip=("process",))
-    set_stage(record, "v37", "design_freeze")
-    for n, gate in ((901, "DETAIL"), (902, "ANALYSIS")):
-        (record / "decisions" / f"DR-{n}-synthetic.md").write_text(
-            f"---\nstatus: accepted\n---\n\n# {gate} gate on v37\n"
-        )
-    v37 = replay_of(record).assess("v37")
-    assert v37.hybrid_freeze.reasons == ("expected run missing: process",)
-    assert v37.legacy_freeze.allowed
-
-
-@needs_record
-def test_a_failed_version_rerun_and_waived_stays_ineligible(record: Path) -> None:
-    make_candidate(record, keep=ACCESS_FAILS)
-    replay = replay_of(record)
-    for bundle in (record / "checks" / "v37").iterdir():
-        _rebind(bundle, sha256_file(record / "versions" / "v37" / "manifest.json"), ())
-    waivers = [
-        {"version": "v37", "obligation": ob, "disposition": "waived", "decision": "DR-903"}
-        for ob in ACCESS_FAILS
-    ]
-    add_to_hybrid_record(record, "dispositions", waivers)
-    replay.observe("v37")
-    assert replay.assess("v37").hybrid_freeze.reasons == (
-        "failed on v37 (assembly-access); only a new candidate can qualify",
-    )
-    make_candidate(record, label="v38")
-    replay.observe("v38")
-    assert replay.assess("v38").hybrid_freeze.allowed
-
-
-@needs_record
-def test_a_changed_output_marks_freeze_stale(record: Path) -> None:
-    make_candidate(record)
-    set_stage(record, "v37", "design_freeze")
-    replay = replay_of(record)
-    assert replay.commit("freeze", "v37", "DR-904").allowed
-    assert replay.assess("v37").phase == "Issue a revision"
-    output = record / "versions" / "v37" / "manufacturing" / "GHA-0001" / "part.3mf"
-    regenerated = output.read_bytes() + b"\n"
-    output.unlink()
-    output.write_bytes(regenerated)
-    v37 = replay.assess("v37")
-    assert v37.stale == ("freeze: approved on v37 (DR-904) · 1 result changed since",)
-    assert v37.phase == "Develop and verify"
-    assert "the freeze on v37 is stale: 1 results changed" in v37.hybrid_issue.reasons
-
-
-@needs_record
-def test_a_trial_claimed_at_release_without_trial_evidence_is_refused(record: Path) -> None:
-    make_candidate(record)
-    replay = replay_of(record)
-    assert replay.commit("freeze", "v37", "DR-905").allowed
-    add_to_hybrid_record(record, "release", {"revision": "A", "claims_trial_evidence": True})
-    refused = replay.commit("issue", "v37", "DR-906")
-    assert refused.reasons == (
-        "the release claims trial evidence; no trial of revision A on v37 names a specimen",
-    )
-    trial = {"version": "v37", "revision": "A", "specimen": "S1", "requirement": "REQ-007", "result": "pass"}
-    add_to_hybrid_record(record, "trials", [trial])
-    assert replay.commit("issue", "v37", "DR-906").allowed
-
-
-@needs_record
-def test_an_unverified_result_accepted_by_decision_may_freeze(record: Path) -> None:
-    unknown = "assembly.access@op:s-bolt"
-    make_candidate(record, keep=(unknown,))
-    accepted = {"version": "v37", "obligation": unknown, "requirement": "REQ-004", "decision": "DR-907"}
-    add_to_hybrid_record(record, "dispositions", [accepted | {"version": "v36"}])
-    assert replay_of(record).assess("v37").hybrid_freeze.reasons == ("1 unverified results not accepted",)
-    add_to_hybrid_record(record, "dispositions", [accepted | {"disposition": "accepted_not_verified"}])
-    v37 = replay_of(record).assess("v37")
-    assert v37.hybrid_freeze.allowed
-    assert v37.accepted_not_verified == (f"REQ-004 {unknown}: accepted, not verified (DR-907)",)
-
-
-@needs_record
-def test_a_fail_accepted_by_decision_may_not_freeze(record: Path) -> None:
-    make_candidate(record, keep=ACCESS_FAILS[:1])
-    accepted = {
-        "version": "v37",
-        "obligation": ACCESS_FAILS[0],
-        "requirement": "REQ-004",
-        "decision": "DR-908",
-    }
-    add_to_hybrid_record(record, "dispositions", [accepted | {"disposition": "accepted_not_verified"}])
-    reasons = replay_of(record).assess("v37").hybrid_freeze.reasons
-    assert f"a failed result can't be accepted: {ACCESS_FAILS[0]} (DR-908)" in reasons
-    assert "1 failed results" in reasons
+    approach = real.latest("approach", "v36")
+    assert approach is not None and approach.migrated and approach.decision == "DR-024"
+    assert all(item.startswith(("interface:", "variant:")) for item in approach.changed)

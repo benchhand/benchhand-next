@@ -1,0 +1,18 @@
+{
+  "complete": true,
+  "dependencies": {},
+  "expected": [
+    {
+      "id": "recheck.stamp@SYN-0001",
+      "stage": "layout"
+    }
+  ],
+  "findings": [],
+  "outcomes": [
+    {
+      "obligation": "recheck.stamp@SYN-0001",
+      "outcome": "pass"
+    }
+  ],
+  "result": "pass"
+}

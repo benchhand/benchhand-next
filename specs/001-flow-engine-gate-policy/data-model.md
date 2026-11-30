@@ -258,11 +258,12 @@ and none is a contract until the owner approves it. The replay's draft profile a
 | --- | --- | --- | --- |
 | Phase | the phase id and label, its view, and the stages it covers | the profile holds the mapping; a record's phase is *derived* and never stored | FR-066, FR-067 |
 | `asks_user` | one boolean per human step of a gate | the profile | FR-074 |
-| Commitment | `kind` (`brief`, `approach`, `freeze` or `issue`), `version`, `decision`, and `basis`, a map from basis item to sha256 | the record | FR-068 |
-| Commitment state | `current` or `stale`, the changed basis items, and whether it was migrated and is unconfirmed | *derived* | FR-069 |
-| Finding with disposition | `version`, run, `obligation`, `code`, `outcome`, `disposition` (`open`, `waived` or `accepted_not_verified`), `requirement` and `decision` for an accepted one, `route`, `attempts` | the record, append-only | FR-070, FR-071 |
-| Failed version | a version with a failed result in its findings | *derived* from the findings | FR-072 |
-| Expected runs | the run kinds a freeze or an issue expects | the profile (`freeze_expects`) | FR-072 |
+| Commitment | `kind` (`brief`, `approach`, `freeze` or `issue`), `version`, `decision`, `basis`, a map from named basis item to sha256, and append-only `invalidations` | the record | FR-068, FR-069 |
+| Commitment state | `current`, `stale` or `unconfirmed`, the changed basis items, and whether it was migrated | *derived* | FR-069 |
+| Finding with disposition | `version`, run, `obligation`, `code`, `outcome`, `disposition` (`open`, `waived` or `accepted_not_verified`), `requirement` and `decision` for an accepted one | the record, append-only | FR-070, FR-071 |
+| Route and attempts | the owning activity, and the count of versions in a row on which the finding's inputs changed | *derived* | FR-070 |
+| Failed version | a version with a failed applicable result of an expected check | *derived* from its own check results | FR-017, FR-072 |
+| Expected checks | the checks a version's full check, a freeze or an issue expects | *derived* from the pinned `checks_by_iteration` list; the profile's `check_evidence` maps each to its bundles | FR-072 |
 | Trial | `revision`, `version`, `specimen`, `requirement`, `conditions`, `result` | the record | FR-073 |
 | Release purpose | `revision`, `claims_trial_evidence` | the record | FR-073 |
 | Profile identity | the profile id and revision a record runs under | the record | FR-075 |
@@ -276,5 +277,5 @@ and none is a contract until the owner approves it. The replay's draft profile a
 ```
 
 A stale commitment counts for no later step. When the basis changes back, the commitment stays stale until the
-owner re-confirms it (FR-069). A migrated approval is marked unconfirmed, and counts for no later step until the owner
-re-confirms it (FR-075).
+owner re-confirms it, which records a new commitment (FR-069). A migrated approval is marked unconfirmed, and blocks
+freeze and issue until the owner re-confirms it (FR-069, FR-075).

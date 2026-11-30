@@ -11,11 +11,13 @@ Semver follows [versioning.md](versioning.md): an optional field or a new enum v
 | Phase | nowhere: payloads only | the stage, the commitments and the profile (FR-066) |
 | Per-phase view | the flow definition names it, and a payload carries its data | one server-side assessment (FR-067) |
 | Commitment and its basis | `record/product` `flow.commitments` | not derived |
-| Stale state | nowhere: payloads only | the commitment's basis hashes against the current bytes (FR-069) |
+| Stale state | nowhere: payloads only | each basis item on every version since the commitment, and the commitment's recorded invalidations (FR-069) |
+| Invalidation | `record/product` `flow.commitments[].invalidations`, append-only | not derived |
 | Finding and disposition | `record/manufacturing-findings` | not derived |
-| Accepted, not verified | a disposition status | not derived |
-| Failed version | `record/manufacturing-findings` `failures`, append-only | not derived |
-| Route and attempt count | nowhere: payloads only | the profile's route table and the failure history (FR-070) |
+| Accepted, not verified | a disposition status, counted only when its decision's scope covers the current result | not derived |
+| Failed version | nowhere: payloads only | the version's own check results, which a rerun never removes (FR-017, FR-072) |
+| Expected checks | nowhere: payloads only | the pinned `checks_by_iteration` list over the version's facts (FR-072) |
+| Route and attempt count | nowhere: payloads only | the profile's route table, and the finding's input fingerprint on each version (FR-070) |
 | Trial | `record/trial`, new | not derived |
 | Profile identity | `record/product` `flow.definition` | not derived |
 
@@ -35,26 +37,30 @@ All additions are optional, so the prototype fixture and any 0.2.0 flow stay val
 - `asks_user?: boolean` on `FlowSingleHumanGate` and `FlowStagedGate`, applying to the human step. Absent means true, the legacy behaviour (FR-074).
 - `commitments?: FlowCommitments`, with `brief`, `approach`, `freeze` and `issue`, each holding:
   - `gate`, a `Records.Common.gate_id`;
-  - `basis`, a list of basis selectors, such as `requirements`, `interfaces`, `verification`, `variant`, `runs` or `outputs` (FR-068).
-- `expects?: {freeze: RunKind[], issue?: RunKind[]}`. A `RunKind` is the producer bundle kind (`cad`, `process`, `motion`, `drawings`, `assembly-access`, `stop-reaction` and so on). It is a string with a pattern, not an enum, so a provider can add a kind (FR-072).
+  - `items`, the kinds of named basis item it binds, as ADR-0019 binds approved items: `requirement` and `verification` for the brief, `variant` and `interface` for the approach. A freeze or issue binds the sealed bytes of its version and evidence, and lists none (FR-068, FR-069).
+- `check_evidence?: Record<CheckEvidence>`, keyed by a check id of the `checks_by_iteration` list. A `CheckEvidence` says how the record shows that check: `top` (`checks`, `motion` or `drawings`), and optional `kind`, `producer`, `operation`, `options` and `case_excludes`. A check without an entry is the check bundle named by its id. The pinned list decides which checks are expected (FR-072).
 - `finding_routes?: {prefix: string, activity: string}[]`, where `prefix` is the start of a `Common.finding_code`. Each activity names a stage and a role that the stage's `guides` declare (FR-070).
 - **Loader rules**, which the schema can't express:
   - every stage sits in exactly one phase;
   - `asks_user: false` is refused on `design_freeze` and `release`;
   - a commitment names a declared gate;
-  - a route's activity names a declared stage and role.
+  - a route's activity names a declared stage and role;
+  - a `check_evidence` entry for a full sweep must require `smoke: false` and `changed_only: null` and exclude a smoke case, so no smoke sweep matches it.
 - **No schema change for the brief.** `gate_id` is a plain string, so the shipped hybrid flow adds a `brief` gate of kind `single-human` on the edge out of `specify`, beside that edge's guard.
 
 ### `contracts/flow/activation.tsp`: planned 0.1.0 (bead `bhn-sock`), no bump
 
-- `GateActivation` and `StageCheckActivation` gain:
-  - `commitments`, a list of `{kind, version, current}`;
-  - `version.failed`, a boolean;
-  - `version.expected_runs`, a list of `{kind, present, current, complete}`;
-  - `version.results`, a list of `{obligation, outcome, accepted_not_verified}`;
-  - `trials`, a list of `{requirement, revision, specimen, result}`;
-  - `release_purpose.claims_trial_evidence`.
-- The shipped `design_freeze` and `release` requirements read them, so the invariant is CEL data like every other requirement, not code.
+- `GateActivation` and `StageCheckActivation` gain typed facts of the exact sealed version, never of an earlier one:
+  - `commitments`, a list of `{kind, version, decision, current, stale, unconfirmed, changed}`;
+  - `version.label` and `version.manifest_sha256`, the sealed identity every other fact is bound to;
+  - `version.failed`, a list of the check ids with a failed applicable result on this version;
+  - `version.outputs`, a list of `{part, path, sha256, sealed}`, one per applicable output: each made part's manufacturing files and each drawing's sheets;
+  - `version.expected_checks`, a list of `{check, iteration, present, bound, sealed, complete}`. The set is the `checks_by_iteration` result for this version's facts. The `release` iteration's set always holds the `design_freeze` iteration's, so issue keeps every expectation of freeze;
+  - `version.results`, a list of `{check, obligation, outcome, applicable, accepted_not_verified}`, where `outcome` is `pass`, `fail`, `unknown` or `missing`;
+  - `trial_claim`, present when the release claims trial evidence: `{revision, specimen?}`, the target revision and the specimen of the trial that backs it;
+  - `trials`, a list of `{requirement, revision, version, specimen, result}`;
+  - `unconfirmed_decisions`, the migrated decisions not yet confirmed, unscoped acceptances included.
+- **The invariant is the engine's, outside CEL.** Before it evaluates the `design_freeze` or `release` step's requirements, the engine refuses the step unless the facts above show: no failed check, every expected check present, bound, sealed and complete, every applicable result a pass or an effective acceptance, every output sealed, every commitment current, no unconfirmed decision, and the trial claim met. A profile's requirements may add conditions on those steps. They can't remove or weaken the invariant. Loading refuses a profile that sets a key it doesn't know, delegates either step, or maps a full sweep that a smoke sweep would match.
 
 ### `contracts/flow/transition.tsp`: planned 0.1.0 (bead `bhn-p7y1`), no bump
 
@@ -64,11 +70,11 @@ All additions are optional, so the prototype fixture and any 0.2.0 flow stay val
   - `blockers`, a list of `{reason, owner}`, where `owner` is `agent` or `user`.
 - A `CommitmentState` has:
   - `kind`, `version`, `decision`;
-  - `state`, `current` or `stale`;
+  - `state`, `current`, `stale` or `unconfirmed`;
   - `changed`, a list of basis items;
   - `migrated`, a boolean.
 
-  This is the stale state's only wire form ("Approved on v4 · 3 results changed since"). The record holds no stale flag.
+  This is the stale state's only wire form ("Approved on v4 · 3 items changed since"). The record holds no stale flag, only the invalidations it derives from.
 
 ### `contracts/flow/view.tsp`: new, 0.1.0, provisional
 
@@ -88,8 +94,9 @@ All additions are optional, so the prototype fixture and any 0.2.0 flow stay val
   - `kind`, which is `brief`, `approach`, `freeze` or `issue`;
   - `version`, a `Common.version`;
   - `decision`, a `Common.decision`;
-  - `basis`, a list of `{item, sha256}`;
-  - `migrated_from?`, the legacy decision a migration took it from, which marks it unconfirmed.
+  - `basis`, a list of `{item, sha256}`, where `item` names one basis item, such as `requirement:REQ-001`, `verification:REQ-001`, `variant:DR-007` or `interface:IF-002`, or a sealed file of a freeze or issue;
+  - `migrated_from?`, the legacy decision a migration took it from, which marks it unconfirmed;
+  - `invalidations?`, append-only, a list of `{observed_on, changed}`, written when the engine sees a freeze or issue item change. A later restore of the bytes adds nothing and removes nothing.
 
   `flow.frozen` stays. Validation checks that a freeze commitment and `flow.frozen` name the same version and decision.
 - `flow.make_and_test?: boolean`: the project's opt-in for the fifth phase.
@@ -99,8 +106,8 @@ All additions are optional, so the prototype fixture and any 0.2.0 flow stay val
 
 This file already holds the lead's dispositions of producer findings, each bound to a producer bundle and its manifest sha256. The hybrid extends it rather than adding a second disposition record.
 
-- `disposition.status` gains `accepted_not_verified`. With it, `requirement` and `decision` are required, by a validation rule, and the finding's outcome must be `unknown`. A disposition with that status on a `fail` is refused (FR-071).
-- `failures?: {version, bundle, manifest_sha256, obligation}[]`, append-only: every failed result ever produced on a version. A rerun adds to it, and nothing removes from it. This is the failed-version ledger (FR-072).
+- `disposition.status` gains `accepted_not_verified`. With it, `requirement`, `version` and `decision` are required, by a validation rule, and the finding's outcome must be `unknown`. A disposition with that status on a `fail` is refused (FR-071).
+- No failure ledger. The failed check result is the record of the failure, and a rerun publishes beside it (FR-017).
 - **Open.** The file name and its `hw/manufacturing/findings.yaml` path are narrower than their use, since access, motion and CAD findings go here too. Renaming either is a major bump, so it waits for a release boundary.
 
 ### `contracts/record/trial.tsp`: new, 0.1.0, provisional
@@ -119,7 +126,7 @@ This file already holds the lead's dispositions of producer findings, each bound
 ### `contracts/record/evidence-assessment.tsp`: 1.0.0 to 1.1.0, minor
 
 - `accepted_not_verified?: obligation_id[]`: the obligations the assessment let through on an accepted unknown, so the freeze's evidence digest covers them and the view lists them.
-- `missing_runs?: string[]`: the expected run kinds absent on the version.
+- `missing_checks?: string[]`: the expected checks absent on the version.
 
 ### `contracts/record/policy.tsp`: planned 2.0.0 (bead `bhn-4hxg`) to 2.1.0, minor
 
@@ -128,7 +135,8 @@ This file already holds the lead's dispositions of producer findings, each bound
 ### `contracts/record/decision.tsp`: 1.0.0 to 1.1.0, minor (the approvals spec owns it)
 
 - A `gate_decision` gains `commitment?`, the commitment kind it records.
-- A `design_decision` gains `accepts?: {requirement, obligation, version}`, for a decision that accepts an unknown as not verified.
+- A `design_decision` gains `accepts?: {requirement, obligation, version, result}`, for a decision that accepts an unknown as not verified. `result` is the sha256 of the result bundle's manifest, so the acceptance covers that exact result and no rerun of it. A legacy decision without `accepts` is unscoped, and counts for no result.
+- A `design_decision` gains `confirms?: decision[]`: the owner's confirmation of migrated decisions, which lifts their block on freeze and issue.
 - Both requested here, made in the approvals spec's contract task.
 
 ### No change
@@ -141,16 +149,16 @@ This file already holds the lead's dispositions of producer findings, each bound
 
 | File | Kind | Version |
 |---|---|---|
-| `flow/flow.tsp` | phases, views, `asks_user`, commitments, expected runs, routes | 0.2.0 → 0.3.0, minor |
-| `flow/activation.tsp` | the invariant's variables | planned 0.1.0 |
+| `flow/flow.tsp` | phases, views, `asks_user`, commitment items, check evidence, routes | 0.2.0 → 0.3.0, minor |
+| `flow/activation.tsp` | typed exact-version facts of the invariant | planned 0.1.0 |
 | `flow/transition.tsp` | phase, commitment state, blockers | planned 0.1.0 |
 | `flow/view.tsp` | per-phase view payload | new 0.1.0 |
-| `record/product.tsp` | profile identity, commitments, Make and test opt-in, release purpose | 1.1.0 → 1.2.0, minor |
-| `record/manufacturing-findings.tsp` | `accepted_not_verified`, failure ledger | 1.0.0 → 1.1.0, minor |
+| `record/product.tsp` | profile identity, commitments with invalidations, Make and test opt-in, release purpose | 1.1.0 → 1.2.0, minor |
+| `record/manufacturing-findings.tsp` | `accepted_not_verified` | 1.0.0 → 1.1.0, minor |
 | `record/trial.tsp` | trials | new 0.1.0 |
 | `record/requirements.tsp` | `verification.trial` | 1.0.0 → 1.1.0, minor |
-| `record/evidence-assessment.tsp` | accepted and missing runs | 1.0.0 → 1.1.0, minor |
+| `record/evidence-assessment.tsp` | accepted results and missing checks | 1.0.0 → 1.1.0, minor |
 | `record/policy.tsp` | `asks_user: true` per gate | planned 2.0.0 → 2.1.0, minor |
-| `record/decision.tsp` | commitment kind, scoped acceptance | 1.0.0 → 1.1.0, minor |
+| `record/decision.tsp` | commitment kind, scoped acceptance, confirmation | 1.0.0 → 1.1.0, minor |
 
 No change is major, and only `record/trial.tsp` adds a document to `hw/`.

@@ -1,0 +1,20 @@
+{
+  "files": {
+    "result.json": "1b69a5d543f371dce5778f1fc12640220f9aa1e5b29781d48f6dbd6868727602"
+  },
+  "layout": "bundle.motion",
+  "params": {
+    "S": "default",
+    "V": "v2"
+  },
+  "path": "hw/motion/v2/default",
+  "producer": "cad-motion motion.py",
+  "recipe": {
+    "case": "default",
+    "operation": "motion_render"
+  },
+  "replaces": null,
+  "schema_version": 1,
+  "status": "pass",
+  "version_manifest_sha256": "d4855801b6eda1316e45e0504fb3b95b85f36629b5a3b1c61ca0f21446af9bed"
+}

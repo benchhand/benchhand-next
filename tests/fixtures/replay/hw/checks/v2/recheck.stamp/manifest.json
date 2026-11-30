@@ -1,0 +1,17 @@
+{
+  "files": {
+    "result.json": "b552581f8cdc1992bf6c101526c0debe3b622a4215191e5173ed6e58132338c0"
+  },
+  "layout": "bundle.checks",
+  "params": {
+    "S": "recheck.stamp",
+    "V": "v2"
+  },
+  "path": "hw/checks/v2/recheck.stamp",
+  "producer": "synthetic recheck.stamp",
+  "recipe": {},
+  "replaces": null,
+  "schema_version": 1,
+  "status": "pass",
+  "version_manifest_sha256": "d4855801b6eda1316e45e0504fb3b95b85f36629b5a3b1c61ca0f21446af9bed"
+}

@@ -1,0 +1,17 @@
+{
+  "files": {
+    "result.json": "10e8963b3b2fc1b6b5a61bcd945404b5acdddc912c87a04c4efdd797e4ad34c3"
+  },
+  "layout": "bundle.checks",
+  "params": {
+    "S": "build_guide",
+    "V": "v2"
+  },
+  "path": "hw/checks/v2/build_guide",
+  "producer": "synthetic build_guide",
+  "recipe": {},
+  "replaces": null,
+  "schema_version": 1,
+  "status": "pass",
+  "version_manifest_sha256": "d4855801b6eda1316e45e0504fb3b95b85f36629b5a3b1c61ca0f21446af9bed"
+}

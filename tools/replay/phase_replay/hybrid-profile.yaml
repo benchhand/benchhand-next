@@ -4,11 +4,17 @@
 
 # The draft hybrid profile that the phase replay runs, beside the pinned
 # legacy flow (tests/fixtures/flow/prototype-412b5d9/flow.yaml), which keeps
-# its 13 stages, gates and edges. This file holds only what the hybrid adds:
-# the phases the server derives, the four default commitments, the runs a
-# freeze expects, and where findings are routed. It is replay input, not a
-# contract: docs/contract/flow-hybrid-delta.md proposes the contract change
-# that would carry it.
+# its 13 stages, gates, edges and rule lists. This file holds only what the
+# hybrid adds: the phases the server derives, the four default commitments,
+# which human steps ask the owner, how each check the pinned list selects is
+# recognised in the record, and where findings are routed. It is replay
+# input, not a contract: docs/contract/flow-hybrid-delta.md proposes the
+# contract change that would carry it.
+#
+# A profile can't change what a freeze expects. The expected checks come from
+# the pinned checks-by-iteration list, and the invariant is the engine's.
+# Loading refuses an unknown key, asks_user false on design_freeze or
+# release, and a full-sweep identity that a smoke sweep would match.
 
 # Every legacy stage sits in exactly one phase. Issue is also the phase of
 # design_freeze once a current freeze commitment exists. Make and test is the
@@ -38,40 +44,43 @@ phases:
 
 make_and_test: false
 
-# The four default commitments. A brief or approach basis is a set of record
-# files, compared on the version being assessed. A freeze or issue basis is
-# the frozen version's runs and outputs. The brief binds the obligations after
-# SPECIFY, so no legacy gate migrates into it: INTENT picks a route before the
-# obligations exist. The approach takes the layout_freeze approval, which
-# stays unconfirmed until the owner re-confirms it in chat.
+# The four default commitments. brief and approach bind named items of the
+# version they're judged on (ADR-0019): each requirement, its verification
+# plan, the chosen variant and each interface. freeze and issue bind the
+# sealed bytes of the frozen version and its evidence. The approach takes the
+# legacy layout_freeze approval, which stays unconfirmed until the owner
+# re-confirms it in chat.
 commitments:
-  brief:
-    basis: [record/requirements.yaml, record/interfaces.yaml]
-  approach:
-    basis: [record/interfaces.yaml]
-    migrate_from_gate: layout_freeze
+  brief: {items: [requirement, verification]}
+  approach: {items: [variant, interface], migrate_from_gate: layout_freeze}
   freeze: {}
   issue: {}
 
-# The runs a freeze or an issue expects on the sealed version: each must be
-# present, current and passing. Mapped from the prototype's full-check rule
-# list (checks-by-iteration.celpolicy, "full" and "design_freeze"), plus the
-# access check the record runs at DETAIL:
-#   build and validate -> cad        form_check.due -> process
-#   sweep.full -> motion             drawings.all -> drawings
-#   assembly access -> assembly-access
-#   fea.all_cases (the stop-reaction case) -> stop-reaction
-freeze_expects:
-  - cad
-  - process
-  - motion
-  - drawings
-  - assembly-access
-  - stop-reaction
+# The human steps that ask the owner. Every other human step is agent-owned.
+asks_user: [layout_freeze, design_freeze, release]
+
+# How the record shows each check the pinned list selects. A check with no
+# entry here is a check bundle named by its id, checks/<version>/<check id>.
+check_evidence:
+  form_check.due: {top: checks, kind: process}
+  fea.all_cases: {top: checks, producer: cad-analysis}
+  fea.stale_cases: {top: checks, producer: cad-analysis}
+  sweep.full:
+    top: motion
+    operation: sweep
+    options: {smoke: false, changed_only: null}
+    # v16 and v17 hold sweeps named sweep-smoke whose options say neither
+    # smoke nor changed-only. A bundle its producer names smoke never counts.
+    case_excludes: smoke
+  motion.default_render: {top: motion, operation: motion_render}
+  drawings.all: {top: drawings, per: made_part}
 
 # A finding goes to the activity that owns it, by the first matching code
-# prefix. After escalate_after attempts in a row, counted on versions where
-# the same run kind ran, it goes to chat for the owner.
+# prefix. It goes to chat for the owner after escalate_after attempts in a
+# row. An attempt counts only when the inputs the finding depends on changed
+# since the last one: the parts and parameters of its subject, and its run's
+# dependencies other than the whole-version manifest. A project may set its
+# own value under limits in hybrid.yaml (ADR-0024).
 routes:
   - {prefix: assembly., activity: detail/cad-part-designer}
   - {prefix: process., activity: parts/cad-dfm-reviewer}

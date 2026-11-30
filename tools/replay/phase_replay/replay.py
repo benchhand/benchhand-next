@@ -4,51 +4,61 @@
 
 """Replays a record copy under the pinned legacy flow and the draft hybrid profile, one version at a time.
 
-``observe`` reads one version's runs the way the hybrid engine would at check time. It appends any failure
-to an append-only findings ledger, so a version that ever failed stays failed, and it routes each open
-finding to the activity that owns it. ``assess`` derives, for one version, the phase, freeze and issue
-eligibility under both models, the state of each commitment, and the results accepted as not verified.
-``commit`` records a commitment with its basis hashes, and refuses a freeze or an issue that the invariant
-refuses.
+The record is the only state. A version's failure is its failed check results, which the record keeps beside any
+rerun (``evidence.py``). The hybrid's new records (commitments, dispositions, trials, the release purpose,
+confirmations of migrated decisions, invalidations and project limits) live in the copy's ``hybrid.yaml``, a draft
+record that docs/contract/flow-hybrid-delta.md proposes contracts for. Without it, the replay migrates what the
+legacy record supports and backfills no consent: the ``layout_freeze`` approval becomes an unconfirmed approach,
+and a decision that accepts unproved results becomes an unscoped acceptance that needs confirmation.
 
-The hybrid's new records (commitments, dispositions, trials and the release purpose) live in the copy's
-``hybrid.yaml``, a draft record that docs/contract/flow-hybrid-delta.md proposes contracts for. Without that
-file, the replay migrates what the legacy record supports and backfills no consent: the layout_freeze
-approval becomes an unconfirmed approach commitment, and a decision that accepts unproved results becomes
-an accepted-not-verified item.
+The legacy verdicts replay the stage check and the gate decisions of the pinned flow, and judge evidence only as
+the aggregate of the runs present. They don't replay the legacy guards or its evidence check, so they compare
+evidence eligibility, not the whole legacy freeze.
 """
 
 from __future__ import annotations
 
+import json
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TypeVar, cast
 
-import yaml
-
+from .commitments import CommitmentState, changed_items, requirement_items
+from .evidence import EvidenceView, Result, current
 from .profile import Profile
 from .record import (
+    Bundle,
     Decision,
     Finding,
-    Run,
     Version,
     load_yaml,
+    read_bundles,
     read_decisions,
+    read_record_file,
     read_requirements,
-    read_runs,
     read_version,
-    read_versions,
+    sha256_data,
     sha256_file,
+    version_labels,
     version_number,
 )
 
 HYBRID_RECORD = "hybrid.yaml"
-OUTPUT_FILES = ("manufacturing.json", "part.3mf", "part.stl")
+HYBRID_KEYS = ("commitments", "dispositions", "trials", "confirmed", "invalidations")
+ESCALATE_LIMIT = "flow.escalate_after_attempts"
+WHOLE_RECORD_DEPENDENCIES = ("version_manifest", "assembly_yaml", "interfaces_yaml")
+T = TypeVar("T")
 
 
 @dataclass(frozen=True)
 class Verdict:
     allowed: bool
     reasons: tuple[str, ...]
+
+    @classmethod
+    def of(cls, reasons: list[str]) -> Verdict:
+        return cls(not reasons, tuple(reasons))
 
 
 @dataclass(frozen=True)
@@ -62,365 +72,502 @@ class RoutedFinding:
 
 
 @dataclass(frozen=True)
-class CommitmentState:
-    kind: str
-    version: str
-    decision: str
-    changed: int
-    migrated: bool
-
-    @property
-    def stale(self) -> bool:
-        return self.changed > 0
-
-    @property
-    def text(self) -> str:
-        how = f"migrated from {self.decision}, unconfirmed" if self.migrated else self.decision
-        changed = (
-            f" · {self.changed} result{'s' if self.changed > 1 else ''} changed since" if self.changed else ""
-        )
-        return f"{self.kind}: approved on {self.version} ({how}){changed}"
-
-
-@dataclass(frozen=True)
 class Assessment:
     label: str
     stage: str
     phase: str
     legacy_freeze: Verdict
     legacy_issue: Verdict
+    evidence: Verdict
     hybrid_freeze: Verdict
     hybrid_issue: Verdict
+    failed: tuple[str, ...]
     commitments: tuple[CommitmentState, ...]
     accepted_not_verified: tuple[str, ...]
+    needs_confirmation: tuple[str, ...]
     findings: tuple[RoutedFinding, ...]
 
     @property
-    def stale(self) -> tuple[str, ...]:
-        return tuple(c.text for c in self.commitments if c.stale)
+    def not_current(self) -> tuple[str, ...]:
+        return tuple(c.text for c in self.commitments if not c.current)
 
 
 @dataclass
 class Replay:
     root: Path
     profile: Profile
-    failed: dict[str, set[str]] = field(default_factory=dict)
-    attempts: dict[tuple[str, str, str], int] = field(default_factory=dict)
+    attempts: dict[tuple[str, str, str], tuple[int, str]] = field(default_factory=dict)
     routed: dict[str, tuple[RoutedFinding, ...]] = field(default_factory=dict)
-    _decisions: list[Decision] | None = None
-    _requirements: list[dict] | None = None
+    _cache: dict[tuple, object] = field(default_factory=dict)
 
     # The record
 
-    def versions(self) -> list[Version]:
-        return read_versions(self.root)
+    def _cached(self, key: tuple, make: Callable[[], T]) -> T:
+        if key not in self._cache:
+            self._cache[key] = make()
+        return cast(T, self._cache[key])
 
-    def decisions(self) -> list[Decision]:
-        """The decision records, read once per replay: a replay never writes one."""
-        if self._decisions is None:
-            self._decisions = read_decisions(self.root, self.profile.edge_gates)
-        return self._decisions
+    def version(self, label: str) -> Version:
+        return self._cached(("version", label), lambda: read_version(self.root, label))
+
+    def bundles(self, label: str) -> tuple[Bundle, ...]:
+        return self._cached(("bundles", label), lambda: read_bundles(self.root, label))
+
+    def decisions(self) -> dict[str, Decision]:
+        return self._cached(
+            ("decisions",), lambda: {d.id: d for d in read_decisions(self.root, self.profile.edge_gates)}
+        )
 
     def requirements(self) -> list[dict]:
-        if self._requirements is None:
-            self._requirements = read_requirements(self.root)
-        return self._requirements
+        return self._cached(("requirements",), lambda: read_requirements(self.root))
+
+    def labels(self) -> list[str]:
+        return version_labels(self.root)
 
     def hybrid_record(self) -> dict:
         path = self.root / HYBRID_RECORD
-        data = load_yaml(path.read_text()) if path.is_file() else None
-        record = data or {}
-        for key in ("commitments", "dispositions", "trials"):
+        record = (load_yaml(path.read_text()) if path.is_file() else None) or {}
+        for key in HYBRID_KEYS:
             record.setdefault(key, [])
         record.setdefault("release", {})
+        record.setdefault("limits", {})
         return record
 
     def write_hybrid_record(self, record: dict) -> None:
-        (self.root / HYBRID_RECORD).write_text(yaml.safe_dump(record, sort_keys=False))
+        (self.root / HYBRID_RECORD).write_text(json.dumps(record, indent=2, sort_keys=True))
 
-    # Observation: the findings ledger and routing
+    def stage_of(self, label: str) -> str:
+        """The project's stage when ``label`` is its latest version, else the stage the version was sealed at."""
+        if label == self.labels()[-1]:
+            return load_yaml((self.root / "product.yaml").read_text())["flow"]["stage"]
+        return self.version(label).stage
 
-    def observe(self, label: str) -> tuple[Run, ...]:
-        runs = read_runs(self.root, label)
-        for run in runs:
-            if run.worst == "fail":
-                self.failed.setdefault(label, set()).add(run.kind)
-        self.routed[label] = self._route(runs)
-        return runs
+    def view(self, label: str) -> EvidenceView:
+        return EvidenceView(self.profile, self.version(label), self.bundles(label), self.stage_of(label))
+
+    def accepted_decision(self, decision_id: str) -> Decision | None:
+        decision = self.decisions().get(decision_id)
+        return decision if decision is not None and decision.status == "accepted" else None
+
+    # Findings: routing and attempts
+
+    def _operation(self, label: str, op_id: str) -> dict | None:
+        def load() -> dict:
+            assembly = read_record_file(self.root, label, "assembly.yaml") or {}
+            operations = assembly.get("operations") or []
+            occurrences = assembly.get("occurrences") or []
+            ops = {op["id"]: op for op in operations if isinstance(op, dict) and "id" in op}
+            names = {o["id"]: o.get("PN") for o in occurrences if isinstance(o, dict) and "id" in o}
+            return ops | {"@occurrences": names}
+
+        return self._cached(("operations", label), load).get(op_id)
+
+    def _subject_inputs(self, label: str, finding: Finding) -> dict | None:
+        version = self.version(label)
+        part = finding.subject.get("part")
+        if part:
+            return {"part": version.part_sha.get(str(part))}
+        op = self._operation(label, str(finding.subject.get("assembly_operation")))
+        if op is None:
+            return None
+        occurrences = self._operation(label, "@occurrences") or {}
+        names = [str(op.get(key, "")) for key in ("part", "into")]
+        pns = [occurrences.get(n.removeprefix("@"), n) for n in names]
+        return {"operation": op, "parts": {pn: version.part_sha.get(str(pn)) for pn in pns}}
+
+    def fingerprint(self, label: str, finding: Finding, bundle: Bundle) -> str:
+        """What a finding depends on: its subject's parameters and parts, and its run's own inputs. A finding
+        whose subject can't be resolved depends on the whole version."""
+        inputs = self._subject_inputs(label, finding)
+        if inputs is None:
+            return sha256_data({"version": self.version(label).manifest_sha, "run": bundle.dependencies})
+        own = {k: v for k, v in bundle.dependencies.items() if k not in WHOLE_RECORD_DEPENDENCIES}
+        return sha256_data({"subject": inputs, "run": own})
+
+    def _open_findings(self, bundle: Bundle) -> list[Finding]:
+        found = [f for f in bundle.findings if f.outcome in ("fail", "unknown")]
+        if not found and bundle.worst != "pass":
+            run = f"{bundle.top}/{bundle.recipe.get('operation') or bundle.kind}"
+            found = [Finding(f"{bundle.kind}.{bundle.worst}", {"run": run}, bundle.path, bundle.worst)]
+        return found
+
+    def escalate_after(self) -> int:
+        return int(self.hybrid_record()["limits"].get(ESCALATE_LIMIT, self.profile.escalate_after))
+
+    def _activity(self, code: str, attempts: int, limit: int) -> str:
+        if attempts >= limit:
+            return f"chat (owner), after {attempts} attempts"
+        return next((a for prefix, a in self.profile.routes if code.startswith(prefix)), "lead")
+
+    def _count(self, key: tuple[str, str, str], fingerprint: str) -> int:
+        count, last = self.attempts.get(key, (0, ""))
+        count = count if fingerprint == last else count + 1
+        self.attempts[key] = (count, fingerprint)
+        return count
+
+    def _route(self, label: str) -> tuple[RoutedFinding, ...]:
+        bundles = current(self.bundles(label))
+        now = {(b.kind, f.code, f.subject_text): (f, b) for b in bundles for f in self._open_findings(b)}
+        ran = {b.kind for b in bundles}
+        for key in [k for k in self.attempts if k[0] in ran and k not in now]:
+            del self.attempts[key]
+        limit = self.escalate_after()
+        routed = []
+        for key, (finding, bundle) in now.items():
+            count = self._count(key, self.fingerprint(label, finding, bundle))
+            routed.append(
+                RoutedFinding(*key, finding.outcome, self._activity(finding.code, count, limit), count)
+            )
+        return tuple(routed)
+
+    def observe(self, label: str) -> None:
+        """What the engine does when a version's checks land: route its findings, and record an invalidation of
+        each freeze or issue commitment whose bytes changed."""
+        self._cache.pop(("bundles", label), None)
+        self._cache.pop(("version", label), None)
+        self.routed[label] = self._route(label)
+        self._record_invalidations()
 
     def observe_all(self) -> list[str]:
-        labels = [v.label for v in self.versions()]
+        labels = self.labels()
         for label in labels:
             self.observe(label)
         return labels
 
-    def _open_findings(self, run: Run) -> list[Finding]:
-        found = [f for f in run.findings if f.outcome in ("fail", "unknown")]
-        if not found and run.worst != "pass":
-            found = [Finding(f"{run.kind}.{run.worst}", run.path, run.path, run.worst)]
-        return found
+    # Commitments
 
-    def _activity(self, code: str, attempts: int) -> str:
-        if attempts >= self.profile.escalate_after:
-            return f"chat (owner), after {attempts} attempts"
-        return next((a for prefix, a in self.profile.routes if code.startswith(prefix)), "lead")
+    def basis(self, kind: str, label: str) -> dict[str, str]:
+        return self._cached(("basis", kind, label), lambda: self._basis(kind, label))
 
-    def _route(self, runs: tuple[Run, ...]) -> tuple[RoutedFinding, ...]:
-        kinds = {run.kind for run in runs}
-        now = {(run.kind, f.code, f.subject): f for run in runs for f in self._open_findings(run)}
-        for key in [k for k in self.attempts if k[0] in kinds and k not in now]:
-            del self.attempts[key]
-        routed = []
-        for key, finding in now.items():
-            self.attempts[key] = self.attempts.get(key, 0) + 1
-            activity = self._activity(finding.code, self.attempts[key])
-            routed.append(
-                RoutedFinding(
-                    key[0], finding.code, finding.subject, finding.outcome, activity, self.attempts[key]
-                )
+    def _basis(self, kind: str, label: str) -> dict[str, str]:
+        if kind == "brief":
+            requirements = (read_record_file(self.root, label, "requirements.yaml") or {}).get(
+                "requirements", []
             )
-        return tuple(routed)
+            return requirement_items(requirements, sha256_data)
+        if kind == "approach":
+            return self._approach_items(label)
+        return self._sealed_items(kind, label)
 
-    # Legacy: the 13-stage profile as the prototype ran it
+    def _approach_items(self, label: str) -> dict[str, str]:
+        number = version_number(label)
+        variants = [d for d in self.decisions().values() if d.gate == "variant" and d.step == "approved"]
+        variants = [d for d in variants if d.version is None or version_number(d.version) <= number]
+        items = {f"variant:{d.id}": d.sha for d in variants[-1:]}
+        interfaces = (read_record_file(self.root, label, "interfaces.yaml") or {}).get("interfaces", [])
+        return items | {f"interface:{i['id']}": sha256_data(i) for i in interfaces}
 
-    def legacy_gates(self, number: int) -> dict[str, str]:
+    def _sealed_items(self, kind: str, label: str) -> dict[str, str]:
+        folder = self.root / "versions" / label
+        version = read_version(self.root, label)
+        items = {f"versions/{label}/{name}": _sha_or_absent(folder / name) for name in version.files}
+        items[f"versions/{label}/manifest.json"] = _sha_or_absent(folder / "manifest.json")
+        view = EvidenceView(self.profile, version, read_bundles(self.root, label), self.stage_of(label))
+        for bundle in view.evidence_bundles("freeze"):
+            base = self.root / bundle.path
+            names = ["manifest.json", *json.loads((base / "manifest.json").read_text()).get("files", {})]
+            items |= {f"{bundle.path}/{name}": _sha_or_absent(base / name) for name in names}
+        if kind == "issue":
+            items["release"] = sha256_data(self.hybrid_record()["release"])
+        return items
+
+    def _recorded(self) -> list[dict]:
+        """The commitments in the hybrid record, and the approach migrated from the legacy approval when the
+        record has none."""
+        record = self.hybrid_record()["commitments"]
+        if any(c["kind"] == "approach" for c in record):
+            return record
+        gate = self.profile.approach_gate
+        approvals = [
+            d for d in self.decisions().values() if d.gate == gate and d.step == "approved" and d.version
+        ]
+        migrated = [
+            {"kind": "approach", "version": d.version, "decision": d.id, "migrated": True}
+            | {"basis": self.basis("approach", str(d.version))}
+            for d in approvals
+        ]
+        return migrated + record
+
+    def _changed(self, entry: dict, label: str) -> tuple[str, ...]:
+        kind, since = entry["kind"], version_number(entry["version"])
+        if kind in ("brief", "approach"):
+            later = [v for v in self.labels() if since < version_number(v) <= version_number(label)]
+            changed = set().union(*(changed_items(entry["basis"], self.basis(kind, v)) for v in later))
+        else:
+            changed = changed_items(entry["basis"], self._sealed_items(kind, entry["version"]))
+            for inv in self.hybrid_record()["invalidations"]:
+                if inv["decision"] == entry["decision"]:
+                    changed |= set(inv["changed"])
+        return tuple(sorted(changed))
+
+    def _state(self, entry: dict, label: str) -> CommitmentState:
+        decision_ok = self.accepted_decision(entry["decision"]) is not None
+        migrated = bool(entry.get("migrated"))
+        changed = self._changed(entry, label)
+        return CommitmentState(
+            entry["kind"], entry["version"], entry["decision"], changed, migrated, decision_ok
+        )
+
+    def latest(self, kind: str, label: str) -> CommitmentState | None:
+        number = version_number(label)
+        entries = [
+            c for c in self._recorded() if c["kind"] == kind and version_number(c["version"]) <= number
+        ]
+        return self._state(entries[-1], label) if entries else None
+
+    def commitment_states(self, label: str) -> tuple[CommitmentState, ...]:
+        states = (self.latest(kind, label) for kind in self.profile.commitment_items)
+        return tuple(s for s in states if s is not None)
+
+    def _record_invalidations(self) -> None:
+        record = self.hybrid_record()
+        seen = {(i["decision"], item) for i in record["invalidations"] for item in i["changed"]}
+        new = []
+        for entry in record["commitments"]:
+            if entry["kind"] in ("freeze", "issue"):
+                changed = changed_items(entry["basis"], self._sealed_items(entry["kind"], entry["version"]))
+                fresh = sorted(item for item in changed if (entry["decision"], item) not in seen)
+                new += [{"decision": entry["decision"], "changed": fresh}] if fresh else []
+        if new:
+            record["invalidations"] += new
+            self.write_hybrid_record(record)
+
+    def commit(self, kind: str, label: str, decision: str) -> Verdict:
+        """Records the owner's commitment on ``label``. A freeze or an issue must pass its verdict."""
+        verdict = {"freeze": self.hybrid_freeze, "issue": self.hybrid_issue}.get(kind)
+        result = verdict(label) if verdict else Verdict.of([])
+        if self.accepted_decision(decision) is None:
+            result = Verdict.of([*result.reasons, f"{decision} is not an accepted decision in the record"])
+        if result.allowed:
+            record = self.hybrid_record()
+            record["commitments"].append(
+                {"kind": kind, "version": label, "decision": decision} | {"basis": self._basis(kind, label)}
+            )
+            self.write_hybrid_record(record)
+            self._cache.clear()
+        return result
+
+    # Acceptances of unverified results
+
+    def _result_identity(self, label: str, obligation: str) -> tuple[str, str] | None:
+        for bundle in current(self.bundles(label)):
+            for outcome in bundle.outcomes:
+                if outcome.obligation == obligation:
+                    return bundle.identity, outcome.outcome
+        return None
+
+    def _acceptance_problem(self, entry: dict) -> str | None:
+        found = self._result_identity(entry["version"], entry["obligation"])
+        decision = self.accepted_decision(entry["decision"])
+        scope = (decision.accepts or {}) if decision else {}
+        wanted = {
+            "requirement": entry["requirement"],
+            "obligation": entry["obligation"],
+            "version": entry["version"],
+        }
+        if found is not None and found[1] == "fail":
+            return f"a failed result can't be accepted: {entry['obligation']} ({entry['decision']})"
+        if decision is None:
+            return f"{entry['decision']} is not an accepted decision in the record"
+        if found is None or {k: scope.get(k) for k in wanted} != wanted or scope.get("result") != found[0]:
+            return f"{entry['decision']} doesn't cover {entry['requirement']} {entry['obligation']} on its current result"
+        if entry["requirement"] not in {r["id"] for r in self.requirements()}:
+            return f"{entry['requirement']} is not a requirement of the record"
+        return None
+
+    def acceptances(self, label: str) -> tuple[dict[str, dict], list[str]]:
+        """The effective acceptances on ``label``, by obligation, and why each other one doesn't count."""
+        effective, refused = {}, []
+        for entry in self.hybrid_record()["dispositions"]:
+            if entry.get("disposition") != "accepted_not_verified" or entry["version"] != label:
+                continue
+            problem = self._acceptance_problem(entry)
+            if problem:
+                refused.append(problem)
+            else:
+                effective[entry["obligation"]] = entry
+        return effective, refused
+
+    def needs_confirmation(self, label: str) -> tuple[str, ...]:
+        """Migrated decisions on or before ``label`` that the owner hasn't confirmed: each blocks freeze and issue."""
+        confirmed = set(self.hybrid_record()["confirmed"])
+        number = version_number(label)
+        unscoped = [
+            f"{d.accepts_unproven} on {d.version}: unscoped acceptance ({d.id}), needs confirmation"
+            for d in self.decisions().values()
+            if d.accepts_unproven
+            and d.version
+            and version_number(d.version) <= number
+            and d.id not in confirmed
+        ]
+        return tuple(unscoped)
+
+    # The invariant, freeze and issue
+
+    def _result_reasons(self, label: str, results: tuple[Result, ...]) -> list[str]:
+        accepted, refused = self.acceptances(label)
+        fails = [r for r in results if r.outcome == "fail"]
+        unknown = [r for r in results if r.outcome in ("unknown", "missing") and r.obligation not in accepted]
+        reasons = list(dict.fromkeys(refused))
+        reasons += [f"{len(fails)} failed results"] if fails else []
+        reasons += [f"{len(unknown)} unverified results not accepted"] if unknown else []
+        return reasons
+
+    def evidence(self, label: str, ask: str) -> Verdict:
+        """The invariant on the exact sealed version: never failed, every expected check present, every bundle
+        bound, sealed and complete, every applicable result a pass or an effective acceptance, every output
+        sealed."""
+        view = self.view(label)
+        reasons = []
+        failed = view.failed()
+        if failed:
+            reasons.append(f"failed on {label} ({', '.join(failed)}); only a new candidate can qualify")
+        missing = view.missing(ask)
+        reasons += [f"expected checks missing: {', '.join(missing)}"] if missing else []
+        bundles = view.evidence_bundles(ask)
+        reasons += view.bundle_reasons(bundles) + view.output_reasons()
+        selected = frozenset(b.path for b in bundles)
+        reasons += self._result_reasons(label, view.results(bundles, selected))
+        return Verdict.of(reasons)
+
+    def _gates(self, number: int) -> dict[str, str]:
         state: dict[str, str] = {}
-        for d in self.decisions():
+        for d in self.decisions().values():
             if d.gate and d.step and (d.version is None or version_number(d.version) <= number):
                 state[d.gate] = d.step
         return state
 
-    def legacy_freeze(self, version: Version, runs: tuple[Run, ...]) -> Verdict:
-        reasons = []
-        if version.stage != "design_freeze":
-            reasons.append(f"stage check: freeze runs only at design_freeze; the stage is {version.stage}")
-        gates = self.legacy_gates(version.number)
+    def _commitment_reasons(self, label: str, kinds: tuple[str, ...]) -> list[str]:
+        states = {s.kind: s for s in self.commitment_states(label)}
+        reasons = [f"no {kind} commitment" for kind in kinds if kind not in states]
+        reasons += [f"not current: {states[k].text}" for k in kinds if k in states and not states[k].current]
+        return reasons + list(self.needs_confirmation(label))
+
+    def _trial_reasons(self, label: str, when: str) -> list[str]:
+        tried = {
+            t["requirement"]
+            for t in self.hybrid_record()["trials"]
+            if t["version"] == label and t["result"] == "pass"
+        }
+        due = [r["id"] for r in self.requirements() if (r.get("verification") or {}).get("trial") == when]
+        return [f"trial missing before {when}: {req}" for req in due if req not in tried]
+
+    def hybrid_freeze(self, label: str) -> Verdict:
+        stage = self.stage_of(label)
+        reasons = (
+            []
+            if stage == "design_freeze"
+            else [f"stage check: freeze runs only at design_freeze; the stage is {stage}"]
+        )
+        gates = self._gates(version_number(label))
         reasons += [
             f"gate {g} is {gates.get(g, 'open')}"
             for g in self.profile.staged_gates
             if gates.get(g) != "approved"
         ]
-        worst = _aggregate(runs)
-        if worst != "pass":
-            reasons.append(f"full check on the runs present: {worst}")
-        reasons += self._missing_outputs(version)
-        return Verdict(not reasons, tuple(reasons))
-
-    def legacy_issue(self, version: Version) -> Verdict:
-        reasons = []
-        if version.stage != "release":
-            reasons.append(f"stage check: release runs only at release; the stage is {version.stage}")
-        product = load_yaml((self.root / "versions" / version.label / "record" / "product.yaml").read_text())
-        if not product["flow"].get("frozen"):
-            reasons.append("no frozen marker")
-        if self.legacy_gates(version.number).get("release") != "approved":
-            reasons.append("gate release is not approved")
-        return Verdict(not reasons, tuple(reasons))
-
-    # Hybrid: the invariant
-
-    def _missing_outputs(self, version: Version) -> list[str]:
-        missing = []
-        for part in version.made_parts:
-            outputs = [f"versions/{version.label}/manufacturing/{part}/{name}" for name in OUTPUT_FILES]
-            outputs.append(f"drawings/{version.label}/{part}/manifest.json")
-            missing += [path for path in outputs if not (self.root / path).is_file()]
-        return [f"{len(missing)} outputs missing, first {missing[0]}"] if missing else []
-
-    def _dispositions(self, label: str, kind: str) -> dict[str, dict]:
-        return {
-            d["obligation"]: d
-            for d in self.hybrid_record()["dispositions"]
-            if d["version"] == label and d["disposition"] == kind
-        }
-
-    def _run_reasons(self, version: Version, run: Run) -> list[str]:
-        reasons = []
-        if run.bound_sha != version.manifest_sha:
-            reasons.append(f"run {run.path} is bound to another version")
-        missing = set(run.expected) - {o.obligation for o in run.outcomes}
-        if not run.complete or missing:
-            reasons.append(f"run {run.path} is incomplete: {len(missing)} expected results missing")
-        return reasons
-
-    def _result_reasons(self, label: str, runs: tuple[Run, ...]) -> list[str]:
-        accepted = self._dispositions(label, "accepted_not_verified")
-        results = [(o.obligation, o.outcome) for run in runs for o in run.outcomes]
-        results += [(run.path, run.worst) for run in runs if not run.outcomes and run.worst != "pass"]
-        fails = [ob for ob, out in results if out == "fail"]
-        unknown = [ob for ob, out in results if out == "unknown" and ob not in accepted]
-        reasons = [
-            f"a failed result can't be accepted: {ob} ({accepted[ob]['decision']})"
-            for ob in fails
-            if ob in accepted
-        ]
-        if fails:
-            reasons.append(f"{len(fails)} failed results")
-        if unknown:
-            reasons.append(f"{len(unknown)} unverified results not accepted")
-        return reasons
-
-    def _trial_reasons(self, label: str, when: str) -> list[str]:
-        trials = self.hybrid_record()["trials"]
-        tried = {t["requirement"] for t in trials if t["version"] == label and t["result"] == "pass"}
-        wanted = [r["id"] for r in self.requirements() if r.get("verification", {}).get("trial") == when]
-        return [f"trial missing before {when}: {req}" for req in wanted if req not in tried]
-
-    def hybrid_freeze(self, version: Version, runs: tuple[Run, ...]) -> Verdict:
-        reasons = []
-        if version.label in self.failed:
-            kinds = ", ".join(sorted(self.failed[version.label]))
-            reasons.append(f"failed on {version.label} ({kinds}); only a new candidate can qualify")
-        present = {run.kind for run in runs}
-        reasons += [
-            f"expected run missing: {kind}" for kind in self.profile.freeze_expects if kind not in present
-        ]
-        for run in runs:
-            reasons += self._run_reasons(version, run)
-        reasons += self._result_reasons(version.label, runs)
-        reasons += self._missing_outputs(version)
-        reasons += self._trial_reasons(version.label, "freeze")
-        return Verdict(not reasons, tuple(reasons))
+        reasons += self._commitment_reasons(label, ("brief", "approach"))
+        reasons += self.evidence(label, "freeze").reasons
+        return Verdict.of(reasons + self._trial_reasons(label, "freeze"))
 
     def _release_trial_reasons(self, label: str) -> list[str]:
         release = self.hybrid_record()["release"]
         if not release.get("claims_trial_evidence"):
             return []
-        trials = self.hybrid_record()["trials"]
         revision = release.get("revision")
-        tied = [
-            t for t in trials if t["version"] == label and t.get("revision") == revision and t.get("specimen")
-        ]
-        if tied:
-            return []
+        for t in self.hybrid_record()["trials"]:
+            if (
+                t["version"] == label
+                and t.get("revision") == revision
+                and t.get("specimen")
+                and t["result"] == "pass"
+            ):
+                return []
         return [
-            f"the release claims trial evidence; no trial of revision {revision} on {label} names a specimen"
+            f"the release claims trial evidence; no passing trial of revision {revision} on {label} names a specimen"
         ]
 
-    def hybrid_issue(self, version: Version, runs: tuple[Run, ...]) -> Verdict:
-        reasons = list(self.hybrid_freeze(version, runs).reasons)
-        freeze = self._latest("freeze", version.number)
-        if freeze is None or freeze.version != version.label:
-            reasons.append(f"no freeze commitment on {version.label}")
-        elif freeze.stale:
-            reasons.append(f"the freeze on {version.label} is stale: {freeze.changed} results changed")
-        reasons += self._release_trial_reasons(version.label)
-        reasons += self._trial_reasons(version.label, "issue")
-        return Verdict(not reasons, tuple(reasons))
-
-    # Commitments
-
-    def basis(self, kind: str, label: str) -> dict[str, str]:
-        """The basis hashes of a commitment of ``kind`` judged on version ``label``."""
-        if kind in ("brief", "approach"):
-            folder = self.root / "versions" / label
-            return {key: _sha_or_absent(folder / key) for key in self.profile.commitment_basis[kind]}
-        version = read_version(self.root, label)
-        files = [f"versions/{label}/manifest.json"]
-        files += [f"{run.path}/manifest.json" for run in read_runs(self.root, label)]
-        files += [f"versions/{label}/manufacturing/{p}/{n}" for p in version.made_parts for n in OUTPUT_FILES]
-        basis = {path: _sha_or_absent(self.root / path) for path in files}
-        if kind == "issue":
-            basis["release"] = repr(sorted(self.hybrid_record()["release"].items()))
-        return basis
-
-    def _recorded(self) -> list[dict]:
-        """Every commitment in the hybrid record, or, without one, those the legacy record migrates to."""
-        record = self.hybrid_record()
-        if record["commitments"]:
-            return record["commitments"]
-        approvals = [
-            d for d in self.decisions() if d.gate == self.profile.approach_gate and d.step == "approved"
-        ]
-        return [
-            {
-                "kind": "approach",
-                "version": d.version,
-                "decision": d.id,
-                "basis": self.basis("approach", str(d.version)),
-                "migrated": True,
-            }
-            for d in approvals
-            if d.version
-        ]
-
-    def _state(self, entry: dict, number: int) -> CommitmentState:
-        judged = f"v{number}" if entry["kind"] in ("brief", "approach") else entry["version"]
-        now = self.basis(entry["kind"], judged)
-        changed = sum(1 for key, sha in entry["basis"].items() if now.get(key) != sha)
-        changed += sum(1 for key in now if key not in entry["basis"])
-        return CommitmentState(
-            entry["kind"], entry["version"], entry["decision"], changed, bool(entry.get("migrated"))
+    def hybrid_issue(self, label: str) -> Verdict:
+        stage = self.stage_of(label)
+        reasons = (
+            [] if stage == "release" else [f"stage check: release runs only at release; the stage is {stage}"]
         )
+        freeze = self.latest("freeze", label)
+        if freeze is None or freeze.version != label:
+            reasons.append(f"no freeze commitment on {label}")
+        elif not freeze.current:
+            reasons.append(f"the freeze is not current: {freeze.text}")
+        reasons += self._commitment_reasons(label, ("brief", "approach"))
+        reasons += self.evidence(label, "issue").reasons
+        reasons += self._release_trial_reasons(label) + self._trial_reasons(label, "issue")
+        return Verdict.of(reasons)
 
-    def _latest(self, kind: str, number: int) -> CommitmentState | None:
-        entries = [
-            c for c in self._recorded() if c["kind"] == kind and version_number(c["version"]) <= number
+    # Legacy: the stage check and gate state of the pinned flow, and evidence as the aggregate of the runs present
+
+    def legacy_freeze(self, label: str) -> Verdict:
+        stage = self.stage_of(label)
+        reasons = (
+            []
+            if stage == "design_freeze"
+            else [f"stage check: freeze runs only at design_freeze; the stage is {stage}"]
+        )
+        gates = self._gates(version_number(label))
+        reasons += [
+            f"gate {g} is {gates.get(g, 'open')}"
+            for g in self.profile.staged_gates
+            if gates.get(g) != "approved"
         ]
-        return self._state(entries[-1], number) if entries else None
+        worst = {b.worst for b in current(self.bundles(label))}
+        present = next((r for r in ("missing", "fail", "unknown") if r in worst), "pass")
+        return Verdict.of(reasons + ([f"runs present: {present}"] if present != "pass" else []))
 
-    def commitment_states(self, number: int) -> tuple[CommitmentState, ...]:
-        states = (self._latest(kind, number) for kind in self.profile.commitment_basis)
-        return tuple(s for s in states if s is not None)
-
-    def commit(self, kind: str, label: str, decision: str) -> Verdict:
-        """Records a commitment on ``label``. Freeze and issue are refused unless the invariant holds."""
-        version = read_version(self.root, label)
-        runs = read_runs(self.root, label)
-        verdict = {"freeze": self.hybrid_freeze, "issue": self.hybrid_issue}.get(kind)
-        result = verdict(version, runs) if verdict else Verdict(True, ())
-        if result.allowed:
-            record = self.hybrid_record()
-            record["commitments"].append(
-                {"kind": kind, "version": label, "decision": decision, "basis": self.basis(kind, label)}
-            )
-            self.write_hybrid_record(record)
-        return result
+    def legacy_issue(self, label: str) -> Verdict:
+        stage = self.stage_of(label)
+        reasons = (
+            [] if stage == "release" else [f"stage check: release runs only at release; the stage is {stage}"]
+        )
+        product = read_record_file(self.root, label, "product.yaml") or {}
+        reasons += [] if product.get("flow", {}).get("frozen") else ["no frozen marker"]
+        gates = self._gates(version_number(label))
+        return Verdict.of(
+            reasons + ([] if gates.get("release") == "approved" else ["gate release is not approved"])
+        )
 
     # The derived view of one version
 
-    def phase(self, version: Version, commitments: tuple[CommitmentState, ...]) -> str:
-        current = {c.kind: c for c in commitments if not c.stale}
-        if self.profile.make_and_test and "issue" in current:
+    def phase(self, label: str, commitments: tuple[CommitmentState, ...]) -> str:
+        current_kinds = {c.kind: c for c in commitments if c.current}
+        if self.profile.make_and_test and "issue" in current_kinds:
             return self.profile.phase_labels["make_and_test"]
-        frozen = current.get("freeze")
-        if version.stage == "design_freeze" and frozen is not None and frozen.version == version.label:
+        frozen = current_kinds.get("freeze")
+        stage = self.stage_of(label)
+        if stage == "design_freeze" and frozen is not None and frozen.version == label:
             return self.profile.phase_labels["issue"]
-        return self.profile.phase_labels[self.profile.phase_of_stage[version.stage]]
+        return self.profile.phase_labels[self.profile.phase_of_stage[stage]]
 
     def accepted_not_verified(self, label: str) -> tuple[str, ...]:
-        items = [
+        effective, _ = self.acceptances(label)
+        return tuple(
             f"{d['requirement']} {ob}: accepted, not verified ({d['decision']})"
-            for ob, d in self._dispositions(label, "accepted_not_verified").items()
-        ]
-        items += [
-            f"{d.accepts_unproven} on {label}: accepted, not verified ({d.id}); names no requirement"
-            for d in self.decisions()
-            if d.accepts_unproven and d.version == label
-        ]
-        return tuple(items)
-
-    def assess(self, label: str) -> Assessment:
-        version = read_version(self.root, label)
-        runs = read_runs(self.root, label)
-        commitments = self.commitment_states(version.number)
-        return Assessment(
-            label=label,
-            stage=version.stage,
-            phase=self.phase(version, commitments),
-            legacy_freeze=self.legacy_freeze(version, runs),
-            legacy_issue=self.legacy_issue(version),
-            hybrid_freeze=self.hybrid_freeze(version, runs),
-            hybrid_issue=self.hybrid_issue(version, runs),
-            commitments=commitments,
-            accepted_not_verified=self.accepted_not_verified(label),
-            findings=self.routed.get(label, ()),
+            for ob, d in effective.items()
         )
 
-
-def _aggregate(runs: tuple[Run, ...]) -> str:
-    worst = {run.worst for run in runs}
-    return next((result for result in ("fail", "unknown") if result in worst), "pass")
+    def assess(self, label: str) -> Assessment:
+        commitments = self.commitment_states(label)
+        return Assessment(
+            label=label,
+            stage=self.stage_of(label),
+            phase=self.phase(label, commitments),
+            legacy_freeze=self.legacy_freeze(label),
+            legacy_issue=self.legacy_issue(label),
+            evidence=self.evidence(label, "own"),
+            hybrid_freeze=self.hybrid_freeze(label),
+            hybrid_issue=self.hybrid_issue(label),
+            failed=self.view(label).failed(),
+            commitments=commitments,
+            accepted_not_verified=self.accepted_not_verified(label),
+            needs_confirmation=self.needs_confirmation(label),
+            findings=self.routed.get(label, ()),
+        )
 
 
 def _sha_or_absent(path: Path) -> str:

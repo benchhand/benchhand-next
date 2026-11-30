@@ -4,10 +4,14 @@
 
 """Reads a copy of a test-project record (``hw/``) into the facts the phase replay judges.
 
-A run is any bundle whose ``manifest.json`` has a ``bundle.*`` layout under ``checks/<version>/<kind>/``,
-``motion/<version>/<name>/`` or ``drawings/<version>/<name>/``. Its kind is the check folder name, or
-``motion`` or ``drawings``. A gate decision's version comes from its title ("Provisional PARTS gate on v9",
-"... voided"), and its gate from the title word or the front matter's ``from``/``to`` edge.
+A bundle is a folder with a ``manifest.json`` of a ``bundle.*`` layout under ``checks/<version>/<kind>/``,
+``motion/<version>/<name>/`` or ``drawings/<version>/<name>/``. Reading one verifies its seal: every file the
+manifest lists exists and has the listed sha256. A check bundle without its result is ``missing``. An outcome or
+a status this reader doesn't know, ``not_assessed`` included, reads ``unknown``, never pass.
+
+A gate decision's version comes from its title ("Provisional PARTS gate on v9", "... voided"), and its gate from
+the title word or the front matter's ``from``/``to`` edge. A decision's ``accepts`` front matter is the scope
+of an owner's acceptance of an unverified result.
 """
 
 from __future__ import annotations
@@ -16,26 +20,18 @@ import hashlib
 import json
 import re
 import shutil
-from dataclasses import dataclass
+import subprocess
+import sys
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import yaml
 
 RUN_TOPS = ("checks", "motion", "drawings")
-
-# Bytes the replay never reads: geometry, rasters, PDFs and the raw motion sweeps, whose result.json carries no
-# outcomes (up to 35 MB each; the replay reads a sweep's status from its manifest). Skipping them keeps the copy
-# to about a tenth of the 1.6 GB record. Manufacturing outputs (.3mf, .stl) are kept: freeze hashes them.
-_IGNORE_ANYWHERE = shutil.ignore_patterns("*.step", "*.glb", "*.png", "*.pdf", "renders", "concept")
-
-
-def _copy_ignore(folder: str, names: list[str]) -> set[str]:
-    ignored = set(_IGNORE_ANYWHERE(folder, names))
-    if Path(folder).parent.parent.name == "motion":
-        ignored |= {"result.json"} & set(names)
-    return ignored
-
+OUTPUT_FILES = ("manufacturing.json", "part.3mf", "part.stl", "part.step")
+KNOWN_OUTCOMES = {"pass": "pass", "fail": "fail", "not_applicable": "not_applicable"}
+KNOWN_STATUSES = {"pass": "pass", "fail": "fail"}
 
 GATE_WORDS = {"INTENT": "intent", "VARIANT": "variant", "LAYOUT": "layout_freeze", "PARTS": "parts"}
 GATE_WORDS |= {"DETAIL": "detail", "ANALYSIS": "analysis", "DESIGN": "design_freeze", "RELEASE": "release"}
@@ -53,52 +49,154 @@ def sha256_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def sha256_data(data: object) -> str:
+    """The sha256 of a record item, independent of key order and formatting."""
+    return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+
+
 def version_number(label: str) -> int:
     return int(label.removeprefix("v"))
 
 
 def copy_record(source: Path, dest: Path) -> Path:
-    """Copies the record folder ``source`` to ``dest`` without the bytes the replay never reads."""
+    """Copies the record folder ``source`` to ``dest``. On macOS it clones (APFS copy-on-write), so a write to the
+    copy never reaches the source."""
     if dest.resolve().is_relative_to(source.resolve()):
         raise ValueError(f"the copy {dest} must lie outside the record {source}")
-    shutil.copytree(source, dest, ignore=_copy_ignore, symlinks=True)
+    if sys.platform == "darwin":
+        subprocess.run(["cp", "-cR", str(source), str(dest)], check=True)
+    else:
+        shutil.copytree(source, dest, symlinks=True)
     return dest
+
+
+def seal_errors(folder: Path, files: dict[str, str]) -> tuple[str, ...]:
+    """The files of a seal that are absent or whose bytes differ from the sealed sha256."""
+    errors = []
+    for name, sha in sorted(files.items()):
+        path = folder / name
+        if not path.is_file():
+            errors.append(f"{name} absent")
+        elif sha256_file(path) != sha:
+            errors.append(f"{name} changed")
+    return tuple(errors)
 
 
 @dataclass(frozen=True)
 class Outcome:
     obligation: str
     outcome: str
+    stage: str | None
 
 
 @dataclass(frozen=True)
 class Finding:
     code: str
-    subject: str
+    subject: dict
     obligation: str
     outcome: str
 
+    @property
+    def subject_text(self) -> str:
+        return ",".join(f"{k}={v}" for k, v in sorted(self.subject.items()))
+
 
 @dataclass(frozen=True)
-class Run:
+class Bundle:
+    top: str
     kind: str
     path: str
+    producer: str
     status: str
     bound_sha: str
     identity: str
+    replaces: str | None
+    recipe: dict
+    seal: tuple[str, ...]
+    result: str
     complete: bool
-    expected: tuple[str, ...]
+    missing_outcomes: int
     outcomes: tuple[Outcome, ...]
     findings: tuple[Finding, ...]
+    dependencies: dict = field(default_factory=dict)
 
     @property
     def worst(self) -> str:
-        """The run's worst result: fail before unknown before pass. A run's own status counts too."""
+        """The bundle's worst result: missing, then fail, then unknown, then pass."""
+        if self.result == "missing":
+            return "missing"
         seen = {o.outcome for o in self.outcomes} | {self.status}
-        for result in ("fail", "unknown", "warn"):
-            if result in seen:
-                return "unknown" if result == "warn" else result
-        return "pass"
+        return next((r for r in ("fail", "unknown") if r in seen), "pass")
+
+
+def _read_result(bundle: Path) -> dict | None:
+    path = bundle / "result.json"
+    if not path.is_file():
+        return None
+    data = json.loads(path.read_text())
+    return data if isinstance(data, dict) and "outcomes" in data else None
+
+
+def _outcomes(result: dict) -> tuple[Outcome, ...]:
+    stages = {e["id"]: e.get("stage") for e in result.get("expected", [])}
+    return tuple(
+        Outcome(o["obligation"], KNOWN_OUTCOMES.get(o.get("outcome"), "unknown"), stages.get(o["obligation"]))
+        for o in result.get("outcomes", [])
+    )
+
+
+def _findings(result: dict) -> tuple[Finding, ...]:
+    return tuple(
+        Finding(
+            f["code"],
+            f.get("subject") or {},
+            f.get("obligation", ""),
+            KNOWN_OUTCOMES.get(f.get("outcome"), "unknown"),
+        )
+        for f in result.get("findings", [])
+    )
+
+
+def read_bundle(root: Path, top: str, bundle: Path) -> Bundle:
+    manifest_path = bundle / "manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    result = _read_result(bundle) if top == "checks" else None
+    missing = top == "checks" and result is None
+    result = result or {}
+    expected = {e["id"] for e in result.get("expected", [])}
+    outcomes = _outcomes(result)
+    return Bundle(
+        top=top,
+        kind=bundle.name if top == "checks" else top,
+        path=bundle.relative_to(root).as_posix(),
+        producer=str(manifest.get("producer", "")),
+        status=KNOWN_STATUSES.get(manifest.get("status"), "unknown"),
+        bound_sha=str(manifest.get("version_manifest_sha256", "")),
+        identity=sha256_file(manifest_path),
+        replaces=manifest.get("replaces"),
+        recipe=manifest.get("recipe") or {},
+        seal=seal_errors(bundle, manifest.get("files") or {}),
+        result="missing" if missing else "present",
+        complete=bool(result.get("complete", not missing)),
+        missing_outcomes=len(expected - {o.obligation for o in outcomes}),
+        outcomes=outcomes,
+        findings=_findings(result),
+        dependencies=result.get("dependencies") or {},
+    )
+
+
+def _bundle_folders(root: Path, label: str):
+    for top in RUN_TOPS:
+        folder = root / top / label
+        if folder.is_dir():
+            for bundle in sorted(folder.iterdir()):
+                if (bundle / "manifest.json").is_file():
+                    yield top, bundle
+
+
+def read_bundles(root: Path, label: str) -> tuple[Bundle, ...]:
+    """Every bundle published for a version, a replaced one included: a rerun publishes beside it."""
+    return tuple(read_bundle(root, top, bundle) for top, bundle in _bundle_folders(root, label))
 
 
 @dataclass(frozen=True)
@@ -107,10 +205,47 @@ class Version:
     stage: str
     manifest_sha: str
     made_parts: tuple[str, ...]
+    files: dict[str, str]
+    seal: tuple[str, ...]
+    has_independent_joint: bool
+    part_sha: dict[str, str]
 
     @property
     def number(self) -> int:
         return version_number(self.label)
+
+
+def _made_parts(manifest: dict) -> tuple[str, ...]:
+    made = manifest.get("manufacturing", {})
+    return tuple(sorted(pn for pn, m in made.items() if m.get("eligibility", {}).get("make_buy") == "make"))
+
+
+def read_version(root: Path, label: str) -> Version:
+    folder = root / "versions" / label
+    manifest_path = folder / "manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    product = load_yaml((folder / "record" / "product.yaml").read_text())
+    files = manifest.get("files") or {}
+    return Version(
+        label=label,
+        stage=product["flow"]["stage"],
+        manifest_sha=sha256_file(manifest_path),
+        made_parts=_made_parts(manifest),
+        files=files,
+        seal=seal_errors(folder, files),
+        has_independent_joint=any(j.get("type") != "fixed" for j in manifest.get("joints", [])),
+        part_sha={pn: str(p.get("source_sha256", "")) for pn, p in (manifest.get("parts") or {}).items()},
+    )
+
+
+def version_labels(root: Path) -> list[str]:
+    labels = [p.name for p in (root / "versions").iterdir() if re.fullmatch(r"v\d+", p.name)]
+    return sorted(labels, key=version_number)
+
+
+def read_record_file(root: Path, label: str, name: str) -> Any:
+    path = root / "versions" / label / "record" / name
+    return load_yaml(path.read_text()) if path.is_file() else None
 
 
 @dataclass(frozen=True)
@@ -122,77 +257,8 @@ class Decision:
     step: str | None
     version: str | None
     accepts_unproven: str | None
-
-
-def _subject_text(subject: object) -> str:
-    if isinstance(subject, dict):
-        return ",".join(f"{k}={v}" for k, v in sorted(subject.items()))
-    return str(subject)
-
-
-def _read_result(bundle: Path) -> dict:
-    result = bundle / "result.json"
-    if not result.is_file():
-        return {}
-    data = json.loads(result.read_text())
-    return data if isinstance(data, dict) and "outcomes" in data else {}
-
-
-def read_run(root: Path, kind: str, bundle: Path) -> Run:
-    manifest_path = bundle / "manifest.json"
-    manifest = json.loads(manifest_path.read_text())
-    result = _read_result(bundle)
-    findings = tuple(
-        Finding(f["code"], _subject_text(f.get("subject")), f.get("obligation", ""), f.get("outcome", ""))
-        for f in result.get("findings", [])
-    )
-    return Run(
-        kind=kind,
-        path=bundle.relative_to(root).as_posix(),
-        status=manifest["status"],
-        bound_sha=manifest["version_manifest_sha256"],
-        identity=sha256_file(manifest_path),
-        complete=bool(result.get("complete", True)),
-        expected=tuple(e["id"] for e in result.get("expected", [])),
-        outcomes=tuple(Outcome(o["obligation"], o["outcome"]) for o in result.get("outcomes", [])),
-        findings=findings,
-    )
-
-
-def _bundles(root: Path, label: str):
-    for top in RUN_TOPS:
-        folder = root / top / label
-        if not folder.is_dir():
-            continue
-        for bundle in sorted(folder.iterdir()):
-            if (bundle / "manifest.json").is_file():
-                yield (bundle.name if top == "checks" else top), bundle
-
-
-def read_runs(root: Path, label: str) -> tuple[Run, ...]:
-    return tuple(read_run(root, kind, bundle) for kind, bundle in _bundles(root, label))
-
-
-def _made_parts(manifest: dict) -> tuple[str, ...]:
-    made = manifest.get("manufacturing", {})
-    return tuple(sorted(pn for pn, m in made.items() if m.get("eligibility", {}).get("make_buy") == "make"))
-
-
-def read_version(root: Path, label: str) -> Version:
-    folder = root / "versions" / label
-    manifest_path = folder / "manifest.json"
-    product = load_yaml((folder / "record" / "product.yaml").read_text())
-    return Version(
-        label=label,
-        stage=product["flow"]["stage"],
-        manifest_sha=sha256_file(manifest_path),
-        made_parts=_made_parts(json.loads(manifest_path.read_text())),
-    )
-
-
-def read_versions(root: Path) -> list[Version]:
-    labels = [p.name for p in (root / "versions").iterdir() if re.fullmatch(r"v\d+", p.name)]
-    return [read_version(root, label) for label in sorted(labels, key=version_number)]
+    accepts: dict | None
+    sha: str
 
 
 def _front_matter(text: str) -> dict:
@@ -219,14 +285,17 @@ def read_decision(path: Path, edge_gates: dict[tuple[str, str], str]) -> Decisio
     if titled is not None:
         gate = GATE_WORDS.get(titled["word"], gate)
     unproven = ACCEPTS_UNPROVEN.match(title)
+    status = str(front.get("status", ""))
     return Decision(
         id=path.name[:6],
         title=title,
-        status=str(front.get("status", "")),
+        status=status,
         gate=gate,
-        step=_gate_step(str(front.get("status", "")), titled) if gate else None,
+        step=_gate_step(status, titled) if gate else None,
         version=titled["version"] if titled else (unproven["version"] if unproven else None),
         accepts_unproven=unproven["what"] if unproven else None,
+        accepts=front.get("accepts"),
+        sha=sha256_file(path),
     )
 
 

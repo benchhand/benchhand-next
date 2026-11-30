@@ -1,0 +1,17 @@
+{
+  "files": {
+    "result.json": "91714dc2fe7a31b755c185e6c2ec5a3d76beff33e514b1b404e7d2cb8e93977b"
+  },
+  "layout": "bundle.checks",
+  "params": {
+    "S": "fits.stackup",
+    "V": "v2"
+  },
+  "path": "hw/checks/v2/fits.stackup",
+  "producer": "synthetic fits.stackup",
+  "recipe": {},
+  "replaces": null,
+  "schema_version": 1,
+  "status": "pass",
+  "version_manifest_sha256": "d4855801b6eda1316e45e0504fb3b95b85f36629b5a3b1c61ca0f21446af9bed"
+}

@@ -1,0 +1,18 @@
+{
+  "complete": true,
+  "dependencies": {},
+  "expected": [
+    {
+      "id": "bom.reconcile@SYN-0001",
+      "stage": "layout"
+    }
+  ],
+  "findings": [],
+  "outcomes": [
+    {
+      "obligation": "bom.reconcile@SYN-0001",
+      "outcome": "pass"
+    }
+  ],
+  "result": "pass"
+}

@@ -1,0 +1,10 @@
+occurrences:
+  - id: body
+    PN: SYN-0001
+  - id: base
+    PN: SYN-0002
+operations:
+  - id: op-1
+    kind: place
+    part: '@body'
+    into: '@base'

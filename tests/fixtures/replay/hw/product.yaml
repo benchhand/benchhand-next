@@ -1,0 +1,5 @@
+record_version: 2
+id: synthetic-replay
+flow:
+  stage: design_freeze
+  recheck_from: ground

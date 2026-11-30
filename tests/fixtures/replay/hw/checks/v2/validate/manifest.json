@@ -1,0 +1,17 @@
+{
+  "files": {
+    "result.json": "ca121c50ede9a09289a1de1ad5c5eed7ebeb4f9ce0d92dee244230d4e34ad5cc"
+  },
+  "layout": "bundle.checks",
+  "params": {
+    "S": "validate",
+    "V": "v2"
+  },
+  "path": "hw/checks/v2/validate",
+  "producer": "synthetic validate",
+  "recipe": {},
+  "replaces": null,
+  "schema_version": 1,
+  "status": "pass",
+  "version_manifest_sha256": "d4855801b6eda1316e45e0504fb3b95b85f36629b5a3b1c61ca0f21446af9bed"
+}

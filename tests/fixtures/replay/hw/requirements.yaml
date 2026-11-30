@@ -1,0 +1,13 @@
+requirements:
+  - id: REQ-001
+    text: The body seats on the base without a tool.
+    priority: must
+    verification:
+      method: A
+      criteria: The access check finds a clear path for the body.
+  - id: REQ-002
+    text: The body holds a 20 N pull.
+    priority: must
+    verification:
+      method: T
+      criteria: A pull test at 20 N shows no slip.

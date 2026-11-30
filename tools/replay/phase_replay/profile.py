@@ -2,18 +2,29 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Loads the pinned legacy flow and the draft hybrid profile that the phase replay runs together."""
+"""Loads the pinned legacy flow, its check list, and the draft hybrid profile that the phase replay runs together.
+
+Loading refuses a hybrid profile that would weaken the invariant or the key gates: an unknown key, a stage in no
+phase or in two, ``design_freeze`` or ``release`` left out of ``asks_user``, and a ``sweep.full`` identity that a
+smoke or changed-only sweep would match.
+"""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
 
-import yaml
+from .policy import CheckPolicy
+from .record import load_yaml
 
 HYBRID_PROFILE = Path(__file__).with_name("hybrid-profile.yaml")
 REPO_ROOT = Path(__file__).resolve().parents[3]
 LEGACY_FLOW = REPO_ROOT / "tests" / "fixtures" / "flow" / "prototype-412b5d9" / "flow.yaml"
+PROFILE_KEYS = frozenset(
+    {"phases", "make_and_test", "commitments", "asks_user", "check_evidence", "routes", "escalate_after"}
+)
+KEY_GATES = ("design_freeze", "release")
+FULL_SWEEP_OPTIONS = {"smoke": False, "changed_only": None}
 
 
 @dataclass(frozen=True)
@@ -21,12 +32,13 @@ class Profile:
     stages: tuple[str, ...]
     staged_gates: tuple[str, ...]
     edge_gates: dict[tuple[str, str], str]
+    check_policy: CheckPolicy
     phase_of_stage: dict[str, str]
     phase_labels: dict[str, str]
     make_and_test: bool
-    commitment_basis: dict[str, tuple[str, ...]]
+    commitment_items: dict[str, tuple[str, ...]]
     approach_gate: str
-    freeze_expects: tuple[str, ...]
+    check_evidence: dict[str, dict]
     routes: tuple[tuple[str, str], ...]
     escalate_after: int
 
@@ -45,22 +57,38 @@ def _phase_of_stage(phases: list[dict], stages: tuple[str, ...]) -> dict[str, st
     return owner
 
 
+def _refuse_weakening(draft: dict) -> None:
+    unknown = sorted(set(draft) - PROFILE_KEYS)
+    if unknown:
+        raise ValueError(f"the profile sets unknown keys {unknown}; a profile can't change the invariant")
+    delegated = [gate for gate in KEY_GATES if gate not in draft["asks_user"]]
+    if delegated:
+        raise ValueError(f"{delegated} must ask the user (FR-027, FR-074)")
+    sweep = draft["check_evidence"].get("sweep.full", {})
+    if sweep.get("options") != FULL_SWEEP_OPTIONS or sweep.get("case_excludes") != "smoke":
+        raise ValueError(
+            f"sweep.full must require options {FULL_SWEEP_OPTIONS} and exclude a smoke case, or a smoke sweep would"
+            " satisfy it"
+        )
+
+
 def load_profile(legacy_flow: Path = LEGACY_FLOW, hybrid: Path = HYBRID_PROFILE) -> Profile:
-    """Loads both files. Refuses a hybrid profile that leaves a legacy stage without exactly one phase."""
-    flow = yaml.safe_load(legacy_flow.read_text())
-    draft = yaml.safe_load(hybrid.read_text())
+    flow = load_yaml(legacy_flow.read_text())
+    draft = load_yaml(hybrid.read_text())
+    _refuse_weakening(draft)
     stages = tuple(flow["stages"])
     commitments = draft["commitments"]
     return Profile(
         stages=stages,
         staged_gates=tuple(g["id"] for g in flow["gates"] if g["kind"] == "provisional+full+human"),
         edge_gates={(e["from"], e["to"]): e["gate"] for e in flow["edges"] if "gate" in e},
+        check_policy=CheckPolicy.load(legacy_flow.parent / flow["rules"]["checks_by_iteration"]["file"]),
         phase_of_stage=_phase_of_stage(draft["phases"], stages),
         phase_labels={p["id"]: p["label"] for p in draft["phases"]},
         make_and_test=bool(draft["make_and_test"]),
-        commitment_basis={kind: tuple(c.get("basis", ())) for kind, c in commitments.items()},
+        commitment_items={kind: tuple(c.get("items", ())) for kind, c in commitments.items()},
         approach_gate=commitments["approach"]["migrate_from_gate"],
-        freeze_expects=tuple(draft["freeze_expects"]),
+        check_evidence=draft["check_evidence"],
         routes=tuple((r["prefix"], r["activity"]) for r in draft["routes"]),
         escalate_after=int(draft["escalate_after"]),
     )

@@ -1,0 +1,17 @@
+{
+  "files": {
+    "result.json": "8fab214af49b16d708106c5929595b897e668339acfa5ff6f3aa90bc4540e519"
+  },
+  "layout": "bundle.checks",
+  "params": {
+    "S": "evidence.check",
+    "V": "v2"
+  },
+  "path": "hw/checks/v2/evidence.check",
+  "producer": "synthetic evidence.check",
+  "recipe": {},
+  "replaces": null,
+  "schema_version": 1,
+  "status": "pass",
+  "version_manifest_sha256": "d4855801b6eda1316e45e0504fb3b95b85f36629b5a3b1c61ca0f21446af9bed"
+}
