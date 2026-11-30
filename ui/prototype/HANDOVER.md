@@ -7,6 +7,129 @@ mock data and carries a **Mock data** badge.
 
 Bead: `bhn-mol-ufvj` (design-surface molecule). The visual-approval gate (`bhn-mol-688i`) is open for you.
 
+## Information architecture (redesign round, 2026-11-30)
+
+One live page. Every route renders inside the same shell, and the 3D viewer never unmounts.
+
+### Shell
+
+| Region | Job | Content |
+|---|---|---|
+| Top bar | Set the context | wordmark, project id once, version picker, search (`/` or Ctrl-K), live status (its menu holds the build replay), theme |
+| Stage rail | Switch stages | the 13 stages with their gate states, then History and Files. The only navigation |
+| Main panel | Show what's next | "Next for you" (the open gate or question), the stage's own content, then tabs Decisions, Requirements, Checks |
+| Viewer dock | Watch the model | the live 3D view of the selected version, compare overlay or side by side, camera controls |
+| Drawer | Detail on demand | any part, interface, decision, requirement, check, gate step or file, in sub-tabs |
+
+Breakpoints, one column grid for every route:
+
+| Width | Grid |
+|---|---|
+| 1280 and up | rail 13rem · main `minmax(0, 1fr)` · viewer `minmax(24rem, 0.9fr)`, viewer sticky |
+| 768 to 1279 | rail 12rem · one column: viewer (40vh) above the main panel |
+| under 768 | the rail becomes a scrolling strip under the top bar · viewer (35vh) · main panel |
+
+The drawer is `min(34rem, 100vw)` wide and slides over the viewer column, so it is never a sliver.
+
+```wireloom
+window "benchhand":
+  header:
+    row:
+      text "benchhand" bold
+      text "gem-harness-anchor"
+      combo "Version" value="v36"
+      button "Search" icon=search
+      text "Live"
+      button "Dark"
+  row:
+    col 180:
+      list:
+        item "01 Ground"
+        item "02 Intent"
+        item "07 Detail (now)"
+        item "13 Release"
+      divider
+      list:
+        item "History"
+        item "Files"
+    col fill:
+      section "Next for you" accent=warning:
+        text "Approve the detail on v36"
+        row:
+          button "Approve" primary
+          button "Send back"
+      section "Detail":
+        text "Stage content, outputs, linked IDs"
+      tabs:
+        tab "Decisions" active
+        tab "Requirements"
+        tab "Checks"
+    col fill:
+      image label="Live 3D viewer" height=320
+      row:
+        button "Overlay"
+        button "Side by side"
+        button "Reset view"
+```
+
+Nobody rendered the wireframe: the project has no wireloom renderer installed.
+
+### Routes and overlays
+
+| Route | Shows |
+|---|---|
+| `#/stage/<id>` (home is the current stage) | Next for you, the stage, the Decisions, Requirements and Checks tabs |
+| `#/history?from=&to=&obj=` | the version picker (any two), the part and field diff, the drawing and render slider; the viewer shows the compare. `obj` filters to one object |
+| `#/files?kind=&part=` | every output of the selected version, grouped by kind, filtered by part |
+| `#/files/release` | the release package: what ships and what is missing |
+
+History and Files are the two subpages. History spans two versions, and the rest of the shell shows one. Files is a
+list of outputs to fetch, not a stage's work.
+
+Overlays: the detail drawer (part, interface, decision, requirement, check family, gate step, file), the search
+dialog, the image lightbox, and the provenance popover on a known value.
+
+### Removed
+
+| Removed | Why |
+|---|---|
+| Flow page | its strip is the stage rail; its gate table is the rail's gate states and Next for you |
+| Walkthrough and its Next/Previous bar | the stage rail switches stages in place |
+| Gate card page | the decision block in the stage panel; a past gate step opens in the drawer |
+| Viewer page and Open in 3D | the viewer is always docked |
+| Compare and Versions pages | History |
+| Record page | Decisions, Requirements and Checks tabs; use case in Ground; BOM in the BOM stage and Files |
+| Concepts page | variant cards in the Concept stage, with a lightbox |
+| Gallery | renders and drawings follow the version, in Files and in the stage that made them |
+| Events page | the live status speaks each event; the event list is in this file |
+| Developer: API calls | the endpoints are in this file |
+| Mock-data badges, page subtitles, helper lines | they described the page instead of changing what the user does |
+
+### Owner notes mapped
+
+| Owner note | Change |
+|---|---|
+| Easier way to switch stages | the stage rail, always visible, switches in place |
+| Clicking a stage in Flow jumps to the walkthrough | Flow and Walkthrough are one main panel |
+| The purpose of the walkthrough | gone; each stage panel shows what is next for you |
+| Microcopy; "Developer: API calls" adds nothing | removed; copy pass over every string |
+| Several ways to switch stages | one: the rail |
+| One screen per stage, live viewer at all times | the viewer dock never unmounts |
+| What is the gate card for | a "Next for you" decision block: what you approve, what changed, blockers in words, CEL behind a disclosure |
+| One overview, overlays for detail, subpages only when needed | the shell, the drawer, History and Files |
+| Decisions and requirements only reachable through the viewer | tabs under every stage |
+| Mouse controls don't work side by side | one orbit control per view, sharing one camera and target |
+| Text needs structure (IF-027) | interfaces render as parts, joint, fit table, assumptions and decisions; prose behind "Original text" |
+| Inspector too dense; viewer and inspector separate | the drawer, opening on a summary, with sub-tabs |
+| Compare two specific versions; Open in 3D duplicates | History's from and to pickers drive the docked viewer |
+| Versions combined with compare and history | one History view |
+| Data still JSON (use case) | known values render as value, status badge and a provenance popover |
+| Record inspector very narrow | the drawer is up to 34rem wide on every route |
+| Some record items clickable, others not | every reference ID is a link that opens the drawer; nothing else looks like one |
+| Remove the descriptive or hedging slop | subtitles, helper lines and repeated product ids removed |
+| Access to STEP, BOM, assembly guide (addendum) | Files, the release package, search |
+| One guided live page; gallery illogical; concepts lightbox (addendum 2) | reading order rail → Next for you → stage → drawer; Gallery removed; concept cards with a lightbox |
+
 ## Five minutes: run it and what to look at
 
 ```sh
