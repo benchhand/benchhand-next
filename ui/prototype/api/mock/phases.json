@@ -32,7 +32,7 @@
    "title": "Assembly access",
    "requirement": "REQ-004",
    "check": "assembly-access",
-   "open": "The v36 assembly-access check fails."
+   "open": "Tie insertion and tool access along the assembly sequence. The full check tests it on each version."
   },
   {
    "id": "pivot-range",

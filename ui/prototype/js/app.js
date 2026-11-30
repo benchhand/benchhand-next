@@ -85,7 +85,7 @@ function commitments(flow, phase, stale = []) {
   if (!steps.length) return h("p.commit.none", {}, "Nothing committed");
   return h("ul.commits", {}, steps.map((x) => {
     const old = stale.find((s) => s.gate === x.gate && s.decision === x.decision);
-    if (old) return h("li.commit", {}, `${x.stage} `, status("stale", `approved on ${old.approved_on} · ${old.changed.length} results changed since`), " · ", h("span.mono", {}, x.decision));
+    if (old) return h("li.commit.stale", {}, `${x.stage} · `, h("span.mono", {}, x.decision), status("stale", `Approved on ${old.approved_on} · ${old.changed.length} results changed since`));
     return h("li.commit", {}, `${x.stage} approved${x.version ? ` · ${x.version}` : ""} · `, h("span.mono", {}, x.decision));
   }));
 }

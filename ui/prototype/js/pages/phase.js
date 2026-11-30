@@ -126,11 +126,11 @@ function blockerPanel({ flow, version, phase }) {
   const failed = version.checks.some((c) => c.result !== "pass");
   const freeze = term("phase", "freeze", "design freeze");
   const items = [...checkBlockers(version), ...gateBlockers(flow, version)];
+  if (phase.id === "issue") items.push(h("li.blocker-item", {}, status("not_run", "Missing"), h("span.blocker-what", {}, "Release needs a frozen version. None is recorded.")));
   return h("section.sub.blocker-panel", { "aria-labelledby": "blocker-h" },
     h("h2", { id: "blocker-h" }, "What blocks the ", freeze, ` on ${version.label}`),
     h("p", {}, failed ? `The full check on ${version.label} fails, so it cannot be frozen. A new version that passes can be.` : `The full check on ${version.label} passes. These requirements are still open.`),
-    h("ul.blockers", {}, items),
-    phase.id === "issue" ? h("p", {}, status("not_run", "Missing"), " Release needs a frozen version. None is recorded.") : null);
+    h("ul.blockers", {}, items));
 }
 
 // Brief: the obligations.
@@ -142,7 +142,9 @@ function obligations({ req, verification, version, flow, phase }) {
     return h("li.obligation", {},
       h("div.obligation-head", {}, ref(r.id), status(st, STATUS_WORD[st])),
       h("p", {}, linkify(r.text)),
-      v.length ? h("p.muted", {}, "Proof: ", v.map((x) => [term("verification.method", x.method, METHOD[x.method] ?? x.method), ". ", linkify(x.criteria)])) : h("p.muted", {}, "No proof method recorded."));
+      v.length ? h("details.proof", {}, h("summary", {}, `Proof: ${v.map((x) => METHOD[x.method] ?? x.method).join(", ")}`),
+        v.map((x) => h("p", {}, term("verification.method", x.method, METHOD[x.method] ?? x.method), ". ", linkify(x.criteria))))
+        : h("p.muted", {}, "No proof method recorded."));
   };
   const open = req.assumptions.filter((a) => a.status === "open");
   const agreed = approvals(flow, phase);
@@ -181,7 +183,7 @@ async function risks({ flow, version, phases, phase }) {
       h("p.muted", {}, "The concept study’s D is a bought clamp collar in a printed pocket. The chosen D, the shaft-root swivel, is a different design, and the record does not link the two.")),
     layout.map(({ step }) => h("p", {}, "Layout: ", stale ? status("stale", `Approved on ${stale.approved_on} · ${plural(stale.changed.length, "result")} changed since`) : status("met", `Approved on ${step.version}`), " · ", ref(step.decision))),
     stale ? h("details.sub", {}, h("summary", {}, `What changed since ${stale.approved_on}`), proposed(stale.derived_from),
-      table(["Check", stale.approved_on, stale.compared_with], stale.changed.map((x) => [ref(`check:${x.check}`, x.check), x.was, x.now]))) : null,
+      table(["Check", stale.approved_on, stale.compared_with], stale.changed.map((x) => [h("code", {}, x.check), x.was, x.now]))) : null,
     h("section.sub", { "aria-labelledby": "risks-h" },
       h("div.obligation-head", {}, h("h2", { id: "risks-h" }, `Open risks · ${version.label}`), proposed("The record has no risk register: severity and the linked requirement are proposed fields.")),
       h("ol.risks", {}, phases.risks.map(risk))),
