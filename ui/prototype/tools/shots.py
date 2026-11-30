@@ -128,7 +128,9 @@ def drawer(page: Page, base: str, name: str, route: str, ref: str) -> None:
     page.screenshot(path=str(OUT / f"{name}-{width}.png"))
 
 
-def dark(page: Page, base: str, width: int, name: str = "stage-detail", route: str = "#/stage/detail") -> None:
+def dark(
+    page: Page, base: str, width: int, name: str = "stage-detail", route: str = "#/stage/detail"
+) -> None:
     page.goto(f"{base}/?dark{route}")
     page.reload()
     page.wait_for_timeout(1500)

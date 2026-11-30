@@ -206,7 +206,16 @@ def check_summary(hw: Path, version: str) -> list[dict[str, Any]]:
                 "findings": [
                     {
                         k: f.get(k)
-                        for k in ("id", "code", "severity", "outcome", "subject", "uncertainty", "consequence", "remedy")
+                        for k in (
+                            "id",
+                            "code",
+                            "severity",
+                            "outcome",
+                            "subject",
+                            "uncertainty",
+                            "consequence",
+                            "remedy",
+                        )
                     }
                     for f in body.get("findings", [])
                 ],
