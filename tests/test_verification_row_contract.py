@@ -83,11 +83,20 @@ def test_a_row_without_the_reason_or_decision_its_result_needs_is_refused(row: d
     assert violations(VERIFICATION_ROW_ID, row)
 
 
-def test_the_model_refuses_what_the_schema_refuses() -> None:
-    with pytest.raises(ValidationError, match="waived|decision"):
-        VerificationRow.model_validate(_row("waived", reason="Too short a run."))
-    with pytest.raises(ValidationError):
-        VerificationRow.model_validate(_row("not_applicable", reason=None, decision=None))
+@pytest.mark.parametrize(
+    "row",
+    [
+        pytest.param(_row("waived", reason="Too short a run."), id="waived-without-a-decision"),
+        pytest.param(_row("waived", reason=None, decision="DR-005"), id="waived-with-a-null-reason"),
+        pytest.param(
+            _row("waived", reason="Too short a run.", decision=None), id="waived-with-a-null-decision"
+        ),
+        pytest.param(_row("not_applicable", reason=None, decision=None), id="not-applicable-with-both-null"),
+    ],
+)
+def test_the_model_refuses_what_the_schema_refuses(row: dict[str, Any]) -> None:
+    with pytest.raises(ValidationError, match="verification-row.schema.json"):
+        VerificationRow.model_validate(row)
 
 
 def test_the_model_keeps_the_columns_the_caller_set() -> None:
@@ -125,6 +134,8 @@ def test_the_ajv_validator_agrees() -> None:
         _row("not_applicable", reason=None, decision=None),
         _row("waived", reason="Too short a run."),
         _row("waived", decision="DR-005"),
+        _row("waived", reason=None, decision="DR-005"),
+        _row("waived", reason="Too short a run.", decision=None),
     ]
     script = (
         f"const {{ validate }} = await import({json.dumps(VERIFICATION_ROW_VALIDATOR.as_uri())});\n"
@@ -133,4 +144,4 @@ def test_the_ajv_validator_agrees() -> None:
     run = subprocess.run(
         ["node", "--input-type=module", "-e", script], capture_output=True, text=True, check=True
     )
-    assert json.loads(run.stdout) == [True, True, True, True, False, False, False, False]
+    assert json.loads(run.stdout) == [True, True, True, True, False, False, False, False, False, False]

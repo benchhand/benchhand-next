@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.github.io/benchhand/contracts/record/verification-row.schema.json",
   "title": "benchhand verification matrix row (hw/verification.csv)",
-  "description": "One hw/verification.csv row; the column order is the property order. A not_applicable row states a reason\nor a decision id, and a waived row states both. A blank cell reads back as null, so a null reason or\ndecision counts as absent.",
+  "description": "One hw/verification.csv row; the column order is the property order. A file may state both, either or\nneither of the reason and decision columns. A not_applicable row states a reason or a decision id, and a waived\nrow states both. A blank cell reads back as null, so a null reason or decision counts as absent.",
   "x-version": "2.0.0",
   "type": "object",
   "additionalProperties": false,
