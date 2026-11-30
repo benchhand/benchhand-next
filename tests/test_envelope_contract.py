@@ -159,6 +159,12 @@ def test_every_validator_needs_a_reason_of_at_most_200_characters_when_cold(vali
     assert accepts(_refused_warm_cases()) == [False, False]
 
 
+@pytest.mark.parametrize("validator", VALIDATORS.keys())
+def test_every_validator_refuses_an_explicit_null_optional_part(validator: str) -> None:
+    # The envelope has no null, so a part given as null is not the same as a part left out.
+    assert VALIDATORS[validator]([{**_example("error"), "guidance": None}]) == [False]
+
+
 def test_the_generated_model_alone_accepts_a_cold_result_without_a_reason() -> None:
     # datamodel-codegen drops the schema's if/then, which is why benchhand_contracts.Envelope runs the schema.
     cold_without_reason = _refused_warm_cases()[0]

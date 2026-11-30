@@ -121,7 +121,10 @@ def _validated_next_actions(refused: StageRefused) -> list[EnvelopeNextAction]:
     """Copies of the refusal's next actions, each built again through the generated model, because the check may
     have changed an action it kept after the refusal was made. A refusal left with no valid next action raises,
     and the chain stops the call as a policy failure (FR-032)."""
-    actions = [EnvelopeNextAction.model_validate(action.model_dump()) for action in refused.next_actions]
+    actions = [
+        EnvelopeNextAction.model_validate(action.model_dump(exclude_unset=True))
+        for action in refused.next_actions
+    ]
     if not actions:
         raise ValueError("the stage refusal has no next action (spec 001, FR-010)")
     return actions

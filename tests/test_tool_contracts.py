@@ -277,6 +277,8 @@ def _identity_cases() -> dict[str, tuple[dict[str, Any], bool]]:
         ),
         "a drive path": (drive_path, False),
         "a drive path under a named root": (named_root_drive_path, False),
+        "a known tool with a null tool digest": ({**_stamp(), "tool_sha256": None}, False),
+        "an unknown tool with a null tool": ({**_stamp(known=False), "tool": None}, False),
     }
 
 

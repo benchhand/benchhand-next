@@ -28,8 +28,9 @@ class Finding(BenchhandFinding):
 
     @model_validator(mode="after")
     def _matches_the_published_schema(self) -> Self:
-        # A field set to None is absent, as the contract has no null.
-        found = violations(FINDING_SCHEMA_ID, self.model_dump(mode="json", exclude_none=True))
+        # Only the fields the caller gave: a field given as None stays, and the contract, which has no null,
+        # refuses it.
+        found = violations(FINDING_SCHEMA_ID, self.model_dump(mode="json", exclude_unset=True))
         if found:
             raise ValueError("; ".join(str(violation) for violation in found))
         return self
