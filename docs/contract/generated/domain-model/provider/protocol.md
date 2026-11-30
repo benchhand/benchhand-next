@@ -178,7 +178,7 @@ In diagram 2.
 |---|---|---|---|
 | `name` | `string` | yes |  |
 | `version` | `string` | yes |  |
-| `codeDigest` | `Sha256` | no | The provider's code digest, computed once per process. The provider reports it and the host doesn't verify it. |
+| `codeDigest` | `Sha256` | no | The provider's code digest, computed once per process. The provider reports it and the host doesn't verify it. What it hashes: specs/010-provider-runtime/research.md, R14. |
 
 ### `InitializeResult.features`
 

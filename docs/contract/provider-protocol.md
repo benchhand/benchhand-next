@@ -159,6 +159,7 @@ MCP-level deadlines are separate. A tool whose provider work can run past about 
 
 - Each side ignores unknown fields it receives and never sends fields that aren't in the negotiated version's schema. The runtime validators enforce this in both directions ([ADR-0017](../adr/0017-contracts.md)).
 - A new hook, feature, optional field or error code is a minor change. Removing or retyping anything needs a new major protocol version.
+- The schema's `x-version` (2.0.0) is separate from the wire `protocolVersion` (1): the schema takes a major version for any narrowing, and the wire protocol only for one that a running peer would meet. Schema 2.0.0 narrowed the `cli/run` params before any peer implemented that hook, so the wire protocol stays 1 ([versioning](versioning.md#version-bumps)).
 
 ## 10. Error codes
 

@@ -148,7 +148,7 @@ export interface InitializeResult {
     name: string;
     version: string;
     /**
-     * The provider's code digest, computed once per process. The provider reports it and the host doesn't verify it.
+     * The provider's code digest, computed once per process. The provider reports it and the host doesn't verify it. What it hashes: specs/010-provider-runtime/research.md, R14.
      */
     codeDigest?: string;
   };

@@ -132,7 +132,7 @@ class Provider(ContractModel):
     version: str
     code_digest: Annotated[str | None, Field(alias="codeDigest", pattern="^[0-9a-f]{64}$")] = None
     """
-    The provider's code digest, computed once per process. The provider reports it and the host doesn't verify it.
+    The provider's code digest, computed once per process. The provider reports it and the host doesn't verify it. What it hashes: specs/010-provider-runtime/research.md, R14.
     """
 
 

@@ -4,7 +4,7 @@
   "title": "benchhand provider protocol",
   "description": "Message shapes of the benchhand provider protocol. Prose rules: docs/contract/provider-protocol.md.",
   "x-protocol-version": 1,
-  "x-version": "1.2.0",
+  "x-version": "2.0.0",
   "oneOf": [
     {
       "$ref": "#/$defs/Request"
@@ -339,7 +339,7 @@
               "type": "string"
             },
             "codeDigest": {
-              "description": "The provider's code digest, computed once per process. The provider reports it and the host doesn't verify it.",
+              "description": "The provider's code digest, computed once per process. The provider reports it and the host doesn't verify it. What it hashes: specs/010-provider-runtime/research.md, R14.",
               "$ref": "#/$defs/Sha256"
             }
           },
