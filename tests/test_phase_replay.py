@@ -380,11 +380,15 @@ def test_a_changed_chosen_variant_stales_the_approach_with_all_else_unchanged(ro
             "DR-008 is not the project owner's quoted approval",
         ),
         (
+            {"approval": OWNER_APPROVAL | {"quote": " \t\n"}},
+            "DR-008 is not the project owner's quoted approval",
+        ),
+        (
             {"commits": {"kind": "freeze", "version": "v2", "basis": "0" * 64}},
             "DR-008 doesn't scope a freeze commitment on v2 with its current basis",
         ),
     ],
-    ids=["automatic", "not-the-owner", "wrong-basis"],
+    ids=["automatic", "not-the-owner", "blank-quote", "wrong-basis"],
 )
 def test_a_freeze_needs_the_owners_approval_in_chat_on_its_basis(
     root: Path, change: dict, refusal: str

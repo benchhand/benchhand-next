@@ -352,7 +352,7 @@ class Replay:
         owner = self.hybrid_record().get("owner")
         if approval.get("channel") != "chat":
             return f"{decision_id} is not approved in chat (channel {approval.get('channel')})"
-        if not owner or approval.get("by") != owner or not approval.get("quote"):
+        if not owner or approval.get("by") != owner or not str(approval.get("quote") or "").strip():
             return f"{decision_id} is not the project owner's quoted approval"
         wanted = {"kind": kind, "version": label, "basis": digest}
         if decision.commits != wanted:
