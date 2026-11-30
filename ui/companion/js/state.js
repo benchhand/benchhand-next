@@ -14,6 +14,7 @@ export const state = {
   selected: null,     // a part number
   pending: null,      // {version, percent, step} while the agent builds
   ready: null,        // a released version the owner has not moved to yet
+  follow: true,       // move to each new version as it is released
   connection: "connecting",
 };
 

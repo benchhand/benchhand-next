@@ -52,13 +52,52 @@ const STATUS_ICON = { fail: "circle-x", warn: "circle-help", pass: "circle-check
 export const status = (kind, words = copy.status[kind]) =>
   h(`span.status.status-${kind}`, {}, icon(STATUS_ICON[kind]), h("span", {}, words));
 
-/** A short term with its definition on hover, focus and tap. */
+/** A short term with its definition on hover, focus and tap. The definition stays while the pointer is on it,
+ * closes on Escape, and is moved back inside the viewport when it would leave it (WCAG 1.4.13). */
 export function term(text, definition) {
   if (!definition) return text;
   const id = `tip-${Math.random().toString(36).slice(2, 8)}`;
-  return h("span.term", {},
-    h("button.term-text", { type: "button", "aria-describedby": id }, text),
-    h("span.tip", { role: "tooltip", id }, definition));
+  const tip = h("span.tip", { role: "tooltip", id }, definition);
+  const wrap = h("span.term", {}, h("button.term-text", { type: "button", "aria-describedby": id, "data-key": typeof text === "string" ? `term:${text}` : null }, text), tip);
+  const open = () => {
+    wrap.classList.add("open");
+    tip.style.removeProperty("--tip-shift");
+    const r = tip.getBoundingClientRect();
+    const over = r.right - (document.documentElement.clientWidth - 8);
+    const under = 8 - r.left;
+    if (over > 0) tip.style.setProperty("--tip-shift", `${-over}px`);
+    else if (under > 0) tip.style.setProperty("--tip-shift", `${under}px`);
+    // Opened in the band's top row: lift it so it ends above the blocker line where there is room.
+    const row = wrap.closest(".band-top");
+    tip.style.removeProperty("--tip-lift");
+    if (row && getComputedStyle(tip).left !== "0px") {
+      const lift = Math.min(r.top - 8, Math.max(0, r.bottom - row.getBoundingClientRect().bottom));
+      if (lift > 0) tip.style.setProperty("--tip-lift", `${-lift}px`);
+    }
+  };
+  const close = () => wrap.classList.remove("open");
+  wrap.addEventListener("pointerenter", open);
+  wrap.addEventListener("pointerleave", () => { if (!wrap.contains(document.activeElement)) close(); });
+  wrap.addEventListener("focusin", open);
+  wrap.addEventListener("focusout", close);
+  wrap.addEventListener("click", open);
+  wrap.addEventListener("keydown", (e) => { if (e.key === "Escape" && wrap.classList.contains("open")) { e.stopPropagation(); close(); } });
+  return wrap;
+}
+const closeAllTips = (e) => {
+  if (e.key !== "Escape") return;
+  for (const t of document.querySelectorAll(".term.open")) t.classList.remove("open");
+};
+document.addEventListener("keydown", closeAllTips);
+
+/** Redraw a region and put focus back on the control that had it, found by its `data-key` or id. */
+export function keepFocus(region, draw) {
+  const active = document.activeElement;
+  const key = region.contains(active) ? (active.dataset.key ?? (active.id || null)) : null;
+  draw();
+  if (!key) return;
+  const again = region.querySelector(`[data-key="${key}"]`) ?? document.getElementById(key);
+  again?.focus();
 }
 
 /** A loading row that holds the shape of what it waits for. */

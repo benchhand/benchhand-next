@@ -35,7 +35,7 @@
   --space-7: 3rem;
 
   /* Sizes that are layout, not rhythm. */
-  --size-target: 1.75rem;   /* 28: the smallest control and timeline step */
+  --size-target: 1.75rem;   /* 28: the smallest control at desktop widths (WCAG 2.5.8 asks 24) */
   --size-step: 1.5rem;      /* 24: a timeline step, the WCAG 2.5.8 minimum */
   --size-icon: 1rem;
   --size-panel: 23rem;      /* the right column at 1280 and up */
@@ -152,4 +152,9 @@
     --dur-fast: 0ms;
     --dur-base: 0ms;
   }
+}
+
+/* Touch widths: every control is a 44 px target (approved scale step, DESIGN.md Layout). */
+@media (max-width: 768px) {
+  :root { --size-target: 2.75rem; }
 }

@@ -8,7 +8,7 @@
 // group: Tab enters at the shown version, the arrow keys move, Home and End jump. Narrow screens get a slider.
 
 import { copy } from "./copy.js";
-import { h, fill, iconButton } from "./dom.js";
+import { h, fill, iconButton, keepFocus } from "./dom.js";
 import { state, set, subscribe } from "./state.js";
 import { byLabel, previousModel, worstResult } from "./record.js";
 
@@ -65,17 +65,19 @@ export function drawTimeline() {
   const list = rec.versions;
   const i = list.findIndex((v) => v.label === state.version);
   const latest = list.at(-1);
-  fill(host(),
+  // Ends use aria-disabled, so a focused button keeps focus when it reaches the first or last version.
+  const go = (j) => () => { if (list[j]) show(list[j].label); };
+  keepFocus(host(), () => fill(host(),
     h("h2.visually-hidden", { id: "timeline-label" }, copy.timeline.label),
     h("div.timeline-nav", {},
-      iconButton("chevron-left", copy.timeline.prev, { disabled: i <= 0 ? true : null, onClick: () => show(list[i - 1].label) }),
+      iconButton("chevron-left", copy.timeline.prev, { "data-key": "prev", "aria-disabled": i <= 0 ? "true" : null, onClick: go(i - 1) }),
       h("label.scrub", {}, h("span.visually-hidden", {}, copy.timeline.scrub),
-        h("input", { type: "range", min: "0", max: String(list.length - 1), value: String(i), "aria-valuetext": list[i].label,
+        h("input", { type: "range", "data-key": "scrub", min: "0", max: String(list.length - 1), value: String(i), "aria-valuetext": list[i].label,
           onInput: (e) => show(list[Number(e.target.value)].label) })),
       h("span.scrub-value", { "aria-hidden": "true" }, list[i].label),
-      iconButton("chevron-right", copy.timeline.next, { disabled: i >= list.length - 1 ? true : null, onClick: () => show(list[i + 1].label) }),
-      h("button.btn.btn-quiet", { type: "button", disabled: state.version === latest.label ? true : null, onClick: () => show(latest.label) }, copy.timeline.latest)),
-    h("div.steps", { role: "radiogroup", "aria-labelledby": "timeline-label", onKeydown: onKey }, list.map(step), pendingStep()));
+      iconButton("chevron-right", copy.timeline.next, { "data-key": "next", "aria-disabled": i >= list.length - 1 ? "true" : null, onClick: go(i + 1) }),
+      h("button.btn.btn-quiet", { type: "button", "data-key": "latest", "aria-disabled": state.version === latest.label ? "true" : null, onClick: go(list.length - 1) }, copy.timeline.latest)),
+    h("div.steps", { role: "radiogroup", "aria-labelledby": "timeline-label", onKeydown: onKey }, list.map(step), pendingStep())));
 }
 
 export function initTimeline(record) {

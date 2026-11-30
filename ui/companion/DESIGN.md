@@ -145,7 +145,7 @@ Nothing is smaller than 12 px.
 The frame, from 1024 px wide:
 
 - **Band** (top, always on screen): product and project id; the five phases in a row, each with what it
-  committed; the live status; the theme switch. Under it, one blocker line: the next milestone, the version it is
+  committed; the live status, the Follow latest toggle; the theme switch. Under it, one blocker line: the next milestone, the version it is
   blocked on, the failed check and its finding counts. The band never scrolls away.
 - **Model** (left, the rest of the width, full height): the version title and compare controls above, the 3D view,
   the colour legend bottom left, fit and camera controls bottom right.
@@ -153,10 +153,11 @@ The frame, from 1024 px wide:
 - **Record column** (right, 23rem from 1280, 20rem from 1024): tabs Changes, Checks, Parts and Files. Only the
   tab body scrolls.
 
-Under 1024 px the frame stacks: the band stays sticky; the model takes `max(22rem, 58dvh)` (`max(20rem, 52dvh)`
-under 768); the timeline and the record column follow and the page scrolls. Under 768 the timeline becomes a
-previous/next pair and a slider; the phases show only the current phase's name; compare segments are icons with
-accessible names. Nothing scrolls sideways at 375 or 320.
+Under 1024 px the frame stacks: the band stays sticky and focused content scrolls clear of it; the model takes `max(22rem, 58dvh)` (`max(20rem, 52dvh)`
+under 768); the timeline and the record column follow and the page scrolls. At 768 and under every control is a 44 px target and the timeline becomes a previous/next pair and a slider. Under
+768 each phase shows its number and short name, with its full name and commitments in its tooltip; the band
+leads the page instead of sticking, so it and the model don't fill a phone screen. Compare modes keep their
+words at every width. Nothing scrolls sideways at 375 or 320.
 
 One home per kind of information: status and blockers in the band, changes in Changes, check results and
 findings in Checks, parts and parameters in Parts, downloads in Files, history in the timeline.
@@ -172,7 +173,7 @@ Radius `1` (2 px) for small marks, tags and timeline steps; `2` (4 px) for contr
 
 ## Components
 
-- **Phase**: a top rule (accent when current, ink-muted when done, dashed when off) over the phase name and its
+- **Phase**: a top rule (accent when current, ink-muted when done, dashed when not planned) over the phase name and its
   commitments: "Approved · DR-001", the chosen concept, or the stale approval as a term whose tooltip lists the
   changed results.
 - **Blocker line**: shown only when the latest version has a failed check; otherwise one status line.
@@ -189,7 +190,10 @@ Radius `1` (2 px) for small marks, tags and timeline steps; `2` (4 px) for contr
 - **Reference**: a part number as a dotted-underlined monospace button. Pressing it selects the part on the model
   and in Parts; pressing again clears it.
 - **Status**: shape, word and colour from one value.
-- **Term**: dotted underline; its definition shows on hover and focus.
+- **Term**: dotted underline; its definition shows on hover, focus and tap, stays while the pointer is on it,
+  closes on Escape, and stays inside the viewport. In the band it opens beside its term, clear of the blocker.
+- **Follow latest**: a pressed toggle beside the live status, on by default. On, a released version is shown at
+  once; off, the band offers "v37 ready" and the view stays where it is.
 
 States every data region carries: loading (a skeleton after 120 ms, `aria-busy`), empty (what is missing and the
 next step), error (what failed, the message, "Try again"), no result (a check family the gate needs with no result

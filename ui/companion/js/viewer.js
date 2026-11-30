@@ -8,7 +8,7 @@
 // them on the model, Checks paints parts with findings, Parts paints the selected part.
 
 import { copy } from "./copy.js";
-import { h, fill, icon, iconButton, emptyState, errorState } from "./dom.js";
+import { h, fill, icon, iconButton, emptyState, errorState, keepFocus } from "./dom.js";
 import { state, set, subscribe } from "./state.js";
 import { byLabel, nearestModel, changesBetween, findingMarks, referenceParts } from "./record.js";
 
@@ -108,7 +108,7 @@ function drawLegend() {
 }
 
 function cameraPad() {
-  const cam = (name, label, fn) => iconButton(name, label, { onClick: () => stage && fn(stage) });
+  const cam = (name, label, fn) => iconButton(name, label, { "data-key": `cam:${name}`, onClick: () => stage && fn(stage) });
   return h("details.camera", {},
     h("summary.btn.btn-icon", { "aria-label": copy.viewer.camera, title: copy.viewer.camera }, icon("move-3d")),
     h("div.camera-pad", { role: "group", "aria-label": copy.viewer.camera },
@@ -116,6 +116,10 @@ function cameraPad() {
       cam("chevron-right", copy.viewer.orbit.right, (s) => s.orbit(1, 0)),
       cam("chevron-up", copy.viewer.orbit.up, (s) => s.orbit(0, 1)),
       cam("chevron-down", copy.viewer.orbit.down, (s) => s.orbit(0, -1)),
+      cam("move-left", copy.viewer.pan.left, (s) => s.pan(-1, 0)),
+      cam("move-right", copy.viewer.pan.right, (s) => s.pan(1, 0)),
+      cam("move-up", copy.viewer.pan.up, (s) => s.pan(0, 1)),
+      cam("move-down", copy.viewer.pan.down, (s) => s.pan(0, -1)),
       cam("zoom-in", copy.viewer.zoomIn, (s) => s.zoom(1)),
       cam("zoom-out", copy.viewer.zoomOut, (s) => s.zoom(-1))));
 }
@@ -123,8 +127,7 @@ function cameraPad() {
 function modeControl(hasBase) {
   const m = copy.viewer.modes;
   const opt = (value, name) => h("button.seg", {
-    type: "button", "aria-pressed": String(state.mode === value), disabled: !hasBase && value !== "single",
-    "aria-label": m[value], title: m[value],
+    type: "button", "data-key": `mode:${value}`, "aria-pressed": String(state.mode === value), disabled: !hasBase && value !== "single",
     onClick: () => set({ mode: value }) }, icon(name), h("span", {}, m[value]));
   return h("div.segmented", { role: "group", "aria-label": m.label },
     opt("single", "box"), opt("overlay", "layers-2"), opt("side", "columns-2"));
@@ -160,7 +163,7 @@ function noModel(cur) {
 
 function stageBody(cur) {
   const views = cur.glb ? h("div.views", { id: "views", "aria-busy": "true" }, h("p.loading", {}, copy.viewer.loading(cur.label))) : noModel(cur);
-  const tools = cur.glb ? h("div.viewer-tools", {}, iconButton("scan", copy.viewer.fit, { onClick: () => stage?.fit(true) }), cameraPad()) : null;
+  const tools = cur.glb ? h("div.viewer-tools", {}, iconButton("scan", copy.viewer.fit, { "data-key": "fit", onClick: () => stage?.fit(true) }), cameraPad()) : null;
   return h("div.stage", {}, views, h("div.callouts", { id: "callouts" }), tools, h("div.legend", { id: "legend", "aria-label": copy.viewer.legend }));
 }
 
@@ -179,10 +182,10 @@ export async function drawViewer(force = false) {
   const diffBody = want ? await changesBetween(want, cur) : { parts: [] };
   changes = new Map(diffBody.parts.map((p) => [p.pn, p]));
   marks = findingMarks(rec, cur);
-  fill(host(),
+  keepFocus(host(), () => fill(host(),
     h("div.viewer-bar", {}, viewerTitle(cur, want, model),
       h("div.viewer-controls", {}, want ? baseSelect(cur) : null, modeControl(!!model && !!cur.glb))),
-    stageBody(cur));
+    stageBody(cur)));
   if (!cur.glb) { dropViews(); return; }
   const usable = model && cur.glb ? model : null;
   try {

@@ -22,11 +22,42 @@ const partTitle = (pn) => rec.parts.find((p) => p.PN === pn)?.title ?? pn;
 const partRef = (pn, words = pn) => h("button.ref", { type: "button", title: partTitle(pn), "aria-pressed": String(state.selected === pn),
   onClick: () => set({ selected: state.selected === pn ? null : pn }) }, words);
 
-const fmt = (v) => (typeof v === "number" ? String(Number(v.toFixed(4))) : String(v));
+const fmt = (v) => {
+  if (v === null || v === undefined) return copy.changes.empty;
+  return typeof v === "number" ? String(Number(v.toFixed(4))) : String(v);
+};
+/** The unit a record key names itself (`engagement_length_mm`, `hinge_deg`). A key without one gets none. */
+const unitOf = (key) => key.match(/_(mm|deg)$/)?.[1] ?? null;
+const withUnit = (key, v) => (unitOf(key) && typeof v === "number" ? copy.parts.withUnit(fmt(v), unitOf(key)) : fmt(v));
 /** A value that changed: the old one struck, the new one after it. */
-const changedValue = (from, to) => h("span.delta", {},
-  h("del", {}, h("span.visually-hidden", {}, `${copy.changes.was} `), fmt(from)), " ",
-  h("ins", {}, h("span.visually-hidden", {}, `${copy.changes.now} `), fmt(to)));
+const changedValue = (from, to, key = "") => h("span.delta", {},
+  h("del", {}, h("span.visually-hidden", {}, `${copy.changes.was} `), withUnit(key, from)), " ",
+  h("ins", {}, h("span.visually-hidden", {}, `${copy.changes.now} `), withUnit(key, to)));
+
+/** Long text that changed: only the changed words, with a few words of context either side. */
+function textDelta(from, to) {
+  const a = String(from ?? "").split(/\s+/);
+  const b = String(to ?? "").split(/\s+/);
+  let p = 0;
+  while (p < a.length && p < b.length && a[p] === b[p]) p += 1;
+  let s = 0;
+  while (s < a.length - p && s < b.length - p && a[a.length - 1 - s] === b[b.length - 1 - s]) s += 1;
+  const CONTEXT = 4;
+  const cut = (words) => (words.length > 12 ? [...words.slice(0, 12), "…"] : words).join(" ");
+  const before = a.slice(Math.max(0, p - CONTEXT), p).join(" ");
+  const after = a.slice(a.length - s, a.length - s + CONTEXT).join(" ");
+  return h("p.text-delta", {},
+    p > CONTEXT ? "… " : "", before, " ",
+    a.length - s > p ? h("del", {}, h("span.visually-hidden", {}, `${copy.changes.was} `), cut(a.slice(p, a.length - s))) : null, " ",
+    b.length - s > p ? h("ins", {}, h("span.visually-hidden", {}, `${copy.changes.now} `), cut(b.slice(p, b.length - s))) : null, " ",
+    after, s > CONTEXT ? " …" : "");
+}
+
+const isLong = (v) => typeof v === "string" && v.length > 40;
+const fieldName = (path) => path.match(/([A-Za-z0-9_]+)(\[\d+\])?$/)?.[1] ?? path;
+const recordRow = (r) => h("li.row.record-field", {},
+  h("p.field-path", {}, copy.changes.field(r.file, r.path)),
+  isLong(r.from) || isLong(r.to) ? textDelta(r.from, r.to) : h("p", {}, changedValue(r.from, r.to, fieldName(r.path))));
 
 async function changesTab(cur) {
   const base = state.base ? byLabel(rec, state.base) : null;
@@ -39,10 +70,9 @@ async function changesTab(cur) {
     h("ul.rows", {}, d.parts.map((p) => h(`li.row.change-${p.change}`, { dataset: { pn: p.pn } },
       h("div.row-head", {}, h("span.change-mark", { "aria-hidden": "true" }), partRef(p.pn), h("span.row-title", {}, partTitle(p.pn)),
         h("span.row-end", {}, copy.changes.change[p.change])),
-      p.params.length ? h("dl.params", {}, p.params.map((x) => [h("dt", {}, x.name), h("dd", {}, changedValue(x.from, x.to))])) : null))));
+      p.params.length ? h("dl.params", {}, p.params.map((x) => [h("dt", {}, x.name), h("dd", {}, changedValue(x.from, x.to, x.name))])) : null))));
   if (d.records.length) {
-    out.push(h("h4.group-heading", {}, copy.changes.records),
-      h("ul.rows.rows-plain", {}, d.records.map((r) => h("li.row", {}, copy.changes.recordCount(r.file, r.count)))));
+    out.push(h("h4.group-heading", {}, copy.changes.records), h("ul.rows", {}, d.records.map(recordRow)));
   }
   return out;
 }
@@ -50,10 +80,11 @@ async function changesTab(cur) {
 const RESULT_KIND = { pass: "pass", fail: "fail", unknown: "warn" };
 
 function countLine(c) {
-  const order = ["pass", "fail", "unknown", "not_applicable"];
   const counts = c.outcome_counts ?? {};
-  const bits = order.filter((k) => counts[k]).map((k) => `${counts[k]} ${copy.checks.outcome[k]}`);
-  if (c.expected) bits.push(copy.checks.of(c.expected));
+  const bits = [];
+  if (c.expected && counts.pass !== undefined) bits.push(copy.checks.passedOf(counts.pass, c.expected));
+  else if (counts.pass) bits.push(`${counts.pass} ${copy.checks.outcome.pass}`);
+  for (const k of ["fail", "unknown", "not_applicable"]) if (counts[k]) bits.push(`${counts[k]} ${copy.checks.outcome[k]}`);
   return bits.length ? h("p.counts", {}, bits.join(" · ")) : null;
 }
 
@@ -94,7 +125,7 @@ async function partDetail(pn, latest) {
   return h("div.part-detail", {},
     p.part?.make_buy === "make" && p.part.material ? h("p.muted", {}, `${copy.parts.material}: ${p.part.material}`) : null,
     params.length ? [h("h5.finding-heading", {}, `${copy.parts.params} · ${copy.parts.paramsOf(latest)}`),
-      h("dl.params", {}, params.map(([k, v]) => [h("dt", {}, k), h("dd", {}, fmt(v))]))] : h("p.muted", {}, copy.parts.noParams));
+      h("dl.params", {}, params.map(([k, v]) => [h("dt", {}, k), h("dd", {}, withUnit(k, v))]))] : h("p.muted", {}, copy.parts.noParams));
 }
 
 async function partsTab(cur) {
@@ -127,12 +158,12 @@ async function filesTab(cur) {
   const ok = await served(list.find((f) => f.url?.startsWith("record/"))?.url);
   const row = (f) => h("li.row.file", {},
     h("div.row-head", {}, icon(f.kind === "drawing" || f.kind === "report" ? "file-text" : "box"),
-      h("span.file-name", {}, f.name), f.part ? h("span.muted", {}, f.part) : null,
+      h("span.file-name", {}, f.name), f.part && !f.name.includes(f.part) ? h("span.muted", {}, f.part) : null,
       h("span.row-end", {}, h("span.muted", {}, `${f.format} · ${bytes(f.size)}`),
         ok && f.url ? h("a.btn.btn-icon", { href: f.url, download: f.format === "PDF" ? null : f.name, target: f.format === "PDF" ? "_blank" : null,
           "aria-label": f.format === "PDF" ? copy.files.open(f.name) : copy.files.download(f.name, bytes(f.size)),
           title: f.format === "PDF" ? copy.files.open(f.name) : copy.files.download(f.name, bytes(f.size)) }, icon(f.format === "PDF" ? "file-text" : "download"))
-          : term(copy.files.unavailable, copy.files.unavailableTip))));
+          : h("span.muted", {}, copy.files.unavailable))));
   return [h("h3.panel-heading", {}, copy.files.heading(cur.label)),
     Object.keys(FILE_KINDS).map((kind) => {
       const own = list.filter((f) => f.kind === kind);
@@ -173,7 +204,9 @@ function tabKey(e) {
   e.preventDefault();
   const next = TABS[(to + TABS.length) % TABS.length];
   set({ tab: next });
-  document.getElementById(`tab-${next}`)?.focus();
+  const t = document.getElementById(`tab-${next}`);
+  t?.focus();
+  t?.scrollIntoView({ block: "nearest" });
 }
 
 function drawTabs() {

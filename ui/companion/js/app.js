@@ -9,7 +9,7 @@
 import { copy } from "./copy.js";
 import { connect, onConnection, onEvent, replayTarget } from "./api.js";
 import { h, fill, errorState, announce } from "./dom.js";
-import { state, set } from "./state.js";
+import { state, set, subscribe } from "./state.js";
 import { loadRecord, withModel, byLabel, previousModel } from "./record.js";
 import { initBand } from "./band.js";
 import { initViewer, drawViewer } from "./viewer.js";
@@ -17,10 +17,11 @@ import { initTimeline, show } from "./timeline.js";
 import { initPanel } from "./panel.js";
 
 let held = [];
+const DEBUG = new URLSearchParams(location.search).has("debug");
 
 function follow(rec) {
   onEvent((e) => {
-    (window.__bhEvents ??= []).push([Math.round(performance.now()), e.type, e.data.version ?? "", state.version]);
+    if (DEBUG) (window.__bhEvents ??= []).push([Math.round(performance.now()), e.type, e.data.version ?? "", state.version]);
     const d = e.data;
     if (e.type === "build.started") set({ pending: { version: d.version, percent: 0 } });
     else if (e.type === "build.progress" && state.pending) set({ pending: { ...state.pending, percent: d.percent, step: d.step } });
@@ -32,12 +33,11 @@ function follow(rec) {
 }
 
 function release(rec, label) {
-  const watching = state.version === withModel(rec).at(-1)?.label;
   const v = held.find((x) => x.label === label);
   if (v) { rec.versions.push(v); held = held.filter((x) => x !== v); }
   rec.latest = label;
   set({ pending: null, versions: true });
-  if (watching) {
+  if (state.follow) {
     show(label);
     announce(copy.live.announceRelease(label));
   } else set({ ready: label });
@@ -64,6 +64,9 @@ async function boot() {
   drawViewer(true);
   onConnection((c) => set({ connection: c }));
   follow(rec);
+  subscribe((_s, patch) => {
+    if (patch.follow && state.ready) { const r = state.ready; set({ ready: null }); show(r); }
+  });
   connect();
 }
 

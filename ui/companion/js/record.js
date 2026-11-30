@@ -94,7 +94,8 @@ export async function changesBetween(from, to) {
       pn: p.PN, change: flip ? FLIP[p.change] : p.change,
       params: (p.params ?? []).map((x) => (flip ? { name: x.name, from: x.to, to: x.from } : x)),
     }));
-    const records = d.record.filter((r) => r.count > 0).map((r) => ({ file: r.file, count: r.count }));
+    const records = d.record.filter((r) => r.count > 0).flatMap((r) => r.changes.map((c) => ({
+      file: r.file, path: c.path, from: flip ? c.to : c.from, to: flip ? c.from : c.to })));
     return { recorded: true, parts, records };
   }
   const a = new Set(from.parts);
