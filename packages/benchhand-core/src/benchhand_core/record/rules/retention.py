@@ -119,11 +119,13 @@ def check(read: RecordRead, placed: Inventory | None) -> list[Finding]:
     inventory, or None when assembly.yaml did not read."""
     if read.interfaces is None:
         return []
+    fits = list(_retained(read.interfaces))
     if read.product is None:
+        if not fits:
+            return []
         message = f"{CHECK} skipped: {documents.PRODUCT.path} doesn't read, so the record's stage is unknown"
         return [info("record.check_skipped", documents.PRODUCT.path, message)]
     if STAGES.index(read.product.flow.stage) < STAGES.index(FROM_STAGE):
         return []
-    fits = list(_retained(read.interfaces))
     findings = [finding for fit in fits if (finding := _fit(fit, placed)) is not None]
     return findings + _skipped(fits, placed)
