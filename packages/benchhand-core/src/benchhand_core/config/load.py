@@ -1,0 +1,436 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""Read the user's and the project's ``benchhand.toml``, validate each on its own, merge them and locate the line
+of each finding (spec 009, FR-061 and FR-063; research R6).
+
+Each file is validated by itself as a partial config before the merge, so a valid project value can't hide a
+broken user value (critique C9). A value that fails the contract is dropped from its file, so the layer below
+gives the setting. A finding names the file, the line, the key and what the contract expects, and never copies
+the value, the source text or a full host path (security S3, FR-065)."""
+
+from __future__ import annotations
+
+import json
+import re
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, overload
+
+from benchhand_contracts import ContractViolation, Finding, UnknownSchemaError, schema_at, violations
+from benchhand_contracts.base import ContractModel
+from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
+
+from benchhand_core.config.lines import KeyPath, Position, key_positions, locate
+from benchhand_core.record.finding import Severity
+
+BENCHHAND_CONFIG_SCHEMA_ID = "https://benchhand.github.io/benchhand/contracts/config/benchhand.schema.json"
+
+SETTINGS_PARSE_ERROR = "settings.parse_error"
+"""A file that isn't valid TOML, or that the parser can't hold, such as one nested too deep."""
+SETTINGS_UNREADABLE = "settings.unreadable"
+"""A file that exists but can't be read, or isn't UTF-8 text."""
+SETTINGS_UNKNOWN_KEY = "settings.unknown_key"
+"""A table or key the closed contract doesn't have, such as a typo."""
+SETTINGS_INVALID_VALUE = "settings.invalid_value"
+"""A value that breaks its key's contract, such as a string where an integer belongs."""
+
+USER_CONFIG_LABEL = "<user-config>"
+"""How a finding names the user configuration directory when the file isn't below the home folder, since a
+finding never shows a full host path (FR-065)."""
+
+_FINAL_POSITION = re.compile(r"\(at line (\d+), column (\d+)\)\Z")
+_END_OF_DOCUMENT = "(at end of document)"
+_INDEX = re.compile(r"0|[1-9][0-9]*")
+_BARE_KEY = re.compile(r"[A-Za-z0-9_-]+")
+_TYPE_NAMES = {
+    "integer": "an integer",
+    "number": "a number",
+    "string": "a string",
+    "boolean": "true or false",
+    "object": "a table",
+    "array": "an array",
+    "null": "nothing",
+}
+_BOUNDS = {
+    "minimum": "at least",
+    "exclusiveMinimum": "more than",
+    "maximum": "at most",
+    "exclusiveMaximum": "less than",
+    "minLength": "at least this many characters long:",
+    "maxLength": "at most this many characters long:",
+    "minItems": "at least this many items long:",
+    "maxItems": "at most this many items long:",
+}
+
+
+@dataclass(frozen=True)
+class ConfigPaths:
+    """Where the two ``benchhand.toml`` files are. The edge computes them; the loader never reads the
+    environment."""
+
+    user_file: Path | None
+    """``benchhand.toml`` in the platform's user configuration directory."""
+    project_file: Path | None
+    """``<project>/benchhand.toml``; ``None`` outside a project."""
+    home: Path | None = None
+    """The home folder, which a finding about a file below it shows as ``~``."""
+
+
+@dataclass(frozen=True)
+class LoadedConfig[ModelT: ContractModel]:
+    """The merged configuration, with every setting a file leaves out at its default, and a finding for each
+    file or value that was refused."""
+
+    config: ModelT
+    findings: tuple[Finding, ...]
+
+
+@dataclass(frozen=True)
+class _Source:
+    """One file being loaded, and how its findings name it."""
+
+    file: Path
+    in_project: bool
+    display: str
+
+
+@dataclass(frozen=True)
+class _Problem:
+    """One refused value or key, without the value: the key path and what the contract expects there."""
+
+    code: str
+    parts: KeyPath
+    expected: str
+
+
+@dataclass(frozen=True)
+class _Place:
+    """Where in a file a finding points: a 1-based line and column, and a JSON pointer into the document."""
+
+    line: int | None = None
+    column: int | None = None
+    pointer: str | None = None
+
+
+@overload
+def load_config(paths: ConfigPaths) -> LoadedConfig[BenchhandConfig]: ...
+
+
+@overload
+def load_config[ModelT: ContractModel](
+    paths: ConfigPaths, *, schema_id: str, model: type[ModelT]
+) -> LoadedConfig[ModelT]: ...
+
+
+def load_config(
+    paths: ConfigPaths,
+    *,
+    schema_id: str = BENCHHAND_CONFIG_SCHEMA_ID,
+    model: type[ContractModel] = BenchhandConfig,
+) -> LoadedConfig[Any]:
+    """Load the user's file, then the project's over it per key within a table (FR-061). A missing file adds
+    nothing; settings no file sets take the defaults of the generated ``model``. Never raises on bad input: a
+    file or value that is refused gives a finding and adds nothing."""
+    merged: dict[str, Any] = {}
+    findings: list[Finding] = []
+    for source in _sources(paths):
+        data, found = _load_source(source, schema_id)
+        findings.extend(found)
+        merged = _merge(merged, data)
+    return LoadedConfig(config=model.model_validate(merged), findings=tuple(findings))
+
+
+def _sources(paths: ConfigPaths) -> list[_Source]:
+    sources = []
+    if paths.user_file is not None:
+        sources.append(_Source(paths.user_file, False, _host_path(paths.user_file, paths.home)))
+    if paths.project_file is not None:
+        sources.append(_Source(paths.project_file, True, paths.project_file.name))
+    return sources
+
+
+def _host_path(file: Path, home: Path | None) -> str:
+    """``~/…`` below the home folder, else the file's name in the user configuration directory: never the full
+    path (FR-065)."""
+    if home is not None and file.is_relative_to(home):
+        return "~/" + file.relative_to(home).as_posix()
+    return f"{USER_CONFIG_LABEL}/{file.name}"
+
+
+def _load_source(source: _Source, schema_id: str) -> tuple[dict[str, Any], list[Finding]]:
+    """The valid part of one file, and a finding for each part that isn't."""
+    try:
+        raw = source.file.read_bytes()
+    except FileNotFoundError:
+        return {}, []
+    except OSError as error:
+        reason = error.strerror or type(error).__name__
+        return {}, [_finding(source, SETTINGS_UNREADABLE, f"can't be read: {reason}")]
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as error:
+        line = raw.count(b"\n", 0, error.start) + 1
+        return {}, [_finding(source, SETTINGS_UNREADABLE, "isn't UTF-8 text", _Place(line=line))]
+    try:
+        data = tomllib.loads(text)
+    except (
+        ValueError,
+        RecursionError,
+    ) as error:  # TOMLDecodeError is a ValueError, as is an overlong integer.
+        # The parser's message can quote the source, so only its position is kept.
+        line, column = _error_position(error, text)
+        return {}, [_finding(source, SETTINGS_PARSE_ERROR, "isn't valid TOML", _Place(line, column))]
+    try:
+        problems = _Pruner(data, schema_id).run()
+        positions = key_positions(text)
+        found = [_problem_finding(source, problem, positions) for problem in problems]
+    except (ValueError, RecursionError):
+        # Input tomllib holds but the checks can't, such as a 5000-digit integer or a table nested near the
+        # parser's depth. The error's text can quote the value, so it is never kept.
+        return {}, [
+            _finding(source, SETTINGS_INVALID_VALUE, "can't be checked: a value is too large or too deep")
+        ]
+    return data, sorted(found, key=lambda finding: (finding.line or 0, finding.column or 0))
+
+
+def _error_position(error: ValueError | RecursionError, text: str) -> tuple[int | None, int | None]:
+    """A parse error's 1-based line and column, from the error's own fields (Python 3.14 has ``lineno`` and
+    ``colno``) or from the suffix that ends the message. Text earlier in the message, such as a quoted key, is
+    never read. An error at the end of the document is on the last line."""
+    if not isinstance(error, tomllib.TOMLDecodeError):
+        return None, None
+    line, column = getattr(error, "lineno", None), getattr(error, "colno", None)
+    if isinstance(line, int) and isinstance(column, int) and line >= 1 and column >= 1:
+        return line, column
+    message = str(error)
+    match = _FINAL_POSITION.search(message)
+    if match is not None and int(match.group(1)) >= 1 and int(match.group(2)) >= 1:
+        return int(match.group(1)), int(match.group(2))
+    if message.endswith(_END_OF_DOCUMENT):
+        return _end_position(text)
+    return None, None
+
+
+def _end_position(text: str) -> tuple[int, int]:
+    """The line and column just after the last character, counting only TOML's newlines, LF and CRLF, so a
+    character such as U+2028 in a comment starts no line. A final newline ends the last line rather than
+    starting one."""
+    normal = text.replace("\r\n", "\n").removesuffix("\n")
+    last_line = normal.rpartition("\n")[2]
+    return normal.count("\n") + 1, len(last_line) + 1
+
+
+@dataclass
+class _Pruner:
+    """Removes from ``data`` each value the contract refuses, until what is left passes, and says what each
+    removed value broke. A problem's path keeps the array indices of the file as written, though earlier
+    removals shift the items of an array in ``data``."""
+
+    data: dict[str, Any]
+    schema_id: str
+    problems: list[_Problem] = field(default_factory=list)
+    _kept: dict[KeyPath, list[int]] = field(default_factory=dict)
+    """For each array an item was removed from, by its original path: the original index of each item left."""
+
+    def run(self) -> list[_Problem]:
+        """Each pass removes at least one value, so the loop ends. A value refused only because a pass removed
+        a part of it, such as a table missing a required key, is removed without a second problem."""
+        while found := violations(self.schema_id, self.data):
+            current = [problem for violation in found for problem in _problems(violation, self.data)]
+            for problem in current:
+                original = self._original(problem.parts)
+                if not any(_is_within(earlier.parts, original) for earlier in self.problems):
+                    self.problems.append(_Problem(problem.code, original, problem.expected))
+            # The deepest values and the last array items go first, so a removal moves no index still to remove.
+            paths = sorted({problem.parts for problem in current}, key=_removal_order, reverse=True)
+            removed = [self._remove(parts) for parts in paths]
+            if not any(removed):
+                self.data.clear()
+                break
+        return self.problems
+
+    def _original(self, parts: KeyPath) -> KeyPath:
+        original: KeyPath = ()
+        for part in parts:
+            kept = self._kept.get(original) if isinstance(part, int) else None
+            if isinstance(part, int) and kept is not None and part < len(kept):
+                original = (*original, kept[part])
+            else:
+                original = (*original, part)
+        return original
+
+    def _remove(self, parts: KeyPath) -> bool:
+        """Remove the value at ``parts``, and say whether there was one. ``()`` clears the whole document."""
+        if not parts:
+            removed = bool(self.data)
+            self.data.clear()
+            return removed
+        parent = _value_at(self.data, parts[:-1])
+        last = parts[-1]
+        if isinstance(parent, dict) and isinstance(last, str) and last in parent:
+            del parent[last]
+            return True
+        if isinstance(parent, list) and isinstance(last, int) and last < len(parent):
+            kept = self._kept.setdefault(self._original(parts[:-1]), list(range(len(parent))))
+            del kept[last]
+            del parent[last]
+            return True
+        return False
+
+
+def _problems(violation: ContractViolation, data: dict[str, Any]) -> list[_Problem]:
+    parts = _key_path(violation.pointer, data)
+    location, _, keyword = violation.schema_path.rpartition("/")
+    owner = _value_at(data, parts)
+    if location.endswith("/propertyNames") and isinstance(owner, dict):
+        bad = [key for key in owner if violations(location, key)]
+        expected = "is not a valid key here: a key " + _expected(keyword, _schema_node(location))
+        return [_Problem(SETTINGS_UNKNOWN_KEY, (*parts, key), expected) for key in bad]
+    if keyword == "additionalProperties" and isinstance(owner, dict):
+        unknown = [key for key in owner if _is_additional(location, key, owner[key])]
+        if unknown:
+            return [_Problem(SETTINGS_UNKNOWN_KEY, (*parts, key), "is not a setting") for key in unknown]
+    return [_Problem(SETTINGS_INVALID_VALUE, parts, _expected(keyword, _schema_node(location)))]
+
+
+def _is_additional(location: str, key: str, value: Any) -> bool:
+    """Whether the table schema at ``location`` refuses ``key`` as a key it doesn't name, by ``properties`` or
+    ``patternProperties``."""
+    return any(
+        found.pointer == "" and found.schema_path.endswith("/additionalProperties")
+        for found in violations(location, {key: value})
+    )
+
+
+def _schema_node(location: str) -> dict[str, Any] | None:
+    if not location:
+        return None
+    try:
+        node = schema_at(location)
+    except UnknownSchemaError:
+        return None
+    return node if isinstance(node, dict) else None
+
+
+def _expected(keyword: str, node: dict[str, Any] | None) -> str:
+    """What the rule ``keyword`` of the schema ``node`` asks for, in words built from the schema alone."""
+    rule = node.get(keyword) if node is not None else None
+    if keyword == "type":
+        kinds = rule if isinstance(rule, list) else [rule]
+        return "must be " + " or ".join(_TYPE_NAMES.get(str(kind), str(kind)) for kind in kinds)
+    if keyword in _BOUNDS:
+        return f"must be {_BOUNDS[keyword]} {rule}"
+    if keyword == "pattern":
+        return f"must match {rule}"
+    if keyword in ("enum", "const"):
+        allowed = rule if keyword == "enum" and isinstance(rule, list) else [rule]
+        return "must be one of " + ", ".join(json.dumps(choice) for choice in allowed)
+    if keyword == "required":
+        return "must set " + ", ".join(str(name) for name in rule or [])
+    if keyword in ("oneOf", "anyOf"):
+        return "must take one of the forms the contract allows"
+    if not keyword:
+        return "must be a finite number"
+    return f"must meet the contract's {keyword} rule"
+
+
+def _problem_finding(source: _Source, problem: _Problem, positions: dict[KeyPath, Position]) -> Finding:
+    key = dotted_key(problem.parts) or "the file"
+    found = locate(positions, problem.parts)
+    place = _Place(
+        line=found.line if found else None,
+        column=found.column if found else None,
+        pointer=_pointer(problem.parts),
+    )
+    return _finding(source, problem.code, f"{key} {problem.expected}", place)
+
+
+def _finding(source: _Source, code: str, what: str, place: _Place | None = None) -> Finding:
+    place = place or _Place()
+    where = source.display if place.line is None else f"{source.display} line {place.line}"
+    fields: dict[str, Any] = {
+        "code": code,
+        "severity": Severity.error,
+        "message": f"{where}: {what}",
+        "subject": source.file.name,
+    }
+    if source.in_project:
+        fields |= {"path": source.display, "line": place.line, "pointer": place.pointer}
+        fields["column"] = place.column if place.line is not None else None
+    else:
+        # STUB(bhn-bpvi): common/finding takes line and column only with path, so the user's file has its line
+        # in the message alone until the contract allows them beside host_path.
+        fields["host_path"] = source.display
+    return Finding.model_validate({name: value for name, value in fields.items() if value is not None})
+
+
+def _merge(base: dict[str, Any], over: dict[str, Any]) -> dict[str, Any]:
+    """``over`` on ``base``: a table merges key by key, any other value replaces the one below."""
+    merged = dict(base)
+    for key, value in over.items():
+        below = merged.get(key)
+        if isinstance(below, dict) and isinstance(value, dict):
+            merged[key] = _merge(below, value)
+        else:
+            merged[key] = value
+    return merged
+
+
+def _key_path(pointer: str, data: Any) -> KeyPath:
+    """A JSON pointer into ``data`` as a key path: a part is an array index exactly where ``data`` holds an
+    array, so a table key that looks like a number stays a key."""
+    path: KeyPath = ()
+    node = data
+    for part in _pointer_parts(pointer):
+        if isinstance(node, list) and _INDEX.fullmatch(part):
+            index = int(part)
+            path = (*path, index)
+            node = node[index] if index < len(node) else None
+        else:
+            path = (*path, part)
+            node = node.get(part) if isinstance(node, dict) else None
+    return path
+
+
+def _value_at(data: Any, parts: KeyPath) -> Any:
+    for part in parts:
+        if isinstance(data, dict) and isinstance(part, str) and part in data:
+            data = data[part]
+        elif isinstance(data, list) and isinstance(part, int) and part < len(data):
+            data = data[part]
+        else:
+            return None
+    return data
+
+
+def _removal_order(parts: KeyPath) -> tuple[tuple[int, int, str], ...]:
+    return tuple((0, part, "") if isinstance(part, int) else (1, 0, part) for part in parts)
+
+
+def _is_within(parts: KeyPath, ancestor: KeyPath) -> bool:
+    return parts[: len(ancestor)] == ancestor
+
+
+def _pointer_parts(pointer: str) -> list[str]:
+    if not pointer:
+        return []
+    return [part.replace("~1", "/").replace("~0", "~") for part in pointer[1:].split("/")]
+
+
+def _pointer(parts: KeyPath) -> str:
+    return "".join("/" + str(part).replace("~", "~0").replace("/", "~1") for part in parts)
+
+
+def dotted_key(parts: KeyPath) -> str:
+    """The TOML spelling of a key path, with an array index as ``[N]``: ``providers.manifests[0].path``."""
+    text = ""
+    for part in parts:
+        if isinstance(part, int):
+            text += f"[{part}]"
+            continue
+        name = part if _BARE_KEY.fullmatch(part) else json.dumps(part)
+        text = f"{text}.{name}" if text else name
+    return text

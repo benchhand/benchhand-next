@@ -9,6 +9,7 @@ The stable API:
 - ``validate(schema_id, instance)`` raises ``ContractViolation`` when an instance doesn't match the
   contract with that ``$id``, and ``UnknownSchemaError`` when no packaged contract has the id.
   ``violations(schema_id, instance)`` returns every violation instead, the one ``validate`` raises first.
+  ``schema_at(schema_id)`` returns a copy of the packaged schema or subschema at that id and fragment.
 - ``benchhand_contracts.models.<dir>.<name>_schema`` holds the pydantic models of the packaged schema
   ``schemas/<dir>/<name>.schema.json``, for example ``benchhand_contracts.models.provider.protocol_schema``.
   The schema is generated from the TypeSpec source ``contracts/<dir>/<name>.tsp`` in the repository.
@@ -28,7 +29,7 @@ from .envelope import Envelope
 from .finding import Finding
 from .provenance import ProvenanceStamp
 from .seal_intent import SealIntent
-from .validation import ContractViolation, UnknownSchemaError, validate, violations
+from .validation import ContractViolation, UnknownSchemaError, schema_at, validate, violations
 
 __all__ = [
     "ContractViolation",
@@ -37,6 +38,7 @@ __all__ = [
     "ProvenanceStamp",
     "SealIntent",
     "UnknownSchemaError",
+    "schema_at",
     "validate",
     "violations",
 ]
