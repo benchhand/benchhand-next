@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import "@typespec/json-schema";
+import "../provider/protocol.tsp";
+import "../tool/descriptor.tsp";
 
 using TypeSpec.JsonSchema;
 
@@ -21,11 +23,11 @@ using TypeSpec.JsonSchema;
 )
 namespace Jobs.Job;
 
-/** A long-running job of the job service. JobRecord is the run record kept at <project>/.benchhand/runs/<jobId>.json; JobHandle is what jobs.start, jobs.status and jobs.result return to the agent. */
+/** A long-running job of the job service. JobRecord is the run record kept at <project>/.benchhand/runs/<jobId>.json; JobHandle is what jobs.start, jobs.status and jobs.result return to the agent. JobJournalEntry is the entry of one row of the jobs table in the state database, which replaces JobRecord. */
 @summary("benchhand job")
 @id("https://benchhand.github.io/benchhand/contracts/jobs/job.schema.json")
 @oneOf
-@extension("x-version", "1.0.0")
+@extension("x-version", "1.1.0")
 union Job {
   JobRecord,
   JobHandle,
@@ -38,13 +40,65 @@ scalar JobId extends string;
 @pattern("^[a-z][a-z0-9./-]{0,63}$")
 scalar JobKind extends string;
 
-/** queued: recorded, process not started. running. succeeded: the process exited 0. failed: it exited otherwise. cancelled: cancellation stopped it. */
+/** queued: recorded, process not started. running. succeeded: the process exited 0. failed: it exited otherwise. cancelled: cancellation stopped it. interrupted: it was queued or running when its owner went, judged once the judging service holds the job's fence, with finishedAt set at the judgement. succeeded, failed, cancelled and interrupted are final. */
 union JobStatus {
   "queued",
   "running",
   "succeeded",
   "failed",
   "cancelled",
+  "interrupted",
+}
+
+/** The caller's key for one start. With the same tool and inputs digest, the key replays a queued, running or succeeded job, returning its handle, and starts a fresh run after a failed, cancelled or interrupted one. With another tool or digest it is refused. */
+@pattern("^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+scalar IdempotencyKey extends string;
+
+/** A job kind that only its own tool starts, so jobs.start refuses it. The tool is the kind with / read as .: version.seal and release.package. */
+union OwnToolJobKind {
+  "version/seal",
+  "release/package",
+}
+
+/** The jobs table of benchhand.toml. Each field is the limit jobs.<field> of the settings registry, which holds its ceiling. */
+model JobSettings {
+  /** Days a finished entry is kept. Older ones are pruned at start and after each final write. */
+  @minValue(1)
+  journal_retention_days?: integer = 30;
+
+  /** Finished entries kept. The oldest ones, and their files, are pruned at start and after each final write. */
+  @minValue(1)
+  journal_max_rows?: integer = 20000;
+
+  /** Jobs one service runs at once. One more start is refused with jobs.too_many_running. */
+  @minValue(1)
+  max_running_jobs?: integer = 8;
+
+  /** Bytes of a start's arguments in RFC 8785 JSON. Larger arguments are refused with jobs.arguments_too_large. */
+  @minValue(1)
+  max_arguments_bytes?: integer = 65536;
+
+  /** Bytes of a job's log. A longer log is cut, ending with the line benchhand: log truncated at <N> bytes. */
+  @minValue(1)
+  log_max_bytes?: integer = 16777216;
+
+  /** Bytes of a worker's output and of a finalised result. A larger output isn't read and the job fails; a larger finalised result isn't kept, and jobs.result answers jobs.result_too_large. */
+  @minValue(1)
+  result_max_bytes?: integer = 8388608;
+
+  /** Milliseconds a start waits for the journal's writer. Past it the start answers jobs.journal_busy and nothing is spawned. */
+  @minValue(1)
+  writer_wait_ms?: integer = 5000;
+
+  /** Milliseconds the start transaction may hold the journal's writer. Past it the transaction rolls back, nothing is spawned, and the start answers jobs.journal_busy. */
+  @minValue(1)
+  writer_hold_ms?: integer = 2000;
+}
+
+/** A tool call that recovers a job, which the service turns into an envelope next action. */
+model ReRunCall {
+  tool: Tool.Descriptor.ToolName;
+  arguments: Record<unknown>;
 }
 
 /** The last progress the job reported: the same fraction and message as a provider $/progress notification. Both are null until the first report. */
@@ -120,6 +174,14 @@ model JobRecord {
 model JobHandle {
   jobId: JobId;
   kind: JobKind;
+
+  /** The key the job runs under, or null. Required from 3.0.0. */
+  @oneOf
+  idempotencyKey?: IdempotencyKey | null;
+
+  /** The sha256 of the starting call's arguments without the idempotency key, in RFC 8785 JSON. Required from 3.0.0. */
+  inputsDigest?: Provider.Protocol.Sha256;
+
   status: JobStatus;
   progress: JobProgress;
 
@@ -129,6 +191,60 @@ model JobHandle {
   logPath: string;
   exitCode: ExitCode;
   error: string | null;
+  createdAt: Timestamp;
+  startedAt: OptionalTimestamp;
+  finishedAt: OptionalTimestamp;
+}
+
+model JobJournalEntry {
+  jobId: JobId;
+
+  /** The tool whose call started the job, such as jobs.start or version.seal. */
+  tool: Tool.Descriptor.ToolName;
+
+  kind: JobKind;
+
+  /** The starting call's arguments, the idempotency key included. */
+  arguments: Record<unknown>;
+
+  @oneOf
+  idempotencyKey: IdempotencyKey | null;
+
+  /** The sha256 of the starting call's arguments without the idempotency key, in RFC 8785 JSON. */
+  inputsDigest: Provider.Protocol.Sha256;
+
+  status: JobStatus;
+
+  /** The host the job ran on. An entry of another host cannot be checked. */
+  @minLength(1)
+  host: string;
+
+  /** The server process that started the job. */
+  owner: ProcessIdentity;
+
+  /** The job's supervisor, judged and never signalled. Null while queued. */
+  @oneOf
+  process: ProcessIdentity | null;
+
+  /** The job's log, under .benchhand/logs/jobs/. Absolute. */
+  logPath: string;
+
+  /** The kept result file, once written. Absolute. Null with resultSha256 set means the finalised result was over result_max_bytes and wasn't kept. */
+  resultPath: string | null;
+
+  /** The sha256 of the finalised result's bytes, which are RFC 8785 JSON. Set for every finalised job, kept or not. */
+  @oneOf
+  resultSha256: Provider.Protocol.Sha256 | null;
+
+  /** What to call when the kept result is gone: null to re-run the original call under a fresh key, otherwise the call the originating tool recorded at start. */
+  @oneOf
+  recoveryAction: ReRunCall | null;
+
+  exitCode: ExitCode;
+
+  /** Why the job failed, was cancelled or was interrupted. */
+  error: string | null;
+
   createdAt: Timestamp;
   startedAt: OptionalTimestamp;
   finishedAt: OptionalTimestamp;
@@ -191,5 +307,88 @@ model JobHandle {
     createdAt: "2026-03-02T09:20:00+00:00",
     startedAt: "2026-03-02T09:20:00+00:00",
     finishedAt: "2026-03-02T09:20:12+00:00",
+  }
+);
+@@example(
+  Job,
+  #{
+    jobId: "5b07d3e8c912",
+    kind: "fem/solve",
+    idempotencyKey: "fem:LMP-0007:2",
+    inputsDigest: "e5dcba957637c82e896d977f8942b2ba5bf8bb79884eea97ae9400b3239af5f0",
+    status: "interrupted",
+    progress: #{ fraction: 0.25, message: "case 3 of 12" },
+    resultPath: null,
+    logPath: "/work/lamp/.benchhand/logs/jobs/5b07d3e8c912.log",
+    exitCode: null,
+    error: "the server that ran the job stopped before it finished",
+    createdAt: "2026-03-02T10:02:00Z",
+    startedAt: "2026-03-02T10:02:01Z",
+    finishedAt: "2026-03-02T10:41:37Z",
+  }
+);
+
+@@example(
+  JobJournalEntry,
+  #{
+    jobId: "3f9c1a7b02de",
+    tool: "jobs.start",
+    kind: "collision/sweep",
+    arguments: #{
+      kind: "collision/sweep",
+      arguments: #{ version: "LMP-0003" },
+      idempotency_key: "sweep:LMP-0003:7f1c",
+    },
+    idempotencyKey: "sweep:LMP-0003:7f1c",
+    inputsDigest: "d007b8aba1d6c8265d215195734f1b6e07cb7f64dbad97fb305530b94b67edc5",
+    status: "succeeded",
+    host: "workstation",
+    owner: #{
+      pid: 4121,
+      identity: "6f3a0c1e-9d1b-4a52-8d0e-0b7d2f5f1c11:48213377",
+    },
+    process: #{
+      pid: 4188,
+      identity: "6f3a0c1e-9d1b-4a52-8d0e-0b7d2f5f1c11:48213391",
+    },
+    logPath: "/work/lamp/.benchhand/logs/jobs/3f9c1a7b02de.log",
+    resultPath: "/work/lamp/.benchhand/logs/jobs/3f9c1a7b02de.result.json",
+    resultSha256: "59837fe0c16aa5c04db4ca0cabfd0af6164522fd3187b4725c66474acfd90692",
+    recoveryAction: null,
+    exitCode: 0,
+    error: null,
+    createdAt: "2026-03-02T09:14:07Z",
+    startedAt: "2026-03-02T09:14:07Z",
+    finishedAt: "2026-03-02T09:16:41Z",
+  }
+);
+@@example(
+  JobJournalEntry,
+  #{
+    jobId: "9e41b6a2f0c5",
+    tool: "version.seal",
+    kind: "version/seal",
+    arguments: #{ idempotency_key: "seal:2026-03-02:01" },
+    idempotencyKey: "seal:2026-03-02:01",
+    inputsDigest: "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    status: "succeeded",
+    host: "workstation",
+    owner: #{
+      pid: 4121,
+      identity: "6f3a0c1e-9d1b-4a52-8d0e-0b7d2f5f1c11:48213377",
+    },
+    process: #{
+      pid: 4302,
+      identity: "6f3a0c1e-9d1b-4a52-8d0e-0b7d2f5f1c11:48219004",
+    },
+    logPath: "/work/lamp/.benchhand/logs/jobs/9e41b6a2f0c5.log",
+    resultPath: "/work/lamp/.benchhand/logs/jobs/9e41b6a2f0c5.result.json",
+    resultSha256: "416b739ae9f9f12a539514511587c2697806cfd501961f03dac1f42810bf435a",
+    recoveryAction: #{ tool: "version.parts", arguments: #{ version: "v3" } },
+    exitCode: 0,
+    error: null,
+    createdAt: "2026-03-02T11:30:00Z",
+    startedAt: "2026-03-02T11:30:00Z",
+    finishedAt: "2026-03-02T11:31:12Z",
   }
 );

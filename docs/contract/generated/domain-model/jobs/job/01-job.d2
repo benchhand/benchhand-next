@@ -10,7 +10,9 @@ direction: right
     shape: sql_table
     "jobId": "JobId" { constraint: "req" }
     "kind": "JobKind" { constraint: "req" }
-    "status": "JobStatus = queued|running|succeeded|failed|cancelled" { constraint: "req" }
+    "idempotencyKey": "IdempotencyKey or null"
+    "inputsDigest": "Sha256"
+    "status": "JobStatus = queued|running|succeeded|failed|cancelled|inter…" { constraint: "req" }
     "progress": "JobProgress" { constraint: "req" }
     "resultPath": "string or null" { constraint: "req" }
     "logPath": "string" { constraint: "req" }
@@ -38,7 +40,7 @@ direction: right
     shape: sql_table
     "jobId": "JobId" { constraint: "req" }
     "kind": "JobKind" { constraint: "req" }
-    "status": "JobStatus = queued|running|succeeded|failed|cancelled" { constraint: "req" }
+    "status": "JobStatus = queued|running|succeeded|failed|cancelled|inter…" { constraint: "req" }
     "progress": "JobProgress" { constraint: "req" }
     "argv": "string[1..*]" { constraint: "req" }
     "cwd": "string" { constraint: "req" }
@@ -53,17 +55,17 @@ direction: right
     "startedAt": "OptionalTimestamp" { constraint: "req" }
     "finishedAt": "OptionalTimestamp" { constraint: "req" }
   }
-  "jobs_job__ProcessIdentity": {
-    class: owned
-    label: "ProcessIdentity  «type»"
-    shape: sql_table
-    "pid": "integer" { constraint: "req" }
-    "identity": "string" { constraint: "req" }
-  }
+}
+"jobs_job__ProcessIdentity": {
+  class: owned
+  label: "ProcessIdentity  «type»"
+  shape: sql_table
+  "pid": "integer" { constraint: "req" }
+  "identity": "string" { constraint: "req" }
 }
 
 "aggregate__jobs_job"."jobs_job__JobRecord" -> "aggregate__jobs_job"."jobs_job": { class: inheritance }
 "aggregate__jobs_job"."jobs_job__JobHandle" -> "aggregate__jobs_job"."jobs_job": { class: inheritance }
 "aggregate__jobs_job"."jobs_job__JobHandle"."progress" -> "aggregate__jobs_job"."jobs_job__JobProgress": "progress [1]" { class: composition }
 "aggregate__jobs_job"."jobs_job__JobRecord"."progress" -> "aggregate__jobs_job"."jobs_job__JobProgress": "progress [1]" { class: composition }
-"aggregate__jobs_job"."jobs_job__JobRecord" -> "aggregate__jobs_job"."jobs_job__ProcessIdentity": "owner [1]\nprocess [0..1]" { class: composition }
+"aggregate__jobs_job"."jobs_job__JobRecord" -> "jobs_job__ProcessIdentity": "owner [1]\nprocess [0..1]" { class: composition }

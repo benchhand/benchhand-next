@@ -112,6 +112,15 @@ A `not` refuses a finding with both `path` and `argument`, or with both `path` a
 
 The breaking-change check against `main` reports `ref-changed` on `path`, `constraint-added` for `not` and `if`, `schema-constrained` for `then`, and `required-added` for each `dependentRequired` entry. The change still widens the schema. Every 1.0.0 finding has a `path` that meets the same rule as before, so the `if` doesn't apply to it. It can't hold `argument` or `host_path`, because 1.0.0 objects are closed, so the `not` never matches it. Its `pointer` always comes with `path`. With no release tag reachable the check skips, so the widening is argued here and raises the minor version. Producers need no change. Consumers must accept a finding without `path`.
 
+`jobs/job.schema.json` 1.1.0 is the first of three steps that replace the per-job run record with the `jobs` table of the state database (ADR-0023 §7, spec 004). It adds the following, and removes nothing:
+
+- the `interrupted` status, which a consumer that switches on `status` must handle
+- `IdempotencyKey`, `OwnToolJobKind`, `JobSettings` with its defaults, and `ReRunCall`
+- `JobJournalEntry`, one row's entry, outside the root union
+- the handle's optional `idempotencyKey` and `inputsDigest`
+
+`JobRecord` stays, because the job service still writes it. 2.0.0 bounds every field of the handle (spec 004 FR-058). 3.0.0 removes `JobRecord`, makes the root union `JobJournalEntry` or `JobHandle`, and requires the handle's two new fields. The per-job files under `.benchhand/runs/` aren't migrated, because jobs end with the session.
+
 - A breaking change needs a higher major `x-version` than the schema had at the release tag, for example `1.4.0` to `2.0.0`. The check passes a schema whose major version went up, whatever else changed.
 - An additive change raises the minor version. A fix that changes no accepted instance, for example a description, raises the patch version. The check doesn't enforce minor and patch bumps.
 
