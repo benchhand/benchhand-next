@@ -34,7 +34,7 @@ uv run pytest tests/test_provider_contracts.py tests/test_contracts.py
 
 Expected:
 
-- `provider/settings.schema.json` and `provider/cli.schema.json` exist, and `provider/protocol.schema.json` and `provider/manifest.schema.json` carry `x-version` `1.2.0`.
+- `provider/settings.schema.json` and `provider/cli.schema.json` exist, and `provider/protocol.schema.json` and `provider/manifest.schema.json` each carry `x-version` `1.2.0`.
 - Every new example validates, and each has at least one invalid mutation in the fixtures.
 - A `timeouts` key such as `Kernel/Build` is refused. `kernel/build` and `kernel-build123d:kernel/build` are accepted.
 - A manifest from `main` still validates.

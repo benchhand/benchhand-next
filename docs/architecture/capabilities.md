@@ -1299,7 +1299,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 
 ### provider-protocol-contract
 
-**Provider protocol contract.** The JSON-RPC 2.0 protocol between the host and each provider process: LSP framing, initialize with version and capability negotiation, the hook params and results of every provider kind, progress, log and artifact messages, cancellation and error codes, plus the pre-spawn manifest. The prose and the TypeSpec contract are on main; the runtime that speaks it is Phase 4.
+**Provider protocol contract.** The JSON-RPC 2.0 protocol between the host and each provider process: LSP framing, initialize with version and capability negotiation, the hook params and results of every provider kind, progress, log and artifact messages, cancellation and error codes, plus the pre-spawn manifest. The prose and the TypeSpec contract (schema 1.2.0, wire protocol 1) are on main; the runtime that speaks it is Phase 4.
 
 - Layer and container: contracts, `containers.md:published`
 - Phase and status: P0, built, baseline

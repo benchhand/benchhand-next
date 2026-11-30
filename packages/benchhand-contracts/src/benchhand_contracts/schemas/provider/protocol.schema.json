@@ -4,7 +4,7 @@
   "title": "benchhand provider protocol",
   "description": "Message shapes of the benchhand provider protocol. Prose rules: docs/contract/provider-protocol.md.",
   "x-protocol-version": 1,
-  "x-version": "1.1.1",
+  "x-version": "1.2.0",
   "oneOf": [
     {
       "$ref": "#/$defs/Request"
@@ -115,6 +115,11 @@
       "not": {
         "pattern": "[\\u0000-\\u001f\\u007f]"
       }
+    },
+    "CliCommandName": {
+      "description": "A `cli` entry's name, which the manifest and `cli/run` share.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*$"
     },
     "HookDecl": {
       "type": "object",
@@ -332,6 +337,10 @@
             },
             "version": {
               "type": "string"
+            },
+            "codeDigest": {
+              "description": "The provider's code digest, computed once per process. The provider reports it and the host doesn't verify it. What it hashes: specs/010-provider-runtime/research.md, R14.",
+              "$ref": "#/$defs/Sha256"
             }
           },
           "required": [
@@ -391,6 +400,34 @@
           "provider": {
             "name": "benchhand-build123d",
             "version": "0.1.0"
+          },
+          "hooks": [
+            {
+              "kind": "kernel",
+              "id": "build123d"
+            }
+          ],
+          "features": {
+            "required": [],
+            "optional": [
+              "progress"
+            ]
+          },
+          "limits": {
+            "maxInFlight": 4
+          },
+          "needs": {
+            "freecad": false,
+            "chromium": false,
+            "network": false
+          }
+        },
+        {
+          "protocolVersion": 1,
+          "provider": {
+            "name": "benchhand-build123d",
+            "version": "0.1.0",
+            "codeDigest": "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a"
           },
           "hooks": [
             {
@@ -877,8 +914,63 @@
     "PolicyEvaluateResult": {
       "$ref": "#/$defs/HookResultBase"
     },
+    "CliRunInput": {
+      "type": "object",
+      "properties": {
+        "command": {
+          "$ref": "#/$defs/CliCommandName"
+        },
+        "args": {
+          "description": "The words after the entry's name, possibly none.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "command",
+        "args"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "command": "probe",
+          "args": []
+        }
+      ]
+    },
     "CliRunParams": {
-      "$ref": "#/$defs/HookParamsBase"
+      "type": "object",
+      "properties": {
+        "projectRoot": {
+          "$ref": "#/$defs/AbsPath"
+        },
+        "outDir": {
+          "$ref": "#/$defs/AbsPath"
+        },
+        "input": {
+          "$ref": "#/$defs/CliRunInput"
+        }
+      },
+      "required": [
+        "projectRoot",
+        "outDir",
+        "input"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "projectRoot": "/work/lamp",
+          "outDir": "/work/lamp/out",
+          "input": {
+            "command": "probe",
+            "args": [
+              "--verbose"
+            ]
+          }
+        }
+      ]
     },
     "CliRunResult": {
       "$ref": "#/$defs/HookResultBase"
@@ -944,6 +1036,19 @@
             "projectRoot": "/work/lamp",
             "outDir": "/work/lamp/out",
             "input": {}
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "id": 8,
+          "method": "cli/run",
+          "params": {
+            "projectRoot": "/work/lamp",
+            "outDir": "/work/lamp/out",
+            "input": {
+              "command": "probe",
+              "args": []
+            }
           }
         }
       ]
