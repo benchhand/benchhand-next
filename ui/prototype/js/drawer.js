@@ -86,11 +86,17 @@ async function occurrenceView(occ) {
 
 // Parts.
 
+/** Assembly operation id -> the PN it installs. An operation names its part by PN or by occurrence (`@bush-s`). */
+export function operationParts(asm) {
+  const occ = new Map(asm.occurrences.map((o) => [o.id, o.PN]));
+  return new Map(asm.operations.map((o) => [o.id, o.part?.startsWith("@") ? occ.get(o.part.slice(1)) ?? o.part : o.part]));
+}
+
 export async function findingsFor(pn, version) {
   const [versions, ifs, asm] = await Promise.all([get("versions"), get("interfaces"), get("assembly")]);
   const v = versions.versions.find((x) => x.label === version);
   const ownIfs = new Set(ifs.interfaces.filter((i) => i.from === pn || i.to === pn).map((i) => i.id));
-  const ownOps = new Set(asm.operations.filter((o) => o.part === pn).map((o) => o.id));
+  const ownOps = new Set([...operationParts(asm)].filter(([, part]) => part === pn).map(([id]) => id));
   const out = [];
   for (const family of v?.checks || []) {
     for (const f of family.findings) {
@@ -134,7 +140,7 @@ async function partView(pn) {
 const PARAM_CONTEXT = { E: "part.param.material", l: "part.param.fastener", l1: "part.param.fastener", d1: "part.param.fastener" };
 const paramName = (k) => (PARAM_CONTEXT[k] && termKnown(PARAM_CONTEXT[k], k) ? term(PARAM_CONTEXT[k], k) : h("code", {}, k));
 const cap = (t) => `${String(t)[0].toUpperCase()}${String(t).slice(1)}`;
-const OUTCOME = { assembly_part_path_blocked: "Insertion path blocked", assembly_access_unknown: "Tool access not verified" };
+const OUTCOME = { assembly_part_path_blocked: "Insertion path blocked", assembly_access_unknown: "Access not verified" };
 /** A finding in words: the operation and what is wrong with it. */
 const findingTitle = (f) => `${f.subject?.assembly_operation ?? f.subject?.part ?? f.subject?.interface ?? f.id}: ${(OUTCOME[f.code.replace(".", "_")] ?? f.code).toLowerCase()}`;
 

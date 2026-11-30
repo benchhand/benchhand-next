@@ -43,8 +43,10 @@ export const badge = (stateName, text) =>
 
 /** A review status: icon, words and colour from one result (design panel, 3-layout-visual.md "status").
  * met ✓ · failing × · blocked ⊘ · waiting ? · not_reached / not_run – ·
- * reopened ↩ · conditional ◇ (due only if called for). */
-const STATUS_ICON = { met: "✓", failing: "×", blocked: "⊘", waiting: "?", not_reached: "–", not_run: "–", reopened: "↩", conditional: "◇" };
+ * reopened ↩ · conditional ◇ (due only if called for) · accepted ◐ (accepted, not verified, by an owner
+ * decision) · stale △ (approved on an earlier version whose results have changed since). Each shape is
+ * distinct, so no status relies on colour alone (WCAG 1.4.1). */
+const STATUS_ICON = { met: "✓", failing: "×", blocked: "⊘", waiting: "?", not_reached: "–", not_run: "–", reopened: "↩", conditional: "◇", accepted: "◐", stale: "△" };
 export const status = (name, text) => h(`span.status.${name}`, {}, h("span.status-icon", { "aria-hidden": "true" }, STATUS_ICON[name] ?? "?"), h("span", {}, text));
 
 export const mockBadge = (why) => h("span.badge.mock", { title: why }, "Mock data");

@@ -52,16 +52,21 @@ const approvedStep = (gate) => gate.history.filter((x) => x.state === "approved"
 const lastProvisional = (gate) => gate.history.filter((x) => x.state === "provisional").at(-1) ?? null;
 export const at = (step) => [step.version, step.decision].filter(Boolean).join(" · ");
 
-/** The access findings of a failed check, grouped by what is wrong. */
+/** The findings of a failed check, grouped by what is wrong: insertions that collide (fail), tools whose
+ * envelope is only a name (unknown), paths not proven clear (unknown), and anything else. `outcome` is the
+ * group's status: "failing" for a fail, "waiting" for not verified. */
 export function failureGroups(check) {
   const blocked = check.findings.filter((f) => f.code === "assembly.part_path_blocked");
-  const unverified = check.findings.filter((f) => f.code === "assembly.access_unknown");
-  const other = check.findings.filter((f) => !blocked.includes(f) && !unverified.includes(f));
+  const unknown = check.findings.filter((f) => f.code === "assembly.access_unknown");
+  const envelope = unknown.filter((f) => /is a name only/.test(f.uncertainty ?? ""));
+  const unproven = unknown.filter((f) => !envelope.includes(f));
+  const other = check.findings.filter((f) => !blocked.includes(f) && !unknown.includes(f));
   const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
   return [
-    blocked.length ? { kind: "blocked", text: plural(blocked.length, "insertion path blocked", "insertion paths blocked"), findings: blocked } : null,
-    unverified.length ? { kind: "unverified", text: plural(unverified.length, "tool path not verified", "tool paths not verified"), findings: unverified } : null,
-    other.length ? { kind: "other", text: plural(other.length, "other finding", "other findings"), findings: other } : null,
+    blocked.length ? { kind: "blocked", outcome: "failing", text: plural(blocked.length, "insertion path blocked", "insertion paths blocked"), findings: blocked } : null,
+    envelope.length ? { kind: "envelope", outcome: "waiting", text: plural(envelope.length, "tool envelope missing", "tool envelopes missing"), findings: envelope } : null,
+    unproven.length ? { kind: "unproven", outcome: "waiting", text: plural(unproven.length, "path not proven clear", "paths not proven clear"), findings: unproven } : null,
+    other.length ? { kind: "other", outcome: "failing", text: plural(other.length, "other finding", "other findings"), findings: other } : null,
   ].filter(Boolean);
 }
 
@@ -133,20 +138,6 @@ export function steps(review) {
   ];
 }
 
-/** One line for the stage rail: where work is and what has been decided. */
-export function railStatus(stage, flow, version) {
-  const gate = flow.gates.find((g) => g.stage === stage.id);
-  const current = stageIndex(flow, flow.stage);
-  if (gate) {
-    const review = gateReview(gate, flow, version);
-    if (review.state === "blocked" && review.failed.length) return { status: "failing", text: `Full check failed · ${version.label}` };
-    const map = { approved: "met", met: "waiting", blocked: "blocked", reopened: "reopened", not_reached: "not_reached" };
-    return { status: map[review.state], text: review.state === "met" ? "No approval recorded" : review.headline };
-  }
-  if (stage.index < current) return { status: "met", text: "Completed" };
-  if (stage.index === current) return { status: "waiting", text: "Current stage" };
-  return { status: "not_reached", text: "Not reached" };
-}
 
 /** The project in three facts: the current stage, the last commitment, and what blocks the next milestone.
  * Milestones are the four commitments, by gate id, from GET /api/flow `milestones` (proposed). */

@@ -240,4 +240,5 @@ const ZOOM_STEP = 0.85;
 export const colours = () => ({
   select: css("--sl-color-accent") || "#1b4b9b", added: css("--bh-added"), removed: css("--bh-removed"),
   changed: css("--bh-changed"), ghost: css("--sl-color-gray-4") || "#878b93",
+  failing: css("--bh-color-pencil"), waiting: css("--bh-warn"),
 });

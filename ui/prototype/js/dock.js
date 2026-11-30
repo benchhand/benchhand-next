@@ -8,10 +8,12 @@
 
 import { get, diff, DIFF_PAIRS, onEvent } from "./api.js";
 import { state, select, subscribe, set } from "./state.js";
-import { h, fill, badge, button, empty, errorState, toast } from "./ui.js";
+import { h, fill, badge, button, empty, errorState, toast, status, ref } from "./ui.js";
+import { operationParts } from "./drawer.js";
 
 let stage = null; // the three.js Stage
 let changes = new Map(); // PN -> added | removed | changed, for the compare pair
+let marks = new Map(); // PN -> {status: failing | waiting, findings}, the shown version's findings drawn on the model
 let isolate = false;
 let expanded = false;
 let lastSide = false;
@@ -80,9 +82,14 @@ function look(viewIndex) {
       return { color: c[ch], opacity: ch === "removed" ? 0.55 : 1 };
     }
     if (mode !== "single") return { color: c.ghost, opacity: 0.45 };
-    if (window.__bhRef?.has(pn)) return { color: c.ghost, opacity: 0.3 }; // customer-furnished reference geometry
-    return state.selection ? { dim: c.ghost } : null;
+    return singleLook(pn, c);
   };
+}
+/** One version, no compare: reference geometry ghosted, findings coloured until a part is selected. */
+function singleLook(pn, c) {
+  if (window.__bhRef?.has(pn)) return { color: c.ghost, opacity: 0.3 }; // customer-furnished reference geometry
+  if (state.selection) return { dim: c.ghost };
+  return marks.has(pn) ? { color: c[marks.get(pn).status] } : null;
 }
 function repaint() {
   stage?.views.forEach((v, i) => { v.paint(look(i)); });
@@ -124,9 +131,47 @@ async function overlayRemoved(three, cmp) {
   }
 }
 
+/** The shown version's check findings by part: an assembly operation's part, an interface's two parts, or the
+ * finding's own part. A part with any failed finding is failing; one with only unproven results is waiting. */
+function findingMarks(cur, asm, ifs) {
+  const opPart = operationParts(asm);
+  const out = new Map();
+  for (const c of cur.checks) {
+    for (const f of c.findings) {
+      const s = f.subject ?? {};
+      const i = s.interface ? ifs.interfaces.find((x) => x.id === s.interface) : null;
+      for (const pn of [opPart.get(s.assembly_operation), s.part, i?.from, i?.to].filter(Boolean)) {
+        const m = out.get(pn) ?? { status: "waiting", findings: [] };
+        if (f.outcome === "fail") m.status = "failing";
+        m.findings.push({ family: c.family, ...f });
+        out.set(pn, m);
+      }
+    }
+  }
+  return out;
+}
+
+/** The findings drawn on the model, as text: one row per marked part, with its findings linked. The selected
+ * part's row is marked, so a screen reader reaches the same facts the colours show. */
+function findingList(cur, names) {
+  if (!marks.size) return h("p.dock-findings.muted", {}, `No findings on the ${cur.label} model.`);
+  const picked = state.selection?.kind === "part" ? state.selection.id : "";
+  return h("details.dock-findings", { id: "dock-findings" },
+    h("summary", {}, `Findings on the model · ${cur.label} (${marks.size} ${marks.size === 1 ? "part" : "parts"})`),
+    h("ul", {}, [...marks].map(([pn, m]) => h("li", { "data-finding-pn": pn, "aria-current": pn === picked ? "true" : null },
+      ref(pn, `${names.get(pn) ?? pn}`), status(m.status, m.status === "failing" ? "Failed" : "Not verified"),
+      h("span.btn-row", {}, m.findings.map((f) => ref(`finding:${cur.label}/${f.family}/${f.id}`, f.subject?.assembly_operation ?? f.id)))))));
+}
+
+/** Under the model: the compare legend, or the findings drawn on the model as text. */
+function dockFoot(cur, cmp, parts) {
+  if (cmp) return h("div.legend", {}, badge("added"), badge("removed"), badge("changed"));
+  return cur.glb ? findingList(cur, new Map(parts.map((p) => [p.PN, p.title]))) : "";
+}
+
 /** Draw the dock for the current version and compare. Rebuilds the GL views only when those change. */
 export async function syncDock(force = false) {
-  const [versions, asm] = await Promise.all([get("versions"), get("assembly")]);
+  const [versions, asm, ifs] = await Promise.all([get("versions"), get("assembly"), get("interfaces")]);
   const list = versions.versions;
   window.__bhRef = new Set(asm.subassemblies.filter((s) => s.id === "customer-equipment").flatMap((s) => s.parts));
   const cur = list.find((v) => v.label === state.version);
@@ -135,6 +180,7 @@ export async function syncDock(force = false) {
   if (key === loadedKey && !force) { repaint(); return; }
   loadedKey = key;
   changes = cmp ? await pairChanges(cmp.label, cur.label) : new Map();
+  marks = findingMarks(cur, asm, ifs);
   const toggle = (text, on, fn) => button(text, { pressed: on, onClick: () => { fn(); syncDock(true); } });
   const parts = await partOptions(cur);
   const picked = state.selection?.kind === "part" ? state.selection.id : "";
@@ -160,7 +206,7 @@ export async function syncDock(force = false) {
       : h("div.views.no-model", {}, empty(`No 3D model for ${cur.label}`, `${nearest.label} is the nearest version with a model.`,
         button(`View ${nearest.label}`, { onClick: () => set({ version: nearest.label }) }))),
     cur.glb ? cameraControls() : "",
-    cmp ? h("div.legend", {}, badge("added"), badge("removed"), badge("changed")) : "");
+    dockFoot(cur, cmp, parts));
   if (!cur.glb) return;
   if (stage) stage.views = []; // the old canvases left with the old host
   try { await loadViews(cur, cmp); } catch (err) {
@@ -199,6 +245,9 @@ function markSelected(s) {
   if (iso) iso.disabled = !pn;
   if (!pn && isolate) { isolate = false; iso?.setAttribute("aria-pressed", "false"); }
   for (const row of document.querySelectorAll("[data-pn]")) row.setAttribute("aria-selected", String(row.dataset.pn === pn));
+  for (const row of document.querySelectorAll("[data-finding-pn]")) {
+    if (row.dataset.findingPn === pn) row.setAttribute("aria-current", "true"); else row.removeAttribute("aria-current");
+  }
 }
 
 export function initDock() {
