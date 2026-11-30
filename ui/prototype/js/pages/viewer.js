@@ -191,21 +191,16 @@ export async function viewerPage(main, params) {
   main.replaceChildren(
     h("div.page-head", {}, h("h1", {}, "Viewer"), h("p", {}, `${cur.label} · ${cur.parts.length} parts`)),
     h("div.viewer", {},
+      canvasPanel(cur, tools, progress, glbVersions, versions.latest),
       panel("Assembly", h("div.scroll", {}, treeView(treeFor(asm, present), titles),
         h("h3.label", { style: "margin-top: 1rem" }, "Interfaces"),
         h("div.btn-row", {}, ifs.interfaces.map((i) => button(i.id, { pressed: state.selection?.id === i.id, onClick: () => select("interface", i.id), title: i.description?.slice(0, 120) })))), { id: "tree" }),
-      h("section.panel.canvas-wrap", { "aria-label": "3D view" },
-        h("header", {}, tools), progress,
-        cur.glb ? h("div.views", { id: "views" })
-          : h("div.content", {}, empty(`No 3D model for ${cur.label} in the prototype`,
-            `The record has ${cur.label}; the prototype carries GLBs for ${glbVersions.join(", ")} only. The tree, checks and inspector show ${cur.label}.`,
-            button(`View ${versions.latest}`, { onClick: () => goto({ v: versions.latest }) }))),
-        mode === "single" ? null : h("div.legend", { style: "padding: 0 0.75rem" }, badge("added"), badge("removed"), badge("changed"), h("span.muted", {}, `${state.compare} → ${state.version}`))),
       h("section.panel.inspector", { "aria-labelledby": "insp-h" }, h("header", {}, h("h2.label", { id: "insp-h" }, "Inspector")),
         h("div.content.scroll", { "aria-live": "polite" }, inspector))),
     panel("Versions", timeline(list, flow.gates)));
   renderInspector(inspector);
-  main.querySelector(".timeline [aria-pressed='true']")?.scrollIntoView({ block: "nearest", inline: "center" });
+  const pressed = main.querySelector(".timeline [aria-pressed='true']");
+  if (pressed) pressed.parentElement.scrollLeft = pressed.offsetLeft - pressed.parentElement.clientWidth / 2;
   if (cur.glb) {
     try { await loadViews(list); } catch (err) {
       document.getElementById("views").replaceChildren(errorState("The 3D model didn't load", `${err.message}.`, button("Try again", { onClick: rerender })));
@@ -247,6 +242,16 @@ function capture() {
   a.download = `capture-${state.version}.png`;
   a.click();
   toast(`Captured ${state.version} as ${a.download}.`);
+}
+
+function canvasPanel(cur, tools, progress, glbVersions, latest) {
+  const body = cur.glb ? h("div.views", { id: "views" })
+    : h("div.content", {}, empty(`No 3D model for ${cur.label} in the prototype`,
+      `The record has ${cur.label}; the prototype carries GLBs for ${glbVersions.join(", ")} only. The tree, checks and inspector show ${cur.label}.`,
+      button(`View ${latest}`, { onClick: () => goto({ v: latest }) })));
+  const legend = mode === "single" ? null : h("div.legend", { style: "padding: 0 0.75rem" },
+    badge("added"), badge("removed"), badge("changed"), h("span.muted", {}, `${state.compare} → ${state.version}`));
+  return h("section.panel.canvas-wrap", { "aria-label": "3D view" }, h("header", {}, tools), progress, body, legend);
 }
 
 function rerender() {

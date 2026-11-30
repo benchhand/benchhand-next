@@ -58,6 +58,7 @@ export async function flowPage(main) {
   );
 }
 const stageIdx = (flow, g) => flow.stages.findIndex((s) => s.id === g.stage);
+const SEVERITY = { critical: "fail", major: "fail", minor: "provisional", fixed: "approved", accepted: "approved", deferred: "open" };
 const title = (flow, id) => flow.stages.find((s) => s.id === id)?.title ?? id;
 const lastVersion = (g) => g.history.at(-1)?.version ?? "";
 
@@ -86,10 +87,10 @@ export async function stagePage(main, id) {
       panel("What you see", h("ul.checklist", {}, g.see.map((x) => h("li", {}, x)))),
       panel("What you decide", h("div.stack", {}, h("ul.checklist", {}, g.decide.map((x) => h("li", {}, x))),
         gate ? h("div.btn-row", {}, badge(gateState(gate)), h("a.btn.primary", { href: `#/gate/${gate.id}` }, `Open the ${gate.id.replace("_", " ")} gate`))
-          : h("p.muted", {}, `No gate: the edge moves on when ${flow.edges.find((e) => e.from === s.id)?.guard ?? "the release is approved"}.`))),
+          : h("p.muted", {}, "No gate. The stage moves on when this holds: ", h("code", {}, flow.edges.find((e) => e.from === s.id)?.guard ?? "the release approval")))),
       panel("Where to look", h("div.btn-row", {}, g.surfaces.map(([label, href]) => h("a.btn", { href }, label)))),
       panel("Data", h("ul.checklist", {}, g.data.map((x) => h("li", {}, h("code", {}, x))))),
-      g.panel ? panel(g.panel.title, table(["Item", "Detail", "Result"], g.panel.rows.map(([a, b, c]) => [a, b, badge(c)])), { actions: [mockBadge(g.mock)] }) : null),
+      g.panel ? panel(g.panel.title, table(["Item", "Detail", "Result"], g.panel.rows.map(([a, b, c]) => [a, b, badge(SEVERITY[c] ?? c, c)])), { actions: [mockBadge(g.mock)] }) : null),
     h("nav.stage-nav", { "aria-label": "Stage walkthrough" },
       prev ? h("a.btn", { href: `#/stage/${prev.id}` }, `◀ ${prev.title}`) : h("span"),
       next ? h("a.btn.primary", { href: `#/stage/${next.id}` }, `${next.title} ▶`) : h("a.btn", { href: "#/flow" }, "Back to the flow")),
@@ -131,7 +132,8 @@ export async function gatePage(main, id, params) {
     h("div.page-head", {},
       h("span.label", {}, `${gate.kind} gate`), h("h1", { id: "gate-title" }, `${title(flow, gate.stage)} gate`),
       badge(st), v ? h("span.mono", {}, v.label) : null,
-      !reached ? mockBadge("This stage isn't reached in the record; the packet shows what the gate would ask.") : null),
+      !reached ? mockBadge("This stage isn't reached in the record; the packet shows what the gate would ask.") : null,
+      h("a.btn", { href: "#decide", onClick: (e) => { e.preventDefault(); document.getElementById("decide").scrollIntoView(); document.getElementById("gate-note").focus(); } }, "Go to the decision")),
     gate.id === "detail" ? scenarioSwitch() : null,
     h("p", {}, gateBlurb(gate)),
     panel("What this gate needs", h("ul.requires", {}, checks.map((c) =>
@@ -209,7 +211,7 @@ function decideBar(gate, v, blocking, decided) {
     toast(decision === "approved" ? `${gate.id} gate approved on ${v?.label}.` : `Changes requested on the ${gate.id} gate.`);
     window.dispatchEvent(new HashChangeEvent("hashchange"));
   };
-  return h("div.decide", {},
+  return h("div.decide", { id: "decide" },
     h("label.label", { for: noteId }, "Note for the agent (optional)"),
     h("textarea", { id: noteId, placeholder: "What should change, or why you approve" }),
     h("div.btn-row", {},

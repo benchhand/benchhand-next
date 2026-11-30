@@ -84,7 +84,7 @@ main:focus { outline: none; }
   display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-2);
   min-height: var(--hit); padding: 0 var(--sp-3);
   font: 500 var(--fs-sm)/1 var(--font); color: var(--text);
-  background: transparent; border: var(--rule-strong); border-radius: var(--radius); cursor: pointer;
+  background: transparent; border: var(--rule-strong); border-radius: var(--radius); cursor: pointer; text-decoration: none;
   transition: background-color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
 }
 .btn:hover { border-color: var(--sl-color-white); background: var(--surface); }
@@ -217,7 +217,10 @@ a.gate-link { display: grid; place-items: center; width: var(--hit); height: var
 .timeline .mark.void { background: var(--bh-removed); clip-path: polygon(50% 0, 100% 100%, 0 100%); }
 
 /* Viewer layout: tree, canvas, inspector. */
-.viewer { display: grid; grid-template-columns: 16rem minmax(0, 1fr) 20rem; gap: var(--sp-3); min-height: 34rem; }
+.viewer { display: grid; grid-template-columns: 16rem minmax(0, 1fr) 20rem; grid-template-areas: "tree canvas insp"; gap: var(--sp-3); min-height: 34rem; }
+.viewer > .canvas-wrap { grid-area: canvas; }
+.viewer > #tree { grid-area: tree; }
+.viewer > .inspector { grid-area: insp; }
 .viewer .canvas-wrap { position: relative; display: flex; flex-direction: column; min-height: 26rem; }
 .viewer .views { flex: 1; display: grid; grid-template-columns: 1fr; grid-auto-rows: minmax(20rem, 1fr); position: relative; }
 .viewer .views.side { grid-template-columns: 1fr 1fr; gap: 2px; }
@@ -245,11 +248,10 @@ a.gate-link { display: grid; place-items: center; width: var(--hit); height: var
 .scroll { max-height: 34rem; overflow: auto; }
 
 @media (max-width: 80rem) {
-  .viewer { grid-template-columns: 14rem minmax(0, 1fr); }
-  .viewer .inspector { grid-column: 1 / -1; }
+  .viewer { grid-template-columns: 14rem minmax(0, 1fr); grid-template-areas: "tree canvas" "insp insp"; }
 }
 @media (max-width: 48rem) {
-  .viewer { grid-template-columns: 1fr; }
+  .viewer { grid-template-columns: 1fr; grid-template-areas: "canvas" "tree" "insp"; }
   .viewer .views.side { grid-template-columns: 1fr; }
   .viewer .views { grid-auto-rows: 20rem; }
   .scroll { max-height: 18rem; }
@@ -279,7 +281,7 @@ figure button:focus-visible { outline: 2px solid var(--accent); outline-offset: 
 /* Gate card: the packet. */
 .gate-card { max-width: 64rem; display: grid; gap: var(--sp-4); }
 .gate-card .decide {
-  position: sticky; bottom: 0; background: var(--bg); border-top: 1px solid var(--sl-color-white);
+  background: var(--bg); border-top: 1px solid var(--sl-color-white);
   box-shadow: 0 -3px 0 -2px var(--bh-color-hairline); padding: var(--sp-3) 0; display: grid; gap: var(--sp-2);
 }
 .requires li { display: flex; gap: var(--sp-2); align-items: baseline; padding: var(--sp-1) 0; border-bottom: var(--rule); }

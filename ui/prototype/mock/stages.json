@@ -61,7 +61,7 @@
     "critique": {
       "see": ["Mechanical and DFM critique verdicts, and their findings by severity"],
       "decide": ["Nothing to approve: the stage moves on once both verdicts exist"],
-      "surfaces": [["Critique findings", "#/stage/critique"]],
+      "surfaces": [["Viewer", "#/viewer"], ["Checks", "#/record/checks"]],
       "data": ["GET /api/critique (proposed)"],
       "mock": "The record has no critique yet. These findings are invented to show the layout.",
       "panel": {"title": "Critique findings", "rows": [["MECH-01", "Hanger hinge pin shears at 3x the rated load; margin 1.4", "major"], ["DFM-03", "Push-tube nose wall is 0.7 mm, under the 0.8 mm FDM minimum", "minor"], ["DFM-05", "Collar V-seat needs supports at 45 deg", "minor"]]}
@@ -69,7 +69,7 @@
     "reconcile": {
       "see": ["Every critique finding with its disposition: fixed, accepted with a reason, or deferred"],
       "decide": ["Give each finding a disposition"],
-      "surfaces": [["Dispositions", "#/stage/reconcile"]],
+      "surfaces": [["Decisions and waivers", "#/record/decisions"]],
       "data": ["GET /api/critique (proposed)"],
       "mock": "Invented dispositions for the invented critique findings.",
       "panel": {"title": "Dispositions", "rows": [["MECH-01", "Fixed in v37: pin 4 mm to 5 mm", "fixed"], ["DFM-03", "Accepted: waiver DR-058", "accepted"], ["DFM-05", "Deferred to the print profile", "deferred"]]}
