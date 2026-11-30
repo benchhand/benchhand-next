@@ -28,7 +28,7 @@ export interface BenchhandStagedBuildManifestBuildJsonProvisional {
   /**
    * The keys of outputs that are generated object-store binaries; empty when there are none
    *
-   * Items: A path relative to build/, with / separators and no .. segment. It never starts with build/: in a version's manifest.json, the files key of the output build/parts/LMP-0001.step is build/ followed by the path parts/LMP-0001.step
+   * Items: A path relative to build/, with / separators and no .. anywhere, as a segment or inside a name. It never starts with build/: in a version's manifest.json, the files key of the output build/parts/LMP-0001.step is build/ followed by the path parts/LMP-0001.step
    */
   binaries: string[];
   /**
@@ -53,7 +53,7 @@ export interface VersionPart {
   /**
    * The outputs that belong to the part, by path relative to build/. In a version's manifest.json each is the files key under build/, and in build.json each is a key of outputs. An output that no part lists is assembly-wide
    *
-   * Items: A path relative to build/, with / separators and no .. segment. It never starts with build/: in a version's manifest.json, the files key of the output build/parts/LMP-0001.step is build/ followed by the path parts/LMP-0001.step
+   * Items: A path relative to build/, with / separators and no .. anywhere, as a segment or inside a name. It never starts with build/: in a version's manifest.json, the files key of the output build/parts/LMP-0001.step is build/ followed by the path parts/LMP-0001.step
    */
   outputs?: string[];
   [k: string]: unknown;

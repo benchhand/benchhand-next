@@ -57,8 +57,9 @@ def test_a_staged_build_loads_into_the_generated_model() -> None:
     assert violations(STAGED_BUILD_ID, build) == []
     model = BenchhandStagedBuildManifestBuildJsonProvisional.model_validate(build)
     assert (model.job_id, model.completed_at.isoformat()) == ("build-01JDQ3", "2026-11-28T09:30:00+00:00")
-    assert model.parts["LMP-0001"].outputs == ["parts/LMP-0001.step"]
-    assert set(model.outputs) - {"parts/LMP-0001.step"} == {"assembly.step"}
+    owned = {output for part in model.parts.values() for output in part.outputs or []}
+    assert owned == {"parts/LMP-0001.step"}
+    assert set(model.outputs) == owned | {"assembly.step"}
 
 
 def test_a_build_without_binaries_or_parts_says_so_with_empty_values() -> None:
@@ -90,6 +91,12 @@ def test_a_completion_time_without_an_offset_is_refused() -> None:
 def test_a_part_output_under_build_is_refused() -> None:
     build = _build()
     build["parts"]["LMP-0001"]["outputs"] = ["build/parts/LMP-0001.step"]
+    assert _pointers(build) == {"/parts/LMP-0001/outputs/0"}
+
+
+def test_a_part_output_with_two_dots_in_a_name_is_refused() -> None:
+    build = _build()
+    build["parts"]["LMP-0001"]["outputs"] = ["parts/gear..rev.step"]
     assert _pointers(build) == {"/parts/LMP-0001/outputs/0"}
 
 

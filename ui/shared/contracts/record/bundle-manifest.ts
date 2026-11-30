@@ -2,7 +2,11 @@
 // Source: contracts/record/bundle-manifest.tsp
 
 /**
- * A path relative to build/, with / separators and no .. segment. It never starts with build/: in a version's manifest.json, the files key of the output build/parts/LMP-0001.step is build/ followed by the path parts/LMP-0001.step
+ * A new bundle's project-relative path, under .benchhand/sealed/, with no . or .. segment
+ */
+export type SealedBundlePath = string;
+/**
+ * A path relative to build/, with / separators and no .. anywhere, as a segment or inside a name. It never starts with build/: in a version's manifest.json, the files key of the output build/parts/LMP-0001.step is build/ followed by the path parts/LMP-0001.step
  */
 export type BuildOutputPath = string;
 /**
@@ -12,7 +16,7 @@ export type BundleKind =
   "versions" | "checks" | "analysis" | "motion" | "drawings" | "renders" | "captures" | "concept" | "docsets";
 
 /**
- * The manifest.json of a sealed bundle under .benchhand/sealed/<kind>/, a version (.benchhand/sealed/versions/<V>/) or a version-bound bundle such as .benchhand/sealed/checks/<V>/<S>/, and of a staged result beside a staged build. A version is identified by its version digest, the sha256 of the raw bytes of this file. That digest is a different value from the build digest, the sha256 of the staged build's build.json in RFC 8785 canonical JSON, even for the copy of build.json a version holds. Every key apart from files is optional, and every other key is accepted unread, so a prototype manifest under hw/ still validates. That each binaries entry and each part's output names a file of the bundle is a tool rule, not a schema rule
+ * The manifest.json of a sealed bundle under .benchhand/sealed/<kind>/, a version (.benchhand/sealed/versions/<V>/) or a version-bound bundle such as .benchhand/sealed/checks/<V>/<S>/, and of a staged result beside a staged build. A version is identified by its version digest, the sha256 of the raw bytes of this file. That digest is a different value from the build digest, the sha256 of the staged build's build.json in RFC 8785 canonical JSON, even for the copy of build.json a version holds. Every key apart from files is optional, and every other key is accepted unread, so a prototype manifest under hw/ still validates. kind tells the two apart: a manifest that names its kind is a new bundle, and its path must be under .benchhand/sealed/. A manifest without kind is a prototype manifest, and its path may be the hw/ path the prototype's publisher wrote. That each binaries entry and each part's output names a file of the bundle is a tool rule, not a schema rule
  */
 export interface BenchhandSealedBundleManifestManifestJson {
   /**
@@ -22,9 +26,9 @@ export interface BenchhandSealedBundleManifestManifestJson {
     [k: string]: string;
   };
   /**
-   * The bundle's own project-relative path, such as .benchhand/sealed/checks/v4/LMP-0001. Every new bundle names it; only a prototype manifest and a staged result omit it
+   * The bundle's own project-relative path: under .benchhand/sealed/, such as .benchhand/sealed/checks/v4/LMP-0001, or the hw/ path of a prototype manifest, such as hw/renders/v1/assembly. A manifest that names its kind must use the .benchhand/sealed/ form. Every new bundle names its path; only a prototype version manifest and a staged result omit it
    */
-  path?: string;
+  path?: SealedBundlePath;
   /**
    * The bundle's kind: the directory under .benchhand/sealed/ that holds it
    */

@@ -23,6 +23,7 @@ from benchhand_contracts.models.record.bundle_manifest_schema import (
     BenchhandSealedBundleManifestManifestJson,
     BundleKind,
 )
+from jsonschema import Draft202012Validator
 
 BUNDLE_MANIFEST_ID = "https://benchhand.github.io/benchhand/contracts/record/bundle-manifest.schema.json"
 REPO = Path(__file__).resolve().parents[1]
@@ -31,6 +32,8 @@ BUNDLE_MANIFEST_VALIDATOR = REPO / "ui/shared/contracts/record/bundle-manifest.v
 PROTOTYPE_VERSION_MANIFEST = (
     REPO / "reference/skills/cad-recheck/tests/fixtures/verify-project/hw/versions/v1/manifest.json"
 )
+# The schema the prototype's publisher (layout.py publish()) checks each bundle manifest against.
+PROTOTYPE_BUNDLE_SCHEMA = REPO / "reference/skills/cad-record/schemas/bundle-manifest.schema.json"
 DIGEST = "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a"
 # FR-006's nine kinds, the directories under .benchhand/sealed/.
 SEALED_KINDS = [
@@ -63,6 +66,23 @@ def _with_outputs(*outputs: str) -> dict[str, Any]:
     return manifest
 
 
+def _prototype_render_bundle() -> dict[str, Any]:
+    """A bundle manifest as the prototype publishes one: reference/skills/cad-record/tests/test_layout.py:281-287,
+    publish(hw, "bundle.renders", {"V": "v1", "S": "assembly"}, {"iso.png": ...})."""
+    return {
+        "schema_version": 1,
+        "layout": "bundle.renders",
+        "path": "hw/renders/v1/assembly",
+        "params": {"V": "v1", "S": "assembly"},
+        "version_manifest_sha256": DIGEST,
+        "producer": "cad-render 0.1.0",
+        "recipe": {"size": 800},
+        "recipe_sha256": "1" * 64,
+        "files": {"iso.png": "2" * 64},
+        "replaces": None,
+    }
+
+
 def _pointers(instance: dict[str, Any]) -> set[str]:
     return {violation.pointer for violation in violations(BUNDLE_MANIFEST_ID, instance)}
 
@@ -73,12 +93,23 @@ def test_a_version_manifest_the_prototype_wrote_validates() -> None:
     assert violations(BUNDLE_MANIFEST_ID, manifest) == []
 
 
+def test_a_bundle_manifest_the_prototype_published_under_hw_validates() -> None:
+    manifest = _prototype_render_bundle()
+    prototype = json.loads(PROTOTYPE_BUNDLE_SCHEMA.read_text(encoding="utf-8"))
+    assert [error.message for error in Draft202012Validator(prototype).iter_errors(manifest)] == []
+    assert violations(BUNDLE_MANIFEST_ID, manifest) == []
+
+
+def test_a_manifest_that_names_its_kind_is_refused_a_prototype_hw_path() -> None:
+    assert _pointers({**_prototype_render_bundle(), "kind": "renders"}) == {"/path"}
+
+
 def test_the_version_example_lists_one_parts_outputs_and_one_assembly_wide_output() -> None:
     manifest = _version_example()
     builds = {key.removeprefix("build/") for key in manifest["files"] if key.startswith("build/")}
     owned = {output for part in manifest["parts"].values() for output in part.get("outputs", [])}
     assert owned == {"parts/LMP-0001.step"}
-    assert builds - owned == {"assembly.step"}
+    assert builds == owned | {"assembly.step"}
 
 
 def test_a_sealed_version_records_its_path_kind_version_build_digest_binaries_and_part_revisions() -> None:
@@ -115,12 +146,20 @@ def test_a_kind_outside_the_nine_is_refused() -> None:
         ".benchhand/sealed/",
     ],
 )
-def test_a_path_outside_benchhand_sealed_is_refused(path: str) -> None:
+def test_a_kinded_path_outside_benchhand_sealed_is_refused(path: str) -> None:
     assert _pointers({**_version_example(), "path": path}) == {"/path"}
 
 
 @pytest.mark.parametrize(
-    "output", ["build/parts/LMP-0001.step", "../parts/LMP-0001.step", "/parts/LMP-0001.step", ""]
+    "output",
+    [
+        "build/parts/LMP-0001.step",
+        "../parts/LMP-0001.step",
+        "parts/../LMP-0001.step",
+        "parts/gear..rev.step",
+        "/parts/LMP-0001.step",
+        "",
+    ],
 )
 def test_a_part_output_that_is_not_a_path_relative_to_build_is_refused(output: str) -> None:
     assert _pointers(_with_outputs(output)) == {"/parts/LMP-0001/outputs/0"}
@@ -155,6 +194,9 @@ def test_the_ajv_validator_agrees_on_the_new_fields() -> None:
         {**_version_example(), "kind": "results"},
         {**_version_example(), "path": "hw/versions/v4"},
         {"files": {"result.json": DIGEST}, "version_manifest_sha256": DIGEST},
+        _prototype_render_bundle(),
+        {**_prototype_render_bundle(), "kind": "renders"},
+        _with_outputs("parts/gear..rev.step"),
     ]
     script = (
         f"const {{ validate }} = await import({json.dumps(BUNDLE_MANIFEST_VALIDATOR.as_uri())});\n"
@@ -163,4 +205,4 @@ def test_the_ajv_validator_agrees_on_the_new_fields() -> None:
     run = subprocess.run(
         ["node", "--input-type=module", "-e", script], capture_output=True, text=True, check=True
     )
-    assert json.loads(run.stdout) == [True, False, False, False, False, True]
+    assert json.loads(run.stdout) == [True, False, False, False, False, True, True, False, False]
