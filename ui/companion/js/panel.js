@@ -34,7 +34,7 @@ async function changesTab(cur) {
   const d = await changesBetween(base, cur);
   const out = [h("h3.panel-heading", {}, copy.changes.heading(base.label, cur.label))];
   if (!d.recorded) out.push(h("p.note", {}, status("nodata", copy.changes.noDiff(base.label, cur.label))));
-  if (!d.parts.length) { out.push(emptyState(copy.changes.noChange(base.label, cur.label))); return out; }
+  if (!d.parts.length) { out.push(emptyState(d.recorded ? copy.changes.noChange(base.label, cur.label) : copy.changes.samePartList(base.label, cur.label))); return out; }
   out.push(h("h4.group-heading", {}, d.recorded ? copy.changes.parts : copy.changes.partSet),
     h("ul.rows", {}, d.parts.map((p) => h(`li.row.change-${p.change}`, { dataset: { pn: p.pn } },
       h("div.row-head", {}, h("span.change-mark", { "aria-hidden": "true" }), partRef(p.pn), h("span.row-title", {}, partTitle(p.pn)),

@@ -124,6 +124,7 @@ function modeControl(hasBase) {
   const m = copy.viewer.modes;
   const opt = (value, name) => h("button.seg", {
     type: "button", "aria-pressed": String(state.mode === value), disabled: !hasBase && value !== "single",
+    "aria-label": m[value], title: m[value],
     onClick: () => set({ mode: value }) }, icon(name), h("span", {}, m[value]));
   return h("div.segmented", { role: "group", "aria-label": m.label },
     opt("single", "box"), opt("overlay", "layers-2"), opt("side", "columns-2"));

@@ -43,7 +43,7 @@ const TYPES = ["record.changed", "job.queued", "job.started", "job.finished", "b
   "build.finished", "glb.released", "gate.opened", "gate.decided", "facts.changed"];
 
 /** Connect to the stream, or start the recorded replay. The replay's first event is the version it builds. */
-export async function connect({ delay = 1500 } = {}) {
+export async function connect({ delay = Number(new URLSearchParams(location.search).get("at") ?? 1500) } = {}) {
   if (REPLAY) {
     const script = (await get("mock/events")).build;
     setConnection("open");

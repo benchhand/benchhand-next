@@ -20,6 +20,7 @@ let held = [];
 
 function follow(rec) {
   onEvent((e) => {
+    (window.__bhEvents ??= []).push([Math.round(performance.now()), e.type, e.data.version ?? "", state.version]);
     const d = e.data;
     if (e.type === "build.started") set({ pending: { version: d.version, percent: 0 } });
     else if (e.type === "build.progress" && state.pending) set({ pending: { ...state.pending, percent: d.percent, step: d.step } });

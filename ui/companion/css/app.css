@@ -377,7 +377,7 @@ body { display: grid; grid-template-rows: auto 1fr; min-height: 100dvh; }
   .viewer { height: max(20rem, 52dvh); }
   .viewer-bar { padding: var(--space-2) var(--space-3); }
   .viewer-controls { margin-left: 0; }
-  .seg span { display: none; }
+  .seg > span:not(.icon) { display: none; }
   .seg { padding: 0 var(--space-2); }
   .timeline { padding: var(--space-2) var(--space-3); }
   .panel-body { padding: var(--space-3); }

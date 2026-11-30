@@ -119,6 +119,7 @@ export const copy = {
     noDiff: (from, to) => `No recorded diff between ${from} and ${to}`,
     partSet: "Part list",
     noChange: (from, to) => `No part changed between ${from} and ${to}`,
+    samePartList: (from, to) => `${from} and ${to} list the same parts`,
     noBase: (v) => `${v} is the first version`,
     change: { changed: "Changed", added: "Added", removed: "Removed" },
     records: "Record files",
