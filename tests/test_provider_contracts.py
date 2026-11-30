@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """The provider/settings contract, the providers table of benchhand.toml (spec 010, plan Contracts, New 1; FR-019,
-FR-042, FR-044), and the provider/protocol 2.0.0 changes: codeDigest and the cli/run params (plan Contracts, Changed;
+FR-042, FR-044), and the provider/protocol 1.2.0 changes: codeDigest and the cli/run params (plan Contracts, Changed;
 FR-029, FR-052). Each case runs through the published schema in Python, the generated model and the generated Ajv
 validator."""
 
@@ -175,7 +175,7 @@ def test_the_ajv_validator_agrees_with_the_schema(tmp_path: Path) -> None:
     assert json.loads(output) == [True] * len(valid) + [False] * len(REFUSED)
 
 
-# --- provider/protocol 2.0.0 ---------------------------------------------------------------------------------
+# --- provider/protocol 1.2.0 ---------------------------------------------------------------------------------
 
 INITIALIZE_RESULT = f"{PROTOCOL}#/$defs/InitializeResult"
 CLI_RUN_PARAMS = f"{PROTOCOL}#/$defs/CliRunParams"
@@ -201,9 +201,9 @@ def _cli_run_request(params: dict[str, Any]) -> dict[str, Any]:
     return {"jsonrpc": "2.0", "id": 8, "method": "cli/run", "params": params}
 
 
-def test_the_protocol_contract_is_at_2_0_0_and_protocol_version_1() -> None:
+def test_the_protocol_contract_is_at_1_2_0_and_protocol_version_1() -> None:
     published = json.loads((PACKAGE / "schemas/provider/protocol.schema.json").read_text())
-    assert (published["x-version"], published["x-protocol-version"]) == ("2.0.0", 1)
+    assert (published["x-version"], published["x-protocol-version"]) == ("1.2.0", 1)
 
 
 PROTOCOL_ACCEPTED = {
@@ -277,7 +277,7 @@ NULL_CODE_DIGEST = _initialize_result(codeDigest=None)
 
 
 def test_hook_params_base_example_is_no_longer_cli_run_params() -> None:
-    """1.1.1's CliRunParams was HookParamsBase; 2.0.0 refuses its example, an open input without command and args."""
+    """1.1.1's CliRunParams was HookParamsBase; 1.2.0 refuses its example, an open input without command and args."""
     (example,) = json.loads((PACKAGE / "schemas/provider/protocol.schema.json").read_text())["$defs"][
         "HookParamsBase"
     ]["examples"]

@@ -144,13 +144,13 @@ The descriptions keep two digests apart (FR-059). The version digest is the sha2
 
 A `not` refuses an output that starts with `build/` or holds `..` anywhere, as a segment or inside a name such as `parts/gear..rev.step`. The published schema and the Ajv validator carry it, and the generated Python model carries only the pattern, so a reader checks a manifest with `benchhand_contracts.violations`. The root Python model's name follows the new title: `BenchhandSealedBundleManifestManifestJson`, where it was `BenchhandSealedDirectoryManifestManifestJsonProvisional`. No code in this repository used the old name. Every consumer validates the raw document with `benchhand_contracts.violations` at each read and write boundary (ADR-0017), and the staged build manifest follows the same rule. Migration note: none. A prototype manifest under `hw/` validates unchanged.
 
-`provider/protocol.schema.json` 2.0.0 makes these changes for spec 010 (FR-029, FR-051, FR-052):
+`provider/protocol.schema.json` 1.2.0 makes these changes for spec 010 (FR-029, FR-051, FR-052):
 
 - `InitializeResult.provider` gains the optional `codeDigest`, a `Sha256`. It is the provider's code digest, computed once per provider process. The provider reports it, and the host doesn't verify it. Spec 010's research, R14, says what it hashes.
 - The new scalar `CliCommandName`, `^[a-z][a-z0-9-]*$`, is a `cli` entry's name. The manifest's `cli[].name` has the same pattern.
 - `CliRunParams` changes from a union over `HookParamsBase` to a model. It keeps `projectRoot` and `outDir`. Its `input` is a closed `CliRunInput`: `command` is a `CliCommandName`, and `args` is a list of strings that may be empty. `CliRunResult` stays `HookResultBase`.
 
-The `CliRunParams` change is a narrowing, so the schema takes a major version. The breaking-change check against `main` reports `required-added`, `type-narrowed` and `schema-closed` on it. The params that 1.1.1 accepted for `cli/run`, such as `HookParamsBase`'s example `input: {"parts": ["LMP-0003"]}`, are refused now.
+The `CliRunParams` change is a narrowing. The breaking-change check against `main` reports `required-added`, `type-narrowed` and `schema-closed` on it. Before the first release a narrowing keeps its version (the first rule of this section), so the schema raises only its minor version. With no release tag reachable the check skips. The params that 1.1.1 accepted for `cli/run`, such as `HookParamsBase`'s example `input: {"parts": ["LMP-0003"]}`, are refused now.
 
 The wire protocol version stays 1. No implemented `cli/run` peer exists to migrate, and a receiver of protocol 1 ignores the unknown `codeDigest` ([provider protocol, section 9](provider-protocol.md#9-compatibility)).
 

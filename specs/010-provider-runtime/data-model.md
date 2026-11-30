@@ -12,7 +12,7 @@ This file describes the entities in prose. Their shapes have one source, the Typ
 
 ### Provider protocol changes
 
-Source: `contracts/provider/protocol.tsp`, namespace `Provider.Protocol`. It is at `1.1.0` on `main`, and goes to `2.0.0`. The protocol version stays 1, because every change is additive or narrows a shape that no released provider uses (`docs/contract/versioning.md`, "Version bumps").
+Source: `contracts/provider/protocol.tsp`, namespace `Provider.Protocol`. It is at `1.1.0` on `main`, and goes to `1.2.0`. The protocol version stays 1, because every change is additive or narrows a shape that no released provider uses (`docs/contract/versioning.md`, "Version bumps").
 
 | Change | Meaning | Rule | FR |
 | --- | --- | --- | --- |

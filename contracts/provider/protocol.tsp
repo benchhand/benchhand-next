@@ -25,7 +25,7 @@ namespace Provider.Protocol;
 @summary("benchhand provider protocol")
 @id("https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json")
 @oneOf
-@extension("x-version", "2.0.0")
+@extension("x-version", "1.2.0")
 @extension("x-protocol-version", 1)
 union Protocol {
   Request,
