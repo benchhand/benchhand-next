@@ -31,6 +31,11 @@ direction: right
   label: "interfaces"
   link: "./record/interfaces/01-interfaces.svg"
 }
+"record/label-claim": {
+  class: overview_document
+  label: "label-claim"
+  link: "./record/label-claim/01-label-claim.svg"
+}
 "record/manufacturing-capabilities": {
   class: overview_document
   label: "manufacturing-capabilities"
@@ -86,6 +91,11 @@ direction: right
   label: "requirements"
   link: "./record/requirements/01-requirements.svg"
 }
+"record/seal-intent": {
+  class: overview_document
+  label: "seal-intent"
+  link: "./record/seal-intent/01-seal-intent.svg"
+}
 "record/staged-build": {
   class: overview_document
   label: "staged-build"
@@ -117,6 +127,7 @@ direction: right
 "record/interfaces" -> "record/assembly": "1 ref" { class: reference }
 "record/interfaces" -> "record/common": "44 refs" { class: reference }
 "record/interfaces" -> "record/drawing": "5 refs" { class: reference }
+"record/label-claim" -> "record/common": "3 refs" { class: reference }
 "record/manufacturing-capabilities" -> "record/common": "56 refs" { class: reference }
 "record/manufacturing-check-result" -> "record/common": "9 refs" { class: reference }
 "record/manufacturing-evidence" -> "record/common": "34 refs" { class: reference }
@@ -133,6 +144,8 @@ direction: right
 "record/product" -> "record/drawing": "1 ref" { class: reference }
 "record/requirements" -> "record/assembly": "2 refs" { class: reference }
 "record/requirements" -> "record/common": "29 refs" { class: reference }
+"record/seal-intent" -> "record/bundle-manifest": "1 ref" { class: reference }
+"record/seal-intent" -> "record/common": "4 refs" { class: reference }
 "record/staged-build" -> "record/bundle-manifest": "2 refs" { class: reference }
 "record/staged-build" -> "record/common": "2 refs" { class: reference }
 "record/verification-row" -> "record/common": "1 ref" { class: reference }
