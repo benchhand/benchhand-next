@@ -13,8 +13,9 @@
 #
 # A profile can't change what a freeze expects. The expected checks come from
 # the pinned checks-by-iteration list, and the invariant is the engine's.
-# Loading refuses an unknown key, asks_user false on design_freeze or
-# release, and a full-sweep identity that a smoke sweep would match.
+# Loading refuses an unknown key, a commitment moved off its gate or dropped,
+# a commitment gate missing from asks_user, and a full-sweep identity that a
+# smoke sweep would match.
 
 # Every legacy stage sits in exactly one phase. Issue is also the phase of
 # design_freeze once a current freeze commitment exists. Make and test is the
@@ -44,20 +45,24 @@ phases:
 
 make_and_test: false
 
-# The four default commitments. brief and approach bind named items of the
-# version they're judged on (ADR-0019): each requirement, its verification
-# plan, the chosen variant and each interface. freeze and issue bind the
-# sealed bytes of the frozen version and its evidence. The approach takes the
-# legacy layout_freeze approval, which stays unconfirmed until the owner
+# The four commitments, each an explicit owner act on its gate. Loading
+# refuses a profile that moves, drops or delegates one (FR-027). brief and
+# approach bind named items of the version they're judged on (ADR-0019):
+# each requirement and its verification plan; the chosen variant, each
+# candidate's scores and each interface. freeze and issue bind the sealed
+# bytes of the frozen version and its evidence. A migrated project's
+# layout_freeze approval becomes an unconfirmed approach until the owner
 # re-confirms it in chat.
 commitments:
-  brief: {items: [requirement, verification]}
-  approach: {items: [variant, interface], migrate_from_gate: layout_freeze}
-  freeze: {}
-  issue: {}
+  brief: {gate: brief, items: [requirement, verification]}
+  approach: {gate: layout_freeze, items: [variant, scores, interface]}
+  freeze: {gate: design_freeze}
+  issue: {gate: release}
 
-# The human steps that ask the owner. Every other human step is agent-owned.
-asks_user: [layout_freeze, design_freeze, release]
+# The human steps that ask the owner: the four commitment gates. Every other
+# human step is agent-owned. At variant, the agent recommends a variant and
+# gives its reason in chat, without asking for approval.
+asks_user: [brief, layout_freeze, design_freeze, release]
 
 # How the record shows each check the pinned list selects. A check with no
 # entry here is a check bundle named by its id, checks/<version>/<check id>.

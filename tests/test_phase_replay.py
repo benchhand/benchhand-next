@@ -23,7 +23,7 @@ from pathlib import Path
 import pytest
 import yaml
 from phase_replay.policy import VersionFacts
-from phase_replay.profile import HYBRID_PROFILE, load_profile
+from phase_replay.profile import HYBRID_PROFILE, commitment_modes, load_profile
 from phase_replay.record import copy_record, sha256_file
 from phase_replay.replay import Replay
 from replay_fixture import (
@@ -76,6 +76,46 @@ def _smoke_full_sweep(draft: dict) -> None:
     draft["check_evidence"]["sweep.full"]["options"]["smoke"] = True
 
 
+def _drop_brief(draft: dict) -> None:
+    del draft["commitments"]["brief"]
+
+
+def _approach_on_variant(draft: dict) -> None:
+    draft["commitments"]["approach"]["gate"] = "variant"
+
+
+@pytest.mark.parametrize("gate", ["brief", "layout_freeze", "design_freeze", "release"])
+def test_a_profile_that_delegates_a_commitment_is_refused(tmp_path: Path, gate: str) -> None:
+    draft = yaml.safe_load(HYBRID_PROFILE.read_text())
+    assert load_profile().approach_gate == "layout_freeze"
+    draft["asks_user"].remove(gate)
+    (tmp_path / "hybrid.yaml").write_text(yaml.safe_dump(draft))
+    with pytest.raises(ValueError, match=rf"\['{gate}'\] must ask the user"):
+        load_profile(hybrid=tmp_path / "hybrid.yaml")
+
+
+@pytest.mark.parametrize("gate", ["brief", "layout_freeze", "design_freeze", "release"])
+def test_a_policy_that_sets_a_commitment_to_auto_is_refused(root: Path, gate: str) -> None:
+    policy = {"policy_version": 1, "gates": {gate: {"mode": "auto", "decision": "DR-006"}}}
+    (root / "policy.yaml").write_text(yaml.safe_dump(policy))
+    with pytest.raises(ValueError, match=rf"commitment gates \['{gate}'\]"):
+        fresh(root)
+
+
+def test_a_default_auto_policy_leaves_every_commitment_asking(root: Path) -> None:
+    policy = {
+        "policy_version": 1,
+        "default": "auto",
+        "decision": "DR-006",
+        "gates": {"variant": {"mode": "auto"}},
+    }
+    assert commitment_modes(policy) == dict.fromkeys(
+        ("brief", "layout_freeze", "design_freeze", "release"), "ask"
+    )
+    (root / "policy.yaml").write_text(yaml.safe_dump(policy))
+    assert fresh(root).evidence("v2", "freeze").allowed
+
+
 @pytest.mark.parametrize(
     ("edit", "message"),
     [
@@ -83,8 +123,17 @@ def _smoke_full_sweep(draft: dict) -> None:
         (lambda d: d.update(invariant=False), r"unknown keys \['invariant'\]"),
         (lambda d: d["asks_user"].remove("release"), r"\['release'\] must ask the user"),
         (_smoke_full_sweep, "a smoke sweep would satisfy it"),
+        (_drop_brief, "the commitments must be"),
+        (_approach_on_variant, "the commitments must be"),
     ],
-    ids=["stage-without-phase", "unknown-key", "release-delegated", "smoke-as-full-sweep"],
+    ids=[
+        "stage-without-phase",
+        "unknown-key",
+        "release-delegated",
+        "smoke-as-full-sweep",
+        "brief-dropped",
+        "approach-moved",
+    ],
 )
 def test_a_profile_that_weakens_the_rules_is_refused(tmp_path: Path, edit, message: str) -> None:
     draft = yaml.safe_load(HYBRID_PROFILE.read_text())
@@ -284,6 +333,18 @@ def test_a_new_interface_doesnt_stale_the_approach(root: Path) -> None:
     make_candidate(root, "v2", "v3")
     _edit_interface(root, "v3", "IF-003", description="A new cable clip.")
     assert fresh(root).assess("v3").not_current == ()
+
+
+def test_a_changed_score_of_an_alternative_stales_the_approach(root: Path) -> None:
+    confirmed(root)
+    make_candidate(root, "v2", "v3")
+    path = root / "versions/v3/record/manufacturing/selection.yaml"
+    selection = yaml.safe_load(path.read_text())
+    selection["candidates"][1]["preference_scores"][0]["score"] = 5
+    path.write_text(yaml.safe_dump(selection, sort_keys=False))
+    seal_version(root, "v3")
+    approach = fresh(root).latest("approach", "v3")
+    assert approach is not None and approach.changed == ("scores:slide",)
 
 
 def test_a_migrated_approval_blocks_the_freeze_until_the_owner_confirms_it(root: Path) -> None:

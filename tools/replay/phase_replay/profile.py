@@ -4,9 +4,11 @@
 
 """Loads the pinned legacy flow, its check list, and the draft hybrid profile that the phase replay runs together.
 
-Loading refuses a hybrid profile that would weaken the invariant or the key gates: an unknown key, a stage in no
-phase or in two, ``design_freeze`` or ``release`` left out of ``asks_user``, and a ``sweep.full`` identity that a
-smoke or changed-only sweep would match.
+Loading refuses a hybrid profile that would weaken the invariant or a commitment: an unknown key, a stage in no
+phase or in two, a commitment missing or moved off its gate, a commitment gate left out of ``asks_user``, and a
+``sweep.full`` identity that a smoke or changed-only sweep would match. ``commitment_modes`` refuses a project
+policy that sets a commitment gate to ``auto``. The four commitments are explicit owner acts in every profile
+(FR-027, as amended 2026-11-30).
 """
 
 from __future__ import annotations
@@ -23,7 +25,14 @@ LEGACY_FLOW = REPO_ROOT / "tests" / "fixtures" / "flow" / "prototype-412b5d9" / 
 PROFILE_KEYS = frozenset(
     {"phases", "make_and_test", "commitments", "asks_user", "check_evidence", "routes", "escalate_after"}
 )
-KEY_GATES = ("design_freeze", "release")
+# Each commitment and the human step that records it. No profile or policy may move, drop or delegate one.
+COMMITMENT_GATES = {
+    "brief": "brief",
+    "approach": "layout_freeze",
+    "freeze": "design_freeze",
+    "issue": "release",
+}
+ASKING_MODES = frozenset({"ask", "chat"})
 FULL_SWEEP_OPTIONS = {"smoke": False, "changed_only": None}
 
 
@@ -61,7 +70,10 @@ def _refuse_weakening(draft: dict) -> None:
     unknown = sorted(set(draft) - PROFILE_KEYS)
     if unknown:
         raise ValueError(f"the profile sets unknown keys {unknown}; a profile can't change the invariant")
-    delegated = [gate for gate in KEY_GATES if gate not in draft["asks_user"]]
+    gates = {kind: c.get("gate") for kind, c in draft["commitments"].items()}
+    if gates != COMMITMENT_GATES:
+        raise ValueError(f"the commitments must be {COMMITMENT_GATES}, not {gates} (FR-027, FR-068)")
+    delegated = [gate for gate in COMMITMENT_GATES.values() if gate not in draft["asks_user"]]
     if delegated:
         raise ValueError(f"{delegated} must ask the user (FR-027, FR-074)")
     sweep = draft["check_evidence"].get("sweep.full", {})
@@ -87,8 +99,22 @@ def load_profile(legacy_flow: Path = LEGACY_FLOW, hybrid: Path = HYBRID_PROFILE)
         phase_labels={p["id"]: p["label"] for p in draft["phases"]},
         make_and_test=bool(draft["make_and_test"]),
         commitment_items={kind: tuple(c.get("items", ())) for kind, c in commitments.items()},
-        approach_gate=commitments["approach"]["migrate_from_gate"],
+        approach_gate=commitments["approach"]["gate"],
         check_evidence=draft["check_evidence"],
         routes=tuple((r["prefix"], r["activity"]) for r in draft["routes"]),
         escalate_after=int(draft["escalate_after"]),
     )
+
+
+def commitment_modes(policy: dict) -> dict[str, str]:
+    """The effective mode of each commitment gate under a project policy (``contracts/record/policy.tsp``).
+
+    A commitment gate set to a mode that doesn't ask is refused. ``default: auto`` leaves every commitment gate at
+    ``ask``, as FR-027 leaves design freeze and release.
+    """
+    gates = policy.get("gates") or {}
+    modes = {gate: str((gates.get(gate) or {}).get("mode", "ask")) for gate in COMMITMENT_GATES.values()}
+    relaxed = sorted(gate for gate, mode in modes.items() if mode not in ASKING_MODES)
+    if relaxed:
+        raise ValueError(f"the policy sets commitment gates {relaxed} to a mode that doesn't ask (FR-027)")
+    return modes

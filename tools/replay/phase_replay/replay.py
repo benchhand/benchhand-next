@@ -26,7 +26,7 @@ from typing import TypeVar, cast
 
 from .commitments import CommitmentState, changed_items, requirement_items
 from .evidence import EvidenceView, Result, current
-from .profile import Profile
+from .profile import Profile, commitment_modes
 from .record import (
     Bundle,
     Decision,
@@ -99,6 +99,11 @@ class Replay:
     attempts: dict[tuple[str, str, str], tuple[int, str]] = field(default_factory=dict)
     routed: dict[str, tuple[RoutedFinding, ...]] = field(default_factory=dict)
     _cache: dict[tuple, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        """Refuses a project policy that relaxes a commitment, as the engine's policy loading does."""
+        path = self.root / "policy.yaml"
+        commitment_modes((load_yaml(path.read_text()) if path.is_file() else None) or {})
 
     # The record
 
@@ -254,6 +259,9 @@ class Replay:
         variants = [d for d in self.decisions().values() if d.gate == "variant" and d.step == "approved"]
         variants = [d for d in variants if d.version is None or version_number(d.version) <= number]
         items = {f"variant:{d.id}": d.sha for d in variants[-1:]}
+        selection = read_record_file(self.root, label, "manufacturing/selection.yaml") or {}
+        candidates = selection.get("candidates") or []
+        items |= {f"scores:{c['id']}": sha256_data(c.get("preference_scores")) for c in candidates}
         interfaces = (read_record_file(self.root, label, "interfaces.yaml") or {}).get("interfaces", [])
         return items | {f"interface:{i['id']}": sha256_data(i) for i in interfaces}
 

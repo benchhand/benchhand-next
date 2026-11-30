@@ -37,12 +37,13 @@ All additions are optional, so the prototype fixture and any 0.2.0 flow stay val
 - `asks_user?: boolean` on `FlowSingleHumanGate` and `FlowStagedGate`, applying to the human step. Absent means true, the legacy behaviour (FR-074).
 - `commitments?: FlowCommitments`, with `brief`, `approach`, `freeze` and `issue`, each holding:
   - `gate`, a `Records.Common.gate_id`;
-  - `items`, the kinds of named basis item it binds, as ADR-0019 binds approved items: `requirement` and `verification` for the brief, `variant` and `interface` for the approach. A freeze or issue binds the sealed bytes of its version and evidence, and lists none (FR-068, FR-069).
+  - `items`, the kinds of named basis item it binds, as ADR-0019 binds approved items: `requirement` and `verification` for the brief, `variant`, `scores` and `interface` for the approach. A freeze or issue binds the sealed bytes of its version and evidence, and lists none (FR-068, FR-069).
 - `check_evidence?: Record<CheckEvidence>`, keyed by a check id of the `checks_by_iteration` list. A `CheckEvidence` says how the record shows that check: `top` (`checks`, `motion` or `drawings`), and optional `kind`, `producer`, `operation`, `options` and `case_excludes`. A check without an entry is the check bundle named by its id. The pinned list decides which checks are expected (FR-072).
 - `finding_routes?: {prefix: string, activity: string}[]`, where `prefix` is the start of a `Common.finding_code`. Each activity names a stage and a role that the stage's `guides` declare (FR-070).
 - **Loader rules**, which the schema can't express:
   - every stage sits in exactly one phase;
-  - `asks_user: false` is refused on `design_freeze` and `release`;
+  - the four commitments are `brief`, `approach`, `freeze` and `issue` on the gates `brief`, `layout_freeze`, `design_freeze` and `release`, and a profile that drops or moves one is refused;
+  - `asks_user: false` is refused on each of those four gates (FR-027, FR-074);
   - a commitment names a declared gate;
   - a route's activity names a declared stage and role;
   - a `check_evidence` entry for a full sweep must require `smoke: false` and `changed_only: null` and exclude a smoke case, so no smoke sweep matches it.
@@ -94,7 +95,7 @@ All additions are optional, so the prototype fixture and any 0.2.0 flow stay val
   - `kind`, which is `brief`, `approach`, `freeze` or `issue`;
   - `version`, a `Common.version`;
   - `decision`, a `Common.decision`;
-  - `basis`, a list of `{item, sha256}`, where `item` names one basis item, such as `requirement:REQ-001`, `verification:REQ-001`, `variant:DR-007` or `interface:IF-002`, or a sealed file of a freeze or issue;
+  - `basis`, a list of `{item, sha256}`, where `item` names one basis item, such as `requirement:REQ-001`, `verification:REQ-001`, `variant:DR-007`, `scores:<candidate id>` (a candidate's preference scores in the concept selection) or `interface:IF-002`, or a sealed file of a freeze or issue;
   - `migrated_from?`, the legacy decision a migration took it from, which marks it unconfirmed;
   - `invalidations?`, append-only, a list of `{observed_on, changed}`, written when the engine sees a freeze or issue item change. A later restore of the bytes adds nothing and removes nothing.
 
@@ -130,6 +131,7 @@ This file already holds the lead's dispositions of producer findings, each bound
 
 ### `contracts/record/policy.tsp`: planned 2.0.0 (bead `bhn-4hxg`) to 2.1.0, minor
 
+- Before 2.0.0 lands, at no extra bump: its rule that refuses `auto` on `design_freeze` and `release` covers `brief` and `layout_freeze` too, so all four commitment gates refuse `auto`, and `default: auto` leaves all four at `ask` (FR-027, as amended).
 - `gates.<id>.asks_user?: true`. A policy may make an agent-owned step ask, which adds assurance and needs no citation. Only `true` is allowed: a policy can't stop a step from asking.
 
 ### `contracts/record/decision.tsp`: 1.0.0 to 1.1.0, minor (the approvals spec owns it)
@@ -158,7 +160,7 @@ This file already holds the lead's dispositions of producer findings, each bound
 | `record/trial.tsp` | trials | new 0.1.0 |
 | `record/requirements.tsp` | `verification.trial` | 1.0.0 → 1.1.0, minor |
 | `record/evidence-assessment.tsp` | accepted results and missing checks | 1.0.0 → 1.1.0, minor |
-| `record/policy.tsp` | `asks_user: true` per gate | planned 2.0.0 → 2.1.0, minor |
+| `record/policy.tsp` | `auto` refused on all four commitment gates; `asks_user: true` per gate | planned 2.0.0 → 2.1.0, minor |
 | `record/decision.tsp` | commitment kind, scoped acceptance, confirmation | 1.0.0 → 1.1.0, minor |
 
 No change is major, and only `record/trial.tsp` adds a document to `hw/`.

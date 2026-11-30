@@ -50,6 +50,9 @@ Actors:
 - Q: May an unverified result be accepted? → A: Yes, by an explicit owner decision scoped to one requirement, shown as "accepted, not verified". A failed result never can be. (Owner, 2026-11-30, decision 2.)
 - Q: How does a stale approval show? → A: As its own state, for example "Approved on v4 · 3 results changed since". Re-confirming is an explicit act in chat, even when no result changed. (Owner, 2026-11-30, decisions 3 and 4.)
 - Q: When is a physical trial required? → A: Only when a requirement or the release purpose calls for one. A release that claims trial evidence needs it. (Owner, 2026-11-30.)
+- Q: Where does the approach commitment sit? → A: At the `layout_freeze` human step. Its basis holds the chosen variant and the alternatives' scores. The `variant` gate is agent-owned by default: the agent recommends a variant and gives its reason in chat, without asking for approval. (Owner, 2026-11-30, open question 1, answer A.)
+- Q: May a policy or profile relax the brief or the approach to `auto`? → A: No. All four commitments, the brief, the approach, freeze and issue, are explicit owner acts in every profile. Profile and policy loading refuse anything that relaxes them. (Owner, 2026-11-30, open question 2.)
+- Q: What does the approach bind, how are attempts counted, and which runs does a freeze expect? → A: One basis item per interface, besides the variant and the scores. An attempt counts only when the finding's inputs changed, with K defaulting to 3 and tunable per project. The pinned `checks_by_iteration` list selects the expected checks. (Lead rulings on the review of PR #27, 2026-11-30, open questions 3 to 5.)
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -165,6 +168,8 @@ without its decision, with `auto` on design freeze, and with `default: auto`. Th
 6. **Given** a change made with `benchhand policy set`, **When** it is saved, **Then** a decision record holds it.
 7. **Given** any policy, **When** the agent reads it with `policy.get`, **Then** it gets every gate's effective mode and the rigor, and no MCP tool can change them.
 8. *(Added 2026-11-30, H-2 and H-6.)* **Given** the hybrid profile, **When** the `detail` gate's full check passes, **Then** the gate closes without the user, because its human step has `asks_user: false`, and the brief, approach, freeze and issue commitments still need the user.
+9. *(Added 2026-11-30, H-2 and H-6.)* **Given** a profile that removes one commitment gate from `asks_user`, drops a commitment or moves the approach to `variant`, or a policy that sets `brief`, `layout_freeze`, `design_freeze` or `release` to `auto`, **When** it loads, **Then** it is refused, naming the commitment.
+10. *(Added 2026-11-30, H-2.)* **Given** the hybrid profile at `variant`, **When** the concept selection is ready, **Then** the agent recommends a variant with its reason in chat, and the step closes without the user's approval.
 
 ---
 
@@ -429,13 +434,15 @@ opts in. The migration never backfills consent.
   *Amended 2026-11-30 (H-2).* "Every gate MUST ask" holds under the legacy profile. Under the hybrid profile without a policy file, a human step asks as its `asks_user` says (FR-074), and an agent-owned step delegates. The mode then sets how a step that asks does so.
 - **FR-026**: Every mode other than `ask`, the default included, MUST cite the decision that records the relaxation, and a policy without that citation MUST be refused at load. (Source: ADR-0003; design plan D3; the policy contract.)
 - **FR-027**: The design-freeze and release gates MUST always need the user's explicit approval. A policy that sets either gate to `auto` MUST be refused at load, and `default: auto` MUST leave both at `ask`. Any other gate MAY be `auto` when the policy cites the decision that set it. (Source: owner, 2026-11-28; constitution IV.)
+
+  *Amended 2026-11-30 (H-2, H-6).* The rule covers all four commitments of FR-068 in every profile: the brief, the approach (the `layout_freeze` human step), freeze and issue. Each is an explicit owner act. Loading MUST refuse a profile that drops a commitment, moves it to another gate or sets its `asks_user` to false, and a policy that sets a commitment gate to `auto`. `default: auto` MUST leave every commitment gate at `ask`. (Source: owner, 2026-11-30, open question 2.)
 - **FR-028**: A test MUST set a gate mode through a test-only override that the engine's caller passes in. The policy file MUST have no such field. (Source: owner, 2026-11-28.)
 - **FR-029**: A gate's requirements MUST be able to read the gate's mode. (Source: design plan §5; `docs/contract/policy.md`.)
 - **FR-030**: Every policy change MUST write a decision record, through one policy service and the approvals spec's decision writer, inside the write boundary of FR-061. The admin tool `policy.set`, which the user runs as `benchhand policy set`, MUST be that service's only caller outside tests, and no MCP tool MAY change the policy. (Source: design plan D3 and Verification; ADR-0003; owner, 2026-11-28; lead 001-Q3.)
 - **FR-031**: Under `regulated`, the rigor lists' requirements MUST apply as well as each gate's own. Rigor MUST be the union of every list's messages, each once, in the order first given, and MUST hold only when that union is empty. No list MAY waive a message. (Source: owner, 2026-11-27; `docs/contract/policy.md`.)
 - **FR-032**: Under a key-gates policy, a middle gate whose mode is `auto` MUST close without the user when its full check passes, and its decision MUST cite the relaxation decision and the full-check packet. The key gates, `intent`, `variant`, `design_freeze` and `release`, MUST still need the user, and in that profile the variant gate means CONCEPT. (Source: IR-061; RULE-14; owner, 2026-11-28.)
 
-  *Amended 2026-11-30 (H-2).* This holds for the legacy profile. Under the hybrid profile the steps that ask by default are the four commitments of FR-068: the brief, the approach (the `layout_freeze` human step), the design freeze and release. The `intent`, `variant`, `parts`, `detail` and `analysis` human steps are agent-owned (`asks_user: false`), and a policy may set any of them back to ask. FR-027 still holds: design freeze and release always need the user.
+  *Amended 2026-11-30 (H-2).* This holds for the legacy profile. Under the hybrid profile the steps that ask by default are the four commitments of FR-068: the brief, the approach (the `layout_freeze` human step), the design freeze and release. The `intent`, `variant`, `parts`, `detail` and `analysis` human steps are agent-owned (`asks_user: false`), and a policy may set any of them back to ask. At `variant`, the agent recommends a variant and gives its reason in chat, without asking for approval. FR-027, as amended, still holds: the four commitments always need the user.
 - **FR-033**: A migrated project MUST ask at every gate until someone adds a policy, and the migration report MUST tell a project that used the prototype's key-gates profile how to set its policy. This is met on `main`. Migrate is deprecated (owner, 003-Q4), so this spec builds nothing for it and keeps a regression case only. (Source: `docs/contract/policy.md`; `docs/contract/record-migration.md`.)
 
   *Amended 2026-11-30 (H-10).* A project moves to the hybrid profile only through the opt-in migration of FR-075.
@@ -545,9 +552,9 @@ opts in. The migration never backfills consent.
   - Make and test: the trials.
 
   The engine MUST give each view's data from one server-side assessment, so the page and the agent read the same blockers. The page MUST ask nothing. (Source: memo, "Recommendation" and "Accepted findings"; owner notes on `bhn-db47`.)
-- **FR-068** (H-2): The shipped hybrid profile MUST define four default commitments, each a human step that asks the user:
+- **FR-068** (H-2): The shipped hybrid profile MUST define four commitments, each a human step that asks the user, which no profile or policy may relax (FR-027):
   - **the brief**, a new human step on the edge out of `specify`, whose basis items are each requirement and each requirement's verification plan, never the INTENT route;
-  - **the approach**, the `layout_freeze` human step, whose basis items are the chosen variant's decision and each interface, one item per interface id;
+  - **the approach**, the `layout_freeze` human step, whose basis items are the chosen variant's decision, each candidate's scores in the concept selection, and each interface, one item per interface id. The `variant` gate before it is agent-owned (FR-032);
   - **freeze**, the `design_freeze` human step;
   - **issue**, the release step of FR-057.
 
@@ -563,7 +570,7 @@ opts in. The migration never backfills consent.
 
   A result is applicable when its obligation is due at or before the version's stage and in the version's scope (FR-020). A version with a failed applicable result of an expected check MUST stay ineligible for good. No rerun, waiver or profile change makes it eligible, and only a new candidate can qualify. A known fail outside the version's scope, or of a diagnostic that no check expects, blocks nothing. Diagnostics on a failed version MAY still run. (Source: memo, "The invariant"; owner, 2026-11-30; lead rulings on review F2, F3 and F7.)
 - **FR-073** (H-9): A trial MUST record the revision, the specimen, the requirement, the conditions and the observed result. Freeze MUST need a passing trial only for a requirement whose verification says a trial is due before freeze. Issue MUST need one for each requirement whose trial is due before issue, and, when the release claims trial evidence, a passing trial on the version that names the release's revision and a specimen. A trial of another revision, or without a specimen, MUST NOT count. (Source: owner, 2026-11-30; DR-016.)
-- **FR-074** (H-2, H-6): Every human step in the flow definition MUST carry `asks_user`, a boolean. A step with `asks_user: false` is agent-owned (FR-011). The design-freeze and release steps MUST have `asks_user: true`, and loading MUST refuse a profile that sets either to false. A policy MAY set an agent-owned step to ask, which needs no citation, since it adds assurance. (Source: bead `bhn-db47`, acceptance 3; FR-027.)
+- **FR-074** (H-2, H-6): Every human step in the flow definition MUST carry `asks_user`, a boolean. A step with `asks_user: false` is agent-owned (FR-011). The four commitment steps (`brief`, `layout_freeze`, `design_freeze` and `release`) MUST have `asks_user: true`, and loading MUST refuse a profile that sets any of them to false (FR-027). A policy MAY set an agent-owned step to ask, which needs no citation, since it adds assurance. (Source: bead `bhn-db47`, acceptance 3; FR-027.)
 - **FR-075** (H-10): The legacy profile MUST stay pinned for every existing project. The record MUST name the profile it runs under and its revision. A project MUST move to the hybrid profile only after a read-only preview, which shows the phase, the commitments it would migrate, each one's state, the failed versions and the newly expected checks. The migration MUST NOT backfill consent: INTENT never becomes the brief, a migrated approval becomes an unconfirmed commitment, an unscoped legacy acceptance imports unscoped (FR-071), a failed version stays failed, and running it twice writes no second decision. (Source: `4-phases-challenge.md` §6; bead `bhn-db47`, acceptance 3.)
 
 ### Key Entities
@@ -604,7 +611,7 @@ opts in. The migration never backfills consent.
 - **SC-004**: Across the gate tests, 0 gates pass on an unknown obligation, and 100% of aggregates of passes and not-assessed checks report not_assessed.
 
   *Amended 2026-11-30 (H-7).* Under the legacy profile this holds as it stands. Under the hybrid profile, the one exception is an unknown that a scoped owner acceptance covers (FR-071): it lets a gate pass and still reads unknown. Across the gate tests, 0 gates pass on an unknown without one, and 0 pass on an acceptance that is unscoped, on another version or requirement, or names another result.
-- **SC-005**: 0 policies that set the design-freeze or release gate to `auto` in their own entry load. A policy with a cited `default: auto` loads, and under it both gates need the user's approval in 100% of the gate tests. *Amended 2026-11-30 (H-6):* 0 profiles that set `asks_user: false` on either gate load.
+- **SC-005**: 0 policies that set the design-freeze or release gate to `auto` in their own entry load. A policy with a cited `default: auto` loads, and under it both gates need the user's approval in 100% of the gate tests. *Amended 2026-11-30 (H-6):* 0 profiles that drop, move or set `asks_user: false` on any of the four commitment gates load, and 0 policies that set any of them to `auto` load. Under a cited `default: auto`, all four need the user's approval in 100% of the gate tests.
 - **SC-006**: A synthetic project goes from `ground` to a frozen version with 0 hand edits of the record, under the shipped rules on spec 002's adapter, with each late fact fed through its read interface. *Amended 2026-11-30 (H-2):* under the hybrid profile, the owner is asked exactly 3 times on the way: the brief, the approach and the freeze.
 - **SC-007**: In every flow test that leaves a step open, the first next action is that step's call, with `needs_user` true exactly when the step needs the user.
 - **SC-008**: Across all 13 stages, with the release gate approved, the stage check allows `seal`, `freeze` and `release` only at the stages the flow allows, refuses 100% of the other asks, and holds 0 rules for class `none`. At `release` without the release gate's approval, it refuses every `release` ask.
@@ -745,18 +752,18 @@ before the owner approves both.
 | Id | Change | Memo section or owner decision | FRs | Stories and criteria |
 |---|---|---|---|---|
 | H-1 | Phases are derived on the server and never stored. There are five, with Make and test opt-in, and each has its own view. No Verify phase. | "Recommendation"; "Rejected from B", first two items; owner decision 1 | FR-066, FR-067 (added) | US10, SC-016 (added) |
-| H-2 | Four default commitments ask the owner: the brief (after SPECIFY), the approach (`layout_freeze`), freeze and issue. Every other human step is agent-owned by default. | "Rejected from A", first item; bead `bhn-db47` | FR-009, FR-011, FR-013, FR-025, FR-032 (changed); FR-068, FR-074 (added) | US5 scenario 8, SC-006 (changed) |
+| H-2 | Four commitments ask the owner: the brief (after SPECIFY), the approach (`layout_freeze`, binding the chosen variant and the alternatives' scores), freeze and issue. No profile or policy may relax any of them. Every other human step is agent-owned by default, and at `variant` the agent recommends in chat. | "Rejected from A", first item; bead `bhn-db47`; owner, open questions 1 (A) and 2 (no) | FR-009, FR-011, FR-013, FR-025, FR-027, FR-032 (changed); FR-068, FR-074 (added) | US5 scenario 8, SC-006 (changed) |
 | H-3 | The invariant: freeze and issue need every expected check present and passing on the exact sealed version, and every applicable output. | "The invariant, stated precisely" | FR-047, FR-057 (changed); FR-072 (added) | US7 scenario 6, SC-015 (added) |
 | H-4 | A failed version stays ineligible for good. Only a new candidate qualifies. | "The invariant", second paragraph | FR-017, FR-049 (changed); FR-072 (added) | US3 scenario 7, SC-014 (added) |
 | H-5 | A commitment carries basis hashes and goes stale when its basis changes. Stale is its own state, and re-confirming is an explicit act in chat. | "These come from B", item 3; owner decisions 3 and 4 | FR-040 (changed); FR-069 (added) | US11 (added) |
-| H-6 | `asks_user` per human step. Freeze and release can never be agent-owned. | bead `bhn-db47`, acceptance 3; FR-027 | FR-011 (changed); FR-074 (added) | SC-005 (changed) |
+| H-6 | `asks_user` per human step. No commitment step can be agent-owned. | bead `bhn-db47`, acceptance 3; FR-027 | FR-011, FR-027 (changed); FR-074 (added) | SC-005 (changed) |
 | H-7 | An unverified result may be accepted, scoped to one requirement, as "accepted, not verified". A fail never can be. | owner decision 2; "The invariant" ("scoped dispositions never turn a fail into a pass") | FR-019, FR-021 (changed); FR-071 (added) | US12, SC-004 (changed), SC-014 (added) |
 | H-8 | Findings with dispositions, routed to the owning activity, with escalation to chat after K attempts. | "These come from B", items 2 and 4 | FR-040 (changed); FR-070 (added) | US12 (added) |
 | H-9 | Trials are tied to a revision and a specimen. They are required only when a requirement or the release purpose calls for them, and a release that claims trial evidence needs one. | "The invariant", last paragraph; bead `bhn-db47` | FR-057 (changed); FR-073 (added) | US13 (added) |
 | H-10 | The legacy profile stays pinned. Opt-in migration with a preview, which never backfills consent. | "Rejected from B", fourth item (no rewrite); bead `bhn-db47`, acceptance 3 | FR-002, FR-033 (changed); FR-075 (added) | US14, SC-013 (added) |
 
-Count: 14 FRs changed (FR-002, FR-009, FR-011, FR-013, FR-017, FR-019, FR-021, FR-025, FR-032, FR-033, FR-040,
-FR-047, FR-049 and FR-057), 10 added (FR-066 to FR-075) and 0 removed. 3 user stories changed (US3, US5, US7), and 5 added (US10 to
+Count: 15 FRs changed (FR-002, FR-009, FR-011, FR-013, FR-017, FR-019, FR-021, FR-025, FR-027, FR-032, FR-033,
+FR-040, FR-047, FR-049 and FR-057), 10 added (FR-066 to FR-075) and 0 removed. 3 user stories changed (US3, US5, US7), and 5 added (US10 to
 US14). 3 success criteria changed (SC-004, SC-005, SC-006), and 4 added (SC-013 to SC-016). Two edge cases are added. Old
 ids are kept. A changed FR keeps its text and carries an *Amended 2026-11-30* note.
 
@@ -766,19 +773,19 @@ Read from `bd list --spec 001-flow-engine-gate-policy` on 2026-11-30: 43 task be
 `bhn-k8ci`, the molecule `bhn-mol-s7y` and `bhn-db47` itself. The beads aren't edited here. Retargeting them waits
 for the owner's approval.
 
-**Unchanged (23).** The amendment doesn't touch their scope.
+**Unchanged (22).** The amendment doesn't touch their scope.
 
-- `bhn-4hxg`, policy 2.0.0: freeze and release are still never `auto`.
 - `bhn-3srt`, `bhn-0yrk`, `bhn-3ki5`, `bhn-dgln`, `bhn-ftjx`, `bhn-gxp0`, `bhn-jg26`, `bhn-zmw6`.
 - `bhn-ixp` (FE-11), because the stage check stays, and `bhn-crd` (FE-8).
 - `bhn-1mgn` and `bhn-atn9`, the Phase 3 and 4 review gates.
 - `bhn-oqqy`, `bhn-e3aj`, `bhn-2pbd`, `bhn-51k4`, `bhn-58gb`, `bhn-6en6`, `bhn-8y9r`, `bhn-bnny`, `bhn-bwew` and `bhn-fl87`.
 
-**Retargeted (20).** The same work, with a wider target.
+**Retargeted (21).** The same work, with a wider target.
 
 | Bead | Retarget |
 |---|---|
-| `bhn-5xx` FE-1 loader | load the hybrid profile's phases, commitments and `asks_user`; refuse a stage in no phase or two (FR-066), and `asks_user: false` on freeze or release (FR-074) |
+| `bhn-4hxg` policy 2.0.0 | refuse `auto` on every commitment gate, `brief` and `layout_freeze` as well as freeze and release; `default: auto` leaves all four at `ask` (FR-027) |
+| `bhn-5xx` FE-1 loader | load the hybrid profile's phases, commitments and `asks_user`; refuse a stage in no phase or two (FR-066), and a commitment dropped, moved or set to `asks_user: false` (FR-027, FR-074) |
 | `bhn-cqv` FE-2 shipped flow | ship the hybrid profile beside the pinned legacy one (FR-002, FR-075) |
 | `bhn-fcc` FE-4 interpreter | read `asks_user`; record agent-owned steps (FR-011) |
 | `bhn-5yn` FE-5 obligations | add `accepted_not_verified` and refuse it on a fail (FR-019, FR-021, FR-071) |
@@ -810,14 +817,3 @@ for the owner's approval.
 7. The opt-in migration to the hybrid profile, with its preview (FR-075).
 
 **Dropped (0).**
-
-### Open for the owner
-
-Neither the memo nor the bead decides these. In each case the amendment takes the first reading. The lead's rulings
-on the review of PR #27 settled questions 3 to 5, which stay listed for the owner's approval.
-
-1. **Where the approach commitment sits.** It sits at the `layout_freeze` human step, with the variant in its basis, so the `variant` gate stops asking by default. The other reading keeps `variant` as the approach, and makes `layout_freeze` agent-owned.
-2. **Can a policy relax the brief or the approach to `auto`?** The amendment says nothing. FR-027 only fixes freeze and release.
-3. **The approach basis.** Decided by the lead's ruling on the review: one item per interface, plus the chosen variant. With it, the migrated approach on v4 is stale from v5, because five of its interfaces changed by then (replay, finding 4).
-4. **K and the attempt count.** Decided by the lead's ruling: an attempt counts only when the finding's inputs changed, and K defaults to 3, tunable per project. With the rule, every open finding on v36 still escalates, at 6 to 10 attempts (replay, finding 5).
-5. **The expected-run mapping.** Decided by the lead's ruling: the pinned check list selects the checks, and the profile maps each to its evidence. 6 of the checks it selects have no sealed result in the prototype's record (replay, finding 1).
