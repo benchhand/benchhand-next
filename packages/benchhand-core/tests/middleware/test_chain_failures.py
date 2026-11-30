@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import pytest
-from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
+from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
 from benchhand_contracts.models.tool.descriptor_schema import (
     Access,
     BenchhandToolDescriptorProvisional,
@@ -85,7 +85,7 @@ REFUSAL = Envelope(
     warm_reason=NO_PROVIDER_RAN,
     reason="Out of stage.",
     findings=[Finding(code="example.refused", severity=Severity.error, path="benchhand.toml", message="m")],
-    next_actions=[],
+    next_actions=[EnvelopeNextAction(tool="flow.guide", reason="See what comes first.", needs_user=False)],
 )
 CACHE_ANSWER = Envelope(
     status=EnvelopeStatus.ok,

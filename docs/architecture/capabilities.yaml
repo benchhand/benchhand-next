@@ -837,7 +837,7 @@ capabilities:
     evidence:
       - contracts/envelope/envelope.tsp
       - docs/contract/envelope.md
-    note: The contract is on main at 0.1.0, provisional. Phase 2 builds
+    note: The contract is on main at 0.2.0, provisional. Phase 2 builds
       next_actions in the flow engine, and Phase 3 the tools that
       return the envelope.
     owner:

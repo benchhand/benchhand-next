@@ -1516,7 +1516,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Depends on: [contracts-pipeline](#contracts-pipeline), [flow-engine](#flow-engine)
 - ADRs: ADR-0011, ADR-0017, ADR-0018
 - Evidence: `contracts/envelope/envelope.tsp`, `docs/contract/envelope.md`
-- Note: The contract is on main at 0.1.0, provisional. Phase 2 builds next_actions in the flow engine, and Phase 3 the tools that return the envelope.
+- Note: The contract is on main at 0.2.0, provisional. Phase 2 builds next_actions in the flow engine, and Phase 3 the tools that return the envelope.
 - Prototype: `skills/cad-record/scripts/emit.py`
 - Open questions: [envelope-phase](#envelope-phase), [sarif-export](#sarif-export)
 

@@ -18,14 +18,12 @@ from os import PathLike
 from pathlib import Path
 from typing import Any, Protocol
 
-from benchhand_contracts.models.envelope.envelope_schema import BenchhandMcpToolResultEnvelopeProvisional
+from benchhand_contracts import Envelope
 
 from benchhand_core.middleware.containment import InputOutsideRoots, NamedRoot, open_contained
 from benchhand_core.middleware.descriptors import ToolDescriptor
 from benchhand_core.middleware.digest import file_sha256
 from benchhand_core.record.finding import Finding
-
-Envelope = BenchhandMcpToolResultEnvelopeProvisional
 
 NO_PROVIDER_RAN = "no provider ran"
 """The ``warm_reason`` of a result whose work ran in no provider, which carries ``warm`` true (spec 008, FR-003)."""

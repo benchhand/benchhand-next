@@ -87,6 +87,8 @@ def tool_failed(call: CallState, error: Exception) -> Envelope:
     return Envelope(
         status=EnvelopeStatus.error,
         warm=True,
+        # STUB(bhn-6t0): no tool body runs a provider yet; the failure path must take warm from a host report
+        # (spec 008 FR-003).
         warm_reason=NO_PROVIDER_RAN,
         findings=[finding],
         next_actions=[],
