@@ -9,7 +9,10 @@ from __future__ import annotations
 
 import copy
 import json
+import shutil
+import subprocess
 from importlib.resources import files
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -18,16 +21,19 @@ from benchhand_contracts.models.record.product_schema import (
     BenchhandProductRecordHwProductYaml,
     SealedBinaries,
 )
+from jsonschema import Draft202012Validator
 from pydantic import ValidationError
 
 PRODUCT_ID = "https://benchhand.github.io/benchhand/contracts/record/product.schema.json"
+PRODUCT_VALIDATOR = Path(__file__).resolve().parents[1] / "ui/shared/contracts/record/product.validate.js"
+
+
+def _product_schema() -> dict[str, Any]:
+    return json.loads(files("benchhand_contracts").joinpath("schemas/record/product.schema.json").read_text())
 
 
 def _product_without_storage() -> dict[str, Any]:
-    schema = json.loads(
-        files("benchhand_contracts").joinpath("schemas/record/product.schema.json").read_text()
-    )
-    product = copy.deepcopy(schema["examples"][0])
+    product = copy.deepcopy(_product_schema()["examples"][0])
     assert "storage" not in product
     return product
 
@@ -95,9 +101,33 @@ def test_a_git_branch_name_is_a_main_line(branch: str) -> None:
 )
 def test_a_main_line_git_refuses_as_a_branch_name_is_refused(branch: str) -> None:
     found = violations(PRODUCT_ID, _with_storage(main_line=branch))
-    assert [violation.pointer for violation in found] == ["/storage/main_line"]
+    assert {violation.pointer for violation in found} == {"/storage/main_line"}
 
 
 def test_the_generated_model_refuses_a_main_line_that_is_not_a_branch_name() -> None:
     with pytest.raises(ValidationError, match="main_line"):
         BenchhandProductRecordHwProductYaml.model_validate(_with_storage(main_line="a..b"))
+
+
+# Python's re.search, which the jsonschema library uses for `pattern`, lets `$` match before a final newline.
+def test_the_python_jsonschema_library_refuses_a_main_line_with_a_trailing_newline() -> None:
+    main_line = _product_schema()["properties"]["storage"]["properties"]["main_line"]
+    assert not Draft202012Validator(main_line).is_valid("main\n")
+
+
+def test_the_published_schema_refuses_a_main_line_with_a_trailing_newline() -> None:
+    found = violations(PRODUCT_ID, _with_storage(main_line="main\n"))
+    assert {violation.pointer for violation in found} == {"/storage/main_line"}
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_the_ajv_validator_refuses_a_main_line_with_a_trailing_newline() -> None:
+    instances = [_with_storage(main_line="main"), _with_storage(main_line="main\n")]
+    script = (
+        f"const {{ validate }} = await import({json.dumps(PRODUCT_VALIDATOR.as_uri())});\n"
+        f"console.log(JSON.stringify({json.dumps(instances)}.map((instance) => validate(instance))));\n"
+    )
+    run = subprocess.run(
+        ["node", "--input-type=module", "-e", script], capture_output=True, text=True, check=True
+    )
+    assert json.loads(run.stdout) == [True, False]
