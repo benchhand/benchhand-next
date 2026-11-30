@@ -2,7 +2,7 @@
 // Source: contracts/common/finding.tsp
 
 /**
- * A file path relative to the project root, with / separators and no .. segment
+ * A file path relative to the project root, with / separators, no .. segment and no drive letter
  */
 export type ProjectPath = string;
 

@@ -2,9 +2,10 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""common/finding.schema.json 1.1.0 (spec 008, B1): a finding names a project file, a tool argument, or only
+"""common/finding.schema.json 2.0.0 (spec 008, B1): a finding names a project file, a tool argument, or only
 its subject, never both a file and an argument (FR-043, FR-044, FR-047), with an optional 1-based line and
-column (FR-007), and the marks synthetic and after_cut, which are only ever true (FR-036, FR-039)."""
+column (FR-007), and the marks synthetic and after_cut, which are only ever true (FR-036, FR-039). A project
+path has no drive letter (2.0.0)."""
 
 from __future__ import annotations
 
@@ -73,6 +74,8 @@ INVALID: dict[str, dict[str, Any]] = {
     "an empty host_path": SUBJECT_FINDING | {"host_path": ""},
     "a path with a .. segment": FILE_FINDING | {"path": "hw/../x.yaml"},
     "an absolute path": FILE_FINDING | {"path": "/hw/x.yaml"},
+    "a Windows drive path": FILE_FINDING | {"path": "C:/hw/x.yaml"},
+    "a drive-relative path": FILE_FINDING | {"path": "c:hw/x.yaml"},
 }
 
 
@@ -121,11 +124,12 @@ def _schema() -> dict[str, Any]:
 
 def test_path_references_the_project_path_scalar() -> None:
     schema = _schema()
-    assert schema["x-version"] == "1.1.0"
+    assert schema["x-version"] == "2.0.0"
     assert schema["properties"]["path"]["$ref"] == "#/$defs/ProjectPath"
     assert "path" not in schema["required"]
     assert violations(f"{FINDING_ID}#/$defs/ProjectPath", "hw/parts/LMP-0001/part.yaml") == []
     assert violations(f"{FINDING_ID}#/$defs/ProjectPath", "hw/../part.yaml") != []
+    assert violations(f"{FINDING_ID}#/$defs/ProjectPath", "hw/C:/part.yaml") == []
 
 
 # The examples of common/finding 1.0.0, as published before this change.

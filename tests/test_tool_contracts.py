@@ -8,16 +8,27 @@ from __future__ import annotations
 
 import copy
 import json
+import shutil
+import subprocess
+from collections.abc import Callable
 from importlib.resources import files
+from pathlib import Path
 from typing import Any
 
 import pytest
-from benchhand_contracts import violations
+from benchhand_contracts import ProvenanceStamp, violations
+from benchhand_contracts.models.tool.provenance_schema import BenchhandProvenanceStampProvisional
+from pydantic import ValidationError
 
 BASE = "https://benchhand.github.io/benchhand/contracts"
 DESCRIPTOR_ID = f"{BASE}/tool/descriptor.schema.json"
 REGISTRY_ID = f"{BASE}/tool/registry.schema.json"
 PROVENANCE_ID = f"{BASE}/tool/provenance.schema.json"
+REPO_ROOT = Path(__file__).resolve().parents[1]
+PROVENANCE_AJV_VALIDATOR = REPO_ROOT / "ui" / "shared" / "contracts" / "tool" / "provenance.validate.js"
+AJV_READY = (
+    shutil.which("node") is not None and (REPO_ROOT / "ui" / "shared" / "node_modules" / "ajv").is_dir()
+)
 
 
 def _schema(path: str) -> dict[str, Any]:
@@ -149,7 +160,14 @@ def test_a_stamp_refuses_a_time_or_a_call_id(field: str) -> None:
 
 @pytest.mark.parametrize(
     "path",
-    ["/home/sjors/lamp/hw/product.yaml", "\\\\server\\share\\product.yaml", "../lamp/hw/product.yaml", ""],
+    [
+        "/home/sjors/lamp/hw/product.yaml",
+        "\\\\server\\share\\product.yaml",
+        "../lamp/hw/product.yaml",
+        "",
+        "C:/Users/sjors/lamp/hw/product.yaml",
+        "c:product.yaml",
+    ],
 )
 @pytest.mark.parametrize("root", [None, "user-config"])
 def test_an_input_path_outside_its_root_is_refused(path: str, root: str | None) -> None:
@@ -215,9 +233,100 @@ def test_a_stamp_always_holds_its_inputs_providers_cache_flag_and_version(field:
     assert _pointers(PROVENANCE_ID, stamp) == [""]
 
 
-def test_a_provider_digest_is_optional_and_its_name_and_version_are_not() -> None:
+def test_a_provider_digest_is_optional() -> None:
     stamp = _stamp()
     del stamp["providers"][0]["code_sha256"]
     assert violations(PROVENANCE_ID, stamp) == []
-    del stamp["providers"][0]["version"]
+
+
+@pytest.mark.parametrize("field", ["name", "version"])
+def test_a_provider_without_its_name_or_version_is_refused(field: str) -> None:
+    stamp = _stamp()
+    del stamp["providers"][0][field]
     assert _pointers(PROVENANCE_ID, stamp) == ["/providers/0"]
+
+
+@pytest.mark.parametrize("field", ["name", "version"])
+def test_a_provider_with_an_empty_name_or_version_is_refused(field: str) -> None:
+    stamp = _stamp()
+    stamp["providers"][0][field] = ""
+    assert _pointers(PROVENANCE_ID, stamp) == [f"/providers/0/{field}"]
+
+
+def _identity_cases() -> dict[str, tuple[dict[str, Any], bool]]:
+    """Each stamp the oneOf of tool and tool_sha256, or the dependentRequired of tool and contracts, decides,
+    and whether the contract accepts it."""
+    both = {**_stamp(), "tool_sha256": _stamp(known=False)["tool_sha256"]}
+    neither = _stamp()
+    del neither["tool"], neither["contracts"]
+    known_without_contracts = _stamp()
+    del known_without_contracts["contracts"]
+    drive_path = _stamp()
+    drive_path["inputs"][0]["path"] = "C:/lamp/hw/product.yaml"
+    named_root_drive_path = _stamp()
+    named_root_drive_path["inputs"][2]["path"] = "C:/Users/sjors/.config/benchhand/benchhand.toml"
+    return {
+        "a known tool": (_stamp(), True),
+        "an unknown tool": (_stamp(known=False), True),
+        "both a tool and a tool digest": (both, False),
+        "neither a tool nor a tool digest": (neither, False),
+        "a known tool without contracts": (known_without_contracts, False),
+        "an unknown tool with contracts": (
+            {**_stamp(known=False), "contracts": _stamp()["contracts"]},
+            False,
+        ),
+        "a drive path": (drive_path, False),
+        "a drive path under a named root": (named_root_drive_path, False),
+    }
+
+
+def _schema_accepts(instances: list[dict[str, Any]]) -> list[bool]:
+    return [violations(PROVENANCE_ID, instance) == [] for instance in instances]
+
+
+def _pydantic_accepts(instances: list[dict[str, Any]]) -> list[bool]:
+    accepted = []
+    for instance in instances:
+        try:
+            ProvenanceStamp.model_validate(instance)
+        except ValidationError:
+            accepted.append(False)
+        else:
+            accepted.append(True)
+    return accepted
+
+
+def _ajv_accepts(instances: list[dict[str, Any]]) -> list[bool]:
+    if not AJV_READY:
+        pytest.skip("needs node and `pnpm install` in ui/")
+    script = (
+        f"const {{ validate }} = await import({json.dumps(PROVENANCE_AJV_VALIDATOR.as_uri())});\n"
+        f"console.log(JSON.stringify({json.dumps(instances)}.map((instance) => validate(instance))));\n"
+    )
+    command = ["node", "--input-type=module", "-e", script]
+    return json.loads(subprocess.run(command, capture_output=True, text=True, check=True).stdout)
+
+
+STAMP_VALIDATORS: dict[str, Callable[[list[dict[str, Any]]], list[bool]]] = {
+    "json schema": _schema_accepts,
+    "pydantic ProvenanceStamp": _pydantic_accepts,
+    "ajv": _ajv_accepts,
+}
+
+
+@pytest.mark.parametrize("validator", STAMP_VALIDATORS.keys())
+def test_every_validator_holds_a_stamp_to_one_identity_and_a_project_relative_path(validator: str) -> None:
+    cases = _identity_cases()
+    accepted = STAMP_VALIDATORS[validator]([instance for instance, _ in cases.values()])
+    assert dict(zip(cases, accepted, strict=True)) == {
+        name: expected for name, (_, expected) in cases.items()
+    }
+
+
+def test_the_generated_model_alone_accepts_both_a_tool_and_a_tool_digest() -> None:
+    # datamodel-codegen makes the oneOf an ordinary union, which is why benchhand_contracts.ProvenanceStamp runs
+    # the schema.
+    both, _ = _identity_cases()["both a tool and a tool digest"]
+    BenchhandProvenanceStampProvisional.model_validate(both)
+    with pytest.raises(ValidationError, match="oneOf|valid under each"):
+        ProvenanceStamp.model_validate(both)

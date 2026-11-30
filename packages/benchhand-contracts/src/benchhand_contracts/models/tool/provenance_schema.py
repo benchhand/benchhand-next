@@ -35,7 +35,7 @@ class ProvenanceInput(ContractModel):
     """
     path: Annotated[str, Field(min_length=1, pattern="^[^/\\\\][^\\\\]*$")]
     """
-    A file path relative to the project root, with / separators and no .. segment
+    A file path relative to the project root, with / separators, no .. segment and no drive letter
     """
     sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
     """
