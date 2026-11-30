@@ -71,8 +71,8 @@ No other properties are allowed.
 
 ### `carried_subject`
 
-One path segment: no / or \, and never . or ..
+One path segment: no /, \ or NUL, and never . or ..
 
 Type: string
 
-Constraints: `minLength: 1`, `pattern: "^[^/\\\\]+$"`, `not: {"pattern": "^\\.{1,2}$"}`
+Constraints: `minLength: 1`, `pattern: "^[^/\\\\\\u0000]+$"`, `not: {"pattern": "^\\.{1,2}$"}`

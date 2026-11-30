@@ -89,10 +89,10 @@
       }
     },
     "carried_subject": {
-      "description": "One path segment: no / or \\, and never . or ..",
+      "description": "One path segment: no /, \\ or NUL, and never . or ..",
       "type": "string",
       "minLength": 1,
-      "pattern": "^[^/\\\\]+$",
+      "pattern": "^[^/\\\\\\u0000]+$",
       "not": {
         "pattern": "^\\.{1,2}$"
       }

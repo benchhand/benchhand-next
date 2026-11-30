@@ -79,6 +79,29 @@ def test_a_seal_intent_missing_a_field_is_refused(field: str) -> None:
         SealIntent.model_validate(intent)
 
 
+@pytest.mark.parametrize("field", REQUIRED)
+def test_a_seal_intent_field_set_to_null_is_refused_as_a_wrong_type_not_as_missing(field: str) -> None:
+    intent = {**_intent(), field: None}
+    assert _pointers(intent) == {f"/{field}"}
+    with pytest.raises(ValidationError) as refused:
+        SealIntent.model_validate(intent)
+    assert [(error["loc"], error["type"] == "missing") for error in refused.value.errors()] == [
+        ((field,), False)
+    ]
+
+
+@pytest.mark.parametrize("field", CARRIED_REQUIRED)
+def test_a_carried_check_field_set_to_null_is_refused_as_a_wrong_type_not_as_missing(field: str) -> None:
+    intent = _intent()
+    intent["carried"][1][field] = None
+    assert _pointers(intent) == {f"/carried/1/{field}"}
+    with pytest.raises(ValidationError) as refused:
+        SealIntent.model_validate(intent)
+    assert [(error["loc"], error["type"] == "missing") for error in refused.value.errors()] == [
+        (("carried", 1, field), False)
+    ]
+
+
 @pytest.mark.parametrize("field", CARRIED_REQUIRED)
 def test_a_carried_check_missing_a_field_is_refused(field: str) -> None:
     intent = _intent()
@@ -107,6 +130,16 @@ def test_a_carried_check_of_a_kind_that_is_not_a_bundle_kind_is_refused() -> Non
 def test_a_subject_that_is_not_one_path_segment_is_refused(subject: str) -> None:
     intent = _with_carried(subject=subject)
     assert _pointers(intent) == {"/carried/0/subject"}
+    with pytest.raises(ValidationError, match="subject"):
+        SealIntent.model_validate(intent)
+
+
+@pytest.mark.parametrize("subject", ["assembly\u0000", "\u0000", "LMP\u00000001"])
+def test_a_subject_with_a_nul_is_refused_by_the_pattern_the_generated_model_keeps(subject: str) -> None:
+    intent = _with_carried(subject=subject)
+    assert _pointers(intent) == {"/carried/0/subject"}
+    with pytest.raises(ValidationError, match="subject"):
+        BenchhandSealIntentSealJsonProvisional.model_validate(intent)
     with pytest.raises(ValidationError, match="subject"):
         SealIntent.model_validate(intent)
 
@@ -152,11 +185,15 @@ def test_the_description_keeps_the_build_digest_apart_from_the_version_digest() 
 def test_the_ajv_validator_agrees_with_the_schema() -> None:
     missing_staged_manifest = _intent()
     del missing_staged_manifest["carried"][0]["staged_manifest_sha256"]
+    duplicate = _intent()
+    duplicate["carried"].append(copy.deepcopy(duplicate["carried"][0]))
     instances = [
         _intent(),
         missing_staged_manifest,
         _with_carried(kind="versions"),
         _with_carried(subject=".."),
+        _with_carried(subject="assembly\u0000"),
+        duplicate,
     ]
     script = (
         f"const {{ validate }} = await import({json.dumps(SEAL_INTENT_VALIDATOR.as_uri())});\n"
@@ -165,4 +202,4 @@ def test_the_ajv_validator_agrees_with_the_schema() -> None:
     run = subprocess.run(
         ["node", "--input-type=module", "-e", script], capture_output=True, text=True, check=True
     )
-    assert json.loads(run.stdout) == [True, False, False, False]
+    assert json.loads(run.stdout) == [True, False, False, False, False, False]

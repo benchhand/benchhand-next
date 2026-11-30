@@ -22,7 +22,7 @@ class CarriedCheck(ContractModel):
     """
     The check's bundle kind. A version is never a carried check, so the kind is never versions
     """
-    subject: Annotated[str, Field(min_length=1, pattern="^[^/\\\\]+$")]
+    subject: Annotated[str, Field(min_length=1, pattern="^[^/\\\\\\u0000]+$")]
     """
     The check's subject, the <S> folder of its staged and sealed paths, such as LMP-0001
     """

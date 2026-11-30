@@ -45,9 +45,9 @@ model carried_check {
   staged_manifest_sha256: Common.sha256;
 }
 
-/** One path segment: no / or \, and never . or .. */
+/** One path segment: no /, \ or NUL, and never . or .. */
 @minLength(1)
-@pattern("^[^/\\\\]+$")
+@pattern("^[^/\\\\\\u0000]+$")
 @extension("not", #{ pattern: "^\\.{1,2}$" })
 scalar carried_subject extends string;
 

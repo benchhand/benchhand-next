@@ -2,7 +2,7 @@
 // Source: contracts/record/seal-intent.tsp
 
 /**
- * One path segment: no / or \, and never . or ..
+ * One path segment: no /, \ or NUL, and never . or ..
  */
 export type CarriedSubject = string;
 
