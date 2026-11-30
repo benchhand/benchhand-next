@@ -12,6 +12,8 @@ future ``providers`` table, and each layer is placed under that table. The entri
 
 from __future__ import annotations
 
+import threading
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -264,10 +266,21 @@ def test_a_key_that_is_no_limit_keeps_its_contract_finding_under_its_minimum(tmp
     assert resolved.findings == ()
 
 
-def test_a_limit_of_the_wrong_type_keeps_its_contract_finding(tmp_path: Path) -> None:
-    found, resolved = _resolve(tmp_path, user='hook_timeout_s = "ten"\n')
+@pytest.mark.parametrize("text", ['"ten"', "4801.0", "600.0"], ids=["string", "float over", "float in range"])
+def test_a_limit_of_the_wrong_type_keeps_its_contract_finding(tmp_path: Path, text: str) -> None:
+    loaded = load_config(
+        _paths(tmp_path, user=f"hook_timeout_s = {text}\n"),
+        schema_id=SETTINGS_ID,
+        model=BenchhandProviderSettingsProvisional,
+        limit_paths=[("hook_timeout_s",)],
+    )
+    found, resolved = _resolve(tmp_path, user=f"hook_timeout_s = {text}\n")
 
-    assert _only(found).code == SETTINGS_INVALID_VALUE
+    finding = _only(found)
+    assert finding.code == SETTINGS_INVALID_VALUE
+    assert finding.message == f"{USER_DISPLAY} line 1: hook_timeout_s must be an integer"
+    assert loaded.config.hook_timeout_s == 300, "the merge never coerces the refused value"
+    assert loaded.layers[0].values == {}
     assert resolved.findings == ()
     assert resolved.values[HOOK.name].source is LimitSource.default
 
@@ -303,6 +316,42 @@ def test_a_second_entry_with_one_name_is_refused() -> None:
     with pytest.raises(DuplicateLimitError, match="cel.max_json_depth"):
         LimitRegistry().register(JSON_DEPTH, JSON_DEPTH)
     assert registry.entries() == (HOOK,), "a refused call registers none of its entries"
+
+
+class _SlowEntries(dict[str, LimitEntry]):
+    """A registry's entries whose membership check pauses, so two unguarded registrations would both pass it."""
+
+    def __contains__(self, key: object) -> bool:
+        held = super().__contains__(key)
+        time.sleep(0.05)
+        return held
+
+
+def test_two_threads_registering_one_name_leave_one_entry(monkeypatch: pytest.MonkeyPatch) -> None:
+    registry = LimitRegistry()
+    monkeypatch.setattr(registry, "_entries", _SlowEntries())
+    candidates = [replace(HOOK, owner="first"), replace(HOOK, owner="second")]
+    start = threading.Barrier(len(candidates))
+    registered: list[LimitEntry] = []
+    refused: list[DuplicateLimitError] = []
+
+    def attempt(entry: LimitEntry) -> None:
+        start.wait()
+        try:
+            registry.register(entry)
+        except DuplicateLimitError as error:
+            refused.append(error)
+        else:
+            registered.append(entry)
+
+    threads = [threading.Thread(target=attempt, args=(entry,)) for entry in candidates]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert (len(registered), len(refused)) == (1, 1)
+    assert registry.entries() == (registered[0],), "the winner's entry is not overwritten"
 
 
 def test_the_units_are_the_six_of_adr_0024() -> None:

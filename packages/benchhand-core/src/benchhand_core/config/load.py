@@ -247,14 +247,31 @@ def _layer_values(
     data: dict[str, Any], parsed: dict[str, Any], problems: list[_Problem], limit_paths: frozenset[KeyPath]
 ) -> tuple[dict[str, Any], list[_Problem]]:
     """A copy of the pruned ``data`` with each registered limit's integer that broke only its minimum put back
-    from ``parsed``, and the problems still to report. A limit whose table was refused as a whole keeps its
-    contract finding."""
+    from ``parsed``, and the problems still to report. A float on a registered limit's path is removed from
+    ``data`` first, with its own problem. A limit whose table was refused as a whole keeps its contract
+    finding."""
+    reported = [
+        _refuse_float(data, parts) for parts in sorted(limit_paths, key=str) if _is_float_at(data, parts)
+    ]
     values = copy.deepcopy(data)
-    reported = []
     for problem in problems:
         if not _restore_limit(values, parsed, problem, limit_paths):
             reported.append(problem)
     return values, reported
+
+
+def _is_float_at(data: dict[str, Any], parts: KeyPath) -> bool:
+    """Whether ``data`` holds a TOML float at ``parts``. The contract's ``integer`` type takes a whole-number
+    float such as ``4801.0``, but a registered limit is an integer, so the float is refused."""
+    return type(_value_at(data, parts)) is float
+
+
+def _refuse_float(data: dict[str, Any], parts: KeyPath) -> _Problem:
+    """Remove the float at ``parts`` from ``data``, so the merge never coerces it, and say what it broke."""
+    parent = _value_at(data, parts[:-1])
+    if isinstance(parent, dict):
+        del parent[parts[-1]]
+    return _Problem(SETTINGS_INVALID_VALUE, parts, "must be an integer", "type")
 
 
 def _restore_limit(

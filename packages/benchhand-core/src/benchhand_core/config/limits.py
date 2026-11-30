@@ -14,6 +14,7 @@ value."""
 from __future__ import annotations
 
 import re
+import threading
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
@@ -155,26 +156,30 @@ class ResolvedLimits:
 
 class LimitRegistry:
     """The registered limits by name. A second entry with one name is refused, so an owner's module that
-    registers it fails at import."""
+    registers it fails at import. One lock guards every read and write, so a whole ``register()`` call is
+    atomic across threads."""
 
     def __init__(self) -> None:
         self._entries: dict[str, LimitEntry] = {}
+        self._lock = threading.Lock()
 
     def register(self, *entries: LimitEntry) -> None:
         """Add ``entries``, or none of them if any name is already held or repeats among them."""
         names = [entry.name for entry in entries]
-        taken = sorted({name for name in names if name in self._entries or names.count(name) > 1})
-        if taken:
-            raise DuplicateLimitError(f"limit already registered: {', '.join(taken)}")
-        self._entries.update((entry.name, entry) for entry in entries)
+        with self._lock:
+            taken = sorted({name for name in names if name in self._entries or names.count(name) > 1})
+            if taken:
+                raise DuplicateLimitError(f"limit already registered: {', '.join(taken)}")
+            self._entries.update((entry.name, entry) for entry in entries)
 
     def entries(self) -> tuple[LimitEntry, ...]:
-        """Every entry, sorted by name."""
-        return tuple(self._entries[name] for name in sorted(self._entries))
+        """Every entry, sorted by name: one snapshot taken under the lock."""
+        with self._lock:
+            return tuple(self._entries[name] for name in sorted(self._entries))
 
     def key_paths(self) -> frozenset[KeyPath]:
         """Each entry's place in ``benchhand.toml``, for the loader's minimum rule (``load_config``)."""
-        return frozenset(entry.key_path for entry in self._entries.values())
+        return frozenset(entry.key_path for entry in self.entries())
 
 
 REGISTRY = LimitRegistry()
@@ -201,7 +206,8 @@ def resolve_limits(
     project = [layer for layer in layers if layer.in_project]
     values: dict[str, LimitValue] = {}
     findings: list[Finding] = []
-    for entry in registry.entries():
+    entries = registry.entries()
+    for entry in entries:
         walk = _Walk(entry)
         walk.files(user, LimitSource.user)
         walk.files(project, LimitSource.project)
@@ -209,7 +215,7 @@ def resolve_limits(
             walk.cli(cli[entry.name])
         values[entry.name] = walk.current
         findings.extend(walk.findings)
-    known = {entry.name for entry in registry.entries()}
+    known = {entry.name for entry in entries}
     findings.extend(_unknown(name) for name in cli if name not in known)
     return ResolvedLimits(values=values, findings=tuple(findings))
 
