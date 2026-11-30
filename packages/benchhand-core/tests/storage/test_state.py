@@ -7,9 +7,12 @@ and FR-063's boundary (spec 003, FR-039 to FR-043, FR-063; quickstart.md scenari
 
 from __future__ import annotations
 
+import errno
+import fcntl
 import os
 import sqlite3
 import stat
+import threading
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
@@ -219,8 +222,23 @@ def _corrupt_pages(path: Path) -> None:
     path.write_bytes(bytes(data))
 
 
+def _bad_freelist(path: Path) -> None:
+    """A header freelist count that the pages don't match: quick_check reports rows rather than raising."""
+    connection = sqlite3.connect(path)
+    connection.execute("CREATE TABLE filler (x)")
+    connection.executemany("INSERT INTO filler VALUES (?)", [("x" * 500,) for _ in range(400)])
+    connection.execute(f"PRAGMA user_version = {storage_registry().schema_version}")
+    connection.commit()
+    connection.close()
+    data = bytearray(path.read_bytes())
+    data[36:40] = (5).to_bytes(4, "big")  # the header's total freelist pages
+    path.write_bytes(bytes(data))
+
+
 @pytest.mark.parametrize(
-    "damage", [_torn, _unknown_version, _corrupt_pages], ids=["torn", "version", "pages"]
+    "damage",
+    [_torn, _unknown_version, _corrupt_pages, _bad_freelist],
+    ids=["torn", "version", "pages", "freelist"],
 )
 def test_a_bad_file_is_replaced_and_reported_as_info(
     project: Path, monkeypatch: pytest.MonkeyPatch, opened: list[StateOpening], damage: Callable[[Path], None]
@@ -671,8 +689,10 @@ def test_a_reset_deletes_nothing_it_did_not_inspect(
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root opens an unreadable file")
-def test_a_file_sqlite_cant_open_is_unavailable_and_kept(project: Path, opened: list[StateOpening]) -> None:
-    """SQLITE_CANTOPEN says nothing about the bytes, so the file isn't reset even in a writable folder."""
+def test_a_file_this_user_cant_open_is_unavailable_and_kept(
+    project: Path, opened: list[StateOpening]
+) -> None:
+    """No reset without write access proved through the handle, even for a torn file in a writable folder."""
     path = ProjectLayout(project).state_database
     path.parent.mkdir()
     _torn(path)
@@ -681,7 +701,7 @@ def test_a_file_sqlite_cant_open_is_unavailable_and_kept(project: Path, opened: 
         opening = _open(opened, project)
     finally:
         path.chmod(0o600)
-    _refusal(opening, StateUnavailableReason.io_error)
+    _refusal(opening, StateUnavailableReason.read_only)
     assert _codes(opening) == [("state.unavailable", "info")]
     assert path.read_bytes() == b"not a database, torn mid-write " * 64
 
@@ -925,3 +945,216 @@ def test_a_database_folder_another_user_owns_is_state_unsafe(
     _refusal(opening, StateUnavailableReason.state_unsafe)
     assert opening.findings[0].path == ".benchhand"
     assert connects == []
+
+
+# The second review of PR #42: the folder lock, write access before a reset, affirmative damage only,
+# one resolved override path, the page budget, and the second check's no-follow lookups.
+
+
+def _folder_handle(project: Path) -> int:
+    """A handle of its own on `.benchhand/`, whose flock conflicts with the open's."""
+    return os.open(ProjectLayout(project).machine, os.O_RDONLY | os.O_DIRECTORY)
+
+
+def test_a_reset_holds_the_folder_lock_exclusively(
+    project: Path, monkeypatch: pytest.MonkeyPatch, opened: list[StateOpening]
+) -> None:
+    """While a reset unlinks names, no other opener can take even the shared lock."""
+    path = ProjectLayout(project).state_database
+    path.parent.mkdir()
+    _torn(path)
+    for name in _SIDECARS:
+        path.with_name(name).write_bytes(b"stale sidecar")
+    shared_refused: list[bool] = []
+    unlinked: list[str] = []
+    real_unlink = os.unlink
+
+    def unlinking(name: str, *args: object, **kwargs: object) -> None:
+        unlinked.append(name)
+        probe = _folder_handle(project)
+        try:
+            fcntl.flock(probe, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            shared_refused.append(False)
+        except BlockingIOError:
+            shared_refused.append(True)
+        finally:
+            os.close(probe)
+        real_unlink(name, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(state.os, "unlink", unlinking)
+    opening = _open(opened, project)
+    monkeypatch.undo()
+    assert _codes(opening) == [("state.database_reset", "info")]
+    assert len(shared_refused) == 4 and all(shared_refused)
+    # The sidecars go first, so no moment has a sidecar without the file it belongs to.
+    assert unlinked == [*_SIDECARS, "state.sqlite"]
+
+
+def test_a_check_that_fails_once_and_passes_on_a_fresh_connection_is_unavailable(
+    project: Path, monkeypatch: pytest.MonkeyPatch, opened: list[StateOpening]
+) -> None:
+    """A diagnostic row that doesn't repeat, as a read failure SQLite reports as a row, is no evidence."""
+    path = ProjectLayout(project).state_database
+    _database(_open(opened, project)).close()
+    before = path.stat().st_ino
+    real = sqlite3.connect
+    checks: list[str] = []
+
+    class TransientRow(sqlite3.Connection):
+        def execute(self, sql: str, *args: object) -> sqlite3.Cursor:  # type: ignore[override]
+            if sql == "PRAGMA quick_check":
+                checks.append(sql)
+                if len(checks) == 1:
+                    return super().execute("SELECT 'Page 2: read failure'")
+            return super().execute(sql, *args)  # type: ignore[arg-type]
+
+    def connecting(database: str, *args: object, **kwargs: object) -> sqlite3.Connection:
+        return real(database, *args, factory=TransientRow, **kwargs)  # type: ignore[arg-type, misc]
+
+    monkeypatch.setattr(state.sqlite3, "connect", connecting)
+    opening = _open(opened, project)
+    monkeypatch.undo()
+    _refusal(opening, StateUnavailableReason.io_error)
+    assert len(checks) == 2 and path.stat().st_ino == before
+
+
+def test_an_opener_waits_while_a_reset_holds_the_folder_lock(
+    project: Path, opened: list[StateOpening]
+) -> None:
+    """A second opener blocks on the exclusive lock, then opens once the reset lets go."""
+    _database(_open(opened, project)).close()
+    held = _folder_handle(project)
+    fcntl.flock(held, fcntl.LOCK_EX)
+    outcome: list[object] = []
+
+    def opening_in_a_thread() -> None:
+        opening = storage_registry().open(ProjectLayout(project), None, state.StateLimits(busy_timeout_s=5.0))
+        outcome.append(type(opening.state))
+        if isinstance(opening.state, StateDatabase):
+            opening.state.close()
+
+    thread = threading.Thread(target=opening_in_a_thread)
+    try:
+        thread.start()
+        thread.join(0.3)
+        assert thread.is_alive() and outcome == []
+    finally:
+        fcntl.flock(held, fcntl.LOCK_UN)
+        os.close(held)
+    thread.join(5.0)
+    assert outcome == [StateDatabase]
+
+
+def test_a_folder_lock_held_past_the_busy_timeout_is_unavailable(
+    project: Path, opened: list[StateOpening]
+) -> None:
+    _database(_open(opened, project)).close()
+    held = _folder_handle(project)
+    fcntl.flock(held, fcntl.LOCK_EX)
+    try:
+        opening = _open(opened, project)
+    finally:
+        os.close(held)
+    _refusal(opening, StateUnavailableReason.locked)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes a read-only file")
+def test_a_read_only_wal_database_with_another_version_is_kept(
+    project: Path, opened: list[StateOpening]
+) -> None:
+    """SQLite falls back to read-only and still reads WAL; the write probe stops the reset first."""
+    path = ProjectLayout(project).state_database
+    path.parent.mkdir()
+    connection = sqlite3.connect(path)
+    connection.execute("PRAGMA journal_mode=WAL")
+    connection.execute("CREATE TABLE leftover (x)")
+    connection.execute("PRAGMA user_version = 7")
+    connection.commit()
+    connection.close()
+    before = path.read_bytes()
+    path.chmod(0o400)
+    try:
+        opening = _open(opened, project)
+    finally:
+        path.chmod(0o600)
+    _refusal(opening, StateUnavailableReason.read_only)
+    assert _codes(opening) == [("state.unavailable", "info")]
+    assert path.read_bytes() == before and _user_version(path) == 7
+
+
+def test_a_read_failure_behind_a_failed_check_is_unavailable_not_reset(
+    project: Path, monkeypatch: pytest.MonkeyPatch, opened: list[StateOpening]
+) -> None:
+    """quick_check's rows alone aren't evidence: the file must also read back whole through the handle."""
+    path = ProjectLayout(project).state_database
+    path.parent.mkdir()
+    _bad_freelist(path)
+    before = path.stat().st_ino
+
+    def failing(fd: int, size: int) -> bytes:
+        raise OSError(errno.EIO, "injected read failure")
+
+    monkeypatch.setattr(state.os, "read", failing)
+    opening = _open(opened, project)
+    monkeypatch.undo()
+    _refusal(opening, StateUnavailableReason.io_error)
+    assert _codes(opening) == [("state.unavailable", "info")]
+    # The same file with its rows; only the open's switch to WAL touched its header.
+    assert path.stat().st_ino == before
+    connection = sqlite3.connect(path)
+    try:
+        assert connection.execute("SELECT count(*) FROM filler").fetchone() == (400,)
+    finally:
+        connection.close()
+
+
+def test_a_state_directory_through_a_link_then_dotdot_opens_where_it_resolves(
+    project: Path, tmp_path: Path, opened: list[StateOpening]
+) -> None:
+    """FR-042: the path that passed the containment check is the path opened, so `link/..` can't land inside."""
+    elsewhere = tmp_path / "elsewhere" / "a"
+    elsewhere.mkdir(parents=True)
+    (project / "jump").symlink_to(elsewhere)
+    database = _database(_open(opened, project, project / "jump" / ".."))
+    assert database.path.is_relative_to((tmp_path / "elsewhere").resolve())
+    assert [entry.name for entry in project.iterdir()] == ["jump"]
+
+
+def test_a_file_past_the_page_budget_skips_the_check_with_a_note(
+    project: Path, opened: list[StateOpening]
+) -> None:
+    _database(_open(opened, project)).close()
+    limits = state.StateLimits(busy_timeout_s=0.2, quick_check_max_pages=1)
+    opening = _open(opened, project, limits=limits)
+    _database(opening)
+    assert _codes(opening) == [("state.check_skipped", "info")]
+
+
+def test_a_check_that_returns_past_its_deadline_is_unavailable(
+    project: Path, monkeypatch: pytest.MonkeyPatch, opened: list[StateOpening]
+) -> None:
+    """The elapsed time is looked at again after the PRAGMA, for a scan the progress handler never stopped."""
+    _database(_open(opened, project)).close()
+    monkeypatch.setattr(state, "_PROGRESS_STEPS", 10**9)
+    opening = _open(opened, project, limits=state.StateLimits(busy_timeout_s=0.2, quick_check_s=0.0))
+    _refusal(opening, StateUnavailableReason.check_timeout)
+
+
+def test_a_database_swapped_after_the_open_and_before_the_second_check_is_refused(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, opened: list[StateOpening]
+) -> None:
+    """SQLite opened the checked file, so database_list still names its path; only the no-follow lookups
+    see that the name is now a link."""
+    path = ProjectLayout(project).state_database
+    _database(_open(opened, project)).close()
+    moved = tmp_path / "moved.sqlite"
+    real = sqlite3.connect
+
+    def swapping(database: str, *args: object, **kwargs: object) -> sqlite3.Connection:
+        connection = real(database, *args, **kwargs)  # type: ignore[arg-type]
+        path.rename(moved)
+        path.symlink_to(moved)
+        return connection
+
+    monkeypatch.setattr(state.sqlite3, "connect", swapping)
+    _refusal(_open(opened, project), StateUnavailableReason.path_refused)
