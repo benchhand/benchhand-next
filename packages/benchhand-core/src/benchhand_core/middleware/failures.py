@@ -17,7 +17,7 @@ from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 
 from benchhand_core.middleware import chain_log
 from benchhand_core.middleware import findings as codes
-from benchhand_core.middleware.step import CallState, Envelope
+from benchhand_core.middleware.step import NO_PROVIDER_RAN, CallState, Envelope
 from benchhand_core.record.finding import Finding, Severity
 
 
@@ -84,14 +84,26 @@ def tool_failed(call: CallState, error: Exception) -> Envelope:
     chain_log.write(call, codes.TOOL_FAILED, "tool.body", error)
     message = f"The tool {name} failed unexpectedly ({type(error).__name__})."
     finding = codes.chain_finding(codes.TOOL_FAILED, Severity.error, name, message)
-    return Envelope(status=EnvelopeStatus.error, findings=[finding], next_actions=[])
+    return Envelope(
+        status=EnvelopeStatus.error,
+        warm=True,
+        warm_reason=NO_PROVIDER_RAN,
+        findings=[finding],
+        next_actions=[],
+    )
 
 
 def _stopped(failure: StepFailure) -> Envelope:
     message = f"The {failure.step} step failed unexpectedly ({_type_name(failure)}); the tool did not run."
     code = _STOPPING_CODES[failure.step]
     finding = codes.chain_finding(code, Severity.error, failure.subject(), message)
-    return Envelope(status=EnvelopeStatus.error, findings=[finding], next_actions=[])
+    return Envelope(
+        status=EnvelopeStatus.error,
+        warm=True,
+        warm_reason=NO_PROVIDER_RAN,
+        findings=[finding],
+        next_actions=[],
+    )
 
 
 def _withhold_payload(call: CallState, failure: StepFailure, *, body_ran: bool) -> None:

@@ -26,7 +26,7 @@ from benchhand_contracts.models.tool.descriptor_schema import Access
 from benchhand_core.middleware import findings as codes
 from benchhand_core.middleware.descriptors import ToolDescriptor
 from benchhand_core.middleware.parse import ArgumentsRefused, parse_arguments
-from benchhand_core.middleware.step import Envelope, JsonObject, Surface
+from benchhand_core.middleware.step import NO_PROVIDER_RAN, Envelope, JsonObject, Surface
 from benchhand_core.record.finding import Finding, Severity
 
 if TYPE_CHECKING:
@@ -96,4 +96,10 @@ def _admin_refused(descriptor: ToolDescriptor, surface: Surface) -> Envelope:
 
 
 def _error(finding: Finding, *actions: EnvelopeNextAction) -> Envelope:
-    return Envelope(status=EnvelopeStatus.error, findings=[finding], next_actions=list(actions))
+    return Envelope(
+        status=EnvelopeStatus.error,
+        warm=True,
+        warm_reason=NO_PROVIDER_RAN,
+        findings=[finding],
+        next_actions=list(actions),
+    )

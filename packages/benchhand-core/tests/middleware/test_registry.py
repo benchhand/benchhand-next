@@ -20,6 +20,7 @@ from benchhand_core.middleware import (
     ToolRegistry,
 )
 from benchhand_core.middleware.registry import BODY_WITHOUT_DESCRIPTOR, REGISTRY_FOLDER
+from benchhand_core.middleware.step import NO_PROVIDER_RAN
 
 from .conftest import tool_descriptor, write_registry
 
@@ -27,7 +28,9 @@ FLAG = "example-flag"
 
 
 def body(call: CallState) -> Envelope:
-    return Envelope(status=EnvelopeStatus.ok, findings=[], next_actions=[])
+    return Envelope(
+        status=EnvelopeStatus.ok, warm=True, warm_reason=NO_PROVIDER_RAN, findings=[], next_actions=[]
+    )
 
 
 def load(folder: Path, *names: str, enabled: frozenset[str] = frozenset()) -> ToolRegistry:

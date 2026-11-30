@@ -1,6 +1,6 @@
 # Result envelope
 
-Status: provisional, version `0.1.0`. Phase 2 builds the flow engine's `next_actions`, and Phase 3 builds the MCP tools that return this envelope. Decisions: [ADR-0011](../adr/0011-guidance-from-server.md), [ADR-0017](../adr/0017-contracts.md), [ADR-0018](../adr/0018-baseline-and-no-forms.md). Source: [`contracts/envelope/envelope.tsp`](../../contracts/envelope/envelope.tsp). Reference: [the generated envelope reference](generated/envelope/envelope.md).
+Status: provisional, version `0.2.0`. Phase 2 builds the flow engine's `next_actions`, and Phase 3 builds the MCP tools that return this envelope. Decisions: [ADR-0011](../adr/0011-guidance-from-server.md), [ADR-0017](../adr/0017-contracts.md), [ADR-0018](../adr/0018-baseline-and-no-forms.md). Source: [`contracts/envelope/envelope.tsp`](../../contracts/envelope/envelope.tsp). Reference: [the generated envelope reference](generated/envelope/envelope.md).
 
 Every benchhand MCP tool returns one envelope as its `structuredContent`. Each part of the envelope has a meaning and a status that it belongs to.
 
@@ -15,7 +15,21 @@ Every benchhand MCP tool returns one envelope as its `structuredContent`. Each p
 | `pending` | The work runs as a job. | `job`, the job handle from [`jobs/job`](generated/jobs/job.md) |
 | `error` | The tool failed. | at least one entry in `findings` |
 
-`verdict` is the outcome of a check: `pass`, `fail`, or `unknown` when no provider or hook covers the check. Only a check-type tool sets it, and only on an `ok` result. A refused, pending or failed call has no verdict. This follows the prototype's `emit.py`, which takes the verdict from the producer's own result.
+`verdict` is the outcome of a check: `pass`, `fail`, `unknown` when no provider or hook covers the check, or `not_assessed` when a part of the check wasn't assessed. Only a check-type tool sets it, and only on an `ok` result. A refused, pending or failed call has no verdict. This follows the prototype's `emit.py`, which takes the verdict from the producer's own result.
+
+The verdict is never stronger than the check's weakest assessed part, in the order `fail`, `unknown`, `not_assessed`, `pass`. A check whose parts pass or weren't assessed gives `not_assessed`, never `pass`. A warning or information finding doesn't lower the verdict (spec 008, FR-004).
+
+## Warm
+
+Every result carries `warm`: whether its work ran on a warm path (spec 008, FR-002 and FR-003).
+
+| Case | `warm` | `warm_reason` |
+|---|---|---|
+| No provider ran | `true` | `no provider ran` |
+| Every provider the call used was already running | `true` | optional |
+| Any provider the call used started cold | `false` | required: names the first cold provider and counts the others |
+
+`warm_reason` has at most 200 characters, so a cut result has a fixed maximum for it. Phase 4's resident kernel providers fill the real values.
 
 ## The other parts
 

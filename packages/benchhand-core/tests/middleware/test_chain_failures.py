@@ -39,6 +39,7 @@ from benchhand_core.middleware import (
 from benchhand_core.middleware import findings as codes
 from benchhand_core.middleware.chain import ChainSteps
 from benchhand_core.middleware.chain_log import CHAIN_LOG
+from benchhand_core.middleware.step import NO_PROVIDER_RAN
 from benchhand_core.record.finding import Finding, Severity
 
 from .conftest import assert_findings_match_contract, encoded
@@ -80,13 +81,27 @@ def context(project_root: Path | None) -> CallContext:
 
 REFUSAL = Envelope(
     status=EnvelopeStatus.refused,
+    warm=True,
+    warm_reason=NO_PROVIDER_RAN,
     reason="Out of stage.",
     findings=[Finding(code="example.refused", severity=Severity.error, path="benchhand.toml", message="m")],
     next_actions=[],
 )
-CACHE_ANSWER = Envelope(status=EnvelopeStatus.ok, payload={"value": "cached"}, findings=[], next_actions=[])
+CACHE_ANSWER = Envelope(
+    status=EnvelopeStatus.ok,
+    warm=True,
+    warm_reason=NO_PROVIDER_RAN,
+    payload={"value": "cached"},
+    findings=[],
+    next_actions=[],
+)
 BODY_RESULT = Envelope(
-    status=EnvelopeStatus.ok, payload={"value": "from the body"}, findings=[], next_actions=[]
+    status=EnvelopeStatus.ok,
+    warm=True,
+    warm_reason=NO_PROVIDER_RAN,
+    payload={"value": "from the body"},
+    findings=[],
+    next_actions=[],
 )
 
 
@@ -230,7 +245,12 @@ def mutate_then_raise(mutate: Callable[[CallState], None]) -> Callable[[CallStat
 
 def fresh_body_result(*found: Finding) -> Envelope:
     return Envelope(
-        status=EnvelopeStatus.ok, payload={"value": "from the body"}, findings=list(found), next_actions=[]
+        status=EnvelopeStatus.ok,
+        warm=True,
+        warm_reason=NO_PROVIDER_RAN,
+        payload={"value": "from the body"},
+        findings=list(found),
+        next_actions=[],
     )
 
 

@@ -27,6 +27,9 @@ from benchhand_core.record.finding import Finding
 
 Envelope = BenchhandMcpToolResultEnvelopeProvisional
 
+NO_PROVIDER_RAN = "no provider ran"
+"""The ``warm_reason`` of a result whose work ran in no provider, which carries ``warm`` true (spec 008, FR-003)."""
+
 JsonObject = dict[str, Any]
 """A JSON object as the strict parser builds it: plain ``dict`` and ``list`` values (research R4)."""
 

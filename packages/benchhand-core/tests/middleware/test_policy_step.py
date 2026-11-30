@@ -36,6 +36,7 @@ from benchhand_core.middleware import (
     Surface,
     findings,
 )
+from benchhand_core.middleware.step import NO_PROVIDER_RAN
 from pydantic import ValidationError
 
 from .conftest import assert_findings_match_contract, encoded
@@ -71,7 +72,9 @@ def context(surface: Surface = Surface.mcp, session_id: str = "session") -> Call
 
 
 def ok() -> Envelope:
-    return Envelope(status=EnvelopeStatus.ok, findings=[], next_actions=[])
+    return Envelope(
+        status=EnvelopeStatus.ok, warm=True, warm_reason=NO_PROVIDER_RAN, findings=[], next_actions=[]
+    )
 
 
 def allowed_by_shipped_flow(
@@ -191,6 +194,15 @@ def test_a_release_at_release_without_the_gate_approval_is_refused_with_the_user
     assert result.next_actions[0].needs_user is True
     assert_findings_match_contract(result.findings)
     assert tool.runs == []
+
+
+def test_a_stage_refusal_ran_no_provider_so_it_is_warm_with_that_reason() -> None:
+    tool = Tool(descriptor(StageGateClass.release))
+
+    result = tool.call(ChainSlots(stage_check=ShippedFlowStandIn(Stage.release, release_approved=False)))
+
+    assert result.status is EnvelopeStatus.refused
+    assert (result.warm, result.warm_reason) == (True, "no provider ran")
 
 
 @pytest.mark.parametrize("stage", [stage for stage in STAGES if stage is not Stage.release])

@@ -34,6 +34,7 @@ from benchhand_core.middleware import (
 from benchhand_core.middleware.chain import ChainSteps, _steps_for
 from benchhand_core.middleware.dispatch import admin_command
 from benchhand_core.middleware.parse import MAX_ARGUMENTS_BYTES, MAX_ARGUMENTS_DEPTH
+from benchhand_core.middleware.step import NO_PROVIDER_RAN
 
 from .conftest import assert_findings_match_contract, encoded, tool_descriptor, write_registry
 
@@ -127,7 +128,9 @@ def steps(recorder: Recorder) -> ChainSteps:
 
 
 def ok(call: CallState) -> Envelope:
-    return Envelope(status=EnvelopeStatus.ok, findings=[], next_actions=[])
+    return Envelope(
+        status=EnvelopeStatus.ok, warm=True, warm_reason=NO_PROVIDER_RAN, findings=[], next_actions=[]
+    )
 
 
 @pytest.fixture
