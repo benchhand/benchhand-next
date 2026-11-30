@@ -1,0 +1,97 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/provider/settings.schema.json",
+  "title": "benchhand provider settings, provisional",
+  "description": "Provisional: the providers table of the user's and the project's benchhand.toml, which spec 009 composes into its settings contract. It lists the providers a file adds by manifest, the deadline overrides by hook method, and the two class defaults of a hook's deadline. Each deadline is in seconds, at least 1, and at most the ceiling of the limit registry's entry for its class, providers.hook_timeout_s or providers.long_hook_timeout_s. A project's benchhand.toml may lower a deadline and may raise none",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "manifests": {
+      "description": "The providers this file adds, each by its manifest file: a path relative to the file that holds it, or a PinnedManifest that also holds the sha256 of the reviewed manifest bytes. An entry authorizes its provider to run only in the user's benchhand.toml, never in a project's",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ProviderManifestEntry"
+      }
+    },
+    "timeouts": {
+      "description": "Deadline overrides in seconds, by hook method (solver/solve) or by provider and hook method (solver-casadi:solver/solve)",
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^([a-z][a-z0-9-]{1,63}:)?[a-z][a-z0-9-]*/[a-z][a-z0-9-]{0,63}$"
+      },
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 1
+      }
+    },
+    "hook_timeout_s": {
+      "description": "The deadline of a hook without an override or a manifest timeout, in seconds, except the long hooks",
+      "type": "integer",
+      "minimum": 1,
+      "default": 300
+    },
+    "long_hook_timeout_s": {
+      "description": "The deadline of solver/solve, collision/sweep and every cad-app hook without an override or a manifest timeout, in seconds",
+      "type": "integer",
+      "minimum": 1,
+      "default": 3600
+    }
+  },
+  "examples": [
+    {},
+    {
+      "manifests": [
+        "providers/kernel-local/benchhand-provider.toml",
+        {
+          "path": "/home/dev/providers/solver-casadi/benchhand-provider.toml",
+          "sha256": "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a"
+        }
+      ]
+    },
+    {
+      "timeouts": {
+        "solver/solve": 7200,
+        "solver-casadi:solver/solve": 1800
+      },
+      "hook_timeout_s": 600,
+      "long_hook_timeout_s": 7200
+    }
+  ],
+  "$defs": {
+    "ProviderManifestEntry": {
+      "description": "A manifest file a settings file lists: its relative path alone, or pinned to the bytes the user reviewed",
+      "anyOf": [
+        {
+          "description": "A non-empty manifest path relative to the file that holds it: it doesn't start with /",
+          "type": "string",
+          "pattern": "^[^/]"
+        },
+        {
+          "$ref": "#/$defs/PinnedManifest"
+        }
+      ]
+    },
+    "PinnedManifest": {
+      "description": "A manifest the user reviewed, with the sha256 of its bytes. spec 009's provider trust writes it into the user's benchhand.toml. A pin grants authority only in the user's own file, as a plain path there does. A manifest whose bytes differ from its pin is refused",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "sha256"
+      ],
+      "properties": {
+        "path": {
+          "description": "The manifest file, an absolute path or one relative to the file that holds it",
+          "type": "string",
+          "minLength": 1
+        },
+        "sha256": {
+          "description": "The SHA-256 of the manifest bytes the user reviewed",
+          "$ref": "protocol.schema.json#/$defs/Sha256"
+        }
+      }
+    }
+  }
+}
