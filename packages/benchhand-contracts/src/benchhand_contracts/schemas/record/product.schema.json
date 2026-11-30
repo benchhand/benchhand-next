@@ -3,7 +3,7 @@
   "$id": "https://benchhand.github.io/benchhand/contracts/record/product.schema.json",
   "title": "benchhand product record (hw/product.yaml)",
   "description": "The product record, hw/product.yaml: the product's identity, units, regime and general tolerance, its use case, the flow settings, and its design, manufacturing, storage and drawing defaults.",
-  "x-version": "1.0.0",
+  "x-version": "1.1.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -237,6 +237,23 @@
         "results_in_git": {
           "description": "Whether generated results (STEP, GLB, renders, check bundles) are tracked in git; absent means the user has not been asked",
           "type": "boolean"
+        },
+        "sealed_binaries": {
+          "description": "Where the sealed generated binaries are kept; absent means ignored. ignored leaves them out of git, so a clone expects them absent; lfs tracks them in git LFS; git tracks them in plain git. The sealed text and each version's record snapshot are tracked whatever the choice",
+          "type": "string",
+          "enum": [
+            "ignored",
+            "lfs",
+            "git"
+          ]
+        },
+        "main_line": {
+          "description": "The git branch that versions are sealed on, written by the storage setup; a seal elsewhere, on a detached HEAD, or in git with no recorded branch is refused. The pattern follows `git check-ref-format --branch`: slash-separated parts, none empty or starting with a dot; no space, control character, `..`, `@{`, backslash or any of `~^:?*[`; no part ending in `.lock`; not starting with `-`, not ending with a dot and not exactly `HEAD`. The generated models need a pattern without look-ahead, so it branches on the first character that differs from `lock` or `HEAD`. A separate `not` refuses any control character, because Python's `re.search` lets `$` match before a final newline",
+          "type": "string",
+          "pattern": "^(?:(?:(?:(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@H-]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])*@*|@+)|H(?:(?:(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@E]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])*@*|@+)|E(?:(?:(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@A]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])*@*|@+)|A(?:(?:(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@D]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])*@*|@+)|D(?:(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])*@*|@+))?)?)?)|(?:(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@-]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])*@*|@+)(?:(?:\\.lock)*\\.(?:(?:(?:(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@l]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])*@*|@+)|l(?:(?:(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@o]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])*@*|@+)|o(?:(?:(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@c]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])*@*|@+)|c(?:(?:(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@k]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])*@*|@+)|k(?:(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])*@*|@+))?)?)?)|/(?:(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])*@*|@+))|/(?:(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])*@*|@+))+)$",
+          "not": {
+            "pattern": "[\\u0000-\\u001f\\u007f]"
+          }
         }
       }
     },
@@ -536,6 +553,11 @@
             "processes/fdm/pip_clearance_mm/z": "asked-accepted-default"
           }
         }
+      },
+      "storage": {
+        "results_in_git": false,
+        "sealed_binaries": "ignored",
+        "main_line": "main"
       },
       "drawing": {
         "definition": "model_and_drawing",

@@ -114,6 +114,16 @@ class Manufacturing(ContractModel):
     """
 
 
+class SealedBinaries(StrEnum):
+    """
+    Where the sealed generated binaries are kept; absent means ignored. ignored leaves them out of git, so a clone expects them absent; lfs tracks them in git LFS; git tracks them in plain git. The sealed text and each version's record snapshot are tracked whatever the choice
+    """
+
+    ignored = "ignored"
+    lfs = "lfs"
+    git = "git"
+
+
 class Storage(ContractModel):
     """
     Repository storage choices the user made
@@ -126,6 +136,19 @@ class Storage(ContractModel):
     results_in_git: bool | None = None
     """
     Whether generated results (STEP, GLB, renders, check bundles) are tracked in git; absent means the user has not been asked
+    """
+    sealed_binaries: SealedBinaries | None = None
+    """
+    Where the sealed generated binaries are kept; absent means ignored. ignored leaves them out of git, so a clone expects them absent; lfs tracks them in git LFS; git tracks them in plain git. The sealed text and each version's record snapshot are tracked whatever the choice
+    """
+    main_line: Annotated[
+        str | None,
+        Field(
+            pattern="^(?:(?:(?:(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@H-]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])*@*|@+)|H(?:(?:(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@E]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])*@*|@+)|E(?:(?:(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@A]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])*@*|@+)|A(?:(?:(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@D]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])*@*|@+)|D(?:(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])*@*|@+))?)?)?)|(?:(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@-]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])*@*|@+)(?:(?:\\.lock)*\\.(?:(?:(?:(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@l]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])*@*|@+)|l(?:(?:(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@o]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])*@*|@+)|o(?:(?:(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@c]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])*@*|@+)|c(?:(?:(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@k]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])*@*|@+)|k(?:(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])*@*|@+))?)?)?)|/(?:(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])*@*|@+))|/(?:(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])*@*|@+))+)$"
+        ),
+    ] = None
+    """
+    The git branch that versions are sealed on, written by the storage setup; a seal elsewhere, on a detached HEAD, or in git with no recorded branch is refused. The pattern follows `git check-ref-format --branch`: slash-separated parts, none empty or starting with a dot; no space, control character, `..`, `@{`, backslash or any of `~^:?*[`; no part ending in `.lock`; not starting with `-`, not ending with a dot and not exactly `HEAD`. The generated models need a pattern without look-ahead, so it branches on the first character that differs from `lock` or `HEAD`. A separate `not` refuses any control character, because Python's `re.search` lets `$` match before a final newline
     """
 
 

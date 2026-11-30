@@ -293,6 +293,11 @@
               }
             }
           },
+          "storage": {
+            "results_in_git": false,
+            "sealed_binaries": "ignored",
+            "main_line": "main"
+          },
           "drawing": {
             "definition": "model_and_drawing",
             "projection": "first_angle",
@@ -1300,6 +1305,11 @@
                 }
               }
             },
+            "storage": {
+              "results_in_git": false,
+              "sealed_binaries": "ignored",
+              "main_line": "main"
+            },
             "drawing": {
               "definition": "model_and_drawing",
               "projection": "first_angle",
@@ -1625,6 +1635,11 @@
                   "processes/fdm/pip_clearance_mm/z": "asked-accepted-default"
                 }
               }
+            },
+            "storage": {
+              "results_in_git": false,
+              "sealed_binaries": "ignored",
+              "main_line": "main"
             },
             "drawing": {
               "definition": "model_and_drawing",
@@ -1952,6 +1967,11 @@
                   "processes/fdm/pip_clearance_mm/z": "asked-accepted-default"
                 }
               }
+            },
+            "storage": {
+              "results_in_git": false,
+              "sealed_binaries": "ignored",
+              "main_line": "main"
             },
             "drawing": {
               "definition": "model_and_drawing",

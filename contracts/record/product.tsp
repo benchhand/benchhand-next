@@ -13,7 +13,7 @@ namespace Records.Product;
 /** The product record, hw/product.yaml: the product's identity, units, regime and general tolerance, its use case, the flow settings, and its design, manufacturing, storage and drawing defaults. */
 @summary("benchhand product record (hw/product.yaml)")
 @id("https://benchhand.github.io/benchhand/contracts/record/product.schema.json")
-@extension("x-version", "1.0.0")
+@extension("x-version", "1.1.0")
 model Product {
   record_version: Common.record_version;
 
@@ -119,6 +119,13 @@ model Product {
   storage?: {
     /** Whether generated results (STEP, GLB, renders, check bundles) are tracked in git; absent means the user has not been asked */
     results_in_git?: boolean;
+
+    sealed_binaries?: ProductSealedBinaries;
+
+    /** The git branch that versions are sealed on, written by the storage setup; a seal elsewhere, on a detached HEAD, or in git with no recorded branch is refused. The pattern follows `git check-ref-format --branch`: slash-separated parts, none empty or starting with a dot; no space, control character, `..`, `@{`, backslash or any of `~^:?*[`; no part ending in `.lock`; not starting with `-`, not ending with a dot and not exactly `HEAD`. The generated models need a pattern without look-ahead, so it branches on the first character that differs from `lock` or `HEAD`. A separate `not` refuses any control character, because Python's `re.search` lets `$` match before a final newline */
+    @pattern("^(?:(?:(?:(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@H-]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])*@*|@+)|H(?:(?:(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@E]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])*@*|@+)|E(?:(?:(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@A]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])*@*|@+)|A(?:(?:(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@D]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])*@*|@+)|D(?:(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])*@*|@+))?)?)?)|(?:(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@-]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])*@*|@+)(?:(?:\\.lock)*\\.(?:(?:(?:(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@l]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])*@*|@+)|l(?:(?:(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@o]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])*@*|@+)|o(?:(?:(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@c]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])*@*|@+)|c(?:(?:(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@k]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])*@*|@+)|k(?:(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])*@*|@+))?)?)?)|/(?:(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])*@*|@+))|/(?:(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])*@*|@+))+)$")
+    @extension("not", #{ pattern: "[\\u0000-\\u001f\\u007f]" })
+    main_line?: string;
   };
 
   drawing?: Drawing.product_drawing;
@@ -129,6 +136,14 @@ model Product {
 enum ProductRegime {
   iso,
   asme,
+}
+
+/** Where the sealed generated binaries are kept; absent means ignored. ignored leaves them out of git, so a clone expects them absent; lfs tracks them in git LFS; git tracks them in plain git. The sealed text and each version's record snapshot are tracked whatever the choice */
+@extension("x-inline", true)
+enum ProductSealedBinaries {
+  ignored,
+  lfs,
+  git,
 }
 
 @extension("x-inline", true)
@@ -772,6 +787,11 @@ model ProductUseCaseEvidencePolicy1ObligationsItem {
           `processes/fdm/pip_clearance_mm/z`: "asked-accepted-default",
         },
       },
+    },
+    storage: #{
+      results_in_git: false,
+      sealed_binaries: ProductSealedBinaries.ignored,
+      main_line: "main",
     },
     drawing: #{
       definition: "model_and_drawing",
