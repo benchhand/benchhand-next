@@ -36,6 +36,59 @@
           }
         },
         {
+          "id": "DR-014",
+          "kind": "gate",
+          "title": "The approach of v3 agreed",
+          "date": "2026-11-24",
+          "status": "approved",
+          "gate": "layout_freeze",
+          "stage": "layout",
+          "version": "v3",
+          "supersedes": [
+            "DR-012"
+          ],
+          "approval": {
+            "channel": "chat",
+            "by": "A. Owner",
+            "quote": "Yes, that's the approach."
+          },
+          "commits": {
+            "kind": "approach",
+            "version": "v3",
+            "basis": "5d41402abc4b2a76b9719d911017c592ae0f1e3b5c7f1fc2b2f9a6c1d3e4f5a6"
+          }
+        },
+        {
+          "id": "DR-020",
+          "kind": "design",
+          "title": "Access of op-1 accepted, not verified",
+          "date": "2026-11-25",
+          "status": "accepted",
+          "decision_makers": [
+            "A. Owner"
+          ],
+          "accepts": {
+            "requirement": "REQ-001",
+            "obligation": "assembly.access@op:op-1",
+            "version": "v3",
+            "bundle": "hw/checks/v3/assembly-access",
+            "result": "9b74c9897bac770ffc029102a200c5de4c5e7d1f3a2b6c8d9e0f1a2b3c4d5e6f"
+          }
+        },
+        {
+          "id": "DR-021",
+          "kind": "design",
+          "title": "The migrated layout freeze confirmed",
+          "date": "2026-11-26",
+          "status": "accepted",
+          "decision_makers": [
+            "A. Owner"
+          ],
+          "confirms": [
+            "DR-002"
+          ]
+        },
+        {
           "id": "DR-003",
           "kind": "design",
           "title": "Press-fit pivot pins",
@@ -185,6 +238,210 @@
           "mutation": "remove-property",
           "pointer": "/id",
           "instance": {
+            "kind": "gate",
+            "title": "The approach of v3 agreed",
+            "date": "2026-11-24",
+            "status": "approved",
+            "gate": "layout_freeze",
+            "stage": "layout",
+            "version": "v3",
+            "supersedes": [
+              "DR-012"
+            ],
+            "approval": {
+              "channel": "chat",
+              "by": "A. Owner",
+              "quote": "Yes, that's the approach."
+            },
+            "commits": {
+              "kind": "approach",
+              "version": "v3",
+              "basis": "5d41402abc4b2a76b9719d911017c592ae0f1e3b5c7f1fc2b2f9a6c1d3e4f5a6"
+            }
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "id": "DR-014",
+            "kind": "gate",
+            "title": "The approach of v3 agreed",
+            "date": "2026-11-24",
+            "status": "approved",
+            "gate": "layout_freeze",
+            "stage": "layout",
+            "version": "v3",
+            "supersedes": [
+              "DR-012"
+            ],
+            "approval": {
+              "channel": "chat",
+              "by": "A. Owner",
+              "quote": "Yes, that's the approach."
+            },
+            "commits": {
+              "kind": "approach",
+              "version": "v3",
+              "basis": "5d41402abc4b2a76b9719d911017c592ae0f1e3b5c7f1fc2b2f9a6c1d3e4f5a6"
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "wrong-type",
+          "pointer": "/id",
+          "instance": {
+            "id": 12345,
+            "kind": "gate",
+            "title": "The approach of v3 agreed",
+            "date": "2026-11-24",
+            "status": "approved",
+            "gate": "layout_freeze",
+            "stage": "layout",
+            "version": "v3",
+            "supersedes": [
+              "DR-012"
+            ],
+            "approval": {
+              "channel": "chat",
+              "by": "A. Owner",
+              "quote": "Yes, that's the approach."
+            },
+            "commits": {
+              "kind": "approach",
+              "version": "v3",
+              "basis": "5d41402abc4b2a76b9719d911017c592ae0f1e3b5c7f1fc2b2f9a6c1d3e4f5a6"
+            }
+          }
+        },
+        {
+          "example": 3,
+          "mutation": "remove-property",
+          "pointer": "/id",
+          "instance": {
+            "kind": "design",
+            "title": "Access of op-1 accepted, not verified",
+            "date": "2026-11-25",
+            "status": "accepted",
+            "decision_makers": [
+              "A. Owner"
+            ],
+            "accepts": {
+              "requirement": "REQ-001",
+              "obligation": "assembly.access@op:op-1",
+              "version": "v3",
+              "bundle": "hw/checks/v3/assembly-access",
+              "result": "9b74c9897bac770ffc029102a200c5de4c5e7d1f3a2b6c8d9e0f1a2b3c4d5e6f"
+            }
+          }
+        },
+        {
+          "example": 3,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "id": "DR-020",
+            "kind": "design",
+            "title": "Access of op-1 accepted, not verified",
+            "date": "2026-11-25",
+            "status": "accepted",
+            "decision_makers": [
+              "A. Owner"
+            ],
+            "accepts": {
+              "requirement": "REQ-001",
+              "obligation": "assembly.access@op:op-1",
+              "version": "v3",
+              "bundle": "hw/checks/v3/assembly-access",
+              "result": "9b74c9897bac770ffc029102a200c5de4c5e7d1f3a2b6c8d9e0f1a2b3c4d5e6f"
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 3,
+          "mutation": "wrong-type",
+          "pointer": "/id",
+          "instance": {
+            "id": 12345,
+            "kind": "design",
+            "title": "Access of op-1 accepted, not verified",
+            "date": "2026-11-25",
+            "status": "accepted",
+            "decision_makers": [
+              "A. Owner"
+            ],
+            "accepts": {
+              "requirement": "REQ-001",
+              "obligation": "assembly.access@op:op-1",
+              "version": "v3",
+              "bundle": "hw/checks/v3/assembly-access",
+              "result": "9b74c9897bac770ffc029102a200c5de4c5e7d1f3a2b6c8d9e0f1a2b3c4d5e6f"
+            }
+          }
+        },
+        {
+          "example": 4,
+          "mutation": "remove-property",
+          "pointer": "/id",
+          "instance": {
+            "kind": "design",
+            "title": "The migrated layout freeze confirmed",
+            "date": "2026-11-26",
+            "status": "accepted",
+            "decision_makers": [
+              "A. Owner"
+            ],
+            "confirms": [
+              "DR-002"
+            ]
+          }
+        },
+        {
+          "example": 4,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "id": "DR-021",
+            "kind": "design",
+            "title": "The migrated layout freeze confirmed",
+            "date": "2026-11-26",
+            "status": "accepted",
+            "decision_makers": [
+              "A. Owner"
+            ],
+            "confirms": [
+              "DR-002"
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 4,
+          "mutation": "wrong-type",
+          "pointer": "/id",
+          "instance": {
+            "id": 12345,
+            "kind": "design",
+            "title": "The migrated layout freeze confirmed",
+            "date": "2026-11-26",
+            "status": "accepted",
+            "decision_makers": [
+              "A. Owner"
+            ],
+            "confirms": [
+              "DR-002"
+            ]
+          }
+        },
+        {
+          "example": 5,
+          "mutation": "remove-property",
+          "pointer": "/id",
+          "instance": {
             "kind": "design",
             "title": "Press-fit pivot pins",
             "date": "2026-10-26",
@@ -195,7 +452,7 @@
           }
         },
         {
-          "example": 2,
+          "example": 5,
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
@@ -211,7 +468,7 @@
           }
         },
         {
-          "example": 2,
+          "example": 5,
           "mutation": "wrong-type",
           "pointer": "/id",
           "instance": {
@@ -226,7 +483,7 @@
           }
         },
         {
-          "example": 3,
+          "example": 6,
           "mutation": "remove-property",
           "pointer": "/id",
           "instance": {
@@ -240,7 +497,7 @@
           }
         },
         {
-          "example": 3,
+          "example": 6,
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
@@ -256,7 +513,7 @@
           }
         },
         {
-          "example": 3,
+          "example": 6,
           "mutation": "wrong-type",
           "pointer": "/id",
           "instance": {

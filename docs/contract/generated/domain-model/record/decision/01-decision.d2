@@ -26,6 +26,7 @@ direction: right
     "evidence": "project_path[1..*]"
     "supersedes": "decisions"
     "approval": "approval"
+    "commits": "commitment_scope"
   }
   "record_decision__approval": {
     class: owned
@@ -34,6 +35,14 @@ direction: right
     "channel": "enum app|form|chat|auto" { constraint: "req" }
     "by": "text"
     "quote": "text"
+  }
+  "record_decision__commitment_scope": {
+    class: owned
+    label: "commitment_scope  «type»"
+    shape: sql_table
+    "kind": "commitment_kind = brief|approach|freeze|issue" { constraint: "req" }
+    "version": "version" { constraint: "req" }
+    "basis": "sha256" { constraint: "req" }
   }
   "record_decision__design_decision": {
     class: owned
@@ -48,9 +57,23 @@ direction: right
     "decision_makers": "people"
     "consulted": "people"
     "informed": "people"
+    "accepts": "acceptance_scope"
+    "confirms": "decisions"
+  }
+  "record_decision__acceptance_scope": {
+    class: owned
+    label: "acceptance_scope  «type»"
+    shape: sql_table
+    "requirement": "requirement_id" { constraint: "req" }
+    "obligation": "obligation_id" { constraint: "req" }
+    "version": "version" { constraint: "req" }
+    "bundle": "project_path" { constraint: "req" }
+    "result": "sha256" { constraint: "req" }
   }
 }
 
 "aggregate__record_decision"."record_decision__gate_decision" -> "aggregate__record_decision"."record_decision": { class: inheritance }
 "aggregate__record_decision"."record_decision__design_decision" -> "aggregate__record_decision"."record_decision": { class: inheritance }
 "aggregate__record_decision"."record_decision__gate_decision"."approval" -> "aggregate__record_decision"."record_decision__approval": "approval [0..1]" { class: composition }
+"aggregate__record_decision"."record_decision__gate_decision"."commits" -> "aggregate__record_decision"."record_decision__commitment_scope": "commits [0..1]" { class: composition }
+"aggregate__record_decision"."record_decision__design_decision"."accepts" -> "aggregate__record_decision"."record_decision__acceptance_scope": "accepts [0..1]" { class: composition }

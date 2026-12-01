@@ -11,6 +11,13 @@ message Approval {
   optional string quote = 3;
 }
 
+// record/decision.schema.json#/$defs/commitment_scope
+message CommitmentScope {
+  string kind = 1;
+  string version = 2;
+  string basis = 3;
+}
+
 // record/decision.schema.json#/$defs/gate_decision
 message GateDecision {
   string id = 1;
@@ -24,4 +31,5 @@ message GateDecision {
   repeated string evidence = 9;
   repeated string supersedes = 10;
   .benchhand.contracts.record.decision.Approval approval = 11;
+  .benchhand.contracts.record.decision.CommitmentScope commits = 12;
 }

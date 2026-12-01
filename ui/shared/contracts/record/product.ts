@@ -9,6 +9,15 @@ export type Fea = {
   mode?: "fast" | "accurate";
   fast_band_pct?: number;
 };
+export type FlowProfileId = string;
+/**
+ * A basis item's name: a named item of a brief or approach, or a sealed file of a freeze or issue, by its project-relative path
+ */
+export type BasisItemName = NamedBasisItem;
+/**
+ * A named item of a brief or approach, as ADR-0019 binds approved items: requirement:<REQ id> and verification:<REQ id>, a requirement and its verification plan; variant:chosen, the chosen candidate and its decision, read from the version's concept selection; scores:<candidate id>, a candidate's preference scores there; interface:<IF id>, an interface
+ */
+export type NamedBasisItem = string;
 export type FactKnown = {
   status: "known";
   value: unknown;
@@ -351,6 +360,18 @@ export interface BenchhandProductRecordHwProductYaml {
     frozen?: Frozen;
     change?: Change;
     profile?: Profile;
+    definition?: FlowDefinition;
+    /**
+     * The owner's commitments, in the order they were made; a later one of a kind supersedes an earlier one. Validation checks that the latest freeze commitment and frozen name the same version and decision, which the schema can't
+     *
+     * @minItems 1
+     */
+    commitments?: [Commitment, ...Commitment[]];
+    /**
+     * The project's opt-in for the fifth phase, Make and test; absent means off (spec 001, FR-066)
+     */
+    make_and_test?: boolean;
+    release_purpose?: ReleasePurpose;
   };
   /**
    * A printer envelope for the legacy build-volume diagnostic. The sizes are facts about the machine, not tunables, so they have no default: they come from the active capability profile's envelope. Margin is a tunable. Fitting it is not printability; a capability profile's envelope and an approved orientation govern manufacturability
@@ -451,6 +472,10 @@ export interface BenchhandProductRecordHwProductYaml {
   };
   drawing?: ProductDrawing;
   use_case: UseCase;
+  /**
+   * The project owner, the one person whose approval in chat a commitment decision needs: its approval's by must name them (spec 001, FR-069)
+   */
+  owner?: string;
 }
 export interface FactUnknown {
   status: "unknown";
@@ -549,6 +574,74 @@ export interface FdmProfile {
     xy: number | "calibrated";
     z: number | "calibrated";
   };
+}
+/**
+ * The flow profile the record runs under. Absent means the pinned legacy profile (spec 001, FR-075)
+ */
+export interface FlowDefinition {
+  id: FlowProfileId;
+  revision: number;
+}
+/**
+ * One owner commitment (spec 001, FR-068 and FR-069): its kind, the version it was made on, the decision that records it, and the sha256 of each named item of its basis, each item once. A brief or approach binds named items and is judged on every version since it was made, so a change on any of its items makes it stale; a new item is no change. A freeze or issue binds the sealed files of its version and of the evidence it judged, and the engine appends an invalidation when it sees one change. The record holds no stale flag: the engine derives the state on every read. Once stale, a commitment stays stale until the owner re-confirms it in chat, which records a new commitment, also when the bytes are restored. A commitment counts only under its decision's commits scope, which names the same kind, version and the sha256 of this basis
+ */
+export interface Commitment {
+  /**
+   * The four commitments of the hybrid flow profile, each an owner act on its gate (spec 001, FR-068): brief, the human step on the edge out of specify; approach, the layout_freeze human step; freeze, the design_freeze human step; issue, the release step
+   */
+  kind: "brief" | "approach" | "freeze" | "issue";
+  /**
+   * A built version label
+   */
+  version: string;
+  /**
+   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   */
+  decision: string;
+  /**
+   * @minItems 1
+   */
+  basis: [BasisItem, ...BasisItem[]];
+  /**
+   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   */
+  migrated_from?: string;
+  /**
+   * Append-only. A later restore of the bytes adds nothing and removes nothing
+   *
+   * @minItems 1
+   */
+  invalidations?: [Invalidation, ...Invalidation[]];
+}
+/**
+ * One named item of a commitment's basis, with its sha256 when the commitment was made
+ */
+export interface BasisItem {
+  item: BasisItemName;
+  sha256: string;
+}
+/**
+ * The items of a freeze or issue the engine saw change, and the version it observed the change on
+ */
+export interface Invalidation {
+  /**
+   * A built version label
+   */
+  observed_on: string;
+  /**
+   * @minItems 1
+   */
+  changed: [BasisItemName, ...BasisItemName[]];
+}
+/**
+ * What the release claims (spec 001, FR-073): the revision it issues, which every trial due before issue must name, and whether it claims trial evidence, which then needs a passing trial of that revision on the version
+ */
+export interface ReleasePurpose {
+  /**
+   * A part revision: X1, X2… while prototype, then a release letter (no I, O, Q, S, X, Z)
+   */
+  revision: string;
+  claims_trial_evidence: boolean;
 }
 export interface ProductDrawing {
   definition: "model_and_drawing";
@@ -1102,4 +1195,11 @@ export interface Load {
 export interface Money {
   amount: number;
   currency: string;
+}
+/**
+ * A flow profile: its id, such as hybrid, and its revision
+ */
+export interface FlowDefinition1 {
+  id: FlowProfileId;
+  revision: number;
 }

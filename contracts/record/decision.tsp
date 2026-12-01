@@ -13,7 +13,7 @@ namespace Records.Decision;
 /** The YAML front matter between the two --- lines at the top of a decision record; the Markdown body after it is kept verbatim and has no required sections. kind gate records a flow gate state (approved, provisional or void); kind design records a design decision (proposed, accepted, rejected or superseded). A decision cited as the approval of a freeze, an engineering change or the flow profile must be a gate decision with status approved or a design decision with status accepted */
 @summary("benchhand decision record front matter (hw/decisions/DR-###-<slug>.md)")
 @id("https://benchhand.github.io/benchhand/contracts/record/decision.schema.json")
-@extension("x-version", "1.0.0")
+@extension("x-version", "1.1.0")
 @extension(
   "oneOf",
   #[#{ $ref: "#/$defs/gate_decision" }, #{ $ref: "#/$defs/design_decision" }]
@@ -53,9 +53,30 @@ union approval_channel {
   "auto",
 }
 
-/** A flow gate state. provisional: the fast checks passed and the flow may build on it until the full check and the human gate; approved: the gate is passed; void: a provisional or approved gate is withdrawn. An approved gate supersedes its provisional one, and a void supersedes what it withdraws. An approved gate carries its approval unless the policy mode of its gate is auto, which validation checks against hw/policy.yaml */
+/** A flow gate state. provisional: the fast checks passed and the flow may build on it until the full check and the human gate; approved: the gate is passed; void: a provisional or approved gate is withdrawn. An approved gate supersedes its provisional one, and a void supersedes what it withdraws. An approved gate carries its approval unless the policy mode of its gate is auto, which validation checks against hw/policy.yaml. A decision that commits records the owner's commitment (spec 001, FR-069), so it is approved, in chat, and names who approved and quotes their words, each with at least one character that isn't whitespace (Common.nonblank_text), as the transition request's approval does; channel auto never commits. That by names the project owner (record/product's owner) is a validation rule, not a schema rule */
 @extension("if", #{ properties: #{ status: #{ `const`: "approved" } } })
 @extension("else", #{ not: #{ required: #["approval"] } })
+@extension(
+  "allOf",
+  #[
+    #{
+      `if`: #{ required: #["commits"] },
+      then: #{
+        required: #["approval"],
+        properties: #{
+          approval: #{
+            required: #["by", "quote"],
+            properties: #{
+              channel: #{ `const`: "chat" },
+              by: #{ $ref: "common.schema.json#/$defs/nonblank_text" },
+              quote: #{ $ref: "common.schema.json#/$defs/nonblank_text" },
+            },
+          },
+        },
+      },
+    }
+  ]
+)
 model gate_decision {
   id: Common.decision;
   kind: "gate";
@@ -77,6 +98,33 @@ model gate_decision {
 
   supersedes?: decisions;
   approval?: approval;
+
+  /** The owner's commitment this decision records. Only a decision with this scope satisfies a commitment, and only for the kind, the version and the basis it names; an accepted decision with another scope, or none, authorizes no commitment */
+  commits?: commitment_scope;
+}
+
+/** The four commitments of the hybrid flow profile, each an owner act on its gate (spec 001, FR-068): brief, the human step on the edge out of specify; approach, the layout_freeze human step; freeze, the design_freeze human step; issue, the release step */
+union commitment_kind {
+  "brief",
+  "approach",
+  "freeze",
+  "issue",
+}
+
+/** What a commitment decision commits to: the commitment's kind, the version it is made on, and the sha256 of its basis, the named items with their sha256 that record/product's flow.commitments entry holds */
+model commitment_scope {
+  kind: commitment_kind;
+  version: Common.version;
+  basis: Common.sha256;
+}
+
+/** The one result row a decision accepts as not verified (spec 001, FR-071): the requirement, the obligation, the version, the result bundle, and result, the sha256 of that bundle's manifest. It covers that exact row and no rerun of it */
+model acceptance_scope {
+  requirement: Common.requirement_id;
+  obligation: Common.obligation_id;
+  version: Common.version;
+  bundle: Common.project_path;
+  result: Common.sha256;
 }
 
 /** A design decision. superseded names the decisions that replace it in superseded_by; no other status has superseded_by */
@@ -93,6 +141,12 @@ model design_decision {
   decision_makers?: people;
   consulted?: people;
   informed?: people;
+
+  /** The unknown result this decision accepts as not verified. A decision that accepts results without it is an unscoped acceptance, which counts for no result */
+  accepts?: acceptance_scope;
+
+  /** The migrated decisions the owner confirms by this decision, which lifts their block on freeze and issue */
+  confirms?: decisions;
 }
 
 @@example(
@@ -126,6 +180,60 @@ model design_decision {
       by: "the user",
       quote: "Yes, freeze the layout.",
     },
+  }
+);
+@@example(
+  Decision,
+  #{
+    id: "DR-014",
+    kind: "gate",
+    title: "The approach of v3 agreed",
+    date: "2026-11-24",
+    status: "approved",
+    gate: "layout_freeze",
+    stage: "layout",
+    version: "v3",
+    supersedes: #["DR-012"],
+    approval: #{
+      channel: "chat",
+      by: "A. Owner",
+      quote: "Yes, that's the approach.",
+    },
+    commits: #{
+      kind: "approach",
+      version: "v3",
+      basis: "5d41402abc4b2a76b9719d911017c592ae0f1e3b5c7f1fc2b2f9a6c1d3e4f5a6",
+    },
+  }
+);
+@@example(
+  Decision,
+  #{
+    id: "DR-020",
+    kind: "design",
+    title: "Access of op-1 accepted, not verified",
+    date: "2026-11-25",
+    status: "accepted",
+    decision_makers: #["A. Owner"],
+    accepts: #{
+      requirement: "REQ-001",
+      obligation: "assembly.access@op:op-1",
+      version: "v3",
+      bundle: "hw/checks/v3/assembly-access",
+      result: "9b74c9897bac770ffc029102a200c5de4c5e7d1f3a2b6c8d9e0f1a2b3c4d5e6f",
+    },
+  }
+);
+@@example(
+  Decision,
+  #{
+    id: "DR-021",
+    kind: "design",
+    title: "The migrated layout freeze confirmed",
+    date: "2026-11-26",
+    status: "accepted",
+    decision_makers: #["A. Owner"],
+    confirms: #["DR-002"],
   }
 );
 @@example(

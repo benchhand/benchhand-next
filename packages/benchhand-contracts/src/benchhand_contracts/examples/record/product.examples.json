@@ -248,6 +248,32 @@
           "flow": {
             "stage": "layout",
             "recheck_from": "layout",
+            "definition": {
+              "id": "hybrid",
+              "revision": 1
+            },
+            "commitments": [
+              {
+                "kind": "brief",
+                "version": "v1",
+                "decision": "DR-006",
+                "basis": [
+                  {
+                    "item": "requirement:REQ-001",
+                    "sha256": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae"
+                  },
+                  {
+                    "item": "verification:REQ-001",
+                    "sha256": "fcde2b2edba56bf408601fb721fe9b5c338d10ee429ea04fae5511b68fbf8fb9"
+                  }
+                ]
+              }
+            ],
+            "make_and_test": false,
+            "release_purpose": {
+              "revision": "A",
+              "claims_trial_evidence": false
+            },
             "profile": {
               "decision": "DR-010",
               "fea": {
@@ -550,7 +576,8 @@
               "reason": "not recorded before record version 2",
               "question": "Q-011"
             }
-          }
+          },
+          "owner": "A. Owner"
         }
       ],
       "invalid": [
@@ -1260,6 +1287,32 @@
             "flow": {
               "stage": "layout",
               "recheck_from": "layout",
+              "definition": {
+                "id": "hybrid",
+                "revision": 1
+              },
+              "commitments": [
+                {
+                  "kind": "brief",
+                  "version": "v1",
+                  "decision": "DR-006",
+                  "basis": [
+                    {
+                      "item": "requirement:REQ-001",
+                      "sha256": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae"
+                    },
+                    {
+                      "item": "verification:REQ-001",
+                      "sha256": "fcde2b2edba56bf408601fb721fe9b5c338d10ee429ea04fae5511b68fbf8fb9"
+                    }
+                  ]
+                }
+              ],
+              "make_and_test": false,
+              "release_purpose": {
+                "revision": "A",
+                "claims_trial_evidence": false
+              },
               "profile": {
                 "decision": "DR-010",
                 "fea": {
@@ -1562,7 +1615,8 @@
                 "reason": "not recorded before record version 2",
                 "question": "Q-011"
               }
-            }
+            },
+            "owner": "A. Owner"
           }
         },
         {
@@ -1591,6 +1645,32 @@
             "flow": {
               "stage": "layout",
               "recheck_from": "layout",
+              "definition": {
+                "id": "hybrid",
+                "revision": 1
+              },
+              "commitments": [
+                {
+                  "kind": "brief",
+                  "version": "v1",
+                  "decision": "DR-006",
+                  "basis": [
+                    {
+                      "item": "requirement:REQ-001",
+                      "sha256": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae"
+                    },
+                    {
+                      "item": "verification:REQ-001",
+                      "sha256": "fcde2b2edba56bf408601fb721fe9b5c338d10ee429ea04fae5511b68fbf8fb9"
+                    }
+                  ]
+                }
+              ],
+              "make_and_test": false,
+              "release_purpose": {
+                "revision": "A",
+                "claims_trial_evidence": false
+              },
               "profile": {
                 "decision": "DR-010",
                 "fea": {
@@ -1894,6 +1974,7 @@
                 "question": "Q-011"
               }
             },
+            "owner": "A. Owner",
             "x-conformance-unknown": true
           }
         },
@@ -1923,6 +2004,32 @@
             "flow": {
               "stage": "layout",
               "recheck_from": "layout",
+              "definition": {
+                "id": "hybrid",
+                "revision": 1
+              },
+              "commitments": [
+                {
+                  "kind": "brief",
+                  "version": "v1",
+                  "decision": "DR-006",
+                  "basis": [
+                    {
+                      "item": "requirement:REQ-001",
+                      "sha256": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae"
+                    },
+                    {
+                      "item": "verification:REQ-001",
+                      "sha256": "fcde2b2edba56bf408601fb721fe9b5c338d10ee429ea04fae5511b68fbf8fb9"
+                    }
+                  ]
+                }
+              ],
+              "make_and_test": false,
+              "release_purpose": {
+                "revision": "A",
+                "claims_trial_evidence": false
+              },
               "profile": {
                 "decision": "DR-010",
                 "fea": {
@@ -2225,7 +2332,8 @@
                 "reason": "not recorded before record version 2",
                 "question": "Q-011"
               }
-            }
+            },
+            "owner": "A. Owner"
           }
         }
       ]

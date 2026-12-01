@@ -13,7 +13,7 @@ namespace Records.Product;
 /** The product record, hw/product.yaml: the product's identity, units, regime and general tolerance, its use case, the flow settings, and its design, manufacturing, storage and drawing defaults. */
 @summary("benchhand product record (hw/product.yaml)")
 @id("https://benchhand.github.io/benchhand/contracts/record/product.schema.json")
-@extension("x-version", "1.1.0")
+@extension("x-version", "1.2.0")
 model Product {
   record_version: Common.record_version;
 
@@ -53,6 +53,19 @@ model Product {
     frozen?: frozen;
     change?: change;
     profile?: product_profile;
+
+    /** The flow profile the record runs under. Absent means the pinned legacy profile (spec 001, FR-075) */
+    definition?: flow_definition;
+
+    // STUB(bhn-mol-g7o.1): the freeze-commitment and flow.frozen agreement is a record validation rule, not built yet.
+    /** The owner's commitments, in the order they were made; a later one of a kind supersedes an earlier one. Validation checks that the latest freeze commitment and frozen name the same version and decision, which the schema can't */
+    @minItems(1)
+    commitments?: commitment[];
+
+    /** The project's opt-in for the fifth phase, Make and test; absent means off (spec 001, FR-066) */
+    make_and_test?: boolean;
+
+    release_purpose?: release_purpose;
   };
 
   /** A printer envelope for the legacy build-volume diagnostic. The sizes are facts about the machine, not tunables, so they have no default: they come from the active capability profile's envelope. Margin is a tunable. Fitting it is not printability; a capability profile's envelope and an approved orientation govern manufacturability */
@@ -130,6 +143,9 @@ model Product {
 
   drawing?: Drawing.product_drawing;
   use_case: use_case;
+
+  /** The project owner, the one person whose approval in chat a commitment decision needs: its approval's by must name them (spec 001, FR-069) */
+  owner?: Common.nonblank_text;
 }
 
 @extension("x-inline", true)
@@ -353,6 +369,66 @@ model change {
   @minItems(1)
   @uniqueItems
   affected_parts: Common.pn[];
+}
+
+/** A flow profile: its id, such as hybrid, and its revision */
+model flow_definition {
+  id: flow_profile_id;
+
+  @minValue(1)
+  revision: integer;
+}
+
+@pattern("^[a-z][a-z0-9_]*$")
+scalar flow_profile_id extends string;
+
+/** One owner commitment (spec 001, FR-068 and FR-069): its kind, the version it was made on, the decision that records it, and the sha256 of each named item of its basis, each item once. A brief or approach binds named items and is judged on every version since it was made, so a change on any of its items makes it stale; a new item is no change. A freeze or issue binds the sealed files of its version and of the evidence it judged, and the engine appends an invalidation when it sees one change. The record holds no stale flag: the engine derives the state on every read. Once stale, a commitment stays stale until the owner re-confirms it in chat, which records a new commitment, also when the bytes are restored. A commitment counts only under its decision's commits scope, which names the same kind, version and the sha256 of this basis */
+model commitment {
+  kind: Decision.commitment_kind;
+  version: Common.version;
+  decision: Common.decision;
+
+  @minItems(1)
+  basis: basis_item[];
+
+  /** The legacy approval a migration took the commitment from. A migrated commitment is unconfirmed, and blocks freeze and issue until the owner confirms it */
+  migrated_from?: Common.decision;
+
+  /** Append-only. A later restore of the bytes adds nothing and removes nothing */
+  @minItems(1)
+  invalidations?: invalidation[];
+}
+
+/** One named item of a commitment's basis, with its sha256 when the commitment was made */
+model basis_item {
+  item: basis_item_name;
+  sha256: Common.sha256;
+}
+
+/** A basis item's name: a named item of a brief or approach, or a sealed file of a freeze or issue, by its project-relative path */
+union basis_item_name {
+  named_basis_item,
+  BundleManifest.sealed_bundle_path,
+  Common.project_path,
+}
+
+/** A named item of a brief or approach, as ADR-0019 binds approved items: requirement:<REQ id> and verification:<REQ id>, a requirement and its verification plan; variant:chosen, the chosen candidate and its decision, read from the version's concept selection; scores:<candidate id>, a candidate's preference scores there; interface:<IF id>, an interface */
+@pattern("^(?:(?:requirement|verification):REQ-[0-9]{3}|variant:chosen|scores:[a-z][a-z0-9_]*|interface:IF-[0-9]{3})$")
+scalar named_basis_item extends string;
+
+/** The items of a freeze or issue the engine saw change, and the version it observed the change on */
+model invalidation {
+  observed_on: Common.version;
+
+  @minItems(1)
+  @uniqueItems
+  changed: basis_item_name[];
+}
+
+/** What the release claims (spec 001, FR-073): the revision it issues, which every trial due before issue must name, and whether it claims trial evidence, which then needs a passing trial of that revision on the version */
+model release_purpose {
+  revision: Common.revision;
+  claims_trial_evidence: boolean;
 }
 
 /** What the product must actually do, recorded before any process or material is chosen. Every field is a fact: known with its sources, unknown with the open question that would answer it, or not applicable. confirmed needs the approving decision; a service class never replaces governing safety or regulatory policy */
@@ -745,6 +821,26 @@ model ProductUseCaseEvidencePolicy1ObligationsItem {
     flow: #{
       stage: Common.stage.layout,
       recheck_from: Common.stage.layout,
+      definition: #{ id: "hybrid", revision: 1 },
+      commitments: #[
+        #{
+          kind: "brief",
+          version: "v1",
+          decision: "DR-006",
+          basis: #[
+            #{
+              item: "requirement:REQ-001",
+              sha256: "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+            },
+            #{
+              item: "verification:REQ-001",
+              sha256: "fcde2b2edba56bf408601fb721fe9b5c338d10ee429ea04fae5511b68fbf8fb9",
+            }
+          ],
+        }
+      ],
+      make_and_test: false,
+      release_purpose: #{ revision: "A", claims_trial_evidence: false },
       profile: #{
         decision: "DR-010",
         fea: #{ enabled: false },
@@ -1038,5 +1134,6 @@ model ProductUseCaseEvidencePolicy1ObligationsItem {
         question: "Q-011",
       },
     },
+    owner: "A. Owner",
   }
 );

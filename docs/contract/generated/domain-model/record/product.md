@@ -6,7 +6,7 @@ The product record, hw/product.yaml: the product's identity, units, regime and g
 
 ## Diagrams
 
-30 types in 4 diagrams.
+35 types in 5 diagrams.
 
 ### 1. `product`
 
@@ -93,17 +93,31 @@ Relationships in diagram 3:
 |---|---|---|---|
 | product.flow | composition via `frozen` | frozen | 0..1 |
 | product.flow | composition via `change` | change | 0..1 |
+| product.flow | composition via `profile` | profile | 0..1 |
+| product.flow | composition via `definition` | flow_definition | 0..1 |
+| commitment | composition via `basis` | basis_item | 1..* |
+| commitment | composition via `invalidations` | invalidation | 0..* |
+| product.flow | composition via `commitments` | commitment | 0..* |
+| product.flow | composition via `release_purpose` | release_purpose | 0..1 |
+
+### 4. `profile`
+
+![Diagram 4 of record/product, profile: the table below lists its relationships](product/04-profile.svg)
+
+Relationships in diagram 4:
+
+| Source | Relation | Target | Cardinality |
+|---|---|---|---|
 | profile | composition via `fea` | fea | 1 |
 | fdm_profile | composition via `pip_clearance_mm` | fdm_profile.pip_clearance_mm | 1 |
 | profile.processes | composition via `fdm` | fdm_profile | 0..1 |
 | profile | composition via `processes` | profile.processes | 1 |
-| product.flow | composition via `profile` | profile | 0..1 |
 
-### 4. `use_case.consequences`
+### 5. `use_case.consequences`
 
-![Diagram 4 of record/product, use_case.consequences: the table below lists its relationships](product/04-use-case-consequences.svg)
+![Diagram 5 of record/product, use_case.consequences: the table below lists its relationships](product/05-use-case-consequences.svg)
 
-Relationships in diagram 4:
+Relationships in diagram 5:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
@@ -140,6 +154,7 @@ In diagram 1.
 | `storage` | `object` | no | Repository storage choices the user made |
 | `drawing` | `product_drawing` | no |  |
 | `use_case` | `use_case` | yes |  |
+| `owner` | `nonblank_text` | no | The project owner, the one person whose approval in chat a commitment decision needs: its approval's by must name them (spec 001, FR-069) |
 
 ### `product.license`
 
@@ -343,6 +358,10 @@ In diagram 3.
 | `frozen` | `frozen` | no |  |
 | `change` | `change` | no |  |
 | `profile` | `profile` | no |  |
+| `definition` | `flow_definition` | no | The flow profile the record runs under. Absent means the pinned legacy profile (spec 001, FR-075) |
+| `commitments` | `commitment[1..*]` | no | The owner's commitments, in the order they were made; a later one of a kind supersedes an earlier one. Validation checks that the latest freeze commitment and frozen name the same version and decision, which the schema can't |
+| `make_and_test` | `boolean` | no | The project's opt-in for the fifth phase, Make and test; absent means off (spec 001, FR-066) |
+| `release_purpose` | `release_purpose` | no |  |
 
 ### `frozen`
 
@@ -369,9 +388,68 @@ An approved engineering change against the frozen baseline, while it is open
 | `baseline_version` | `version` | yes |  |
 | `affected_parts` | `pn[1..*]` | yes |  |
 
-### `profile`
+### `flow_definition`
 
 In diagram 3.
+
+A flow profile: its id, such as hybrid, and its revision
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `id` | `flow_profile_id` | yes |  |
+| `revision` | `integer` | yes |  |
+
+### `commitment`
+
+In diagram 3.
+
+One owner commitment (spec 001, FR-068 and FR-069): its kind, the version it was made on, the decision that records it, and the sha256 of each named item of its basis, each item once. A brief or approach binds named items and is judged on every version since it was made, so a change on any of its items makes it stale; a new item is no change. A freeze or issue binds the sealed files of its version and of the evidence it judged, and the engine appends an invalidation when it sees one change. The record holds no stale flag: the engine derives the state on every read. Once stale, a commitment stays stale until the owner re-confirms it in chat, which records a new commitment, also when the bytes are restored. A commitment counts only under its decision's commits scope, which names the same kind, version and the sha256 of this basis
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `kind` | `commitment_kind = brief\|approach\|freeze\|issue` | yes |  |
+| `version` | `version` | yes |  |
+| `decision` | `decision` | yes |  |
+| `basis` | `basis_item[1..*]` | yes |  |
+| `migrated_from` | `decision` | no | The legacy approval a migration took the commitment from. A migrated commitment is unconfirmed, and blocks freeze and issue until the owner confirms it |
+| `invalidations` | `invalidation[1..*]` | no | Append-only. A later restore of the bytes adds nothing and removes nothing |
+
+### `basis_item`
+
+In diagram 3.
+
+One named item of a commitment's basis, with its sha256 when the commitment was made
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `item` | `basis_item_name` | yes |  |
+| `sha256` | `sha256` | yes |  |
+
+### `invalidation`
+
+In diagram 3.
+
+The items of a freeze or issue the engine saw change, and the version it observed the change on
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `observed_on` | `version` | yes |  |
+| `changed` | `basis_item_name[1..*]` | yes |  |
+
+### `release_purpose`
+
+In diagram 3.
+
+What the release claims (spec 001, FR-073): the revision it issues, which every trial due before issue must name, and whether it claims trial evidence, which then needs a passing trial of that revision on the version
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `revision` | `revision` | yes |  |
+| `claims_trial_evidence` | `boolean` | yes |  |
+
+### `profile`
+
+In diagram 4.
 
 The user's answers to the project-start questions , recorded at INTENT with the decision that holds them. Each question has a default the user is shown; asked records, per question, whether the user answered (user) or accepted the default (asked-accepted-default). A number is the user's design limit; calibrated stays unknown until a calibration exists; off means not assessed. A two-state answer is a boolean; a word answer is a string, written quoted, since YAML reads a bare on, off, yes or no as a boolean
 
@@ -388,7 +466,7 @@ The user's answers to the project-start questions , recorded at INTENT with the 
 
 ### `fea`
 
-In diagram 3.
+In diagram 4.
 
 Whether and how FEA runs, the shape agreed with package A. mode is required when enabled. fast escalates a case to accurate when the fast result lies within fast_band_pct of its criterion limit, |limit - result| / limit x 100 <= fast_band_pct; without fast_band_pct, the analysis uses its measured default band, twice the worst-case bias.
 
@@ -400,7 +478,7 @@ Whether and how FEA runs, the shape agreed with package A. mode is required when
 
 ### `profile.processes`
 
-In diagram 3.
+In diagram 4.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -408,7 +486,7 @@ In diagram 3.
 
 ### `fdm_profile`
 
-In diagram 3.
+In diagram 4.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -425,7 +503,7 @@ In diagram 3.
 
 ### `fdm_profile.pip_clearance_mm`
 
-In diagram 3.
+In diagram 4.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -434,7 +512,7 @@ In diagram 3.
 
 ### `use_case.consequences`
 
-In diagram 4.
+In diagram 5.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -447,7 +525,7 @@ In diagram 4.
 
 ### `use_case.consequences.severity` «abstract»
 
-In diagram 4.
+In diagram 5.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -455,7 +533,7 @@ In diagram 4.
 
 ### `use_case.consequences.severity.known`
 
-In diagram 4.
+In diagram 5.
 
 | Field | Type | Required | Description |
 |---|---|---|---|

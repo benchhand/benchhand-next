@@ -9,4 +9,7 @@ export declare const validatedecisions: ValidateFunction;
 export declare const validatepeople: ValidateFunction;
 export declare const validateapproval: ValidateFunction;
 export declare const validategate_decision: ValidateFunction;
+export declare const validatecommitment_kind: ValidateFunction;
+export declare const validatecommitment_scope: ValidateFunction;
+export declare const validateacceptance_scope: ValidateFunction;
 export declare const validatedesign_decision: ValidateFunction;

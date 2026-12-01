@@ -294,6 +294,31 @@ The breaking-change check against `main` reports `/$defs/disposition/allOf/3` as
 
 The schema can't say that the named row reads `unknown`, or that the decision's scope covers the row. Both need the producer bundle and the decision record, so the evidence assessment checks them (spec 001, bead `bhn-5yn`). Until it does, an `accepted_not_verified` disposition settles nothing. A consumer that switches on `status` must handle `accepted_not_verified`, and a consumer of `finding` must handle a disposition without one. Migration note: none.
 
+`record/product.schema.json` 1.2.0 adds the record side of spec 001's hybrid profile (FR-066, FR-068, FR-069, FR-073 and FR-075; [the flow contract delta](flow-hybrid-delta.md)). Every new field is optional:
+
+- `flow.definition`, the flow profile the record runs under: an `id`, such as `hybrid`, and a `revision`, an integer of at least 1. An absent `definition` means the pinned legacy profile.
+- `flow.commitments`, the owner's commitments, at least one when present. A `commitment` holds:
+  - `kind`, a `commitment_kind` of `record/decision`: `brief`, `approach`, `freeze` or `issue`;
+  - `version`, the version it was made on, and `decision`, the decision that records it;
+  - `basis`, at least one `{item, sha256}`. An item is a named item of a brief or approach, such as `requirement:REQ-001`, `verification:REQ-001`, `variant:chosen`, `scores:<candidate id>` or `interface:IF-002`, or a sealed file of a freeze or issue, by its `.benchhand/sealed/` or `hw/` path;
+  - the optional `migrated_from`, the legacy approval a migration took it from;
+  - the optional `invalidations`, append-only, each with `observed_on`, a version, and `changed`, the items that changed.
+- `flow.make_and_test`, the opt-in for the fifth phase. Absent means off.
+- `flow.release_purpose`, with `revision`, a `Common.revision`, and `claims_trial_evidence`, a boolean. Both are required.
+- `owner`, the project owner, a `Common.nonblank_text`.
+
+The record holds no stale flag. The engine derives the stale state on every read from the basis and the invalidations. Two rules need the whole record, so the schema leaves them to validation. Each basis item appears once, and the latest freeze commitment and `flow.frozen` name the same version and decision. The breaking-change check against `main` reports nothing, because every new property is optional. The change is additive, so it raises the minor version. Migration note: none. A product record without the new fields keeps its bytes and validates.
+
+`record/decision.schema.json` 1.1.0 adds the decision side of the hybrid profile (spec 001, FR-069 and FR-071; ADR-0019, amendment 2026-11-28). It adds these optional fields and definitions:
+
+- A gate decision gains `commits`, a `commitment_scope` of `kind`, `version` and `basis`, the sha256 of the commitment's basis. The new union `commitment_kind` is `brief`, `approach`, `freeze` or `issue`.
+- A design decision gains `accepts`, an `acceptance_scope` of `requirement`, `obligation`, `version`, `bundle` and `result`, the sha256 of that bundle's manifest. It covers one row of one bundle. A design decision without it accepts no result.
+- A design decision also gains `confirms`, the migrated decisions it confirms.
+
+The gate decision's new `allOf` holds one conditional. A decision with `commits` requires `approval`, with channel `chat`, and with `by` and `quote` that each match `Common.nonblank_text`. That pattern is the transition request's rule, so a blank or whitespace-only quote commits nothing. The rule refuses channel `auto`. A provisional or void decision can't carry an approval, so it can't commit either. Validation checks that `by` names the record's `owner`.
+
+The breaking-change check against `main` reports `/$defs/gate_decision/allOf/0` as `schema-constrained`. The change still widens the schema. The new `if` matches only a decision with `commits`, which 1.0.0 refused, because a gate decision is a closed object. So every 1.0.0 decision skips its `then`. With no release tag reachable the check skips, so the widening is argued here and raises the minor version. Spec 005's `approval.manifest_sha256` (bead `bhn-x5la`) named 1.1.0 for its change, and takes 1.2.0 instead. Migration note: none. In `benchhand_contracts.models.record.decision_schema`, the new enum `CommitmentKind` and the models `CommitmentScope` and `AcceptanceScope` are added, and `product_schema` refers to the same `CommitmentKind`. The generated model leaves the conditional out. A reader checks a decision's front matter with `benchhand_contracts.violations`.
+
 - A breaking change needs a higher major `x-version` than the schema had at the release tag, for example `1.4.0` to `2.0.0`. The check passes a schema whose major version went up, whatever else changed.
 - An additive change raises the minor version. A fix that changes no accepted instance, for example a description, raises the patch version. The check doesn't enforce minor and patch bumps.
 

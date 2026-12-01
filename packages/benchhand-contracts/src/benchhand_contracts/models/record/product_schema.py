@@ -7,7 +7,7 @@ from enum import Enum, StrEnum
 from typing import Annotated, Literal
 from pydantic import ConfigDict, Field, RootModel, StringConstraints
 from benchhand_contracts.base import ContractModel
-from . import common_schema, drawing_schema
+from . import common_schema, decision_schema, drawing_schema
 from .common_schema import FactKnown
 
 
@@ -331,6 +331,22 @@ class Change(ContractModel):
     ]
 
 
+class ReleasePurpose(ContractModel):
+    """
+    What the release claims (spec 001, FR-073): the revision it issues, which every trial due before issue must name, and whether it claims trial evidence, which then needs a passing trial of that revision on the version
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    revision: Annotated[str, Field(pattern="^(X[1-9][0-9]*|[A-HJ-NPRTUVWY])$")]
+    """
+    A part revision: X1, X2… while prototype, then a release letter (no I, O, Q, S, X, Z)
+    """
+    claims_trial_evidence: bool
+
+
 class Status(Enum):
     unknown = "unknown"
     draft = "draft"
@@ -539,6 +555,47 @@ class Profile(ContractModel):
     processes: Processes
 
 
+class FlowDefinition(ContractModel):
+    """
+    A flow profile: its id, such as hybrid, and its revision
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    id: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*$")]
+    revision: Annotated[int, Field(ge=1)]
+
+
+class Invalidation(ContractModel):
+    """
+    The items of a freeze or issue the engine saw change, and the version it observed the change on
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    observed_on: Annotated[str, Field(pattern="^v[1-9][0-9]*$")]
+    """
+    A built version label
+    """
+    changed: Annotated[
+        list[
+            Annotated[
+                str,
+                StringConstraints(
+                    pattern=r"^(?:(?:requirement|verification):REQ-[0-9]{3}|variant:chosen|scores:[a-z][a-z0-9_]*|interface:IF-[0-9]{3})$"
+                ),
+            ]
+            | Annotated[str, StringConstraints(pattern=r"^\.benchhand/sealed/[^\\]+$")]
+            | Annotated[str, StringConstraints(pattern=r"^hw/[^\\]+$")]
+        ],
+        Field(min_length=1),
+    ]
+
+
 class Environment(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -678,6 +735,60 @@ class UseCase(ContractModel):
     evidence_policy: common_schema.FactUnknown | EvidencePolicy
 
 
+class BasisItem(ContractModel):
+    """
+    One named item of a commitment's basis, with its sha256 when the commitment was made
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    item: (
+        Annotated[
+            str,
+            StringConstraints(
+                pattern=r"^(?:(?:requirement|verification):REQ-[0-9]{3}|variant:chosen|scores:[a-z][a-z0-9_]*|interface:IF-[0-9]{3})$"
+            ),
+        ]
+        | Annotated[str, StringConstraints(pattern=r"^\.benchhand/sealed/[^\\]+$")]
+        | Annotated[str, StringConstraints(pattern=r"^hw/[^\\]+$")]
+    )
+    """
+    A basis item's name: a named item of a brief or approach, or a sealed file of a freeze or issue, by its project-relative path
+    """
+    sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
+
+
+class Commitment(ContractModel):
+    """
+    One owner commitment (spec 001, FR-068 and FR-069): its kind, the version it was made on, the decision that records it, and the sha256 of each named item of its basis, each item once. A brief or approach binds named items and is judged on every version since it was made, so a change on any of its items makes it stale; a new item is no change. A freeze or issue binds the sealed files of its version and of the evidence it judged, and the engine appends an invalidation when it sees one change. The record holds no stale flag: the engine derives the state on every read. Once stale, a commitment stays stale until the owner re-confirms it in chat, which records a new commitment, also when the bytes are restored. A commitment counts only under its decision's commits scope, which names the same kind, version and the sha256 of this basis
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    kind: decision_schema.CommitmentKind
+    version: Annotated[str, Field(pattern="^v[1-9][0-9]*$")]
+    """
+    A built version label
+    """
+    decision: Annotated[str, Field(pattern="^DR-[0-9]{3}$")]
+    """
+    A decision record id; hw/decisions/DR-###-<slug>.md holds it
+    """
+    basis: Annotated[list[BasisItem], Field(min_length=1)]
+    migrated_from: Annotated[str | None, Field(pattern="^DR-[0-9]{3}$")] = None
+    """
+    The legacy approval a migration took the commitment from. A migrated commitment is unconfirmed, and blocks freeze and issue until the owner confirms it
+    """
+    invalidations: Annotated[list[Invalidation] | None, Field(min_length=1)] = None
+    """
+    Append-only. A later restore of the bytes adds nothing and removes nothing
+    """
+
+
 class Flow(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -688,6 +799,19 @@ class Flow(ContractModel):
     frozen: Frozen | None = None
     change: Change | None = None
     profile: Profile | None = None
+    definition: FlowDefinition | None = None
+    """
+    The flow profile the record runs under. Absent means the pinned legacy profile (spec 001, FR-075)
+    """
+    commitments: Annotated[list[Commitment] | None, Field(min_length=1)] = None
+    """
+    The owner's commitments, in the order they were made; a later one of a kind supersedes an earlier one. Validation checks that the latest freeze commitment and frozen name the same version and decision, which the schema can't
+    """
+    make_and_test: bool | None = None
+    """
+    The project's opt-in for the fifth phase, Make and test; absent means off (spec 001, FR-066)
+    """
+    release_purpose: ReleasePurpose | None = None
 
 
 class BenchhandProductRecordHwProductYaml(ContractModel):
@@ -735,3 +859,13 @@ class BenchhandProductRecordHwProductYaml(ContractModel):
     """
     drawing: drawing_schema.ProductDrawing | None = None
     use_case: UseCase
+    owner: Annotated[
+        str | None,
+        Field(
+            min_length=1,
+            pattern="[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]",
+        ),
+    ] = None
+    """
+    The project owner, the one person whose approval in chat a commitment decision needs: its approval's by must name them (spec 001, FR-069)
+    """
