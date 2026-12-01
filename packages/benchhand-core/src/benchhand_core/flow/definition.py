@@ -1,0 +1,124 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""What a flow load gives (spec 001, data-model.md, "In-process entities"): the loaded flow, or its issues.
+
+These types cross no process boundary, so ADR-0017 doesn't apply to them. Whatever of them leaves the process goes
+through a contract: a `LoadIssue` becomes a `Common.Finding`, and the flow itself is the generated `Flow` model.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from types import MappingProxyType
+
+from benchhand_contracts import Finding
+from benchhand_contracts.models.cel import bundle_schema
+from benchhand_contracts.models.cel.bundle_schema import RuleListKind
+from benchhand_contracts.models.flow import flow_schema
+
+from benchhand_core.flow.cel import ScopeSlot
+from benchhand_core.record.finding import Severity
+
+Flow = flow_schema.BenchhandFlowDefinitionFlowYamlProvisional
+RulesBundle = bundle_schema.BenchhandCelRulesBundleProvisional
+
+__all__ = [
+    "CheckedExpression",
+    "Flow",
+    "FlowLoad",
+    "LoadIssue",
+    "LoadedFlow",
+    "RuleListKind",
+    "RulesBundle",
+    "VerifiedRuleList",
+]
+
+
+@dataclass(frozen=True)
+class LoadIssue:
+    """One reason a flow doesn't load (FR-003, FR-004).
+
+    `file` is relative to the folder of flow.yaml. `pointer` is the JSON pointer of the value in that file, with
+    each key that no contract declares written as `*`. `line` and `column` are 1-based, and None only for an issue
+    about the whole load. `excerpt` is the source line of a standalone expression, and None for any other value,
+    whose text a finding never carries (FR-064). `caret` marks the column."""
+
+    code: str
+    file: str
+    pointer: str
+    line: int | None
+    column: int | None
+    excerpt: str | None
+    caret: str
+    message: str
+
+    def finding(self) -> Finding:
+        """The issue as a blocking finding."""
+        fields: dict[str, object] = {
+            "code": self.code,
+            "severity": Severity.error,
+            "path": self.file,
+            "pointer": self.pointer,
+            "message": self.message,
+        }
+        if self.line is not None:
+            fields["line"] = self.line
+        if self.column is not None:
+            fields["column"] = self.column
+        return Finding.model_validate(fields)
+
+
+@dataclass(frozen=True)
+class CheckedExpression:
+    """A standalone expression of the flow, checked once at load: its pointer in flow.yaml, its slot and the
+    checked program."""
+
+    pointer: str
+    slot: ScopeSlot
+    program: object
+
+
+@dataclass(frozen=True)
+class VerifiedRuleList:
+    """A rule list of the flow whose bundle spec 002's host judged valid (002, FR-024 and FR-039).
+
+    Only the host builds one, after its bundle checks. The engine evaluates a rule list only from its verified
+    bundle and runs no list without one (FR-005)."""
+
+    kind: RuleListKind
+    bundle: RulesBundle
+
+
+@dataclass(frozen=True)
+class LoadedFlow:
+    """A flow that loaded with no issue: the validated model, the checked program of every standalone
+    expression, and the verified bundle of each rule list. Built once by `load_flow`."""
+
+    flow: Flow
+    expressions: tuple[CheckedExpression, ...]
+    rule_lists: Mapping[RuleListKind, VerifiedRuleList]
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "rule_lists", MappingProxyType(dict(self.rule_lists)))
+
+    def program(self, pointer: str) -> object:
+        """The checked program of the standalone expression at `pointer` in flow.yaml."""
+        for expression in self.expressions:
+            if expression.pointer == pointer:
+                return expression.program
+        raise KeyError(pointer)
+
+
+@dataclass(frozen=True)
+class FlowLoad:
+    """What one load gives: the loaded flow when there is no issue, else every issue, in file order."""
+
+    flow: LoadedFlow | None
+    issues: tuple[LoadIssue, ...]
+
+    def findings(self) -> list[Finding]:
+        """Every issue as a blocking finding."""
+        return [issue.finding() for issue in self.issues]
