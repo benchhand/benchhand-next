@@ -175,7 +175,7 @@ export const copy = {
       subject: "Subject",
       operation: "Operation",
       code: "Finding",
-      message: "Why",
+      message: "Uncertainty",
       consequence: "Consequence",
       remedy: "Remedy",
       evidence: "Evidence",

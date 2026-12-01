@@ -267,39 +267,49 @@ async function source(f, cur) {
 
 let packing = null;   // {done, total} | {error} | {saved}
 
+function showProgress(done, all) {
+  packing = { done, total: all };
+  const p = document.getElementById("pack-status");
+  if (p) p.textContent = done === all ? copy.files.packing : copy.files.fetching(done, all);
+  const bar = document.getElementById("pack-bar");
+  if (bar) bar.value = done;
+}
+
+/** Fetch and pack every ready file; each lands in the zip under its kind, or under its own path. */
+async function runPack(ready, name) {
+  packing = { done: 0, total: ready.length };
+  drawBody(true);
+  const files = ready.map((x) => ({ name: x.f.name, path: x.f.name.includes("/") ? x.f.name : `${x.f.kind}/${x.f.name}`, url: x.src.url }));
+  try {
+    const blob = await packAll(files, showProgress);
+    packing = { saved: name };
+    save(blob, name);
+    announce(copy.files.saved(name));
+  } catch (err) {
+    packing = { error: err.file ?? err.message };
+  }
+  drawBody(true);
+}
+
+function packStatus() {
+  const busy = packing && "done" in packing;
+  return h("p.pack-status", { id: "pack-status", role: packing?.error ? "alert" : "status" },
+    busy ? copy.files.fetching(packing.done, packing.total) : null,
+    packing?.error ? status("fail", copy.files.failed(packing.error)) : null,
+    packing?.saved ? status("pass", copy.files.saved(packing.saved)) : null);
+}
+
 function downloadAll(cur, ready) {
   const name = copy.files.allName(rec.project.id, cur.label);
   const total = ready.reduce((s, x) => s + (x.src.size ?? 0), 0);
-  const run = async () => {
-    packing = { done: 0, total: ready.length };
-    drawBody(true);
-    try {
-      const blob = await packAll(ready.map((x) => ({ name: x.f.name, path: x.f.name.includes("/") ? x.f.name : `${x.f.kind}/${x.f.name}`, url: x.src.url })), (done, all) => {
-        packing = { done, total: all };
-        const p = document.getElementById("pack-status");
-        if (p) p.textContent = copy.files.fetching(done, all);
-        const bar = document.getElementById("pack-bar");
-        if (bar) bar.value = done;
-      });
-      packing = { saved: name };
-      save(blob, name);
-      announce(copy.files.saved(name));
-    } catch (err) {
-      packing = { error: err.file ?? err.message };
-    }
-    drawBody(true);
-  };
   const busy = packing && "done" in packing;
   return h("div.download-all", {},
     h("button.btn.btn-accent", { type: "button", "data-key": "download-all", disabled: busy || !ready.length, "aria-describedby": "pack-status",
-      title: copy.files.allTip(ready.length, cur.label, bytes(total)), onClick: run },
+      title: copy.files.allTip(ready.length, cur.label, bytes(total)), onClick: () => runPack(ready, name) },
     icon(busy ? "loader-circle" : "file-archive"), h("span", {}, copy.files.all)),
     h("span.muted.pack-note", {}, `${ready.length} · ${bytes(total)}`),
     busy ? h("progress", { id: "pack-bar", max: String(packing.total), value: String(packing.done), "aria-label": copy.files.all }) : null,
-    h("p.pack-status", { id: "pack-status", role: packing?.error ? "alert" : "status" },
-      busy ? copy.files.fetching(packing.done, packing.total) : null,
-      packing?.error ? status("fail", copy.files.failed(packing.error)) : null,
-      packing?.saved ? status("pass", copy.files.saved(packing.saved)) : null));
+    packStatus());
 }
 
 async function filesTab(cur) {

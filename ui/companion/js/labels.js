@@ -26,7 +26,8 @@ let THREE = null;
 let panes = [];                // [{view, entries:[...]}]
 let layer = null;
 let svg = null;
-let rowH = 18;
+let rowH = 16;
+let listPad = 4;               // px of padding the line list adds when it shows any line
 const expanded = new Set();    // `${pane}:${pn}` opened with +N more
 let lastKey = "";
 
@@ -44,7 +45,7 @@ function entryEl(e, paneIndex) {
     onKeydown: (ev) => { if (ev.key === "Escape" && expanded.has(key)) { ev.stopPropagation(); expanded.delete(key); e.level = -1; } } });
   const items = e.lines.map((t) => h("li", {}, t));
   const el = h(`div.callout.change-${e.change}`, { dataset: { pn: e.pn } },
-    h("span.callout-pn", {}, e.pn), h("ul.callout-list", {}, items), more);
+    h("div.callout-head", {}, h("span.callout-pn", {}, e.pn), more), h("ul.callout-list", {}, items));
   Object.assign(e, { el, items, more, key, level: -1, w: 0, h: 0 });
   return el;
 }
@@ -55,6 +56,7 @@ function applyLevel(e, n) {
   const shown = open ? e.lines.length : Math.min(n, e.lines.length);
   if (e.level === shown && e.open === open) return;
   e.items.forEach((li, i) => { li.hidden = i >= shown; });
+  e.el.classList.toggle("is-folded", shown === 0);
   const rest = e.lines.length - shown;
   e.more.hidden = !open && rest === 0;
   e.more.textContent = open ? copy.viewer.less : copy.viewer.more(rest);
@@ -66,13 +68,13 @@ function applyLevel(e, n) {
   e.h = e.el.offsetHeight;
 }
 
-/** The height a label would take at `n` lines, from its measured height at its current level. */
+/** The height a label would take at `n` lines, from its measured height at its current level. "+N more" sits
+ * beside the part number, so it adds no line of its own. */
 function heightAt(e, n) {
   if (expanded.has(e.key)) return e.h;
   const shown = Math.min(n, e.lines.length);
-  const moreRow = e.lines.length > shown ? 1 : 0;
-  const nowMore = e.more.hidden ? 0 : 1;
-  return e.h + (shown - e.level + moreRow - nowMore) * rowH;
+  const pad = shown > 0 && e.level === 0 ? listPad : shown === 0 && e.level > 0 ? -listPad : 0;
+  return e.h + (shown - e.level) * rowH + pad;
 }
 
 /**
@@ -104,7 +106,11 @@ export function setLabels(three, views, parts, side) {
   svg.setAttribute("aria-hidden", "true");
   layer.replaceChildren(svg, ...panes.flatMap((p, i) => p.entries.map((e) => entryEl(e, i))));
   const probe = panes.flatMap((p) => p.entries)[0];
-  if (probe) rowH = probe.items[0]?.getBoundingClientRect().height || rowH;
+  if (probe) {
+    rowH = probe.items[0]?.getBoundingClientRect().height || rowH;
+    const cs = getComputedStyle(probe.el.querySelector(".callout-list"));
+    listPad = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+  }
   if (focusKey) layer.querySelector(`[data-key="${focusKey}"]`)?.focus();
 }
 
