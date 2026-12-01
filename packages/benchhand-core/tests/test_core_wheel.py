@@ -38,7 +38,7 @@ with JobService(Path(sys.argv[2])) as service:
 """
 
 # Runs in the fresh venv: each shipped manifest validates against Cel.Profile, names the descriptor set beside it
-# by the SHA-256 of its bytes, and has a profile digest.
+# by the SHA-256 of its bytes, has a profile digest, and loads in the CEL host.
 PROFILE_SCRIPT = """
 import hashlib
 import json
@@ -60,6 +60,14 @@ for entry in manifests:
     assert hashlib.sha256(descriptor_set).hexdigest() == profile.descriptor_set.sha256, entry.name
     assert (cel / f"{profile.name}.env.yaml").is_file(), entry.name
     assert len(profile_digest(manifest, f"benchhand_contracts/cel/{entry.name}")) == 64
+
+# The core wheel's own dependencies bring the host's engine: every shipped scope loads and checks.
+from benchhand_core.cel import CelHost
+
+host = CelHost({})
+for entry in manifests:
+    scope = entry.name.removesuffix(".profile.json")
+    assert host.load(scope).env.compile("true").eval().value() is True, scope
 """
 
 

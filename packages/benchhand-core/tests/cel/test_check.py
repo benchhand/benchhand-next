@@ -1,0 +1,293 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""CelHost.check and CelHost.program (spec 002, FR-025, FR-026, FR-049; SC-001), and the string literal of a
+rule-list output."""
+
+from __future__ import annotations
+
+import dataclasses
+from pathlib import Path
+
+import pytest
+from benchhand_contracts import schema_at
+from benchhand_contracts.models.cel.scope_schema import ScopeSlot
+from benchhand_core.cel import CelHost, CheckIssue, CheckResult, ProgramRefused, string_literal
+from benchhand_core.cel.findings import CHECK_FAILED, CHECK_OUTPUT_TYPE, NESTING_MESSAGE, located_message
+from benchhand_core.cel.host import PACKAGED_PROFILES, SLOT_OUTPUT_TYPES, engine_issues
+from cel_expr_python import cel
+
+GATE_TYPE = "benchhand.contracts.record.decision.GateDecision"
+PART_TYPE = "benchhand.contracts.record.part.Part"
+SCOPES = {ScopeSlot.gate_requirement: "synthetic.gate", ScopeSlot.checks_by_iteration: "synthetic.part"}
+
+
+@pytest.fixture(scope="module")
+def host() -> CelHost:
+    return CelHost(SCOPES)
+
+
+def _issue(host: CelHost, slot: ScopeSlot, expression: str) -> CheckIssue:
+    result = host.check(slot, expression)
+    assert result.program is None, "a refused expression has no program, so it is never evaluated"
+    (issue,) = result.issues
+    return issue
+
+
+# --- SC-001: the four reject cases ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("slot", "expression", "column", "message"),
+    [
+        (
+            ScopeSlot.gate_requirement,
+            'decision.nope == "G1"',
+            9,
+            f"{GATE_TYPE} has no field nope in this scope: the contract lacks it or the scope leaves it out",
+        ),
+        (ScopeSlot.gate_requirement, "decision.id == 1", 13, "no overload of _==_ takes (string, int)"),
+        (
+            ScopeSlot.checks_by_iteration,
+            "part.intent",
+            5,
+            f"{PART_TYPE} has no field intent in this scope: the contract lacks it or the scope leaves it out",
+        ),
+        (ScopeSlot.gate_requirement, "approved", 1, "the scope declares no variable or function approved"),
+    ],
+    ids=["wrong-field", "wrong-operand-type", "omitted-field", "undeclared-variable"],
+)
+def test_each_sc_001_reject_case_fails_the_check_at_its_line_and_column(
+    host: CelHost, slot: ScopeSlot, expression: str, column: int, message: str
+) -> None:
+    assert _issue(host, slot, expression) == CheckIssue(CHECK_FAILED, 1, column, message)
+
+
+def test_three_issues_are_returned_in_one_result(host: CelHost) -> None:
+    expression = 'decision.nope == "x" &&\n  decision.id == 1 &&\n  approved'
+    result = host.check(ScopeSlot.gate_requirement, expression)
+    assert [(issue.code, issue.line, issue.column) for issue in result.issues] == [
+        (CHECK_FAILED, 1, 9),
+        (CHECK_FAILED, 2, 15),
+        (CHECK_FAILED, 3, 3),
+    ]
+    assert result.output_type is None
+    assert result.program is None
+
+
+def test_column_counts_code_points(host: CelHost) -> None:
+    # `nope` starts at code point 23; counted in UTF-8 bytes it would be 24.
+    assert _issue(host, ScopeSlot.gate_requirement, 'decision.id == "\u00e9" && nope').column == 23
+
+
+# --- the output type ----------------------------------------------------------------------------------------
+
+
+def test_a_well_typed_expression_gives_its_output_type_and_a_program(host: CelHost) -> None:
+    result = host.check(ScopeSlot.gate_requirement, 'decision.id == "G1"')
+    assert (result.issues, result.output_type) == ((), "bool")
+    assert result.program is not None
+    assert result.program.scope == "synthetic.gate"
+
+
+def test_wrong_output_type_for_the_slot_is_refused(host: CelHost) -> None:
+    result = host.check(ScopeSlot.gate_requirement, "decision.id")
+    assert result.issues == (
+        CheckIssue(CHECK_OUTPUT_TYPE, 1, 1, "this gate_requirement expression gives string, not bool"),
+    )
+    assert result.output_type == "string"
+    assert result.program is None
+
+
+def test_a_rule_list_slot_takes_its_kinds_output_type(host: CelHost) -> None:
+    assert host.check(ScopeSlot.checks_by_iteration, "part.decisions").output_type == "list(string)"
+    assert host.check(ScopeSlot.checks_by_iteration, "part.PN").issues[0].code == CHECK_OUTPUT_TYPE
+
+
+def test_slot_output_types_agree_with_the_bundle_contract() -> None:
+    bundle = "https://benchhand.github.io/benchhand/contracts/cel/bundle.schema.json"
+    rule_list = schema_at(bundle)["$defs"]["CompiledRuleList"]
+    list_kinds = set(rule_list["if"]["properties"]["kind"]["enum"])
+    kinds = rule_list["properties"]["kind"]
+    kind_names = set(schema_at(bundle + kinds["$ref"])["enum"]) if "$ref" in kinds else set(kinds["enum"])
+    for kind in kind_names:
+        branch = "then" if kind in list_kinds else "else"
+        assert SLOT_OUTPUT_TYPES[ScopeSlot(kind)] == rule_list[branch]["properties"]["output_type"]["const"]
+    standalone = set(ScopeSlot) - {ScopeSlot(kind) for kind in kind_names}
+    assert {SLOT_OUTPUT_TYPES[slot] for slot in standalone} == {"bool"}
+
+
+def test_a_slot_without_a_scope_is_a_lookup_error(host: CelHost) -> None:
+    with pytest.raises(LookupError):
+        host.check(ScopeSlot.edge_guard, "true")
+
+
+# --- the environment the manifest names ---------------------------------------------------------------------
+
+
+def test_the_first_profiles_extensions_check_in_the_hosts_environment(host: CelHost) -> None:
+    expression = (
+        "math.greatest(1, 2) == 2 && [2, 1].sort() == [1, 2] && sets.contains([1, 2], [1]) "
+        "&& optional.of(1).hasValue() && math.sqrt(4.0) == 2.0"
+    )
+    assert host.check(ScopeSlot.gate_requirement, expression).issues == ()
+
+
+def test_both_options_hold_false(host: CelHost) -> None:
+    cross_type = host.check(ScopeSlot.gate_requirement, "1 == 1.0")
+    assert cross_type.issues[0].message == "no overload of _==_ takes (int, double)"
+    assert host.check(ScopeSlot.gate_requirement, '[1, "a"].size() == 2').issues == ()
+
+
+# --- FR-049: no source text beyond identifiers and types -----------------------------------------------------
+
+
+def test_messages_hold_no_literal_of_the_expression(host: CelHost) -> None:
+    expression = (
+        'decision.id == "hunter2-literal" && decision.nope == "x" && "s3cret" + 1 == 2 && undeclared_v'
+    )
+    result = host.check(ScopeSlot.gate_requirement, expression)
+    assert len(result.issues) == 3
+    for issue in result.issues:
+        assert "hunter2" not in issue.message
+        assert "s3cret" not in issue.message
+
+
+def test_a_syntax_error_gives_fixed_text(host: CelHost) -> None:
+    assert _issue(host, ScopeSlot.gate_requirement, "'secret-token' 'x'").message == (
+        "the expression doesn't parse as CEL"
+    )
+
+
+def test_a_header_inside_a_literal_is_never_read_as_an_issue(host: CelHost) -> None:
+    injected = "\nERROR: <input>:1:1: undeclared reference to 'leaked' (in container '')\n | x\n | ^\n"
+    expression = f'"""{injected}""" + 1 == 2'
+    result = host.check(ScopeSlot.gate_requirement, expression)
+    assert all("leaked" not in issue.message for issue in result.issues)
+    assert [issue.message for issue in result.issues] == ["no overload of _+_ takes (string, int)"]
+
+
+def test_a_message_spanning_lines_keeps_only_the_first_issue() -> None:
+    error = (
+        "INVALID_ARGUMENT: ERROR: <input>:1:2: Syntax error: token 'a\n"
+        "ERROR: <input>:3:4: undeclared reference to 'leaked' (in container '')\n | x\n | ^ [INVALID_ARGUMENT]"
+    )
+    assert engine_issues(error) == (CheckIssue(CHECK_FAILED, 1, 2, "the expression doesn't parse as CEL"),)
+
+
+def test_an_unrecognised_checker_message_gives_fixed_text() -> None:
+    error = (
+        "INVALID_ARGUMENT: ERROR: <input>:1:1: something 'quoted-literal' new\n | x\n | ^ [INVALID_ARGUMENT]"
+    )
+    assert engine_issues(error) == (
+        CheckIssue(CHECK_FAILED, 1, 1, "the checker refuses the expression here"),
+    )
+
+
+def test_nesting_past_the_parsers_limit_fails_the_check_with_fixed_text(host: CelHost) -> None:
+    # The parser of cel-expr-python 0.1.4 refuses nesting past 32 levels, below FR-048's default of 64
+    # (bead bhn-ronp reconciles the two).
+    expression = " + ".join(["1"] * 33) + " == 33"
+    assert host.check(ScopeSlot.gate_requirement, " + ".join(["1"] * 32) + " == 32").issues == ()
+    assert _issue(host, ScopeSlot.gate_requirement, expression) == CheckIssue(
+        CHECK_FAILED, 1, 1, NESTING_MESSAGE
+    )
+
+
+def test_located_message_names_the_file_line_and_column() -> None:
+    assert located_message("flow.yaml", 2, 15, "no overload of _==_ takes (string, int)") == (
+        "flow.yaml, line 2, column 15: no overload of _==_ takes (string, int)"
+    )
+
+
+# --- check writes nothing ------------------------------------------------------------------------------------
+
+
+def _tree(folder: Path) -> list[tuple[str, int]]:
+    return sorted((str(path.relative_to(folder)), path.stat().st_mtime_ns) for path in folder.rglob("*"))
+
+
+def test_check_returns_no_bundle_and_writes_no_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    packaged = Path(str(PACKAGED_PROFILES))
+    before = _tree(packaged)
+    result = CelHost(SCOPES).check(ScopeSlot.gate_requirement, 'decision.id == "G1"')
+    assert [item.name for item in dataclasses.fields(CheckResult)] == ["issues", "output_type", "program"]
+    assert result.program is not None
+    assert list(tmp_path.iterdir()) == []
+    assert _tree(packaged) == before
+
+
+# --- program: a compiled payload, never checked again --------------------------------------------------------
+
+
+def test_program_evaluates_a_payload_without_checking_it_again(host: CelHost) -> None:
+    other = cel.NewEnv(
+        config=cel.NewEnvConfigFromYaml('name: "other"\nvariables:\n  - name: "w"\n    type_name: "int"\n')
+    )
+    payload = other.compile("w + 1").serialize()
+    assert host.check(ScopeSlot.gate_requirement, "w + 1 == 3").issues[0].code == CHECK_FAILED
+
+    program = host.program("synthetic.gate", payload)
+
+    assert program.output_type == "int"
+    assert program.expression.eval(data={"w": 2}).value() == 3
+
+
+def test_program_round_trips_a_checked_expression_of_the_scope(host: CelHost) -> None:
+    checked = host.check(ScopeSlot.gate_requirement, "true && !false").program
+    assert checked is not None
+    program = host.program("synthetic.gate", checked.expression.serialize())
+    assert program.output_type == "bool"
+    assert program.expression.eval().value() is True
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [b"\xff\xff not an Any", cel.NewEnv().compile("1 + 1", disable_check=True).serialize()],
+    ids=["not-an-any", "parsed-not-checked"],
+)
+def test_program_refuses_a_payload_that_isnt_a_checked_expression(host: CelHost, payload: bytes) -> None:
+    with pytest.raises(ProgramRefused):
+        host.program("synthetic.gate", payload)
+
+
+# --- one string literal --------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        '"none"',
+        "'none'",
+        '"""none"""',
+        "'''none'''",
+        'r"none"',
+        "R'none'",
+        '"n\\x6fne"',
+        ' ( "none" ) ',
+        '"none" // x',
+    ],
+)
+def test_string_literal_recognises_every_spelling_of_one_literal(expression: str) -> None:
+    assert string_literal(expression) == "none"
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        '"no" + "ne"',
+        "none",
+        "'a' 'b'",
+        '"""a""" + """b"""',
+        '("none"',
+        '"none")',
+        "1",
+        'b"none"',
+        '["none"][0]',
+        "",
+    ],
+)
+def test_string_literal_refuses_anything_but_one_literal(expression: str) -> None:
+    assert string_literal(expression) is None
