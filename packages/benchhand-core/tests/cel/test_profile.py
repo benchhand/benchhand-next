@@ -22,7 +22,12 @@ from benchhand_core.cel.findings import (
     UNKNOWN_TYPE,
 )
 from benchhand_core.cel.host import PACKAGED_PROFILES
-from benchhand_core.cel.profile import EXTENSION_INVENTORY, manifest_digest, profile_digest
+from benchhand_core.cel.profile import (
+    EXTENSION_INVENTORY,
+    MAX_ARTIFACT_BYTES,
+    manifest_digest,
+    profile_digest,
+)
 
 from .conftest import GATE, rewrite_manifest
 
@@ -31,9 +36,9 @@ JCS_VECTOR = REPO_ROOT / "tests" / "fixtures" / "cel" / "jcs-vector"
 SCOPES = {ScopeSlot.gate_requirement: GATE}
 
 
-def _refusal(folder: Path, scope: str = GATE, **bounds: int) -> ScopeRefused:
+def _refusal(folder: Path, scope: str = GATE, max_artifact_bytes: int = MAX_ARTIFACT_BYTES) -> ScopeRefused:
     with pytest.raises(ScopeRefused) as refused:
-        CelHost(SCOPES, profiles=folder, **bounds).load(scope)
+        CelHost(SCOPES, profiles=folder, max_artifact_bytes=max_artifact_bytes).load(scope)
     return refused.value
 
 

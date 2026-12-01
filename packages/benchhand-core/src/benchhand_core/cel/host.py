@@ -19,26 +19,31 @@ output type in CEL's notation. An expression whose output type isn't its slot's 
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import InitVar, dataclass, field
 from importlib.resources import files
 from importlib.resources.abc import Traversable
 from types import MappingProxyType
 
 from benchhand_contracts.models.cel.profile_schema import PrimitiveType
-from benchhand_contracts.models.cel.scope_schema import ScopeSlot
+from benchhand_contracts.models.cel.scope_schema import ScopeDeclaration, ScopeSlot
 from cel_expr_python import cel
 from google.protobuf import any_pb2, descriptor_pb2, descriptor_pool
+from google.protobuf.descriptor import Descriptor
 from google.protobuf.message import DecodeError
 
+from benchhand_core.cel.activation import NO_DECLARATION, EvalRefused, typed_activation
 from benchhand_core.cel.findings import (
+    ACTIVATION_INVALID,
     CHECK_FAILED,
     CHECK_OUTPUT_TYPE,
+    EVAL_UNKNOWN,
     LATER_ISSUE_MESSAGE,
     NESTING_MESSAGE,
     PROFILE_INVALID,
     UNKNOWN_TYPE,
     UNRECOGNISED_MESSAGE,
+    eval_finding,
     issue_message,
     packaged_file,
     profile_finding,
@@ -163,20 +168,54 @@ class ProgramRefused(ValueError):
 PROGRAM_ELSEWHERE = "the program was checked against another scope or profile, so it can't run in this one"
 
 
-class CelHost:
-    """The host's CEL adapter: ``load``, ``check`` and ``program``.
+@dataclass(frozen=True)
+class Evaluation:
+    """What evaluating one program gives: its output, or, when the evaluation failed, ``cel.eval.unknown`` and
+    no output. A failed evaluation's coverage is UNKNOWN: it is never a pass and never a no-match (FR-028,
+    FR-030). A ``list(string)`` output is a tuple."""
 
-    ``scopes`` names the scope that types each slot ``check`` serves. ``profiles`` is the folder of the
-    packaged profiles, the installed distribution's unless a test passes another."""
+    value: bool | str | tuple[str, ...] | None
+    unknown: Finding | None
+
+
+ITERATION_BUDGET_MESSAGE = "the evaluation ran past the engine's iteration budget"
+OUTPUT_TYPE_MESSAGE = "the output isn't the slot's type"
+EVAL_FAILED_MESSAGE = "the evaluation failed"
+_ITERATION_BUDGET_PREFIX = "INTERNAL: Iteration budget exceeded"
+_ERROR_MESSAGES: tuple[tuple[str, str], ...] = (
+    ("INVALID_ARGUMENT: divide by zero", "the evaluation divided by zero"),
+    ("INVALID_ARGUMENT: modulus by zero", "the evaluation divided by zero"),
+    ("NOT_FOUND: Key not found in map", "the evaluation read a map key that the map doesn't hold"),
+    ("UNKNOWN: Index error", "the evaluation read a list index past the list's end"),
+    ("UNKNOWN: No matching overloads found", "no overload of an operator takes the values it got"),
+    ("OUT_OF_RANGE: ", "the evaluation went past a number's range"),
+)
+"""The fixed message of each kind of engine error, by the start of its text. The rest of the engine's text may
+quote a value, so it never reaches a finding (FR-049)."""
+
+
+class CelHost:
+    """The host's CEL adapter: ``load``, ``check``, ``program`` and ``eval``.
+
+    ``scopes`` names the scope that types each slot ``check`` serves. ``declarations`` are the scopes'
+    ``Cel.Scope.ScopeDeclaration`` entries, which ``eval`` validates each activation by; a scope without one
+    evaluates nothing. ``profiles`` is the folder of the packaged profiles, the installed distribution's unless
+    a test passes another."""
 
     def __init__(
         self,
         scopes: Mapping[ScopeSlot, str],
         *,
+        declarations: Sequence[ScopeDeclaration] = (),
         profiles: Traversable = PACKAGED_PROFILES,
         max_artifact_bytes: int = MAX_ARTIFACT_BYTES,
     ) -> None:
         self._scopes = dict(scopes)
+        self._declarations: dict[str, ScopeDeclaration] = {}
+        for declaration in declarations:
+            if declaration.name in self._declarations:
+                raise ValueError(f"scope {declaration.name} is declared twice")
+            self._declarations[declaration.name] = declaration.model_copy(deep=True)
         self._profiles = profiles
         self._max_artifact_bytes = max_artifact_bytes
         self._loaded: dict[str, LoadedScope] = {}
@@ -224,6 +263,26 @@ class CelHost:
             scope, loaded.profile_digest, cel_type_name(expression.return_type().name()), expression
         )
 
+    def eval(self, program: Program, activation: Mapping[str, object]) -> Evaluation:
+        """Evaluate ``program``, a ``program`` result, on ``activation`` without checking it again (FR-025).
+
+        Raises ``EvalRefused`` before the program runs when the activation fails ``typed_activation``
+        (FR-027, FR-051), ``ProgramRefused`` when ``program`` was made against another profile digest than the
+        loaded scope's, and ``ScopeRefused`` as ``load`` does. An evaluation that fails, an exhausted iteration
+        budget included, or whose output isn't its slot's type gives ``cel.eval.unknown`` and no output."""
+        if not isinstance(program, Program):
+            raise TypeError("eval takes a Program from CelHost.program")
+        loaded = self.load(program.scope)
+        if program.profile_digest != loaded.profile_digest:
+            raise ProgramRefused(PROGRAM_ELSEWHERE)
+        declaration = self._declarations.get(program.scope)
+        if declaration is None:
+            raise EvalRefused([eval_finding(ACTIVATION_INVALID, program.scope, NO_DECLARATION)])
+        data = typed_activation(
+            loaded.name, loaded._manifest, _variable_messages(loaded), declaration, activation
+        )
+        return _evaluated(program, data, SLOT_OUTPUT_TYPES[declaration.slot])
+
 
 def _deserialize(loaded: LoadedScope, payload: bytes) -> cel.Expression:
     try:
@@ -236,6 +295,60 @@ def _deserialize(loaded: LoadedScope, payload: bytes) -> cel.Expression:
         return loaded.env.deserialize(payload)
     except RuntimeError:
         raise ProgramRefused("the payload doesn't deserialize in this scope's environment") from None
+
+
+# --- evaluation ---------------------------------------------------------------------------------------------
+
+
+def _variable_messages(loaded: LoadedScope) -> dict[str, Descriptor]:
+    return {
+        variable.name: loaded.pool.FindMessageTypeByName(variable.type)
+        for variable in loaded._manifest.variables
+        if not isinstance(variable.type, PrimitiveType)
+    }
+
+
+def _evaluated(program: Program, data: dict[str, object], output_type: str) -> Evaluation:
+    try:
+        result = program.expression.eval(data=data)
+    except RuntimeError as failed:
+        return _unknown(program.scope, _raised_message(failed))
+    if result.type().name() == "ERROR":
+        return _unknown(program.scope, _error_message(str(result.plain_value())))
+    value = _slot_value(result.plain_value(), output_type)
+    if value is None:
+        return _unknown(program.scope, OUTPUT_TYPE_MESSAGE)
+    return Evaluation(value, None)
+
+
+def _unknown(scope: str, message: str) -> Evaluation:
+    return Evaluation(None, eval_finding(EVAL_UNKNOWN, scope, message))
+
+
+def _raised_message(failed: RuntimeError) -> str:
+    """The fixed message of an exception the engine raised while evaluating. Only an exhausted iteration budget
+    has its own; every other one is ``EVAL_FAILED_MESSAGE``."""
+    if str(failed).startswith(_ITERATION_BUDGET_PREFIX):
+        return ITERATION_BUDGET_MESSAGE
+    return EVAL_FAILED_MESSAGE
+
+
+def _error_message(engine_text: str) -> str:
+    for prefix, message in _ERROR_MESSAGES:
+        if engine_text.startswith(prefix):
+            return message
+    return EVAL_FAILED_MESSAGE
+
+
+def _slot_value(value: object, output_type: str) -> bool | str | tuple[str, ...] | None:
+    """``value`` as an output of ``output_type``, or None when it isn't one. Nothing is coerced."""
+    if output_type == "bool":
+        return value if isinstance(value, bool) else None
+    if output_type == "string":
+        return value if isinstance(value, str) else None
+    if isinstance(value, list) and all(isinstance(item, str) for item in value):
+        return tuple(value)
+    return None
 
 
 # --- the environment ----------------------------------------------------------------------------------------
