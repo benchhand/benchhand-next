@@ -68,6 +68,7 @@ from benchhand_core.record.model import (
 )
 
 DECISION_FILE = re.compile(r"(?P<id>DR-[0-9]{3})-(?P<slug>[a-z0-9]+(?:-[a-z0-9]+)*)\.md")
+DECISION_ID = re.compile(r"DR-[0-9]{3}(?=-)")  # the id a decision file name starts with, whatever its slug
 
 Document = ContractModel | list[ContractModel]
 
@@ -112,6 +113,8 @@ class RecordRead:
     )
     parts: dict[str, Part] = field(default_factory=dict)
     decisions: dict[str, Decision] = field(default_factory=dict)
+    # the ids of hw/decisions/DR-###-*.md files that didn't read; each keeps its reader error
+    unreadable_decisions: set[str] = field(default_factory=set)
     manufacturing: dict[str, ContractModel] = field(default_factory=dict)
     guidelines: dict[str, Guideline] = field(default_factory=dict)
     policy: Policy | None = None
@@ -480,6 +483,8 @@ class _Reader:
                 decision = read_decision(self.root, file_name)
             except RecordError as error:
                 self.read.errors.append(error)
+                if (candidate := DECISION_ID.match(file_name)) is not None:
+                    self.read.unreadable_decisions.add(candidate[0])
                 continue
             if decision.id in self.read.decisions:
                 other = self.read.decisions[decision.id].file_name

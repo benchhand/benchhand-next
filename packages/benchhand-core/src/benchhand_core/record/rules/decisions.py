@@ -80,10 +80,16 @@ def _reference(path: str, where: Where, ref: str, read: RecordRead) -> Finding |
     return None
 
 
-def unknown_decision(decision: str, decisions: Collection[str], row: int) -> Finding | None:
-    """The finding for the verification.csv data row `row` (from 0) when its decision id names none of the
-    record's readable `decisions`. The caller passes an id that met the row contract, so it is safe to name."""
-    if decision in decisions:
+DECIDED_RESULTS = frozenset({"not_applicable", "waived"})  # the results whose row cites its decision (FR-008)
+
+
+def unknown_decision(
+    result: object, decision: object, decisions: Collection[str], row: int
+) -> Finding | None:
+    """The finding for the verification.csv data row `row` (from 0) when it is a not_applicable or waived row
+    whose decision id names none of the record's readable `decisions`. The caller passes an id that met the row
+    contract, so it is safe to name."""
+    if result not in DECIDED_RESULTS or not isinstance(decision, str) or decision in decisions:
         return None
     message = f"{decision} has no readable record {documents.DECISIONS_DIR}/{decision}-<slug>.md"
     at = pointer(row, "decision")

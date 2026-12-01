@@ -974,12 +974,50 @@ def test_a_waived_row_with_blank_reason_and_decision_cells_lacks_each_by_name(la
     ]
 
 
-def test_a_planned_row_citing_an_unknown_decision_is_the_same_finding(lamp_arm: Path) -> None:
-    """The decision column is open to every row, so no row cites a missing decision unseen."""
-    set_row(lamp_arm, 0, "planned", "", "DR-099")
-    assert [shown(finding) for finding in validate(lamp_arm)] == [
-        ("verification.unknown_decision", "error", MATRIX, None, "/0/decision", "DR-099")
+@pytest.mark.parametrize("result", ["planned", "pass", "fail", "not_assessed"])
+def test_a_row_of_another_result_citing_an_unknown_decision_is_no_finding(
+    lamp_arm: Path, result: str
+) -> None:
+    """FR-008 names not_applicable and waived rows only, in validate and in the assessment."""
+    set_row(lamp_arm, 0, result, "", "DR-099")
+    assert [f for f in validate(lamp_arm) if f.code == "verification.unknown_decision"] == []
+    assert "verification.unknown_decision" not in {code for code, _, _ in on_matrix(assessed(lamp_arm))}
+
+
+def test_rows_citing_an_unreadable_decision_keep_its_reader_error_and_name_one_skip_for_its_id(
+    lamp_arm: Path,
+) -> None:
+    """FR-026, FR-027: the decision record's reader error is the one finding for the cause, so no
+    verification.unknown_decision follows, and the id is named as skipped once, not once per row."""
+    (lamp_arm / "hw/decisions/DR-099-test.md").write_text("# no front matter\n", encoding="utf-8")
+    header = ["requirement", "method", "criteria", "result", "evidence", "reason", "decision"]
+    rows = [{**row, "reason": "", "decision": ""} for row in matrix_rows(lamp_arm)]
+    rows[2] |= {"result": "not_applicable", "decision": "DR-099"}
+    rows[3] |= {"result": "waived", "reason": "Too short a run.", "decision": "DR-099"}
+    write_matrix(lamp_arm, header, in_order(rows, header))
+    findings = validate(lamp_arm)
+
+    on_decision = [shown(f) for f in findings if f.subject == "DR-099" or "DR-099" in (f.path or "")]
+    reader_error = next(f for f in findings if f.path == "hw/decisions/DR-099-test.md")
+    assert [(code, path) for code, _, path, *_ in on_decision] == [
+        (reader_error.code, "hw/decisions/DR-099-test.md"),  # the reader's error, kept
+        ("record.check_skipped", MATRIX),
     ]
+    assert on_decision[1] == ("record.check_skipped", "info", MATRIX, None, None, "DR-099")
+    assert "verification.unknown_decision" not in {f.code for f in findings}
+
+
+def test_a_row_citing_an_unknown_decision_with_a_broken_result_cell_names_one_skip(lamp_arm: Path) -> None:
+    """FR-027: whether the row needs its decision is unknown, so the check names its skip for the result."""
+    header = ["requirement", "method", "criteria", "result", "evidence", "reason", "decision"]
+    rows = [{**row, "reason": "", "decision": ""} for row in matrix_rows(lamp_arm)]
+    rows[2] |= {"result": "maybe", "decision": "DR-099"}
+    rows[3] |= {"result": "maybe", "decision": "DR-098"}
+    write_matrix(lamp_arm, header, in_order(rows, header))
+    findings = validate(lamp_arm)
+    assert [
+        shown(f) for f in findings if f.code in ("record.check_skipped", "verification.unknown_decision")
+    ] == [("record.check_skipped", "info", MATRIX, None, None, "result")]
 
 
 def test_a_not_applicable_row_with_a_malformed_decision_id_is_the_reader_s_named_finding_and_raises_nothing(
@@ -998,17 +1036,22 @@ def test_a_not_applicable_row_with_a_malformed_decision_id_is_the_reader_s_named
 def test_csv_header_naming_decision_twice_names_the_decision_reference_check_as_skipped(
     lamp_arm: Path,
 ) -> None:
-    """FR-027: which decision a row cites is ambiguous, so the check is named once as skipped, not per row."""
+    """FR-027: which decision a row cites is ambiguous, so the check is named once as skipped, not per row,
+    when a row needs its decision: a not_applicable or waived row, or one whose result is unknown."""
     header = ["requirement", "method", "criteria", "result", "evidence", "decision", "decision"]
     rows = [[*cells, "DR-004", "DR-099"] for cells in in_order(matrix_rows(lamp_arm), header[:5])]
+    write_matrix(lamp_arm, header, rows)  # every row planned: no row needs its decision
+    assert "decision references" not in " ".join(finding.message for finding in validate(lamp_arm))
+
+    rows[2][3] = rows[3][3] = "not_applicable"
     write_matrix(lamp_arm, header, rows)
-    findings = validate(lamp_arm)
-    assert [shown(finding) for finding in findings] == [
-        ("record.csv_columns", "error", MATRIX, 1, None, "decision"),
-        ("record.check_skipped", "info", MATRIX, 1, None, "decision"),  # the row contract
-        ("record.check_skipped", "info", MATRIX, 1, None, "decision"),  # the decision references
-    ]
-    assert "decision references" in findings[2].message
+    skips = [shown(f) for f in validate(lamp_arm) if "decision references" in f.message]
+    assert skips == [("record.check_skipped", "info", MATRIX, 1, None, "decision")]
+
+    rows[2][3] = rows[3][3] = "maybe"  # a result the contract refuses: the row may need its decision
+    write_matrix(lamp_arm, header, rows)
+    skips = [shown(f) for f in validate(lamp_arm) if "decision references" in f.message]
+    assert skips == [("record.check_skipped", "info", MATRIX, 1, None, "decision")]
 
     write_matrix(lamp_arm, header, [])  # no row cites anything: nothing is skipped
     assert "decision references" not in " ".join(finding.message for finding in validate(lamp_arm))

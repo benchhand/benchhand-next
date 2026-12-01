@@ -363,8 +363,8 @@ def _unsupported(stated: str, shown: str) -> bool:
 
 def _verification(state: _State, table: Mapping[str, Mapping[str, str]], decisions: Collection[str]) -> None:
     """A stated pass, waiver or not_assessed in verification.csv that the evidence does not show is a
-    finding: a CSV result alone is not evidence (evidence.py:1069-1102). A row's decision id that names none
-    of the record's `decisions` is a finding, by the rule validate shares (FR-008)."""
+    finding: a CSV result alone is not evidence (evidence.py:1069-1102). A not_applicable or waived row whose
+    decision id names none of the record's `decisions` is a finding, by the rule validate shares (FR-008)."""
     for index, row in enumerate(state.record.verification):
         req = str(row.get("requirement") or "")
         levels = [result for result in (table.get(req) or {}).values() if result != NOT_REQUIRED]
@@ -379,11 +379,8 @@ def _verification(state: _State, table: Mapping[str, Mapping[str, str]], decisio
             state.findings.append(
                 _finding("evidence.csv_unsupported", "error", "hw/verification.csv", message, pointer=pointer)
             )
-        decision = row.get("decision")
-        if (
-            isinstance(decision, str)
-            and (unknown := unknown_decision(decision, decisions, index)) is not None
-        ):
+        unknown = unknown_decision(stated, row.get("decision"), decisions, index)
+        if unknown is not None:
             state.findings.append(unknown)
 
 
