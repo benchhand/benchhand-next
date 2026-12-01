@@ -339,7 +339,7 @@ and compute staleness. Validate a step whose receiver is rotated and whose direc
   `kit`, with `assembly.role_conflict`. A kit item is a `make` or `buy` part. (Source: the kinds design D6;
   owner clarification 2026-11-28, kit items.)
 - **FR-004**: A part MUST accept `make_buy: existing`. An existing part MUST carry a dimension range with its
-  basis (`measured`, `standard`, `user-declared` or `assumed`) and its sources. It MUST NOT carry `supplier`,
+  basis (`measured`, `standard`, `user_declared` or `assumed`) and its sources. It MUST NOT carry `supplier`,
   `procurement`, `manufacture` or `intent`. (Source: prototype #333; plan §12a; RULE-01; IR-003.)
 - **FR-005**: For an existing part, the evidence generator MUST record the purchase, route, process, form and
   manufacture obligations as `not_applicable` with the role as the reason. The interface, clearance, sweep
