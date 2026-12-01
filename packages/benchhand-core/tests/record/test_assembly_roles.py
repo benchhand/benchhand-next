@@ -8,14 +8,30 @@ Quickstart scenario 2's resolution cases, research R4's nesting and R5's categor
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 import pytest
 from benchhand_contracts.models.record.assembly_schema import ContextGroup, Role
 from benchhand_contracts.models.record.part_schema import MakeBuy, PurchasedClass
 from benchhand_core.record.model import Assembly, Part
-from benchhand_core.record.rules.assembly import AssemblyTooLargeError, inventory
-from benchhand_core.record.rules.roles import FilterCategory, ResolvedOccurrence, resolve_occurrences
+from benchhand_core.record.rules import nesting
+from benchhand_core.record.rules.assembly import AssemblyTooLargeError, ComposedPlacement, inventory
+from benchhand_core.record.rules.nesting import CYCLE
+from benchhand_core.record.rules.roles import (
+    FINAL_ASSEMBLY_LABEL,
+    KIT_GROUP,
+    MADE_GROUP,
+    PRODUCT_GROUP,
+    PURCHASED_GROUP,
+    TOOLING_GROUP,
+    FilterCategory,
+    ResolvedOccurrence,
+    TreeNode,
+    TreePath,
+    product_tree_groups,
+    resolve_occurrences,
+)
 
 MADE, BOUGHT, EXISTING, TOOL = "LMP-0001", "LMP-0002", "LMP-0003", "LMP-0004"
 FILLER = "LMP-0009"  # placed in a subassembly that holds nothing else; it has no part record
@@ -382,3 +398,259 @@ def test_a_record_past_the_size_budget_is_refused() -> None:
     placed, _ = inventory(assembly, PARTS)
     with pytest.raises(AssemblyTooLargeError):
         resolve_occurrences(assembly, PARTS, placed)
+
+
+# --------------------------------------------------------------------------- tree paths (FR-013, FR-036 to FR-042)
+
+INSERT, BOLT = "LMP-0005", "LMP-0006"
+CLASSED = PARTS | {
+    INSERT: part(INSERT, "buy", purchased_class="inserts"),
+    BOLT: part(BOLT, "buy", purchased_class="fasteners"),
+}
+
+
+def trees(
+    record: dict[str, Any], parts: dict[str, Part] = CLASSED
+) -> tuple[dict[str, ResolvedOccurrence], tuple[TreePath, ...]]:
+    """Each occurrence resolved, and the product tree's group paths."""
+    assembly = Assembly.model_validate({"joints": [], **record})
+    placed, _ = inventory(assembly, parts)
+    resolved = resolve_occurrences(assembly, parts, placed)
+    return resolved, product_tree_groups(assembly, placed, resolved)
+
+
+def keys(path: TreePath | None) -> tuple[str, ...] | None:
+    return None if path is None else tuple(node.key for node in path)
+
+
+def test_tree_path_a_bought_part_with_no_class_is_under_purchased_other() -> None:
+    found = one(BOUGHT)
+    assert keys(found.product_path) == ("base", "[Purchased]", "[Other]")
+    assert keys(found.scene_path) == ("[Product]", "base", "[Purchased]", "[Other]")
+
+
+def test_tree_path_a_made_part_is_under_its_subassembly_then_made() -> None:
+    assert keys(one(MADE).product_path) == ("base", "[Made]")
+
+
+def test_tree_path_a_subassembly_with_no_bought_part_still_holds_made_then_purchased() -> None:
+    record = {"occurrences": [occurrence("a", MADE)], "subassemblies": [subassembly("base", "a")]}
+    _, groups = trees(record)
+    assert [keys(path) for path in groups] == [("base",), ("base", "[Made]"), ("base", "[Purchased]")]
+
+
+def test_tree_path_a_purchased_subgroup_with_no_part_has_no_node_and_the_rest_keep_fr_037s_order() -> None:
+    record = {
+        "occurrences": [occurrence("other", BOUGHT), occurrence("bolt", BOLT), occurrence("insert", INSERT)],
+        "subassemblies": [subassembly("base", "other", "bolt", "insert")],
+    }
+    _, groups = trees(record)
+    assert [keys(path) for path in groups] == [
+        ("base",),
+        ("base", "[Made]"),
+        ("base", "[Purchased]"),
+        ("base", "[Purchased]", "[Fasteners]"),
+        ("base", "[Purchased]", "[Inserts]"),
+        ("base", "[Purchased]", "[Other]"),
+    ]
+
+
+def test_tree_path_a_subgroups_label_is_its_bracketed_fr_037_name() -> None:
+    bearing = {BOUGHT: part(BOUGHT, "buy", purchased_class="bearings_and_shafts")}
+    record = {"occurrences": [occurrence("a", BOUGHT)], "subassemblies": [subassembly("base", "a")]}
+    found, _ = trees(record, bearing)
+    assert found["a"].product_path is not None
+    assert found["a"].product_path[-1] == TreeNode("[Bearings and shafts]", "[Bearings and shafts]")
+
+
+def test_tree_path_two_subassemblies_with_one_title_and_one_titled_made_stay_distinct_nodes() -> None:
+    record = {
+        "occurrences": [occurrence("a", MADE), occurrence("b", MADE), occurrence("c", MADE)],
+        "subassemblies": [
+            subassembly("left", "a", title="Arm"),
+            subassembly("right", "b", title="Arm"),
+            subassembly("odd", "c", title="[Made]"),
+        ],
+    }
+    found, groups = trees(record)
+    assert [found[ident].product_path for ident in ("a", "b", "c")] == [
+        (TreeNode("left", "Arm"), MADE_GROUP),
+        (TreeNode("right", "Arm"), MADE_GROUP),
+        (TreeNode("odd", "[Made]"), MADE_GROUP),
+    ]
+    assert len(set(groups)) == len(groups) == 9
+
+
+def final_assembly_record(*, marked: bool) -> dict[str, Any]:
+    """`final` nests in `base`, holds the ring that joins them and has the child `arm`; each places its members."""
+    marker: dict[str, object] = {"final_assembly": True} if marked else {}
+    return {
+        "occurrences": [
+            occurrence("plate", MADE, placement={"translation_mm": [0, 0, 5]}),
+            occurrence("ring", BOUGHT),
+            occurrence("link", MADE, placement={"translation_mm": [1, 0, 0]}),
+        ],
+        "subassemblies": [
+            subassembly("base", "plate", title="Base"),
+            subassembly(
+                "final",
+                "ring",
+                title="Joining",
+                parent="base",
+                placement={"translation_mm": [0, 0, 100]},
+                **marker,
+            ),
+            subassembly("arm", "link", title="Arm", parent="final", placement={"translation_mm": [0, 20, 0]}),
+        ],
+    }
+
+
+def test_tree_path_a_nested_final_assembly_is_labelled_where_the_record_nests_it() -> None:
+    found, groups = trees(final_assembly_record(marked=True))
+    final = TreeNode("final", FINAL_ASSEMBLY_LABEL)
+    assert found["ring"].product_path == (
+        TreeNode("base", "Base"),
+        final,
+        PURCHASED_GROUP,
+        TreeNode("[Other]", "[Other]"),
+    )
+    assert found["link"].product_path == (TreeNode("base", "Base"), final, TreeNode("arm", "Arm"), MADE_GROUP)
+    assert (TreeNode("base", "Base"), final, MADE_GROUP) in groups
+
+
+def test_tree_path_the_final_assembly_marker_changes_no_composed_placement() -> None:
+    def placements(marked: bool) -> Mapping[str, ComposedPlacement]:
+        assembly = Assembly.model_validate({"joints": [], **final_assembly_record(marked=marked)})
+        placed, _ = inventory(assembly, CLASSED)
+        return placed.placements
+
+    marked = placements(True)
+    assert marked == placements(False)
+    assert len(marked) == 3
+
+
+def test_tree_path_a_context_occurrence_has_no_product_path_and_a_scene_path_under_context_and_its_group() -> (
+    None
+):
+    record = {
+        "occurrences": [occurrence("desk", EXISTING), occurrence("wall", MADE, role="context")],
+        "subassemblies": [subassembly("base", "desk"), subassembly("room", "wall", context_group="mounting")],
+    }
+    found, _ = trees(record)
+    assert (found["desk"].product_path, keys(found["desk"].scene_path)) == (None, ("[Context]", "[Existing]"))
+    assert (found["wall"].product_path, keys(found["wall"].scene_path)) == (None, ("[Context]", "[Mounting]"))
+
+
+def test_tree_path_a_tooling_occurrence_has_no_product_path_and_a_scene_path_under_tooling() -> None:
+    found = one(MADE, role="tooling")
+    assert (found.product_path, found.scene_path) == (None, (TOOLING_GROUP,))
+
+
+def test_tree_path_an_empty_kit_gives_no_kit_node() -> None:
+    record = {"occurrences": [occurrence("a", MADE)], "subassemblies": [subassembly("base", "a")]}
+    _, groups = trees(record)
+    assert not any(KIT_GROUP in path for path in groups)
+
+
+def test_tree_path_a_kit_holds_made_then_purchased_under_its_own_node_after_the_subassemblies() -> None:
+    record = {
+        "occurrences": [occurrence("a", MADE), occurrence("spare", BOLT, role="kit")],
+        "subassemblies": [subassembly("base", "a"), subassembly("spares", "spare", parent="base")],
+    }
+    found, groups = trees(record)
+    assert keys(found["spare"].product_path) == ("[Kit]", "[Purchased]", "[Fasteners]")
+    assert keys(found["spare"].scene_path) == ("[Product]", "[Kit]", "[Purchased]", "[Fasteners]")
+    assert [keys(path) for path in groups][-4:] == [
+        ("[Kit]",),
+        ("[Kit]", "[Made]"),
+        ("[Kit]", "[Purchased]"),
+        ("[Kit]", "[Purchased]", "[Fasteners]"),
+    ]
+
+
+def test_tree_path_a_single_printed_parts_inserts_are_under_purchased_inserts() -> None:
+    """US6: one printed part with two heat-set inserts, and the insert tool that sets them."""
+    record = {
+        "occurrences": [
+            occurrence("body", MADE),
+            occurrence("insert-1", INSERT),
+            occurrence("insert-2", INSERT),
+            occurrence("iron", TOOL, role="tooling"),
+        ],
+        "subassemblies": [subassembly("part", "body", "insert-1", "insert-2", "iron")],
+    }
+    found, groups = trees(record)
+    assert [keys(found[ident].product_path) for ident in ("body", "insert-1", "insert-2")] == [
+        ("part", "[Made]"),
+        ("part", "[Purchased]", "[Inserts]"),
+        ("part", "[Purchased]", "[Inserts]"),
+    ]
+    assert keys(found["iron"].scene_path) == ("[Tooling]",)
+    assert [keys(path) for path in groups][-1] == ("part", "[Purchased]", "[Inserts]")
+
+
+def test_tree_path_every_ancestor_of_a_built_subassembly_is_built_and_a_tooling_one_is_not() -> None:
+    record = {
+        "occurrences": [occurrence("desk", EXISTING), occurrence("link", MADE), occurrence("jig", MADE)],
+        "subassemblies": [
+            subassembly("room", "desk"),
+            subassembly("frame", parent="room", role="context"),
+            subassembly("arm", "link", parent="frame", role="product"),
+            subassembly("jigs", "jig", role="tooling"),
+        ],
+    }
+    found, groups = trees(record)
+    assert keys(found["link"].product_path) == ("room", "frame", "arm", "[Made]")
+    built = [keys(path) for path in groups if path[-1].key not in {"[Made]", "[Purchased]"}]
+    assert built == [("room",), ("room", "frame"), ("room", "frame", "arm")]
+    assert all(path[:depth] in groups for path in groups for depth in range(1, len(path)))
+
+
+def test_tree_path_a_product_occurrence_with_no_part_record_has_no_product_path() -> None:
+    record = {"occurrences": [occurrence("a", FILLER)], "subassemblies": [subassembly("base", "a")]}
+    found, _ = trees(record)
+    assert (found["a"].product_path, found["a"].scene_path) == (None, (PRODUCT_GROUP,))
+
+
+def test_tree_path_a_subassembly_on_a_cycle_has_no_node_and_its_occurrences_no_product_path() -> None:
+    """Neither the cycle's own occurrences nor a kit occurrence below it reach the product tree, so the cycle
+    gives no `[Kit]` node; validate's one cycle finding is all the record gets."""
+    record = {
+        "occurrences": [
+            occurrence("a", MADE),
+            occurrence("b", MADE),
+            occurrence("c", MADE),
+            occurrence("spare", BOLT, role="kit"),
+        ],
+        "subassemblies": [
+            subassembly("base", "c"),
+            subassembly("left", "a", parent="right"),
+            subassembly("right", "b", parent="left"),
+            subassembly("spares", "spare", parent="left"),
+        ],
+    }
+    found, groups = trees(record)
+    assert [found[ident].product_path for ident in ("a", "b", "spare")] == [None, None, None]
+    assert keys(found["spare"].scene_path) == ("[Product]",)
+    assert {path[0].key for path in groups} == {"base"}
+    assembly = Assembly.model_validate({"joints": [], **record})
+    placed, _ = inventory(assembly, CLASSED)
+    assert [finding.code for finding in nesting.check(assembly, placed)] == [CYCLE]
+
+
+def test_tree_path_keys_and_paths_are_stable_when_the_record_is_reordered() -> None:
+    record = final_assembly_record(marked=True)
+    record["occurrences"] += [occurrence("spare", INSERT, role="kit"), occurrence("desk", EXISTING)]
+    record["subassemblies"][0]["occurrences"] += ["@desk", "@spare"]
+    reordered = {
+        "occurrences": record["occurrences"][::-1],
+        "subassemblies": [
+            {**item, "occurrences": item["occurrences"][::-1]} for item in record["subassemblies"][::-1]
+        ],
+    }
+    first, first_groups = trees(record)
+    second, second_groups = trees(reordered)
+    assert first == second
+    assert set(first_groups) == set(second_groups)
+    # base, final and arm each hold [Made] and [Purchased]; final adds [Other], the kit [Inserts].
+    assert len(first_groups) == len(second_groups) == 14

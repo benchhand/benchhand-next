@@ -208,6 +208,22 @@ def test_validate_reports_each_nesting_finding(lamp_arm: Path) -> None:
     assert {PARENT_UNKNOWN, CYCLE, FINAL_ASSEMBLY_REPEATED} <= found
 
 
+def test_the_nesting_order_walks_roots_and_siblings_in_record_order_each_after_its_parent() -> None:
+    record = {
+        "subassemblies": [
+            subassembly("stand"),
+            subassembly("wiring", parent="stand"),
+            subassembly("base"),
+            subassembly("head", parent="stand"),
+            subassembly("clamp", parent="head"),
+            subassembly("arm", parent="stand"),
+        ]
+    }
+    assembly, built = placed(record)
+    expected = ("stand", "wiring", "head", "clamp", "arm", "base")
+    assert built.subassembly_order == nesting.nesting(assembly, built).order == expected
+
+
 # --------------------------------------------------------------------------- repeated subassembly ids
 
 
