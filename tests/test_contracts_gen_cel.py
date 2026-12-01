@@ -1612,7 +1612,7 @@ def _written(out: Path) -> list[str]:
     ("change", "pointer"),
     [
         ({"extensions": [{"name": "math", "version": 2**53}]}, "/extensions/0/version"),
-        ({"container": "caf\u00e9"}, "/container"),
+        ({"container": "benchhand.k\u00fcche"}, "/container"),
         (
             {"checkers_of_record": [{"engine": "cel-expr-python", "version": 0.5}]},
             "/checkers_of_record/0/version",
