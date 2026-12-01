@@ -5,7 +5,8 @@
 """common/finding.schema.json 1.1.1 (spec 008, B1): a finding names a project file, a tool argument, or only
 its subject, never both a file and an argument (FR-043, FR-044, FR-047), with an optional 1-based line and
 column (FR-007), and the marks synthetic and after_cut, which are only ever true (FR-036, FR-039). A project
-path has no drive letter (1.1.1)."""
+path has no drive letter (1.1.1). A finding about a measured quantity can carry the measured value and its limit
+as spec 005's Common.Quantity.quantity (1.2.0, B8, FR-012)."""
 
 from __future__ import annotations
 
@@ -41,6 +42,12 @@ SUBJECT_FINDING = {
     "subject": "user.toml",
     "message": "no",
 }
+QUANTITY_FINDING = FILE_FINDING | {
+    "subject": "LMP-0001",
+    "message": "LMP-0001 wall thickness 0.8 mm is below the 1.2 mm minimum",
+    "measured": {"value": 0.8, "units": "mm"},
+    "limit": {"value": 1.2, "units": "mm"},
+}
 
 VALID: dict[str, dict[str, Any]] = {
     "a file finding": FILE_FINDING,
@@ -52,6 +59,9 @@ VALID: dict[str, dict[str, Any]] = {
     "line and column on a file": FILE_FINDING | {"pointer": "/name", "line": 1, "column": 1},
     "synthetic true": FILE_FINDING | {"synthetic": True},
     "after_cut true": SUBJECT_FINDING | {"after_cut": True},
+    "a measured quantity and a limit quantity": QUANTITY_FINDING,
+    "a measured quantity against an interval limit quantity": QUANTITY_FINDING
+    | {"measured": {"value": 75, "units": "deg_C"}, "limit": {"lower": 20, "upper": 60, "units": "deg_C"}},
 }
 
 INVALID: dict[str, dict[str, Any]] = {
@@ -77,6 +87,13 @@ INVALID: dict[str, dict[str, Any]] = {
     "an explicit null optional field": FILE_FINDING | {"subject": None},
     "a Windows drive path": FILE_FINDING | {"path": "C:/hw/x.yaml"},
     "a drive-relative path": FILE_FINDING | {"path": "c:hw/x.yaml"},
+    "a measured quantity in a unit outside the fixed list": QUANTITY_FINDING
+    | {"measured": {"value": 0.8, "units": "inch"}},
+    "a limit quantity in a unit outside the fixed list": QUANTITY_FINDING
+    | {"limit": {"value": 1.2, "units": "mil"}},
+    "a measured quantity with no units": QUANTITY_FINDING | {"measured": {"value": 0.8}},
+    "a limit quantity with both a value and an interval": QUANTITY_FINDING
+    | {"limit": {"value": 1.2, "lower": 1, "upper": 2, "units": "mm"}},
 }
 
 
@@ -139,7 +156,7 @@ def _schema() -> dict[str, Any]:
 
 def test_path_references_the_project_path_scalar() -> None:
     schema = _schema()
-    assert schema["x-version"] == "1.1.2"
+    assert schema["x-version"] == "1.2.0"
     assert schema["properties"]["path"]["$ref"] == "#/$defs/ProjectPath"
     assert "path" not in schema["required"]
     assert violations(f"{FINDING_ID}#/$defs/ProjectPath", "hw/parts/LMP-0001/part.yaml") == []
@@ -152,6 +169,19 @@ def test_code_references_the_finding_code_scalar_with_the_1_1_1_pattern() -> Non
     schema = _schema()
     assert schema["properties"]["code"] == {"$ref": "#/$defs/FindingCode"}
     assert schema["$defs"]["FindingCode"]["pattern"] == "^[a-z][a-z0-9]*(\\.[a-z0-9_]+)+$"
+
+
+def test_measured_and_limit_quantities_refer_to_the_common_quantity() -> None:
+    schema = _schema()
+    for name in ("measured", "limit"):
+        assert schema["properties"][name]["$ref"] == "quantity.schema.json#/$defs/quantity"
+        assert name not in schema["required"]
+
+
+@pytest.mark.parametrize("name", ["measured", "limit"])
+def test_a_quantity_in_a_unit_outside_the_fixed_list_fails_at_its_units(name: str) -> None:
+    finding = QUANTITY_FINDING | {name: {"value": 1, "units": "inch"}}
+    assert [violation.pointer for violation in violations(FINDING_ID, finding)] == [f"/{name}/units"]
 
 
 # The examples of common/finding 1.0.0, as published before this change.
@@ -177,4 +207,39 @@ EXAMPLES_1_0_0 = [
 
 @pytest.mark.parametrize("example", EXAMPLES_1_0_0, ids=lambda example: example["code"])
 def test_a_1_0_0_finding_still_validates(example: dict[str, Any]) -> None:
+    assert violations(FINDING_ID, example) == []
+
+
+# The examples of common/finding 1.1.0, as published before the quantity fields.
+EXAMPLES_1_1_0 = [
+    *EXAMPLES_1_0_0,
+    {
+        "code": "chain.validation.argument_invalid",
+        "severity": "error",
+        "argument": ARGUMENT,
+        "message": "argument PN 'lmp-1' does not match the part number pattern",
+        "action": "Pass a part number such as LMP-0001.",
+    },
+    {
+        "code": "config.unreadable",
+        "severity": "warning",
+        "host_path": "~/.config/benchhand/user.toml",
+        "message": "user.toml can't be read: permission denied",
+        "action": "Give your user read access to ~/.config/benchhand/user.toml.",
+        "subject": "user.toml",
+    },
+    {
+        "code": "record.unreadable",
+        "severity": "error",
+        "path": "hw/parts/LMP-0001/part.yaml",
+        "line": 4,
+        "column": 7,
+        "message": "hw/parts/LMP-0001/part.yaml line 4 column 7: expected a value after ':'",
+        "subject": "LMP-0001",
+    },
+]
+
+
+@pytest.mark.parametrize("example", EXAMPLES_1_1_0, ids=lambda example: example["code"])
+def test_a_1_1_0_finding_still_validates_without_the_quantity_fields(example: dict[str, Any]) -> None:
     assert violations(FINDING_ID, example) == []

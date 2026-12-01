@@ -7,6 +7,114 @@
 export type BenchhandMCPToolResultEnvelopeProvisional = BenchhandMCPToolResultEnvelopeProvisional1;
 export type EnvelopeStatus = "ok" | "refused" | "pending" | "error";
 /**
+ * The measured value of a finding about a measured quantity; the message still names it
+ */
+export type Quantity = {
+  value?: number;
+  lower?: number;
+  upper?: number;
+  /**
+   * The closed unit set. x-units gives each unit its dimension and its factor to the dimension's canonical unit (canonical = value * factor + offset; only deg_C has an offset), and each dimension its canonical unit. An unlisted unit is refused, never guessed
+   */
+  units:
+    | "mm"
+    | "um"
+    | "m"
+    | "mm2"
+    | "mm3"
+    | "deg"
+    | "rad"
+    | "N"
+    | "kN"
+    | "N_mm"
+    | "N_m"
+    | "MPa"
+    | "GPa"
+    | "bar"
+    | "g"
+    | "kg"
+    | "kg_m3"
+    | "g_cm3"
+    | "deg_C"
+    | "K"
+    | "s"
+    | "min"
+    | "h"
+    | "d"
+    | "cycles"
+    | "count"
+    | "rpm"
+    | "Hz"
+    | "mm_s"
+    | "m_s"
+    | "percent"
+    | "dimensionless"
+    | "J"
+    | "J_m"
+    | "kJ_m2"
+    | "W"
+    | "kW"
+    | "W_m_K"
+    | "um_m_K"
+    | "per_K";
+} & {
+  [k: string]: unknown;
+};
+/**
+ * The limit the measured value was judged against; the message still names it
+ */
+export type Quantity1 = {
+  value?: number;
+  lower?: number;
+  upper?: number;
+  /**
+   * The closed unit set. x-units gives each unit its dimension and its factor to the dimension's canonical unit (canonical = value * factor + offset; only deg_C has an offset), and each dimension its canonical unit. An unlisted unit is refused, never guessed
+   */
+  units:
+    | "mm"
+    | "um"
+    | "m"
+    | "mm2"
+    | "mm3"
+    | "deg"
+    | "rad"
+    | "N"
+    | "kN"
+    | "N_mm"
+    | "N_m"
+    | "MPa"
+    | "GPa"
+    | "bar"
+    | "g"
+    | "kg"
+    | "kg_m3"
+    | "g_cm3"
+    | "deg_C"
+    | "K"
+    | "s"
+    | "min"
+    | "h"
+    | "d"
+    | "cycles"
+    | "count"
+    | "rpm"
+    | "Hz"
+    | "mm_s"
+    | "m_s"
+    | "percent"
+    | "dimensionless"
+    | "J"
+    | "J_m"
+    | "kJ_m2"
+    | "W"
+    | "kW"
+    | "W_m_K"
+    | "um_m_K"
+    | "per_K";
+} & {
+  [k: string]: unknown;
+};
+/**
  * What the result was made from, as spec 011's provenance step stamps it. Absent when the provenance step failed, which gives a warning finding instead
  */
 export type BenchhandProvenanceStampProvisional = {
@@ -125,6 +233,8 @@ export interface BenchhandFinding {
    * What the finding is about, for grouping: a part number, a document id, or the machine or tool a host diagnostic is about
    */
   subject?: string;
+  measured?: Quantity;
+  limit?: Quantity1;
   /**
    * The finding stands in for saved items that a part of a cut result doesn't show; only ever true
    */

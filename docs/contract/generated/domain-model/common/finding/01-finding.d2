@@ -19,6 +19,8 @@ direction: right
     "message": "string" { constraint: "req" }
     "action": "string"
     "subject": "string"
+    "measured": "quantity"
+    "limit": "quantity"
     "synthetic": "const true"
     "after_cut": "const true"
   }
@@ -30,5 +32,11 @@ direction: right
     "schema_path": "string" { constraint: "req" }
   }
 }
+"stub__common_quantity__quantity": {
+  class: stub
+  label: "quantity\n(common/quantity)"
+  link: "../quantity/01-quantity.svg"
+}
 
 "aggregate__common_finding"."common_finding"."argument" -> "aggregate__common_finding"."common_finding__FindingArgument": "argument [0..1]" { class: composition }
+"aggregate__common_finding"."common_finding" -> "stub__common_quantity__quantity": "measured, limit [0..1]" { class: association }

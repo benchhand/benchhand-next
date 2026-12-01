@@ -7,6 +7,7 @@ from enum import Enum
 from typing import Annotated, Literal
 from pydantic import ConfigDict, Field
 from benchhand_contracts.base import ContractModel
+from . import quantity_schema
 
 
 class Severity(Enum):
@@ -80,6 +81,20 @@ class BenchhandFinding(ContractModel):
     subject: Annotated[str | None, Field(min_length=1)] = None
     """
     What the finding is about, for grouping: a part number, a document id, or the machine or tool a host diagnostic is about
+    """
+    measured: Annotated[
+        quantity_schema.Quantity | quantity_schema.Quantity4 | None,
+        Field(examples=[{"value": 3, "units": "mm"}, {"lower": 20, "upper": 60, "units": "deg_C"}]),
+    ] = None
+    """
+    The measured value of a finding about a measured quantity; the message still names it
+    """
+    limit: Annotated[
+        quantity_schema.Quantity | quantity_schema.Quantity4 | None,
+        Field(examples=[{"value": 3, "units": "mm"}, {"lower": 20, "upper": 60, "units": "deg_C"}]),
+    ] = None
+    """
+    The limit the measured value was judged against; the message still names it
     """
     synthetic: Literal[True] | None = None
     """

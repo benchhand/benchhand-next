@@ -46,6 +46,21 @@
           "column": 7,
           "message": "hw/parts/LMP-0001/part.yaml line 4 column 7: expected a value after ':'",
           "subject": "LMP-0001"
+        },
+        {
+          "code": "manufacturing.wall_too_thin",
+          "severity": "error",
+          "path": "hw/parts/LMP-0001/part.yaml",
+          "message": "LMP-0001 wall thickness 0.8 mm is below the 1.2 mm minimum",
+          "subject": "LMP-0001",
+          "measured": {
+            "value": 0.8,
+            "units": "mm"
+          },
+          "limit": {
+            "value": 1.2,
+            "units": "mm"
+          }
         }
       ],
       "invalid": [
@@ -251,6 +266,66 @@
             "column": 7,
             "message": "hw/parts/LMP-0001/part.yaml line 4 column 7: expected a value after ':'",
             "subject": "LMP-0001"
+          }
+        },
+        {
+          "example": 5,
+          "mutation": "remove-property",
+          "pointer": "/code",
+          "instance": {
+            "severity": "error",
+            "path": "hw/parts/LMP-0001/part.yaml",
+            "message": "LMP-0001 wall thickness 0.8 mm is below the 1.2 mm minimum",
+            "subject": "LMP-0001",
+            "measured": {
+              "value": 0.8,
+              "units": "mm"
+            },
+            "limit": {
+              "value": 1.2,
+              "units": "mm"
+            }
+          }
+        },
+        {
+          "example": 5,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "code": "manufacturing.wall_too_thin",
+            "severity": "error",
+            "path": "hw/parts/LMP-0001/part.yaml",
+            "message": "LMP-0001 wall thickness 0.8 mm is below the 1.2 mm minimum",
+            "subject": "LMP-0001",
+            "measured": {
+              "value": 0.8,
+              "units": "mm"
+            },
+            "limit": {
+              "value": 1.2,
+              "units": "mm"
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 5,
+          "mutation": "wrong-type",
+          "pointer": "/code",
+          "instance": {
+            "code": 12345,
+            "severity": "error",
+            "path": "hw/parts/LMP-0001/part.yaml",
+            "message": "LMP-0001 wall thickness 0.8 mm is below the 1.2 mm minimum",
+            "subject": "LMP-0001",
+            "measured": {
+              "value": 0.8,
+              "units": "mm"
+            },
+            "limit": {
+              "value": 1.2,
+              "units": "mm"
+            }
           }
         }
       ]

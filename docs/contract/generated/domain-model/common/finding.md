@@ -17,6 +17,10 @@ Relationships in diagram 1:
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
 | finding | composition via `argument` | FindingArgument | 0..1 |
+| finding | association via `measured` | quantity (common/quantity) | 0..1 |
+| finding | association via `limit` | quantity (common/quantity) | 0..1 |
+
+Types of other contracts, drawn as stubs: [`common/quantity`](quantity.md).
 
 ## Types
 
@@ -35,6 +39,8 @@ Relationships in diagram 1:
 | `message` | `string` | yes |  |
 | `action` | `string` | no | What fixes it |
 | `subject` | `string` | no | What the finding is about, for grouping: a part number, a document id, or the machine or tool a host diagnostic is about |
+| `measured` | `quantity` | no | The measured value of a finding about a measured quantity; the message still names it |
+| `limit` | `quantity` | no | The limit the measured value was judged against; the message still names it |
 | `synthetic` | `const true` | no | The finding stands in for saved items that a part of a cut result doesn't show; only ever true |
 | `after_cut` | `const true` | no | A step of the tool-call chain added the finding after the result was cut, so the saved result doesn't hold it; only ever true |
 
