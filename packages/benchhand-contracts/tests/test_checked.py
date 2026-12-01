@@ -72,6 +72,18 @@ def _assert_value_free(refusal: ContractRefusal) -> None:
     assert refusal.__suppress_context__ is True
 
 
+def test_a_lone_surrogate_is_refused_by_the_i_json_rule_without_its_value() -> None:
+    """A string that isn't I-JSON has no schema keyword; the refusal names the rule i-json and the pointer."""
+    (example,) = [e for e in schema_at(Envelope.published_schema_id)["examples"] if "job" in e]
+    broken = copy.deepcopy(example)
+    broken["job"]["error"] = SECRET + "\ud800"
+    with pytest.raises(ContractRefusal) as refused:
+        Envelope.model_validate(broken)
+    # The pointer is redacted by the usual rule, which writes the envelope's job key as *.
+    assert [(error["pointer"], error["rule"]) for error in refused.value.errors()] == [("/*/error", "i-json")]
+    _assert_value_free(refused.value)
+
+
 def test_every_wrapper_is_checked_hides_its_input_and_revalidates() -> None:
     assert {wrapper.__name__ for wrapper in WRAPPERS} >= {
         "Envelope",

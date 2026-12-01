@@ -55,7 +55,7 @@ from pydantic import (
 )
 from pydantic_core import to_json, to_jsonable_python
 
-from .validation import ContractViolation, redacted_pointer, violations
+from .validation import I_JSON_RULE, ContractViolation, redacted_pointer, violations
 
 
 class ContractRefusal(ValueError):
@@ -87,7 +87,8 @@ class ContractRefusal(ValueError):
 def _value_free(violation: ContractViolation) -> ContractViolation:
     """``violation`` with its redacted pointer and, for its message, the rule that failed."""
     if not violation.schema_path:
-        rule = "finite number"  # A NaN or Infinity has no keyword in the schema.
+        # A boundary rule with no keyword in the schema: a NaN or Infinity, or a string that isn't I-JSON.
+        rule = I_JSON_RULE if violation.message == I_JSON_RULE else "finite number"
     else:
         rule = violation.schema_path.rsplit("/", 1)[-1]
     if violation.missing is not None:

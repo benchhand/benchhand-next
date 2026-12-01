@@ -7,6 +7,7 @@ fixtures, TypeScript and docs generated from those, and drift."""
 
 from __future__ import annotations
 
+import copy
 import importlib
 import json
 import re
@@ -17,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from benchhand_contracts import ContractViolation, validate
+from benchhand_contracts import ContractViolation, validate, violations
 from benchhand_contracts.models.jobs.job_schema import JobSettings
 from benchhand_contracts.validation import ContractValidator
 from contracts_gen.docs import type_expr, write_docs
@@ -664,6 +665,55 @@ def test_python_and_ajv_validators_agree_on_edge_cases(tmp_path: Path) -> None:
     expected = [valid for *_, valid in EDGE_CASES]
     assert json.loads(output) == expected
     assert [_python_accepts(stem, name, instance) for stem, name, instance, _ in EDGE_CASES] == expected
+
+
+def _staged_build_with_input(path: str) -> dict[str, Any]:
+    schema = json.loads((REPO_ROOT / SCHEMAS_OUT / "record" / "staged-build.schema.json").read_text())
+    build = copy.deepcopy(schema["examples"][0])
+    build["inputs"][path] = "1" * 64
+    return build
+
+
+# A lone surrogate isn't I-JSON (RFC 7493), so RFC 8785 can't write it: a string or key holding one is refused
+# before the schema runs, with the rule i-json, by both validators, wherever it is (docs/contract/versioning.md).
+LONE_SURROGATE_CASES: list[tuple[str, str, Any, str]] = [
+    ("jobs/job", "#/$defs/JobText", "no \ud800 here", ""),
+    ("jobs/job", "#/$defs/JobFilePath", "/work/\udfff.log", ""),
+    ("jobs/job", "#/$defs/JobHandle", {**_JOB_HANDLE, "error": "\ud83d"}, "/error"),
+    ("record/staged-build", "", _staged_build_with_input("parts/\ud800.yaml"), "/inputs/parts~1\ud800.yaml"),
+]
+
+
+@needs_node
+def test_both_validators_refuse_a_lone_surrogate_at_the_same_pointer(tmp_path: Path) -> None:
+    cases = []
+    for stem, fragment, instance, _ in LONE_SURROGATE_CASES:
+        name = "validate" + fragment.removeprefix("#/$defs/")
+        cases.append([(REPO_ROOT / TYPESCRIPT_OUT / f"{stem}.validate.js").as_uri(), name, instance])
+    runner = tmp_path / "run.mjs"
+    runner.write_text(
+        f"const cases = {json.dumps(cases)};\n"
+        "const results = [];\n"
+        "for (const [module, name, value] of cases) {\n"
+        "  const check = (await import(module))[name];\n"
+        "  results.push([check(value), check.errors.map((e) => [e.keyword, e.instancePath])]);\n"
+        "}\n"
+        "console.log(JSON.stringify(results));\n"
+    )
+    output = subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
+    assert json.loads(output) == [[False, [["i-json", pointer]]] for *_, pointer in LONE_SURROGATE_CASES]
+    for stem, fragment, instance, pointer in LONE_SURROGATE_CASES:
+        found = violations(f"{CONTRACTS_BASE}{stem}.schema.json{fragment}", instance)
+        assert [(violation.pointer, violation.message) for violation in found] == [(pointer, "i-json")]
+
+
+def test_a_lone_surrogate_in_a_patterned_field_is_a_violation_not_a_crash() -> None:
+    """regress, the pattern engine, raised UnicodeEncodeError on a string that UTF-8 can't encode."""
+    path_id = f"{CONTRACTS_BASE}jobs/job.schema.json#/$defs/JobFilePath"
+    assert [violation.message for violation in violations(path_id, "/a\ud800")] == ["i-json"]
+    assert violations(path_id, "/a\U0001f600") == []
+    with pytest.raises(ContractViolation, match="i-json"):
+        validate(path_id, "/a\ud800")
 
 
 def test_jobs_job_1_1_0_adds_the_journal_entry_and_keeps_the_run_record() -> None:

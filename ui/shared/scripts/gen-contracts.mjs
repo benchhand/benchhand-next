@@ -175,13 +175,58 @@ function esmRuntimeImports(code) {
   return imports.join("") + body;
 }
 
+// I-JSON (RFC 7493) forbids a lone surrogate and RFC 8785 can't write one, but no pattern that pydantic's Rust
+// engine also reads can refuse one. So each exported validator refuses a string or object key holding one before
+// Ajv runs, with the keyword "i-json", as benchhand_contracts.violations does (docs/contract/versioning.md). The
+// functions are declarations, so they are hoisted above the exports that call withIJson.
+const I_JSON_RUNTIME = `
+function iJsonPointer(value, pointer) {
+  if (typeof value === "string") return /[\\uD800-\\uDFFF]/u.test(value) ? pointer : undefined;
+  if (value === null || typeof value !== "object") return undefined;
+  for (const [key, child] of Array.isArray(value) ? value.entries() : Object.entries(value)) {
+    const at = pointer + "/" + String(key).replace(/~/g, "~0").replace(/\\//g, "~1");
+    if (typeof key === "string" && /[\\uD800-\\uDFFF]/u.test(key)) return at;
+    const found = iJsonPointer(child, at);
+    if (found !== undefined) return found;
+  }
+  return undefined;
+}
+function withIJson(check) {
+  function validate(data, dataCxt) {
+    const instancePath = iJsonPointer(data, "");
+    if (instancePath !== undefined) {
+      validate.errors = [{ instancePath, schemaPath: "", keyword: "i-json", params: {}, message: "must not hold a lone surrogate" }];
+      return false;
+    }
+    const valid = check.call(this, data, dataCxt);
+    validate.errors = check.errors;
+    return valid;
+  }
+  Object.defineProperty(validate, "schema", { get: () => check.schema });
+  return validate;
+}
+`;
+
+function withIJsonExports(code, exports) {
+  let wrapped = 0;
+  const body = code.replace(/export const (\w+) = (validate\d+);/g, (_match, name, inner) => {
+    wrapped += 1;
+    return `export const ${name} = withIJson(${inner});`;
+  });
+  if (wrapped !== Object.keys(exports).length) {
+    throw new Error(`wrapped ${wrapped} of ${Object.keys(exports).length} validators in the I-JSON check`);
+  }
+  return body + I_JSON_RUNTIME;
+}
+
 async function writeOutputs(ajv, relPath, schema) {
   const source = `contracts/${stem(relPath)}.tsp`;
   const base = path.join(outDir, stem(relPath));
   await mkdir(path.dirname(base), { recursive: true });
   const exports = validatorExports(schema);
   await writeFile(`${base}.ts`, header(source) + "\n" + (await typesFor(relPath, schema)));
-  await writeFile(`${base}.validate.js`, header(source) + esmRuntimeImports(standaloneCode(ajv, exports)) + "\n");
+  const validators = withIJsonExports(esmRuntimeImports(standaloneCode(ajv, exports)), exports);
+  await writeFile(`${base}.validate.js`, header(source) + validators + "\n");
   await writeFile(`${base}.validate.d.ts`, header(source) + "\n" + validatorDeclarations(exports));
 }
 
