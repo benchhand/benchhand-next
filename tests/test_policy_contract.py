@@ -7,12 +7,16 @@ requirements."""
 
 from __future__ import annotations
 
+import json
+import shutil
+import subprocess
 from pathlib import Path
 from typing import Any, NamedTuple
 
 import pytest
 import yaml
 from benchhand_contracts import schema_at, violations
+from contracts_gen.sources import REPO_ROOT, TYPESCRIPT_OUT
 from rule_lists import NO_MATCH, OutOfDomain, first_match, merged
 
 CONTRACTS = "https://benchhand.github.io/benchhand/contracts/"
@@ -72,6 +76,36 @@ def test_the_policy_has_no_test_only_mode_field() -> None:
     assert sorted(gate["properties"]) == ["decision", "mode"]
     assert policy["additionalProperties"] is False
     assert gate["additionalProperties"] is False
+
+
+# The generated Ajv validator is standalone, so node alone runs it.
+POLICY_VALIDATOR = REPO_ROOT / TYPESCRIPT_OUT / "record" / "policy.validate.js"
+AJV_RUNNER = """
+const [modulePath, instances] = process.argv.slice(2);
+const { validate } = await import(modulePath);
+console.log(JSON.stringify(JSON.parse(instances).map((instance) => validate(instance))));
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_the_ajv_validator_refuses_auto_on_each_commitment_gate_and_accepts_a_cited_default(
+    tmp_path: Path,
+) -> None:
+    # The generated fixtures hold no such case: contracts can't declare authored invalid examples.
+    refused = [
+        {"policy_version": 1, "gates": {gate: {"mode": "auto", "decision": "DR-001"}}}
+        for gate in COMMITMENT_GATES
+    ]
+    accepted = [{"policy_version": 1, "default": "auto", "decision": "DR-001"}]
+    runner = tmp_path / "run.mjs"
+    runner.write_text(AJV_RUNNER)
+    output = subprocess.run(
+        ["node", str(runner), POLICY_VALIDATOR.as_uri(), json.dumps(refused + accepted)],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    assert json.loads(output) == [False] * len(refused) + [True]
 
 
 def _reference(file: str) -> dict[str, Any]:

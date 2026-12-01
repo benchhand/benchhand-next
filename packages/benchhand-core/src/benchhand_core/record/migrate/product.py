@@ -14,9 +14,12 @@ from benchhand_core.record.migrate.rule import Rewrite
 from benchhand_core.record.migrate.yaml_edit import Document, Steps, value_of
 
 HUMAN_APPROVAL = "human_approval"
+# The four commitment gates always ask the user; record/policy 2.0.0 refuses auto on them (spec 001 FR-027).
 POLICY_ACTION = (
-    "To let a gate go ahead without asking, add hw/policy.yaml with policy_version: 1 and "
-    "gates: {<gate id>: {mode: auto, decision: DR-###}}, citing the decision that records it."
+    "To let a gate other than brief, layout_freeze, design_freeze and release go ahead without asking, add "
+    "hw/policy.yaml with policy_version: 1 and gates: {<gate id>: {mode: auto, decision: DR-###}}, citing the "
+    "decision that records it. Those four are commitment gates: they always ask, and the policy contract "
+    "refuses auto on them."
 )
 
 
@@ -35,7 +38,8 @@ def _policy_note(path: str, steps: Steps, value: object) -> Finding:
         path,
         f"flow.profile.human_approval was {value!r}: the stage gates other than intent, variant, freeze and "
         "release went ahead on a passing full check without the user. Record version 3 has no such "
-        "setting, and without hw/policy.yaml every gate now asks.",
+        "setting, and without hw/policy.yaml every gate now asks. layout_freeze, one of those gates, is now a "
+        "commitment gate and always asks.",
         pointer=pointer(*steps, HUMAN_APPROVAL),
         action=POLICY_ACTION,
     )
