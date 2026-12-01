@@ -10,21 +10,28 @@ import copy
 import json
 import shutil
 import subprocess
+import sys
 from collections.abc import Callable
 from importlib.resources import files
 from pathlib import Path
-from typing import Any
+from typing import Any, cast, get_args
 
 import pytest
-from benchhand_contracts import ContractRefusal, ProvenanceStamp, violations
-from benchhand_contracts.models.tool.provenance_schema import BenchhandProvenanceStampProvisional
+from benchhand_contracts import AuditEntry, ContractRefusal, ProvenanceStamp, violations
+from benchhand_contracts.models.tool import provenance_schema
+from benchhand_contracts.models.tool.audit_schema import AuditSettings, BenchhandAuditEntryProvisional
+from benchhand_contracts.provenance import PROVENANCE_BRANCH_NAMES, ProvenanceStampBranch
+from pydantic import TypeAdapter, ValidationError
 
 BASE = "https://benchhand.github.io/benchhand/contracts"
 DESCRIPTOR_ID = f"{BASE}/tool/descriptor.schema.json"
 REGISTRY_ID = f"{BASE}/tool/registry.schema.json"
 PROVENANCE_ID = f"{BASE}/tool/provenance.schema.json"
+AUDIT_ID = f"{BASE}/tool/audit.schema.json"
+AUDIT_SETTINGS_ID = f"{AUDIT_ID}#/$defs/AuditSettings"
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PROVENANCE_AJV_VALIDATOR = REPO_ROOT / "ui" / "shared" / "contracts" / "tool" / "provenance.validate.js"
+AUDIT_AJV_VALIDATOR = REPO_ROOT / "ui" / "shared" / "contracts" / "tool" / "audit.validate.js"
 AJV_READY = (
     shutil.which("node") is not None and (REPO_ROOT / "ui" / "shared" / "node_modules" / "ajv").is_dir()
 )
@@ -298,10 +305,14 @@ def _pydantic_accepts(instances: list[dict[str, Any]]) -> list[bool]:
 
 
 def _ajv_accepts(instances: list[dict[str, Any]]) -> list[bool]:
+    return _ajv_results(PROVENANCE_AJV_VALIDATOR, instances)
+
+
+def _ajv_results(validator: Path, instances: list[dict[str, Any]]) -> list[bool]:
     if not AJV_READY:
         pytest.skip("needs node and `pnpm install` in ui/")
     script = (
-        f"const {{ validate }} = await import({json.dumps(PROVENANCE_AJV_VALIDATOR.as_uri())});\n"
+        f"const {{ validate }} = await import({json.dumps(validator.as_uri())});\n"
         f"console.log(JSON.stringify({json.dumps(instances)}.map((instance) => validate(instance))));\n"
     )
     command = ["node", "--input-type=module", "-e", script]
@@ -324,10 +335,366 @@ def test_every_validator_holds_a_stamp_to_one_identity_and_a_project_relative_pa
     }
 
 
-def test_the_generated_model_alone_accepts_both_a_tool_and_a_tool_digest() -> None:
+def test_the_generated_branches_alone_accept_both_a_tool_and_a_tool_digest() -> None:
     # datamodel-codegen makes the oneOf an ordinary union, which is why benchhand_contracts.ProvenanceStamp runs
     # the schema.
     both, _ = _identity_cases()["both a tool and a tool digest"]
-    BenchhandProvenanceStampProvisional.model_validate(both)
+    TypeAdapter(ProvenanceStampBranch).validate_python(both)
     with pytest.raises(ContractRefusal, match="oneOf|valid under each"):
         ProvenanceStamp.model_validate(both)
+
+
+def test_the_stamp_union_names_each_generated_branch_of_the_published_one_of() -> None:
+    """STUB(bhn-dtth): ProvenanceStamp names the generated branches itself, so a rename or a new branch in the
+    generated module fails here, not at an import in production."""
+    missing = [name for name in PROVENANCE_BRANCH_NAMES if getattr(provenance_schema, name, None) is None]
+    assert missing == [], f"contracts_gen no longer generates {missing}: update PROVENANCE_BRANCH_NAMES"
+    branches = get_args(ProvenanceStampBranch)
+    assert len(branches) == len(_schema("tool/provenance")["oneOf"])
+    assert [getattr(provenance_schema, name) for name in PROVENANCE_BRANCH_NAMES] == list(branches)
+    imported = subprocess.run(
+        [sys.executable, "-c", "import benchhand_contracts"], capture_output=True, text=True, check=False
+    )
+    assert imported.returncode == 0, imported.stderr
+
+
+def test_the_stamp_root_keeps_the_published_title_and_examples() -> None:
+    published = _schema("tool/provenance")
+    root = ProvenanceStamp.model_json_schema()
+    assert (root["title"], root["examples"]) == (published["title"], published["examples"])
+
+
+def _audit_examples() -> list[dict[str, Any]]:
+    return copy.deepcopy(_schema("tool/audit")["examples"])
+
+
+def _entry(status: str = "ok", *, known: bool = True, job: bool = False) -> dict[str, Any]:
+    """The first audit example with this status, a tool name or its digest, and a job id or none."""
+    return next(
+        example
+        for example in _audit_examples()
+        if example["status"] == status and ("tool" in example) == known and ("job_id" in example) == job
+    )
+
+
+def test_each_audit_example_is_valid() -> None:
+    examples = _audit_examples()
+    assert {example["status"] for example in examples} == {"ok", "refused", "error", "pending"}
+    assert [violations(AUDIT_ID, example) for example in examples] == [[] for _ in examples]
+    for example in examples:
+        AuditEntry.model_validate(example)
+
+
+def test_each_audit_settings_example_is_valid() -> None:
+    examples = _schema("tool/audit")["$defs"]["AuditSettings"]["examples"]
+    assert [violations(AUDIT_SETTINGS_ID, example) for example in examples] == [[] for _ in examples]
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("arguments", {"version": "LMP-0003"}),
+        ("argument_values", ["LMP-0003"]),
+        ("reason", "the stage gate is closed"),
+        ("message", "the stage gate is closed"),
+        ("host_path", "~/.config/benchhand/benchhand.toml"),
+    ],
+)
+def test_an_entry_refuses_an_argument_value_or_free_text(field: str, value: Any) -> None:
+    assert _pointers(AUDIT_ID, {**_entry("refused"), field: value}) == [""]
+
+
+def test_a_reason_code_is_a_finding_code_never_free_text() -> None:
+    entry = {**_entry("refused"), "reason_code": "The stage gate is closed"}
+    assert _pointers(AUDIT_ID, entry) == ["/reason_code"]
+
+
+def test_a_finding_code_in_the_list_is_a_finding_code_never_free_text() -> None:
+    entry = {**_entry("refused"), "finding_codes": ["flow.stage.gate_closed", "gate closed"]}
+    assert _pointers(AUDIT_ID, entry) == ["/finding_codes/1"]
+
+
+@pytest.mark.parametrize("status", ["ok", "error", "pending"])
+def test_a_reason_code_appears_only_on_a_refused_entry(status: str) -> None:
+    entry = {
+        **_entry("pending", job=True),
+        "status": status,
+        "finding_codes": ["flow.stage.gate_closed"],
+        "reason_code": "flow.stage.gate_closed",
+    }
+    assert _pointers(AUDIT_ID, entry) == [""]
+
+
+def test_a_refused_entry_with_findings_has_a_reason_code() -> None:
+    entry = _entry("refused")
+    del entry["reason_code"]
+    assert _pointers(AUDIT_ID, entry) == [""]
+
+
+def test_a_reason_code_needs_a_finding() -> None:
+    entry = {**_entry("refused"), "finding_codes": []}
+    assert _pointers(AUDIT_ID, entry) == ["/finding_codes"]
+
+
+def test_a_reason_code_other_than_the_first_finding_code_is_refused() -> None:
+    # The schema can't compare two fields, so only AuditEntry holds the producer rule, and its message names no
+    # value.
+    entry = {**_entry("refused"), "reason_code": "record.version_unsupported"}
+    assert violations(AUDIT_ID, entry) == []
+    with pytest.raises(ContractRefusal) as refused:
+        AuditEntry.model_validate(entry)
+    assert refused.value.errors() == [
+        {"pointer": "/reason_code", "schema_path": "", "rule": "first of finding_codes", "missing": None}
+    ]
+
+
+def test_a_refused_entry_may_have_no_reason_code() -> None:
+    # An envelope may be refused without findings, so there is no first finding code to copy.
+    entry = {**_entry("refused"), "finding_codes": []}
+    del entry["reason_code"]
+    assert violations(AUDIT_ID, entry) == []
+
+
+def test_a_pending_entry_without_its_job_is_refused() -> None:
+    entry = _entry("pending", job=True)
+    del entry["job_id"]
+    assert _pointers(AUDIT_ID, entry) == [""]
+
+
+@pytest.mark.parametrize("status", ["pending", "ok", "error", "refused"])
+def test_a_job_id_is_valid_on_a_pending_start_and_on_a_finalised_jobs_final_status(status: str) -> None:
+    entry = {**_entry("ok", job=True), "status": status}
+    if status == "refused":
+        entry["reason_code"] = entry["finding_codes"][0]
+    assert violations(AUDIT_ID, entry) == []
+
+
+@pytest.mark.parametrize("status", ["ok", "refused", "pending"])
+def test_an_unknown_tool_has_status_error(status: str) -> None:
+    entry = {**_entry("error", known=False), "status": status, "job_id": "3f9c1a7b02de"}
+    if status == "refused":
+        entry["reason_code"] = entry["finding_codes"][0]
+    assert _pointers(AUDIT_ID, entry) == ["/status"]
+
+
+def test_an_unknown_tools_stamp_names_it_only_by_its_digest() -> None:
+    # FR-043: the name the caller sent is hashed in the stamp too, and the stamp holds no arguments digest.
+    known_stamp = {**_entry("error", known=False), "provenance": _entry()["provenance"]}
+    stamp_with_digest = _entry("error", known=False)
+    stamp_with_digest["provenance"]["arguments_sha256"] = "0" * 64
+    # The known tool's stamp has both the raw name and an arguments digest, so both nested rules refuse it.
+    assert _pointers(AUDIT_ID, known_stamp) == ["/provenance", "/provenance"]
+    assert _pointers(AUDIT_ID, stamp_with_digest) == ["/provenance"]
+
+
+@pytest.mark.parametrize("field", ["access", "stage_gate_class", "arguments_sha256"])
+def test_an_unknown_tool_has_no_access_class_or_arguments_digest(field: str) -> None:
+    entry = {**_entry("error", known=False), field: _entry()[field]}
+    if field != "arguments_sha256":
+        # access and stage_gate_class come together, so the rule under test is the only refusal.
+        entry.update(access="read", stage_gate_class="none")
+    assert _pointers(AUDIT_ID, entry) == [""]
+
+
+@pytest.mark.parametrize("field", ["access", "stage_gate_class"])
+def test_access_and_stage_gate_class_come_together(field: str) -> None:
+    entry = _entry()
+    del entry[field]
+    assert _pointers(AUDIT_ID, entry) == [""]
+
+
+def test_a_dispatch_refusal_of_a_known_tool_has_no_access_or_class() -> None:
+    # An admin descriptor on surface mcp is refused at dispatch, before the descriptor's fields are copied.
+    entry = {**_entry("refused"), "status": "error", "finding_codes": ["chain.dispatch.admin_refused"]}
+    for field in ("access", "stage_gate_class", "arguments_sha256", "reason_code"):
+        del entry[field]
+    assert violations(AUDIT_ID, entry) == []
+
+
+@pytest.mark.parametrize(("field", "value"), [("duration_ms", -1), ("call_id", ""), ("time", "2026-03-02")])
+def test_an_entry_field_outside_its_rule_is_refused(field: str, value: Any) -> None:
+    assert _pointers(AUDIT_ID, {**_entry(), field: value}) == [f"/{field}"]
+
+
+def test_the_entry_refers_to_the_shared_scalars() -> None:
+    properties = _schema("tool/audit")["properties"]
+    refs = {name: spec.get("$ref", spec.get("items", {}).get("$ref")) for name, spec in properties.items()}
+    assert refs == {
+        "time": "../jobs/job.schema.json#/$defs/Timestamp",
+        "call_id": None,
+        "tool": "descriptor.schema.json#/$defs/ToolName",
+        "tool_sha256": "../provider/protocol.schema.json#/$defs/Sha256",
+        "access": "descriptor.schema.json#/$defs/Access",
+        "stage_gate_class": "descriptor.schema.json#/$defs/StageGateClass",
+        "arguments_sha256": "../provider/protocol.schema.json#/$defs/Sha256",
+        "status": "../envelope/envelope.schema.json#/$defs/EnvelopeStatus",
+        "reason_code": "../common/finding.schema.json#/$defs/FindingCode",
+        "finding_codes": "../common/finding.schema.json#/$defs/FindingCode",
+        "duration_ms": None,
+        "job_id": "../jobs/job.schema.json#/$defs/JobId",
+        "provenance": "provenance.schema.json",
+    }
+
+
+def test_a_finding_code_and_an_audit_reason_code_share_one_scalar() -> None:
+    assert _schema("common/finding")["properties"]["code"] == {"$ref": "#/$defs/FindingCode"}
+
+
+def test_audit_settings_take_their_defaults_when_unset() -> None:
+    assert AuditSettings().model_dump() == {
+        "retention_days": 30,
+        "budget_bytes": 64 * 1024 * 1024,
+        "rotate_bytes": 8 * 1024 * 1024,
+        "lock_wait_ms": 1000,
+    }
+
+
+@pytest.mark.parametrize("field", ["retention_days", "budget_bytes", "rotate_bytes", "lock_wait_ms"])
+def test_an_audit_setting_below_one_is_refused(field: str) -> None:
+    assert _pointers(AUDIT_SETTINGS_ID, {field: 0}) == [f"/{field}"]
+    with pytest.raises(ValidationError, match=field):
+        AuditSettings.model_validate({field: 0})
+
+
+def test_an_audit_settings_table_is_closed() -> None:
+    assert _pointers(AUDIT_SETTINGS_ID, {"retention": 30}) == [""]
+
+
+def test_a_rotate_size_over_the_budget_is_left_to_the_registry() -> None:
+    # research R21: rotate_bytes at most budget_bytes is a ceiling on the merged layers, so one layer that sets
+    # only budget_bytes stays valid on its own.
+    assert violations(AUDIT_SETTINGS_ID, {"budget_bytes": 4 * 1024 * 1024}) == []
+
+
+def _audit_cases() -> dict[str, tuple[dict[str, Any], bool]]:
+    """Each entry a rule the generated model drops decides, and whether the contract accepts it."""
+    neither = _entry()
+    for field in ("tool", "access", "stage_gate_class", "arguments_sha256", "provenance"):
+        del neither[field]
+    pending_without_job = _entry("pending", job=True)
+    del pending_without_job["job_id"]
+    bad_stamp = {**_entry()["provenance"], "tool_sha256": "0" * 64}
+    refused_without_reason = _entry("refused")
+    del refused_without_reason["reason_code"]
+    unknown_stamp_with_digest = _entry("error", known=False)
+    unknown_stamp_with_digest["provenance"]["arguments_sha256"] = "0" * 64
+    raw_name_stamp = _entry()["provenance"]
+    del raw_name_stamp["arguments_sha256"]
+    return {
+        "a known tool": (_entry(), True),
+        "an unknown tool": (_entry("error", known=False), True),
+        "a pending start": (_entry("pending", job=True), True),
+        "a finalised job": (_entry("ok", job=True), True),
+        "both a tool and a tool digest": ({**_entry(), "tool_sha256": "0" * 64}, False),
+        "neither a tool nor a tool digest": (neither, False),
+        "a reason code on an ok entry": (
+            {
+                **_entry(),
+                "finding_codes": ["flow.stage.gate_closed"],
+                "reason_code": "flow.stage.gate_closed",
+            },
+            False,
+        ),
+        "a refused entry with findings and no reason code": (refused_without_reason, False),
+        "a reason code without a finding": ({**_entry("refused"), "finding_codes": []}, False),
+        "an unknown tool with status ok": ({**_entry("error", known=False), "status": "ok"}, False),
+        "an unknown tool with a stamp that names the tool": (
+            {**_entry("error", known=False), "provenance": raw_name_stamp},
+            False,
+        ),
+        "an unknown tool's stamp with an arguments digest": (unknown_stamp_with_digest, False),
+        "a pending start without its job": (pending_without_job, False),
+        "an unknown tool with an arguments digest": (
+            {**_entry("error", known=False), "arguments_sha256": "0" * 64},
+            False,
+        ),
+        "access without a class": ({**_entry("error", known=False), "access": "read"}, False),
+        "a free-text reason": ({**_entry("refused"), "reason": "the stage gate is closed"}, False),
+        "a known tool with a null tool digest": ({**_entry(), "tool_sha256": None}, False),
+        # Pydantic alone would coerce "1" to 1; the wrapper checks the wire form first.
+        "a duration given as a string": ({**_entry(), "duration_ms": "1"}, False),
+        "a stamp with both a tool and a tool digest": ({**_entry(), "provenance": bad_stamp}, False),
+    }
+
+
+def _audit_pydantic_accepts(instances: list[dict[str, Any]]) -> list[bool]:
+    accepted = []
+    for instance in instances:
+        try:
+            AuditEntry.model_validate(instance)
+        except ContractRefusal:
+            accepted.append(False)
+        else:
+            accepted.append(True)
+    return accepted
+
+
+AUDIT_VALIDATORS: dict[str, Callable[[list[dict[str, Any]]], list[bool]]] = {
+    "json schema": lambda instances: [violations(AUDIT_ID, instance) == [] for instance in instances],
+    "pydantic AuditEntry": _audit_pydantic_accepts,
+    "ajv": lambda instances: _ajv_results(AUDIT_AJV_VALIDATOR, instances),
+}
+
+
+@pytest.mark.parametrize("validator", AUDIT_VALIDATORS.keys())
+def test_every_validator_holds_an_entry_to_the_audit_rules(validator: str) -> None:
+    cases = _audit_cases()
+    accepted = AUDIT_VALIDATORS[validator]([instance for instance, _ in cases.values()])
+    assert dict(zip(cases, accepted, strict=True)) == {
+        name: expected for name, (_, expected) in cases.items()
+    }
+
+
+def test_the_generated_audit_model_alone_accepts_both_a_tool_and_a_tool_digest() -> None:
+    # datamodel-codegen makes the oneOf an ordinary union, which is why benchhand_contracts.AuditEntry runs the
+    # schema.
+    both, _ = _audit_cases()["both a tool and a tool digest"]
+    BenchhandAuditEntryProvisional.model_validate(both)
+    with pytest.raises(ContractRefusal, match="oneOf"):
+        AuditEntry.model_validate(both)
+
+
+SEEDED_MARKER = "seeded-marker-5e2c91"
+
+
+def _seeded_refusals() -> dict[str, Callable[[], object]]:
+    """Each way to build an entry, given an entry that carries the marker in an arguments object. The schema
+    validator's own message for a broken oneOf or not quotes the whole object, marker included."""
+    seeded = {"token": SEEDED_MARKER}
+    at_root = {**_entry("refused"), "arguments": seeded}
+    quoted = {**_entry(), "tool_sha256": "0" * 64, "arguments": seeded}
+    reason_on_ok = {
+        **_entry(),
+        "finding_codes": ["flow.stage.gate_closed"],
+        "reason_code": "flow.stage.gate_closed",
+    }
+    reason_on_ok["arguments"] = seeded
+    in_stamp = _entry()
+    in_stamp["provenance"].update(arguments=seeded, tool_sha256="0" * 64)
+    with_a_type_error = {**quoted, "duration_ms": "1"}
+    return {
+        "an unknown field": lambda: AuditEntry.model_validate(at_root),
+        "both identities": lambda: AuditEntry.model_validate(quoted),
+        "a reason code on an ok entry": lambda: AuditEntry.model_validate(reason_on_ok),
+        "both identities in the stamp": lambda: AuditEntry.model_validate(in_stamp),
+        "a type error": lambda: AuditEntry.model_validate(with_a_type_error),
+        # The root is typed as the generated branches; the wrapper takes the wire form, a dict, at runtime.
+        "the constructor": lambda: AuditEntry(cast(Any, quoted)),
+        "model_validate_json": lambda: AuditEntry.model_validate_json(json.dumps(quoted)),
+    }
+
+
+@pytest.mark.parametrize("build", _seeded_refusals().keys())
+def test_no_refusal_carries_a_value_from_the_arguments(build: str) -> None:
+    with pytest.raises(ContractRefusal) as refused:
+        _seeded_refusals()[build]()
+    refusal = refused.value
+    shown = [str(refusal), repr(refusal), json.dumps(refusal.errors()), refusal.json()]
+    assert [SEEDED_MARKER in text for text in shown] == [False] * len(shown)
+    assert refusal.__cause__ is None and refusal.__suppress_context__
+
+
+def test_the_schema_validators_own_messages_would_carry_the_marker() -> None:
+    # The control for the test above: unredacted, a broken oneOf quotes the entry, arguments and all.
+    quoted = {**_entry(), "tool_sha256": "0" * 64, "arguments": {"token": SEEDED_MARKER}}
+    assert any(SEEDED_MARKER in str(violation) for violation in violations(AUDIT_ID, quoted))

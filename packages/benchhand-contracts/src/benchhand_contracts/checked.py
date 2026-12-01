@@ -24,16 +24,36 @@ A refusal is a :class:`ContractRefusal`, never pydantic's ``ValidationError``. I
 pointer and the rule that failed, never by the value, and a key of a map in the pointer is written as ``*``.
 The schema validator's messages quote the rejected value, and pydantic's errors carry the input, so either
 could take a credential out of the process (spec 005, FR-082). ``to_wire`` gives the instance as the contract
-has it, with an unset optional left out rather than written as ``null``."""
+has it, with an unset optional left out rather than written as ``null``.
+
+A timestamp keeps the exact string it was given: pydantic parses it to a ``datetime`` and would write
+``.412Z`` back as ``.412000Z``, so ``to_wire`` writes the accepted string again wherever the field still holds
+the instant and offset that string parsed to. A value a ``model_copy(update=...)`` changed is written in
+pydantic's form. The value handed to pydantic is the wire form too, so a nested wrapper, such as a built
+``ProvenanceStamp`` given as an ``AuditEntry``'s provenance, arrives as the plain value its field expects.
+
+A stated limit: the schema's timestamp pattern checks the form, not the calendar, so a timestamp such as
+``2026-02-30T09:14:07Z`` or a leap second ``...T23:59:60Z`` matches the schema and Ajv accepts it, but Python
+has no ``datetime`` for it. The wrapper refuses it with a value-free ``ContractRefusal`` that names the field
+and pydantic's error type."""
 
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from enum import Enum
 from typing import Any, ClassVar, Self
 
-from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
-from pydantic_core import to_jsonable_python
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    ModelWrapValidatorHandler,
+    PrivateAttr,
+    TypeAdapter,
+    ValidationError,
+    model_validator,
+)
+from pydantic_core import to_json, to_jsonable_python
 
 from .validation import ContractViolation, redacted_pointer, violations
 
@@ -80,6 +100,8 @@ def _value_free(violation: ContractViolation) -> ContractViolation:
 def _wire(value: Any) -> Any:
     """``value`` as JSON would carry it: a model by ``to_wire``'s rules, an enum by its value, a tuple as a
     list. A plain string stays a string, and a dict keeps its keys, so the schema sees what the caller gave."""
+    if isinstance(value, SchemaCheckedModel):
+        return value.to_wire()
     if isinstance(value, BaseModel):
         return value.model_dump(mode="json", by_alias=True, exclude_unset=True, warnings=False)
     if isinstance(value, dict):
@@ -97,6 +119,8 @@ class SchemaCheckedModel(BaseModel):
 
     model_config = ConfigDict(hide_input_in_errors=True, revalidate_instances="always")
     published_schema_id: ClassVar[str]
+    # The wire form the schema accepted, which to_wire reads its timestamp strings from.
+    _accepted_wire: Any = PrivateAttr(default=None)
 
     def __init__(self, /, *args: Any, **data: Any) -> None:
         # A wrapper over a RootModel, such as ProvenanceStamp, takes its root positionally.
@@ -155,19 +179,57 @@ class SchemaCheckedModel(BaseModel):
         ]
         return ContractRefusal(cls.published_schema_id, found)
 
-    @model_validator(mode="before")
+    @model_validator(mode="wrap")
     @classmethod
-    def _matches_the_published_schema(cls, data: Any) -> Any:
-        found = violations(cls.published_schema_id, _wire(data))
+    def _matches_the_published_schema(cls, data: Any, handler: ModelWrapValidatorHandler[Self]) -> Self:
+        # Pydantic gets the wire form the schema checked, so a nested wrapper arrives as the plain value its
+        # field expects, and every value is parsed from the form the schema saw.
+        wire = _wire(data)
+        found = violations(cls.published_schema_id, wire)
         if found:
             raise ContractRefusal(cls.published_schema_id, [_value_free(violation) for violation in found])
-        return data
+        built = handler(wire)
+        built._accepted_wire = wire
+        return built
 
     def to_wire(self) -> dict[str, Any]:
         """The instance as the contract has it: JSON values under the contract's names, with only the fields
-        that were given. An unset optional is left out, never written as ``null``."""
-        return self.model_dump(mode="json", by_alias=True, exclude_unset=True)
+        that were given. An unset optional is left out, never written as ``null``, and a timestamp keeps the
+        string it was given while the field still holds that instant and offset."""
+        written = self.model_dump(mode="json", by_alias=True, exclude_unset=True)
+        held = self.model_dump(mode="python", by_alias=True, exclude_unset=True)
+        return _with_accepted_timestamps(written, held, self._accepted_wire)
 
     def to_wire_json(self) -> str:
         """``to_wire`` as JSON text."""
-        return self.model_dump_json(by_alias=True, exclude_unset=True)
+        return to_json(self.to_wire()).decode()
+
+
+_DATETIME = TypeAdapter(datetime)
+
+
+def _parses_to(text: str, value: datetime) -> bool:
+    """``text`` is a timestamp that parses to ``value``, with the same offset."""
+    try:
+        parsed = _DATETIME.validate_python(text)
+    except ValidationError:
+        return False
+    return parsed == value and parsed.utcoffset() == value.utcoffset()
+
+
+def _with_accepted_timestamps(written: Any, held: Any, accepted: Any) -> Any:
+    """``written``, the JSON form, with each ``datetime`` in ``held``, the Python form at the same place,
+    written as the string ``accepted`` held there when that string still parses to it."""
+    if isinstance(held, datetime):
+        return accepted if isinstance(accepted, str) and _parses_to(accepted, held) else written
+    if isinstance(written, dict) and isinstance(held, dict):
+        given = accepted if isinstance(accepted, dict) else {}
+        return {
+            key: _with_accepted_timestamps(item, held.get(key), given.get(key))
+            for key, item in written.items()
+        }
+    if isinstance(written, list) and isinstance(held, (list, tuple)):
+        given = accepted if isinstance(accepted, list) else []
+        padded = [*given, *([None] * (len(written) - len(given)))]
+        return [_with_accepted_timestamps(*items) for items in zip(written, held, padded, strict=False)]
+    return written

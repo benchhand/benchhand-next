@@ -139,12 +139,19 @@ def _schema() -> dict[str, Any]:
 
 def test_path_references_the_project_path_scalar() -> None:
     schema = _schema()
-    assert schema["x-version"] == "1.1.1"
+    assert schema["x-version"] == "1.1.2"
     assert schema["properties"]["path"]["$ref"] == "#/$defs/ProjectPath"
     assert "path" not in schema["required"]
     assert violations(f"{FINDING_ID}#/$defs/ProjectPath", "hw/parts/LMP-0001/part.yaml") == []
     assert violations(f"{FINDING_ID}#/$defs/ProjectPath", "hw/../part.yaml") != []
     assert violations(f"{FINDING_ID}#/$defs/ProjectPath", "hw/C:/part.yaml") == []
+
+
+def test_code_references_the_finding_code_scalar_with_the_1_1_1_pattern() -> None:
+    # 1.1.2 only names the rule, so tool/audit can reuse it; the set of valid codes is unchanged.
+    schema = _schema()
+    assert schema["properties"]["code"] == {"$ref": "#/$defs/FindingCode"}
+    assert schema["$defs"]["FindingCode"]["pattern"] == "^[a-z][a-z0-9]*(\\.[a-z0-9_]+)+$"
 
 
 # The examples of common/finding 1.0.0, as published before this change.

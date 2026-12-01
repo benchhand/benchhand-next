@@ -13,7 +13,7 @@ namespace Common.Finding;
 /** One problem a service reports, such as a record validation finding. code is stable and names the rule; message is for people and may change. error blocks; warning and info never do. A finding names at most one of a project file (path) and a tool argument (argument), and one that names neither names its subject */
 @summary("benchhand finding")
 @id("https://benchhand.github.io/benchhand/contracts/common/finding.schema.json")
-@extension("x-version", "1.1.1")
+@extension("x-version", "1.1.2")
 @extension(
   "if",
   #{
@@ -35,9 +35,7 @@ namespace Common.Finding;
   #{ pointer: #["path"], line: #["path"], column: #["line"] }
 )
 model Finding {
-  @pattern("^[a-z][a-z0-9]*(\\.[a-z0-9_]+)+$")
-  code: string;
-
+  code: FindingCode;
   severity: "error" | "warning" | "info";
 
   /** The project file the finding is about */
@@ -79,6 +77,10 @@ model Finding {
   /** A step of the tool-call chain added the finding after the result was cut, so the saved result doesn't hold it; only ever true */
   after_cut?: true;
 }
+
+/** A finding's stable code, which names its rule: lowercase words joined by dots, such as record.version_unsupported */
+@pattern("^[a-z][a-z0-9]*(\\.[a-z0-9_]+)+$")
+scalar FindingCode extends string;
 
 /** A file path relative to the project root, with / separators, no .. segment and no drive letter */
 @minLength(1)

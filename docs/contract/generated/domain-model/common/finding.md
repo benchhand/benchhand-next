@@ -24,7 +24,7 @@ Relationships in diagram 1:
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `code` | `string` | yes |  |
+| `code` | `FindingCode` | yes |  |
 | `severity` | `enum error\|warning\|info` | yes |  |
 | `path` | `ProjectPath` | no | The project file the finding is about |
 | `argument` | `FindingArgument` | no | The tool argument the finding is about |

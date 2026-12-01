@@ -149,6 +149,7 @@ Each table is a type: a contract root, a named `$defs` object or union, or an ob
 
 | Contract | Types | Diagrams |
 |---|---|---|
+| [`tool/audit`](tool/audit.md) | 2 | 1 |
 | [`tool/descriptor`](tool/descriptor.md) | 2 | 1 |
 | [`tool/provenance`](tool/provenance.md) | 4 | 1 |
 | [`tool/registry`](tool/registry.md) | 3 | 1 |
