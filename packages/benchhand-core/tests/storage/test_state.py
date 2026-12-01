@@ -374,6 +374,44 @@ def test_a_state_subfolder_and_its_files_are_private(project: Path, opened: list
     assert stat.S_IMODE(database.path.stat().st_mode) == 0o600
 
 
+@pytest.fixture
+def narrow_umask(project: Path) -> Iterator[None]:
+    """A umask that strips the owner's write and execute bits from whatever a create asks for.
+
+    It follows `project`, so the project folder is made before it applies."""
+    previous = os.umask(0o277)
+    yield
+    os.umask(previous)
+
+
+def _mode(path: Path) -> int:
+    return stat.S_IMODE(path.stat().st_mode)
+
+
+@pytest.mark.usefixtures("narrow_umask")
+def test_the_state_directory_and_its_marker_are_exact_under_a_narrow_umask(
+    project: Path, opened: list[StateOpening]
+) -> None:
+    """FR-065: each folder the open creates is 0700 and the project file 0600, whatever the umask."""
+    state_dir = project.parent / "outer" / "state"
+    database = _database(_open(opened, project, state_dir))
+    layout = ProjectLayout(project.resolve())
+    assert _mode(state_dir.parent) == 0o700
+    assert _mode(state_dir) == 0o700
+    assert _mode(layout.state_subfolder(state_dir)) == 0o700
+    assert _mode(layout.state_project_file(state_dir)) == 0o600
+    assert _mode(database.path) == 0o600
+
+
+@pytest.mark.usefixtures("narrow_umask")
+def test_a_state_directory_that_exists_keeps_its_mode(project: Path, opened: list[StateOpening]) -> None:
+    state_dir = project.parent / "state"
+    state_dir.mkdir()
+    state_dir.chmod(0o755)
+    _database(_open(opened, project, state_dir))
+    assert _mode(state_dir) == 0o755
+
+
 def _foreign(project: Path) -> tuple[Path, Path, bytes]:
     state_dir = project.parent / "state"
     layout = ProjectLayout(project.resolve())
