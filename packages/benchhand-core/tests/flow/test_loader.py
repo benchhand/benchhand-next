@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 import yaml
 from benchhand_contracts import schema_at
+from benchhand_contracts.models.flow.flow_schema import FlowCommitments
 from benchhand_core.flow import limits, loader
 from benchhand_core.flow.cel import CelCheck, CelHostUnavailable, CelIssue, CelUnavailableError, ScopeSlot
 from benchhand_core.flow.definition import FlowLoad, LoadIssue, RuleListKind, VerifiedRuleList
@@ -655,3 +656,170 @@ def test_shipped_flow_within_bounds() -> None:
         assert file_bound(path.name, path.read_bytes(), DEFAULT_LIMITS) is None, path.name
     load = _load_with(PROTOTYPE_FLOW, flow_source(PROTOTYPE_FLOW))
     assert load.flow is not None, load.issues
+
+
+# The hybrid profile (spec 001, FR-066 to FR-074): the loadable hybrid fixture, seeded with one refusal each.
+
+
+def test_the_hybrid_profile_loads_clean_on_the_stand_in(hybrid_folder: Path) -> None:
+    load = _load(hybrid_folder)
+    assert load.issues == ()
+    assert load.flow is not None
+    flow = load.flow.flow
+    assert flow.phases is not None and [phase.id for phase in flow.phases][-1] == "make_and_test"
+    assert flow.commitments is not None and flow.commitments.approach.gate == "layout_freeze"
+
+
+def test_the_commitment_kinds_are_the_contracts() -> None:
+    assert set(loader.COMMITMENT_GATES) == set(FlowCommitments.model_fields)
+
+
+def test_a_stage_in_no_phase_is_refused_at_the_stage(hybrid_folder: Path) -> None:
+    text = _seed(
+        hybrid_folder, "flow.yaml", "critique, reconcile, design_freeze]", "critique, design_freeze]"
+    )
+    issue = _only(_load(hybrid_folder), loader.PHASE_MISSING_STAGE)
+    line, _ = _where(text, "  reconcile:\n")
+    _located(issue, "flow.yaml", "/stages/reconcile", (line + 1, 5))
+
+
+def test_a_stage_in_two_phases_is_refused_at_its_second_listing(hybrid_folder: Path) -> None:
+    text = _seed(hybrid_folder, "flow.yaml", "reconcile, design_freeze]", "reconcile, design_freeze, layout]")
+    issue = _only(_load(hybrid_folder), loader.PHASE_REPEATED_STAGE)
+    line, column = _where(text, "design_freeze, layout]")
+    _located(issue, "flow.yaml", "/phases/2/stages/7", (line, column + len("design_freeze, ")))
+    assert str(_where(text, "  - id: choose")[0]) in issue.message
+
+
+def test_a_flow_with_phases_and_no_commitments_is_refused(hybrid_folder: Path) -> None:
+    text = _seed(
+        hybrid_folder,
+        "flow.yaml",
+        "commitments:\n  brief: {gate: brief, items: [requirement, verification]}\n"
+        "  approach: {gate: layout_freeze, items: [variant, scores, interface]}\n"
+        "  freeze: {gate: design_freeze}\n  issue: {gate: release}\n",
+        "",
+    )
+    issue = _only(_load(hybrid_folder), loader.COMMITMENTS_MISSING)
+    line, _ = _where(text, "  - id: brief\n    label: Brief")
+    _located(issue, "flow.yaml", "/phases", (line, 3))
+
+
+def test_a_commitment_moved_to_an_agent_owned_gate_is_refused(hybrid_folder: Path) -> None:
+    text = _seed(hybrid_folder, "flow.yaml", "approach: {gate: layout_freeze,", "approach: {gate: parts , ")
+    load = _load(hybrid_folder)
+    assert _codes(load) == [loader.COMMITMENT_NOT_ASKING, loader.COMMITMENT_MOVED]
+    asking, moved = load.issues
+    assert asking.pointer == "/gates/6/asks_user"
+    _located(moved, "flow.yaml", "/commitments/approach/gate", _where(text, "parts , "))
+    assert "parts" not in moved.message
+
+
+def test_a_commitment_on_an_undeclared_gate_is_refused(hybrid_folder: Path) -> None:
+    text = _seed(hybrid_folder, "flow.yaml", "freeze: {gate: design_freeze}", "freeze: {gate: final_freeze}")
+    load = _load(hybrid_folder)
+    assert _codes(load) == [loader.COMMITMENT_MOVED, loader.COMMITMENT_UNDECLARED_GATE]
+    for issue in load.issues:
+        _located(issue, "flow.yaml", "/commitments/freeze/gate", _where(text, "final_freeze"))
+        assert "final_freeze" not in issue.message
+
+
+def test_a_commitment_gate_that_doesnt_ask_the_user_is_refused(hybrid_folder: Path) -> None:
+    old = "  - id: brief\n    stage: specify\n    kind: single-human\n    asks_user: true\n"
+    text = _seed(hybrid_folder, "flow.yaml", old, old.replace("asks_user: true", "asks_user: false"))
+    issue = _only(_load(hybrid_folder), loader.COMMITMENT_NOT_ASKING)
+    line, _ = _where(text, old.replace("true", "false"))
+    _located(issue, "flow.yaml", "/gates/0/asks_user", (line + 3, 16))
+
+
+def test_a_legacy_commitment_gate_that_doesnt_ask_the_user_is_refused(flow_folder: Path) -> None:
+    old = "  - id: design_freeze\n    stage: design_freeze\n    kind: single-human\n"
+    _seed(flow_folder, "flow.yaml", old, old + "    asks_user: false\n")
+    issue = _only(_load(flow_folder), loader.COMMITMENT_NOT_ASKING)
+    assert issue.pointer == "/gates/2/asks_user"
+
+
+def test_a_flow_with_phases_refuses_a_human_step_without_asks_user(hybrid_folder: Path) -> None:
+    old = "  - id: intent\n    stage: intent\n    kind: single-human\n    asks_user: false\n"
+    text = _seed(hybrid_folder, "flow.yaml", old, old.replace("    asks_user: false\n", ""))
+    issue = _only(_load(hybrid_folder), loader.ASKS_USER_MISSING)
+    _located(issue, "flow.yaml", "/gates/1", (_where(text, "  - id: intent\n")[0], 5))
+
+
+def test_a_repeated_asks_user_key_is_not_read_as_a_missing_one(hybrid_folder: Path) -> None:
+    old = "  - id: intent\n    stage: intent\n    kind: single-human\n    asks_user: false\n"
+    _seed(hybrid_folder, "flow.yaml", old, old + "    asks_user: false\n")
+    assert [(issue.code, issue.pointer) for issue in _load(hybrid_folder).issues] == [
+        (loader.DUPLICATE_KEY, "/gates/1/asks_user")
+    ]
+
+
+def test_a_route_to_an_undeclared_stage_or_role_is_refused(hybrid_folder: Path) -> None:
+    _seed(hybrid_folder, "flow.yaml", "activity: analysis/cad-analyst}", "activity: analysis/cad-sculptor}")
+    text = _seed(hybrid_folder, "flow.yaml", "activity: layout/lead}", "activity: sketch/lead}")
+    load = _load(hybrid_folder)
+    assert _codes(load) == [loader.ROUTE_ACTIVITY_UNDECLARED, loader.ROUTE_ACTIVITY_UNDECLARED]
+    stage, role = load.issues
+    _located(stage, "flow.yaml", "/finding_routes/6/activity", _where(text, "sketch/lead"))
+    _located(role, "flow.yaml", "/finding_routes/7/activity", _where(text, "analysis/cad-sculptor"))
+    assert "stage" in stage.message and "role" in role.message
+    assert all("sketch" not in issue.message and "sculptor" not in issue.message for issue in load.issues)
+
+
+_FULL_SWEEP = (
+    "  sweep.full:\n    top: motion\n    operation: sweep\n"
+    "    options: {smoke: false, changed_only: null}\n    case_excludes: smoke\n"
+)
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        # The regression of spec 001, "Engine regressions": the full sweep matched as motion.default_render.
+        "  sweep.full: {top: motion, operation: motion_render}\n",
+        _FULL_SWEEP.replace("smoke: false", "smoke: 0"),
+        _FULL_SWEEP.replace("changed_only: null", "changed_only: []"),
+        _FULL_SWEEP.replace("changed_only: null}", "changed_only: null, samples: 8}"),
+        _FULL_SWEEP.replace("    case_excludes: smoke\n", ""),
+        _FULL_SWEEP.replace("case_excludes: smoke", "case_excludes: smoke_coarse"),
+    ],
+    ids=[
+        "remapped",
+        "smoke-not-false",
+        "changed-only-set",
+        "extra-option",
+        "no-exclusion",
+        "other-exclusion",
+    ],
+)
+def test_a_full_sweep_a_smoke_sweep_could_match_is_refused(hybrid_folder: Path, entry: str) -> None:
+    text = _seed(hybrid_folder, "flow.yaml", _FULL_SWEEP, entry)
+    issue = _only(_load(hybrid_folder), loader.FULL_SWEEP_REMAPPED)
+    line, _ = _where(text, entry)
+    assert (issue.pointer, issue.line) == ("/check_evidence/sweep.full", line + (0 if "{top" in entry else 1))
+
+
+def test_a_full_sweep_without_an_entry_is_its_own_check_bundle(hybrid_folder: Path) -> None:
+    _seed(hybrid_folder, "flow.yaml", _FULL_SWEEP, "")
+    assert _load(hybrid_folder).issues == ()
+
+
+def test_every_hybrid_refusal_is_reported_in_one_pass(hybrid_folder: Path) -> None:
+    _seed(hybrid_folder, "flow.yaml", "critique, reconcile, design_freeze]", "critique, design_freeze]")
+    _seed(hybrid_folder, "flow.yaml", "issue: {gate: release}", "issue: {gate: design_freeze}")
+    for gate in ("intent", "variant"):
+        old = f"  - id: {gate}\n    stage: {'intent' if gate == 'intent' else 'concept'}\n"
+        old += "    kind: single-human\n    asks_user: false\n"
+        _seed(hybrid_folder, "flow.yaml", old, old.replace("    asks_user: false\n", ""))
+    _seed(hybrid_folder, "flow.yaml", "activity: layout/lead}", "activity: layout/cad-clerk}")
+    _seed(hybrid_folder, "flow.yaml", _FULL_SWEEP, "  sweep.full: {top: motion, operation: motion_render}\n")
+    assert sorted(_codes(_load(hybrid_folder))) == sorted(
+        [
+            loader.PHASE_MISSING_STAGE,
+            loader.ASKS_USER_MISSING,
+            loader.ASKS_USER_MISSING,
+            loader.COMMITMENT_MOVED,
+            loader.ROUTE_ACTIVITY_UNDECLARED,
+            loader.FULL_SWEEP_REMAPPED,
+        ]
+    )

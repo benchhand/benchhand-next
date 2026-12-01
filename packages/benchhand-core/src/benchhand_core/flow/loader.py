@@ -25,6 +25,7 @@ from typing import Any
 
 import yaml
 from benchhand_contracts import ContractViolation, violations
+from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_contracts.validation import redacted_pointer
 
 from benchhand_core.flow.cel import CelHostUnavailable, CelUnavailableError, FlowCel, ScopeSlot
@@ -62,6 +63,31 @@ NOT_BOOLEAN = "flow.load.expression_not_bool"
 CEL_UNAVAILABLE = "flow.load.cel_unavailable"
 FIDELITY_NONE = "flow.load.fidelity_none"
 BUNDLE_UNVERIFIED = "flow.load.bundle_unverified"
+PHASE_MISSING_STAGE = "flow.load.phase_missing_stage"
+PHASE_REPEATED_STAGE = "flow.load.phase_repeated_stage"
+COMMITMENTS_MISSING = "flow.load.commitments_missing"
+COMMITMENT_MOVED = "flow.load.commitment_moved"
+COMMITMENT_UNDECLARED_GATE = "flow.load.commitment_undeclared_gate"
+COMMITMENT_NOT_ASKING = "flow.load.commitment_not_asking"
+ASKS_USER_MISSING = "flow.load.asks_user_missing"
+ROUTE_ACTIVITY_UNDECLARED = "flow.load.route_activity_undeclared"
+FULL_SWEEP_REMAPPED = "flow.load.full_sweep_remapped"
+
+# Each commitment, by its kind, and the gate whose human step makes it (spec 001, FR-068). No profile drops or moves
+# one, and none of these gates may set asks_user false (FR-027, FR-074).
+COMMITMENT_GATES: Mapping[str, str] = {
+    "brief": "brief",
+    "approach": "layout_freeze",
+    "freeze": "design_freeze",
+    "issue": "release",
+}
+# The full sweep's check id, and the only options and case exclusion its check_evidence entry may give, so that no
+# smoke or changed-only sweep matches it (docs/contract/flow-hybrid-delta.md, the loader rules). Any other option
+# key could narrow the match in a way the loader can't judge, so it is refused.
+FULL_SWEEP = "sweep.full"
+FULL_SWEEP_OPTIONS: Mapping[str, object] = {"smoke": False, "changed_only": None}
+FULL_SWEEP_CASE_EXCLUDES = "smoke"
+FLOW_ACTIVITY = f"{FLOW_SCHEMA}#/$defs/FlowActivity"
 
 # The slot of each standalone expression, by the top-level field of flow.yaml it is under (ScopeSlot's standalone
 # values). An expression under any other field is a slot this loader doesn't know, and is refused.
@@ -291,6 +317,151 @@ def _reapproval_scope(document: _Document) -> list[LoadIssue]:
     return [document.issue(REAPPROVAL_SCOPE, json_pointer("reapproval_scope"), message)]
 
 
+def _settled(document: _Document, at: str) -> bool:
+    """Whether the value at `at` holds no ambiguous value and sits in none, so a check may read all of it."""
+    return document.clear(at) and not any(pointer.startswith(at + "/") for pointer in document.ambiguous)
+
+
+def _field(data: Any, name: str) -> Any:
+    return data.get(name) if isinstance(data, dict) else None
+
+
+def _listed_stages(phase: dict[str, Any]) -> list[tuple[int, str]]:
+    """The stages a phase lists, by position, leaving out any value the stage enum doesn't have."""
+    listed = phase.get("stages")
+    known = {stage.value for stage in Stage}
+    return [
+        (position, stage)
+        for position, stage in enumerate(listed if isinstance(listed, list) else [])
+        if isinstance(stage, str) and stage in known
+    ]
+
+
+def _phases(document: _Document) -> list[LoadIssue]:
+    """Every stage in exactly one phase (FR-066). A stage in two phases is refused at its second listing."""
+    if _field(document.data, "phases") is None or not _settled(document, json_pointer("phases")):
+        return []
+    owner: dict[str, int] = {}
+    issues = []
+    for index, phase in _entries(document.data, "phases"):
+        for position, stage in _listed_stages(phase):
+            first = owner.setdefault(stage, index)
+            if first != index:
+                line = document.locator.at(json_pointer("phases", first)).line
+                at = json_pointer("phases", index, "stages", position)
+                message = f"the phase at line {line} has this stage too"
+                issues.append(document.issue(PHASE_REPEATED_STAGE, at, message))
+    message = "this stage sits in no phase, and a flow with phases puts every stage in exactly one"
+    issues.extend(
+        document.issue(PHASE_MISSING_STAGE, json_pointer("stages", stage.value), message)
+        for stage in Stage
+        if stage.value not in owner
+    )
+    return issues
+
+
+def _commitment_gates(document: _Document) -> list[LoadIssue]:
+    """Each commitment on its own gate, which the flow declares (FR-068); and a flow with phases has all four."""
+    commitments = _field(document.data, "commitments")
+    if commitments is None:
+        hybrid = _field(document.data, "phases") is not None and document.clear(json_pointer("commitments"))
+        message = "a flow with phases names the gate of each of the four commitments, and this one has none"
+        return [document.issue(COMMITMENTS_MISSING, json_pointer("phases"), message)] if hybrid else []
+    declared = _declared_gates(document)
+    issues = []
+    for kind, expected in COMMITMENT_GATES.items():
+        gate = _field(_field(commitments, kind), "gate")
+        if not isinstance(gate, str):
+            continue  # the contract's issue
+        at = json_pointer("commitments", kind, "gate")
+        if gate != expected:
+            message = f"the {kind} commitment is on another gate than {expected}, and no profile moves it"
+            issues.append(document.issue(COMMITMENT_MOVED, at, message))
+        if gate not in declared:
+            message = f"the {kind} commitment names a gate the flow doesn't declare"
+            issues.append(document.issue(COMMITMENT_UNDECLARED_GATE, at, message))
+    return issues
+
+
+def _commitment_gate_ids(document: _Document) -> set[str]:
+    """The gates whose human step makes a commitment: the four of FR-068, and any other a commitment names."""
+    commitments = _field(document.data, "commitments")
+    named = (_field(_field(commitments, kind), "gate") for kind in COMMITMENT_GATES)
+    return {*COMMITMENT_GATES.values(), *(gate for gate in named if isinstance(gate, str))}
+
+
+def _asks_user(document: _Document) -> list[LoadIssue]:
+    """A commitment gate's human step asks the user (FR-027, FR-074), and a flow with phases says, on every human
+    step, whether it asks."""
+    committing = _commitment_gate_ids(document)
+    hybrid = _field(document.data, "phases") is not None
+    issues = []
+    for index, gate in _entries(document.data, "gates"):
+        at = json_pointer("gates", index, "asks_user")
+        gate_id = gate.get("id")
+        if gate.get("asks_user") is False and isinstance(gate_id, str) and gate_id in committing:
+            message = "a commitment gate's human step asks the user, and no profile makes it agent-owned"
+            issues.append(document.issue(COMMITMENT_NOT_ASKING, at, message))
+        elif hybrid and "asks_user" not in gate and document.clear(at):
+            message = "a flow with phases says whether each human step asks the user, and this gate doesn't"
+            issues.append(document.issue(ASKS_USER_MISSING, json_pointer("gates", index), message))
+    return issues
+
+
+def _route_activity(document: _Document, activity: str) -> str | None:
+    """Why a well-formed route activity names nothing the flow declares, or None when its stage and role exist or
+    a repeated key makes them ambiguous."""
+    stage, role = activity.split("/", 1)
+    if not document.clear(json_pointer("stages", stage, "guides", role)):
+        return None
+    guides = _field(_field(_field(document.data, "stages"), stage), "guides")
+    if not isinstance(guides, dict):
+        return "this route's activity names a stage the flow doesn't have"
+    if role not in guides:
+        return "this route's activity names a role its stage's guides don't declare"
+    return None
+
+
+def _finding_routes(document: _Document) -> list[LoadIssue]:
+    """Each route's activity names a declared stage and a role that stage's guides declare (FR-070)."""
+    issues = []
+    for index, route in _entries(document.data, "finding_routes"):
+        activity = route.get("activity")
+        if not isinstance(activity, str) or violations(FLOW_ACTIVITY, activity):
+            continue  # the contract's issue
+        reason = _route_activity(document, activity)
+        if reason is not None:
+            issues.append(
+                document.issue(
+                    ROUTE_ACTIVITY_UNDECLARED, json_pointer("finding_routes", index, "activity"), reason
+                )
+            )
+    return issues
+
+
+def _full_sweep(document: _Document) -> list[LoadIssue]:
+    """The full sweep's check_evidence entry can't be remapped to bundles a smoke sweep gives (spec 001, "Engine
+    regressions carried from the replay review")."""
+    entry = _field(_field(document.data, "check_evidence"), FULL_SWEEP)
+    at = json_pointer("check_evidence", FULL_SWEEP)
+    if not isinstance(entry, dict) or not _settled(document, at):
+        return []
+    options = entry.get("options")
+    pinned = (
+        isinstance(options, dict)
+        and options.keys() == FULL_SWEEP_OPTIONS.keys()
+        and all(options[key] is value for key, value in FULL_SWEEP_OPTIONS.items())
+        and entry.get("case_excludes") == FULL_SWEEP_CASE_EXCLUDES
+    )
+    if pinned:
+        return []
+    message = (
+        "the full sweep's evidence must require smoke false and changed_only null, with no other option, and "
+        "exclude a smoke case, so that no smoke sweep matches it"
+    )
+    return [document.issue(FULL_SWEEP_REMAPPED, at, message)]
+
+
 def _offset(text: str, line: int, column: int) -> int:
     lines = text.split("\n")
     return sum(len(before) + 1 for before in lines[: line - 1]) + column - 1
@@ -423,16 +594,17 @@ def _fidelity(bound: Mapping[RuleListKind, tuple[str, VerifiedRuleList]]) -> lis
 
 def _flow_checks(document: _Document) -> Iterable[LoadIssue]:
     # The checks over flow.yaml alone. Each reads the raw document, so each reports its issues even when another
-    # check fails.
-    # STUB(bhn-mol-g7o.4): once flow/flow 0.3.0 (bhn-mol-g7o.2) lands, the hybrid profile's checks join these as
-    # further callables over the same document: every stage in exactly one phase (FR-066); the four commitments on
-    # their gates, none dropped or moved, none with asks_user false (FR-027, FR-068, FR-074); and a
-    # check_evidence entry that remaps an expected check's bundles (spec 001, "Engine regressions").
+    # check fails. The last five are the hybrid profile's (spec 001, FR-066 to FR-074).
     checks: tuple[Callable[[_Document], list[LoadIssue]], ...] = (
         lambda flow: _contract_issues(flow, FLOW_SCHEMA),
         _gate_ids,
         _edge_gates,
         _reapproval_scope,
+        _phases,
+        _commitment_gates,
+        _asks_user,
+        _finding_routes,
+        _full_sweep,
     )
     for check in checks:
         yield from (issue for issue in check(document) if document.clear(issue.pointer))
