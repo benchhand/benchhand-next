@@ -102,8 +102,8 @@ def _cross(a: Sequence[float], b: Sequence[float]) -> tuple[float, float, float]
     return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
 
 
-def _rotate(rotation: Quaternion, vector: Sequence[Fraction]) -> tuple[float, float, float]:
-    """v + 2w (u x v) + 2 u x (u x v), for the unit quaternion (w, u)."""
+def rotate(rotation: Quaternion, vector: Sequence[Fraction | float]) -> tuple[float, float, float]:
+    """`vector` turned by `rotation`: v + 2w (u x v) + 2 u x (u x v), for the unit quaternion (w, u)."""
     w, u = rotation[0], rotation[1:]
     v = tuple(float(value) for value in vector)
     once = _cross(u, v)
@@ -115,7 +115,7 @@ def _rotate(rotation: Quaternion, vector: Sequence[Fraction]) -> tuple[float, fl
 def _offset(placement: assembly_schema.Placement, rotation: Quaternion | None) -> Sequence[Fraction | float]:
     """The placement's translation turned by the rotation outside it."""
     exact = [_decimal(value) for value in placement.translation_mm or (0.0, 0.0, 0.0)]
-    return exact if rotation is None else _rotate(rotation, exact)
+    return exact if rotation is None else rotate(rotation, exact)
 
 
 def _step(translation: Translation, offset: Sequence[Fraction | float]) -> Translation:

@@ -11,7 +11,7 @@ from typing import TypedDict, Unpack
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 
-__all__ = ["Finding", "Severity", "error", "info", "pointer"]
+__all__ = ["Finding", "Severity", "error", "info", "pointer", "warning"]
 
 
 class FindingFields(TypedDict, total=False):
@@ -32,6 +32,11 @@ def _finding(severity: Severity, code: str, path: str, message: str, optional: F
 def error(code: str, path: str, message: str, **optional: Unpack[FindingFields]) -> Finding:
     """A blocking finding."""
     return _finding(Severity.error, code, path, message, optional)
+
+
+def warning(code: str, path: str, message: str, **optional: Unpack[FindingFields]) -> Finding:
+    """A finding that never blocks, about something that is likely wrong."""
+    return _finding(Severity.warning, code, path, message, optional)
 
 
 def info(code: str, path: str, message: str, **optional: Unpack[FindingFields]) -> Finding:
