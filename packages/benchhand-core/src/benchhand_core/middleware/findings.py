@@ -76,3 +76,19 @@ def place_findings(
     )
     split = len(present) if split is None else split
     return [*present[:split], *errors, *present[split:], *others]
+
+
+def place_owned(
+    present: Sequence[BenchhandFinding],
+    present_owners: Sequence[str | None],
+    added: Sequence[Finding],
+    added_owners: Sequence[str | None],
+    placement: Placement,
+) -> tuple[list[BenchhandFinding], list[str | None]]:
+    """``place_findings`` with each finding's owner carried along by the finding object, not its value, so two
+    equal findings keep their own owners. Each owner list is aligned with its findings."""
+    placed = place_findings(present, added, placement)
+    owners_of: dict[int, list[str | None]] = {}
+    for finding, owner in zip([*present, *added], [*present_owners, *added_owners], strict=True):
+        owners_of.setdefault(id(finding), []).append(owner)
+    return placed, [owners_of[id(finding)].pop(0) for finding in placed]

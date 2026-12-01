@@ -124,8 +124,8 @@ def test_the_schemas_are_the_bundles_and_the_entry_contracts(folder: Path) -> No
 
     assert schemas.input_schema["$id"].endswith("tools/policy.get.input.schema.json")
     assert schemas.output_schema["$id"].endswith("tools/policy.get.output.schema.json")
-    assert schemas.input.id.endswith("#/$defs/Input")
-    assert schemas.payload.id.endswith("#/$defs/Payload")
+    assert schemas.input.id.endswith("#/$defs/NoArguments")
+    assert schemas.payload.id.endswith("#/$defs/NoPayload")
 
 
 def test_a_caller_changes_nothing_the_registry_holds(folder: Path) -> None:

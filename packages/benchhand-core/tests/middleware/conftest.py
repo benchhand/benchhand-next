@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from benchhand_contracts import violations
+from benchhand_contracts import schema_at, violations
 from benchhand_contracts.models.common.finding_schema import BenchhandFinding
 from benchhand_contracts.models.tool.descriptor_schema import (
     Access,
@@ -18,9 +18,29 @@ from benchhand_contracts.models.tool.descriptor_schema import (
     StageGateClass,
     ToolAnnotations,
 )
+from benchhand_contracts.models.tool.registry_schema import ContractReference
+from benchhand_core.middleware.registry import ToolSchemas
 
 CONTRACTS = "https://benchhand.github.io/benchhand/contracts/"
 FINDING_ID = f"{CONTRACTS}common/finding.schema.json"
+NO_ARGUMENTS_ID = f"{CONTRACTS}tool/descriptor.schema.json#/$defs/NoArguments"
+NO_PAYLOAD_ID = f"{CONTRACTS}tool/descriptor.schema.json#/$defs/NoPayload"
+
+
+def open_output_schema(name: str) -> dict[str, Any]:
+    """A stand-in bundled output schema that every envelope passes."""
+    return {"$id": f"{CONTRACTS}tools/{name}.output.schema.json", "properties": {"payload": {}}}
+
+
+def no_argument_schemas(name: str) -> ToolSchemas:
+    """The schemas of a tool ``name`` whose input contract is ``NoArguments``, so ``{}`` passes validation, with
+    an output schema every envelope passes."""
+    return ToolSchemas(
+        input=ContractReference.model_validate({"id": NO_ARGUMENTS_ID, "version": "0.1.0"}),
+        payload=ContractReference.model_validate({"id": NO_PAYLOAD_ID, "version": "0.1.0"}),
+        input_schema=schema_at(NO_ARGUMENTS_ID),
+        output_schema=open_output_schema(name),
+    )
 
 
 def assert_findings_match_contract(found: Sequence[BenchhandFinding]) -> None:
@@ -55,7 +75,9 @@ def tool_descriptor(
 
 def write_registry(folder: Path, *descriptors: BenchhandToolDescriptorProvisional) -> Path:
     """A generated-registry folder: ``registry.json`` with one entry per descriptor, and each entry's bundled
-    input and output schemas beside it. The input schema has one property, ``value``."""
+    input and output schemas beside it. The entries name the ``NoArguments`` and ``NoPayload`` contracts; the
+    bundled input schema has one property, ``value``, for the key field check, and every envelope passes the
+    output schema."""
     folder.mkdir(parents=True, exist_ok=True)
     entries = []
     for descriptor in descriptors:
@@ -63,15 +85,14 @@ def write_registry(folder: Path, *descriptors: BenchhandToolDescriptorProvisiona
         entries.append(
             {
                 "descriptor": descriptor.model_dump(mode="json", exclude_none=True),
-                "input": {"id": f"{CONTRACTS}tool/example.schema.json#/$defs/Input", "version": "0.1.0"},
-                "payload": {"id": f"{CONTRACTS}tool/example.schema.json#/$defs/Payload", "version": "0.1.0"},
+                "input": {"id": NO_ARGUMENTS_ID, "version": "0.1.0"},
+                "payload": {"id": NO_PAYLOAD_ID, "version": "0.1.0"},
                 "input_schema": f"{name}.input.schema.json",
                 "output_schema": f"{name}.output.schema.json",
             }
         )
         input_schema = {"$id": f"{CONTRACTS}tools/{name}.input.schema.json", "properties": {"value": {}}}
-        output_schema = {"$id": f"{CONTRACTS}tools/{name}.output.schema.json", "properties": {"payload": {}}}
         (folder / f"{name}.input.schema.json").write_text(json.dumps(input_schema))
-        (folder / f"{name}.output.schema.json").write_text(json.dumps(output_schema))
+        (folder / f"{name}.output.schema.json").write_text(json.dumps(open_output_schema(name)))
     (folder / "registry.json").write_text(json.dumps({"tools": entries}))
     return folder

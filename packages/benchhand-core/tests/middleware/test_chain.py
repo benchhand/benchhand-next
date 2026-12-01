@@ -39,7 +39,7 @@ from benchhand_core.middleware.chain import ChainSteps
 from benchhand_core.middleware.step import NO_PROVIDER_RAN
 from benchhand_core.record.finding import Finding, Severity
 
-from .conftest import encoded
+from .conftest import encoded, no_argument_schemas
 
 TOOL = "example.tool"
 SEED = "seed-7f3a"
@@ -285,11 +285,13 @@ def test_empty_slots_pass_the_call_through_to_the_body_and_add_nothing() -> None
         seen.append(call.arguments)
         return result_of_body
 
-    result = Chain({TOOL: BoundTool(descriptor(), body)}, slots).call(TOOL, encoded(RAW), context())
+    result = Chain(
+        {TOOL: BoundTool(descriptor(), body)}, slots, schemas={TOOL: no_argument_schemas(TOOL)}
+    ).call(TOOL, encoded({}), context())
 
     assert (slots.cache, slots.telemetry) == (None, None)
     assert result == result_of_body
-    assert seen == [RAW]
+    assert seen == [{}]
 
 
 def test_every_step_and_the_body_see_the_context_the_edge_built(tmp_path: Path) -> None:
