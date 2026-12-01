@@ -5,7 +5,7 @@
 """The rule-scope file, ``contracts/cel/scopes.yaml``, and the structural walk of each scope it declares
 (ADR-0020, "Structural scopes"; spec 002 FR-001, FR-003 to FR-005, FR-014 and FR-043).
 
-``check_scope_file`` reads the file, the only place scopes are declared, in this order:
+``load_scope_file`` reads the file, the only place scopes are declared, once, in this order:
 
 1. It parses the file as YAML, with an unquoted date kept a string, and validates it against
    ``Cel.Scope.RuleScopeFile`` through ``benchhand_contracts.violations`` and the freshly published schemas.
@@ -228,8 +228,18 @@ class ScopeFileRefused(Exception):
 # --- the entry point ---------------------------------------------------------------------------------------
 
 
-def check_scope_file(path: Path, contracts: Sequence[Contract]) -> tuple[TypedScope, ...]:
-    """Every scope of the scope file at ``path``, typed against the published schemas in ``contracts``.
+@dataclass(frozen=True)
+class ScopeFile:
+    """The scope file as one validated read: its ``profile`` (the extensions, options, checkers of record and
+    container every scope's manifest shares) and its typed scopes, in the file's order."""
+
+    profile: dict[str, Any]
+    scopes: tuple[TypedScope, ...]
+
+
+def load_scope_file(path: Path, contracts: Sequence[Contract]) -> ScopeFile:
+    """The scope file at ``path``, read once: its profile settings and every scope, typed against the published
+    schemas in ``contracts``. The profile is the one the contract check accepted, from the same read.
 
     Raise ``ScopeFileRefused`` with every finding when the file fails its contract (then no scope is read),
     or when any scope doesn't resolve or isn't structural."""
@@ -256,7 +266,7 @@ def check_scope_file(path: Path, contracts: Sequence[Contract]) -> tuple[TypedSc
             scopes.append(scope)
     if findings:
         raise ScopeFileRefused(findings)
-    return tuple(scopes)
+    return ScopeFile(document["profile"], tuple(scopes))
 
 
 def declared_variables(scope: TypedScope) -> list[dict[str, str]]:

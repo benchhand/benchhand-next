@@ -5,7 +5,7 @@
 """Each rule scope's ``.proto`` files and its FileDescriptorSet (ADR-0020, "The environment profile manifest"
 and "Structural scopes"; spec 002 FR-005 and FR-006; research R4).
 
-``write_descriptor_sets`` takes the scopes ``cel_scopes.check_scope_file`` typed and writes, for each, below
+``write_descriptor_sets`` takes the scopes ``cel_scopes.load_scope_file`` typed and writes, for each, below
 ``packages/benchhand-contracts/src/benchhand_contracts/cel/``:
 
 - ``proto/<scope>/``: the scope's own build tree, one ``.proto`` file per contract the scope reaches, at its
@@ -111,7 +111,7 @@ def write_descriptor_sets(
     scopes: Sequence[TypedScope], out_dir: Path, *, max_artifact_bytes: int = MAX_ARTIFACT_BYTES
 ) -> None:
     """Write each scope's build tree and descriptor set below ``out_dir``. ``scopes`` are in the scope file's
-    order, as ``check_scope_file`` returns them. A descriptor set past ``max_artifact_bytes`` raises
+    order, as ``load_scope_file`` returns them. A descriptor set past ``max_artifact_bytes`` raises
     ``ScopeFileRefused`` with ``cel.limit.exceeded``, and then the function writes no descriptor set."""
     check_buf_version()
     built: list[tuple[TypedScope, bytes]] = []

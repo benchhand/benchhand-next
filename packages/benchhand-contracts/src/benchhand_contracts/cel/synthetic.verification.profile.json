@@ -1,0 +1,52 @@
+{
+  "manifest_version": 1,
+  "name": "synthetic.verification",
+  "descriptor_set": {
+    "file": "synthetic.verification.binpb",
+    "sha256": "c7f438ded9f4bac2b3b1e9a59c3bfb4cc49b27d207860de39fff9088b95bb9e5"
+  },
+  "variables": [
+    {
+      "name": "row",
+      "type": "benchhand.contracts.record.verification_row.VerificationRow"
+    },
+    {
+      "name": "bom",
+      "type": "benchhand.contracts.record.bom_row.BomRow"
+    }
+  ],
+  "extensions": [
+    {
+      "name": "math",
+      "version": 2
+    },
+    {
+      "name": "optional",
+      "version": 2
+    },
+    {
+      "name": "lists",
+      "version": 2
+    },
+    {
+      "name": "sets",
+      "version": 0
+    }
+  ],
+  "options": {
+    "cross_type_numeric_comparisons": false,
+    "homogeneous_aggregate_literals": false
+  },
+  "checkers_of_record": [
+    {
+      "engine": "benchhand-celcheck",
+      "version": "0.1.0",
+      "cel_go": "v0.33.4"
+    },
+    {
+      "engine": "cel-expr-python",
+      "version": "0.1.4"
+    }
+  ],
+  "container": ""
+}

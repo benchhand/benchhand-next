@@ -23,7 +23,7 @@ from typing import Any
 import pytest
 import yaml
 from benchhand_contracts import violations
-from contracts_gen.cel_scopes import CelType, TypedScope, check_scope_file
+from contracts_gen.cel_scopes import CelType, TypedScope, load_scope_file
 from contracts_gen.sources import REPO_ROOT, SCHEMAS_OUT, load_contracts
 from rule_lists import holds
 
@@ -73,7 +73,7 @@ def scopes(tmp_path_factory: pytest.TempPathFactory) -> dict[str, TypedScope]:
     path.write_text(
         yaml.safe_dump({"profile": profile, "scopes": scope_list}, sort_keys=False), encoding="utf-8"
     )
-    typed = check_scope_file(path, load_contracts(REPO_ROOT / SCHEMAS_OUT))
+    typed = load_scope_file(path, load_contracts(REPO_ROOT / SCHEMAS_OUT)).scopes
     return {scope.name.removeprefix("flow."): scope for scope in typed}
 
 
@@ -328,7 +328,7 @@ def _per_variable_scope(tmp_path: Path, slot: str, names: list[str]) -> TypedSco
     path.write_text(
         yaml.safe_dump({"profile": profile, "scopes": [scope]}, sort_keys=False), encoding="utf-8"
     )
-    (typed,) = check_scope_file(path, load_contracts(REPO_ROOT / SCHEMAS_OUT))
+    (typed,) = load_scope_file(path, load_contracts(REPO_ROOT / SCHEMAS_OUT)).scopes
     return typed
 
 
