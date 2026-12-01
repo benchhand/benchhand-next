@@ -26,6 +26,7 @@ from benchhand_core.record.rules import (
     verification,
 )
 from benchhand_core.record.rules.assembly import Inventory, inventory, joints
+from benchhand_core.record.rules.margins import check as margins_check
 from benchhand_core.record.rules.retention import check as retention_check
 from benchhand_core.record.rules.stage_documents import StageOutputs
 from benchhand_core.record.store import RecordRead, VerificationMatrix, read_record
@@ -64,6 +65,7 @@ def validate(root: Path, *, stage_outputs: StageOutputs | None = None) -> list[F
     if read.interfaces is not None and placed is not None:
         findings.extend(interfaces.check(read.interfaces, placed))
     findings.extend(retention_check(read, placed))
+    findings.extend(margins_check(read))
     if read.bom is not None:
         findings.extend(bom.check(read.bom, read.parts, placed))
     if read.matrix is not None:
