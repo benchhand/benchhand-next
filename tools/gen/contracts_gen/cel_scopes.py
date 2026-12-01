@@ -259,6 +259,12 @@ def check_scope_file(path: Path, contracts: Sequence[Contract]) -> tuple[TypedSc
     return tuple(scopes)
 
 
+def profile_settings(path: Path) -> dict[str, Any]:
+    """The ``profile`` of the scope file at ``path``: the extensions, options, checkers of record and container
+    that every scope's manifest shares, as a fresh copy. Call it once ``check_scope_file`` accepted the file."""
+    return _read(path)["profile"]
+
+
 def declared_variables(scope: TypedScope) -> list[dict[str, str]]:
     """The ``variables`` of ``scope``'s manifest: each name with its CEL type, a primitive or a message's full
     name. A variable whose node types as a list, a map or a nullable scalar gets that type's CEL name, which

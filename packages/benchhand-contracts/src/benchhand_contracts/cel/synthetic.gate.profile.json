@@ -1,0 +1,48 @@
+{
+  "manifest_version": 1,
+  "name": "synthetic.gate",
+  "descriptor_set": {
+    "file": "synthetic.gate.binpb",
+    "sha256": "c4b2f12d6af08a219e785f63851ca5004c23cd5510e0c89fb273255688631375"
+  },
+  "variables": [
+    {
+      "name": "decision",
+      "type": "benchhand.contracts.record.decision.GateDecision"
+    }
+  ],
+  "extensions": [
+    {
+      "name": "math",
+      "version": 2
+    },
+    {
+      "name": "optional",
+      "version": 2
+    },
+    {
+      "name": "lists",
+      "version": 2
+    },
+    {
+      "name": "sets",
+      "version": 0
+    }
+  ],
+  "options": {
+    "cross_type_numeric_comparisons": false,
+    "homogeneous_aggregate_literals": false
+  },
+  "checkers_of_record": [
+    {
+      "engine": "benchhand-celcheck",
+      "version": "0.1.0",
+      "cel_go": "v0.33.4"
+    },
+    {
+      "engine": "cel-expr-python",
+      "version": "0.1.4"
+    }
+  ],
+  "container": ""
+}
