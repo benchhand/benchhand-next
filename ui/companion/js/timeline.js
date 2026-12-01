@@ -21,7 +21,7 @@ const RESULT_WORD = { fail: copy.status.fail, warn: copy.status.warn, pass: copy
 export function show(label) {
   const v = byLabel(rec, label);
   if (!v) return;
-  set({ version: label, base: state.noCompare ? null : previousModel(rec, v)?.label ?? null, selected: null });
+  set({ version: label, base: state.noCompare ? null : previousModel(rec, v)?.label ?? null, selected: [] });
 }
 
 function stepName(v) {

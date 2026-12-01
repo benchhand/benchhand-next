@@ -14,7 +14,7 @@
 
 import { copy } from "./copy.js";
 import { h, fmt } from "./dom.js";
-import { state } from "./state.js";
+import { state, isSelected, isHidden } from "./state.js";
 
 const LEVELS = [3, 1, 0];      // lines per label, from the most to the least
 const EDGE = 12;               // px between a label column and the pane edge
@@ -85,7 +85,7 @@ function heightAt(e, n) {
 
 /**
  * Build the labels for the panes. `parts` is the compare's part list ({pn, change, params}); `views` the stage's
- * views, the compared version first in side by side. A part with no geometry in a pane gets no label there.
+ * views, the compared version first in side by side. A part with no geometry in a pane, or hidden, gets no label there.
  */
 export function setLabels(three, views, parts, side) {
   THREE = three.THREE;
@@ -95,9 +95,10 @@ export function setLabels(three, views, parts, side) {
   if (key !== lastKey) expanded.clear();
   lastKey = key;
   const focusKey = layer.contains(document.activeElement) ? document.activeElement.dataset.key : null;
+  const shown = parts.filter((p) => !isHidden(p.pn));
   panes = views.map((view, i) => {
     const entries = [];
-    for (const p of parts) {
+    for (const p of shown) {
       const meshes = view.parts.get(p.pn);
       if (!meshes?.length) continue;
       if (!side && p.change === "removed" && state.mode !== "overlay") continue;
@@ -218,7 +219,7 @@ export function placeLabels(camera) {
       e.right = e.a.x > r.width / 2;
       (e.right ? right : left).push(e);
       e.el.style.maxWidth = `${maxW}px`;
-      e.el.classList.toggle("is-selected", state.selected === e.pn);
+      e.el.classList.toggle("is-selected", isSelected(e.pn));
     }
     // Keep the bottom-left legend and bottom-right tools clear.
     const bottom = r.height - 56;

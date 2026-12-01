@@ -43,7 +43,7 @@
 
 /* Boxed part numbers. */
 .ref { border-color: var(--color-ink); text-decoration: none; font-weight: var(--weight-medium); }
-.ref:hover { background: var(--color-surface-2); }
+.ref:hover:not([aria-pressed="true"]) { background: var(--color-surface-2); }
 
 /* Part labels: black leader, the part number boxed in the change colour, one change per line under it. */
 .callout-line { stroke: var(--color-ink); stroke-width: 1; }

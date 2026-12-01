@@ -11,7 +11,7 @@
 import { copy } from "./copy.js";
 import { get } from "./api.js";
 import { h, fill, status, term, skeleton, errorState, emptyState, bytes, icon, fmt, announce } from "./dom.js";
-import { state, set, subscribe } from "./state.js";
+import { state, set, subscribe, isSelected, isHidden, picked, withVisibility } from "./state.js";
 import { byLabel, changesBetween, findingGroups, operationParts, referenceParts } from "./record.js";
 import { packAll, save } from "./zip.js";
 
@@ -23,9 +23,9 @@ const body = () => document.getElementById("panel-body");
 const partTitle = (pn) => rec.parts.find((p) => p.PN === pn)?.title ?? pn;
 const checkName = (family) => copy.checks.families[family] ?? family;
 
-/** A part reference: selects the part on the model and in Parts. */
-const partRef = (pn, words = pn) => h("button.ref", { type: "button", title: partTitle(pn), "aria-pressed": String(state.selected === pn),
-  onClick: () => set({ selected: state.selected === pn ? null : pn }) }, words);
+/** A part reference: selects the part on the model and in Parts. Shift, Cmd or Ctrl adds it to the selection. */
+const partRef = (pn, words = pn) => h("button.ref", { type: "button", title: partTitle(pn), "aria-pressed": String(isSelected(pn)),
+  "data-pn": pn, onClick: (e) => set({ selected: picked(pn, e.shiftKey || e.metaKey || e.ctrlKey) }) }, words);
 
 /** The unit a record key names itself (`engagement_length_mm`, `hinge_deg`). A key without one gets none. */
 const unitOf = (key) => key.match(/_(mm|deg)$/)?.[1] ?? null;
@@ -202,35 +202,81 @@ function compareTable(base, cur, params, metrics) {
       metrics.map((m) => h("tr.metric", {}, h("th", { scope: "row" }, m.name), h("td.was", {}, m.from), h("td.now", {}, m.to)))));
 }
 
+/** The compare's part diffs and both versions' metrics; empty with no comparison. */
+async function compareData(cur) {
+  const base = state.base ? byLabel(rec, state.base) : null;
+  if (!base) return { base, diffs: new Map(), ma: null, mb: null };
+  const d = await changesBetween(base, cur);
+  const [ma, mb] = await Promise.all([get(`metrics/${base.label}`).catch(() => null), get(`metrics/${cur.label}`).catch(() => null)]);
+  return { base, diffs: new Map(d.parts.map((p) => [p.pn, p])), ma, mb };
+}
+
 async function partsTab(cur) {
   const ref = referenceParts(rec);
   const inVersion = rec.parts.filter((p) => cur.parts.includes(p.PN));
   const groups = [["made", inVersion.filter((p) => p.make_buy === "make")],
     ["bought", inVersion.filter((p) => p.make_buy !== "make" && !ref.has(p.PN))],
     ["reference", inVersion.filter((p) => ref.has(p.PN))]];
-  const base = state.base ? byLabel(rec, state.base) : null;
-  let diffs = new Map();
-  let ma = null;
-  let mb = null;
-  if (base) {
-    const d = await changesBetween(base, cur);
-    diffs = new Map(d.parts.map((p) => [p.pn, p]));
-    [ma, mb] = await Promise.all([get(`metrics/${base.label}`).catch(() => null), get(`metrics/${cur.label}`).catch(() => null)]);
-  }
-  const detail = state.selected ? await partDetail(state.selected, rec.latest) : null;
+  const { base, diffs, ma, mb } = await compareData(cur);
+  const details = new Map(await Promise.all(state.selected.filter((pn) => cur.parts.includes(pn))
+    .map(async (pn) => [pn, await partDetail(pn, rec.latest)])));
   const row = (p) => {
     const params = diffs.get(p.PN)?.params ?? [];
     const metrics = base ? metricRows(p.PN, ma, mb) : [];
     const changed = params.length || metrics.length;
-    return h(`li.row${state.selected === p.PN ? ".is-selected" : ""}${changed ? ".change-changed" : ""}`, { dataset: { pn: p.PN } },
-      h("div.row-head", {}, changed ? h("span.change-mark", { "aria-hidden": "true" }) : null, partRef(p.PN), h("span.row-title", {}, p.title)),
+    const ref = partRef(p.PN);
+    ref.dataset.key = `ref:${p.PN}`;
+    ref.title = copy.parts.selectTip(p.title);
+    return h(`li.row${isSelected(p.PN) ? ".is-selected" : ""}${isHidden(p.PN) ? ".is-hidden" : ""}${changed ? ".change-changed" : ""}`, { dataset: { pn: p.PN } },
+      h("div.row-head", {}, visibilityBox(p.PN), changed ? h("span.change-mark", { "aria-hidden": "true" }) : null, ref, h("span.row-title", {}, p.title)),
       base ? compareTable(base, cur, params, metrics) : null,
-      state.selected === p.PN ? detail : null);
+      details.get(p.PN) ?? null);
   };
-  return [h("h3.panel-heading", {}, copy.parts.heading(cur.label, inVersion.length)),
-    groups.filter(([, list]) => list.length).map(([g, list]) => [
-      h("h4.group-heading", {}, g === "reference" ? term(copy.parts.reference, copy.parts.referenceTip) : copy.parts[g]),
-      h("ul.rows", {}, list.map(row))])];
+  return [h("div.panel-head", {}, h("h3.panel-heading", {}, copy.parts.heading(cur.label, inVersion.length)),
+    state.selected.length ? h("span.muted.selected-count", {}, copy.parts.selectedCount(state.selected.length)) : null),
+  visibilityAll(inVersion.map((p) => p.PN)),
+  h("div.parts-list", { onKeydown: listKey }, groups.filter(([, list]) => list.length).map(([g, list]) => [
+    h("h4.group-heading", {}, g === "reference" ? term(copy.parts.reference, copy.parts.referenceTip) : copy.parts[g]),
+    h("ul.rows", {}, list.map(row))]))];
+}
+
+/** One part's show-on-the-model checkbox; Space toggles it. It changes visibility only, never the selection. */
+function visibilityBox(pn) {
+  const shown = !isHidden(pn);
+  return h("label.vis", { title: copy.parts.show(pn) },
+    h("input", { type: "checkbox", "data-key": `vis:${pn}`, "data-vis": pn, checked: shown ? true : null, "aria-label": copy.parts.show(pn),
+      onChange: (e) => set({ hidden: withVisibility([pn], e.target.checked) }) }),
+    icon(shown ? "eye" : "eye-off"));
+}
+
+/** Show all parts: checked when every part shows, mixed when some are hidden, clear when all are. */
+function visibilityAll(pns) {
+  const box = h("input", { type: "checkbox", id: "vis-all", "data-key": "vis-all",
+    onChange: (e) => set({ hidden: e.target.checked ? withVisibility(pns, true) : withVisibility(pns, false) }) });
+  syncAll(box, pns);
+  return h("div.vis-all", {}, h("label.vis", {}, box, h("span", {}, copy.parts.showAll)));
+}
+function syncAll(box, pns) {
+  const hidden = pns.filter(isHidden).length;
+  box.checked = hidden === 0;
+  box.indeterminate = hidden > 0 && hidden < pns.length;
+  box.dataset.pns = pns.join(",");
+}
+
+/** Up and Down move between parts; with Shift they also add the part moved to to the selection. */
+function listKey(e) {
+  if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+  const refs = [...e.currentTarget.querySelectorAll("button.ref[data-key^='ref:']")];
+  const at = refs.indexOf(e.target.closest("li.row")?.querySelector("button.ref[data-key^='ref:']"));
+  if (at < 0) return;
+  const next = refs[at + (e.key === "ArrowDown" ? 1 : -1)];
+  if (!next) return;
+  e.preventDefault();
+  next.focus();
+  next.scrollIntoView({ block: "nearest" });
+  if (!e.shiftKey) return;
+  const add = [refs[at].dataset.pn, next.dataset.pn].filter((pn) => !isSelected(pn));
+  if (add.length) set({ selected: [...state.selected, ...add] });
 }
 
 /* ---- Files ---- */
@@ -419,7 +465,7 @@ const RENDER = { changes: changesTab, checks: checksTab, parts: partsTab, files:
 
 async function drawBody(force = false) {
   const cur = byLabel(rec, state.version);
-  const key = `${state.tab}|${cur.label}|${state.base}|${state.tab === "parts" ? state.selected : ""}`;
+  const key = `${state.tab}|${cur.label}|${state.base}|${state.tab === "parts" ? state.selected.join() : ""}`;
   if (key === drawn && !force) { markSelected(); return; }
   if (key !== drawn) packing = null;
   drawn = key;
@@ -440,8 +486,17 @@ async function drawBody(force = false) {
   }
 }
 
+/** Bring the drawn tab up to the selection and visibility without redrawing it. */
 function markSelected() {
-  for (const b of body().querySelectorAll("button.ref")) b.setAttribute("aria-pressed", String(b.textContent === state.selected));
+  for (const b of body().querySelectorAll("button.ref[data-pn]")) b.setAttribute("aria-pressed", String(isSelected(b.dataset.pn)));
+  for (const box of body().querySelectorAll("input[data-vis]")) {
+    const shown = !isHidden(box.dataset.vis);
+    box.checked = shown;
+    box.closest("li.row")?.classList.toggle("is-hidden", !shown);
+    box.nextElementSibling?.replaceWith(icon(shown ? "eye" : "eye-off"));
+  }
+  const all = document.getElementById("vis-all");
+  if (all) syncAll(all, all.dataset.pns.split(","));
 }
 
 function tabKey(e) {
@@ -480,7 +535,7 @@ export function initPanel(record) {
   document.getElementById("tabs").setAttribute("aria-label", copy.tabs.label);
   subscribe((_s, patch) => {
     if ("tab" in patch) drawTabs();
-    if ("tab" in patch || "version" in patch || "base" in patch || "selected" in patch) drawBody();
+    if ("tab" in patch || "version" in patch || "base" in patch || "selected" in patch || "hidden" in patch) drawBody();
   });
   document.addEventListener("keydown", escapePhase);
   drawTabs();

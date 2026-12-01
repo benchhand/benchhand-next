@@ -5,12 +5,14 @@
 // The model: the shown version's GLB, drawn by the prototype's three.js Stage (ui/prototype/js/viewer3d.js),
 // with the change from the compared version painted on it. Overlay adds the compared version's removed parts;
 // side by side draws both on one camera. No comparison shows the version alone, untinted. The open tab decides
-// the paint: Checks paints parts with findings, a selected part is painted on every tab, and otherwise the
-// compare paints changed parts. Part labels (labels.js) follow the compare on every tab but Checks.
+// the paint: Checks paints parts with findings, and otherwise the compare paints changed parts. Selected parts
+// take the selection colour on every tab unless that is turned off, and the other parts keep their change
+// tint. Hidden parts are left out of every pane and its labels. Part labels (labels.js) follow the compare on
+// every tab but Checks.
 
 import { copy } from "./copy.js";
 import { h, fill, icon, iconButton, emptyState, errorState, keepFocus } from "./dom.js";
-import { state, set, subscribe } from "./state.js";
+import { state, set, subscribe, isSelected, isHidden, picked } from "./state.js";
 import { byLabel, nearestModel, changesBetween, findingMarks, referenceParts } from "./record.js";
 import { setLabels, clearLabels, placeLabels } from "./labels.js";
 
@@ -23,6 +25,7 @@ let reference = new Set();
 let loadedKey = "";
 let lastSide = false;
 let labelled = false;
+let prevSelected = [];
 const host = () => document.getElementById("viewer");
 
 const cssVar = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -34,8 +37,19 @@ const paintColours = () => ({
 /** The paint for one part, in one view (0 is the compared version in side by side). */
 function look(viewIndex, side) {
   const c = paintColours();
+  const own = ownPaint(viewIndex, side, c);
+  const marking = state.selectColour && state.selected.length > 0;
   return (pn) => {
-    if (state.selected) return pn === state.selected ? { color: c.select, emissive: c.select, glow: 0.3 } : { color: c.ghost, opacity: 0.35 };
+    if (isHidden(pn)) return { visible: false };
+    if (marking && isSelected(pn)) return { color: c.select, emissive: c.select, glow: 0.3 };
+    const paint = own(pn);
+    return marking && !paint ? { color: c.ghost, opacity: 0.35 } : paint;
+  };
+}
+
+/** A part's paint from the open tab and the compare alone, whatever the selection. */
+function ownPaint(viewIndex, side, c) {
+  return (pn) => {
     if (reference.has(pn)) return { color: c.ghost, opacity: 0.25 };
     if (state.tab === "checks") return marks.has(pn) ? { color: c[marks.get(pn)] } : { dim: c.ghost };
     if (!state.base) return null;
@@ -63,7 +77,7 @@ function repaint() {
   for (const [i, v] of (stage?.views ?? []).entries()) v.paint(look(i, side));
   drawLegend();
   refreshLabels();
-  drawLabelsToggle();
+  drawViewControls();
 }
 
 function drawLegend() {
@@ -72,12 +86,12 @@ function drawLegend() {
   const swatch = (kind, words) => h(`span.swatch.swatch-${kind}`, {}, h("span.chip", { "aria-hidden": "true" }), words);
   const p = copy.viewer.paint;
   let items = [];
-  if (state.selected) items = [swatch("select", p.select)];
-  else if (state.tab === "checks") items = marks.size ? [swatch("fail", p.fail), swatch("warn", p.warn)] : [];
+  if (state.tab === "checks") items = marks.size ? [swatch("fail", p.fail), swatch("warn", p.warn)] : [];
   else if (state.base) {
-    const kinds = new Set([...changes.values()].map((c) => c.change));
+    const kinds = new Set([...changes.entries()].filter(([pn]) => !isHidden(pn)).map(([, c]) => c.change));
     items = ["changed", "added", "removed"].filter((k) => kinds.has(k)).map((k) => swatch(k, p[k]));
   }
+  if (state.selectColour && state.selected.length) items.unshift(swatch("select", p.select));
   fill(el, items);
 }
 
@@ -113,15 +127,32 @@ function modeControl(hasBase) {
 /** Part labels on or off: a pressed toggle with the L shortcut, remembered in localStorage. */
 function labelsToggle() {
   const off = !state.base;
-  return h("button.btn.labels-toggle", { type: "button", id: "labels-toggle", "data-key": "labels",
-    "aria-pressed": String(state.labels), "aria-keyshortcuts": "L", title: copy.viewer.labelsTip, disabled: off,
-    onClick: () => set({ labels: !state.labels }) }, icon("tag"), h("span", {}, copy.viewer.labels));
+  return h("button.btn.btn-icon.labels-toggle", { type: "button", id: "labels-toggle", "data-key": "labels",
+    "aria-pressed": String(state.labels), "aria-keyshortcuts": "L", "aria-label": copy.viewer.labels, title: copy.viewer.labelsTip, disabled: off,
+    onClick: () => set({ labels: !state.labels }) }, icon("tag"));
 }
-function drawLabelsToggle() {
-  const old = document.getElementById("labels-toggle");
-  if (!old) return;
-  old.setAttribute("aria-pressed", String(state.labels));
-  old.disabled = !state.base;
+/** The selection colour on or off, remembered in localStorage. Off, a selection shows in the panel only. */
+function selectToggle() {
+  return h("button.btn.btn-icon.labels-toggle", { type: "button", id: "select-toggle", "data-key": "select-colour",
+    "aria-pressed": String(state.selectColour), "aria-label": copy.viewer.selectColour, title: copy.viewer.selectColourTip,
+    onClick: () => set({ selectColour: !state.selectColour }) }, icon("paintbrush"));
+}
+/** "N hidden" with Show all, while any part is hidden. */
+function hiddenNote() {
+  if (!state.hidden.length) return [];
+  return [h("span.hidden-count", {}, icon("eye-off"), copy.viewer.hiddenCount(state.hidden.length)),
+    h("button.btn", { type: "button", "data-key": "show-all", title: copy.viewer.showAllTip, onClick: () => set({ hidden: [] }) },
+      copy.viewer.showAll)];
+}
+function drawViewControls() {
+  const labels = document.getElementById("labels-toggle");
+  if (labels) {
+    labels.setAttribute("aria-pressed", String(state.labels));
+    labels.disabled = !state.base;
+  }
+  document.getElementById("select-toggle")?.setAttribute("aria-pressed", String(state.selectColour));
+  const note = document.getElementById("hidden-note");
+  if (note) keepFocus(note, () => fill(note, hiddenNote()));
 }
 
 function baseSelect(cur) {
@@ -181,7 +212,8 @@ export async function drawViewer(force = false) {
   clearLabels();
   keepFocus(host(), () => fill(host(),
     h("div.viewer-bar", {}, viewerTitle(cur, want, model),
-      h("div.viewer-controls", {}, baseSelect(cur), modeControl(!!model && !!cur.glb), cur.glb ? labelsToggle() : null)),
+      h("div.viewer-controls", {}, baseSelect(cur), modeControl(!!model && !!cur.glb),
+        cur.glb ? [labelsToggle(), selectToggle(), h("span.hidden-note", { id: "hidden-note" }, hiddenNote())] : null)),
     stageBody(cur)));
   if (!cur.glb) { dropViews(); return; }
   const usable = model && cur.glb ? model : null;
@@ -197,8 +229,10 @@ async function loadViews(cur, sideBase, overlayBase) {
   three = three ?? { ...(await import("/proto/js/viewer3d.js")), THREE: await import("three") };
   const views = document.getElementById("views");
   if (!stage) {
-    stage = new three.Stage(views, { onPick: (pn) => set({ selected: pn, tab: pn ? "parts" : state.tab }) });
+    stage = new three.Stage(views, { onPick });
     stage.fit = frame; // frame the product, not the customer equipment around it; the 0 key uses it too
+    // The Stage reports the part alone; the modifier keys of the same click decide whether it adds.
+    views.addEventListener("pointerup", (e) => { pickAdds = e.shiftKey || e.metaKey || e.ctrlKey; }, true);
   }
   stage.host = views;
   views.classList.toggle("side", !!sideBase);
@@ -251,6 +285,13 @@ async function overlayRemoved(base) {
   }
 }
 
+/** A click on the model: a part selects it (Shift, Cmd or Ctrl adds it); empty space clears a plain selection. */
+let pickAdds = false;
+function onPick(pn) {
+  if (!pn) { if (!pickAdds && state.selected.length) set({ selected: [] }); return; }
+  set({ selected: picked(pn, pickAdds), tab: "parts" });
+}
+
 /** L turns the labels on and off, unless focus is in a field that takes typing. */
 function labelsKey(e) {
   if (e.key.toLowerCase() !== "l" || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -260,6 +301,15 @@ function labelsKey(e) {
   set({ labels: !state.labels });
 }
 
+/** Escape clears the selection, unless it is closing something smaller first or a phase record is open. */
+function clearKey(e) {
+  if (e.key !== "Escape" || e.defaultPrevented || !state.selected.length) return;
+  if (["brief", "choose"].includes(state.tab)) return;
+  if (document.querySelector(".term.open, .commit-stale.open")) return;
+  if (e.target.closest?.("select, input:not([type=checkbox]), textarea, details[open]")) return;
+  set({ selected: [] });
+}
+
 export function initViewer(record) {
   rec = record;
   reference = referenceParts(rec);
@@ -267,12 +317,15 @@ export function initViewer(record) {
   requestAnimationFrame(loop);
   subscribe((_s, patch) => {
     if ("version" in patch || "base" in patch || "mode" in patch) drawViewer();
-    else if ("tab" in patch || "selected" in patch || "labels" in patch) {
-      if (patch.selected) stage?.focus(patch.selected);
+    else if (["tab", "selected", "labels", "hidden", "selectColour"].some((k) => k in patch)) {
+      const added = patch.selected?.find((pn) => !prevSelected.includes(pn));
+      if (added && !isHidden(added)) stage?.focus(added);
       repaint();
     }
+    prevSelected = state.selected;
   });
   document.addEventListener("keydown", labelsKey);
+  document.addEventListener("keydown", clearKey);
   window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", repaint);
   document.addEventListener("bh:theme", repaint);
 }
