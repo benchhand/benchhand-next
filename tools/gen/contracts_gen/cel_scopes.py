@@ -30,10 +30,14 @@
    ``enum`` of strings                             ``string``; the values aren't checked
    ``enum`` or ``const`` without ``type``          the JSON type its values share: ``int`` for integral
                                                    numbers, ``double`` for any other numbers
+   ``oneOf`` or ``anyOf`` whose every branch is    ``string``; the validator keeps the branch
+   ``type: string`` with only validation keywords  constraints
    ==============================================  ==================================
 
    A node with more than one shape is ``cel.scope.not_structural``, naming its schema location and the
-   reason: a ``oneOf`` or ``anyOf`` whose branches carry shapes, an ``allOf`` (or a ``$ref`` beside shape
+   reason: a ``oneOf`` or ``anyOf`` whose branches carry shapes, other than a union of string branches
+   that only ``format``, ``pattern``, length bounds and other validation keywords tell apart (ADR-0020,
+   amended 2026-12-01), an ``allOf`` (or a ``$ref`` beside shape
    keywords) that merges shapes, an untyped node, an object with properties that isn't sealed, a map of lists,
    a message, list or map or ``null``, and a field named with a CEL reserved word. proto3 has no field type for
    a list of lists, a list of maps or a map of maps, nor a field name that isn't an identifier, so those are
@@ -133,6 +137,8 @@ _SHAPE_KEYWORDS = frozenset(
 )
 _UNIONS = ("oneOf", "anyOf")
 _UNION_NAMES = {"oneOf": "a oneOf", "anyOf": "an anyOf"}
+_STRING: Mapping[str, str] = {"type": "string"}
+"""The part a union of string branches stands for (``_union_part``). Read only."""
 _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 # The positions of a JSON Schema 2020-12 document that hold a schema, by how a pointer steps into them.
 _SCHEMA_KEYWORDS = frozenset(
@@ -857,15 +863,34 @@ def _has_shape(node: Any, location: Location, depth: int = 0) -> bool:
 def _is_null(schemas: _Schemas, node: Any, location: Location, budget: int) -> bool:
     """Whether ``node`` is ``{"type": "null"}``, directly or at the end of a ``$ref`` chain of at most
     ``budget`` links, the walk's remaining depth. A longer chain refuses with ``cel.limit.exceeded``."""
+    node, _ = _dereferenced(schemas, node, location, budget)
+    return (
+        isinstance(node, dict)
+        and node.get("type") == "null"
+        and not (_SHAPE_KEYWORDS & (node.keys() - {"type"}))
+    )
+
+
+def _is_string(schemas: _Schemas, node: Any, location: Location, budget: int) -> bool:
+    """Whether ``node`` is a ``type: string`` whose other keywords only validate, such as ``format``,
+    ``pattern``, ``minLength`` or ``not``, directly or at the end of a ``$ref`` chain of at most ``budget``
+    links. An ``enum``, a ``const`` or a shaped combinator beside the type doesn't count."""
+    node, location = _dereferenced(schemas, node, location, budget)
+    if not isinstance(node, dict) or node.get("type") != "string":
+        return False
+    return not _has_shape({key: value for key, value in node.items() if key != "type"}, location)
+
+
+def _dereferenced(schemas: _Schemas, node: Any, location: Location, budget: int) -> tuple[Any, Location]:
+    """``node`` and its location at the end of its ``$ref`` chain of at most ``budget`` links: the first node
+    that isn't a ``$ref`` alone. A ``$ref`` beside shape keywords ends the chain. A longer chain refuses with
+    ``cel.limit.exceeded``."""
     for _ in range(budget + 1):
-        if not isinstance(node, dict):
-            return False
-        ref = node.get("$ref")
-        if not isinstance(ref, str):
-            return node.get("type") == "null" and not (_SHAPE_KEYWORDS & (node.keys() - {"type"}))
+        if not isinstance(node, dict) or not isinstance(node.get("$ref"), str):
+            return node, location
         if _SHAPE_KEYWORDS & (node.keys() - {"$ref"}):
-            return False
-        location = schemas.resolve(ref, location)
+            return node, location
+        location = schemas.resolve(node["$ref"], location)
         node = schemas.node(location)
     raise _Refusal(LIMIT_EXCEEDED, location, f"the walk passes {MAX_WALK_DEPTH} nested schema nodes")
 
@@ -883,11 +908,9 @@ def _one_shape(
         branches = node.get(key, [])
         if not any(_has_shape(branch, location) for branch in branches):
             continue  # a oneOf or anyOf of required clauses only validates
-        inner = _nullable_branch(schemas, branches, location.child(key), MAX_WALK_DEPTH - depth)
-        if inner is None:
-            raise _not_structural(location, f"{_UNION_NAMES[key]} whose branches carry shapes is a union")
-        parts.append((branches[inner], location.child(key, str(inner))))
-        nullable = True
+        part, part_location, branch_nullable = _union_part(schemas, key, branches, location, depth)
+        parts.append((part, part_location))
+        nullable = nullable or branch_nullable
     parts += [
         (branch, location.child("allOf", str(position)))
         for position, branch in enumerate(node.get("allOf", []))
@@ -899,6 +922,24 @@ def _one_shape(
         )
         raise _not_structural(location, what)
     return parts[0][0], parts[0][1], nullable
+
+
+def _union_part(
+    schemas: _Schemas, key: str, branches: list[Any], location: Location, depth: int
+) -> tuple[Any, Location, bool]:
+    """The part a ``oneOf`` or ``anyOf`` with shaped branches stands for, and whether it is nullable: the other
+    branch of a two-branch union with ``null``, or a plain ``string`` when every branch is a string that only
+    the validator tells apart (``_is_string``). Any other union is refused."""
+    budget = MAX_WALK_DEPTH - depth
+    inner = _nullable_branch(schemas, branches, location.child(key), budget)
+    if inner is not None:
+        return branches[inner], location.child(key, str(inner)), True
+    if all(
+        _is_string(schemas, branch, location.child(key, str(position)), budget)
+        for position, branch in enumerate(branches)
+    ):
+        return _STRING, location.child(key), False
+    raise _not_structural(location, f"{_UNION_NAMES[key]} whose branches carry shapes is a union")
 
 
 def _nullable_branch(schemas: _Schemas, branches: list[Any], location: Location, budget: int) -> int | None:

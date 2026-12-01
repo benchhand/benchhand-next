@@ -447,6 +447,9 @@ def _cel_types(cel_type: CelType) -> list[CelType]:
 NOT_STRUCTURAL_CASES = [
     ("shaped_one_of", "/properties/value", "a oneOf whose branches carry shapes is a union"),
     ("shaped_any_of", "/properties/value", "an anyOf whose branches carry shapes is a union"),
+    # A union of string branches maps to string only when no branch is another JSON type or an enum.
+    ("mixed_any_of", "/properties/value", "an anyOf whose branches carry shapes is a union"),
+    ("string_enum_any_of", "/properties/value", "an anyOf whose branches carry shapes is a union"),
     ("merging_all_of", "/properties/value", "an allOf that merges shapes"),
     ("untyped", "/properties/value", "an untyped node (true or {}) would be dyn"),
     ("unsealed", "/properties/value", "an object with properties that isn't sealed"),
@@ -624,6 +627,41 @@ def test_scope_null_branch_search_spends_the_walk_budget(
 def test_scope_types_a_recursive_message_once(tmp_path: Path, contracts: list[Contract]) -> None:
     (scope,) = _check(tmp_path, contracts, _scope(_variable("v", "/$defs/tree")))
     assert _fields(scope, f"{PACKAGE}.Tree")["children"].cel_name == f"list({PACKAGE}.Tree)"
+
+
+# --- ADR-0020, amended 2026-12-01: a union of string branches is a string ------------------------------------
+
+
+def test_scope_types_a_union_of_string_branches_as_string(tmp_path: Path, contracts: list[Contract]) -> None:
+    """The branches differ by format, pattern, length and not, inline or behind a $ref chain, in an anyOf or
+    a oneOf. The union stays a string as a list's item and beside null."""
+    (scope,) = _check(tmp_path, contracts, _scope(_variable("v", "/$defs/string_any_of")))
+    assert {name: t.cel_name for name, t in _fields(scope, f"{PACKAGE}.StringAnyOf").items()} == {
+        "value": "string",
+        "items": "list(string)",
+        "maybe": "wrapper(string)",
+    }
+    assert scope.message_names() == {f"{PACKAGE}.StringAnyOf"}
+
+
+PRODUCT_ID = f"{CONTRACTS}record/product.schema.json"
+FINDINGS_ID = f"{CONTRACTS}record/manufacturing-findings.schema.json"
+PRODUCT = "benchhand.contracts.record.product"
+FINDINGS = "benchhand.contracts.record.manufacturing_findings"
+STRING_UNION_SCOPE = _scope(
+    _variable("basis", "/$defs/basis_item", PRODUCT_ID),
+    _variable("invalidation", "/$defs/invalidation", PRODUCT_ID),
+    _variable("producer", "/$defs/disposition/properties/producer", FINDINGS_ID),
+)
+"""Variables over the published schemas' string unions: record/product's basis_item_name, as one field and as a
+list's item, and record/manufacturing-findings' producer.bundle."""
+
+
+def test_scope_types_the_published_string_unions_as_string(tmp_path: Path) -> None:
+    (scope,) = _check(tmp_path, load_contracts(REPO_ROOT / SCHEMAS_OUT), STRING_UNION_SCOPE)
+    assert _fields(scope, f"{PRODUCT}.BasisItem")["item"].cel_name == "string"
+    assert _fields(scope, f"{PRODUCT}.Invalidation")["changed"].cel_name == "list(string)"
+    assert _fields(scope, f"{FINDINGS}.DispositionProducer")["bundle"].cel_name == "string"
 
 
 # --- FR-004: validation-only keywords --------------------------------------------------------------------
@@ -1108,6 +1146,19 @@ def test_descriptor_set_types_each_field_by_the_adr_0020_table(
         "enum": ("string", True),
     }
     assert [f["number"] for f in messages[f"{PACKAGE}.Table"]["field"]] == list(range(1, 11))
+
+
+@needs_buf
+def test_descriptor_set_declares_a_union_of_string_branches_as_a_plain_string(tmp_path: Path) -> None:
+    """basis_item_name and producer.bundle are required, so each is a plain proto3 string, not optional and
+    not a wrapper; invalidation.changed is a repeated string."""
+    scopes = _check(tmp_path, load_contracts(REPO_ROOT / SCHEMAS_OUT), STRING_UNION_SCOPE)
+    out = tmp_path / "cel"
+    write_descriptor_sets(scopes, out)
+    messages = _descriptor_messages(out / f"test.scope{DESCRIPTOR_SET_SUFFIX}")
+    assert _proto_fields(messages[f"{PRODUCT}.BasisItem"])["item"] == ("string", False)
+    assert _proto_fields(messages[f"{PRODUCT}.Invalidation"])["changed"] == ("list(string)", False)
+    assert _proto_fields(messages[f"{FINDINGS}.DispositionProducer"])["bundle"] == ("string", False)
 
 
 @needs_buf
