@@ -14,11 +14,18 @@ artifact, so the declaration is used only when it describes the scope the profil
 - each primitive-typed variable's schema node has the JSON type of the variable's CEL type.
 
 The schema node is the one ``pointer`` names in the published schema ``schema``, through a chain of nodes that
-hold only a ``$ref``. Any other shape is refused rather than guessed: a pointer through ``oneOf``, ``anyOf`` or
-``allOf``, a ``$ref`` beside other keywords, a node that isn't a sealed object, and a combinator branch that carries
-a shape. The profile records only each variable's type, not its schema node, so the fully sound check would put
-the schema and pointer on ``Cel.Profile.VariableDeclaration``; this one mirrors the generator's naming instead,
-and a drift test holds the two together over every scope of ``contracts/cel/scopes.yaml``.
+hold only a ``$ref``. The pointer is decoded once into canonical tokens (``pointer_tokens``), and the same tokens
+are screened and resolved. Any other shape is refused rather than guessed: a pointer through ``oneOf``, ``anyOf``
+or ``allOf`` in any spelling, a ``$ref`` beside other keywords, a node that isn't a sealed object, and a
+combinator branch that carries a shape. The profile records only each variable's type, not its schema node, so
+the fully sound check would put the schema and pointer on ``Cel.Profile.VariableDeclaration``; this one mirrors
+the generator's naming instead, and a drift test holds the two together over every scope of
+``contracts/cel/scopes.yaml``.
+
+Stated limit: caller declarations come from trusted in-process code. This check is an API guard against
+mistakes, not a security boundary (spec 003, FR-063). It binds a message variable by its derived name and field
+set, but it can't bind a primitive variable to its exact schema node: any node of the same JSON type passes.
+``bhn-4r9k`` removes the caller-supplied path by packaging the declarations for the host to load.
 """
 
 from __future__ import annotations
@@ -27,7 +34,7 @@ import posixpath
 import re
 from collections.abc import Iterator, Mapping
 from typing import Any
-from urllib.parse import urljoin
+from urllib.parse import unquote, urljoin
 
 from benchhand_contracts.models.cel.profile_schema import PrimitiveType
 from benchhand_contracts.models.cel.scope_schema import ScopeDeclaration, ScopeVariable
@@ -55,6 +62,8 @@ _SHAPE_KEYWORDS = frozenset(
 )
 """``contracts_gen.cel_scopes._SHAPE_KEYWORDS``: the keywords that give a node a shape."""
 _COMBINATORS = ("oneOf", "anyOf", "allOf")
+_BAD_ESCAPE = re.compile(r"~(?![01])")
+_INDEX = re.compile(r"0|[1-9][0-9]*")
 _JSON_TYPES = {
     PrimitiveType.int: "integer",
     PrimitiveType.double: "number",
@@ -101,7 +110,7 @@ def _matches(
     messages: Mapping[str, Descriptor],
     omitted: set[str],
 ) -> bool:
-    schema_id, pointer, node = _schema_node(variable.schema_, variable.pointer)
+    schema_id, tokens, node = _schema_node(variable.schema_, variable.pointer)
     if _combinator_shape(node):
         return False
     if isinstance(type_name, PrimitiveType):
@@ -110,23 +119,24 @@ def _matches(
     properties = node.get("properties")
     if node.get("additionalProperties") is not False or not isinstance(properties, dict):
         return False
-    if "patternProperties" in node or _message_name(schema_id, pointer) != type_name:
+    if "patternProperties" in node or _message_name(schema_id, tokens) != type_name:
         return False
     fields = {field.name for field in messages[variable.name].fields}
     return fields == set(properties) - omitted
 
 
-def _schema_node(schema_id: str, pointer: str) -> tuple[str, str, dict[str, Any]]:
+def _schema_node(schema_id: str, pointer: str) -> tuple[str, list[str], dict[str, Any]]:
     """The node ``pointer`` names in ``schema_id``, through a chain of ``$ref``-only nodes, with the schema and
-    pointer it is at. Raises ``_Unresolved`` for anything else."""
+    the canonical pointer tokens it is at. Raises ``_Unresolved`` for anything else."""
     for _ in range(MAX_SCHEMA_HOPS):
         if not schema_id.startswith(CONTRACTS_BASE) or not schema_id.endswith(SCHEMA_SUFFIX):
             raise _Unresolved
-        if any(token in _COMBINATORS for token in _tokens(pointer)):
+        tokens = pointer_tokens(pointer)
+        if any(token in _COMBINATORS for token in tokens):
             raise _Unresolved
-        node = _resolved(schema_id, pointer)
+        node = _resolved(schema_id, tokens)
         if "$ref" not in node:
-            return schema_id, pointer, node
+            return schema_id, tokens, node
         reference = node["$ref"]
         if not node.keys() <= _REF_ONLY_KEYS or not isinstance(reference, str):
             raise _Unresolved
@@ -134,11 +144,39 @@ def _schema_node(schema_id: str, pointer: str) -> tuple[str, str, dict[str, Any]
     raise _Unresolved
 
 
-def _resolved(schema_id: str, pointer: str) -> dict[str, Any]:
+def pointer_tokens(pointer: str) -> list[str]:
+    """The reference tokens of ``pointer``, a JSON Pointer as a URI fragment holds it (RFC 6901, section 6):
+    percent-decoded once, split at ``/``, and each token unescaped (``~1`` is ``/``, ``~0`` is ``~``). The same
+    tokens are screened and resolved, so no spelling of a pointer reaches a node its canonical form is refused
+    at. Raises ``_Unresolved`` for a pointer that doesn't decode, doesn't start at the root, or holds a ``~``
+    that isn't an escape."""
     try:
-        node = schema_at(f"{schema_id}#{pointer}" if pointer else schema_id)
-    except Exception:  # any resolution failure of a caller's pointer refuses, with fixed text
+        decoded = unquote(pointer, errors="strict")
+    except UnicodeDecodeError:
         raise _Unresolved from None
+    if not decoded:
+        return []
+    if not decoded.startswith("/"):
+        raise _Unresolved
+    tokens = decoded.split("/")[1:]
+    if any(_BAD_ESCAPE.search(token) for token in tokens):
+        raise _Unresolved
+    return [token.replace("~1", "/").replace("~0", "~") for token in tokens]
+
+
+def _resolved(schema_id: str, tokens: list[str]) -> dict[str, Any]:
+    """The node at ``tokens`` in the published schema ``schema_id``, walked from its root."""
+    try:
+        node: Any = schema_at(schema_id)
+    except Exception:  # any resolution failure of a caller's schema refuses, with fixed text
+        raise _Unresolved from None
+    for token in tokens:
+        if isinstance(node, dict) and token in node:
+            node = node[token]
+        elif isinstance(node, list) and _INDEX.fullmatch(token) and int(token) < len(node):
+            node = node[int(token)]
+        else:
+            raise _Unresolved
     if not isinstance(node, dict):
         raise _Unresolved
     return node
@@ -169,12 +207,11 @@ def _branches(value: object) -> list[Any]:
 # --- the generator's message naming ---------------------------------------------------------------------------
 
 
-def _message_name(schema_id: str, pointer: str) -> str:
-    """The full name of the message that types the object node at ``pointer`` in ``schema_id``. It mirrors
+def _message_name(schema_id: str, tokens: list[str]) -> str:
+    """The full name of the message that types the object node at ``tokens`` in ``schema_id``. It mirrors
     ``contracts_gen.cel_scopes.message_name``, whose module docstring states the rule."""
     rel_path = schema_id.removeprefix(CONTRACTS_BASE)
     package = rel_path.removesuffix(SCHEMA_SUFFIX).replace("/", ".").replace("-", "_")
-    tokens = _tokens(pointer)
     if len(tokens) >= 2 and tokens[0] == "$defs":
         name, rest = _pascal(tokens[1]), tokens[2:]
     else:
@@ -196,9 +233,3 @@ def _name_parts(tokens: list[str]) -> Iterator[str]:
 
 def _pascal(name: str) -> str:
     return "".join(part[:1].upper() + part[1:] for part in re.split(r"[_\-.]", name) if part)
-
-
-def _tokens(pointer: str) -> list[str]:
-    if not pointer:
-        return []
-    return [token.replace("~1", "/").replace("~0", "~") for token in pointer.split("/")[1:]]

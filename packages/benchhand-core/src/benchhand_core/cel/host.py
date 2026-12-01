@@ -25,6 +25,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import InitVar, dataclass, field
+from enum import Enum
 from importlib.resources import files
 from importlib.resources.abc import Traversable
 from types import MappingProxyType
@@ -101,10 +102,19 @@ _MINT = object()
 ``_verified_bundle_program``, and a ``Program`` only from ``CelHost.program``."""
 
 
+class ProgramRole(Enum):
+    """What a checked expression computes: a slot's output, or the explanation of a rule list's matching choice
+    (FR-029). ``CelHost.check`` makes only outputs; the bundle verifier names the role of each payload."""
+
+    output = "output"
+    explanation = "explanation"
+
+
 @dataclass(frozen=True)
 class Program:
     """A checked expression of one scope and profile, ready to evaluate without checking it again (FR-025).
-    Only ``CelHost.program`` makes one, and ``CelHost.eval`` runs it only in that scope at that profile digest.
+    Only ``CelHost.program`` makes one, binding the slot its host types the scope by and the role of its checked
+    program, and ``CelHost.eval`` runs it only in that scope at that profile digest, for that slot.
     ``dataclasses.replace`` can't make one either, so its expression stays the one deserialized for its scope.
 
     The guard is an in-process API guard, not a security boundary: pickle or ``object.__new__`` can make one
@@ -112,9 +122,11 @@ class Program:
 
     scope: str
     profile_digest: str
+    slot: ScopeSlot
     output_type: str
     """The checked output type in CEL's notation, such as ``bool`` or ``list(string)``."""
     expression: cel.Expression = field(repr=False, compare=False)
+    _role: ProgramRole = field(repr=False)
     _mint: InitVar[object] = None
 
     def __post_init__(self, _mint: object) -> None:
@@ -125,8 +137,9 @@ class Program:
 @dataclass(frozen=True, eq=False)
 class CheckedProgram:
     """A checked expression's ``cel.expr.CheckedExpr`` bytes, bound to the scope and the profile digest it was
-    checked against. ``CelHost.check`` makes one; so does the bundle verifier, through
-    ``_verified_bundle_program``. ``CelHost.program`` runs it only in that scope at that profile digest.
+    checked against, and to its role. ``CelHost.check`` makes one, always an output; so does the bundle
+    verifier, through ``_verified_bundle_program``. ``CelHost.program`` runs it only in that scope at that
+    profile digest.
 
     The guard is an in-process API guard, not a security boundary: pickle or ``object.__new__`` can make one
     without the constructor, which is outside the single-user threat model (spec 003, FR-063)."""
@@ -134,6 +147,7 @@ class CheckedProgram:
     scope: str
     profile_digest: str
     _payload: bytes = field(repr=False)
+    _role: ProgramRole = field(repr=False)
     _mint: InitVar[object] = None
 
     def __post_init__(self, _mint: object) -> None:
@@ -142,10 +156,12 @@ class CheckedProgram:
 
 
 # STUB(bhn-4e7v): the bundle verifier calls this once it has judged a bundle valid, its recorded profile digest
-# included (FR-024, FR-045).
-def _verified_bundle_program(scope: str, profile_digest: str, payload: bytes) -> CheckedProgram:
+# included (FR-024, FR-045), with the role of the payload: the bundle's output or its explanation.
+def _verified_bundle_program(
+    scope: str, profile_digest: str, payload: bytes, *, role: ProgramRole
+) -> CheckedProgram:
     """The ``CheckedProgram`` of a bundle payload of ``scope`` whose bundle records ``profile_digest``."""
-    return CheckedProgram(scope, profile_digest, bytes(payload), _MINT)
+    return CheckedProgram(scope, profile_digest, bytes(payload), role, _MINT)
 
 
 @dataclass(frozen=True)
@@ -181,6 +197,9 @@ class ProgramRefused(ValueError):
 
 
 PROGRAM_ELSEWHERE = "the program was checked against another scope or profile, so it can't run in this one"
+NO_SLOT = "the host types no single slot by this scope, so no program of it can run here"
+SLOT_MISMATCH = "the scope's declaration gives another slot than the host types the scope by"
+EXPLANATION_UNBOUND_MESSAGE = "explanation evaluation isn't bound yet"
 
 
 @dataclass(frozen=True)
@@ -263,51 +282,62 @@ class CelHost:
         if output_type != expected:
             message = f"this {scope.value} expression gives {output_type}, not {expected}"
             return CheckResult((CheckIssue(CHECK_OUTPUT_TYPE, 1, 1, message),), output_type, None)
-        checked = CheckedProgram(name, loaded.profile_digest, expression_checked.serialize(), _MINT)
+        checked = CheckedProgram(
+            name, loaded.profile_digest, expression_checked.serialize(), ProgramRole.output, _MINT
+        )
         return CheckResult((), output_type, checked)
 
     def program(self, scope: str, checked: CheckedProgram) -> Program:
-        """The program of ``checked`` in ``scope``, deserialized without checking it again (FR-025). Raises
-        ``ProgramRefused`` when ``checked`` was checked against another scope, or against a profile digest
-        other than the loaded scope's, and when its bytes aren't a checked expression; ``ScopeRefused`` as
-        ``load`` does."""
+        """The program of ``checked`` in ``scope``, deserialized without checking it again (FR-025), bound to
+        the one slot this host types ``scope`` by and to ``checked``'s role. Raises ``ProgramRefused`` when
+        ``checked`` was checked against another scope, or against a profile digest other than the loaded
+        scope's, when no slot or more than one maps to ``scope``, and when its bytes aren't a checked
+        expression; ``ScopeRefused`` as ``load`` does."""
         loaded = self.load(scope)
         if checked.scope != scope or checked.profile_digest != loaded.profile_digest:
             raise ProgramRefused(PROGRAM_ELSEWHERE)
+        slots = [slot for slot, name in self._scopes.items() if name == scope]
+        if len(slots) != 1:
+            raise ProgramRefused(NO_SLOT)
         expression = _deserialize(loaded, checked._payload)
-        return Program(
-            scope, loaded.profile_digest, cel_type_name(expression.return_type().name()), expression, _MINT
-        )
+        output_type = cel_type_name(expression.return_type().name())
+        return Program(scope, loaded.profile_digest, slots[0], output_type, expression, checked._role, _MINT)
 
     def eval(self, program: Program, activation: Mapping[str, object]) -> Evaluation:
         """Evaluate ``program``, a ``program`` result, on ``activation`` without checking it again (FR-025).
 
         Raises ``EvalRefused`` before the program runs when the scope's declaration is missing or fails
         ``declaration_refusals``, and when the activation fails ``typed_activation`` (FR-027, FR-051);
-        ``ProgramRefused`` when ``program`` was made against another profile digest than the loaded scope's; and
-        ``ScopeRefused`` as ``load`` does. A program whose checked output type isn't its slot's, an evaluation that
-        fails or raises, an exhausted iteration budget included, and an output that isn't the slot's type each
-        give ``cel.eval.unknown`` and no output. Until the bundle verifier binds an explanation's role
-        (``bhn-jyf5``), an explanation's ``string`` program is not its slot's type, so it fails closed."""
+        ``ProgramRefused`` when ``program`` was made against another profile digest than the loaded scope's, or
+        for a slot this host doesn't type its scope by; and ``ScopeRefused`` as ``load`` does. The slot is the
+        program's, and the declaration must give the same one. An explanation's program gives
+        ``cel.eval.unknown`` until ``bhn-jyf5`` binds explanation evaluation (FR-029). A program whose checked
+        output type isn't its slot's, an evaluation that fails or raises, an exhausted iteration budget
+        included, and an output that isn't the slot's type each give ``cel.eval.unknown`` and no output."""
         if not isinstance(program, Program):
             raise TypeError("eval takes a Program from CelHost.program")
         loaded = self.load(program.scope)
-        if program.profile_digest != loaded.profile_digest:
+        if program.profile_digest != loaded.profile_digest or self._scopes.get(program.slot) != program.scope:
             raise ProgramRefused(PROGRAM_ELSEWHERE)
         messages = _variable_messages(loaded)
-        declaration = self._verified_declaration(loaded, messages)
+        declaration = self._verified_declaration(loaded, messages, program.slot)
         data = typed_activation(loaded.name, loaded._manifest, messages, declaration, activation)
-        return _evaluated(program, data, SLOT_OUTPUT_TYPES[declaration.slot])
+        return _evaluated(program, data)
 
-    def _verified_declaration(self, loaded: LoadedScope, messages: dict[str, Descriptor]) -> ScopeDeclaration:
-        """The declaration of ``loaded``'s scope, once it has passed ``declaration_refusals``. Raises
-        ``EvalRefused`` otherwise; a refused declaration is checked again at the next call."""
+    def _verified_declaration(
+        self, loaded: LoadedScope, messages: dict[str, Descriptor], slot: ScopeSlot
+    ) -> ScopeDeclaration:
+        """The declaration of ``loaded``'s scope, once it has passed ``declaration_refusals`` and gives ``slot``,
+        the one slot this host types the scope by. Raises ``EvalRefused`` otherwise; a refused declaration is
+        checked again at the next call."""
         verified = self._verified.get(loaded.name)
-        if verified is not None:
+        if verified is not None and verified.slot == slot:
             return verified
         declaration = self._declarations.get(loaded.name)
         if declaration is None:
             raise EvalRefused([eval_finding(ACTIVATION_INVALID, loaded.name, NO_DECLARATION)])
+        if declaration.slot != slot:
+            raise EvalRefused([eval_finding(ACTIVATION_INVALID, loaded.name, SLOT_MISMATCH)])
         refusals = declaration_refusals(loaded._manifest, messages, declaration)
         if refusals:
             raise EvalRefused(refusals)
@@ -339,7 +369,10 @@ def _variable_messages(loaded: LoadedScope) -> dict[str, Descriptor]:
     }
 
 
-def _evaluated(program: Program, data: dict[str, object], output_type: str) -> Evaluation:
+def _evaluated(program: Program, data: dict[str, object]) -> Evaluation:
+    if program._role is not ProgramRole.output:
+        return _unknown(program.scope, EXPLANATION_UNBOUND_MESSAGE)
+    output_type = SLOT_OUTPUT_TYPES[program.slot]
     if program.output_type != output_type:
         return _unknown(program.scope, OUTPUT_TYPE_MESSAGE)
     try:
