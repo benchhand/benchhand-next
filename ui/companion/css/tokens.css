@@ -59,6 +59,8 @@
   /* Elevation: drawn rules, no shadows. */
   --line-1: 1px;
   --kit-rule: 2px;          /* the line weight of a drawn edge */
+  --kit-leader: 1.5px;      /* a label leader */
+  --kit-halo: 3px;          /* the surface-colour halo under a leader */
   --shadow-float: none;
 
   /* Motion: two durations, one easing. Reduced motion sets both to 0. */

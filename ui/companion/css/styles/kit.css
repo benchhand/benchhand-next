@@ -51,7 +51,7 @@
 .ref:hover:not([aria-pressed="true"]) { background: var(--color-surface-2); }
 
 /* Part labels: black leader, the part number boxed in the change colour, one change per line under it. */
-.callout-line { stroke: var(--color-ink); stroke-width: 1; }
+.callout-line { stroke: var(--color-ink); }
 .callout-dot, .callout-arrow { fill: var(--color-ink); }
 .callout { border-width: var(--kit-rule); }
 .callout-pn { background: var(--color-changed); color: var(--color-accent-ink); }

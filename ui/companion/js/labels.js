@@ -91,10 +91,11 @@ function heightAt(e, n) {
  */
 export function setLabels(three, views, parts, side) {
   THREE = three.THREE;
+  partOf = three.partOf;
   layer = document.getElementById("callouts");
   if (!layer) return;
   const key = `${state.version}|${state.base}|${state.mode}`;
-  if (key !== lastKey) expanded.clear();
+  if (key !== lastKey) { expanded.clear(); memory.clear(); }
   lastKey = key;
   const focusKey = layer.contains(document.activeElement) ? document.activeElement.dataset.key : null;
   const shown = parts.filter((p) => !isHidden(p.pn));
@@ -106,7 +107,10 @@ export function setLabels(three, views, parts, side) {
       if (!side && p.change === "removed" && state.mode !== "overlay") continue;
       const box = new THREE.Box3();
       for (const m of meshes) box.expandByObject(m);
-      entries.push({ pn: p.pn, change: p.change, lines: linesFor(p, i, side), centre: box.getCenter(new THREE.Vector3()) });
+      const e = { pn: p.pn, change: p.change, lines: linesFor(p, i, side), centre: box.getCenter(new THREE.Vector3()), meshes };
+      // A label that was on screen before this rebuild keeps its side, height and anchor point.
+      Object.assign(e, memory.get(`${i}:${p.pn}`) ?? {});
+      entries.push(e);
     }
     return { view, entries };
   });
@@ -120,6 +124,7 @@ export function setLabels(three, views, parts, side) {
     const cs = getComputedStyle(probe.el.querySelector(".callout-list"));
     listPad = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
   }
+  for (const pane of panes) for (const e of pane.entries) if (!e.local) pickAnchor(e, pane.view);
   if (focusKey) layer.querySelector(`[data-key="${focusKey}"]`)?.focus();
 }
 
@@ -128,27 +133,127 @@ export function clearLabels() {
   document.getElementById("callouts")?.replaceChildren();
 }
 
-/** Where a part's centre lands in its pane, clamped to the pane edge when it leaves the view. */
-function anchor(centre, camera, w, h) {
-  const p = centre.clone().project(camera);
-  let x = p.x;
-  let y = p.y;
-  const behind = p.z > 1;
-  if (behind) { x = -x; y = -y; }
-  const out = behind || Math.abs(x) > 1 || Math.abs(y) > 1;
-  let px = (x + 1) / 2 * w;
-  let py = (1 - y) / 2 * h;
-  if (out) {
-    // Walk from the pane centre toward the point until the inset edge.
-    const cx = w / 2;
-    const cy = h / 2;
-    const dx = px - cx || 0.001;
-    const dy = py - cy || 0.001;
-    const t = Math.min(Math.abs((cx - INSET) / dx), Math.abs((cy - INSET) / dy));
-    px = cx + dx * t;
-    py = cy + dy * t;
+/* ---- Motion: the layout holds while the camera moves and settles once it stops ---- */
+
+const SETTLE_MS = 250;          // after the camera stops, the one relayout that may swap sides and re-pick
+const SPEED = 600;              // px/s a label box may move toward its place
+const TAU = 0.08;               // s, the time constant of the exponential ease
+const BAND = 0.15;              // of the pane width: how far past the centre line an anchor goes before its label swaps
+const ANCHOR_EASE_MS = 200;
+const reduced = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+let partOf = null;
+let moving = false;             // OrbitControls between start and end
+let lastChange = 0;             // when the camera last moved
+let lastPose = "";
+let lastFrame = 0;
+let settledAt = 0;              // the settle pass that has run
+const memory = new Map();       // `${pane}:${pn}` -> {right, y, local, mesh}, across rebuilds
+
+/** viewer.js reports OrbitControls start and end. */
+export function cameraMoving(on) {
+  moving = on;
+  lastChange = performance.now();
+}
+
+function motionState(camera, now) {
+  const pose = camera.matrixWorld.elements.map((v) => v.toFixed(5)).join();
+  if (pose !== lastPose) { lastPose = pose; lastChange = now; }
+  const still = !moving && now - lastChange >= SETTLE_MS;
+  const settle = still && settledAt < lastChange;
+  if (settle) settledAt = now;
+  return { inMotion: !still, settle };
+}
+
+/* ---- Anchors: a point on the part's surface, fixed in that mesh's own frame ---- */
+
+const ray = () => new THREE.Raycaster();
+
+/** The first visible, opaque thing a ray from the camera to `world` hits before it, other than the part itself. */
+function occluded(view, e, world) {
+  const r = ray();
+  const from = view.camera.position;
+  const dir = world.clone().sub(from);
+  const far = dir.length();
+  r.set(from, dir.normalize());
+  r.far = far - far * 1e-3;
+  for (const hit of r.intersectObject(view.root, true)) {
+    const m = hit.object;
+    if (!m.visible || (m.material?.transparent && m.material.opacity < 0.5)) continue;
+    if (partOf(m) !== e.pn) return true;
   }
-  return { x: px, y: py, out, angle: Math.atan2(py - h / 2, px - w / 2) };
+  return false;
+}
+
+/** Pick the anchor: the first hit on the part along the ray to its centre; failing that, the mesh vertex nearest
+ * the centre that nothing covers; failing that, that vertex anyway. Stored in the mesh's local frame. */
+function pickAnchor(e, view, ease = false) {
+  if (!view.root) return;
+  const r = ray();
+  const from = view.camera.position;
+  r.set(from, e.centre.clone().sub(from).normalize());
+  const hit = r.intersectObjects(e.meshes, false).find((x) => x.object.visible);
+  let mesh = hit?.object;
+  let world = hit?.point;
+  if (!world) {
+    const v = new THREE.Vector3();
+    const cands = [];
+    for (const m of e.meshes) {
+      const pos = m.geometry?.attributes?.position;
+      if (!pos) continue;
+      const stride = Math.max(1, Math.floor(pos.count / 200));
+      for (let i = 0; i < pos.count; i += stride) {
+        const w = m.localToWorld(v.fromBufferAttribute(pos, i).clone());
+        cands.push({ m, w, d: w.distanceTo(e.centre) });
+      }
+    }
+    cands.sort((x, y) => x.d - y.d);
+    const pick = cands.slice(0, 24).find((c) => !occluded(view, e, c.w)) ?? cands[0];
+    mesh = pick?.m;
+    world = pick?.w;
+  }
+  if (!world) return;
+  if (ease && e.local) e.fromWorld = e.mesh.localToWorld(e.local.clone());
+  e.easeStart = ease ? performance.now() : 0;
+  e.mesh = mesh;
+  e.local = mesh.worldToLocal(world.clone());
+  e.hiddenSince = 0;
+  if (layer && moving) layer.dataset.repicks = String(Number(layer.dataset.repicks || 0) + 1);
+}
+
+function anchorWorld(e, now) {
+  const w = e.mesh.localToWorld(e.local.clone());
+  if (!e.easeStart) return w;
+  const t = Math.min(1, (now - e.easeStart) / ANCHOR_EASE_MS);
+  if (t >= 1 || reduced()) { e.easeStart = 0; return w; }
+  return e.fromWorld.clone().lerp(w, 1 - (1 - t) ** 3);
+}
+
+/** Where the anchor lands in its pane. Off screen, it clamps to the inset edge along the direction from the pane
+ * centre; behind the camera it keeps the last on-screen direction, so the arrow never flips. */
+function anchor(e, world, camera, w, h) {
+  const p = world.clone().project(camera);
+  const behind = p.z > 1;
+  let px = (p.x + 1) / 2 * w;
+  let py = (1 - p.y) / 2 * h;
+  const out = behind || Math.abs(p.x) > 1 || Math.abs(p.y) > 1;
+  const cx = w / 2;
+  const cy = h / 2;
+  if (!out) { e.dir = [px - cx, py - cy]; return { x: px, y: py, out }; }
+  const [dx, dy] = behind ? e.dir ?? [0, 1] : [px - cx || 0.001, py - cy || 0.001];
+  if (!behind) e.dir = [dx, dy];
+  const t = Math.min(Math.abs((cx - INSET) / (dx || 0.001)), Math.abs((cy - INSET) / (dy || 0.001)));
+  px = cx + dx * t;
+  py = cy + dy * t;
+  return { x: px, y: py, out, angle: Math.atan2(dy, dx) };
+}
+
+/** Move `from` toward `to`: an exponential ease, capped at SPEED. */
+function ease(from, to, dt) {
+  if (from === undefined || reduced()) return to;
+  const step = (to - from) * (1 - Math.exp(-dt / TAU));
+  const cap = SPEED * dt;
+  return from + Math.max(-cap, Math.min(cap, step));
 }
 
 /** An expanded label taller than `room`: flow its lines into up to three columns so it fits. */
@@ -165,12 +270,26 @@ function fitOpen(e, room) {
   e.h = e.el.offsetHeight;
 }
 
+/** Keep a column in its last order; two neighbours trade places only when one anchor passes the other by more
+ * than a label row. A label new to the column takes its place by anchor height. */
+function order(column, prev) {
+  const rank = new Map(prev.map((pn, i) => [pn, i]));
+  column.sort((a, b) => (rank.has(a.pn) && rank.has(b.pn) ? rank.get(a.pn) - rank.get(b.pn) : a.a.y - b.a.y));
+  for (let pass = 0; pass < column.length; pass++) {
+    let swapped = false;
+    for (let i = 0; i + 1 < column.length; i++) {
+      if (column[i].a.y - column[i + 1].a.y > rowH) { [column[i], column[i + 1]] = [column[i + 1], column[i]]; swapped = true; }
+    }
+    if (!swapped) break;
+  }
+  return column.map((e) => e.pn);
+}
+
 /**
- * Stack one column's labels by anchor height inside [top, bottom], with the most lines that fit. A label is
- * never moved onto another: when even the folded column is taller than the pane, it runs past the bottom.
+ * The place each label in a column wants inside [top, bottom], with the most lines that fit: by its anchor height,
+ * never onto the one above it. When even the folded column is taller than the pane, it runs past the bottom.
  */
-function stack(column, top, bottom) {
-  column.sort((a, b) => a.a.y - b.a.y);
+function targets(column, top, bottom) {
   for (const e of column) if (e.level < 0) applyLevel(e, LEVELS[0]);
   const room = bottom - top;
   const level = LEVELS.find((n) => column.reduce((s, e) => s + heightAt(e, n) + GAP, -GAP) <= room) ?? 0;
@@ -182,16 +301,24 @@ function stack(column, top, bottom) {
     for (const e of open) { fitOpen(e, (room - closed) / open.length - GAP); e.fitFor = fitKey; }
   }
   let y = top;
-  for (const e of column) { e.top = Math.max(e.a.y - e.h / 2, y); y = e.top + e.h + GAP; }
-  // Pushed past the bottom: walk back up so the last label ends at the bottom edge, then forward again so
-  // none overlaps the one above it.
+  for (const e of column) { e.want = Math.max(e.a.y - e.h / 2, y); y = e.want + e.h + GAP; }
   let limit = bottom;
   for (const e of [...column].reverse()) {
-    if (e.top + e.h > limit) e.top = Math.max(top, limit - e.h);
-    limit = e.top - GAP;
+    if (e.want + e.h > limit) e.want = Math.max(top, limit - e.h);
+    limit = e.want - GAP;
   }
   y = top;
-  for (const e of column) { e.top = Math.max(e.top, y); y = e.top + e.h + GAP; }
+  for (const e of column) { e.want = Math.max(e.want, y); y = e.want + e.h + GAP; }
+}
+
+/** Ease each label toward its place, then push down any that would overlap the one above: no overlap wins. */
+function settleColumn(column, top, dt, hold) {
+  let y = top;
+  for (const e of column) {
+    e.top = hold && e.top !== undefined ? e.top : ease(e.top, e.want, dt);
+    e.top = Math.max(e.top, y);
+    y = e.top + e.h + GAP;
+  }
 }
 
 function arrow(x, y, angle, kind) {
@@ -204,30 +331,81 @@ function arrow(x, y, angle, kind) {
   return el;
 }
 
+/** One leader: a halo in the surface colour under the line, both at sub-pixel points. */
+function leader(points, kind, dim, e) {
+  const make = (cls) => {
+    const el = document.createElementNS(NS, "polyline");
+    el.setAttribute("points", points);
+    el.setAttribute("class", cls);
+    return el;
+  };
+  const line = make(`callout-line change-${kind}${dim ? " is-occluded" : ""}`);
+  // For tools/orbit.py: the part, whether the anchor is clamped to the edge, and where the stored point projects.
+  line.dataset.pn = e.pn;
+  line.dataset.out = String(!!e.a.out);
+  line.dataset.rigid = `${e.rigid.x},${e.rigid.y}`;
+  return [make("callout-halo"), line];
+}
+
+/** Choose each label's side. It keeps its side until its anchor passes the centre line by BAND of the pane
+ * width, and swaps only on the settle pass, never while the camera moves. */
+function side(e, w, settle) {
+  if (e.right === undefined) { e.right = e.a.x > w / 2; return; }
+  if (!settle) return;
+  const off = (e.a.x - w / 2) / w;
+  if (e.right && off < -BAND) e.right = false;
+  else if (!e.right && off > BAND) e.right = true;
+}
+
 /** Move every label to its place for this frame. */
 export function placeLabels(camera) {
   if (!panes.length || !layer?.isConnected) return;
+  const now = performance.now();
+  const dt = Math.min(0.1, lastFrame ? (now - lastFrame) / 1000 : 0.016);
+  lastFrame = now;
+  const { inMotion, settle } = motionState(camera, now);
+  const hold = inMotion && reduced();
   const base = layer.getBoundingClientRect();
   const marks = [];
-  for (const pane of panes) {
+  for (const [pi, pane] of panes.entries()) {
     const r = pane.view.container.getBoundingClientRect();
     const ox = r.left - base.left;
     const oy = r.top - base.top;
     const maxW = Math.max(120, r.width / 2 - EDGE * 2);
-    const left = [];
-    const right = [];
     for (const e of pane.entries) {
-      e.a = anchor(e.centre, camera, r.width, r.height);
-      e.right = e.a.x > r.width / 2;
-      (e.right ? right : left).push(e);
+      if (!e.local) continue;
+      const world = anchorWorld(e, now);
+      // Occlusion is read at 10 Hz; a covered anchor is drawn hollow and kept until the camera settles.
+      if (!e.occAt || now - e.occAt > 100 || settle) {
+        e.occAt = now;
+        e.covered = occluded(pane.view, e, world);
+        if (e.covered && !e.hiddenSince) e.hiddenSince = now;
+        if (!e.covered) e.hiddenSince = 0;
+      }
+      const raw = anchor(e, world, camera, r.width, r.height);
+      const at = e.mesh.localToWorld(e.local.clone()).project(camera);
+      e.rigid = { x: ox + (at.x + 1) / 2 * r.width, y: oy + (1 - at.y) / 2 * r.height };
+      // The clamped edge point eases like a label, so the arrow slides along the edge.
+      e.a = raw.out ? { ...raw, x: ease(e.a?.out ? e.a.x : undefined, raw.x, dt), y: ease(e.a?.out ? e.a.y : undefined, raw.y, dt) } : raw;
+      if (settle && (e.covered || raw.out) && e.hiddenSince && now - e.hiddenSince >= SETTLE_MS) pickAnchor(e, pane.view, true);
+      side(e, r.width, settle);
       e.el.style.maxWidth = `${maxW}px`;
       e.el.classList.toggle("is-selected", isSelected(e.pn));
     }
+    const live = pane.entries.filter((e) => e.a);
+    const left = live.filter((e) => !e.right);
+    const right = live.filter((e) => e.right);
+    pane.order = pane.order ?? { left: [], right: [] };
+    pane.order.left = order(left, pane.order.left);
+    pane.order.right = order(right, pane.order.right);
     // Keep the bottom-left legend and bottom-right tools clear.
     const bottom = r.height - 56;
-    stack(left, EDGE, bottom);
-    stack(right, EDGE, bottom);
-    for (const e of pane.entries) {
+    targets(left, EDGE, bottom);
+    targets(right, EDGE, bottom);
+    for (const e of [...left, ...right]) if (e.right !== e.wasRight) { e.top = e.top ?? e.want; e.wasRight = e.right; }
+    settleColumn(left, EDGE, dt, hold);
+    settleColumn(right, EDGE, dt, hold);
+    for (const e of live) {
       const x = e.right ? ox + r.width - EDGE - e.w : ox + EDGE;
       e.el.style.transform = `translate(${Math.round(x)}px, ${Math.round(oy + e.top)}px)`;
       e.el.classList.toggle("right", e.right);
@@ -236,17 +414,15 @@ export function placeLabels(camera) {
       const elbow = e.right ? ex - 24 : ex + 24;
       const ax = ox + e.a.x;
       const ay = oy + e.a.y;
-      const line = document.createElementNS(NS, "polyline");
-      line.setAttribute("points", `${ax},${ay} ${elbow},${ey} ${ex},${ey}`);
-      line.setAttribute("class", `callout-line change-${e.change}`);
-      marks.push(line);
+      marks.push(...leader(`${ax},${ay} ${elbow},${ey} ${ex},${ey}`, e.change, e.covered && !e.a.out, e));
       if (e.a.out) marks.push(arrow(ax, ay, e.a.angle, e.change));
       else {
         const dot = document.createElementNS(NS, "circle");
         dot.setAttribute("cx", ax); dot.setAttribute("cy", ay); dot.setAttribute("r", "3");
-        dot.setAttribute("class", `callout-dot change-${e.change}`);
+        dot.setAttribute("class", `callout-dot change-${e.change}${e.covered ? " is-occluded" : ""}`);
         marks.push(dot);
       }
+      memory.set(`${pi}:${e.pn}`, { right: e.right, wasRight: e.wasRight, top: e.top, local: e.local, mesh: e.mesh, dir: e.dir });
     }
   }
   svg.replaceChildren(...marks);

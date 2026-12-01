@@ -15,7 +15,7 @@ import { h, fill, icon, iconButton, emptyState, errorState, keepFocus } from "./
 import { state, set, subscribe, isSelected, isHidden } from "./state.js";
 import { bindPicking } from "./pick.js";
 import { byLabel, nearestModel, changesBetween, findingMarks, referenceParts } from "./record.js";
-import { setLabels, clearLabels, placeLabels } from "./labels.js";
+import { setLabels, clearLabels, placeLabels, cameraMoving } from "./labels.js";
 
 let three = null;
 let stage = null;
@@ -261,6 +261,11 @@ async function loadViews(cur, sideBase, overlayBase) {
   stage.host = views;
   views.classList.toggle("side", !!sideBase);
   stage.setViews(sideBase ? [sideBase.label, cur.label] : [cur.label]);
+  // The labels hold their sides while the camera moves, and settle once it stops.
+  for (const c of stage.allControls ?? []) {
+    c.addEventListener("start", () => cameraMoving(true));
+    c.addEventListener("end", () => cameraMoving(false));
+  }
   for (const [i, v] of stage.views.entries()) {
     v.renderer.domElement.setAttribute("aria-label", copy.viewer.canvas(sideBase && i === 0 ? sideBase.label : cur.label) + copy.viewer.keys);
   }

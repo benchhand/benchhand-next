@@ -317,8 +317,14 @@ body { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100dvh; o
 
 /* Part labels on the model (js/labels.js places them every frame). */
 .callouts { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
-.callout-lines { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
-.callout-line { fill: none; stroke-width: 1.25; stroke: var(--color-changed); }
+/* Leaders: drawn at sub-pixel points with round caps and joins, over a halo in the surface colour so the line
+ * reads on the busy render. Nothing on this layer or above it sets a transform, which would rasterise it. */
+.callout-lines { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; shape-rendering: geometricPrecision; }
+.callout-line, .callout-halo { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.callout-halo { stroke: var(--color-surface); stroke-opacity: 0.6; stroke-width: calc(var(--kit-leader) + 2 * var(--kit-halo)); }
+.callout-line { stroke-width: var(--kit-leader); stroke: var(--color-changed); }
+.callout-line.is-occluded { stroke-opacity: 0.45; }
+.callout-dot.is-occluded { fill: var(--color-surface); stroke: var(--color-ink); stroke-width: 1.5; }
 .callout-dot, .callout-arrow { fill: var(--color-changed); }
 .callout-line.change-added { stroke: var(--color-added); }
 .callout-dot.change-added, .callout-arrow.change-added { fill: var(--color-added); }
