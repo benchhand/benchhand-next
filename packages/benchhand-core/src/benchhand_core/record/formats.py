@@ -9,6 +9,7 @@ from __future__ import annotations
 import csv
 import io
 import re
+from collections import Counter
 from dataclasses import dataclass
 from itertools import combinations
 from typing import Any
@@ -177,6 +178,74 @@ def _csv_rows(text: str) -> list[list[str]]:
         return list(reader)
     except csv.Error as error:
         raise FormatError(f"line {reader.line_num}: {error}") from error
+
+
+def _csv_records(text: str) -> list[tuple[int, list[str]]]:
+    """Each CSV record with the line it starts on; a quoted cell can span lines."""
+    reader = csv.reader(io.StringIO(text, newline=""), strict=True)
+    records = []
+    try:
+        while True:
+            start = reader.line_num + 1
+            cells = next(reader, None)
+            if cells is None:
+                return records
+            records.append((start, cells))
+    except csv.Error as error:
+        raise FormatError(f"line {reader.line_num}: {error}") from error
+
+
+@dataclass(frozen=True)
+class KeyedRow:
+    """One data row of a CSV file read by header name."""
+
+    line: int  # the line the row starts on
+    width: int  # how many fields the row has
+    cells: dict[str, Any]  # each known column the header names once and the row has a field for
+
+
+@dataclass(frozen=True)
+class KeyedCsv:
+    """A CSV file read by header name. A fault in the header leaves every row readable."""
+
+    header: tuple[str, ...]
+    missing: tuple[str, ...]  # the required columns the header lacks
+    unknown: tuple[str, ...]  # the header names that are no known column, each once
+    duplicated: tuple[
+        str, ...
+    ]  # the known columns the header names more than once; their cells are ambiguous
+    rows: tuple[KeyedRow, ...]
+
+
+def parse_csv_by_header(text: str, row_schema: dict[str, Any], known: tuple[str, ...]) -> KeyedCsv:
+    """The rows of `text` keyed by header name, in any column order, after a UTF-8 byte-order mark if there is
+    one. `known` names the columns a row may have; the required ones are `row_schema`'s `required`. A blank line
+    is no row."""
+    records = _csv_records(text.removeprefix("\ufeff"))
+    header = tuple(records[0][1]) if records else ()
+    counts = Counter(header)
+    positions = {name: index for index, name in enumerate(header) if name in known and counts[name] == 1}
+    by_name = {column.name: column for column in columns(row_schema)}
+    return KeyedCsv(
+        header=header,
+        missing=tuple(name for name in row_schema.get("required", []) if name not in counts),
+        unknown=tuple(name for name in counts if name not in known),
+        duplicated=tuple(name for name in counts if name in known and counts[name] > 1),
+        rows=tuple(_keyed_row(line, cells, positions, by_name) for line, cells in records[1:] if cells),
+    )
+
+
+def _keyed_row(
+    line: int, cells: list[str], positions: dict[str, int], by_name: dict[str, Column]
+) -> KeyedRow:
+    read = {}
+    for name, position in positions.items():
+        if position < len(cells):
+            try:
+                read[name] = by_name[name].read(cells[position])
+            except ValueError as error:  # such as an integer past Python's digit limit
+                raise FormatError(f"line {line}, column {name}: {str(error)[:200]}") from error
+    return KeyedRow(line=line, width=len(cells), cells=read)
 
 
 def parse_csv(text: str, row_schema: dict[str, Any]) -> list[dict[str, Any]]:

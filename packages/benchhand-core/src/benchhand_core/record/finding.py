@@ -18,12 +18,13 @@ class FindingFields(TypedDict, total=False):
     """The optional fields of a finding; a field left out (or None) is absent, as the contract has no null."""
 
     pointer: str | None
+    line: int | None
     subject: str | None
     action: str | None
 
 
 def _finding(severity: Severity, code: str, path: str, message: str, optional: FindingFields) -> Finding:
-    present = {name: value for name, value in optional.items() if isinstance(value, str)}
+    present = {name: value for name, value in optional.items() if value is not None}
     fields = {"code": code, "severity": severity, "path": path, "message": message}
     return Finding.model_validate(fields | present)
 

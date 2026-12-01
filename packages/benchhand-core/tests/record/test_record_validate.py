@@ -22,7 +22,9 @@ from benchhand_contracts.models.flow.flow_schema import (
 )
 from benchhand_contracts.models.flow.flow_schema import FlowStage
 from benchhand_contracts.models.record.common_schema import Stage
+from benchhand_core.record.errors import RecordColumnError, RecordError, RecordRowWidthError
 from benchhand_core.record.finding import Finding, Severity
+from benchhand_core.record.store import load_record, read_record
 from benchhand_core.record.validate import validate
 
 FINDING_ID = "https://benchhand.github.io/benchhand/contracts/common/finding.schema.json"
@@ -262,7 +264,9 @@ def test_every_finding_meets_the_finding_contract(prototype_lamp_arm: Path, lamp
     } <= codes
     for finding in findings:
         validate_contract(FINDING_ID, finding.model_dump(mode="json", exclude_unset=True))
-        assert finding.severity is Severity.error
+        # a skipped check is named, never blocking; every other finding here blocks
+        expected = Severity.info if finding.code == "record.check_skipped" else Severity.error
+        assert finding.severity is expected
 
 
 # --- decisions -----------------------------------------------------------------------------------------
@@ -548,6 +552,312 @@ def test_a_requirement_id_given_twice_is_reported_at_the_later_requirement(lamp_
     assert found(validate(lamp_arm)) >= {
         ("requirements.duplicate", "hw/requirements.yaml", "/requirements/1/id"),
     }
+
+
+# --- the verification matrix by header name (IR-056; spec 007 FR-001 to FR-003) --------------------------
+
+MATRIX = "hw/verification.csv"
+
+
+def matrix_rows(root: Path) -> list[dict[str, str]]:
+    with (root / MATRIX).open(encoding="utf-8", newline="") as stream:
+        return list(csv.DictReader(stream))
+
+
+def write_matrix(root: Path, header: list[str], rows: list[list[str]], *, bom: bool = False) -> None:
+    with (root / MATRIX).open("w", encoding="utf-8-sig" if bom else "utf-8", newline="") as stream:
+        writer = csv.writer(stream, lineterminator="\n")
+        writer.writerow(header)
+        writer.writerows(rows)
+
+
+def in_order(rows: list[dict[str, str]], header: list[str]) -> list[list[str]]:
+    return [[row[name] for name in header] for row in rows]
+
+
+def shown(finding: Finding) -> tuple[str, str, str | None, int | None, str | None, str | None]:
+    return (
+        finding.code,
+        finding.severity.value,
+        finding.path,
+        finding.line,
+        finding.pointer,
+        finding.subject,
+    )
+
+
+def test_shuffled_columns_and_a_byte_order_mark_read_every_row_and_a_missing_column_is_one_named_finding(
+    lamp_arm: Path,
+) -> None:
+    rows = matrix_rows(lamp_arm)
+    shuffled = ["evidence", "result", "criteria", "requirement", "method"]
+    write_matrix(lamp_arm, shuffled, in_order(rows, shuffled), bom=True)
+    assert (lamp_arm / MATRIX).read_bytes().startswith(b"\xef\xbb\xbfevidence,")
+    assert validate(lamp_arm) == []
+    assert [row.requirement for row in load_record(lamp_arm).verification] == [r["requirement"] for r in rows]
+
+    without_method = ["evidence", "result", "criteria", "requirement"]
+    extra = {"requirement": "REQ-099", "method": "T", "criteria": "x", "result": "planned", "evidence": ""}
+    write_matrix(lamp_arm, without_method, in_order([*rows, extra], without_method), bom=True)
+    findings = validate(lamp_arm)
+
+    assert [shown(finding) for finding in findings] == [
+        ("record.csv_columns", "error", MATRIX, 1, None, "method"),
+        ("record.check_skipped", "info", MATRIX, 1, None, "method"),  # the row contract
+        # every row is still read: the requirement ids are still checked
+        ("verification.unknown_requirement", "error", MATRIX, None, "/7/requirement", None),
+        # no row is contract-valid, so coverage names its skip instead of calling every requirement missing
+        ("record.check_skipped", "info", MATRIX, 1, None, "method"),
+    ]
+    assert "method" in findings[0].message
+    assert "row contract" in findings[1].message
+    assert "verification coverage" in findings[3].message
+    for finding in findings:
+        validate_contract(FINDING_ID, finding.model_dump(mode="json", exclude_unset=True))
+
+
+@pytest.mark.parametrize(
+    "optional", [["reason"], ["decision"], ["reason", "decision"], ["decision", "reason"]], ids="+".join
+)
+def test_csv_header_with_reason_or_decision_reports_neither_as_extra(
+    lamp_arm: Path, optional: list[str]
+) -> None:
+    header = [*optional, "requirement", "method", "criteria", "result", "evidence"]
+    rows = [{**row, "reason": "", "decision": ""} for row in matrix_rows(lamp_arm)]
+    write_matrix(lamp_arm, header, in_order(rows, header))
+    assert validate(lamp_arm) == []
+
+
+def test_csv_header_naming_an_unknown_column_is_one_named_finding_and_every_row_still_counts(
+    lamp_arm: Path,
+) -> None:
+    rows = [{**row, "notes": "n"} for row in matrix_rows(lamp_arm)]
+    header = ["requirement", "notes", "method", "criteria", "result", "evidence"]
+    write_matrix(lamp_arm, header, in_order(rows, header))
+    findings = validate(lamp_arm)
+    assert [shown(finding) for finding in findings] == [
+        ("record.csv_columns", "error", MATRIX, 1, None, "notes")
+    ]
+    assert findings[0].message.startswith("notes is no verification matrix column")
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["/private/example", "x" * 200, "notes\\x", "~notes", "notes\x07"],
+    ids=["path", "200-characters", "backslash", "tilde", "control"],
+)
+def test_csv_header_naming_an_unknown_column_that_is_not_plain_names_it_by_position(
+    lamp_arm: Path, name: str
+) -> None:
+    header = ["requirement", "method", "criteria", name, "result", "evidence"]
+    rows = [
+        [*cells[:3], "", *cells[3:]] for cells in in_order(matrix_rows(lamp_arm), [*header[:3], *header[4:]])
+    ]
+    write_matrix(lamp_arm, header, rows)
+    findings = validate(lamp_arm)
+    assert [shown(finding) for finding in findings] == [
+        ("record.csv_columns", "error", MATRIX, 1, None, "column 4")
+    ]
+    assert findings[0].message.startswith("column 4 is no verification matrix column")
+    assert name not in findings[0].model_dump_json()
+
+
+def test_csv_header_naming_an_unknown_column_of_forty_plain_characters_echoes_it(lamp_arm: Path) -> None:
+    name = "Test notes v2.1_draft - " + "x" * 16
+    header = ["requirement", "method", "criteria", "result", "evidence", name]
+    rows = [[*cells, ""] for cells in in_order(matrix_rows(lamp_arm), header[:5])]
+    write_matrix(lamp_arm, header, rows)
+    [finding] = validate(lamp_arm)
+    assert (len(name), finding.subject) == (40, name)
+    assert finding.message.startswith(f"{name} is no verification matrix column")
+
+
+def test_csv_header_naming_result_twice_skips_each_check_that_needs_it_and_counts_no_row(
+    lamp_arm: Path,
+) -> None:
+    header = ["requirement", "method", "criteria", "result", "evidence", "result"]
+    rows = [[*cells, "pass"] for cells in in_order(matrix_rows(lamp_arm), header[:5])]
+    write_matrix(lamp_arm, header, rows)
+    findings = validate(lamp_arm)
+
+    assert [shown(finding) for finding in findings] == [
+        ("record.csv_columns", "error", MATRIX, 1, None, "result"),
+        ("record.check_skipped", "info", MATRIX, 1, None, "result"),  # the row contract
+        ("record.check_skipped", "info", MATRIX, 1, None, "result"),  # coverage
+    ]
+    assert ["row contract" in findings[1].message, "coverage" in findings[2].message] == [True, True]
+    matrix = read_record(lamp_arm).matrix
+    assert matrix is not None and len(matrix.rows) == 7
+    # no row counts toward coverage, and the strict record the assessment takes is refused
+    assert [row.model for row in matrix.rows] == [None] * 7
+    assert all("result" not in row.cells for row in matrix.rows)
+    with pytest.raises(RecordColumnError):
+        load_record(lamp_arm)
+
+
+def test_csv_header_naming_reason_twice_still_reports_the_waived_row_lacking_its_decision(
+    lamp_arm: Path,
+) -> None:
+    header = ["requirement", "method", "criteria", "result", "evidence", "reason", "reason"]
+    rows = [[*cells, "", ""] for cells in in_order(matrix_rows(lamp_arm), header[:5])]
+    rows[3][3:] = ["waived", "", "Too short a run.", "Another reason."]  # REQ-004: which reason?
+    write_matrix(lamp_arm, header, rows)
+    findings = validate(lamp_arm)
+
+    # the ambiguous reason is no schema finding and the row contract names its skip, but the decision the
+    # waived row lacks has nothing to do with the reason column, so it is still reported
+    assert [shown(finding) for finding in findings] == [
+        ("record.csv_columns", "error", MATRIX, 1, None, "reason"),
+        ("record.schema", "error", MATRIX, None, "/3", None),
+        ("record.check_skipped", "info", MATRIX, 1, None, "reason"),
+        ("verification.missing", "error", MATRIX, None, None, "REQ-004"),
+    ]
+    assert findings[1].message.startswith("the row lacks its decision (record/verification-row.schema.json#/")
+    assert findings[3].message == "requirement REQ-004 has no verification row that meets its contract"
+
+
+def test_csv_header_naming_reason_twice_reports_no_fault_of_a_waived_row_that_states_its_decision(
+    lamp_arm: Path,
+) -> None:
+    header = ["requirement", "method", "criteria", "result", "evidence", "reason", "decision", "reason"]
+    rows = [[*cells, "", "", ""] for cells in in_order(matrix_rows(lamp_arm), header[:5])]
+    rows[3][3:] = ["waived", "", "Too short a run.", "DR-004", "Another reason."]
+    write_matrix(lamp_arm, header, rows)
+    codes = [(finding.code, finding.pointer) for finding in validate(lamp_arm)]
+    assert ("record.schema", "/3") not in codes
+    assert ("verification.missing", None) in codes  # an ambiguous row still counts toward no coverage
+
+
+def test_csv_header_missing_result_names_the_row_contract_skip_and_the_coverage_skip(lamp_arm: Path) -> None:
+    header = ["requirement", "method", "criteria", "evidence"]
+    write_matrix(lamp_arm, header, in_order(matrix_rows(lamp_arm), header))
+    findings = validate(lamp_arm)
+    assert [shown(finding) for finding in findings] == [
+        ("record.csv_columns", "error", MATRIX, 1, None, "result"),
+        ("record.check_skipped", "info", MATRIX, 1, None, "result"),
+        ("record.check_skipped", "info", MATRIX, 1, None, "result"),
+    ]
+    # without result, a waived or not_applicable row's reason and decision rules can't run: that is named
+    assert "row contract" in findings[1].message and "missing" in findings[1].message
+    assert "coverage" in findings[2].message
+
+
+def test_csv_header_with_a_trailing_comma_names_its_empty_column_by_position(lamp_arm: Path) -> None:
+    rows = matrix_rows(lamp_arm)
+    header = ["requirement", "method", "criteria", "result", "evidence"]
+    write_matrix(lamp_arm, [*header, ""], [[*cells, ""] for cells in in_order(rows, header)])
+    findings = validate(lamp_arm)
+    assert [shown(finding) for finding in findings] == [
+        ("record.csv_columns", "error", MATRIX, 1, None, "column 6")
+    ]
+    validate_contract(FINDING_ID, findings[0].model_dump(mode="json", exclude_unset=True))
+
+
+@pytest.mark.parametrize("text", ["", "\ufeff", "\n\n"], ids=["empty", "only-a-bom", "blank-lines"])
+def test_csv_header_missing_from_an_empty_matrix_names_each_required_column_and_raises_nothing(
+    lamp_arm: Path, text: str
+) -> None:
+    (lamp_arm / MATRIX).write_text(text, encoding="utf-8")
+    findings = validate(lamp_arm)
+    required = ["requirement", "method", "criteria", "result", "evidence"]
+    columns = [("record.csv_columns", "error", MATRIX, 1, None, column) for column in required]
+    skips = [
+        ("record.check_skipped", "info", MATRIX, 1, None, column)
+        for column in [*required, "requirement", *required]  # the row contract, requirement ids, coverage
+    ]
+    assert [shown(finding) for finding in findings] == columns + skips
+
+
+def test_csv_row_width_of_a_short_and_a_long_row_is_one_finding_each_and_neither_row_counts(
+    lamp_arm: Path,
+) -> None:
+    header = ["requirement", "method", "criteria", "result", "evidence"]
+    rows = in_order(matrix_rows(lamp_arm), header)
+    rows[0] = rows[0][:4]  # REQ-001 without its evidence field
+    rows[1] = [*rows[1][:4], "photos/elbow.jpg", "surplus"]  # REQ-002 with one field too many
+    write_matrix(lamp_arm, header, rows)
+    findings = validate(lamp_arm)
+
+    assert [shown(finding) for finding in findings] == [
+        ("record.csv_row_width", "error", MATRIX, 2, "/0", "0"),
+        ("record.csv_row_width", "error", MATRIX, 3, "/1", "1"),
+        ("verification.missing", "error", MATRIX, None, None, "REQ-001"),
+        ("verification.missing", "error", MATRIX, None, None, "REQ-002"),
+    ]
+    assert findings[0].message == "row 0 (line 2) has 4 fields; the header has 5"
+    matrix = read_record(lamp_arm).matrix
+    assert matrix is not None
+    short, long = matrix.rows[0], matrix.rows[1]
+    assert (short.model, long.model) == (None, None)
+    # which field is which is unknown, so neither row shows a rule any cell
+    assert (short.cells, long.cells) == ({}, {})
+    with pytest.raises(RecordRowWidthError):
+        load_record(lamp_arm)
+
+
+def test_a_matrix_row_that_breaks_its_contract_counts_toward_no_coverage_and_the_other_rows_are_checked(
+    lamp_arm: Path,
+) -> None:
+    def rows(lines: list[str]) -> None:
+        lines[3] = lines[3].replace(",I,", ",X,")  # REQ-003: no such method
+        lines.append(lines[1].replace("REQ-001", "REQ-099"))
+        lines.append("REQ-1,T,x,planned,")  # an id the contract refuses is not also an unknown requirement
+
+    edit_csv(lamp_arm, "verification.csv", rows)
+    findings = validate(lamp_arm)
+    assert [shown(finding) for finding in findings] == [
+        ("record.schema", "error", MATRIX, None, "/2/method", None),
+        ("record.schema", "error", MATRIX, None, "/8/requirement", None),
+        ("verification.unknown_requirement", "error", MATRIX, None, "/7/requirement", None),
+        ("verification.missing", "error", MATRIX, None, None, "REQ-003"),
+    ]
+    assert findings[0].message.startswith("the method cell breaks the row contract (record/verification-row")
+
+
+SEEDED_PATH = "/private/example"
+SECRET_MARKER = "SEEDED-MARKER-7f3a"
+
+
+def test_no_matrix_finding_quotes_a_cell(lamp_arm: Path) -> None:
+    seeded = f"{SEEDED_PATH}/{SECRET_MARKER}"
+    header = ["requirement", "method", "criteria", "result", "evidence", "reason", "reason"]
+    rows = [[*cells, "", ""] for cells in in_order(matrix_rows(lamp_arm), header[:5])]
+    rows[0] = [seeded, "T"]  # too short: which field is which is unknown
+    rows[1] = [*rows[1], seeded]  # too long
+    rows[2][0] = seeded  # a requirement id the contract refuses
+    rows[3][1] = seeded  # a method the contract refuses
+    rows[4][3:] = ["not_applicable", seeded, seeded, seeded]  # no reason or decision it can use
+    rows[5][3] = seeded  # a result the contract refuses
+    rows.append([seeded, "T", "x", "planned", "", "", ""])
+    write_matrix(lamp_arm, header, rows)
+
+    findings = validate(lamp_arm)
+
+    assert {"record.csv_row_width", "record.schema", "record.csv_columns"} <= {f.code for f in findings}
+    for finding in findings:
+        text = finding.model_dump_json()
+        assert SEEDED_PATH not in text, text
+        assert SECRET_MARKER not in text, text
+    with pytest.raises(RecordError) as raised:
+        load_record(lamp_arm)
+    assert SEEDED_PATH not in str(raised.value)
+    assert SECRET_MARKER not in str(raised.value)
+
+
+def test_a_not_applicable_row_without_reason_or_decision_names_the_rule_and_quotes_no_cell(
+    lamp_arm: Path,
+) -> None:
+    def rows(lines: list[str]) -> None:
+        lines[1] = f"REQ-001,T,x,not_applicable,{SEEDED_PATH}/{SECRET_MARKER}"
+
+    edit_csv(lamp_arm, "verification.csv", rows)
+    [finding] = [finding for finding in validate(lamp_arm) if finding.code == "record.schema"]
+    assert finding.pointer == "/0"
+    assert finding.message.startswith(
+        "the row breaks the row contract (record/verification-row.schema.json#/allOf/0"
+    )
+    assert SEEDED_PATH not in finding.model_dump_json()
+    assert SECRET_MARKER not in finding.model_dump_json()
 
 
 # --- assembly -------------------------------------------------------------------------------------------
