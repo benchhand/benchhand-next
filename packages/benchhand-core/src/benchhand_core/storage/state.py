@@ -823,6 +823,7 @@ def _database_file(location: _Location, folder_fd: int) -> tuple[int, int]:
         except FileExistsError:
             return _identity(_existing_file(location, folder_fd, location.name, _path_refused))
         try:
+            os.fchmod(fd, _PRIVATE_FILE)  # exactly 0600: the create's mode passes through the umask (FR-065)
             return _identity(os.fstat(fd))
         finally:
             os.close(fd)
