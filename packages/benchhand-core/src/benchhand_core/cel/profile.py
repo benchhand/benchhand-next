@@ -6,11 +6,15 @@
 manifest's RFC 8785 bytes. The generator and the host both take it from here, through spec 011's
 ``middleware.digest`` encoder, and the committed vector under ``tests/fixtures/cel/jcs-vector/`` fixes its output.
 
-A manifest must stay inside the subset whose canonical bytes every adapter writes alike: no float, no string or
-object key that isn't ASCII, and no integer beyond ±(2^53 - 1). One outside it is refused with
-``cel.profile.not_canonical`` before any bytes are encoded."""
+A manifest must stay inside the subset whose canonical bytes every adapter writes alike: plain JSON values only
+(``dict``, ``list``, ``str``, ``int``, ``bool`` and ``None``, never a subclass), no float, no string or object key
+that isn't ASCII, and no integer beyond ±(2^53 - 1). One outside it is refused with ``cel.profile.not_canonical``.
+A manifest nested deeper than its bound is refused with ``cel.limit.exceeded`` (FR-048). Both refusals come from
+one iterative scan, before the recursive encoder sees the manifest."""
 
 from __future__ import annotations
+
+from dataclasses import dataclass
 
 from benchhand_contracts.validation import redacted_pointer
 from pydantic import JsonValue
@@ -20,76 +24,150 @@ from benchhand_core.record.finding import Finding, error
 
 PROFILE_SCHEMA_ID = "https://benchhand.github.io/benchhand/contracts/cel/profile.schema.json"
 NOT_CANONICAL = "cel.profile.not_canonical"
+LIMIT_EXCEEDED = "cel.limit.exceeded"
 MAX_PROFILE_INTEGER = 2**53 - 1
 """The largest magnitude of an integer in a manifest: I-JSON's safe range, which RFC 8785 (Appendix B, note 1)
 recommends and ``middleware.digest`` enforces. 2^53 itself is refused, since a double can't tell it from
 2^53 + 1."""
+MAX_JSON_DEPTH = 64
+"""The nesting bound on a manifest, registry entry ``cel.max_json_depth`` (FR-048). The manifest object is level
+1, and each object or array inside it adds a level."""
+# STUB(bhn-ektj): spec 009's limit registry gives the value.
+MAX_JSON_DEPTH_CEILING = 256
+"""The ceiling of ``cel.max_json_depth`` (FR-048): no setting may raise the bound past it."""
+# STUB(bhn-ektj): spec 009's limit registry gives the value.
+
+_PLAIN_TYPES = (dict, list, str, int, bool, type(None))
+"""The exact types of a manifest value. A subclass could override ``isascii``, ``__abs__`` or ``__int__``, so the
+scan and the encoder would read different values."""
+_NO_KEY = object()
+"""The key of a value that isn't an object member, distinct from every key a dict can hold, ``None`` included."""
 
 
-class ProfileNotCanonical(ValueError):
-    """A manifest outside the FR-009 subset. ``finding`` is its ``cel.profile.not_canonical`` finding, which places
-    the first such value by a redacted JSON pointer and never quotes it."""
+class ProfileRefused(ValueError):
+    """A manifest the digest refuses. ``finding`` is ``cel.profile.not_canonical``, which places the first value
+    outside the FR-009 subset by a redacted JSON pointer, or ``cel.limit.exceeded``, which names only the depth
+    bound. Neither quotes a value of the manifest."""
 
     def __init__(self, finding: Finding) -> None:
         super().__init__(finding.message)
         self.finding = finding.model_copy(deep=True)
 
 
-def profile_canonical_json(manifest: JsonValue, path: str) -> bytes:
+def profile_canonical_json(manifest: JsonValue, path: str, max_json_depth: int = MAX_JSON_DEPTH) -> bytes:
     """The RFC 8785 bytes of the environment profile manifest ``manifest``, with no trailing newline. ``path``
-    is the manifest's file, which a refusal names. Raises ``ProfileNotCanonical`` for a manifest outside the
-    FR-009 subset."""
-    _refuse_outside_subset(manifest, path)
+    is the manifest's file, which a refusal names. Raises ``ProfileRefused`` for a manifest outside the FR-009
+    subset or nested deeper than ``max_json_depth``, and ``ValueError`` for a bound outside 1 to
+    ``MAX_JSON_DEPTH_CEILING``."""
+    _refuse(manifest, path, max_json_depth)
     return canonical_json(manifest)
 
 
-def profile_digest(manifest: JsonValue, path: str) -> str:
+def profile_digest(manifest: JsonValue, path: str, max_json_depth: int = MAX_JSON_DEPTH) -> str:
     """The profile digest of ``manifest``: the SHA-256 of its RFC 8785 bytes, as 64 lowercase hex digits.
-    Raises ``ProfileNotCanonical`` as ``profile_canonical_json`` does."""
-    _refuse_outside_subset(manifest, path)
+    Raises as ``profile_canonical_json`` does."""
+    _refuse(manifest, path, max_json_depth)
     return canonical_sha256(manifest)
 
 
-def _refuse_outside_subset(manifest: JsonValue, path: str) -> None:
-    found = _first_outside_subset(manifest)
+@dataclass(frozen=True)
+class _Member:
+    """A value met on the scan: its path, its object key (``_NO_KEY`` for a list item or the manifest) and its
+    nesting level, counted in containers. A key that isn't a string is ``*`` in ``parts``, so no raw key reaches
+    ``redacted_pointer``, which would read an integer key as an array index and show it."""
+
+    parts: tuple[str | int, ...]
+    key: object
+    value: object
+    depth: int
+
+
+@dataclass(frozen=True)
+class _Outside:
+    """The first value outside the subset: its redacted pointer and what it is, in fixed text."""
+
+    pointer: str
+    reason: str
+
+
+_TOO_DEEP = _Outside("", "a nesting deeper than its bound")
+"""The scan's result for a manifest past the depth bound, which ``_refuse`` reports as ``cel.limit.exceeded``."""
+
+
+def _refuse(manifest: JsonValue, path: str, max_json_depth: int) -> None:
+    if not 1 <= max_json_depth <= MAX_JSON_DEPTH_CEILING:
+        raise ValueError(f"max_json_depth must be from 1 to {MAX_JSON_DEPTH_CEILING}")
+    found = _first_refusal(manifest, max_json_depth)
     if found is None:
         return
-    parts, reason = found
+    if found is _TOO_DEEP:
+        message = (
+            f"The profile manifest is nested deeper than {max_json_depth} levels, the bound cel.max_json_depth "
+            "(FR-048)."
+        )
+        raise ProfileRefused(error(LIMIT_EXCEEDED, path, message))
     message = (
-        f"The profile manifest holds {reason}. Its canonical JSON (RFC 8785) may hold only ASCII strings and "
-        "integers no larger in magnitude than 2^53 - 1, so that every adapter writes the same bytes (FR-009)."
+        f"The profile manifest holds {found.reason}. Its canonical JSON (RFC 8785) may hold only plain JSON "
+        "values, ASCII strings and integers no larger in magnitude than 2^53 - 1, so that every adapter writes "
+        "the same bytes (FR-009)."
     )
-    raise ProfileNotCanonical(
-        error(NOT_CANONICAL, path, message, pointer=redacted_pointer(PROFILE_SCHEMA_ID, parts))
-    )
+    raise ProfileRefused(error(NOT_CANONICAL, path, message, pointer=found.pointer))
 
 
-def _first_outside_subset(manifest: JsonValue) -> tuple[tuple[str | int, ...], str] | None:
-    """The path to the first value, in document order, outside the FR-009 subset, and what it is. A value under
-    an object key that isn't ASCII counts as one. The walk keeps its own stack, so depth can't exhaust Python's."""
-    stack: list[tuple[tuple[str | int, ...], JsonValue]] = [((), manifest)]
+def _first_refusal(manifest: JsonValue, max_json_depth: int) -> _Outside | None:
+    """The first refusal in document order: each member's key, then its value, then the members below it. The
+    scan keeps its own stack and stops at the depth bound, so no depth can exhaust Python's stack."""
+    stack = [_Member((), _NO_KEY, manifest, 0)]
     while stack:
-        parts, value = stack.pop()
-        reason = _outside_subset(value)
-        if reason is not None:
-            return parts, reason
-        if isinstance(value, dict):
-            for key in value:
-                if not key.isascii():
-                    return (*parts, key), "an object key that isn't ASCII"
-            stack.extend(((*parts, key), child) for key, child in reversed(value.items()))
-        elif isinstance(value, list):
-            stack.extend(((*parts, index), child) for index, child in reversed(list(enumerate(value))))
+        member = stack.pop()
+        outside = _key_outside_subset(member) or _value_outside_subset(member)
+        if outside is not None:
+            return outside
+        if type(member.value) in (dict, list):
+            if member.depth + 1 > max_json_depth:
+                return _TOO_DEEP
+            stack.extend(reversed(_children(member)))
     return None
 
 
-def _outside_subset(value: JsonValue) -> str | None:
-    if isinstance(value, bool):
+def _children(member: _Member) -> list[_Member]:
+    depth = member.depth + 1
+    value = member.value
+    if isinstance(value, dict):
+        return [_Member((*member.parts, _segment(key)), key, child, depth) for key, child in value.items()]
+    if isinstance(value, list):
+        return [_Member((*member.parts, index), _NO_KEY, child, depth) for index, child in enumerate(value)]
+    return []
+
+
+def _segment(key: object) -> str:
+    return key if type(key) is str else "*"
+
+
+def _key_outside_subset(member: _Member) -> _Outside | None:
+    """An object key that isn't a plain ASCII string."""
+    key = member.key
+    if key is _NO_KEY:
         return None
-    if isinstance(value, float):
-        return "a number that isn't an integer"
-    if isinstance(value, int) and abs(value) > MAX_PROFILE_INTEGER:
-        return "an integer larger in magnitude than 2^53 - 1"
-    if isinstance(value, str) and not value.isascii():
-        return "a string that isn't ASCII"
+    if type(key) is not str:
+        return _Outside(_pointer(member), "an object key that isn't a string")
+    if not str.isascii(key):
+        return _Outside(_pointer(member), "an object key that isn't ASCII")
     return None
+
+
+def _value_outside_subset(member: _Member) -> _Outside | None:
+    value = member.value
+    if type(value) is float:
+        return _Outside(_pointer(member), "a number that isn't an integer")
+    if type(value) not in _PLAIN_TYPES:
+        return _Outside(_pointer(member), "a value that isn't a plain JSON value")
+    if type(value) is int and not -MAX_PROFILE_INTEGER <= value <= MAX_PROFILE_INTEGER:
+        return _Outside(_pointer(member), "an integer larger in magnitude than 2^53 - 1")
+    if type(value) is str and not str.isascii(value):
+        return _Outside(_pointer(member), "a string that isn't ASCII")
+    return None
+
+
+def _pointer(member: _Member) -> str:
+    return redacted_pointer(PROFILE_SCHEMA_ID, member.parts)

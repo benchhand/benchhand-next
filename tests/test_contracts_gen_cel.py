@@ -3,28 +3,29 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """The contracts_gen CEL targets of spec 002. The ``canonical`` cases cover the profile digest (FR-009, FR-010;
-ADR-0020, "The JCS digest"): the committed JCS vector, the refusals of a manifest outside the FR-009 subset, and the
-RFC 8785 samples run through the shared encoder the digest is built on."""
+ADR-0020, "The JCS digest"): the committed JCS vector, the refusals of a manifest outside the FR-009 subset and
+the depth bound of FR-048, each through both entry points. The RFC 8785 samples themselves are the shared
+encoder's cases, in ``packages/benchhand-core/tests/middleware/test_digest.py``."""
 
 from __future__ import annotations
 
 import copy
 import json
 import math
-import struct
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-import rfc8785
 from benchhand_core.cel.profile import (
+    LIMIT_EXCEEDED,
+    MAX_JSON_DEPTH,
+    MAX_JSON_DEPTH_CEILING,
     MAX_PROFILE_INTEGER,
     NOT_CANONICAL,
-    ProfileNotCanonical,
+    ProfileRefused,
     profile_canonical_json,
     profile_digest,
 )
-from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.record.finding import Severity
 from pydantic import JsonValue
 
@@ -38,6 +39,10 @@ _MANIFEST: dict[str, JsonValue] = {
     "options": {"cross_type_numeric_comparisons": False, "homogeneous_aggregate_literals": False},
     "extensions": [{"name": "math", "version": 1}, {"name": "sets", "version": 0}],
 }
+
+_ENCODERS = pytest.mark.parametrize(
+    "encode", [profile_canonical_json, profile_digest], ids=["bytes", "digest"]
+)
 
 
 def _vector_manifest() -> JsonValue:
@@ -61,7 +66,7 @@ def test_canonical_vector_covers_both_integer_bounds() -> None:
     assert {MAX_PROFILE_INTEGER, -MAX_PROFILE_INTEGER} <= set(bounds.values())
 
 
-def _with(pointer: tuple[str | int, ...], value: JsonValue) -> dict[str, JsonValue]:
+def _with(pointer: tuple[str | int, ...], value: object) -> dict[str, JsonValue]:
     manifest = copy.deepcopy(_MANIFEST)
     parent: JsonValue = manifest
     for part in pointer[:-1]:
@@ -70,12 +75,37 @@ def _with(pointer: tuple[str | int, ...], value: JsonValue) -> dict[str, JsonVal
     return manifest
 
 
-def _with_key(key: str) -> dict[str, JsonValue]:
-    manifest = copy.deepcopy(_MANIFEST)
-    options = manifest["options"]
-    assert isinstance(options, dict)
-    options[key] = False
-    return manifest
+def _with_options(options: dict[object, object]) -> dict[str, JsonValue]:
+    return _with(("options",), options)
+
+
+class _HostileInt(int):
+    """An int that reads as small to ``abs`` and as out of range to ``int``, and shows a marker when printed."""
+
+    def __abs__(self) -> int:
+        return 0
+
+    def __int__(self) -> int:
+        return 2**60
+
+    def __repr__(self) -> str:
+        return "hostile-marker"
+
+    __str__ = __repr__
+
+
+class _HostileStr(str):
+    """A non-ASCII str that claims to be ASCII, and shows a marker when printed."""
+
+    __slots__ = ()
+
+    def isascii(self) -> bool:
+        return True
+
+    def __repr__(self) -> str:
+        return "hostile-marker"
+
+    __str__ = __repr__
 
 
 _REFUSED: dict[str, tuple[dict[str, JsonValue], str, str]] = {
@@ -84,8 +114,11 @@ _REFUSED: dict[str, tuple[dict[str, JsonValue], str, str]] = {
     "nan": (_with(("extensions", 0, "version"), math.nan), "/extensions/0/version", "nan"),
     "non_ascii_string": (_with(("container",), "na\u00efve"), "/container", "\\u00ef"),
     "lone_surrogate": (_with(("container",), "a\ud800"), "/container", "\\ud800"),
-    "non_ascii_key": (_with_key("\u00e9t\u00e9"), "/options/*", "\\u00e9"),
-    "lone_surrogate_key": (_with_key("k\udc00"), "/options/*", "\\udc00"),
+    "non_ascii_key": (_with_options({"\u00e9t\u00e9": False}), "/options/*", "\\u00e9"),
+    "lone_surrogate_key": (_with_options({"k\udc00": False}), "/options/*", "\\udc00"),
+    "integer_key": (_with_options({12345: False}), "/options/*", "12345"),
+    "none_key": (_with_options({None: False}), "/options/*", "None"),
+    "tuple_key": (_with_options({("k", 6789): False}), "/options/*", "6789"),
     "two_to_the_53": (_with(("extensions", 1, "version"), 2**53), "/extensions/1/version", str(2**53)),
     "minus_two_to_the_53": (
         _with(("extensions", 1, "version"), -(2**53)),
@@ -102,37 +135,76 @@ _REFUSED: dict[str, tuple[dict[str, JsonValue], str, str]] = {
         "/extensions/1/version",
         str(2**53 + 1),
     ),
+    "hostile_int": (_with(("extensions", 0, "version"), _HostileInt(7)), "/extensions/0/version", "hostile"),
+    "hostile_int_out_of_range": (
+        _with(("extensions", 0, "version"), _HostileInt(2**60)),
+        "/extensions/0/version",
+        str(2**60),
+    ),
+    "hostile_str": (_with(("container",), _HostileStr("secret-\u00ef")), "/container", "secret"),
+    "hostile_str_key": (_with_options({_HostileStr("secret-\u00ef"): False}), "/options/*", "secret"),
 }
 
 
-@pytest.mark.parametrize("encode", [profile_canonical_json, profile_digest], ids=["bytes", "digest"])
+def _refusal(encode: Callable[..., object], manifest: object, **bound: int) -> ProfileRefused:
+    with pytest.raises(ProfileRefused) as refused:
+        encode(manifest, MANIFEST_PATH, **bound)
+    return refused.value
+
+
+@_ENCODERS
 @pytest.mark.parametrize(("manifest", "pointer", "raw"), list(_REFUSED.values()), ids=list(_REFUSED))
 def test_canonical_refuses_a_manifest_outside_the_subset(
-    encode: Callable[[JsonValue, str], object], manifest: dict[str, JsonValue], pointer: str, raw: str
+    encode: Callable[..., object], manifest: dict[str, JsonValue], pointer: str, raw: str
 ) -> None:
-    with pytest.raises(ProfileNotCanonical) as refused:
-        encode(manifest, MANIFEST_PATH)
+    refused = _refusal(encode, manifest)
 
-    finding = refused.value.finding
+    finding = refused.finding
     assert (finding.code, finding.severity, finding.path, finding.pointer) == (
         NOT_CANONICAL,
         Severity.error,
         MANIFEST_PATH,
         pointer,
     )
-    shown = finding.model_dump_json() + str(refused.value)
+    shown = finding.model_dump_json() + str(refused)
     assert shown.isascii(), "a finding never quotes the refused value"
     assert raw not in shown, "a finding never quotes the refused value"
+    assert "hostile" not in shown
+
+
+_NAMED = "cross_type_numeric_comparisons"
+"""An options key the schema names, so a pointer shows it rather than ``*``."""
+
+
+@pytest.mark.parametrize(
+    ("options", "pointer", "about_a_key"),
+    [
+        ({_NAMED: "\u00e9", "\u00f1": False}, f"/options/{_NAMED}", False),
+        ({"\u00f1": False, _NAMED: "\u00e9"}, "/options/*", True),
+        ({"\u00f1": "\u00e9"}, "/options/*", True),
+        ({_NAMED: False, 1: "\u00e9"}, "/options/*", True),
+    ],
+    ids=[
+        "value_before_later_key",
+        "key_before_later_value",
+        "key_before_its_value",
+        "key_after_plain_member",
+    ],
+)
+def test_canonical_refusal_follows_document_order_through_keys(
+    options: dict[object, object], pointer: str, about_a_key: bool
+) -> None:
+    finding = _refusal(profile_digest, _with_options(options)).finding
+
+    assert finding.pointer == pointer
+    assert ("object key" in finding.message) is about_a_key
 
 
 def test_canonical_refusal_names_the_first_value_in_document_order() -> None:
     manifest = _with(("container",), "\u00e9")
     manifest["extensions"] = [{"name": "math", "version": 2**60}]
 
-    with pytest.raises(ProfileNotCanonical) as refused:
-        profile_digest(manifest, MANIFEST_PATH)
-
-    assert refused.value.finding.pointer == "/container"
+    assert _refusal(profile_digest, manifest).finding.pointer == "/container"
 
 
 def test_canonical_accepts_the_integer_bounds_and_booleans() -> None:
@@ -143,85 +215,47 @@ def test_canonical_accepts_the_integer_bounds_and_booleans() -> None:
     assert b'"bounds":[-9007199254740991,true,false]' in profile_canonical_json(manifest, MANIFEST_PATH)
 
 
-# RFC 8785, Appendix B, Table 1: each IEEE 754 double, as hex, and its JSON form. The shared encoder the profile
-# digest is built on must write each exactly.
-_RFC8785_NUMBER_SAMPLES = {
-    "0000000000000000": "0",
-    "8000000000000000": "0",
-    "0000000000000001": "5e-324",
-    "8000000000000001": "-5e-324",
-    "7fefffffffffffff": "1.7976931348623157e+308",
-    "ffefffffffffffff": "-1.7976931348623157e+308",
-    "4340000000000000": "9007199254740992",
-    "c340000000000000": "-9007199254740992",
-    "4430000000000000": "295147905179352830000",
-    "44b52d02c7e14af5": "9.999999999999997e+22",
-    "44b52d02c7e14af6": "1e+23",
-    "44b52d02c7e14af7": "1.0000000000000001e+23",
-    "444b1ae4d6e2ef4e": "999999999999999700000",
-    "444b1ae4d6e2ef4f": "999999999999999900000",
-    "444b1ae4d6e2ef50": "1e+21",
-    "3eb0c6f7a0b5ed8c": "9.999999999999997e-7",
-    "3eb0c6f7a0b5ed8d": "0.000001",
-    "41b3de4355555553": "333333333.3333332",
-    "41b3de4355555554": "333333333.33333325",
-    "41b3de4355555555": "333333333.3333333",
-    "41b3de4355555556": "333333333.3333334",
-    "41b3de4355555557": "333333333.33333343",
-    "becbf647612f3696": "-0.0000033333333333333333",
-    "43143ff3c1cb0959": "1424953923781206.2",
-}
+def _nested_to_depth(depth: int) -> dict[str, JsonValue]:
+    """The test manifest with a chain of lists under ``deep``, so that the whole manifest is ``depth`` levels deep:
+    the manifest object is level 1. Built without recursion, so any depth can be made."""
+    chain: JsonValue = 0
+    for _ in range(depth - 1):
+        chain = [chain]
+    manifest = copy.deepcopy(_MANIFEST)
+    manifest["deep"] = chain
+    return manifest
 
 
-def _double(ieee754: str) -> float:
-    return struct.unpack(">d", bytes.fromhex(ieee754))[0]
+@_ENCODERS
+def test_canonical_accepts_a_manifest_at_the_depth_bound(encode: Callable[..., object]) -> None:
+    assert MAX_JSON_DEPTH == 64
+    encode(_nested_to_depth(MAX_JSON_DEPTH), MANIFEST_PATH)
 
 
-@pytest.mark.parametrize(
-    ("ieee754", "expected"), _RFC8785_NUMBER_SAMPLES.items(), ids=list(_RFC8785_NUMBER_SAMPLES)
-)
-def test_canonical_json_writes_each_rfc8785_number_sample(ieee754: str, expected: str) -> None:
-    assert canonical_json(_double(ieee754)) == expected.encode("ascii")
+@_ENCODERS
+@pytest.mark.parametrize("depth", [MAX_JSON_DEPTH + 1, 100_000], ids=["one_past", "100k"])
+def test_canonical_refuses_a_manifest_past_the_depth_bound(encode: Callable[..., object], depth: int) -> None:
+    refused = _refusal(encode, _nested_to_depth(depth))
 
-
-@pytest.mark.parametrize("ieee754", ["7fffffffffffffff", "7ff0000000000000"], ids=["nan", "infinity"])
-def test_canonical_json_refuses_the_rfc8785_out_of_range_samples(ieee754: str) -> None:
-    with pytest.raises(rfc8785.CanonicalizationError):
-        canonical_json(_double(ieee754))
-
-
-def test_canonical_json_sorts_the_rfc8785_property_sample() -> None:
-    # RFC 8785, section 3.2.3: property names sort by their UTF-16 code units.
-    sample = json.loads(
-        '{"\\u20ac": "Euro Sign", "\\r": "Carriage Return", "\\ufb33": "Hebrew Letter Dalet With Dagesh",'
-        ' "1": "One", "\\ud83d\\ude00": "Emoji: Grinning Face", "\\u0080": "Control",'
-        ' "\\u00f6": "Latin Small Letter O With Diaeresis"}'
+    finding = refused.finding
+    assert (finding.code, finding.severity, finding.path, finding.pointer) == (
+        LIMIT_EXCEEDED,
+        Severity.error,
+        MANIFEST_PATH,
+        None,
     )
-
-    assert list(json.loads(canonical_json(sample)).values()) == [
-        "Carriage Return",
-        "One",
-        "Control",
-        "Latin Small Letter O With Diaeresis",
-        "Euro Sign",
-        "Emoji: Grinning Face",
-        "Hebrew Letter Dalet With Dagesh",
-    ]
+    assert "64" in finding.message
+    assert "cel.max_json_depth" in finding.message
 
 
-def test_canonical_json_writes_the_rfc8785_utf8_sample() -> None:
-    # RFC 8785, section 3.2.2's input and section 3.2.4's bytes.
-    sample = json.loads(
-        '{"numbers": [333333333.33333329, 1E30, 4.50, 2e-3, 0.000000000000000000000000001],'
-        ' "string": "\\u20ac$\\u000F\\u000aA\'\\u0042\\u0022\\u005c\\\\\\"\\/",'
-        ' "literals": [null, true, false]}'
-    )
+@_ENCODERS
+def test_canonical_depth_bound_is_the_one_given(encode: Callable[..., object]) -> None:
+    encode(_nested_to_depth(10), MANIFEST_PATH, max_json_depth=10)
+    assert _refusal(encode, _nested_to_depth(11), max_json_depth=10).finding.code == LIMIT_EXCEEDED
 
-    assert canonical_json(sample) == bytes.fromhex(
-        "7b 22 6c 69 74 65 72 61 6c 73 22 3a 5b 6e 75 6c 6c 2c 74 72"
-        "75 65 2c 66 61 6c 73 65 5d 2c 22 6e 75 6d 62 65 72 73 22 3a"
-        "5b 33 33 33 33 33 33 33 33 33 2e 33 33 33 33 33 33 33 2c 31"
-        "65 2b 33 30 2c 34 2e 35 2c 30 2e 30 30 32 2c 31 65 2d 32 37"
-        "5d 2c 22 73 74 72 69 6e 67 22 3a 22 e2 82 ac 24 5c 75 30 30"
-        "30 66 5c 6e 41 27 42 5c 22 5c 5c 5c 5c 5c 22 2f 22 7d"
-    )
+
+@pytest.mark.parametrize("bound", [0, MAX_JSON_DEPTH_CEILING + 1], ids=["zero", "past_ceiling"])
+def test_canonical_refuses_a_depth_bound_outside_its_range(bound: int) -> None:
+    assert MAX_JSON_DEPTH_CEILING == 256
+    with pytest.raises(ValueError, match="max_json_depth"):
+        profile_digest(_MANIFEST, MANIFEST_PATH, max_json_depth=bound)
