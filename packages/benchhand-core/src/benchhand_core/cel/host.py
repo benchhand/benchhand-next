@@ -66,7 +66,11 @@ from benchhand_core.cel.profile import (
 from benchhand_core.record.finding import Finding
 
 PACKAGED_PROFILES: Traversable = files("benchhand_contracts").joinpath("cel")
-"""The folder of the generated profiles in the installed ``benchhand-contracts`` distribution."""
+"""The folder of the generated profiles and declarations in the installed ``benchhand-contracts`` distribution."""
+_profiles_root: Traversable = PACKAGED_PROFILES
+"""The folder a ``CelHost`` reads when it is built: ``PACKAGED_PROFILES``. No public argument selects another, so
+a caller can't hand the host a declaration of its own; only tests rebind this name, to a copy they alter. Like the
+``_MINT`` token, it is an in-process API guard, not a security boundary (spec 003, FR-063)."""
 
 SLOT_OUTPUT_TYPES: Mapping[ScopeSlot, str] = MappingProxyType(
     {
@@ -234,18 +238,17 @@ class CelHost:
     """The host's CEL adapter: ``load``, ``check``, ``program`` and ``eval``.
 
     ``scopes`` names the scope that types each slot ``check`` serves. ``eval`` validates each activation by the
-    scope's packaged ``Cel.Scope.ScopeDeclaration``, read beside its profile. ``profiles`` is the folder of the
-    packaged profiles and declarations, the installed distribution's unless a test passes another."""
+    scope's packaged ``Cel.Scope.ScopeDeclaration``, read beside its profile. The host reads both from the
+    installed distribution's ``benchhand_contracts/cel/``, and no argument selects another folder."""
 
     def __init__(
         self,
         scopes: Mapping[ScopeSlot, str],
         *,
-        profiles: Traversable = PACKAGED_PROFILES,
         max_artifact_bytes: int = MAX_ARTIFACT_BYTES,
     ) -> None:
         self._scopes = dict(scopes)
-        self._profiles = profiles
+        self._profiles = _profiles_root
         self._max_artifact_bytes = max_artifact_bytes
         self._loaded: dict[str, LoadedScope] = {}
         self._verified: dict[str, ScopeDeclaration] = {}

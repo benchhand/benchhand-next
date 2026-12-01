@@ -11,10 +11,12 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import inspect
 import json
+import shutil
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 import yaml
@@ -269,7 +271,7 @@ def _host_with(
 ) -> CelHost:
     """A host over ``profiles`` whose packaged declaration of ``declaration``'s scope is ``declaration``."""
     _write_declaration(profiles, declaration)
-    return CelHost(slots, profiles=profiles)
+    return CelHost(slots)
 
 
 def _gate_declaration(**variable: str) -> ScopeDeclaration:
@@ -500,7 +502,7 @@ def test_eval_refuses_a_scope_without_its_packaged_declaration(profiles: Path) -
     """The declaration is read from the package, as the profile is: a folder without it refuses the scope before
     the rule runs."""
     (profiles / f"{GATE}{DECLARATION_SUFFIX}").unlink()
-    bare = CelHost({ScopeSlot.gate_requirement: GATE}, profiles=profiles)
+    bare = CelHost({ScopeSlot.gate_requirement: GATE})
     program = _program(bare, ScopeSlot.gate_requirement, "true")
     spy = _Spy()
 
@@ -526,7 +528,7 @@ def test_eval_refuses_a_packaged_declaration_the_reader_refuses(
 ) -> None:
     path = profiles / f"{GATE}{DECLARATION_SUFFIX}"
     path.write_text(json.dumps(json.loads(path.read_text(encoding="utf-8")) | change), encoding="utf-8")
-    changed = CelHost(SLOTS, profiles=profiles)
+    changed = CelHost(SLOTS)
     program = _program(changed, ScopeSlot.gate_requirement, "true")
 
     with pytest.raises(ScopeRefused) as refused:
@@ -600,7 +602,7 @@ def _custom_host(
         name=scope, slot=ScopeSlot.gate_requirement, variables=[variable], omit=omissions
     )
     _write_declaration(profiles, declaration)
-    return CelHost({ScopeSlot.gate_requirement: scope}, profiles=profiles)
+    return CelHost({ScopeSlot.gate_requirement: scope})
 
 
 def _variable(name: str, schema: str, pointer: str) -> ScopeVariable:
@@ -776,26 +778,48 @@ def test_primitive_integer_refuses_a_fraction(level_host: CelHost) -> None:
 
 
 def test_primitive_variable_cant_be_swapped_for_another_node_of_its_type(
-    profiles: Path, level_host: CelHost
+    profiles: Path, level_host: CelHost, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The PR #86 review case: ``bom-row``'s ``qty`` (minimum 1) and ``level`` (minimum 0) are both integers, so
-    the profile's ``int`` alone can't tell a declaration of one from the other. The host takes no declaration
-    from its caller, so a ``qty`` declaration can't be handed in, and the activation is validated against the
-    packaged ``level`` node: 0 passes, which ``qty`` would refuse."""
+    the profile's ``int`` alone can't tell a declaration of one from the other. A copied profile folder whose
+    ``test.level`` declaration points at ``qty``, with the manifest and descriptor set unchanged, would refuse
+    ``level: 0``. No public route reaches it: the constructor takes only the slot mapping and the size bound, no
+    public method takes a folder or a declaration, and a host built after the copy exists still reads the
+    installed folder (here ``profiles``, through the private seam), where 0 passes."""
+    copy = profiles.parent / "copy"
+    shutil.copytree(profiles, copy)
     qty = ScopeDeclaration(
         name="test.level",
         slot=ScopeSlot.gate_requirement,
         variables=[_variable("level", "record/bom-row.schema.json", "/properties/qty")],
         omit=[],
     )
-    assert violations(f"{CONTRACTS_BASE}record/bom-row.schema.json#/properties/qty", 0) != []
-    handed_in: dict[str, Any] = {"declarations": [qty]}
-    with pytest.raises(TypeError):
-        CelHost({ScopeSlot.gate_requirement: "test.level"}, profiles=profiles, **handed_in)
-    program = _program(level_host, ScopeSlot.gate_requirement, "level == 0")
+    _write_declaration(copy, qty)
+    slots = {ScopeSlot.gate_requirement: "test.level"}
 
-    assert level_host.eval(program, {"level": 0}) == Evaluation(True, None)
-    [finding] = _refusal(level_host, program, {"level": -1}).findings
+    assert list(inspect.signature(CelHost).parameters) == ["scopes", "max_artifact_bytes"]
+    public = {name: member for name, member in vars(CelHost).items() if not name.startswith("_")}
+    assert {name: list(inspect.signature(member).parameters) for name, member in public.items()} == {
+        "load": ["self", "scope"],
+        "check": ["self", "scope", "expression"],
+        "program": ["self", "scope", "checked"],
+        "eval": ["self", "program", "activation"],
+    }
+    for handed_in in ({"profiles": copy}, {"declarations": [qty]}):
+        with pytest.raises(TypeError):
+            CelHost(slots, **cast(dict[str, Any], handed_in))
+
+    for checked in (level_host, CelHost(slots)):
+        program = _program(checked, ScopeSlot.gate_requirement, "level == 0")
+        assert checked.eval(program, {"level": 0}) == Evaluation(True, None)
+        [finding] = _refusal(checked, program, {"level": -1}).findings
+        assert finding.code == ACTIVATION_INVALID
+
+    # Only the private seam reaches the copy, and there the swap shows: 0 breaks the qty node.
+    monkeypatch.setattr(host_module, "_profiles_root", copy)
+    swapped = CelHost(slots)
+    program = _program(swapped, ScopeSlot.gate_requirement, "level == 0")
+    [finding] = _refusal(swapped, program, {"level": 0}).findings
     assert finding.code == ACTIVATION_INVALID
 
 

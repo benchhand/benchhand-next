@@ -24,9 +24,14 @@ the fully sound check would put the schema and pointer on ``Cel.Profile.Variable
 the generator's naming instead, and a drift test holds the two together over every scope of
 ``contracts/cel/scopes.yaml``.
 
-Stated limit, closed: the declaration is packaged data, generated beside the profile, so no caller can point a
-variable at another schema node. This check binds a message variable by its derived name and field set, and a
-primitive variable only by its JSON type; the packaging, not this check, binds a primitive to its exact node.
+Stated limit, closed: the declaration is packaged data, generated beside the profile, and ``CelHost`` reads it only
+from the installed distribution, so no caller can point a variable at another schema node. This check binds a
+message variable by its derived name and field set, and a primitive variable only by its JSON type; the packaging,
+not this check, binds a primitive to its exact node.
+
+Stated limit: declarations are trusted installed-wheel data. Generation and the drift check keep them consistent
+with ``contracts/cel/scopes.yaml``, but the profile digest doesn't cover them, so it neither authenticates their
+contents nor detects one replaced after install (spec 003, FR-063).
 """
 
 from __future__ import annotations

@@ -297,7 +297,7 @@ def test_program_refuses_a_program_checked_against_another_profile_digest(
     checked = host.check(ScopeSlot.gate_requirement, 'decision.id == "G1"').program
     assert checked is not None
     rewrite_manifest(profiles, "synthetic.gate", {"extensions": [{"name": "math", "version": 2}]})
-    changed = CelHost(SCOPES, profiles=profiles)
+    changed = CelHost(SCOPES)
     assert changed.load("synthetic.gate").profile_digest != checked.profile_digest
     with pytest.raises(ProgramRefused, match=PROGRAM_ELSEWHERE):
         changed.program("synthetic.gate", checked)
