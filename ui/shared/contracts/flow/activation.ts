@@ -181,6 +181,7 @@ export interface VersionFacts {
    */
   results: ResultFacts[];
   frozen?: Frozen;
+  findings?: VersionFindings;
 }
 /**
  * One fast check of a version
@@ -288,6 +289,58 @@ export interface Frozen {
    */
   decision: string;
   evidence_sha256?: string;
+}
+/**
+ * The findings the runs gave on this version, each with its effective disposition and the activity that owns it (FR-070, FR-071). A list wrapped in a message, so has(version.findings) tells findings not yet built from a version with none (ADR-0020: a repeated field has no presence). Findings are facts of the version and never a commitment's basis item (FR-068, FR-069)
+ */
+export interface VersionFindings {
+  items: FindingFacts[];
+}
+/**
+ * One producer finding on the version, as its result bundle holds it, with its effective disposition from the findings record (record/manufacturing-findings). The effective disposition is the latest disposition that names the same finding id and the same producer bundle and manifest sha256; a finding that no disposition names reads open. An accepted_not_verified disposition names a result row, never a finding, so it sets no finding's status and shows only as the row's accepted_not_verified (FR-071)
+ */
+export interface FindingFacts {
+  id: string;
+  /**
+   * A stable finding code, such as process.fdm.overhang
+   */
+  code: string;
+  /**
+   * family@anchor: anchor is product, a PN with optional @occurrence, .component, /operation and #feature (with an optional :region), an IF with optional #feature, a REQ, or op:<assembly operation>
+   */
+  obligation?: string;
+  severity: "critical" | "major" | "minor" | "info";
+  /**
+   * A check obligation's result; unknown is never a pass
+   */
+  outcome: "pass" | "fail" | "unknown" | "not_applicable" | "not_assessed";
+  producer: ProducerBundle;
+  /**
+   * The effective disposition's status. open when no disposition names the finding. An accepted_not_verified disposition names a result row, so it is never a finding's status. Derived
+   */
+  status: "open" | "resolved" | "accepted_waiver" | "declined";
+  /**
+   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   */
+  decision?: string;
+  /**
+   * The activity that owns the finding: that of the first route of the flow profile's route table whose prefix starts its code. Absent when no route matches or the flow has no route table, as under the legacy profile. Derived
+   */
+  activity?: string;
+  /**
+   * The count of attempts in a row on which the inputs the finding depends on changed: the geometry and parameters of its subject, and its run's own inputs. A rerun on unchanged inputs isn't an attempt. Absent until it is computed. Derived (FR-070)
+   */
+  attempts?: number;
+}
+/**
+ * The result bundle that holds the finding and its manifest sha256, the key a disposition names
+ */
+export interface ProducerBundle {
+  /**
+   * the producer bundle directory, project-relative: a sealed bundle under .benchhand/sealed/, or a legacy hw/ path
+   */
+  bundle: string;
+  manifest_sha256: string;
 }
 /**
  * The full-check packet on this version. Absent until it exists
@@ -675,6 +728,13 @@ export interface VersionFacts1 {
    */
   results: ResultFacts[];
   frozen?: Frozen;
+  findings?: VersionFindings;
+}
+/**
+ * The findings of one version: every finding of every result bundle on the version, a rerun's bundles included. The findings are append-only, so a rerun adds findings and never removes a fail (FR-070)
+ */
+export interface VersionFindings1 {
+  items: FindingFacts[];
 }
 /**
  * The concept handoff
@@ -843,6 +903,7 @@ export interface VersionFacts2 {
    */
   results: ResultFacts[];
   frozen?: Frozen;
+  findings?: VersionFindings;
 }
 /**
  * What the checks_by_iteration list sees

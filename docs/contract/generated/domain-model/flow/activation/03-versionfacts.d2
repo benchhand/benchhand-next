@@ -17,6 +17,7 @@ direction: right
     "expected_checks": "ExpectedCheckFacts[]" { constraint: "req" }
     "results": "ResultFacts[]" { constraint: "req" }
     "frozen": "frozen"
+    "findings": "VersionFindings"
   }
   "flow_activation__FastCheckFacts": {
     class: owned
@@ -65,6 +66,27 @@ direction: right
     "in_scope": "boolean" { constraint: "req" }
     "accepted_not_verified": "boolean" { constraint: "req" }
   }
+  "flow_activation__VersionFindings": {
+    class: owned
+    label: "VersionFindings  «type»"
+    shape: sql_table
+    "items": "FindingFacts[]" { constraint: "req" }
+  }
+  "flow_activation__FindingFacts": {
+    class: owned
+    label: "FindingFacts  «type»"
+    shape: sql_table
+    "id": "semantic_id" { constraint: "req" }
+    "code": "finding_code" { constraint: "req" }
+    "obligation": "obligation_id"
+    "severity": "severity = critical|major|minor|info" { constraint: "req" }
+    "outcome": "outcome = pass|fail|unknown|not_applicable|not_assessed" { constraint: "req" }
+    "producer": "producer_bundle" { constraint: "req" }
+    "status": "finding_status = open|resolved|accepted_waiver|declined" { constraint: "req" }
+    "decision": "decision"
+    "activity": "FlowActivity"
+    "attempts": "integer"
+  }
 }
 "flow_activation__StageCheckActivation": {
   class: owned
@@ -93,6 +115,11 @@ direction: right
   label: "GateStateFacts"
   link: "./02-gateactivation.svg"
 }
+"stub__record_manufacturing_findings__producer_bundle": {
+  class: stub
+  label: "producer_bundle\n(record/manufacturing-findings)"
+  link: "../../record/manufacturing-findings/01-manufacturing-findings.svg"
+}
 "stub__record_product__frozen": {
   class: stub
   label: "frozen\n(record/product)"
@@ -105,6 +132,9 @@ direction: right
 "aggregate__flow_activation__VersionFacts"."flow_activation__VersionFacts"."expected_checks" -> "aggregate__flow_activation__VersionFacts"."flow_activation__ExpectedCheckFacts": "expected_checks [0..*]" { class: composition }
 "aggregate__flow_activation__VersionFacts"."flow_activation__VersionFacts"."results" -> "aggregate__flow_activation__VersionFacts"."flow_activation__ResultFacts": "results [0..*]" { class: composition }
 "aggregate__flow_activation__VersionFacts"."flow_activation__VersionFacts"."frozen" -> "stub__record_product__frozen": "frozen [0..1]" { class: association }
+"aggregate__flow_activation__VersionFacts"."flow_activation__FindingFacts"."producer" -> "stub__record_manufacturing_findings__producer_bundle": "producer [1]" { class: association }
+"aggregate__flow_activation__VersionFacts"."flow_activation__VersionFindings"."items" -> "aggregate__flow_activation__VersionFacts"."flow_activation__FindingFacts": "items [0..*]" { class: composition }
+"aggregate__flow_activation__VersionFacts"."flow_activation__VersionFacts"."findings" -> "aggregate__flow_activation__VersionFacts"."flow_activation__VersionFindings": "findings [0..1]" { class: composition }
 "flow_activation__StageCheckActivation"."stage" -> "flow_activation__StagePosition": "stage [1]" { class: composition }
 "flow_activation__StageCheckActivation"."gates" -> "stub__flow_activation__GateStateFacts": "gates [0..*]" { class: composition }
 "flow_activation__StageCheckActivation"."version" -> "aggregate__flow_activation__VersionFacts"."flow_activation__VersionFacts": "version [0..1]" { class: composition }

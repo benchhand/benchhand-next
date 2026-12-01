@@ -6,7 +6,7 @@ Provisional: the activations of the flow's CEL expressions, what each standalone
 
 ## Diagrams
 
-54 types in 7 diagrams.
+56 types in 7 diagrams.
 
 ### 1. `RecordFacts`
 
@@ -69,6 +69,9 @@ Relationships in diagram 3:
 | VersionFacts | composition via `expected_checks` | ExpectedCheckFacts | 0..* |
 | VersionFacts | composition via `results` | ResultFacts | 0..* |
 | VersionFacts | association via `frozen` | frozen (record/product) | 0..1 |
+| FindingFacts | association via `producer` | producer_bundle (record/manufacturing-findings) | 1 |
+| VersionFindings | composition via `items` | FindingFacts | 0..* |
+| VersionFacts | composition via `findings` | VersionFindings | 0..1 |
 | StageCheckActivation | composition via `stage` | StagePosition | 1 |
 | StageCheckActivation | composition via `gates` | GateStateFacts | 0..* |
 | StageCheckActivation | composition via `version` | VersionFacts | 0..1 |
@@ -134,7 +137,7 @@ Relationships in diagram 7:
 | RigorActivation | composition via `policy` | RigorPolicy | 1 |
 | RigorActivation | composition via `record` | RecordFacts | 1 |
 
-Types of other contracts, drawn as stubs: [`record/common`](../record/common.md), [`record/product`](../record/product.md).
+Types of other contracts, drawn as stubs: [`record/common`](../record/common.md), [`record/manufacturing-findings`](../record/manufacturing-findings.md), [`record/product`](../record/product.md).
 
 ## Types
 
@@ -428,6 +431,7 @@ The facts of one built version, all of that exact version. The facts of its seal
 | `expected_checks` | `ExpectedCheckFacts[]` | yes | The checks the pinned checks_by_iteration list selects for this version's facts, at the full, design_freeze and release iterations. The release iteration's set holds the design_freeze iteration's |
 | `results` | `ResultFacts[]` | yes | The results of the expected checks, one per check, bundle and obligation |
 | `frozen` | `frozen` | no | The version's frozen marker, as the record holds it. Present once the version is frozen (FR-065) |
+| `findings` | `VersionFindings` | no | The findings the runs gave on this version, each with its effective disposition and the activity that owns it (FR-070, FR-071). A list wrapped in a message, so has(version.findings) tells findings not yet built from a version with none (ADR-0020: a repeated field has no presence). Findings are facts of the version and never a commitment's basis item (FR-068, FR-069) |
 
 ### `FastCheckFacts`
 
@@ -495,6 +499,35 @@ One result of an expected check. A result is applicable only when both due and i
 | `due` | `boolean` | yes | The obligation is due at or before the version's stage |
 | `in_scope` | `boolean` | yes | The obligation is in scope for the version's service class, by spec 007's scope.in_scope() |
 | `accepted_not_verified` | `boolean` | yes | An accepted_not_verified disposition names this row, its decision counts (FR-071), and outcome is unknown. Never true on any other row |
+
+### `VersionFindings`
+
+In diagram 3.
+
+The findings of one version: every finding of every result bundle on the version, a rerun's bundles included. The findings are append-only, so a rerun adds findings and never removes a fail (FR-070)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `items` | `FindingFacts[]` | yes |  |
+
+### `FindingFacts`
+
+In diagram 3.
+
+One producer finding on the version, as its result bundle holds it, with its effective disposition from the findings record (record/manufacturing-findings). The effective disposition is the latest disposition that names the same finding id and the same producer bundle and manifest sha256; a finding that no disposition names reads open. An accepted_not_verified disposition names a result row, never a finding, so it sets no finding's status and shows only as the row's accepted_not_verified (FR-071)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `id` | `semantic_id` | yes |  |
+| `code` | `finding_code` | yes |  |
+| `obligation` | `obligation_id` | no |  |
+| `severity` | `severity = critical\|major\|minor\|info` | yes |  |
+| `outcome` | `outcome = pass\|fail\|unknown\|not_applicable\|not_assessed` | yes |  |
+| `producer` | `producer_bundle` | yes | The result bundle that holds the finding and its manifest sha256, the key a disposition names |
+| `status` | `finding_status = open\|resolved\|accepted_waiver\|declined` | yes | The effective disposition's status. open when no disposition names the finding. An accepted_not_verified disposition names a result row, so it is never a finding's status. Derived |
+| `decision` | `decision` | no | The effective disposition's decision. Absent when it has none or no disposition names the finding |
+| `activity` | `FlowActivity` | no | The activity that owns the finding: that of the first route of the flow profile's route table whose prefix starts its code. Absent when no route matches or the flow has no route table, as under the legacy profile. Derived |
+| `attempts` | `integer` | no | The count of attempts in a row on which the inputs the finding depends on changed: the geometry and parameters of its subject, and its run's own inputs. A rerun on unchanged inputs isn't an attempt. Absent until it is computed. Derived (FR-070) |
 
 ### `StageCheckActivation`
 

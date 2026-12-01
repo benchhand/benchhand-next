@@ -8,7 +8,13 @@ from pydantic import ConfigDict, Field, RootModel, StringConstraints
 from enum import Enum
 from benchhand_contracts.base import ContractModel
 from typing_extensions import TypeAliasType
-from ..record import common_schema, decision_schema, policy_schema, product_schema
+from ..record import (
+    common_schema,
+    decision_schema,
+    manufacturing_findings_schema,
+    policy_schema,
+    product_schema,
+)
 
 
 class BenchhandFlowActivationsTheVariablesEachFlowSlotAndRuleListKindSeesProvisional(RootModel[Any]):
@@ -512,6 +518,53 @@ class LightReviewFindings(ContractModel):
     items: list[LightReviewFinding]
 
 
+class FindingFacts(ContractModel):
+    """
+    One producer finding on the version, as its result bundle holds it, with its effective disposition from the findings record (record/manufacturing-findings). The effective disposition is the latest disposition that names the same finding id and the same producer bundle and manifest sha256; a finding that no disposition names reads open. An accepted_not_verified disposition names a result row, never a finding, so it sets no finding's status and shows only as the row's accepted_not_verified (FR-071)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    id: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*$")]
+    code: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*(\\.[a-z0-9][a-z0-9_]*)+$")]
+    """
+    A stable finding code, such as process.fdm.overhang
+    """
+    obligation: Annotated[
+        str | None,
+        Field(
+            pattern="^[a-z][a-z0-9_]*(\\.[a-z0-9][a-z0-9_]*)*@(product|[A-Z]{2,5}-[0-9]{4}(@[a-z][a-z0-9_-]*)?(\\.[a-z][a-z0-9_]*)?(/[a-z][a-z0-9_]*)?(#[a-z][a-z0-9_]*(:[a-z][a-z0-9_]*)?)?|IF-[0-9]{3}(#[a-z][a-z0-9_]*)?|REQ-[0-9]{3}|op:[a-z][a-z0-9_-]*)$"
+        ),
+    ] = None
+    """
+    family@anchor: anchor is product, a PN with optional @occurrence, .component, /operation and #feature (with an optional :region), an IF with optional #feature, a REQ, or op:<assembly operation>
+    """
+    severity: common_schema.Severity
+    outcome: common_schema.Outcome
+    producer: manufacturing_findings_schema.ProducerBundle
+    """
+    The result bundle that holds the finding and its manifest sha256, the key a disposition names
+    """
+    status: manufacturing_findings_schema.FindingStatus
+    """
+    The effective disposition's status. open when no disposition names the finding. An accepted_not_verified disposition names a result row, so it is never a finding's status. Derived
+    """
+    decision: Annotated[str | None, Field(pattern="^DR-[0-9]{3}$")] = None
+    """
+    The effective disposition's decision. Absent when it has none or no disposition names the finding
+    """
+    activity: Annotated[str | None, Field(pattern="^[a-z][a-z_]*/[a-z][a-z0-9-]*$")] = None
+    """
+    The activity that owns the finding: that of the first route of the flow profile's route table whose prefix starts its code. Absent when no route matches or the flow has no route table, as under the legacy profile. Derived
+    """
+    attempts: Annotated[int | None, Field(ge=0)] = None
+    """
+    The count of attempts in a row on which the inputs the finding depends on changed: the geometry and parameters of its subject, and its run's own inputs. A rerun on unchanged inputs isn't an attempt. Absent until it is computed. Derived (FR-070)
+    """
+
+
 class FastCheckFacts(ContractModel):
     """
     One fast check of a version
@@ -855,51 +908,16 @@ class LightReviewFacts(ContractModel):
     """
 
 
-class VersionFacts(ContractModel):
+class VersionFindings(ContractModel):
     """
-    The facts of one built version, all of that exact version. The facts of its sealed identity, its outputs, its expected checks and its results are what the engine checks the invariant of freeze and issue over (FR-072)
+    The findings of one version: every finding of every result bundle on the version, a rerun's bundles included. The findings are append-only, so a rerun adds findings and never removes a fail (FR-070)
     """
 
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
     )
-    label: Annotated[str, Field(pattern="^v[1-9][0-9]*$")]
-    """
-    A built version label
-    """
-    manifest_sha256: Annotated[str | None, Field(pattern="^[0-9a-f]{64}$")] = None
-    """
-    The version digest: the sha256 of the sealed version's manifest.json, the identity every other fact is bound to. Absent until the version is sealed
-    """
-    fast_checks: list[FastCheckFacts]
-    """
-    The version's fast checks. current is derived from the fingerprints
-    """
-    drawings: list[DrawingFacts]
-    """
-    The version's drawings
-    """
-    failed: list[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$")]]
-    """
-    The ids of the expected checks, by the pinned checks_by_iteration list, with a failed applicable result on this version. A rerun never removes one, so a version with any stays ineligible for freeze and issue for good. A failed diagnostic that no check expects isn't listed and blocks nothing (FR-017, FR-072)
-    """
-    outputs: list[OutputFacts]
-    """
-    One entry per applicable output: each made part's manufacturing files and each drawing's sheets
-    """
-    expected_checks: list[ExpectedCheckFacts]
-    """
-    The checks the pinned checks_by_iteration list selects for this version's facts, at the full, design_freeze and release iterations. The release iteration's set holds the design_freeze iteration's
-    """
-    results: list[ResultFacts]
-    """
-    The results of the expected checks, one per check, bundle and obligation
-    """
-    frozen: product_schema.Frozen | None = None
-    """
-    The version's frozen marker, as the record holds it. Present once the version is frozen (FR-065)
-    """
+    items: list[FindingFacts]
 
 
 class ProfileFacts(ContractModel):
@@ -947,34 +965,6 @@ class VoidScopeActivation(ContractModel):
     voided: VoidedFacts
 
 
-class StageCheckActivation(ContractModel):
-    """
-    What a stage-check condition sees (FR-045). The shipped release condition reads the release gate's approval from gates (FR-057)
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    stage: StagePosition
-    gates: list[GateStateFacts]
-    """
-    The state of every gate of the flow
-    """
-    version: VersionFacts | None = None
-    """
-    The version the seal, freeze or release is asked for: for a release, the frozen version. Absent when the ask names none
-    """
-    unconfirmed_decisions: list[Annotated[str, StringConstraints(pattern=r"^DR-[0-9]{3}$")]]
-    """
-    The migrated decisions the owner hasn't confirmed, unscoped acceptances included (FR-069, FR-071). Each blocks freeze and issue
-    """
-    commitments: list[CommitmentFacts]
-    """
-    The state on this version of every commitment the record holds, as on GateActivation
-    """
-
-
 class DispatchActivation(ContractModel):
     """
     What the dispatch list sees: one obligation the process-check producer owns
@@ -988,6 +978,57 @@ class DispatchActivation(ContractModel):
     operation: DispatchOperation
     """
     The route operation that obligation.subject.operation names, which the dispatcher supplies. The dispatcher always binds operation, as {} when the subject names no operation, so a list guards it with has(operation.kind)
+    """
+
+
+class VersionFacts(ContractModel):
+    """
+    The facts of one built version, all of that exact version. The facts of its sealed identity, its outputs, its expected checks and its results are what the engine checks the invariant of freeze and issue over (FR-072)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    label: Annotated[str, Field(pattern="^v[1-9][0-9]*$")]
+    """
+    A built version label
+    """
+    manifest_sha256: Annotated[str | None, Field(pattern="^[0-9a-f]{64}$")] = None
+    """
+    The version digest: the sha256 of the sealed version's manifest.json, the identity every other fact is bound to. Absent until the version is sealed
+    """
+    fast_checks: list[FastCheckFacts]
+    """
+    The version's fast checks. current is derived from the fingerprints
+    """
+    drawings: list[DrawingFacts]
+    """
+    The version's drawings
+    """
+    failed: list[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$")]]
+    """
+    The ids of the expected checks, by the pinned checks_by_iteration list, with a failed applicable result on this version. A rerun never removes one, so a version with any stays ineligible for freeze and issue for good. A failed diagnostic that no check expects isn't listed and blocks nothing (FR-017, FR-072)
+    """
+    outputs: list[OutputFacts]
+    """
+    One entry per applicable output: each made part's manufacturing files and each drawing's sheets
+    """
+    expected_checks: list[ExpectedCheckFacts]
+    """
+    The checks the pinned checks_by_iteration list selects for this version's facts, at the full, design_freeze and release iterations. The release iteration's set holds the design_freeze iteration's
+    """
+    results: list[ResultFacts]
+    """
+    The results of the expected checks, one per check, bundle and obligation
+    """
+    frozen: product_schema.Frozen | None = None
+    """
+    The version's frozen marker, as the record holds it. Present once the version is frozen (FR-065)
+    """
+    findings: VersionFindings | None = None
+    """
+    The findings the runs gave on this version, each with its effective disposition and the activity that owns it (FR-070, FR-071). A list wrapped in a message, so has(version.findings) tells findings not yet built from a version with none (ADR-0020: a repeated field has no presence). Findings are facts of the version and never a commitment's basis item (FR-068, FR-069)
     """
 
 
@@ -1034,6 +1075,34 @@ class EdgeActivation(ContractModel):
     critique: CritiqueFacts
     """
     A late fact (FR-060): the critique verdicts, read through FactReader.critique(). The engine always binds critique, as {} until their producer lands (Phase 4), so a guard checks each field with has(critique.mechanical)
+    """
+
+
+class StageCheckActivation(ContractModel):
+    """
+    What a stage-check condition sees (FR-045). The shipped release condition reads the release gate's approval from gates (FR-057)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    stage: StagePosition
+    gates: list[GateStateFacts]
+    """
+    The state of every gate of the flow
+    """
+    version: VersionFacts | None = None
+    """
+    The version the seal, freeze or release is asked for: for a release, the frozen version. Absent when the ask names none
+    """
+    unconfirmed_decisions: list[Annotated[str, StringConstraints(pattern=r"^DR-[0-9]{3}$")]]
+    """
+    The migrated decisions the owner hasn't confirmed, unscoped acceptances included (FR-069, FR-071). Each blocks freeze and issue
+    """
+    commitments: list[CommitmentFacts]
+    """
+    The state on this version of every commitment the record holds, as on GateActivation
     """
 
 

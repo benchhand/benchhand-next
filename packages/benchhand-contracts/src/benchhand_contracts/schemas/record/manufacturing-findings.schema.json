@@ -3,7 +3,7 @@
   "$id": "https://benchhand.github.io/benchhand/contracts/record/manufacturing-findings.schema.json",
   "title": "benchhand finding dispositions (hw/manufacturing/findings.yaml)",
   "description": "The lead's dispositions of immutable producer findings. Each names the exact producer bundle manifest it lives in and, apart from accepted_not_verified, the finding id; producer rows are never copied or edited here. The file is append-only: a later disposition of the same finding in the same bundle manifest supersedes an earlier one, and a rerun publishes a new bundle beside the old one, so it adds findings and never removes a fail. The activity that owns a finding is derived from its code by the flow profile's route table, and is not stored. Declining or waiving a finding never turns a mandatory fail or unknown into a pass: the original outcome is evaluated together with the permitted, scoped disposition",
-  "x-version": "1.1.0",
+  "x-version": "1.2.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -81,28 +81,7 @@
           "$ref": "common.schema.json#/$defs/finding_code"
         },
         "producer": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "bundle",
-            "manifest_sha256"
-          ],
-          "properties": {
-            "bundle": {
-              "description": "the producer bundle directory, project-relative: a sealed bundle under .benchhand/sealed/, or a legacy hw/ path",
-              "anyOf": [
-                {
-                  "$ref": "bundle-manifest.schema.json#/$defs/sealed_bundle_path"
-                },
-                {
-                  "$ref": "common.schema.json#/$defs/project_path"
-                }
-              ]
-            },
-            "manifest_sha256": {
-              "$ref": "common.schema.json#/$defs/sha256"
-            }
-          }
+          "$ref": "#/$defs/producer_bundle"
         },
         "status": {
           "enum": [
@@ -225,6 +204,40 @@
             ]
           }
         }
+      ]
+    },
+    "producer_bundle": {
+      "description": "The producer bundle a disposition names: its directory and the sha256 of its manifest",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "bundle",
+        "manifest_sha256"
+      ],
+      "properties": {
+        "bundle": {
+          "description": "the producer bundle directory, project-relative: a sealed bundle under .benchhand/sealed/, or a legacy hw/ path",
+          "anyOf": [
+            {
+              "$ref": "bundle-manifest.schema.json#/$defs/sealed_bundle_path"
+            },
+            {
+              "$ref": "common.schema.json#/$defs/project_path"
+            }
+          ]
+        },
+        "manifest_sha256": {
+          "$ref": "common.schema.json#/$defs/sha256"
+        }
+      }
+    },
+    "finding_status": {
+      "description": "The dispositions of a producer finding: each status of disposition.status but accepted_not_verified, which names a result row and never a finding",
+      "enum": [
+        "open",
+        "resolved",
+        "accepted_waiver",
+        "declined"
       ]
     }
   }

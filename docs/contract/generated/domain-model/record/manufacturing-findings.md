@@ -16,13 +16,22 @@ Relationships in diagram 1:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
-| disposition | composition via `producer` | disposition.producer | 1 |
+| disposition | composition via `producer` | producer_bundle | 1 |
 | disposition | association via `waiver` | waiver (record/common) | 0..1 |
 | manufacturing-findings | composition via `dispositions` | disposition | 0..* |
 
 Types of other contracts, drawn as stubs: [`record/common`](common.md).
 
 ## Types
+
+### `producer_bundle`
+
+The producer bundle a disposition names: its directory and the sha256 of its manifest
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `bundle` | `sealed_bundle_path or project_path` | yes | the producer bundle directory, project-relative: a sealed bundle under .benchhand/sealed/, or a legacy hw/ path |
+| `manifest_sha256` | `sha256` | yes |  |
 
 ### `manufacturing-findings`
 
@@ -38,7 +47,7 @@ One disposition of one producer finding, or of one result row. An accepted_not_v
 |---|---|---|---|
 | `finding` | `semantic_id` | no | the producer finding id; required for every status but accepted_not_verified, whose scope names its row |
 | `code` | `finding_code` | no |  |
-| `producer` | `object` | yes |  |
+| `producer` | `producer_bundle` | yes |  |
 | `status` | `enum open\|resolved\|accepted_waiver\|declined\|accepted_not_verified` | yes |  |
 | `reason` | `text` | yes |  |
 | `decision` | `decision` | no |  |
@@ -48,9 +57,10 @@ One disposition of one producer finding, or of one result row. An accepted_not_v
 | `replacement_evidence` | `evidence_id[1..*]` | no |  |
 | `waiver` | `waiver` | no |  |
 
-### `disposition.producer`
+## Enums
 
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `bundle` | `sealed_bundle_path or project_path` | yes | the producer bundle directory, project-relative: a sealed bundle under .benchhand/sealed/, or a legacy hw/ path |
-| `manifest_sha256` | `sha256` | yes |  |
+Named enum definitions, and the enums of fields that have more than 6 values, which the field's type does not spell out. Enums have no colour in the diagrams.
+
+| Enum | Values | Description |
+|---|---|---|
+| `finding_status` | `open`, `resolved`, `accepted_waiver`, `declined` | The dispositions of a producer finding: each status of disposition.status but accepted_not_verified, which names a result row and never a finding |
