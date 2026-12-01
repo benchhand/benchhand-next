@@ -44,6 +44,7 @@ import "./common/finding.tsp";
 import "./common/quantity.tsp";
 import "./config/benchhand.tsp";
 import "./envelope/envelope.tsp";
+import "./flow/activation.tsp";
 import "./flow/flow.tsp";
 import "./flow/rules.tsp";
 import "./jobs/job.tsp";

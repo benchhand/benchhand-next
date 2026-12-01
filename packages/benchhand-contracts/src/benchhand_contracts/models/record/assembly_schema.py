@@ -163,7 +163,7 @@ class View(ContractModel):
     direction: Direction
 
 
-class Kind1(Enum):
+class Kind3(Enum):
     press_fit = "press_fit"
     heat_set = "heat_set"
     retaining_ring = "retaining_ring"
@@ -179,7 +179,7 @@ class Kind1(Enum):
     hold = "hold"
 
 
-class Kind2(Enum):
+class Kind4(Enum):
     seated = "seated"
     standoff = "standoff"
     flush = "flush"
@@ -194,7 +194,7 @@ class Acceptance(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    kind: Kind2
+    kind: Kind4
     features: Annotated[
         list[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]*$")]],
         Field(max_length=2, min_length=1),
@@ -560,7 +560,7 @@ class AssemblyOperation(ContractModel):
     """
     an assembly.yaml operations id
     """
-    kind: Kind1
+    kind: Kind3
     part: (
         Annotated[str, StringConstraints(pattern=r"^[A-Z]{2,5}-[0-9]{4}$")]
         | Annotated[str, StringConstraints(pattern=r"^@[a-z][a-z0-9_-]*$")]

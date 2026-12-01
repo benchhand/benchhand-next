@@ -1,0 +1,107 @@
+...@../../classes
+direction: right
+
+"aggregate__flow_activation__VersionFacts": {
+  class: aggregate
+  label: "VersionFacts"
+  "flow_activation__VersionFacts": {
+    class: owned
+    label: "VersionFacts  «type»"
+    shape: sql_table
+    "label": "version" { constraint: "req" }
+    "manifest_sha256": "sha256"
+    "fast_checks": "FastCheckFacts[]" { constraint: "req" }
+    "drawings": "DrawingFacts[]" { constraint: "req" }
+    "failed": "CheckId[]" { constraint: "req" }
+    "outputs": "OutputFacts[]" { constraint: "req" }
+    "expected_checks": "ExpectedCheckFacts[]" { constraint: "req" }
+    "results": "ResultFacts[]" { constraint: "req" }
+    "frozen": "frozen"
+  }
+  "flow_activation__FastCheckFacts": {
+    class: owned
+    label: "FastCheckFacts  «type»"
+    shape: sql_table
+    "id": "CheckId" { constraint: "req" }
+    "status": "outcome = pass|fail|unknown|not_applicable|not_assessed" { constraint: "req" }
+    "current": "boolean" { constraint: "req" }
+  }
+  "flow_activation__DrawingFacts": {
+    class: owned
+    label: "DrawingFacts  «type»"
+    shape: sql_table
+    "id": "string" { constraint: "req" }
+    "published": "boolean" { constraint: "req" }
+  }
+  "flow_activation__OutputFacts": {
+    class: owned
+    label: "OutputFacts  «type»"
+    shape: sql_table
+    "part": "pn" { constraint: "req" }
+    "path": "string" { constraint: "req" }
+    "sha256": "sha256" { constraint: "req" }
+    "sealed": "boolean" { constraint: "req" }
+  }
+  "flow_activation__ExpectedCheckFacts": {
+    class: owned
+    label: "ExpectedCheckFacts  «type»"
+    shape: sql_table
+    "check": "CheckId" { constraint: "req" }
+    "iteration": "Iteration = inner|commit|provisional|full|design_freeze|rel…" { constraint: "req" }
+    "present": "boolean" { constraint: "req" }
+    "bound": "boolean" { constraint: "req" }
+    "sealed": "boolean" { constraint: "req" }
+    "complete": "boolean" { constraint: "req" }
+  }
+  "flow_activation__ResultFacts": {
+    class: owned
+    label: "ResultFacts  «type»"
+    shape: sql_table
+    "check": "CheckId" { constraint: "req" }
+    "bundle": "sealed_bundle_path" { constraint: "req" }
+    "obligation": "obligation_id" { constraint: "req" }
+    "outcome": "ResultOutcome = pass|fail|unknown|missing" { constraint: "req" }
+    "due": "boolean" { constraint: "req" }
+    "in_scope": "boolean" { constraint: "req" }
+    "accepted_not_verified": "boolean" { constraint: "req" }
+  }
+}
+"flow_activation__StageCheckActivation": {
+  class: owned
+  label: "StageCheckActivation  «type»"
+  shape: sql_table
+  "stage": "StagePosition" { constraint: "req" }
+  "gates": "GateStateFacts[]" { constraint: "req" }
+  "version": "VersionFacts"
+  "unconfirmed_decisions": "decision[]" { constraint: "req" }
+}
+"flow_activation__GateStateFacts": {
+  class: owned
+  label: "GateStateFacts  «type»"
+  shape: sql_table
+  "id": "gate_id" { constraint: "req" }
+  "kind": "enum single-human|provisional+full+human" { constraint: "req" }
+  "approved": "boolean" { constraint: "req" }
+}
+"flow_activation__StagePosition": {
+  class: owned
+  label: "StagePosition  «type»"
+  shape: sql_table
+  "id": "stage" { constraint: "req" }
+  "index": "integer" { constraint: "req" }
+}
+"stub__record_product__frozen": {
+  class: stub
+  label: "frozen\n(record/product)"
+  link: "../../record/product/03-product-flow.svg"
+}
+
+"aggregate__flow_activation__VersionFacts"."flow_activation__VersionFacts"."fast_checks" -> "aggregate__flow_activation__VersionFacts"."flow_activation__FastCheckFacts": "fast_checks [0..*]" { class: composition }
+"aggregate__flow_activation__VersionFacts"."flow_activation__VersionFacts"."drawings" -> "aggregate__flow_activation__VersionFacts"."flow_activation__DrawingFacts": "drawings [0..*]" { class: composition }
+"aggregate__flow_activation__VersionFacts"."flow_activation__VersionFacts"."outputs" -> "aggregate__flow_activation__VersionFacts"."flow_activation__OutputFacts": "outputs [0..*]" { class: composition }
+"aggregate__flow_activation__VersionFacts"."flow_activation__VersionFacts"."expected_checks" -> "aggregate__flow_activation__VersionFacts"."flow_activation__ExpectedCheckFacts": "expected_checks [0..*]" { class: composition }
+"aggregate__flow_activation__VersionFacts"."flow_activation__VersionFacts"."results" -> "aggregate__flow_activation__VersionFacts"."flow_activation__ResultFacts": "results [0..*]" { class: composition }
+"aggregate__flow_activation__VersionFacts"."flow_activation__VersionFacts"."frozen" -> "stub__record_product__frozen": "frozen [0..1]" { class: association }
+"flow_activation__StageCheckActivation"."stage" -> "flow_activation__StagePosition": "stage [1]" { class: composition }
+"flow_activation__StageCheckActivation"."gates" -> "flow_activation__GateStateFacts": "gates [0..*]" { class: composition }
+"flow_activation__StageCheckActivation"."version" -> "aggregate__flow_activation__VersionFacts"."flow_activation__VersionFacts": "version [0..1]" { class: composition }

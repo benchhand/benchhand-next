@@ -90,14 +90,6 @@ direction: right
     "earliest_stage": "stage" { constraint: "req" }
   }
 }
-"record_common__fact_unknown": {
-  class: owned
-  label: "fact_unknown  «type»"
-  shape: sql_table
-  "status": "const unknown" { constraint: "req" }
-  "reason": "text" { constraint: "req" }
-  "question": "question_id"
-}
 "record_common__subject": {
   class: owned
   label: "subject  «type»"
@@ -112,6 +104,14 @@ direction: right
   "interface": "interface_id"
   "assembly_operation": "assembly_operation_id"
   "requirements": "requirement_ids"
+}
+"record_common__fact_unknown": {
+  class: owned
+  label: "fact_unknown  «type»"
+  shape: sql_table
+  "status": "const unknown" { constraint: "req" }
+  "reason": "text" { constraint: "req" }
+  "question": "question_id"
 }
 "record_common__source": {
   class: owned
@@ -160,7 +160,7 @@ direction: right
 "stub__record_common__money_fact": {
   class: stub
   label: "money_fact"
-  link: "./02-fact.svg"
+  link: "./03-money-fact.svg"
 }
 "stub__record_common__quantity_fact": {
   class: stub

@@ -50,6 +50,7 @@ Relationships in diagram 2:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
+| obligation | composition via `subject` | subject | 1 |
 | fact_known | composition via `sources` | source | 1..* |
 | fact_known | composition via `uncertainty` | uncertainty | 0..1 |
 | fact_known | inheritance (the source is the parent) | quantity_fact.known | — |
@@ -76,8 +77,6 @@ Relationships in diagram 2:
 | fact_known | inheritance (the source is the parent) | money_fact.known | — |
 | money_fact.known | composition via `value` | money | 1 |
 | money_fact | inheritance (the source is the parent) | money_fact.known | — |
-| money_fact | inheritance (the source is the parent) | fact_unknown | — |
-| money_fact | inheritance (the source is the parent) | fact_not_applicable | — |
 | load | composition via `magnitude` | quantity_fact | 1 |
 | load | composition via `application` | subject | 0..1 |
 | load | composition via `duration` | quantity_fact | 0..1 |
@@ -89,9 +88,9 @@ Relationships in diagram 2:
 | fact_known | inheritance (the source is the parent) | use_case.service_class.known (record/product) | — |
 | fact_known | inheritance (the source is the parent) | use_case.consequences.severity.known (record/product) | — |
 
-### 3. `function_entry`
+### 3. `money_fact`
 
-![Diagram 3 of record/common, function_entry: the table below lists its relationships](common/03-function-entry.svg)
+![Diagram 3 of record/common, money_fact: the table below lists its relationships](common/03-money-fact.svg)
 
 Relationships in diagram 3:
 
@@ -112,8 +111,9 @@ Relationships in diagram 3:
 | fact_known | inheritance (the source is the parent) | boolean_fact.known | — |
 | boolean_fact | inheritance (the source is the parent) | boolean_fact.known | — |
 | boolean_fact | inheritance (the source is the parent) | fact_not_applicable | — |
+| money_fact | inheritance (the source is the parent) | money_fact.known | — |
+| money_fact | inheritance (the source is the parent) | fact_unknown | — |
 | money_fact | inheritance (the source is the parent) | fact_not_applicable | — |
-| obligation | composition via `subject` | subject | 1 |
 | obligation_outcome | composition via `source` | source | 0..1 |
 | waiver | composition via `subject` | subject | 1 |
 
@@ -226,16 +226,6 @@ In diagram 1.
 | `inputs` | `texts` | no |  |
 | `earliest_stage` | `stage` | yes |  |
 
-### `fact_unknown`
-
-In diagram 1.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `status` | `const unknown` | yes |  |
-| `reason` | `text` | yes |  |
-| `question` | `question_id` | no | the open question whose answer would make it known |
-
 ### `subject`
 
 In diagram 1.
@@ -254,6 +244,16 @@ What a statement, finding or evidence is about: the product, a part (with an opt
 | `interface` | `interface_id` | no |  |
 | `assembly_operation` | `assembly_operation_id` | no |  |
 | `requirements` | `requirement_ids` | no |  |
+
+### `fact_unknown`
+
+In diagram 1.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `status` | `const unknown` | yes |  |
+| `reason` | `text` | yes |  |
+| `question` | `question_id` | no | the open question whose answer would make it known |
 
 ### `source`
 
@@ -356,6 +356,23 @@ In diagram 2.
 |---|---|---|---|
 | `value` | `money` | yes |  |
 
+### `obligation`
+
+In diagram 2.
+
+One expected check, enumerated by manufacturing_intent.required_checks before any producer runs
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `id` | `obligation_id` | yes |  |
+| `family` | `check_family` | yes |  |
+| `subject` | `subject` | yes |  |
+| `level` | `evidence_level = cad_valid\|geometrically_manufacturable\|process_planned\|simulation_supported\|physically_validated` | yes |  |
+| `stage` | `stage` | yes | the earliest workflow stage at which the obligation is due |
+| `basis` | `text` | yes | why it is required: the route kind, function, interface, requirement or service input it derives from |
+| `requirement` | `requirement_id` | no |  |
+| `criterion` | `semantic_id` | no |  |
+
 ### `text_fact` «abstract»
 
 In diagram 2.
@@ -390,7 +407,7 @@ In diagram 2.
 
 ### `money_fact` «abstract»
 
-In diagram 2.
+In diagram 3.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -417,23 +434,6 @@ A feature of a part, by its semantic drawing-feature id, and optionally a region
 | `feature` | `semantic_id` | yes |  |
 | `region` | `semantic_id` | no |  |
 | `component` | `semantic_id` | no |  |
-
-### `obligation`
-
-In diagram 3.
-
-One expected check, enumerated by manufacturing_intent.required_checks before any producer runs
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `id` | `obligation_id` | yes |  |
-| `family` | `check_family` | yes |  |
-| `subject` | `subject` | yes |  |
-| `level` | `evidence_level = cad_valid\|geometrically_manufacturable\|process_planned\|simulation_supported\|physically_validated` | yes |  |
-| `stage` | `stage` | yes | the earliest workflow stage at which the obligation is due |
-| `basis` | `text` | yes | why it is required: the route kind, function, interface, requirement or service input it derives from |
-| `requirement` | `requirement_id` | no |  |
-| `criterion` | `semantic_id` | no |  |
 
 ### `obligation_outcome`
 
