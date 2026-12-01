@@ -247,7 +247,7 @@ def test_a_flag_off_tool_is_an_unknown_name(registry: ToolRegistry) -> None:
 def test_the_chain_the_mcp_server_builds_refuses_admin_and_flag_off_tools(registry: ToolRegistry) -> None:
     # The server builds its chain over the whole registry and lists tools from view(mcp): the chain's own
     # surface check, not a filtered set of tools, refuses an admin tool.
-    server = Chain(registry.tools(), ChainSlots())
+    server = registry.chain(ChainSlots())
 
     assert ADMIN not in registry.view(Surface.mcp)
     assert codes_of(server.call(ADMIN, encoded({}), context(Surface.mcp))) == [
@@ -319,7 +319,7 @@ def test_an_unknown_name_reaches_the_steps_only_as_its_digest(registry: ToolRegi
     # steps land; their beads rerun this check through the real audit entry and stamp.
     name = f"secret.{SEED.replace('-', '_')}"
     seen: list[str] = []
-    real = _steps_for(ChainSlots())
+    real = _steps_for(ChainSlots(), {})
     spied = ChainSteps(
         **{field_name: Spy(getattr(real, field_name), seen) for field_name in ChainSteps._fields[:-1]},
         telemetry=Spy(real.telemetry, seen, fails_on_commit=True),

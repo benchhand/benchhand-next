@@ -39,7 +39,7 @@ from benchhand_core.middleware import (
 )
 from benchhand_core.middleware.step import NO_PROVIDER_RAN
 
-from .conftest import assert_findings_match_contract, encoded
+from .conftest import assert_findings_match_contract, encoded, no_argument_schemas
 
 STAGES = list(Stage)
 CHECKED = [StageGateClass.seal, StageGateClass.freeze, StageGateClass.release]
@@ -137,8 +137,11 @@ class Tool:
         return ok()
 
     def call(self, slots: ChainSlots, calling: CallContext | None = None) -> Envelope:
-        chain = Chain({self.descriptor.name: BoundTool(self.descriptor, self.body)}, slots)
-        return chain.call(self.descriptor.name, encoded({"value": 1}), calling or context())
+        name = self.descriptor.name
+        chain = Chain(
+            {name: BoundTool(self.descriptor, self.body)}, slots, schemas={name: no_argument_schemas(name)}
+        )
+        return chain.call(name, encoded({}), calling or context())
 
 
 @pytest.mark.parametrize("stage", STAGES)
@@ -149,7 +152,7 @@ def test_a_class_none_tool_runs_at_every_stage_and_the_stage_check_is_never_aske
     result = tool.call(ChainSlots(stage_check=stand_in))
 
     assert result.status is EnvelopeStatus.ok
-    assert tool.runs == [{"value": 1}]
+    assert tool.runs == [{}]
     assert stand_in.asks == []
 
 
@@ -159,7 +162,7 @@ def test_a_class_none_tool_runs_with_the_default_stage_check() -> None:
     result = tool.call(ChainSlots())
 
     assert result.status is EnvelopeStatus.ok
-    assert tool.runs == [{"value": 1}]
+    assert tool.runs == [{}]
 
 
 @pytest.mark.parametrize("stage", STAGES)

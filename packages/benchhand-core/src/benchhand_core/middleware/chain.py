@@ -21,14 +21,16 @@ from __future__ import annotations
 import copy
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
+
+from pydantic import BaseModel
 
 from benchhand_core.middleware import bounding, failures
 from benchhand_core.middleware.descriptors import ToolDescriptor
 from benchhand_core.middleware.digest import text_sha256
 from benchhand_core.middleware.dispatch import DispatchRefused, dispatch
 from benchhand_core.middleware.failures import ChainPass, StepFailure
-from benchhand_core.middleware.findings import Placement, place_findings
+from benchhand_core.middleware.findings import Placement, place_owned
 from benchhand_core.middleware.policy import PolicyStep, StageCheck, StageCheckUnavailable
 from benchhand_core.middleware.step import (
     CallContext,
@@ -40,7 +42,11 @@ from benchhand_core.middleware.step import (
     ToolReport,
     ValidationStep,
 )
+from benchhand_core.middleware.validation import ContractValidation
 from benchhand_core.record.finding import Finding
+
+if TYPE_CHECKING:
+    from benchhand_core.middleware.registry import ToolSchemas
 
 ToolBody = Callable[[CallState], Envelope]
 """A tool's body: it reads the validated ``call.arguments``, never the raw value, and returns its envelope."""
@@ -91,18 +97,10 @@ class PassThroughStep:
         return None
 
 
-class PassThroughValidation(PassThroughStep):
-    """A validation step that accepts the arguments as given."""
-
-    def check(self, raw: JsonObject, call: CallState) -> Envelope | None:
-        call.arguments = raw
-        return None
-
-
-def _steps_for(slots: ChainSlots) -> ChainSteps:
+def _steps_for(slots: ChainSlots, schemas: Mapping[str, ToolSchemas]) -> ChainSteps:
     # The cache and telemetry slots are empty until bhn-w1l5 gives them types, so those positions pass through.
     return ChainSteps(
-        validation=PassThroughValidation(),
+        validation=ContractValidation(schemas),
         policy=PolicyStep(slots.stage_check),
         audit=PassThroughStep(),
         provenance=PassThroughStep(),
@@ -114,8 +112,17 @@ def _steps_for(slots: ChainSlots) -> ChainSteps:
 class Chain:
     """The one path by which a tool runs (FR-022)."""
 
-    def __init__(self, tools: Mapping[str, BoundTool], slots: ChainSlots | None = None) -> None:
-        self._bind(tools, _steps_for(slots or ChainSlots()))
+    def __init__(
+        self,
+        tools: Mapping[str, BoundTool],
+        slots: ChainSlots | None = None,
+        *,
+        schemas: Mapping[str, ToolSchemas] | None = None,
+    ) -> None:
+        """A chain over ``tools``, whose validation step checks each tool against its ``schemas`` by name. A tool
+        with no schemas is refused with ``chain.validation.failed`` (FR-032); ``ToolRegistry.chain`` passes them.
+        Raises ``InputModelMissing`` when no generated model answers a tool's input contract."""
+        self._bind(tools, _steps_for(slots or ChainSlots(), schemas or {}))
 
     @classmethod
     def _with_steps(cls, tools: Mapping[str, BoundTool], steps: ChainSteps) -> Chain:
@@ -154,6 +161,7 @@ class Chain:
             call.envelope = (
                 _run_body(dispatched.tool, run) if answer is None else answer.model_copy(deep=True)
             )
+        call.finding_owners = call.owners_of_findings()
         self._outbound(run)
         self._commit(run)
         return _envelope(call).model_copy(deep=True)
@@ -202,30 +210,52 @@ class _Snapshot:
     even one it made in place."""
 
     arguments: JsonObject | None
+    input: BaseModel | None
     refusal: tuple[RefusedArgument, ...] | None
     descriptor: ToolDescriptor | None
     unknown_tool_digest: str | None
     envelope: Envelope | None
     report: ToolReport
     added: list[Finding]
+    added_owners: list[str | None]
+    finding_owners: list[str | None]
 
     @classmethod
     def of(cls, call: CallState) -> _Snapshot:
         arguments = copy.deepcopy(call.arguments)
+        model = None if call.input is None else call.input.model_copy(deep=True)
         descriptor = None if call.descriptor is None else call.descriptor.model_copy(deep=True)
         envelope = None if call.envelope is None else call.envelope.model_copy(deep=True)
         report = copy.deepcopy(call.report)
         added = [finding.model_copy(deep=True) for finding in call.added]
-        return cls(arguments, call.refusal, descriptor, call.unknown_tool_digest, envelope, report, added)
+        return cls(
+            arguments,
+            model,
+            call.refusal,
+            descriptor,
+            call.unknown_tool_digest,
+            envelope,
+            report,
+            added,
+            list(call.added_owners),
+            list(call.finding_owners),
+        )
 
     def restore(self, call: CallState) -> None:
-        call.arguments, call.refusal, call.envelope = self.arguments, self.refusal, self.envelope
+        call.arguments, call.input, call.refusal, call.envelope = (
+            self.arguments,
+            self.input,
+            self.refusal,
+            self.envelope,
+        )
         call.descriptor, call.unknown_tool_digest, call.report = (
             self.descriptor,
             self.unknown_tool_digest,
             self.report,
         )
         call.added[:] = self.added
+        call.added_owners[:] = self.added_owners
+        call.finding_owners[:] = self.finding_owners
 
 
 StepAct = Callable[[CallState], Envelope | None]
@@ -258,7 +288,17 @@ def _attempt(run: _Run, name: str, chain_pass: ChainPass, act: StepAct) -> Envel
         before.restore(run.call)
         run.failed.add(name)
         return failures.step_failed(run.call, StepFailure(name, chain_pass, error), body_ran=run.body_ran)
+    finally:
+        _attribute_added(run.call, name)
     return answer
+
+
+def _attribute_added(call: CallState, owner: str | None) -> None:
+    """Give ``owner`` each finding in ``call.added`` that has none yet: the step whose call just ended added it,
+    in its pass or in the outcome of its failure (FR-037)."""
+    owners = call.added_owners
+    del owners[len(call.added) :]
+    owners.extend([owner] * (len(call.added) - len(owners)))
 
 
 def _run_body(tool: BoundTool, run: _Run) -> Envelope:
@@ -272,16 +312,24 @@ def _run_body(tool: BoundTool, run: _Run) -> Envelope:
     except Exception as error:
         before.restore(run.call)
         return failures.tool_failed(run.call, error)
+    finally:
+        _attribute_added(run.call, None)
     return envelope.model_copy(deep=True)
 
 
 def _place_added(call: CallState, placement: Placement) -> None:
-    """Move the findings steps added into the envelope by ``placement``, dropping none (FR-028, FR-029)."""
+    """Move the findings steps added into the envelope by ``placement``, dropping none (FR-028, FR-029), and keep
+    the owner of each finding beside it. An envelope whose ``findings`` is no list keeps them waiting, so outbound
+    validation still sees the malformed result, and rebuilds it with them."""
     envelope = _envelope(call)
-    if call.added:
-        findings = place_findings(envelope.findings, call.added, placement)
+    if call.added and isinstance(envelope.findings, list):
+        findings, owners = place_owned(
+            envelope.findings, call.owners_of_findings(), call.added, call.added_owners, placement
+        )
         call.envelope = envelope.model_copy(update={"findings": findings})
+        call.finding_owners = owners
         call.added.clear()
+        call.added_owners.clear()
 
 
 def _envelope(call: CallState) -> Envelope:

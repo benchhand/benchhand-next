@@ -26,7 +26,7 @@ from benchhand_contracts.models.tool.registry_schema import (
     ToolRegistryEntry,
 )
 
-from benchhand_core.middleware.chain import BoundTool, ToolBody
+from benchhand_core.middleware.chain import BoundTool, Chain, ChainSlots, ToolBody
 from benchhand_core.middleware.descriptors import DeclaredTool, check_descriptors
 from benchhand_core.middleware.dispatch import surface_admits
 from benchhand_core.middleware.step import JsonObject, Surface
@@ -117,6 +117,11 @@ class ToolRegistry:
     def schemas(self, tool_name: str) -> ToolSchemas:
         """A copy of the contracts and bundled schemas of the tool ``tool_name``."""
         return copy.deepcopy(self._schemas[tool_name])
+
+    def chain(self, slots: ChainSlots | None = None) -> Chain:
+        """The chain over ``tools()``, whose validation step checks each tool against its schemas here. Raises
+        ``InputModelMissing`` when no generated model answers a tool's input contract."""
+        return Chain(self.tools(), slots, schemas=self._schemas)
 
 
 def _copied(tool: BoundTool) -> BoundTool:

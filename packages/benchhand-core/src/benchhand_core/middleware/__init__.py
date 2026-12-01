@@ -28,6 +28,7 @@ from benchhand_core.middleware.step import (
     ToolReport,
     ValidationStep,
 )
+from benchhand_core.middleware.validation import ContractValidation, InputModelMissing, ToolContractsMissing
 
 __all__ = [
     "ArgumentsRefused",
@@ -36,7 +37,9 @@ __all__ = [
     "CallState",
     "Chain",
     "ChainSlots",
+    "ContractValidation",
     "Envelope",
+    "InputModelMissing",
     "InputOutsideRoots",
     "JsonObject",
     "NamedRoot",
@@ -52,6 +55,7 @@ __all__ = [
     "Step",
     "Surface",
     "ToolBody",
+    "ToolContractsMissing",
     "ToolRegistry",
     "ToolReport",
     "ToolSchemas",

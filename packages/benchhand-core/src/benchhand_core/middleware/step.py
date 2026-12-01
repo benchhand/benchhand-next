@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from benchhand_contracts import Envelope
+from pydantic import BaseModel
 
 from benchhand_core.middleware.containment import InputOutsideRoots, NamedRoot, open_contained
 from benchhand_core.middleware.descriptors import ToolDescriptor
@@ -121,17 +122,41 @@ class CallState:
     """What the body reports, over the call's context."""
     arguments: JsonObject | None = None
     """The validated arguments, set by the validation step only when validation passed, never changed after."""
+    input: BaseModel | None = None
+    """The validated arguments as the tool's generated input model, built in strict JSON mode from the RFC 8785
+    bytes of ``arguments``; set with ``arguments`` (FR-067, research R4)."""
     refusal: tuple[RefusedArgument, ...] | None = None
     """A refused validation's codes and pointers, with no values."""
     envelope: Envelope | None = None
     """The result: a refusal, a cache answer or the body's envelope, once there is one."""
     added: list[Finding] = field(default_factory=list)
     """The findings steps added that the chain hasn't yet placed in the envelope."""
+    added_owners: list[str | None] = field(default_factory=list)
+    """The step that added each of ``added``, by index, which the chain fills in after each step; None for one the
+    body added."""
+    finding_owners: list[str | None] = field(default_factory=list)
+    """The step that added each finding of ``envelope``, by index, which the chain carries through placement by
+    the finding object, never by its value; None for the tool's own findings and those of an envelope that ended
+    the inbound pass (FR-037).
+
+    The limit: ``owners_of_findings`` notices a change outside the chain's placement only when the number of
+    findings changed. A step that reorders the findings and keeps their count goes unnoticed, and its findings
+    keep the owners of the places they moved to. Steps are the chain's own code, and the constitution's
+    single-user threat model (spec 003, FR-063) doesn't count a step as an adversary, so this isn't guarded."""
 
     def add_finding(self, finding: Finding) -> None:
         """Add a copy of a finding to the envelope through the chain, which places it (FR-027, FR-028). The
         copy keeps a later edit in the chain off an object the step keeps."""
         self.added.append(finding.model_copy(deep=True))
+
+    def owners_of_findings(self) -> list[str | None]:
+        """``finding_owners``, or None for every finding when a change outside the chain's placement left the two
+        out of step, so that no finding of the tool's is then taken for a step's. An envelope whose ``findings``
+        is no list, which only a malformed body result has, has no owners."""
+        findings = None if self.envelope is None else self.envelope.findings
+        count = len(findings) if isinstance(findings, list) else 0
+        owners = self.finding_owners
+        return list(owners) if len(owners) == count else [None] * count
 
     def __post_init__(self) -> None:
         self.report = ToolReport(self.context)
@@ -162,6 +187,6 @@ class ValidationStep(Step, Protocol):
     """The validation step, the only step that receives the raw arguments (FR-024)."""
 
     def check(self, raw: JsonObject, call: CallState) -> Envelope | None:
-        """Called in place of ``inbound``: set ``call.arguments`` and return None, or set ``call.refusal`` and
-        return the refusal."""
+        """Called in place of ``inbound``: set ``call.arguments`` and ``call.input`` and return None, or set
+        ``call.refusal`` and return the refusal."""
         ...
