@@ -3,7 +3,7 @@
   "$id": "https://benchhand.github.io/benchhand/contracts/record/assembly.schema.json",
   "title": "benchhand assembly record (hw/assembly.yaml)",
   "description": "The assembly record, hw/assembly.yaml: subassemblies and the joints between their parts, with occurrences, operations, coupling profiles and shared mechanisms, and the assembly drawing.",
-  "x-version": "1.0.0",
+  "x-version": "1.1.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -45,6 +45,14 @@
           },
           "placement": {
             "$ref": "#/$defs/placement"
+          },
+          "role": {
+            "description": "The occurrence's role; absent, it takes the nearest stated role of its subassembly and that subassembly's parents, then its part's default (context for an existing part, product otherwise)",
+            "$ref": "#/$defs/role"
+          },
+          "context_group": {
+            "description": "The context group of a context occurrence; absent, it resolves like role, then existing for an existing part and reference for any other context part",
+            "$ref": "#/$defs/context_group"
           }
         }
       }
@@ -92,8 +100,7 @@
         ],
         "properties": {
           "id": {
-            "type": "string",
-            "pattern": "^[a-z][a-z0-9_-]*$"
+            "$ref": "#/$defs/subassembly_id"
           },
           "title": {
             "type": "string",
@@ -113,6 +120,26 @@
             "items": {
               "$ref": "common.schema.json#/$defs/occurrence_ref"
             }
+          },
+          "role": {
+            "description": "The role its members take when they state none, and its child subassemblies' when they state none",
+            "$ref": "#/$defs/role"
+          },
+          "context_group": {
+            "description": "The context group its context members take when they state none, and its child subassemblies' when they state none",
+            "$ref": "#/$defs/context_group"
+          },
+          "parent": {
+            "description": "The id of the subassembly this one nests in; its own members never include its children's",
+            "$ref": "#/$defs/subassembly_id"
+          },
+          "placement": {
+            "description": "Applied to every member before the member's own placement; with nesting, the parents' placements compose from the outermost one in",
+            "$ref": "#/$defs/placement"
+          },
+          "final_assembly": {
+            "description": "Marks the one subassembly whose occurrences form [Final assembly], the parts that join subassemblies; it keeps its place in the nesting",
+            "const": true
           }
         }
       }
@@ -946,9 +973,142 @@
           "verify_joint": "J-003"
         }
       ]
+    },
+    {
+      "occurrences": [
+        {
+          "id": "ring-base",
+          "PN": "LMP-0011",
+          "placement": {
+            "translation_mm": [
+              0,
+              0,
+              21.495
+            ],
+            "rotation": {
+              "axis": [
+                1,
+                0,
+                0
+              ],
+              "angle_deg": 180
+            }
+          }
+        },
+        {
+          "id": "ring-spare",
+          "PN": "LMP-0011",
+          "role": "kit"
+        },
+        {
+          "id": "desk",
+          "PN": "LMP-0012",
+          "role": "context",
+          "context_group": "existing"
+        }
+      ],
+      "subassemblies": [
+        {
+          "id": "base_sub",
+          "title": "Base subassembly (base plate and pivot boss, its bushing)",
+          "parts": [
+            "LMP-0001",
+            "LMP-0008"
+          ],
+          "occurrences": [
+            "@ring-spare"
+          ]
+        },
+        {
+          "id": "arm_sub",
+          "title": "Arm subassembly (lower link and its pin)",
+          "role": "product",
+          "parent": "base_sub",
+          "placement": {
+            "translation_mm": [
+              0,
+              0,
+              40
+            ]
+          },
+          "parts": [
+            "LMP-0002",
+            "LMP-0005"
+          ]
+        },
+        {
+          "id": "final",
+          "title": "Final assembly (the ring that joins the arm to the base)",
+          "final_assembly": true,
+          "occurrences": [
+            "@ring-base"
+          ]
+        },
+        {
+          "id": "press_jig",
+          "title": "Press jig for the pivot pin",
+          "role": "tooling",
+          "parts": [
+            "LMP-0013"
+          ]
+        },
+        {
+          "id": "surroundings",
+          "title": "The desk the base clamps onto",
+          "role": "context",
+          "context_group": "existing",
+          "occurrences": [
+            "@desk"
+          ]
+        }
+      ],
+      "joints": [
+        {
+          "id": "J-001",
+          "type": "revolute",
+          "parent": "LMP-0001",
+          "child": "LMP-0002",
+          "axis": [
+            0,
+            0,
+            1
+          ],
+          "origin": [
+            0,
+            0,
+            40
+          ],
+          "min": -10,
+          "max": 80,
+          "nominal": 0,
+          "torque": "none"
+        }
+      ]
     }
   ],
   "$defs": {
+    "subassembly_id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]*$"
+    },
+    "role": {
+      "description": "What an occurrence is to the product: product is built and ships, context is equipment or surroundings it is shown and checked against and never ships, tooling is used to build it and never ships, kit ships with it as a kit item, mounted or stowed",
+      "enum": [
+        "product",
+        "context",
+        "tooling",
+        "kit"
+      ]
+    },
+    "context_group": {
+      "description": "The scene-tree group of a context occurrence: mounting, existing, neighbours or reference",
+      "enum": [
+        "mounting",
+        "existing",
+        "neighbours",
+        "reference"
+      ]
+    },
     "joint_id": {
       "type": "string",
       "pattern": "^J-[0-9]{3}$"

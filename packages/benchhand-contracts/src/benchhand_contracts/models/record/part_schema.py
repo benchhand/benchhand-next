@@ -4,15 +4,21 @@
 from __future__ import annotations
 
 from enum import Enum, StrEnum
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from pydantic import ConfigDict, Field, RootModel, StringConstraints
 from benchhand_contracts.base import ContractModel
 from . import common_schema, drawing_schema
+from .common_schema import FactKnown, FactNotApplicable, FactUnknown
 
 
 class MakeBuy(StrEnum):
+    """
+    Sourcing authority. existing marks equipment the product mounts onto or interfaces with that is not part of the device: it needs no SKU, no purchase and no manufacture, and is not built
+    """
+
     make = "make"
     buy = "buy"
+    existing = "existing"
 
 
 class ModelFrame(StrEnum):
@@ -115,6 +121,46 @@ class Manufacture(ContractModel):
     """
     FDM part.stl tessellation, overriding the layout default (0.05 mm, 0.1 rad)
     """
+
+
+class Dimensions(FactUnknown):
+    """
+    A known fact whose value is a range with lower and upper, and whose basis is measured, standard, user_declared or assumed
+    """
+
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    status: Literal["known"]
+    value: Any | None = None
+    basis: Any | None = None
+
+
+class Dimensions1(FactNotApplicable):
+    """
+    A known fact whose value is a range with lower and upper, and whose basis is measured, standard, user_declared or assumed
+    """
+
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    status: Literal["known"]
+    value: Any | None = None
+    basis: Any | None = None
+
+
+class PurchasedClass(Enum):
+    """
+    A bought part's product-tree subgroup under [Purchased] (make_buy buy only); an absent class reads as other
+    """
+
+    fasteners = "fasteners"
+    inserts = "inserts"
+    bearings_and_shafts = "bearings_and_shafts"
+    retaining = "retaining"
+    springs = "springs"
+    electrical = "electrical"
+    other = "other"
 
 
 class Functions(RootModel[list[common_schema.FunctionEntry]]):
@@ -321,6 +367,34 @@ class Purpose(Enum):
     support_removal = "support_removal"
     shrinkage = "shrinkage"
     other = "other"
+
+
+class Dimensions2(FactKnown):
+    """
+    A known fact whose value is a range with lower and upper, and whose basis is measured, standard, user_declared or assumed
+    """
+
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    value: common_schema.Quantity
+    status: Literal["known"]
+    basis: common_schema.Basis
+
+
+class Existing(ContractModel):
+    """
+    Pre-existing equipment (make_buy existing): where its interface dimensions come from. dimensions is a known range (lower and upper, never a single value) that is measured, from a standard, declared by the user, or assumed under a named assumption
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    dimensions: Dimensions2 | Dimensions | Dimensions1
+    """
+    A known fact whose value is a range with lower and upper, and whose basis is measured, standard, user_declared or assumed
+    """
 
 
 class Service(ContractModel):
@@ -770,6 +844,9 @@ class BenchhandPartRecordHwPartsPnPartYaml(ContractModel):
     grams
     """
     make_buy: MakeBuy
+    """
+    Sourcing authority. existing marks equipment the product mounts onto or interfaces with that is not part of the device: it needs no SKU, no purchase and no manufacture, and is not built
+    """
     supplier: Annotated[str | None, Field(min_length=1)] = None
     decisions: list[Annotated[str, StringConstraints(pattern=r"^DR-[0-9]{3}$")]] | None = None
     model_frame: ModelFrame | None = None
@@ -795,3 +872,8 @@ class BenchhandPartRecordHwPartsPnPartYaml(ContractModel):
     How a custom-made part is manufactured relative to its installed definition. Absent: relationship same, compared to 1e-9 relative volume, default mesh.
     """
     intent: Intent | None = None
+    existing: Existing | None = None
+    """
+    Pre-existing equipment (make_buy existing only): where its interface dimensions come from
+    """
+    purchased_class: PurchasedClass | None = None

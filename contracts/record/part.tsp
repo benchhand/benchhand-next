@@ -13,7 +13,34 @@ namespace Records.Part;
 /** One part's record, hw/parts/<PN>/part.yaml: identity and revision, material, process and finish, whether it is made or bought, its drawing, how it is manufactured, and its design intent. */
 @summary("benchhand part record (hw/parts/<PN>/part.yaml)")
 @id("https://benchhand.github.io/benchhand/contracts/record/part.schema.json")
-@extension("x-version", "1.2.0")
+@extension("x-version", "1.3.0")
+@extension(
+  "allOf",
+  #[
+    #{
+      `if`: #{
+        properties: #{ make_buy: #{ `const`: "existing" } },
+        required: #["make_buy"],
+      },
+      then: #{
+        required: #["existing"],
+        not: #{
+          anyOf: #[
+            #{ required: #["supplier"] },
+            #{ required: #["procurement"] },
+            #{ required: #["manufacture"] },
+            #{ required: #["intent"] }
+          ],
+        },
+      },
+      `else`: #{ not: #{ required: #["existing"] } },
+    },
+    #{
+      `if`: #{ required: #["purchased_class"] },
+      then: #{ properties: #{ make_buy: #{ `const`: "buy" } } },
+    }
+  ]
+)
 model Part {
   PN: Common.pn;
   rev: Common.revision;
@@ -37,6 +64,7 @@ model Part {
   @extension("x-plausible", #{ max: 50000 })
   mass_target: float64 | null;
 
+  /** Sourcing authority. existing marks equipment the product mounts onto or interfaces with that is not part of the device: it needs no SKU, no purchase and no manufacture, and is not built */
   make_buy: PartMakeBuy;
 
   @minLength(1)
@@ -134,12 +162,47 @@ model Part {
   };
 
   intent?: intent;
+
+  /** Pre-existing equipment (make_buy existing only): where its interface dimensions come from */
+  existing?: existing;
+
+  purchased_class?: purchased_class;
 }
 
 @extension("x-inline", true)
 enum PartMakeBuy {
   make,
   buy,
+  existing,
+}
+
+/** Pre-existing equipment (make_buy existing): where its interface dimensions come from. dimensions is a known range (lower and upper, never a single value) that is measured, from a standard, declared by the user, or assumed under a named assumption */
+model existing {
+  /** A known fact whose value is a range with lower and upper, and whose basis is measured, standard, user_declared or assumed */
+  @extension(
+    "properties",
+    #{
+      status: #{ `const`: "known" },
+      value: #{ required: #["lower", "upper"] },
+      basis: #{
+        not: #{
+          `enum`: #["supplier_typical", "allowable", "estimate", "calculated"],
+        },
+      },
+    }
+  )
+  dimensions: Common.quantity_fact;
+}
+
+/** A bought part's product-tree subgroup under [Purchased] (make_buy buy only); an absent class reads as other */
+union purchased_class {
+  "fasteners",
+  "inserts",
+  "bearings_and_shafts",
+  "retaining",
+  "springs",
+  "electrical",
+  "other",
 }
 
 @extension("x-inline", true)
@@ -620,6 +683,7 @@ model inspection {
     finish: "Phosphated and oiled",
     mass_target: 0.081,
     make_buy: PartMakeBuy.buy,
+    purchased_class: "retaining",
     supplier: null,
     decisions: #["DR-004"],
     model_frame: PartModelFrame.part_local,
@@ -903,6 +967,34 @@ model inspection {
           setup: #{ datums: #["bed_face"] },
         }
       ],
+    },
+  }
+);
+@@example(
+  Part,
+  #{
+    PN: "LMP-0012",
+    rev: "X1",
+    title: "Desk edge the base clamps onto",
+    material: "Wood, as found",
+    process: "other",
+    finish: "As found",
+    mass_target: null,
+    make_buy: PartMakeBuy.existing,
+    existing: #{
+      dimensions: #{
+        status: "known",
+        value: #{ lower: 18, upper: 40, units: "mm" },
+        basis: "user_declared",
+        sources: #[
+          #{
+            kind: "user",
+            reference: "Desk thickness range the lamp must clamp onto",
+            origin: "product owner",
+            date: "2026-11-28",
+          }
+        ],
+      },
     },
   }
 );

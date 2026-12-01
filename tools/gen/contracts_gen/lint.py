@@ -6,8 +6,8 @@
 
 ``required_properties_in_properties`` reads one schema object: a ``required`` there must name a property of
 the same object's ``properties``. A contract also requires a property in a condition about properties the
-enclosing object declares (``then``, ``else``, ``not``, an ``allOf`` branch), or beside an ``allOf`` of
-``$ref``s that declare it. Those findings are listed here by location and by the property name the
+enclosing object declares (``then``, ``else``, ``not``, an ``allOf`` branch), beside an ``allOf`` of
+``$ref``s that declare it, or on a fact's value that the fact's ``$ref`` declares. Those findings are listed here by location and by the property name the
 ``required`` entry there holds. Any other finding fails, and so does a listed location whose name changed,
 so a misspelt name can't reuse an exemption, and an entry the lint no longer reports, so the list can't go
 stale.
@@ -21,6 +21,7 @@ from typing import Any
 
 CONDITION = "a condition on a property the enclosing object declares"
 BESIDE_REF = "beside an allOf of $refs that declare the property"
+BESIDE_FACT_REF = "on the value of a fact whose $ref, beside it, declares the value a quantity"
 
 ALLOWED: dict[str, dict[str, tuple[str, str]]] = {
     "record/common.schema.json": {
@@ -47,6 +48,10 @@ ALLOWED: dict[str, dict[str, tuple[str, str]]] = {
         "/$defs/relative/properties/floor/required/0": ("value", BESIDE_REF),
         "/$defs/scope/properties/nozzle_diameter/required/0": ("lower", BESIDE_REF),
         "/$defs/scope/properties/nozzle_diameter/required/1": ("upper", BESIDE_REF),
+    },
+    "record/part.schema.json": {
+        "/$defs/existing/properties/dimensions/properties/value/required/0": ("lower", BESIDE_FACT_REF),
+        "/$defs/existing/properties/dimensions/properties/value/required/1": ("upper", BESIDE_FACT_REF),
     },
     "record/manufacturing-materials.schema.json": {
         "/$defs/property/allOf/5/then/properties/conditions/not/required/0": ("gauge", CONDITION),

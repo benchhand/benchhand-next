@@ -26,6 +26,28 @@ class Torque(StrEnum):
     none = "none"
 
 
+class Role(Enum):
+    """
+    What an occurrence is to the product: product is built and ships, context is equipment or surroundings it is shown and checked against and never ships, tooling is used to build it and never ships, kit ships with it as a kit item, mounted or stowed
+    """
+
+    product = "product"
+    context = "context"
+    tooling = "tooling"
+    kit = "kit"
+
+
+class ContextGroup(Enum):
+    """
+    The scene-tree group of a context occurrence: mounting, existing, neighbours or reference
+    """
+
+    mounting = "mounting"
+    existing = "existing"
+    neighbours = "neighbours"
+    reference = "reference"
+
+
 class Type2(StrEnum):
     key = "key"
     set_screw = "set_screw"
@@ -195,36 +217,6 @@ class Units(Enum):
     m = "m"
 
 
-class Subassemblies(ContractModel):
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    id: Annotated[str, Field(pattern="^[a-z][a-z0-9_-]*$")]
-    title: Annotated[str, Field(min_length=1)]
-    parts: Annotated[
-        list[Annotated[str, StringConstraints(pattern=r"^[A-Z]{2,5}-[0-9]{4}$")]], Field(min_length=1)
-    ]
-    occurrences: Annotated[
-        list[Annotated[str, StringConstraints(pattern=r"^@[a-z][a-z0-9_-]*$")]] | None, Field(min_length=1)
-    ] = None
-
-
-class Subassemblies1(ContractModel):
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    id: Annotated[str, Field(pattern="^[a-z][a-z0-9_-]*$")]
-    title: Annotated[str, Field(min_length=1)]
-    parts: Annotated[
-        list[Annotated[str, StringConstraints(pattern=r"^[A-Z]{2,5}-[0-9]{4}$")]] | None, Field(min_length=1)
-    ] = None
-    occurrences: Annotated[
-        list[Annotated[str, StringConstraints(pattern=r"^@[a-z][a-z0-9_-]*$")]], Field(min_length=1)
-    ]
-
-
 class Mechanism(ContractModel):
     """
     A centred slider-crank: the driver turns the crank about crank_axis through origin_mm; the piston slides along bank_axis
@@ -351,6 +343,84 @@ class Occurrence(ContractModel):
     A part number
     """
     placement: Placement | None = None
+    role: Role | None = None
+    """
+    The occurrence's role; absent, it takes the nearest stated role of its subassembly and that subassembly's parents, then its part's default (context for an existing part, product otherwise)
+    """
+    context_group: ContextGroup | None = None
+    """
+    The context group of a context occurrence; absent, it resolves like role, then existing for an existing part and reference for any other context part
+    """
+
+
+class Subassemblies(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    id: Annotated[str, Field(pattern="^[a-z][a-z0-9_-]*$")]
+    title: Annotated[str, Field(min_length=1)]
+    parts: Annotated[
+        list[Annotated[str, StringConstraints(pattern=r"^[A-Z]{2,5}-[0-9]{4}$")]], Field(min_length=1)
+    ]
+    occurrences: Annotated[
+        list[Annotated[str, StringConstraints(pattern=r"^@[a-z][a-z0-9_-]*$")]] | None, Field(min_length=1)
+    ] = None
+    role: Role | None = None
+    """
+    The role its members take when they state none, and its child subassemblies' when they state none
+    """
+    context_group: ContextGroup | None = None
+    """
+    The context group its context members take when they state none, and its child subassemblies' when they state none
+    """
+    parent: Annotated[str | None, Field(pattern="^[a-z][a-z0-9_-]*$")] = None
+    """
+    The id of the subassembly this one nests in; its own members never include its children's
+    """
+    placement: Placement | None = None
+    """
+    Applied to every member before the member's own placement; with nesting, the parents' placements compose from the outermost one in
+    """
+    final_assembly: Literal[True] | None = None
+    """
+    Marks the one subassembly whose occurrences form [Final assembly], the parts that join subassemblies; it keeps its place in the nesting
+    """
+
+
+class Subassemblies1(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    id: Annotated[str, Field(pattern="^[a-z][a-z0-9_-]*$")]
+    title: Annotated[str, Field(min_length=1)]
+    parts: Annotated[
+        list[Annotated[str, StringConstraints(pattern=r"^[A-Z]{2,5}-[0-9]{4}$")]] | None, Field(min_length=1)
+    ] = None
+    occurrences: Annotated[
+        list[Annotated[str, StringConstraints(pattern=r"^@[a-z][a-z0-9_-]*$")]], Field(min_length=1)
+    ]
+    role: Role | None = None
+    """
+    The role its members take when they state none, and its child subassemblies' when they state none
+    """
+    context_group: ContextGroup | None = None
+    """
+    The context group its context members take when they state none, and its child subassemblies' when they state none
+    """
+    parent: Annotated[str | None, Field(pattern="^[a-z][a-z0-9_-]*$")] = None
+    """
+    The id of the subassembly this one nests in; its own members never include its children's
+    """
+    placement: Placement | None = None
+    """
+    Applied to every member before the member's own placement; with nesting, the parents' placements compose from the outermost one in
+    """
+    final_assembly: Literal[True] | None = None
+    """
+    Marks the one subassembly whose occurrences form [Final assembly], the parts that join subassemblies; it keeps its place in the nesting
+    """
 
 
 class TorquePath(ContractModel):

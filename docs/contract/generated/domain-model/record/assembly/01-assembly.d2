@@ -23,6 +23,8 @@ direction: right
     "id": "occurrence_id" { constraint: "req" }
     "PN": "pn" { constraint: "req" }
     "placement": "placement"
+    "role": "role = product|context|tooling|kit"
+    "context_group": "context_group = mounting|existing|neighbours|reference"
   }
   "record_assembly__placement": {
     class: owned
@@ -66,10 +68,15 @@ direction: right
     class: owned
     label: "assembly.subassemblies  «type»"
     shape: sql_table
-    "id": "string" { constraint: "req" }
+    "id": "subassembly_id" { constraint: "req" }
     "title": "string" { constraint: "req" }
     "parts": "pn[1..*]"
     "occurrences": "occurrence_ref[1..*]"
+    "role": "role = product|context|tooling|kit"
+    "context_group": "context_group = mounting|existing|neighbours|reference"
+    "parent": "subassembly_id"
+    "placement": "placement"
+    "final_assembly": "const true"
   }
   "record_assembly__assembly_drawing": {
     class: owned
@@ -132,6 +139,7 @@ direction: right
 "aggregate__record_assembly"."record_assembly"."occurrences" -> "aggregate__record_assembly"."record_assembly__occurrences": "occurrences [0..*]" { class: composition }
 "aggregate__record_assembly"."record_assembly"."profiles" -> "aggregate__record_assembly"."record_assembly__profile": "profiles [0..*]" { class: composition }
 "aggregate__record_assembly"."record_assembly"."mechanisms" -> "aggregate__record_assembly"."record_assembly__mechanism": "mechanisms [0..*]" { class: composition }
+"aggregate__record_assembly"."record_assembly__subassemblies"."placement" -> "aggregate__record_assembly"."record_assembly__placement": "placement [0..1]" { class: composition }
 "aggregate__record_assembly"."record_assembly"."subassemblies" -> "aggregate__record_assembly"."record_assembly__subassemblies": "subassemblies [1..*]" { class: composition }
 "aggregate__record_assembly"."record_assembly"."joints" -> "stub__record_assembly__joints": "joints [0..*]" { class: composition }
 "aggregate__record_assembly"."record_assembly__assembly_drawing"."views" -> "aggregate__record_assembly"."record_assembly__assembly_drawing__views": "views [1..*]" { class: composition }
