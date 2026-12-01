@@ -504,6 +504,60 @@ def test_scope_reports_a_name_collision_once_when_two_variables_reach_it(
     assert [(f.code, f.pointer) for f in findings] == [(NOT_STRUCTURAL, "/scopes/0")]
 
 
+def test_scope_keeps_the_first_refusal_of_a_node_that_also_collides(
+    tmp_path: Path, contracts: list[Contract]
+) -> None:
+    """fooBar is a nullable object: its message is named before nullability refuses it, and the collision
+    pass then meets it again. One finding, the first."""
+    findings = _refusals(tmp_path, contracts, _scope(_variable("v", "/$defs/collision_nullable")))
+    assert [(f.code, f.pointer, f.message) for f in findings] == [
+        (
+            NOT_STRUCTURAL,
+            "/scopes/0/variables/0",
+            f"{SHAPES}#/$defs/collision_nullable/properties/fooBar: "
+            "a message or null has two readings of absence (null and empty)",
+        )
+    ]
+
+
+def _hops_contract(hops: int, null_links: int) -> Contract:
+    """A sealed root whose value reaches, through ``hops`` $refs, a union of a string and a null branch behind
+    ``null_links`` more $refs."""
+    defs: dict[str, Any] = {f"hop{n}": {"$ref": f"#/$defs/hop{n + 1}"} for n in range(hops)}
+    defs[f"hop{hops}"] = {"oneOf": [{"type": "string"}, {"$ref": "#/$defs/null0"}]}
+    defs |= {f"null{n}": {"$ref": f"#/$defs/null{n + 1}"} for n in range(null_links - 1)}
+    defs[f"null{null_links - 1}"] = {"type": "null"}
+    schema = {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": f"{CONTRACTS}test/hops.schema.json",
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {"value": {"$ref": "#/$defs/hop0"}},
+        "$defs": defs,
+    }
+    return Contract("test/hops.schema.json", schema)
+
+
+@pytest.mark.parametrize(("hops", "refused"), [(0, False), (60, True)], ids=["shallow-union", "deep-union"])
+def test_scope_null_branch_search_spends_the_walk_budget(
+    tmp_path: Path, contracts: list[Contract], hops: int, refused: bool
+) -> None:
+    """Ten links to the null branch fit the budget at the top, and not after 60 $refs of walking."""
+    extra = [*contracts, _hops_contract(hops, 10)]
+    document = {
+        "profile": PROFILE,
+        "scopes": [_scope(_variable("v", "", f"{CONTRACTS}test/hops.schema.json"))],
+    }
+    path = _write(tmp_path, document)
+    if not refused:
+        (scope,) = check_scope_file(path, extra)
+        assert _fields(scope, "benchhand.contracts.test.hops.Hops")["value"].cel_name == "wrapper(string)"
+        return
+    with pytest.raises(ScopeFileRefused) as refusal:
+        check_scope_file(path, extra)
+    assert [f.code for f in refusal.value.findings] == [LIMIT_EXCEEDED]
+
+
 def test_scope_types_a_recursive_message_once(tmp_path: Path, contracts: list[Contract]) -> None:
     (scope,) = _check(tmp_path, contracts, _scope(_variable("v", "/$defs/tree")))
     assert _fields(scope, f"{PACKAGE}.Tree")["children"].cel_name == f"list({PACKAGE}.Tree)"
@@ -671,6 +725,20 @@ def test_scope_file_parser_failure_is_refused_without_its_text(
     assert [(f.code, f.pointer, f.message) for f in refused.value.findings] == [(FILE_INVALID, "", message)]
 
 
+def test_scope_file_with_a_raw_nul_is_refused_without_the_reader_error(
+    tmp_path: Path, contracts: list[Contract]
+) -> None:
+    """PyYAML's reader refuses a NUL as the loader is built, before any parsing."""
+    path = tmp_path / "scopes.yaml"
+    path.write_text("profile:\x00\n", encoding="utf-8")
+    with pytest.raises(ScopeFileRefused) as refused:
+        check_scope_file(path, contracts)
+    assert [(f.code, f.pointer, f.message) for f in refused.value.findings] == [
+        (FILE_INVALID, "", "the scope file can't be parsed as YAML")
+    ]
+    assert "\\x00" not in str(refused.value) and "\x00" not in str(refused.value)
+
+
 def test_scope_file_that_is_missing_is_refused(tmp_path: Path, contracts: list[Contract]) -> None:
     with pytest.raises(ScopeFileRefused) as refused:
         check_scope_file(tmp_path / "absent.yaml", contracts)
@@ -699,6 +767,7 @@ def test_scope_dangling_pointer_and_unknown_schema_are_refused(
         (SHAPES_ID, "/$defs/shaped_one_of/properties/value/oneOf/\u00b2", SHAPES),
         (SHAPES_ID, "/$defs/shaped_one_of/properties/value/oneOf/01", SHAPES),
         (SHAPES_ID, "/$defs/shaped_one_of/properties/value/oneOf/2", SHAPES),
+        (SHAPES_ID, "/$defs/shaped_one_of/properties/value/oneOf/" + "1" * 4301, SHAPES),
         (SHAPES_ID, "/$defs/leaf/required/0", SHAPES),
     ],
     ids=[
@@ -707,6 +776,7 @@ def test_scope_dangling_pointer_and_unknown_schema_are_refused(
         "superscript-index",
         "leading-zero",
         "past-the-end",
+        "4301-digit-index",
         "into-required",
     ],
 )

@@ -142,6 +142,14 @@
       }
     },
 
+    "collision_nullable": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "foo_bar": {"type": "object", "additionalProperties": false, "properties": {"x": {"type": "string"}}},
+        "fooBar": {"type": ["object", "null"], "additionalProperties": false, "properties": {"y": {"type": "string"}}}
+      }
+    },
     "collision_holder": {
       "type": "object",
       "additionalProperties": false,

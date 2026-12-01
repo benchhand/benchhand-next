@@ -40,7 +40,7 @@
    refused as well. Validation-only keywords (``pattern``, bounds, ``if``/``then``/``else``, ``not``, a
    ``oneOf`` of ``required`` clauses and the like) carry no shape and are ignored. A ``null`` branch may be a
    ``$ref`` to ``{"type": "null"}``. No node is typed ``dyn``. A scope gets one finding per schema node and
-   reason, at the first variable that reached it.
+   code, the first diagnostic, at the first variable that reached it.
 
 Message naming, which the ``.proto`` writer and the manifests rely on: a message's name follows from the
 schema node it types, so one node always has one name.
@@ -63,6 +63,9 @@ so a rule that reads it there fails the check (fail-closed).
 Every finding names ``contracts/cel/scopes.yaml``, a JSON pointer into it and, for a schema node, the node's
 location in its published schema. No finding quotes a value of the scope file. ``check_declared_types`` on a
 written manifest names the manifest instead.
+
+Stated limit: the scope file is authored in the repository by the project owner; hostile parser-level inputs
+beyond these checks are outside the single-user threat model (003 FR-063).
 """
 
 from __future__ import annotations
@@ -371,6 +374,8 @@ def _schema_child(node: Any, tokens: list[str], position: int) -> tuple[Any, int
     if keyword in _SCHEMA_MAP_KEYWORDS and isinstance(value, dict):
         return value.get(key, _MISSING), position + 2
     if keyword in _SCHEMA_LIST_KEYWORDS and isinstance(value, list) and _ARRAY_INDEX.fullmatch(key):
+        if len(key) > len(str(len(value))):  # past the end, and int() of a long token can raise
+            return _MISSING, position + 2
         index = int(key)
         return (value[index] if index < len(value) else _MISSING), position + 2
     return _MISSING, position
@@ -455,8 +460,9 @@ def _read(path: Path) -> Any:
     except (OSError, UnicodeDecodeError) as error:
         message = f"the scope file can't be read as UTF-8 text ({type(error).__name__})"
         raise ScopeFileRefused([_file_finding("", message)]) from None
-    loader = _ScopeFileLoader(text)
+    loader: _ScopeFileLoader | None = None
     try:
+        loader = _ScopeFileLoader(text)  # PyYAML's reader checks the characters here, so this is guarded too
         document = loader.get_single_data()
     except yaml.MarkedYAMLError as error:
         mark = error.problem_mark
@@ -468,7 +474,8 @@ def _read(path: Path) -> Any:
     except Exception:  # Any other parser failure, such as an explicit !!timestamp PyYAML can't build.
         raise ScopeFileRefused([_file_finding("", "the scope file can't be parsed as YAML")]) from None
     finally:
-        loader.dispose()
+        if loader is not None:
+            loader.dispose()
     return _as_json(document)
 
 
@@ -607,19 +614,21 @@ def _object_holding(
 ) -> tuple[dict[str, Any], Location] | None:
     """The object node with ``properties`` that ``node`` stands for, through ``$ref``s, a list's items, a map's
     values and the one shape-bearing branch of a combinator, at the location the walk types it."""
-    for _ in range(MAX_WALK_DEPTH):
+    for step in range(MAX_WALK_DEPTH):
         if not isinstance(node, dict):
             return None
         if isinstance(node.get("properties"), dict):
             return node, location
-        inward = _inward(schemas, node, location)
+        inward = _inward(schemas, node, location, MAX_WALK_DEPTH - step)
         if inward is None:
             return None
         node, location = inward
     return None
 
 
-def _inward(schemas: _Schemas, node: dict[str, Any], location: Location) -> tuple[Any, Location] | None:
+def _inward(
+    schemas: _Schemas, node: dict[str, Any], location: Location, budget: int
+) -> tuple[Any, Location] | None:
     if isinstance(node.get("$ref"), str):
         target = schemas.resolve(node["$ref"], location)
         return schemas.node(target), target
@@ -630,7 +639,7 @@ def _inward(schemas: _Schemas, node: dict[str, Any], location: Location) -> tupl
         (branch, location.child(key, str(position)))
         for key in (*_UNIONS, "allOf")
         for position, branch in enumerate(node.get(key, []))
-        if _has_shape(branch, location) and not _is_null(schemas, branch, location)
+        if _has_shape(branch, location) and not _is_null(schemas, branch, location, budget)
     ]
     return branches[0] if len(branches) == 1 else None
 
@@ -682,7 +691,7 @@ class _Walk:
         self.drafts: dict[Location, _Draft] = {}
         self.variables: list[TypedVariable] = []
         self.findings: list[Finding] = []
-        self._recorded: set[tuple[str, str, str]] = set()
+        self._recorded: set[tuple[str, str]] = set()
 
     def variable(self, name: str, root: Location, pointer: str) -> None:
         self.pointer = pointer
@@ -702,8 +711,9 @@ class _Walk:
         )
 
     def record(self, refusal: _Refusal) -> None:
-        """One finding per schema node, reason and code in the scope, at the first pointer that reached it."""
-        key = (refusal.code, str(refusal.location), refusal.reason)
+        """One finding per schema node and code in the scope: the first diagnostic, at the first pointer that
+        reached the node."""
+        key = (refusal.code, str(refusal.location))
         if key not in self._recorded:
             self._recorded.add(key)
             self.findings.append(_walk_finding(refusal, self.pointer))
@@ -713,7 +723,7 @@ class _Walk:
             raise _Refusal(LIMIT_EXCEEDED, location, f"the walk passes {MAX_WALK_DEPTH} nested schema nodes")
         if not isinstance(node, dict) or not _has_shape(node, location):
             raise _not_structural(location, "an untyped node (true or {}) would be dyn")
-        part, part_location, nullable = _one_shape(self.schemas, node, location)
+        part, part_location, nullable = _one_shape(self.schemas, node, location, depth)
         if part is node:
             found = self._own_shape(node, location, depth)
         else:
@@ -815,10 +825,10 @@ def _has_shape(node: Any, location: Location, depth: int = 0) -> bool:
     )
 
 
-def _is_null(schemas: _Schemas, node: Any, location: Location) -> bool:
+def _is_null(schemas: _Schemas, node: Any, location: Location, budget: int) -> bool:
     """Whether ``node`` is ``{"type": "null"}``, directly or at the end of a ``$ref`` chain of at most
-    ``MAX_WALK_DEPTH`` links."""
-    for _ in range(MAX_WALK_DEPTH):
+    ``budget`` links, the walk's remaining depth. A longer chain refuses with ``cel.limit.exceeded``."""
+    for _ in range(budget + 1):
         if not isinstance(node, dict):
             return False
         ref = node.get("$ref")
@@ -828,10 +838,12 @@ def _is_null(schemas: _Schemas, node: Any, location: Location) -> bool:
             return False
         location = schemas.resolve(ref, location)
         node = schemas.node(location)
-    return False
+    raise _Refusal(LIMIT_EXCEEDED, location, f"the walk passes {MAX_WALK_DEPTH} nested schema nodes")
 
 
-def _one_shape(schemas: _Schemas, node: dict[str, Any], location: Location) -> tuple[Any, Location, bool]:
+def _one_shape(
+    schemas: _Schemas, node: dict[str, Any], location: Location, depth: int
+) -> tuple[Any, Location, bool]:
     """The one part of ``node`` that carries its shape, its location, and whether a two-branch union with
     ``null`` makes it nullable. A union of shapes, or more than one shape-bearing part, is refused."""
     parts: list[tuple[Any, Location]] = []
@@ -842,7 +854,7 @@ def _one_shape(schemas: _Schemas, node: dict[str, Any], location: Location) -> t
         branches = node.get(key, [])
         if not any(_has_shape(branch, location) for branch in branches):
             continue  # a oneOf or anyOf of required clauses only validates
-        inner = _nullable_branch(schemas, branches, location.child(key))
+        inner = _nullable_branch(schemas, branches, location.child(key), MAX_WALK_DEPTH - depth)
         if inner is None:
             raise _not_structural(location, f"{_UNION_NAMES[key]} whose branches carry shapes is a union")
         parts.append((branches[inner], location.child(key, str(inner))))
@@ -860,14 +872,14 @@ def _one_shape(schemas: _Schemas, node: dict[str, Any], location: Location) -> t
     return parts[0][0], parts[0][1], nullable
 
 
-def _nullable_branch(schemas: _Schemas, branches: list[Any], location: Location) -> int | None:
+def _nullable_branch(schemas: _Schemas, branches: list[Any], location: Location, budget: int) -> int | None:
     """The position of the other branch of a two-branch union whose one branch is ``null``, or ``None``."""
     if len(branches) != 2:
         return None
     nulls = [
         position
         for position, branch in enumerate(branches)
-        if _is_null(schemas, branch, location.child(str(position)))
+        if _is_null(schemas, branch, location.child(str(position)), budget)
     ]
     return 1 - nulls[0] if len(nulls) == 1 else None
 
