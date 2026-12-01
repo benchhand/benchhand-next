@@ -157,6 +157,40 @@
       "properties": {"label": {"type": "string"}, "children": {"type": "array", "items": {"$ref": "#/$defs/tree"}}}
     },
     "endless": {"type": "object", "additionalProperties": {"$ref": "#/$defs/endless_list"}},
-    "endless_list": {"type": "array", "items": {"$ref": "#/$defs/endless"}}
+    "endless_list": {"type": "array", "items": {"$ref": "#/$defs/endless"}},
+
+    "null_type": {"type": "null"},
+    "null_ref": {"$ref": "#/$defs/null_type"},
+    "ref_nullable_scalar": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"value": {"oneOf": [{"type": "string"}, {"$ref": "#/$defs/null_ref"}]}}
+    },
+    "ref_nullable_message": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"value": {"anyOf": [{"$ref": "#/$defs/null_ref"}, {"$ref": "#/$defs/leaf"}]}}
+    },
+
+    "const_float": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"value": {"const": 3.0}}
+    },
+    "enum_numbers": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"value": {"enum": [1, 2.5]}}
+    },
+    "enum_mixed": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"value": {"enum": ["x", 3]}}
+    },
+
+    "with_examples": {
+      "type": "string",
+      "examples": [{"type": "object", "additionalProperties": false, "properties": {"a": {"type": "string"}}}]
+    }
   }
 }

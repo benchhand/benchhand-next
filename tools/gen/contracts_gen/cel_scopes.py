@@ -7,11 +7,13 @@
 
 ``check_scope_file`` reads the file, the only place scopes are declared, in this order:
 
-1. It validates the whole file against ``Cel.Scope.RuleScopeFile``, then checks that each scope name and each
-   variable name within a scope appears once, which JSON Schema can't express. A failure is
-   ``cel.scope.file_invalid``, and no scope is read.
+1. It parses the file as YAML, with an unquoted date kept a string, and validates it against
+   ``Cel.Scope.RuleScopeFile`` through ``benchhand_contracts.violations`` and the freshly published schemas.
+   It then checks that each scope name and each variable name within a scope appears once, which JSON Schema
+   can't express. A failure is ``cel.scope.file_invalid``, and no scope is read.
 2. It resolves each variable's ``schema`` and ``pointer`` and each omitted field's ``variable`` and ``path``.
-   One that resolves to nothing is ``cel.scope.file_invalid``.
+   A pointer steps only through schema positions, with RFC 6901 array indices, so one into ``examples`` or
+   other data resolves to nothing. One that resolves to nothing is ``cel.scope.file_invalid``.
 3. It walks every schema node a rule of the scope can reach and types it by ADR-0020's table, then checks
    each variable's declaration as its manifest will hold it (``check_declared_types``):
 
@@ -26,7 +28,8 @@
    ``additionalProperties: {schema}``              ``map(string, V)``
    array                                           ``list(T)``
    ``enum`` of strings                             ``string``; the values aren't checked
-   ``enum`` or ``const`` without ``type``          the JSON type its values share
+   ``enum`` or ``const`` without ``type``          the JSON type its values share: ``int`` for integral
+                                                   numbers, ``double`` for any other numbers
    ==============================================  ==================================
 
    A node with more than one shape is ``cel.scope.not_structural``, naming its schema location and the
@@ -35,7 +38,9 @@
    a message, list or map or ``null``, and a field named with a CEL reserved word. proto3 has no field type for
    a list of lists, a list of maps or a map of maps, nor a field name that isn't an identifier, so those are
    refused as well. Validation-only keywords (``pattern``, bounds, ``if``/``then``/``else``, ``not``, a
-   ``oneOf`` of ``required`` clauses and the like) carry no shape and are ignored. No node is typed ``dyn``.
+   ``oneOf`` of ``required`` clauses and the like) carry no shape and are ignored. A ``null`` branch may be a
+   ``$ref`` to ``{"type": "null"}``. No node is typed ``dyn``. A scope gets one finding per schema node and
+   reason, at the first variable that reached it.
 
 Message naming, which the ``.proto`` writer and the manifests rely on: a message's name follows from the
 schema node it types, so one node always has one name.
@@ -56,11 +61,13 @@ scope. When a second variable of the scope reaches the same node, the field is m
 so a rule that reads it there fails the check (fail-closed).
 
 Every finding names ``contracts/cel/scopes.yaml``, a JSON pointer into it and, for a schema node, the node's
-location in its published schema. No finding quotes a value of the scope file.
+location in its published schema. No finding quotes a value of the scope file. ``check_declared_types`` on a
+written manifest names the manifest instead.
 """
 
 from __future__ import annotations
 
+import json
 import posixpath
 import re
 from collections.abc import Iterator, Mapping, Sequence
@@ -72,11 +79,10 @@ from urllib.parse import unquote
 import yaml
 from benchhand_contracts.finding import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
-from benchhand_contracts.validation import ContractValidator
-from jsonschema.exceptions import ValidationError
+from benchhand_contracts.validation import I_JSON_RULE, ContractViolation, violations
 
 from .examples import contract_registry
-from .sources import CONTRACTS_DIR, PACKAGE_DIR, SCHEMA_SUFFIX, Contract
+from .sources import CONTRACTS_DIR, SCHEMA_SUFFIX, Contract
 
 SCOPE_FILE_NAME = "cel/scopes.yaml"
 """The scope file's path below ``contracts/``."""
@@ -84,13 +90,12 @@ SCOPE_FILE = f"{CONTRACTS_DIR}/{SCOPE_FILE_NAME}"
 SCOPE_SCHEMA_ID = "https://benchhand.github.io/benchhand/contracts/cel/scope.schema.json"
 PROFILE_SCHEMA_ID = "https://benchhand.github.io/benchhand/contracts/cel/profile.schema.json"
 PROTO_ROOT = "benchhand.contracts"
-PROFILE_DIR = f"{PACKAGE_DIR}/cel"
-"""Where each scope's manifest, ``<scope>.profile.json``, is written (spec 002 plan, Project Structure)."""
 
 # STUB(bhn-ektj): spec 009's limit registry gives the value.
 MAX_WALK_DEPTH = 64
-"""How many schema nodes deep the walk follows one chain of fields and ``$ref``s before it refuses with
-``cel.limit.exceeded``. A message is walked once, so a recursive contract stays well inside it."""
+"""How many schema nodes deep the walk follows one chain of fields, ``$ref``s and combinators, and how deep it
+looks into nested combinators for a shape, before it refuses with ``cel.limit.exceeded``. A message is walked
+once, so a recursive contract stays well inside it."""
 
 FILE_INVALID = "cel.scope.file_invalid"
 NOT_STRUCTURAL = "cel.scope.not_structural"
@@ -106,8 +111,9 @@ _WALK_ACTION = (
 )
 _TYPE_ACTION = (
     f"Point the variable at a scalar or a sealed object in {SCOPE_FILE}, then run `just contracts`; "
-    "only the generator writes a manifest."
+    "a manifest declares only a CEL primitive or a message."
 )
+_MANIFEST_ACTION = "Regenerate the manifest with `just contracts`; only the generator writes it."
 
 _SCALARS = {"string": "string", "integer": "int", "number": "double", "boolean": "bool"}
 _SHAPE_KEYWORDS = frozenset(
@@ -117,6 +123,15 @@ _SHAPE_KEYWORDS = frozenset(
 _UNIONS = ("oneOf", "anyOf")
 _UNION_NAMES = {"oneOf": "a oneOf", "anyOf": "an anyOf"}
 _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+# The positions of a JSON Schema 2020-12 document that hold a schema, by how a pointer steps into them.
+_SCHEMA_KEYWORDS = frozenset(
+    {"items", "additionalProperties", "not", "if", "then", "else", "contains", "propertyNames"}
+    | {"unevaluatedItems", "unevaluatedProperties"}
+)
+_SCHEMA_MAP_KEYWORDS = frozenset({"properties", "$defs", "patternProperties", "dependentSchemas"})
+_SCHEMA_LIST_KEYWORDS = frozenset({"allOf", "anyOf", "oneOf", "prefixItems"})
+_ARRAY_INDEX = re.compile("0|[1-9][0-9]*")
+"""An RFC 6901 array index: ASCII digits, without a leading zero. Used with ``fullmatch``."""
 
 
 # --- typed results -----------------------------------------------------------------------------------------
@@ -212,23 +227,24 @@ def check_scope_file(path: Path, contracts: Sequence[Contract]) -> tuple[TypedSc
     invalid = _contract_findings(document, schemas) or _duplicate_names(document)
     if invalid:
         raise ScopeFileRefused(invalid)
+    typed: list[tuple[int, _Walk]] = []
     findings: list[Finding] = []
-    typed: list[TypedScope] = []
-    walks: list[_Walk] = []
     for index, scope in enumerate(document["scopes"]):
-        walk, scope_findings = _type_scope(scope, index, schemas)
-        findings += scope_findings
+        walk, resolve_findings = _type_scope(scope, index, schemas)
+        findings += resolve_findings
         if walk is not None:
-            walks.append(walk)
-            if not scope_findings:
-                typed.append(walk.typed_scope(scope))
-    findings += _name_collisions(walks)
-    for scope in typed:
-        manifest = f"{PROFILE_DIR}/{scope.name}.profile.json"
-        findings += check_declared_types(scope, declared_variables(scope), contracts, manifest)
+            typed.append((index, walk))
+    _record_name_collisions([walk for _, walk in typed])
+    scopes: list[TypedScope] = []
+    for index, walk in typed:
+        findings += walk.findings
+        if not walk.findings:
+            scope = walk.typed_scope(document["scopes"][index])
+            findings += _scope_file_type_findings(scope, index, schemas)
+            scopes.append(scope)
     if findings:
         raise ScopeFileRefused(findings)
-    return tuple(typed)
+    return tuple(scopes)
 
 
 def declared_variables(scope: TypedScope) -> list[dict[str, str]]:
@@ -247,29 +263,57 @@ def check_declared_types(
     """``cel.profile.unknown_type`` for each of a manifest's ``variables`` whose type is neither a CEL primitive
     nor a message of ``scope``. The profile schema checks only a message name's form (``Cel.Profile``)."""
     terms = _ProfileTerms(_Schemas(contracts))
+    return [
+        _unknown_type(
+            _unknown_type_message(index, variable, scope, terms),
+            manifest_path,
+            f"/variables/{index}/type",
+            _MANIFEST_ACTION,
+        )
+        for index in _unknown_types(scope, variables, terms)
+        for variable in (variables[index],)
+    ]
+
+
+def _scope_file_type_findings(scope: TypedScope, scope_index: int, schemas: _Schemas) -> list[Finding]:
+    """``check_declared_types`` over the declarations the scope's manifest will hold, reported at each
+    variable's pointer in the scope file, since no manifest is written for a refused scope."""
+    terms = _ProfileTerms(schemas)
+    variables = declared_variables(scope)
+    return [
+        _unknown_type(
+            _unknown_type_message(index, variables[index], scope, terms),
+            SCOPE_FILE,
+            f"/scopes/{scope_index}/variables/{index}/pointer",
+            _TYPE_ACTION,
+        )
+        for index in _unknown_types(scope, variables, terms)
+    ]
+
+
+def _unknown_types(
+    scope: TypedScope, variables: Sequence[Mapping[str, Any]], terms: _ProfileTerms
+) -> list[int]:
     known = scope.message_names()
-    findings = []
-    for index, variable in enumerate(variables):
-        declared = variable.get("type")
-        if declared in terms.primitive_types or declared in known:
-            continue
-        findings.append(_unknown_type(index, variable, scope, terms, manifest_path))
-    return findings
+    return [
+        index
+        for index, variable in enumerate(variables)
+        if variable.get("type") not in terms.primitive_types and variable.get("type") not in known
+    ]
 
 
-def _unknown_type(
-    index: int, variable: Mapping[str, Any], scope: TypedScope, terms: _ProfileTerms, manifest_path: str
-) -> Finding:
+def _unknown_type_message(
+    index: int, variable: Mapping[str, Any], scope: TypedScope, terms: _ProfileTerms
+) -> str:
     name, declared = variable.get("name"), variable.get("type")
     who = f"variable {name}" if terms.is_variable_name(name) else f"the variable at /variables/{index}"
     what = f"type {declared}" if terms.is_message_name(declared) else "its type"
+    return f"{who}: {what} is neither a CEL primitive nor a message of the {scope.name} descriptor set"
+
+
+def _unknown_type(message: str, path: str, pointer: str, action: str) -> Finding:
     return Finding(
-        code=UNKNOWN_TYPE,
-        severity=Severity.error,
-        path=manifest_path,
-        pointer=f"/variables/{index}/type",
-        message=f"{who}: {what} is neither a CEL primitive nor a message of the {scope.name} descriptor set",
-        action=_TYPE_ACTION,
+        code=UNKNOWN_TYPE, severity=Severity.error, path=path, pointer=pointer, message=message, action=action
     )
 
 
@@ -288,16 +332,17 @@ class _Schemas:
         self.registry = contract_registry(list(contracts))
 
     def node(self, location: Location) -> Any:
-        """The node at ``location``, or ``_MISSING``."""
+        """The schema at ``location``, or ``_MISSING`` when the pointer leaves the schema positions of the
+        document, such as into ``examples``, or names nothing."""
         contract = self.by_path.get(location.rel_path)
         if contract is None:
             return _MISSING
         current: Any = contract.schema
-        for token in _tokens(location.pointer):
-            current = _step(current, token)
-            if current is _MISSING:
-                return _MISSING
-        return current
+        tokens = _tokens(location.pointer)
+        position = 0
+        while position < len(tokens) and current is not _MISSING:
+            current, position = _schema_child(current, tokens, position)
+        return current if isinstance(current, dict | bool) else _MISSING
 
     def resolve(self, ref: str, base: Location) -> Location:
         target, _, fragment = ref.partition("#")
@@ -310,12 +355,25 @@ class _Schemas:
         return self.by_id[schema_id].schema
 
 
-def _step(node: Any, token: str) -> Any:
-    if isinstance(node, dict):
-        return node.get(token, _MISSING)
-    if isinstance(node, list) and token.isdigit() and int(token) < len(node):
-        return node[int(token)]
-    return _MISSING
+def _schema_child(node: Any, tokens: list[str], position: int) -> tuple[Any, int]:
+    """The schema that ``tokens[position:]`` steps into from the schema ``node``, and the position after the
+    tokens it used: one for a keyword that holds a schema, two for a keyword that holds a map or a list of them.
+    Anything else is ``_MISSING``."""
+    if not isinstance(node, dict):
+        return _MISSING, position
+    keyword = tokens[position]
+    value = node.get(keyword, _MISSING)
+    if keyword in _SCHEMA_KEYWORDS:
+        return value, position + 1
+    if position + 1 == len(tokens):
+        return _MISSING, position
+    key = tokens[position + 1]
+    if keyword in _SCHEMA_MAP_KEYWORDS and isinstance(value, dict):
+        return value.get(key, _MISSING), position + 2
+    if keyword in _SCHEMA_LIST_KEYWORDS and isinstance(value, list) and _ARRAY_INDEX.fullmatch(key):
+        index = int(key)
+        return (value[index] if index < len(value) else _MISSING), position + 2
+    return _MISSING, position
 
 
 def _tokens(pointer: str) -> list[str]:
@@ -376,6 +434,17 @@ def _file_finding(pointer: str, message: str, line: int | None = None, column: i
     )
 
 
+class _ScopeFileLoader(yaml.SafeLoader):
+    """``SafeLoader`` without the implicit timestamp, so an unquoted date such as ``2026-02-31`` stays a string
+    for the contract to judge, instead of a date that PyYAML builds or fails to build."""
+
+
+_ScopeFileLoader.yaml_implicit_resolvers = {
+    first: [(tag, pattern) for tag, pattern in resolvers if tag != "tag:yaml.org,2002:timestamp"]
+    for first, resolvers in yaml.SafeLoader.yaml_implicit_resolvers.items()
+}
+
+
 def _read(path: Path) -> Any:
     try:
         text = path.read_text(encoding="utf-8")
@@ -386,41 +455,52 @@ def _read(path: Path) -> Any:
     except (OSError, UnicodeDecodeError) as error:
         message = f"the scope file can't be read as UTF-8 text ({type(error).__name__})"
         raise ScopeFileRefused([_file_finding("", message)]) from None
+    loader = _ScopeFileLoader(text)
     try:
-        return yaml.safe_load(text)
-    except yaml.YAMLError as error:
-        mark = getattr(error, "problem_mark", None)
-        line = mark.line + 1 if mark is not None else None
-        column = mark.column + 1 if mark is not None else None
-        where = f" at line {line} column {column}" if mark is not None else ""
-        raise ScopeFileRefused(
-            [_file_finding("", f"the scope file isn't valid YAML{where}", line, column)]
-        ) from None
+        document = loader.get_single_data()
+    except yaml.MarkedYAMLError as error:
+        mark = error.problem_mark
+        if mark is None:
+            raise ScopeFileRefused([_file_finding("", "the scope file isn't valid YAML")]) from None
+        line, column = mark.line + 1, mark.column + 1
+        message = f"the scope file isn't valid YAML at line {line} column {column}"
+        raise ScopeFileRefused([_file_finding("", message, line, column)]) from None
+    except Exception:  # Any other parser failure, such as an explicit !!timestamp PyYAML can't build.
+        raise ScopeFileRefused([_file_finding("", "the scope file can't be parsed as YAML")]) from None
+    finally:
+        loader.dispose()
+    return _as_json(document)
+
+
+def _as_json(document: Any) -> Any:
+    """``document`` as JSON data: a copy of its mappings, lists, strings, numbers, booleans and nulls. A value
+    JSON can't hold, such as a date, binary data or a set built from an explicit tag, refuses the file."""
+    try:
+        return json.loads(json.dumps(document))
+    except (TypeError, ValueError, RecursionError):
+        message = "the scope file holds a YAML value that JSON data can't hold"
+        raise ScopeFileRefused([_file_finding("", message)]) from None
 
 
 def _contract_findings(document: Any, schemas: _Schemas) -> list[Finding]:
-    validator = ContractValidator({"$ref": SCOPE_SCHEMA_ID}, registry=schemas.registry)
-    errors = sorted(
-        validator.iter_errors(document), key=lambda error: (_json_pointer(error), str(error.schema_path))
-    )
-    return [_file_finding(_json_pointer(error), _contract_message(error)) for error in errors]
+    """The scope file judged by the shared validator against the freshly published schemas, so the NaN and
+    I-JSON boundary and the pointer redaction are the same as at every other contract boundary."""
+    found = violations(SCOPE_SCHEMA_ID, document, registry=schemas.registry)
+    return [_file_finding(violation.public_pointer, _contract_message(violation)) for violation in found]
 
 
-def _json_pointer(error: ValidationError) -> str:
-    return "".join(f"/{_escape(str(part))}" for part in error.absolute_path)
-
-
-def _contract_message(error: ValidationError) -> str:
+def _contract_message(violation: ContractViolation) -> str:
     """Names the broken rule, and for ``required`` the missing property, which the contract declares. The
-    validator's own message isn't used: it quotes the value."""
-    where = "the scope file" if not error.absolute_path else "this value"
-    required = error.validator_value
-    if error.validator == "required" and isinstance(required, list) and isinstance(error.instance, dict):
-        missing = [name for name in required if name not in error.instance]
-        return (
-            f"{where} lacks the required property {missing[0]}" if missing else f"{where} breaks `required`"
-        )
-    return f"{where} breaks the `{error.validator}` rule of Cel.Scope.RuleScopeFile"
+    validator's own message isn't used: it may quote the value."""
+    where = "the scope file" if not violation.pointer else "this value"
+    if violation.missing is not None:
+        return f"{where} lacks the required property {violation.missing}"
+    if violation.message == I_JSON_RULE:
+        return f"{where} holds a lone surrogate, which I-JSON (RFC 7493) refuses"
+    if not violation.schema_path:
+        return f"{where} holds NaN or Infinity, which isn't a JSON number"
+    keyword = violation.schema_path.rsplit("/", 1)[-1]
+    return f"{where} breaks the `{keyword}` rule of Cel.Scope.RuleScopeFile"
 
 
 def _duplicate_names(document: dict[str, Any]) -> list[Finding]:
@@ -448,6 +528,8 @@ def _duplicates(names: list[str], base: str, what: str) -> list[Finding]:
 
 
 def _type_scope(scope: dict[str, Any], index: int, schemas: _Schemas) -> tuple[_Walk | None, list[Finding]]:
+    """The scope's walk, whose ``findings`` hold its refusals, or ``None`` and the findings of a variable or an
+    omitted field that doesn't resolve."""
     base = f"/scopes/{index}"
     roots, findings = _resolve_variables(scope, base, schemas)
     omitted, omit_findings = _resolve_omissions(scope, base, roots, schemas)
@@ -457,7 +539,7 @@ def _type_scope(scope: dict[str, Any], index: int, schemas: _Schemas) -> tuple[_
     walk = _Walk(schemas, _ProfileTerms(schemas), omitted, base)
     for position, variable in enumerate(scope["variables"]):
         walk.variable(variable["name"], roots[variable["name"]], f"{base}/variables/{position}")
-    return walk, walk.findings
+    return walk, []
 
 
 def _resolve_variables(
@@ -474,7 +556,7 @@ def _resolve_variables(
         location = Location(contract.rel_path, variable["pointer"])
         if schemas.node(location) is _MISSING:
             findings.append(
-                _file_finding(f"{pointer}/pointer", f"resolves to nothing in {contract.rel_path}")
+                _file_finding(f"{pointer}/pointer", f"resolves to no schema in {contract.rel_path}")
             )
             continue
         roots[variable["name"]] = location
@@ -496,7 +578,11 @@ def _resolve_omissions(
         root = roots.get(entry["variable"])
         if root is None:
             continue  # the variable itself was refused
-        target = _field_location(schemas, root, entry["path"].split("."))
+        try:
+            target = _field_location(schemas, root, entry["path"].split("."))
+        except _Refusal as refusal:
+            findings.append(_walk_finding(refusal, f"{pointer}/path"))
+            continue
         if target is None:
             findings.append(_file_finding(f"{pointer}/path", "names no field below its variable"))
             continue
@@ -544,7 +630,7 @@ def _inward(schemas: _Schemas, node: dict[str, Any], location: Location) -> tupl
         (branch, location.child(key, str(position)))
         for key in (*_UNIONS, "allOf")
         for position, branch in enumerate(node.get(key, []))
-        if _has_shape(branch) and not _is_null(branch)
+        if _has_shape(branch, location) and not _is_null(schemas, branch, location)
     ]
     return branches[0] if len(branches) == 1 else None
 
@@ -596,7 +682,7 @@ class _Walk:
         self.drafts: dict[Location, _Draft] = {}
         self.variables: list[TypedVariable] = []
         self.findings: list[Finding] = []
-        self._recorded: set[tuple[str, str, str, str]] = set()
+        self._recorded: set[tuple[str, str, str]] = set()
 
     def variable(self, name: str, root: Location, pointer: str) -> None:
         self.pointer = pointer
@@ -616,7 +702,8 @@ class _Walk:
         )
 
     def record(self, refusal: _Refusal) -> None:
-        key = (self.pointer, refusal.code, str(refusal.location), refusal.reason)
+        """One finding per schema node, reason and code in the scope, at the first pointer that reached it."""
+        key = (refusal.code, str(refusal.location), refusal.reason)
         if key not in self._recorded:
             self._recorded.add(key)
             self.findings.append(_walk_finding(refusal, self.pointer))
@@ -624,9 +711,9 @@ class _Walk:
     def type_of(self, node: Any, location: Location, depth: int) -> CelType:
         if depth > MAX_WALK_DEPTH:
             raise _Refusal(LIMIT_EXCEEDED, location, f"the walk passes {MAX_WALK_DEPTH} nested schema nodes")
-        if not isinstance(node, dict) or not _has_shape(node):
+        if not isinstance(node, dict) or not _has_shape(node, location):
             raise _not_structural(location, "an untyped node (true or {}) would be dyn")
-        part, part_location, nullable = _one_shape(node, location)
+        part, part_location, nullable = _one_shape(self.schemas, node, location)
         if part is node:
             found = self._own_shape(node, location, depth)
         else:
@@ -713,24 +800,38 @@ class _Walk:
             raise _not_structural(location, "a field named with a CEL reserved word")
 
 
-def _has_shape(node: Any) -> bool:
-    """Whether ``node`` declares a shape, as opposed to only constraining values. ``true`` and ``false`` don't."""
+def _has_shape(node: Any, location: Location, depth: int = 0) -> bool:
+    """Whether ``node`` declares a shape, as opposed to only constraining values. ``true`` and ``false`` don't.
+    Nested combinators are searched ``MAX_WALK_DEPTH`` deep, and deeper refuses with ``cel.limit.exceeded``."""
+    if depth > MAX_WALK_DEPTH:
+        reason = f"the search for a shape passes {MAX_WALK_DEPTH} nested combinators"
+        raise _Refusal(LIMIT_EXCEEDED, location, reason)
     if not isinstance(node, dict):
         return False
     if _SHAPE_KEYWORDS & node.keys():
         return True
-    return any(_has_shape(branch) for key in (*_UNIONS, "allOf") for branch in node.get(key, []))
-
-
-def _is_null(node: Any) -> bool:
-    return (
-        isinstance(node, dict)
-        and node.get("type") == "null"
-        and not (_SHAPE_KEYWORDS & (node.keys() - {"type"}))
+    return any(
+        _has_shape(branch, location, depth + 1) for key in (*_UNIONS, "allOf") for branch in node.get(key, [])
     )
 
 
-def _one_shape(node: dict[str, Any], location: Location) -> tuple[Any, Location, bool]:
+def _is_null(schemas: _Schemas, node: Any, location: Location) -> bool:
+    """Whether ``node`` is ``{"type": "null"}``, directly or at the end of a ``$ref`` chain of at most
+    ``MAX_WALK_DEPTH`` links."""
+    for _ in range(MAX_WALK_DEPTH):
+        if not isinstance(node, dict):
+            return False
+        ref = node.get("$ref")
+        if not isinstance(ref, str):
+            return node.get("type") == "null" and not (_SHAPE_KEYWORDS & (node.keys() - {"type"}))
+        if _SHAPE_KEYWORDS & (node.keys() - {"$ref"}):
+            return False
+        location = schemas.resolve(ref, location)
+        node = schemas.node(location)
+    return False
+
+
+def _one_shape(schemas: _Schemas, node: dict[str, Any], location: Location) -> tuple[Any, Location, bool]:
     """The one part of ``node`` that carries its shape, its location, and whether a two-branch union with
     ``null`` makes it nullable. A union of shapes, or more than one shape-bearing part, is refused."""
     parts: list[tuple[Any, Location]] = []
@@ -739,9 +840,9 @@ def _one_shape(node: dict[str, Any], location: Location) -> tuple[Any, Location,
     nullable = False
     for key in _UNIONS:
         branches = node.get(key, [])
-        if not any(_has_shape(branch) for branch in branches):
+        if not any(_has_shape(branch, location) for branch in branches):
             continue  # a oneOf or anyOf of required clauses only validates
-        inner = _nullable_branch(branches)
+        inner = _nullable_branch(schemas, branches, location.child(key))
         if inner is None:
             raise _not_structural(location, f"{_UNION_NAMES[key]} whose branches carry shapes is a union")
         parts.append((branches[inner], location.child(key, str(inner))))
@@ -749,7 +850,7 @@ def _one_shape(node: dict[str, Any], location: Location) -> tuple[Any, Location,
     parts += [
         (branch, location.child("allOf", str(position)))
         for position, branch in enumerate(node.get("allOf", []))
-        if _has_shape(branch)
+        if _has_shape(branch, location)
     ]
     if len(parts) > 1:
         what = (
@@ -759,11 +860,15 @@ def _one_shape(node: dict[str, Any], location: Location) -> tuple[Any, Location,
     return parts[0][0], parts[0][1], nullable
 
 
-def _nullable_branch(branches: list[Any]) -> int | None:
-    """The position of the other branch of a two-branch union with ``{"type": "null"}``, or ``None``."""
+def _nullable_branch(schemas: _Schemas, branches: list[Any], location: Location) -> int | None:
+    """The position of the other branch of a two-branch union whose one branch is ``null``, or ``None``."""
     if len(branches) != 2:
         return None
-    nulls = [position for position, branch in enumerate(branches) if _is_null(branch)]
+    nulls = [
+        position
+        for position, branch in enumerate(branches)
+        if _is_null(schemas, branch, location.child(str(position)))
+    ]
     return 1 - nulls[0] if len(nulls) == 1 else None
 
 
@@ -776,23 +881,39 @@ def _as_nullable(found: CelType, location: Location) -> CelType:
 
 
 def _untyped_values(node: dict[str, Any], location: Location) -> CelType:
-    """An ``enum`` or ``const`` without ``type`` has the one JSON type its values share: ``const: 3`` is an
-    ``int`` and ``const: true`` a ``bool``, as ``type: string`` with an ``enum`` is a ``string``."""
+    """An ``enum`` or ``const`` without ``type`` has the one JSON type its values share: ``const: 3`` and
+    ``const: 3.0`` are ``int``, ``[1, 2.5]`` is ``double`` and ``const: true`` is ``bool``, as ``type: string``
+    with an ``enum`` is a ``string``."""
     values = (
         node["enum"] if isinstance(node.get("enum"), list) else [node["const"]] if "const" in node else []
     )
-    kinds = {_value_type(value) for value in values}
-    if len(kinds) == 1 and None not in kinds:
-        return CelType("scalar", kinds.pop() or "")
-    raise _not_structural(location, "an untyped node would be dyn")
+    kinds = {_json_type(value) for value in values}
+    if kinds == {"integer", "number"}:
+        kinds = {"number"}  # JSON Schema's number includes its integers
+    if not kinds:
+        raise _not_structural(location, "an untyped node would be dyn")
+    if len(kinds) > 1:
+        mixed = ", ".join(sorted(kinds))
+        raise _not_structural(
+            location, f"an enum or const of mixed JSON types ({mixed}) has no single CEL type"
+        )
+    (kind,) = kinds
+    if kind not in _SCALARS:
+        raise _not_structural(location, f"an enum or const of {kind} values has no scalar CEL type")
+    return CelType("scalar", _SCALARS[kind])
 
 
-def _value_type(value: Any) -> str | None:
+def _json_type(value: Any) -> str:
+    """The JSON type of a value, with an integral number such as ``3.0`` an ``integer``, as JSON Schema reads it."""
     if isinstance(value, bool):
-        return "bool"
+        return "boolean"
+    if isinstance(value, int):
+        return "integer"
+    if isinstance(value, float):
+        return "integer" if value.is_integer() else "number"
     if isinstance(value, str):
         return "string"
-    return "int" if isinstance(value, int) else None
+    return "null" if value is None else "array" if isinstance(value, list) else "object"
 
 
 # --- message names -----------------------------------------------------------------------------------------
@@ -827,14 +948,14 @@ def _pascal(name: str) -> str:
     return "".join(part[:1].upper() + part[1:] for part in re.split(r"[_\-.]", name) if part)
 
 
-def _name_collisions(walks: Sequence[_Walk]) -> list[Finding]:
-    """A refusal for each message full name that two schema nodes get, in any scopes of the file."""
+def _record_name_collisions(walks: Sequence[_Walk]) -> None:
+    """A refusal, through each walk's deduplication, for each message full name that two schema nodes get, in
+    any scopes of the file. It is reported at the scope where the second node appears."""
     seen: dict[str, Location] = {}
-    findings = []
     for walk in walks:
+        walk.pointer = walk.scope_pointer
         for location, draft in walk.drafts.items():
             first = seen.setdefault(draft.full_name, location)
             if first != location:
                 reason = f"it and {first} both type as the message {draft.full_name}"
-                findings.append(_walk_finding(_not_structural(location, reason), walk.scope_pointer))
-    return findings
+                walk.record(_not_structural(location, reason))

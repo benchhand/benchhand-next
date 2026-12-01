@@ -41,7 +41,6 @@ from benchhand_core.record.finding import Severity
 from contracts_gen.cel_scopes import (
     FILE_INVALID,
     NOT_STRUCTURAL,
-    PROFILE_DIR,
     SCOPE_FILE,
     SCOPE_FILE_NAME,
     UNKNOWN_TYPE,
@@ -410,6 +409,17 @@ NOT_STRUCTURAL_CASES = [
     ("list_of_lists", "/properties/value", "a list of lists has no proto3 field type"),
     ("list_of_maps", "/properties/value", "a list of maps has no proto3 field type"),
     ("map_of_maps", "/properties/value", "a map of maps has no proto3 field type"),
+    # A null branch behind a $ref chain doesn't make a message nullable either.
+    (
+        "ref_nullable_message",
+        "/properties/value",
+        "a message or null has two readings of absence (null and empty)",
+    ),
+    (
+        "enum_mixed",
+        "/properties/value",
+        "an enum or const of mixed JSON types (integer, string) has no single CEL type",
+    ),
 ]
 
 
@@ -440,8 +450,58 @@ def test_scope_refuses_a_name_collision_between_two_nodes(tmp_path: Path, contra
 
 
 def test_scope_walk_past_its_depth_bound_is_refused(tmp_path: Path, contracts: list[Contract]) -> None:
+    """A $ref cycle with no message to stop at: the walk's own bound."""
     findings = _refusals(tmp_path, contracts, _scope(_variable("v", "/$defs/endless")))
     assert [f.code for f in findings] == [LIMIT_EXCEEDED]
+
+
+def _deep_chain(levels: int) -> dict[str, Any]:
+    """A string whose anyOf ends in a chain of ``levels`` nested inline allOf clauses, with no $ref."""
+    chain: dict[str, Any] = {"maxLength": 9}
+    for _ in range(levels):
+        chain = {"allOf": [chain]}
+    return {"type": "string", "anyOf": [{"minLength": 1}, chain]}
+
+
+@pytest.mark.parametrize(("levels", "codes"), [(10, []), (70, [LIMIT_EXCEEDED])], ids=["shallow", "deep"])
+def test_scope_search_for_a_shape_in_nested_combinators_is_bounded(
+    tmp_path: Path, contracts: list[Contract], levels: int, codes: list[str]
+) -> None:
+    deep = {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": f"{CONTRACTS}test/deep.schema.json",
+    }
+    extra = [*contracts, Contract("test/deep.schema.json", {**deep, **_deep_chain(levels)})]
+    document = {
+        "profile": PROFILE,
+        "scopes": [_scope(_variable("v", "", f"{CONTRACTS}test/deep.schema.json"))],
+    }
+    path = _write(tmp_path, document)
+    if not codes:
+        (scope,) = check_scope_file(path, extra)
+        assert [v.type.cel_name for v in scope.variables] == ["string"]
+        return
+    with pytest.raises(ScopeFileRefused) as refused:
+        check_scope_file(path, extra)
+    assert [(f.code, f.message) for f in refused.value.findings] == [
+        (LIMIT_EXCEEDED, "test/deep.schema.json#: the search for a shape passes 64 nested combinators")
+    ]
+
+
+def test_scope_reports_one_finding_per_node_when_two_variables_reach_it(
+    tmp_path: Path, contracts: list[Contract]
+) -> None:
+    bad = "/$defs/shaped_one_of/properties/value"
+    findings = _refusals(tmp_path, contracts, _scope(_variable("a", bad), _variable("b", bad)))
+    assert [(f.code, f.pointer) for f in findings] == [(NOT_STRUCTURAL, "/scopes/0/variables/0")]
+
+
+def test_scope_reports_a_name_collision_once_when_two_variables_reach_it(
+    tmp_path: Path, contracts: list[Contract]
+) -> None:
+    holder = "/$defs/collision_holder"
+    findings = _refusals(tmp_path, contracts, _scope(_variable("a", holder), _variable("b", holder)))
+    assert [(f.code, f.pointer) for f in findings] == [(NOT_STRUCTURAL, "/scopes/0")]
 
 
 def test_scope_types_a_recursive_message_once(tmp_path: Path, contracts: list[Contract]) -> None:
@@ -458,6 +518,11 @@ IGNORED_CASES = [
     ("not", {"value": "string"}),
     ("one_of_required", {"value": "string", "other": "string"}),
     ("scalar_or_null", {"value": "wrapper(string)", "other": "wrapper(int)"}),
+    # The null branch through a two-link $ref chain still gives a wrapper.
+    ("ref_nullable_scalar", {"value": "wrapper(string)"}),
+    # An enum or const without type: an integral number is int, any other number double.
+    ("const_float", {"value": "int"}),
+    ("enum_numbers", {"value": "double"}),
 ]
 
 
@@ -542,6 +607,70 @@ def test_scope_file_that_isnt_yaml_is_refused(tmp_path: Path, contracts: list[Co
     assert (finding.code, finding.line) == (FILE_INVALID, 2)
 
 
+def _raw_scope_file(tmp_path: Path, profile_container: str, scope_name: str) -> Path:
+    document = {
+        "profile": {**PROFILE, "container": "CONTAINER"},
+        "scopes": [_scope(_variable("v", "/$defs/leaf"))],
+    }
+    text = yaml.safe_dump(document, sort_keys=False)
+    text = text.replace("container: CONTAINER", f"container: {profile_container}")
+    text = text.replace("name: test.scope", f"name: {scope_name}")
+    path = tmp_path / "scopes.yaml"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        (
+            "2026-02-31",
+            "test.scope",
+            "/profile/container",
+            "this value breaks the `pattern` rule of Cel.Scope.RuleScopeFile",
+        ),
+        (
+            '""',
+            '"\\ud800"',
+            "/scopes/0/name",
+            "this value holds a lone surrogate, which I-JSON (RFC 7493) refuses",
+        ),
+        (
+            ".nan",
+            "test.scope",
+            "/profile/container",
+            "this value holds NaN or Infinity, which isn't a JSON number",
+        ),
+    ],
+    ids=["unquoted-impossible-date", "escaped-lone-surrogate", "nan"],
+)
+def test_scope_file_values_yaml_builds_badly_are_refused_by_the_shared_validator(
+    tmp_path: Path, contracts: list[Contract], case: tuple[str, str, str, str]
+) -> None:
+    container, name, pointer, message = case
+    with pytest.raises(ScopeFileRefused) as refused:
+        check_scope_file(_raw_scope_file(tmp_path, container, name), contracts)
+    assert [(f.code, f.pointer, f.message) for f in refused.value.findings] == [
+        (FILE_INVALID, pointer, message)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("container", "message"),
+    [
+        ("!!timestamp 2026-02-31", "the scope file can't be parsed as YAML"),
+        ("!!binary aGVsbG8=", "the scope file holds a YAML value that JSON data can't hold"),
+    ],
+    ids=["explicit-impossible-date", "binary"],
+)
+def test_scope_file_parser_failure_is_refused_without_its_text(
+    tmp_path: Path, contracts: list[Contract], container: str, message: str
+) -> None:
+    with pytest.raises(ScopeFileRefused) as refused:
+        check_scope_file(_raw_scope_file(tmp_path, container, "test.scope"), contracts)
+    assert [(f.code, f.pointer, f.message) for f in refused.value.findings] == [(FILE_INVALID, "", message)]
+
+
 def test_scope_file_that_is_missing_is_refused(tmp_path: Path, contracts: list[Contract]) -> None:
     with pytest.raises(ScopeFileRefused) as refused:
         check_scope_file(tmp_path / "absent.yaml", contracts)
@@ -557,9 +686,44 @@ def test_scope_dangling_pointer_and_unknown_schema_are_refused(
         _scope(_variable("a", "/$defs/absent"), _variable("b", "", f"{CONTRACTS}record/absent.schema.json")),
     )
     assert [(f.code, f.pointer, f.message) for f in findings] == [
-        (FILE_INVALID, "/scopes/0/variables/0/pointer", f"resolves to nothing in {SHAPES}"),
+        (FILE_INVALID, "/scopes/0/variables/0/pointer", f"resolves to no schema in {SHAPES}"),
         (FILE_INVALID, "/scopes/0/variables/1/schema", "names no published schema"),
     ]
+
+
+@pytest.mark.parametrize(
+    ("schema", "pointer", "rel_path"),
+    [
+        (SHAPES_ID, "/$defs/with_examples/examples/0", SHAPES),
+        (f"{CONTRACTS}record/common.schema.json", "/examples/\u00b2", "record/common.schema.json"),
+        (SHAPES_ID, "/$defs/shaped_one_of/properties/value/oneOf/\u00b2", SHAPES),
+        (SHAPES_ID, "/$defs/shaped_one_of/properties/value/oneOf/01", SHAPES),
+        (SHAPES_ID, "/$defs/shaped_one_of/properties/value/oneOf/2", SHAPES),
+        (SHAPES_ID, "/$defs/leaf/required/0", SHAPES),
+    ],
+    ids=[
+        "into-examples",
+        "superscript-index-in-examples",
+        "superscript-index",
+        "leading-zero",
+        "past-the-end",
+        "into-required",
+    ],
+)
+def test_scope_pointer_steps_only_through_schema_positions(
+    tmp_path: Path, contracts: list[Contract], schema: str, pointer: str, rel_path: str
+) -> None:
+    findings = _refusals(tmp_path, contracts, _scope(_variable("v", pointer, schema)))
+    assert [(f.code, f.pointer, f.message) for f in findings] == [
+        (FILE_INVALID, "/scopes/0/variables/0/pointer", f"resolves to no schema in {rel_path}")
+    ]
+
+
+def test_scope_pointer_takes_an_rfc_6901_array_index(tmp_path: Path, contracts: list[Contract]) -> None:
+    (scope,) = _check(
+        tmp_path, contracts, _scope(_variable("v", "/$defs/shaped_one_of/properties/value/oneOf/1"))
+    )
+    assert [v.type.cel_name for v in scope.variables] == ["int"]
 
 
 @pytest.mark.parametrize(
@@ -648,8 +812,8 @@ def test_scope_variable_that_types_as_a_list_is_refused_as_an_unknown_type(
     assert [(f.code, f.path, f.pointer, f.message) for f in findings] == [
         (
             UNKNOWN_TYPE,
-            f"{PROFILE_DIR}/test.scope.profile.json",
-            "/variables/0/type",
+            SCOPE_FILE,
+            "/scopes/0/variables/0/pointer",
             "variable names: its type is neither a CEL primitive nor a message of the test.scope descriptor set",
         )
     ]

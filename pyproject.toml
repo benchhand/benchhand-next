@@ -133,6 +133,8 @@ ignore_names = [
   "dest",
   # Spec 004's handle budget (benchhand_core/jobs/limits.py); spec 011's cut imports it once bhn-ozek lands.
   "JOB_HANDLE_MAX_BYTES",
+  # Spec 002's manifest type check (contracts_gen/cel_scopes.py); CP-3 calls it on each manifest once bhn-5hf lands.
+  "check_declared_types",
 ]
 
 [tool.coverage.run]
