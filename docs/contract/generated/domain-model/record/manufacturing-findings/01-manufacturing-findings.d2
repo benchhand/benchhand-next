@@ -14,12 +14,15 @@ direction: right
     class: owned
     label: "disposition  «type»"
     shape: sql_table
-    "finding": "semantic_id" { constraint: "req" }
+    "finding": "semantic_id"
     "code": "finding_code"
     "producer": "object" { constraint: "req" }
-    "status": "enum open|resolved|accepted_waiver|declined" { constraint: "req" }
+    "status": "enum open|resolved|accepted_waiver|declined|accepted_not_ve…" { constraint: "req" }
     "reason": "text" { constraint: "req" }
     "decision": "decision"
+    "version": "version"
+    "requirement": "requirement_id"
+    "obligation": "obligation_id"
     "replacement_evidence": "evidence_id[1..*]"
     "waiver": "waiver"
   }
@@ -27,7 +30,7 @@ direction: right
     class: owned
     label: "disposition.producer  «type»"
     shape: sql_table
-    "bundle": "project_path" { constraint: "req" }
+    "bundle": "sealed_bundle_path or project_path" { constraint: "req" }
     "manifest_sha256": "sha256" { constraint: "req" }
   }
 }

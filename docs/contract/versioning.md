@@ -275,6 +275,21 @@ With no release tag reachable the check skips, so the widening is argued here an
 
 Spec 005's `x-dimension` sweep (bead `bhn-o2v1`) lands after this change, so it declares `x-dimension` on `duration`, `cure.time` and `cure.temperature` (ledger 006-M4). Spec 007's change to `record/assembly` takes the next minor. The generated Python model leaves out the per-kind conditionals and the `uniqueItems` of `retaining_steps`. The record store checks each document against its schema before it builds the model. A consumer that switches on `kind` must handle the three new kinds, and a consumer of `part` must handle a sub-build id. Migration note: none.
 
+`record/manufacturing-findings.schema.json` 1.1.0 adds the `accepted_not_verified` disposition (spec 001, FR-070 and FR-071), as [flow-hybrid-delta](flow-hybrid-delta.md) proposes. The hybrid flow extends this file rather than adding a second disposition record. The changes are:
+
+- `status` gains `accepted_not_verified`.
+- A disposition gains three optional fields:
+  - `version`, a `Common.version`;
+  - `requirement`, a `Common.requirement_id`;
+  - `obligation`, a `Common.obligation_id`.
+- A fourth conditional joins the `allOf`. An `accepted_not_verified` disposition requires the three new fields and `decision`. The result bundle and its current result are the `producer` bundle and its `manifest_sha256`, which every disposition already names. That scope identifies the row, so the disposition needs no `finding`: a check packet can hold an `unknown` outcome with no findings. The conditional's `else` requires `finding` for every other status, so `finding` leaves the disposition's `required` list.
+- `producer.bundle` accepts a sealed bundle path under `.benchhand/sealed/` (spec 003), the `BundleManifest.sealed_bundle_path` scalar, as well as the legacy `hw/` path.
+- The descriptions say that the file is append-only. The profile's route table derives the activity that owns a finding from its code, so the record doesn't store it.
+
+The breaking-change check against `main` reports `/$defs/disposition/allOf/3` as `schema-constrained`. The change still widens the schema. The new `if` matches only the new status, which 1.0.0 refused, so its `then` never applies to a 1.0.0 disposition. Its `else` requires `finding`, which every 1.0.0 disposition names. The sealed path only adds accepted bundle paths. With no release tag reachable the check skips, so this note argues the widening, and the minor version goes up.
+
+The schema can't say that the named row reads `unknown`, or that the decision's scope covers the row. Both need the producer bundle and the decision record, so the evidence assessment checks them (spec 001, bead `bhn-5yn`). Until it does, an `accepted_not_verified` disposition settles nothing. A consumer that switches on `status` must handle `accepted_not_verified`, and a consumer of `finding` must handle a disposition without one. Migration note: none.
+
 - A breaking change needs a higher major `x-version` than the schema had at the release tag, for example `1.4.0` to `2.0.0`. The check passes a schema whose major version went up, whatever else changed.
 - An additive change raises the minor version. A fix that changes no accepted instance, for example a description, raises the patch version. The check doesn't enforce minor and patch bumps.
 
