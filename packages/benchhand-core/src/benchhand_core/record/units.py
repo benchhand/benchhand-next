@@ -34,6 +34,7 @@ UNIT_INCOMPARABLE = "record.unit_incomparable"
 UNIT_OVERFLOW = "record.unit_overflow"
 
 # The equality tolerance of FR-056 and SC-011: |a - b| <= ABSOLUTE_TOLERANCE + RELATIVE_TOLERANCE * max(|a|, |b|).
+# It decides equality only: between two values, and between the matching ends of two intervals.
 ABSOLUTE_TOLERANCE = 1e-12
 RELATIVE_TOLERANCE = 1e-12
 
@@ -78,10 +79,11 @@ def to_canonical(quantity: Quantity | Quantity4) -> Quantity | Quantity4 | Unkno
 def compare(a: Quantity | Quantity4, b: Quantity | Quantity4) -> Ordering | Unknown:
     """How `a` stands to `b`, both converted to the canonical unit first (FR-056).
 
-    Two single values are less, equal or greater, equal within the tolerance above. An interval is less or greater
-    only when the two share no value. Touching or overlapping intervals, and a value inside an interval, overlap. Two
-    equal intervals are equal. Different dimensions give UNKNOWN with `record.unit_incomparable`, and a conversion
-    that is not finite gives UNKNOWN with `record.unit_overflow`.
+    Two single values are less, equal or greater, equal within the tolerance above. Two intervals are equal when both
+    ends are equal within that tolerance. Otherwise an interval is less or greater only when the canonical bounds are
+    strictly disjoint: touching (bounds exactly equal) or overlapping intervals, and a value inside an interval or on
+    one of its ends, overlap. A value and an interval are never equal. Different dimensions give UNKNOWN with
+    `record.unit_incomparable`, and a conversion that is not finite gives UNKNOWN with `record.unit_overflow`.
     """
     dimension_a = _entry(a).dimension
     dimension_b = _entry(b).dimension
@@ -96,7 +98,7 @@ def compare(a: Quantity | Quantity4, b: Quantity | Quantity4) -> Ordering | Unkn
     canonical_b = to_canonical(b)
     if isinstance(canonical_b, Unknown):
         return canonical_b
-    return _order(_bounds(canonical_a), _bounds(canonical_b))
+    return _order(canonical_a, canonical_b)
 
 
 def _entry(quantity: Quantity | Quantity4) -> UnitEntry:
@@ -117,12 +119,21 @@ def _equal(a: float, b: float) -> bool:
     return abs(a - b) <= ABSOLUTE_TOLERANCE + RELATIVE_TOLERANCE * max(abs(a), abs(b))
 
 
-def _order(a: tuple[float, float], b: tuple[float, float]) -> Ordering:
-    (lower_a, upper_a), (lower_b, upper_b) = a, b
-    if _equal(lower_a, lower_b) and _equal(upper_a, upper_b):
+def _order(a: Quantity | Quantity4, b: Quantity | Quantity4) -> Ordering:
+    if isinstance(a, Quantity) and isinstance(b, Quantity):
+        if _equal(a.value, b.value):
+            return Ordering.equal
+        return Ordering.less if a.value < b.value else Ordering.greater
+    (lower_a, upper_a), (lower_b, upper_b) = _bounds(a), _bounds(b)
+    if (
+        isinstance(a, Quantity4)
+        and isinstance(b, Quantity4)
+        and _equal(lower_a, lower_b)
+        and _equal(upper_a, upper_b)
+    ):
         return Ordering.equal
-    if upper_a < lower_b and not _equal(upper_a, lower_b):
+    if upper_a < lower_b:
         return Ordering.less
-    if lower_a > upper_b and not _equal(lower_a, upper_b):
+    if lower_a > upper_b:
         return Ordering.greater
     return Ordering.overlap

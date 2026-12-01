@@ -98,18 +98,35 @@ def test_two_values_compare_in_the_canonical_unit_within_the_combined_tolerance(
     ("a", "b", "expected"),
     [
         (interval(1, 2, "mm"), interval(2, 3, "mm"), Ordering.overlap),  # touching
+        (interval(2, 3, "mm"), interval(1, 2, "mm"), Ordering.overlap),
+        (
+            interval(1, 2, "mm"),
+            interval(2000, 3000, "um"),
+            Ordering.overlap,
+        ),  # touching exactly after conversion
         (interval(1, 3, "mm"), interval(2, 4, "mm"), Ordering.overlap),
         (value(1.5, "mm"), interval(1, 2, "mm"), Ordering.overlap),  # a value inside
         (interval(1, 2, "mm"), value(2, "mm"), Ordering.overlap),  # a value on an end
-        # touching within the tolerance
-        (interval(0, 0.3, "mm"), interval(0.1 + 0.2, 1, "mm"), Ordering.overlap),
-        (interval(0.1 + 0.2, 1, "mm"), value(0.3, "mm"), Ordering.overlap),
+        # a value inside an interval narrower than the tolerance overlaps and is never equal
+        (value(0, "mm"), interval(-5e-13, 5e-13, "mm"), Ordering.overlap),
+        (interval(-5e-13, 5e-13, "mm"), value(0, "mm"), Ordering.overlap),
+        # a gap smaller than the tolerance, but real, separates the bounds
+        (interval(0, 1e12, "mm"), interval(1e12 + 0.5, 2e12, "mm"), Ordering.less),
+        (interval(1e12 + 0.5, 2e12, "mm"), interval(0, 1e12, "mm"), Ordering.greater),
+        (interval(0, 0.3, "mm"), interval(0.1 + 0.2, 1, "mm"), Ordering.less),
+        (interval(0.1 + 0.2, 1, "mm"), value(0.3, "mm"), Ordering.greater),
         (interval(1, 2, "mm"), interval(3, 4, "mm"), Ordering.less),
         (interval(3, 4, "mm"), interval(1, 2, "mm"), Ordering.greater),
         (value(5, "mm"), interval(1, 2, "mm"), Ordering.greater),
         (interval(1, 2, "mm"), interval(1000, 2000, "um"), Ordering.equal),
         # equal ends within the tolerance
         (interval(0.1 + 0.2, 1, "mm"), interval(0.3, 1, "mm"), Ordering.equal),
+        (interval(123.4, 200, "um"), interval(0.1234, 0.2, "mm"), Ordering.equal),  # 0.12340000000000001 mm
+        (
+            interval(0.1, 0.1234, "mm"),
+            interval(100, 123.4, "um"),
+            Ordering.equal,
+        ),  # the noise on the upper end
         (interval(1, 2, "mm"), interval(1, 3, "mm"), Ordering.overlap),  # one shared end is not equal
     ],
 )
