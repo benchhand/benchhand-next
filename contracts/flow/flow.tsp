@@ -7,10 +7,12 @@ import "../common/cel.tsp";
 import "./rules.tsp";
 import "../record/common.tsp";
 import "../record/decision.tsp";
+import "./activation.tsp";
 
 using TypeSpec.JsonSchema;
 using Common.Cel;
 using Flow.Rules;
+using Flow.Activation;
 
 @jsonSchema
 @baseUri("https://benchhand.github.io/benchhand/contracts/flow/flow/")
@@ -19,7 +21,7 @@ namespace Flow.Flow;
 /** Provisional: the flow definition, flow.yaml (ADR-0014). The stage and gate graph is data, and every condition in it is a CEL expression: the edge guards, the gate requirements, the VOID cascade scope and the stage checks. The rule lists are files of their own (flow/rules.schema.json), and rules names them by kind. A gate of kind single-human advances its edge when the user approves it; a gate of kind provisional+full+human advances its edge at the provisional gate, and its human gate opens after the full check. The schema checks the shape of one file: every stage of the record's stage enum, once, with at least one gate and one edge. The flow loader checks what refers across the file when it loads it: it refuses a duplicate YAML key, two gates with the same id, an edge that names a gate the file doesn't declare, a standalone CEL expression that doesn't compile or type-check, and a fidelity rule list with an output that is the literal "none", the no-match value only a contributed list gives. No schema can refuse it, as a rule-list file doesn't say its kind; the evaluator records a computed "none" from the flow's list as UNKNOWN */
 @summary("benchhand flow definition (flow.yaml), provisional")
 @id("https://benchhand.github.io/benchhand/contracts/flow/flow.schema.json")
-@extension("x-version", "0.2.1")
+@extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 model Flow {
   flow_version: 1;
@@ -43,7 +45,123 @@ model Flow {
 
   /** The stages at which a tool of each stage-gate class may run. A flow without stage_checks refuses every seal, freeze and release */
   stage_checks?: FlowStageChecks;
+
+  /** The hybrid profile's phases (spec 001, FR-066). A flow without phases is the legacy profile: the engine derives no phase. The phase is the input of a read's projection, derived from the stage, the commitments and the profile on every read; no record field holds it. The flow loader refuses a stage that sits in no phase or in two */
+  @minItems(1)
+  phases?: FlowPhase[];
+
+  /** The owner's four commitments, each on its human step (spec 001, FR-068). The flow loader refuses a commitment on a gate the flow doesn't declare, and one that isn't brief, approach, freeze and issue on the gates brief, layout_freeze, design_freeze and release */
+  commitments?: FlowCommitments;
+
+  /** How the record shows a check of the checks_by_iteration list, by its check id. A check without an entry is the check bundle named by its id. The pinned list decides which checks are expected (spec 001, FR-072). The flow loader refuses an entry for a full sweep that doesn't require smoke false and changed_only null and exclude a smoke case, so that no smoke sweep matches it */
+  @extension("propertyNames", CheckId)
+  check_evidence?: Record<CheckEvidence>;
+
+  /** The activity that owns a finding, by the first route whose prefix starts its code (spec 001, FR-070). The flow loader refuses a route whose activity names a stage the flow doesn't have or a role that stage's guides don't declare */
+  finding_routes?: FindingRoute[];
 }
+
+/** One phase of the hybrid profile: its id and label, the view the server assesses for it, and the stages it covers. Make and test is optional, and covers no stage of the enum */
+model FlowPhase {
+  /** The phase id, such as brief or make_and_test */
+  id: Records.Common.text;
+
+  label: Records.Common.nonblank_text;
+  view: FlowPhaseView;
+
+  @uniqueItems
+  stages: Records.Common.stage[];
+
+  /** True for a phase the project switches on, such as Make and test. Absent means false */
+  optional?: boolean;
+}
+
+/** The per-phase view a phase's read shows, one server-side assessment of the version (spec 001, FR-067) */
+union FlowPhaseView {
+  "obligations",
+  "risks_and_options",
+  "iterations_and_coverage",
+  "packets",
+  "trials",
+}
+
+/** The four commitments, by their kind (record/decision.schema.json#/$defs/commitment_kind). A brief or approach binds named basis items and lists their kinds; a freeze or issue binds the sealed bytes of its version and evidence, and lists none (spec 001, FR-068, FR-069) */
+@extension("propertyNames", Records.Decision.commitment_kind)
+model FlowCommitments {
+  brief: FlowBriefCommitment;
+  approach: FlowApproachCommitment;
+  freeze: FlowSealedCommitment;
+  issue: FlowSealedCommitment;
+}
+
+/** The brief: the gate whose human step makes it, and the kinds of named basis item it binds, as ADR-0019 binds approved items. It binds requirement and verification, each once, in any order */
+model FlowBriefCommitment {
+  gate: Records.Common.gate_id;
+
+  @minItems(2)
+  @maxItems(2)
+  @uniqueItems
+  items: BriefItemKind[];
+}
+
+/** The approach: the gate whose human step makes it, and the kinds of named basis item it binds, as ADR-0019 binds approved items. It binds variant, scores and interface, each once, in any order */
+model FlowApproachCommitment {
+  gate: Records.Common.gate_id;
+
+  @minItems(3)
+  @maxItems(3)
+  @uniqueItems
+  items: ApproachItemKind[];
+}
+
+/** A freeze or issue: the gate whose human step makes it. It binds the sealed bytes of its version and evidence, so it lists no items */
+model FlowSealedCommitment {
+  gate: Records.Common.gate_id;
+}
+
+/** The kind of a named basis item of the brief, the part before the colon of record/product.schema.json#/$defs/named_basis_item: requirement:<REQ id> or verification:<REQ id> */
+union BriefItemKind {
+  "requirement",
+  "verification",
+}
+
+/** The kind of a named basis item of the approach, the part before the colon of record/product.schema.json#/$defs/named_basis_item: variant:chosen, scores:<candidate id> or interface:<IF id> */
+union ApproachItemKind {
+  "variant",
+  "scores",
+  "interface",
+}
+
+/** How the record shows one check: a bundle under top whose properties match each one given. kind is the check bundle's directory under checks/<version>/; producer starts the bundle's producer; operation is its recipe's operation; options are values its recipe's options must equal; case_excludes is text its recipe's case must not contain */
+model CheckEvidence {
+  top: CheckEvidenceTop;
+  kind?: Records.Common.text;
+  producer?: Records.Common.text;
+  operation?: Records.Common.text;
+  options?: Record<unknown>;
+  case_excludes?: Records.Common.text;
+}
+
+/** The bundle kind that holds a check's evidence, a kind of record/bundle-manifest.schema.json#/$defs/BundleKind */
+union CheckEvidenceTop {
+  "checks",
+  "motion",
+  "drawings",
+}
+
+/** One route of the route table: a finding whose code starts with prefix goes to activity */
+model FindingRoute {
+  prefix: FindingCodePrefix;
+  activity: FlowActivity;
+}
+
+/** The start of a finding code (record/common.schema.json#/$defs/finding_code), such as process. or engineering.fea */
+@pattern("^[a-z][a-z0-9_]*(\\.[a-z0-9][a-z0-9_]*)*\\.?$")
+scalar FindingCodePrefix extends string;
+
+/** An activity, a stage id and a role its guides declare, such as detail/cad-part-designer or layout/lead */
+@pattern("^[a-z][a-z_]*/[a-z][a-z0-9-]*$")
+scalar FlowActivity extends string;
 
 /** One condition for each stage-gate class the stage check runs (tool/descriptor.schema.json#/$defs/StageGateClass; class none is never checked). Each is evaluated against Flow.Activation.StageCheckActivation, the current stage and the gate state, and holds where a tool of the class may run. A condition that can't be evaluated refuses */
 model FlowStageChecks {
@@ -108,6 +226,10 @@ model FlowSingleHumanGate {
   stage: Records.Common.stage;
 
   kind: "single-human";
+
+  /** Whether the human step asks the user. false makes it agent-owned (spec 001, FR-011, FR-074). Absent means true, the legacy behaviour. The flow loader refuses false on the four commitment gates, brief, layout_freeze, design_freeze and release (FR-027), and a flow with phases that leaves it out of a human step */
+  asks_user?: boolean;
+
   requires: {
     human: CelExpressions;
   };
@@ -121,6 +243,10 @@ model FlowStagedGate {
   stage: Records.Common.stage;
 
   kind: "provisional+full+human";
+
+  /** Whether the human step asks the user, as on a single-human gate */
+  asks_user?: boolean;
+
   requires: {
     provisional: CelExpressions;
 
