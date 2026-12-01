@@ -471,7 +471,7 @@ model assembly_drawing {
   ]
 )
 model assembly_operation {
-  id: step_id;
+  id: Common.assembly_operation_id;
   kind:
     | "press_fit"
     | "heat_set"
@@ -521,7 +521,7 @@ model assembly_operation {
 
   @minItems(1)
   @uniqueItems
-  predecessors?: step_id[];
+  predecessors?: Common.assembly_operation_id[];
 
   /** parts this operation encloses: no later operation reaches them */
   @minItems(1)
@@ -607,14 +607,10 @@ model assembly_operation {
   };
 }
 
-/** A step id, unique in the operations list */
-@pattern("^[a-z][a-z0-9_-]*$")
-scalar step_id extends string;
-
 /** The ids of the joining steps that retain a placed part, each once */
 @minItems(1)
 @uniqueItems
-model retaining_steps is step_id[];
+model retaining_steps is Common.assembly_operation_id[];
 
 @@example(
   Assembly,
@@ -1084,6 +1080,18 @@ model retaining_steps is step_id[];
             envelope_part: "LMP-0014",
           }
         ],
+      },
+      #{
+        id: "bushing_bond",
+        kind: "join",
+        part: "LMP-0008",
+        into: "LMP-0001",
+        direction: #[0, 0, -1],
+        acceptance: #{
+          kind: "seated",
+          features: #["bushing_flange", "boss_top_face"],
+        },
+        consumables: #["Retaining adhesive"],
       },
       #{
         id: "bushing_glue",

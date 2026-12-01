@@ -8,7 +8,7 @@ direction: right
     class: owned
     label: "assembly_operation  «type»"
     shape: sql_table
-    "id": "step_id" { constraint: "req" }
+    "id": "assembly_operation_id" { constraint: "req" }
     "kind": "enum" { constraint: "req" }
     "part": "part_ref or subassembly_id" { constraint: "req" }
     "sub_build": "subassembly_id"
@@ -19,7 +19,7 @@ direction: right
     "tools": "string[]"
     "consumables": "string[]"
     "verify_joint": "string"
-    "predecessors": "step_id[1..*]"
+    "predecessors": "assembly_operation_id[1..*]"
     "closes": "part_ref[1..*]"
     "tool_access": "object[1..*]"
     "engagement": "quantity_fact"

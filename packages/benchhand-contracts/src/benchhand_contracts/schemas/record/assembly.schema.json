@@ -1176,6 +1176,27 @@
           ]
         },
         {
+          "id": "bushing_bond",
+          "kind": "join",
+          "part": "LMP-0008",
+          "into": "LMP-0001",
+          "direction": [
+            0,
+            0,
+            -1
+          ],
+          "acceptance": {
+            "kind": "seated",
+            "features": [
+              "bushing_flange",
+              "boss_top_face"
+            ]
+          },
+          "consumables": [
+            "Retaining adhesive"
+          ]
+        },
+        {
           "id": "bushing_glue",
           "kind": "hold",
           "part": "LMP-0008",
@@ -1675,7 +1696,7 @@
       ],
       "properties": {
         "id": {
-          "$ref": "#/$defs/step_id"
+          "$ref": "common.schema.json#/$defs/assembly_operation_id"
         },
         "kind": {
           "enum": [
@@ -1772,7 +1793,7 @@
           "minItems": 1,
           "uniqueItems": true,
           "items": {
-            "$ref": "#/$defs/step_id"
+            "$ref": "common.schema.json#/$defs/assembly_operation_id"
           }
         },
         "closes": {
@@ -2258,18 +2279,13 @@
         }
       ]
     },
-    "step_id": {
-      "description": "A step id, unique in the operations list",
-      "type": "string",
-      "pattern": "^[a-z][a-z0-9_-]*$"
-    },
     "retaining_steps": {
       "description": "The ids of the joining steps that retain a placed part, each once",
       "type": "array",
       "minItems": 1,
       "uniqueItems": true,
       "items": {
-        "$ref": "#/$defs/step_id"
+        "$ref": "common.schema.json#/$defs/assembly_operation_id"
       }
     }
   }

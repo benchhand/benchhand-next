@@ -5,7 +5,10 @@
  * One assembly operation. A joining step (press_fit, heat_set, retaining_ring, insert, fasten or join) puts `part` into `into` along `direction` (in the receiving part's model frame) until the acceptance holds; the fit, insert or ring comes from the interface limit of the same kind. predecessors name the operations that must come first, closes the parts it encloses, and tool_access the tools that must reach. A tool name alone is display text: its reach stays unknown. path, when given, is the part's insertion path; without it the part travels in a straight line along direction, and checks report that default. edge_distance is a fastener, insert or heat-set joint's distance from its hole to the nearest edge against its sourced criterion. A place step installs `part` without a joint, and retained_by names the later joining steps that hold it. A bench step opens the sub-build named by sub_build on its base `part`. A hold step keeps `part` in its fixture, in orientation, for duration. sub_build is the key of the sub-build unit a step belongs to, and instructions are written guidance that no check reads. The schema refuses a field that a kind forbids; validate checks what needs the whole record
  */
 export type AssemblyOperation = {
-  id: StepId;
+  /**
+   * an assembly.yaml operations id
+   */
+  id: string;
   kind:
     | "press_fit"
     | "heat_set"
@@ -44,8 +47,10 @@ export type AssemblyOperation = {
   verify_joint?: string;
   /**
    * @minItems 1
+   *
+   * Items: an assembly.yaml operations id
    */
-  predecessors?: [StepId, ...StepId[]];
+  predecessors?: [string, ...string[]];
   /**
    * parts this operation encloses: no later operation reaches them
    *
@@ -219,10 +224,6 @@ export type AssemblyOperation = {
       | FactNotApplicable;
   };
 };
-/**
- * A step id, unique in the operations list
- */
-export type StepId = string;
 /**
  * An occurrence reference, or a PN that has exactly one occurrence
  */
@@ -461,8 +462,10 @@ export type Vector2 = [number, number, number];
  * The ids of the joining steps that retain a placed part, each once
  *
  * @minItems 1
+ *
+ * Items: an assembly.yaml operations id
  */
-export type RetainingSteps = [StepId, ...StepId[]];
+export type RetainingSteps = [string, ...string[]];
 /**
  * hold or bench: the part's up direction while it is held, in its own model frame
  *

@@ -220,19 +220,6 @@ class Units(Enum):
     m = "m"
 
 
-class RetainingSteps(RootModel[list[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]*$")]]]):
-    """
-    The ids of the joining steps that retain a placed part, each once
-    """
-
-    root: Annotated[
-        list[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]*$")]], Field(min_length=1)
-    ]
-    """
-    The ids of the joining steps that retain a placed part, each once
-    """
-
-
 class Mechanism(ContractModel):
     """
     A centred slider-crank: the driver turns the crank about crank_axis through origin_mm; the piston slides along bank_axis
@@ -346,6 +333,19 @@ class Path(ContractModel):
     )
     start: Annotated[list[float], Field(max_length=3, min_length=3)]
     via: Annotated[list[common_schema.Vector] | None, Field(min_length=1)] = None
+
+
+class RetainingSteps(RootModel[list[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]*$")]]]):
+    """
+    The ids of the joining steps that retain a placed part, each once
+    """
+
+    root: Annotated[
+        list[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]*$")]], Field(min_length=1)
+    ]
+    """
+    The ids of the joining steps that retain a placed part, each once
+    """
 
 
 class Occurrence(ContractModel):
@@ -558,7 +558,7 @@ class AssemblyOperation(ContractModel):
     )
     id: Annotated[str, Field(pattern="^[a-z][a-z0-9_-]*$")]
     """
-    A step id, unique in the operations list
+    an assembly.yaml operations id
     """
     kind: Kind1
     part: (

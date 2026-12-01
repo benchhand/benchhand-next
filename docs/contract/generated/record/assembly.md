@@ -953,6 +953,27 @@ Example:
       ]
     },
     {
+      "id": "bushing_bond",
+      "kind": "join",
+      "part": "LMP-0008",
+      "into": "LMP-0001",
+      "direction": [
+        0,
+        0,
+        -1
+      ],
+      "acceptance": {
+        "kind": "seated",
+        "features": [
+          "bushing_flange",
+          "boss_top_face"
+        ]
+      },
+      "consumables": [
+        "Retaining adhesive"
+      ]
+    },
+    {
       "id": "bushing_glue",
       "kind": "hold",
       "part": "LMP-0008",
@@ -1184,7 +1205,7 @@ Type: object
 
 | Property | Type | Required | Description |
 |---|---|---|---|
-| `id` | [`step_id`](#step_id) | yes |  |
+| `id` | [`assembly_operation_id`](common.md#assembly_operation_id) | yes |  |
 | `kind` | one of `"press_fit"`, `"heat_set"`, `"retaining_ring"`, `"insert"`, `"fasten"`, `"join"`, `"close"`, `"adjust"`, `"inspect"`, `"disassemble"`, `"place"`, `"bench"`, `"hold"` | yes |  |
 | `part` | [`part_ref`](#part_ref) or [`subassembly_id`](#subassembly_id) | yes | The part the step moves or works on, or the id of a sub-build that a place or joining step installs as one unit |
 | `sub_build` | [`subassembly_id`](#subassembly_id) | no | The key of the sub-build unit the step belongs to: the id of the record subassembly the unit builds. A bench step opens the unit |
@@ -1197,7 +1218,7 @@ Type: object
 | `tools` | array of string | no |  |
 | `consumables` | array of string | no |  |
 | `verify_joint` | string | no | `pattern: "^J-[0-9]{3}$"` |
-| `predecessors` | array of [`step_id`](#step_id) | no | `minItems: 1`, `uniqueItems: true` |
+| `predecessors` | array of [`assembly_operation_id`](common.md#assembly_operation_id) | no | `minItems: 1`, `uniqueItems: true` |
 | `closes` | array of [`part_ref`](#part_ref) | no | parts this operation encloses: no later operation reaches them `minItems: 1`, `uniqueItems: true` |
 | `tool_access` | array of object | no | `minItems: 1` |
 | `tool_access[].tool` | string | yes | `minLength: 1` |
@@ -1601,18 +1622,10 @@ Condition:
 }
 ```
 
-### `step_id`
-
-A step id, unique in the operations list
-
-Type: string
-
-Constraints: `pattern: "^[a-z][a-z0-9_-]*$"`
-
 ### `retaining_steps`
 
 The ids of the joining steps that retain a placed part, each once
 
-Type: array of [`step_id`](#step_id)
+Type: array of [`assembly_operation_id`](common.md#assembly_operation_id)
 
 Constraints: `minItems: 1`, `uniqueItems: true`

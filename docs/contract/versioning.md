@@ -251,7 +251,7 @@ Migration note: the job service writes its times as whole-second UTC strings end
   - `instructions`, at least one `Common.nonblank_text`;
   - the hold fields in prototype #334's form: `duration`, a `quantity_fact`; `fixture`, a `Common.text`; `orientation`, a `Common.vector`; and `cure`, with a required `time` and an optional `temperature`, each a `quantity_fact`.
 - A `tool_access` entry gains the optional `envelope_part`, a PN.
-- `id` and each `predecessors` entry refer to the new scalar `step_id`, which holds the pattern they had inline. The alias rule reads both as unchanged.
+- `id` and each `predecessors` entry refer to `Common.assembly_operation_id`, which has the pattern they had inline, and so do the `retaining_steps` entries. The alias rule reads `id` and `predecessors` as unchanged.
 - The descriptions of `direction` and `approach` put them in the receiving part's model frame. Those of `envelope` and `envelope_part` put the envelope in the operated part's model frame at the engaged pose.
 - Six conditionals join the `allOf`. Three gate on a new kind:
   - a `place` requires `into`, `direction` and `acceptance`, and refuses `edge_distance`, `engagement`, `torque`, `retention` and `closes`;

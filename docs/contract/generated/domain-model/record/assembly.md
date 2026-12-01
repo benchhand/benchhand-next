@@ -227,7 +227,7 @@ One assembly operation. A joining step (press_fit, heat_set, retaining_ring, ins
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `id` | `step_id` | yes |  |
+| `id` | `assembly_operation_id` | yes |  |
 | `kind` | `enum` | yes |  |
 | `part` | `part_ref or subassembly_id` | yes | The part the step moves or works on, or the id of a sub-build that a place or joining step installs as one unit |
 | `sub_build` | `subassembly_id` | no | The key of the sub-build unit the step belongs to: the id of the record subassembly the unit builds. A bench step opens the unit |
@@ -238,7 +238,7 @@ One assembly operation. A joining step (press_fit, heat_set, retaining_ring, ins
 | `tools` | `string[]` | no |  |
 | `consumables` | `string[]` | no |  |
 | `verify_joint` | `string` | no |  |
-| `predecessors` | `step_id[1..*]` | no |  |
+| `predecessors` | `assembly_operation_id[1..*]` | no |  |
 | `closes` | `part_ref[1..*]` | no | parts this operation encloses: no later operation reaches them |
 | `tool_access` | `object[1..*]` | no |  |
 | `engagement` | `quantity_fact` | no |  |

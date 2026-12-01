@@ -368,6 +368,16 @@ def test_the_published_examples_show_each_new_step_kind() -> None:
     assert [step["id"] for step in steps if "retained_by" in step] == ["arm_pin", "arm_install"]
     assert [step["id"] for step in steps if "cure" in step] == ["bushing_glue"]
     assert [step["id"] for step in steps if step["part"] == "arm_sub"] == ["arm_install"]
+    # The main build joins the bushing to the base before it holds it, so one base remains (FR-022).
+    [kinds_example] = [
+        document
+        for document in _published_examples("assembly")
+        if any(step["kind"] == "bench" for step in document.get("operations", []))
+    ]
+    main_build = [
+        (step["id"], step["kind"]) for step in kinds_example["operations"] if "sub_build" not in step
+    ]
+    assert main_build == [("bushing_bond", "join"), ("bushing_glue", "hold"), ("arm_install", "place")]
     access = [entry for step in steps for entry in step.get("tool_access", [])]
     assert [entry["envelope_part"] for entry in access if "envelope_part" in entry] == ["LMP-0014"]
 

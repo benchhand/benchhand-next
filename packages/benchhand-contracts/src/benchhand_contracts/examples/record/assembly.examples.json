@@ -895,6 +895,27 @@
               ]
             },
             {
+              "id": "bushing_bond",
+              "kind": "join",
+              "part": "LMP-0008",
+              "into": "LMP-0001",
+              "direction": [
+                0,
+                0,
+                -1
+              ],
+              "acceptance": {
+                "kind": "seated",
+                "features": [
+                  "bushing_flange",
+                  "boss_top_face"
+                ]
+              },
+              "consumables": [
+                "Retaining adhesive"
+              ]
+            },
+            {
               "id": "bushing_glue",
               "kind": "hold",
               "part": "LMP-0008",
@@ -3303,6 +3324,27 @@
                 ]
               },
               {
+                "id": "bushing_bond",
+                "kind": "join",
+                "part": "LMP-0008",
+                "into": "LMP-0001",
+                "direction": [
+                  0,
+                  0,
+                  -1
+                ],
+                "acceptance": {
+                  "kind": "seated",
+                  "features": [
+                    "bushing_flange",
+                    "boss_top_face"
+                  ]
+                },
+                "consumables": [
+                  "Retaining adhesive"
+                ]
+              },
+              {
                 "id": "bushing_glue",
                 "kind": "hold",
                 "part": "LMP-0008",
@@ -3466,6 +3508,27 @@
                 ]
               },
               {
+                "id": "bushing_bond",
+                "kind": "join",
+                "part": "LMP-0008",
+                "into": "LMP-0001",
+                "direction": [
+                  0,
+                  0,
+                  -1
+                ],
+                "acceptance": {
+                  "kind": "seated",
+                  "features": [
+                    "bushing_flange",
+                    "boss_top_face"
+                  ]
+                },
+                "consumables": [
+                  "Retaining adhesive"
+                ]
+              },
+              {
                 "id": "bushing_glue",
                 "kind": "hold",
                 "part": "LMP-0008",
@@ -3611,6 +3674,27 @@
                     ],
                     "envelope_part": "LMP-0014"
                   }
+                ]
+              },
+              {
+                "id": "bushing_bond",
+                "kind": "join",
+                "part": "LMP-0008",
+                "into": "LMP-0001",
+                "direction": [
+                  0,
+                  0,
+                  -1
+                ],
+                "acceptance": {
+                  "kind": "seated",
+                  "features": [
+                    "bushing_flange",
+                    "boss_top_face"
+                  ]
+                },
+                "consumables": [
+                  "Retaining adhesive"
                 ]
               },
               {
