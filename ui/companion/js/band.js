@@ -15,7 +15,7 @@ import { show } from "./timeline.js";
 let rec = null;
 let blockerOpen = false;  // the blocker popover in the title bar
 /** The phases with a page of their own, and the page each opens. */
-export const PAGE_OF = { brief: "brief", choose: "design" };
+export const PAGE_OF = { brief: "brief", choose: "design", develop: "develop" };
 const checkName = (family) => copy.checks.families[family] ?? family;
 
 /** A commitment whose basis changed, in the band: a warning and the word beside the phase's last line; the
@@ -68,7 +68,7 @@ function reasonRows(latest, failed) {
 
 function openCheck(latest, family, kind) {
   // From a phase page, go back to the workbench first: Checks lives there, hidden under the page.
-  if (state.page) set({ page: null });
+  if (state.page) set({ page: null, push: true });
   show(latest.label);
   set({ tab: "checks" });
   // Checks renders after its data loads: wait for the group, then bring it into view, mark it and focus it.

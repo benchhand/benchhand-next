@@ -13,6 +13,7 @@ import { h, fill, status, icon, fmt, skeleton, errorState } from "./dom.js";
 import { lightboxImage } from "./lightbox.js";
 import { state, set, subscribe, readPage, readHidden } from "./state.js";
 import { phaseSummary } from "./record.js";
+import { show } from "./timeline.js";
 
 let rec = null;
 let entered = false;   // the page was opened from the workbench, so Back can pop that history entry
@@ -167,9 +168,42 @@ function scoreBlock(s, rows, total, i) {
     note, table);
 }
 
-const RENDER = { brief: briefPage, design: designPage };
+/** Each built version as one row, newest first: its label, and its check outcomes summed over its checks. A row opens
+ * that version in the workbench, as the timeline does. The API serves no per-version change summary, so none shows
+ * (HANDOVER, "A version's change summary"). */
+function developPage() {
+  const c = copy.develop;
+  const sums = (v) => v.checks.reduce((t, ch) => {
+    for (const [k, n] of Object.entries(ch.outcome_counts ?? {})) t[k] = (t[k] ?? 0) + n;
+    return t;
+  }, {});
+  const open = (label) => {
+    set({ page: null, push: true });
+    show(label);
+    requestAnimationFrame(() => document.querySelector('.step[aria-checked="true"]')?.focus());
+  };
+  const cols = ["pass", "fail", "unknown", "not_applicable"];
+  const rows = [...rec.versions].reverse();
+  return [h("section.iterations", { "aria-labelledby": "iterations-title" },
+    h("h2.page-section", { id: "iterations-title" }, c.heading(rows.length)),
+    h("table.data.iterations-table", {},
+      h("caption.visually-hidden", {}, c.caption),
+      h("thead", {}, h("tr", {}, h("th", { scope: "col" }, c.version), cols.map((k) => h("th.end", { scope: "col" }, c.cols[k])))),
+      h("tbody", {}, rows.map((v) => {
+        const t = sums(v);
+        const none = !v.checks.length;
+        return h(`tr.iteration${v.label === state.version ? ".is-shown" : ""}`, { "data-version": v.label, onClick: (e) => { if (!e.target.closest("button")) open(v.label); } },
+          h("th", { scope: "row" }, h("button.iteration-open", { type: "button", "data-key": `iteration:${v.label}`,
+            "aria-label": c.open(v.label), "aria-current": v.label === state.version ? "true" : null, onClick: () => open(v.label) },
+          h("span", {}, v.label), icon("arrow-up-right"))),
+          none ? h("td.muted", { colspan: "4" }, c.noChecks)
+            : cols.map((k) => h("td.num", {}, t[k] ? String(t[k]) : h("span.muted", { "aria-label": "0" }, "0"))));
+      }))))];
+}
+
+const RENDER = { brief: briefPage, design: designPage, develop: developPage };
 /** The phase each page belongs to. */
-export const PHASE_OF = { brief: "brief", design: "choose" };
+export const PHASE_OF = { brief: "brief", design: "choose", develop: "develop" };
 
 /** Leave the page for the workbench: pop the history entry the page added, or replace it when opened directly. */
 export function closePage() {

@@ -65,6 +65,12 @@ A check's row in Files has no `url`. The page asks the record server for
 `record/checks/<version>/<family>/result.json` and offers it when that answers. Proposed: a `url` on the file entry,
 as the other files have.
 
+### A version's change summary
+
+Develop and verify lists every built version with its check outcomes. `versions.json` has no summary of what each
+version changed, so the rows show none. Proposed: `versions[].summary`, one line the build records with the
+version, such as "Hinge hanger tongue 9 to 8.9 mm; bush stop -3.65 to -3.6".
+
 ### When a commitment's basis changed
 
 No proposal: the record has the field. "Out of date" renders only from `flow.commitments[].invalidations` (record

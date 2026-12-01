@@ -154,6 +154,38 @@ def check_blocker(page: Page) -> None:
     )
 
 
+def check_iterations(page: Page, base: str, shots: Path | None = None) -> None:
+    """R34: Develop and verify lists every version the API serves, one row each, and a row opens it in the workbench;
+    Back returns to the page."""
+    page.goto(f"{base}/#/develop")
+    page.wait_for_selector(".iterations-table")
+    api = page.evaluate("async () => (await (await fetch('/api/versions.json')).json()).versions.length")
+    rows = page.locator(".iterations-table tbody tr").count()
+    if rows != api:
+        fail(f"iterations: {rows} rows for {api} versions")
+    page.focus('[data-key="iteration:v29"]')
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(600)
+    got = page.evaluate("""() => ({ page: !document.getElementById('page').hidden, shown: document.querySelector('.step[aria-checked=true]')?.textContent,
+      focus: document.activeElement.classList.contains('step') })""")
+    if got["page"] or got["shown"] != "29" or not got["focus"]:
+        fail(f"iterations: Enter on v29 gave {got}")
+    page.go_back()
+    page.wait_for_selector(".iterations-table")
+    if shots:
+        for w, hgt in ((1280, 800), (1920, 1080)):
+            page.set_viewport_size({"width": w, "height": hgt})
+            for theme in ("light", "dark"):
+                page.evaluate(f"() => {{ document.documentElement.dataset.theme = '{theme}'; }}")
+                page.wait_for_timeout(200)
+                page.screenshot(path=str(shots / f"iterations-{w}-{theme}.png"))
+        page.evaluate("() => { delete document.documentElement.dataset.theme; }")
+        page.set_viewport_size({"width": 1280, "height": 800})
+    page.goto(f"{base}/")
+    ready(page)
+    print(f"ok iterations: {rows} rows for {api} versions; Enter on v29 shows it and focuses its step; Back returns")
+
+
 def check_blocker_from_pages(page: Page, base: str) -> None:
     """A blocker line clicked on a phase page leaves the page, opens Checks and focuses the line's finding group."""
     seen = []
@@ -682,6 +714,7 @@ def main() -> None:
         check_r3(page, base)
         check_no_digests(page, base)
         check_blocker_from_pages(page, base)
+        check_iterations(page, base, r3)
         check_invalidation(browser, base)
         check_scaling(browser, base, r3)
         page.goto(f"{base}/")

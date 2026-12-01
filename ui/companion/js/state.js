@@ -24,7 +24,7 @@ function store(key, on) {
  * The hash holds the page and the hidden parts: `#/design?hide=GHA-0001,GHA-0002`. The page part is `/brief` or
  * `/design`, or nothing for the workbench; `hide` lists the parts the view leaves out.
  */
-export const PAGES = ["brief", "design"];
+export const PAGES = ["brief", "design", "develop"];
 function hashParts() {
   const raw = location.hash.slice(1);
   const m = raw.match(/^\/([a-z]+)\??(.*)$/);
@@ -66,13 +66,14 @@ export const state = {
 };
 
 export function set(patch) {
-  const { fromHistory, ...values } = patch;
+  const { fromHistory, push, ...values } = patch;
   const wasPage = state.page;
   Object.assign(state, values);
   if ("labels" in patch) store(LABELS_KEY, patch.labels);
   if ("selectColour" in patch) store(SELECT_KEY, patch.selectColour);
-  // Leaving the workbench for a page adds a history entry; moving between pages or back replaces it.
-  if ("page" in patch && !fromHistory) writeHash(!wasPage && !!values.page);
+  // Leaving the workbench for a page adds a history entry; moving between pages or back replaces it. Leaving a page
+  // to open something in the workbench (`push`) adds one too, so Back returns to the page.
+  if ("page" in patch && !fromHistory) writeHash(!!push || (!wasPage && !!values.page));
   else if ("hidden" in patch) writeHash(false);
   if ("base" in patch || "noCompare" in patch) writeCompare();
   for (const fn of listeners) fn(state, patch);

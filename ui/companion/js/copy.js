@@ -277,6 +277,15 @@ export const copy = {
     method: { T: "Test", A: "Analysis", I: "Inspection", D: "Demonstration" },
   },
 
+  develop: {
+    heading: (n) => `Versions · ${n}`,
+    caption: "Each built version, newest first, with its check outcomes summed over its checks",
+    version: "Version",
+    cols: { pass: "Passed", fail: "Failed", unknown: "Not verified", not_applicable: "N/A" },
+    open: (v) => `Open ${v} in the workbench`,
+    noChecks: "No check results",
+  },
+
   choose: {
     heading: "Design",
     designs: (n) => `Designs · ${n}`,

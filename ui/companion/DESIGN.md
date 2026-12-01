@@ -171,9 +171,12 @@ The frame is desktop only. It fills any window from 1280 to 2560 px wide and fro
   versions outrun the width and keeps the shown version in view.
 - **Record column** (right, 23rem from 1280, 20rem below): tabs Changes, Checks, Parts and Files. Only the tab
   body scrolls.
-- **Phase pages**: Brief (`#/brief`) and Design (`#/design`) replace the model and the record column
-  under the band. Brief reads the decision on the left, at most 40rem wide, with the requirements beside it.
-  Design spreads the decision and every candidate across the width, and an out-of-date commitment sits beside them.
+- **Phase pages**: Brief (`#/brief`), Design (`#/design`) and Develop and verify (`#/develop`) replace the model
+  and the record column under the band. Brief reads the decision on the left, at most 40rem wide, with the
+  requirements beside it. Design spreads the decision and every candidate across the width, and an out-of-date
+  commitment sits beside them. Develop and verify lists every built version, newest first: its label and its check
+  outcomes (passed, failed, not verified, n/a) summed over its checks. A row opens that version in the workbench,
+  and Back returns to the list. The record holds no per-version change summary yet, so the rows carry none.
 
 One spacing scale, 4/8 px: 4, 8, 12, 16, 24, 32 and 48. Every region's content starts on one left edge, the
 16 px inset of the band, the viewer bar and the record column. Nothing floats outside its container except
