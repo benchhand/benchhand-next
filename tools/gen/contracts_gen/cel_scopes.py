@@ -5,7 +5,7 @@
 """The rule-scope file, ``contracts/cel/scopes.yaml``, and the structural walk of each scope it declares
 (ADR-0020, "Structural scopes"; spec 002 FR-001, FR-003 to FR-005, FR-014 and FR-043).
 
-``check_scope_file`` reads the file, the only place scopes are declared, in this order:
+``load_scope_file`` reads the file, the only place scopes are declared, once, in this order:
 
 1. It parses the file as YAML, with an unquoted date kept a string, and validates it against
    ``Cel.Scope.RuleScopeFile`` through ``benchhand_contracts.violations`` and the freshly published schemas.
@@ -235,12 +235,6 @@ class ScopeFile:
 
     profile: dict[str, Any]
     scopes: tuple[TypedScope, ...]
-
-
-def check_scope_file(path: Path, contracts: Sequence[Contract]) -> tuple[TypedScope, ...]:
-    """Every scope of the scope file at ``path``, typed against the published schemas in ``contracts``.
-    Raises as ``load_scope_file`` does."""
-    return load_scope_file(path, contracts).scopes
 
 
 def load_scope_file(path: Path, contracts: Sequence[Contract]) -> ScopeFile:

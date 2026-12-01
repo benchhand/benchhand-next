@@ -86,7 +86,6 @@ from contracts_gen.cel_scopes import (
     TypedScope,
     TypedVariable,
     check_declared_types,
-    check_scope_file,
     load_scope_file,
     proto_json_name,
 )
@@ -400,6 +399,10 @@ def contracts() -> list[Contract]:
     return [*load_contracts(REPO_ROOT / SCHEMAS_OUT), Contract(SHAPES, shapes)]
 
 
+def _typed_scopes(path: Path, contracts: list[Contract]) -> tuple[TypedScope, ...]:
+    return load_scope_file(path, contracts).scopes
+
+
 def _variable(name: str, pointer: str, schema: str = SHAPES_ID) -> dict[str, str]:
     return {"name": name, "schema": schema, "pointer": pointer}
 
@@ -417,12 +420,12 @@ def _write(tmp_path: Path, document: Any) -> Path:
 
 
 def _check(tmp_path: Path, contracts: list[Contract], *scopes: dict) -> tuple[TypedScope, ...]:
-    return check_scope_file(_write(tmp_path, {"profile": PROFILE, "scopes": list(scopes)}), contracts)
+    return _typed_scopes(_write(tmp_path, {"profile": PROFILE, "scopes": list(scopes)}), contracts)
 
 
 def _refused(tmp_path: Path, contracts: list[Contract], document: Any) -> tuple[Finding, ...]:
     with pytest.raises(ScopeFileRefused) as refused:
-        check_scope_file(_write(tmp_path, document), contracts)
+        _typed_scopes(_write(tmp_path, document), contracts)
     return refused.value.findings
 
 
@@ -538,11 +541,11 @@ def test_scope_search_for_a_shape_in_nested_combinators_is_bounded(
     }
     path = _write(tmp_path, document)
     if not codes:
-        (scope,) = check_scope_file(path, extra)
+        (scope,) = _typed_scopes(path, extra)
         assert [v.type.cel_name for v in scope.variables] == ["string"]
         return
     with pytest.raises(ScopeFileRefused) as refused:
-        check_scope_file(path, extra)
+        _typed_scopes(path, extra)
     assert [(f.code, f.message) for f in refused.value.findings] == [
         (LIMIT_EXCEEDED, "test/deep.schema.json#: the search for a shape passes 64 nested combinators")
     ]
@@ -610,11 +613,11 @@ def test_scope_null_branch_search_spends_the_walk_budget(
     }
     path = _write(tmp_path, document)
     if not refused:
-        (scope,) = check_scope_file(path, extra)
+        (scope,) = _typed_scopes(path, extra)
         assert _fields(scope, "benchhand.contracts.test.hops.Hops")["value"].cel_name == "wrapper(string)"
         return
     with pytest.raises(ScopeFileRefused) as refusal:
-        check_scope_file(path, extra)
+        _typed_scopes(path, extra)
     assert [f.code for f in refusal.value.findings] == [LIMIT_EXCEEDED]
 
 
@@ -716,7 +719,7 @@ def test_scope_file_that_isnt_yaml_is_refused(tmp_path: Path, contracts: list[Co
     path = tmp_path / "scopes.yaml"
     path.write_text("profile: [unclosed\n", encoding="utf-8")
     with pytest.raises(ScopeFileRefused) as refused:
-        check_scope_file(path, contracts)
+        _typed_scopes(path, contracts)
     (finding,) = refused.value.findings
     assert (finding.code, finding.line) == (FILE_INVALID, 2)
 
@@ -763,7 +766,7 @@ def test_scope_file_values_yaml_builds_badly_are_refused_by_the_shared_validator
 ) -> None:
     container, name, pointer, message = case
     with pytest.raises(ScopeFileRefused) as refused:
-        check_scope_file(_raw_scope_file(tmp_path, container, name), contracts)
+        _typed_scopes(_raw_scope_file(tmp_path, container, name), contracts)
     assert [(f.code, f.pointer, f.message) for f in refused.value.findings] == [
         (FILE_INVALID, pointer, message)
     ]
@@ -781,7 +784,7 @@ def test_scope_file_parser_failure_is_refused_without_its_text(
     tmp_path: Path, contracts: list[Contract], container: str, message: str
 ) -> None:
     with pytest.raises(ScopeFileRefused) as refused:
-        check_scope_file(_raw_scope_file(tmp_path, container, "test.scope"), contracts)
+        _typed_scopes(_raw_scope_file(tmp_path, container, "test.scope"), contracts)
     assert [(f.code, f.pointer, f.message) for f in refused.value.findings] == [(FILE_INVALID, "", message)]
 
 
@@ -792,7 +795,7 @@ def test_scope_file_with_a_raw_nul_is_refused_without_the_reader_error(
     path = tmp_path / "scopes.yaml"
     path.write_text("profile:\x00\n", encoding="utf-8")
     with pytest.raises(ScopeFileRefused) as refused:
-        check_scope_file(path, contracts)
+        _typed_scopes(path, contracts)
     assert [(f.code, f.pointer, f.message) for f in refused.value.findings] == [
         (FILE_INVALID, "", "the scope file can't be parsed as YAML")
     ]
@@ -801,7 +804,7 @@ def test_scope_file_with_a_raw_nul_is_refused_without_the_reader_error(
 
 def test_scope_file_that_is_missing_is_refused(tmp_path: Path, contracts: list[Contract]) -> None:
     with pytest.raises(ScopeFileRefused) as refused:
-        check_scope_file(tmp_path / "absent.yaml", contracts)
+        _typed_scopes(tmp_path / "absent.yaml", contracts)
     assert [f.code for f in refused.value.findings] == [FILE_INVALID]
 
 
@@ -981,7 +984,7 @@ def test_scope_declared_type_must_name_a_message_of_the_scope(
 
 def test_scope_shipped_file_is_structural_and_types_nothing_dyn() -> None:
     """FR-003: no field of any message the shipped scopes reach, and no variable, is typed dyn."""
-    scopes = check_scope_file(
+    scopes = _typed_scopes(
         REPO_ROOT / CONTRACTS_DIR / SCOPE_FILE_NAME, load_contracts(REPO_ROOT / SCHEMAS_OUT)
     )
     assert scopes
@@ -1109,7 +1112,7 @@ def test_descriptor_set_types_each_field_by_the_adr_0020_table(
 
 @needs_buf
 def test_descriptor_set_of_each_shipped_scope_holds_one_message_per_node_it_reaches(tmp_path: Path) -> None:
-    scopes = check_scope_file(
+    scopes = _typed_scopes(
         REPO_ROOT / CONTRACTS_DIR / SCOPE_FILE_NAME, load_contracts(REPO_ROOT / SCHEMAS_OUT)
     )
     write_descriptor_sets(scopes, tmp_path)
@@ -1413,9 +1416,7 @@ _CEL_GO_HOMOGENEOUS_VALIDATOR = "cel.validator.homogeneous_literals"
 
 
 def _shipped_scopes() -> tuple[TypedScope, ...]:
-    return check_scope_file(
-        REPO_ROOT / CONTRACTS_DIR / SCOPE_FILE_NAME, load_contracts(REPO_ROOT / SCHEMAS_OUT)
-    )
+    return _typed_scopes(REPO_ROOT / CONTRACTS_DIR / SCOPE_FILE_NAME, load_contracts(REPO_ROOT / SCHEMAS_OUT))
 
 
 def _shipped_profile() -> dict[str, Any]:
