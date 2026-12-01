@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """record/rules/trials.py: a trial's revision and specimen are bound to seals that verify (spec 001, FR-073), and
-hw/trials.yaml is read against record/trial. Each trial binds its revision to the version digest of its version
+hw/trials.yaml is read against record/trial, and a requirement's verification.trial against record/requirements. Each trial binds its revision to the version digest of its version
 and its specimen to a sealed bundle bound to that version. A trial naming an unknown revision or specimen is
 refused. Until bhn-sqtk serves seals, validate() reads every seal as absent and refuses every trial."""
 
@@ -216,3 +216,26 @@ def test_a_trial_citing_a_missing_decision_is_a_decision_reference_finding(lamp_
     write_trials(lamp_arm, trial(decision="DR-999"))
     paths = {f.path for f in validate(lamp_arm) if f.code.startswith("decision.")}
     assert "hw/trials.yaml" in paths
+
+
+def set_trial_due(root: Path, due: str) -> None:
+    file = root / "hw/requirements.yaml"
+    requirements = yaml.safe_load(file.read_text(encoding="utf-8"))
+    requirements["requirements"][0]["verification"]["trial"] = due
+    file.write_text(yaml.safe_dump(requirements, sort_keys=False, allow_unicode=True), encoding="utf-8")
+
+
+@pytest.mark.parametrize("due", ["freeze", "issue"])
+def test_a_requirement_names_the_commitment_its_trial_is_due_before(lamp_arm: Path, due: str) -> None:
+    set_trial_due(lamp_arm, due)
+    read = read_record(lamp_arm)
+    assert read.requirements is not None
+    assert read.requirements.requirements[0].verification.trial is not None
+    assert read.requirements.requirements[0].verification.trial.value == due
+
+
+def test_a_trial_due_before_anything_but_freeze_or_issue_is_a_contract_finding(lamp_arm: Path) -> None:
+    set_trial_due(lamp_arm, "release")
+    read = read_record(lamp_arm)
+    assert read.requirements is None
+    assert [error.path for error in read.errors] == ["hw/requirements.yaml"]
