@@ -41,9 +41,13 @@ from a check result or a record file of a named version, and every version can b
 - Second screen, beside a chat harness. Long sessions; the agent produces a new version every few minutes during
   development (the test project spent 26 builds in Develop and verify).
 - Live updates arrive as server-sent events: build progress, a new model released, a check finished, a gate
-  opened. The page reacts; it never pushes anything back.
-- Five phases, computed from the record: Brief; Choose a design; Develop and verify (where most time is spent);
-  Issue a revision; Make and test (optional, off by default).
+  opened. The page reads them and sends nothing back.
+- The record gives five phases:
+  - Brief;
+  - Design;
+  - Develop and verify, where most of the time goes;
+  - Issue a revision;
+  - Make and test, optional and off by default.
 - The owner commits four things in chat: the brief, the approach (at the end of layout), the freeze and the issue.
   Approval states: approved; stale ("Approved on v4 · 3 results changed since"); accepted, not verified.
 - A failed full check can never freeze or issue.
@@ -62,13 +66,13 @@ from a check result or a record file of a named version, and every version can b
 - The 3D model exists only for some versions (in the test project v26, v29, v33 and v36); diffs exist only for
   precomputed pairs. A version without a model or a pair without a diff is a stated data gap, never a guess.
 - Terminology from the record: version (v36), part number (GHA-0005), decision (DR-004), requirement (REQ-004),
-  interface (IF-027), check family (assembly-access, cad), gate.
+  interface (IF-027), check family (`assembly-access`, `cad`), gate.
 
 ## Evidence on Hand
 
-- The test project `gem-harness-anchor`, copied into `ui/prototype/api/` and `ui/prototype/data/` by
-  `ui/prototype/tools/build_api.py` and `build_files.py`: 36 versions, 22 parts on v36, 63 decisions, check
-  results, files with sizes and SHA-256, GLBs for v26, v29, v33 and v36, diffs for the six pairs among them.
+- The test project `gem-harness-anchor`. `ui/prototype/tools/build_api.py` and `build_files.py` copy it into
+  `ui/prototype/api/` and `ui/prototype/data/`. It holds 36 versions, 22 parts on v36, 63 decisions, check
+  results, files with sizes and SHA-256, GLBs for v26, v29, v33 and v36, and diffs for the six pairs among them.
 - Facts the page must render correctly: on v36, assembly access fails (2 insertion paths blocked, 1 tool envelope
   missing, 5 paths not proven clear; 74 passed, 11 not applicable, of 93) and CAD passes (28 of 28). v36 has no
   FEA or sweep result. Concept D was chosen (DR-004).
@@ -86,5 +90,5 @@ from a check result or a record file of a named version, and every version can b
 
 ## Accessibility & Inclusion
 
-WCAG 2.2 AA. Status never by colour alone (shape plus word). The 3D view has a keyboard path and a text
+WCAG 2.2 AA. Every status carries a shape and a word as well as its colour. The 3D view has a keyboard path and a text
 alternative listing what changed and what fails. Reduced motion is honoured.

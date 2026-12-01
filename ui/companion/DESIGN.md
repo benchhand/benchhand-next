@@ -127,13 +127,16 @@ Light follows `prefers-color-scheme`; the band's theme switch overrides it for t
 
 | Token | Light | Dark |
 |---|---|---|
-| ground, surface, viewer | #ffffff | #121212 |
-| surface-2 | #f2f2f2 | #1d1d1d |
-| ink, line-strong | #111111 | #f3f3f3 |
-| ink-muted | #474747 | #b3b3b3 |
-| line | #b8b8b8 | #4a4a4a |
+| ground | #ffffff | #1f2227 |
+| surface | #ffffff | #262a30 |
+| viewer | #ffffff | #363b43 |
+| surface-2 | #f2f2f2 | #30353c |
+| ink | #111111 | #eef0f2 |
+| line-strong | #111111 | #e6e8eb |
+| ink-muted | #474747 | #b9bec6 |
+| line | #b8b8b8 | #4f555e |
 | accent, focus, select | #0b4aa2 | #8fb4ff |
-| accent-ink | #ffffff | #121212 |
+| accent-ink | #ffffff | #1f2227 |
 | fail, removed | #a8001b | #ff8a8a |
 | warn, stale | #7a5000 | #e8bd63 |
 | pass, added | #1d6a2b | #8ad694 |
@@ -144,7 +147,7 @@ Light follows `prefers-color-scheme`; the band's theme switch overrides it for t
 IBM Plex Sans (400, 500, 600) for every word, and IBM Plex Mono (400) for two things only: a raw number in a
 value cell (`.val`, `.data .num`) and a file path (`.path`). Part numbers, parameter names, check names,
 operation ids, finding codes, headings and tooltips are all in Plex Sans. Both faces are self-hosted from
-`ui/companion/vendor/fonts` under the SIL Open Font License 1.1. There is no condensed face.
+`ui/companion/vendor/fonts` under the SIL Open Font License 1.1. No face is condensed.
 
 Fixed rem steps: 12 (legend), 13 (part labels on the model), 14 (rows, tables, controls), 15 (body), 17
 (headings), 20 (the version title and a page title). Body text is 15 px on a 1.5 line height with a 68ch measure.
@@ -153,7 +156,9 @@ the product name in the band.
 
 ## Layout
 
-The frame is desktop only, designed and checked at 1440 and 1280 px and usable from 1024.
+The frame is desktop only. It fills any window from 1280 to 2560 px wide and from 720 px tall, and works from
+1024. The window holds the frame; the record column, the timeline and a phase page scroll inside it
+(`tools/check.py` checks this from 1280 × 720 to 2560 × 1080).
 
 - **Band** (top, always on screen): product and project id; the five phases in a row, each with what it
   committed; the live status, the Follow latest toggle and the theme switch. Under them, the blocker as one line.
@@ -171,9 +176,15 @@ One spacing scale, 4/8 px: 4, 8, 12, 16, 24, 32 and 48. Every region's content s
 16 px inset of the band, the viewer bar and the record column. Nothing floats outside its container except
 tooltips.
 
-One home per kind of information: status and blockers in the band, changes in Changes, check results and
-findings in Checks, parts and parameters in Parts, downloads in Files, history in the timeline, the brief and the
-design choice on their pages.
+Each kind of information has one home:
+
+- status and blockers: the band;
+- changes: Changes;
+- check results and findings: Checks;
+- parts and parameters: Parts;
+- downloads: Files;
+- history: the timeline;
+- the brief and the design choice: their pages.
 
 ## Elevation & Depth
 
@@ -186,7 +197,7 @@ Square: radius `1` and `2` are 0. `pill` is kept for status dots and the version
 
 ## Components
 
-- **Phase**: a top rule (accent when current, ink-muted when done, dashed when not planned) over the phase name
+- **Phase**: a top rule (accent when current, ink-muted when done, dashed when off) over the phase name
   and its commitments ("Approved · DR-001", the chosen concept). Brief and Choose a design are links to their
   pages and show `aria-current="page"` while open. An approval whose check results changed since adds a small
   warning mark at the end of the phase's line; its tooltip names the changed results.
@@ -194,27 +205,56 @@ Square: radius `1` and `2` are 0. `pill` is kept for status dots and the version
   a chevron. Open, a three-column table: the reason with its status shape, the count, and an icon button
   (arrow-up-right, "Open in Checks") that opens that finding group in Checks. At most three rows show before the
   table scrolls. With no failed check the line states that nothing blocks the milestone.
-- **Timeline step**: a 32 px circle with the 14 px version number, solid when the version has a model and dashed
-  when it has none; a result bar under it (solid fail, dotted warn, solid pass, grey no result); a diamond when
-  an approval was recorded on it. The shown version is filled ink; the compared one has an accent ring. Hover
-  shades the circle; focus draws the focus ring around it. The steps are one radio group: arrows, Home and End
-  move.
+- **Timeline step**: a 32 px circle with the 14 px version number. It is solid when the version has a model and
+  dashed when it has none. Under it sits a result bar: solid fail, dotted warn, solid pass, grey no result. A
+  diamond marks a version that carries an approval. The shown version is filled ink, and the compared one has an
+  accent ring. Hover shades the circle; focus draws the focus ring around it. The steps are one radio group:
+  arrows, Home and End move.
 - **Compare**: a "Compare with" select at the control height, as wide as its longest option ("No comparison"),
   and a segmented control, Single · Overlay · Side by side. No comparison shows the shown version alone, with no
   change paint, and writes `?compare=none` to the URL.
-- **Part labels**: each changed part carries a label joined to it by a leader: the part number in a filled
-  `changed` box, then one change per line, the parameter name in regular and `9 → 8.9` in medium, all Plex Sans
-  13 px with tabular figures and 4/8 padding. Three lines show, then "+N more" opens the rest in place. Labels
-  stack in two columns at the pane edges and never overlap; a part out of view keeps its label at the edge with an
-  arrow. Side by side gives each pane its own values. The L key and the tag button turn them on and off.
+- **Part labels**: each changed part carries a label, joined to it by a leader.
+  - The label: the part number in a filled `changed` box, then one change per line. The parameter name is
+    regular and `9 → 8.9` is medium, all Plex Sans 13 px with tabular figures and 4/8 padding. Three lines show,
+    and "+N more" opens the rest in place.
+  - The leader: 1.5 px (`--kit-leader`) with round caps and joins, at sub-pixel points, over a 3 px halo in the
+    surface colour.
+  - The anchor: a point on the part's surface, kept in the part's own frame, so it turns with the model. A covered
+    anchor is a hollow dot with a dimmed leader. The page picks a new point only once the camera has settled and
+    the old one has stayed covered.
+  - Layout: two columns at the pane edges, never overlapping. A label keeps its side until its anchor is 15% of
+    the pane past the centre line, and it keeps its place in the column until another anchor passes it by a
+    row. While the camera moves, nothing swaps sides. Once it has stopped, one eased relayout runs. Labels move
+    at most 600 px/s. Under reduced motion they hold, then snap.
+  - Off screen, the anchor clamps to the edge with an arrow that slides along it. Side by side gives each pane its
+    own values. The L key and the Labels button turn them on and off.
 - **Changed value**: running text: the name, the old value struck through in `ink-muted`, the new one on
   `changed-tint`. A changed record text is a paragraph with the removed words struck and the added words tinted.
 - **Reference**: a boxed part number in Plex Sans medium. Pressing it selects the part on the model and in Parts;
   Shift, Cmd or Ctrl adds it to the selection.
 - **Finding**: one grid per finding, the operation and the field names in the first column, the part and the
   values in the second, so part numbers line up down the list.
-- **Visibility**: each Parts row starts with a checkbox drawn as an eye; the header holds a tri-state Show all.
-  Hiding a part leaves the selection alone.
+- **Parts row**: an eye, the part number, the title and a fold.
+  - The eye is a toggle button, and the only visibility control. The header's "Show all parts" is an eye too:
+    pressed, off, or mixed with "N of M hidden".
+  - A row click selects the part, and Shift, Cmd or Ctrl adds it. The fold opens its details in place without
+    selecting it, and any number of rows can be open.
+  - Hiding a part leaves the selection alone.
+- **Record column**: `clamp(380px, 30vw, 560px)` wide. The separator beside it drags or takes the arrow keys, and
+  it keeps the width in localStorage. A double-click resets it.
+- **View controls**: Labels (tag) and Highlight (highlighter), each a labelled pressed toggle with a tooltip. Full
+  screen (maximize, F) fills the screen with the viewer column, labels and controls included. Esc leaves it.
+- **Picking on the model**: a click selects the part under the cursor, Shift, Cmd or Ctrl adds or removes it, and
+  a click off the model clears. A second click on the same spot, within 4 px, steps into the stack under the
+  cursor, with "2 of 4 · GHA-0118" by the cursor. Alt-click or right-click opens a menu of that stack, which
+  highlights each part as it is hovered or focused. Hidden parts are never picked, and a pick leaves the camera
+  where it is.
+- **Out of date**: a chip on an approval whose check results have changed since. Its tooltip reads "Approved on
+  v4. Results it was based on changed in v36." Pressing it opens the then-and-now table.
+- **Score**: a concept's score opens its breakdown: criterion, weight, score and weighted value, then the total.
+  Weighted is weight × score ÷ 5.
+- **Lightbox**: every image opens in a modal dialog with its caption. Arrows step through its group, and Z or
+  the button switches between fit and 1:1. Esc closes it, and focus returns to the image.
 - **Status**: shape, word and colour from one value.
 - **Term**: dotted underline; its definition shows on hover, focus and tap, stays while the pointer is on it,
   closes on Escape, and stays inside the viewport. Tooltips are sentence case in Plex Sans.
@@ -226,7 +266,7 @@ next step), error (what failed, the message, "Try again"), no result (a check fa
 on the version), no model (the nearest version with one, and a button to show it), no recorded diff (the part
 lists compared instead, labelled), live (building with percent; released, shown or offered), and not connected.
 
-Motion: two durations, 120 and 200 ms, one ease-out curve, for colour and opacity changes only. The live dot and
+Motion: two durations (`--dur-fast`, `--dur-base`), one ease-out curve, for colour and opacity changes only. The live dot and
 skeleton pulse; under `prefers-reduced-motion` both stop and both durations are 0. A newly released model loads into
 the same scene and keeps the camera.
 
@@ -247,4 +287,5 @@ the same scene and keeps the camera.
   are a proposed mock-API field (HANDOVER.md).
 - A check result carries no criterion, measured value or limit; the Checks tab shows the findings the record
   holds and HANDOVER.md proposes the rest.
-- The timeline scrolls sideways at both widths once a project passes about 28 versions.
+- The timeline scrolls sideways once a project passes about 28 versions at 1280 px.
+- The record's file list names files that the record server doesn't hold. Files lists only what it can fetch.
