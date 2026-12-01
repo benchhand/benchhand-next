@@ -21,6 +21,7 @@ from benchhand_core.record.rules import (
     bom,
     decisions,
     drawing,
+    evidence_cells,
     interfaces,
     stage_documents,
     verification,
@@ -41,11 +42,12 @@ def _placement(read: RecordRead) -> tuple[Inventory | None, list[Finding]]:
     return placed, findings + joints(read.assembly, placed) + steps
 
 
-def _verification(matrix: VerificationMatrix, requirements: Requirements | None) -> list[Finding]:
-    """The matrix's skips, then, when requirements.yaml read, the matrix against it."""
+def _verification(root: Path, matrix: VerificationMatrix, requirements: Requirements | None) -> list[Finding]:
+    """The matrix's skips, then, when requirements.yaml read, the matrix against it, then its evidence cells."""
     findings = verification.contract_skips(matrix)
     if requirements is not None:
         findings.extend(verification.check(matrix, requirements))
+    findings.extend(evidence_cells.check(root, matrix))
     return findings
 
 
@@ -71,7 +73,7 @@ def validate(root: Path, *, stage_outputs: StageOutputs | None = None) -> list[F
     if read.bom is not None:
         findings.extend(bom.check(read.bom, read.parts, placed))
     if read.matrix is not None:
-        findings.extend(_verification(read.matrix, read.requirements))
+        findings.extend(_verification(root, read.matrix, read.requirements))
         findings.extend(
             verification.decision_references(read.matrix, read.decisions, read.unreadable_decisions)
         )
