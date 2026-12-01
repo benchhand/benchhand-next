@@ -582,7 +582,10 @@ def _as_data(spec: DocumentSpec, document: Document) -> Any:
 
 def _on_disk(root: Path, spec: DocumentSpec) -> Any:
     """What the file at `spec` states now, or None if it is absent or unreadable. The matrix is read by header
-    name, so a file in another column order or with a byte-order mark that states the same rows is unchanged."""
+    name, so a file in another column order or with a byte-order mark that states the same rows is unchanged.
+    hw/trials.yaml is never read here, so it always reaches save_document_text's no-follow walk."""
+    if spec == documents.TRIALS:  # STUB(bhn-kumu): a guarded read lets trials compare as every document does
+        return None
     try:
         if spec == documents.VERIFICATION:
             matrix, errors = matrix_from_text(read_text(root, spec.path))

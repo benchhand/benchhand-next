@@ -4,9 +4,9 @@
 
 """record/rules/trials.py: a trial's revision and specimen are bound to seals that verify (spec 001, FR-073). Also
 covered: hw/trials.yaml read and saved against record/trial, and a requirement's verification.trial read against
-record/requirements. Each trial binds its revision to the version digest of its version and to the revision
-issued from it, and its specimen to a sealed bundle bound to that version. A trial naming an unknown revision or
-specimen is refused. Until bhn-sqtk serves seals, validate() reads every seal as absent and refuses every trial."""
+record/requirements. Each trial binds its revision to the version digest of its version, and its specimen to a
+sealed bundle bound to that version. A trial naming an unknown revision digest or specimen is refused. Until
+bhn-sqtk serves seals, validate() reads every seal as absent and refuses every trial."""
 
 from __future__ import annotations
 
@@ -49,9 +49,9 @@ class FakeSeals:
         return self.bundles.get(bundle, SealUnread.absent)
 
 
-def verified_seals(bound_to: str | None = VERSION_SHA, issued: str | None = "A") -> FakeSeals:
+def verified_seals(bound_to: str | None = VERSION_SHA) -> FakeSeals:
     return FakeSeals(
-        versions={"v3": VersionSeal(VERSION_SHA, issued)},
+        versions={"v3": VersionSeal(VERSION_SHA)},
         bundles={BUNDLE: BundleSeal(BUNDLE_SHA, bound_to)},
     )
 
@@ -153,7 +153,7 @@ def test_a_seal_that_fails_verification_is_an_integrity_error_not_unverified(lam
 
 def test_an_absent_seal_refuses_the_trial_as_unverified(lamp_arm: Path) -> None:
     write_trials(lamp_arm, trial())
-    findings = trial_findings(lamp_arm, FakeSeals(versions={"v3": VersionSeal(VERSION_SHA, "A")}))
+    findings = trial_findings(lamp_arm, FakeSeals(versions={"v3": VersionSeal(VERSION_SHA)}))
     assert [(f.code, f.severity.value, f.pointer) for f in findings] == [
         ("trial.identity_unverified", "error", "/trials/0/specimen/made_from"),
     ]
@@ -236,22 +236,11 @@ def test_a_trial_citing_a_readable_decision_gives_no_decision_finding(lamp_arm: 
     assert trials.check(read_trials(lamp_arm), verified_seals(), {"DR-004"}) == []
 
 
-def test_a_revision_id_that_is_not_the_issued_revision_is_refused(lamp_arm: Path) -> None:
-    # Only the id changes: the digest still matches the verified version digest.
-    write_trials(lamp_arm, trial(revision={"id": "B", "manifest_sha256": VERSION_SHA}))
-    [finding] = trial_findings(lamp_arm, verified_seals())
-    assert (finding.code, finding.pointer, finding.subject) == (
-        "trial.revision_unknown",
-        "/trials/0/revision/id",
-        "TRL-001",
-    )
-    assert_quotes_none(finding)
-
-
-def test_a_version_that_issues_no_revision_attests_none(lamp_arm: Path) -> None:
-    write_trials(lamp_arm, trial())
-    [finding] = trial_findings(lamp_arm, verified_seals(issued=None))
-    assert (finding.code, finding.pointer) == ("trial.revision_unknown", "/trials/0/revision/id")
+def test_the_revision_id_is_not_matched_at_validate_time(lamp_arm: Path) -> None:
+    # Trials are due before freeze too, before any revision is issued. The release step matches revision.id to
+    # flow.release_purpose.revision for a trial due before issue (bhn-9fbb), so any well-formed id verifies here.
+    write_trials(lamp_arm, trial(revision={"id": "X2", "manifest_sha256": VERSION_SHA}))
+    assert trial_findings(lamp_arm, verified_seals()) == []
 
 
 @pytest.mark.parametrize("name", ["conditions", "observed"])
@@ -327,6 +316,39 @@ def test_a_trials_yaml_linked_outside_the_root_is_refused_and_left_alone(
     assert refused.value.code == "record.path_refused"
     assert outside.read_text(encoding="utf-8") == "trials: []\n"
     assert os.path.islink(lamp_arm / "hw/trials.yaml")
+
+
+@pytest.mark.parametrize("bulk", [False, True], ids=["save_document", "save_record"])
+def test_a_linked_trials_yaml_with_unchanged_contents_is_refused_and_not_read(
+    lamp_arm: Path, tmp_path: Path, bulk: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The file outside states exactly what the save would write, so a compare-before-write would skip the write
+    # and never reach the link refusal.
+    target = lamp_arm / "hw/trials.yaml"
+    store.save_document(lamp_arm, documents.TRIALS, trials_model())
+    outside = tmp_path / "outside.yaml"
+    target.rename(outside)
+    record = store.load_record(lamp_arm)
+    record.trials = trials_model()
+    target.symlink_to(outside)
+    reads: list[str] = []
+    read_text = store.read_text
+
+    def spy(root: Path, path: str) -> str:
+        reads.append(path)
+        return read_text(root, path)
+
+    monkeypatch.setattr(store, "read_text", spy)
+    before = outside.read_bytes()
+    with pytest.raises(RecordError) as refused:
+        if bulk:
+            store.save_record(lamp_arm, record)
+        else:
+            store.save_document(lamp_arm, documents.TRIALS, trials_model())
+    assert refused.value.code == "record.path_refused"
+    assert documents.TRIALS.path not in reads
+    assert outside.read_bytes() == before
+    assert target.is_symlink()
 
 
 def set_trial_due(root: Path, due: str) -> None:

@@ -3,11 +3,12 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """Trials in hw/trials.yaml (spec 001, FR-073): each trial's revision and specimen must be bound to seals that
-verify. The revision's manifest_sha256 must be the verified version digest of the trial's version, and its id
-the revision issued from that version. The specimen's bundle must verify, have the sha256 that made_from names
-and be bound to that same version. A trial that cites a decision needs its readable record, and the file stays
-within the trial count and text length limits. A finding names the trial by its id as the subject, and its
-pointer locates the field. It never quotes a sha256, a path, a version or a decision id.
+verify. The revision's manifest_sha256 must be the verified version digest of the trial's version, which binds
+the build the revision names; its id needs only to be a well-formed revision, which the contract checks. The
+specimen's bundle must verify, have the sha256 that made_from names and be bound to that same version. A trial
+that cites a decision needs its readable record, and the file stays within the trial count and text length
+limits. A finding names the trial by its id as the subject, and its pointer locates the field. It never quotes a
+sha256, a path, a version or a decision id.
 
 The seals come through TrialSeals. Two stated limits:
 - Until bhn-sqtk serves seals from the verified reader, validate() passes UNSERVED_SEALS, which reads every seal
@@ -16,9 +17,9 @@ The seals come through TrialSeals. Two stated limits:
 - No sealed manifest records a specimen id, so the rule binds the specimen by its bundle's digest and that
   bundle's version only. A trial that changes only specimen.id still verifies.
 
-A sealed manifest records no product revision either. The version lookup gives the revision issued from the
-version, from the record's issue commitment for it, which the release step reads (bhn-9fbb). A version with no
-issued revision attests none, so every trial on it is refused as trial.revision_unknown."""
+Trials are due before freeze as well as before issue, so validation can't tie revision.id to an issued
+revision. A trial due before issue must name the exact revision being issued, flow.release_purpose.revision,
+and the release step checks that (bhn-9fbb; FR-073, FR-057 as amended)."""
 
 from __future__ import annotations
 
@@ -43,11 +44,9 @@ TRIALS = documents.TRIALS.path
 
 @dataclass(frozen=True)
 class VersionSeal:
-    """A version whose sealed manifest verified: its version digest and the revision issued from it, None when
-    the record issues none from it."""
+    """A version whose sealed manifest verified, with its version digest."""
 
     sha256: str
-    issued_revision: str | None
 
 
 @dataclass(frozen=True)
@@ -116,9 +115,6 @@ def _revision_findings(index: int, trial: Trial, version: VersionSeal | SealUnre
     elif version.sha256 != trial.revision.manifest_sha256:
         reason = "a revision whose manifest_sha256 isn't the verified version digest of its version"
         yield _unknown(index, trial.id, "revision", reason, "revision", "manifest_sha256")
-    elif version.issued_revision is None or version.issued_revision != trial.revision.id:
-        reason = "a revision that isn't the revision issued from its version"
-        yield _unknown(index, trial.id, "revision", reason, "revision", "id")
 
 
 def _specimen_findings(
