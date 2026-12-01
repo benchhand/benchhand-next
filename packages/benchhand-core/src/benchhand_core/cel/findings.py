@@ -27,6 +27,9 @@ EXTENSION_UNSUPPORTED = "cel.extension.unsupported"
 OPTION_UNSUPPORTED = "cel.option.unsupported"
 CHECK_FAILED = "cel.check.failed"
 CHECK_OUTPUT_TYPE = "cel.check.output_type"
+ACTIVATION_INVALID = "cel.activation.invalid"
+ACTIVATION_UNREPRESENTABLE = "cel.activation.unrepresentable"
+EVAL_UNKNOWN = "cel.eval.unknown"
 
 PROFILE_DIR = "benchhand_contracts/cel"
 """The folder a finding names a packaged profile file by: its place in the installed distribution."""
@@ -46,6 +49,12 @@ def profile_finding(code: str, scope: str, message: str) -> Finding:
     return Finding(
         code=code, severity=Severity.error, subject=scope, message=message, action=REINSTALL_ACTION
     )
+
+
+def eval_finding(code: str, scope: str, message: str) -> Finding:
+    """A refusal of an evaluation's activation, or the unknown result of a failed evaluation, in scope
+    ``scope``. ``message`` names variables, fields and types only, never a value (FR-049)."""
+    return Finding(code=code, severity=Severity.error, subject=scope, message=message)
 
 
 def located_message(file: str, line: int, column: int, message: str) -> str:

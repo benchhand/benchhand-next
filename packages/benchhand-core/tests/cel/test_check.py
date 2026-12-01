@@ -32,6 +32,7 @@ from benchhand_core.cel.host import (
     PACKAGED_PROFILES,
     PROGRAM_ELSEWHERE,
     SLOT_OUTPUT_TYPES,
+    ProgramRole,
     _verified_bundle_program,
     engine_issues,
 )
@@ -305,7 +306,7 @@ def test_program_refuses_a_program_checked_against_another_profile_digest(
 def test_program_refuses_a_bundle_program_whose_recorded_digest_was_tampered_with(host: CelHost) -> None:
     checked = host.check(ScopeSlot.gate_requirement, 'decision.id == "G1"').program
     assert checked is not None
-    tampered = _verified_bundle_program("synthetic.gate", "0" * 64, checked._payload)
+    tampered = _verified_bundle_program("synthetic.gate", "0" * 64, checked._payload, role=ProgramRole.output)
     with pytest.raises(ProgramRefused, match=PROGRAM_ELSEWHERE):
         host.program("synthetic.gate", tampered)
 
@@ -315,7 +316,9 @@ def test_a_verified_bundle_program_runs_without_a_second_check(host: CelHost) ->
         config=cel.NewEnvConfigFromYaml('name: "other"\nvariables:\n  - name: "w"\n    type_name: "int"\n')
     )
     digest = host.load("synthetic.gate").profile_digest
-    verified = _verified_bundle_program("synthetic.gate", digest, other.compile("w + 1").serialize())
+    verified = _verified_bundle_program(
+        "synthetic.gate", digest, other.compile("w + 1").serialize(), role=ProgramRole.output
+    )
     program = host.program("synthetic.gate", verified)
     assert program.output_type == "int"
     assert program.expression.eval(data={"w": 2}).value() == 3
@@ -327,7 +330,9 @@ def test_a_verified_bundle_program_runs_without_a_second_check(host: CelHost) ->
     ids=["not-an-any", "parsed-not-checked"],
 )
 def test_program_refuses_bytes_that_arent_a_checked_expression(host: CelHost, payload: bytes) -> None:
-    verified = _verified_bundle_program("synthetic.gate", host.load("synthetic.gate").profile_digest, payload)
+    verified = _verified_bundle_program(
+        "synthetic.gate", host.load("synthetic.gate").profile_digest, payload, role=ProgramRole.output
+    )
     with pytest.raises(ProgramRefused):
         host.program("synthetic.gate", verified)
 
@@ -336,7 +341,7 @@ def test_a_checked_program_is_made_only_by_the_host(host: CelHost) -> None:
     checked = host.check(ScopeSlot.gate_requirement, "true").program
     assert checked is not None
     with pytest.raises(TypeError):
-        CheckedProgram("synthetic.gate", checked.profile_digest, checked._payload)
+        CheckedProgram("synthetic.gate", checked.profile_digest, checked._payload, ProgramRole.output)
     with pytest.raises(TypeError):
         dataclasses.replace(checked, scope="synthetic.part")
 
