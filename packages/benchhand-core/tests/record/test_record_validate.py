@@ -984,7 +984,8 @@ def test_csv_header_missing_from_an_empty_matrix_names_each_required_column_and_
     columns = [("record.csv_columns", "error", MATRIX, 1, None, column) for column in required]
     skips = [
         ("record.check_skipped", "info", MATRIX, 1, None, column)
-        for column in [*required, "requirement", *required]  # the row contract, requirement ids, coverage
+        # the row contract, requirement ids, coverage, criteria drift
+        for column in [*required, "requirement", *required, "requirement", "criteria"]
     ]
     assert [shown(finding) for finding in findings] == columns + skips
 
@@ -1296,6 +1297,157 @@ def test_a_trailing_colon_placeholder_text_and_a_missing_file_each_give_a_findin
     ]
     for finding in findings:
         validate_contract(FINDING_ID, finding.model_dump(mode="json", exclude_unset=True))
+
+
+# --- criteria drift (IR-226; spec 007 FR-004, research R5) ---------------------------------------------
+
+REQUIREMENTS = "hw/requirements.yaml"
+
+
+def set_criteria(root: Path, index: int, criteria: str) -> None:
+    """Give requirement `index` of requirements.yaml the criteria `criteria`."""
+
+    def change(requirements: dict[str, Any]) -> None:
+        requirements["requirements"][index]["verification"]["criteria"] = criteria
+
+    edit(root, "requirements.yaml", change)
+
+
+def set_row_criteria(root: Path, index: int, criteria: str) -> None:
+    rows = matrix_rows(root)
+    rows[index]["criteria"] = criteria
+    header = list(rows[0])
+    write_matrix(root, header, in_order(rows, header))
+
+
+@pytest.mark.parametrize(
+    "edited",
+    [
+        "Measure head travel on both sides of nominal; each direction is at least 50 degrees.",
+        "MEASURE head travel on both sides of nominal; each direction is at least 45 degrees.",
+        "Measure head travel on both sides of nominal;  each direction is at least 45 degrees.",
+    ],
+    ids=["new-text", "case", "inner-space"],
+)
+def test_criteria_drifted_from_an_edited_requirement_is_one_finding_and_the_re_based_row_is_clean(
+    lamp_arm: Path, edited: str
+) -> None:
+    stale = matrix_rows(lamp_arm)[0]
+    assert stale["requirement"] == "REQ-001"
+    set_criteria(lamp_arm, 0, edited)
+    findings = validate(lamp_arm)
+
+    assert [shown(finding) for finding in findings] == [
+        ("verification.criteria_drift", "error", MATRIX, None, "/0/criteria", "REQ-001")
+    ]
+    assert "REQ-001" in findings[0].message
+    validate_contract(FINDING_ID, findings[0].model_dump(mode="json", exclude_unset=True))
+
+    set_row_criteria(lamp_arm, 0, edited + " Record both readings.")  # re-based, and extended
+    assert validate(lamp_arm) == []
+
+
+def test_criteria_drifted_quotes_neither_text_until_the_safe_text_helper_lands(lamp_arm: Path) -> None:
+    """Fail closed (bhn-i1k9 owns FR-040's safe text): no record text reaches the message, masked or not."""
+    stale = matrix_rows(lamp_arm)[0]["criteria"]
+    set_criteria(lamp_arm, 0, "Check ~/secrets/key.txt with ghp_abcdefghijklmnopqrstuvwxyz0123456789")
+    (finding,) = validate(lamp_arm)
+
+    assert finding.code == "verification.criteria_drift"
+    for text in (stale, "Check", "~/secrets", "ghp_", "Measure"):
+        assert text not in finding.message
+
+
+@pytest.mark.parametrize(
+    ("requirement", "row"),
+    [
+        ("  Sweep the elbow joint and verify both endpoints.\n", None),
+        (None, "Sweep the elbow joint and verify both endpoints.\n  "),
+        (
+            "\tSweep the elbow joint and verify both endpoints. ",
+            " Sweep the elbow joint and verify both endpoints.",
+        ),
+    ],
+    ids=["requirement", "row", "both"],
+)
+def test_criteria_drifted_only_by_surrounding_whitespace_is_clean(
+    lamp_arm: Path, requirement: str | None, row: str | None
+) -> None:
+    assert matrix_rows(lamp_arm)[1]["requirement"] == "REQ-002"
+    if requirement is not None:
+        set_criteria(lamp_arm, 1, requirement)
+    if row is not None:
+        set_row_criteria(lamp_arm, 1, row)
+    assert validate(lamp_arm) == []
+
+
+def test_criteria_drifted_from_a_blank_requirement_criteria_is_clean(lamp_arm: Path) -> None:
+    """A requirement criteria of only whitespace meets its contract and, stripped, is a prefix of any row's."""
+    set_criteria(lamp_arm, 0, "   ")
+    assert validate(lamp_arm) == []
+
+
+@pytest.mark.parametrize(
+    "broken",
+    ["requirements: [\n", "schema_version: 1\nrequirements: not-a-list\n"],
+    ids=["yaml", "contract"],
+)
+def test_criteria_drifted_is_not_judged_when_requirements_yaml_does_not_read(
+    lamp_arm: Path, broken: str
+) -> None:
+    set_row_criteria(lamp_arm, 0, "A text no requirement states.")
+    (lamp_arm / REQUIREMENTS).write_text(broken, encoding="utf-8")
+    findings = validate(lamp_arm)
+
+    assert findings and {finding.path for finding in findings} == {REQUIREMENTS}  # only the reader's findings
+    assert "verification.criteria_drift" not in {finding.code for finding in findings}
+
+
+def test_criteria_drifted_row_naming_an_unknown_requirement_is_only_the_unknown_requirement_finding(
+    lamp_arm: Path,
+) -> None:
+    edit_csv(lamp_arm, "verification.csv", lambda lines: lines.append("REQ-099,T,Anything at all.,planned,"))
+    findings = validate(lamp_arm)
+
+    assert [shown(finding) for finding in findings] == [
+        ("verification.unknown_requirement", "error", MATRIX, None, "/7/requirement", None)
+    ]
+
+
+def test_criteria_drifted_against_a_requirement_given_twice_compares_its_first_entry(lamp_arm: Path) -> None:
+    def duplicate(requirements: dict[str, Any]) -> None:
+        first, second = requirements["requirements"][:2]
+        second["id"] = first["id"]
+
+    edit(lamp_arm, "requirements.yaml", duplicate)
+    drift = [finding for finding in validate(lamp_arm) if finding.code == "verification.criteria_drift"]
+
+    # REQ-001's row matches its first entry; REQ-002's row now names no requirement and is not compared
+    assert drift == []
+    set_criteria(lamp_arm, 0, "A new first text.")
+    drift = [finding for finding in validate(lamp_arm) if finding.code == "verification.criteria_drift"]
+    assert [(finding.pointer, finding.subject) for finding in drift] == [("/0/criteria", "REQ-001")]
+
+
+@pytest.mark.parametrize("column", ["requirement", "criteria"])
+def test_criteria_drifted_with_a_compared_column_named_twice_is_one_named_skip(
+    lamp_arm: Path, column: str
+) -> None:
+    set_criteria(lamp_arm, 0, "A new first text.")
+    rows = matrix_rows(lamp_arm)
+    header = ["requirement", "method", "criteria", "result", "evidence"]
+    write_matrix(
+        lamp_arm,
+        [*header, column],
+        [[*cells, cells[header.index(column)]] for cells in in_order(rows, header)],
+    )
+    findings = validate(lamp_arm)
+
+    drift = [finding for finding in findings if "criteria drift" in finding.message]
+    assert [shown(finding) for finding in drift] == [
+        ("record.check_skipped", "info", MATRIX, 1, None, column)
+    ]
+    assert "verification.criteria_drift" not in {finding.code for finding in findings}
 
 
 # --- assembly -------------------------------------------------------------------------------------------
