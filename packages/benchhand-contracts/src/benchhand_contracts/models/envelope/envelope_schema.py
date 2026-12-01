@@ -7,6 +7,7 @@ from enum import Enum
 from typing import Annotated, Any
 from pydantic import ConfigDict, Field
 from benchhand_contracts.base import ContractModel
+from ..tool import provenance_schema
 from ..common import finding_schema
 from ..provider import protocol_schema
 from ..jobs import job_schema
@@ -94,4 +95,62 @@ class BenchhandMcpToolResultEnvelopeProvisional(ContractModel):
     job: job_schema.JobHandle | None = None
     """
     The job that carries a long call's work, for a pending result
+    """
+    provenance: Annotated[
+        provenance_schema.BenchhandProvenanceStampProvisional1
+        | provenance_schema.BenchhandProvenanceStampProvisional2
+        | None,
+        Field(
+            examples=[
+                {
+                    "tool": "version.seal",
+                    "benchhand_version": "0.3.0",
+                    "contracts": {
+                        "input": {
+                            "id": "https://benchhand.github.io/benchhand/contracts/versioning/seal.schema.json#/$defs/VersionSealInput",
+                            "version": "0.1.0",
+                        },
+                        "payload": {
+                            "id": "https://benchhand.github.io/benchhand/contracts/versioning/seal.schema.json#/$defs/VersionSealPayload",
+                            "version": "0.1.0",
+                        },
+                    },
+                    "arguments_sha256": "3f2a9c1e7b5d40868a1f6e2c9d3b7a5014e8c6f2a9d3b1e7c5f08a2d4b6e9c13",
+                    "inputs": [
+                        {
+                            "path": "hw/parts/LMP-0001/part.yaml",
+                            "sha256": "9b1e4c7a2d5f8036b9e2a4c7d1f5b8e3a6c9d2f4b7e1a5c8d3f6b9e2a4c7d1f5",
+                        },
+                        {
+                            "path": "hw/product.yaml",
+                            "sha256": "c4e7a1d3f6b9e2a5c8d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6",
+                        },
+                        {
+                            "root": "user-config",
+                            "path": "benchhand.toml",
+                            "sha256": "e2a5c8d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6c9d2f5b8e1a4",
+                        },
+                    ],
+                    "providers": [
+                        {
+                            "name": "kicad-drc",
+                            "version": "1.4.2",
+                            "code_sha256": "a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8",
+                        }
+                    ],
+                    "cached": False,
+                },
+                {
+                    "tool_sha256": "5d8f1b4e7a2c9036d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6c9",
+                    "benchhand_version": "0.3.0",
+                    "inputs": [],
+                    "providers": [],
+                    "cached": False,
+                },
+            ],
+            title="benchhand provenance stamp, provisional",
+        ),
+    ] = None
+    """
+    What the result was made from, as spec 011's provenance step stamps it. Absent when the provenance step failed, which gives a warning finding instead
     """

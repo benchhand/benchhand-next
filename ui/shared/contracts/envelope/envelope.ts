@@ -6,6 +6,42 @@
  */
 export type BenchhandMCPToolResultEnvelopeProvisional = BenchhandMCPToolResultEnvelopeProvisional1;
 export type EnvelopeStatus = "ok" | "refused" | "pending" | "error";
+/**
+ * What the result was made from, as spec 011's provenance step stamps it. Absent when the provenance step failed, which gives a warning finding instead
+ */
+export type BenchhandProvenanceStampProvisional = {
+  /**
+   * A tool's name, such as flow.guide: lowercase words of letters, digits and underscores, joined by dots. A next action names a tool by it
+   */
+  tool?: string;
+  /**
+   * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
+   */
+  tool_sha256?: string;
+  /**
+   * The running benchhand version
+   */
+  benchhand_version: string;
+  contracts?: ProvenanceContracts;
+  /**
+   * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
+   */
+  arguments_sha256?: string;
+  /**
+   * Each input file the tool reported it read, sorted by root and path
+   */
+  inputs: ProvenanceInput[];
+  /**
+   * Each provider the call used, policy providers included, sorted by name
+   */
+  providers: ProvenanceProvider[];
+  /**
+   * The result came from the cache
+   */
+  cached: boolean;
+} & {
+  [k: string]: unknown;
+};
 
 export interface BenchhandMCPToolResultEnvelopeProvisional1 {
   status: EnvelopeStatus;
@@ -45,6 +81,7 @@ export interface BenchhandMCPToolResultEnvelopeProvisional1 {
    */
   guidance?: string;
   job?: JobHandle;
+  provenance?: BenchhandProvenanceStampProvisional;
 }
 /**
  * One problem a service reports, such as a record validation finding. code is stable and names the rule; message is for people and may change. error blocks; warning and info never do. A finding names at most one of a project file (path) and a tool argument (argument), and one that names neither names its subject
@@ -185,4 +222,64 @@ export interface JobHandle {
 export interface JobProgress {
   fraction: number | null;
   message: string | null;
+}
+/**
+ * The tool's input and payload contracts, as in the tool registry
+ *
+ * This interface was referenced by `undefined`'s JSON-Schema
+ * via the `definition` "ProvenanceContracts".
+ */
+export interface ProvenanceContracts {
+  input: ContractReference;
+  payload: ContractReference;
+}
+/**
+ * A published benchhand contract, or a definition in one, by its $id and the contract's x-version
+ */
+export interface ContractReference {
+  /**
+   * The contract's $id, with a #/$defs/<name> fragment for a definition
+   */
+  id: string;
+  /**
+   * The contract's x-version
+   */
+  version: string;
+}
+/**
+ * One input file the tool read, and the sha256 of its bytes. Without root, path is relative to the project root; with root, it is relative to that root
+ *
+ * This interface was referenced by `undefined`'s JSON-Schema
+ * via the `definition` "ProvenanceInput".
+ */
+export interface ProvenanceInput {
+  /**
+   * The named root of a file outside the project: the user's configuration folder, benchhand's package, or a provider's package
+   */
+  root?: "user-config" | "package" | "provider";
+  /**
+   * A file path relative to the project root, with / separators, no .. segment and no drive letter
+   *
+   * This interface was referenced by `BenchhandFinding`'s JSON-Schema
+   * via the `definition` "ProjectPath".
+   */
+  path: string;
+  /**
+   * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
+   */
+  sha256: string;
+}
+/**
+ * One provider the call used, with the fields the provider host reports
+ *
+ * This interface was referenced by `undefined`'s JSON-Schema
+ * via the `definition` "ProvenanceProvider".
+ */
+export interface ProvenanceProvider {
+  name: string;
+  version: string;
+  /**
+   * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
+   */
+  code_sha256?: string;
 }

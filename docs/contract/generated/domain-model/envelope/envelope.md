@@ -20,8 +20,9 @@ Relationships in diagram 1:
 | envelope | composition via `next_actions` | EnvelopeNextAction | 0..* |
 | envelope | association via `artifacts` | Artifact (provider/protocol) | 0..* |
 | envelope | association via `job` | JobHandle (jobs/job) | 0..1 |
+| envelope | association via `provenance` | provenance (tool/provenance) | 0..1 |
 
-Types of other contracts, drawn as stubs: [`common/finding`](../common/finding.md), [`jobs/job`](../jobs/job.md), [`provider/protocol`](../provider/protocol.md).
+Types of other contracts, drawn as stubs: [`common/finding`](../common/finding.md), [`jobs/job`](../jobs/job.md), [`provider/protocol`](../provider/protocol.md), [`tool/provenance`](../tool/provenance.md).
 
 ## Types
 
@@ -40,6 +41,7 @@ Types of other contracts, drawn as stubs: [`common/finding`](../common/finding.m
 | `artifacts` | `Artifact[]` | no | Files the call wrote or names, each by its absolute path |
 | `guidance` | `string` | no | Text for the agent: what the result means and how to go on |
 | `job` | `JobHandle` | no | The job that carries a long call's work, for a pending result |
+| `provenance` | `provenance` | no | What the result was made from, as spec 011's provenance step stamps it. Absent when the provenance step failed, which gives a warning finding instead |
 
 ### `EnvelopeNextAction`
 
@@ -47,7 +49,7 @@ A tool call the agent can make next. arguments holds the arguments the server al
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `tool` | `string` | yes | The MCP tool name, such as flow.guide |
+| `tool` | `ToolName` | yes | The MCP tool name, such as flow.guide |
 | `arguments` | `object` | no |  |
 | `reason` | `string` | yes |  |
 | `needs_user` | `boolean` | yes |  |
