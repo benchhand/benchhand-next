@@ -48,8 +48,7 @@
   --size-step: 1.5rem;      /* 24: a timeline step, the WCAG 2.5.8 minimum */
   --size-icon: 1rem;
   --size-version: 2rem;     /* 32: a version circle on the timeline */
-  --size-panel: 23rem;      /* the right column at 1280 and up */
-  --size-panel-md: 20rem;   /* the right column from 1024 */
+  --size-panel: clamp(380px, 30vw, 560px); /* the record column: fluid between 380 and 560 */
   --size-page-min: 64rem;   /* 1024: the narrowest supported width */
 
   /* Radii: the sheet is square. */
@@ -104,20 +103,22 @@
   --color-changed-tint: #fbe6e6;
 }
 
+/* Dark: a mid-dark sheet. The ground is the darkest step, panels one step up, the viewer lighter still so the
+ * model reads against it. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --kit-red: #ff7070;
     --kit-blue: #8fb4ff;
-    --color-ground: #121212;
-    --color-surface: #121212;
-    --color-surface-2: #1d1d1d;
-    --color-viewer: #121212;
-    --color-ink: #f3f3f3;
-    --color-ink-muted: #b3b3b3;
-    --color-line: #4a4a4a;
-    --color-line-strong: #f3f3f3;
+    --color-ground: #1f2227;
+    --color-surface: #262a30;
+    --color-surface-2: #30353c;
+    --color-viewer: #363b43;
+    --color-ink: #eef0f2;
+    --color-ink-muted: #b9bec6;
+    --color-line: #4f555e;
+    --color-line-strong: #e6e8eb;
     --color-accent: #8fb4ff;
-    --color-accent-ink: #121212;
+    --color-accent-ink: #1f2227;
     --color-focus: #8fb4ff;
     --color-fail: #ff8a8a;
     --color-warn: #e8bd63;
@@ -127,27 +128,27 @@
     --color-changed: #ff7070;
     --color-added: #8ad694;
     --color-removed: #ff8a8a;
-    --color-ghost: #5e5e5e;
+    --color-ghost: #7a808a;
     --color-select: #8fb4ff;
-    --color-fail-tint: #3b1d1d;
-    --color-warn-tint: #33291a;
-    --color-changed-tint: #3a1e1e;
+    --color-fail-tint: #4a2b2e;
+    --color-warn-tint: #45392a;
+    --color-changed-tint: #4a2b2e;
   }
 }
 
 :root[data-theme="dark"] {
   --kit-red: #ff7070;
   --kit-blue: #8fb4ff;
-  --color-ground: #121212;
-  --color-surface: #121212;
-  --color-surface-2: #1d1d1d;
-  --color-viewer: #121212;
-  --color-ink: #f3f3f3;
-  --color-ink-muted: #b3b3b3;
-  --color-line: #4a4a4a;
-  --color-line-strong: #f3f3f3;
+  --color-ground: #1f2227;
+  --color-surface: #262a30;
+  --color-surface-2: #30353c;
+  --color-viewer: #363b43;
+  --color-ink: #eef0f2;
+  --color-ink-muted: #b9bec6;
+  --color-line: #4f555e;
+  --color-line-strong: #e6e8eb;
   --color-accent: #8fb4ff;
-  --color-accent-ink: #121212;
+  --color-accent-ink: #1f2227;
   --color-focus: #8fb4ff;
   --color-fail: #ff8a8a;
   --color-warn: #e8bd63;
@@ -157,11 +158,11 @@
   --color-changed: #ff7070;
   --color-added: #8ad694;
   --color-removed: #ff8a8a;
-  --color-ghost: #5e5e5e;
+  --color-ghost: #7a808a;
   --color-select: #8fb4ff;
-  --color-fail-tint: #3b1d1d;
-  --color-warn-tint: #33291a;
-  --color-changed-tint: #3a1e1e;
+  --color-fail-tint: #4a2b2e;
+  --color-warn-tint: #45392a;
+  --color-changed-tint: #4a2b2e;
 }
 
 @media (prefers-reduced-motion: reduce) {

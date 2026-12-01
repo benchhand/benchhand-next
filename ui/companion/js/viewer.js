@@ -12,7 +12,8 @@
 
 import { copy } from "./copy.js";
 import { h, fill, icon, iconButton, emptyState, errorState, keepFocus } from "./dom.js";
-import { state, set, subscribe, isSelected, isHidden, picked } from "./state.js";
+import { state, set, subscribe, isSelected, isHidden } from "./state.js";
+import { bindPicking } from "./pick.js";
 import { byLabel, nearestModel, changesBetween, findingMarks, referenceParts } from "./record.js";
 import { setLabels, clearLabels, placeLabels } from "./labels.js";
 
@@ -41,6 +42,7 @@ function look(viewIndex, side) {
   const marking = state.selectColour && state.selected.length > 0;
   return (pn) => {
     if (isHidden(pn)) return { visible: false };
+    if (preview === pn) return { color: c.select, emissive: c.select, glow: 0.45 };
     if (marking && isSelected(pn)) return { color: c.select, emissive: c.select, glow: 0.3 };
     const paint = own(pn);
     return marking && !paint ? { color: c.ghost, opacity: 0.35 } : paint;
@@ -124,18 +126,39 @@ function modeControl(hasBase) {
     opt("single", "box"), opt("overlay", "layers-2"), opt("side", "columns-2"));
 }
 
-/** Part labels on or off: a pressed toggle with the L shortcut, remembered in localStorage. */
+/** Part labels on or off: a labelled, pressed toggle with the L shortcut, remembered in localStorage. */
 function labelsToggle() {
   const off = !state.base;
-  return h("button.btn.btn-icon.labels-toggle", { type: "button", id: "labels-toggle", "data-key": "labels",
-    "aria-pressed": String(state.labels), "aria-keyshortcuts": "L", "aria-label": copy.viewer.labels, title: copy.viewer.labelsTip, disabled: off,
-    onClick: () => set({ labels: !state.labels }) }, icon("tag"));
+  return h("button.btn.view-toggle", { type: "button", id: "labels-toggle", "data-key": "labels",
+    "aria-pressed": String(state.labels), "aria-keyshortcuts": "L", title: copy.viewer.labelsTip, disabled: off,
+    onClick: () => set({ labels: !state.labels }) }, icon("tag"), h("span", {}, copy.viewer.labelsShort));
 }
 /** The selection colour on or off, remembered in localStorage. Off, a selection shows in the panel only. */
 function selectToggle() {
-  return h("button.btn.btn-icon.labels-toggle", { type: "button", id: "select-toggle", "data-key": "select-colour",
-    "aria-pressed": String(state.selectColour), "aria-label": copy.viewer.selectColour, title: copy.viewer.selectColourTip,
-    onClick: () => set({ selectColour: !state.selectColour }) }, icon("paintbrush"));
+  return h("button.btn.view-toggle", { type: "button", id: "select-toggle", "data-key": "select-colour",
+    "aria-pressed": String(state.selectColour), title: copy.viewer.selectColourTip,
+    onClick: () => set({ selectColour: !state.selectColour }) }, icon("highlighter"), h("span", {}, copy.viewer.selectShort));
+}
+/** The viewer full screen, with the F shortcut; Escape leaves it. Labels and view controls come along. */
+function fullToggle() {
+  const on = !!document.fullscreenElement;
+  const words = on ? copy.viewer.fullOff : copy.viewer.fullOn;
+  return h("button.btn.btn-icon", { type: "button", id: "full-toggle", "data-key": "full", "aria-pressed": String(on),
+    "aria-keyshortcuts": "F", "aria-label": copy.viewer.full, title: words, onClick: toggleFull }, icon(on ? "minimize" : "maximize"));
+}
+function toggleFull() {
+  const col = document.querySelector(".viewer-col");
+  if (document.fullscreenElement) document.exitFullscreen();
+  else col.requestFullscreen?.().catch(() => {});
+}
+function syncFull() {
+  const b = document.getElementById("full-toggle");
+  if (!b) return;
+  const on = !!document.fullscreenElement;
+  b.setAttribute("aria-pressed", String(on));
+  b.title = on ? copy.viewer.fullOff : copy.viewer.fullOn;
+  fill(b, icon(on ? "minimize" : "maximize"));
+  for (const v of stage?.views ?? []) v.resize();
 }
 /** "N hidden" with Show all, while any part is hidden. */
 function hiddenNote() {
@@ -188,7 +211,7 @@ function noModel(cur) {
 
 function stageBody(cur) {
   const views = cur.glb ? h("div.views", { id: "views", "aria-busy": "true" }, h("p.loading", {}, copy.viewer.loading(cur.label))) : noModel(cur);
-  const tools = cur.glb ? h("div.viewer-tools", {}, iconButton("scan", copy.viewer.fit, { "data-key": "fit", onClick: () => stage?.fit(true) }), cameraPad()) : null;
+  const tools = cur.glb ? h("div.viewer-tools", {}, iconButton("scan", copy.viewer.fit, { "data-key": "fit", onClick: () => stage?.fit(true) }), cameraPad(), fullToggle()) : null;
   return h("div.stage", {}, views, h("div.callouts", { id: "callouts", role: "group", "aria-label": copy.viewer.labels }), tools,
     h("div.legend", { id: "legend", "aria-label": copy.viewer.legend }));
 }
@@ -229,10 +252,11 @@ async function loadViews(cur, sideBase, overlayBase) {
   three = three ?? { ...(await import("/proto/js/viewer3d.js")), THREE: await import("three") };
   const views = document.getElementById("views");
   if (!stage) {
-    stage = new three.Stage(views, { onPick });
+    // The Stage's own pick sees only the nearest hit; pick.js reads the whole stack under the cursor instead.
+    stage = new three.Stage(views, { onPick: () => {} });
     stage.fit = frame; // frame the product, not the customer equipment around it; the 0 key uses it too
-    // The Stage reports the part alone; the modifier keys of the same click decide whether it adds.
-    views.addEventListener("pointerup", (e) => { pickAdds = e.shiftKey || e.metaKey || e.ctrlKey; }, true);
+    bindPicking(views, { stage, three, reference, titleOf: (pn) => rec.parts.find((p) => p.PN === pn)?.title,
+      preview: (pn) => { if (preview !== pn) { preview = pn; repaint(); } } });
   }
   stage.host = views;
   views.classList.toggle("side", !!sideBase);
@@ -285,17 +309,16 @@ async function overlayRemoved(base) {
   }
 }
 
-/** A click on the model: a part selects it (Shift, Cmd or Ctrl adds it); empty space clears a plain selection. */
-let pickAdds = false;
-function onPick(pn) {
-  if (!pn) { if (!pickAdds && state.selected.length) set({ selected: [] }); return; }
-  set({ selected: picked(pn, pickAdds), tab: "parts" });
-}
+/** The part the pick menu previews, painted in the selection colour while it is hovered or focused. */
+let preview = null;
 
-/** L turns the labels on and off, unless focus is in a field that takes typing. */
+/** L turns the labels on and off and F the full screen, unless focus is in a field that takes typing. */
 function labelsKey(e) {
-  if (e.key.toLowerCase() !== "l" || e.ctrlKey || e.metaKey || e.altKey) return;
-  if (e.target.closest?.("input, select, textarea, [contenteditable]")) return;
+  const k = e.key.toLowerCase();
+  if ((k !== "l" && k !== "f") || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.target.closest?.("input, select, textarea, [contenteditable], .pick-menu")) return;
+  if (state.page) return;
+  if (k === "f") { e.preventDefault(); toggleFull(); return; }
   if (!state.base) return;
   e.preventDefault();
   set({ labels: !state.labels });
@@ -325,6 +348,7 @@ export function initViewer(record) {
     prevSelected = state.selected;
   });
   document.addEventListener("keydown", labelsKey);
+  document.addEventListener("fullscreenchange", syncFull);
   document.addEventListener("keydown", clearKey);
   window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", repaint);
   document.addEventListener("bh:theme", repaint);

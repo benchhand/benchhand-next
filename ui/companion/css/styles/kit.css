@@ -17,7 +17,7 @@
 .phase { border-top-width: 4px; }
 
 /* Drawn edges between regions. */
-.viewer-col { border-right: var(--kit-rule) solid var(--color-ink); }
+.panel-handle { border-left-color: var(--color-ink); }
 .viewer-bar, .tabs { border-bottom: var(--kit-rule) solid var(--color-ink); }
 .timeline { border-top: var(--kit-rule) solid var(--color-ink); }
 .legend { border-color: var(--color-ink); }

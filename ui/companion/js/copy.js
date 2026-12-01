@@ -92,9 +92,14 @@ export const copy = {
     retry: "Try again",
     fit: "Fit model to view",
     labels: "Part labels",
+    labelsShort: "Labels",
     labelsTip: "Part labels on the model, on or off (L)",
+    selectShort: "Highlight",
+    full: "Full screen",
+    fullOn: "Full screen (F)",
+    fullOff: "Leave full screen (F or Esc)",
     selectColour: "Selection color",
-    selectColourTip: "Paint selected parts in the selection color. Off, they keep their own paint.",
+    selectColourTip: "Highlight selected parts on the model. Off, they keep their own paint.",
     hiddenCount: (n) => `${n} hidden`,
     showAll: "Show all",
     showAllTip: "Show every hidden part again",
@@ -206,7 +211,13 @@ export const copy = {
     units: { mm3: "mm³", mm2: "mm²", mm: "mm" },
     size: (x, y, z) => `${x} × ${y} × ${z}`,
     showAll: "Show all parts",
+    showAllTip: "Show every part",
+    hideAllTip: "Hide every part",
+    hiddenOf: (n, total) => `${n} of ${total} hidden`,
     show: (pn) => `Show ${pn} on the model`,
+    showTip: (pn) => `${pn} is hidden. Show it.`,
+    hideTip: (pn) => `Hide ${pn}`,
+    details: (pn) => `Details of ${pn}`,
     selectTip: (title) => `${title}. Shift-click or Shift and an arrow key adds to the selection.`,
     selectedCount: (n) => `${n} selected`,
   },
@@ -227,6 +238,17 @@ export const copy = {
     saved: (name) => `${name} saved`,
     failed: (name) => `${name} didn't download. Start the record server and try again.`,
     retry: "Try again",
+  },
+
+  pick: {
+    hint: (n, total, pn) => `${n} of ${total} · ${pn}`,
+    menu: (n) => `${n} parts here`,
+    equipment: "Customer equipment",
+  },
+
+  layout: {
+    handle: "Record column width",
+    handleTip: "Drag, or use the arrow keys, to resize. Double-click resets.",
   },
 
   page: {

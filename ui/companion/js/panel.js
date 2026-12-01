@@ -168,7 +168,7 @@ async function checksTab(cur) {
 async function partDetail(pn, latest) {
   const p = await get(`parts/${pn}`);
   const params = Object.entries(p.params ?? {}).filter(([, v]) => typeof v === "number" || typeof v === "string");
-  return h("div.part-detail", {},
+  return h("div.part-detail", { id: `detail-${pn}` },
     p.part?.make_buy === "make" && p.part.material ? h("p.muted", {}, `${copy.parts.material}: ${p.part.material}`) : null,
     params.length ? [h("h5.finding-heading", {}, `${copy.parts.params} · ${copy.parts.paramsOf(latest)}`),
       h("dl.params", {}, params.map(([k, v]) => [h("dt", {}, k), h(typeof v === "number" ? "dd.val" : "dd", {}, withUnit(k, v))]))] : h("p.muted", {}, copy.parts.noParams));
@@ -225,7 +225,7 @@ async function partsTab(cur) {
     ["bought", inVersion.filter((p) => p.make_buy !== "make" && !ref.has(p.PN))],
     ["reference", inVersion.filter((p) => ref.has(p.PN))]];
   const { base, diffs, ma, mb } = await compareData(cur);
-  const details = new Map(await Promise.all(state.selected.filter((pn) => cur.parts.includes(pn))
+  const details = new Map(await Promise.all([...opened].filter((pn) => cur.parts.includes(pn))
     .map(async (pn) => [pn, await partDetail(pn, rec.latest)])));
   const row = (p) => {
     const params = diffs.get(p.PN)?.params ?? [];
@@ -234,39 +234,53 @@ async function partsTab(cur) {
     const ref = partRef(p.PN);
     ref.dataset.key = `ref:${p.PN}`;
     ref.title = copy.parts.selectTip(p.title);
-    return h(`li.row.part-row${isSelected(p.PN) ? ".is-selected" : ""}${isHidden(p.PN) ? ".is-hidden" : ""}${changed ? ".change-changed" : ""}`, { dataset: { pn: p.PN } },
-      h("div.row-head.part-head", {}, visibilityBox(p.PN), ref, h("span.row-title", {}, p.title)),
+    return h(`li.row.part-row${isSelected(p.PN) ? ".is-selected" : ""}${isHidden(p.PN) ? ".is-hidden" : ""}${changed ? ".change-changed" : ""}`, { dataset: { pn: p.PN }, onClick: (e) => { if (!e.target.closest("button, a, input, summary")) set({ selected: picked(p.PN, e.shiftKey || e.metaKey || e.ctrlKey) }); } },
+      h("div.row-head.part-head", {}, visibilityBox(p.PN), ref, h("span.row-title", {}, p.title), foldButton(p.PN)),
       base ? compareTable(base, cur, params, metrics) : null,
       details.get(p.PN) ?? null);
   };
   return [h("div.panel-head", {}, h("h3.panel-heading", {}, copy.parts.heading(cur.label, inVersion.length)),
-    state.selected.length ? h("span.muted.selected-count", {}, copy.parts.selectedCount(state.selected.length)) : null),
+    h("span.muted.selected-count", { "aria-live": "polite" }, state.selected.length ? copy.parts.selectedCount(state.selected.length) : "")),
   visibilityAll(inVersion.map((p) => p.PN)),
   h("div.parts-list", { onKeydown: listKey }, groups.filter(([, list]) => list.length).map(([g, list]) => [
     h("h4.group-heading", {}, g === "reference" ? term(copy.parts.reference, copy.parts.referenceTip) : copy.parts[g]),
     h("ul.rows", {}, list.map(row))]))];
 }
 
-/** One part's show-on-the-model checkbox, drawn as an eye; Space toggles it. It changes visibility only, never the
- * selection. */
+/** One part's eye: a toggle button, pressed while the part shows on the model. Space or Enter toggles it. It
+ * changes visibility only, never the selection. */
 function visibilityBox(pn) {
   const shown = !isHidden(pn);
-  return h("input.vis-box", { type: "checkbox", "data-key": `vis:${pn}`, "data-vis": pn, checked: shown ? true : null,
-    "aria-label": copy.parts.show(pn), title: copy.parts.show(pn), onChange: (e) => set({ hidden: withVisibility([pn], e.target.checked) }) });
+  return h("button.btn.btn-icon.btn-quiet.vis-eye", { type: "button", "data-key": `vis:${pn}`, "data-vis": pn,
+    "aria-pressed": String(shown), "aria-label": copy.parts.show(pn), title: shown ? copy.parts.hideTip(pn) : copy.parts.showTip(pn),
+    onClick: () => set({ hidden: withVisibility([pn], isHidden(pn)) }) }, icon(shown ? "eye" : "eye-off"));
 }
 
-/** Show all parts: checked when every part shows, mixed when some are hidden, clear when all are. */
+/** Show all parts, as an eye too: pressed when every part shows, mixed when some are hidden, off when all are.
+ * Pressing it shows every part, or hides them all when every one already shows. */
 function visibilityAll(pns) {
-  const box = h("input", { type: "checkbox", id: "vis-all", "data-key": "vis-all",
-    onChange: (e) => set({ hidden: e.target.checked ? withVisibility(pns, true) : withVisibility(pns, false) }) });
-  syncAll(box, pns);
-  return h("div.vis-all", {}, h("label.vis", {}, box, h("span", {}, copy.parts.showAll)));
+  const btn = h("button.btn.btn-quiet.vis-eye.vis-eye-all", { type: "button", id: "vis-all", "data-key": "vis-all",
+    onClick: () => set({ hidden: withVisibility(pns, pns.some(isHidden)) }) });
+  syncAll(btn, pns);
+  return h("div.vis-all", {}, btn);
 }
-function syncAll(box, pns) {
+function syncAll(btn, pns) {
   const hidden = pns.filter(isHidden).length;
-  box.checked = hidden === 0;
-  box.indeterminate = hidden > 0 && hidden < pns.length;
-  box.dataset.pns = pns.join(",");
+  const pressed = hidden === 0 ? "true" : hidden === pns.length ? "false" : "mixed";
+  btn.setAttribute("aria-pressed", pressed);
+  btn.title = pressed === "true" ? copy.parts.hideAllTip : copy.parts.showAllTip;
+  btn.dataset.pns = pns.join(",");
+  fill(btn, icon({ true: "eye", false: "eye-off", mixed: "eye" }[pressed]), h("span", {}, copy.parts.showAll),
+    pressed === "mixed" ? h("span.muted", {}, copy.parts.hiddenOf(hidden, pns.length)) : null);
+}
+
+/** A part's fold: opens its details in place, without selecting it. Several can be open at once. */
+const opened = new Set();
+function foldButton(pn) {
+  const open = opened.has(pn);
+  return h("button.btn.btn-icon.btn-quiet.fold", { type: "button", "data-key": `fold:${pn}`, "aria-expanded": String(open),
+    "aria-controls": `detail-${pn}`, "aria-label": copy.parts.details(pn), title: copy.parts.details(pn),
+    onClick: () => { if (opened.has(pn)) opened.delete(pn); else opened.add(pn); drawBody(true); } }, icon("chevron-down"));
 }
 
 /** Up and Down move between parts; with Shift they also add the part moved to to the selection. */
@@ -394,7 +408,7 @@ const RENDER = { changes: changesTab, checks: checksTab, parts: partsTab, files:
 
 async function drawBody(force = false) {
   const cur = byLabel(rec, state.version);
-  const key = `${state.tab}|${cur.label}|${state.base}|${state.tab === "parts" ? state.selected.join() : ""}`;
+  const key = `${state.tab}|${cur.label}|${state.base}`;
   if (key === drawn && !force) { markSelected(); return; }
   if (key !== drawn) packing = null;
   drawn = key;
@@ -418,13 +432,19 @@ async function drawBody(force = false) {
 /** Bring the drawn tab up to the selection and visibility without redrawing it. */
 function markSelected() {
   for (const b of body().querySelectorAll("button.ref[data-pn]")) b.setAttribute("aria-pressed", String(isSelected(b.dataset.pn)));
-  for (const box of body().querySelectorAll("input[data-vis]")) {
-    const shown = !isHidden(box.dataset.vis);
-    box.checked = shown;
-    box.closest("li.row")?.classList.toggle("is-hidden", !shown);
+  for (const row of body().querySelectorAll("li.part-row")) row.classList.toggle("is-selected", isSelected(row.dataset.pn));
+  for (const btn of body().querySelectorAll("button[data-vis]")) {
+    const pn = btn.dataset.vis;
+    const shown = !isHidden(pn);
+    btn.setAttribute("aria-pressed", String(shown));
+    btn.title = shown ? copy.parts.hideTip(pn) : copy.parts.showTip(pn);
+    fill(btn, icon(shown ? "eye" : "eye-off"));
+    btn.closest("li.row")?.classList.toggle("is-hidden", !shown);
   }
   const all = document.getElementById("vis-all");
   if (all) syncAll(all, all.dataset.pns.split(","));
+  const count = body().querySelector(".selected-count");
+  if (count) count.textContent = state.selected.length ? copy.parts.selectedCount(state.selected.length) : "";
 }
 
 function tabKey(e) {
