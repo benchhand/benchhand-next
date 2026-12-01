@@ -68,8 +68,8 @@ union PrimitiveType {
   "dyn",
 }
 
-// STUB(bhn-qem): the pattern checks only the name's form. The CP-1 generator checks that the name is a message of
-// the scope's descriptor set, which a schema can't.
+// The pattern checks only the name's form. contracts_gen.cel_scopes.check_declared_types checks that the name is a
+// message of the scope's descriptor set, which a schema can't.
 /** The fully qualified name of a message of the scope's descriptor set: a package and a name, joined by dots, such as benchhand.contracts.record.part.Part */
 @pattern("^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)+$")
 @extension("not", #{ pattern: "[\\u0000-\\u001f\\u007f]" })

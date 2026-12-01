@@ -2,20 +2,31 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The contracts_gen CEL targets of spec 002. The ``canonical`` cases cover the profile digest (FR-009, FR-010;
-ADR-0020, "The JCS digest"): the committed JCS vector, the refusals of a manifest outside the FR-009 subset and
-the depth bound of FR-048, each through both entry points. The RFC 8785 samples themselves are the shared
-encoder's cases, in ``packages/benchhand-core/tests/middleware/test_digest.py``."""
+"""The contracts_gen CEL targets of spec 002.
+
+The ``canonical`` cases cover the profile digest (FR-009, FR-010; ADR-0020, "The JCS digest"): the committed JCS
+vector, the refusals of a manifest outside the FR-009 subset and the depth bound of FR-048, each through both entry
+points. The RFC 8785 samples themselves are the shared encoder's cases, in
+``packages/benchhand-core/tests/middleware/test_digest.py``.
+
+The ``scope`` cases cover the rule-scope file and the structural walk of each scope (FR-001, FR-003 to FR-005,
+FR-014 and FR-043; SC-002), in ``contracts_gen.cel_scopes``. Their shapes are ``$defs`` entries of
+``tests/fixtures/cel/scopes/shapes.schema.json``, published beside the repository's schemas as
+``test/shapes.schema.json``."""
 
 from __future__ import annotations
 
 import copy
 import json
 import math
+import shutil
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
+import yaml
+from benchhand_contracts.finding import Finding
 from benchhand_core.cel.profile import (
     LIMIT_EXCEEDED,
     MAX_JSON_DEPTH,
@@ -27,6 +38,22 @@ from benchhand_core.cel.profile import (
     profile_digest,
 )
 from benchhand_core.record.finding import Severity
+from contracts_gen.cel_scopes import (
+    FILE_INVALID,
+    NOT_STRUCTURAL,
+    PROFILE_DIR,
+    SCOPE_FILE,
+    SCOPE_FILE_NAME,
+    UNKNOWN_TYPE,
+    CelType,
+    ScopeFileRefused,
+    TypedScope,
+    check_declared_types,
+    check_scope_file,
+)
+from contracts_gen.emit import TSP
+from contracts_gen.generate import drift, generate
+from contracts_gen.sources import CONTRACTS_DIR, REPO_ROOT, SCHEMAS_OUT, Contract, load_contracts
 from pydantic import JsonValue
 
 JCS_VECTOR = Path(__file__).parent / "fixtures" / "cel" / "jcs-vector"
@@ -297,3 +324,396 @@ def test_canonical_refuses_a_depth_bound_outside_its_range(bound: object) -> Non
     assert MAX_JSON_DEPTH_CEILING == 256
     with pytest.raises(ValueError, match="^max_json_depth must be an int from 1 to 256$"):
         profile_digest(_nested_to_depth(MAX_JSON_DEPTH_CEILING + 1), MANIFEST_PATH, max_json_depth=bound)  # type: ignore[arg-type]
+
+
+# === the rule-scope file and the structural walk (CP-1) ======================================================
+
+FIXTURES = Path(__file__).parent / "fixtures" / "cel" / "scopes"
+CONTRACTS = "https://benchhand.github.io/benchhand/contracts/"
+SHAPES_ID = f"{CONTRACTS}test/shapes.schema.json"
+SHAPES = "test/shapes.schema.json"
+PACKAGE = "benchhand.contracts.test.shapes"
+PROFILE = {
+    "extensions": [{"name": "math", "version": 2}],
+    "options": {"cross_type_numeric_comparisons": False, "homogeneous_aggregate_literals": False},
+    "checkers_of_record": [{"engine": "cel-expr-python", "version": "0.1.4"}],
+    "container": "",
+}
+
+needs_tsp = pytest.mark.skipif(
+    shutil.which("node") is None or not (REPO_ROOT / CONTRACTS_DIR / TSP).is_file(),
+    reason="needs Node.js and the TypeSpec compiler (pnpm --dir contracts install)",
+)
+
+
+@pytest.fixture(scope="module")
+def contracts() -> list[Contract]:
+    shapes = json.loads((FIXTURES / "shapes.schema.json").read_text(encoding="utf-8"))
+    return [*load_contracts(REPO_ROOT / SCHEMAS_OUT), Contract(SHAPES, shapes)]
+
+
+def _variable(name: str, pointer: str, schema: str = SHAPES_ID) -> dict[str, str]:
+    return {"name": name, "schema": schema, "pointer": pointer}
+
+
+def _scope(
+    *variables: dict[str, str], omit: list[dict[str, str]] | None = None, name: str = "test.scope"
+) -> dict:
+    return {"name": name, "slot": "dispatch", "variables": list(variables), "omit": omit or []}
+
+
+def _write(tmp_path: Path, document: Any) -> Path:
+    path = tmp_path / "scopes.yaml"
+    path.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
+    return path
+
+
+def _check(tmp_path: Path, contracts: list[Contract], *scopes: dict) -> tuple[TypedScope, ...]:
+    return check_scope_file(_write(tmp_path, {"profile": PROFILE, "scopes": list(scopes)}), contracts)
+
+
+def _refused(tmp_path: Path, contracts: list[Contract], document: Any) -> tuple[Finding, ...]:
+    with pytest.raises(ScopeFileRefused) as refused:
+        check_scope_file(_write(tmp_path, document), contracts)
+    return refused.value.findings
+
+
+def _refusals(tmp_path: Path, contracts: list[Contract], *scopes: dict) -> tuple[Finding, ...]:
+    return _refused(tmp_path, contracts, {"profile": PROFILE, "scopes": list(scopes)})
+
+
+def _fields(scope: TypedScope, message: str) -> dict[str, CelType]:
+    found = {m.full_name: m for m in scope.messages}[message]
+    return {f.name: f.type for f in found.fields}
+
+
+def _cel_types(cel_type: CelType) -> list[CelType]:
+    return [cel_type, *(_cel_types(cel_type.element) if cel_type.element is not None else [])]
+
+
+# --- FR-003 and SC-002: one refusal per non-structural shape -----------------------------------------------
+
+NOT_STRUCTURAL_CASES = [
+    ("shaped_one_of", "/properties/value", "a oneOf whose branches carry shapes is a union"),
+    ("shaped_any_of", "/properties/value", "an anyOf whose branches carry shapes is a union"),
+    ("merging_all_of", "/properties/value", "an allOf that merges shapes"),
+    ("untyped", "/properties/value", "an untyped node (true or {}) would be dyn"),
+    ("unsealed", "/properties/value", "an object with properties that isn't sealed"),
+    ("map_of_lists", "/properties/value", "a map of lists has no proto3 field type"),
+    (
+        "nullable_message",
+        "/properties/value",
+        "a message or null has two readings of absence (null and empty)",
+    ),
+    ("reserved_word", "/properties/in", "a field named with a CEL reserved word"),
+    # proto3 has no field type for these either.
+    ("list_of_lists", "/properties/value", "a list of lists has no proto3 field type"),
+    ("list_of_maps", "/properties/value", "a list of maps has no proto3 field type"),
+    ("map_of_maps", "/properties/value", "a map of maps has no proto3 field type"),
+]
+
+
+@pytest.mark.parametrize(
+    ("case", "below", "reason"), NOT_STRUCTURAL_CASES, ids=[c[0] for c in NOT_STRUCTURAL_CASES]
+)
+def test_scope_refuses_each_non_structural_shape_once_naming_path_and_reason(
+    tmp_path: Path, contracts: list[Contract], case: str, below: str, reason: str
+) -> None:
+    findings = _refusals(tmp_path, contracts, _scope(_variable("v", f"/$defs/{case}")))
+    assert [(f.code, f.path, f.pointer, f.message) for f in findings] == [
+        (NOT_STRUCTURAL, SCOPE_FILE, "/scopes/0/variables/0", f"{SHAPES}#/$defs/{case}{below}: {reason}")
+    ]
+
+
+def test_scope_refuses_a_name_collision_between_two_nodes(tmp_path: Path, contracts: list[Contract]) -> None:
+    """foo_bar and fooBar both give the message CollisionHolderFooBar (the module's naming rule)."""
+    findings = _refusals(tmp_path, contracts, _scope(_variable("v", "/$defs/collision_holder")))
+    message = f"{PACKAGE}.CollisionHolderFooBar"
+    assert [(f.code, f.pointer, f.message) for f in findings] == [
+        (
+            NOT_STRUCTURAL,
+            "/scopes/0",
+            f"{SHAPES}#/$defs/collision_holder/properties/fooBar: it and "
+            f"{SHAPES}#/$defs/collision_holder/properties/foo_bar both type as the message {message}",
+        )
+    ]
+
+
+def test_scope_walk_past_its_depth_bound_is_refused(tmp_path: Path, contracts: list[Contract]) -> None:
+    findings = _refusals(tmp_path, contracts, _scope(_variable("v", "/$defs/endless")))
+    assert [f.code for f in findings] == [LIMIT_EXCEEDED]
+
+
+def test_scope_types_a_recursive_message_once(tmp_path: Path, contracts: list[Contract]) -> None:
+    (scope,) = _check(tmp_path, contracts, _scope(_variable("v", "/$defs/tree")))
+    assert _fields(scope, f"{PACKAGE}.Tree")["children"].cel_name == f"list({PACKAGE}.Tree)"
+
+
+# --- FR-004: validation-only keywords --------------------------------------------------------------------
+
+IGNORED_CASES = [
+    ("pattern", {"value": "string"}),
+    ("bounds", {"value": "int", "text": "string", "items": "list(double)"}),
+    ("if_then_else", {"value": "string", "other": "string"}),
+    ("not", {"value": "string"}),
+    ("one_of_required", {"value": "string", "other": "string"}),
+    ("scalar_or_null", {"value": "wrapper(string)", "other": "wrapper(int)"}),
+]
+
+
+@pytest.mark.parametrize(("case", "types"), IGNORED_CASES, ids=[c[0] for c in IGNORED_CASES])
+def test_scope_ignores_validation_only_keywords(
+    tmp_path: Path, contracts: list[Contract], case: str, types: dict[str, str]
+) -> None:
+    (scope,) = _check(tmp_path, contracts, _scope(_variable("v", f"/$defs/{case}")))
+    message = f"{PACKAGE}.{''.join(part.capitalize() for part in case.split('_'))}"
+    assert {name: t.cel_name for name, t in _fields(scope, message).items()} == types
+
+
+# --- FR-005: ADR-0020's mapping table, one case per row ----------------------------------------------------
+
+TYPE_TABLE = [
+    ("required string", "req_string", "string", True),
+    ("required integer", "req_integer", "int", True),
+    ("required number", "req_number", "double", True),
+    ("required boolean", "req_boolean", "bool", True),
+    ("optional scalar", "opt_string", "string", False),
+    ("nullable scalar", "nullable_string", "wrapper(string)", False),
+    ("sealed object", "sealed", f"{PACKAGE}.Leaf", False),
+    ("additionalProperties schema", "map", "map(string, int)", False),
+    ("array", "array", "list(string)", False),
+    ("enum of strings", "enum", "string", False),
+]
+
+
+@pytest.mark.parametrize("row", TYPE_TABLE, ids=[c[0] for c in TYPE_TABLE])
+def test_type_table(tmp_path: Path, contracts: list[Contract], row: tuple[str, str, str, bool]) -> None:
+    label, name, cel, required = row
+    (scope,) = _check(tmp_path, contracts, _scope(_variable("v", "/$defs/table")))
+    (table,) = [m for m in scope.messages if m.full_name == f"{PACKAGE}.Table"]
+    (found,) = [f for f in table.fields if f.name == name]
+    assert (found.type.cel_name, found.required) == (cel, required), label
+
+
+# --- FR-043: the file and its contract ---------------------------------------------------------------------
+
+
+def test_scope_file_invalid_is_refused_before_any_scope_is_walked(
+    tmp_path: Path, contracts: list[Contract]
+) -> None:
+    """The file lacks profile, and its one scope isn't structural: only the contract failure is reported."""
+    findings = _refused(tmp_path, contracts, {"scopes": [_scope(_variable("v", "/$defs/shaped_one_of"))]})
+    assert [(f.code, f.path, f.pointer, f.message) for f in findings] == [
+        (FILE_INVALID, SCOPE_FILE, "", "the scope file lacks the required property profile")
+    ]
+
+
+def test_scope_file_finding_never_quotes_a_value(tmp_path: Path, contracts: list[Contract]) -> None:
+    findings = _refusals(tmp_path, contracts, _scope(_variable("v", "/$defs/leaf"), name="Quoted Zq9 value"))
+    assert [(f.code, f.pointer) for f in findings] == [(FILE_INVALID, "/scopes/0/name")]
+    assert all("Zq9" not in f.model_dump_json() for f in findings)
+
+
+def test_scope_file_refuses_two_scopes_of_one_name(tmp_path: Path, contracts: list[Contract]) -> None:
+    leaf = _variable("v", "/$defs/leaf")
+    findings = _refusals(tmp_path, contracts, _scope(leaf), _scope(leaf), _scope(leaf, name="test.other"))
+    assert [(f.code, f.pointer, f.message) for f in findings] == [
+        (
+            FILE_INVALID,
+            "/scopes/1/name",
+            "this scope repeats the name of /scopes/0; each scope name appears once",
+        )
+    ]
+
+
+def test_scope_file_refuses_two_variables_of_one_name(tmp_path: Path, contracts: list[Contract]) -> None:
+    findings = _refusals(
+        tmp_path, contracts, _scope(_variable("v", "/$defs/leaf"), _variable("v", "/$defs/table"))
+    )
+    assert [(f.code, f.pointer) for f in findings] == [(FILE_INVALID, "/scopes/0/variables/1/name")]
+
+
+def test_scope_file_that_isnt_yaml_is_refused(tmp_path: Path, contracts: list[Contract]) -> None:
+    path = tmp_path / "scopes.yaml"
+    path.write_text("profile: [unclosed\n", encoding="utf-8")
+    with pytest.raises(ScopeFileRefused) as refused:
+        check_scope_file(path, contracts)
+    (finding,) = refused.value.findings
+    assert (finding.code, finding.line) == (FILE_INVALID, 2)
+
+
+def test_scope_file_that_is_missing_is_refused(tmp_path: Path, contracts: list[Contract]) -> None:
+    with pytest.raises(ScopeFileRefused) as refused:
+        check_scope_file(tmp_path / "absent.yaml", contracts)
+    assert [f.code for f in refused.value.findings] == [FILE_INVALID]
+
+
+def test_scope_dangling_pointer_and_unknown_schema_are_refused(
+    tmp_path: Path, contracts: list[Contract]
+) -> None:
+    findings = _refusals(
+        tmp_path,
+        contracts,
+        _scope(_variable("a", "/$defs/absent"), _variable("b", "", f"{CONTRACTS}record/absent.schema.json")),
+    )
+    assert [(f.code, f.pointer, f.message) for f in findings] == [
+        (FILE_INVALID, "/scopes/0/variables/0/pointer", f"resolves to nothing in {SHAPES}"),
+        (FILE_INVALID, "/scopes/0/variables/1/schema", "names no published schema"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("entry", "pointer", "message"),
+    [
+        ({"variable": "v", "path": "absent"}, "/scopes/0/omit/0/path", "names no field below its variable"),
+        (
+            {"variable": "v", "path": "req_string.inner"},
+            "/scopes/0/omit/0/path",
+            "names no field below its variable",
+        ),
+        (
+            {"variable": "w", "path": "req_string"},
+            "/scopes/0/omit/0/variable",
+            "names no variable of the scope",
+        ),
+    ],
+    ids=["no-such-field", "below-a-scalar", "no-such-variable"],
+)
+def test_scope_unknown_omitted_path_is_refused(
+    tmp_path: Path, contracts: list[Contract], entry: dict[str, str], pointer: str, message: str
+) -> None:
+    findings = _refusals(tmp_path, contracts, _scope(_variable("v", "/$defs/table"), omit=[entry]))
+    assert [(f.code, f.pointer, f.message) for f in findings] == [(FILE_INVALID, pointer, message)]
+
+
+# --- FR-001: variables and omitted fields --------------------------------------------------------------------
+
+
+def test_scope_two_variables_over_separate_schemas_with_an_omitted_required_field(
+    tmp_path: Path, contracts: list[Contract]
+) -> None:
+    """Critique C3: evidence is required in record/verification-row, and the scope leaves it out."""
+    (scope,) = _check(
+        tmp_path,
+        contracts,
+        _scope(
+            _variable("row", "", f"{CONTRACTS}record/verification-row.schema.json"),
+            _variable("bom", "", f"{CONTRACTS}record/bom-row.schema.json"),
+            omit=[{"variable": "row", "path": "evidence"}],
+        ),
+    )
+    assert [(v.name, v.type.cel_name) for v in scope.variables] == [
+        ("row", "benchhand.contracts.record.verification_row.VerificationRow"),
+        ("bom", "benchhand.contracts.record.bom_row.BomRow"),
+    ]
+    row = _fields(scope, "benchhand.contracts.record.verification_row.VerificationRow")
+    assert "evidence" not in row
+    assert {"requirement", "method", "criteria", "result"} <= row.keys()
+    assert {"PN", "qty", "mass"} <= _fields(scope, "benchhand.contracts.record.bom_row.BomRow").keys()
+
+
+def test_scope_omission_removes_the_field_for_every_variable_reaching_its_node(
+    tmp_path: Path, contracts: list[Contract]
+) -> None:
+    """The stated limit: omitting table.sealed.m also leaves m out of Leaf as the variable leaf reads it."""
+    (scope,) = _check(
+        tmp_path,
+        contracts,
+        _scope(
+            _variable("table", "/$defs/table"),
+            _variable("leaf", "/$defs/leaf"),
+            omit=[{"variable": "table", "path": "sealed.m"}],
+        ),
+    )
+    assert [v.type.cel_name for v in scope.variables] == [f"{PACKAGE}.Table", f"{PACKAGE}.Leaf"]
+    assert list(_fields(scope, f"{PACKAGE}.Leaf")) == ["n"]
+
+
+def test_scope_omission_leaves_out_a_non_structural_field(tmp_path: Path, contracts: list[Contract]) -> None:
+    (scope,) = _check(
+        tmp_path,
+        contracts,
+        _scope(_variable("v", "/$defs/shaped_one_of"), omit=[{"variable": "v", "path": "value"}]),
+    )
+    assert _fields(scope, f"{PACKAGE}.ShapedOneOf") == {}
+
+
+# --- declared types (the profile's MessageTypeName) ----------------------------------------------------------
+
+
+def test_scope_variable_that_types_as_a_list_is_refused_as_an_unknown_type(
+    tmp_path: Path, contracts: list[Contract]
+) -> None:
+    findings = _refusals(tmp_path, contracts, _scope(_variable("names", "/$defs/table/properties/array")))
+    assert [(f.code, f.path, f.pointer, f.message) for f in findings] == [
+        (
+            UNKNOWN_TYPE,
+            f"{PROFILE_DIR}/test.scope.profile.json",
+            "/variables/0/type",
+            "variable names: its type is neither a CEL primitive nor a message of the test.scope descriptor set",
+        )
+    ]
+
+
+def test_scope_declared_type_must_name_a_message_of_the_scope(
+    tmp_path: Path, contracts: list[Contract]
+) -> None:
+    (scope,) = _check(tmp_path, contracts, _scope(_variable("v", "/$defs/leaf")))
+    declared = [
+        {"name": "v", "type": f"{PACKAGE}.Leaf"},
+        {"name": "n", "type": "int"},
+        {"name": "w", "type": f"{PACKAGE}.Table"},
+        {"name": "in", "type": "not a type!"},
+    ]
+    findings = check_declared_types(scope, declared, contracts, "manifest.json")
+    assert [(f.code, f.pointer, f.message) for f in findings] == [
+        (
+            UNKNOWN_TYPE,
+            "/variables/2/type",
+            f"variable w: type {PACKAGE}.Table is neither a CEL primitive nor a message of the test.scope "
+            "descriptor set",
+        ),
+        (
+            UNKNOWN_TYPE,
+            "/variables/3/type",
+            "the variable at /variables/3: its type is neither a CEL primitive nor a message of the test.scope "
+            "descriptor set",
+        ),
+    ]
+
+
+# --- the shipped scope file and the generator -----------------------------------------------------------------
+
+
+def test_scope_shipped_file_is_structural_and_types_nothing_dyn() -> None:
+    """FR-003: no field of any message the shipped scopes reach, and no variable, is typed dyn."""
+    scopes = check_scope_file(
+        REPO_ROOT / CONTRACTS_DIR / SCOPE_FILE_NAME, load_contracts(REPO_ROOT / SCHEMAS_OUT)
+    )
+    assert scopes
+    types = [t for s in scopes for v in s.variables for t in _cel_types(v.type)]
+    types += [t for s in scopes for m in s.messages for f in m.fields for t in _cel_types(f.type)]
+    scalars = {t.name for t in types if t.kind == "scalar"}
+    assert scalars <= {"string", "int", "double", "bool"}
+    messages = {m.full_name for s in scopes for m in s.messages}
+    assert {t.name for t in types if t.kind == "message"} <= messages
+    assert all("dyn" not in t.cel_name for t in types)
+
+
+@needs_tsp
+def test_scope_file_refusal_stops_generate_and_drift(tmp_path: Path) -> None:
+    contracts_dir = tmp_path / CONTRACTS_DIR
+    source = REPO_ROOT / CONTRACTS_DIR
+    shutil.copytree(source, contracts_dir, ignore=shutil.ignore_patterns("node_modules", "tsp-output"))
+    (contracts_dir / "node_modules").symlink_to(source / "node_modules")
+    scope_file = contracts_dir / SCOPE_FILE_NAME
+    scope_file.write_text(
+        scope_file.read_text().replace("pointer: /$defs/gate_decision", "pointer: /$defs/absent")
+    )
+    tree = tmp_path / "tree"
+    with pytest.raises(ScopeFileRefused) as refused:
+        generate(tree, contracts_dir)
+    assert [f.code for f in refused.value.findings] == [FILE_INVALID]
+    assert not tree.exists()
+    with pytest.raises(ScopeFileRefused):
+        drift(tree, contracts_dir)
