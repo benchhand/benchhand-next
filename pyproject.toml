@@ -20,6 +20,9 @@ dev = [
   "pyyaml>=6.0",
   "datamodel-code-generator==0.101.0",
   "cel-expr-python==0.1.4",
+  # STUB(bhn-2f3): the host adapter (spec 002 B3, research R9) moves protobuf to a pinned runtime dependency of
+  # benchhand-core. Until then the profile tests build cel-expr-python's descriptor pool with it.
+  "protobuf==7.36.2",
   "pyright==1.1.414",
   "vulture==2.16",
   "pytest-cov==7.1.0",

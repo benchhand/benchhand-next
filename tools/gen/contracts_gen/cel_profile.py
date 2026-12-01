@@ -165,7 +165,9 @@ def env_yaml(manifest: Mapping[str, Any]) -> str:
     ]
     if manifest["container"]:
         lines.append(f"container: {_scalar(manifest['container'])}")
-    lines += _entries("extensions", [(e["name"], str(e["version"])) for e in manifest["extensions"]], "version")
+    lines += _entries(
+        "extensions", [(e["name"], str(e["version"])) for e in manifest["extensions"]], "version"
+    )
     lines += _entries("variables", [(v["name"], v["type"]) for v in manifest["variables"]], "type_name")
     options = manifest["options"]
     lines += [

@@ -15,11 +15,16 @@ FR-014 and FR-043; SC-002), in ``contracts_gen.cel_scopes``. Their shapes are ``
 ``test/shapes.schema.json``.
 
 The ``descriptor`` cases cover each scope's ``.proto`` files and descriptor set (FR-005, FR-006; research R4),
-in ``contracts_gen.cel_proto``. They read a descriptor set back as JSON through the pinned ``buf``."""
+in ``contracts_gen.cel_proto``. They read a descriptor set back as JSON through the pinned ``buf``.
+
+The ``profile`` cases cover each scope's environment profile manifest and cel-go env YAML (FR-006 to FR-009;
+research R5), in ``contracts_gen.cel_profile``. They build a cel-expr-python environment from a generated env YAML
+and descriptor set, and evaluate over activations parsed into its messages."""
 
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import math
 import os
@@ -33,6 +38,8 @@ from typing import Any
 import pytest
 import yaml
 from benchhand_contracts.finding import Finding
+from benchhand_contracts.models.cel.profile_schema import BenchhandCelEnvironmentProfileManifestProvisional
+from benchhand_contracts.validation import violations
 from benchhand_core.cel.profile import (
     LIMIT_EXCEEDED,
     MAX_JSON_DEPTH,
@@ -44,6 +51,18 @@ from benchhand_core.cel.profile import (
     profile_digest,
 )
 from benchhand_core.record.finding import Severity
+from cel_expr_python import cel
+from contracts_gen.cel_profile import (
+    CROSS_TYPE_FEATURE,
+    ENV_SUFFIX,
+    HOMOGENEOUS_VALIDATOR,
+    PROFILE_SUFFIX,
+    env_yaml,
+    manifest_path,
+    manifest_text,
+    profile_manifest,
+    write_profiles,
+)
 from contracts_gen.cel_proto import (
     BUF_COMMAND,
     BUF_VERSION,
@@ -58,6 +77,8 @@ from contracts_gen.cel_proto import (
 from contracts_gen.cel_scopes import (
     FILE_INVALID,
     NOT_STRUCTURAL,
+    PROFILE_SCHEMA_ID,
+    PROTO_ROOT,
     SCOPE_FILE,
     SCOPE_FILE_NAME,
     UNKNOWN_TYPE,
@@ -65,8 +86,10 @@ from contracts_gen.cel_scopes import (
     MessageField,
     ScopeFileRefused,
     TypedScope,
+    TypedVariable,
     check_declared_types,
     check_scope_file,
+    profile_settings,
     proto_json_name,
 )
 from contracts_gen.emit import TSP
@@ -80,6 +103,7 @@ from contracts_gen.sources import (
     Contract,
     load_contracts,
 )
+from google.protobuf import descriptor_pb2, descriptor_pool, json_format, message_factory
 from pydantic import JsonValue
 
 JCS_VECTOR = Path(__file__).parent / "fixtures" / "cel" / "jcs-vector"
@@ -1367,3 +1391,291 @@ def test_scope_json_name_matches_what_buf_refuses(tmp_path: Path, first: str, se
         timeout=60,
     )
     assert (built.returncode != 0) == (proto_json_name(first) == proto_json_name(second))
+
+
+# === each scope's profile manifest and cel-go env YAML (CP-5) ===============================================
+
+_R5_EXTENSIONS = [
+    {"name": "math", "version": 2},
+    {"name": "optional", "version": 2},
+    {"name": "lists", "version": 2},
+    {"name": "sets", "version": 0},
+]
+"""Research R5: the first profile's extensions, in cel-go's numbering (FR-008)."""
+_CEL_GO_CONFIG_KEYS = frozenset(
+    {"name", "description", "container", "imports", "stdlib", "extensions", "context_variable"}
+    | {"variables", "functions", "validators", "features", "limits"}
+)
+"""The YAML keys of ``env.Config`` in cel-go v0.33.4 (``common/env/env.go``), the version the scope file pins."""
+
+
+def _shipped_scopes() -> tuple[TypedScope, ...]:
+    return check_scope_file(
+        REPO_ROOT / CONTRACTS_DIR / SCOPE_FILE_NAME, load_contracts(REPO_ROOT / SCHEMAS_OUT)
+    )
+
+
+def _committed_manifest(scope_name: str) -> dict[str, Any]:
+    return json.loads((REPO_ROOT / CEL_OUT / f"{scope_name}{PROFILE_SUFFIX}").read_text(encoding="utf-8"))
+
+
+def test_profile_of_each_shipped_scope_validates_and_holds_its_descriptor_set_hash() -> None:
+    scopes = _shipped_scopes()
+    assert scopes
+    settings = profile_settings(REPO_ROOT / CONTRACTS_DIR / SCOPE_FILE_NAME)
+    for scope in scopes:
+        manifest = _committed_manifest(scope.name)
+        assert violations(PROFILE_SCHEMA_ID, manifest) == [], scope.name
+        BenchhandCelEnvironmentProfileManifestProvisional.model_validate(manifest)
+        descriptor_set = (REPO_ROOT / CEL_OUT / f"{scope.name}{DESCRIPTOR_SET_SUFFIX}").read_bytes()
+        assert manifest["descriptor_set"] == {
+            "file": f"{scope.name}{DESCRIPTOR_SET_SUFFIX}",
+            "sha256": hashlib.sha256(descriptor_set).hexdigest(),
+        }
+        assert manifest["name"] == scope.name
+        assert manifest["extensions"] == _R5_EXTENSIONS
+        assert manifest["options"] == {
+            "cross_type_numeric_comparisons": False,
+            "homogeneous_aggregate_literals": False,
+        }
+        assert all(value is False for value in manifest["options"].values())
+        assert manifest["checkers_of_record"] == settings["checkers_of_record"]
+        assert manifest["container"] == settings["container"]
+        assert manifest["variables"] == [{"name": v.name, "type": v.type.cel_name} for v in scope.variables]
+        path = manifest_path(scope.name)
+        contracts = load_contracts(REPO_ROOT / SCHEMAS_OUT)
+        assert check_declared_types(scope, manifest["variables"], contracts, path) == []
+        profile_canonical_json(manifest, path)
+
+
+@needs_buf
+def test_profile_write_reproduces_the_committed_manifests_and_env_yaml_byte_for_byte(tmp_path: Path) -> None:
+    scopes = _shipped_scopes()
+    settings = profile_settings(REPO_ROOT / CONTRACTS_DIR / SCOPE_FILE_NAME)
+    for run in ("first", "second"):
+        out = tmp_path / run
+        write_descriptor_sets(scopes, out)
+        write_profiles(scopes, settings, out)
+        for scope in scopes:
+            for suffix in (PROFILE_SUFFIX, ENV_SUFFIX):
+                name = f"{scope.name}{suffix}"
+                assert (out / name).read_bytes() == (REPO_ROOT / CEL_OUT / name).read_bytes(), (
+                    f"{name} is stale or not deterministic: run just contracts"
+                )
+
+
+def test_profile_env_yaml_of_each_shipped_scope_is_the_cel_go_env_config_of_its_manifest() -> None:
+    for scope in _shipped_scopes():
+        manifest = _committed_manifest(scope.name)
+        text = (REPO_ROOT / CEL_OUT / f"{scope.name}{ENV_SUFFIX}").read_text(encoding="utf-8")
+        config = yaml.safe_load(text)
+        assert set(config) <= _CEL_GO_CONFIG_KEYS
+        assert config == {
+            "name": scope.name,
+            "extensions": [{"name": e["name"], "version": str(e["version"])} for e in _R5_EXTENSIONS],
+            "variables": [{"name": v["name"], "type_name": v["type"]} for v in manifest["variables"]],
+            "features": [{"name": CROSS_TYPE_FEATURE, "enabled": False}],
+        }
+        assert text == env_yaml(manifest)
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        ({"container": "benchhand.contracts"}, {"container": "benchhand.contracts"}),
+        ({"extensions": []}, {"extensions": None}),
+        (
+            {"options": {"cross_type_numeric_comparisons": True, "homogeneous_aggregate_literals": True}},
+            {
+                "features": [{"name": CROSS_TYPE_FEATURE, "enabled": True}],
+                "validators": [{"name": HOMOGENEOUS_VALIDATOR}],
+            },
+        ),
+    ],
+    ids=["container", "no-extensions", "options-true"],
+)
+def test_profile_env_yaml_maps_container_extensions_and_options_as_cel_go_declares_them(
+    change: dict[str, Any], expected: dict[str, Any]
+) -> None:
+    """An empty container or extension list is left out, as cel-go's ``omitempty`` does; ``None`` in
+    ``expected`` marks a key left out."""
+    manifest = {**_committed_manifest("synthetic.gate"), **change}
+    config = yaml.safe_load(env_yaml(manifest))
+    assert set(config) <= _CEL_GO_CONFIG_KEYS
+    base = {
+        "name": "synthetic.gate",
+        "extensions": [{"name": e["name"], "version": str(e["version"])} for e in _R5_EXTENSIONS],
+        "variables": [{"name": "decision", "type_name": f"{PROTO_ROOT}.record.decision.GateDecision"}],
+        "features": [{"name": CROSS_TYPE_FEATURE, "enabled": False}],
+    }
+    merged = {key: value for key, value in {**base, **expected}.items() if value is not None}
+    assert config == merged
+
+
+def _cel_env(out: Path, scope_name: str) -> tuple[cel.Env, descriptor_pool.DescriptorPool]:
+    """A cel-expr-python environment built from the scope's generated env YAML and descriptor set."""
+    pool = descriptor_pool.DescriptorPool()
+    descriptor_set = (out / f"{scope_name}{DESCRIPTOR_SET_SUFFIX}").read_bytes()
+    for file in descriptor_pb2.FileDescriptorSet.FromString(descriptor_set).file:
+        pool.Add(file)
+    config = cel.NewEnvConfigFromYaml((out / f"{scope_name}{ENV_SUFFIX}").read_text(encoding="utf-8"))
+    return cel.NewEnv(descriptor_pool=pool, config=config), pool
+
+
+def _message(pool: descriptor_pool.DescriptorPool, type_name: str, value: dict[str, Any]) -> object:
+    message_class = message_factory.GetMessageClass(pool.FindMessageTypeByName(type_name))
+    return json_format.ParseDict(value, message_class(), ignore_unknown_fields=True, descriptor_pool=pool)
+
+
+def test_profile_env_yaml_builds_a_cel_expr_python_env_with_the_r5_extensions_and_no_cross_type_compare() -> (
+    None
+):
+    env, pool = _cel_env(REPO_ROOT / CEL_OUT, "synthetic.gate")
+    decision = _committed_manifest("synthetic.gate")["variables"][0]["type"]
+    data = {"decision": _message(pool, decision, {"id": "G1"})}
+    expression = (
+        'decision.id == "G1" && math.greatest(1, 2) == 2 && [2, 1].sort() == [1, 2] '
+        "&& sets.contains([1, 2], [1]) && optional.of(1).hasValue()"
+    )
+    assert env.compile(expression).eval(data=data).value() is True
+    with pytest.raises(RuntimeError, match="no matching overload"):
+        env.compile("1 == 1.0")
+
+
+# STUB(bhn-sock): flow/activation (PR #68) wraps critique.findings and light_review.findings in an optional
+# message ({items}). Until it is on main, this minimal contract has the same wrapped-list shape; the flow slot's
+# real descriptor set replaces it then.
+_REVIEW_ID = f"{CONTRACTS}test/review.schema.json"
+_REVIEW_PACKAGE = "benchhand.contracts.test.review"
+
+
+def _sealed(properties: dict[str, Any], required: list[str]) -> dict[str, Any]:
+    return {"type": "object", "additionalProperties": False, "properties": properties, "required": required}
+
+
+def _review_contract() -> Contract:
+    """``critique`` and ``light_review`` facts, each with an optional ``findings`` message that wraps a list."""
+    facts = _sealed({"findings": {"$ref": "#/$defs/findings"}}, [])
+    schema = {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": _REVIEW_ID,
+        "$defs": {
+            "finding": _sealed({"summary": {"type": "string"}}, ["summary"]),
+            "findings": _sealed(
+                {"items": {"type": "array", "items": {"$ref": "#/$defs/finding"}}}, ["items"]
+            ),
+            "critique": facts,
+            "light_review": facts,
+        },
+    }
+    return Contract("test/review.schema.json", schema)
+
+
+@needs_buf
+@pytest.mark.parametrize("variable", ["critique", "light_review"])
+def test_profile_presence_of_a_wrapped_findings_list_is_false_when_absent_and_true_when_empty(
+    tmp_path: Path, variable: str
+) -> None:
+    contracts = [*load_contracts(REPO_ROOT / SCHEMAS_OUT), _review_contract()]
+    scope = _scope(
+        _variable("critique", "/$defs/critique", _REVIEW_ID),
+        _variable("light_review", "/$defs/light_review", _REVIEW_ID),
+    )
+    scopes = _check(tmp_path, contracts, scope)
+    out = tmp_path / "cel"
+    write_descriptor_sets(scopes, out)
+    write_profiles(scopes, PROFILE, out)
+    env, pool = _cel_env(out, "test.scope")
+    types = {"critique": f"{_REVIEW_PACKAGE}.Critique", "light_review": f"{_REVIEW_PACKAGE}.LightReview"}
+    assert _committed_types(out, "test.scope") == types
+    program = env.compile(f"has({variable}.findings)")
+    for value, present in [({}, False), ({"findings": {"items": []}}, True)]:
+        data = {name: _message(pool, type_name, {}) for name, type_name in types.items()}
+        data[variable] = _message(pool, types[variable], value)
+        assert program.eval(data=data).value() is present, value
+
+
+def _committed_types(out: Path, scope_name: str) -> dict[str, str]:
+    manifest = json.loads((out / f"{scope_name}{PROFILE_SUFFIX}").read_text(encoding="utf-8"))
+    return {variable["name"]: variable["type"] for variable in manifest["variables"]}
+
+
+def _scalar_scope(name: str = "test.scope") -> TypedScope:
+    return TypedScope(name, (TypedVariable("level", CelType("scalar", "int")),), ())
+
+
+def _written(out: Path) -> list[str]:
+    return sorted(p.name for p in out.iterdir() if p.name.endswith((PROFILE_SUFFIX, ENV_SUFFIX)))
+
+
+@pytest.mark.parametrize(
+    ("change", "pointer"),
+    [
+        ({"extensions": [{"name": "math", "version": 2**53}]}, "/extensions/0/version"),
+        ({"container": "caf\u00e9"}, "/container"),
+        (
+            {"checkers_of_record": [{"engine": "cel-expr-python", "version": 0.5}]},
+            "/checkers_of_record/0/version",
+        ),
+    ],
+    ids=["integer-past-2^53-1", "non-ascii", "float"],
+)
+def test_profile_outside_the_fr_009_subset_is_refused_and_no_profile_is_written(
+    tmp_path: Path, change: dict[str, Any], pointer: str
+) -> None:
+    out = tmp_path / "cel"
+    out.mkdir()
+    for name in ("test.good", "test.scope"):
+        (out / f"{name}{DESCRIPTOR_SET_SUFFIX}").write_bytes(EMPTY_DESCRIPTOR_SET)
+    scopes = (_scalar_scope("test.good"), _scalar_scope())
+    with pytest.raises(ScopeFileRefused) as refused:
+        write_profiles(scopes, {**PROFILE, **change}, out)
+    assert [(f.code, f.path, f.pointer) for f in refused.value.findings] == [
+        (NOT_CANONICAL, manifest_path("test.good"), pointer),
+        (NOT_CANONICAL, manifest_path("test.scope"), pointer),
+    ]
+    assert _written(out) == []
+
+
+def test_profile_manifest_past_its_size_bound_is_refused_and_no_profile_is_written(tmp_path: Path) -> None:
+    out = tmp_path / "cel"
+    out.mkdir()
+    (out / f"test.scope{DESCRIPTOR_SET_SUFFIX}").write_bytes(EMPTY_DESCRIPTOR_SET)
+    scopes = (_scalar_scope(),)
+    size = len(manifest_text(profile_manifest(scopes[0], PROFILE, EMPTY_DESCRIPTOR_SET)).encode())
+    with pytest.raises(ScopeFileRefused) as refused:
+        write_profiles(scopes, PROFILE, out, max_artifact_bytes=size - 1)
+    assert [(f.code, f.path, f.message) for f in refused.value.findings] == [
+        (
+            LIMIT_EXCEEDED,
+            manifest_path("test.scope"),
+            f"the manifest of scope test.scope is {size} bytes, past cel.max_artifact_bytes ({size - 1})",
+        )
+    ]
+    assert _written(out) == []
+    write_profiles(scopes, PROFILE, out, max_artifact_bytes=size)
+    assert _written(out) == [f"test.scope{ENV_SUFFIX}", f"test.scope{PROFILE_SUFFIX}"]
+
+
+def test_profile_shares_no_object_with_the_scope_file_settings() -> None:
+    settings = copy.deepcopy(PROFILE)
+    manifest = profile_manifest(_scalar_scope(), settings, EMPTY_DESCRIPTOR_SET)
+    manifest["extensions"][0]["version"] = 9
+    manifest["checkers_of_record"][0]["version"] = "9.9.9"
+    manifest["options"]["cross_type_numeric_comparisons"] = True
+    assert settings == PROFILE
+
+
+@needs_tsp
+@needs_buf
+def test_profile_drift_reports_a_hand_edited_manifest_and_env_yaml(tmp_path: Path) -> None:
+    tree = tmp_path / "tree"
+    for rel_dir in OUTPUT_DIRS:
+        shutil.copytree(REPO_ROOT / rel_dir, tree / rel_dir)
+    manifest = f"{CEL_OUT}/synthetic.gate{PROFILE_SUFFIX}"
+    env = f"{CEL_OUT}/synthetic.gate{ENV_SUFFIX}"
+    edited = tree / manifest
+    edited.write_text(edited.read_text().replace('"version": 0', '"version": 1'))
+    edited = tree / env
+    edited.write_text(edited.read_text().replace("enabled: false", "enabled: true"))
+    assert drift(tree) == [f"changed  {env}", f"changed  {manifest}"]
