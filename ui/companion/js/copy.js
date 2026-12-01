@@ -36,22 +36,10 @@ export const copy = {
   },
 
   blocker: {
-    blockedOn: (version) => `blocked on ${version}`,
-    reasons: (n) => `${n} ${n === 1 ? "reason" : "reasons"}`,
-    table: (milestone, version) => `What blocks ${milestone.toLowerCase()} on ${version}`,
-    cols: { reason: "Reason", count: "Count", open: "Open in Checks" },
-    show: "Show reasons",
-    hide: "Hide reasons",
-    open: "Open in Checks",
-    openLabel: (check, reason) => `Open ${check}, ${reason.toLowerCase()}, in Checks`,
-    clear: (milestone, version) => `No failed check on ${version} blocks ${milestone.toLowerCase()}`,
-    noChecks: (version) => `No check results on ${version}`,
-    group: {
-      blocked: (n) => `${n} insertion ${n === 1 ? "path" : "paths"} blocked`,
-      tool: (n) => `${n} tool ${n === 1 ? "envelope" : "envelopes"} missing`,
-      unproven: (n) => `${n} ${n === 1 ? "path" : "paths"} not proven clear`,
-      other: (n) => `${n} other ${n === 1 ? "finding" : "findings"}`,
-    },
+    status: (gate) => `${gate} blocked`,
+    count: (n) => `${n} ${n === 1 ? "blocker" : "blockers"}`,
+    popTitle: (gate, version) => `${gate} · ${version}`,
+    lineLabel: (gate, check, codes, version, n) => `${gate}: ${check}, ${codes}, ${version}, ${n}. Open in Checks`,
   },
   milestones: { design_freeze: "Design freeze", release: "Issue" },
   glossary: {

@@ -11,7 +11,7 @@ It fails when:
 - choosing an option in Compare with doesn't change the viewer title, the URL and the Changes tab;
 - any text uses a condensed face, or the mono face outside a value cell (`.val`, `.data .num`) or a file path (`.path`);
 - a tooltip is set in capitals;
-- the design-freeze blocker doesn't open and close again;
+- the title bar's blocker item doesn't open its popover, close on Escape or open Checks;
 - a phase link doesn't open its page, or Escape doesn't return to the workbench;
 - the page is wider than the viewport;
 - a keyboard stop shows no focus ring, or the blocker, the L shortcut, the timeline arrows, Space on a part's
@@ -97,15 +97,31 @@ def check_fonts(page: Page) -> None:
 
 
 def check_blocker(page: Page) -> None:
-    toggle = page.locator('[data-key="blocker-toggle"]')
-    expect(toggle).to_have_attribute("aria-expanded", "false")
+    """R28: the title bar's blocker item opens a popover of record-field lines; Escape closes it and focus returns."""
+    toggle = page.locator("#blocker-status")
+    if page.locator(".blocker.is-blocked, #blocker-table").count():
+        fail("blocker: the old blocker strip is still on the page")
     toggle.click()
-    expect(page.locator('[data-key="blocker-toggle"]')).to_have_attribute("aria-expanded", "true")
-    rows = page.locator("#blocker-table tbody tr").count()
-    page.locator('[data-key="blocker-toggle"]').click()
-    expect(page.locator('[data-key="blocker-toggle"]')).to_have_attribute("aria-expanded", "false")
-    expect(page.locator("#blocker-table")).to_be_hidden()
-    print(f"ok blocker: opens to {rows} rows and closes again")
+    expect(toggle).to_have_attribute("aria-expanded", "true")
+    pop = page.locator("#blocker-pop")
+    expect(pop).to_be_visible()
+    name = page.evaluate("() => document.getElementById(document.getElementById('blocker-pop').getAttribute('aria-labelledby')).textContent")
+    rows = pop.locator(".blocker-line").count()
+    badge = toggle.locator(".badge").inner_text()
+    focused = page.evaluate("() => document.activeElement.classList.contains('blocker-line')")
+    page.keyboard.press("Escape")
+    expect(pop).to_be_hidden()
+    back = page.evaluate("() => document.activeElement.id === 'blocker-status'")
+    if not (rows and badge == str(rows) and focused and back and name):
+        fail(f"blocker: rows {rows}, badge {badge}, focus in {focused}, focus back {back}, name {name!r}")
+    toggle.click()
+    pop.locator(".blocker-line").first.click()
+    ready(page)
+    if page.evaluate("() => document.querySelector('#tab-checks').getAttribute('aria-selected')") != "true":
+        fail("blocker: a line should open its check in Checks")
+    page.click("#tab-changes")
+    ready(page)
+    print(f"ok blocker: title-bar item '{badge}' opens {rows} lines named {name!r}; Escape returns focus; a line opens Checks")
 
 
 def check_pages(page: Page) -> None:
@@ -145,12 +161,12 @@ def check_keyboard(page: Page) -> None:
     print("tab order:", " > ".join(walk))
     if any("NO RING" in w for w in walk):
         fail("keyboard: a focused control shows no focus ring")
-    # Blocker: Enter opens and closes it.
-    page.focus('[data-key="blocker-toggle"]')
+    # Blocker: Enter opens the popover, Escape closes it.
+    page.focus("#blocker-status")
     page.keyboard.press("Enter")
-    expect(page.locator('[data-key="blocker-toggle"]')).to_have_attribute("aria-expanded", "true")
-    page.keyboard.press("Enter")
-    expect(page.locator('[data-key="blocker-toggle"]')).to_have_attribute("aria-expanded", "false")
+    expect(page.locator("#blocker-status")).to_have_attribute("aria-expanded", "true")
+    page.keyboard.press("Escape")
+    expect(page.locator("#blocker-status")).to_have_attribute("aria-expanded", "false")
     # Labels: L turns them off and on.
     page.focus("#tab-changes")
     page.keyboard.press("l")
@@ -446,9 +462,9 @@ def shots(browser, base: str, out: Path) -> None:  # noqa: ANN001 - playwright's
         ready(page)
         check_width(page, tag)
         shoot(page, out, f"core-{tag}")
-        page.click('[data-key="blocker-toggle"]')
+        page.click("#blocker-status")
         shoot(page, out, f"blocker-open-{tag}")
-        page.click('[data-key="blocker-toggle"]')
+        page.keyboard.press("Escape")
         page.locator(".band").screenshot(path=str(out / f"blocker-closed-{tag}.png"))
         page.locator("#callouts").screenshot(path=str(out / f"labels-{tag}.png"))
         page.locator(".panel").screenshot(path=str(out / f"changes-{tag}.png"))

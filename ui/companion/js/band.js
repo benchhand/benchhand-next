@@ -13,7 +13,7 @@ import { phaseSummary, blockerFor, byLabel } from "./record.js";
 import { show } from "./timeline.js";
 
 let rec = null;
-let blockerOpen = false;  // the reasons table starts folded to its one-line header
+let blockerOpen = false;  // the blocker popover in the title bar
 /** The phases with a page of their own, and the page each opens. */
 export const PAGE_OF = { brief: "brief", choose: "design" };
 const checkName = (family) => copy.checks.families[family] ?? family;
@@ -67,7 +67,7 @@ const phases = () => h("ol.phases", { "aria-label": copy.phases.label }, phaseSu
 /** One row per reason a failed check blocks the milestone: the reason, and how many findings give it. */
 function reasonRows(latest, failed) {
   return failed.flatMap((f) => Object.entries(f.groups).filter(([, list]) => list.length).map(([kind, list]) => ({
-    family: f.family, kind, count: list.length, latest })));
+    family: f.family, kind, count: list.length, list, latest })));
 }
 
 function openCheck(latest, family, kind) {
@@ -82,41 +82,48 @@ function openCheck(latest, family, kind) {
   }));
 }
 
-function reasonRow(r, families) {
-  const reason = copy.checks.groups[r.kind];
-  const words = families.length > 1 ? `${checkName(r.family)} · ${reason}` : reason;
-  return h("tr", {},
-    h("th", { scope: "row" }, status(r.kind === "blocked" ? "fail" : "warn", words)),
-    h("td.num", {}, String(r.count)),
-    h("td.go", {}, h("button.btn.btn-icon.btn-quiet", { type: "button", "data-key": `blocker:${r.family}:${r.kind}`,
-      "aria-label": copy.blocker.openLabel(checkName(r.family), reason), title: copy.blocker.open,
-      onClick: () => openCheck(r.latest, r.family, r.kind) }, icon("arrow-up-right"))));
+/** One blocker as one line of record fields: the gate, the check and the finding codes that block it, the
+ * version and the count. The line opens that finding group in Checks. */
+function blockerLine(r, gate, close) {
+  const codes = [...new Set(r.list.map((x) => x.finding?.code).filter(Boolean))];
+  const ops = [...new Set(r.list.map((x) => x.op).filter(Boolean))];
+  const opText = ops.length > 3 ? `${ops.slice(0, 3).join(", ")} +${ops.length - 3}` : ops.join(", ");
+  return h("li", {}, h("button.blocker-line", { type: "button", "data-key": `blocker:${r.family}:${r.kind}`,
+    "aria-label": copy.blocker.lineLabel(gate, checkName(r.family), codes.join(", "), r.latest.label, r.count),
+    onClick: () => { close(false); openCheck(r.latest, r.family, r.kind); } },
+  status(r.kind === "blocked" ? "fail" : "warn", checkName(r.family)),
+  h("span.blocker-codes", {}, codes.map((c) => h("span.code", {}, c)), opText ? h("span.muted.blocker-ops", {}, opText) : null),
+  h("span.muted.blocker-meta", {}, `${r.latest.label} · ${r.count}`),
+  icon("arrow-up-right")));
 }
 
-function blocker() {
+/** The title bar's blocker item: a warning, the gate it blocks and a count, opening a popover of the blockers.
+ * Nothing shows when nothing blocks. */
+function blockerItem() {
   const latest = byLabel(rec, rec.latest);
   const b = blockerFor(rec, latest);
-  const name = copy.milestones[b.milestone] ?? b.milestone;
-  if (!latest.checks.length) return h("div.blocker", {}, status("nodata", copy.blocker.noChecks(latest.label)));
-  if (!b.failed.length) return h("div.blocker", {}, status("pass", copy.blocker.clear(name, latest.label)));
+  if (!latest.checks.length || !b.failed.length) return null;
+  const gate = copy.milestones[b.milestone] ?? b.milestone;
   const rows = reasonRows(latest, b.failed);
-  const families = [...new Set(rows.map((r) => r.family))];
-  const open = blockerOpen;
-  const c = copy.blocker.cols;
-  return h(`div.blocker.is-blocked${open ? ".is-open" : ""}`, {},
-    h("div.blocker-head", {},
-      icon("circle-x"),
-      h("strong.blocker-title", {}, term(name, copy.glossary[name]), ` ${copy.blocker.blockedOn(latest.label)}`),
-      h("span.blocker-checks", {}, families.map(checkName).join(", ")),
-      h("button.blocker-toggle", { type: "button", "data-key": "blocker-toggle", "aria-expanded": String(open), "aria-controls": "blocker-table",
-        title: open ? copy.blocker.hide : copy.blocker.show, onClick: () => { blockerOpen = !open; drawBand(); } },
-      h("span", {}, copy.blocker.reasons(rows.length)), icon(open ? "chevron-up" : "chevron-down"))),
-    h("div.blocker-body", { id: "blocker-table", hidden: !open },
-      h("table.data.blocker-table", {},
-        h("caption.visually-hidden", {}, copy.blocker.table(name, latest.label)),
-        h("thead", {}, h("tr", {}, h("th", { scope: "col" }, c.reason), h("th.num", { scope: "col" }, c.count),
-          h("td", {}, h("span.visually-hidden", {}, c.open)))),
-        h("tbody", {}, rows.map((r) => reasonRow(r, families))))));
+  const close = (refocus = true) => {
+    blockerOpen = false;
+    drawBand();
+    if (refocus) document.getElementById("blocker-status")?.focus();
+  };
+  const pop = h("div.blocker-pop", { id: "blocker-pop", role: "dialog", "aria-labelledby": "blocker-pop-title", hidden: !blockerOpen,
+    onKeydown: (e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } } },
+  h("p.blocker-pop-title", { id: "blocker-pop-title" }, copy.blocker.popTitle(gate, latest.label)),
+  h("ul.blocker-lines", {}, rows.map((r) => blockerLine(r, gate, close))));
+  return h("div.blocker-item", {},
+    h("button.btn.blocker-status", { type: "button", id: "blocker-status", "data-key": "blocker-toggle",
+      "aria-expanded": String(blockerOpen), "aria-controls": "blocker-pop", "aria-haspopup": "dialog",
+      onClick: () => {
+        blockerOpen = !blockerOpen;
+        drawBand();
+        if (blockerOpen) document.querySelector("#blocker-pop .blocker-line")?.focus();
+      } },
+    icon("triangle-alert"), h("span", {}, copy.blocker.status(gate)), h("span.badge", { "aria-label": copy.blocker.count(rows.length) }, String(rows.length))),
+    pop);
 }
 
 function live() {
@@ -154,9 +161,9 @@ export function drawBand() {
   keepFocus(band, () => fill(band,
     h("div.band-top", {},
       h("p.brand", {}, h("span.product", {}, copy.product), h("span.project", {}, rec.project.id)),
+      blockerItem(),
       h("div.band-end", {}, live(), themeSwitch())),
-    phases(),
-    blocker()));
+    phases()));
 }
 
 export function initBand(record) {
@@ -166,4 +173,8 @@ export function initBand(record) {
     if (patch.ready) announce(copy.live.released(patch.ready));
   });
   drawBand();
+  // A press outside the blocker popover closes it.
+  document.addEventListener("pointerdown", (e) => {
+    if (blockerOpen && !e.target.closest?.(".blocker-item")) { blockerOpen = false; drawBand(); }
+  }, true);
 }
