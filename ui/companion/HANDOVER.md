@@ -22,6 +22,45 @@ Proposed: a `param_meta` map per part in `parts/<PN>.json`, beside `params`:
 With it, the page shows the title and unit and keeps the key as the reference. Without it, the page shows the key only.
 The titles come from the part's CAD source (the parameter's comment or docstring), not from the page.
 
+### The alternatives a decision didn't choose
+
+Choose a design lists the alternatives DR-004 weighed. The chosen one (`concepts.handoff.variant`) has a summary
+and parameters; an alternative in `concepts.handoff.alternatives` has only `id`, `label` and `disposition`, so
+its row shows its name and "Not chosen" and nothing else.
+
+Proposed: the same `summary` and `params` on each alternative, plus the reason it lost, from the decision record:
+
+```json
+"alternatives": [
+  { "id": "fixed", "label": "B · Fixed shaft-root clamp", "disposition": "not-chosen",
+    "summary": "…", "params": { "clamp_od_mm": 46 }, "reason": "…" }
+]
+```
+
+### What a check measured
+
+A check result has outcome counts and findings (`code`, `severity`, `subject`, `uncertainty`, `consequence`,
+`remedy`). It has no criterion, no measured value and no limit, so Checks can't show "measured against the
+limit". Proposed, per finding:
+
+```json
+{ "criterion": "insertion path clear of every other part", "measured": 0.0, "limit": 0.5, "unit": "mm" }
+```
+
+The page adds a unit only where the record gives one.
+
+### A check's report file
+
+A check's row in Files has no `url`. The page asks the record server for
+`record/checks/<version>/<family>/result.json` and offers it when that answers. Proposed: a `url` on the file entry,
+as the other files have.
+
+### When an approval's basis changed
+
+`api/mock/phases.json` `stale` is hand-written: the record keeps no hash of the results an approval rested on.
+Proposed: the gate history records the check results it relied on, so "changed since" is a lookup rather than a
+comparison the page makes.
+
 ## Live updates
 
 `/api/events` is an open Server-Sent Events stream with keep-alive comments only (`ui/companion/tools/serve.py`).
