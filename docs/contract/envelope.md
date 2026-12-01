@@ -21,13 +21,13 @@ The verdict is never stronger than the check's weakest assessed part, in the ord
 
 ## Finding order
 
-Every tool orders its findings by severity (spec 008, FR-008):
+Every tool must order its findings by severity (spec 008, FR-008):
 
 1. errors
 2. warnings
 3. information findings
 
-Within a severity the findings keep the order their producer gave them. So the first finding is the result's first actionable one. The schema doesn't check the order. `benchhand_core.envelope.order_findings` applies it.
+Within a severity the findings keep the order their producer gave them. So the first finding is the result's first actionable one. The schema doesn't check the order. A tool applies it with `benchhand_core.envelope.order_findings`. The middleware chain doesn't call it yet. Until that wiring lands with bead `bhn-lplr`, a producer's own order passes through the chain unchanged.
 
 The order doesn't change the verdict. A check whose parts all pass and whose findings are only warnings gives `pass`, with the warnings first in `findings`.
 

@@ -56,6 +56,12 @@ def test_order_first_actionable_finding_of_no_findings_is_none() -> None:
     assert first_actionable_finding([]) is None
 
 
+def test_order_with_info_alone_puts_the_first_info_finding_first() -> None:
+    given = [finding("i1", INFO), finding("i2", INFO)]
+    assert codes(order_findings(given)) == ["i1", "i2"]
+    assert first_actionable_finding(given) == finding("i1", INFO)
+
+
 def test_order_returns_copies_that_share_nothing_with_the_producer() -> None:
     given = [finding("w", WARNING), finding("e", ERROR)]
     ordered = order_findings(given)
