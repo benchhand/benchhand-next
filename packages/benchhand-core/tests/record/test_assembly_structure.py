@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 import yaml
 from benchhand_contracts.models.record import assembly_schema
+from benchhand_core.record.finding import Severity
 from benchhand_core.record.model import Assembly
 from benchhand_core.record.rules import nesting
 from benchhand_core.record.rules.assembly import AssemblyTooLargeError, Inventory, inventory
@@ -262,6 +263,20 @@ def test_opposite_rotations_compose_to_the_identity_within_the_tolerance() -> No
     assert half is not None and not half.identity
 
 
+def test_a_chain_that_leaves_the_float_range_has_no_pose() -> None:
+    """Two finite 1e308 translations add exactly past the float range; the turn after them makes the next sum a
+    float, which can't hold it."""
+    chain = [placement([1e308, 0, 0]), placement([1e308, 0, 0]), placement(axis=[0, 0, 1], angle=90)]
+    assert net_pose([*chain, placement([0, 0, 0])]) is None
+
+
+def test_a_huge_angle_turns_by_its_remainder() -> None:
+    """2**60 degrees is 136 degrees past a whole number of turns, so -136 degrees cancels it."""
+    assert 2**60 % 360 == 136
+    pose = net_pose([placement(axis=[0, 0, 1], angle=2.0**60), placement(axis=[0, 0, 1], angle=-136)])
+    assert pose is not None and pose.identity
+
+
 def test_a_rotation_about_no_axis_has_no_pose_but_a_whole_turn_needs_none() -> None:
     assert net_pose([placement([0, 0, 0]), placement(axis=[0, 0, 0], angle=90)]) is None
     whole = net_pose([placement(axis=[0, 0, 0], angle=360)])
@@ -324,3 +339,20 @@ def test_a_placement_with_no_rotation_axis_fails_the_check_closed(lamp_arm: Path
     found = frame_findings(lamp_arm, carrier, {})
     assert set(found) == {"LMP-0001", "LMP-0008"}
     assert found["LMP-0008"].startswith("LMP-0008's composed placement can't be worked out")
+
+
+def test_an_assembly_zero_part_in_a_self_loop_gets_only_the_cycle_finding(lamp_arm: Path) -> None:
+    """base_sub nests in itself, so its assembly_zero parts have no composed placement; the cycle is the one
+    fault, reported once (FR-026), and the inventory is still refused."""
+    path = lamp_arm / "hw" / "assembly.yaml"
+    record = yaml.safe_load(path.read_text(encoding="utf-8"))
+    record["subassemblies"][0]["parent"] = record["subassemblies"][0]["id"]
+    path.write_text(yaml.safe_dump(record, sort_keys=False), encoding="utf-8")
+    errors = [
+        (finding.code, finding.pointer)
+        for finding in validate(lamp_arm)
+        if finding.severity is Severity.error
+    ]
+    assert errors == [(CYCLE, "/subassemblies/0/parent")]
+    _, built = placed({"subassemblies": [subassembly("loop", parent="loop")]})
+    assert built.refused

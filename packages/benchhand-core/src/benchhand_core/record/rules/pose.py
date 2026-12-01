@@ -9,6 +9,13 @@ A placement is x -> R x + t, its rotation an axis and an angle (`contracts/recor
 Composing an outer pose A with an inner placement P gives R = R_A R_P and t = t_A + R_A t_P. While no rotation
 applies, the translations add exactly, as the decimals the record wrote; once one does, the pose is in floating
 point and compares to the identity within `POSE_TOLERANCE`.
+
+Stated limit: the pose is defended against crashing, not against imprecision. A chain whose composition leaves
+the float range, or isn't finite, has no pose and fails the frame check closed. Within the float range, a
+translation large enough that float rounding exceeds `POSE_TOLERANCE` can read as off the identity, or on it,
+when exact arithmetic would say otherwise. Such a record is written by the project's own user and misleads only
+that user, and the constitution's single-user threat model (as spec 003 FR-063 applies it) doesn't defend a user
+from their own record, so no bound on magnitude or precision is enforced here.
 """
 
 from __future__ import annotations
@@ -60,12 +67,14 @@ def _quaternion(rotation: assembly_schema.Rotation | None) -> Quaternion | None:
     angle = rotation.angle_deg
     if not math.isfinite(angle):
         raise _UncomposableError
-    if math.remainder(angle, 360.0) == 0:
+    # Exact in IEEE arithmetic, so a huge angle keeps its turn; radians() of the raw angle would lose it.
+    reduced = math.remainder(angle, 360.0)
+    if reduced == 0:
         return None
     length = math.hypot(*rotation.axis)
     if not math.isfinite(length) or length <= POSE_TOLERANCE:
         raise _UncomposableError
-    half = math.radians(angle) / 2
+    half = math.radians(reduced) / 2
     scale = math.sin(half) / length
     x, y, z = (component * scale for component in rotation.axis)
     return (math.cos(half), x, y, z)
@@ -109,22 +118,25 @@ def _offset(placement: assembly_schema.Placement, rotation: Quaternion | None) -
     return exact if rotation is None else _rotate(rotation, exact)
 
 
+def _step(translation: Translation, offset: Sequence[Fraction | float]) -> Translation:
+    """`translation` moved by `offset`. A float sum past the float range, or one that isn't finite, has no pose."""
+    moved = (translation[0] + offset[0], translation[1] + offset[1], translation[2] + offset[2])
+    if any(isinstance(value, float) and not math.isfinite(value) for value in moved):
+        raise _UncomposableError
+    return moved
+
+
 def net_pose(chain: Iterable[assembly_schema.Placement]) -> NetPose | None:
     """The one pose that applying `chain`, outermost first, places a part at; None when a placement in it has no
-    defined pose, so the result is never taken for the identity."""
+    defined pose, or composing it leaves the float range, so the result is never taken for the identity."""
     rotation: Quaternion | None = None
     translation: Translation = (Fraction(0), Fraction(0), Fraction(0))
     try:
         for placement in chain:
             turn = _quaternion(placement.rotation)
-            offset = _offset(placement, rotation)
-            translation = (
-                translation[0] + offset[0],
-                translation[1] + offset[1],
-                translation[2] + offset[2],
-            )
+            translation = _step(translation, _offset(placement, rotation))
             if turn is not None:
                 rotation = turn if rotation is None else _multiply(rotation, turn)
-    except _UncomposableError:
+    except (_UncomposableError, OverflowError):
         return None
     return NetPose(rotation, translation)

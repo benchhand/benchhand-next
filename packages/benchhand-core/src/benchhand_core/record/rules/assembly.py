@@ -341,9 +341,12 @@ def _occurrence_placements(
 
 def _frame_problem(occurrence: Occurrence, pn: str, placed: Inventory) -> str | None:
     """Why the one occurrence of an assembly_zero part isn't at the identity placement, read from its composed
-    placement; a placement that can't be composed, or a chain that never reaches the assembly frame, fails."""
+    placement; a placement that can't be composed fails. An occurrence with no chain is on or below a cycle of
+    parent links, which `assembly.subassembly_cycle` already reports, so it gets no second finding (FR-026)."""
     chain = placed.placements.get(occurrence.id)
-    pose = net_pose(chain) if chain is not None else None
+    if chain is None:
+        return None
+    pose = net_pose(chain)
     if pose is None:
         return (
             f"{occurrence.ref}'s composed placement can't be worked out, so it can't be the identity placement "
@@ -409,7 +412,10 @@ def _build_inventory(assembly: Assembly, parts: Mapping[str, Part]) -> tuple[Inv
     placements = _occurrence_placements(assembly, group_of, _subassembly_chains(first_definitions(assembly)))
     frames = _frames(Inventory(occurrences, frozenset(parts), placements=placements), parts)
     findings += frames
-    refused = any(finding.code != UNKNOWN_PART for finding in findings)
+    # An occurrence with no composed placement sits on or below a cycle of parent links: refused, though the
+    # cycle's own finding comes from the nesting check.
+    unplaced = placements.keys() != occurrences.keys()
+    refused = unplaced or any(finding.code != UNKNOWN_PART for finding in findings)
     built = Inventory(
         occurrences, frozenset(parts), refused=refused, subassembly_of=group_of, placements=placements
     )
