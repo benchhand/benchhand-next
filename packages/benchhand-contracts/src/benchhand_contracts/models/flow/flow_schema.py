@@ -3,11 +3,11 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Any, Dict, Literal
-from pydantic import ConfigDict, Field, StringConstraints
 from enum import Enum
 from benchhand_contracts.base import ContractModel
+from pydantic import ConfigDict, Field, StringConstraints
 from ..record import common_schema, decision_schema
+from typing import Annotated, Any, Dict, Literal
 from ..common import cel_schema
 from . import rules_schema
 
@@ -39,13 +39,20 @@ class FlowSealedCommitment(ContractModel):
     """
 
 
-class BasisItemKind(Enum):
+class BriefItemKind(Enum):
     """
-    The kind of a named basis item, the part before the colon of record/product.schema.json#/$defs/named_basis_item: requirement:<REQ id>, verification:<REQ id>, variant:chosen, scores:<candidate id> or interface:<IF id>
+    The kind of a named basis item of the brief, the part before the colon of record/product.schema.json#/$defs/named_basis_item: requirement:<REQ id> or verification:<REQ id>
     """
 
     requirement = "requirement"
     verification = "verification"
+
+
+class ApproachItemKind(Enum):
+    """
+    The kind of a named basis item of the approach, the part before the colon of record/product.schema.json#/$defs/named_basis_item: variant:chosen, scores:<candidate id> or interface:<IF id>
+    """
+
     variant = "variant"
     scores = "scores"
     interface = "interface"
@@ -236,9 +243,9 @@ class FlowPhase(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    id: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*$")]
+    id: Annotated[str, Field(min_length=1)]
     """
-    A phase id, such as brief or make_and_test
+    The phase id, such as brief or make_and_test
     """
     label: Annotated[
         str,
@@ -258,9 +265,9 @@ class FlowPhase(ContractModel):
     """
 
 
-class FlowNamedCommitment(ContractModel):
+class FlowBriefCommitment(ContractModel):
     """
-    A brief or approach: the gate whose human step makes it, and the kinds of named basis item it binds, as ADR-0019 binds approved items. The brief binds requirement and verification, the approach variant, scores and interface
+    The brief: the gate whose human step makes it, and the kinds of named basis item it binds, as ADR-0019 binds approved items. It binds requirement and verification, each once, in any order
     """
 
     model_config = ConfigDict(
@@ -271,7 +278,23 @@ class FlowNamedCommitment(ContractModel):
     """
     A flow gate id; flow.yaml names the gates
     """
-    items: Annotated[list[BasisItemKind], Field(min_length=1)]
+    items: Annotated[list[BriefItemKind], Field(max_length=2, min_length=2)]
+
+
+class FlowApproachCommitment(ContractModel):
+    """
+    The approach: the gate whose human step makes it, and the kinds of named basis item it binds, as ADR-0019 binds approved items. It binds variant, scores and interface, each once, in any order
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    gate: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*$")]
+    """
+    A flow gate id; flow.yaml names the gates
+    """
+    items: Annotated[list[ApproachItemKind], Field(max_length=3, min_length=3)]
 
 
 class CheckEvidence(ContractModel):
@@ -409,8 +432,8 @@ class FlowCommitments(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    brief: FlowNamedCommitment
-    approach: FlowNamedCommitment
+    brief: FlowBriefCommitment
+    approach: FlowApproachCommitment
     freeze: FlowSealedCommitment
     issue: FlowSealedCommitment
 
@@ -524,7 +547,7 @@ class BenchhandFlowDefinitionFlowYamlProvisional(ContractModel):
     """
     How the record shows a check of the checks_by_iteration list, by its check id. A check without an entry is the check bundle named by its id. The pinned list decides which checks are expected (spec 001, FR-072). The flow loader refuses an entry for a full sweep that doesn't require smoke false and changed_only null and exclude a smoke case, so that no smoke sweep matches it
     """
-    finding_routes: Annotated[list[FindingRoute] | None, Field(min_length=1)] = None
+    finding_routes: list[FindingRoute] | None = None
     """
     The activity that owns a finding, by the first route whose prefix starts its code (spec 001, FR-070). The flow loader refuses a route whose activity names a stage the flow doesn't have or a role that stage's guides don't declare
     """

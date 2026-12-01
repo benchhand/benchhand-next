@@ -1,0 +1,40 @@
+...@../../classes
+direction: right
+
+"aggregate__flow_flow__FlowCommitments": {
+  class: aggregate
+  label: "FlowCommitments"
+  "flow_flow__FlowCommitments": {
+    class: owned
+    label: "FlowCommitments  «type»"
+    shape: sql_table
+    "brief": "FlowBriefCommitment" { constraint: "req" }
+    "approach": "FlowApproachCommitment" { constraint: "req" }
+    "freeze": "FlowSealedCommitment" { constraint: "req" }
+    "issue": "FlowSealedCommitment" { constraint: "req" }
+  }
+  "flow_flow__FlowBriefCommitment": {
+    class: owned
+    label: "FlowBriefCommitment  «type»"
+    shape: sql_table
+    "gate": "gate_id" { constraint: "req" }
+    "items": "BriefItemKind = requirement|verification[2]" { constraint: "req" }
+  }
+  "flow_flow__FlowApproachCommitment": {
+    class: owned
+    label: "FlowApproachCommitment  «type»"
+    shape: sql_table
+    "gate": "gate_id" { constraint: "req" }
+    "items": "ApproachItemKind = variant|scores|interface[3]" { constraint: "req" }
+  }
+  "flow_flow__FlowSealedCommitment": {
+    class: owned
+    label: "FlowSealedCommitment  «type»"
+    shape: sql_table
+    "gate": "gate_id" { constraint: "req" }
+  }
+}
+
+"aggregate__flow_flow__FlowCommitments"."flow_flow__FlowCommitments"."brief" -> "aggregate__flow_flow__FlowCommitments"."flow_flow__FlowBriefCommitment": "brief [1]" { class: composition }
+"aggregate__flow_flow__FlowCommitments"."flow_flow__FlowCommitments"."approach" -> "aggregate__flow_flow__FlowCommitments"."flow_flow__FlowApproachCommitment": "approach [1]" { class: composition }
+"aggregate__flow_flow__FlowCommitments"."flow_flow__FlowCommitments" -> "aggregate__flow_flow__FlowCommitments"."flow_flow__FlowSealedCommitment": "freeze, issue [1]" { class: composition }

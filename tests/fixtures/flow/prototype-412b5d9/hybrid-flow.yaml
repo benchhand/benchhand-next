@@ -6,7 +6,10 @@
 # adds the brief gate on the edge out of specify, beside that edge's guard.
 # The four commitment gates ask the user; every other human step is
 # agent-owned (spec 001, FR-068 and FR-074). The CEL activation names are
-# made up for this test, as in flow.yaml.
+# made up for this test, as in flow.yaml. The gate expressions are wire-data
+# stand-ins, not a profile that loads: the agent-owned steps keep the
+# prototype's answer.approved and answer.cites requirements, although FR-032
+# delegates those steps and no approval answers them.
 flow_version: 1
 
 stages:

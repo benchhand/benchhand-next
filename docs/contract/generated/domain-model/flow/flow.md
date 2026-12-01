@@ -6,7 +6,7 @@ Provisional: the flow definition, flow.yaml (ADR-0014). The stage and gate graph
 
 ## Diagrams
 
-21 types in 3 diagrams.
+22 types in 4 diagrams.
 
 ### 1. `flow`
 
@@ -36,10 +36,6 @@ Relationships in diagram 1:
 | flow | association via `rules` | FlowRuleLists (flow/rules) | 1 |
 | flow | composition via `stage_checks` | FlowStageChecks | 0..1 |
 | flow | composition via `phases` | FlowPhase | 0..* |
-| FlowCommitments | composition via `brief` | FlowNamedCommitment | 1 |
-| FlowCommitments | composition via `approach` | FlowNamedCommitment | 1 |
-| FlowCommitments | composition via `freeze` | FlowSealedCommitment | 1 |
-| FlowCommitments | composition via `issue` | FlowSealedCommitment | 1 |
 | flow | composition via `commitments` | FlowCommitments | 0..1 |
 | flow | composition via `check_evidence` | CheckEvidence | 0..* |
 | flow | composition via `finding_routes` | FindingRoute | 0..* |
@@ -57,11 +53,24 @@ Relationships in diagram 2:
 | FlowStagedGate | composition via `requires` | FlowStagedGate.requires | 1 |
 | FlowGate | inheritance (the source is the parent) | FlowStagedGate | — |
 
-### 3. `ApprovalScope`
+### 3. `FlowCommitments`
 
-![Diagram 3 of flow/flow, ApprovalScope: the table below lists its relationships](flow/03-approvalscope.svg)
+![Diagram 3 of flow/flow, FlowCommitments: the table below lists its relationships](flow/03-flowcommitments.svg)
 
 Relationships in diagram 3:
+
+| Source | Relation | Target | Cardinality |
+|---|---|---|---|
+| FlowCommitments | composition via `brief` | FlowBriefCommitment | 1 |
+| FlowCommitments | composition via `approach` | FlowApproachCommitment | 1 |
+| FlowCommitments | composition via `freeze` | FlowSealedCommitment | 1 |
+| FlowCommitments | composition via `issue` | FlowSealedCommitment | 1 |
+
+### 4. `ApprovalScope`
+
+![Diagram 4 of flow/flow, ApprovalScope: the table below lists its relationships](flow/04-approvalscope.svg)
+
+Relationships in diagram 4:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
@@ -88,7 +97,7 @@ In diagram 1.
 | `phases` | `FlowPhase[1..*]` | no | The hybrid profile's phases (spec 001, FR-066). A flow without phases is the legacy profile: the engine derives no phase. The phase is the input of a read's projection, derived from the stage, the commitments and the profile on every read; no record field holds it. The flow loader refuses a stage that sits in no phase or in two |
 | `commitments` | `FlowCommitments` | no | The owner's four commitments, each on its human step (spec 001, FR-068). The flow loader refuses a commitment on a gate the flow doesn't declare, and one that isn't brief, approach, freeze and issue on the gates brief, layout_freeze, design_freeze and release |
 | `check_evidence` | `CheckEvidence by key` | no | How the record shows a check of the checks_by_iteration list, by its check id. A check without an entry is the check bundle named by its id. The pinned list decides which checks are expected (spec 001, FR-072). The flow loader refuses an entry for a full sweep that doesn't require smoke false and changed_only null and exclude a smoke case, so that no smoke sweep matches it |
-| `finding_routes` | `FindingRoute[1..*]` | no | The activity that owns a finding, by the first route whose prefix starts its code (spec 001, FR-070). The flow loader refuses a route whose activity names a stage the flow doesn't have or a role that stage's guides don't declare |
+| `finding_routes` | `FindingRoute[]` | no | The activity that owns a finding, by the first route whose prefix starts its code (spec 001, FR-070). The flow loader refuses a route whose activity names a stage the flow doesn't have or a role that stage's guides don't declare |
 
 ### `FlowStages`
 
@@ -165,45 +174,11 @@ One phase of the hybrid profile: its id and label, the view the server assesses 
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `id` | `FlowPhaseId` | yes |  |
+| `id` | `text` | yes | The phase id, such as brief or make_and_test |
 | `label` | `nonblank_text` | yes |  |
 | `view` | `FlowPhaseView = obligations\|risks_and_options\|iterations_and_coverage\|packets\|trials` | yes |  |
 | `stages` | `stage[]` | yes |  |
 | `optional` | `boolean` | no | True for a phase the project switches on, such as Make and test. Absent means false |
-
-### `FlowCommitments`
-
-In diagram 1.
-
-The four commitments, by their kind (record/decision.schema.json#/$defs/commitment_kind). A brief or approach binds named basis items and lists their kinds; a freeze or issue binds the sealed bytes of its version and evidence, and lists none (spec 001, FR-068, FR-069)
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `brief` | `FlowNamedCommitment` | yes |  |
-| `approach` | `FlowNamedCommitment` | yes |  |
-| `freeze` | `FlowSealedCommitment` | yes |  |
-| `issue` | `FlowSealedCommitment` | yes |  |
-
-### `FlowNamedCommitment`
-
-In diagram 1.
-
-A brief or approach: the gate whose human step makes it, and the kinds of named basis item it binds, as ADR-0019 binds approved items. The brief binds requirement and verification, the approach variant, scores and interface
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `gate` | `gate_id` | yes |  |
-| `items` | `BasisItemKind = requirement\|verification\|variant\|scores\|interface[1..*]` | yes |  |
-
-### `FlowSealedCommitment`
-
-In diagram 1.
-
-A freeze or issue: the gate whose human step makes it. It binds the sealed bytes of its version and evidence, so it lists no items
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `gate` | `gate_id` | yes |  |
 
 ### `CheckEvidence`
 
@@ -285,9 +260,54 @@ In diagram 2.
 | `full` | `CelExpressions` | yes | When the full check counts as done |
 | `human` | `CelExpressions` | yes |  |
 
-### `ApprovalScope`
+### `FlowCommitments`
 
 In diagram 3.
+
+The four commitments, by their kind (record/decision.schema.json#/$defs/commitment_kind). A brief or approach binds named basis items and lists their kinds; a freeze or issue binds the sealed bytes of its version and evidence, and lists none (spec 001, FR-068, FR-069)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `brief` | `FlowBriefCommitment` | yes |  |
+| `approach` | `FlowApproachCommitment` | yes |  |
+| `freeze` | `FlowSealedCommitment` | yes |  |
+| `issue` | `FlowSealedCommitment` | yes |  |
+
+### `FlowBriefCommitment`
+
+In diagram 3.
+
+The brief: the gate whose human step makes it, and the kinds of named basis item it binds, as ADR-0019 binds approved items. It binds requirement and verification, each once, in any order
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `gate` | `gate_id` | yes |  |
+| `items` | `BriefItemKind = requirement\|verification[2]` | yes |  |
+
+### `FlowApproachCommitment`
+
+In diagram 3.
+
+The approach: the gate whose human step makes it, and the kinds of named basis item it binds, as ADR-0019 binds approved items. It binds variant, scores and interface, each once, in any order
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `gate` | `gate_id` | yes |  |
+| `items` | `ApproachItemKind = variant\|scores\|interface[3]` | yes |  |
+
+### `FlowSealedCommitment`
+
+In diagram 3.
+
+A freeze or issue: the gate whose human step makes it. It binds the sealed bytes of its version and evidence, so it lists no items
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `gate` | `gate_id` | yes |  |
+
+### `ApprovalScope`
+
+In diagram 4.
 
 Provisional (ADR-0019, owned by Phase 2): the items a human-gate approval covers, each with its fingerprint at approval time, computed the way the evidence service fingerprints its inputs. The decision contract refers to it once Phase 2 adds it there
 
@@ -297,7 +317,7 @@ Provisional (ADR-0019, owned by Phase 2): the items a human-gate approval covers
 
 ### `ApprovedItem`
 
-In diagram 3.
+In diagram 4.
 
 Provisional (ADR-0019): one approved item
 
@@ -309,7 +329,7 @@ Provisional (ADR-0019): one approved item
 
 ### `GateDecisionRequest`
 
-In diagram 3.
+In diagram 4.
 
 What the flow engine takes to record a human-gate decision, from the gate card (app) or from the user's reply in chat. status approved passes the gate. status void withdraws the gate's provisional approval because of a change the user named at the human gate, so it needs a human channel (app or chat) and cites that provisional decision; the VOID the interpreter records itself, after a failing full check or a MAJOR light-review finding, doesn't go through this request. provisional cites the provisional decision of a provisional+full+human gate. The request has no field for the decision that accepts unproved between-sample intervals that the full sweep left: the engine supplies that citation from the record, the decision on the same version that accepts them. Every channel but auto names who decided and quotes their words, and each has at least one character that isn't whitespace (NonblankText): an empty answer is no answer, and a blank name is nobody. form is refused: form elicitation is not used (ADR-0018)
 
@@ -325,7 +345,7 @@ What the flow engine takes to record a human-gate decision, from the gate card (
 
 ### `ApprovedItemState`
 
-In diagram 3.
+In diagram 4.
 
 Provisional (ADR-0019): an approved item now. approved: its fingerprint is the one recorded at approval; changed_since_approval: it differs, and the next human gate shows the item with a diff and confirms it. The stage stays where it is
 
@@ -344,7 +364,8 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 | Enum | Values | Description |
 |---|---|---|
 | `FlowPhaseView` | `obligations`, `risks_and_options`, `iterations_and_coverage`, `packets`, `trials` | The per-phase view a phase's read shows, one server-side assessment of the version (spec 001, FR-067) |
-| `BasisItemKind` | `requirement`, `verification`, `variant`, `scores`, `interface` | The kind of a named basis item, the part before the colon of record/product.schema.json#/$defs/named_basis_item: requirement:\<REQ id>, verification:\<REQ id>, variant:chosen, scores:\<candidate id> or interface:\<IF id> |
+| `BriefItemKind` | `requirement`, `verification` | The kind of a named basis item of the brief, the part before the colon of record/product.schema.json#/$defs/named_basis_item: requirement:\<REQ id> or verification:\<REQ id> |
+| `ApproachItemKind` | `variant`, `scores`, `interface` | The kind of a named basis item of the approach, the part before the colon of record/product.schema.json#/$defs/named_basis_item: variant:chosen, scores:\<candidate id> or interface:\<IF id> |
 | `CheckEvidenceTop` | `checks`, `motion`, `drawings` | The bundle kind that holds a check's evidence, a kind of record/bundle-manifest.schema.json#/$defs/BundleKind |
 | `GateDecisionStatus` | `approved`, `void` |  |
 | `ApprovedItemStatus` | `approved`, `changed_since_approval` |  |

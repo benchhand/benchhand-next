@@ -27,10 +27,6 @@ export type CelExpressions = [string, ...string[]];
  */
 export type CelExpressions1 = [string, ...string[]];
 /**
- * A phase id, such as brief or make_and_test
- */
-export type FlowPhaseId = string;
-/**
  * Text with at least one character that isn't whitespace. Whitespace is every Unicode White_Space character (every Zs character among them, and U+0085 NEXT LINE), U+FEFF, which ECMAScript's whitespace class adds, and U+001C to U+001F, which Python's str.isspace adds. The class lists them as code points, since the regex engines read \s differently
  */
 export type NonblankText = string;
@@ -39,9 +35,13 @@ export type NonblankText = string;
  */
 export type FlowPhaseView = "obligations" | "risks_and_options" | "iterations_and_coverage" | "packets" | "trials";
 /**
- * The kind of a named basis item, the part before the colon of record/product.schema.json#/$defs/named_basis_item: requirement:<REQ id>, verification:<REQ id>, variant:chosen, scores:<candidate id> or interface:<IF id>
+ * The kind of a named basis item of the brief, the part before the colon of record/product.schema.json#/$defs/named_basis_item: requirement:<REQ id> or verification:<REQ id>
  */
-export type BasisItemKind = "requirement" | "verification" | "variant" | "scores" | "interface";
+export type BriefItemKind = "requirement" | "verification";
+/**
+ * The kind of a named basis item of the approach, the part before the colon of record/product.schema.json#/$defs/named_basis_item: variant:chosen, scores:<candidate id> or interface:<IF id>
+ */
+export type ApproachItemKind = "variant" | "scores" | "interface";
 /**
  * The bundle kind that holds a check's evidence, a kind of record/bundle-manifest.schema.json#/$defs/BundleKind
  */
@@ -97,10 +97,8 @@ export interface BenchhandFlowDefinitionFlowYamlProvisional {
   };
   /**
    * The activity that owns a finding, by the first route whose prefix starts its code (spec 001, FR-070). The flow loader refuses a route whose activity names a stage the flow doesn't have or a role that stage's guides don't declare
-   *
-   * @minItems 1
    */
-  finding_routes?: [FindingRoute, ...FindingRoute[]];
+  finding_routes?: FindingRoute[];
 }
 /**
  * Every stage of the record's stage enum (record/common.schema.json#/$defs/stage), by its id, each once. The order of the stages is the enum's, and the graph is the edges; the order of the keys means nothing
@@ -296,7 +294,10 @@ export interface FlowStageChecks {
  * One phase of the hybrid profile: its id and label, the view the server assesses for it, and the stages it covers. Make and test is optional, and covers no stage of the enum
  */
 export interface FlowPhase {
-  id: FlowPhaseId;
+  /**
+   * The phase id, such as brief or make_and_test
+   */
+  id: string;
   label: NonblankText;
   view: FlowPhaseView;
   /**
@@ -326,23 +327,38 @@ export interface FlowPhase {
  * The owner's four commitments, each on its human step (spec 001, FR-068). The flow loader refuses a commitment on a gate the flow doesn't declare, and one that isn't brief, approach, freeze and issue on the gates brief, layout_freeze, design_freeze and release
  */
 export interface FlowCommitments {
-  brief: FlowNamedCommitment;
-  approach: FlowNamedCommitment;
+  brief: FlowBriefCommitment;
+  approach: FlowApproachCommitment;
   freeze: FlowSealedCommitment;
   issue: FlowSealedCommitment;
 }
 /**
- * A brief or approach: the gate whose human step makes it, and the kinds of named basis item it binds, as ADR-0019 binds approved items. The brief binds requirement and verification, the approach variant, scores and interface
+ * The brief: the gate whose human step makes it, and the kinds of named basis item it binds, as ADR-0019 binds approved items. It binds requirement and verification, each once, in any order
  */
-export interface FlowNamedCommitment {
+export interface FlowBriefCommitment {
   /**
    * A flow gate id; flow.yaml names the gates
    */
   gate: string;
   /**
-   * @minItems 1
+   * @minItems 2
+   * @maxItems 2
    */
-  items: [BasisItemKind, ...BasisItemKind[]];
+  items: [BriefItemKind, BriefItemKind];
+}
+/**
+ * The approach: the gate whose human step makes it, and the kinds of named basis item it binds, as ADR-0019 binds approved items. It binds variant, scores and interface, each once, in any order
+ */
+export interface FlowApproachCommitment {
+  /**
+   * A flow gate id; flow.yaml names the gates
+   */
+  gate: string;
+  /**
+   * @minItems 3
+   * @maxItems 3
+   */
+  items: [ApproachItemKind, ApproachItemKind, ApproachItemKind];
 }
 /**
  * A freeze or issue: the gate whose human step makes it. It binds the sealed bytes of its version and evidence, so it lists no items
@@ -377,8 +393,8 @@ export interface FindingRoute {
  * The four commitments, by their kind (record/decision.schema.json#/$defs/commitment_kind). A brief or approach binds named basis items and lists their kinds; a freeze or issue binds the sealed bytes of its version and evidence, and lists none (spec 001, FR-068, FR-069)
  */
 export interface FlowCommitments1 {
-  brief: FlowNamedCommitment;
-  approach: FlowNamedCommitment;
+  brief: FlowBriefCommitment;
+  approach: FlowApproachCommitment;
   freeze: FlowSealedCommitment;
   issue: FlowSealedCommitment;
 }

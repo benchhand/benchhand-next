@@ -24,7 +24,7 @@ Type: object
 | `phases` | array of [`FlowPhase`](#flowphase) | no | The hybrid profile's phases (spec 001, FR-066). A flow without phases is the legacy profile: the engine derives no phase. The phase is the input of a read's projection, derived from the stage, the commitments and the profile on every read; no record field holds it. The flow loader refuses a stage that sits in no phase or in two `minItems: 1` |
 | `commitments` | [`FlowCommitments`](#flowcommitments) | no | The owner's four commitments, each on its human step (spec 001, FR-068). The flow loader refuses a commitment on a gate the flow doesn't declare, and one that isn't brief, approach, freeze and issue on the gates brief, layout_freeze, design_freeze and release |
 | `check_evidence` | object | no | How the record shows a check of the checks_by_iteration list, by its check id. A check without an entry is the check bundle named by its id. The pinned list decides which checks are expected (spec 001, FR-072). The flow loader refuses an entry for a full sweep that doesn't require smoke false and changed_only null and exclude a smoke case, so that no smoke sweep matches it |
-| `finding_routes` | array of [`FindingRoute`](#findingroute) | no | The activity that owns a finding, by the first route whose prefix starts its code (spec 001, FR-070). The flow loader refuses a route whose activity names a stage the flow doesn't have or a role that stage's guides don't declare `minItems: 1` |
+| `finding_routes` | array of [`FindingRoute`](#findingroute) | no | The activity that owns a finding, by the first route whose prefix starts its code (spec 001, FR-070). The flow loader refuses a route whose activity names a stage the flow doesn't have or a role that stage's guides don't declare |
 
 No other properties are allowed.
 
@@ -178,21 +178,13 @@ Type: object
 
 | Property | Type | Required | Description |
 |---|---|---|---|
-| `id` | [`FlowPhaseId`](#flowphaseid) | yes |  |
+| `id` | [`text`](../record/common.md#text) | yes | The phase id, such as brief or make_and_test |
 | `label` | [`nonblank_text`](../record/common.md#nonblank_text) | yes |  |
 | `view` | [`FlowPhaseView`](#flowphaseview) | yes |  |
 | `stages` | array of [`stage`](../record/common.md#stage) | yes | `uniqueItems: true` |
 | `optional` | boolean | no | True for a phase the project switches on, such as Make and test. Absent means false |
 
 No other properties are allowed.
-
-### `FlowPhaseId`
-
-A phase id, such as brief or make_and_test
-
-Type: string
-
-Constraints: `pattern: "^[a-z][a-z0-9_]*$"`
 
 ### `FlowPhaseView`
 
@@ -208,23 +200,36 @@ Type: object
 
 | Property | Type | Required | Description |
 |---|---|---|---|
-| `brief` | [`FlowNamedCommitment`](#flownamedcommitment) | yes |  |
-| `approach` | [`FlowNamedCommitment`](#flownamedcommitment) | yes |  |
+| `brief` | [`FlowBriefCommitment`](#flowbriefcommitment) | yes |  |
+| `approach` | [`FlowApproachCommitment`](#flowapproachcommitment) | yes |  |
 | `freeze` | [`FlowSealedCommitment`](#flowsealedcommitment) | yes |  |
 | `issue` | [`FlowSealedCommitment`](#flowsealedcommitment) | yes |  |
 
 No other properties are allowed.
 
-### `FlowNamedCommitment`
+### `FlowBriefCommitment`
 
-A brief or approach: the gate whose human step makes it, and the kinds of named basis item it binds, as ADR-0019 binds approved items. The brief binds requirement and verification, the approach variant, scores and interface
+The brief: the gate whose human step makes it, and the kinds of named basis item it binds, as ADR-0019 binds approved items. It binds requirement and verification, each once, in any order
 
 Type: object
 
 | Property | Type | Required | Description |
 |---|---|---|---|
 | `gate` | [`gate_id`](../record/common.md#gate_id) | yes |  |
-| `items` | array of [`BasisItemKind`](#basisitemkind) | yes | `minItems: 1`, `uniqueItems: true` |
+| `items` | array of [`BriefItemKind`](#briefitemkind) | yes | `minItems: 2`, `maxItems: 2`, `uniqueItems: true` |
+
+No other properties are allowed.
+
+### `FlowApproachCommitment`
+
+The approach: the gate whose human step makes it, and the kinds of named basis item it binds, as ADR-0019 binds approved items. It binds variant, scores and interface, each once, in any order
+
+Type: object
+
+| Property | Type | Required | Description |
+|---|---|---|---|
+| `gate` | [`gate_id`](../record/common.md#gate_id) | yes |  |
+| `items` | array of [`ApproachItemKind`](#approachitemkind) | yes | `minItems: 3`, `maxItems: 3`, `uniqueItems: true` |
 
 No other properties are allowed.
 
@@ -240,11 +245,17 @@ Type: object
 
 No other properties are allowed.
 
-### `BasisItemKind`
+### `BriefItemKind`
 
-The kind of a named basis item, the part before the colon of record/product.schema.json#/$defs/named_basis_item: requirement:\<REQ id>, verification:\<REQ id>, variant:chosen, scores:\<candidate id> or interface:\<IF id>
+The kind of a named basis item of the brief, the part before the colon of record/product.schema.json#/$defs/named_basis_item: requirement:\<REQ id> or verification:\<REQ id>
 
-Type: one of `"requirement"`, `"verification"`, `"variant"`, `"scores"`, `"interface"`
+Type: one of `"requirement"`, `"verification"`
+
+### `ApproachItemKind`
+
+The kind of a named basis item of the approach, the part before the colon of record/product.schema.json#/$defs/named_basis_item: variant:chosen, scores:\<candidate id> or interface:\<IF id>
+
+Type: one of `"variant"`, `"scores"`, `"interface"`
 
 ### `CheckEvidence`
 

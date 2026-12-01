@@ -58,13 +58,14 @@ model Flow {
   check_evidence?: Record<CheckEvidence>;
 
   /** The activity that owns a finding, by the first route whose prefix starts its code (spec 001, FR-070). The flow loader refuses a route whose activity names a stage the flow doesn't have or a role that stage's guides don't declare */
-  @minItems(1)
   finding_routes?: FindingRoute[];
 }
 
 /** One phase of the hybrid profile: its id and label, the view the server assesses for it, and the stages it covers. Make and test is optional, and covers no stage of the enum */
 model FlowPhase {
-  id: FlowPhaseId;
+  /** The phase id, such as brief or make_and_test */
+  id: Records.Common.text;
+
   label: Records.Common.nonblank_text;
   view: FlowPhaseView;
 
@@ -74,10 +75,6 @@ model FlowPhase {
   /** True for a phase the project switches on, such as Make and test. Absent means false */
   optional?: boolean;
 }
-
-/** A phase id, such as brief or make_and_test */
-@pattern("^[a-z][a-z0-9_]*$")
-scalar FlowPhaseId extends string;
 
 /** The per-phase view a phase's read shows, one server-side assessment of the version (spec 001, FR-067) */
 union FlowPhaseView {
@@ -91,19 +88,30 @@ union FlowPhaseView {
 /** The four commitments, by their kind (record/decision.schema.json#/$defs/commitment_kind). A brief or approach binds named basis items and lists their kinds; a freeze or issue binds the sealed bytes of its version and evidence, and lists none (spec 001, FR-068, FR-069) */
 @extension("propertyNames", Records.Decision.commitment_kind)
 model FlowCommitments {
-  brief: FlowNamedCommitment;
-  approach: FlowNamedCommitment;
+  brief: FlowBriefCommitment;
+  approach: FlowApproachCommitment;
   freeze: FlowSealedCommitment;
   issue: FlowSealedCommitment;
 }
 
-/** A brief or approach: the gate whose human step makes it, and the kinds of named basis item it binds, as ADR-0019 binds approved items. The brief binds requirement and verification, the approach variant, scores and interface */
-model FlowNamedCommitment {
+/** The brief: the gate whose human step makes it, and the kinds of named basis item it binds, as ADR-0019 binds approved items. It binds requirement and verification, each once, in any order */
+model FlowBriefCommitment {
   gate: Records.Common.gate_id;
 
-  @minItems(1)
+  @minItems(2)
+  @maxItems(2)
   @uniqueItems
-  items: BasisItemKind[];
+  items: BriefItemKind[];
+}
+
+/** The approach: the gate whose human step makes it, and the kinds of named basis item it binds, as ADR-0019 binds approved items. It binds variant, scores and interface, each once, in any order */
+model FlowApproachCommitment {
+  gate: Records.Common.gate_id;
+
+  @minItems(3)
+  @maxItems(3)
+  @uniqueItems
+  items: ApproachItemKind[];
 }
 
 /** A freeze or issue: the gate whose human step makes it. It binds the sealed bytes of its version and evidence, so it lists no items */
@@ -111,10 +119,14 @@ model FlowSealedCommitment {
   gate: Records.Common.gate_id;
 }
 
-/** The kind of a named basis item, the part before the colon of record/product.schema.json#/$defs/named_basis_item: requirement:<REQ id>, verification:<REQ id>, variant:chosen, scores:<candidate id> or interface:<IF id> */
-union BasisItemKind {
+/** The kind of a named basis item of the brief, the part before the colon of record/product.schema.json#/$defs/named_basis_item: requirement:<REQ id> or verification:<REQ id> */
+union BriefItemKind {
   "requirement",
   "verification",
+}
+
+/** The kind of a named basis item of the approach, the part before the colon of record/product.schema.json#/$defs/named_basis_item: variant:chosen, scores:<candidate id> or interface:<IF id> */
+union ApproachItemKind {
   "variant",
   "scores",
   "interface",

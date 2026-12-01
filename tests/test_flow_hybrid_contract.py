@@ -72,7 +72,7 @@ def test_the_legacy_flow_still_validates_and_carries_none_of_the_hybrid_fields()
     assert all("asks_user" not in gate for gate in legacy["gates"])
 
 
-# The fixture keeps the loader rules of the delta, which the schema can't check, so a loader test can use it.
+# The schema can't check the delta's loader rules; these tests show the fixture follows them.
 def test_the_hybrid_flow_puts_every_stage_in_exactly_one_phase() -> None:
     flow = _hybrid()
     placed = [stage for phase in flow["phases"] for stage in phase["stages"]]
@@ -164,11 +164,19 @@ REFUSED = {
     "an issue with items": _set(("commitments", "issue", "items"), ["requirement"]),
     "an item kind that isn't a basis item": _set(("commitments", "brief", "items"), ["requirement", "part"]),
     "an item kind listed twice": _set(("commitments", "brief", "items"), ["requirement", "requirement"]),
+    "a brief missing verification": _set(("commitments", "brief", "items"), ["requirement"]),
+    "a brief with an approach kind": _set(("commitments", "brief", "items"), ["requirement", "interface"]),
+    "a brief with an extra approach kind": _set(
+        ("commitments", "brief", "items"), ["requirement", "verification", "interface"]
+    ),
+    "an approach missing variant": _set(("commitments", "approach", "items"), ["scores", "interface"]),
+    "an approach with a brief kind": _set(
+        ("commitments", "approach", "items"), ["variant", "scores", "requirement"]
+    ),
     "a check evidence key that isn't a check id": _set(("check_evidence", "Sweep Full"), {"top": "motion"}),
     "check evidence under another bundle kind": _set(("check_evidence", "sweep.full", "top"), "renders"),
     "check evidence without its top": _set(("check_evidence", "drawings.all"), {}),
     "an unknown check evidence key": _set(("check_evidence", "drawings.all", "per"), "made_part"),
-    "an empty route table": _set("finding_routes", []),
     "a route activity without a role": _set(("finding_routes", 0, "activity"), "detail"),
     "a route prefix that can't start a finding code": _set(("finding_routes", 0, "prefix"), "Assembly."),
     "a route without its activity": _set(("finding_routes", 0), {"prefix": "assembly."}),
@@ -180,6 +188,23 @@ def test_a_hybrid_flow_that_breaks_the_shape_is_refused(change: Any) -> None:
     assert violations(FLOW_ID, _with(change)) != []
 
 
+# The delta fixes each commitment's set of item kinds, not their order, and sets no spelling for a phase id and
+# no minimum for the route table.
+ACCEPTED = {
+    "brief items in another order": _set(("commitments", "brief", "items"), ["verification", "requirement"]),
+    "approach items in another order": _set(
+        ("commitments", "approach", "items"), ["interface", "variant", "scores"]
+    ),
+    "an empty route table": _set("finding_routes", []),
+    "a phase id with a hyphen": _set(("phases", 1, "id"), "choose-design"),
+}
+
+
+@pytest.mark.parametrize("change", ACCEPTED.values(), ids=ACCEPTED.keys())
+def test_a_hybrid_flow_within_the_delta_validates(change: Any) -> None:
+    assert violations(FLOW_ID, _with(change)) == []
+
+
 def test_a_legacy_human_gate_may_set_asks_user_on_either_gate_kind() -> None:
     flow = _legacy()
     _gate(flow, "variant")["asks_user"] = False
@@ -189,7 +214,8 @@ def test_a_legacy_human_gate_may_set_asks_user_on_either_gate_kind() -> None:
 
 @needs_node
 def test_the_ajv_validator_accepts_the_hybrid_and_legacy_flows_and_refuses_each_broken_shape() -> None:
-    instances = [_hybrid(), _legacy(), *(_with(change) for change in REFUSED.values())]
+    accepted = [_hybrid(), _legacy(), *(_with(change) for change in ACCEPTED.values())]
+    instances = [*accepted, *(_with(change) for change in REFUSED.values())]
     script = (
         f"const {{ validate }} = await import({json.dumps(FLOW_VALIDATOR.as_uri())});\n"
         "const instances = JSON.parse(process.argv[1]);\n"
@@ -201,4 +227,4 @@ def test_the_ajv_validator_accepts_the_hybrid_and_legacy_flows_and_refuses_each_
         text=True,
         check=True,
     )
-    assert json.loads(run.stdout) == [True, True, *([False] * len(REFUSED))]
+    assert json.loads(run.stdout) == [True] * len(accepted) + [False] * len(REFUSED)

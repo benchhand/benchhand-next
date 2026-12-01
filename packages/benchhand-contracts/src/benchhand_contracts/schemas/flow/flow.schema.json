@@ -78,7 +78,6 @@
     "finding_routes": {
       "description": "The activity that owns a finding, by the first route whose prefix starts its code (spec 001, FR-070). The flow loader refuses a route whose activity names a stage the flow doesn't have or a role that stage's guides don't declare",
       "type": "array",
-      "minItems": 1,
       "items": {
         "$ref": "#/$defs/FindingRoute"
       }
@@ -234,7 +233,8 @@
       ],
       "properties": {
         "id": {
-          "$ref": "#/$defs/FlowPhaseId"
+          "description": "The phase id, such as brief or make_and_test",
+          "$ref": "../record/common.schema.json#/$defs/text"
         },
         "label": {
           "$ref": "../record/common.schema.json#/$defs/nonblank_text"
@@ -254,11 +254,6 @@
           "type": "boolean"
         }
       }
-    },
-    "FlowPhaseId": {
-      "description": "A phase id, such as brief or make_and_test",
-      "type": "string",
-      "pattern": "^[a-z][a-z0-9_]*$"
     },
     "FlowPhaseView": {
       "description": "The per-phase view a phase's read shows, one server-side assessment of the version (spec 001, FR-067)",
@@ -285,10 +280,10 @@
       ],
       "properties": {
         "brief": {
-          "$ref": "#/$defs/FlowNamedCommitment"
+          "$ref": "#/$defs/FlowBriefCommitment"
         },
         "approach": {
-          "$ref": "#/$defs/FlowNamedCommitment"
+          "$ref": "#/$defs/FlowApproachCommitment"
         },
         "freeze": {
           "$ref": "#/$defs/FlowSealedCommitment"
@@ -298,8 +293,8 @@
         }
       }
     },
-    "FlowNamedCommitment": {
-      "description": "A brief or approach: the gate whose human step makes it, and the kinds of named basis item it binds, as ADR-0019 binds approved items. The brief binds requirement and verification, the approach variant, scores and interface",
+    "FlowBriefCommitment": {
+      "description": "The brief: the gate whose human step makes it, and the kinds of named basis item it binds, as ADR-0019 binds approved items. It binds requirement and verification, each once, in any order",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -312,10 +307,34 @@
         },
         "items": {
           "type": "array",
-          "minItems": 1,
+          "minItems": 2,
+          "maxItems": 2,
           "uniqueItems": true,
           "items": {
-            "$ref": "#/$defs/BasisItemKind"
+            "$ref": "#/$defs/BriefItemKind"
+          }
+        }
+      }
+    },
+    "FlowApproachCommitment": {
+      "description": "The approach: the gate whose human step makes it, and the kinds of named basis item it binds, as ADR-0019 binds approved items. It binds variant, scores and interface, each once, in any order",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "gate",
+        "items"
+      ],
+      "properties": {
+        "gate": {
+          "$ref": "../record/common.schema.json#/$defs/gate_id"
+        },
+        "items": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/ApproachItemKind"
           }
         }
       }
@@ -333,11 +352,16 @@
         }
       }
     },
-    "BasisItemKind": {
-      "description": "The kind of a named basis item, the part before the colon of record/product.schema.json#/$defs/named_basis_item: requirement:<REQ id>, verification:<REQ id>, variant:chosen, scores:<candidate id> or interface:<IF id>",
+    "BriefItemKind": {
+      "description": "The kind of a named basis item of the brief, the part before the colon of record/product.schema.json#/$defs/named_basis_item: requirement:<REQ id> or verification:<REQ id>",
       "enum": [
         "requirement",
-        "verification",
+        "verification"
+      ]
+    },
+    "ApproachItemKind": {
+      "description": "The kind of a named basis item of the approach, the part before the colon of record/product.schema.json#/$defs/named_basis_item: variant:chosen, scores:<candidate id> or interface:<IF id>",
+      "enum": [
         "variant",
         "scores",
         "interface"
