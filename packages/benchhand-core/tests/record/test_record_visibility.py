@@ -12,6 +12,7 @@ the contract model's, read through the record reader. A message names the requir
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -129,22 +130,87 @@ def test_an_overlap_message_names_the_requirement_and_the_occurrence_only(lamp_a
     ]
 
 
-def test_a_repeated_occurrence_id_skips_the_check_and_reports_no_false_overlap(lamp_arm: Path) -> None:
-    """The first of two `pivot` declarations names LMP-0004, so a partial inventory would resolve @pivot and
-    LMP-0004 to one occurrence."""
-    file = lamp_arm / "hw" / "assembly.yaml"
+def edit_assembly(root: Path, change: Callable[[dict[str, Any]], None]) -> None:
+    file = root / "hw" / "assembly.yaml"
     assembly = yaml.safe_load(file.read_text(encoding="utf-8"))
+    change(assembly)
+    file.write_text(yaml.safe_dump(assembly, sort_keys=False, allow_unicode=True), encoding="utf-8")
+
+
+def repeat_pivot(assembly: dict[str, Any]) -> None:
+    """Two `pivot` declarations, the first naming LMP-0004: a partial inventory resolves @pivot and LMP-0004 to
+    one occurrence."""
     assembly["occurrences"] += [{"id": "pivot", "PN": "LMP-0004"}, {"id": "pivot", "PN": "LMP-0005"}]
     assembly["subassemblies"][1]["occurrences"].append("@pivot")
-    file.write_text(yaml.safe_dump(assembly, sort_keys=False, allow_unicode=True), encoding="utf-8")
+
+
+def name_a_missing_occurrence(assembly: dict[str, Any]) -> None:
+    assembly["subassemblies"][1]["occurrences"].append("@gone")
+
+
+def couple_elbow_and_head(assembly: dict[str, Any]) -> None:
+    elbow, head = assembly["joints"][1:3]
+    for joint, driver in ((elbow, head["id"]), (head, elbow["id"])):
+        del joint["nominal"]
+        joint["coupling"] = {"type": "linear", "driver": driver, "ratio": 1}
+
+
+def place_a_missing_part(assembly: dict[str, Any]) -> None:
+    assembly["occurrences"].append({"id": "extra", "PN": "LMP-0098"})
+    assembly["subassemblies"][1]["occurrences"].append("@extra")
+
+
+def assembly_findings(findings: list[Finding]) -> list[tuple[str, str | None, str]]:
+    return [(item.code, item.pointer, item.message) for item in findings if item.path == "hw/assembly.yaml"]
+
+
+REFUSED = {
+    "repeated occurrence id": (repeat_pivot, ("assembly.occurrence", "/occurrences/4/id")),
+    "subassembly names a missing occurrence": (
+        name_a_missing_occurrence,
+        ("assembly.occurrence", "/subassemblies/1/occurrences/3"),
+    ),
+}
+
+
+@pytest.mark.parametrize(("change", "problem"), REFUSED.values(), ids=REFUSED.keys())
+def test_a_refused_inventory_skips_the_check_and_reports_no_false_overlap(
+    lamp_arm: Path, change: Callable[[dict[str, Any]], None], problem: tuple[str, str]
+) -> None:
+    edit_assembly(lamp_arm, change)
+    unbound = assembly_findings(validate(lamp_arm))
+    assert problem in {(code, where) for code, where, _ in unbound}
     bind(lamp_arm, window=["@pivot"], targets=["LMP-0004"])
     findings = validate(lamp_arm)
     assert [item for item in findings if item.code == BINDING] == []
-    duplicate = ("assembly.occurrence", Severity.error, "hw/assembly.yaml", "/occurrences/4/id")
-    assert duplicate in {(item.code, item.severity, item.path, item.pointer) for item in findings}
+    assert [item for item in assembly_findings(findings) if item[0] != "record.check_skipped"] == unbound
     skipped = [item for item in findings if item.code == "record.check_skipped"]
     assert [(item.path, item.severity) for item in skipped] == [("hw/assembly.yaml", Severity.info)]
     assert "visibility-binding check" in skipped[0].message
+
+
+CHECKED = {
+    "coupling cycle": (couple_elbow_and_head, ("assembly.coupling", "/joints/1/coupling")),
+    "occurrence of a missing part": (place_a_missing_part, ("assembly.unknown_part", "/occurrences/3/PN")),
+}
+
+
+@pytest.mark.parametrize(("change", "problem"), CHECKED.values(), ids=CHECKED.keys())
+def test_a_joint_or_part_problem_keeps_the_check_running(
+    lamp_arm: Path, change: Callable[[dict[str, Any]], None], problem: tuple[str, str]
+) -> None:
+    """The pin refuses the inventory only when its occurrences don't normalize (its validate.py:512); a joint
+    problem or a missing part record is a finding beside a usable inventory."""
+    edit_assembly(lamp_arm, change)
+    unbound = assembly_findings(validate(lamp_arm))
+    assert problem in {(code, where) for code, where, _ in unbound}
+    bind(lamp_arm, window=["LMP-0004"], targets=["LMP-0004"])
+    findings = validate(lamp_arm)
+    assert [(item.code, item.pointer) for item in findings if item.code == BINDING] == [
+        (BINDING, "/requirements/2/visibility/0")
+    ]
+    assert assembly_findings(findings) == unbound
+    assert [item for item in findings if item.code == "record.check_skipped"] == []
 
 
 @pytest.mark.parametrize("fraction", ["half", 0, 1.5, None])

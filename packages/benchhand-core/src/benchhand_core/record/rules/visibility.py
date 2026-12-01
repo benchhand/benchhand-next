@@ -70,20 +70,9 @@ def _binding(bound: Bound, placed: Inventory) -> list[Finding]:
     return findings
 
 
-def _ambiguous(read: RecordRead) -> bool:
-    """Whether assembly.yaml declares an occurrence id twice; its inventory keeps only the first declaration, so
-    a ref resolves to a guess (the pin refuses that inventory)."""
-    ids = (
-        [occurrence.id for occurrence in (read.assembly.occurrences or [])]
-        if read.assembly is not None
-        else []
-    )
-    return len(ids) != len(set(ids))
-
-
 def check(read: RecordRead, placed: Inventory | None) -> list[Finding]:
     """The visibility-binding findings on requirements.yaml, at every stage; `placed` is the assembly's inventory,
-    or None when assembly.yaml did not read. A repeated occurrence id skips the check; the assembly rule reports it."""
+    or None when assembly.yaml did not read. A refused inventory skips the check; the assembly rule reports why."""
     if read.requirements is None:
         return []
     bindings = list(_bindings(read.requirements))
@@ -92,7 +81,9 @@ def check(read: RecordRead, placed: Inventory | None) -> list[Finding]:
     if placed is None:
         message = f"{CHECK} skipped: {documents.ASSEMBLY.path} doesn't read, so no part resolves"
         return [info("record.check_skipped", documents.ASSEMBLY.path, message)]
-    if _ambiguous(read):
-        message = f"{CHECK} skipped: {documents.ASSEMBLY.path} repeats an occurrence id, so no part resolves"
+    if placed.refused:
+        message = (
+            f"{CHECK} skipped: {documents.ASSEMBLY.path}'s occurrences don't normalize, so no part resolves"
+        )
         return [info("record.check_skipped", documents.ASSEMBLY.path, message)]
     return [finding for bound in bindings for finding in _binding(bound, placed)]

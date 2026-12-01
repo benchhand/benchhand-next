@@ -25,6 +25,7 @@ from benchhand_core.record.finding import Finding, error, pointer
 from benchhand_core.record.model import Assembly, Part
 
 ASSEMBLY = documents.ASSEMBLY.path
+UNKNOWN_PART = "assembly.unknown_part"
 
 Joint = assembly_schema.Joints | assembly_schema.Joints1
 Subassembly = assembly_schema.Subassemblies | assembly_schema.Subassemblies1
@@ -48,6 +49,9 @@ class Inventory:
 
     occurrences: Mapping[str, Occurrence]
     part_numbers: frozenset[str]
+    # Built despite an occurrence, subassembly or model-frame problem, so a ref may resolve to a guess; the pin
+    # refuses such an inventory. An occurrence of a missing part alone does not refuse it.
+    refused: bool = False
 
     def of(self, pn: str) -> list[Occurrence]:
         return [occurrence for occurrence in self.occurrences.values() if occurrence.pn == pn]
@@ -101,9 +105,7 @@ def _explicit(
             continue
         if occurrence.pn not in part_numbers:
             message = f"occurrence {occurrence.ref}: part {occurrence.pn} does not exist"
-            findings.append(
-                _error("assembly.unknown_part", message, "occurrences", index, "PN", subject=occurrence.pn)
-            )
+            findings.append(_error(UNKNOWN_PART, message, "occurrences", index, "PN", subject=occurrence.pn))
         explicit[occurrence.id] = occurrence
     return explicit
 
@@ -177,8 +179,10 @@ def inventory(assembly: Assembly, parts: Mapping[str, Part]) -> tuple[Inventory,
         if raw.id not in group_of:
             message = f"@{raw.id} belongs to no subassembly"
             findings.append(_error("assembly.occurrence", message, "occurrences", index))
-    placed = Inventory(occurrences, frozenset(parts))
-    return placed, findings + _frames(placed, parts)
+    frames = _frames(Inventory(occurrences, frozenset(parts)), parts)
+    findings += frames
+    refused = any(finding.code != UNKNOWN_PART for finding in findings)
+    return Inventory(occurrences, frozenset(parts), refused=refused), findings
 
 
 def _ends(joint: Joint, index: int, placed: Inventory) -> list[Finding]:
