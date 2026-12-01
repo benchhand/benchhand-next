@@ -30,6 +30,8 @@ from benchhand_core.record.store import RecordRead, read_record
 from benchhand_core.record.validate import validate
 
 MALFORMED_VALUES = (-0.1, True, "0.2", math.nan, math.inf)  # the oracle's values at :289
+# On a model the contract didn't check, also an int beyond the float range, where math.isfinite overflows.
+UNCHECKED_VALUES = (*MALFORMED_VALUES, 10**400)
 YAML_VALUES = {-0.1: "-0.1", True: "true", "0.2": "'0.2'", math.nan: ".nan", math.inf: ".inf"}
 LATER_STAGE = list(Stage)[-1]
 PLACEHOLDER = 12345.678
@@ -109,7 +111,7 @@ def test_an_interface_override_beats_the_product_margin(lamp_arm: Path) -> None:
         margins.for_interface("IF-008")  # not a clearance requirement
 
 
-@pytest.mark.parametrize("value", MALFORMED_VALUES, ids=repr)
+@pytest.mark.parametrize("value", UNCHECKED_VALUES, ids=lambda value: repr(value)[:12])
 def test_a_malformed_product_margin_is_a_named_finding_and_no_default(lamp_arm: Path, value: object) -> None:
     product = read(lamp_arm).product
     assert product is not None
@@ -119,7 +121,7 @@ def test_a_malformed_product_margin_is_a_named_finding_and_no_default(lamp_arm: 
     assert margins.for_interface(None) is None
 
 
-@pytest.mark.parametrize("value", MALFORMED_VALUES, ids=repr)
+@pytest.mark.parametrize("value", UNCHECKED_VALUES, ids=lambda value: repr(value)[:12])
 def test_a_malformed_interface_margin_is_a_named_finding_and_no_default(
     lamp_arm: Path, value: object
 ) -> None:
@@ -134,6 +136,23 @@ def test_a_malformed_interface_margin_is_a_named_finding_and_no_default(
     assert margins.for_interface("IF-006") is None
     assert margins.for_interface(None) == 0.1
     assert [item.message for item in findings] == ["IF-006 margin_mm must be a finite number of at least 0"]
+    assert [item.subject for item in findings] == ["IF-006"]
+
+
+def test_an_unchecked_interface_id_is_not_echoed_in_a_margin_finding(lamp_arm: Path) -> None:
+    add_interfaces(lamp_arm, clearance("IF-006"))
+    found = read(lamp_arm)
+    assert found.interfaces is not None
+    entries = list(found.interfaces.interfaces)
+    entries[-1] = entries[-1].model_copy(update={"id": "/Users/someone/secret", "margin_mm": -1.0})
+    margins, findings = clearance_margins(found.product, Interfaces.model_construct(interfaces=entries))
+    assert [(item.code, item.pointer, item.subject) for item in findings] == [
+        (MALFORMED, "/interfaces/5/margin_mm", None)
+    ]
+    assert [item.message for item in findings] == [
+        "interfaces/5 margin_mm must be a finite number of at least 0"
+    ]
+    assert margins.by_interface["/Users/someone/secret"] is None
 
 
 @pytest.mark.parametrize("record_stage", [Stage.ground, LATER_STAGE])
@@ -167,11 +186,13 @@ def test_validate_reports_a_margin_without_a_minimum_clearance_as_a_schema_findi
     assert {(item.code, item.path) for item in findings} == {("record.schema", "hw/interfaces.yaml")}
 
 
-def test_a_product_that_is_no_mapping_is_a_schema_finding_without_raising(lamp_arm: Path) -> None:
+def test_a_product_that_is_no_mapping_fails_the_version_check_without_raising(lamp_arm: Path) -> None:
     (lamp_arm / "hw" / "product.yaml").write_text("- not\n- a\n- product\n", encoding="utf-8")
     findings = validate(lamp_arm)
     assert coded(findings, MALFORMED) == []
-    assert any(item.path == "hw/product.yaml" and item.severity.value == "error" for item in findings)
+    blocking = [item for item in findings if item.severity.value == "error"]
+    product = [(item.code, item.pointer) for item in blocking if item.path == "hw/product.yaml"]
+    assert product == [("record.version_unsupported", "/record_version")]
 
 
 def test_an_unread_product_skips_the_margin_of_an_interface_without_its_own(lamp_arm: Path) -> None:

@@ -19,7 +19,10 @@ import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
+from typing import Annotated
 
+import pydantic
+from benchhand_contracts.models.record.interfaces_schema import Interface
 from benchhand_contracts.models.record.product_schema import Design
 
 from benchhand_core.record import documents
@@ -28,6 +31,8 @@ from benchhand_core.record.model import Interfaces, Product
 from benchhand_core.record.store import RecordRead
 
 DEFAULT_CLEARANCE_MARGIN_MM: float = Design.model_fields["clearance_margin_mm"].default
+# The contract's interface id, its pattern included, to check an id on a model the contract didn't check.
+INTERFACE_ID = pydantic.TypeAdapter(Annotated[str, *Interface.model_fields["id"].metadata])
 MALFORMED = "interfaces.margin_malformed"
 CHECK = "clearance-margin check"
 
@@ -50,9 +55,21 @@ class ClearanceMargins:
 
 
 def _well_formed(value: object) -> bool:
+    """A finite number of at least 0: math.isfinite raises OverflowError on an int beyond the float range."""
     if isinstance(value, bool) or not isinstance(value, int | float):
         return False
-    return math.isfinite(value) and value >= 0
+    try:
+        return math.isfinite(value) and value >= 0
+    except OverflowError:
+        return False
+
+
+def _verified_id(interface_id: object) -> str | None:
+    """`interface_id` when it matches the contract's id pattern, else None."""
+    try:
+        return INTERFACE_ID.validate_python(interface_id, strict=True)
+    except pydantic.ValidationError:
+        return None
 
 
 def _malformed(path: str, message: str, *parts: str | int, subject: str | None = None) -> Finding:
@@ -86,9 +103,10 @@ def clearance_margins(
         elif _well_formed(value):
             by_interface[interface.id] = float(value)
         else:
-            message = f"{interface.id} margin_mm must be a finite number of at least 0"
             where = ("interfaces", index, "margin_mm")
-            findings.append(_malformed(documents.INTERFACES.path, message, *where, subject=interface.id))
+            subject = _verified_id(interface.id)
+            message = f"{subject or f'interfaces/{index}'} margin_mm must be a finite number of at least 0"
+            findings.append(_malformed(documents.INTERFACES.path, message, *where, subject=subject))
             by_interface[interface.id] = None
     return ClearanceMargins(default, MappingProxyType(by_interface)), findings
 
