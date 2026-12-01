@@ -5,10 +5,10 @@
 // The version timeline under the model: one step per version, v1 to the latest. A step shows the version
 // number, whether it has a 3D model, its worst check result and any approval recorded on it. Choosing a step
 // shows that version and compares it with the version before it that has a model. The steps are one radio
-// group: Tab enters at the shown version, the arrow keys move, Home and End jump. Narrow screens get a slider.
+// group: Tab enters at the shown version, the arrow keys move, Home and End jump.
 
 import { copy } from "./copy.js";
-import { h, fill, iconButton, keepFocus } from "./dom.js";
+import { h, fill, keepFocus } from "./dom.js";
 import { state, set, subscribe } from "./state.js";
 import { byLabel, previousModel, worstResult } from "./record.js";
 
@@ -17,11 +17,11 @@ const host = () => document.getElementById("timeline");
 
 const RESULT_WORD = { fail: copy.status.fail, warn: copy.status.warn, pass: copy.status.pass, nodata: copy.status.nodata };
 
-/** Show a version, compared with the version before it that has a model. */
+/** Show a version, compared with the version before it that has a model, unless the owner turned the compare off. */
 export function show(label) {
   const v = byLabel(rec, label);
   if (!v) return;
-  set({ version: label, base: previousModel(rec, v)?.label ?? null, selected: null });
+  set({ version: label, base: state.noCompare ? null : previousModel(rec, v)?.label ?? null, selected: null });
 }
 
 function stepName(v) {
@@ -63,20 +63,8 @@ function onKey(e) {
 
 export function drawTimeline() {
   const list = rec.versions;
-  const i = list.findIndex((v) => v.label === state.version);
-  const latest = list.at(-1);
-  // Ends use aria-disabled, so a focused button keeps focus when it reaches the first or last version.
-  const go = (j) => () => { if (list[j]) show(list[j].label); };
   keepFocus(host(), () => fill(host(),
     h("h2.visually-hidden", { id: "timeline-label" }, copy.timeline.label),
-    h("div.timeline-nav", {},
-      iconButton("chevron-left", copy.timeline.prev, { "data-key": "prev", "aria-disabled": i <= 0 ? "true" : null, onClick: go(i - 1) }),
-      h("label.scrub", {}, h("span.visually-hidden", {}, copy.timeline.scrub),
-        h("input", { type: "range", "data-key": "scrub", min: "0", max: String(list.length - 1), value: String(i), "aria-valuetext": list[i].label,
-          onInput: (e) => show(list[Number(e.target.value)].label) })),
-      h("span.scrub-value", { "aria-hidden": "true" }, list[i].label),
-      iconButton("chevron-right", copy.timeline.next, { "data-key": "next", "aria-disabled": i >= list.length - 1 ? "true" : null, onClick: go(i + 1) }),
-      h("button.btn.btn-quiet", { type: "button", "data-key": "latest", "aria-disabled": state.version === latest.label ? "true" : null, onClick: go(list.length - 1) }, copy.timeline.latest)),
     h("div.steps", { role: "radiogroup", "aria-labelledby": "timeline-label", onKeydown: onKey }, list.map(step), pendingStep())));
 }
 

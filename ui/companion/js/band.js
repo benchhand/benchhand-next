@@ -2,18 +2,22 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-// The band at the top of every screen: the project, the five phases with what each committed, the one line that
-// says what blocks the next milestone on the latest version, the live status and the Follow latest toggle.
-// Always on screen. Under 768 px each phase shows its number and short name; its full name and commitments
-// open from it as a tooltip, so nothing is dropped at 320.
+// The band at the top of every screen: the project, the five phases with what each committed, the table of what
+// blocks the next milestone on the latest version, the live status and the Follow latest toggle. Always on
+// screen. A phase with a record of its own (Brief, Choose a design) is itself the control that opens that record
+// in the side panel, the same way a tab does.
 
 import { copy } from "./copy.js";
 import { h, fill, icon, status, term, announce, keepFocus } from "./dom.js";
 import { state, set, subscribe } from "./state.js";
-import { phaseSummary, blockerFor, byLabel } from "./record.js";
+import { phaseSummary, blockerFor, byLabel, operationParts } from "./record.js";
 import { show } from "./timeline.js";
 
 let rec = null;
+let blockerOpen = null;   // null until the owner opens or closes it: then their choice holds
+let staleOpen = false;
+const PANEL_PHASES = new Set(["brief", "choose"]);
+const STATUS_OF = Object.fromEntries(Object.entries(copy.status).map(([k, words]) => [words, k]));
 const checkName = (family) => copy.checks.families[family] ?? family;
 
 function staleTip(c) {
@@ -21,49 +25,101 @@ function staleTip(c) {
     ...c.changed.map((x) => copy.phases.staleRow(checkName(x.check), x.was, x.now))].join("\n");
 }
 
-/** A commitment as one line of text, for the narrow tooltip. */
-function commitText(c) {
-  if (c.kind === "approved") return copy.phases.approved(c.decision);
-  if (c.kind === "chosen") return copy.phases.chosen(c.title, c.decision);
-  return staleTip(c);
+/** The stale approval: a short line that names what changed in its tooltip and opens the list in place. */
+function staleCommit(c) {
+  const tipId = "stale-tip";
+  const listId = "stale-list";
+  const close = (wrap) => { staleOpen = false; wrap.classList.remove("open"); wrap.querySelector("button").setAttribute("aria-expanded", "false"); };
+  const list = h("div.stale-list", { id: listId, role: "region", "aria-label": copy.phases.staleList(c.decision) },
+    h("table.data", {},
+      h("thead", {}, h("tr", {}, h("th", { scope: "col" }, copy.phases.staleCheck), h("th", { scope: "col" }, c.version), h("th", { scope: "col" }, c.compared))),
+      h("tbody", {}, c.changed.map((x) => h("tr", {}, h("th", { scope: "row" }, checkName(x.check)),
+        h("td", {}, status(STATUS_OF[x.was] ?? "nodata", x.was)), h("td", {}, status(STATUS_OF[x.now] ?? "nodata", x.now)))))));
+  const wrap = h(`span.commit.commit-stale${staleOpen ? ".open" : ""}`, {
+    onKeydown: (e) => { if (e.key === "Escape" && staleOpen) { e.stopPropagation(); close(wrap); wrap.querySelector("button").focus(); } } },
+  h("button.stale-toggle", { type: "button", "data-key": "stale", "aria-expanded": String(staleOpen), "aria-controls": listId, "aria-describedby": tipId,
+    onClick: () => { staleOpen = !staleOpen; wrap.classList.toggle("open", staleOpen); wrap.querySelector("button").setAttribute("aria-expanded", String(staleOpen)); } },
+  icon("triangle-alert"), h("span", {}, copy.phases.stale(c.version, c.changed.length)), icon("chevron-down")),
+  h("span.tip", { role: "tooltip", id: tipId }, staleTip(c)), list);
+  return wrap;
 }
 
 function commitLine(c) {
   if (c.kind === "approved") return h("span.commit", {}, status("pass", copy.phases.approved(c.decision)));
   if (c.kind === "chosen") return h("span.commit", {}, copy.phases.chosen(c.title, c.decision));
-  return h("span.commit.commit-stale", {}, icon("triangle-alert"), term(copy.phases.stale(c.version, c.changed.length), staleTip(c)));
+  return staleCommit(c);
 }
 
-function phase(p, i) {
+function phaseTitle(p, t) {
+  const mark = h("span.phase-mark", { "aria-hidden": "true" });
+  if (!PANEL_PHASES.has(p.id)) return h("span.phase-title", {}, mark, t);
+  const open = state.tab === p.id;
+  return h("button.phase-title.phase-open", { type: "button", "data-key": `phase:${p.id}`, "aria-pressed": String(open),
+    "aria-controls": "panel-body", title: copy.phases.openTip(t), onClick: () => set({ tab: open ? "changes" : p.id }) },
+  mark, h("span", {}, t), icon("chevron-right"));
+}
+
+function phase(p) {
   const t = copy.phases.titles[p.id];
-  const extra = p.state === "off" ? [copy.phases.off] : p.commits.map(commitText);
-  const narrow = [`${i + 1}. ${t} · ${copy.phases[p.state]}`, ...extra].join("\n");
-  return h(`li.phase.phase-${p.state}`, { "aria-current": p.state === "current" ? "step" : null, tabindex: p.state === "current" ? "-1" : null },
-    h("div.phase-wide", {},
-      h("span.phase-title", {}, h("span.phase-mark", { "aria-hidden": "true" }), t),
-      p.state === "off" ? null : h("span.visually-hidden", {}, copy.phases[p.state]),
-      p.state === "off" ? h("span.commit.muted", {}, copy.phases.off) : null,
-      p.commits.map(commitLine)),
-    h("div.phase-narrow", {}, h("span.phase-mark", { "aria-hidden": "true" }),
-      term(h("span", {}, h("span.phase-num", {}, String(i + 1)), h("span.phase-short", {}, copy.phases.short[p.id])), narrow, `phase:${p.id}`)));
+  return h(`li.phase.phase-${p.state}${state.tab === p.id ? ".is-open" : ""}`, { "aria-current": p.state === "current" ? "step" : null },
+    phaseTitle(p, t),
+    p.state === "off" ? null : h("span.visually-hidden", {}, copy.phases[p.state]),
+    p.state === "off" ? h("span.commit.muted", {}, copy.phases.off) : null,
+    p.commits.map(commitLine));
 }
 
 const phases = () => h("ol.phases", { "aria-label": copy.phases.label }, phaseSummary(rec).map(phase));
+
+/** One row per reason a failed check blocks the milestone: the check, the reason, the count, what it concerns. */
+function reasonRows(latest, failed) {
+  const opPart = operationParts(rec.assembly);
+  return failed.flatMap((f) => Object.entries(f.groups).filter(([, list]) => list.length).map(([kind, list]) => ({
+    family: f.family, kind, list, opPart, latest })));
+}
+
+function openCheck(latest, family, kind) {
+  show(latest.label);
+  set({ tab: "checks" });
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    const target = document.getElementById(`check-${family}-${kind}`) ?? document.getElementById(`check-${family}`);
+    target?.scrollIntoView({ block: "start" });
+    target?.focus();
+  }));
+}
+
+function reasonRow(r) {
+  const reason = copy.checks.groups[r.kind];
+  const subject = r.list.map((x) => h("span.subject", {}, h("span.op", {}, x.op), r.opPart.get(x.op) ? h("span.pn", {}, r.opPart.get(x.op)) : null));
+  return h("tr", {},
+    h("th", { scope: "row" }, checkName(r.family)),
+    h("td", {}, status(r.kind === "blocked" ? "fail" : "warn", reason)),
+    h("td.num", {}, String(r.list.length)),
+    h("td.subjects", {}, subject),
+    h("td.go", {}, h("button.link", { type: "button", "data-key": `blocker:${r.family}:${r.kind}`, "aria-label": copy.blocker.openLabel(checkName(r.family), reason),
+      onClick: () => openCheck(r.latest, r.family, r.kind) }, copy.blocker.open)));
+}
 
 function blocker() {
   const latest = byLabel(rec, rec.latest);
   const b = blockerFor(rec, latest);
   const name = copy.milestones[b.milestone] ?? b.milestone;
-  if (!latest.checks.length) return h("p.blocker", {}, status("nodata", copy.blocker.noChecks(latest.label)));
-  if (!b.failed.length) return h("p.blocker", {}, status("pass", copy.blocker.clear(name, latest.label)));
-  const groupBits = (groups) => Object.entries(groups).filter(([, list]) => list.length)
-    .map(([k, list]) => h("span.count", {}, copy.blocker.group[k](list.length)));
-  return h("p.blocker.is-blocked", {},
-    h("span.blocker-head", {}, icon("circle-x"), h("strong", {}, term(name, copy.glossary[name]), ` ${copy.blocker.blockedOn(latest.label)}`)),
-    b.failed.map((f) => h("span.blocker-check", {},
-      h("button.link", { type: "button", "data-key": `blocker:${f.family}`, onClick: () => { show(latest.label); set({ tab: "checks" }); } },
-        copy.blocker.failed(checkName(f.family))),
-      groupBits(f.groups))));
+  if (!latest.checks.length) return h("div.blocker", {}, status("nodata", copy.blocker.noChecks(latest.label)));
+  if (!b.failed.length) return h("div.blocker", {}, status("pass", copy.blocker.clear(name, latest.label)));
+  const rows = reasonRows(latest, b.failed);
+  // A table taller than two rows starts folded to its header; the header always carries the count.
+  const open = blockerOpen ?? rows.length <= 2;
+  const c = copy.blocker.cols;
+  return h("div.blocker.is-blocked", {},
+    h("div.blocker-head", {},
+      h("span.blocker-title", {}, icon("circle-x"), h("strong", {}, term(name, copy.glossary[name]), ` ${copy.blocker.blockedOn(latest.label)}`)),
+      h("span.blocker-count", {}, copy.blocker.reasons(rows.length)),
+      h("button.btn.btn-quiet.blocker-toggle", { type: "button", "data-key": "blocker-toggle", "aria-expanded": String(open), "aria-controls": "blocker-table",
+        onClick: () => { blockerOpen = !open; drawBand(); } }, icon(open ? "chevron-up" : "chevron-down"), h("span", {}, open ? copy.blocker.hide : copy.blocker.show))),
+    h("table.data.blocker-table", { id: "blocker-table", hidden: !open },
+      h("caption.visually-hidden", {}, copy.blocker.table(name, latest.label)),
+      h("thead", {}, h("tr", {}, h("th", { scope: "col" }, c.check), h("th", { scope: "col" }, c.reason), h("th.num", { scope: "col" }, c.count),
+        h("th", { scope: "col" }, c.subject), h("td", {}))),
+      h("tbody", {}, rows.map(reasonRow))));
 }
 
 function live() {
@@ -96,46 +152,6 @@ function themeSwitch() {
   }, icon(dark ? "sun" : "moon"));
 }
 
-/** Open the full band: bring it into view and put focus on the matching control. */
-function openBand(selector) {
-  const band = document.getElementById("band");
-  band.scrollIntoView({ block: "start" });
-  requestAnimationFrame(() => band.querySelector(selector)?.focus());
-}
-
-/** Under 1024 px, while the full band is scrolled away: one pinned line with the current phase and the blocker. */
-function drawPinbar() {
-  const bar = document.getElementById("pinbar");
-  const list = phaseSummary(rec);
-  const i = list.findIndex((p) => p.state === "current");
-  const cur = list[i];
-  const parts = [];
-  if (cur) {
-    const title = copy.phases.titles[cur.id];
-    parts.push(h("button.pin.pin-phase", { type: "button", "data-key": "pin:phase",
-      "aria-label": copy.phases.stepLabel(i + 1, list.length, title), onClick: () => openBand(".phase-current") },
-      h("span.pin-step", {}, copy.phases.step(i + 1, list.length)),
-      h("span.pin-text.pin-long", {}, title), h("span.pin-text.pin-short", {}, copy.phases.short[cur.id])));
-  }
-  const latest = byLabel(rec, rec.latest);
-  const b = blockerFor(rec, latest);
-  const f = b.failed[0];
-  if (f) {
-    const milestone = copy.milestones[b.milestone] ?? b.milestone;
-    const check = checkName(f.family);
-    const groups = Object.entries(f.groups).filter(([, list]) => list.length);
-    parts.push(h("button.pin.pin-blocker", { type: "button", "data-key": "pin:blocker",
-      "aria-label": copy.blocker.pinnedLabel(copy.blocker.pinned(milestone, check), latest.label, groups.map(([k, l]) => copy.blocker.group[k](l.length)).join(", ")),
-      onClick: () => openBand(".blocker .link") },
-      icon("circle-x"), h("span.pin-text.pin-long", {}, copy.blocker.pinned(milestone, check)),
-      h("span.pin-text.pin-short", {}, copy.blocker.failed(check)),
-      h("span.pin-counts", {}, copy.blocker.pinnedCounts(groups.map(([, l]) => l.length)))));
-  }
-  bar.setAttribute("aria-label", copy.phases.pinbar);
-  bar.setAttribute("role", "region");
-  keepFocus(bar, () => fill(bar, parts));
-}
-
 export function drawBand() {
   const band = document.getElementById("band");
   keepFocus(band, () => fill(band,
@@ -144,36 +160,13 @@ export function drawBand() {
       phases(),
       h("div.band-end", {}, live(), themeSwitch())),
     blocker()));
-  drawPinbar();
-}
-
-/** The pinned bar shows only under 1024 px and only while the full band is out of view. */
-function watchPinbar() {
-  const bar = document.getElementById("pinbar");
-  const narrow = matchMedia("(max-width: 1023px)");
-  let bandVisible = true;
-  const update = () => {
-    const on = narrow.matches && !bandVisible;
-    bar.hidden = !on;
-    document.documentElement.classList.toggle("has-pinbar", on);
-  };
-  new IntersectionObserver(([e]) => { bandVisible = e.isIntersecting; update(); }).observe(document.getElementById("band"));
-  narrow.addEventListener("change", update);
-  // Keep focused content clear of the pinned bar (WCAG 2.4.11), wherever focus comes from.
-  document.addEventListener("focusin", (e) => {
-    if (bar.hidden || bar.contains(e.target)) return;
-    const cover = bar.getBoundingClientRect().bottom + 8;
-    const top = e.target.getBoundingClientRect().top;
-    if (top < cover) window.scrollBy(0, top - cover);
-  });
 }
 
 export function initBand(record) {
   rec = record;
   subscribe((_s, patch) => {
-    if ("connection" in patch || "pending" in patch || "ready" in patch || "versions" in patch || "follow" in patch || "version" in patch) drawBand();
+    if ("connection" in patch || "pending" in patch || "ready" in patch || "versions" in patch || "follow" in patch || "version" in patch || "tab" in patch) drawBand();
     if (patch.ready) announce(copy.live.released(patch.ready));
   });
   drawBand();
-  watchPinbar();
 }

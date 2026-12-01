@@ -9,7 +9,7 @@
 import { copy } from "./copy.js";
 import { connect, onConnection, onEvent, replayTarget } from "./api.js";
 import { h, fill, errorState, announce } from "./dom.js";
-import { state, set, subscribe } from "./state.js";
+import { state, set, subscribe, readCompare } from "./state.js";
 import { loadRecord, withModel, byLabel, previousModel } from "./record.js";
 import { initBand } from "./band.js";
 import { initViewer, drawViewer } from "./viewer.js";
@@ -61,7 +61,14 @@ async function boot() {
     rec.latest = rec.versions.at(-1).label;
   }
   const start = withModel(rec).at(-1) ?? rec.versions.at(-1);
-  Object.assign(state, { version: start.label, base: previousModel(rec, start)?.label ?? null });
+  // `?compare=none` or `?compare=v33` from the URL; otherwise the closest earlier version with a model.
+  const asked = readCompare();
+  const askedBase = asked.base && byLabel(rec, asked.base) && byLabel(rec, asked.base).number < start.number ? asked.base : null;
+  Object.assign(state, {
+    version: start.label,
+    noCompare: !!asked.noCompare,
+    base: asked.noCompare ? null : askedBase ?? previousModel(rec, start)?.label ?? null,
+  });
   initBand(rec);
   initViewer(rec);
   initTimeline(rec);
