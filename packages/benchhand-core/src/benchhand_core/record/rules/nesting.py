@@ -46,6 +46,9 @@ class Nesting:
     placement: Mapping[str, ComposedPlacement]
     # The id of the subassembly marked `final_assembly`: the first one, when the record marks several.
     final_assembly: str | None
+    # The id of each subassembly reached from the roots, each after its parent: the inventory's walk, so a reader
+    # that settles a parent before its children needs no second one. One on or below a cycle is absent.
+    order: tuple[str, ...]
 
 
 def _refuse_too_large(placed: Inventory) -> None:
@@ -65,7 +68,7 @@ def nesting(assembly: Assembly, placed: Inventory) -> Nesting:
         if item.parent is not None and item.parent in definitions
     }
     final = next((item.id for item in assembly.subassemblies if item.final_assembly), None)
-    return Nesting(parent, dict(placed.placements), final)
+    return Nesting(parent, dict(placed.placements), final, placed.subassembly_order)
 
 
 def _error(code: str, message: str, index: int, key: str) -> Finding:

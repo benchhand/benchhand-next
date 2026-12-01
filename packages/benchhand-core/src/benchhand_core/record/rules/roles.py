@@ -22,19 +22,13 @@ from benchhand_contracts.models.record.assembly_schema import ContextGroup, Role
 from benchhand_contracts.models.record.part_schema import MakeBuy, PurchasedClass
 
 from benchhand_core.record.model import Assembly, Part
-from benchhand_core.record.rules.assembly import (
-    Inventory,
-    Occurrence,
-    Subassembly,
-    _walk_from_roots,
-    first_definitions,
-    parent_graph,
-)
-from benchhand_core.record.rules.nesting import nesting
+from benchhand_core.record.rules.assembly import Inventory, Occurrence, first_definitions
+from benchhand_core.record.rules.nesting import Nesting, nesting
 
 
 class FilterCategory(StrEnum):
-    """The viewer filter category of an occurrence, by lead decision 006-Q2 (research R5)."""
+    """The viewer filter category of an occurrence: the rows of research R5's table, settled by lead decision
+    006-Q2. An in-process value, not a wire shape; the viewer spec owns any contract for it."""
 
     made_parts = "made_parts"
     bought_components = "bought_components"
@@ -57,8 +51,8 @@ class ResolvedOccurrence:
     sourcing: MakeBuy | None
     # A bought part's class, `other` when it states none; None for any other part.
     purchased_class: PurchasedClass | None
-    # None when the resolution maps to no category: a product occurrence whose part is neither make nor buy, or
-    # has no record. `assembly.category_ambiguous` reports it.
+    # None only for a resolved product whose part is existing or has no record: R5 has no row for it, and
+    # `assembly.category_ambiguous` reports it. Any other role takes its R5 row, with or without a part record.
     category: FilterCategory | None
     # A kit occurrence that no joint names as its parent or child end: kept, not mounted (FR-010, research R18).
     stowed: bool
@@ -84,15 +78,15 @@ _PRODUCT_CATEGORY = {MakeBuy.make: FilterCategory.made_parts, MakeBuy.buy: Filte
 _ROLE_CATEGORY = {Role.kit: FilterCategory.kit_items, Role.tooling: FilterCategory.tooling}
 
 
-def _inherited(definitions: Mapping[str, Subassembly], parent: Mapping[str, str]) -> dict[str, _Stated]:
-    """What each subassembly gives its members. The walk from the roots takes each id after its parent, so a
-    parent's values are settled before its children's. A subassembly on or below a cycle of parent links is never
-    walked and gives only what it states itself; the nesting check refuses the cycle."""
-    _, walked = _walk_from_roots(parent_graph(definitions))
+def _inherited(assembly: Assembly, nested: Nesting) -> dict[str, _Stated]:
+    """What each subassembly gives its members. The nesting's order takes each id after its parent, so a
+    parent's values are settled before its children's. A subassembly on or below a cycle of parent links isn't in
+    that order and gives only what it states itself; the nesting check refuses the cycle."""
+    definitions = first_definitions(assembly)
     stated: dict[str, _Stated] = {}
-    for ident in walked:
+    for ident in nested.order:
         item = definitions[ident]
-        above = stated[parent[ident]] if ident in parent else _Stated()
+        above = stated[nested.parent[ident]] if ident in nested.parent else _Stated()
         stated[ident] = _Stated(item.role or above.role, item.context_group or above.context_group)
     for ident, item in definitions.items():
         stated.setdefault(ident, _Stated(item.role, item.context_group))
@@ -100,14 +94,23 @@ def _inherited(definitions: Mapping[str, Subassembly], parent: Mapping[str, str]
 
 
 def _joint_ends(assembly: Assembly, placed: Inventory) -> set[str]:
-    """The ids of the occurrences some joint names as its parent or child end. An end that resolves to none
-    names none; `assembly.joint_reference` reports it."""
+    """The ids of the occurrences some joint names as its parent or child end, as `Inventory.resolve` reads a
+    ref: `@id` names an explicit occurrence, and a bare PN names its occurrence only when it has exactly one. A
+    ref that names none is `assembly.joint_reference`'s to report. The PNs are indexed once, so each end is one
+    lookup."""
+    by_pn: dict[str, list[str]] = {}
+    for occurrence in placed.occurrences.values():
+        by_pn.setdefault(occurrence.pn, []).append(occurrence.id)
     named: set[str] = set()
     for joint in assembly.joints:
         for ref in (joint.parent, joint.child):
-            found = placed.resolve(ref)
-            if isinstance(found, Occurrence):
-                named.add(found.id)
+            if ref.startswith("@"):
+                found = placed.occurrences.get(ref[1:])
+                ids = [found.id] if found is not None and found.explicit else []
+            else:
+                ids = by_pn.get(ref, [])
+            if len(ids) == 1:
+                named.add(ids[0])
     return named
 
 
@@ -155,16 +158,19 @@ def resolve_occurrences(
 ) -> dict[str, ResolvedOccurrence]:
     """Each occurrence `placed` inventories, by id, resolved. AssemblyTooLargeError for a record past the size
     budget (FR-055), whose inventory holds nothing to resolve."""
-    parent = nesting(assembly, placed).parent
-    inherited = _inherited(first_definitions(assembly), parent)
+    inherited = _inherited(assembly, nesting(assembly, placed))
     own: dict[str, _Stated] = {}
     for raw in assembly.occurrences or []:
         own.setdefault(raw.id, _Stated(raw.role, raw.context_group))
-    named = _joint_ends(assembly, placed)
-    resolved: dict[str, ResolvedOccurrence] = {}
+    stated: dict[str, _Stated] = {}
     for ident, occurrence in placed.occurrences.items():
         above = inherited[placed.subassembly_of[ident]]
         mine = own.get(ident, _Stated()) if occurrence.explicit else _Stated()
-        stated = _Stated(mine.role or above.role, mine.context_group or above.context_group)
-        resolved[ident] = _resolve(occurrence, stated, parts.get(occurrence.pn), named)
-    return resolved
+        stated[ident] = _Stated(mine.role or above.role, mine.context_group or above.context_group)
+    # Only a kit occurrence can be stowed, so a record with none needs no pass over its joints.
+    any_kit = any(found.role is Role.kit for found in stated.values())
+    named = _joint_ends(assembly, placed) if any_kit else set()
+    return {
+        ident: _resolve(occurrence, stated[ident], parts.get(occurrence.pn), named)
+        for ident, occurrence in placed.occurrences.items()
+    }

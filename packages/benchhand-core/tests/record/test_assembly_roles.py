@@ -248,6 +248,38 @@ def test_an_existing_part_resolved_to_product_maps_to_no_category() -> None:
     assert one(EXISTING, role="product").category is None
 
 
+def test_a_pn_with_no_part_record_resolved_to_product_maps_to_no_category() -> None:
+    record = {"occurrences": [occurrence("a", FILLER)], "subassemblies": [subassembly("base", "a")]}
+    assert resolve(record)["a"].category is None
+
+
+def test_an_existing_part_resolved_normally_is_existing_and_external() -> None:
+    found = one(EXISTING)
+    assert (found.role, found.context_group, found.category) == (
+        Role.context,
+        ContextGroup.existing,
+        FilterCategory.existing_and_external,
+    )
+
+
+@pytest.mark.parametrize(
+    ("fields", "category"),
+    [
+        pytest.param({"role": "kit"}, FilterCategory.kit_items, id="kit"),
+        pytest.param({"role": "tooling"}, FilterCategory.tooling, id="tooling"),
+        pytest.param({"role": "context"}, FilterCategory.existing_and_external, id="context-reference"),
+        pytest.param(
+            {"role": "context", "context_group": "mounting"}, FilterCategory.mounting, id="mounting"
+        ),
+    ],
+)
+def test_a_pn_with_no_part_record_and_a_non_product_role_takes_its_r5_row(
+    fields: dict[str, object], category: FilterCategory
+) -> None:
+    record = {"occurrences": [occurrence("a", FILLER, **fields)], "subassemblies": [subassembly("base", "a")]}
+    assert resolve(record)["a"].category is category
+
+
 # --------------------------------------------------------------------------- stowed kit (FR-010, research R18)
 
 
@@ -276,6 +308,28 @@ def test_a_kit_occurrence_named_as_a_joints_parent_end_is_not_stowed() -> None:
         "joints": [joint("J-001", "@key", "@body")],
     }
     assert not resolve(record)["key"].stowed
+
+
+def test_a_kit_pn_placed_once_and_named_bare_by_a_joint_is_not_stowed() -> None:
+    record = {
+        "subassemblies": [{"id": "base", "title": "Base", "parts": [MADE, TOOL], "role": "kit"}],
+        "joints": [joint("J-001", MADE, TOOL)],
+    }
+    assert not any(found.stowed for found in resolve(record).values())
+
+
+def test_a_bare_pn_placed_twice_names_no_occurrence_so_both_kit_copies_stay_stowed() -> None:
+    record = {
+        "occurrences": [
+            occurrence("body", MADE),
+            occurrence("first", BOUGHT, role="kit"),
+            occurrence("second", BOUGHT, role="kit"),
+        ],
+        "subassemblies": [subassembly("base", "body", "first", "second")],
+        "joints": [joint("J-001", "@body", BOUGHT)],
+    }
+    resolved = resolve(record)
+    assert (resolved["first"].stowed, resolved["second"].stowed) == (True, True)
 
 
 def test_no_product_context_or_tooling_occurrence_is_stowed() -> None:
