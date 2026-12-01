@@ -100,15 +100,6 @@ class Kind(Enum):
     provisional_full_human = "provisional+full+human"
 
 
-class Rigor(Enum):
-    """
-    The effective rigor: standard when the policy sets none
-    """
-
-    standard = "standard"
-    regulated = "regulated"
-
-
 class SweepFacts(ContractModel):
     """
     The full sweep of a full check
@@ -372,21 +363,6 @@ class StaleFacts(ContractModel):
     """
 
 
-class RigorPolicy(ContractModel):
-    """
-    The project's rigor policy
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    rigor: Rigor
-    """
-    The effective rigor: standard when the policy sets none
-    """
-
-
 class StagePosition(ContractModel):
     """
     A stage's position: its id and its index in the record's stage enum (record/common.schema.json#/$defs/stage), from 0
@@ -450,7 +426,7 @@ class GatePolicyFacts(ContractModel):
     """
     The gate's effective mode
     """
-    rigor: Rigor
+    rigor: policy_schema.Rigor
     """
     The effective rigor: standard when the policy sets none
     """
@@ -526,16 +502,16 @@ class FullCheckCase(ContractModel):
 
 class LightReviewFacts(ContractModel):
     """
-    The light reviews of one version
+    The light reviews of one version. Each field is absent until its producer returns it
     """
 
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
     )
-    mechanical: ReviewReturn
-    dfm: ReviewReturn
-    findings: list[LightReviewFinding]
+    mechanical: ReviewReturn | None = None
+    dfm: ReviewReturn | None = None
+    findings: list[LightReviewFinding] | None = None
 
 
 class FastCheckFacts(ContractModel):
@@ -567,9 +543,9 @@ class OutputFacts(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    part: Annotated[str, Field(pattern="^[A-Z]{2,5}-[0-9]{4}$")]
+    part: Annotated[str | None, Field(pattern="^[A-Z]{2,5}-[0-9]{4}$")] = None
     """
-    A part number
+    The made part the output belongs to. Absent for an assembly-wide output, such as a top-level or subassembly drawing sheet
     """
     path: str
     """
@@ -705,16 +681,16 @@ class ProfileFinding(ContractModel):
 
 class CritiqueFacts(ContractModel):
     """
-    The critique verdicts
+    The critique verdicts. Each field is absent until its producer returns it
     """
 
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
     )
-    mechanical: CritiqueReview
-    dfm: CritiqueReview
-    findings: list[CritiqueFinding]
+    mechanical: CritiqueReview | None = None
+    dfm: CritiqueReview | None = None
+    findings: list[CritiqueFinding] | None = None
 
 
 class VoidScopeStage(ContractModel):
@@ -781,6 +757,21 @@ class FidelityActivation(ContractModel):
     """
 
 
+class RigorPolicy(ContractModel):
+    """
+    The project's rigor policy
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    rigor: policy_schema.Rigor
+    """
+    The effective rigor: standard when the policy sets none
+    """
+
+
 class FullCheckFacts(ContractModel):
     """
     The full-check packet on one version
@@ -826,7 +817,7 @@ class VersionFacts(ContractModel):
     """
     failed: list[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$")]]
     """
-    The check ids with a failed applicable result on this version. A rerun never removes one, so a version with any stays ineligible for freeze and issue for good (FR-017, FR-072)
+    The ids of the expected checks, by the pinned checks_by_iteration list, with a failed applicable result on this version. A rerun never removes one, so a version with any stays ineligible for freeze and issue for good. A failed diagnostic that no check expects isn't listed and blocks nothing (FR-017, FR-072)
     """
     outputs: list[OutputFacts]
     """
@@ -954,9 +945,9 @@ class EdgeActivation(ContractModel):
         populate_by_name=True,
     )
     record: RecordFacts
-    critique: CritiqueFacts | None = None
+    critique: CritiqueFacts
     """
-    A late fact (FR-060): the critique verdicts, read through FactReader.critique(). Absent until their producer lands (Phase 4)
+    A late fact (FR-060): the critique verdicts, read through FactReader.critique(). The engine always binds critique, as {} until their producer lands (Phase 4), so a guard checks each field with has(critique.mechanical)
     """
 
 
@@ -1022,9 +1013,9 @@ class GateActivation(ContractModel):
     """
     The full-check packet on this version. Absent until it exists
     """
-    light_review: LightReviewFacts | None = None
+    light_review: LightReviewFacts
     """
-    A late fact (FR-060): the light reviews of this version, read through FactReader.light_reviews(version). Absent until check orchestration produces them (Phase 4)
+    A late fact (FR-060): the light reviews of this version, read through FactReader.light_reviews(version). The engine always binds light_review, as {} until check orchestration produces them (Phase 4), so a requirement guards each field with has(light_review.mechanical)
     """
     prev_human_gate: GateStateFacts | None = None
     """

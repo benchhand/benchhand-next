@@ -25,6 +25,7 @@ import yaml
 from benchhand_contracts import violations
 from contracts_gen.cel_scopes import CelType, TypedScope, check_scope_file
 from contracts_gen.sources import REPO_ROOT, SCHEMAS_OUT, load_contracts
+from rule_lists import holds
 
 PROTOTYPE = Path(__file__).parent / "fixtures" / "flow" / "prototype-412b5d9"
 ACTIVATION_ID = "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json"
@@ -287,15 +288,85 @@ def test_the_release_check_the_profile_findings_and_the_version_facts_are_declar
     assert _Reads(scopes[slot], expression).unresolved == []
 
 
+def _per_variable_scope(tmp_path: Path, slot: str, names: list[str]) -> TypedScope:
+    """The production layout: each named top-level field of the slot's activation is a variable of its own."""
+    profile = yaml.safe_load(SCOPE_FILE.read_text(encoding="utf-8"))["profile"]
+    model = ACTIVATIONS[slot]
+    variables = [
+        {"name": n, "schema": ACTIVATION_ID, "pointer": f"/$defs/{model}/properties/{n}"} for n in names
+    ]
+    scope = {"name": f"flow.{slot}", "slot": slot, "variables": variables, "omit": []}
+    path = tmp_path / "scopes.yaml"
+    path.write_text(
+        yaml.safe_dump({"profile": profile, "scopes": [scope]}, sort_keys=False), encoding="utf-8"
+    )
+    (typed,) = check_scope_file(path, load_contracts(REPO_ROOT / SCHEMAS_OUT))
+    return typed
+
+
+def _message_fields(scope: TypedScope, message: str) -> dict[str, bool]:
+    found = {m.full_name: m for m in scope.messages}[f"benchhand.contracts.flow.activation.{message}"]
+    return {f.name: f.required for f in found.fields}
+
+
 @pytest.mark.parametrize(
-    ("model", "late_fact"),
-    [("GateActivation", "light_review"), ("EdgeActivation", "critique"), ("ConceptFacts", "handoff")],
+    ("slot", "late_fact", "message"),
+    [("gate_requirement", "light_review", "LightReviewFacts"), ("edge_guard", "critique", "CritiqueFacts")],
 )
-def test_a_late_fact_is_an_optional_field(model: str, late_fact: str) -> None:
-    # FR-060: a fact whose producer lands after Phase 2 is absent until then, and the flow guards it with has().
-    definition = _schema()["$defs"][model]
-    assert late_fact in definition["properties"]
-    assert late_fact not in definition.get("required", [])
+def test_a_top_level_late_fact_is_always_bound_and_each_of_its_fields_is_optional(
+    tmp_path: Path, slot: str, late_fact: str, message: str
+) -> None:
+    # FR-060: a scope variable is always bound and carries no presence, so the late fact is a required message
+    # the engine binds as {} until its producer lands. Each field is optional, so has(critique.mechanical)
+    # tells an absent review from a returned one, as has(operation.kind) does for dispatch.
+    assert late_fact in _schema()["$defs"][ACTIVATIONS[slot]]["required"]
+    scope = _per_variable_scope(tmp_path, slot, [late_fact])
+    assert [(v.name, v.type.kind) for v in scope.variables] == [(late_fact, "message")]
+    assert _message_fields(scope, message) == {"mechanical": False, "dfm": False, "findings": False}
+    assert violations(f"{ACTIVATION_ID}#/$defs/{message}", {}) == []
+
+
+def test_the_concept_handoff_is_an_optional_field_of_the_record_facts(tmp_path: Path) -> None:
+    scope = _per_variable_scope(tmp_path, "edge_guard", ["record"])
+    assert _message_fields(scope, "ConceptFacts") == {"handoff": False}
+
+
+def test_the_void_scopes_built_on_is_optional_and_the_fixture_guards_it(tmp_path: Path) -> None:
+    scope = _per_variable_scope(tmp_path, "void_scope", ["stage", "voided"])
+    assert _message_fields(scope, "VoidScopeStage")["built_on"] is False
+    flow = yaml.safe_load((PROTOTYPE / "flow.yaml").read_text(encoding="utf-8"))
+    assert "has(stage.built_on)" in flow["void_scope"]
+
+
+@pytest.mark.parametrize(
+    ("built_on", "reopened"),
+    [({"built_on": "v3"}, True), ({"built_on": "v2"}, False), ({}, False)],
+)
+def test_the_void_scope_reopens_a_later_stage_built_on_the_voided_version(
+    built_on: dict[str, str], reopened: bool
+) -> None:
+    flow = yaml.safe_load((PROTOTYPE / "flow.yaml").read_text(encoding="utf-8"))
+    data = {
+        "stage": {"id": "detail", "index": 6, **built_on},
+        "voided": {"stage": {"id": "layout", "index": 4}, "version": "v3"},
+    }
+    assert holds(flow["void_scope"], data) is reopened
+
+
+def test_an_assembly_wide_output_names_no_part() -> None:
+    # FR-072: each drawing's sheets are outputs, and a top-level or subassembly sheet belongs to no made part.
+    sheet = {"path": "drawings/assembly/sheet-1.pdf", "sha256": "a" * 64, "sealed": True}
+    assert violations(f"{ACTIVATION_ID}#/$defs/OutputFacts", sheet) == []
+    part_sheet = {**sheet, "part": "LMP-0002"}
+    assert violations(f"{ACTIVATION_ID}#/$defs/OutputFacts", part_sheet) == []
+
+
+@pytest.mark.parametrize(("model", "field_name"), [("GatePolicyFacts", "rigor"), ("RigorPolicy", "rigor")])
+def test_the_rigor_refers_to_the_policy_rigor(model: str, field_name: str) -> None:
+    assert (
+        _schema()["$defs"][model]["properties"][field_name]["$ref"]
+        == "../record/policy.schema.json#/$defs/rigor"
+    )
 
 
 OBJECT_MODELS = sorted(name for name, d in _schema()["$defs"].items() if "properties" in d)

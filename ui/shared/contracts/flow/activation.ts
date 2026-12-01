@@ -92,7 +92,7 @@ export interface GateActivation {
   gate: GateFacts;
   version?: VersionFacts;
   full_check?: FullCheckFacts;
-  light_review?: LightReviewFacts;
+  light_review: LightReviewFacts;
   prev_human_gate?: GateStateFacts;
   policy: GatePolicyFacts;
   answer?: AnswerFacts;
@@ -161,7 +161,7 @@ export interface VersionFacts {
    */
   drawings: DrawingFacts[];
   /**
-   * The check ids with a failed applicable result on this version. A rerun never removes one, so a version with any stays ineligible for freeze and issue for good (FR-017, FR-072)
+   * The ids of the expected checks, by the pinned checks_by_iteration list, with a failed applicable result on this version. A rerun never removes one, so a version with any stays ineligible for freeze and issue for good. A failed diagnostic that no check expects isn't listed and blocks nothing (FR-017, FR-072)
    */
   failed: CheckId[];
   /**
@@ -204,9 +204,9 @@ export interface DrawingFacts {
  */
 export interface OutputFacts {
   /**
-   * A part number
+   * The made part the output belongs to. Absent for an assembly-wide output, such as a top-level or subassembly drawing sheet
    */
-  part: string;
+  part?: string;
   /**
    * The output's path, as the version manifest's files key it
    */
@@ -320,12 +320,12 @@ export interface SweepFacts {
   unproved_intervals: string[];
 }
 /**
- * A late fact (FR-060): the light reviews of this version, read through FactReader.light_reviews(version). Absent until check orchestration produces them (Phase 4)
+ * A late fact (FR-060): the light reviews of this version, read through FactReader.light_reviews(version). The engine always binds light_review, as {} until check orchestration produces them (Phase 4), so a requirement guards each field with has(light_review.mechanical)
  */
 export interface LightReviewFacts {
-  mechanical: ReviewReturn;
-  dfm: ReviewReturn;
-  findings: LightReviewFinding[];
+  mechanical?: ReviewReturn;
+  dfm?: ReviewReturn;
+  findings?: LightReviewFinding[];
 }
 /**
  * Whether a reviewer returned
@@ -576,12 +576,12 @@ export interface FullCheckFacts1 {
   sweep: SweepFacts;
 }
 /**
- * The light reviews of one version
+ * The light reviews of one version. Each field is absent until its producer returns it
  */
 export interface LightReviewFacts1 {
-  mechanical: ReviewReturn;
-  dfm: ReviewReturn;
-  findings: LightReviewFinding[];
+  mechanical?: ReviewReturn;
+  dfm?: ReviewReturn;
+  findings?: LightReviewFinding[];
 }
 /**
  * The facts of one built version, all of that exact version. The facts of its sealed identity, its outputs, its expected checks and its results are what the engine checks the invariant of freeze and issue over (FR-072)
@@ -604,7 +604,7 @@ export interface VersionFacts1 {
    */
   drawings: DrawingFacts[];
   /**
-   * The check ids with a failed applicable result on this version. A rerun never removes one, so a version with any stays ineligible for freeze and issue for good (FR-017, FR-072)
+   * The ids of the expected checks, by the pinned checks_by_iteration list, with a failed applicable result on this version. A rerun never removes one, so a version with any stays ineligible for freeze and issue for good. A failed diagnostic that no check expects isn't listed and blocks nothing (FR-017, FR-072)
    */
   failed: CheckId[];
   /**
@@ -632,15 +632,15 @@ export interface ConceptHandoffFacts1 {
  */
 export interface EdgeActivation {
   record: RecordFacts;
-  critique?: CritiqueFacts;
+  critique: CritiqueFacts;
 }
 /**
- * A late fact (FR-060): the critique verdicts, read through FactReader.critique(). Absent until their producer lands (Phase 4)
+ * A late fact (FR-060): the critique verdicts, read through FactReader.critique(). The engine always binds critique, as {} until their producer lands (Phase 4), so a guard checks each field with has(critique.mechanical)
  */
 export interface CritiqueFacts {
-  mechanical: CritiqueReview;
-  dfm: CritiqueReview;
-  findings: CritiqueFinding[];
+  mechanical?: CritiqueReview;
+  dfm?: CritiqueReview;
+  findings?: CritiqueFinding[];
 }
 /**
  * One critique review
@@ -667,12 +667,12 @@ export interface Presence5 {
   present: boolean;
 }
 /**
- * The critique verdicts
+ * The critique verdicts. Each field is absent until its producer returns it
  */
 export interface CritiqueFacts1 {
-  mechanical: CritiqueReview;
-  dfm: CritiqueReview;
-  findings: CritiqueFinding[];
+  mechanical?: CritiqueReview;
+  dfm?: CritiqueReview;
+  findings?: CritiqueFinding[];
 }
 /**
  * What the VOID scope sees, evaluated once for each stage after the voided one
@@ -756,7 +756,7 @@ export interface VersionFacts2 {
    */
   drawings: DrawingFacts[];
   /**
-   * The check ids with a failed applicable result on this version. A rerun never removes one, so a version with any stays ineligible for freeze and issue for good (FR-017, FR-072)
+   * The ids of the expected checks, by the pinned checks_by_iteration list, with a failed applicable result on this version. A rerun never removes one, so a version with any stays ineligible for freeze and issue for good. A failed diagnostic that no check expects isn't listed and blocks nothing (FR-017, FR-072)
    */
   failed: CheckId[];
   /**

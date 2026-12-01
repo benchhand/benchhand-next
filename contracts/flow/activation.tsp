@@ -71,8 +71,8 @@ model GateActivation {
   /** The full-check packet on this version. Absent until it exists */
   full_check?: FullCheckFacts;
 
-  /** A late fact (FR-060): the light reviews of this version, read through FactReader.light_reviews(version). Absent until check orchestration produces them (Phase 4) */
-  light_review?: LightReviewFacts;
+  /** A late fact (FR-060): the light reviews of this version, read through FactReader.light_reviews(version). The engine always binds light_review, as {} until check orchestration produces them (Phase 4), so a requirement guards each field with has(light_review.mechanical) */
+  light_review: LightReviewFacts;
 
   /** The previous human gate's state. Absent for the first human gate */
   prev_human_gate?: GateStateFacts;
@@ -124,7 +124,7 @@ model GatePolicyFacts {
   mode: Records.Policy.mode;
 
   /** The effective rigor: standard when the policy sets none */
-  rigor: Records.Policy.Policy.rigor;
+  rigor: Records.Policy.rigor;
 }
 
 /** The approval in a human step's request. An empty, blank or declined answer reads approved false (FR-012) */
@@ -174,11 +174,11 @@ model SweepFacts {
   unproved_intervals: string[];
 }
 
-/** The light reviews of one version */
+/** The light reviews of one version. Each field is absent until its producer returns it */
 model LightReviewFacts {
-  mechanical: ReviewReturn;
-  dfm: ReviewReturn;
-  findings: LightReviewFinding[];
+  mechanical?: ReviewReturn;
+  dfm?: ReviewReturn;
+  findings?: LightReviewFinding[];
 }
 
 /** Whether a reviewer returned */
@@ -205,7 +205,7 @@ model VersionFacts {
   /** The version's drawings */
   drawings: DrawingFacts[];
 
-  /** The check ids with a failed applicable result on this version. A rerun never removes one, so a version with any stays ineligible for freeze and issue for good (FR-017, FR-072) */
+  /** The ids of the expected checks, by the pinned checks_by_iteration list, with a failed applicable result on this version. A rerun never removes one, so a version with any stays ineligible for freeze and issue for good. A failed diagnostic that no check expects isn't listed and blocks nothing (FR-017, FR-072) */
   @uniqueItems
   failed: CheckId[];
 
@@ -242,7 +242,8 @@ model DrawingFacts {
 
 /** One applicable output of a version */
 model OutputFacts {
-  part: Records.Common.pn;
+  /** The made part the output belongs to. Absent for an assembly-wide output, such as a top-level or subassembly drawing sheet */
+  part?: Records.Common.pn;
 
   /** The output's path, as the version manifest's files key it */
   path: string;
@@ -391,15 +392,15 @@ model ProfileFinding {
 model EdgeActivation {
   record: RecordFacts;
 
-  /** A late fact (FR-060): the critique verdicts, read through FactReader.critique(). Absent until their producer lands (Phase 4) */
-  critique?: CritiqueFacts;
+  /** A late fact (FR-060): the critique verdicts, read through FactReader.critique(). The engine always binds critique, as {} until their producer lands (Phase 4), so a guard checks each field with has(critique.mechanical) */
+  critique: CritiqueFacts;
 }
 
-/** The critique verdicts */
+/** The critique verdicts. Each field is absent until its producer returns it */
 model CritiqueFacts {
-  mechanical: CritiqueReview;
-  dfm: CritiqueReview;
-  findings: CritiqueFinding[];
+  mechanical?: CritiqueReview;
+  dfm?: CritiqueReview;
+  findings?: CritiqueFinding[];
 }
 
 /** One critique review */
@@ -547,7 +548,7 @@ model RigorActivation {
 /** The project's rigor policy */
 model RigorPolicy {
   /** The effective rigor: standard when the policy sets none */
-  rigor: Records.Policy.Policy.rigor;
+  rigor: Records.Policy.rigor;
 }
 
 const dispatchOfAnFdmOperation = #{

@@ -28,7 +28,7 @@ Relationships in diagram 1:
 | `default` | `mode = ask\|chat\|auto` | no | The mode of every gate without its own entry |
 | `decision` | `decision` | no | The decision that records a default other than ask |
 | `gates` | `gate by key` | no | Per-gate modes, keyed by the gate id flow.yaml declares. A commitment gate's mode is ask or chat |
-| `rigor` | `enum standard\|regulated` | no | The rigor policy. An absent rigor is standard |
+| `rigor` | `rigor = standard\|regulated` | no | The rigor policy. An absent rigor is standard |
 
 ### `gate`
 
@@ -44,3 +44,4 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 | Enum | Values | Description |
 |---|---|---|
 | `mode` | `ask`, `chat`, `auto` |  |
+| `rigor` | `standard`, `regulated` |  |

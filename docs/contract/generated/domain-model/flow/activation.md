@@ -21,10 +21,10 @@ Relationships in diagram 1:
 | FullCheckFacts | composition via `cases` | FullCheckCase | 0..* |
 | FullCheckFacts | composition via `sweep` | SweepFacts | 1 |
 | GateActivation | composition via `full_check` | FullCheckFacts | 0..1 |
-| LightReviewFacts | composition via `mechanical` | ReviewReturn | 1 |
-| LightReviewFacts | composition via `dfm` | ReviewReturn | 1 |
+| LightReviewFacts | composition via `mechanical` | ReviewReturn | 0..1 |
+| LightReviewFacts | composition via `dfm` | ReviewReturn | 0..1 |
 | LightReviewFacts | composition via `findings` | LightReviewFinding | 0..* |
-| GateActivation | composition via `light_review` | LightReviewFacts | 0..1 |
+| GateActivation | composition via `light_review` | LightReviewFacts | 1 |
 | GateActivation | composition via `prev_human_gate` | GateStateFacts | 0..1 |
 | GateActivation | composition via `policy` | GatePolicyFacts | 1 |
 | GateActivation | composition via `answer` | AnswerFacts | 0..1 |
@@ -99,11 +99,11 @@ Relationships in diagram 5:
 |---|---|---|---|
 | EdgeActivation | composition via `record` | RecordFacts | 1 |
 | CritiqueReview | composition via `verdict` | Presence | 1 |
-| CritiqueFacts | composition via `mechanical` | CritiqueReview | 1 |
-| CritiqueFacts | composition via `dfm` | CritiqueReview | 1 |
+| CritiqueFacts | composition via `mechanical` | CritiqueReview | 0..1 |
+| CritiqueFacts | composition via `dfm` | CritiqueReview | 0..1 |
 | CritiqueFinding | composition via `disposition` | Presence | 1 |
 | CritiqueFacts | composition via `findings` | CritiqueFinding | 0..* |
-| EdgeActivation | composition via `critique` | CritiqueFacts | 0..1 |
+| EdgeActivation | composition via `critique` | CritiqueFacts | 1 |
 
 ### 6. `VoidScopeActivation`
 
@@ -136,7 +136,7 @@ What a gate requirement sees, for any of the gate's steps. The provisional and f
 | `gate` | `GateFacts` | yes |  |
 | `version` | `VersionFacts` | no | The version the step judges. Absent for a gate on no built version |
 | `full_check` | `FullCheckFacts` | no | The full-check packet on this version. Absent until it exists |
-| `light_review` | `LightReviewFacts` | no | A late fact (FR-060): the light reviews of this version, read through FactReader.light_reviews(version). Absent until check orchestration produces them (Phase 4) |
+| `light_review` | `LightReviewFacts` | yes | A late fact (FR-060): the light reviews of this version, read through FactReader.light_reviews(version). The engine always binds light_review, as {} until check orchestration produces them (Phase 4), so a requirement guards each field with has(light_review.mechanical) |
 | `prev_human_gate` | `GateStateFacts` | no | The previous human gate's state. Absent for the first human gate |
 | `policy` | `GatePolicyFacts` | yes |  |
 | `answer` | `AnswerFacts` | no | The approval in the request. Only the human step has it |
@@ -196,13 +196,13 @@ The full sweep of a full check
 
 In diagram 1.
 
-The light reviews of one version
+The light reviews of one version. Each field is absent until its producer returns it
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `mechanical` | `ReviewReturn` | yes |  |
-| `dfm` | `ReviewReturn` | yes |  |
-| `findings` | `LightReviewFinding[]` | yes |  |
+| `mechanical` | `ReviewReturn` | no |  |
+| `dfm` | `ReviewReturn` | no |  |
+| `findings` | `LightReviewFinding[]` | no |  |
 
 ### `ReviewReturn`
 
@@ -233,7 +233,7 @@ The effective policy for this gate
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `mode` | `mode = ask\|chat\|auto` | yes | The gate's effective mode |
-| `rigor` | `enum standard\|regulated` | yes | The effective rigor: standard when the policy sets none |
+| `rigor` | `rigor = standard\|regulated` | yes | The effective rigor: standard when the policy sets none |
 
 ### `AnswerFacts`
 
@@ -412,7 +412,7 @@ The facts of one built version, all of that exact version. The facts of its seal
 | `manifest_sha256` | `sha256` | no | The version digest: the sha256 of the sealed version's manifest.json, the identity every other fact is bound to. Absent until the version is sealed |
 | `fast_checks` | `FastCheckFacts[]` | yes | The version's fast checks. current is derived from the fingerprints |
 | `drawings` | `DrawingFacts[]` | yes | The version's drawings |
-| `failed` | `CheckId[]` | yes | The check ids with a failed applicable result on this version. A rerun never removes one, so a version with any stays ineligible for freeze and issue for good (FR-017, FR-072) |
+| `failed` | `CheckId[]` | yes | The ids of the expected checks, by the pinned checks_by_iteration list, with a failed applicable result on this version. A rerun never removes one, so a version with any stays ineligible for freeze and issue for good. A failed diagnostic that no check expects isn't listed and blocks nothing (FR-017, FR-072) |
 | `outputs` | `OutputFacts[]` | yes | One entry per applicable output: each made part's manufacturing files and each drawing's sheets |
 | `expected_checks` | `ExpectedCheckFacts[]` | yes | The checks the pinned checks_by_iteration list selects for this version's facts, at the full, design_freeze and release iterations. The release iteration's set holds the design_freeze iteration's |
 | `results` | `ResultFacts[]` | yes | The results of the expected checks, one per check, bundle and obligation |
@@ -449,7 +449,7 @@ One applicable output of a version
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `part` | `pn` | yes |  |
+| `part` | `pn` | no | The made part the output belongs to. Absent for an assembly-wide output, such as a top-level or subassembly drawing sheet |
 | `path` | `string` | yes | The output's path, as the version manifest's files key it |
 | `sha256` | `sha256` | yes |  |
 | `sealed` | `boolean` | yes | The version's seal covers the output with this sha256 |
@@ -590,19 +590,19 @@ What an edge guard sees
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `record` | `RecordFacts` | yes |  |
-| `critique` | `CritiqueFacts` | no | A late fact (FR-060): the critique verdicts, read through FactReader.critique(). Absent until their producer lands (Phase 4) |
+| `critique` | `CritiqueFacts` | yes | A late fact (FR-060): the critique verdicts, read through FactReader.critique(). The engine always binds critique, as {} until their producer lands (Phase 4), so a guard checks each field with has(critique.mechanical) |
 
 ### `CritiqueFacts`
 
 In diagram 5.
 
-The critique verdicts
+The critique verdicts. Each field is absent until its producer returns it
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `mechanical` | `CritiqueReview` | yes |  |
-| `dfm` | `CritiqueReview` | yes |  |
-| `findings` | `CritiqueFinding[]` | yes |  |
+| `mechanical` | `CritiqueReview` | no |  |
+| `dfm` | `CritiqueReview` | no |  |
+| `findings` | `CritiqueFinding[]` | no |  |
 
 ### `CritiqueReview`
 
@@ -708,7 +708,7 @@ The project's rigor policy
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `rigor` | `enum standard\|regulated` | yes | The effective rigor: standard when the policy sets none |
+| `rigor` | `rigor = standard\|regulated` | yes | The effective rigor: standard when the policy sets none |
 
 ### `FidelityActivation`
 

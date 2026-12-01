@@ -9,15 +9,15 @@ direction: right
     label: "EdgeActivation  «type»"
     shape: sql_table
     "record": "RecordFacts" { constraint: "req" }
-    "critique": "CritiqueFacts"
+    "critique": "CritiqueFacts" { constraint: "req" }
   }
   "flow_activation__CritiqueFacts": {
     class: owned
     label: "CritiqueFacts  «type»"
     shape: sql_table
-    "mechanical": "CritiqueReview" { constraint: "req" }
-    "dfm": "CritiqueReview" { constraint: "req" }
-    "findings": "CritiqueFinding[]" { constraint: "req" }
+    "mechanical": "CritiqueReview"
+    "dfm": "CritiqueReview"
+    "findings": "CritiqueFinding[]"
   }
   "flow_activation__CritiqueReview": {
     class: owned
@@ -46,7 +46,7 @@ direction: right
 
 "aggregate__flow_activation__EdgeActivation"."flow_activation__EdgeActivation"."record" -> "stub__flow_activation__RecordFacts": "record [1]" { class: composition }
 "aggregate__flow_activation__EdgeActivation"."flow_activation__CritiqueReview"."verdict" -> "flow_activation__Presence": "verdict [1]" { class: composition }
-"aggregate__flow_activation__EdgeActivation"."flow_activation__CritiqueFacts" -> "aggregate__flow_activation__EdgeActivation"."flow_activation__CritiqueReview": "mechanical, dfm [1]" { class: composition }
+"aggregate__flow_activation__EdgeActivation"."flow_activation__CritiqueFacts" -> "aggregate__flow_activation__EdgeActivation"."flow_activation__CritiqueReview": "mechanical, dfm [0..1]" { class: composition }
 "aggregate__flow_activation__EdgeActivation"."flow_activation__CritiqueFinding"."disposition" -> "flow_activation__Presence": "disposition [1]" { class: composition }
 "aggregate__flow_activation__EdgeActivation"."flow_activation__CritiqueFacts"."findings" -> "aggregate__flow_activation__EdgeActivation"."flow_activation__CritiqueFinding": "findings [0..*]" { class: composition }
-"aggregate__flow_activation__EdgeActivation"."flow_activation__EdgeActivation"."critique" -> "aggregate__flow_activation__EdgeActivation"."flow_activation__CritiqueFacts": "critique [0..1]" { class: composition }
+"aggregate__flow_activation__EdgeActivation"."flow_activation__EdgeActivation"."critique" -> "aggregate__flow_activation__EdgeActivation"."flow_activation__CritiqueFacts": "critique [1]" { class: composition }

@@ -53,7 +53,7 @@ model Policy {
   gates?: Record<gate>;
 
   /** The rigor policy. An absent rigor is standard */
-  rigor?: "standard" | "regulated" = "standard";
+  rigor?: rigor = "standard";
 }
 
 /** The rule on a commitment gate's entry: its mode is never auto (FR-027) */
@@ -65,6 +65,11 @@ union mode {
   "ask",
   "chat",
   "auto",
+}
+
+union rigor {
+  "standard",
+  "regulated",
 }
 
 @extension("if", #{ properties: #{ mode: #{ `enum`: #["chat", "auto"] } } })

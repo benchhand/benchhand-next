@@ -11,7 +11,7 @@ direction: right
     "gate": "GateFacts" { constraint: "req" }
     "version": "VersionFacts"
     "full_check": "FullCheckFacts"
-    "light_review": "LightReviewFacts"
+    "light_review": "LightReviewFacts" { constraint: "req" }
     "prev_human_gate": "GateStateFacts"
     "policy": "GatePolicyFacts" { constraint: "req" }
     "answer": "AnswerFacts"
@@ -55,9 +55,9 @@ direction: right
     class: owned
     label: "LightReviewFacts  «type»"
     shape: sql_table
-    "mechanical": "ReviewReturn" { constraint: "req" }
-    "dfm": "ReviewReturn" { constraint: "req" }
-    "findings": "LightReviewFinding[]" { constraint: "req" }
+    "mechanical": "ReviewReturn"
+    "dfm": "ReviewReturn"
+    "findings": "LightReviewFinding[]"
   }
   "flow_activation__ReviewReturn": {
     class: owned
@@ -76,7 +76,7 @@ direction: right
     label: "GatePolicyFacts  «type»"
     shape: sql_table
     "mode": "mode = ask|chat|auto" { constraint: "req" }
-    "rigor": "enum standard|regulated" { constraint: "req" }
+    "rigor": "rigor = standard|regulated" { constraint: "req" }
   }
   "flow_activation__AnswerFacts": {
     class: owned
@@ -122,9 +122,9 @@ direction: right
 "aggregate__flow_activation__GateActivation"."flow_activation__FullCheckFacts"."cases" -> "aggregate__flow_activation__GateActivation"."flow_activation__FullCheckCase": "cases [0..*]" { class: composition }
 "aggregate__flow_activation__GateActivation"."flow_activation__FullCheckFacts"."sweep" -> "aggregate__flow_activation__GateActivation"."flow_activation__SweepFacts": "sweep [1]" { class: composition }
 "aggregate__flow_activation__GateActivation"."flow_activation__GateActivation"."full_check" -> "aggregate__flow_activation__GateActivation"."flow_activation__FullCheckFacts": "full_check [0..1]" { class: composition }
-"aggregate__flow_activation__GateActivation"."flow_activation__LightReviewFacts" -> "aggregate__flow_activation__GateActivation"."flow_activation__ReviewReturn": "mechanical, dfm [1]" { class: composition }
+"aggregate__flow_activation__GateActivation"."flow_activation__LightReviewFacts" -> "aggregate__flow_activation__GateActivation"."flow_activation__ReviewReturn": "mechanical, dfm [0..1]" { class: composition }
 "aggregate__flow_activation__GateActivation"."flow_activation__LightReviewFacts"."findings" -> "aggregate__flow_activation__GateActivation"."flow_activation__LightReviewFinding": "findings [0..*]" { class: composition }
-"aggregate__flow_activation__GateActivation"."flow_activation__GateActivation"."light_review" -> "aggregate__flow_activation__GateActivation"."flow_activation__LightReviewFacts": "light_review [0..1]" { class: composition }
+"aggregate__flow_activation__GateActivation"."flow_activation__GateActivation"."light_review" -> "aggregate__flow_activation__GateActivation"."flow_activation__LightReviewFacts": "light_review [1]" { class: composition }
 "aggregate__flow_activation__GateActivation"."flow_activation__GateActivation" -> "stub__flow_activation__GateStateFacts": "prev_human_gate [0..1]\ngates [0..*]" { class: composition }
 "aggregate__flow_activation__GateActivation"."flow_activation__GateActivation"."policy" -> "aggregate__flow_activation__GateActivation"."flow_activation__GatePolicyFacts": "policy [1]" { class: composition }
 "aggregate__flow_activation__GateActivation"."flow_activation__GateActivation"."answer" -> "aggregate__flow_activation__GateActivation"."flow_activation__AnswerFacts": "answer [0..1]" { class: composition }

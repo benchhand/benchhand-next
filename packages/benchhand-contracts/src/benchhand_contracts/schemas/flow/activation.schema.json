@@ -121,6 +121,7 @@
       "additionalProperties": false,
       "required": [
         "gate",
+        "light_review",
         "policy",
         "decisions",
         "gates",
@@ -140,7 +141,7 @@
           "$ref": "#/$defs/FullCheckFacts"
         },
         "light_review": {
-          "description": "A late fact (FR-060): the light reviews of this version, read through FactReader.light_reviews(version). Absent until check orchestration produces them (Phase 4)",
+          "description": "A late fact (FR-060): the light reviews of this version, read through FactReader.light_reviews(version). The engine always binds light_review, as {} until check orchestration produces them (Phase 4), so a requirement guards each field with has(light_review.mechanical)",
           "$ref": "#/$defs/LightReviewFacts"
         },
         "prev_human_gate": {
@@ -249,10 +250,7 @@
         },
         "rigor": {
           "description": "The effective rigor: standard when the policy sets none",
-          "enum": [
-            "standard",
-            "regulated"
-          ]
+          "$ref": "../record/policy.schema.json#/$defs/rigor"
         }
       }
     },
@@ -381,14 +379,9 @@
       }
     },
     "LightReviewFacts": {
-      "description": "The light reviews of one version",
+      "description": "The light reviews of one version. Each field is absent until its producer returns it",
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "mechanical",
-        "dfm",
-        "findings"
-      ],
       "properties": {
         "mechanical": {
           "$ref": "#/$defs/ReviewReturn"
@@ -467,7 +460,7 @@
           }
         },
         "failed": {
-          "description": "The check ids with a failed applicable result on this version. A rerun never removes one, so a version with any stays ineligible for freeze and issue for good (FR-017, FR-072)",
+          "description": "The ids of the expected checks, by the pinned checks_by_iteration list, with a failed applicable result on this version. A rerun never removes one, so a version with any stays ineligible for freeze and issue for good. A failed diagnostic that no check expects isn't listed and blocks nothing (FR-017, FR-072)",
           "type": "array",
           "uniqueItems": true,
           "items": {
@@ -545,13 +538,13 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "part",
         "path",
         "sha256",
         "sealed"
       ],
       "properties": {
         "part": {
+          "description": "The made part the output belongs to. Absent for an assembly-wide output, such as a top-level or subassembly drawing sheet",
           "$ref": "../record/common.schema.json#/$defs/pn"
         },
         "path": {
@@ -878,27 +871,23 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "record"
+        "record",
+        "critique"
       ],
       "properties": {
         "record": {
           "$ref": "#/$defs/RecordFacts"
         },
         "critique": {
-          "description": "A late fact (FR-060): the critique verdicts, read through FactReader.critique(). Absent until their producer lands (Phase 4)",
+          "description": "A late fact (FR-060): the critique verdicts, read through FactReader.critique(). The engine always binds critique, as {} until their producer lands (Phase 4), so a guard checks each field with has(critique.mechanical)",
           "$ref": "#/$defs/CritiqueFacts"
         }
       }
     },
     "CritiqueFacts": {
-      "description": "The critique verdicts",
+      "description": "The critique verdicts. Each field is absent until its producer returns it",
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "mechanical",
-        "dfm",
-        "findings"
-      ],
       "properties": {
         "mechanical": {
           "$ref": "#/$defs/CritiqueReview"
@@ -1284,10 +1273,7 @@
       "properties": {
         "rigor": {
           "description": "The effective rigor: standard when the policy sets none",
-          "enum": [
-            "standard",
-            "regulated"
-          ]
+          "$ref": "../record/policy.schema.json#/$defs/rigor"
         }
       }
     }

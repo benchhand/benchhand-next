@@ -133,7 +133,7 @@ Type: object
 | `gate` | [`GateFacts`](#gatefacts) | yes |  |
 | `version` | [`VersionFacts`](#versionfacts) | no | The version the step judges. Absent for a gate on no built version |
 | `full_check` | [`FullCheckFacts`](#fullcheckfacts) | no | The full-check packet on this version. Absent until it exists |
-| `light_review` | [`LightReviewFacts`](#lightreviewfacts) | no | A late fact (FR-060): the light reviews of this version, read through FactReader.light_reviews(version). Absent until check orchestration produces them (Phase 4) |
+| `light_review` | [`LightReviewFacts`](#lightreviewfacts) | yes | A late fact (FR-060): the light reviews of this version, read through FactReader.light_reviews(version). The engine always binds light_review, as {} until check orchestration produces them (Phase 4), so a requirement guards each field with has(light_review.mechanical) |
 | `prev_human_gate` | [`GateStateFacts`](#gatestatefacts) | no | The previous human gate's state. Absent for the first human gate |
 | `policy` | [`GatePolicyFacts`](#gatepolicyfacts) | yes |  |
 | `answer` | [`AnswerFacts`](#answerfacts) | no | The approval in the request. Only the human step has it |
@@ -182,7 +182,7 @@ Type: object
 | Property | Type | Required | Description |
 |---|---|---|---|
 | `mode` | [`mode`](../record/policy.md#mode) | yes | The gate's effective mode |
-| `rigor` | one of `"standard"`, `"regulated"` | yes | The effective rigor: standard when the policy sets none |
+| `rigor` | [`rigor`](../record/policy.md#rigor) | yes | The effective rigor: standard when the policy sets none |
 
 No other properties are allowed.
 
@@ -268,15 +268,15 @@ No other properties are allowed.
 
 ### `LightReviewFacts`
 
-The light reviews of one version
+The light reviews of one version. Each field is absent until its producer returns it
 
 Type: object
 
 | Property | Type | Required | Description |
 |---|---|---|---|
-| `mechanical` | [`ReviewReturn`](#reviewreturn) | yes |  |
-| `dfm` | [`ReviewReturn`](#reviewreturn) | yes |  |
-| `findings` | array of [`LightReviewFinding`](#lightreviewfinding) | yes |  |
+| `mechanical` | [`ReviewReturn`](#reviewreturn) | no |  |
+| `dfm` | [`ReviewReturn`](#reviewreturn) | no |  |
+| `findings` | array of [`LightReviewFinding`](#lightreviewfinding) | no |  |
 
 No other properties are allowed.
 
@@ -316,7 +316,7 @@ Type: object
 | `manifest_sha256` | [`sha256`](../record/common.md#sha256) | no | The version digest: the sha256 of the sealed version's manifest.json, the identity every other fact is bound to. Absent until the version is sealed |
 | `fast_checks` | array of [`FastCheckFacts`](#fastcheckfacts) | yes | The version's fast checks. current is derived from the fingerprints |
 | `drawings` | array of [`DrawingFacts`](#drawingfacts) | yes | The version's drawings |
-| `failed` | array of [`CheckId`](#checkid) | yes | The check ids with a failed applicable result on this version. A rerun never removes one, so a version with any stays ineligible for freeze and issue for good (FR-017, FR-072) `uniqueItems: true` |
+| `failed` | array of [`CheckId`](#checkid) | yes | The ids of the expected checks, by the pinned checks_by_iteration list, with a failed applicable result on this version. A rerun never removes one, so a version with any stays ineligible for freeze and issue for good. A failed diagnostic that no check expects isn't listed and blocks nothing (FR-017, FR-072) `uniqueItems: true` |
 | `outputs` | array of [`OutputFacts`](#outputfacts) | yes | One entry per applicable output: each made part's manufacturing files and each drawing's sheets |
 | `expected_checks` | array of [`ExpectedCheckFacts`](#expectedcheckfacts) | yes | The checks the pinned checks_by_iteration list selects for this version's facts, at the full, design_freeze and release iterations. The release iteration's set holds the design_freeze iteration's |
 | `results` | array of [`ResultFacts`](#resultfacts) | yes | The results of the expected checks, one per check, bundle and obligation |
@@ -359,7 +359,7 @@ Type: object
 
 | Property | Type | Required | Description |
 |---|---|---|---|
-| `part` | [`pn`](../record/common.md#pn) | yes |  |
+| `part` | [`pn`](../record/common.md#pn) | no | The made part the output belongs to. Absent for an assembly-wide output, such as a top-level or subassembly drawing sheet |
 | `path` | string | yes | The output's path, as the version manifest's files key it |
 | `sha256` | [`sha256`](../record/common.md#sha256) | yes |  |
 | `sealed` | boolean | yes | The version's seal covers the output with this sha256 |
@@ -571,21 +571,21 @@ Type: object
 | Property | Type | Required | Description |
 |---|---|---|---|
 | `record` | [`RecordFacts`](#recordfacts) | yes |  |
-| `critique` | [`CritiqueFacts`](#critiquefacts) | no | A late fact (FR-060): the critique verdicts, read through FactReader.critique(). Absent until their producer lands (Phase 4) |
+| `critique` | [`CritiqueFacts`](#critiquefacts) | yes | A late fact (FR-060): the critique verdicts, read through FactReader.critique(). The engine always binds critique, as {} until their producer lands (Phase 4), so a guard checks each field with has(critique.mechanical) |
 
 No other properties are allowed.
 
 ### `CritiqueFacts`
 
-The critique verdicts
+The critique verdicts. Each field is absent until its producer returns it
 
 Type: object
 
 | Property | Type | Required | Description |
 |---|---|---|---|
-| `mechanical` | [`CritiqueReview`](#critiquereview) | yes |  |
-| `dfm` | [`CritiqueReview`](#critiquereview) | yes |  |
-| `findings` | array of [`CritiqueFinding`](#critiquefinding) | yes |  |
+| `mechanical` | [`CritiqueReview`](#critiquereview) | no |  |
+| `dfm` | [`CritiqueReview`](#critiquereview) | no |  |
+| `findings` | array of [`CritiqueFinding`](#critiquefinding) | no |  |
 
 No other properties are allowed.
 
@@ -867,6 +867,6 @@ Type: object
 
 | Property | Type | Required | Description |
 |---|---|---|---|
-| `rigor` | one of `"standard"`, `"regulated"` | yes | The effective rigor: standard when the policy sets none |
+| `rigor` | [`rigor`](../record/policy.md#rigor) | yes | The effective rigor: standard when the policy sets none |
 
 No other properties are allowed.
