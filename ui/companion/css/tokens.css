@@ -18,10 +18,11 @@
 :root {
   color-scheme: light dark;
 
-  /* Type: one reading face for every word, a narrow mono for record ids and values only. */
+  /* Type: one reading face for every word; a narrow mono for raw values in a value cell and file paths only. */
   --font-ui: "IBM Plex Sans", "Helvetica Neue", "Segoe UI", "Arial", sans-serif;
   --font-data: "IBM Plex Mono", "SF Mono", "Menlo", monospace;
-  --text-xs: 0.75rem;    /* 12: tick numerals, legend, label lines on the model */
+  --text-xs: 0.75rem;    /* 12: legend */
+  --text-label: 0.8125rem; /* 13: part labels on the model */
   --text-sm: 0.875rem;   /* 14: rows, tables, controls */
   --text-md: 0.9375rem;  /* 15: body */
   --text-lg: 1.0625rem;  /* 17: panel headings */
@@ -46,6 +47,7 @@
   --size-target: 1.75rem;   /* 28: the smallest control (WCAG 2.5.8 asks 24) */
   --size-step: 1.5rem;      /* 24: a timeline step, the WCAG 2.5.8 minimum */
   --size-icon: 1rem;
+  --size-version: 2rem;     /* 32: a version circle on the timeline */
   --size-panel: 23rem;      /* the right column at 1280 and up */
   --size-panel-md: 20rem;   /* the right column from 1024 */
   --size-page-min: 64rem;   /* 1024: the narrowest supported width */

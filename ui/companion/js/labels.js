@@ -33,17 +33,19 @@ let lastKey = "";
 
 /** The lines a label shows for one part, in one pane. Side by side shows that version's value alone. */
 function linesFor(p, paneIndex, side) {
-  if (!p.params?.length) return [copy.viewer.change[p.change] ?? copy.changes.change[p.change]].filter(Boolean);
-  if (!side) return p.params.map((x) => copy.viewer.paramTag(x.name, fmt(x.from), fmt(x.to)));
-  return p.params.map((x) => copy.viewer.paramValue(x.name, fmt(paneIndex === 0 ? x.from : x.to)));
+  if (!p.params?.length) return [{ name: copy.viewer.change[p.change] ?? copy.changes.change[p.change] }].filter((l) => l.name);
+  if (!side) return p.params.map((x) => ({ name: x.name, value: copy.viewer.paramChange(fmt(x.from), fmt(x.to)) }));
+  return p.params.map((x) => ({ name: x.name, value: fmt(paneIndex === 0 ? x.from : x.to) }));
 }
+/** One label line: the parameter name, then its values in tabular figures. */
+const lineEl = (l) => h("li", {}, h("span.callout-name", {}, l.name), l.value === undefined ? null : [" ", h("span.callout-value", {}, l.value)]);
 
 function entryEl(e, paneIndex) {
   const key = `${paneIndex}:${e.pn}`;
   const more = h("button.callout-more", { type: "button", "data-key": `label:${key}`, "aria-expanded": "false",
     onClick: () => { if (expanded.has(key)) expanded.delete(key); else expanded.add(key); e.level = -1; },
     onKeydown: (ev) => { if (ev.key === "Escape" && expanded.has(key)) { ev.stopPropagation(); expanded.delete(key); e.level = -1; } } });
-  const items = e.lines.map((t) => h("li", {}, t));
+  const items = e.lines.map(lineEl);
   const el = h(`div.callout.change-${e.change}`, { dataset: { pn: e.pn } },
     h("div.callout-head", {}, h("span.callout-pn", {}, e.pn), more), h("ul.callout-list", {}, items));
   Object.assign(e, { el, items, more, key, level: -1, w: 0, h: 0 });

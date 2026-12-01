@@ -8,12 +8,13 @@
 
 export const copy = {
   product: "benchhand",
+  docTitle: "benchhand · companion",
   skip: "Skip to the model",
   theme: { label: "Dark theme" },
 
   phases: {
     label: "Where the design stands",
-    openTip: (title) => `Show the ${title.toLowerCase()} record beside the model`,
+    openTip: (title) => `Open the ${title.toLowerCase()} page`,
     titles: {
       brief: "Brief",
       choose: "Choose a design",
@@ -38,7 +39,7 @@ export const copy = {
     blockedOn: (version) => `blocked on ${version}`,
     reasons: (n) => `${n} ${n === 1 ? "reason" : "reasons"}`,
     table: (milestone, version) => `What blocks ${milestone.toLowerCase()} on ${version}`,
-    cols: { check: "Check", reason: "Reason", count: "Count", subject: "Parts and paths" },
+    cols: { reason: "Reason", count: "Count", open: "Open in Checks" },
     show: "Show reasons",
     hide: "Hide reasons",
     open: "Open in Checks",
@@ -83,8 +84,6 @@ export const copy = {
     nearestModel: (v) => `model ${v}`,
     modes: { label: "Compare", single: "Single", overlay: "Overlay", side: "Side by side" },
     base: "Compare with",
-    baseOption: (v) => v,
-    baseNoModel: (v) => `${v} (no model)`,
     noModel: (v) => `No 3D model for ${v}`,
     noModelNext: (v) => `Show ${v}`,
     noModelHint: (v) => `${v} is the nearest version with a model.`,
@@ -113,8 +112,7 @@ export const copy = {
     keys: ". Arrow keys turn, Shift and arrows pan, plus and minus zoom, 0 fits. Shift-click adds a part to the selection; Escape clears it.",
     legend: "Colours on the model",
     paint: { changed: "Changed", added: "Added", removed: "Removed", fail: "Failed", warn: "Not verified", select: "Selected" },
-    paramTag: (name, from, to) => `${name} ${from} → ${to}`,
-    paramValue: (name, value) => `${name} ${value}`,
+    paramChange: (from, to) => `${from} → ${to}`,
     change: { added: "added", removed: "removed" },
   },
 
@@ -141,7 +139,7 @@ export const copy = {
     off: (v) => `${v} on its own. Choose a version in Compare with to see what changed.`,
     change: { changed: "Changed", added: "Added", removed: "Removed" },
     records: "Record files",
-    field: (file, path) => `${file} · ${path}`,
+    fieldSep: "·",
     empty: "none",
     was: "was",
     now: "now",
@@ -233,19 +231,22 @@ export const copy = {
     retry: "Try again",
   },
 
+  page: {
+    back: "Workbench",
+    backTip: "Back to the model and the record (Esc)",
+    docTitle: (title) => `${title} · benchhand companion`,
+  },
+
   brief: {
-    heading: "Brief",
-    close: "Close",
-    closeLabel: (title) => `Close ${title} and show Changes`,
     intent: "Intent",
     purpose: "Purpose",
     users: "Users",
     decided: (dr, date) => `${dr} · ${date}`,
     refs: "Refers to",
-    requirements: "Requirements",
+    requirementsOf: (n) => `Requirements · ${n}`,
+    cols: { id: "Id", text: "Requirement", priority: "Priority", verified: "Verified by" },
     priority: { must: "Must", should: "Should", may: "May" },
     method: { T: "Test", A: "Analysis", I: "Inspection", D: "Demonstration" },
-    verifiedBy: (method) => `Verified by ${method.toLowerCase()}`,
   },
 
   choose: {
@@ -253,7 +254,8 @@ export const copy = {
     weighed: (dr) => `Alternatives weighed in ${dr}`,
     chosen: "Chosen",
     notChosen: "Not chosen",
-    params: "Parameters",
+    alternatives: "Alternatives",
+    paramsOf: (option) => `Parameters of ${option}`,
     study: (id) => `Concept study · ${id}`,
     total: "Weighted total",
     image: (name) => `Concept sketch: ${name}`,

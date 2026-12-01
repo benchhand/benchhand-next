@@ -163,7 +163,7 @@ function baseSelect(cur) {
       onChange: (e) => (e.target.value === "none" ? set({ base: null, noCompare: true, mode: "single" }) : set({ base: e.target.value, noCompare: false })) },
     h("option", { value: "none", selected: state.base ? null : true }, copy.viewer.noCompare),
     options.map((v) => h("option", { value: v.label, selected: v.label === state.base ? true : null },
-      v.glb ? copy.viewer.baseOption(v.label) : copy.viewer.baseNoModel(v.label)))));
+      v.label))));
 }
 
 /** The compared version, and the version whose model stands in for it when it has none. */
@@ -301,11 +301,11 @@ function labelsKey(e) {
   set({ labels: !state.labels });
 }
 
-/** Escape clears the selection, unless it is closing something smaller first or a phase record is open. */
+/** Escape clears the selection, unless it is closing something smaller first or a phase page is open. */
 function clearKey(e) {
   if (e.key !== "Escape" || e.defaultPrevented || !state.selected.length) return;
-  if (["brief", "choose"].includes(state.tab)) return;
-  if (document.querySelector(".term.open, .commit-stale.open")) return;
+  if (state.page) return;
+  if (document.querySelector(".term.open")) return;
   if (e.target.closest?.("select, input:not([type=checkbox]), textarea, details[open]")) return;
   set({ selected: [] });
 }

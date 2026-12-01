@@ -5,8 +5,7 @@
 // The column beside the model: one tab per kind of record, each about the shown version. Changes holds the
 // recorded diff from the compared version, Checks the check results with what each failure holds, Parts the
 // parts and their parameters (both versions' values while a compare is on), Files what can be viewed or
-// downloaded. The phases Brief and Choose a design open their own record here too; Escape or Close returns to
-// Changes. The open tab also decides what the model paints.
+// downloaded. The open tab also decides what the model paints.
 
 import { copy } from "./copy.js";
 import { get } from "./api.js";
@@ -18,7 +17,6 @@ import { packAll, save } from "./zip.js";
 let rec = null;
 let drawn = "";
 const TABS = ["changes", "checks", "parts", "files"];
-const PHASE_PANELS = ["brief", "choose"];
 const body = () => document.getElementById("panel-body");
 const partTitle = (pn) => rec.parts.find((p) => p.PN === pn)?.title ?? pn;
 const checkName = (family) => copy.checks.families[family] ?? family;
@@ -56,9 +54,18 @@ function textDelta(from, to) {
 
 const isLong = (v) => typeof v === "string" && v.length > 40;
 const fieldName = (path) => path.match(/([A-Za-z0-9_]+)(\[\d+\])?$/)?.[1] ?? path;
+/** One changed value as a line of text: the name, the old value struck, the new one. */
+const changeLine = (name, from, to, key = name) => h("p.change-line", {}, h("span.change-name", {}, name), " ", changedValue(from, to, key));
+/** A changed record field: the file and field it sits in, then the change as running text. */
 const recordRow = (r) => h("li.row.record-field", {},
-  h("p.field-path", {}, copy.changes.field(r.file, r.path)),
-  isLong(r.from) || isLong(r.to) ? textDelta(r.from, r.to) : h("p", {}, changedValue(r.from, r.to, fieldName(r.path))));
+  h("p.field-path", {}, h("span.path", {}, r.file), ` ${copy.changes.fieldSep} `, h("span", {}, r.path)),
+  isLong(r.from) || isLong(r.to) ? textDelta(r.from, r.to) : changeLine(fieldName(r.path), r.from, r.to));
+
+/** A changed part: its number and title on one line, each changed parameter on its own line under it. */
+const partChange = (p) => h(`li.row.change-${p.change}`, { dataset: { pn: p.pn } },
+  h("p.row-head", {}, partRef(p.pn), h("span.row-title", {}, partTitle(p.pn)),
+    p.change === "changed" ? null : h("span.muted", {}, copy.changes.change[p.change])),
+  p.params.map((x) => changeLine(x.name, x.from, x.to)));
 
 async function changesTab(cur) {
   const base = state.base ? byLabel(rec, state.base) : null;
@@ -67,11 +74,7 @@ async function changesTab(cur) {
   const out = [h("h3.panel-heading", {}, copy.changes.heading(base.label, cur.label))];
   if (!d.recorded) out.push(h("p.note", {}, status("nodata", copy.changes.noDiff(base.label, cur.label))));
   if (!d.parts.length) { out.push(emptyState(d.recorded ? copy.changes.noChange(base.label, cur.label) : copy.changes.samePartList(base.label, cur.label))); return out; }
-  out.push(h("h4.group-heading", {}, d.recorded ? copy.changes.parts : copy.changes.partSet),
-    h("ul.rows", {}, d.parts.map((p) => h(`li.row.change-${p.change}`, { dataset: { pn: p.pn } },
-      h("div.row-head", {}, h("span.change-mark", { "aria-hidden": "true" }), partRef(p.pn), h("span.row-title", {}, partTitle(p.pn)),
-        h("span.row-end", {}, copy.changes.change[p.change])),
-      p.params.length ? h("dl.params", {}, p.params.map((x) => [h("dt", {}, x.name), h("dd", {}, changedValue(x.from, x.to, x.name))])) : null))));
+  out.push(h("h4.group-heading", {}, d.recorded ? copy.changes.parts : copy.changes.partSet), h("ul.rows", {}, d.parts.map(partChange)));
   if (d.records.length) {
     out.push(h("h4.group-heading", {}, copy.changes.records), h("ul.rows", {}, d.records.map(recordRow)));
   }
@@ -124,7 +127,7 @@ function evidence(c, files) {
   const f = files.find((x) => x.check === c.family);
   if (!f) return null;
   return h("p.evidence", {}, h("span.muted", {}, `${copy.checks.detail.evidence} `),
-    h("button.link", { type: "button", "data-key": `evidence:${c.family}`, onClick: () => openFile(f) }, icon("file-text"), h("code", {}, copy.checks.evidenceOpen(f.name))));
+    h("button.link", { type: "button", "data-key": `evidence:${c.family}`, title: copy.checks.evidenceOpen(f.name), onClick: () => openFile(f) }, icon("file-text"), h("span.path", {}, f.name)));
 }
 
 function openFile(f) {
@@ -227,8 +230,8 @@ async function partsTab(cur) {
     const ref = partRef(p.PN);
     ref.dataset.key = `ref:${p.PN}`;
     ref.title = copy.parts.selectTip(p.title);
-    return h(`li.row${isSelected(p.PN) ? ".is-selected" : ""}${isHidden(p.PN) ? ".is-hidden" : ""}${changed ? ".change-changed" : ""}`, { dataset: { pn: p.PN } },
-      h("div.row-head", {}, visibilityBox(p.PN), changed ? h("span.change-mark", { "aria-hidden": "true" }) : null, ref, h("span.row-title", {}, p.title)),
+    return h(`li.row.part-row${isSelected(p.PN) ? ".is-selected" : ""}${isHidden(p.PN) ? ".is-hidden" : ""}${changed ? ".change-changed" : ""}`, { dataset: { pn: p.PN } },
+      h("div.row-head.part-head", {}, visibilityBox(p.PN), ref, h("span.row-title", {}, p.title)),
       base ? compareTable(base, cur, params, metrics) : null,
       details.get(p.PN) ?? null);
   };
@@ -240,13 +243,12 @@ async function partsTab(cur) {
     h("ul.rows", {}, list.map(row))]))];
 }
 
-/** One part's show-on-the-model checkbox; Space toggles it. It changes visibility only, never the selection. */
+/** One part's show-on-the-model checkbox, drawn as an eye; Space toggles it. It changes visibility only, never the
+ * selection. */
 function visibilityBox(pn) {
   const shown = !isHidden(pn);
-  return h("label.vis", { title: copy.parts.show(pn) },
-    h("input", { type: "checkbox", "data-key": `vis:${pn}`, "data-vis": pn, checked: shown ? true : null, "aria-label": copy.parts.show(pn),
-      onChange: (e) => set({ hidden: withVisibility([pn], e.target.checked) }) }),
-    icon(shown ? "eye" : "eye-off"));
+  return h("input.vis-box", { type: "checkbox", "data-key": `vis:${pn}`, "data-vis": pn, checked: shown ? true : null,
+    "aria-label": copy.parts.show(pn), title: copy.parts.show(pn), onChange: (e) => set({ hidden: withVisibility([pn], e.target.checked) }) });
 }
 
 /** Show all parts: checked when every part shows, mixed when some are hidden, clear when all are. */
@@ -384,84 +386,7 @@ async function filesTab(cur) {
     })];
 }
 
-/* ---- Phase records: Brief, Choose a design ---- */
-
-function panelHead(id) {
-  const title = copy.phases.titles[id];
-  return h("div.panel-head", {}, h("h3.panel-heading", { id: "phase-panel-title" }, title),
-    h("button.btn.btn-quiet", { type: "button", "data-key": "panel-close", "aria-label": copy.brief.closeLabel(title), onClick: () => closePhase() },
-      icon("x"), h("span", {}, copy.brief.close)));
-}
-
-const decisionOf = (decisions, gateId) => {
-  const g = rec.flow.gates.find((x) => x.id === gateId);
-  const a = [...(g?.history ?? [])].reverse().find((x) => x.state === "approved");
-  return a ? decisions.find((d) => d.id === a.decision) : null;
-};
-
-function decisionBlock(d) {
-  if (!d) return null;
-  return h("section.decision", { "aria-labelledby": `dr-${d.id}` },
-    h("h4.decision-title", { id: `dr-${d.id}` }, d.title),
-    h("p.muted", {}, copy.brief.decided(d.id, d.date)),
-    d.summary ? h("p.prose", {}, d.summary) : null,
-    d.refs?.length ? h("p.refs", {}, h("span.muted", {}, `${copy.brief.refs} `), d.refs.map((r) => h("code.chip-ref", {}, r))) : null);
-}
-
-async function briefPanel() {
-  const [{ decisions }, req] = await Promise.all([get("decisions"), get("requirements")]);
-  const uc = rec.project.use_case ?? {};
-  const field = (label, f) => (f?.value ? [h("dt", {}, label), h("dd.prose", {}, f.value)] : null);
-  return [panelHead("brief"),
-    h("h4.group-heading", {}, copy.brief.intent),
-    decisionBlock(decisionOf(decisions, "intent")),
-    h("dl.fields", {}, field(copy.brief.purpose, uc.purpose), field(copy.brief.users, uc.users)),
-    h("h4.group-heading", {}, `${copy.brief.requirements} · ${req.requirements.length}`),
-    h("ul.rows", {}, req.requirements.map((r) => h("li.row.requirement", {},
-      h("div.row-head", {}, h("code", {}, r.id), h("span.muted", {}, copy.brief.priority[r.priority] ?? r.priority),
-        r.verification?.method ? h("span.row-end.muted", {}, copy.brief.verifiedBy(copy.brief.method[r.verification.method] ?? r.verification.method)) : null),
-      h("p.prose", {}, r.text))))];
-}
-
-/** The option letter a concept study names its options and images by: "A One large knob" -> "A". */
-const optionLetter = (name) => name.match(/^([A-Z])\b/)?.[1] ?? null;
-
-async function choosePanel() {
-  const [{ decisions }, concepts] = await Promise.all([get("decisions"), get("concepts")]);
-  const variant = decisionOf(decisions, "variant");
-  const ho = concepts.handoff ?? {};
-  const options = [
-    ho.variant ? { label: ho.variant.label, chosen: true, summary: ho.variant.summary, params: ho.variant.params } : null,
-    ...(ho.alternatives ?? []).map((a) => ({ label: a.label, chosen: a.disposition === "chosen" })),
-  ].filter(Boolean);
-  const option = (o) => h(`li.row.option${o.chosen ? ".is-chosen" : ""}`, {},
-    h("div.row-head", {}, h("span.option-name", {}, o.label),
-      h("span.row-end", {}, o.chosen ? status("pass", copy.choose.chosen) : status("nodata", copy.choose.notChosen))),
-    o.summary ? h("p.prose", {}, o.summary) : null,
-    o.params ? h("details.option-params", {}, h("summary", {}, `${copy.choose.params} · ${Object.keys(o.params).length}`),
-      h("dl.params", {}, Object.entries(o.params).map(([k, v]) => [h("dt", {}, k), h("dd", {}, withUnit(k, v))]))) : null);
-  const total = concepts.scoring?.find((s) => s.criterion === "total");
-  const study = total ? Object.entries(total).filter(([k]) => k !== "criterion" && k !== "weight")
-    .map(([name, score]) => ({ name, score: Number(score), image: concepts.images?.find((i) => i.includes(`concept-${optionLetter(name)}-`)) }))
-    .sort((a, b) => b.score - a.score) : [];
-  return [panelHead("choose"),
-    decisionBlock(variant),
-    variant ? h("h4.group-heading", {}, copy.choose.weighed(variant.id)) : null,
-    h("ul.rows", {}, options.map(option)),
-    study.length ? [h("h4.group-heading", {}, copy.choose.study(concepts.study)),
-      h("ul.concepts", {}, study.map((s) => h("li.concept", {},
-        s.image ? h("img", { src: s.image, alt: copy.choose.image(s.name), loading: "lazy", width: "320", height: "240" }) : null,
-        h("span.concept-name", {}, s.name),
-        h("span.concept-score", {}, h("span.muted", {}, `${copy.choose.total} `), fmt(s.score)))))] : null];
-}
-
-function closePhase() {
-  const was = state.tab;
-  set({ tab: "changes" });
-  requestAnimationFrame(() => document.querySelector(`[data-key="phase:${was}"]`)?.focus());
-}
-
-const RENDER = { changes: changesTab, checks: checksTab, parts: partsTab, files: filesTab, brief: briefPanel, choose: choosePanel };
+const RENDER = { changes: changesTab, checks: checksTab, parts: partsTab, files: filesTab };
 
 async function drawBody(force = false) {
   const cur = byLabel(rec, state.version);
@@ -479,7 +404,7 @@ async function drawBody(force = false) {
     fill(el, content);
     if (focusKey) el.querySelector(`[data-key="${focusKey}"]`)?.focus();
   } catch (err) {
-    fill(el, errorState(copy.tabs[state.tab] ?? copy.phases.titles[state.tab], err.message, () => drawBody(true)));
+    fill(el, errorState(copy.tabs[state.tab], err.message, () => drawBody(true)));
   } finally {
     clearTimeout(slow);
     el.removeAttribute("aria-busy");
@@ -493,7 +418,6 @@ function markSelected() {
     const shown = !isHidden(box.dataset.vis);
     box.checked = shown;
     box.closest("li.row")?.classList.toggle("is-hidden", !shown);
-    box.nextElementSibling?.replaceWith(icon(shown ? "eye" : "eye-off"));
   }
   const all = document.getElementById("vis-all");
   if (all) syncAll(all, all.dataset.pns.split(","));
@@ -512,22 +436,10 @@ function tabKey(e) {
 }
 
 function drawTabs() {
-  const onTab = TABS.includes(state.tab);
-  fill(document.getElementById("tabs"), TABS.map((t, i) => h("button.tab", {
+  fill(document.getElementById("tabs"), TABS.map((t) => h("button.tab", {
     type: "button", role: "tab", id: `tab-${t}`, "aria-selected": String(state.tab === t), "aria-controls": "panel-body",
-    tabindex: state.tab === t || (!onTab && i === 0) ? "0" : "-1", onClick: () => set({ tab: t }), onKeydown: tabKey }, copy.tabs[t])));
-  const el = body();
-  if (onTab) { el.setAttribute("aria-labelledby", `tab-${state.tab}`); el.removeAttribute("aria-label"); }
-  else { el.removeAttribute("aria-labelledby"); el.setAttribute("aria-label", copy.phases.titles[state.tab]); }
-  el.setAttribute("role", onTab ? "tabpanel" : "region");
-}
-
-/** Escape closes a phase record and returns to Changes, unless it is closing something smaller first. */
-function escapePhase(e) {
-  if (e.key !== "Escape" || !PHASE_PANELS.includes(state.tab) || e.defaultPrevented) return;
-  if (document.querySelector(".term.open, .commit-stale.open")) return;
-  if (e.target.closest?.("select, input, textarea, details[open]")) return;
-  closePhase();
+    tabindex: state.tab === t ? "0" : "-1", onClick: () => set({ tab: t }), onKeydown: tabKey }, copy.tabs[t])));
+  body().setAttribute("aria-labelledby", `tab-${state.tab}`);
 }
 
 export function initPanel(record) {
@@ -537,7 +449,6 @@ export function initPanel(record) {
     if ("tab" in patch) drawTabs();
     if ("tab" in patch || "version" in patch || "base" in patch || "selected" in patch || "hidden" in patch) drawBody();
   });
-  document.addEventListener("keydown", escapePhase);
   drawTabs();
   drawBody();
 }

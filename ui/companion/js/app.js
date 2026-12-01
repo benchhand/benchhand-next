@@ -15,6 +15,7 @@ import { initBand } from "./band.js";
 import { initViewer, drawViewer } from "./viewer.js";
 import { initTimeline, show } from "./timeline.js";
 import { initPanel } from "./panel.js";
+import { initPage } from "./page.js";
 import { loadStyle } from "./style.js";
 
 let held = [];
@@ -73,6 +74,7 @@ async function boot() {
   initViewer(rec);
   initTimeline(rec);
   initPanel(rec);
+  initPage(rec);
   drawViewer(true);
   onConnection((c) => set({ connection: c }));
   follow(rec);

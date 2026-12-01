@@ -20,18 +20,32 @@ function store(key, on) {
   try { localStorage.setItem(key, on ? "on" : "off"); } catch { /* private mode: the choice lasts the session */ }
 }
 
-/** `#hide=GHA-0001,GHA-0002`: the parts the view hides. */
+/**
+ * The hash holds the page and the hidden parts: `#/design?hide=GHA-0001,GHA-0002`. The page part is `/brief` or
+ * `/design`, or nothing for the workbench; `hide` lists the parts the view leaves out.
+ */
+export const PAGES = ["brief", "design"];
+function hashParts() {
+  const raw = location.hash.slice(1);
+  const m = raw.match(/^\/([a-z]+)\??(.*)$/);
+  return m ? { page: PAGES.includes(m[1]) ? m[1] : null, query: m[2] } : { page: null, query: raw };
+}
+export const readPage = () => hashParts().page;
 export function readHidden() {
-  const v = new URLSearchParams(location.hash.slice(1)).get("hide");
+  const v = new URLSearchParams(hashParts().query).get("hide");
   return v ? v.split(",").filter(Boolean) : [];
 }
-function writeHidden() {
-  const params = new URLSearchParams(location.hash.slice(1));
+/** Write the hash from the state. Opening or leaving a page adds a history entry, so Back returns. */
+function writeHash(push) {
+  const params = new URLSearchParams(hashParts().query);
   if (state.hidden.length) params.set("hide", state.hidden.join(","));
   else params.delete("hide");
-  const hash = params.toString().replaceAll("%2C", ",");
+  const query = params.toString().replaceAll("%2C", ",");
+  const hash = state.page ? `/${state.page}${query ? `?${query}` : ""}` : query;
   const url = `${location.pathname}${location.search}${hash ? `#${hash}` : ""}`;
-  if (url !== `${location.pathname}${location.search}${location.hash}`) history.replaceState(null, "", url);
+  if (url === `${location.pathname}${location.search}${location.hash}`) return;
+  if (push) history.pushState(null, "", url);
+  else history.replaceState(null, "", url);
 }
 
 export const state = {
@@ -39,7 +53,8 @@ export const state = {
   base: null,         // label of the version it is compared with; null with no comparison
   noCompare: false,   // the owner chose No comparison: moving between versions keeps it off
   mode: "single",     // single | overlay | side
-  tab: "changes",     // changes | checks | parts | files, or a phase's content: brief | choose
+  tab: "changes",     // changes | checks | parts | files
+  page: readPage(),   // null for the workbench, or a phase's own page: brief | design
   selected: [],       // part numbers, in the order they were selected
   hidden: readHidden(), // part numbers left out of the model
   selectColour: stored(SELECT_KEY), // paint selected parts in the selection colour
@@ -51,10 +66,14 @@ export const state = {
 };
 
 export function set(patch) {
-  Object.assign(state, patch);
+  const { fromHistory, ...values } = patch;
+  const wasPage = state.page;
+  Object.assign(state, values);
   if ("labels" in patch) store(LABELS_KEY, patch.labels);
   if ("selectColour" in patch) store(SELECT_KEY, patch.selectColour);
-  if ("hidden" in patch) writeHidden();
+  // Leaving the workbench for a page adds a history entry; moving between pages or back replaces it.
+  if ("page" in patch && !fromHistory) writeHash(!wasPage && !!values.page);
+  else if ("hidden" in patch) writeHash(false);
   if ("base" in patch || "noCompare" in patch) writeCompare();
   for (const fn of listeners) fn(state, patch);
 }
