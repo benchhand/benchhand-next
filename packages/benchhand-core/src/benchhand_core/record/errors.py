@@ -49,7 +49,10 @@ class RecordVersionError(RecordError):
     code = "record.version_unsupported"
 
     def __init__(self, path: str, found: object) -> None:
-        shown = "missing" if found is None else repr(found)[:40]
+        try:
+            shown = "missing" if found is None else repr(found)[:40]
+        except ValueError:  # an integer past Python's digit limit can't be written out
+            shown = "a number too long to show"
         super().__init__(
             path,
             f"record_version {shown} is not supported; this release reads record_version {RECORD_VERSION}",

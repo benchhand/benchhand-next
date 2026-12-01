@@ -10,8 +10,13 @@ is written. Inside a scalar, an offset into its value maps line by line: each so
 holds is a run of the value at its own place in the file, so a caret lands on the folded text of a block scalar
 (`>-`, `|`) or a plain scalar over several lines where the expression has it.
 
-A file whose text gives a mapping key twice still composes. Its data then keeps each key's first value, so the
-loader can check every part of the file that the repeated keys don't make ambiguous.
+A file whose text gives a mapping key twice still composes. Its data then leaves out every value of each repeated
+key, which is ambiguous, so the loader checks every other part of the file and nothing reads a value it can't tell.
+
+Known limit: a scalar maps only when its source text spells its value exactly, as a plain or block scalar does. A
+quoted scalar with an escape, such as a backslash escape or a doubled single quote, doesn't map: its issue is located
+at the scalar's start, with no excerpt, and never on a shifted or cut column. The flow file is the user's own, under
+spec 003's single-user threat model (003 FR-063), so a lost column inside one costs precision, not safety.
 """
 
 from __future__ import annotations
@@ -29,6 +34,7 @@ from benchhand_core.record.finding import pointer as json_pointer
 from benchhand_core.record.formats import FormatError
 
 _TIMESTAMP = "tag:yaml.org,2002:timestamp"
+_Parts = tuple[str | int, ...]
 
 
 @dataclass(frozen=True)
@@ -41,10 +47,15 @@ class Location:
 
 @dataclass(frozen=True)
 class DuplicateKey:
-    """A mapping key given a second time: the pointer the key has, and where the repeat is."""
+    """A mapping key given a second time: the parts of the pointer the key has, and where the repeat is."""
 
-    pointer: str
+    parts: tuple[str | int, ...]
     location: Location
+
+    @property
+    def pointer(self) -> str:
+        """The raw JSON pointer, which names the key as the file writes it: for the loader's own use only."""
+        return json_pointer(*self.parts)
 
 
 @dataclass(frozen=True)
@@ -75,23 +86,24 @@ _Composer.yaml_implicit_resolvers = {
 }
 
 
-def _first_keys(loader: yaml.SafeLoader, node: yaml.MappingNode) -> dict[str, Any]:
+def _unique_keys(loader: yaml.SafeLoader, node: yaml.MappingNode) -> dict[str, Any]:
     loader.flatten_mapping(node)
-    mapping: dict[str, Any] = {}
-    for key_node, value_node in node.value:
-        key = loader.construct_object(key_node, deep=True)
+    keys = [loader.construct_object(key_node, deep=True) for key_node, _ in node.value]
+    for key, (key_node, _) in zip(keys, node.value, strict=True):
         if not isinstance(key, str):
             raise FormatError(f"line {key_node.start_mark.line + 1}: a mapping key is not text")
-        if key not in mapping:
-            mapping[key] = loader.construct_object(value_node, deep=True)
-    return mapping
+    return {
+        key: loader.construct_object(value_node, deep=True)
+        for key, (_, value_node) in zip(keys, node.value, strict=True)
+        if keys.count(key) == 1
+    }
 
 
-class _FirstKeys(yaml.SafeLoader):
-    """Builds the data of composed nodes, keeping each mapping key's first value."""
+class _UniqueKeys(yaml.SafeLoader):
+    """Builds the data of composed nodes, leaving out every value of a mapping key given more than once."""
 
 
-_FirstKeys.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _first_keys)
+_UniqueKeys.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _unique_keys)
 
 
 def compose(text: str) -> yaml.Node | None:
@@ -104,12 +116,12 @@ def compose(text: str) -> yaml.Node | None:
         loader.dispose()
 
 
-def first_keys_data(root: yaml.Node | None) -> Any:
-    """The data of the node tree `root`, with each mapping key's first value. Raises `FormatError` for a key that
-    is not text, and `yaml.YAMLError` for a node no safe constructor builds."""
+def unique_keys_data(root: yaml.Node | None) -> Any:
+    """The data of the node tree `root`, without any value of a key given twice in one mapping. Raises
+    `FormatError` for a key that is not text, and `yaml.YAMLError` for a node no safe constructor builds."""
     if root is None:
         return None
-    loader = _FirstKeys("")
+    loader = _UniqueKeys("")
     try:
         return loader.construct_document(root)
     finally:
@@ -131,6 +143,19 @@ def _common_prefix(one: str, other: str) -> int:
     return size
 
 
+def _set(data: Any, parts: _Parts, value: Any) -> None:
+    # Set the value at `parts`, when every container above it is there.
+    for part in parts[:-1]:
+        if isinstance(data, dict) and part in data:
+            data = data[part]
+        elif isinstance(data, list) and isinstance(part, int) and 0 <= part < len(data):
+            data = data[part]
+        else:
+            return
+    if isinstance(data, dict):
+        data[parts[-1]] = value
+
+
 class YamlLocator:
     """The JSON pointer of every value of one YAML document, mapped to its node."""
 
@@ -138,6 +163,7 @@ class YamlLocator:
         self._lines = text.splitlines()
         self._nodes: dict[str, yaml.Node] = {}
         self._duplicates: list[DuplicateKey] = []
+        self._repeated: dict[_Parts, list[yaml.Node]] = {}
         if root is not None:
             self._walk(root)
 
@@ -146,34 +172,47 @@ class YamlLocator:
         """Every mapping key given more than once, each repeat in file order."""
         return tuple(sorted(self._duplicates, key=lambda found: (found.location.line, found.location.column)))
 
+    def readings(self, data: Any) -> list[Any]:
+        """The ways the file can be read: `data`, which leaves out each repeated key's values, with every repeated
+        key set to its first value, then its second, and so on, a key with fewer values keeping its last."""
+        count = max((len(values) for values in self._repeated.values()), default=0)
+        readings = []
+        for index in range(count):
+            reading = copy.deepcopy(data)
+            for parts, values in self._repeated.items():
+                _set(reading, parts, unique_keys_data(values[min(index, len(values) - 1)]))
+            readings.append(reading)
+        return readings
+
     def _walk(self, root: yaml.Node) -> None:
         # Iterative, and each node once: the values inside an aliased collection are written only at its anchor,
         # so a pointer into the alias falls back to the alias itself.
         walked: set[int] = set()
-        pending: list[tuple[str, yaml.Node]] = [("", root)]
+        pending: list[tuple[_Parts, yaml.Node]] = [((), root)]
         while pending:
-            at, node = pending.pop()
+            parts, node = pending.pop()
             if id(node) in walked:
                 continue
             walked.add(id(node))
-            self._nodes[at] = node
+            self._nodes[json_pointer(*parts)] = node
             if isinstance(node, yaml.MappingNode):
-                pending.extend(self._mapping_children(at, node))
+                pending.extend(self._mapping_children(parts, node))
             elif isinstance(node, yaml.SequenceNode):
-                pending.extend((at + json_pointer(index), item) for index, item in enumerate(node.value))
+                pending.extend(((*parts, index), item) for index, item in enumerate(node.value))
 
-    def _mapping_children(self, at: str, node: yaml.MappingNode) -> list[tuple[str, yaml.Node]]:
-        children: list[tuple[str, yaml.Node]] = []
-        seen: set[tuple[str, str]] = set()
+    def _mapping_children(self, parts: _Parts, node: yaml.MappingNode) -> list[tuple[_Parts, yaml.Node]]:
+        children: list[tuple[_Parts, yaml.Node]] = []
+        seen: dict[tuple[str, str], yaml.Node] = {}
         for key_node, value_node in node.value:
             key = _key(key_node)
             if key is None:
                 continue
-            child = at + json_pointer(key[1])
+            child = (*parts, key[1])
             if key in seen:
                 self._duplicates.append(DuplicateKey(child, _start(key_node)))
+                self._repeated.setdefault(child, [seen[key]]).append(value_node)
                 continue
-            seen.add(key)
+            seen[key] = value_node
             children.append((child, value_node))
         return children
 
@@ -236,4 +275,7 @@ class YamlLocator:
             if size:
                 runs.append(_Run(offset, Location(number + 1, begin + 1), size))
                 offset += size
-        return runs
+        while offset < len(value) and value[offset].isspace():
+            offset += 1
+        # Fail closed: a value its source doesn't spell out in full, as an escaped quoted scalar's, maps nowhere.
+        return runs if offset == len(value) else []

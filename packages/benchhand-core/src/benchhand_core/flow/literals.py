@@ -83,15 +83,26 @@ def _common_prefix(one: str, other: str) -> int:
     return size
 
 
+def _mask_line(shown: list[str], text: str, content: str) -> None:
+    # Every full occurrence of the line, wherever it is, and every run after a quote that starts like it.
+    at = text.find(content)
+    while at >= 0:
+        shown[at : at + len(content)] = MASK * len(content)
+        at = text.find(content, at + 1)
+    for start in (at + 1 for at, char in enumerate(text) if char in "\"'"):
+        size = _common_prefix(text[start:], content)
+        shown[start : start + size] = MASK * size
+
+
 def mask_message(message: str, expression: str) -> str:
     """The first line of a checker's `message` about `expression`, with each literal's content elided wherever the
-    message quotes it, in full or cut short: every run after an opening quote that starts like a literal's content."""
-    shown = list(message.split("\n", 1)[0])
-    text = "".join(shown)
+    message quotes it, in full or cut short. Each line of a literal over several lines counts on its own: its full
+    text anywhere, and every run after an opening quote that starts like it, either quote."""
+    text = message.split("\n", 1)[0]
+    shown = list(text)
     for literal in literals(expression):
-        content = expression[literal.content_start : literal.content_end].split("\n", 1)[0]
-        # The checker may quote the literal with either quote, so every quote of the message opens a candidate.
-        for start in (at + 1 for at, char in enumerate(text) if content and char in "\"'"):
-            size = _common_prefix(text[start:], content)
-            shown[start : start + size] = MASK * size
+        content = expression[literal.content_start : literal.content_end]
+        for line in content.split("\n"):
+            for part in {line, line.strip()} - {""}:
+                _mask_line(shown, text, part)
     return "".join(shown)

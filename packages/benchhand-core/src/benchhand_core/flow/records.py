@@ -14,9 +14,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
-from benchhand_contracts import Finding
+from benchhand_contracts import Finding, violations
 
 from benchhand_core.record import documents
 from benchhand_core.record.contracts import shown_location
@@ -30,9 +29,8 @@ from benchhand_core.record.errors import (
     RecordVersionError,
 )
 from benchhand_core.record.finding import error
-from benchhand_core.record.formats import FormatError, parse_yaml
 from benchhand_core.record.model import Record
-from benchhand_core.record.store import RECORD_VERSION, read_record, read_text
+from benchhand_core.record.store import RECORD_VERSION, read_record
 
 UNVALIDATED = "flow.record.unvalidated"
 
@@ -53,12 +51,26 @@ class EvaluationRecord:
     findings: tuple[Finding, ...]
 
 
+_PROJECT_PATH = (
+    "https://benchhand.github.io/benchhand/contracts/common/finding.schema.json#/$defs/ProjectPath"
+)
+
+
+def _safe_path(path: str) -> str:
+    """`path`, or its nearest folder that is a valid project path when `path` isn't one, such as a file name with
+    a backslash: a finding never carries a name it can't hold, and never the raw name."""
+    while path and violations(_PROJECT_PATH, path):
+        path = path.rsplit("/", 1)[0] if "/" in path else ""
+    return path or documents.HW
+
+
 def _findings(record_error: RecordError) -> list[Finding]:
+    path = _safe_path(record_error.path)
     if isinstance(record_error, RecordSchemaError):
         return [
             error(
                 record_error.code,
-                record_error.path,
+                path,
                 f"this value breaks {shown_location(violation.schema_path) or 'its contract'}",
                 pointer=violation.public_pointer,
             )
@@ -67,34 +79,18 @@ def _findings(record_error: RecordError) -> list[Finding]:
     message = _MESSAGES.get(type(record_error), "this record file doesn't meet its contract")
     pointer = "/record_version" if isinstance(record_error, RecordVersionError) else None
     line = record_error.line if isinstance(record_error, RecordRowWidthError) else None
-    return [error(record_error.code, record_error.path, message, pointer=pointer, line=line)]
-
-
-def _version_finding(root: Path) -> Finding | None:
-    # The record version first, judged here without formatting the value: the store's version error quotes it,
-    # and a value that can't be formatted, such as a huge integer, would raise.
-    try:
-        product: Any = parse_yaml(read_text(root, documents.PRODUCT.path))
-    except (RecordError, FormatError):
-        return None  # read_record reports the file.
-    found = product.get("record_version") if isinstance(product, dict) else None
-    if isinstance(found, int) and not isinstance(found, bool) and found == RECORD_VERSION:
-        return None
-    message = _MESSAGES[RecordVersionError]
-    return error(RecordVersionError.code, documents.PRODUCT.path, message, pointer="/record_version")
+    return [error(record_error.code, path, message, pointer=pointer, line=line)]
 
 
 def read_evaluation_record(root: Path) -> EvaluationRecord:
-    """The record of the project at `root`, validated before any evaluation reads it."""
-    version = _version_finding(root)
-    if version is not None:
-        return EvaluationRecord(None, (version,))
+    """The record of the project at `root`, validated before any evaluation reads it. Every file is checked, an
+    unsupported record version included, and each error gives its findings."""
     try:
         read = read_record(root)
+        findings = tuple(finding for found in read.errors for finding in _findings(found))
+        record = None if findings else read.record()
     except (ValueError, RecursionError):
-        # A value no validator can judge; the store raises before it can name the file.
+        # A value no validator can judge, or a finding the contract refuses: neither names a file safely.
         message = "the record can't be validated, so no evaluation reads it"
         return EvaluationRecord(None, (error(UNVALIDATED, documents.HW, message),))
-    if read.errors:
-        return EvaluationRecord(None, tuple(finding for found in read.errors for finding in _findings(found)))
-    return EvaluationRecord(read.record(), ())
+    return EvaluationRecord(record, findings)

@@ -14,6 +14,7 @@ import pytest
 from benchhand_core.flow import loader
 from benchhand_core.flow.cel import CelCheck, CelHostUnavailable, CelIssue, CelUnavailableError, ScopeSlot
 from benchhand_core.flow.definition import FlowLoad, LoadIssue, RuleListKind, VerifiedRuleList
+from benchhand_core.flow.literals import mask_message
 from benchhand_core.flow.loader import load_flow
 from benchhand_core.flow.records import read_evaluation_record
 
@@ -97,6 +98,25 @@ def test_a_duplicate_key_leaves_the_rest_of_the_file_checked(flow_folder: Path) 
     load = _load(flow_folder)
     assert _codes(load) == [loader.DUPLICATE_KEY, loader.EXPRESSION, loader.UNDECLARED_GATE]
     _located(load.issues[2], "flow.yaml", "/edges/3/gate", _where(text, "concept_gate"))
+
+
+def test_a_repeated_keys_values_are_left_out_before_validation(flow_folder: Path) -> None:
+    # The validator reports a NaN alone, so judging the first value would hide the bad edge.
+    _seed(flow_folder, "flow.yaml", "flow_version: 1\n", "flow_version: .nan\nflow_version: 1\n")
+    text = _seed(flow_folder, "flow.yaml", "{from: ground, to: intent,", "{from: ground, to: nowhere,")
+    load = _load(flow_folder)
+    assert _codes(load) == [loader.DUPLICATE_KEY, loader.CONTRACT]
+    assert load.issues[0].pointer == "/flow_version"
+    _located(load.issues[1], "flow.yaml", "/edges/0/to", _where(text, "nowhere"))
+
+
+def test_a_repeated_key_the_contract_doesnt_declare_is_not_named(flow_folder: Path) -> None:
+    key = f"note_{SECRET}"
+    _seed(flow_folder, "flow.yaml", "flow_version: 1\n", f"flow_version: 1\n{key}: 1\n{key}: 2\n")
+    load = _load(flow_folder)
+    duplicate = next(issue for issue in load.issues if issue.code == loader.DUPLICATE_KEY)
+    assert duplicate.pointer == "/*"
+    assert all(SECRET not in issue.pointer and SECRET not in issue.message for issue in load.issues)
 
 
 def test_two_gates_with_one_id_are_refused_with_the_second_located(flow_folder: Path) -> None:
@@ -211,6 +231,23 @@ def test_a_checker_message_never_quotes_a_literal(flow_folder: Path) -> None:
     assert "*" * len(SECRET) in issue.message
 
 
+def test_a_checker_message_never_quotes_a_later_line_of_a_literal() -> None:
+    expression = f'record.use_case.present == """first line\n  {SECRET} on the second\n"""'
+    for message in (f"unexpected '{SECRET} on the second'", f"near {SECRET} on the second line"):
+        masked = mask_message(message, expression)
+        assert SECRET not in masked
+        assert "*" * len(SECRET) in masked
+
+
+def test_an_escaped_quoted_guard_is_located_at_its_start_without_an_excerpt(flow_folder: Path) -> None:
+    old = "guard: record.use_case.present}"
+    text = _seed(flow_folder, "flow.yaml", old, 'guard: "record.use_case.present == \\"x\\" &&"}')
+    issue = _only(_load(flow_folder), loader.EXPRESSION)
+    line, column = _where(text, '"record.use_case')
+    assert (issue.line, issue.column, issue.excerpt) == (line, column, None)
+    assert issue.caret == " " * (column - 1) + "^"
+
+
 def test_each_alias_of_a_broken_guard_is_located_where_it_is_written(flow_folder: Path) -> None:
     _seed(
         flow_folder,
@@ -222,7 +259,10 @@ def test_each_alias_of_a_broken_guard_is_located_where_it_is_written(flow_folder
     load = _load(flow_folder)
     assert _codes(load) == [loader.EXPRESSION, loader.EXPRESSION]
     assert [issue.pointer for issue in load.issues] == ["/edges/0/guard", "/edges/7/guard"]
-    assert load.issues[1].line == _where(text, "*broken")[0]
+    alias = load.issues[1]
+    line, column = _where(text, "*broken")
+    assert (alias.line, alias.column, alias.excerpt) == (line, column, None)
+    assert alias.caret == " " * (column - 1) + "^"
 
 
 def test_a_gate_whose_kind_matches_no_branch_still_has_its_human_requirements_checked(
@@ -357,3 +397,29 @@ def test_a_record_finding_never_quotes_the_files_values(lamp_arm: Path) -> None:
     assert read.record is None and read.findings
     assert all(SECRET not in finding.message for finding in read.findings)
     assert {finding.path for finding in read.findings} == {"hw/requirements.yaml"}
+
+
+def test_an_unsupported_record_version_leaves_the_other_files_checked(lamp_arm: Path) -> None:
+    product = lamp_arm / "hw" / "product.yaml"
+    product.write_text(product.read_text(encoding="utf-8").replace("record_version: 3", "record_version: 99"))
+    requirements = lamp_arm / "hw" / "requirements.yaml"
+    text = requirements.read_text(encoding="utf-8")
+    requirements.write_text(text.replace("requirements:", "stray_field: 1\nrequirements:", 1))
+    read = read_evaluation_record(lamp_arm)
+    assert {(finding.code, finding.path) for finding in read.findings} >= {
+        ("record.version_unsupported", "hw/product.yaml"),
+        ("record.schema", "hw/requirements.yaml"),
+    }
+    assert all("99" not in finding.message for finding in read.findings)
+
+
+def test_a_decision_file_name_with_a_backslash_is_named_by_its_folder(lamp_arm: Path) -> None:
+    decisions = lamp_arm / "hw" / "decisions"
+    decisions.mkdir(exist_ok=True)
+    (decisions / f"DR-999-{SECRET}\\x.md").write_text("---\nid: DR-999\n---\n", encoding="utf-8")
+    read = read_evaluation_record(lamp_arm)
+    assert read.record is None
+    assert [(finding.code, finding.path) for finding in read.findings] == [
+        ("decision.file_name", "hw/decisions")
+    ]
+    assert SECRET not in read.findings[0].message

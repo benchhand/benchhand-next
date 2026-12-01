@@ -23,7 +23,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import yaml
-from benchhand_contracts import violations
+from benchhand_contracts import ContractViolation, violations
+from benchhand_contracts.validation import redacted_pointer
 
 from benchhand_core.flow.cel import CelHostUnavailable, CelUnavailableError, FlowCel, ScopeSlot
 from benchhand_core.flow.definition import (
@@ -37,7 +38,7 @@ from benchhand_core.flow.definition import (
 )
 from benchhand_core.flow.expressions import FoundExpression, standalone_expressions
 from benchhand_core.flow.literals import literal_offsets, mask_message
-from benchhand_core.flow.locate import DuplicateKey, Location, YamlLocator, compose, first_keys_data
+from benchhand_core.flow.locate import DuplicateKey, Location, YamlLocator, compose, unique_keys_data
 from benchhand_core.record.contracts import shown_location
 from benchhand_core.record.finding import pointer as json_pointer
 from benchhand_core.record.formats import FormatError, parse_yaml
@@ -94,6 +95,8 @@ class _Document:
     data: Any
     locator: YamlLocator
     ambiguous: tuple[str, ...] = ()
+    readings: tuple[Any, ...] = ()
+    """For a file with repeated keys, each way of reading it with every repeated key set (`YamlLocator.readings`)."""
 
     def clear(self, at: str) -> bool:
         """Whether the value at `at` is outside every ambiguous value."""
@@ -116,7 +119,7 @@ class _Document:
             location.line,
             location.column,
             excerpt,
-            _caret(location) if excerpt is not None else "",
+            _caret(location),
             mask_message(message, found.text),
         )
 
@@ -136,11 +139,12 @@ def _structural_location(error: FormatError) -> Location:
     return Location(int(found.group(1)), 1) if found else Location(1, 1)
 
 
-def _duplicate_issue(file: str, found: DuplicateKey) -> LoadIssue:
+def _duplicate_issue(file: str, schema_id: str, found: DuplicateKey) -> LoadIssue:
+    # The raw pointer names the key as the file writes it; the finding's names only the keys the contract declares.
     return LoadIssue(
         DUPLICATE_KEY,
         file,
-        found.pointer,
+        redacted_pointer(schema_id, found.parts),
         found.location.line,
         found.location.column,
         None,
@@ -158,23 +162,26 @@ def _not_yaml(file: str, error: FormatError | None) -> list[LoadIssue]:
 
 # STUB(bhn-8y9r): a YAML error becomes spec 008's read-error finding (FR-042); until then the strict loader's
 # FormatError gives its line, and the finding carries no parser text (FR-064).
-def _with_duplicates(file: str, text: str, error: FormatError) -> tuple[_Document | None, list[LoadIssue]]:
-    """A file the strict loader refused: its data with each key's first value when it composes and only repeated
-    keys broke it, else its one structural finding."""
+def _with_duplicates(
+    file: str, schema_id: str, text: str, error: FormatError
+) -> tuple[_Document | None, list[LoadIssue]]:
+    """A file the strict loader refused: when it composes and only repeated keys broke it, its data without any
+    value of a repeated key, so validation never reads one; else its one structural finding."""
     try:
         root = compose(text)
         locator = YamlLocator(text, root)
         duplicates = locator.duplicates
-        data = first_keys_data(root) if duplicates else None
+        data = unique_keys_data(root) if duplicates else None
     except (yaml.YAMLError, FormatError, ValueError, TypeError, RecursionError):
         return None, _not_yaml(file, error)
     if not duplicates:
         return None, _not_yaml(file, error)
-    issues = [_duplicate_issue(file, found) for found in duplicates]
-    return _Document(file, data, locator, tuple(found.pointer for found in duplicates)), issues
+    issues = [_duplicate_issue(file, schema_id, found) for found in duplicates]
+    ambiguous = tuple(found.pointer for found in duplicates)
+    return _Document(file, data, locator, ambiguous, tuple(locator.readings(data))), issues
 
 
-def _parse(file: str, raw: bytes) -> tuple[_Document | None, list[LoadIssue]]:
+def _parse(file: str, schema_id: str, raw: bytes) -> tuple[_Document | None, list[LoadIssue]]:
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError as error:
@@ -185,15 +192,33 @@ def _parse(file: str, raw: bytes) -> tuple[_Document | None, list[LoadIssue]]:
     try:
         data = parse_yaml(text)
     except FormatError as error:
-        return _with_duplicates(file, text, error)
+        return _with_duplicates(file, schema_id, text, error)
     return _Document(file, data, YamlLocator(text, compose(text))), []
+
+
+def _confirmed(document: _Document, schema_id: str) -> Callable[[ContractViolation], bool]:
+    # A file with repeated keys is validated without their values. Leaving a value out can break the object that
+    # held it, as a gate without its stage fits no gate kind, so a violation counts only when some reading of the
+    # file with every repeated key set gives it too.
+    if not document.readings:
+        return lambda _: True
+    seen = {
+        (violation.pointer, violation.schema_path)
+        for reading in document.readings
+        for violation in violations(schema_id, reading)
+    }
+    return lambda violation: (violation.pointer, violation.schema_path) in seen
 
 
 def _contract_issues(document: _Document, schema_id: str) -> list[LoadIssue]:
     issues = []
+    confirmed = _confirmed(document, schema_id)
     for violation in violations(schema_id, document.data):
-        if not document.clear(violation.pointer):
-            continue
+        lacking = (
+            violation.pointer + json_pointer(violation.missing) if violation.missing else violation.pointer
+        )
+        if not (document.clear(violation.pointer) and document.clear(lacking) and confirmed(violation)):
+            continue  # about a repeated key's values, which were left out
         rule = shown_location(violation.schema_path) or "its contract"
         lacks = f": it lacks {violation.missing}" if violation.missing else ""
         location = document.locator.at(violation.pointer)
@@ -382,7 +407,7 @@ def _fidelity(bound: Mapping[RuleListKind, tuple[str, VerifiedRuleList]]) -> lis
     if RuleListKind.fidelity not in bound:
         return []
     file, rule_list = bound[RuleListKind.fidelity]
-    document, issues = _parse(file, rule_list.source)
+    document, issues = _parse(file, RULES_SCHEMA, rule_list.source)
     if document is None:
         return issues
     return [*issues, *_contract_issues(document, RULES_SCHEMA), *_none_outputs(document)]
@@ -431,7 +456,7 @@ def load_flow(
         )
         for kind, rule_list in (rule_lists or {}).items()
     }
-    document, issues = _parse(FLOW_FILE, bytes(source))
+    document, issues = _parse(FLOW_FILE, FLOW_SCHEMA, bytes(source))
     if document is None:
         return FlowLoad(None, _in_file_order(issues))
     expressions = _Expressions(CelHostUnavailable() if cel is None else cel)
