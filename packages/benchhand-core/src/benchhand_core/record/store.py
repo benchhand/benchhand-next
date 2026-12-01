@@ -9,6 +9,10 @@ validation can report them all. `load_record` is strict: it raises the first err
 `save_document` validate every document before any file is touched, then replace each changed file
 atomically. A saved file keeps the key order it had, and a file whose content is unchanged is not rewritten.
 `save_document_text` writes one document's checked text inside the root, following no link (FR-080).
+Its containment re-checks each held folder before the temporary file is created and again before the rename.
+FR-080 asks that containment hold "while they use the file"; a process of the same user that moves an
+already-open folder out of the root between those checks is outside the single-user threat model of spec
+003's FR-063. The checks are the cooperative bound: they narrow that gap and do not close it.
 """
 
 from __future__ import annotations
@@ -662,12 +666,12 @@ def save_document_text(root: Path, spec: DocumentSpec, text: str) -> None:
     key order and flow style stay.
 
     The file is reached from `root` one folder at a time without following a link, missing folders are
-    created, and it is written through those folder handles: a temporary file in its folder, flushed to disk,
-    then renamed over it (FR-080). A link at any part, a target that is not a regular file or absent, or a
-    folder replaced while the file is written gives `record.path_refused`, and nothing outside `root` is read
-    or changed."""
-    document_from_text(spec, text)
+    created, and it is written through those folder handles: a private temporary file in its folder, flushed
+    to disk, then renamed over it (FR-080). A link at any part, a target that is not a regular file or absent,
+    or a folder no longer where the walk found it gives `record.path_refused`, and nothing outside `root` is
+    read or changed. A replaced file keeps its permissions; a new one gets `NEW_DOCUMENT_MODE`."""
     *folders, name = _plain_parts(spec.path)
+    document_from_text(spec, text)
     fds: list[int] = []
     try:
         fds.append(os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC))
@@ -675,7 +679,7 @@ def save_document_text(root: Path, spec: DocumentSpec, text: str) -> None:
             fds.append(_enter_folder(fds[-1], folder, spec.path, "/".join(folders[: index + 1])))
         _replace_through(fds, folders, name, spec.path, text)
     except OSError as failure:
-        raise RecordError(spec.path, f"cannot be written: {os.strerror(failure.errno or 0)}") from None
+        raise RecordError(spec.path, _write_failure(failure)) from None
     finally:
         for fd in fds:
             os.close(fd)
@@ -683,11 +687,21 @@ def save_document_text(root: Path, spec: DocumentSpec, text: str) -> None:
 
 # --- no-follow containment (FR-080) -----------------------------------------------------------------------
 # STUB(bhn-kumu): storage/paths.py's SafeRoot replaces this walk; the tests of save_document_text stay.
+# Every folder is held open and is checked to be still linked by name from the root down; the module
+# docstring states the limit of that check.
 
+NEW_DOCUMENT_MODE = 0o644  # a record file is text the project shares, like a file git checks out
+_PRIVATE_MODE = 0o600  # the temporary file, whatever the umask, until it is renamed into place
 _FOLDER = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 _TEMPORARY = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
 # what a no-follow open of a folder that is a link gives: ELOOP (Linux), ENOTDIR (macOS), EMLINK (FreeBSD)
 _LINK_ERRNOS = frozenset({errno.ELOOP, errno.ENOTDIR, errno.EMLINK})
+
+
+def _write_failure(failure: OSError) -> str:
+    """A fixed message with the errno's symbolic name: the system's own text can name a host path."""
+    name = errno.errorcode.get(failure.errno) if failure.errno is not None else None
+    return f"cannot be written: the system refused it ({name})" if name else "cannot be written"
 
 
 def _path_refused(path: str, message: str) -> RecordError:
@@ -738,25 +752,9 @@ def _target_mode(folder: int, name: str, path: str) -> int | None:
     return stat.S_IMODE(status.st_mode)
 
 
-def _write_temporary(folder: int, name: str, text: str, mode: int | None) -> str:
-    """A new file in `folder` holding `text`, flushed to disk, with `mode` when given; its name."""
-    temporary = f".{name}.{secrets.token_hex(8)}.tmp"
-    stream = os.fdopen(os.open(temporary, _TEMPORARY, 0o666, dir_fd=folder), "wb")
-    try:
-        with stream:
-            if mode is not None:
-                os.fchmod(stream.fileno(), mode)
-            stream.write(text.encode("utf-8"))
-            stream.flush()
-            os.fsync(stream.fileno())
-    except BaseException:
-        os.unlink(temporary, dir_fd=folder)
-        raise
-    return temporary
-
-
 def _check_still_placed(fds: list[int], folders: list[str], path: str) -> None:
-    """Refuse when a folder held open is no longer the one its name points at, such as one swapped for a link."""
+    """Refuse when a folder held open is no longer the one its name in the folder before it points at, from
+    the root down: one swapped for a link, or one moved away."""
     for index, (parent, name, held) in enumerate(zip(fds[:-1], folders, fds[1:], strict=True)):
         try:
             placed = os.stat(name, dir_fd=parent, follow_symlinks=False)
@@ -765,21 +763,42 @@ def _check_still_placed(fds: list[int], folders: list[str], path: str) -> None:
         opened = os.fstat(held)
         if placed is None or (placed.st_dev, placed.st_ino) != (opened.st_dev, opened.st_ino):
             shown = "/".join(folders[: index + 1])
-            raise _path_refused(path, f"{shown} was replaced while the file was written")
+            raise _path_refused(path, f"{shown} was moved or replaced while the file was written")
+
+
+def _create_temporary(folder: int, name: str) -> tuple[str, int]:
+    """A new, private file in `folder`, beside `name`: its name and its open handle."""
+    temporary = f".{name}.{secrets.token_hex(8)}.tmp"
+    return temporary, os.open(temporary, _TEMPORARY, _PRIVATE_MODE, dir_fd=folder)
+
+
+def _write_private(fd: int, text: str) -> None:
+    """Write `text` to the temporary file `fd`, which stays readable by its owner only."""
+    os.fchmod(fd, _PRIVATE_MODE)
+    data = memoryview(text.encode("utf-8"))
+    while data:
+        data = data[os.write(fd, data) :]
 
 
 def _replace_through(fds: list[int], folders: list[str], name: str, path: str, text: str) -> None:
     """Replace `name` in the last folder of `fds` by `text`, through a temporary file and a rename."""
     folder = fds[-1]
-    temporary = _write_temporary(folder, name, text, _target_mode(folder, name, path))
+    mode = _target_mode(folder, name, path)
+    _check_still_placed(fds, folders, path)
+    temporary, fd = _create_temporary(folder, name)
     try:
+        _write_private(fd, text)
         _check_still_placed(fds, folders, path)
         _target_mode(folder, name, path)
+        os.fchmod(fd, NEW_DOCUMENT_MODE if mode is None else mode)
+        os.fsync(fd)
         os.rename(temporary, name, src_dir_fd=folder, dst_dir_fd=folder)
     except BaseException:
         with contextlib.suppress(FileNotFoundError):
             os.unlink(temporary, dir_fd=folder)
         raise
+    finally:
+        os.close(fd)
     os.fsync(folder)
 
 
