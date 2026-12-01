@@ -2,12 +2,13 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""record/manufacturing-findings.schema.json 1.1.0 (spec 001, FR-070 and FR-071; flow-hybrid-delta): the
+"""record/manufacturing-findings.schema.json 1.2.0 (spec 001, FR-070 and FR-071; flow-hybrid-delta): the
 accepted_not_verified disposition, which names one requirement, one version, the result bundle with its manifest
 sha256, one obligation in that bundle and the owner's decision, and the optional version, requirement and
 obligation it adds to every disposition. That scope names the row, so the disposition needs no finding id; every
 other status still names its finding. The producer bundle is a sealed bundle (spec 003) or a legacy hw/ path.
-That the named row reads unknown needs the bundle, so the schema can't say it."""
+That the named row reads unknown needs the bundle, so the schema can't say it. 1.2.0 names producer_bundle and
+finding_status as definitions, so flow/activation's finding facts refer to them."""
 
 from __future__ import annotations
 
@@ -63,8 +64,23 @@ def _pointers(document: dict[str, Any]) -> list[str]:
     return [violation.pointer for violation in violations(FINDINGS_ID, document)]
 
 
-def test_the_contract_is_version_1_1() -> None:
-    assert SCHEMA["x-version"] == "1.1.0"
+def test_the_contract_is_version_1_2() -> None:
+    assert SCHEMA["x-version"] == "1.2.0"
+
+
+def test_a_disposition_refers_to_the_named_producer_bundle() -> None:
+    definitions = SCHEMA["$defs"]
+    assert definitions["disposition"]["properties"]["producer"] == {"$ref": "#/$defs/producer_bundle"}
+    assert definitions["producer_bundle"]["required"] == ["bundle", "manifest_sha256"]
+
+
+def test_the_finding_statuses_are_the_disposition_statuses_but_accepted_not_verified() -> None:
+    # disposition.status stays one flat enum, so a CEL scope over a disposition types it as a string (ADR-0020).
+    # finding_status narrows it by exactly the status that names a result row, never a finding (FR-071).
+    definitions = SCHEMA["$defs"]
+    statuses = definitions["disposition"]["properties"]["status"]["enum"]
+    assert definitions["finding_status"]["enum"] == [s for s in statuses if s != "accepted_not_verified"]
+    assert "accepted_not_verified" in statuses
 
 
 def _on_bundle(disposition: dict[str, Any], bundle: str) -> dict[str, Any]:

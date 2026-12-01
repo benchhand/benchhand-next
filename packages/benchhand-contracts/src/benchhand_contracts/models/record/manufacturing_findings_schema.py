@@ -3,14 +3,26 @@
 
 from __future__ import annotations
 
+from enum import Enum
 from benchhand_contracts.base import ContractModel
 from pydantic import ConfigDict, Field, StringConstraints
 from . import common_schema
-from enum import Enum
 from typing import Annotated
 
 
-class Producer(ContractModel):
+class Status(Enum):
+    open = "open"
+    resolved = "resolved"
+    accepted_waiver = "accepted_waiver"
+    declined = "declined"
+    accepted_not_verified = "accepted_not_verified"
+
+
+class ProducerBundle(ContractModel):
+    """
+    The producer bundle a disposition names: its directory and the sha256 of its manifest
+    """
+
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
@@ -25,12 +37,15 @@ class Producer(ContractModel):
     manifest_sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
 
 
-class Status(Enum):
+class FindingStatus(Enum):
+    """
+    The dispositions of a producer finding: each status of disposition.status but accepted_not_verified, which names a result row and never a finding
+    """
+
     open = "open"
     resolved = "resolved"
     accepted_waiver = "accepted_waiver"
     declined = "declined"
-    accepted_not_verified = "accepted_not_verified"
 
 
 class Disposition(ContractModel):
@@ -50,7 +65,7 @@ class Disposition(ContractModel):
     """
     A stable finding code, such as process.fdm.overhang
     """
-    producer: Producer
+    producer: ProducerBundle
     status: Status
     reason: Annotated[str, Field(min_length=1)]
     decision: Annotated[str | None, Field(pattern="^DR-[0-9]{3}$")] = None

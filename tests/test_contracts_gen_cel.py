@@ -659,14 +659,15 @@ STRING_UNION_SCOPE = _scope(
     _variable("producer", "/$defs/disposition/properties/producer", FINDINGS_ID),
 )
 """Variables over the published schemas' string unions: record/product's basis_item_name, as one field and as a
-list's item, and record/manufacturing-findings' producer.bundle."""
+list's item, and record/manufacturing-findings' producer.bundle. producer is a $ref to producer_bundle (1.2.0),
+so its message is named for that definition."""
 
 
 def test_scope_types_the_published_string_unions_as_string(tmp_path: Path) -> None:
     (scope,) = _check(tmp_path, load_contracts(REPO_ROOT / SCHEMAS_OUT), STRING_UNION_SCOPE)
     assert _fields(scope, f"{PRODUCT}.BasisItem")["item"].cel_name == "string"
     assert _fields(scope, f"{PRODUCT}.Invalidation")["changed"].cel_name == "list(string)"
-    assert _fields(scope, f"{FINDINGS}.DispositionProducer")["bundle"].cel_name == "string"
+    assert _fields(scope, f"{FINDINGS}.ProducerBundle")["bundle"].cel_name == "string"
 
 
 # --- FR-004: validation-only keywords --------------------------------------------------------------------
@@ -1163,7 +1164,7 @@ def test_descriptor_set_declares_a_union_of_string_branches_as_a_plain_string(tm
     messages = _descriptor_messages(out / f"test.scope{DESCRIPTOR_SET_SUFFIX}")
     assert _proto_fields(messages[f"{PRODUCT}.BasisItem"])["item"] == ("string", False)
     assert _proto_fields(messages[f"{PRODUCT}.Invalidation"])["changed"] == ("list(string)", False)
-    assert _proto_fields(messages[f"{FINDINGS}.DispositionProducer"])["bundle"] == ("string", False)
+    assert _proto_fields(messages[f"{FINDINGS}.ProducerBundle"])["bundle"] == ("string", False)
 
 
 @needs_buf

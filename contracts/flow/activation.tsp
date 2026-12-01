@@ -8,6 +8,7 @@ import "../record/common.tsp";
 import "../record/policy.tsp";
 import "../record/product.tsp";
 import "../record/bundle-manifest.tsp";
+import "../record/manufacturing-findings.tsp";
 
 using TypeSpec.JsonSchema;
 using Flow.Flow;
@@ -19,7 +20,7 @@ namespace Flow.Activation;
 /** Provisional: the activations of the flow's CEL expressions, what each standalone slot of flow.yaml and each rule-list kind sees (spec 001, research R2). The engine builds one for each evaluation from the validated record, the decision records, the evidence assessment and the policy, and spec 002's flow and rule-list scopes point at these models (ADR-0020, "Structural scopes"). Every model is sealed and every node has one shape: no oneOf with shaped branches, no untyped node, no map of lists. A fact whose producer lands after Phase 2 is optional, and the shipped flow guards it with has(), so an absent fact fails the requirement and never passes it (FR-060). The version facts are of the exact version the step judges, never of an earlier one. The engine checks the invariant of freeze and issue over them itself, outside CEL (FR-057, FR-072); a profile's requirements may add conditions on those steps, never remove one. The root accepts any value: the activations are its $defs */
 @summary("benchhand flow activations: the variables each flow slot and rule-list kind sees, provisional")
 @id("https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json")
-@extension("x-version", "0.2.0")
+@extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 union Activation {
   unknown,
@@ -253,9 +254,40 @@ model VersionFacts {
   /** The version's frozen marker, as the record holds it. Present once the version is frozen (FR-065) */
   frozen?: Records.Product.frozen;
 
-  // STUB(bhn-mol-g7o.3): findings, the findings recorded against this version with their disposition and
-  // owning activity (FR-070, FR-071). The owning activity's type comes from flow 0.3.0's route table, and spec 001
-  // has yet to rule on undispositioned findings and on which disposition is effective.
+  /** The findings the runs gave on this version, each with its effective disposition and the activity that owns it (FR-070, FR-071). A list wrapped in a message, so has(version.findings) tells findings not yet built from a version with none (ADR-0020: a repeated field has no presence). Findings are facts of the version and never a commitment's basis item (FR-068, FR-069) */
+  findings?: VersionFindings;
+}
+
+/** The findings of one version: every finding of every result bundle on the version, a rerun's bundles included. The findings are append-only, so a rerun adds findings and never removes a fail (FR-070) */
+model VersionFindings {
+  items: FindingFacts[];
+}
+
+/** One producer finding on the version, as its result bundle holds it, with its effective disposition from the findings record (record/manufacturing-findings). The effective disposition is the latest disposition that names the same finding id and the same producer bundle and manifest sha256; a finding that no disposition names reads open. An accepted_not_verified disposition names a result row, never a finding, so it sets no finding's status and shows only as the row's accepted_not_verified (FR-071) */
+model FindingFacts {
+  id: Records.Common.finding.id;
+  code: Records.Common.finding.code;
+  obligation?: Records.Common.finding.obligation;
+  severity: Records.Common.finding.severity;
+  outcome: Records.Common.finding.outcome;
+
+  /** The result bundle that holds the finding and its manifest sha256, the key a disposition names */
+  producer: Records.ManufacturingFindings.producer_bundle;
+
+  /** The effective disposition's status. open when no disposition names the finding. An accepted_not_verified disposition names a result row, so it is never a finding's status. Derived */
+  status: Records.ManufacturingFindings.finding_status;
+
+  /** The effective disposition's decision. Absent when it has none or no disposition names the finding */
+  decision?: Records.ManufacturingFindings.disposition.decision;
+
+  /** The activity that owns the finding: that of the first route of the flow profile's route table whose prefix starts its code. Absent when no route matches or the flow has no route table, as under the legacy profile. Derived */
+  activity?: FindingRoute.activity;
+
+  // STUB(bhn-7vgp): attempts is filled by finding routing and bounded escalation, which also compares it with
+  // the registry entry flow.escalate_after_attempts and routes the finding to chat.
+  /** The count of attempts in a row on which the inputs the finding depends on changed: the geometry and parameters of its subject, and its run's own inputs. A rerun on unchanged inputs isn't an attempt. Absent until it is computed. Derived (FR-070) */
+  @minValue(0)
+  attempts?: integer;
 }
 
 /** One fast check of a version */

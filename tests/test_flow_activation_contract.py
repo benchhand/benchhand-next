@@ -2,8 +2,8 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""flow/activation 0.2.0: the variables each flow slot and rule-list kind sees (spec 001, FR-001, FR-004,
-FR-045, FR-057, FR-059, FR-060).
+"""flow/activation 0.3.0: the variables each flow slot and rule-list kind sees (spec 001, FR-001, FR-004,
+FR-045, FR-057, FR-059, FR-060, FR-070, FR-071).
 
 Each activation is typed by the contracts generator's structural walk (``contracts_gen.cel_scopes``), as one
 message per slot. Every member read of the prototype fixture's expressions and rule lists is then resolved
@@ -252,12 +252,20 @@ def test_every_variable_the_prototype_fixture_reads_is_declared(
         ("checks_by_iteration", 'stage_order["layout"].index > 0', ["(...).index"]),
         ("dispatch", "has(operation.family)", ["operation.family"]),
         ("edge_guard", "answer.approved", ["answer"]),
+        # A finding carries its effective disposition's status and decision, never the disposition row.
+        ("gate_requirement", "version.findings.items.all(f, has(f.waiver))", ["f.waiver"]),
     ],
 )
 def test_a_read_the_activation_doesnt_declare_is_unresolved(
     scopes: dict[str, TypedScope], slot: str, expression: str, unresolved: list[str]
 ) -> None:
     assert _Reads(scopes[slot], expression).unresolved == unresolved
+
+
+# FR-070: no open major finding on the version, fail-closed until the findings are built.
+OPEN_MAJOR_FREE = (
+    'has(version.findings) && !version.findings.items.exists(f, f.status == "open" && f.severity == "major")'
+)
 
 
 @pytest.mark.parametrize(
@@ -290,6 +298,23 @@ def test_a_read_the_activation_doesnt_declare_is_unresolved(
         ("gate_requirement", 'commitments.all(c, !c.changed.exists(i, i.startsWith("requirement:")))'),
         # A rule that relies on the list being complete checks it against the count.
         ("gate_requirement", "commitments.all(c, c.changed.size() == c.changed_count)"),
+        # FR-070, FR-071: the version's findings, each with its effective disposition and owning activity.
+        ("gate_requirement", OPEN_MAJOR_FREE),
+        (
+            "stage_check",
+            'version.findings.items.all(f, !has(f.activity) || f.activity.startsWith("detail/"))',
+        ),
+        ("gate_requirement", "version.findings.items.all(f, !has(f.attempts) || f.attempts < 3)"),
+        (
+            "gate_requirement",
+            'version.findings.items.all(f, f.producer.bundle.startsWith(".benchhand/sealed/")'
+            " && f.producer.manifest_sha256 != version.manifest_sha256)",
+        ),
+        (
+            "stage_check",
+            'version.findings.items.exists(f, f.code == "process.fdm.overhang" && f.outcome == "fail"'
+            ' && f.id != "" && has(f.obligation) && has(f.decision))',
+        ),
     ],
 )
 def test_the_release_check_the_profile_findings_and_the_version_facts_are_declared(
@@ -388,6 +413,130 @@ def test_a_top_level_late_fact_is_always_bound_and_each_of_its_fields_is_optiona
     assert [(v.name, v.type.kind) for v in scope.variables] == [(late_fact, "message")]
     assert _message_fields(scope, message) == {"mechanical": False, "dfm": False, "findings": False}
     assert violations(f"{ACTIVATION_ID}#/$defs/{message}", {}) == []
+
+
+def _published(contract: str) -> dict[str, Any]:
+    return json.loads((files("benchhand_contracts") / f"schemas/{contract}.schema.json").read_text())
+
+
+def test_each_finding_fact_refers_to_the_producer_finding_and_its_disposition() -> None:
+    # FR-070, FR-071: an undispositioned finding has no findings.yaml row, so the fact takes the producer's
+    # finding row for its identity and the findings record's definitions for the disposition. Each is a $ref.
+    finding = _schema()["$defs"]["FindingFacts"]["properties"]
+    common = "../record/common.schema.json#/$defs/"
+    findings = "../record/manufacturing-findings.schema.json#/$defs/"
+    refs = {name: node.get("$ref") for name, node in finding.items()}
+    assert refs == {
+        "id": f"{common}semantic_id",
+        "code": f"{common}finding_code",
+        "obligation": f"{common}obligation_id",
+        "severity": f"{common}severity",
+        "outcome": f"{common}outcome",
+        "producer": f"{findings}producer_bundle",
+        "status": f"{findings}finding_status",
+        "decision": f"{common}decision",
+        "activity": "flow.schema.json#/$defs/FlowActivity",
+        "attempts": None,
+    }
+    # Each target is the definition its source contract uses: the disposition's producer and decision, and the
+    # route's activity.
+    disposition = _published("record/manufacturing-findings")["$defs"]["disposition"]["properties"]
+    assert disposition["producer"]["$ref"] == "#/$defs/producer_bundle"
+    assert disposition["decision"]["$ref"] == "common.schema.json#/$defs/decision"
+    route = _published("flow/flow")["$defs"]["FindingRoute"]["properties"]["activity"]
+    assert route["$ref"] == "#/$defs/FlowActivity"
+    # attempts is a count with no contract maximum: K lives in the limit registry (ADR-0024).
+    assert {k: v for k, v in finding["attempts"].items() if k != "description"} == {
+        "type": "integer",
+        "minimum": 0,
+    }
+
+
+OPEN_FINDING = {
+    "id": "overhang_1",
+    "code": "process.fdm.overhang",
+    "severity": "major",
+    "outcome": "fail",
+    "producer": {
+        "bundle": ".benchhand/sealed/checks/v3/process-fdm",
+        "manifest_sha256": "9b74c9897bac770ffc029102a200c5de4c5e7d1f3a2b6c8d9e0f1a2b3c4d5e6f",
+    },
+    "status": "open",
+}
+
+
+@pytest.mark.parametrize(
+    ("change", "refused_at"),
+    [
+        ({}, []),
+        ({"activity": "detail/cad-part-designer", "attempts": 0, "decision": "DR-020"}, []),
+        ({"producer": {**OPEN_FINDING["producer"], "bundle": "hw/checks/v1/TST-0001"}}, []),
+        ({"status": "waived"}, ["/status"]),
+        # accepted_not_verified names a result row, never a finding, so it shows only on results[] (FR-071).
+        ({"status": "accepted_not_verified"}, ["/status"]),
+        ({"status": "accepted_waiver"}, []),
+        ({"attempts": -1}, ["/attempts"]),
+        ({"activity": "detail"}, ["/activity"]),
+        ({"producer": {"bundle": ".benchhand/sealed/checks/v3/process-fdm"}}, ["/producer"]),
+    ],
+)
+def test_a_finding_fact_takes_the_finding_statuses_and_a_routed_activity(
+    change: dict[str, Any], refused_at: list[str]
+) -> None:
+    refused = violations(f"{ACTIVATION_ID}#/$defs/FindingFacts", {**OPEN_FINDING, **change})
+    assert sorted({v.pointer for v in refused}) == refused_at
+
+
+@pytest.mark.parametrize("slot", ["gate_requirement", "stage_check"])
+def test_the_version_findings_are_an_optional_message_in_the_production_scope_layout(
+    tmp_path: Path, slot: str
+) -> None:
+    # The production layout makes version a variable of its own. findings is an optional message wrapping its
+    # items, so has(version.findings) tells findings not yet built from a version with none (ADR-0020).
+    scope = _per_variable_scope(tmp_path, slot, ["version"])
+    assert _message_fields(scope, "VersionFacts")["findings"] is False
+    assert _message_fields(scope, "VersionFindings") == {"items": True}
+    assert _message_fields(scope, "FindingFacts") == {
+        "id": True,
+        "code": True,
+        "obligation": False,
+        "severity": True,
+        "outcome": True,
+        "producer": True,
+        "status": True,
+        "decision": False,
+        "activity": False,
+        "attempts": False,
+    }
+    messages = {m.full_name: m for m in scope.messages}
+    prefix = "benchhand.contracts.flow.activation."
+    finding = {f.name: f.type.cel_name for f in messages[f"{prefix}FindingFacts"].fields}
+    assert finding["status"] == finding["activity"] == "string"
+    assert finding["attempts"] == "int"
+    producer = {f.name: f.type.cel_name for f in messages[f"{prefix}FindingFacts"].fields}["producer"]
+    assert producer == "benchhand.contracts.record.manufacturing_findings.ProducerBundle"
+    bundle = {m.full_name: m for m in scope.messages}[producer]
+    # producer.bundle is a union of string branches, which cel_scopes types as a string (bhn-kx84).
+    assert {f.name: f.type.cel_name for f in bundle.fields} == {
+        "bundle": "string",
+        "manifest_sha256": "string",
+    }
+
+
+@pytest.mark.parametrize(
+    ("version", "holds_"),
+    [
+        ({}, False),
+        ({"findings": {"items": []}}, True),
+        ({"findings": {"items": [OPEN_FINDING]}}, False),
+        ({"findings": {"items": [{**OPEN_FINDING, "status": "accepted_waiver"}]}}, True),
+        ({"findings": {"items": [{**OPEN_FINDING, "severity": "minor"}]}}, True),
+    ],
+)
+def test_has_tells_version_findings_not_yet_built_from_a_version_with_none(
+    version: dict[str, Any], holds_: bool
+) -> None:
+    assert holds(OPEN_MAJOR_FREE, {"version": version}) is holds_
 
 
 FINDINGS_LISTS = [("LightReviewFacts", "LightReviewFindings"), ("CritiqueFacts", "CritiqueFindings")]
