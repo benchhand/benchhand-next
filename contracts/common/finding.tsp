@@ -13,7 +13,7 @@ namespace Common.Finding;
 /** One problem a service reports, such as a record validation finding. code is stable and names the rule; message is for people and may change. error blocks; warning and info never do. A finding names at most one of a project file (path) and a tool argument (argument), and one that names neither names its subject */
 @summary("benchhand finding")
 @id("https://benchhand.github.io/benchhand/contracts/common/finding.schema.json")
-@extension("x-version", "1.1.2")
+@extension("x-version", "1.2.0")
 @extension(
   "if",
   #{
@@ -70,6 +70,12 @@ model Finding {
   /** What the finding is about, for grouping: a part number, a document id, or the machine or tool a host diagnostic is about */
   @minLength(1)
   subject?: string;
+
+  /** The measured value of a finding about a measured quantity; the message still names it */
+  measured?: Common.Quantity.quantity;
+
+  /** The limit the measured value was judged against; the message still names it */
+  limit?: Common.Quantity.quantity;
 
   /** The finding stands in for saved items that a part of a cut result doesn't show; only ever true */
   synthetic?: true;
@@ -155,5 +161,17 @@ model FindingArgument {
     column: 7,
     message: "hw/parts/LMP-0001/part.yaml line 4 column 7: expected a value after ':'",
     subject: "LMP-0001",
+  }
+);
+@@example(
+  Finding,
+  #{
+    code: "manufacturing.wall_too_thin",
+    severity: "error",
+    path: "hw/parts/LMP-0001/part.yaml",
+    message: "LMP-0001 wall thickness 0.8 mm is below the 1.2 mm minimum",
+    subject: "LMP-0001",
+    measured: #{ value: 0.8, units: "mm" },
+    limit: #{ value: 1.2, units: "mm" },
   }
 );

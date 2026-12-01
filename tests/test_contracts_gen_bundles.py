@@ -218,6 +218,8 @@ def test_the_registry_target_writes_two_self_contained_bundles_per_tool(bundles:
         "common.finding.FindingArgument",
         "common.finding.FindingCode",
         "common.finding.ProjectPath",
+        "common.quantity.quantity",
+        "common.quantity.units",
         "generator-bundle-test.part",
         "generator-bundle-test.widget.Node",
         "generator-bundle-test.widget.Shape",

@@ -128,6 +128,10 @@ The breaking-change check against `main` reports `ref-changed` on `path`, `const
 
 `common/finding.schema.json` 1.1.2 moves the rule of `Finding.code` into the named scalar `FindingCode`, which `tool/audit` reuses for `reason_code` and `finding_codes` (spec 011). The pattern is unchanged, so the schema accepts the same findings, and the patch version goes up. Migration note: none.
 
+`common/finding.schema.json` 1.2.0 adds two optional properties, `measured` and `limit`, for a finding about a measured quantity (spec 008, FR-012). Each refers to spec 005's `Common.Quantity.quantity`: a value or a closed interval in a unit of the fixed list. A finding that carries them still names the value and the limit in its `message`. The breaking-change check against `main` reports no breaking change, and the minor version goes up. Migration note: none for producers; consumers accept the two optional fields.
+
+The 1.1.2 schema closes the finding object, so no finding valid under 1.1.2 holds either property. Every finding valid under 1.1.2 stays valid. The published 1.1.0 examples also still validate. That doesn't hold for every finding 1.1.0 accepted: 1.1.1 refuses a `path` such as `C:/hw/x.yaml`, and 1.2.0 still does.
+
 `jobs/job.schema.json` 1.1.0 is the first of three steps that replace the per-job run record with the `jobs` table of the state database (ADR-0023 §7, spec 004). It adds the following, and removes nothing:
 
 - the `interrupted` status, which a consumer that switches on `status` must handle
