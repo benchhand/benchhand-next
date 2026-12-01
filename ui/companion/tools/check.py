@@ -116,6 +116,64 @@ def check_pages(page: Page) -> None:
     print("ok pages: Brief and Choose a design open from the band; Escape returns and focus goes back")
 
 
+def check_keyboard(page: Page) -> None:
+    """Tab through the workbench, then drive each new control from the keyboard alone."""
+    page.evaluate("() => document.activeElement?.blur()")
+    walk = []
+    for _ in range(40):
+        page.keyboard.press("Tab")
+        walk.append(page.evaluate("""() => { const e = document.activeElement; const cs = getComputedStyle(e);
+          const ring = cs.outlineStyle !== 'none' && parseFloat(cs.outlineWidth) > 0;
+          const inner = e.matches('.step') ? getComputedStyle(e.querySelector('.step-n')).outlineStyle !== 'none' : false;
+          if (e === document.body) return 'page';
+          const name = e.dataset.key || e.dataset.v || e.id || `${e.tagName.toLowerCase()}.${e.className}`;
+          return `${name}${ring || inner ? '' : ' (NO RING)'}`; }"""))
+    print("tab order:", " > ".join(walk))
+    if any("NO RING" in w for w in walk):
+        fail("keyboard: a focused control shows no focus ring")
+    # Blocker: Enter opens and closes it.
+    page.focus('[data-key="blocker-toggle"]')
+    page.keyboard.press("Enter")
+    expect(page.locator('[data-key="blocker-toggle"]')).to_have_attribute("aria-expanded", "true")
+    page.keyboard.press("Enter")
+    expect(page.locator('[data-key="blocker-toggle"]')).to_have_attribute("aria-expanded", "false")
+    # Labels: L turns them off and on.
+    page.focus("#tab-changes")
+    page.keyboard.press("l")
+    expect(page.locator("#labels-toggle")).to_have_attribute("aria-pressed", "false")
+    page.keyboard.press("l")
+    expect(page.locator("#labels-toggle")).to_have_attribute("aria-pressed", "true")
+    # Timeline: arrows move the shown version.
+    page.focus('.step[aria-checked="true"]')
+    before = page.eval_on_selector('.step[aria-checked="true"]', "e => e.dataset.v")
+    page.keyboard.press("ArrowLeft")
+    page.wait_for_function(f"() => document.querySelector('.step[aria-checked=\"true\"]').dataset.v !== '{before}'")
+    page.keyboard.press("End")
+    ready(page)
+    # Parts: Space hides a part, Shift+ArrowDown extends the selection, Escape clears it.
+    page.focus("#tab-parts")
+    page.keyboard.press("Enter")
+    ready(page)
+    box = page.locator("input.vis-box").first
+    box.focus()
+    page.keyboard.press("Space")
+    expect(box).not_to_be_checked()
+    if "hide=" not in page.url:
+        fail(f"keyboard: hiding a part didn't reach the URL ({page.url})")
+    page.keyboard.press("Space")
+    expect(box).to_be_checked()
+    first = page.locator("button.ref[data-key^='ref:']").first
+    first.focus()
+    page.keyboard.press("Enter")
+    ready(page)
+    page.locator("button.ref[data-key^='ref:']").first.focus()
+    page.keyboard.press("Shift+ArrowDown")
+    page.wait_for_function("() => document.querySelectorAll('li.row.is-selected').length === 2")
+    page.keyboard.press("Escape")
+    page.wait_for_function("() => !document.querySelector('li.row.is-selected')")
+    print("ok keyboard: focus ring on every stop; Enter, L, arrows, Space, Shift+ArrowDown and Escape each work")
+
+
 def check_width(page: Page, where: str) -> None:
     over = page.evaluate("() => document.documentElement.scrollWidth - document.documentElement.clientWidth")
     if over > 0:
@@ -186,6 +244,7 @@ def main() -> None:
         check_blocker(page)
         check_pages(page)
         check_compare(page)
+        check_keyboard(page)
         for tab in ("checks", "parts", "files"):
             page.click(f"#tab-{tab}")
             ready(page)
