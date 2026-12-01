@@ -129,7 +129,7 @@ Light follows `prefers-color-scheme`; the band's theme switch overrides it for t
 |---|---|---|
 | ground | #ffffff | #1f2227 |
 | surface | #ffffff | #262a30 |
-| viewer | #ffffff | #363b43 |
+| viewer | #ffffff | #2c3037 |
 | surface-2 | #f2f2f2 | #30353c |
 | ink | #111111 | #eef0f2 |
 | line-strong | #111111 | #e6e8eb |
