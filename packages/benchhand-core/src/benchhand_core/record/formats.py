@@ -32,17 +32,22 @@ _StrictLoader.yaml_implicit_resolvers = {
 }
 
 
+def _key_problem(node: yaml.Node, reason: str) -> FormatError:
+    """A fixed reason at the key's line and column: the key and the text around it are never quoted, since
+    a finding must not quote a rejected value (spec 005 FR-082)."""
+    mark = node.start_mark
+    return FormatError(f"line {mark.line + 1}: {reason}, at column {mark.column + 1}")
+
+
 def _construct_mapping(loader: _StrictLoader, node: yaml.MappingNode) -> dict[str, Any]:
     loader.flatten_mapping(node)
     mapping: dict[str, Any] = {}
     for key_node, value_node in node.value:
         key = loader.construct_object(key_node, deep=True)
         if not isinstance(key, str):
-            raise FormatError(
-                f"line {key_node.start_mark.line + 1}: mapping key {str(key)[:40]!r} is not text"
-            )
+            raise _key_problem(key_node, "a mapping key is not text")
         if key in mapping:
-            raise FormatError(f"line {key_node.start_mark.line + 1}: key {key[:40]!r} is given twice")
+            raise _key_problem(key_node, "a mapping key is given twice")
         mapping[key] = loader.construct_object(value_node, deep=True)
     return mapping
 
@@ -50,18 +55,26 @@ def _construct_mapping(loader: _StrictLoader, node: yaml.MappingNode) -> dict[st
 _StrictLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _construct_mapping)
 
 
+def _not_yaml(error: BaseException) -> FormatError:
+    """A fixed reason with the parser's line and column; the parser's own text quotes the file's line."""
+    mark = error.problem_mark if isinstance(error, yaml.MarkedYAMLError) else None
+    if mark is None:
+        return FormatError("is not valid YAML")
+    return FormatError(f"line {mark.line + 1}: is not valid YAML, at column {mark.column + 1}")
+
+
 def parse_yaml(text: str) -> Any:
     try:
         # The loader reads the stream as it is built, so a forbidden character fails here already.
         loader = _StrictLoader(text)
     except yaml.YAMLError as error:
-        raise FormatError(str(error)[:300]) from error
+        raise _not_yaml(error) from error
     try:
         return loader.get_single_data()
     except FormatError:
         raise
     except (yaml.YAMLError, ValueError, TypeError, RecursionError) as error:
-        raise FormatError(str(error)[:300]) from error
+        raise _not_yaml(error) from error
     finally:
         loader.dispose()
 
