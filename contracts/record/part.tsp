@@ -171,7 +171,6 @@ model Part {
   existing?: existing;
 
   purchased_class?: purchased_class;
-
   bought_geometry?: bought_geometry;
 }
 
@@ -270,10 +269,7 @@ union dimension_source_kind {
 /** The STEP that models a bought part, identified by its sha256: a supplier STEP, or a generated STEP that the maker verified. It names the url it was downloaded from (with the date) or a committed artifact. Naming an artifact freezes its bytes as required evidence; a STEP with no artifact is never checked for bytes */
 @extension("dependentRequired", #{ url: #["accessed"] })
 @extension("anyOf", #[#{ required: #["url"] }, #{ required: #["artifact"] }])
-@extension(
-  "if",
-  #{ properties: #{ origin: #{ `const`: "generated" } } }
-)
+@extension("if", #{ properties: #{ origin: #{ `const`: "generated" } } })
 @extension("then", #{ required: #["verified"] })
 model bought_step {
   origin: step_origin;
