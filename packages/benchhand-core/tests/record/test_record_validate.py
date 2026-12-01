@@ -32,6 +32,8 @@ from benchhand_core.record.errors import (
 from benchhand_core.record.evidence.assess import assess
 from benchhand_core.record.evidence.reader import read_built_version
 from benchhand_core.record.finding import Finding, Severity
+from benchhand_core.record.rules.assembly import inventory
+from benchhand_core.record.rules.completeness import BOM_ROW_CHECK, UNUSED_CHECK, completeness
 from benchhand_core.record.store import load_record, read_record
 from benchhand_core.record.validate import validate
 
@@ -530,11 +532,215 @@ def test_the_bom_quantity_matches_the_number_of_occurrences(lamp_arm: Path) -> N
     assert "@ring-base, @ring-elbow, @ring-head" in finding.message
 
 
-def test_deleting_the_only_bom_row_of_a_placed_part_counts_zero(lamp_arm: Path) -> None:
-    edit_csv(lamp_arm, "bom.csv", lambda lines: lines.__delitem__(9))  # LMP-0011, placed three times
-    [finding] = validate(lamp_arm)
-    assert (finding.code, finding.pointer, finding.subject) == ("bom.quantity", None, "LMP-0011")
-    assert "BOM quantity of LMP-0011 is 0" in finding.message
+# --- completeness (FR-016 to FR-018, FR-043) ------------------------------------------------------------
+
+COMPLETENESS_CHECKS = (UNUSED_CHECK, BOM_ROW_CHECK)
+UNUSED_PART = "record.unused_part"
+MISSING_PART = "bom.missing_part"
+COMPLETENESS_CODES = {UNUSED_PART, MISSING_PART}
+
+
+def add_part_folder(root: Path, pn: str, text: str | None = None) -> None:
+    """A part folder `pn`, a copy of LMP-0001 under its own PN, or holding the part.yaml `text`."""
+    folder = root / "hw/parts" / pn
+    shutil.copytree(root / "hw/parts/LMP-0001", folder)
+    part = folder / "part.yaml"
+    if text is None:
+        text = part.read_text(encoding="utf-8").replace("PN: LMP-0001\n", f"PN: {pn}\n")
+    part.write_text(text, encoding="utf-8")
+
+
+def delete_bom_rows(root: Path, *pns: str) -> None:
+    edit_csv(
+        root,
+        "bom.csv",
+        lambda lines: lines.__setitem__(
+            slice(None), [line for line in lines if line.split(",")[1] not in pns]
+        ),
+    )
+
+
+def completeness_skips(findings: list[Finding]) -> list[tuple[str | None, str]]:
+    """(path, check) of each `record.check_skipped` that names a completeness check."""
+    return [
+        (finding.path, check)
+        for finding in findings
+        if finding.code == "record.check_skipped"
+        for check in COMPLETENESS_CHECKS
+        if finding.message.startswith(f"{check} skipped")
+    ]
+
+
+def test_an_unused_part_folder_and_a_placed_part_without_a_bom_row_each_give_one_finding(
+    lamp_arm: Path,
+) -> None:
+    bom = (lamp_arm / "hw/bom.csv").read_text(encoding="utf-8")
+    add_part_folder(lamp_arm, "LMP-0012")
+    delete_bom_rows(
+        lamp_arm, "LMP-0011", "LMP-0001"
+    )  # LMP-0011 placed by three explicit occurrences, LMP-0001 by none
+    findings = validate(lamp_arm)
+    assert [(finding.code, finding.path, finding.subject, finding.message) for finding in findings] == [
+        (
+            UNUSED_PART,
+            "hw/parts/LMP-0012",
+            "LMP-0012",
+            "part folder hw/parts/LMP-0012 is used by no occurrence in hw/assembly.yaml",
+        ),
+        (
+            MISSING_PART,
+            "hw/bom.csv",
+            "LMP-0001",
+            "LMP-0001 is placed in hw/assembly.yaml but has no row in hw/bom.csv",
+        ),
+        (
+            MISSING_PART,
+            "hw/bom.csv",
+            "LMP-0011",
+            "LMP-0011 is placed in hw/assembly.yaml but has no row in hw/bom.csv",
+        ),
+    ]
+
+    shutil.rmtree(lamp_arm / "hw/parts/LMP-0012")
+    (lamp_arm / "hw/bom.csv").write_text(bom, encoding="utf-8")
+    assert validate(lamp_arm) == []
+
+
+def test_validate_gives_the_completeness_sets_of_the_shared_function(lamp_arm: Path) -> None:
+    add_part_folder(lamp_arm, "LMP-0012")
+    add_part_folder(lamp_arm, "LMP-0013")
+    delete_bom_rows(lamp_arm, "LMP-0011", "LMP-0004")
+    read = read_record(lamp_arm)
+    assert read.assembly is not None
+    placed, _ = inventory(read.assembly, read.parts)
+    shared = completeness(read, placed)
+    findings = validate(lamp_arm)
+    unused = {finding.subject for finding in findings if finding.code == UNUSED_PART}
+    missing = {finding.subject for finding in findings if finding.code == MISSING_PART}
+    assert unused == shared.unused_parts == {"LMP-0012", "LMP-0013"}
+    assert missing == shared.missing_bom_rows == {"LMP-0004", "LMP-0011"}
+
+
+def repeat_an_occurrence_id(root: Path) -> None:
+    edit(
+        root,
+        "assembly.yaml",
+        lambda assembly: assembly["occurrences"].append(dict(assembly["occurrences"][0])),
+    )
+
+
+def make_assembly_unreadable(root: Path) -> None:
+    (root / "hw/assembly.yaml").write_text("joints: [\n", encoding="utf-8")
+
+
+ASSEMBLY_UNAVAILABLE = {
+    "unreadable": (make_assembly_unreadable, "record.unreadable"),
+    "refused": (repeat_an_occurrence_id, "assembly.occurrence"),
+}
+
+
+def test_completeness_with_assembly_yaml_missing_names_both_checks_as_skipped_and_no_part_unused(
+    lamp_arm: Path,
+) -> None:
+    (lamp_arm / "hw/assembly.yaml").unlink()
+    findings = validate(at_stage(lamp_arm, Stage.layout), stage_outputs=DATA_MODEL_STAGE_OUTPUTS)
+    assert ("record.missing", "hw/assembly.yaml", None) in found(findings)
+    assert completeness_skips(findings) == [("hw/assembly.yaml", check) for check in COMPLETENESS_CHECKS]
+    assert COMPLETENESS_CODES.isdisjoint(finding.code for finding in findings)
+
+
+@pytest.mark.parametrize(("spoil", "cause"), ASSEMBLY_UNAVAILABLE.values(), ids=ASSEMBLY_UNAVAILABLE.keys())
+def test_completeness_with_assembly_yaml_unreadable_or_refused_keeps_its_finding_and_names_both_skips(
+    lamp_arm: Path, spoil: Callable[[Path], None], cause: str
+) -> None:
+    add_part_folder(lamp_arm, "LMP-0012")
+    delete_bom_rows(lamp_arm, "LMP-0011")
+    spoil(lamp_arm)
+    findings = validate(lamp_arm)
+    assert cause in {finding.code for finding in findings if finding.path == "hw/assembly.yaml"}
+    assert completeness_skips(findings) == [("hw/assembly.yaml", check) for check in COMPLETENESS_CHECKS]
+    assert COMPLETENESS_CODES.isdisjoint(finding.code for finding in findings)
+
+
+@pytest.mark.parametrize("bom", [None, "level,PN,qty\n1,LMP-0001,one\n"], ids=["missing", "unreadable"])
+def test_completeness_with_bom_csv_missing_or_unreadable_skips_only_the_bom_row_check(
+    lamp_arm: Path, bom: str | None
+) -> None:
+    add_part_folder(lamp_arm, "LMP-0012")
+    if bom is None:
+        (lamp_arm / "hw/bom.csv").unlink()
+    else:
+        (lamp_arm / "hw/bom.csv").write_text(bom, encoding="utf-8")
+    findings = validate(lamp_arm)
+    assert any(finding.path == "hw/bom.csv" and finding.severity is Severity.error for finding in findings)
+    assert completeness_skips(findings) == [("hw/bom.csv", BOM_ROW_CHECK)]
+    assert [
+        (finding.code, finding.subject) for finding in findings if finding.code in COMPLETENESS_CODES
+    ] == [(UNUSED_PART, "LMP-0012")]
+
+
+def test_completeness_leaves_a_part_folder_whose_part_yaml_does_not_read_to_the_reader(
+    lamp_arm: Path,
+) -> None:
+    add_part_folder(lamp_arm, "LMP-0012", text="PN: [\n")
+    findings = validate(lamp_arm)
+    assert [finding.path for finding in findings] == ["hw/parts/LMP-0012/part.yaml"]
+    assert findings[0].severity is Severity.error
+
+
+def place_implicitly(pn: str) -> Callable[[Any], None]:
+    return lambda assembly: assembly["subassemblies"][1]["parts"].append(pn)
+
+
+def test_a_part_number_placed_in_a_parts_list_with_no_part_record_and_no_bom_row_is_one_missing_part(
+    lamp_arm: Path,
+) -> None:
+    edit(lamp_arm, "assembly.yaml", place_implicitly("LMP-0099"))
+    findings = validate(lamp_arm)
+    assert [(finding.code, finding.path, finding.subject, finding.message) for finding in findings] == [
+        (
+            MISSING_PART,
+            "hw/bom.csv",
+            "LMP-0099",
+            "LMP-0099 is placed in hw/assembly.yaml but has no row in hw/bom.csv",
+        )
+    ]
+
+
+def test_an_explicit_occurrence_of_a_part_with_no_record_is_the_assembly_rules_finding_only(
+    lamp_arm: Path,
+) -> None:
+    def place(assembly: dict[str, Any]) -> None:
+        assembly["occurrences"].append({"id": "ghost", "PN": "LMP-0099"})
+        assembly["subassemblies"][1]["occurrences"].append("@ghost")
+
+    edit(lamp_arm, "assembly.yaml", place)
+    findings = validate(lamp_arm)
+    assert [(finding.code, finding.subject) for finding in findings] == [
+        ("assembly.unknown_part", "LMP-0099")
+    ]
+
+
+def test_a_placed_part_whose_part_yaml_does_not_read_is_the_readers_finding_only(lamp_arm: Path) -> None:
+    (lamp_arm / "hw/parts/LMP-0004/part.yaml").write_text("PN: [\n", encoding="utf-8")
+    delete_bom_rows(lamp_arm, "LMP-0004")
+    findings = validate(lamp_arm)
+    assert "hw/parts/LMP-0004/part.yaml" in {finding.path for finding in findings}
+    assert COMPLETENESS_CODES.isdisjoint(finding.code for finding in findings)
+
+
+@pytest.mark.parametrize("stage", [Stage.ground, Stage.layout])
+def test_the_template_placeholder_prt_0001_needs_no_bom_row(template: Path, stage: Stage) -> None:
+    findings = validate(at_stage(template, stage))
+    assert [finding.code for finding in findings] == ([] if stage is Stage.ground else ["record.no_parts"])
+
+
+def test_completeness_names_no_skip_when_no_part_could_be_placed(template: Path) -> None:
+    """The template places PRT-0001, a placeholder with no part record yet, so it needs no BOM row."""
+    (template / "hw/bom.csv").unlink()
+    assert found(validate(template)) == {("record.missing", "hw/bom.csv", None)}
+    (template / "hw/assembly.yaml").unlink()
+    assert completeness_skips(validate(template)) == []
 
 
 # --- verification ---------------------------------------------------------------------------------------
@@ -1157,7 +1363,12 @@ def test_a_part_modelled_in_assembly_coordinates_is_placed_once_at_the_identity(
         assembly["joints"][8]["child"] = "@insert"
 
     edit(lamp_arm, "assembly.yaml", place_insert)
-    assert found(validate(lamp_arm)) == {("assembly.model_frame", "hw/parts/LMP-0011/part.yaml", None)}
+    # A model-frame problem refuses the inventory, so the completeness checks are named as skipped (FR-043).
+    skipped = ("record.check_skipped", "hw/assembly.yaml", None)
+    assert found(validate(lamp_arm)) == {
+        ("assembly.model_frame", "hw/parts/LMP-0011/part.yaml", None),
+        skipped,
+    }
     assert "LMP-0011 is placed 3 times but its model_frame is assembly_zero" in validate(lamp_arm)[0].message
 
     edit(
@@ -1170,6 +1381,7 @@ def test_a_part_modelled_in_assembly_coordinates_is_placed_once_at_the_identity(
     assert found(validate(lamp_arm)) == {
         ("assembly.model_frame", "hw/parts/LMP-0011/part.yaml", None),
         ("assembly.model_frame", "hw/parts/LMP-0010/part.yaml", None),
+        skipped,
     }
 
 

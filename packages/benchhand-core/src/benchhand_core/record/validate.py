@@ -27,6 +27,7 @@ from benchhand_core.record.rules import (
     verification,
 )
 from benchhand_core.record.rules.assembly import Inventory, inventory, joints
+from benchhand_core.record.rules.completeness import check as completeness_check
 from benchhand_core.record.rules.margins import check as margins_check
 from benchhand_core.record.rules.retention import check as retention_check
 from benchhand_core.record.rules.stage_documents import StageOutputs
@@ -70,6 +71,7 @@ def validate(root: Path, *, stage_outputs: StageOutputs | None = None) -> list[F
     findings.extend(retention_check(read, placed))
     findings.extend(margins_check(read))
     findings.extend(visibility_check(read, placed))
+    findings.extend(completeness_check(read, placed))
     if read.bom is not None:
         findings.extend(bom.check(read.bom, read.parts, placed))
     if read.matrix is not None:

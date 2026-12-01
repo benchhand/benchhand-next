@@ -309,8 +309,9 @@ def totals(rows: list[BomRow]) -> dict[str, int]:
 
 
 def _quantities(rows: list[BomRow], placed: Inventory) -> list[Finding]:
-    """A PN with explicit occurrences has a BOM quantity equal to its number of occurrences; a PN with no
-    BOM row counts zero."""
+    """A PN with explicit occurrences and a BOM row has a BOM quantity equal to its number of occurrences. A PN
+    with no BOM row is no quantity finding, as the pin's rule has it: rules/completeness.py reports it, or names its
+    check as skipped."""
     findings: list[Finding] = []
     quantities = totals(rows)
     explicit_pns = dict.fromkeys(
@@ -318,14 +319,15 @@ def _quantities(rows: list[BomRow], placed: Inventory) -> list[Finding]:
     )
     for pn in explicit_pns:
         occurrences = placed.of(pn)
-        quantity = quantities.get(pn, 0)
-        if quantity == len(occurrences):
+        quantity = quantities.get(pn)
+        if quantity is None or quantity == len(occurrences):
             continue
         refs = ", ".join(occurrence.ref for occurrence in occurrences)
         message = f"BOM quantity of {pn} is {quantity}, but assembly.yaml places it {len(occurrences)} times"
-        first = next((index for index, row in enumerate(rows) if row.pn == pn), None)
-        at = pointer(first, "qty") if first is not None else None
-        findings.append(error("bom.quantity", BOM, f"{message} ({refs})", pointer=at, subject=pn))
+        first = next(index for index, row in enumerate(rows) if row.pn == pn)
+        findings.append(
+            error("bom.quantity", BOM, f"{message} ({refs})", pointer=pointer(first, "qty"), subject=pn)
+        )
     return findings
 
 

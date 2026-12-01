@@ -19,6 +19,7 @@ from typing import Any
 import pytest
 import yaml
 from benchhand_core.record.finding import Finding, Severity
+from benchhand_core.record.rules.retention import CHECK
 from benchhand_core.record.validate import validate
 
 INTERFACES = "hw/interfaces.yaml"
@@ -196,7 +197,9 @@ def test_an_unreadable_assembly_still_checks_retainers_and_names_the_part_check_
     findings = validate(lamp_arm)
     retainers = [(item.code, item.pointer) for item in findings if item.code.startswith(AXIAL)]
     assert retainers == [(f"{AXIAL}_missing", "/interfaces/2/limits/locating_fit")]
-    skipped = [item for item in findings if item.code == "record.check_skipped"]
+    skipped = [
+        item for item in findings if item.code == "record.check_skipped" and item.message.startswith(CHECK)
+    ]
     assert [(item.path, item.severity) for item in skipped] == [("hw/assembly.yaml", Severity.info)]
 
 
@@ -208,4 +211,6 @@ def test_an_unreadable_assembly_with_only_a_self_retaining_fit_names_no_skip(lam
     findings = validate(lamp_arm)
     retainers = [(item.code, item.pointer) for item in findings if item.code.startswith(AXIAL)]
     assert retainers == [(f"{AXIAL}_self", "/interfaces/2/limits/locating_fit/axial_retainer")]
-    assert [item for item in findings if item.code == "record.check_skipped"] == []
+    assert [
+        item for item in findings if item.code == "record.check_skipped" and item.message.startswith(CHECK)
+    ] == []

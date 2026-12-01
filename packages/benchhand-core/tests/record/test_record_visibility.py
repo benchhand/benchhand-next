@@ -178,13 +178,14 @@ def test_a_refused_inventory_skips_the_check_and_reports_no_false_overlap(
     lamp_arm: Path, change: Callable[[dict[str, Any]], None], problem: tuple[str, str]
 ) -> None:
     edit_assembly(lamp_arm, change)
-    unbound = assembly_findings(validate(lamp_arm))
+    before = validate(lamp_arm)
+    unbound = [item for item in assembly_findings(before) if item[0] != "record.check_skipped"]
     assert problem in {(code, where) for code, where, _ in unbound}
     bind(lamp_arm, window=["@pivot"], targets=["LMP-0004"])
     findings = validate(lamp_arm)
     assert [item for item in findings if item.code == BINDING] == []
     assert [item for item in assembly_findings(findings) if item[0] != "record.check_skipped"] == unbound
-    skipped = [item for item in findings if item.code == "record.check_skipped"]
+    skipped = [item for item in findings if item.code == "record.check_skipped" and item not in before]
     assert [(item.path, item.severity) for item in skipped] == [("hw/assembly.yaml", Severity.info)]
     assert "visibility-binding check" in skipped[0].message
 
