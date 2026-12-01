@@ -65,7 +65,9 @@ def _largest(schema_id: str) -> Any:
         return _largest(urljoin(schema_id, schema["$ref"]))
     for keyword in ("oneOf", "anyOf"):
         if keyword in schema:
-            return max((_largest(_child(schema_id, keyword, str(i))) for i in range(len(schema[keyword]))), key=_size)
+            return max(
+                (_largest(_child(schema_id, keyword, str(i))) for i in range(len(schema[keyword]))), key=_size
+            )
     if "enum" in schema:
         return max(schema["enum"], key=_size)
     types = schema["type"] if isinstance(schema["type"], list) else [schema["type"]]
@@ -92,7 +94,9 @@ def _longest_run(schema_id: str, schema: dict[str, Any], prefix: str, character:
     if "maxLength" in schema:
         upper = schema["maxLength"]
     else:
-        assert not _accepts(schema_id, prefix + character * PROBE_LENGTH), f"{schema_id} is an unbounded string"
+        assert not _accepts(schema_id, prefix + character * PROBE_LENGTH), (
+            f"{schema_id} is an unbounded string"
+        )
         upper = PROBE_LENGTH - 1
     for length in range(upper, len(prefix), -1):
         value = prefix + character * (length - len(prefix))
@@ -137,6 +141,13 @@ def _interrupted_handle() -> dict[str, Any]:
 def test_the_largest_handle_fits_the_budget() -> None:
     handle = _largest(HANDLE_ID)
     assert violations(HANDLE_ID, handle) == []
+    size = _size(handle)
+    print(f"largest JobHandle: {size} bytes of RFC 8785 JSON; JOB_HANDLE_MAX_BYTES is {JOB_HANDLE_MAX_BYTES}")
+    assert size <= JOB_HANDLE_MAX_BYTES
+
+
+def test_the_largest_handle_takes_every_field_at_its_bound() -> None:
+    handle = _largest(HANDLE_ID)
     assert set(handle) == set(schema_at(HANDLE_ID)["properties"])
     assert None not in (handle["resultPath"], handle["exitCode"], handle["error"], handle["finishedAt"])
     assert None not in handle["progress"].values()
@@ -144,9 +155,6 @@ def test_the_largest_handle_fits_the_budget() -> None:
     assert (len(handle["logPath"]), handle["logPath"][1]) == (512, "\U0001f600")
     assert handle["error"] == "\u0001" * 500
     assert (handle["exitCode"], handle["createdAt"]) == (-255, LONGEST_TIMESTAMP)
-    size = _size(handle)
-    print(f"largest JobHandle: {size} bytes of RFC 8785 JSON; JOB_HANDLE_MAX_BYTES is {JOB_HANDLE_MAX_BYTES}")
-    assert size <= JOB_HANDLE_MAX_BYTES
 
 
 @pytest.mark.parametrize("exit_code", [-255, 0, 1, 255])
@@ -199,7 +207,9 @@ def test_the_services_handles_validate(tmp_path: Path) -> None:
     with JobService(tmp_path, grace_seconds=0.5) as service:
         succeeded = service.start(JobSpec("kernel/build", [sys.executable, "-c", write_result]))
         failed = service.start(JobSpec("kernel/build", [sys.executable, "-c", "raise SystemExit(3)"]))
-        running = service.start(JobSpec("kernel/build", [sys.executable, "-c", "import time; time.sleep(600)"]))
+        running = service.start(
+            JobSpec("kernel/build", [sys.executable, "-c", "import time; time.sleep(600)"])
+        )
         progressed = service.report_progress(running.job_id, fraction=0.5, message="building")
         ended = [_finished(service, succeeded.job_id), _finished(service, failed.job_id)]
         ended.append(service.cancel(running.job_id))
