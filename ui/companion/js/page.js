@@ -197,7 +197,7 @@ function developPage() {
             "aria-label": c.open(v.label), "aria-current": v.label === state.version ? "true" : null, onClick: () => open(v.label) },
           h("span", {}, v.label), icon("arrow-up-right"))),
           none ? h("td.muted", { colspan: "4" }, c.noChecks)
-            : cols.map((k) => h("td.num", {}, t[k] ? String(t[k]) : h("span.muted", { "aria-label": "0" }, "0"))));
+            : cols.map((k) => h("td.num", {}, t[k] ? String(t[k]) : h("span.muted", {}, "0"))));
       }))))];
 }
 

@@ -10,7 +10,8 @@
 
 html, body { margin: 0; }
 body {
-  min-width: var(--size-page-min);
+  /* The desktop minimum, never wider than the window: at 200% text the page reflows instead of clipping (1.4.4). */
+  min-width: min(var(--size-page-min), 100vw);
   background: var(--color-ground);
   color: var(--color-ink);
   font-family: var(--font-ui);
@@ -219,13 +220,15 @@ body { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100dvh; o
   background: var(--color-surface); border-bottom: var(--line-1) solid var(--color-line);
   padding: var(--space-2) var(--space-4); display: grid; gap: var(--space-2);
 }
-.band-top { display: flex; align-items: center; gap: var(--space-2) var(--space-4); min-width: 0; min-height: var(--size-target); }
+.band-top { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); min-width: 0; min-height: var(--size-target); }
 .brand { display: flex; align-items: baseline; gap: var(--space-2); flex: none; }
 .product { font-weight: var(--weight-bold); font-size: var(--text-lg); }
 .project { font-size: var(--text-sm); color: var(--color-ink-muted); }
 .band-end { display: flex; align-items: center; gap: var(--space-3); margin-left: auto; flex: none; }
 
-.phases { display: flex; column-gap: var(--space-4); min-width: 0; }
+/* At large text sizes the phases wrap onto more rows instead of pushing the page wider (WCAG 1.4.4). */
+.phases { display: flex; flex-wrap: wrap; column-gap: var(--space-4); row-gap: var(--space-2); min-width: 0; }
+.phases > .phase { flex-basis: 10rem; }
 .phase {
   position: relative; min-width: 0; flex: 1 1 auto;
   padding: var(--space-1) var(--space-2); border-top: 3px solid var(--color-line);
