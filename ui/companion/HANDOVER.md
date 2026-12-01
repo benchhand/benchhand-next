@@ -22,20 +22,30 @@ Proposed: a `param_meta` map per part in `parts/<PN>.json`, beside `params`:
 With it, the page shows the title and unit and keeps the key as the reference. Without it, the page shows the key only.
 The titles come from the part's CAD source (the parameter's comment or docstring), not from the page.
 
-### The alternatives a decision didn't choose
+### The designs on the Design page
 
-Choose a design lists the alternatives DR-004 weighed. The chosen one (`concepts.handoff.variant`) has a summary
-and parameters; an alternative in `concepts.handoff.alternatives` has only `id`, `label` and `disposition`, so
-its row shows its name and "Not chosen" and nothing else.
+The Design page shows every candidate the mock API holds, one card each: name, sketch, decision status, score with
+its breakdown, and the three criteria that weigh most. The test project has more design choices than the API
+serves:
 
-Proposed: the same `summary` and `params` on each alternative, plus the reason it lost, from the decision record:
+| Where | Record | `concepts.json` | Page |
+|---|---|---|---|
+| Intent gate, DR-001: five directions (A, B, C, D, B'), D and B' carried on | 5 | 0 | 0 |
+| Variant gate, DR-004: D chosen, B not chosen (`.cad-work/variant-*`) | 2 | 2 | 2 |
+| Concept study `study-clamp-concepts`: A to F, sketched and scored | 6 | 6 | 6 |
 
-```json
-"alternatives": [
-  { "id": "fixed", "label": "B · Fixed shaft-root clamp", "disposition": "not-chosen",
-    "summary": "…", "params": { "clamp_od_mm": 46 }, "reason": "…" }
-]
-```
+The API and the page drop nothing. The earlier page read as two designs because DR-004's two options filled the
+main column as "Alternatives weighed", and the six scored concepts sat in a narrow side column below the
+out-of-date notes.
+
+Proposed, so each card can show what the owner chooses by:
+
+- `decisions[].options`: the considered options of a decision record, each with `id`, `label` and `chosen`. With
+  it, the page can show DR-001's directions and DR-051's layouts.
+- On each variant in `concepts.handoff`: `image` (a render of the concept scene) and `score`, when the variant gate
+  scored them.
+- On a concept study: `decision`, the decision record that settled it. No decision in the test project names
+  `study-clamp-concepts`, so its cards read "No decision yet".
 
 ### What a check measured
 

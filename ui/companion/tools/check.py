@@ -279,6 +279,19 @@ def check_viewer(page: Page) -> None:
           f"{second} ({hint!r}); Alt-click lists {n} parts")
 
 
+def check_designs(page: Page) -> int:
+    """R29: every candidate the API holds is a card, with at most 3 key figures and no parameter dump."""
+    api = page.evaluate("""async () => { const c = await (await fetch('/api/concepts.json')).json();
+      const t = c.scoring.find((r) => r.criterion === 'total');
+      return (c.handoff.variant ? 1 : 0) + (c.handoff.alternatives ?? []).length + Object.keys(t).length - 2; }""")
+    cards = page.locator(".designs li.concept").count()
+    most = page.evaluate("() => Math.max(0, ...[...document.querySelectorAll('.designs .key-figures')].map((d) => d.querySelectorAll('dt').length))")
+    dump = page.locator(".option-params, .designs td.val").count()
+    if cards != api or most > 3 or dump:
+        fail(f"design: {cards} cards for {api} candidates, {most} key figures, {dump} parameter cells")
+    return cards
+
+
 def check_r3(page: Page, base: str) -> None:
     """R11 handle, R12 eyes, R13 folds, R17 lightbox, R18 score, R19 chip, R22 full screen."""
     page.goto(f"{base}/")
@@ -326,8 +339,9 @@ def check_r3(page: Page, base: str) -> None:
     back = page.evaluate("() => document.activeElement.classList.contains('lightbox-open')")
     if not (rows == 3 and score_rows >= 1 and cap0 != cap1 and back):
         fail(f"design: chip rows {rows}, score rows {score_rows}, captions {cap0!r}/{cap1!r}, focus back {back}")
+    cards = check_designs(page)
     print(f"ok r3: handle {w0}->{w1}px kept; two folds open, row click selects; full screen {full}; "
-          f"chip opens {rows} rows; score {score_rows} criteria; lightbox steps and returns focus")
+          f"chip opens {rows} rows; score {score_rows} criteria; lightbox steps and returns focus; {cards} design cards")
 
 
 def check_scaling(browser, base: str, shots: Path | None = None) -> None:  # noqa: ANN001 - playwright's Browser

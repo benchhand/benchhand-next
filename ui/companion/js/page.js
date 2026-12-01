@@ -19,8 +19,6 @@ let entered = false;   // the page was opened from the workbench, so Back can po
 let drawn = null;
 const STATUS_OF = Object.fromEntries(Object.entries(copy.status).map(([k, words]) => [words, k]));
 const checkName = (family) => copy.checks.families[family] ?? family;
-const unitOf = (key) => key.match(/_(mm|deg)$/)?.[1] ?? null;
-const withUnit = (key, v) => (unitOf(key) && typeof v === "number" ? copy.parts.withUnit(fmt(v), unitOf(key)) : fmt(v));
 
 const decisionOf = (decisions, gateId) => {
   const g = rec.flow.gates.find((x) => x.id === gateId);
@@ -81,47 +79,62 @@ function staleBlock(c, decisions) {
 }
 
 /** One alternative: its name, chosen or not, and the record fields it carries. */
-function option(o) {
-  const params = Object.entries(o.params ?? {});
-  return h(`li.option${o.chosen ? ".is-chosen" : ""}`, {},
-    h("h3.option-name", {}, h("span", {}, o.label), o.chosen ? status("pass", copy.choose.chosen) : h("span.muted", {}, copy.choose.notChosen)),
-    o.summary ? h("p.prose", {}, o.summary) : null,
-    params.length ? h("table.data.option-params", {},
-      h("caption.visually-hidden", {}, copy.choose.paramsOf(o.label)),
-      h("tbody", {}, params.map(([k, v]) => h("tr", {}, h("th", { scope: "row" }, k), h(typeof v === "number" ? "td.val" : "td", {}, withUnit(k, v)))))) : null);
+const optionLetter = (name) => name.match(/^([A-Z])\b/)?.[1] ?? null;
+
+/** A criterion's short name: the record's criterion up to its first comma or bracket. */
+const shortCriterion = (c) => c.split(/[,(]/)[0].trim();
+
+/** One candidate: its name and sketch, its decision status, its score with the breakdown, and the scores on the
+ * three criteria that weigh most. Every value comes from the record; a candidate shows only what it has. */
+function designCard(c, ctx) {
+  const st = c.status === "chosen" ? status("pass", copy.choose.chosenIn(c.decision))
+    : c.status === "rejected" ? h("span.muted", {}, copy.choose.notChosenIn(c.decision))
+      : h("span.muted", {}, copy.choose.undecided);
+  const top = c.score === undefined ? [] : ctx.rows.filter((r) => r[c.name] !== undefined)
+    .map((r, i) => ({ r, i })).sort((x, y) => Number(y.r.weight) - Number(x.r.weight) || x.i - y.i).slice(0, 3).map((x) => x.r);
+  return h(`li.concept${c.status === "chosen" ? ".is-chosen" : ""}`, {},
+    c.image ? lightboxImage(ctx.pictures, ctx.pictures.findIndex((x) => x.src === c.image), { width: "320", height: "240" }) : null,
+    h("h4.concept-name", {}, c.name),
+    h("p.concept-status", {}, st),
+    c.score === undefined ? null : scoreBlock(c, ctx.rows, ctx.total, c.key),
+    top.length ? h("dl.key-figures", { "aria-label": copy.choose.keyFigures(c.name) }, top.map((r) => [
+      h("dt", {}, shortCriterion(r.criterion)), h("dd", {}, copy.choose.outOf(fmt(Number(r[c.name]))))])) : null);
 }
 
-const optionLetter = (name) => name.match(/^([A-Z])\b/)?.[1] ?? null;
+function designGroup(id, title, list, ctx) {
+  return h("section.design-group", { "aria-labelledby": id },
+    h("h3.design-group-title", { id }, title, h("span.muted", {}, ` · ${list.length}`)),
+    h("ul.concepts", {}, list.map((c) => designCard(c, ctx))));
+}
 
 async function designPage() {
   const [{ decisions }, concepts] = await Promise.all([get("decisions"), get("concepts")]);
   const variant = decisionOf(decisions, "variant");
   const ho = concepts.handoff ?? {};
-  const options = [
-    ho.variant ? { label: ho.variant.label, chosen: true, summary: ho.variant.summary, params: ho.variant.params } : null,
-    ...(ho.alternatives ?? []).map((a) => ({ label: a.label, chosen: a.disposition === "chosen" })),
+  const dr = variant?.id ?? null;
+  // The designs the variant gate weighed: the handoff's variant, then its alternatives with their disposition.
+  const variants = [
+    ho.variant ? { name: ho.variant.label, status: "chosen", decision: dr, key: "v0" } : null,
+    ...(ho.alternatives ?? []).map((a, i) => ({ name: a.label, status: a.disposition === "chosen" ? "chosen" : "rejected", decision: dr, key: `v${i + 1}` })),
   ].filter(Boolean);
   const phase = phaseSummary(rec).find((p) => p.id === "choose");
   const stale = phase?.commits.filter((c) => c.kind === "stale") ?? [];
   const total = concepts.scoring?.find((s) => s.criterion === "total");
   const rows = (concepts.scoring ?? []).filter((r) => r.criterion !== "total");
+  // The concept study: every candidate in its scoring table, best first. No decision in the record names it.
   const study = total ? Object.entries(total).filter(([k]) => k !== "criterion" && k !== "weight")
-    .map(([name, score]) => ({ name, score: Number(score), image: concepts.images?.find((i) => i.includes(`concept-${optionLetter(name)}-`)) }))
+    .map(([name, score], i) => ({ name, score: Number(score), status: "open", key: `c${i}`,
+      image: concepts.images?.find((im) => im.includes(`concept-${optionLetter(name)}-`)) }))
     .sort((a, b) => b.score - a.score) : [];
   const pictures = study.filter((x) => x.image).map((x) => ({ src: x.image, caption: copy.choose.image(x.name) }));
+  const ctx = { rows, total, pictures };
   return [h("div.page-main", {},
     decisionBlock(variant),
-    h("section", { "aria-labelledby": "alt-title" },
-      h("h2.page-section", { id: "alt-title" }, variant ? copy.choose.weighed(variant.id) : copy.choose.alternatives),
-      h("ul.options", {}, options.map(option)))),
-  h("div.page-aside", {},
-    stale.map((c) => staleBlock(c, decisions)),
-    study.length ? h("section", { "aria-labelledby": "study-title" },
-      h("h2.page-section", { id: "study-title" }, copy.choose.study(concepts.study)),
-      h("ul.concepts", {}, study.map((s, i) => h("li.concept", {},
-        s.image ? lightboxImage(pictures, pictures.findIndex((x) => x.src === s.image), { width: "320", height: "240" }) : null,
-        h("span.concept-name", {}, s.name),
-        scoreBlock(s, rows, total, i))))) : null)];
+    h("section.designs", { "aria-labelledby": "designs-title" },
+      h("h2.page-section", { id: "designs-title" }, copy.choose.designs(variants.length + study.length)),
+      variants.length ? designGroup("variants-title", copy.choose.variants(dr), variants, ctx) : null,
+      study.length ? designGroup("study-title", copy.choose.study(concepts.study), study, ctx) : null)),
+  stale.length ? h("div.page-aside", {}, stale.map((c) => staleBlock(c, decisions))) : null];
 }
 
 /** A candidate's score, and a fold with its breakdown: criterion, weight, score and weighted value, then the

@@ -537,10 +537,20 @@ p.row-head > * + * { margin-left: var(--space-2); }
 .option .prose { margin-top: var(--space-1); font-size: var(--text-sm); }
 .option-params { margin-top: var(--space-2); font-size: var(--text-sm); }
 .option-params summary { cursor: pointer; min-height: var(--size-step); color: var(--color-ink-muted); }
-.concepts { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); }
+.concepts { display: grid; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); gap: var(--space-5) var(--space-4); list-style: none; margin: 0; padding: 0; }
+.designs { display: grid; gap: var(--space-5); }
+.design-group { display: grid; gap: var(--space-3); }
+.design-group-title { margin: 0; font-size: var(--text-md); font-weight: var(--weight-medium); }
+.concept { padding-top: var(--space-2); border-top: var(--line-1) solid var(--color-line); }
+.concept.is-chosen { border-top: var(--kit-rule) solid var(--color-ink); }
+.concept-name { margin: 0; font-size: var(--text-md); font-weight: var(--weight-medium); }
+.concept-status { margin: 0; }
+.key-figures { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-1) var(--space-3); margin: var(--space-1) 0 0; }
+.key-figures dt { color: var(--color-ink-muted); }
+.key-figures dd { margin: 0; font-variant-numeric: tabular-nums; text-align: right; }
 .concept { display: grid; gap: var(--space-1); align-content: start; font-size: var(--text-sm); }
 .concept img { width: 100%; height: auto; aspect-ratio: 4 / 3; object-fit: contain; background: var(--color-surface-2); border: var(--line-1) solid var(--color-line-strong); }
-.concept-name { line-height: var(--leading-tight); }
+
 .concept-score .val { margin-left: var(--space-1); }
 
 /* A phase's own page (Brief, Choose a design): replaces the workbench under the band. */
@@ -556,6 +566,8 @@ p.row-head > * + * { margin-left: var(--space-2); }
 section.page-aside { gap: var(--space-2); }
 /* Choose a design: the decision and its alternatives read on the left, what changed since and the study beside them. */
 .page-body.page-design, .page-body.page-brief { max-width: none; grid-template-columns: minmax(0, 40rem) minmax(0, 1fr); column-gap: var(--space-7); }
+/* The designs need the width: the main column takes it, and the out-of-date notes sit in a narrow side column. */
+.page-body.page-design { grid-template-columns: minmax(0, 1fr) minmax(0, 24rem); }
 .page-section { margin: 0 0 var(--space-2); font-size: var(--text-lg); font-weight: var(--weight-bold); line-height: var(--leading-tight); }
 .page .decision .prose { margin-top: var(--space-2); }
 .page .fields { margin-top: 0; }

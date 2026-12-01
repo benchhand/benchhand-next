@@ -269,11 +269,13 @@ export const copy = {
 
   choose: {
     heading: "Design",
-    weighed: (dr) => `Alternatives weighed in ${dr}`,
-    chosen: "Chosen",
-    notChosen: "Not chosen",
-    alternatives: "Alternatives",
-    paramsOf: (option) => `Parameters of ${option}`,
+    designs: (n) => `Designs · ${n}`,
+    variants: (dr) => (dr ? `Variant gate · ${dr}` : "Variant gate"),
+    chosenIn: (dr) => (dr ? `Chosen · ${dr}` : "Chosen"),
+    notChosenIn: (dr) => (dr ? `Not chosen · ${dr}` : "Not chosen"),
+    undecided: "No decision yet",
+    keyFigures: (name) => `${name}: scores on the criteria that weigh most`,
+    outOf: (n) => `${n} of 5`,
     study: (id) => `Concept study · ${id}`,
     score: "Score",
     scoreTip: "Each criterion scores 1 to 5. Weighted is weight × score ÷ 5. The weights add up to 100.",
