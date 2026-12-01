@@ -178,6 +178,21 @@ class PurchasedClass(Enum):
     other = "other"
 
 
+class DimensionSourceKind(Enum):
+    datasheet = "datasheet"
+    measurement = "measurement"
+    customer = "customer"
+
+
+class StepOrigin(Enum):
+    """
+    Where a STEP comes from: the supplier, or generated, which needs the maker's verification
+    """
+
+    supplier = "supplier"
+    generated = "generated"
+
+
 class Functions(RootModel[list[common_schema.FunctionEntry]]):
     root: Annotated[list[common_schema.FunctionEntry], Field(min_length=1)]
 
@@ -412,6 +427,134 @@ class Existing(ContractModel):
     dimensions: Dimensions2 | Dimensions | Dimensions1
     """
     A known fact whose value is a range with lower and upper, and whose basis is measured, standard, user_declared or assumed
+    """
+
+
+class DimensionSource(ContractModel):
+    """
+    Where a bought part's dimensions come from. A datasheet names its published url (with the date it was read) or a frozen artifact (with its sha256); a measurement or a customer statement names who made it and when
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    kind: DimensionSourceKind
+    reference: Annotated[str, Field(min_length=1)]
+    """
+    the document, the measurement or the statement the dimensions come from
+    """
+    url: Annotated[
+        str | None,
+        Field(
+            pattern="^https://[^/?#@: \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff\\\\]+(:[0-9]{1,5})?([/?#][^ \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff\\\\]*)?$"
+        ),
+    ] = None
+    """
+    where the datasheet is published
+    """
+    accessed: Annotated[str | None, Field(pattern="^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$")] = (
+        None
+    )
+    """
+    the date the url was read
+    """
+    artifact: Annotated[
+        str | None, Field(pattern="^(manufacturing/sources|parts/[A-Z]{2,5}-[0-9]{4}/sources)/[^\\\\]+$")
+    ] = None
+    """
+    a frozen copy of the document
+    """
+    sha256: Annotated[str | None, Field(pattern="^[0-9a-f]{64}$")] = None
+    by: Annotated[str | None, Field(min_length=1)] = None
+    """
+    who measured or stated the dimensions
+    """
+    date: Annotated[str | None, Field(pattern="^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$")] = None
+    """
+    when the dimensions were measured or stated
+    """
+
+
+class BoughtStep1(ContractModel):
+    """
+    The STEP that models a bought part, identified by its sha256: a supplier STEP, or a generated STEP that the maker verified. It names the url it was downloaded from (with the date) or a committed artifact. Naming an artifact freezes its bytes as required evidence; a STEP with no artifact is never checked for bytes
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    origin: StepOrigin
+    sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
+    """
+    the sha256 of the STEP file's bytes, which identifies it with or without an artifact
+    """
+    url: Annotated[
+        str,
+        Field(
+            pattern="^https://[^/?#@: \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff\\\\]+(:[0-9]{1,5})?([/?#][^ \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff\\\\]*)?$"
+        ),
+    ]
+    """
+    where the STEP was downloaded
+    """
+    accessed: Annotated[str | None, Field(pattern="^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$")] = (
+        None
+    )
+    """
+    the date the url was read
+    """
+    artifact: Annotated[
+        str | None, Field(pattern="^(manufacturing/sources|parts/[A-Z]{2,5}-[0-9]{4}/sources)/[^\\\\]+$")
+    ] = None
+    """
+    the committed STEP file, when the supplier's terms allow it
+    """
+    verified: common_schema.Source | None = None
+    """
+    for a generated STEP: the maker's verification of it
+    """
+
+
+class BoughtStep2(ContractModel):
+    """
+    The STEP that models a bought part, identified by its sha256: a supplier STEP, or a generated STEP that the maker verified. It names the url it was downloaded from (with the date) or a committed artifact. Naming an artifact freezes its bytes as required evidence; a STEP with no artifact is never checked for bytes
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    origin: StepOrigin
+    sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
+    """
+    the sha256 of the STEP file's bytes, which identifies it with or without an artifact
+    """
+    url: Annotated[
+        str | None,
+        Field(
+            pattern="^https://[^/?#@: \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff\\\\]+(:[0-9]{1,5})?([/?#][^ \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff\\\\]*)?$"
+        ),
+    ] = None
+    """
+    where the STEP was downloaded
+    """
+    accessed: Annotated[str | None, Field(pattern="^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$")] = (
+        None
+    )
+    """
+    the date the url was read
+    """
+    artifact: Annotated[
+        str, Field(pattern="^(manufacturing/sources|parts/[A-Z]{2,5}-[0-9]{4}/sources)/[^\\\\]+$")
+    ]
+    """
+    the committed STEP file, when the supplier's terms allow it
+    """
+    verified: common_schema.Source | None = None
+    """
+    for a generated STEP: the maker's verification of it
     """
 
 
@@ -742,6 +885,22 @@ class Inspection(ContractModel):
     ] = None
 
 
+class BoughtGeometry(ContractModel):
+    """
+    A bought part's geometry facts (make_buy buy only): where its dimensions come from, and the STEP that models it. No fidelity level is stored; the core derives the part's basis from these facts and the part folder's model.py
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    dimension_source: DimensionSource | None = None
+    step: BoughtStep1 | BoughtStep2 | None = None
+    """
+    The STEP that models a bought part, identified by its sha256: a supplier STEP, or a generated STEP that the maker verified. It names the url it was downloaded from (with the date) or a committed artifact. Naming an artifact freezes its bytes as required evidence; a STEP with no artifact is never checked for bytes
+    """
+
+
 class CriticalSurfaces(RootModel[list[CriticalSurface]]):
     root: Annotated[list[CriticalSurface], Field(min_length=1)]
 
@@ -895,3 +1054,4 @@ class BenchhandPartRecordHwPartsPnPartYaml(ContractModel):
     Pre-existing equipment (make_buy existing only): where its interface dimensions come from
     """
     purchased_class: PurchasedClass | None = None
+    bought_geometry: BoughtGeometry | None = None

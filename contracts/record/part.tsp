@@ -13,7 +13,7 @@ namespace Records.Part;
 /** One part's record, hw/parts/<PN>/part.yaml: identity and revision, material, process and finish, whether it is made or bought, its drawing, how it is manufactured, and its design intent. */
 @summary("benchhand part record (hw/parts/<PN>/part.yaml)")
 @id("https://benchhand.github.io/benchhand/contracts/record/part.schema.json")
-@extension("x-version", "1.3.0")
+@extension("x-version", "1.4.0")
 @extension(
   "allOf",
   #[
@@ -37,6 +37,10 @@ namespace Records.Part;
     },
     #{
       `if`: #{ required: #["purchased_class"] },
+      then: #{ properties: #{ make_buy: #{ `const`: "buy" } } },
+    },
+    #{
+      `if`: #{ required: #["bought_geometry"] },
       then: #{ properties: #{ make_buy: #{ `const`: "buy" } } },
     }
   ]
@@ -167,6 +171,8 @@ model Part {
   existing?: existing;
 
   purchased_class?: purchased_class;
+
+  bought_geometry?: bought_geometry;
 }
 
 @extension("x-inline", true)
@@ -204,6 +210,94 @@ union purchased_class {
   "springs",
   "electrical",
   "other",
+}
+
+/** A bought part's geometry facts (make_buy buy only): where its dimensions come from, and the STEP that models it. No fidelity level is stored; the core derives the part's basis from these facts and the part folder's model.py */
+model bought_geometry {
+  dimension_source?: dimension_source;
+  step?: bought_step;
+}
+
+/** Where a bought part's dimensions come from. A datasheet names its published url (with the date it was read) or a frozen artifact (with its sha256); a measurement or a customer statement names who made it and when */
+@extension("dependentRequired", #{ artifact: #["sha256"], url: #["accessed"] })
+@extension(
+  "allOf",
+  #[
+    #{
+      `if`: #{ properties: #{ kind: #{ `const`: "datasheet" } } },
+      then: #{
+        anyOf: #[#{ required: #["url"] }, #{ required: #["artifact"] }],
+      },
+    },
+    #{
+      `if`: #{
+        properties: #{ kind: #{ `enum`: #["measurement", "customer"] } },
+      },
+      then: #{ required: #["by", "date"] },
+    }
+  ]
+)
+model dimension_source {
+  kind: dimension_source_kind;
+
+  /** the document, the measurement or the statement the dimensions come from */
+  reference: Common.text;
+
+  /** where the datasheet is published */
+  url?: Common.public_url;
+
+  /** the date the url was read */
+  accessed?: Common.date;
+
+  /** a frozen copy of the document */
+  artifact?: Common.artifact_path;
+
+  sha256?: Common.sha256;
+
+  /** who measured or stated the dimensions */
+  by?: Common.text;
+
+  /** when the dimensions were measured or stated */
+  date?: Common.date;
+}
+
+union dimension_source_kind {
+  "datasheet",
+  "measurement",
+  "customer",
+}
+
+/** The STEP that models a bought part, identified by its sha256: a supplier STEP, or a generated STEP that the maker verified. It names the url it was downloaded from (with the date) or a committed artifact. Naming an artifact freezes its bytes as required evidence; a STEP with no artifact is never checked for bytes */
+@extension("dependentRequired", #{ url: #["accessed"] })
+@extension("anyOf", #[#{ required: #["url"] }, #{ required: #["artifact"] }])
+@extension(
+  "if",
+  #{ properties: #{ origin: #{ `const`: "generated" } } }
+)
+@extension("then", #{ required: #["verified"] })
+model bought_step {
+  origin: step_origin;
+
+  /** the sha256 of the STEP file's bytes, which identifies it with or without an artifact */
+  sha256: Common.sha256;
+
+  /** where the STEP was downloaded */
+  url?: Common.public_url;
+
+  /** the date the url was read */
+  accessed?: Common.date;
+
+  /** the committed STEP file, when the supplier's terms allow it */
+  artifact?: Common.artifact_path;
+
+  /** for a generated STEP: the maker's verification of it */
+  verified?: Common.source;
+}
+
+/** Where a STEP comes from: the supplier, or generated, which needs the maker's verification */
+union step_origin {
+  "supplier",
+  "generated",
 }
 
 @extension("x-inline", true)
@@ -995,6 +1089,67 @@ model inspection {
             date: "2026-11-28",
           }
         ],
+      },
+    },
+  }
+);
+@@example(
+  Part,
+  #{
+    PN: "LMP-0013",
+    rev: "X1",
+    title: "Deep groove ball bearing 625-2Z",
+    material: "Bearing steel",
+    process: "purchased",
+    finish: "As supplied",
+    mass_target: 5,
+    make_buy: PartMakeBuy.buy,
+    purchased_class: "bearings_and_shafts",
+    bought_geometry: #{
+      dimension_source: #{
+        kind: "datasheet",
+        reference: "SKF 625-2Z product page, dimensions table",
+        url: "https://www.skf.com/group/products/rolling-bearings/ball-bearings/deep-groove-ball-bearings/productid-625-2Z",
+        accessed: "2026-11-28",
+      },
+      step: #{
+        origin: "supplier",
+        sha256: "3b1f6c0e9a4d2b7c8e5f1a0d6c3b9e2f4a7d0c1b8e6f3a5d2c9b7e4f1a0d3c6b",
+        url: "https://www.skf.com/group/products/rolling-bearings/ball-bearings/deep-groove-ball-bearings/productid-625-2Z",
+        accessed: "2026-11-28",
+      },
+    },
+  }
+);
+@@example(
+  Part,
+  #{
+    PN: "LMP-0014",
+    rev: "X1",
+    title: "Customer-supplied lamp head",
+    material: "Aluminium housing, as supplied",
+    process: "purchased",
+    finish: "As supplied",
+    mass_target: 140,
+    make_buy: PartMakeBuy.buy,
+    purchased_class: "electrical",
+    bought_geometry: #{
+      dimension_source: #{
+        kind: "measurement",
+        reference: "Calliper measurement of the housing and its mounting holes",
+        by: "product owner",
+        date: "2026-11-28",
+      },
+      step: #{
+        origin: "generated",
+        sha256: "9e4d1a7c3f0b6e2d8a5c1f4b7e0d3a6c9f2b5e8d1a4c7f0b3e6d9a2c5f8b1e4d",
+        artifact: "parts/LMP-0014/sources/lamp-head.step",
+        verified: #{
+          kind: "test",
+          reference: "Overlay of the generated STEP on the calliper measurements",
+          artifact: "parts/LMP-0014/sources/lamp-head-overlay.pdf",
+          sha256: "c2a9f5e1b8d4a7c0f3e6b9d2a5c8f1e4b7d0a3c6f9e2b5d8a1c4f7e0b3d6a9c2",
+        },
       },
     },
   }

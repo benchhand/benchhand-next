@@ -13,7 +13,7 @@ namespace Records.Common;
 /** Record version 3 contracts. A fact is known (with sources and a basis), unknown (with a reason) or not applicable (with a reason); missing information is never a default, a zero or a pass. The record service adds the checks a schema cannot state: finite numbers, ordered intervals, unit dimensions, unit quaternions and resolved references. */
 @summary("Definitions shared by every benchhand record document")
 @id("https://benchhand.github.io/benchhand/contracts/record/common.schema.json")
-@extension("x-version", "1.3.0")
+@extension("x-version", "1.4.0")
 union Common {
   unknown,
 }
@@ -114,6 +114,11 @@ scalar date extends string;
 
 @pattern("^https://[^\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]+$")
 scalar url extends string;
+
+/** An https URL with a nonempty host, an optional port and no userinfo, so it can't carry credentials. No backslash or whitespace appears anywhere: a URL parser reads a backslash as a / and could then find userinfo in what looks like the path. The pattern leaves control characters to the not, which refuses a C0 or C1 control (U+0000 to U+001F, U+007F to U+009F) anywhere, a final newline included. Provider.Manifest.HttpsUrl has the same pattern and not */
+@pattern("^https://[^/?#@: \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff\\\\]+(:[0-9]{1,5})?([/?#][^ \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff\\\\]*)?$")
+@extension("not", #{ pattern: "[\\u0000-\\u001f\\u007f-\\u009f]" })
+scalar public_url extends string;
 
 /** A frozen supporting file, relative to hw/, under manufacturing/sources/ or a part's sources/ */
 @pattern("^(manufacturing/sources|parts/[A-Z]{2,5}-[0-9]{4}/sources)/[^\\\\]+$")

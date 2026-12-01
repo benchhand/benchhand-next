@@ -426,6 +426,61 @@
               ]
             }
           }
+        },
+        {
+          "PN": "LMP-0013",
+          "rev": "X1",
+          "title": "Deep groove ball bearing 625-2Z",
+          "material": "Bearing steel",
+          "process": "purchased",
+          "finish": "As supplied",
+          "mass_target": 5,
+          "make_buy": "buy",
+          "purchased_class": "bearings_and_shafts",
+          "bought_geometry": {
+            "dimension_source": {
+              "kind": "datasheet",
+              "reference": "SKF 625-2Z product page, dimensions table",
+              "url": "https://www.skf.com/group/products/rolling-bearings/ball-bearings/deep-groove-ball-bearings/productid-625-2Z",
+              "accessed": "2026-11-28"
+            },
+            "step": {
+              "origin": "supplier",
+              "sha256": "3b1f6c0e9a4d2b7c8e5f1a0d6c3b9e2f4a7d0c1b8e6f3a5d2c9b7e4f1a0d3c6b",
+              "url": "https://www.skf.com/group/products/rolling-bearings/ball-bearings/deep-groove-ball-bearings/productid-625-2Z",
+              "accessed": "2026-11-28"
+            }
+          }
+        },
+        {
+          "PN": "LMP-0014",
+          "rev": "X1",
+          "title": "Customer-supplied lamp head",
+          "material": "Aluminium housing, as supplied",
+          "process": "purchased",
+          "finish": "As supplied",
+          "mass_target": 140,
+          "make_buy": "buy",
+          "purchased_class": "electrical",
+          "bought_geometry": {
+            "dimension_source": {
+              "kind": "measurement",
+              "reference": "Calliper measurement of the housing and its mounting holes",
+              "by": "product owner",
+              "date": "2026-11-28"
+            },
+            "step": {
+              "origin": "generated",
+              "sha256": "9e4d1a7c3f0b6e2d8a5c1f4b7e0d3a6c9f2b5e8d1a4c7f0b3e6d9a2c5f8b1e4d",
+              "artifact": "parts/LMP-0014/sources/lamp-head.step",
+              "verified": {
+                "kind": "test",
+                "reference": "Overlay of the generated STEP on the calliper measurements",
+                "artifact": "parts/LMP-0014/sources/lamp-head-overlay.pdf",
+                "sha256": "c2a9f5e1b8d4a7c0f3e6b9d2a5c8f1e4b7d0a3c6f9e2b5d8a1c4f7e0b3d6a9c2"
+              }
+            }
+          }
         }
       ],
       "invalid": [
@@ -1739,6 +1794,201 @@
                     "date": "2026-11-28"
                   }
                 ]
+              }
+            }
+          }
+        },
+        {
+          "example": 3,
+          "mutation": "remove-property",
+          "pointer": "/PN",
+          "instance": {
+            "rev": "X1",
+            "title": "Deep groove ball bearing 625-2Z",
+            "material": "Bearing steel",
+            "process": "purchased",
+            "finish": "As supplied",
+            "mass_target": 5,
+            "make_buy": "buy",
+            "purchased_class": "bearings_and_shafts",
+            "bought_geometry": {
+              "dimension_source": {
+                "kind": "datasheet",
+                "reference": "SKF 625-2Z product page, dimensions table",
+                "url": "https://www.skf.com/group/products/rolling-bearings/ball-bearings/deep-groove-ball-bearings/productid-625-2Z",
+                "accessed": "2026-11-28"
+              },
+              "step": {
+                "origin": "supplier",
+                "sha256": "3b1f6c0e9a4d2b7c8e5f1a0d6c3b9e2f4a7d0c1b8e6f3a5d2c9b7e4f1a0d3c6b",
+                "url": "https://www.skf.com/group/products/rolling-bearings/ball-bearings/deep-groove-ball-bearings/productid-625-2Z",
+                "accessed": "2026-11-28"
+              }
+            }
+          }
+        },
+        {
+          "example": 3,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "PN": "LMP-0013",
+            "rev": "X1",
+            "title": "Deep groove ball bearing 625-2Z",
+            "material": "Bearing steel",
+            "process": "purchased",
+            "finish": "As supplied",
+            "mass_target": 5,
+            "make_buy": "buy",
+            "purchased_class": "bearings_and_shafts",
+            "bought_geometry": {
+              "dimension_source": {
+                "kind": "datasheet",
+                "reference": "SKF 625-2Z product page, dimensions table",
+                "url": "https://www.skf.com/group/products/rolling-bearings/ball-bearings/deep-groove-ball-bearings/productid-625-2Z",
+                "accessed": "2026-11-28"
+              },
+              "step": {
+                "origin": "supplier",
+                "sha256": "3b1f6c0e9a4d2b7c8e5f1a0d6c3b9e2f4a7d0c1b8e6f3a5d2c9b7e4f1a0d3c6b",
+                "url": "https://www.skf.com/group/products/rolling-bearings/ball-bearings/deep-groove-ball-bearings/productid-625-2Z",
+                "accessed": "2026-11-28"
+              }
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 3,
+          "mutation": "wrong-type",
+          "pointer": "/PN",
+          "instance": {
+            "PN": 12345,
+            "rev": "X1",
+            "title": "Deep groove ball bearing 625-2Z",
+            "material": "Bearing steel",
+            "process": "purchased",
+            "finish": "As supplied",
+            "mass_target": 5,
+            "make_buy": "buy",
+            "purchased_class": "bearings_and_shafts",
+            "bought_geometry": {
+              "dimension_source": {
+                "kind": "datasheet",
+                "reference": "SKF 625-2Z product page, dimensions table",
+                "url": "https://www.skf.com/group/products/rolling-bearings/ball-bearings/deep-groove-ball-bearings/productid-625-2Z",
+                "accessed": "2026-11-28"
+              },
+              "step": {
+                "origin": "supplier",
+                "sha256": "3b1f6c0e9a4d2b7c8e5f1a0d6c3b9e2f4a7d0c1b8e6f3a5d2c9b7e4f1a0d3c6b",
+                "url": "https://www.skf.com/group/products/rolling-bearings/ball-bearings/deep-groove-ball-bearings/productid-625-2Z",
+                "accessed": "2026-11-28"
+              }
+            }
+          }
+        },
+        {
+          "example": 4,
+          "mutation": "remove-property",
+          "pointer": "/PN",
+          "instance": {
+            "rev": "X1",
+            "title": "Customer-supplied lamp head",
+            "material": "Aluminium housing, as supplied",
+            "process": "purchased",
+            "finish": "As supplied",
+            "mass_target": 140,
+            "make_buy": "buy",
+            "purchased_class": "electrical",
+            "bought_geometry": {
+              "dimension_source": {
+                "kind": "measurement",
+                "reference": "Calliper measurement of the housing and its mounting holes",
+                "by": "product owner",
+                "date": "2026-11-28"
+              },
+              "step": {
+                "origin": "generated",
+                "sha256": "9e4d1a7c3f0b6e2d8a5c1f4b7e0d3a6c9f2b5e8d1a4c7f0b3e6d9a2c5f8b1e4d",
+                "artifact": "parts/LMP-0014/sources/lamp-head.step",
+                "verified": {
+                  "kind": "test",
+                  "reference": "Overlay of the generated STEP on the calliper measurements",
+                  "artifact": "parts/LMP-0014/sources/lamp-head-overlay.pdf",
+                  "sha256": "c2a9f5e1b8d4a7c0f3e6b9d2a5c8f1e4b7d0a3c6f9e2b5d8a1c4f7e0b3d6a9c2"
+                }
+              }
+            }
+          }
+        },
+        {
+          "example": 4,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "PN": "LMP-0014",
+            "rev": "X1",
+            "title": "Customer-supplied lamp head",
+            "material": "Aluminium housing, as supplied",
+            "process": "purchased",
+            "finish": "As supplied",
+            "mass_target": 140,
+            "make_buy": "buy",
+            "purchased_class": "electrical",
+            "bought_geometry": {
+              "dimension_source": {
+                "kind": "measurement",
+                "reference": "Calliper measurement of the housing and its mounting holes",
+                "by": "product owner",
+                "date": "2026-11-28"
+              },
+              "step": {
+                "origin": "generated",
+                "sha256": "9e4d1a7c3f0b6e2d8a5c1f4b7e0d3a6c9f2b5e8d1a4c7f0b3e6d9a2c5f8b1e4d",
+                "artifact": "parts/LMP-0014/sources/lamp-head.step",
+                "verified": {
+                  "kind": "test",
+                  "reference": "Overlay of the generated STEP on the calliper measurements",
+                  "artifact": "parts/LMP-0014/sources/lamp-head-overlay.pdf",
+                  "sha256": "c2a9f5e1b8d4a7c0f3e6b9d2a5c8f1e4b7d0a3c6f9e2b5d8a1c4f7e0b3d6a9c2"
+                }
+              }
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 4,
+          "mutation": "wrong-type",
+          "pointer": "/PN",
+          "instance": {
+            "PN": 12345,
+            "rev": "X1",
+            "title": "Customer-supplied lamp head",
+            "material": "Aluminium housing, as supplied",
+            "process": "purchased",
+            "finish": "As supplied",
+            "mass_target": 140,
+            "make_buy": "buy",
+            "purchased_class": "electrical",
+            "bought_geometry": {
+              "dimension_source": {
+                "kind": "measurement",
+                "reference": "Calliper measurement of the housing and its mounting holes",
+                "by": "product owner",
+                "date": "2026-11-28"
+              },
+              "step": {
+                "origin": "generated",
+                "sha256": "9e4d1a7c3f0b6e2d8a5c1f4b7e0d3a6c9f2b5e8d1a4c7f0b3e6d9a2c5f8b1e4d",
+                "artifact": "parts/LMP-0014/sources/lamp-head.step",
+                "verified": {
+                  "kind": "test",
+                  "reference": "Overlay of the generated STEP on the calliper measurements",
+                  "artifact": "parts/LMP-0014/sources/lamp-head-overlay.pdf",
+                  "sha256": "c2a9f5e1b8d4a7c0f3e6b9d2a5c8f1e4b7d0a3c6f9e2b5d8a1c4f7e0b3d6a9c2"
+                }
               }
             }
           }

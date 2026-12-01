@@ -78,6 +78,10 @@ export type Texts = [Text, ...Text[]];
 export type Date = string;
 export type Url = string;
 /**
+ * An https URL with a nonempty host, an optional port and no userinfo, so it can't carry credentials. No backslash or whitespace appears anywhere: a URL parser reads a backslash as a / and could then find userinfo in what looks like the path. The pattern leaves control characters to the not, which refuses a C0 or C1 control (U+0000 to U+001F, U+007F to U+009F) anywhere, a final newline included. Provider.Manifest.HttpsUrl has the same pattern and not
+ */
+export type PublicUrl = string;
+/**
  * A frozen supporting file, relative to hw/, under manufacturing/sources/ or a part's sources/
  */
 export type ArtifactPath = string;

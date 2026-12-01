@@ -4,8 +4,37 @@ syntax = "proto3";
 
 package benchhand.contracts.record.part;
 
+import "benchhand/contracts/record/common.proto";
 import "benchhand/contracts/record/drawing.proto";
 import "google/protobuf/wrappers.proto";
+
+// record/part.schema.json#/$defs/bought_geometry
+message BoughtGeometry {
+  .benchhand.contracts.record.part.DimensionSource dimension_source = 1;
+  .benchhand.contracts.record.part.BoughtStep step = 2;
+}
+
+// record/part.schema.json#/$defs/bought_step
+message BoughtStep {
+  string origin = 1;
+  string sha256 = 2;
+  optional string url = 3;
+  optional string accessed = 4;
+  optional string artifact = 5;
+  .benchhand.contracts.record.common.Source verified = 6;
+}
+
+// record/part.schema.json#/$defs/dimension_source
+message DimensionSource {
+  string kind = 1;
+  string reference = 2;
+  optional string url = 3;
+  optional string accessed = 4;
+  optional string artifact = 5;
+  optional string sha256 = 6;
+  optional string by = 7;
+  optional string date = 8;
+}
 
 // record/part.schema.json#
 message Part {
@@ -26,6 +55,7 @@ message Part {
   .benchhand.contracts.record.drawing.Procurement procurement = 15;
   .benchhand.contracts.record.part.PartManufacture manufacture = 16;
   optional string purchased_class = 17;
+  .benchhand.contracts.record.part.BoughtGeometry bought_geometry = 18;
 }
 
 // record/part.schema.json#/properties/manufacture
