@@ -213,15 +213,27 @@ Constraints: `maxLength: 512`, `pattern: "^/[^\\u0000-\\u001f\\u007f-\\u009f]*$"
 
 ### `Timestamp`
 
-A UTC date-time, RFC 3339-shaped: an uppercase T, at most three fractional digits of a second, and the offset Z. The pattern refuses a numeric offset, even +00:00, and a lowercase t or z, which the validators of each language disagree on; it doesn't check that the date exists. The job service writes whole seconds.
+A date-time, RFC 3339-shaped with an explicit offset: Z or a numeric one, after an uppercase T. The pattern refuses a lowercase t or z, which the validators of each language disagree on; it doesn't check that the date exists. The job service writes UTC.
+
+Type: string
+
+Constraints: `pattern: "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\\.[0-9]+)?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$"`, `format: "date-time"`
+
+### `OptionalTimestamp`
+
+Type: [`Timestamp`](#timestamp) or null
+
+### `UtcTimestamp`
+
+A job's date-time in UTC, RFC 3339-shaped: an uppercase T, at most three fractional digits of a second, and the offset Z. The pattern refuses a numeric offset, even +00:00, and a lowercase t or z, which the validators of each language disagree on; it doesn't check that the date exists. The job service writes whole seconds.
 
 Type: string
 
 Constraints: `pattern: "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\\.[0-9]{1,3})?Z$"`, `format: "date-time"`
 
-### `OptionalTimestamp`
+### `OptionalUtcTimestamp`
 
-Type: [`Timestamp`](#timestamp) or null
+Type: [`UtcTimestamp`](#utctimestamp) or null
 
 ### `ProcessIdentity`
 
@@ -255,9 +267,9 @@ Type: object
 | `logPath` | string | yes | The job's standard output and error. Absolute. |
 | `exitCode` | integer or null | yes | The job's exit status, -255 to 255, or null until it ends. A negative value is the signal that ended it. A JobWork that isn't a POSIX process reports 0 for success and 1 for failure. `minimum: -255`, `maximum: 255` |
 | `error` | string or null | yes |  |
-| `createdAt` | [`Timestamp`](#timestamp) | yes |  |
-| `startedAt` | [`OptionalTimestamp`](#optionaltimestamp) | yes |  |
-| `finishedAt` | [`OptionalTimestamp`](#optionaltimestamp) | yes |  |
+| `createdAt` | [`UtcTimestamp`](#utctimestamp) | yes |  |
+| `startedAt` | [`OptionalUtcTimestamp`](#optionalutctimestamp) | yes |  |
+| `finishedAt` | [`OptionalUtcTimestamp`](#optionalutctimestamp) | yes |  |
 
 No other properties are allowed.
 
@@ -277,9 +289,9 @@ Type: object
 | `logPath` | [`JobFilePath`](#jobfilepath) | yes |  |
 | `exitCode` | integer or null | yes | The job's exit status, -255 to 255, or null until it ends. A negative value is the signal that ended it. A JobWork that isn't a POSIX process reports 0 for success and 1 for failure. `minimum: -255`, `maximum: 255` |
 | `error` | [`JobText`](#jobtext) or null | yes |  |
-| `createdAt` | [`Timestamp`](#timestamp) | yes |  |
-| `startedAt` | [`OptionalTimestamp`](#optionaltimestamp) | yes |  |
-| `finishedAt` | [`OptionalTimestamp`](#optionaltimestamp) | yes |  |
+| `createdAt` | [`UtcTimestamp`](#utctimestamp) | yes |  |
+| `startedAt` | [`OptionalUtcTimestamp`](#optionalutctimestamp) | yes |  |
+| `finishedAt` | [`OptionalUtcTimestamp`](#optionalutctimestamp) | yes |  |
 
 No other properties are allowed.
 
@@ -305,9 +317,9 @@ Type: object
 | `recoveryAction` | [`ReRunCall`](#reruncall) or null | yes | What to call when the kept result is gone: null to re-run the original call under a fresh key, otherwise the call the originating tool recorded at start. |
 | `exitCode` | integer or null | yes | The job's exit status, -255 to 255, or null until it ends. A negative value is the signal that ended it. A JobWork that isn't a POSIX process reports 0 for success and 1 for failure. `minimum: -255`, `maximum: 255` |
 | `error` | [`JobText`](#jobtext) or null | yes | Why the job failed, was cancelled or was interrupted. |
-| `createdAt` | [`Timestamp`](#timestamp) | yes |  |
-| `startedAt` | [`OptionalTimestamp`](#optionaltimestamp) | yes |  |
-| `finishedAt` | [`OptionalTimestamp`](#optionaltimestamp) | yes |  |
+| `createdAt` | [`UtcTimestamp`](#utctimestamp) | yes |  |
+| `startedAt` | [`OptionalUtcTimestamp`](#optionalutctimestamp) | yes |  |
+| `finishedAt` | [`OptionalUtcTimestamp`](#optionalutctimestamp) | yes |  |
 
 No other properties are allowed.
 

@@ -19,10 +19,10 @@ export type JobStatus = "queued" | "running" | "succeeded" | "failed" | "cancell
  */
 export type JobText = string;
 /**
- * A UTC date-time, RFC 3339-shaped: an uppercase T, at most three fractional digits of a second, and the offset Z. The pattern refuses a numeric offset, even +00:00, and a lowercase t or z, which the validators of each language disagree on; it doesn't check that the date exists. The job service writes whole seconds.
+ * A job's date-time in UTC, RFC 3339-shaped: an uppercase T, at most three fractional digits of a second, and the offset Z. The pattern refuses a numeric offset, even +00:00, and a lowercase t or z, which the validators of each language disagree on; it doesn't check that the date exists. The job service writes whole seconds.
  */
-export type Timestamp = string;
-export type OptionalTimestamp = Timestamp | null;
+export type UtcTimestamp = string;
+export type OptionalUtcTimestamp = UtcTimestamp | null;
 /**
  * The caller's key for one start. With the same tool and inputs digest, the key replays a queued, running or succeeded job, returning its handle, and starts a fresh run after a failed, cancelled or interrupted one. With another tool or digest it is refused.
  */
@@ -35,6 +35,11 @@ export type JobFilePath = string;
  * A job kind that only its own tool starts, so jobs.start refuses it. The tool is the kind with / read as .: version.seal and release.package.
  */
 export type OwnToolJobKind = "version/seal" | "release/package";
+/**
+ * A date-time, RFC 3339-shaped with an explicit offset: Z or a numeric one, after an uppercase T. The pattern refuses a lowercase t or z, which the validators of each language disagree on; it doesn't check that the date exists. The job service writes UTC.
+ */
+export type Timestamp = string;
+export type OptionalTimestamp = Timestamp | null;
 
 export interface JobRecord {
   jobId: JobId;
@@ -68,9 +73,9 @@ export interface JobRecord {
    */
   exitCode: number | null;
   error: string | null;
-  createdAt: Timestamp;
-  startedAt: OptionalTimestamp;
-  finishedAt: OptionalTimestamp;
+  createdAt: UtcTimestamp;
+  startedAt: OptionalUtcTimestamp;
+  finishedAt: OptionalUtcTimestamp;
 }
 /**
  * The last progress the job reported: the same fraction and message as a provider $/progress notification. Both are null until the first report.
@@ -128,9 +133,9 @@ export interface JobHandle {
    */
   exitCode: number | null;
   error: JobText | null;
-  createdAt: Timestamp;
-  startedAt: OptionalTimestamp;
-  finishedAt: OptionalTimestamp;
+  createdAt: UtcTimestamp;
+  startedAt: OptionalUtcTimestamp;
+  finishedAt: OptionalUtcTimestamp;
 }
 /**
  * The jobs table of benchhand.toml. Each field is the limit jobs.<field> of the settings registry, which holds its ceiling.
@@ -233,9 +238,9 @@ export interface JobJournalEntry {
    * Why the job failed, was cancelled or was interrupted.
    */
   error: JobText | null;
-  createdAt: Timestamp;
-  startedAt: OptionalTimestamp;
-  finishedAt: OptionalTimestamp;
+  createdAt: UtcTimestamp;
+  startedAt: OptionalUtcTimestamp;
+  finishedAt: OptionalUtcTimestamp;
 }
 /**
  * A process id with its start identity. The kernel reuses ids, so a pid proves nothing once its process is gone: the process runs only while some process has that pid and that identity. On Linux the identity is the boot id and the start time, elsewhere ps lstart.

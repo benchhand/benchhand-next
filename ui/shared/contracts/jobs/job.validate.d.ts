@@ -16,6 +16,8 @@ export declare const validateJobText: ValidateFunction;
 export declare const validateJobFilePath: ValidateFunction;
 export declare const validateTimestamp: ValidateFunction;
 export declare const validateOptionalTimestamp: ValidateFunction;
+export declare const validateUtcTimestamp: ValidateFunction;
+export declare const validateOptionalUtcTimestamp: ValidateFunction;
 export declare const validateProcessIdentity: ValidateFunction;
 export declare const validateJobRecord: ValidateFunction;
 export declare const validateJobHandle: ValidateFunction;

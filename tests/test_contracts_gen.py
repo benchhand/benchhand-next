@@ -612,16 +612,19 @@ EDGE_CASES: list[tuple[str, str, Any, bool]] = [
     ("provider/protocol", "ProgressParams", {"id": 1, "fraction": 2}, False),
     ("provider/protocol", "ProgressParams", {"id": 1, "fraction": float("nan")}, False),
     ("provider/protocol", "ProgressParams", {"id": 1, "fraction": float("inf")}, False),
-    # A date-time is UTC: an uppercase T, at most three fractional digits and Z (ADR-0017; spec 004 FR-058).
-    # Some parsers refuse t and z.
+    # A date-time has an uppercase T and an explicit offset (ADR-0017): some parsers refuse t and z.
     ("jobs/job", "Timestamp", "2026-11-25T05:08:13Z", True),
-    ("jobs/job", "Timestamp", "2026-11-25T05:08:13.134Z", True),
-    ("jobs/job", "Timestamp", "2026-11-25T05:08:13.1345Z", False),
-    ("jobs/job", "Timestamp", "2026-11-25T05:08:13.134+01:00", False),
-    ("jobs/job", "Timestamp", "2026-11-25T05:08:13+00:00", False),
+    ("jobs/job", "Timestamp", "2026-11-25T05:08:13.134+01:00", True),
     ("jobs/job", "Timestamp", "2026-11-25t05:08:13Z", False),
     ("jobs/job", "Timestamp", "2026-11-25T05:08:13z", False),
     ("jobs/job", "Timestamp", "2026-11-25 05:08:13Z", False),
+    # A job's date-time is UTC, with at most three fractional digits and Z (spec 004 FR-058).
+    ("jobs/job", "UtcTimestamp", "2026-11-25T05:08:13Z", True),
+    ("jobs/job", "UtcTimestamp", "2026-11-25T05:08:13.134Z", True),
+    ("jobs/job", "UtcTimestamp", "2026-11-25T05:08:13.1345Z", False),
+    ("jobs/job", "UtcTimestamp", "2026-11-25T05:08:13.134+01:00", False),
+    ("jobs/job", "UtcTimestamp", "2026-11-25T05:08:13+00:00", False),
+    ("jobs/job", "UtcTimestamp", "2026-11-25T05:08:13z", False),
     ("jobs/job", "JobFilePath", "/work/\U0001f600" + "a" * 505, True),
     ("jobs/job", "JobFilePath", "/work/\U0001f600" + "a" * 506, False),
     ("jobs/job", "JobFilePath", "/work/lamp/x\n.log", False),

@@ -123,14 +123,25 @@ scalar JobText extends string;
 @maxLength(512)
 scalar JobFilePath extends string;
 
-/** A UTC date-time, RFC 3339-shaped: an uppercase T, at most three fractional digits of a second, and the offset Z. The pattern refuses a numeric offset, even +00:00, and a lowercase t or z, which the validators of each language disagree on; it doesn't check that the date exists. The job service writes whole seconds. */
+/** A date-time, RFC 3339-shaped with an explicit offset: Z or a numeric one, after an uppercase T. The pattern refuses a lowercase t or z, which the validators of each language disagree on; it doesn't check that the date exists. The job service writes UTC. */
 @format("date-time")
-@pattern("^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\\.[0-9]{1,3})?Z$")
+@pattern("^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\\.[0-9]+)?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$")
 scalar Timestamp extends string;
 
 @oneOf
 union OptionalTimestamp {
   Timestamp,
+  null,
+}
+
+/** A job's date-time in UTC, RFC 3339-shaped: an uppercase T, at most three fractional digits of a second, and the offset Z. The pattern refuses a numeric offset, even +00:00, and a lowercase t or z, which the validators of each language disagree on; it doesn't check that the date exists. The job service writes whole seconds. */
+@format("date-time")
+@pattern("^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\\.[0-9]{1,3})?Z$")
+scalar UtcTimestamp extends string;
+
+@oneOf
+union OptionalUtcTimestamp {
+  UtcTimestamp,
   null,
 }
 
@@ -185,9 +196,9 @@ model JobRecord {
 
   ...ExitCodeField;
   error: string | null;
-  createdAt: Timestamp;
-  startedAt: OptionalTimestamp;
-  finishedAt: OptionalTimestamp;
+  createdAt: UtcTimestamp;
+  startedAt: OptionalUtcTimestamp;
+  finishedAt: OptionalUtcTimestamp;
 }
 
 model JobHandle {
@@ -214,9 +225,9 @@ model JobHandle {
   @oneOf
   error: JobText | null;
 
-  createdAt: Timestamp;
-  startedAt: OptionalTimestamp;
-  finishedAt: OptionalTimestamp;
+  createdAt: UtcTimestamp;
+  startedAt: OptionalUtcTimestamp;
+  finishedAt: OptionalUtcTimestamp;
 }
 
 model JobJournalEntry {
@@ -270,9 +281,9 @@ model JobJournalEntry {
   @oneOf
   error: JobText | null;
 
-  createdAt: Timestamp;
-  startedAt: OptionalTimestamp;
-  finishedAt: OptionalTimestamp;
+  createdAt: UtcTimestamp;
+  startedAt: OptionalUtcTimestamp;
+  finishedAt: OptionalUtcTimestamp;
 }
 
 @@example(

@@ -90,6 +90,10 @@ class ReRunCall(ContractModel):
     arguments: dict[str, Any]
 
 
+class OptionalTimestamp(RootModel[AwareDatetime | None]):
+    root: AwareDatetime | None
+
+
 class ProcessIdentity(ContractModel):
     """
     A process id with its start identity. The kernel reuses ids, so a pid proves nothing once its process is gone: the process runs only while some process has that pid and that identity. On Linux the identity is the boot id and the start time, elsewhere ps lstart.
@@ -163,7 +167,7 @@ class JobRecord(ContractModel):
     error: str | None
     created_at: Annotated[AwareDatetime, Field(alias="createdAt")]
     """
-    A UTC date-time, RFC 3339-shaped: an uppercase T, at most three fractional digits of a second, and the offset Z. The pattern refuses a numeric offset, even +00:00, and a lowercase t or z, which the validators of each language disagree on; it doesn't check that the date exists. The job service writes whole seconds.
+    A job's date-time in UTC, RFC 3339-shaped: an uppercase T, at most three fractional digits of a second, and the offset Z. The pattern refuses a numeric offset, even +00:00, and a lowercase t or z, which the validators of each language disagree on; it doesn't check that the date exists. The job service writes whole seconds.
     """
     started_at: Annotated[AwareDatetime | None, Field(alias="startedAt")]
     finished_at: Annotated[AwareDatetime | None, Field(alias="finishedAt")]
@@ -214,7 +218,7 @@ class JobHandle(ContractModel):
     error: Annotated[str, StringConstraints(max_length=500)] | None
     created_at: Annotated[AwareDatetime, Field(alias="createdAt")]
     """
-    A UTC date-time, RFC 3339-shaped: an uppercase T, at most three fractional digits of a second, and the offset Z. The pattern refuses a numeric offset, even +00:00, and a lowercase t or z, which the validators of each language disagree on; it doesn't check that the date exists. The job service writes whole seconds.
+    A job's date-time in UTC, RFC 3339-shaped: an uppercase T, at most three fractional digits of a second, and the offset Z. The pattern refuses a numeric offset, even +00:00, and a lowercase t or z, which the validators of each language disagree on; it doesn't check that the date exists. The job service writes whole seconds.
     """
     started_at: Annotated[AwareDatetime | None, Field(alias="startedAt")]
     finished_at: Annotated[AwareDatetime | None, Field(alias="finishedAt")]
@@ -294,7 +298,7 @@ class JobJournalEntry(ContractModel):
     """
     created_at: Annotated[AwareDatetime, Field(alias="createdAt")]
     """
-    A UTC date-time, RFC 3339-shaped: an uppercase T, at most three fractional digits of a second, and the offset Z. The pattern refuses a numeric offset, even +00:00, and a lowercase t or z, which the validators of each language disagree on; it doesn't check that the date exists. The job service writes whole seconds.
+    A job's date-time in UTC, RFC 3339-shaped: an uppercase T, at most three fractional digits of a second, and the offset Z. The pattern refuses a numeric offset, even +00:00, and a lowercase t or z, which the validators of each language disagree on; it doesn't check that the date exists. The job service writes whole seconds.
     """
     started_at: Annotated[AwareDatetime | None, Field(alias="startedAt")]
     finished_at: Annotated[AwareDatetime | None, Field(alias="finishedAt")]

@@ -260,10 +260,15 @@ TIMESTAMPS = [
     "2026-03-02T09:14:07.41200Z",
     "2026-03-02T09:14:07.412345+02:00",
 ]
+# An envelope's job is a JobHandle, whose times are UTC with at most three fractional digits (spec 004 FR-058).
+HANDLE_TIMESTAMPS = TIMESTAMPS[:3]
 
 
-@pytest.mark.parametrize("wrapper", [AuditEntry, Envelope], ids=lambda wrapper: wrapper.__name__)
-@pytest.mark.parametrize("stamp", TIMESTAMPS)
+@pytest.mark.parametrize(
+    ("wrapper", "stamp"),
+    [(AuditEntry, stamp) for stamp in TIMESTAMPS] + [(Envelope, stamp) for stamp in HANDLE_TIMESTAMPS],
+    ids=lambda value: value if isinstance(value, str) else value.__name__,
+)
 def test_a_timestamp_keeps_its_exact_string_on_the_wire(
     wrapper: type[SchemaCheckedModel], stamp: str
 ) -> None:

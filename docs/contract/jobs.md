@@ -21,4 +21,4 @@ The largest handle that `jobs/job.schema.json` 2.0.0 accepts is 10,729 bytes, 53
 
 The quoted keys, colons, commas and braces add the other 160 bytes. Each new field or wider bound must keep the largest handle inside the budget. When a change would push it over, narrow a bound in the contract instead. A larger budget is the lead's call, because spec 011's fallback budget includes it.
 
-The budget covers the handle only. `JobJournalEntry` shares the bounded scalars (`Timestamp`, `JobFilePath`, `JobText` and the exit status), but no budget covers it.
+The budget covers the handle only. `JobJournalEntry` shares the bounded scalars (`UtcTimestamp`, `JobFilePath`, `JobText` and the exit status), but no budget covers it.

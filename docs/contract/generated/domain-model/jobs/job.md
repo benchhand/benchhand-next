@@ -53,9 +53,9 @@ In diagram 1.
 | `logPath` | `JobFilePath` | yes |  |
 | `exitCode` | `integer or null` | yes | The job's exit status, -255 to 255, or null until it ends. A negative value is the signal that ended it. A JobWork that isn't a POSIX process reports 0 for success and 1 for failure. |
 | `error` | `JobText or null` | yes |  |
-| `createdAt` | `Timestamp` | yes |  |
-| `startedAt` | `OptionalTimestamp` | yes |  |
-| `finishedAt` | `OptionalTimestamp` | yes |  |
+| `createdAt` | `UtcTimestamp` | yes |  |
+| `startedAt` | `OptionalUtcTimestamp` | yes |  |
+| `finishedAt` | `OptionalUtcTimestamp` | yes |  |
 
 ### `JobProgress`
 
@@ -93,9 +93,9 @@ In diagram 1.
 | `logPath` | `string` | yes | The job's standard output and error. Absolute. |
 | `exitCode` | `integer or null` | yes | The job's exit status, -255 to 255, or null until it ends. A negative value is the signal that ended it. A JobWork that isn't a POSIX process reports 0 for success and 1 for failure. |
 | `error` | `string or null` | yes |  |
-| `createdAt` | `Timestamp` | yes |  |
-| `startedAt` | `OptionalTimestamp` | yes |  |
-| `finishedAt` | `OptionalTimestamp` | yes |  |
+| `createdAt` | `UtcTimestamp` | yes |  |
+| `startedAt` | `OptionalUtcTimestamp` | yes |  |
+| `finishedAt` | `OptionalUtcTimestamp` | yes |  |
 
 ### `ProcessIdentity`
 
@@ -141,9 +141,9 @@ In diagram 2.
 | `recoveryAction` | `ReRunCall or null` | yes | What to call when the kept result is gone: null to re-run the original call under a fresh key, otherwise the call the originating tool recorded at start. |
 | `exitCode` | `integer or null` | yes | The job's exit status, -255 to 255, or null until it ends. A negative value is the signal that ended it. A JobWork that isn't a POSIX process reports 0 for success and 1 for failure. |
 | `error` | `JobText or null` | yes | Why the job failed, was cancelled or was interrupted. |
-| `createdAt` | `Timestamp` | yes |  |
-| `startedAt` | `OptionalTimestamp` | yes |  |
-| `finishedAt` | `OptionalTimestamp` | yes |  |
+| `createdAt` | `UtcTimestamp` | yes |  |
+| `startedAt` | `OptionalUtcTimestamp` | yes |  |
+| `finishedAt` | `OptionalUtcTimestamp` | yes |  |
 
 ### `JobSettings`
 

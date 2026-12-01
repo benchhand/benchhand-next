@@ -31,9 +31,9 @@ direction: right
     "recoveryAction": "ReRunCall or null" { constraint: "req" }
     "exitCode": "integer or null" { constraint: "req" }
     "error": "JobText or null" { constraint: "req" }
-    "createdAt": "Timestamp" { constraint: "req" }
-    "startedAt": "OptionalTimestamp" { constraint: "req" }
-    "finishedAt": "OptionalTimestamp" { constraint: "req" }
+    "createdAt": "UtcTimestamp" { constraint: "req" }
+    "startedAt": "OptionalUtcTimestamp" { constraint: "req" }
+    "finishedAt": "OptionalUtcTimestamp" { constraint: "req" }
   }
 }
 "jobs_job__JobSettings": {
