@@ -81,9 +81,11 @@ function openCheck(latest, family, kind) {
   show(latest.label);
   set({ tab: "checks" });
   requestAnimationFrame(() => requestAnimationFrame(() => {
-    const target = document.getElementById(`check-${family}-${kind}`) ?? document.getElementById(`check-${family}`);
-    target?.scrollIntoView({ block: "start" });
-    target?.focus();
+    const row = document.getElementById(`check-${family}`);
+    const target = document.getElementById(`check-${family}-${kind}`) ?? row;
+    row?.scrollIntoView({ block: "start" });
+    target?.scrollIntoView({ block: "nearest" });
+    target?.focus({ preventScroll: true });
   }));
 }
 

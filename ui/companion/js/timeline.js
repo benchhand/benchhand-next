@@ -66,6 +66,8 @@ export function drawTimeline() {
   keepFocus(host(), () => fill(host(),
     h("h2.visually-hidden", { id: "timeline-label" }, copy.timeline.label),
     h("div.steps", { role: "radiogroup", "aria-labelledby": "timeline-label", onKeydown: onKey }, list.map(step), pendingStep())));
+  // Under 1440 the steps can outrun the row: keep the shown version in view.
+  host().querySelector('[aria-checked="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
 export function initTimeline(record) {

@@ -38,7 +38,7 @@ code { font-family: var(--font-data); font-size: 0.95em; }
 }
 .skip:focus { transform: none; }
 .muted { color: var(--color-ink-muted); }
-.prose { max-width: var(--measure); }
+.prose { max-width: var(--measure); overflow-wrap: anywhere; }
 
 /* Icons: vendored Lucide SVGs as masks, so they take the text colour. */
 .icon {
@@ -202,6 +202,7 @@ body { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100dvh; o
   white-space: nowrap; min-height: var(--size-step);
 }
 .phase-open {
+  justify-self: start;
   padding: 0 var(--space-1); margin-left: calc(-1 * var(--space-1)); border: var(--line-1) solid transparent; border-radius: var(--radius-1);
   background: none; cursor: pointer; font-size: inherit; text-align: left;
   transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
@@ -314,7 +315,7 @@ body { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100dvh; o
 .callout.right { justify-items: end; }
 .callout-head { display: flex; align-items: stretch; justify-self: stretch; }
 .callout-pn { display: flex; align-items: center; flex: 1 1 auto; padding: 0 var(--space-2); font-family: var(--font-data); font-weight: var(--weight-medium); font-size: var(--text-sm); }
-.callout-list { display: grid; padding: var(--space-1) var(--space-2); }
+.callout-list { display: grid; column-gap: var(--space-4); padding: var(--space-1) var(--space-2); }
 .callout.is-folded .callout-list { display: none; }
 .callout-list li { font-family: var(--font-data); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .callout-list li[hidden] { display: none; }
@@ -358,10 +359,10 @@ body { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100dvh; o
   display: grid; gap: var(--space-2); padding: var(--space-2) var(--space-4) var(--space-3);
   background: var(--color-surface); border-top: var(--line-1) solid var(--color-line);
 }
-.steps { display: flex; flex-wrap: wrap; gap: 2px; }
+.steps { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: thin; padding-bottom: 2px; }
 .step {
   position: relative; display: grid; grid-template-rows: var(--space-2) auto var(--space-1); justify-items: center; align-items: center;
-  flex: 1 0 var(--size-step); max-width: 2.5rem; min-height: 2.25rem; padding: 2px 0;
+  flex: 1 0 var(--size-step); max-width: 2.5rem; min-height: 2.5rem; padding: 2px 0;
   background: transparent; border: var(--line-1) solid transparent; border-radius: var(--radius-1); cursor: pointer;
   font-size: var(--text-xs); color: var(--color-ink-muted);
   transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
@@ -437,9 +438,10 @@ body { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100dvh; o
 
 /* Parts with a compare: both versions' values side by side. */
 .compare { width: 100%; margin-top: var(--space-2); table-layout: fixed; }
-.compare th:first-child, .compare td:first-child { width: 42%; }
+.compare th:first-child, .compare td:first-child { width: 36%; }
 .compare tbody th { font-weight: var(--weight-regular); color: var(--color-ink-muted); overflow-wrap: anywhere; }
 .compare td { font-family: var(--font-data); overflow-wrap: anywhere; }
+.compare .metric td { white-space: nowrap; overflow-wrap: normal; }
 .compare .was { color: var(--color-ink-muted); }
 .compare .now { font-weight: var(--weight-medium); }
 .compare thead th { font-family: var(--font-data); }
@@ -462,7 +464,7 @@ body { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100dvh; o
 .text-delta ins { text-decoration: none; background: var(--color-changed-tint); }
 
 /* A phase's own record: Brief and Choose a design. */
-.decision { display: grid; gap: var(--space-1); }
+.decision { display: grid; gap: var(--space-1); min-width: 0; }
 .decision-title { font-size: var(--text-md); font-weight: var(--weight-bold); }
 .decision .prose { margin-top: var(--space-1); }
 .refs { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); font-size: var(--text-sm); }

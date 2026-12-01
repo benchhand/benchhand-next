@@ -64,6 +64,12 @@ function applyLevel(e, n) {
   e.more.setAttribute("aria-label", open ? copy.viewer.lessLabel(e.pn) : copy.viewer.moreLabel(e.pn, rest));
   e.level = shown;
   e.open = open;
+  e.fitFor = null;
+  if (!open) {
+    const list = e.el.querySelector(".callout-list");
+    list.style.removeProperty("grid-template-rows");
+    list.style.removeProperty("grid-auto-flow");
+  }
   e.w = e.el.offsetWidth;
   e.h = e.el.offsetHeight;
 }
@@ -142,21 +148,47 @@ function anchor(centre, camera, w, h) {
   return { x: px, y: py, out, angle: Math.atan2(py - h / 2, px - w / 2) };
 }
 
-/** Stack one column's labels by anchor height inside [top, bottom], with the most lines that fit. */
+/** An expanded label taller than `room`: flow its lines into up to three columns so it fits. */
+function fitOpen(e, room) {
+  const list = e.el.querySelector(".callout-list");
+  list.style.removeProperty("grid-template-rows");
+  list.style.removeProperty("grid-auto-flow");
+  e.h = e.el.offsetHeight;
+  if (e.h <= room || e.lines.length < 2) { e.w = e.el.offsetWidth; return; }
+  const cols = Math.min(3, Math.ceil(e.h / Math.max(room, rowH * 2)));
+  list.style.setProperty("grid-template-rows", `repeat(${Math.ceil(e.lines.length / cols)}, auto)`);
+  list.style.setProperty("grid-auto-flow", "column");
+  e.w = e.el.offsetWidth;
+  e.h = e.el.offsetHeight;
+}
+
+/**
+ * Stack one column's labels by anchor height inside [top, bottom], with the most lines that fit. A label is
+ * never moved onto another: when even the folded column is taller than the pane, it runs past the bottom.
+ */
 function stack(column, top, bottom) {
   column.sort((a, b) => a.a.y - b.a.y);
   for (const e of column) if (e.level < 0) applyLevel(e, LEVELS[0]);
   const room = bottom - top;
   const level = LEVELS.find((n) => column.reduce((s, e) => s + heightAt(e, n) + GAP, -GAP) <= room) ?? 0;
   for (const e of column) applyLevel(e, level);
+  const open = column.filter((e) => e.open);
+  const closed = column.filter((e) => !e.open).reduce((s, e) => s + e.h + GAP, 0);
+  const fitKey = `${Math.round(room)}|${Math.round(closed)}`;
+  if (open.some((e) => e.fitFor !== fitKey)) {
+    for (const e of open) { fitOpen(e, (room - closed) / open.length - GAP); e.fitFor = fitKey; }
+  }
   let y = top;
   for (const e of column) { e.top = Math.max(e.a.y - e.h / 2, y); y = e.top + e.h + GAP; }
-  // Pushed past the bottom: walk back up so the last label ends at the bottom edge.
+  // Pushed past the bottom: walk back up so the last label ends at the bottom edge, then forward again so
+  // none overlaps the one above it.
   let limit = bottom;
   for (const e of [...column].reverse()) {
     if (e.top + e.h > limit) e.top = Math.max(top, limit - e.h);
     limit = e.top - GAP;
   }
+  y = top;
+  for (const e of column) { e.top = Math.max(e.top, y); y = e.top + e.h + GAP; }
 }
 
 function arrow(x, y, angle, kind) {
