@@ -23,7 +23,7 @@ from benchhand_contracts.models.record.common_schema import Obligation
 
 from benchhand_core.record.evidence.guidelines import digests_for
 from benchhand_core.record.evidence.view import JsonMap, RecordView, items, mapping
-from benchhand_core.record.rules.assembly import Inventory
+from benchhand_core.record.rules.assembly import AssemblyTooLargeError, Inventory, refuse_too_large
 
 DOMAINS = (
     "use_case",
@@ -195,6 +195,11 @@ class _Values:
     """The values each domain of a subject depends on (impact.py:263 `_Record`)."""
 
     def __init__(self, record: RecordView, inventory: Inventory | None, geometry: Mapping[str, str | None]):
+        # FR-055: no fingerprint is formed over a record past the size budget, before its assembly is read. The
+        # assembly itself is counted, so an inventory kept from before an edit can't let it through.
+        if inventory is not None and inventory.size_refusal is not None:
+            raise AssemblyTooLargeError(inventory.size_refusal)
+        refuse_too_large(record.assembly)
         self.record, self.inventory, self.geometry = record, inventory, geometry
         self.use_case = record.use_case or None
         self.operations = [op for op in items(record.operations) if isinstance(op, Mapping)]

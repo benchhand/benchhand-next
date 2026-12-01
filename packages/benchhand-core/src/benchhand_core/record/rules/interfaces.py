@@ -11,12 +11,13 @@ from collections.abc import Sequence
 from benchhand_contracts.models.record import common_schema, drawing_schema, interfaces_schema
 
 from benchhand_core.record import documents
-from benchhand_core.record.finding import Finding, error, pointer
+from benchhand_core.record.finding import Finding, error, info, pointer
 from benchhand_core.record.model import Interfaces
-from benchhand_core.record.rules.assembly import Inventory, Occurrence
+from benchhand_core.record.rules.assembly import TOO_LARGE_REASON, Inventory, Occurrence
 
 INTERFACES = documents.INTERFACES.path
 FITS = ("press_fit", "running_fit", "locating_fit")
+CHECK = "interface reference check"
 
 
 Pair = frozenset[str]
@@ -86,9 +87,26 @@ def _ends(interface: interfaces_schema.Interface, placed: Inventory, index: int)
     return findings
 
 
+def _references_occurrences(interface: interfaces_schema.Interface) -> bool:
+    """Whether `check` would resolve a reference of `interface` against the inventory: a pair, an `@` end, a
+    fit or a heat-set insert. Descriptive `from` and `to` alone resolve nothing."""
+    if interface.pair is not None or interface.from_.startswith("@") or interface.to.startswith("@"):
+        return True
+    limits = interface.limits
+    return limits is not None and (
+        any(getattr(limits, kind) is not None for kind in FITS) or bool(limits.heat_set)
+    )
+
+
 def check(interfaces: Interfaces, placed: Inventory) -> list[Finding]:
     """Every part and occurrence reference in interfaces.yaml resolves, and an occurrence pair has at most
-    one clearance requirement."""
+    one clearance requirement. An inventory past the size budget skips the check, named once when some
+    interface has a reference to resolve."""
+    if placed.too_large:
+        if not any(_references_occurrences(interface) for interface in interfaces.interfaces):
+            return []
+        message = f"{CHECK} skipped: {TOO_LARGE_REASON}, so no part resolves"
+        return [info("record.check_skipped", documents.ASSEMBLY.path, message)]
     findings: list[Finding] = []
     clearances: dict[Pair, int] = {}
     for index, interface in enumerate(interfaces.interfaces):

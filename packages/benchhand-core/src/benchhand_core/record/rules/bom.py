@@ -17,9 +17,9 @@ from collections.abc import Mapping
 from typing import Any
 
 from benchhand_core.record import documents
-from benchhand_core.record.finding import Finding, error, pointer
+from benchhand_core.record.finding import Finding, error, info, pointer
 from benchhand_core.record.model import BomRow, Part, as_json
-from benchhand_core.record.rules.assembly import Inventory
+from benchhand_core.record.rules.assembly import TOO_LARGE_REASON, Inventory
 
 BOM = documents.BOM.path
 PART_COLUMNS = ("rev", "title", "material", "process", "make_buy", "supplier")
@@ -334,6 +334,10 @@ def _quantities(rows: list[BomRow], placed: Inventory) -> list[Finding]:
 def check(rows: list[BomRow], parts: Mapping[str, Part], placed: Inventory | None) -> list[Finding]:
     findings = [finding for index in range(len(rows)) for finding in _row(rows, index, parts)]
     findings.extend(_levels(rows))
-    if placed is not None:
+    if placed is not None and placed.too_large:
+        if rows:
+            message = f"BOM quantity check skipped: {TOO_LARGE_REASON}, so no occurrence is counted"
+            findings.append(info("record.check_skipped", documents.ASSEMBLY.path, message))
+    elif placed is not None:
         findings.extend(_quantities(rows, placed))
     return findings

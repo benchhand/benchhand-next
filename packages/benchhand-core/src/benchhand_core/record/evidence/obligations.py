@@ -20,6 +20,7 @@ from benchhand_contracts.models.record.common_schema import Obligation
 
 from benchhand_core.record.evidence.view import JsonMap, RecordView, is_fact, items, mapping
 from benchhand_core.record.model import as_json
+from benchhand_core.record.rules.assembly import too_large
 
 # Per route kind: (check family, evidence level, stage due) (manufacturing_intent.py:2578 PROCESS_CHECKS).
 PROCESS_CHECKS: Mapping[str, tuple[tuple[str, str, str], ...]] = {
@@ -520,7 +521,10 @@ def _interface_checks(if_id: str, interface: JsonMap, add: Add) -> None:
 
 
 def _assembly_checks(record: RecordView, add: Add) -> None:
-    """Order, access and joint evidence per assembly operation (manufacturing_intent.py:2668-2684)."""
+    """Order, access and joint evidence per assembly operation (manufacturing_intent.py:2668-2684); none for a
+    record past the size budget, whose validate gives `assembly.too_large` (FR-055)."""
+    if too_large(record.assembly) is not None:
+        return
     operations = record.operations
     if is_fact(operations) or not isinstance(operations, list):
         status = operations["status"] if is_fact(operations) else "unknown"

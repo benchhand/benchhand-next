@@ -21,6 +21,7 @@ from typing import TypeGuard
 from benchhand_core.record.evidence.obligations import JOINING_KINDS
 from benchhand_core.record.evidence.use_case import fact_at
 from benchhand_core.record.evidence.view import JsonMap, RecordView, items, mapping
+from benchhand_core.record.rules.assembly import refuse_too_large
 
 QUALIFYING_SOURCES = frozenset(("test", "supplier", "datasheet", "standard", "calibration"))
 HOST_TEMPERATURE_KINDS = frozenset(("heat_set", "insert", "press_fit"))
@@ -232,7 +233,9 @@ def _findings(op: JsonMap, record: RecordView, part_of: PartOf) -> list[JointFin
 
 
 def joint_results(record: RecordView, part_of: PartOf) -> dict[str, tuple[str, str]]:
-    """assembly.joint obligation id -> (result, reason) for every joining operation."""
+    """assembly.joint obligation id -> (result, reason) for every joining operation. AssemblyTooLargeError,
+    before any step is read, for a record past the size budget (FR-055)."""
+    refuse_too_large(record.assembly)
     results = {}
     for op in items(record.operations):
         if not isinstance(op, Mapping) or op.get("kind") not in JOINING_KINDS:

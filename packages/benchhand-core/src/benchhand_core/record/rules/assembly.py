@@ -14,18 +14,24 @@ from __future__ import annotations
 
 import graphlib
 import math
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass, fields
+from typing import Any
 
 from benchhand_contracts.models.record import assembly_schema
 from benchhand_contracts.models.record.part_schema import ModelFrame
 
+from benchhand_core.config.limits import DEFAULT_CEILING_FACTOR, DEPTH_CEILING
 from benchhand_core.record import documents
+from benchhand_core.record.errors import RecordError
 from benchhand_core.record.finding import Finding, error, pointer
-from benchhand_core.record.model import Assembly, Part
+from benchhand_core.record.model import Assembly, Part, as_json
 
 ASSEMBLY = documents.ASSEMBLY.path
 UNKNOWN_PART = "assembly.unknown_part"
+TOO_LARGE = "assembly.too_large"
+TOO_LARGE_REASON = f"{ASSEMBLY} is past its size budget"
+"""Why a check that needs the inventory is skipped for a record past the size budget."""
 
 Joint = assembly_schema.Joints | assembly_schema.Joints1
 Subassembly = assembly_schema.Subassemblies | assembly_schema.Subassemblies1
@@ -52,12 +58,21 @@ class Inventory:
     # Built despite an occurrence, subassembly or model-frame problem, so a ref may resolve to a guess; the pin
     # refuses such an inventory. An occurrence of a missing part alone does not refuse it.
     refused: bool = False
+    # Past the size budget (FR-055): its `assembly.too_large`. Nothing is built, so the inventory holds no
+    # occurrence and `refused` is set too.
+    size_refusal: Finding | None = None
+
+    @property
+    def too_large(self) -> bool:
+        return self.size_refusal is not None
 
     def of(self, pn: str) -> list[Occurrence]:
         return [occurrence for occurrence in self.occurrences.values() if occurrence.pn == pn]
 
     def resolve(self, ref: str) -> Occurrence | str:
         """The occurrence `ref` names, or why it names none."""
+        if self.too_large:
+            return f"{ref} doesn't resolve: {TOO_LARGE_REASON}"
         if ref.startswith("@"):
             occurrence = self.occurrences.get(ref[1:])
             return (
@@ -83,6 +98,150 @@ class Inventory:
 
 def _error(code: str, message: str, *parts: str | int, subject: str | None = None) -> Finding:
     return error(code, ASSEMBLY, message, pointer=pointer(*parts), subject=subject)
+
+
+# --------------------------------------------------------------------------- size budget
+
+
+@dataclass(frozen=True)
+class SizeLimits:
+    """FR-055's size budget, counted from the parsed record before the inventory, the tree paths or the build
+    state are built (research R20, R21). Each value is an estimate that a project and the CLI tune, up to its
+    ceiling (ADR-0024). A field is the limit `assembly.<field>`."""
+
+    # STUB(bhn-ektj): spec 009's limit registry gives `assembly.max_occurrences`.
+    max_occurrences: int = 5_000
+    # STUB(bhn-ektj): spec 009's limit registry gives `assembly.max_subassemblies`.
+    max_subassemblies: int = 1_000
+    # STUB(bhn-ektj): spec 009's limit registry gives `assembly.max_steps`.
+    max_steps: int = 2_000
+    # STUB(bhn-ektj): spec 009's limit registry gives `assembly.max_retained_by_ids`.
+    max_retained_by_ids: int = 10_000
+    # STUB(bhn-ektj): spec 009's limit registry gives `assembly.max_depth`.
+    max_depth: int = 32
+
+    def __post_init__(self) -> None:
+        for name in (item.name for item in fields(self)):
+            value, ceiling = getattr(self, name), self.ceiling(name)
+            if not 1 <= value <= ceiling:
+                raise ValueError(f"assembly.{name} must be from 1 to {ceiling}")
+
+    @classmethod
+    def ceiling(cls, name: str) -> int:
+        """The limit's ceiling: `DEPTH_CEILING` for the nesting depth, else `DEFAULT_CEILING_FACTOR` times its
+        default (ADR-0024, decision 7)."""
+        if name == "max_depth":
+            return DEPTH_CEILING
+        default: int = getattr(cls, name)
+        return DEFAULT_CEILING_FACTOR * default
+
+
+def _length(items: Any) -> int:
+    return len(items) if isinstance(items, list) else 0
+
+
+def _mappings(items: Any) -> list[Mapping[str, Any]]:
+    return [item for item in items if isinstance(item, Mapping)] if isinstance(items, list) else []
+
+
+def _counts(assembly: Mapping[str, Any], limits: SizeLimits) -> Iterator[tuple[str, int, int, str]]:
+    """Each counted limit's name, its count, its value and what it counts, from the parsed lists. An occurrence
+    is an explicit one or a PN in a subassembly's parts list."""
+    subassemblies = _mappings(assembly.get("subassemblies"))
+    implicit = sum(_length(subassembly.get("parts")) for subassembly in subassemblies)
+    occurrences = _length(assembly.get("occurrences")) + implicit
+    yield "max_occurrences", occurrences, limits.max_occurrences, "occurrences"
+    yield (
+        "max_subassemblies",
+        _length(assembly.get("subassemblies")),
+        limits.max_subassemblies,
+        "subassemblies",
+    )
+    steps = assembly.get("operations")
+    yield "max_steps", _length(steps), limits.max_steps, "steps"
+    retained = sum(_length(step.get("retained_by")) for step in _mappings(steps))
+    yield "max_retained_by_ids", retained, limits.max_retained_by_ids, "retained_by ids in total"
+
+
+def _parent_links(subassemblies: list[Mapping[str, Any]]) -> dict[str, set[str]]:
+    """Each subassembly id's parents, among the ids the record defines. Every definition of a repeated id adds
+    its parent, so a second definition never drops a link. An `id` or `parent` that isn't a string is the
+    contract's to report (`record.schema`), so the budget takes it as no link and never hashes it."""
+    links: dict[str, set[str]] = {}
+    for subassembly in subassemblies:
+        ident, above = subassembly.get("id"), subassembly.get("parent")
+        if isinstance(ident, str):
+            parents = links.setdefault(ident, set())
+            if isinstance(above, str):
+                parents.add(above)
+    return {ident: parents & links.keys() for ident, parents in links.items()}
+
+
+def _walk_from_roots(links: Mapping[str, set[str]]) -> tuple[dict[str, int], int]:
+    """The level of each id the walk reaches from the roots, the longest over all its parents, and how many
+    ids it walked. An id is walked once all its parents are; an id in a cycle, or below one, never is."""
+    children: dict[str, list[str]] = {}
+    for ident, parents in links.items():
+        for parent in parents:
+            children.setdefault(parent, []).append(ident)
+    waiting = {ident: len(parents) for ident, parents in links.items()}
+    depth = {ident: 1 for ident, count in waiting.items() if count == 0}
+    ready, walked = list(depth), 0
+    while ready:
+        ident = ready.pop()
+        walked += 1
+        for child in children.get(ident, ()):
+            depth[child] = max(depth.get(child, 0), depth[ident] + 1)
+            waiting[child] -= 1
+            if waiting[child] == 0:
+                ready.append(child)
+    return depth, walked
+
+
+def _nesting_depth(subassemblies: list[Mapping[str, Any]]) -> int:
+    """The number of subassemblies on the longest chain of parent links; one with no parent is level 1. The
+    walk is iterative and visits each link once. Without a cycle the count is exact. The ids a cycle leaves
+    unwalked all count on top of the deepest chain walked, an upper bound, so a cycle or a repeated id never
+    shortens a chain; such a record also fails the inventory's checks."""
+    links = _parent_links(subassemblies)
+    depth, walked = _walk_from_roots(links)
+    return max(depth.values(), default=0) + len(links) - walked
+
+
+def too_large(assembly: Mapping[str, Any], limits: SizeLimits | None = None) -> Finding | None:
+    """The one `assembly.too_large` of a parsed assembly.yaml past FR-055's budget, naming the first limit it
+    passes and the count, else None. The nesting depth is walked only once the subassembly count is within its
+    limit. The finding holds counts and limits, never record values."""
+    limits = limits or SizeLimits()
+    for name, count, limit, what in _counts(assembly, limits):
+        if count > limit:
+            message = f"{ASSEMBLY} has {count:,} {what}, past the limit of {limit:,} (assembly.{name})"
+            return error(TOO_LARGE, ASSEMBLY, message)
+    depth = _nesting_depth(_mappings(assembly.get("subassemblies")))
+    if depth > limits.max_depth:
+        message = (
+            f"{ASSEMBLY} nests subassemblies {depth:,} levels deep, "
+            f"past the limit of {limits.max_depth:,} (assembly.max_depth)"
+        )
+        return error(TOO_LARGE, ASSEMBLY, message)
+    return None
+
+
+class AssemblyTooLargeError(RecordError):
+    """A record past FR-055's size budget, raised by a reader that would otherwise give a partial result: the
+    evidence assessment, the built-version reader and the fingerprints. Its finding is the `assembly.too_large`."""
+
+    code = TOO_LARGE
+
+    def __init__(self, refusal: Finding) -> None:
+        super().__init__(ASSEMBLY, refusal.message)
+
+
+def refuse_too_large(assembly: Mapping[str, Any]) -> None:
+    """AssemblyTooLargeError when the parsed assembly.yaml is past the size budget."""
+    refusal = too_large(assembly)
+    if refusal is not None:
+        raise AssemblyTooLargeError(refusal)
 
 
 def _is_identity(placement: assembly_schema.Placement | None) -> bool:
@@ -161,7 +320,15 @@ def _frames(placed: Inventory, parts: Mapping[str, Part]) -> list[Finding]:
 
 def inventory(assembly: Assembly, parts: Mapping[str, Part]) -> tuple[Inventory, list[Finding]]:
     """The inventory of a contract-valid assembly.yaml, and each problem that leaves a reference open or
-    places a part its model frame does not allow."""
+    places a part its model frame does not allow. A record past the size budget gives an empty refused
+    inventory and its one `assembly.too_large`, and nothing is built (FR-055)."""
+    refusal = too_large(as_json(assembly))
+    if refusal is not None:
+        return Inventory({}, frozenset(parts), refused=True, size_refusal=refusal), [refusal]
+    return _build_inventory(assembly, parts)
+
+
+def _build_inventory(assembly: Assembly, parts: Mapping[str, Part]) -> tuple[Inventory, list[Finding]]:
     findings: list[Finding] = []
     explicit = _explicit(assembly, frozenset(parts), findings)
     occurrences: dict[str, Occurrence] = {}

@@ -45,7 +45,7 @@ from benchhand_core.record.evidence.view import JsonMap, RecordView, items, mapp
 from benchhand_core.record.evidence.waivers import WaiverScope, waiver_problem
 from benchhand_core.record.finding import Finding
 from benchhand_core.record.model import Record, as_json
-from benchhand_core.record.rules.assembly import Inventory, Occurrence, inventory
+from benchhand_core.record.rules.assembly import Inventory, Occurrence, inventory, refuse_too_large
 from benchhand_core.record.rules.decisions import unknown_decision
 
 FINDINGS = "hw/manufacturing/findings.yaml"
@@ -396,7 +396,10 @@ def _acceptance(state: _State) -> dict[str, Any]:
 
 
 def assess(record: Record, built: BuiltVersion, today: date) -> EvidenceAssessment:
-    """The evidence assessment of `record` for the built version `built`; `today` judges valid_until."""
+    """The evidence assessment of `record` for the built version `built`; `today` judges valid_until.
+    AssemblyTooLargeError, before any assembly data is read, for a record past the size budget (FR-055): no
+    status, facet or digest is formed over it."""
+    refuse_too_large(as_json(record.assembly))
     record_view = with_guideline_digests(view(record), built.guidelines)
     placed, _ = inventory(record.assembly, record.parts)
     checks = required_checks(record_view)
