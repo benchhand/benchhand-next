@@ -103,6 +103,70 @@
             "chromium": false,
             "network": false
           }
+        },
+        {
+          "name": "solver-calculix",
+          "version": "0.1.0",
+          "summary": "Linear static FEA with CalculiX, run as a separate process.",
+          "protocol": {
+            "min": 1,
+            "max": 1
+          },
+          "kinds": [
+            "solver"
+          ],
+          "hooks": [
+            {
+              "kind": "solver",
+              "id": "fea-static"
+            }
+          ],
+          "command": [
+            "python",
+            "-m",
+            "benchhand_solver_calculix"
+          ],
+          "environment": {
+            "kind": "uv",
+            "requires-python": ">=3.12,<3.13",
+            "dependencies": [
+              "meshio==5.3.5",
+              "benchhand-provider"
+            ],
+            "lock": {
+              "path": "locks/requirements.txt",
+              "sha256": "f6ecd9378144c1b5525ac1aa5a91292284d0445d89ed8607d5bce52e97f852cc"
+            },
+            "files": [
+              {
+                "name": "ccx_2.21.src.tar.bz2",
+                "url": "https://www.dhondt.de/ccx_2.21.src.tar.bz2",
+                "sha256": "3770188f2b2afb697c0c5238caca76ea9483d244170012cf614925b476f22a7d"
+              },
+              {
+                "name": "ccx_2.21.htm.tar.bz2",
+                "url": "https://www.dhondt.de/ccx_2.21.htm.tar.bz2",
+                "sha256": "bb619198d37780b31d836255beb46f31e79296ed9974f12e174662cbad3f0bc7"
+              }
+            ]
+          },
+          "needs": {
+            "freecad": false,
+            "chromium": false,
+            "network": false
+          },
+          "cli": [
+            {
+              "name": "probe",
+              "summary": "Check that the CalculiX build runs. Needs a built environment.",
+              "access": "read"
+            },
+            {
+              "name": "rebuild",
+              "summary": "Delete and rebuild this provider's environment, pinned files included. Needs network access.",
+              "access": "admin"
+            }
+          ]
         }
       ],
       "invalid": [
@@ -434,6 +498,255 @@
               "chromium": false,
               "network": false
             }
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "remove-property",
+          "pointer": "/name",
+          "instance": {
+            "version": "0.1.0",
+            "summary": "Linear static FEA with CalculiX, run as a separate process.",
+            "protocol": {
+              "min": 1,
+              "max": 1
+            },
+            "kinds": [
+              "solver"
+            ],
+            "hooks": [
+              {
+                "kind": "solver",
+                "id": "fea-static"
+              }
+            ],
+            "command": [
+              "python",
+              "-m",
+              "benchhand_solver_calculix"
+            ],
+            "environment": {
+              "kind": "uv",
+              "requires-python": ">=3.12,<3.13",
+              "dependencies": [
+                "meshio==5.3.5",
+                "benchhand-provider"
+              ],
+              "lock": {
+                "path": "locks/requirements.txt",
+                "sha256": "f6ecd9378144c1b5525ac1aa5a91292284d0445d89ed8607d5bce52e97f852cc"
+              },
+              "files": [
+                {
+                  "name": "ccx_2.21.src.tar.bz2",
+                  "url": "https://www.dhondt.de/ccx_2.21.src.tar.bz2",
+                  "sha256": "3770188f2b2afb697c0c5238caca76ea9483d244170012cf614925b476f22a7d"
+                },
+                {
+                  "name": "ccx_2.21.htm.tar.bz2",
+                  "url": "https://www.dhondt.de/ccx_2.21.htm.tar.bz2",
+                  "sha256": "bb619198d37780b31d836255beb46f31e79296ed9974f12e174662cbad3f0bc7"
+                }
+              ]
+            },
+            "needs": {
+              "freecad": false,
+              "chromium": false,
+              "network": false
+            },
+            "cli": [
+              {
+                "name": "probe",
+                "summary": "Check that the CalculiX build runs. Needs a built environment.",
+                "access": "read"
+              },
+              {
+                "name": "rebuild",
+                "summary": "Delete and rebuild this provider's environment, pinned files included. Needs network access.",
+                "access": "admin"
+              }
+            ]
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "name": "solver-calculix",
+            "version": "0.1.0",
+            "summary": "Linear static FEA with CalculiX, run as a separate process.",
+            "protocol": {
+              "min": 1,
+              "max": 1
+            },
+            "kinds": [
+              "solver"
+            ],
+            "hooks": [
+              {
+                "kind": "solver",
+                "id": "fea-static"
+              }
+            ],
+            "command": [
+              "python",
+              "-m",
+              "benchhand_solver_calculix"
+            ],
+            "environment": {
+              "kind": "uv",
+              "requires-python": ">=3.12,<3.13",
+              "dependencies": [
+                "meshio==5.3.5",
+                "benchhand-provider"
+              ],
+              "lock": {
+                "path": "locks/requirements.txt",
+                "sha256": "f6ecd9378144c1b5525ac1aa5a91292284d0445d89ed8607d5bce52e97f852cc"
+              },
+              "files": [
+                {
+                  "name": "ccx_2.21.src.tar.bz2",
+                  "url": "https://www.dhondt.de/ccx_2.21.src.tar.bz2",
+                  "sha256": "3770188f2b2afb697c0c5238caca76ea9483d244170012cf614925b476f22a7d"
+                },
+                {
+                  "name": "ccx_2.21.htm.tar.bz2",
+                  "url": "https://www.dhondt.de/ccx_2.21.htm.tar.bz2",
+                  "sha256": "bb619198d37780b31d836255beb46f31e79296ed9974f12e174662cbad3f0bc7"
+                }
+              ]
+            },
+            "needs": {
+              "freecad": false,
+              "chromium": false,
+              "network": false
+            },
+            "cli": [
+              {
+                "name": "probe",
+                "summary": "Check that the CalculiX build runs. Needs a built environment.",
+                "access": "read"
+              },
+              {
+                "name": "rebuild",
+                "summary": "Delete and rebuild this provider's environment, pinned files included. Needs network access.",
+                "access": "admin"
+              }
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "wrong-type",
+          "pointer": "/name",
+          "instance": {
+            "name": 12345,
+            "version": "0.1.0",
+            "summary": "Linear static FEA with CalculiX, run as a separate process.",
+            "protocol": {
+              "min": 1,
+              "max": 1
+            },
+            "kinds": [
+              "solver"
+            ],
+            "hooks": [
+              {
+                "kind": "solver",
+                "id": "fea-static"
+              }
+            ],
+            "command": [
+              "python",
+              "-m",
+              "benchhand_solver_calculix"
+            ],
+            "environment": {
+              "kind": "uv",
+              "requires-python": ">=3.12,<3.13",
+              "dependencies": [
+                "meshio==5.3.5",
+                "benchhand-provider"
+              ],
+              "lock": {
+                "path": "locks/requirements.txt",
+                "sha256": "f6ecd9378144c1b5525ac1aa5a91292284d0445d89ed8607d5bce52e97f852cc"
+              },
+              "files": [
+                {
+                  "name": "ccx_2.21.src.tar.bz2",
+                  "url": "https://www.dhondt.de/ccx_2.21.src.tar.bz2",
+                  "sha256": "3770188f2b2afb697c0c5238caca76ea9483d244170012cf614925b476f22a7d"
+                },
+                {
+                  "name": "ccx_2.21.htm.tar.bz2",
+                  "url": "https://www.dhondt.de/ccx_2.21.htm.tar.bz2",
+                  "sha256": "bb619198d37780b31d836255beb46f31e79296ed9974f12e174662cbad3f0bc7"
+                }
+              ]
+            },
+            "needs": {
+              "freecad": false,
+              "chromium": false,
+              "network": false
+            },
+            "cli": [
+              {
+                "name": "probe",
+                "summary": "Check that the CalculiX build runs. Needs a built environment.",
+                "access": "read"
+              },
+              {
+                "name": "rebuild",
+                "summary": "Delete and rebuild this provider's environment, pinned files included. Needs network access.",
+                "access": "admin"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/provider/manifest.schema.json#/$defs/PinnedFile",
+      "valid": [
+        {
+          "name": "ccx_2.21.src.tar.bz2",
+          "url": "https://www.dhondt.de/ccx_2.21.src.tar.bz2",
+          "sha256": "3770188f2b2afb697c0c5238caca76ea9483d244170012cf614925b476f22a7d"
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/name",
+          "instance": {
+            "url": "https://www.dhondt.de/ccx_2.21.src.tar.bz2",
+            "sha256": "3770188f2b2afb697c0c5238caca76ea9483d244170012cf614925b476f22a7d"
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "name": "ccx_2.21.src.tar.bz2",
+            "url": "https://www.dhondt.de/ccx_2.21.src.tar.bz2",
+            "sha256": "3770188f2b2afb697c0c5238caca76ea9483d244170012cf614925b476f22a7d",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/name",
+          "instance": {
+            "name": 12345,
+            "url": "https://www.dhondt.de/ccx_2.21.src.tar.bz2",
+            "sha256": "3770188f2b2afb697c0c5238caca76ea9483d244170012cf614925b476f22a7d"
           }
         }
       ]

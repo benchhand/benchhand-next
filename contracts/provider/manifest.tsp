@@ -25,12 +25,10 @@ namespace Provider.Manifest;
 /** A provider's manifest, benchhand-provider.toml: its name and version, the protocol version and kinds it serves, its hooks, how to start it (command, environment, timeouts), what it needs, and its CLI. */
 @summary("benchhand-provider.toml")
 @id("https://benchhand.github.io/benchhand/contracts/provider/manifest.schema.json")
-@extension("x-version", "1.1.0")
+@extension("x-version", "1.2.0")
 @extension("x-keyword-order", #["additionalProperties", "required"])
 model Manifest {
-  @pattern("^[a-z][a-z0-9-]{1,63}$")
-  name: string;
-
+  name: ProviderName;
   version: string;
   summary?: string;
   protocol: {
@@ -62,6 +60,13 @@ model Manifest {
         kind: "uv";
         `requires-python`: string;
         dependencies: string[];
+
+        /** The hashed lock of the resolved dependency set, so a rebuild installs the same versions */
+        lock?: EnvironmentLock;
+
+        /** The pinned upstream files the provider needs */
+        @minItems(1)
+        files?: PinnedFile[];
       }
     | {
         kind: "freecad";
@@ -73,6 +78,10 @@ model Manifest {
 
         /** The hashed lock of the pure-Python dependencies the addons need: a requirements file with a hash for every package */
         lock?: EnvironmentLock;
+
+        /** The pinned upstream files the provider needs */
+        @minItems(1)
+        files?: PinnedFile[];
       }
     | {
         kind: "system";
@@ -80,12 +89,17 @@ model Manifest {
 
   needs: Protocol.Needs;
   cli?: {
-    @pattern("^[a-z][a-z0-9-]*$")
-    name: string;
-
+    name: Protocol.CliCommandName;
     summary: string;
+
+    /** What the subcommand may do: read runs diagnostics, admin administers the provider's own environment. Neither writes the design record. An absent access is read */
+    access?: "read" | "admin" = "read";
   }[];
 }
+
+/** A provider's name, which its `cli` entries are mounted under */
+@pattern("^[a-z][a-z0-9-]{1,63}$")
+scalar ProviderName extends string;
 
 @extension("x-inline", true)
 @minValue(1)
@@ -118,6 +132,32 @@ model EnvironmentLock {
   /** The SHA-256 of exactly the lock file's bytes */
   sha256: Protocol.Sha256;
 }
+
+/** A file's name in the environment's files folder: one path segment that starts with a letter or digit. The not refuses a final newline, which a pattern's $ admits in some engines */
+@pattern("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+@extension("not", #{ pattern: "[\\u0000-\\u001f\\u007f]" })
+scalar PinnedFileName extends string;
+
+/** An upstream file the environment builder downloads into the environment's files folder. It keeps the file only when the sha256 of its bytes matches, and benchhand never rehosts it */
+model PinnedFile {
+  /** The file's name in the files folder, unique in the list */
+  name: PinnedFileName;
+
+  /** Where the builder downloads the file */
+  url: HttpsUrl;
+
+  /** The SHA-256 of exactly the file's bytes */
+  sha256: Protocol.Sha256;
+}
+
+@@example(
+  PinnedFile,
+  #{
+    name: "ccx_2.21.src.tar.bz2",
+    url: "https://www.dhondt.de/ccx_2.21.src.tar.bz2",
+    sha256: "3770188f2b2afb697c0c5238caca76ea9483d244170012cf614925b476f22a7d",
+  }
+);
 
 @@example(
   Manifest,
@@ -182,5 +222,52 @@ model EnvironmentLock {
       },
     },
     needs: #{ freecad: true, chromium: false, network: false },
+  }
+);
+
+@@example(
+  Manifest,
+  #{
+    name: "solver-calculix",
+    version: "0.1.0",
+    summary: "Linear static FEA with CalculiX, run as a separate process.",
+    protocol: #{ min: 1, max: 1 },
+    kinds: #["solver"],
+    hooks: #[#{ kind: "solver", id: "fea-static" }],
+    command: #["python", "-m", "benchhand_solver_calculix"],
+    environment: #{
+      kind: "uv",
+      `requires-python`: ">=3.12,<3.13",
+      dependencies: #["meshio==5.3.5", "benchhand-provider"],
+      lock: #{
+        path: "locks/requirements.txt",
+        sha256: "f6ecd9378144c1b5525ac1aa5a91292284d0445d89ed8607d5bce52e97f852cc",
+      },
+      files: #[
+        #{
+          name: "ccx_2.21.src.tar.bz2",
+          url: "https://www.dhondt.de/ccx_2.21.src.tar.bz2",
+          sha256: "3770188f2b2afb697c0c5238caca76ea9483d244170012cf614925b476f22a7d",
+        },
+        #{
+          name: "ccx_2.21.htm.tar.bz2",
+          url: "https://www.dhondt.de/ccx_2.21.htm.tar.bz2",
+          sha256: "bb619198d37780b31d836255beb46f31e79296ed9974f12e174662cbad3f0bc7",
+        }
+      ],
+    },
+    needs: #{ freecad: false, chromium: false, network: false },
+    cli: #[
+      #{
+        name: "probe",
+        summary: "Check that the CalculiX build runs. Needs a built environment.",
+        access: "read",
+      },
+      #{
+        name: "rebuild",
+        summary: "Delete and rebuild this provider's environment, pinned files included. Needs network access.",
+        access: "admin",
+      }
+    ],
   }
 );

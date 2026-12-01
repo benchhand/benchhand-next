@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """benchhand_contracts.ProviderManifest refuses a manifest that breaks a rule of provider/manifest.schema.json
-that the generated model drops: a lock path with a .. segment or a drive letter, and an addon listed twice."""
+that the generated model drops: a lock path with a .. segment or a drive letter, an addon listed twice, a control
+character in a pinned file's url, and a null files list or uv lock."""
 
 from __future__ import annotations
 
@@ -42,17 +43,37 @@ def _with_a_repeated_addon() -> dict[str, Any]:
     return manifest
 
 
+def _uv_example(**environment: Any) -> dict[str, Any]:
+    (example,) = (
+        example
+        for example in json.loads(SCHEMA.read_text())["examples"]
+        if example["name"] == "solver-calculix"
+    )
+    manifest = copy.deepcopy(example)
+    manifest["environment"].update(environment)
+    return manifest
+
+
+def _with_pinned_file_url(url: str) -> dict[str, Any]:
+    manifest = _uv_example()
+    manifest["environment"]["files"][0]["url"] = url
+    return manifest
+
+
 DROPPED_RULES = {
     "lock path above the package": _with_lock_path("../requirements.txt"),
     "lock path with an inner .. segment": _with_lock_path("locks/../../requirements.txt"),
     "lock path with a drive letter": _with_lock_path("C:/locks/requirements.txt"),
     "the same addon twice": _with_a_repeated_addon(),
+    "pinned file url with a nul": _with_pinned_file_url("https://www.dhondt.de/ccx_2.21.src.tar.bz2\u0000"),
+    "files given as none": _uv_example(files=None),
+    "uv lock given as none": _uv_example(lock=None),
 }
 
 
 @pytest.mark.parametrize("case", DROPPED_RULES.keys())
 def test_building_a_manifest_that_breaks_a_schema_only_rule_is_refused(case: str) -> None:
-    # The generated model alone accepts it: datamodel-codegen drops not and uniqueItems.
+    # The generated model alone accepts it: datamodel-codegen drops not and uniqueItems, and admits a null.
     BenchhandProviderToml.model_validate(DROPPED_RULES[case])
     with pytest.raises(ContractRefusal, match="manifest.schema.json"):
         ProviderManifest.model_validate(DROPPED_RULES[case])

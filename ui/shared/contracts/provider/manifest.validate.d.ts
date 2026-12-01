@@ -4,7 +4,10 @@
 import type { ValidateFunction } from "ajv";
 
 export declare const validate: ValidateFunction;
+export declare const validateProviderName: ValidateFunction;
 export declare const validateHttpsUrl: ValidateFunction;
 export declare const validateGitCommitId: ValidateFunction;
 export declare const validateFreecadAddon: ValidateFunction;
 export declare const validateEnvironmentLock: ValidateFunction;
+export declare const validatePinnedFileName: ValidateFunction;
+export declare const validatePinnedFile: ValidateFunction;

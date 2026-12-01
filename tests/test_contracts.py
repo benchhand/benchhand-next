@@ -203,9 +203,8 @@ def _without_lock_sha256() -> dict[str, Any]:
     return manifest
 
 
-def test_the_manifest_contract_is_at_1_1_0_with_a_named_environment_lock() -> None:
+def test_the_freecad_lock_is_the_named_environment_lock() -> None:
     published = json.loads((CONTRACTS / "provider/manifest.schema.json").read_text())
-    assert published["x-version"] == "1.1.0"
     freecad = published["properties"]["environment"]["oneOf"][1]["properties"]
     assert freecad["lock"]["$ref"] == "#/$defs/EnvironmentLock"
     assert published["$defs"]["EnvironmentLock"]["required"] == ["path", "sha256"]
@@ -214,8 +213,9 @@ def test_the_manifest_contract_is_at_1_1_0_with_a_named_environment_lock() -> No
 def test_the_manifest_examples_are_the_build123d_kernel_and_a_freecad_app_with_two_addons_and_a_lock() -> (
     None
 ):
-    kernel, freecad = _manifest_examples()
-    assert kernel["name"] == "kernel-build123d"
+    examples = {example["name"]: example for example in _manifest_examples()}
+    kernel, freecad = examples["kernel-build123d"], examples["cad-app-freecad"]
+    assert kernel["environment"]["kind"] == "uv"
     assert len(freecad["environment"]["addons"]) == 2
     assert set(freecad["environment"]["lock"]) == {"path", "sha256"}
 
@@ -242,7 +242,6 @@ def test_the_manifest_schema_accepts(instance: dict[str, Any]) -> None:
 
 ADDON = f"{MANIFEST}#/$defs/FreecadAddon"
 ADDON_COMMIT = f"{MANIFEST}#/$defs/GitCommitId/pattern"
-ADDON_COMMIT_CONTROL = f"{MANIFEST}#/$defs/GitCommitId/not"
 HTTPS_URL = f"{MANIFEST}#/$defs/HttpsUrl/pattern"
 HTTPS_URL_CONTROL = f"{MANIFEST}#/$defs/HttpsUrl/not"
 LOCK_PATH = "https://benchhand.github.io/benchhand/contracts/common/finding.schema.json#/$defs/ProjectPath"
@@ -287,10 +286,11 @@ MANIFEST_REFUSED = {
         "/environment/addons/0/url",
         HTTPS_URL,
     ),
+    # The ECMAScript pattern refuses it first; the not is for a stock validator (see the test below).
     "addon-commit-with-a-final-newline": (
         _freecad_addon(0, commit=f"{COMMIT}\n"),
         "/environment/addons/0/commit",
-        ADDON_COMMIT_CONTROL,
+        ADDON_COMMIT,
     ),
     "addon-url-with-a-nul": (
         _freecad_addon(0, url="https://github.com/shaise/FreeCAD_SheetMetal\u0000"),
@@ -364,11 +364,10 @@ MANIFEST_REFUSED = {
         "/environment/lock/sha256",
         "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/Sha256/pattern",
     ),
-    # No branch of the environment oneOf matches, and none is closer than the others, so the refusal is the oneOf.
     "lock-without-sha256": (
         _without_lock_sha256(),
-        "/environment",
-        f"{MANIFEST}#/properties/environment/oneOf",
+        "/environment/lock",
+        f"{MANIFEST}#/$defs/EnvironmentLock/required",
     ),
 }
 

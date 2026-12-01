@@ -22,6 +22,7 @@ from importlib.resources import files
 from importlib.resources.abc import Traversable
 from typing import Any
 
+import attrs
 import regress
 from jsonschema import Draft202012Validator, validators
 from jsonschema.exceptions import ValidationError, best_match
@@ -90,14 +91,100 @@ def violations(schema_id: str, instance: Any) -> list[ContractViolation]:
     errors = list(validator.iter_errors(instance))
     if not errors:
         return []
-    first = best_match(errors)
-    rest = [best_match([error]) for error in errors]
+    first = _best_match(errors)
+    rest = [_best_match([error]) for error in errors]
     rest.sort(key=lambda error: _pointer(error.absolute_path))
     found: dict[tuple[str, str, str], ContractViolation] = {}
     for error in [first, *rest]:  # best_match of a oneOf error and of its own best branch can agree
         violation = _violation(schema_id, error)
         found.setdefault((violation.pointer, violation.schema_path, violation.message), violation)
     return list(found.values())
+
+
+def _best_match(errors: list[ValidationError]) -> ValidationError:
+    """``best_match``, except at a ``oneOf`` whose branches tie and that a ``const`` discriminator decides.
+
+    ``best_match`` stops at a ``oneOf`` when two branches fail equally deep, which happens whenever the
+    branches share a property, such as ``lock`` in each ``environment`` branch of provider/manifest. When the
+    instance's tags pick exactly one branch (``_discriminated_branch``), the report descends into that branch
+    instead."""
+    best = best_match(errors)
+    while best.validator == "oneOf":
+        index = _discriminated_branch(best)
+        if index is None:
+            return best
+        branch = [
+            error
+            for error in best.context
+            if error.relative_schema_path and error.relative_schema_path[0] == index
+        ]
+        if not branch:
+            return best
+        best = best_match(branch)
+    return best
+
+
+def _discriminated_branch(error: ValidationError) -> int | None:
+    """The index of the one ``oneOf`` branch that the instance's tags pick, or ``None``. A tag is a property
+    that every branch pins with a ``const``, in the branch itself or behind its ``$ref``. Each tag the instance
+    gives must equal its branch's ``const`` (JSON Schema equality, so ``1`` equals ``1.0``). Unless the tags
+    leave exactly one branch, the report stays at the ``oneOf``."""
+    branches = error.validator_value
+    if not isinstance(branches, list) or not branches or not isinstance(error.instance, dict):
+        return None
+    resolver = _resolver_at(error.schema)
+    pinned = [_pinned_properties(branch, resolver) for branch in branches]
+    supplied = set(pinned[0]).intersection(*pinned[1:]) & error.instance.keys()
+    if not supplied:
+        return None
+    candidates = set(range(len(branches)))
+    for name in supplied:
+        value = error.instance[name]
+        candidates &= {index for index, consts in enumerate(pinned) if _json_equal(consts[name], value)}
+    return candidates.pop() if len(candidates) == 1 else None
+
+
+def _resolver_at(schema: Any) -> Resolver:
+    """The resolver in scope at ``schema``, a subschema of a packaged contract, so a relative ``$ref`` in it
+    resolves as the validator resolved it."""
+    resolver = _registry().resolver()
+    location = _schema_locations().get(id(schema))
+    return resolver if location is None else resolver.lookup(location).resolver
+
+
+def _pinned_properties(branch: Any, resolver: Resolver) -> dict[str, Any]:
+    """Each property that ``branch`` pins with a ``const`` -> its value, following ``branch``'s ``$ref``
+    chain. A ``$ref`` already followed is not followed again, so a cycle ends."""
+    consts: dict[str, Any] = {}
+    seen: set[int] = set()
+    nodes: list[_Node] = [(branch, resolver)]
+    while nodes:
+        schema, scope = nodes.pop()
+        if not isinstance(schema, dict) or id(schema) in seen:
+            continue
+        seen.add(id(schema))
+        properties = schema.get("properties")
+        for name, subschema in properties.items() if isinstance(properties, dict) else ():
+            if isinstance(subschema, dict) and "const" in subschema:
+                consts.setdefault(name, subschema["const"])
+        if isinstance(schema.get("$ref"), str):
+            nodes.extend(_lookup(scope, schema["$ref"]))
+    return consts
+
+
+def _json_equal(one: Any, other: Any) -> bool:
+    """JSON Schema equality: numbers by value, so ``1`` equals ``1.0``; a boolean is never a number."""
+    if isinstance(one, bool) or isinstance(other, bool):
+        return type(one) is type(other) and one == other
+    if isinstance(one, int | float) and isinstance(other, int | float):
+        return one == other
+    if isinstance(one, list) and isinstance(other, list):
+        return len(one) == len(other) and all(map(_json_equal, one, other))
+    if isinstance(one, dict) and isinstance(other, dict):
+        return one.keys() == other.keys() and all(
+            _json_equal(value, other[key]) for key, value in one.items()
+        )
+    return type(one) is type(other) and one == other
 
 
 @cache
@@ -129,6 +216,21 @@ ContractValidator = validators.extend(
     Draft202012Validator, {"pattern": _pattern, "patternProperties": _pattern_properties}
 )
 """JSON Schema 2020-12 with ECMAScript regular expressions, as the TypeScript validators use."""
+
+
+def _evolve_keeping_the_class(self: Any, **changes: Any) -> Any:
+    """``evolve`` without the switch to the class that a subschema's ``$schema`` names. jsonschema picks the
+    class again at each subschema it descends into, so past a ``$ref`` to a contract's root, whose ``$schema``
+    is 2020-12, the stock validator would match patterns with Python's ``re`` and accept a final newline that
+    Ajv refuses. Every packaged contract is 2020-12, so the class stays."""
+    changes.setdefault("schema", self.schema)
+    for field in attrs.fields(type(self)):
+        if field.init and field.alias not in changes:
+            changes[field.alias] = getattr(self, field.name)
+    return type(self)(**changes)
+
+
+ContractValidator.evolve = _evolve_keeping_the_class
 
 
 @cache

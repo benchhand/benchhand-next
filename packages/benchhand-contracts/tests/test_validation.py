@@ -8,11 +8,20 @@ from __future__ import annotations
 
 import copy
 import json
+from collections.abc import Callable, Iterator
 from importlib.resources import files
 from typing import Any
 
 import pytest
-from benchhand_contracts import ContractViolation, UnknownSchemaError, schema_at, validate, violations
+from benchhand_contracts import (
+    ContractViolation,
+    UnknownSchemaError,
+    schema_at,
+    validate,
+    validation,
+    violations,
+)
+from referencing import Registry, Resource
 
 CONTRACTS = "https://benchhand.github.io/benchhand/contracts/"
 MANIFEST_ID = f"{CONTRACTS}provider/manifest.schema.json"
@@ -91,6 +100,147 @@ def test_a_oneof_violation_is_listed_once() -> None:
     found = violations(f"{CONTRACTS}record/decision.schema.json", front)
     listed = [(violation.pointer, violation.schema_path, violation.message) for violation in found]
     assert len(listed) == len(set(listed)) >= 1
+
+
+def _uv_manifest(**environment: Any) -> dict[str, Any]:
+    manifest = _manifest_example()
+    assert manifest["environment"]["kind"] == "uv"
+    manifest["environment"].update(environment)
+    return manifest
+
+
+def test_a_oneof_tie_descends_into_the_branch_that_its_kind_const_picks() -> None:
+    # lock is in both the uv and the freecad branch, so best_match alone ties them and stops at the oneOf.
+    manifest = _uv_manifest(lock={"path": "../requirements.txt", "sha256": "0" * 64})
+    found = violations(MANIFEST_ID, manifest)
+    assert [(violation.pointer, violation.public_pointer, violation.schema_path) for violation in found] == [
+        (
+            "/environment/lock/path",
+            "/environment/lock/path",
+            f"{CONTRACTS}common/finding.schema.json#/$defs/ProjectPath/not",
+        )
+    ]
+
+
+def test_a_oneof_whose_kind_picks_no_branch_is_reported_at_the_oneof() -> None:
+    manifest = _uv_manifest(kind="conda", lock={"path": "../requirements.txt", "sha256": "0" * 64})
+    found = violations(MANIFEST_ID, manifest)
+    assert [(violation.pointer, violation.schema_path) for violation in found] == [
+        ("/environment", f"{MANIFEST_ID}#/properties/environment/oneOf")
+    ]
+
+
+def test_a_oneof_tie_without_a_const_discriminator_is_reported_at_the_oneof() -> None:
+    # Neither branch of quantity pins a property: a quantity with no value and no bounds fails both at its root.
+    quantity = f"{CONTRACTS}common/quantity.schema.json#/$defs/quantity"
+    found = violations(quantity, {"units": "mm"})
+    assert [(violation.pointer, violation.schema_path) for violation in found] == [("", f"{quantity}/oneOf")]
+
+
+def test_a_oneof_tie_follows_a_branch_ref_to_its_discriminator() -> None:
+    # fact_open's branches are bare $refs; only fact_unknown pins status to unknown, and both fail at /reason.
+    common = f"{CONTRACTS}record/common.schema.json"
+    found = violations(f"{common}#/$defs/fact_open", {"status": "unknown", "reason": 7})
+    assert [(violation.pointer, violation.schema_path) for violation in found] == [
+        ("/reason", f"{common}#/$defs/text/type")
+    ]
+
+
+SYNTHETIC = f"{CONTRACTS}test/synthetic.schema.json"
+
+
+def _synthetic_document(schema: dict[str, Any]) -> dict[str, Any]:
+    return {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": SYNTHETIC, **schema}
+
+
+@pytest.fixture
+def synthetic(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[dict[str, Any]], str]]:
+    """Package one more contract, at SYNTHETIC, for a schema shape no shipped contract has."""
+    packaged = validation._registry()
+
+    def register(schema: dict[str, Any]) -> str:
+        registry = packaged.with_resource(SYNTHETIC, Resource.from_contents(_synthetic_document(schema)))
+        monkeypatch.setattr(validation, "_registry", lambda: registry)
+        validation._validator.cache_clear()
+        validation._schema_locations.cache_clear()
+        return SYNTHETIC
+
+    yield register
+    validation._validator.cache_clear()
+    validation._schema_locations.cache_clear()
+
+
+def _found(schema_id: str, instance: Any) -> list[tuple[str, str, str]]:
+    return [
+        (violation.pointer, violation.public_pointer, violation.schema_path)
+        for violation in violations(schema_id, instance)
+    ]
+
+
+def _tagged(tags: dict[str, Any]) -> dict[str, Any]:
+    # Each branch fails at /n/m alike, deeper than any tag, so best_match alone stops at the oneOf.
+    nested = {"type": "object", "properties": {"m": {"type": "string"}}}
+    return {
+        "type": "object",
+        "properties": {**{name: {"const": value} for name, value in tags.items()}, "n": nested},
+    }
+
+
+def test_a_oneof_with_a_false_branch_and_no_discriminator_is_reported_at_the_oneof(
+    synthetic: Callable[[dict[str, Any]], str],
+) -> None:
+    schema_id = synthetic({"oneOf": [False, {"required": ["x"]}]})
+    assert _found(schema_id, {}) == [("", "", f"{SYNTHETIC}#/oneOf")]
+
+
+def test_consts_equal_as_json_numbers_pick_no_branch(synthetic: Callable[[dict[str, Any]], str]) -> None:
+    # JSON Schema reads 1 and 1.0 as one value, so the tag v doesn't tell the branches apart.
+    schema_id = synthetic({"oneOf": [_tagged({"v": 1}), _tagged({"v": 1.0})]})
+    assert _found(schema_id, {"v": 1, "n": {"m": 7}}) == [("", "", f"{SYNTHETIC}#/oneOf")]
+
+
+def test_tags_that_pick_different_branches_pick_none(synthetic: Callable[[dict[str, Any]], str]) -> None:
+    schema_id = synthetic({"oneOf": [_tagged({"a": "x", "b": "y"}), _tagged({"a": "z", "b": "w"})]})
+    assert _found(schema_id, {"a": "x", "b": "w", "n": {"m": 7}}) == [("", "", f"{SYNTHETIC}#/oneOf")]
+
+
+def test_tags_that_together_pick_one_branch_descend_into_it(
+    synthetic: Callable[[dict[str, Any]], str],
+) -> None:
+    schema_id = synthetic({"oneOf": [_tagged({"a": "x", "b": "y"}), _tagged({"a": "x", "b": "w"})]})
+    assert _found(schema_id, {"a": "x", "b": "w", "n": {"m": 7}}) == [
+        ("/n/m", "/n/m", f"{SYNTHETIC}#/oneOf/1/properties/n/properties/m/type")
+    ]
+
+
+def test_a_map_key_in_the_branch_a_discriminator_picks_is_redacted(
+    synthetic: Callable[[dict[str, Any]], str],
+) -> None:
+    # Each branch gets its own entries dict: a violation's schema_path is found by the subschema's identity.
+    branches = [
+        {
+            "type": "object",
+            "properties": {
+                "kind": {"const": kind},
+                "entries": {"type": "object", "additionalProperties": {"type": "integer"}},
+            },
+        }
+        for kind in "ab"
+    ]
+    schema_id = synthetic({"oneOf": branches})
+    assert _found(schema_id, {"kind": "a", "entries": {"hidden~/key": "bad"}}) == [
+        (
+            "/entries/hidden~0~1key",
+            "/entries/*",
+            f"{SYNTHETIC}#/oneOf/0/properties/entries/additionalProperties/type",
+        )
+    ]
+
+
+def test_a_ref_cycle_behind_a_branch_pins_nothing_and_ends() -> None:
+    document = _synthetic_document({"$defs": {"a": {"$ref": "#/$defs/b"}, "b": {"$ref": "#/$defs/a"}}})
+    resolver = Registry().with_resource(SYNTHETIC, Resource.from_contents(document)).resolver(SYNTHETIC)
+    assert validation._pinned_properties({"$ref": "#/$defs/a"}, resolver) == {}
 
 
 def test_schema_at_returns_the_subschema_a_violation_names() -> None:

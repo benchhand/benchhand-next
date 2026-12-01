@@ -2,6 +2,10 @@
 // Source: contracts/provider/manifest.tsp
 
 /**
+ * A provider's name, which its `cli` entries are mounted under
+ */
+export type ProviderName = string;
+/**
  * An https URL with a nonempty host, an optional port and no userinfo, so it can't carry credentials. No backslash or whitespace appears anywhere: a URL parser reads a backslash as a / and could then find userinfo in what looks like the path. The pattern leaves control characters to the not, which refuses a C0 or C1 control (U+0000 to U+001F, U+007F to U+009F) anywhere, a final newline included
  */
 export type HttpsUrl = string;
@@ -9,12 +13,16 @@ export type HttpsUrl = string;
  * A full git commit id, 40 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
  */
 export type GitCommitId = string;
+/**
+ * A file's name in the environment's files folder: one path segment that starts with a letter or digit. The not refuses a final newline, which a pattern's $ admits in some engines
+ */
+export type PinnedFileName = string;
 
 /**
  * A provider's manifest, benchhand-provider.toml: its name and version, the protocol version and kinds it serves, its hooks, how to start it (command, environment, timeouts), what it needs, and its CLI.
  */
 export interface BenchhandProviderToml {
-  name: string;
+  name: ProviderName;
   version: string;
   summary?: string;
   protocol: {
@@ -70,6 +78,13 @@ export interface BenchhandProviderToml {
         kind: "uv";
         "requires-python": string;
         dependencies: string[];
+        lock?: EnvironmentLock;
+        /**
+         * The pinned upstream files the provider needs
+         *
+         * @minItems 1
+         */
+        files?: [PinnedFile, ...PinnedFile[]];
       }
     | {
         kind: "freecad";
@@ -79,15 +94,28 @@ export interface BenchhandProviderToml {
          * @minItems 1
          */
         addons?: [FreecadAddon, ...FreecadAddon[]];
-        lock?: EnvironmentLock;
+        lock?: EnvironmentLock1;
+        /**
+         * The pinned upstream files the provider needs
+         *
+         * @minItems 1
+         */
+        files?: [PinnedFile, ...PinnedFile[]];
       }
     | {
         kind: "system";
       };
   needs: Needs;
   cli?: {
+    /**
+     * A `cli` entry's name, which the manifest and `cli/run` share.
+     */
     name: string;
     summary: string;
+    /**
+     * What the subcommand may do: read runs diagnostics, admin administers the provider's own environment. Neither writes the design record. An absent access is read
+     */
+    access?: "read" | "admin";
   }[];
 }
 export interface HookDecl {
@@ -105,6 +133,36 @@ export interface HookDecl {
   id: string;
 }
 /**
+ * The hashed lock of the resolved dependency set, so a rebuild installs the same versions
+ */
+export interface EnvironmentLock {
+  /**
+   * The lock file, relative to the provider package root, not the project root: / separators, no leading /, no .. segment and no drive letter
+   */
+  path: string;
+  /**
+   * The SHA-256 of exactly the lock file's bytes
+   */
+  sha256: string;
+}
+/**
+ * An upstream file the environment builder downloads into the environment's files folder. It keeps the file only when the sha256 of its bytes matches, and benchhand never rehosts it
+ */
+export interface PinnedFile {
+  /**
+   * The file's name in the files folder, unique in the list
+   */
+  name: string;
+  /**
+   * Where the builder downloads the file
+   */
+  url: string;
+  /**
+   * The SHA-256 of exactly the file's bytes
+   */
+  sha256: string;
+}
+/**
  * A FreeCAD addon pinned to one commit of its repository
  */
 export interface FreecadAddon {
@@ -120,7 +178,7 @@ export interface FreecadAddon {
 /**
  * The hashed lock of the pure-Python dependencies the addons need: a requirements file with a hash for every package
  */
-export interface EnvironmentLock {
+export interface EnvironmentLock1 {
   /**
    * The lock file, relative to the provider package root, not the project root: / separators, no leading /, no .. segment and no drive letter
    */
@@ -138,7 +196,7 @@ export interface Needs {
 /**
  * A lock file in the provider package and the sha256 of its bytes. The environment builder checks the bytes against sha256 before it installs
  */
-export interface EnvironmentLock1 {
+export interface EnvironmentLock2 {
   /**
    * The lock file, relative to the provider package root, not the project root: / separators, no leading /, no .. segment and no drive letter
    */

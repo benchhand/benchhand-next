@@ -8,7 +8,7 @@ direction: right
     class: document
     label: "manifest  «document»"
     shape: sql_table
-    "name": "string" { constraint: "req" }
+    "name": "ProviderName" { constraint: "req" }
     "version": "string" { constraint: "req" }
     "summary": "string"
     "protocol": "object" { constraint: "req" }
@@ -41,6 +41,23 @@ direction: right
     "kind": "const uv" { constraint: "req" }
     "requires-python": "string" { constraint: "req" }
     "dependencies": "string[]" { constraint: "req" }
+    "lock": "EnvironmentLock"
+    "files": "PinnedFile[1..*]"
+  }
+  "provider_manifest__EnvironmentLock": {
+    class: owned
+    label: "EnvironmentLock  «type»"
+    shape: sql_table
+    "path": "ProjectPath" { constraint: "req" }
+    "sha256": "Sha256" { constraint: "req" }
+  }
+  "provider_manifest__PinnedFile": {
+    class: owned
+    label: "PinnedFile  «type»"
+    shape: sql_table
+    "name": "PinnedFileName" { constraint: "req" }
+    "url": "HttpsUrl" { constraint: "req" }
+    "sha256": "Sha256" { constraint: "req" }
   }
   "provider_manifest__environment__freecad": {
     class: owned
@@ -49,6 +66,7 @@ direction: right
     "kind": "const freecad" { constraint: "req" }
     "addons": "FreecadAddon[1..*]"
     "lock": "EnvironmentLock"
+    "files": "PinnedFile[1..*]"
   }
   "provider_manifest__FreecadAddon": {
     class: owned
@@ -56,13 +74,6 @@ direction: right
     shape: sql_table
     "url": "HttpsUrl" { constraint: "req" }
     "commit": "GitCommitId" { constraint: "req" }
-  }
-  "provider_manifest__EnvironmentLock": {
-    class: owned
-    label: "EnvironmentLock  «type»"
-    shape: sql_table
-    "path": "ProjectPath" { constraint: "req" }
-    "sha256": "Sha256" { constraint: "req" }
   }
   "provider_manifest__environment__system": {
     class: owned
@@ -74,8 +85,9 @@ direction: right
     class: owned
     label: "manifest.cli  «type»"
     shape: sql_table
-    "name": "string" { constraint: "req" }
+    "name": "CliCommandName" { constraint: "req" }
     "summary": "string" { constraint: "req" }
+    "access": "enum read|admin"
   }
 }
 "stub__provider_protocol__HookDecl": {
@@ -94,8 +106,11 @@ direction: right
 "aggregate__provider_manifest"."provider_manifest__environment__system" -> "aggregate__provider_manifest"."provider_manifest__environment": { class: inheritance }
 "aggregate__provider_manifest"."provider_manifest"."protocol" -> "aggregate__provider_manifest"."provider_manifest__protocol": "protocol [1]" { class: composition }
 "aggregate__provider_manifest"."provider_manifest"."hooks" -> "stub__provider_protocol__HookDecl": "hooks [1..*]" { class: association }
+"aggregate__provider_manifest"."provider_manifest__environment__uv"."lock" -> "aggregate__provider_manifest"."provider_manifest__EnvironmentLock": "lock [0..1]" { class: composition }
+"aggregate__provider_manifest"."provider_manifest__environment__uv"."files" -> "aggregate__provider_manifest"."provider_manifest__PinnedFile": "files [0..*]" { class: composition }
 "aggregate__provider_manifest"."provider_manifest__environment__freecad"."addons" -> "aggregate__provider_manifest"."provider_manifest__FreecadAddon": "addons [0..*]" { class: composition }
 "aggregate__provider_manifest"."provider_manifest__environment__freecad"."lock" -> "aggregate__provider_manifest"."provider_manifest__EnvironmentLock": "lock [0..1]" { class: composition }
+"aggregate__provider_manifest"."provider_manifest__environment__freecad"."files" -> "aggregate__provider_manifest"."provider_manifest__PinnedFile": "files [0..*]" { class: composition }
 "aggregate__provider_manifest"."provider_manifest"."environment" -> "aggregate__provider_manifest"."provider_manifest__environment": "environment [1]" { class: composition }
 "aggregate__provider_manifest"."provider_manifest"."needs" -> "stub__provider_protocol__Needs": "needs [1]" { class: association }
 "aggregate__provider_manifest"."provider_manifest"."cli" -> "aggregate__provider_manifest"."provider_manifest__cli": "cli [0..*]" { class: composition }
