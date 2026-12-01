@@ -27,9 +27,14 @@ class Status(Enum):
     resolved = "resolved"
     accepted_waiver = "accepted_waiver"
     declined = "declined"
+    accepted_not_verified = "accepted_not_verified"
 
 
 class Disposition(ContractModel):
+    """
+    One disposition of one producer finding. An accepted_not_verified disposition accepts one unknown row as accepted, not verified: it names one requirement, one version, the result bundle with its manifest sha256 (producer), one obligation in that bundle, and the owner's decision. It counts only while that row reads unknown and the decision's scope names the same requirement, obligation, version, bundle and manifest sha256; the row still reads unknown, and the same obligation in another bundle stays unverified. A disposition with that status on a row that reads pass or fail is refused
+    """
+
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
@@ -46,6 +51,23 @@ class Disposition(ContractModel):
     """
     A decision record id; hw/decisions/DR-###-<slug>.md holds it
     """
+    version: Annotated[str | None, Field(pattern="^v[1-9][0-9]*$")] = None
+    """
+    the built version the finding was given on
+    """
+    requirement: Annotated[str | None, Field(pattern="^REQ-[0-9]{3}$")] = None
+    """
+    the requirement an accepted_not_verified disposition is scoped to
+    """
+    obligation: Annotated[
+        str | None,
+        Field(
+            pattern="^[a-z][a-z0-9_]*(\\.[a-z0-9][a-z0-9_]*)*@(product|[A-Z]{2,5}-[0-9]{4}(@[a-z][a-z0-9_-]*)?(\\.[a-z][a-z0-9_]*)?(/[a-z][a-z0-9_]*)?(#[a-z][a-z0-9_]*(:[a-z][a-z0-9_]*)?)?|IF-[0-9]{3}(#[a-z][a-z0-9_]*)?|REQ-[0-9]{3}|op:[a-z][a-z0-9_-]*)$"
+        ),
+    ] = None
+    """
+    the obligation of the producer bundle whose row the disposition names
+    """
     replacement_evidence: Annotated[
         list[Annotated[str, StringConstraints(pattern=r"^EV-[0-9]{3}$")]] | None, Field(min_length=1)
     ] = None
@@ -57,7 +79,7 @@ class Disposition(ContractModel):
 
 class BenchhandFindingDispositionsHwManufacturingFindingsYaml(ContractModel):
     """
-    The lead's dispositions of immutable producer findings. Each names the finding id and the exact producer bundle manifest it lives in; producer rows are never copied or edited here. Declining or waiving a finding never turns a mandatory fail or unknown into a pass: the original outcome is evaluated together with the permitted, scoped disposition
+    The lead's dispositions of immutable producer findings. Each names the finding id and the exact producer bundle manifest it lives in; producer rows are never copied or edited here. The file is append-only: a later disposition of the same finding in the same bundle manifest supersedes an earlier one, and a rerun publishes a new bundle beside the old one, so it adds findings and never removes a fail. The activity that owns a finding is derived from its code by the flow profile's route table, and is not stored. Declining or waiving a finding never turns a mandatory fail or unknown into a pass: the original outcome is evaluated together with the permitted, scoped disposition
     """
 
     model_config = ConfigDict(

@@ -29,6 +29,24 @@
               }
             }
           ]
+        },
+        {
+          "dispositions": [
+            {
+              "finding": "access_op_1",
+              "code": "assembly.access.unknown",
+              "producer": {
+                "bundle": "hw/checks/v2/assembly-access",
+                "manifest_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+              },
+              "status": "accepted_not_verified",
+              "reason": "no tool reach model yet; the owner accepts the row unverified",
+              "decision": "DR-020",
+              "version": "v2",
+              "requirement": "REQ-001",
+              "obligation": "assembly.access@op:op-1"
+            }
+          ]
         }
       ],
       "invalid": [
@@ -78,6 +96,30 @@
             "dispositions": {
               "not": "an-array"
             }
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "dispositions": [
+              {
+                "finding": "access_op_1",
+                "code": "assembly.access.unknown",
+                "producer": {
+                  "bundle": "hw/checks/v2/assembly-access",
+                  "manifest_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+                },
+                "status": "accepted_not_verified",
+                "reason": "no tool reach model yet; the owner accepts the row unverified",
+                "decision": "DR-020",
+                "version": "v2",
+                "requirement": "REQ-001",
+                "obligation": "assembly.access@op:op-1"
+              }
+            ],
+            "x-conformance-unknown": true
           }
         }
       ]

@@ -17,9 +17,12 @@ direction: right
     "finding": "semantic_id" { constraint: "req" }
     "code": "finding_code"
     "producer": "object" { constraint: "req" }
-    "status": "enum open|resolved|accepted_waiver|declined" { constraint: "req" }
+    "status": "enum open|resolved|accepted_waiver|declined|accepted_not_ve…" { constraint: "req" }
     "reason": "text" { constraint: "req" }
     "decision": "decision"
+    "version": "version"
+    "requirement": "requirement_id"
+    "obligation": "obligation_id"
     "replacement_evidence": "evidence_id[1..*]"
     "waiver": "waiver"
   }
