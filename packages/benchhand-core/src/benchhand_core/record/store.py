@@ -8,12 +8,17 @@
 validation can report them all. `load_record` is strict: it raises the first error. `save_record` and
 `save_document` validate every document before any file is touched, then replace each changed file
 atomically. A saved file keeps the key order it had, and a file whose content is unchanged is not rewritten.
+`save_document_text` writes one document's checked text inside the root, following no link (FR-080).
 """
 
 from __future__ import annotations
 
+import contextlib
+import errno
 import os
 import re
+import secrets
+import stat
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -649,6 +654,133 @@ def save_document(root: Path, spec: DocumentSpec, document: Document) -> None:
     text = _render(root, spec, document)
     if text is not None:
         _replace(root, spec.path, text)
+
+
+def save_document_text(root: Path, spec: DocumentSpec, text: str) -> None:
+    """Write `text` as `spec`'s file, after checking it as `read_document` does, so a text that breaks its
+    contract is refused before any file is touched (FR-007). The text is written as it is, so its comments,
+    key order and flow style stay.
+
+    The file is reached from `root` one folder at a time without following a link, missing folders are
+    created, and it is written through those folder handles: a temporary file in its folder, flushed to disk,
+    then renamed over it (FR-080). A link at any part, a target that is not a regular file or absent, or a
+    folder replaced while the file is written gives `record.path_refused`, and nothing outside `root` is read
+    or changed."""
+    document_from_text(spec, text)
+    *folders, name = _plain_parts(spec.path)
+    fds: list[int] = []
+    try:
+        fds.append(os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC))
+        for index, folder in enumerate(folders):
+            fds.append(_enter_folder(fds[-1], folder, spec.path, "/".join(folders[: index + 1])))
+        _replace_through(fds, folders, name, spec.path, text)
+    except OSError as failure:
+        raise RecordError(spec.path, f"cannot be written: {os.strerror(failure.errno or 0)}") from None
+    finally:
+        for fd in fds:
+            os.close(fd)
+
+
+# --- no-follow containment (FR-080) -----------------------------------------------------------------------
+# STUB(bhn-kumu): storage/paths.py's SafeRoot replaces this walk; the tests of save_document_text stay.
+
+_FOLDER = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+_TEMPORARY = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
+# what a no-follow open of a folder that is a link gives: ELOOP (Linux), ENOTDIR (macOS), EMLINK (FreeBSD)
+_LINK_ERRNOS = frozenset({errno.ELOOP, errno.ENOTDIR, errno.EMLINK})
+
+
+def _path_refused(path: str, message: str) -> RecordError:
+    return RecordError(path, message, code="record.path_refused")
+
+
+def _plain_parts(path: str) -> list[str]:
+    """The parts of a document path. A DocumentSpec path is built by code, and a finding can't locate one with
+    an empty, . or .. part, so such a path is a programming error, not a finding."""
+    parts = path.split("/")
+    if any(part in ("", ".", "..") or "\0" in part for part in parts):
+        raise ValueError("a document path is relative, with no empty, . or .. part")
+    return parts
+
+
+def _open_folder(parent: int, name: str, path: str, shown: str) -> int | None:
+    """The folder `name` below `parent`, opened without following a link; None when it does not exist."""
+    try:
+        return os.open(name, _FOLDER, dir_fd=parent)
+    except FileNotFoundError:
+        return None
+    except OSError as failure:
+        if failure.errno in _LINK_ERRNOS:
+            raise _path_refused(path, f"{shown} is a symbolic link or not a folder") from None
+        raise
+
+
+def _enter_folder(parent: int, name: str, path: str, shown: str) -> int:
+    """The folder `name` below `parent`, created when missing, opened without following a link."""
+    fd = _open_folder(parent, name, path, shown)
+    if fd is None:
+        with contextlib.suppress(FileExistsError):
+            os.mkdir(name, dir_fd=parent)
+        fd = _open_folder(parent, name, path, shown)
+    if fd is None:
+        raise _path_refused(path, f"{shown} was removed while it was opened")
+    return fd
+
+
+def _target_mode(folder: int, name: str, path: str) -> int | None:
+    """The permissions of the regular file `name` in `folder`, None when it is absent; refused otherwise."""
+    try:
+        status = os.stat(name, dir_fd=folder, follow_symlinks=False)
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(status.st_mode):
+        raise _path_refused(path, "is a symbolic link or not a regular file")
+    return stat.S_IMODE(status.st_mode)
+
+
+def _write_temporary(folder: int, name: str, text: str, mode: int | None) -> str:
+    """A new file in `folder` holding `text`, flushed to disk, with `mode` when given; its name."""
+    temporary = f".{name}.{secrets.token_hex(8)}.tmp"
+    stream = os.fdopen(os.open(temporary, _TEMPORARY, 0o666, dir_fd=folder), "wb")
+    try:
+        with stream:
+            if mode is not None:
+                os.fchmod(stream.fileno(), mode)
+            stream.write(text.encode("utf-8"))
+            stream.flush()
+            os.fsync(stream.fileno())
+    except BaseException:
+        os.unlink(temporary, dir_fd=folder)
+        raise
+    return temporary
+
+
+def _check_still_placed(fds: list[int], folders: list[str], path: str) -> None:
+    """Refuse when a folder held open is no longer the one its name points at, such as one swapped for a link."""
+    for index, (parent, name, held) in enumerate(zip(fds[:-1], folders, fds[1:], strict=True)):
+        try:
+            placed = os.stat(name, dir_fd=parent, follow_symlinks=False)
+        except FileNotFoundError:
+            placed = None
+        opened = os.fstat(held)
+        if placed is None or (placed.st_dev, placed.st_ino) != (opened.st_dev, opened.st_ino):
+            shown = "/".join(folders[: index + 1])
+            raise _path_refused(path, f"{shown} was replaced while the file was written")
+
+
+def _replace_through(fds: list[int], folders: list[str], name: str, path: str, text: str) -> None:
+    """Replace `name` in the last folder of `fds` by `text`, through a temporary file and a rename."""
+    folder = fds[-1]
+    temporary = _write_temporary(folder, name, text, _target_mode(folder, name, path))
+    try:
+        _check_still_placed(fds, folders, path)
+        _target_mode(folder, name, path)
+        os.rename(temporary, name, src_dir_fd=folder, dst_dir_fd=folder)
+    except BaseException:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(temporary, dir_fd=folder)
+        raise
+    os.fsync(folder)
 
 
 def save_decision(root: Path, decision: Decision) -> None:

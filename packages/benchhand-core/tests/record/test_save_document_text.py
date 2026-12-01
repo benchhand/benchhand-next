@@ -1,0 +1,267 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""save_document_text: one document's text checked against its contract, then written inside the record root
+through a temporary file and a rename, refusing a link at any path part (FR-007, FR-080)."""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+import os
+import signal
+from collections.abc import Iterator
+from importlib.resources import files
+from pathlib import Path
+from types import FrameType
+from typing import Any
+
+import pytest
+import yaml
+from benchhand_core.record import documents, store
+from benchhand_core.record.errors import RecordError, RecordSchemaError
+
+OUTSIDE_TEXT = b"record_version: 3\nid: outside-the-root\n"
+OUTSIDE_MTIME_NS = 1_000_000_000_000_000_000  # set on the outside folder, so any entry made in it shows
+
+
+def product_example() -> dict[str, Any]:
+    """The first valid product of the contract's published examples."""
+    examples = files("benchhand_contracts") / "examples" / "record" / "product.examples.json"
+    [case, *_] = json.loads(examples.read_text(encoding="utf-8"))["cases"]
+    return case["valid"][0]
+
+
+def flow_style_text() -> str:
+    """A product.yaml whose mappings are flow style, with comments, and its keys in reverse contract order."""
+    product = product_example()
+    lines = ["# The record of a small product, written by hand.\n"]
+    for key in reversed(list(product)):
+        value = yaml.safe_dump(product[key], default_flow_style=True, width=1_000).strip()
+        value = value.removesuffix("\n...").strip()
+        lines.append(f"{key}: {value}  # {key} as asked\n")
+    return "".join(lines)
+
+
+@pytest.fixture
+def root(tmp_path: Path) -> Path:
+    project = tmp_path / "project"
+    (project / documents.HW).mkdir(parents=True)
+    return project
+
+
+@pytest.fixture
+def outside(tmp_path: Path) -> Path:
+    folder = tmp_path / "outside"
+    folder.mkdir()
+    (folder / "product.yaml").write_bytes(OUTSIDE_TEXT)
+    os.utime(folder, ns=(OUTSIDE_MTIME_NS, OUTSIDE_MTIME_NS))
+    return folder
+
+
+def untouched(outside: Path) -> bool:
+    """The outside folder holds only its file, as written, and no entry was made or removed in it."""
+    status = outside.stat()
+    return files_under(outside) == {"product.yaml": OUTSIDE_TEXT} and status.st_mtime_ns == OUTSIDE_MTIME_NS
+
+
+def files_under(folder: Path) -> dict[str, bytes]:
+    return {str(path.relative_to(folder)): path.read_bytes() for path in folder.rglob("*") if path.is_file()}
+
+
+def assert_refused(caught: pytest.ExceptionInfo[RecordError], tmp_path: Path) -> None:
+    """One record.path_refused at the document's path, quoting no host path."""
+    [finding] = caught.value.findings()
+    assert (finding.code, finding.path) == ("record.path_refused", documents.PRODUCT.path)
+    assert str(tmp_path) not in finding.message and str(tmp_path) not in str(caught.value)
+
+
+def test_valid_flow_style_text_is_written_with_its_comments_and_key_order(root: Path) -> None:
+    (root / documents.PRODUCT.path).write_text("record_version: 3\n", encoding="utf-8")
+    text = flow_style_text()
+
+    store.save_document_text(root, documents.PRODUCT, text)
+
+    assert (root / documents.PRODUCT.path).read_bytes() == text.encode("utf-8")
+    assert store.read_document(root, documents.PRODUCT).id == product_example()["id"]
+    assert sorted(os.listdir(root / documents.HW)) == ["product.yaml"]  # no temporary file is left
+
+
+def test_a_missing_folder_is_created_inside_the_root(root: Path) -> None:
+    spec = dataclasses.replace(documents.PRODUCT, path="hw/nested/product.yaml")
+
+    store.save_document_text(root, spec, flow_style_text())
+
+    assert (root / "hw" / "nested" / "product.yaml").read_text(encoding="utf-8") == flow_style_text()
+
+
+def test_a_replaced_file_keeps_its_permissions(root: Path) -> None:
+    target = root / documents.PRODUCT.path
+    target.write_text("record_version: 3\n", encoding="utf-8")
+    target.chmod(0o640)
+
+    store.save_document_text(root, documents.PRODUCT, flow_style_text())
+
+    assert target.stat().st_mode & 0o777 == 0o640
+
+
+def test_invalid_text_is_refused_with_a_located_finding_before_any_write(root: Path) -> None:
+    target = root / documents.PRODUCT.path
+    target.write_text(flow_style_text(), encoding="utf-8")
+    before = files_under(root)
+    text = flow_style_text().replace("units: mm", "units: furlongs")
+
+    with pytest.raises(RecordSchemaError) as caught:
+        store.save_document_text(root, documents.PRODUCT, text)
+
+    [finding] = caught.value.findings()
+    assert (finding.path, finding.pointer) == (documents.PRODUCT.path, "/units")
+    assert "furlongs" not in finding.message
+    assert files_under(root) == before
+
+
+def test_a_target_linked_outside_the_root_is_refused(root: Path, outside: Path, tmp_path: Path) -> None:
+    (root / documents.PRODUCT.path).symlink_to(outside / "product.yaml")
+
+    with pytest.raises(RecordError) as caught:
+        store.save_document_text(root, documents.PRODUCT, flow_style_text())
+
+    assert_refused(caught, tmp_path)
+    assert untouched(outside)
+    assert (root / documents.PRODUCT.path).is_symlink()
+
+
+def test_a_target_under_a_linked_folder_is_refused(tmp_path: Path, outside: Path) -> None:
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / documents.HW).symlink_to(outside, target_is_directory=True)
+
+    with pytest.raises(RecordError) as caught:
+        store.save_document_text(root, documents.PRODUCT, flow_style_text())
+
+    assert_refused(caught, tmp_path)
+    assert untouched(outside)
+
+
+@pytest.fixture
+def alarm() -> Iterator[None]:
+    """Fail a test that blocks for more than five seconds instead of hanging the run."""
+
+    def blocked(_signum: int, _frame: FrameType | None) -> None:
+        raise TimeoutError("the save blocked")
+
+    previous = signal.signal(signal.SIGALRM, blocked)
+    signal.alarm(5)
+    yield
+    signal.alarm(0)
+    signal.signal(signal.SIGALRM, previous)
+
+
+@pytest.mark.usefixtures("alarm")
+def test_a_target_that_is_a_fifo_is_refused_without_blocking(root: Path, tmp_path: Path) -> None:
+    os.mkfifo(root / documents.PRODUCT.path)
+
+    with pytest.raises(RecordError) as caught:
+        store.save_document_text(root, documents.PRODUCT, flow_style_text())
+
+    assert_refused(caught, tmp_path)
+    assert sorted(os.listdir(root / documents.HW)) == ["product.yaml"]
+
+
+def test_a_folder_where_the_file_should_be_is_refused(root: Path, tmp_path: Path) -> None:
+    (root / documents.PRODUCT.path).mkdir()
+
+    with pytest.raises(RecordError) as caught:
+        store.save_document_text(root, documents.PRODUCT, flow_style_text())
+
+    assert_refused(caught, tmp_path)
+    assert os.listdir(root / documents.PRODUCT.path) == []
+
+
+def test_a_file_where_a_folder_should_be_is_refused(tmp_path: Path) -> None:
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / documents.HW).write_bytes(b"not a folder\n")
+
+    with pytest.raises(RecordError) as caught:
+        store.save_document_text(root, documents.PRODUCT, flow_style_text())
+
+    assert_refused(caught, tmp_path)
+    assert (root / documents.HW).read_bytes() == b"not a folder\n"
+
+
+@pytest.mark.parametrize(
+    "path", ["../product.yaml", "/product.yaml", "hw//product.yaml", "hw/./product.yaml"]
+)
+def test_a_path_that_is_not_plain_and_relative_is_refused_before_any_write(
+    root: Path, tmp_path: Path, path: str
+) -> None:
+    spec = dataclasses.replace(documents.PRODUCT, path=path)
+
+    with pytest.raises(ValueError, match="no empty, . or .. part") as caught:
+        store.save_document_text(root, spec, flow_style_text())
+
+    assert str(tmp_path) not in str(caught.value)
+    assert not (tmp_path / "product.yaml").exists() and files_under(root) == {}
+
+
+def swap_while_writing(monkeypatch: pytest.MonkeyPatch, swap: Any) -> None:
+    """Run `swap` after the temporary file is written and before it is renamed into place."""
+    write = store._write_temporary
+
+    def written_then_swapped(*args: Any) -> str:
+        temporary = write(*args)
+        swap()
+        return temporary
+
+    monkeypatch.setattr(store, "_write_temporary", written_then_swapped)
+
+
+def test_a_folder_swapped_for_a_link_while_writing_is_refused_and_nothing_outside_changes(
+    root: Path, outside: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hw = root / documents.HW
+    (hw / "product.yaml").write_bytes(b"record_version: 3\n")
+
+    def swap() -> None:
+        hw.rename(root / "moved")
+        hw.symlink_to(outside, target_is_directory=True)
+
+    swap_while_writing(monkeypatch, swap)
+
+    with pytest.raises(RecordError) as caught:
+        store.save_document_text(root, documents.PRODUCT, flow_style_text())
+
+    assert_refused(caught, tmp_path)
+    assert untouched(outside)
+    assert files_under(root / "moved") == {"product.yaml": b"record_version: 3\n"}  # the temporary is removed
+
+
+def test_a_target_swapped_for_a_link_while_writing_is_refused_and_the_file_outside_is_unchanged(
+    root: Path, outside: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = root / documents.PRODUCT.path
+    target.write_bytes(b"record_version: 3\n")
+
+    def swap() -> None:
+        target.unlink()
+        target.symlink_to(outside / "product.yaml")
+
+    swap_while_writing(monkeypatch, swap)
+
+    with pytest.raises(RecordError) as caught:
+        store.save_document_text(root, documents.PRODUCT, flow_style_text())
+
+    assert_refused(caught, tmp_path)
+    assert untouched(outside)
+    assert sorted(os.listdir(root / documents.HW)) == ["product.yaml"] and target.is_symlink()
+
+
+def test_a_project_folder_that_cannot_be_opened_names_no_host_path(tmp_path: Path) -> None:
+    with pytest.raises(RecordError) as caught:
+        store.save_document_text(tmp_path / "absent", documents.PRODUCT, flow_style_text())
+
+    [finding] = caught.value.findings()
+    assert finding.path == documents.PRODUCT.path
+    assert str(tmp_path) not in finding.message and str(tmp_path) not in str(caught.value)
