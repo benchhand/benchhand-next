@@ -6,7 +6,7 @@ The YAML front matter between the two --- lines at the top of a decision record;
 
 ## Diagrams
 
-4 types in 1 diagrams.
+6 types in 1 diagrams.
 
 ### 1. `decision`
 
@@ -17,7 +17,9 @@ Relationships in diagram 1:
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
 | gate_decision | composition via `approval` | approval | 0..1 |
+| gate_decision | composition via `commits` | commitment_scope | 0..1 |
 | decision | inheritance (the source is the parent) | gate_decision | — |
+| design_decision | composition via `accepts` | acceptance_scope | 0..1 |
 | decision | inheritance (the source is the parent) | design_decision | — |
 
 ## Types
@@ -31,7 +33,7 @@ Relationships in diagram 1:
 
 ### `gate_decision`
 
-A flow gate state. provisional: the fast checks passed and the flow may build on it until the full check and the human gate; approved: the gate is passed; void: a provisional or approved gate is withdrawn. An approved gate supersedes its provisional one, and a void supersedes what it withdraws. An approved gate carries its approval unless the policy mode of its gate is auto, which validation checks against hw/policy.yaml
+A flow gate state. provisional: the fast checks passed and the flow may build on it until the full check and the human gate; approved: the gate is passed; void: a provisional or approved gate is withdrawn. An approved gate supersedes its provisional one, and a void supersedes what it withdraws. An approved gate carries its approval unless the policy mode of its gate is auto, which validation checks against hw/policy.yaml. A provisional gate carries no approval, or one with channel auto: the engine records the provisional layout_freeze step itself (spec 001, FR-014 and FR-034). A void gate carries no approval. A decision that commits records the owner's commitment (spec 001, FR-069), so it is approved, in chat, and names who approved and quotes their words, each with at least one character that isn't whitespace (Common.nonblank_text), as the transition request's approval does; channel auto never commits. That by names the project owner (record/product's owner) is a validation rule, not a schema rule
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -46,6 +48,7 @@ A flow gate state. provisional: the fast checks passed and the flow may build on
 | `evidence` | `project_path[1..*]` | no | The result files the gate decided on |
 | `supersedes` | `decisions` | no |  |
 | `approval` | `approval` | no |  |
+| `commits` | `commitment_scope` | no | The owner's commitment this decision records. Only a decision with this scope satisfies a commitment, and only for the kind, the version and the basis it names; an accepted decision with another scope, or none, authorizes no commitment |
 
 ### `approval`
 
@@ -56,6 +59,16 @@ Who approved a gate and through which channel: app (an MCP App), form (a form el
 | `channel` | `enum app\|form\|chat\|auto` | yes |  |
 | `by` | `text` | no |  |
 | `quote` | `text` | no |  |
+
+### `commitment_scope`
+
+What a commitment decision commits to: the commitment's kind, the version it is made on, and the sha256 of its basis, the named items with their sha256 that record/product's flow.commitments entry holds
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `kind` | `commitment_kind = brief\|approach\|freeze\|issue` | yes |  |
+| `version` | `version` | yes |  |
+| `basis` | `sha256` | yes |  |
 
 ### `design_decision`
 
@@ -72,3 +85,25 @@ A design decision. superseded names the decisions that replace it in superseded_
 | `decision_makers` | `people` | no |  |
 | `consulted` | `people` | no |  |
 | `informed` | `people` | no |  |
+| `accepts` | `acceptance_scope` | no | The unknown result this decision accepts as not verified. A decision that accepts results without it is an unscoped acceptance, which counts for no result |
+| `confirms` | `decisions` | no | The migrated decisions the owner confirms by this decision, which lifts their block on freeze and issue |
+
+### `acceptance_scope`
+
+The one result row a decision accepts as not verified (spec 001, FR-071): the requirement, the obligation, the version, the sealed result bundle under .benchhand/sealed/, and result, the sha256 of that bundle's manifest. It covers that exact row and no rerun of it
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `requirement` | `requirement_id` | yes |  |
+| `obligation` | `obligation_id` | yes |  |
+| `version` | `version` | yes |  |
+| `bundle` | `sealed_bundle_path` | yes |  |
+| `result` | `sha256` | yes |  |
+
+## Enums
+
+Named enum definitions, and the enums of fields that have more than 6 values, which the field's type does not spell out. Enums have no colour in the diagrams.
+
+| Enum | Values | Description |
+|---|---|---|
+| `commitment_kind` | `brief`, `approach`, `freeze`, `issue` | The four commitments of the hybrid flow profile, each an owner act on its gate (spec 001, FR-068): brief, the human step on the edge out of specify; approach, the layout_freeze human step; freeze, the design_freeze human step; issue, the release step |

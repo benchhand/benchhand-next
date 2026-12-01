@@ -8,24 +8,9 @@ export type BenchhandDecisionRecordFrontMatterHwDecisionsDRSlugMd =
   BenchhandDecisionRecordFrontMatterHwDecisionsDRSlugMd1 & BenchhandDecisionRecordFrontMatterHwDecisionsDRSlugMd2;
 export type BenchhandDecisionRecordFrontMatterHwDecisionsDRSlugMd1 = GateDecision | DesignDecision;
 /**
- * One line of text
+ * A flow gate state. provisional: the fast checks passed and the flow may build on it until the full check and the human gate; approved: the gate is passed; void: a provisional or approved gate is withdrawn. An approved gate supersedes its provisional one, and a void supersedes what it withdraws. An approved gate carries its approval unless the policy mode of its gate is auto, which validation checks against hw/policy.yaml. A provisional gate carries no approval, or one with channel auto: the engine records the provisional layout_freeze step itself (spec 001, FR-014 and FR-034). A void gate carries no approval. A decision that commits records the owner's commitment (spec 001, FR-069), so it is approved, in chat, and names who approved and quotes their words, each with at least one character that isn't whitespace (Common.nonblank_text), as the transition request's approval does; channel auto never commits. That by names the project owner (record/product's owner) is a validation rule, not a schema rule
  */
-export type Title = string;
-/**
- * @minItems 1
- *
- * Items: A decision record id; hw/decisions/DR-###-<slug>.md holds it
- */
-export type Decisions = [string, ...string[]];
-/**
- * @minItems 1
- */
-export type People = [Title, ...Title[]];
-
-/**
- * A flow gate state. provisional: the fast checks passed and the flow may build on it until the full check and the human gate; approved: the gate is passed; void: a provisional or approved gate is withdrawn. An approved gate supersedes its provisional one, and a void supersedes what it withdraws. An approved gate carries its approval unless the policy mode of its gate is auto, which validation checks against hw/policy.yaml
- */
-export interface GateDecision {
+export type GateDecision = {
   /**
    * A decision record id; hw/decisions/DR-###-<slug>.md holds it
    */
@@ -69,7 +54,35 @@ export interface GateDecision {
   evidence?: [string, ...string[]];
   supersedes?: Decisions;
   approval?: Approval;
-}
+  commits?: CommitmentScope;
+};
+/**
+ * One line of text
+ */
+export type Title = string;
+/**
+ * @minItems 1
+ *
+ * Items: A decision record id; hw/decisions/DR-###-<slug>.md holds it
+ */
+export type Decisions = [string, ...string[]];
+/**
+ * The four commitments of the hybrid flow profile, each an owner act on its gate (spec 001, FR-068): brief, the human step on the edge out of specify; approach, the layout_freeze human step; freeze, the design_freeze human step; issue, the release step
+ */
+export type CommitmentKind = "brief" | "approach" | "freeze" | "issue";
+/**
+ * @minItems 1
+ */
+export type People = [Title, ...Title[]];
+/**
+ * The migrated decisions the owner confirms by this decision, which lifts their block on freeze and issue
+ *
+ * @minItems 1
+ *
+ * Items: A decision record id; hw/decisions/DR-###-<slug>.md holds it
+ */
+export type Decisions1 = [string, ...string[]];
+
 /**
  * Who approved a gate and through which channel: app (an MCP App), form (a form elicitation), chat (the user's words in the conversation) or auto (the policy mode auto, without a human). Every channel but auto names who approved and quotes their words
  */
@@ -77,6 +90,17 @@ export interface Approval {
   channel: "app" | "form" | "chat" | "auto";
   by?: string;
   quote?: string;
+}
+/**
+ * The owner's commitment this decision records. Only a decision with this scope satisfies a commitment, and only for the kind, the version and the basis it names; an accepted decision with another scope, or none, authorizes no commitment
+ */
+export interface CommitmentScope {
+  kind: CommitmentKind;
+  /**
+   * A built version label
+   */
+  version: string;
+  basis: string;
 }
 /**
  * A design decision. superseded names the decisions that replace it in superseded_by; no other status has superseded_by
@@ -94,6 +118,27 @@ export interface DesignDecision {
   decision_makers?: People;
   consulted?: People;
   informed?: People;
+  accepts?: AcceptanceScope;
+  confirms?: Decisions1;
+}
+/**
+ * The unknown result this decision accepts as not verified. A decision that accepts results without it is an unscoped acceptance, which counts for no result
+ */
+export interface AcceptanceScope {
+  requirement: string;
+  /**
+   * family@anchor: anchor is product, a PN with optional @occurrence, .component, /operation and #feature (with an optional :region), an IF with optional #feature, a REQ, or op:<assembly operation>
+   */
+  obligation: string;
+  /**
+   * A built version label
+   */
+  version: string;
+  /**
+   * A new bundle's project-relative path, under .benchhand/sealed/, with no . or .. segment
+   */
+  bundle: string;
+  result: string;
 }
 export interface BenchhandDecisionRecordFrontMatterHwDecisionsDRSlugMd2 {
   /**
@@ -102,4 +147,34 @@ export interface BenchhandDecisionRecordFrontMatterHwDecisionsDRSlugMd2 {
   id: string;
   kind: "gate" | "design";
   [k: string]: unknown;
+}
+/**
+ * What a commitment decision commits to: the commitment's kind, the version it is made on, and the sha256 of its basis, the named items with their sha256 that record/product's flow.commitments entry holds
+ */
+export interface CommitmentScope1 {
+  kind: CommitmentKind;
+  /**
+   * A built version label
+   */
+  version: string;
+  basis: string;
+}
+/**
+ * The one result row a decision accepts as not verified (spec 001, FR-071): the requirement, the obligation, the version, the sealed result bundle under .benchhand/sealed/, and result, the sha256 of that bundle's manifest. It covers that exact row and no rerun of it
+ */
+export interface AcceptanceScope1 {
+  requirement: string;
+  /**
+   * family@anchor: anchor is product, a PN with optional @occurrence, .component, /operation and #feature (with an optional :region), an IF with optional #feature, a REQ, or op:<assembly operation>
+   */
+  obligation: string;
+  /**
+   * A built version label
+   */
+  version: string;
+  /**
+   * A new bundle's project-relative path, under .benchhand/sealed/, with no . or .. segment
+   */
+  bundle: string;
+  result: string;
 }

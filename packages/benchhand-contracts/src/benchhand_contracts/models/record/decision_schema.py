@@ -37,53 +37,62 @@ class Status(Enum):
     void = "void"
 
 
-class GateDecision(ContractModel):
+class CommitmentKind(Enum):
     """
-    A flow gate state. provisional: the fast checks passed and the flow may build on it until the full check and the human gate; approved: the gate is passed; void: a provisional or approved gate is withdrawn. An approved gate supersedes its provisional one, and a void supersedes what it withdraws. An approved gate carries its approval unless the policy mode of its gate is auto, which validation checks against hw/policy.yaml
+    The four commitments of the hybrid flow profile, each an owner act on its gate (spec 001, FR-068): brief, the human step on the edge out of specify; approach, the layout_freeze human step; freeze, the design_freeze human step; issue, the release step
+    """
+
+    brief = "brief"
+    approach = "approach"
+    freeze = "freeze"
+    issue = "issue"
+
+
+class CommitmentScope(ContractModel):
+    """
+    What a commitment decision commits to: the commitment's kind, the version it is made on, and the sha256 of its basis, the named items with their sha256 that record/product's flow.commitments entry holds
     """
 
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
     )
-    id: Annotated[str, Field(pattern="^DR-[0-9]{3}$")]
+    kind: CommitmentKind
+    version: Annotated[str, Field(pattern="^v[1-9][0-9]*$")]
     """
-    A decision record id; hw/decisions/DR-###-<slug>.md holds it
+    A built version label
     """
-    kind: Literal["gate"]
-    title: Annotated[
+    basis: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
+
+
+class AcceptanceScope(ContractModel):
+    """
+    The one result row a decision accepts as not verified (spec 001, FR-071): the requirement, the obligation, the version, the sealed result bundle under .benchhand/sealed/, and result, the sha256 of that bundle's manifest. It covers that exact row and no rerun of it
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    requirement: Annotated[str, Field(pattern="^REQ-[0-9]{3}$")]
+    obligation: Annotated[
         str,
         Field(
-            pattern="^[^\\n]*[^\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff][^\\n]*$"
+            pattern="^[a-z][a-z0-9_]*(\\.[a-z0-9][a-z0-9_]*)*@(product|[A-Z]{2,5}-[0-9]{4}(@[a-z][a-z0-9_-]*)?(\\.[a-z][a-z0-9_]*)?(/[a-z][a-z0-9_]*)?(#[a-z][a-z0-9_]*(:[a-z][a-z0-9_]*)?)?|IF-[0-9]{3}(#[a-z][a-z0-9_]*)?|REQ-[0-9]{3}|op:[a-z][a-z0-9_-]*)$"
         ),
     ]
     """
-    One line of text
+    family@anchor: anchor is product, a PN with optional @occurrence, .component, /operation and #feature (with an optional :region), an IF with optional #feature, a REQ, or op:<assembly operation>
     """
-    date: Annotated[str, Field(pattern="^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$")]
-    status: Status
-    gate: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*$")]
+    version: Annotated[str, Field(pattern="^v[1-9][0-9]*$")]
     """
-    A flow gate id; flow.yaml names the gates
+    A built version label
     """
-    stage: common_schema.Stage
+    bundle: Annotated[str, Field(pattern="^\\.benchhand/sealed/[^\\\\]+$")]
     """
-    The flow stage the gate belongs to
+    A new bundle's project-relative path, under .benchhand/sealed/, with no . or .. segment
     """
-    version: Annotated[str | None, Field(pattern="^v[1-9][0-9]*$")] = None
-    """
-    The built version the gate decided on
-    """
-    evidence: Annotated[
-        list[Annotated[str, StringConstraints(pattern=r"^hw/[^\\]+$")]] | None, Field(min_length=1)
-    ] = None
-    """
-    The result files the gate decided on
-    """
-    supersedes: Annotated[
-        list[Annotated[str, StringConstraints(pattern=r"^DR-[0-9]{3}$")]] | None, Field(min_length=1)
-    ] = None
-    approval: Approval | None = None
+    result: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
 
 
 class Status1(Enum):
@@ -157,21 +166,16 @@ class DesignDecision(ContractModel):
         | None,
         Field(min_length=1),
     ] = None
-
-
-class BenchhandDecisionRecordFrontMatterHwDecisionsDrSlugMd1(GateDecision):
+    accepts: AcceptanceScope | None = None
     """
-    The YAML front matter between the two --- lines at the top of a decision record; the Markdown body after it is kept verbatim and has no required sections. kind gate records a flow gate state (approved, provisional or void); kind design records a design decision (proposed, accepted, rejected or superseded). A decision cited as the approval of a freeze, an engineering change or the flow profile must be a gate decision with status approved or a design decision with status accepted
+    The unknown result this decision accepts as not verified. A decision that accepts results without it is an unscoped acceptance, which counts for no result
     """
-
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    id: Annotated[str, Field(pattern="^DR-[0-9]{3}$")]
+    confirms: Annotated[
+        list[Annotated[str, StringConstraints(pattern=r"^DR-[0-9]{3}$")]] | None, Field(min_length=1)
+    ] = None
     """
-    A decision record id; hw/decisions/DR-###-<slug>.md holds it
+    The migrated decisions the owner confirms by this decision, which lifts their block on freeze and issue
     """
-    kind: Literal["gate"]
 
 
 class BenchhandDecisionRecordFrontMatterHwDecisionsDrSlugMd2(DesignDecision):
@@ -187,6 +191,74 @@ class BenchhandDecisionRecordFrontMatterHwDecisionsDrSlugMd2(DesignDecision):
     A decision record id; hw/decisions/DR-###-<slug>.md holds it
     """
     kind: Literal["design"]
+
+
+class GateDecision(ContractModel):
+    """
+    A flow gate state. provisional: the fast checks passed and the flow may build on it until the full check and the human gate; approved: the gate is passed; void: a provisional or approved gate is withdrawn. An approved gate supersedes its provisional one, and a void supersedes what it withdraws. An approved gate carries its approval unless the policy mode of its gate is auto, which validation checks against hw/policy.yaml. A provisional gate carries no approval, or one with channel auto: the engine records the provisional layout_freeze step itself (spec 001, FR-014 and FR-034). A void gate carries no approval. A decision that commits records the owner's commitment (spec 001, FR-069), so it is approved, in chat, and names who approved and quotes their words, each with at least one character that isn't whitespace (Common.nonblank_text), as the transition request's approval does; channel auto never commits. That by names the project owner (record/product's owner) is a validation rule, not a schema rule
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    id: Annotated[str, Field(pattern="^DR-[0-9]{3}$")]
+    """
+    A decision record id; hw/decisions/DR-###-<slug>.md holds it
+    """
+    kind: Literal["gate"]
+    title: Annotated[
+        str,
+        Field(
+            pattern="^[^\\n]*[^\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff][^\\n]*$"
+        ),
+    ]
+    """
+    One line of text
+    """
+    date: Annotated[str, Field(pattern="^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$")]
+    status: Status
+    gate: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*$")]
+    """
+    A flow gate id; flow.yaml names the gates
+    """
+    stage: common_schema.Stage
+    """
+    The flow stage the gate belongs to
+    """
+    version: Annotated[str | None, Field(pattern="^v[1-9][0-9]*$")] = None
+    """
+    The built version the gate decided on
+    """
+    evidence: Annotated[
+        list[Annotated[str, StringConstraints(pattern=r"^hw/[^\\]+$")]] | None, Field(min_length=1)
+    ] = None
+    """
+    The result files the gate decided on
+    """
+    supersedes: Annotated[
+        list[Annotated[str, StringConstraints(pattern=r"^DR-[0-9]{3}$")]] | None, Field(min_length=1)
+    ] = None
+    approval: Approval | None = None
+    commits: CommitmentScope | None = None
+    """
+    The owner's commitment this decision records. Only a decision with this scope satisfies a commitment, and only for the kind, the version and the basis it names; an accepted decision with another scope, or none, authorizes no commitment
+    """
+
+
+class BenchhandDecisionRecordFrontMatterHwDecisionsDrSlugMd1(GateDecision):
+    """
+    The YAML front matter between the two --- lines at the top of a decision record; the Markdown body after it is kept verbatim and has no required sections. kind gate records a flow gate state (approved, provisional or void); kind design records a design decision (proposed, accepted, rejected or superseded). A decision cited as the approval of a freeze, an engineering change or the flow profile must be a gate decision with status approved or a design decision with status accepted
+    """
+
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    id: Annotated[str, Field(pattern="^DR-[0-9]{3}$")]
+    """
+    A decision record id; hw/decisions/DR-###-<slug>.md holds it
+    """
+    kind: Literal["gate"]
 
 
 class BenchhandDecisionRecordFrontMatterHwDecisionsDrSlugMd(
@@ -223,6 +295,47 @@ class BenchhandDecisionRecordFrontMatterHwDecisionsDrSlugMd(
                     "version": "v3",
                     "supersedes": ["DR-012"],
                     "approval": {"channel": "chat", "by": "the user", "quote": "Yes, freeze the layout."},
+                },
+                {
+                    "id": "DR-014",
+                    "kind": "gate",
+                    "title": "The approach of v3 agreed",
+                    "date": "2026-11-24",
+                    "status": "approved",
+                    "gate": "layout_freeze",
+                    "stage": "layout",
+                    "version": "v3",
+                    "supersedes": ["DR-012"],
+                    "approval": {"channel": "chat", "by": "A. Owner", "quote": "Yes, that's the approach."},
+                    "commits": {
+                        "kind": "approach",
+                        "version": "v3",
+                        "basis": "5d41402abc4b2a76b9719d911017c592ae0f1e3b5c7f1fc2b2f9a6c1d3e4f5a6",
+                    },
+                },
+                {
+                    "id": "DR-020",
+                    "kind": "design",
+                    "title": "Access of op-1 accepted, not verified",
+                    "date": "2026-11-25",
+                    "status": "accepted",
+                    "decision_makers": ["A. Owner"],
+                    "accepts": {
+                        "requirement": "REQ-001",
+                        "obligation": "assembly.access@op:op-1",
+                        "version": "v3",
+                        "bundle": ".benchhand/sealed/checks/v3/assembly-access",
+                        "result": "9b74c9897bac770ffc029102a200c5de4c5e7d1f3a2b6c8d9e0f1a2b3c4d5e6f",
+                    },
+                },
+                {
+                    "id": "DR-021",
+                    "kind": "design",
+                    "title": "The migrated layout freeze confirmed",
+                    "date": "2026-11-26",
+                    "status": "accepted",
+                    "decision_makers": ["A. Owner"],
+                    "confirms": ["DR-002"],
                 },
                 {
                     "id": "DR-003",

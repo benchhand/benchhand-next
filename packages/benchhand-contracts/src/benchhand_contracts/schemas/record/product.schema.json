@@ -3,7 +3,7 @@
   "$id": "https://benchhand.github.io/benchhand/contracts/record/product.schema.json",
   "title": "benchhand product record (hw/product.yaml)",
   "description": "The product record, hw/product.yaml: the product's identity, units, regime and general tolerance, its use case, the flow settings, and its design, manufacturing, storage and drawing defaults.",
-  "x-version": "1.1.0",
+  "x-version": "1.2.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -95,6 +95,25 @@
         },
         "profile": {
           "$ref": "#/$defs/profile"
+        },
+        "definition": {
+          "description": "The flow profile the record runs under. Absent means the pinned legacy profile (spec 001, FR-075)",
+          "$ref": "#/$defs/flow_definition"
+        },
+        "commitments": {
+          "description": "The owner's commitments, in the order they were made; a later one of a kind supersedes an earlier one. Validation checks that the latest freeze commitment and frozen name the same version and decision, which the schema can't",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/commitment"
+          }
+        },
+        "make_and_test": {
+          "description": "The project's opt-in for the fifth phase, Make and test; absent means off (spec 001, FR-066)",
+          "type": "boolean"
+        },
+        "release_purpose": {
+          "$ref": "#/$defs/release_purpose"
         }
       },
       "dependentRequired": {
@@ -262,6 +281,10 @@
     },
     "use_case": {
       "$ref": "#/$defs/use_case"
+    },
+    "owner": {
+      "description": "The project owner, the one person whose approval in chat a commitment decision needs: its approval's by must name them (spec 001, FR-069)",
+      "$ref": "common.schema.json#/$defs/nonblank_text"
     }
   },
   "examples": [
@@ -509,6 +532,32 @@
       "flow": {
         "stage": "layout",
         "recheck_from": "layout",
+        "definition": {
+          "id": "hybrid",
+          "revision": 1
+        },
+        "commitments": [
+          {
+            "kind": "brief",
+            "version": "v1",
+            "decision": "DR-006",
+            "basis": [
+              {
+                "item": "requirement:REQ-001",
+                "sha256": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae"
+              },
+              {
+                "item": "verification:REQ-001",
+                "sha256": "fcde2b2edba56bf408601fb721fe9b5c338d10ee429ea04fae5511b68fbf8fb9"
+              }
+            ]
+          }
+        ],
+        "make_and_test": false,
+        "release_purpose": {
+          "revision": "A",
+          "claims_trial_evidence": false
+        },
         "profile": {
           "decision": "DR-010",
           "fea": {
@@ -811,7 +860,8 @@
           "reason": "not recorded before record version 2",
           "question": "Q-011"
         }
-      }
+      },
+      "owner": "A. Owner"
     }
   ],
   "$defs": {
@@ -1153,6 +1203,144 @@
           "items": {
             "$ref": "common.schema.json#/$defs/pn"
           }
+        }
+      }
+    },
+    "flow_definition": {
+      "description": "A flow profile: its id, such as hybrid, and its revision",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "revision"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/flow_profile_id"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "flow_profile_id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$"
+    },
+    "commitment": {
+      "description": "One owner commitment (spec 001, FR-068 and FR-069): its kind, the version it was made on, the decision that records it, and the sha256 of each named item of its basis, each item once. A brief or approach binds named items and is judged on every version since it was made, so a change on any of its items makes it stale; a new item is no change. A freeze or issue binds the sealed files of its version and of the evidence it judged, and the engine appends an invalidation when it sees one change. The record holds no stale flag: the engine derives the state on every read. Once stale, a commitment stays stale until the owner re-confirms it in chat, which records a new commitment, also when the bytes are restored. A commitment counts only under its decision's commits scope, which names the same kind, version and the sha256 of this basis",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "version",
+        "decision",
+        "basis"
+      ],
+      "properties": {
+        "kind": {
+          "$ref": "decision.schema.json#/$defs/commitment_kind"
+        },
+        "version": {
+          "$ref": "common.schema.json#/$defs/version"
+        },
+        "decision": {
+          "$ref": "common.schema.json#/$defs/decision"
+        },
+        "basis": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/basis_item"
+          }
+        },
+        "migrated_from": {
+          "description": "The legacy approval a migration took the commitment from. A migrated commitment is unconfirmed, and blocks freeze and issue until the owner confirms it",
+          "$ref": "common.schema.json#/$defs/decision"
+        },
+        "invalidations": {
+          "description": "Append-only. A later restore of the bytes adds nothing and removes nothing",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/invalidation"
+          }
+        }
+      }
+    },
+    "basis_item": {
+      "description": "One named item of a commitment's basis, with its sha256 when the commitment was made",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "item",
+        "sha256"
+      ],
+      "properties": {
+        "item": {
+          "$ref": "#/$defs/basis_item_name"
+        },
+        "sha256": {
+          "$ref": "common.schema.json#/$defs/sha256"
+        }
+      }
+    },
+    "basis_item_name": {
+      "description": "A basis item's name: a named item of a brief or approach, or a sealed file of a freeze or issue, by its project-relative path",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/named_basis_item"
+        },
+        {
+          "$ref": "bundle-manifest.schema.json#/$defs/sealed_bundle_path"
+        },
+        {
+          "$ref": "common.schema.json#/$defs/project_path"
+        }
+      ]
+    },
+    "named_basis_item": {
+      "description": "A named item of a brief or approach, as ADR-0019 binds approved items: requirement:<REQ id> and verification:<REQ id>, a requirement and its verification plan; variant:chosen, the chosen candidate and its decision, read from the version's concept selection; scores:<candidate id>, a candidate's preference scores there; interface:<IF id>, an interface",
+      "type": "string",
+      "pattern": "^(?:(?:requirement|verification):REQ-[0-9]{3}|variant:chosen|scores:[a-z][a-z0-9_]*|interface:IF-[0-9]{3})$"
+    },
+    "invalidation": {
+      "description": "The items of a freeze or issue the engine saw change, and the version it observed the change on",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "observed_on",
+        "changed"
+      ],
+      "properties": {
+        "observed_on": {
+          "$ref": "common.schema.json#/$defs/version"
+        },
+        "changed": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/basis_item_name"
+          }
+        }
+      }
+    },
+    "release_purpose": {
+      "description": "What the release claims (spec 001, FR-073): the revision it issues, which every trial due before issue must name, and whether it claims trial evidence, which then needs a passing trial of that revision on the version",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "revision",
+        "claims_trial_evidence"
+      ],
+      "properties": {
+        "revision": {
+          "$ref": "common.schema.json#/$defs/revision"
+        },
+        "claims_trial_evidence": {
+          "type": "boolean"
         }
       }
     },

@@ -1,0 +1,250 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""record/decision.schema.json 1.1.0: a gate decision's commitment scope and its owner approval (spec 001, FR-069),
+a design decision's scoped acceptance (FR-071) and its confirmation of migrated decisions."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import pytest
+from benchhand_contracts import violations
+from benchhand_contracts.models.record.decision_schema import (
+    BenchhandDecisionRecordFrontMatterHwDecisionsDrSlugMd as DecisionFront,
+)
+from benchhand_contracts.models.record.decision_schema import CommitmentKind, DesignDecision, GateDecision
+
+DECISION_ID = "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json"
+DECISION_VALIDATOR = Path(__file__).resolve().parents[1] / "ui/shared/contracts/record/decision.validate.js"
+BASIS = "5d41402abc4b2a76b9719d911017c592ae0f1e3b5c7f1fc2b2f9a6c1d3e4f5a6"
+OWNER_APPROVAL = {"channel": "chat", "by": "A. Owner", "quote": "Yes, that's the approach."}
+
+
+def _gate(**fields: Any) -> dict[str, Any]:
+    front = {
+        "id": "DR-014",
+        "kind": "gate",
+        "title": "The approach of v3 agreed",
+        "date": "2026-11-24",
+        "status": "approved",
+        "gate": "layout_freeze",
+        "stage": "layout",
+        "version": "v3",
+    }
+    return {**front, **fields}
+
+
+def _commitment(**fields: Any) -> dict[str, Any]:
+    scope = {"kind": "approach", "version": "v3", "basis": BASIS}
+    return _gate(commits=scope, approval=OWNER_APPROVAL) | fields
+
+
+def _provisional(**fields: Any) -> dict[str, Any]:
+    return _gate(id="DR-013", title="The layout of v3 provisionally frozen", status="provisional") | fields
+
+
+def _design(**fields: Any) -> dict[str, Any]:
+    front = {
+        "id": "DR-020",
+        "kind": "design",
+        "title": "Access of op-1 accepted, not verified",
+        "date": "2026-11-25",
+        "status": "accepted",
+    }
+    return {**front, **fields}
+
+
+def _accepts(**fields: Any) -> dict[str, Any]:
+    scope = {
+        "requirement": "REQ-001",
+        "obligation": "assembly.access@op:op-1",
+        "version": "v3",
+        "bundle": ".benchhand/sealed/checks/v3/assembly-access",
+        "result": "9b74c9897bac770ffc029102a200c5de4c5e7d1f3a2b6c8d9e0f1a2b3c4d5e6f",
+    }
+    return scope | fields
+
+
+def _pointers(front: dict[str, Any]) -> set[str]:
+    return {violation.pointer for violation in violations(DECISION_ID, front)}
+
+
+def test_an_owner_commitment_approved_in_chat_with_a_quote_is_valid() -> None:
+    assert violations(DECISION_ID, _commitment()) == []
+    front = DecisionFront.model_validate(_commitment()).root
+    assert isinstance(front, GateDecision) and front.commits is not None
+    commits = front.commits
+    assert (commits.kind, commits.version, commits.basis) == (CommitmentKind.approach, "v3", BASIS)
+
+
+@pytest.mark.parametrize("kind", ["brief", "approach", "freeze", "issue"])
+def test_each_of_the_four_commitment_kinds_is_a_scope(kind: str) -> None:
+    assert violations(DECISION_ID, _commitment(commits={"kind": kind, "version": "v3", "basis": BASIS})) == []
+
+
+@pytest.mark.parametrize(
+    ("scope", "pointer"),
+    [
+        ({"kind": "intent", "version": "v3", "basis": BASIS}, "/commits/kind"),
+        ({"kind": "approach", "version": "3", "basis": BASIS}, "/commits/version"),
+        ({"kind": "approach", "version": "v3", "basis": "abc"}, "/commits/basis"),
+    ],
+)
+def test_a_scope_outside_a_kind_version_and_basis_sha256_is_refused(
+    scope: dict[str, str], pointer: str
+) -> None:
+    assert pointer in _pointers(_commitment(commits=scope))
+
+
+def test_a_scope_without_its_basis_is_refused() -> None:
+    assert "/commits" in _pointers(_commitment(commits={"kind": "approach", "version": "v3"}))
+
+
+def test_a_commitment_without_an_approval_is_refused() -> None:
+    front = _commitment()
+    del front["approval"]
+    assert violations(DECISION_ID, front) != []
+
+
+@pytest.mark.parametrize("channel", ["auto", "app", "form"])
+def test_a_commitment_approved_outside_chat_is_refused(channel: str) -> None:
+    approval = {"channel": channel, "by": "A. Owner", "quote": "Yes."}
+    assert "/approval/channel" in _pointers(_commitment(approval=approval))
+
+
+def test_a_commitment_with_channel_auto_and_no_quote_is_refused() -> None:
+    assert "/approval/channel" in _pointers(_commitment(approval={"channel": "auto"}))
+
+
+@pytest.mark.parametrize("blank", [" ", "\t\n", "\u00a0\u3000", "\ufeff", "\u001c"])
+def test_a_commitment_with_a_blank_quote_is_refused(blank: str) -> None:
+    assert "/approval/quote" in _pointers(_commitment(approval=OWNER_APPROVAL | {"quote": blank}))
+
+
+def test_a_commitment_with_a_blank_approver_is_refused() -> None:
+    assert "/approval/by" in _pointers(_commitment(approval=OWNER_APPROVAL | {"by": "  "}))
+
+
+def test_a_provisional_decision_cannot_commit() -> None:
+    front = _commitment(status="provisional")
+    assert violations(DECISION_ID, front) != []
+    front["approval"] = {"channel": "auto"}
+    assert violations(DECISION_ID, front) != []
+    del front["approval"]
+    assert violations(DECISION_ID, front) != []
+
+
+def test_the_engine_s_provisional_layout_freeze_with_channel_auto_is_valid() -> None:
+    # FR-014 and FR-034: the engine records the provisional layout_freeze step itself, with channel auto.
+    assert violations(DECISION_ID, _provisional(approval={"channel": "auto"})) == []
+    assert violations(DECISION_ID, _provisional()) == []
+
+
+@pytest.mark.parametrize("channel", ["chat", "app", "form"])
+def test_a_provisional_decision_approved_by_a_person_is_refused(channel: str) -> None:
+    approval = {"channel": channel, "by": "A. Owner", "quote": "Yes."}
+    assert "/approval/channel" in _pointers(_provisional(approval=approval))
+
+
+@pytest.mark.parametrize("approval", [None, {"channel": "auto"}, OWNER_APPROVAL])
+def test_a_void_decision_carries_no_approval(approval: dict[str, str] | None) -> None:
+    front = _gate(status="void")
+    assert violations(DECISION_ID, front) == []
+    if approval is not None:
+        assert violations(DECISION_ID, front | {"approval": approval}) != []
+
+
+def test_a_commitment_whose_approval_names_no_approver_is_refused() -> None:
+    approval = {"channel": "chat", "quote": "Yes, that's the approach."}
+    assert "/approval" in _pointers(_commitment(approval=approval))
+
+
+def test_a_commitment_with_an_empty_quote_is_refused() -> None:
+    assert "/approval/quote" in _pointers(_commitment(approval=OWNER_APPROVAL | {"quote": ""}))
+
+
+def test_a_gate_decision_without_commits_keeps_its_approval_rules() -> None:
+    # The provisional step of FR-014 and a policy-auto gate stay valid with channel auto, and a non-chat approval
+    # with a blank quote is no commitment, so the commitment rule doesn't apply to it.
+    assert violations(DECISION_ID, _gate(approval={"channel": "auto"})) == []
+    assert violations(DECISION_ID, _gate(approval={"channel": "app", "by": "the user", "quote": " "})) == []
+
+
+def test_a_design_decision_cannot_commit() -> None:
+    front = _design(commits={"kind": "brief", "version": "v3", "basis": BASIS})
+    assert violations(DECISION_ID, front) != []
+
+
+def test_a_decision_accepting_one_unknown_row_is_valid() -> None:
+    assert violations(DECISION_ID, _design(accepts=_accepts())) == []
+    front = DecisionFront.model_validate(_design(accepts=_accepts())).root
+    assert isinstance(front, DesignDecision) and front.accepts is not None
+    assert front.accepts.bundle == ".benchhand/sealed/checks/v3/assembly-access"
+
+
+@pytest.mark.parametrize(
+    "bundle",
+    ["hw/checks/v3/assembly-access", ".benchhand/staging/checks/v3", ".benchhand/sealed/../hw/x"],
+)
+def test_an_acceptance_of_a_bundle_outside_the_sealed_store_is_refused(bundle: str) -> None:
+    assert "/accepts/bundle" in _pointers(_design(accepts=_accepts(bundle=bundle)))
+
+
+@pytest.mark.parametrize("missing", ["requirement", "obligation", "version", "bundle", "result"])
+def test_an_acceptance_missing_part_of_its_row_is_refused(missing: str) -> None:
+    scope = _accepts()
+    del scope[missing]
+    assert "/accepts" in _pointers(_design(accepts=scope))
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("requirement", "R-1"), ("obligation", "access"), ("bundle", "/tmp/x"), ("result", "0" * 63)],
+)
+def test_an_acceptance_with_a_malformed_part_is_refused(field: str, value: str) -> None:
+    assert f"/accepts/{field}" in _pointers(_design(accepts=_accepts(**{field: value})))
+
+
+def test_a_gate_decision_cannot_accept_or_confirm() -> None:
+    assert violations(DECISION_ID, _gate(accepts=_accepts())) != []
+    assert violations(DECISION_ID, _gate(confirms=["DR-002"])) != []
+
+
+def test_a_decision_confirming_migrated_decisions_is_valid() -> None:
+    assert violations(DECISION_ID, _design(confirms=["DR-002", "DR-023"])) == []
+
+
+@pytest.mark.parametrize("confirms", [[], ["DR-002", "DR-002"], ["DR-2"]])
+def test_a_confirmation_that_names_no_decision_or_one_twice_is_refused(confirms: list[str]) -> None:
+    assert violations(DECISION_ID, _design(confirms=confirms)) != []
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_the_ajv_validator_refuses_a_commitment_outside_chat_or_with_a_blank_quote() -> None:
+    instances = [
+        _commitment(),
+        _commitment(approval=OWNER_APPROVAL | {"quote": "\u00a0 "}),
+        _commitment(approval={"channel": "auto"}),
+        _gate(approval={"channel": "auto"}),
+        _provisional(approval={"channel": "auto"}),
+        _provisional(),
+        _provisional(approval=OWNER_APPROVAL),
+        _commitment(status="provisional", approval={"channel": "auto"}),
+        _commitment(approval={"channel": "chat", "quote": "Yes."}),
+        _commitment(approval=OWNER_APPROVAL | {"quote": ""}),
+        _gate(status="void", approval={"channel": "auto"}),
+    ]
+    script = (
+        f"const {{ validate }} = await import({json.dumps(DECISION_VALIDATOR.as_uri())});\n"
+        f"console.log(JSON.stringify({json.dumps(instances)}.map((instance) => validate(instance))));\n"
+    )
+    run = subprocess.run(
+        ["node", "--input-type=module", "-e", script], capture_output=True, text=True, check=True
+    )
+    assert json.loads(run.stdout) == [True, False, False, True, True, True, False, False, False, False, False]
