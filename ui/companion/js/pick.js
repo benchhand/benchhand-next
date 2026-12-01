@@ -11,7 +11,7 @@
 
 import { copy } from "./copy.js";
 import { h } from "./dom.js";
-import { state, set, picked, isHidden } from "./state.js";
+import { state, picked, isHidden } from "./state.js";
 
 const SAME_SPOT = 4; // px between two clicks that count as the same spot
 const DRAG = 4;      // px a pointer may move before the press is a drag that orbits
@@ -44,7 +44,7 @@ const viewOf = (target) => ctx.stage.views.find((v) => v.renderer.domElement ===
 const adds = (e) => e.shiftKey || e.metaKey || e.ctrlKey;
 
 function choose(pn, add) {
-  set({ selected: picked(pn, add) });
+  ctx.select(picked(pn, add));
 }
 
 function onClick(e, view) {
@@ -52,7 +52,7 @@ function onClick(e, view) {
   if (!stack.length) {
     last = null;
     hideHint();
-    if (!adds(e) && state.selected.length) set({ selected: [] });
+    if (!adds(e) && state.selected.length) ctx.select([]);
     return;
   }
   const again = last && Math.hypot(e.clientX - last.x, e.clientY - last.y) <= SAME_SPOT && last.stack.join() === stack.join();
@@ -60,8 +60,8 @@ function onClick(e, view) {
   last = { x: e.clientX, y: e.clientY, stack, at };
   const pn = stack[at];
   // Stepping into the stack replaces the part the last click picked, so the selection holds the deeper one.
-  if (again && !adds(e)) set({ selected: [pn] });
-  else if (again) set({ selected: [...state.selected.filter((x) => x !== last.stack[(at - 1 + stack.length) % stack.length]), pn] });
+  if (again && !adds(e)) ctx.select([pn]);
+  else if (again) ctx.select([...state.selected.filter((x) => x !== last.stack[(at - 1 + stack.length) % stack.length]), pn]);
   else choose(pn, adds(e));
   if (stack.length > 1) showHint(e, copy.pick.hint(at + 1, stack.length, pn));
   else hideHint();
@@ -128,7 +128,7 @@ function menuKey(e) {
 }
 
 /** Bind picking to the views container. `context` carries the stage, three, the customer equipment, a part's
- * title and the preview painter. */
+ * title, the preview painter and `select`, which sets the selection without moving the camera. */
 export function bindPicking(views, context) {
   ctx = context;
   let down = null;

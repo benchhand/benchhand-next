@@ -256,7 +256,9 @@ async function loadViews(cur, sideBase, overlayBase) {
     stage = new three.Stage(views, { onPick: () => {} });
     stage.fit = frame; // frame the product, not the customer equipment around it; the 0 key uses it too
     bindPicking(views, { stage, three, reference, titleOf: (pn) => rec.parts.find((p) => p.PN === pn)?.title,
-      preview: (pn) => { if (preview !== pn) { preview = pn; repaint(); } } });
+      preview: (pn) => { if (preview !== pn) { preview = pn; repaint(); } },
+      // A part picked on the model is already in view: the camera stays where the owner put it.
+      select: (selected) => { fromViewer = true; set({ selected }); fromViewer = false; } });
   }
   stage.host = views;
   views.classList.toggle("side", !!sideBase);
@@ -316,6 +318,7 @@ async function overlayRemoved(base) {
 
 /** The part the pick menu previews, painted in the selection colour while it is hovered or focused. */
 let preview = null;
+let fromViewer = false;
 
 /** L turns the labels on and off and F the full screen, unless focus is in a field that takes typing. */
 function labelsKey(e) {
@@ -347,7 +350,7 @@ export function initViewer(record) {
     if ("version" in patch || "base" in patch || "mode" in patch) drawViewer();
     else if (["tab", "selected", "labels", "hidden", "selectColour"].some((k) => k in patch)) {
       const added = patch.selected?.find((pn) => !prevSelected.includes(pn));
-      if (added && !isHidden(added)) stage?.focus(added);
+      if (added && !isHidden(added) && !fromViewer) stage?.focus(added);
       repaint();
     }
     prevSelected = state.selected;

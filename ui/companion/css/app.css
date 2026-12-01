@@ -190,6 +190,8 @@ code { font-family: inherit; font-size: inherit; }
 @media (prefers-reduced-motion: reduce) { .skeleton span { animation: none; } }
 
 /* Shell: a fixed frame. Only the record column scrolls. */
+/* The frame is the window: html and body both clip, so nothing, not even scrollIntoView, scrolls the page. */
+html { overflow: hidden; }
 body { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100dvh; overflow: hidden; }
 /* The model takes what the record column leaves; the column is fluid until the owner sets its width. */
 .workbench { display: grid; grid-template-columns: minmax(0, 1fr) var(--space-2) var(--panel-w, var(--size-panel)); min-height: 0; overflow: hidden; }
@@ -422,7 +424,8 @@ body { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100dvh; o
 .tab:hover { color: var(--color-ink); border-bottom-color: var(--color-line-strong); }
 .tab[aria-selected="true"] { color: var(--color-ink); border-bottom-color: var(--color-accent); }
 .tab:focus-visible { outline-offset: -3px; }
-.panel-body { overflow-y: auto; padding: var(--space-3) var(--space-4) var(--space-6); overscroll-behavior: contain; }
+/* Positioned: the visually hidden text inside it sits in its scroll box, not on the page below the frame. */
+.panel-body { position: relative; overflow-y: auto; padding: var(--space-3) var(--space-4) var(--space-6); overscroll-behavior: contain; }
 .panel-body:focus-visible { outline-offset: -2px; }
 .panel-heading { font-size: var(--text-lg); font-weight: var(--weight-bold); line-height: var(--leading-tight); margin-bottom: var(--space-3); }
 .panel-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-2); }
@@ -538,7 +541,7 @@ p.row-head > * + * { margin-left: var(--space-2); }
 .concept-score .val { margin-left: var(--space-1); }
 
 /* A phase's own page (Brief, Choose a design): replaces the workbench under the band. */
-.page { overflow-y: auto; min-height: 0; padding: var(--space-4) var(--space-4) var(--space-7); background: var(--color-surface); }
+.page { position: relative; overflow-y: auto; min-height: 0; padding: var(--space-4) var(--space-4) var(--space-7); background: var(--color-surface); }
 .page[hidden] { display: none; }
 .page-head { display: grid; justify-items: start; gap: var(--space-2); margin-bottom: var(--space-5); }
 .page-back { margin-left: calc(-1 * var(--space-3)); }
@@ -613,3 +616,30 @@ section.page-aside { gap: var(--space-2); }
 .pick-title { overflow-wrap: anywhere; }
 /* Full screen: the viewer column fills the screen with its bar, labels and tools. */
 .viewer-col:fullscreen { background: var(--color-viewer); width: 100vw; height: 100vh; }
+
+/* Concept score: a fold that opens the criteria breakdown. */
+.score-toggle { display: inline-flex; align-items: center; gap: var(--space-1); min-height: var(--size-target); font-weight: var(--weight-medium); cursor: pointer; }
+.score-toggle .icon-chevron-down { transition: transform var(--dur-fast) var(--ease-out); }
+.score-toggle[aria-expanded="true"] .icon-chevron-down { transform: rotate(180deg); }
+.score-table { width: 100%; margin-top: var(--space-2); }
+.score-table[hidden] { display: none; }
+.score-table th[scope="row"] { font-weight: var(--weight-regular); text-align: left; }
+.score-table tfoot th, .score-table tfoot td { font-weight: var(--weight-bold); border-top: var(--kit-rule) solid var(--color-ink); }
+.concept-score { display: block; }
+
+/* Lightbox: any image, in a modal dialog. */
+.lightbox-open { display: block; padding: 0; border: var(--line-1) solid var(--color-line); background: none; cursor: zoom-in; width: 100%; }
+.lightbox-open img { display: block; width: 100%; height: auto; }
+.lightbox-open:hover { border-color: var(--color-ink); }
+.lightbox {
+  width: min(96vw, 1600px); height: min(94vh, 1200px); max-width: none; max-height: none; padding: 0;
+  border: var(--kit-rule) solid var(--color-ink); background: var(--color-surface); color: var(--color-ink);
+}
+.lightbox[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); }
+.lightbox::backdrop { background: rgb(0 0 0 / 0.6); }
+.lightbox-bar { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-4); border-bottom: var(--kit-rule) solid var(--color-ink); }
+.lightbox-caption { margin: 0 auto 0 0; font-weight: var(--weight-medium); }
+.lightbox-frame { overflow: auto; display: grid; place-items: center; background: var(--color-viewer); }
+.lightbox-frame img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.lightbox-frame.is-actual { place-items: start; }
+.lightbox-frame.is-actual img { max-width: none; max-height: none; }

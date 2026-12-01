@@ -240,6 +240,18 @@ export const copy = {
     retry: "Try again",
   },
 
+  lightbox: {
+    open: (caption) => `Open ${caption}`,
+    close: "Close (Esc)",
+    prev: "Previous image",
+    next: "Next image",
+    position: (n, total) => `${n} of ${total}`,
+    actual: "Actual size (Z)",
+    actualShort: "1:1",
+    fit: "Fit to window (Z)",
+    fitShort: "Fit",
+  },
+
   pick: {
     hint: (n, total, pn) => `${n} of ${total} · ${pn}`,
     menu: (n) => `${n} parts here`,
@@ -277,7 +289,11 @@ export const copy = {
     alternatives: "Alternatives",
     paramsOf: (option) => `Parameters of ${option}`,
     study: (id) => `Concept study · ${id}`,
-    total: "Weighted total",
+    score: "Score",
+    scoreTip: "Each criterion scores 1 to 5. Weighted is weight × score ÷ 5. The weights add up to 100.",
+    scoreOf: (name) => `Score of ${name}`,
+    cols: { criterion: "Criterion", weight: "Weight", score: "Score", weighted: "Weighted" },
+    totalRow: "Total",
     image: (name) => `Concept sketch: ${name}`,
   },
 

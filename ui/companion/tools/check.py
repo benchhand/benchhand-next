@@ -111,7 +111,7 @@ def check_blocker(page: Page) -> None:
 def check_pages(page: Page) -> None:
     for key, route, title in (
         ("phase:brief", "#/brief", "Brief"),
-        ("phase:choose", "#/design", "Choose a design"),
+        ("phase:choose", "#/design", "Design"),
     ):
         page.click(f'[data-key="{key}"]')
         expect(page.locator("#page-title")).to_have_text(title)
@@ -125,7 +125,7 @@ def check_pages(page: Page) -> None:
             fail(f"page {title}: Escape left the url at {page.url}")
         if page.evaluate("() => document.activeElement?.dataset?.key") != key:
             fail(f"page {title}: focus did not return to the phase link")
-    print("ok pages: Brief and Choose a design open from the band; Escape returns and focus goes back")
+    print("ok pages: Brief and Design open from the band; Escape returns and focus goes back")
 
 
 def check_keyboard(page: Page) -> None:
@@ -166,18 +166,19 @@ def check_keyboard(page: Page) -> None:
     )
     page.keyboard.press("End")
     ready(page)
-    # Parts: Space hides a part, Shift+ArrowDown extends the selection, Escape clears it.
+    # Parts: Space on an eye hides a part, Shift+ArrowDown extends the selection, Escape clears it.
     page.focus("#tab-parts")
     page.keyboard.press("Enter")
     ready(page)
-    box = page.locator("input.vis-box").first
-    box.focus()
+    eye = page.locator("button.vis-eye[data-vis]").first
+    eye.focus()
     page.keyboard.press("Space")
-    expect(box).not_to_be_checked()
+    expect(eye).to_have_attribute("aria-pressed", "false")
     if "hide=" not in page.url:
         fail(f"keyboard: hiding a part didn't reach the URL ({page.url})")
+    expect(page.locator("#vis-all")).to_have_attribute("aria-pressed", "mixed")
     page.keyboard.press("Space")
-    expect(box).to_be_checked()
+    expect(eye).to_have_attribute("aria-pressed", "true")
     first = page.locator("button.ref[data-key^='ref:']").first
     first.focus()
     page.keyboard.press("Enter")
@@ -190,6 +191,226 @@ def check_keyboard(page: Page) -> None:
     print(
         "ok keyboard: focus ring on every stop; Enter, L, arrows, Space, Shift+ArrowDown and Escape each work"
     )
+
+
+SELECTED = "async () => (await import('/js/state.js')).state.selected.join()"
+
+
+def part_points(page: Page) -> list:
+    """Points on the canvas over two different parts, found by clicking a grid and reading the selection."""
+    box = page.locator("#views canvas").first.bounding_box()
+    seen: dict[str, tuple] = {}
+    for gy in range(20, 85, 7):
+        for gx in range(20, 85, 5):
+            x, y = box["x"] + box["width"] * gx / 100, box["y"] + box["height"] * gy / 100
+            page.mouse.click(x, y)
+            page.wait_for_timeout(30)
+            sel = page.evaluate(SELECTED)
+            if sel and "," not in sel and sel not in seen:
+                seen[sel] = (x, y)
+            page.mouse.click(box["x"] + 4, box["y"] + 4)
+            if len(seen) >= 2:
+                return list(seen.items())
+    fail(f"viewer: found fewer than two parts to click ({seen})")
+    return []
+
+
+def stack_point(page: Page) -> tuple:
+    """A canvas point with at least two parts under it, found with the pick menu."""
+    box = page.locator("#views canvas").first.bounding_box()
+    for gy in range(30, 80, 4):
+        for gx in range(30, 70, 4):
+            x, y = box["x"] + box["width"] * gx / 100, box["y"] + box["height"] * gy / 100
+            page.keyboard.down("Alt")
+            page.mouse.click(x, y)
+            page.keyboard.up("Alt")
+            n = page.locator("#pick-menu .pick-item").count()
+            page.keyboard.press("Escape")
+            if n >= 2:
+                return x, y, n
+    fail("viewer: no point with two parts under it")
+    return 0, 0, 0
+
+
+def check_viewer(page: Page) -> None:
+    """R23 and R24: click, Shift-click, click on empty space, the stack hint and the pick menu."""
+    page.goto(page.url.split("#")[0].split("?")[0])
+    ready(page)
+    (a, pa), (b, pb) = part_points(page)
+    page.mouse.click(*pa)
+    page.keyboard.down("Shift")
+    page.mouse.click(*pb)
+    page.keyboard.up("Shift")
+    got = set(page.evaluate(SELECTED).split(","))
+    if got != {a, b}:
+        fail(f"viewer: Shift-click should select {a} and {b}, got {got}")
+    box = page.locator("#views canvas").first.bounding_box()
+    page.mouse.click(box["x"] + 4, box["y"] + 4)
+    if page.evaluate(SELECTED):
+        fail("viewer: a click on empty space should clear the selection")
+    sx, sy, n = stack_point(page)
+    if page.locator("#pick-menu").count():
+        fail("viewer: Escape should close the pick menu")
+    page.mouse.click(box["x"] + 4, box["y"] + 4)
+    page.mouse.click(sx, sy)
+    first = page.evaluate(SELECTED)
+    page.mouse.click(sx + 2, sy + 1)
+    hint = page.evaluate("() => { const h = document.getElementById('pick-hint'); return h && !h.hidden ? h.textContent : ''; }")
+    second = page.evaluate(SELECTED)
+    if first == second or not hint.startswith(f"2 of {n}"):
+        fail(f"viewer: a second click should step into the stack ({first} -> {second}, hint {hint!r})")
+    print(f"ok viewer: click {a}, Shift-click {b} selects both; empty space clears; again on {first} gives "
+          f"{second} ({hint!r}); Alt-click lists {n} parts")
+
+
+def check_r3(page: Page, base: str) -> None:
+    """R11 handle, R12 eyes, R13 folds, R17 lightbox, R18 score, R19 chip, R22 full screen."""
+    page.goto(f"{base}/")
+    ready(page)
+    handle = page.locator("#panel-handle")
+    w0 = float(handle.get_attribute("aria-valuenow"))
+    handle.focus()
+    for _ in range(4):
+        page.keyboard.press("ArrowLeft")
+    w1 = float(handle.get_attribute("aria-valuenow"))
+    kept = page.evaluate("() => localStorage.getItem('bh.panelWidth')")
+    if not (w1 > w0 and kept):
+        fail(f"handle: ArrowLeft should widen the column and keep it ({w0} -> {w1}, kept {kept})")
+    page.dblclick("#panel-handle")
+    page.click("#tab-parts")
+    ready(page)
+    before = page.evaluate(SELECTED)
+    page.click('[data-key^="fold:"] >> nth=0')
+    page.click('[data-key^="fold:"] >> nth=1')
+    page.wait_for_function("() => document.querySelectorAll('.part-detail').length === 2")
+    if page.evaluate(SELECTED) != before:
+        fail("parts: opening details changed the selection")
+    page.click("li.part-row .row-title >> nth=2")
+    if not page.evaluate(SELECTED) or page.locator(".part-detail").count() != 2:
+        fail("parts: a row click should select without opening details")
+    page.keyboard.press("f")
+    page.wait_for_timeout(400)
+    full = page.evaluate("() => !!document.fullscreenElement && document.fullscreenElement.matches('.viewer-col')")
+    page.keyboard.press("f")
+    page.wait_for_timeout(300)
+    page.goto(f"{base}/#/design")
+    page.wait_for_selector(".page-body:not([aria-busy])")
+    chip = page.locator(".chip-stale").first
+    chip.click()
+    expect(chip).to_have_attribute("aria-expanded", "true")
+    rows = page.locator(".stale-table:not([hidden]) tbody tr").count()
+    page.locator(".score-toggle").first.click()
+    score_rows = page.locator(".score-table:not([hidden]) tbody tr").count()
+    page.locator(".lightbox-open").first.click()
+    expect(page.locator("#lightbox")).to_have_attribute("open", "")
+    cap0 = page.locator("#lightbox-caption").inner_text()
+    page.keyboard.press("ArrowRight")
+    cap1 = page.locator("#lightbox-caption").inner_text()
+    page.keyboard.press("Escape")
+    back = page.evaluate("() => document.activeElement.classList.contains('lightbox-open')")
+    if not (rows == 3 and score_rows >= 1 and cap0 != cap1 and back):
+        fail(f"design: chip rows {rows}, score rows {score_rows}, captions {cap0!r}/{cap1!r}, focus back {back}")
+    print(f"ok r3: handle {w0}->{w1}px kept; two folds open, row click selects; full screen {full}; "
+          f"chip opens {rows} rows; score {score_rows} criteria; lightbox steps and returns focus")
+
+
+def check_scaling(browser, base: str) -> None:  # noqa: ANN001 - playwright's Browser
+    """R10: the frame fills every window from 1280 to 2560 wide and 720 to 1080 tall; the canvas matches its pane."""
+    ctx = browser.new_context(viewport={"width": 1280, "height": 720})
+    page = ctx.new_page()
+    page.goto(f"{base}/")
+    ready(page)
+    out = []
+    for w, hgt in ((1280, 720), (1600, 900), (1920, 1080), (2560, 1080), (1280, 1080)):
+        page.set_viewport_size({"width": w, "height": hgt})
+        page.wait_for_timeout(500)
+        m = page.evaluate("""() => { const c = document.querySelector('#views canvas'); const v = c.parentElement;
+          const p = document.querySelector('.panel').getBoundingClientRect().width;
+          return { panel: Math.round(p), canvas: [c.width / devicePixelRatio, c.height / devicePixelRatio].map(Math.round),
+            pane: [v.clientWidth, v.clientHeight], over: document.documentElement.scrollWidth - innerWidth,
+            tall: (scrollTo(0, 1e5), scrollY), bottom: Math.round(document.querySelector(".timeline, #timeline")?.getBoundingClientRect().bottom ?? 0) - innerHeight }; }""")
+        if m["over"] > 0 or m["tall"] > 0 or m["bottom"] > 0 or abs(m["canvas"][0] - m["pane"][0]) > 1 or abs(m["canvas"][1] - m["pane"][1]) > 1:
+            fail(f"scaling {w}x{hgt}: {m}")
+        out.append(f"{w}x{hgt} panel {m['panel']} canvas {m['canvas'][0]}x{m['canvas'][1]}")
+    ctx.close()
+    print("ok scaling:", "; ".join(out))
+
+
+def shots_r3(browser, base: str, out: Path) -> None:  # noqa: ANN001 - playwright's Browser
+    out.mkdir(parents=True, exist_ok=True)
+    for w, hgt, scheme in ((1600, 900, "light"), (2560, 1440, "light"), (1600, 900, "dark")):
+        ctx = browser.new_context(viewport={"width": w, "height": hgt}, color_scheme=scheme)
+        page = ctx.new_page()
+        page.goto(f"{base}/")
+        ready(page)
+        shoot(page, out, f"core-{w}-{scheme}")
+        page.click("#tab-checks")
+        ready(page)
+        shoot(page, out, f"checks-{w}-{scheme}")
+        ctx.close()
+    ctx = browser.new_context(viewport={"width": 1280, "height": 800})
+    page = ctx.new_page()
+    shots_workbench(page, base, out)
+    shots_design(page, base, out)
+    ctx.close()
+
+
+def shots_workbench(page: Page, base: str, out: Path) -> None:
+    page.goto(f"{base}/")
+    ready(page)
+    page.click("#tab-checks")
+    ready(page)
+    shoot(page, out, "checks-1280-light")
+    page.locator("#panel-handle").focus()
+    for _ in range(8):
+        page.keyboard.press("ArrowLeft")
+    page.wait_for_timeout(400)
+    shoot(page, out, "panel-resized-1280")
+    page.dblclick("#panel-handle")
+    page.click("#tab-parts")
+    ready(page)
+    page.click('[data-key^="fold:"] >> nth=3')
+    page.click('[data-key^="fold:"] >> nth=4')
+    page.wait_for_timeout(400)
+    page.locator('[data-key^="fold:"] >> nth=3').scroll_into_view_if_needed()
+    shoot(page, out, "parts-folded-1280")
+    page.locator(".panel").screenshot(path=str(out / "parts-folded-panel-1280.png"))
+    page.click("#tab-changes")
+    ready(page)
+    (a, pa), _ = part_points(page)
+    page.keyboard.down("Alt")
+    page.mouse.click(*pa)
+    page.keyboard.up("Alt")
+    page.locator("#pick-menu .pick-item >> nth=1").hover()
+    page.wait_for_timeout(300)
+    shoot(page, out, "pick-menu-1280")
+    page.keyboard.press("Escape")
+    page.mouse.click(*pa)
+    page.mouse.click(pa[0] + 1, pa[1] + 1)
+    page.wait_for_timeout(100)
+    shoot(page, out, "pick-hint-1280")
+    page.evaluate("() => document.querySelector('.viewer-col').requestFullscreen()")
+    page.wait_for_timeout(800)
+    shoot(page, out, "fullscreen-1280")
+    page.evaluate("() => document.exitFullscreen()")
+
+
+def shots_design(page: Page, base: str, out: Path) -> None:
+    page.goto(f"{base}/#/design")
+    page.wait_for_selector(".page-body:not([aria-busy])")
+    page.wait_for_timeout(300)
+    page.locator(".chip-stale").first.click()
+    page.locator(".stale").first.screenshot(path=str(out / "out-of-date-open-1280.png"))
+    page.locator(".score-toggle").first.click()
+    page.wait_for_timeout(200)
+    page.locator(".concept").first.screenshot(path=str(out / "score-breakdown-1280.png"))
+    shoot(page, out, "design-1280-light")
+    page.locator(".lightbox-open").first.click()
+    page.wait_for_timeout(500)
+    shoot(page, out, "lightbox-fit-1280")
+    page.keyboard.press("z")
+    page.wait_for_timeout(300)
+    shoot(page, out, "lightbox-actual-1280")
 
 
 def check_width(page: Page, where: str) -> None:
@@ -247,6 +468,11 @@ def shots(browser, base: str, out: Path) -> None:  # noqa: ANN001 - playwright's
 def main() -> None:
     args = sys.argv[1:]
     out = None
+    r3 = None
+    if "--r3" in args:
+        i = args.index("--r3")
+        r3 = Path(args[i + 1]).expanduser()
+        del args[i : i + 2]
     if "--shots" in args:
         i = args.index("--shots")
         out = Path(args[i + 1]).expanduser()
@@ -265,6 +491,9 @@ def main() -> None:
         check_pages(page)
         check_compare(page)
         check_keyboard(page)
+        check_viewer(page)
+        check_r3(page, base)
+        check_scaling(browser, base)
         for tab in ("checks", "parts", "files"):
             page.click(f"#tab-{tab}")
             ready(page)
@@ -274,6 +503,8 @@ def main() -> None:
         check_fonts(page)
         if out:
             shots(browser, base, out)
+        if r3:
+            shots_r3(browser, base, r3)
         browser.close()
 
 

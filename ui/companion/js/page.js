@@ -10,6 +10,7 @@
 import { copy } from "./copy.js";
 import { get } from "./api.js";
 import { h, fill, status, icon, fmt, skeleton, errorState, term } from "./dom.js";
+import { lightboxImage } from "./lightbox.js";
 import { state, set, subscribe, readPage, readHidden } from "./state.js";
 import { phaseSummary } from "./record.js";
 
@@ -103,9 +104,11 @@ async function designPage() {
   const phase = phaseSummary(rec).find((p) => p.id === "choose");
   const stale = phase?.commits.filter((c) => c.kind === "stale") ?? [];
   const total = concepts.scoring?.find((s) => s.criterion === "total");
+  const rows = (concepts.scoring ?? []).filter((r) => r.criterion !== "total");
   const study = total ? Object.entries(total).filter(([k]) => k !== "criterion" && k !== "weight")
     .map(([name, score]) => ({ name, score: Number(score), image: concepts.images?.find((i) => i.includes(`concept-${optionLetter(name)}-`)) }))
     .sort((a, b) => b.score - a.score) : [];
+  const pictures = study.filter((x) => x.image).map((x) => ({ src: x.image, caption: copy.choose.image(x.name) }));
   return [h("div.page-main", {},
     decisionBlock(variant),
     h("section", { "aria-labelledby": "alt-title" },
@@ -115,10 +118,35 @@ async function designPage() {
     stale.map((c) => staleBlock(c, decisions)),
     study.length ? h("section", { "aria-labelledby": "study-title" },
       h("h2.page-section", { id: "study-title" }, copy.choose.study(concepts.study)),
-      h("ul.concepts", {}, study.map((s) => h("li.concept", {},
-        s.image ? h("img", { src: s.image, alt: copy.choose.image(s.name), loading: "lazy", width: "320", height: "240" }) : null,
+      h("ul.concepts", {}, study.map((s, i) => h("li.concept", {},
+        s.image ? lightboxImage(pictures, pictures.findIndex((x) => x.src === s.image), { width: "320", height: "240" }) : null,
         h("span.concept-name", {}, s.name),
-        h("span.concept-score", {}, h("span.muted", {}, copy.choose.total), h("span.val", {}, fmt(s.score))))))) : null)];
+        scoreBlock(s, rows, total, i))))) : null)];
+}
+
+/** A candidate's score, and a fold with its breakdown: criterion, weight, score and weighted value, then the
+ * total. Weighted is weight times score over 5, so the weights' 100 is the most a candidate can reach. */
+function scoreBlock(s, rows, total, i) {
+  const id = `score-${i}`;
+  const has = rows.some((r) => r.weight !== undefined && r[s.name] !== undefined);
+  const table = has ? h("table.data.score-table", { id, hidden: true },
+    h("caption.visually-hidden", {}, copy.choose.scoreOf(s.name)),
+    h("thead", {}, h("tr", {}, ["criterion", "weight", "score", "weighted"].map((c) =>
+      h(c === "criterion" ? "th" : "th.num", { scope: "col" }, copy.choose.cols[c])))),
+    h("tbody", {}, rows.map((r) => h("tr", {}, h("th", { scope: "row" }, r.criterion),
+      h("td.num", {}, fmt(Number(r.weight))), h("td.num", {}, fmt(Number(r[s.name]))),
+      h("td.num", {}, fmt(Number(r.weight) * Number(r[s.name]) / 5))))),
+    h("tfoot", {}, h("tr", {}, h("th", { scope: "row" }, copy.choose.totalRow), h("td.num", {}, fmt(Number(total.weight))), h("td"),
+      h("td.num", {}, fmt(s.score))))) : null;
+  const toggle = (e) => {
+    const open = e.currentTarget.getAttribute("aria-expanded") !== "true";
+    e.currentTarget.setAttribute("aria-expanded", String(open));
+    table.hidden = !open;
+  };
+  return h("div.concept-score", {},
+    term([h("span", {}, copy.choose.score), " ", h("span.val", {}, fmt(s.score)), has ? icon("chevron-down") : null],
+      copy.choose.scoreTip, `score:${i}`, has ? { className: "score-toggle", "aria-expanded": "false", "aria-controls": id, onClick: toggle } : {}),
+    table);
 }
 
 const RENDER = { brief: briefPage, design: designPage };
@@ -165,9 +193,10 @@ async function drawPage() {
   }
 }
 
-/** Escape on a page goes back to the workbench, unless it closed a definition first. */
+/** Escape on a page goes back to the workbench, unless it closed a definition or the lightbox first. */
 function escKey(e) {
   if (e.key !== "Escape" || !state.page || e.defaultPrevented) return;
+  if (e.target.closest?.("dialog") || document.querySelector("dialog[open]")) return;
   e.preventDefault();
   closePage();
 }
