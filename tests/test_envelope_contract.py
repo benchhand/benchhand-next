@@ -170,3 +170,83 @@ def test_the_generated_model_alone_accepts_a_cold_result_without_a_reason() -> N
     BenchhandMcpToolResultEnvelopeProvisional.model_validate(cold_without_reason)
     with pytest.raises(ContractRefusal, match="warm_reason"):
         Envelope.model_validate(cold_without_reason)
+
+
+def _stamp(name_field: str) -> dict[str, Any]:
+    schema = json.loads((files("benchhand_contracts") / "schemas/tool/provenance.schema.json").read_text())
+    return copy.deepcopy(next(example for example in schema["examples"] if name_field in example))
+
+
+def _stamped(status: str, name_field: str) -> dict[str, Any]:
+    return {**_example(status), "provenance": _stamp(name_field)}
+
+
+def _with_tool_and_digest() -> dict[str, Any]:
+    envelope = _stamped("ok", "tool")
+    envelope["provenance"]["tool_sha256"] = _stamp("tool_sha256")["tool_sha256"]
+    return envelope
+
+
+def _known_tool_without_contracts() -> dict[str, Any]:
+    envelope = _stamped("ok", "tool")
+    del envelope["provenance"]["contracts"]
+    return envelope
+
+
+def _input_digest_in_capitals() -> dict[str, Any]:
+    envelope = _stamped("ok", "tool")
+    envelope["provenance"]["inputs"][0]["sha256"] = envelope["provenance"]["inputs"][0]["sha256"].upper()
+    return envelope
+
+
+def _next_action_named(name: str) -> dict[str, Any]:
+    envelope = _example("refused")
+    envelope["next_actions"][0]["tool"] = name
+    return envelope
+
+
+NAMES_OUTSIDE_THE_TOOL_NAME_PATTERN = [
+    "Flow.guide",
+    "flow..guide",
+    "flow.guide.",
+    "policy set",
+    "1flow.guide",
+]
+
+
+@pytest.mark.parametrize(("status", "name_field"), [("ok", "tool"), ("error", "tool_sha256")])
+def test_an_envelope_with_a_provenance_stamp_validates(status: str, name_field: str) -> None:
+    assert violations(ENVELOPE_ID, _stamped(status, name_field)) == []
+
+
+@pytest.mark.parametrize(
+    "envelope", [_with_tool_and_digest(), _known_tool_without_contracts(), _input_digest_in_capitals()]
+)
+def test_an_envelope_with_an_invalid_provenance_stamp_is_refused(envelope: dict[str, Any]) -> None:
+    pointers = [violation.pointer for violation in violations(ENVELOPE_ID, envelope)]
+    assert pointers
+    assert all(pointer.startswith("/provenance") for pointer in pointers)
+
+
+@pytest.mark.parametrize("name", NAMES_OUTSIDE_THE_TOOL_NAME_PATTERN)
+def test_a_next_action_named_outside_the_tool_name_pattern_is_refused(name: str) -> None:
+    pointers = [violation.pointer for violation in violations(ENVELOPE_ID, _next_action_named(name))]
+    assert pointers == ["/next_actions/0/tool"]
+
+
+@pytest.mark.parametrize("validator", VALIDATORS.keys())
+def test_every_validator_holds_the_provenance_stamp_and_the_tool_name(validator: str) -> None:
+    accepts = VALIDATORS[validator]
+    valid = [
+        _stamped("ok", "tool"),
+        _stamped("error", "tool_sha256"),
+        _next_action_named("flow.record_provisional"),
+    ]
+    invalid = [
+        _with_tool_and_digest(),
+        _known_tool_without_contracts(),
+        _input_digest_in_capitals(),
+        *(_next_action_named(name) for name in NAMES_OUTSIDE_THE_TOOL_NAME_PATTERN),
+    ]
+    assert accepts(valid) == [True] * len(valid)
+    assert accepts(invalid) == [False] * len(invalid)

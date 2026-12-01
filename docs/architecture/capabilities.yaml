@@ -257,7 +257,7 @@ open_questions:
       handle. The envelope contract has none of them, and no tool
       that retrieves a saved result is named.
     pointers:
-      - contracts/envelope/envelope.tsp:16
+      - contracts/envelope/envelope.tsp:18
   - id: setup-over-mcp
     blocking: true
     owner: project-owner
@@ -827,7 +827,7 @@ capabilities:
     evidence:
       - contracts/envelope/envelope.tsp
       - docs/contract/envelope.md
-    note: The contract is on main at 0.2.0, provisional. Phase 2 builds
+    note: The contract is on main at 0.3.0, provisional. Phase 2 builds
       next_actions in the flow engine, and Phase 3 the tools that
       return the envelope.
     owner:
@@ -3358,7 +3358,7 @@ tools:
     status: dropped
     source:
       kind: contract
-      ref: contracts/envelope/envelope.tsp:119
+      ref: contracts/envelope/envelope.tsp:123
     note: The owner dropped it on 2026-11-27 for flow.transition, whose
       provisional step the engine records itself (docs/contract/flow.md:62).
       The envelope example still names it until the Phase 2 contract
@@ -4213,7 +4213,7 @@ tools:
       - sweep.py
       - merge_sweeps.py
     note: The envelope contract's pending example is a collision/sweep
-      job (contracts/envelope/envelope.tsp:172).
+      job (contracts/envelope/envelope.tsp:176).
   - name: motion.spot_check
     capability: motion-analysis
     access: read

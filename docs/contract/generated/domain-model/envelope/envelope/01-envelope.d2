@@ -19,12 +19,13 @@ direction: right
     "artifacts": "Artifact[]"
     "guidance": "string"
     "job": "JobHandle"
+    "provenance": "provenance"
   }
   "envelope_envelope__EnvelopeNextAction": {
     class: owned
     label: "EnvelopeNextAction  «type»"
     shape: sql_table
-    "tool": "string" { constraint: "req" }
+    "tool": "ToolName" { constraint: "req" }
     "arguments": "object"
     "reason": "string" { constraint: "req" }
     "needs_user": "boolean" { constraint: "req" }
@@ -45,8 +46,14 @@ direction: right
   label: "Artifact\n(provider/protocol)"
   link: "../../provider/protocol/03-initializeparams.svg"
 }
+"stub__tool_provenance": {
+  class: stub
+  label: "provenance\n(tool/provenance)"
+  link: "../../tool/provenance/01-provenance.svg"
+}
 
 "aggregate__envelope_envelope"."envelope_envelope"."findings" -> "stub__common_finding": "findings [0..*]" { class: association }
 "aggregate__envelope_envelope"."envelope_envelope"."next_actions" -> "aggregate__envelope_envelope"."envelope_envelope__EnvelopeNextAction": "next_actions [0..*]" { class: composition }
 "aggregate__envelope_envelope"."envelope_envelope"."artifacts" -> "stub__provider_protocol__Artifact": "artifacts [0..*]" { class: association }
 "aggregate__envelope_envelope"."envelope_envelope"."job" -> "stub__jobs_job__JobHandle": "job [0..1]" { class: association }
+"aggregate__envelope_envelope"."envelope_envelope"."provenance" -> "stub__tool_provenance": "provenance [0..1]" { class: association }

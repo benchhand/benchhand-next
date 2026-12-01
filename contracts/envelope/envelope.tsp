@@ -6,6 +6,8 @@ import "@typespec/json-schema";
 import "../common/finding.tsp";
 import "../jobs/job.tsp";
 import "../provider/protocol.tsp";
+import "../tool/descriptor.tsp";
+import "../tool/provenance.tsp";
 
 using TypeSpec.JsonSchema;
 
@@ -16,7 +18,7 @@ namespace Envelope.Envelope;
 /** Provisional: the result of every benchhand MCP tool call, carried as structuredContent. status is the call outcome: ok (the call did what was asked), refused (a guided refusal, such as an out-of-order transition, with a reason and at least one next action), pending (the work runs as a job, and job is its handle) or error (the tool failed, with at least one finding). verdict is the outcome of a check and is set only on an ok result of a check-type tool. warm says whether the work ran on a warm path, and warm_reason says why not when it is false. Each tool's own result is the payload. The flow engine fills next_actions, so the agent rarely needs flow.guide again */
 @summary("benchhand MCP tool result envelope, provisional")
 @id("https://benchhand.github.io/benchhand/contracts/envelope/envelope.schema.json")
-@extension("x-version", "0.2.0")
+@extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 @extension(
   "allOf",
@@ -82,6 +84,9 @@ model Envelope {
 
   /** The job that carries a long call's work, for a pending result */
   job?: Jobs.Job.JobHandle;
+
+  /** What the result was made from, as spec 011's provenance step stamps it. Absent when the provenance step failed, which gives a warning finding instead */
+  provenance?: Tool.Provenance.ProvenanceStamp;
 }
 
 union EnvelopeStatus {
@@ -94,8 +99,7 @@ union EnvelopeStatus {
 /** A tool call the agent can make next. arguments holds the arguments the server already knows; the agent supplies the rest. needs_user is true when the call must wait for the user, such as recording a human-gate decision */
 model EnvelopeNextAction {
   /** The MCP tool name, such as flow.guide */
-  @pattern("^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$")
-  tool: string;
+  tool: Tool.Descriptor.ToolName;
 
   arguments?: Record<unknown>;
 

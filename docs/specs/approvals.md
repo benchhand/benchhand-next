@@ -189,7 +189,7 @@ None. The owner answered the two questions about migrated decisions on 2026-11-2
 
 Size S. No dependencies.
 
-**Scope.** In TypeSpec, `GateDecisionRequest` becomes the request of `flow.transition` as REQ-20 gives it, and the generated files and the reference pages follow. The envelope example that names `flow.record_provisional` (`contracts/envelope/envelope.tsp:105`) names `flow.transition`.
+**Scope.** In TypeSpec, `GateDecisionRequest` becomes the request of `flow.transition` as REQ-20 gives it, and the generated files and the reference pages follow. The envelope example that names `flow.record_provisional` (`contracts/envelope/envelope.tsp:123`) names `flow.transition`.
 
 **Acceptance.** `just contracts-check` is clean and records the bump. Contract tests validate a provisional step with only `to` and `version`, a human-gate approval, and a `void` with its approval, and refuse `form` and a blank quote.
 

@@ -92,15 +92,8 @@ def test_a_descriptor_is_closed(pointer: str) -> None:
 
 
 @pytest.mark.parametrize("name", ["Flow.guide", "flow..guide", "flow.guide.", "policy set", "1flow.guide"])
-def test_a_name_outside_the_next_action_pattern_is_refused(name: str) -> None:
+def test_a_name_outside_the_tool_name_pattern_is_refused(name: str) -> None:
     assert _pointers(DESCRIPTOR_ID, {**_descriptor("read"), "name": name}) == ["/name"]
-
-
-def test_the_tool_name_pattern_is_the_next_action_pattern() -> None:
-    """Until spec 008 makes EnvelopeNextAction.tool reference ToolName (plan, Changed contracts)."""
-    tool_name = _schema("tool/descriptor")["$defs"]["ToolName"]["pattern"]
-    next_action = _schema("envelope/envelope")["$defs"]["EnvelopeNextAction"]["properties"]["tool"]["pattern"]
-    assert tool_name == next_action
 
 
 @pytest.mark.parametrize("phase", [-1, 8])

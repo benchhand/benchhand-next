@@ -1,6 +1,6 @@
 # Result envelope
 
-Status: provisional, version `0.2.0`. Phase 2 builds the flow engine's `next_actions`, and Phase 3 builds the MCP tools that return this envelope. Decisions: [ADR-0011](../adr/0011-guidance-from-server.md), [ADR-0017](../adr/0017-contracts.md), [ADR-0018](../adr/0018-baseline-and-no-forms.md). Source: [`contracts/envelope/envelope.tsp`](../../contracts/envelope/envelope.tsp). Reference: [the generated envelope reference](generated/envelope/envelope.md).
+Status: provisional, version `0.3.0`. Phase 2 builds the flow engine's `next_actions`, and Phase 3 builds the MCP tools that return this envelope. Decisions: [ADR-0011](../adr/0011-guidance-from-server.md), [ADR-0017](../adr/0017-contracts.md), [ADR-0018](../adr/0018-baseline-and-no-forms.md). Source: [`contracts/envelope/envelope.tsp`](../../contracts/envelope/envelope.tsp). Reference: [the generated envelope reference](generated/envelope/envelope.md).
 
 Every benchhand MCP tool returns one envelope as its `structuredContent`. Each part of the envelope has a meaning and a status that it belongs to.
 
@@ -47,7 +47,7 @@ Every result carries `warm`: whether its work ran on a warm path (spec 008, FR-0
 
 - `payload` is the tool's own result. Each tool's output schema narrows it.
 - `findings` uses the [finding](generated/common/finding.md) shape, which the record service reports too. [Finding order](#finding-order) gives their order.
-- `next_actions` lists the tool calls that make sense next, most useful first. Each entry names the tool and holds the arguments that the server can fill in. The agent supplies the rest. `reason` says why the call helps. `needs_user` is true when the call has to wait for the user, such as recording a human-gate decision.
+- `next_actions` lists the tool calls that make sense next, most useful first. Each entry names the tool by the descriptor's `ToolName` and holds the arguments that the server can fill in. The agent supplies the rest. `reason` says why the call helps. `needs_user` is true when the call has to wait for the user, such as recording a human-gate decision.
 
   Since every result carries `next_actions`, the agent rarely needs `flow.guide` again (plan section 9).
 - `artifacts` reuses the provider protocol's `Artifact`:
@@ -57,6 +57,7 @@ Every result carries `warm`: whether its work ran on a warm path (spec 008, FR-0
 
   The prototype's gate control requires an absolute path for every file a report names.
 - `guidance` is text for the agent: what the result means and how to go on.
+- `provenance` is spec 011's [provenance stamp](generated/tool/provenance.md): what the result was made from. Spec 011's provenance step fills it. It is optional, because a failed provenance step gives a warning finding instead.
 
 ## Long calls
 
