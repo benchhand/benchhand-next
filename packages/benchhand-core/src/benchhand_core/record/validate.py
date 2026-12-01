@@ -24,6 +24,7 @@ from benchhand_core.record.rules import (
     drawing,
     evidence_cells,
     interfaces,
+    nesting,
     stage_documents,
     verification,
 )
@@ -43,7 +44,8 @@ def _placement(read: RecordRead) -> tuple[Inventory | None, list[Finding]]:
     if placed.too_large:
         return placed, findings
     steps = assembly_steps.validator_findings(as_json(read.assembly), placed)
-    return placed, findings + joints(read.assembly, placed) + steps
+    nested = nesting.check(read.assembly, placed)
+    return placed, findings + nested + joints(read.assembly, placed) + steps
 
 
 def _verification(root: Path, matrix: VerificationMatrix, requirements: Requirements | None) -> list[Finding]:
