@@ -20,6 +20,7 @@ direction: right
     "gates": "GateStateFacts[]" { constraint: "req" }
     "record": "RecordFacts" { constraint: "req" }
     "unconfirmed_decisions": "decision[]" { constraint: "req" }
+    "commitments": "CommitmentFacts[]" { constraint: "req" }
   }
   "flow_activation__GateFacts": {
     class: owned
@@ -89,6 +90,18 @@ direction: right
   "kind": "enum single-human|provisional+full+human" { constraint: "req" }
   "approved": "boolean" { constraint: "req" }
 }
+"flow_activation__CommitmentFacts": {
+  class: owned
+  label: "CommitmentFacts  «type»"
+  shape: sql_table
+  "kind": "commitment_kind = brief|approach|freeze|issue" { constraint: "req" }
+  "version": "version" { constraint: "req" }
+  "decision": "decision" { constraint: "req" }
+  "current": "boolean" { constraint: "req" }
+  "stale": "boolean" { constraint: "req" }
+  "unconfirmed": "boolean" { constraint: "req" }
+  "changed_count": "integer" { constraint: "req" }
+}
 "stub__flow_activation__LightReviewFacts": {
   class: stub
   label: "LightReviewFacts"
@@ -117,3 +130,4 @@ direction: right
 "aggregate__flow_activation__GateActivation"."flow_activation__GateActivation"."provisional" -> "aggregate__flow_activation__GateActivation"."flow_activation__ProvisionalFacts": "provisional [0..1]" { class: composition }
 "aggregate__flow_activation__GateActivation"."flow_activation__GateActivation"."decisions" -> "aggregate__flow_activation__GateActivation"."flow_activation__DecisionFacts": "decisions [0..*]" { class: composition }
 "aggregate__flow_activation__GateActivation"."flow_activation__GateActivation"."record" -> "stub__flow_activation__RecordFacts": "record [1]" { class: composition }
+"aggregate__flow_activation__GateActivation"."flow_activation__GateActivation"."commitments" -> "flow_activation__CommitmentFacts": "commitments [0..*]" { class: composition }

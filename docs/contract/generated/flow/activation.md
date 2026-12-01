@@ -142,6 +142,25 @@ Type: object
 | `gates` | array of [`GateStateFacts`](#gatestatefacts) | yes | The state of every gate of the flow |
 | `record` | [`RecordFacts`](#recordfacts) | yes |  |
 | `unconfirmed_decisions` | array of [`decision`](../record/common.md#decision) | yes | The migrated decisions the owner hasn't confirmed, unscoped acceptances included (FR-069, FR-071). Each blocks freeze and issue `uniqueItems: true` |
+| `commitments` | array of [`CommitmentFacts`](#commitmentfacts) | yes | The state on this version of every commitment the record holds, derived from record/product's flow.commitments on every read (FR-068, FR-069). Empty under the legacy profile |
+
+No other properties are allowed.
+
+### `CommitmentFacts`
+
+One commitment's state on the version the step judges. The record holds no stale flag: current, stale and unconfirmed are derived (FR-069)
+
+Type: object
+
+| Property | Type | Required | Description |
+|---|---|---|---|
+| `kind` | [`commitment_kind`](../record/decision.md#commitment_kind) | yes |  |
+| `version` | [`version`](../record/common.md#version) | yes |  |
+| `decision` | [`decision`](../record/common.md#decision) | yes |  |
+| `current` | boolean | yes | Every basis item is unchanged since the commitment, and its decision is the owner's scoped decision. Derived |
+| `stale` | boolean | yes | A basis item changed since the commitment, or it has an invalidation. It stays stale until the owner re-confirms it. Derived |
+| `unconfirmed` | boolean | yes | The commitment was migrated from a legacy approval, or its decision isn't a scoped owner decision. It blocks freeze and issue. Derived |
+| `changed_count` | integer | yes | How many basis items changed since the commitment. Derived `minimum: 0`, `maximum: 2147483647` |
 
 No other properties are allowed.
 
@@ -689,6 +708,7 @@ Type: object
 | `gates` | array of [`GateStateFacts`](#gatestatefacts) | yes | The state of every gate of the flow |
 | `version` | [`VersionFacts`](#versionfacts) | no | The version the seal, freeze or release is asked for: for a release, the frozen version. Absent when the ask names none |
 | `unconfirmed_decisions` | array of [`decision`](../record/common.md#decision) | yes | The migrated decisions the owner hasn't confirmed, unscoped acceptances included (FR-069, FR-071). Each blocks freeze and issue `uniqueItems: true` |
+| `commitments` | array of [`CommitmentFacts`](#commitmentfacts) | yes | The state on this version of every commitment the record holds, as on GateActivation |
 
 No other properties are allowed.
 

@@ -280,12 +280,40 @@ def test_a_read_the_activation_doesnt_declare_is_unresolved(
             "has(version.frozen) && version.frozen.manifest_sha256 == version.manifest_sha256",
         ),
         ("gate_requirement", "unconfirmed_decisions.size() == 0"),
+        # FR-068, FR-069: each commitment's derived state on the version.
+        (
+            "gate_requirement",
+            "commitments.all(c, c.current && !c.stale && !c.unconfirmed && c.changed_count == 0)",
+        ),
+        ("stage_check", 'commitments.exists(c, c.kind == "freeze" && c.version == version.label)'),
     ],
 )
 def test_the_release_check_the_profile_findings_and_the_version_facts_are_declared(
     scopes: dict[str, TypedScope], slot: str, expression: str
 ) -> None:
     assert _Reads(scopes[slot], expression).unresolved == []
+
+
+@pytest.mark.parametrize("model", ["GateActivation", "StageCheckActivation"])
+def test_the_commitments_refer_to_the_record_commitment(model: str) -> None:
+    definitions = _schema()["$defs"]
+    assert definitions[model]["properties"]["commitments"]["items"] == {"$ref": "#/$defs/CommitmentFacts"}
+    assert "commitments" in definitions[model]["required"]
+    refs = {name: p.get("$ref") for name, p in definitions["CommitmentFacts"]["properties"].items()}
+    assert refs["kind"] == "../record/decision.schema.json#/$defs/commitment_kind"
+    assert refs["version"] == "../record/common.schema.json#/$defs/version"
+    assert refs["decision"] == "../record/common.schema.json#/$defs/decision"
+    commitment = {
+        "kind": "brief",
+        "version": "v4",
+        "decision": "DR-012",
+        "current": False,
+        "stale": True,
+        "unconfirmed": False,
+        "changed_count": 3,
+    }
+    assert violations(f"{ACTIVATION_ID}#/$defs/CommitmentFacts", commitment) == []
+    assert violations(f"{ACTIVATION_ID}#/$defs/CommitmentFacts", {**commitment, "kind": "intent"}) != []
 
 
 def _per_variable_scope(tmp_path: Path, slot: str, names: list[str]) -> TypedScope:

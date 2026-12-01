@@ -10,6 +10,7 @@ export declare const validateStagePosition: ValidateFunction;
 export declare const validateStageOrder: ValidateFunction;
 export declare const validatePresence: ValidateFunction;
 export declare const validateGateActivation: ValidateFunction;
+export declare const validateCommitmentFacts: ValidateFunction;
 export declare const validateGateFacts: ValidateFunction;
 export declare const validateGateStateFacts: ValidateFunction;
 export declare const validateGatePolicyFacts: ValidateFunction;

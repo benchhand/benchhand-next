@@ -347,6 +347,19 @@ In diagram 2.
 | `level` | `evidence_level = cad_valid\|geometrically_manufacturable\|process_planned\|simulation_supported\|physically_validated` | yes |  |
 | `note` | `text` | no |  |
 
+### `frozen`
+
+In diagram 3.
+
+The frozen configuration: the built version the design_freeze gate approved, its manifest sha256 and the approving decision. Once set, layout findings stay blocking at every stage. A freeze also anchors evidence_sha256, the canonical digest of its acceptance inventory (verification, evidence and finding dispositions, relied-on bundle manifests and source bytes); a freeze without it is refused by a release until a new freeze records one.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `version` | `version` | yes |  |
+| `manifest_sha256` | `sha256` | yes |  |
+| `decision` | `decision` | yes |  |
+| `evidence_sha256` | `sha256` | no |  |
+
 ### `product.flow`
 
 In diagram 3.
@@ -362,19 +375,6 @@ In diagram 3.
 | `commitments` | `commitment[1..*]` | no | The owner's commitments, in the order they were made; a later one of a kind supersedes an earlier one. Validation checks that the latest freeze commitment and frozen name the same version and decision, which the schema can't |
 | `make_and_test` | `boolean` | no | The project's opt-in for the fifth phase, Make and test; absent means off (spec 001, FR-066) |
 | `release_purpose` | `release_purpose` | no |  |
-
-### `frozen`
-
-In diagram 3.
-
-The frozen configuration: the built version the design_freeze gate approved, its manifest sha256 and the approving decision. Once set, layout findings stay blocking at every stage. A freeze also anchors evidence_sha256, the canonical digest of its acceptance inventory (verification, evidence and finding dispositions, relied-on bundle manifests and source bytes); a freeze without it is refused by a release until a new freeze records one.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `version` | `version` | yes |  |
-| `manifest_sha256` | `sha256` | yes |  |
-| `decision` | `decision` | yes |  |
-| `evidence_sha256` | `sha256` | no |  |
 
 ### `change`
 

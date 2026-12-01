@@ -6,7 +6,7 @@ Provisional: the activations of the flow's CEL expressions, what each standalone
 
 ## Diagrams
 
-53 types in 7 diagrams.
+54 types in 7 diagrams.
 
 ### 1. `RecordFacts`
 
@@ -53,6 +53,7 @@ Relationships in diagram 2:
 | GateActivation | composition via `decisions` | DecisionFacts | 0..* |
 | GateActivation | composition via `gates` | GateStateFacts | 0..* |
 | GateActivation | composition via `record` | RecordFacts | 1 |
+| GateActivation | composition via `commitments` | CommitmentFacts | 0..* |
 
 ### 3. `VersionFacts`
 
@@ -71,6 +72,7 @@ Relationships in diagram 3:
 | StageCheckActivation | composition via `stage` | StagePosition | 1 |
 | StageCheckActivation | composition via `gates` | GateStateFacts | 0..* |
 | StageCheckActivation | composition via `version` | VersionFacts | 0..1 |
+| StageCheckActivation | composition via `commitments` | CommitmentFacts | 0..* |
 
 ### 4. `EdgeActivation`
 
@@ -287,6 +289,7 @@ What a gate requirement sees, for any of the gate's steps. The provisional and f
 | `gates` | `GateStateFacts[]` | yes | The state of every gate of the flow |
 | `record` | `RecordFacts` | yes |  |
 | `unconfirmed_decisions` | `decision[]` | yes | The migrated decisions the owner hasn't confirmed, unscoped acceptances included (FR-069, FR-071). Each blocks freeze and issue |
+| `commitments` | `CommitmentFacts[]` | yes | The state on this version of every commitment the record holds, derived from record/product's flow.commitments on every read (FR-068, FR-069). Empty under the legacy profile |
 
 ### `GateFacts`
 
@@ -391,6 +394,22 @@ One gate's state. approved is derived from the gate's effective decisions
 | `kind` | `enum single-human\|provisional+full+human` | yes |  |
 | `approved` | `boolean` | yes |  |
 
+### `CommitmentFacts`
+
+In diagram 2.
+
+One commitment's state on the version the step judges. The record holds no stale flag: current, stale and unconfirmed are derived (FR-069)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `kind` | `commitment_kind = brief\|approach\|freeze\|issue` | yes |  |
+| `version` | `version` | yes |  |
+| `decision` | `decision` | yes |  |
+| `current` | `boolean` | yes | Every basis item is unchanged since the commitment, and its decision is the owner's scoped decision. Derived |
+| `stale` | `boolean` | yes | A basis item changed since the commitment, or it has an invalidation. It stays stale until the owner re-confirms it. Derived |
+| `unconfirmed` | `boolean` | yes | The commitment was migrated from a legacy approval, or its decision isn't a scoped owner decision. It blocks freeze and issue. Derived |
+| `changed_count` | `integer` | yes | How many basis items changed since the commitment. Derived |
+
 ### `VersionFacts`
 
 In diagram 3.
@@ -488,6 +507,7 @@ What a stage-check condition sees (FR-045). The shipped release condition reads 
 | `gates` | `GateStateFacts[]` | yes | The state of every gate of the flow |
 | `version` | `VersionFacts` | no | The version the seal, freeze or release is asked for: for a release, the frozen version. Absent when the ask names none |
 | `unconfirmed_decisions` | `decision[]` | yes | The migrated decisions the owner hasn't confirmed, unscoped acceptances included (FR-069, FR-071). Each blocks freeze and issue |
+| `commitments` | `CommitmentFacts[]` | yes | The state on this version of every commitment the record holds, as on GateActivation |
 
 ### `StagePosition`
 

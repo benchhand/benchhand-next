@@ -126,7 +126,8 @@
         "decisions",
         "gates",
         "record",
-        "unconfirmed_decisions"
+        "unconfirmed_decisions",
+        "commitments"
       ],
       "properties": {
         "gate": {
@@ -183,6 +184,56 @@
           "items": {
             "$ref": "../record/common.schema.json#/$defs/decision"
           }
+        },
+        "commitments": {
+          "description": "The state on this version of every commitment the record holds, derived from record/product's flow.commitments on every read (FR-068, FR-069). Empty under the legacy profile",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CommitmentFacts"
+          }
+        }
+      }
+    },
+    "CommitmentFacts": {
+      "description": "One commitment's state on the version the step judges. The record holds no stale flag: current, stale and unconfirmed are derived (FR-069)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "version",
+        "decision",
+        "current",
+        "stale",
+        "unconfirmed",
+        "changed_count"
+      ],
+      "properties": {
+        "kind": {
+          "$ref": "../record/decision.schema.json#/$defs/commitment_kind"
+        },
+        "version": {
+          "$ref": "../record/common.schema.json#/$defs/version"
+        },
+        "decision": {
+          "$ref": "../record/common.schema.json#/$defs/decision"
+        },
+        "current": {
+          "description": "Every basis item is unchanged since the commitment, and its decision is the owner's scoped decision. Derived",
+          "type": "boolean"
+        },
+        "stale": {
+          "description": "A basis item changed since the commitment, or it has an invalidation. It stays stale until the owner re-confirms it. Derived",
+          "type": "boolean"
+        },
+        "unconfirmed": {
+          "description": "The commitment was migrated from a legacy approval, or its decision isn't a scoped owner decision. It blocks freeze and issue. Derived",
+          "type": "boolean"
+        },
+        "changed_count": {
+          "description": "How many basis items changed since the commitment. Derived",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
         }
       }
     },
@@ -1024,7 +1075,8 @@
       "required": [
         "stage",
         "gates",
-        "unconfirmed_decisions"
+        "unconfirmed_decisions",
+        "commitments"
       ],
       "properties": {
         "stage": {
@@ -1047,6 +1099,13 @@
           "uniqueItems": true,
           "items": {
             "$ref": "../record/common.schema.json#/$defs/decision"
+          }
+        },
+        "commitments": {
+          "description": "The state on this version of every commitment the record holds, as on GateActivation",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CommitmentFacts"
           }
         }
       }

@@ -8,7 +8,7 @@ from pydantic import ConfigDict, Field, RootModel, StringConstraints
 from enum import Enum
 from benchhand_contracts.base import ContractModel
 from typing_extensions import TypeAliasType
-from ..record import common_schema, policy_schema, product_schema
+from ..record import common_schema, decision_schema, policy_schema, product_schema
 
 
 class BenchhandFlowActivationsTheVariablesEachFlowSlotAndRuleListKindSeesProvisional(RootModel[Any]):
@@ -374,6 +374,42 @@ class StagePosition(ContractModel):
     )
     id: common_schema.Stage
     index: Annotated[int, Field(ge=0, le=2147483647)]
+
+
+class CommitmentFacts(ContractModel):
+    """
+    One commitment's state on the version the step judges. The record holds no stale flag: current, stale and unconfirmed are derived (FR-069)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    kind: decision_schema.CommitmentKind
+    version: Annotated[str, Field(pattern="^v[1-9][0-9]*$")]
+    """
+    A built version label
+    """
+    decision: Annotated[str, Field(pattern="^DR-[0-9]{3}$")]
+    """
+    A decision record id; hw/decisions/DR-###-<slug>.md holds it
+    """
+    current: bool
+    """
+    Every basis item is unchanged since the commitment, and its decision is the owner's scoped decision. Derived
+    """
+    stale: bool
+    """
+    A basis item changed since the commitment, or it has an invalidation. It stays stale until the owner re-confirms it. Derived
+    """
+    unconfirmed: bool
+    """
+    The commitment was migrated from a legacy approval, or its decision isn't a scoped owner decision. It blocks freeze and issue. Derived
+    """
+    changed_count: Annotated[int, Field(ge=0, le=2147483647)]
+    """
+    How many basis items changed since the commitment. Derived
+    """
 
 
 class GateFacts(ContractModel):
@@ -917,6 +953,10 @@ class StageCheckActivation(ContractModel):
     """
     The migrated decisions the owner hasn't confirmed, unscoped acceptances included (FR-069, FR-071). Each blocks freeze and issue
     """
+    commitments: list[CommitmentFacts]
+    """
+    The state on this version of every commitment the record holds, as on GateActivation
+    """
 
 
 class DispatchActivation(ContractModel):
@@ -1072,4 +1112,8 @@ class GateActivation(ContractModel):
     unconfirmed_decisions: list[Annotated[str, StringConstraints(pattern=r"^DR-[0-9]{3}$")]]
     """
     The migrated decisions the owner hasn't confirmed, unscoped acceptances included (FR-069, FR-071). Each blocks freeze and issue
+    """
+    commitments: list[CommitmentFacts]
+    """
+    The state on this version of every commitment the record holds, derived from record/product's flow.commitments on every read (FR-068, FR-069). Empty under the legacy profile
     """

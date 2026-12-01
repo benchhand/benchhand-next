@@ -74,6 +74,7 @@ direction: right
   "gates": "GateStateFacts[]" { constraint: "req" }
   "version": "VersionFacts"
   "unconfirmed_decisions": "decision[]" { constraint: "req" }
+  "commitments": "CommitmentFacts[]" { constraint: "req" }
 }
 "flow_activation__StagePosition": {
   class: owned
@@ -81,6 +82,11 @@ direction: right
   shape: sql_table
   "id": "stage" { constraint: "req" }
   "index": "integer" { constraint: "req" }
+}
+"stub__flow_activation__CommitmentFacts": {
+  class: stub
+  label: "CommitmentFacts"
+  link: "./02-gateactivation.svg"
 }
 "stub__flow_activation__GateStateFacts": {
   class: stub
@@ -102,3 +108,4 @@ direction: right
 "flow_activation__StageCheckActivation"."stage" -> "flow_activation__StagePosition": "stage [1]" { class: composition }
 "flow_activation__StageCheckActivation"."gates" -> "stub__flow_activation__GateStateFacts": "gates [0..*]" { class: composition }
 "flow_activation__StageCheckActivation"."version" -> "aggregate__flow_activation__VersionFacts"."flow_activation__VersionFacts": "version [0..1]" { class: composition }
+"flow_activation__StageCheckActivation"."commitments" -> "stub__flow_activation__CommitmentFacts": "commitments [0..*]" { class: composition }

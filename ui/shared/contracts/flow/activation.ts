@@ -112,6 +112,10 @@ export interface GateActivation {
    * Items: A decision record id; hw/decisions/DR-###-<slug>.md holds it
    */
   unconfirmed_decisions: string[];
+  /**
+   * The state on this version of every commitment the record holds, derived from record/product's flow.commitments on every read (FR-068, FR-069). Empty under the legacy profile
+   */
+  commitments: CommitmentFacts[];
 }
 /**
  * The gate the requirement belongs to, as the flow declares it
@@ -545,6 +549,39 @@ export interface ProfileFinding {
   code: string;
 }
 /**
+ * One commitment's state on the version the step judges. The record holds no stale flag: current, stale and unconfirmed are derived (FR-069)
+ */
+export interface CommitmentFacts {
+  /**
+   * The four commitments of the hybrid flow profile, each an owner act on its gate (spec 001, FR-068): brief, the human step on the edge out of specify; approach, the layout_freeze human step; freeze, the design_freeze human step; issue, the release step
+   */
+  kind: "brief" | "approach" | "freeze" | "issue";
+  /**
+   * A built version label
+   */
+  version: string;
+  /**
+   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   */
+  decision: string;
+  /**
+   * Every basis item is unchanged since the commitment, and its decision is the owner's scoped decision. Derived
+   */
+  current: boolean;
+  /**
+   * A basis item changed since the commitment, or it has an invalidation. It stays stale until the owner re-confirms it. Derived
+   */
+  stale: boolean;
+  /**
+   * The commitment was migrated from a legacy approval, or its decision isn't a scoped owner decision. It blocks freeze and issue. Derived
+   */
+  unconfirmed: boolean;
+  /**
+   * How many basis items changed since the commitment. Derived
+   */
+  changed_count: number;
+}
+/**
  * The approval in a human step's request. An empty, blank or declined answer reads approved false (FR-012)
  */
 export interface AnswerFacts1 {
@@ -758,6 +795,10 @@ export interface StageCheckActivation {
    * Items: A decision record id; hw/decisions/DR-###-<slug>.md holds it
    */
   unconfirmed_decisions: string[];
+  /**
+   * The state on this version of every commitment the record holds, as on GateActivation
+   */
+  commitments: CommitmentFacts[];
 }
 /**
  * The version the seal, freeze or release is asked for: for a release, the frozen version. Absent when the ask names none

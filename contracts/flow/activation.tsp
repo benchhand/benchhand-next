@@ -97,9 +97,33 @@ model GateActivation {
   @uniqueItems
   unconfirmed_decisions: Records.Common.decision[];
 
-  // STUB(bhn-xrpp): commitments, each commitment's state on this version (FR-068, FR-069), joins as an
-  // optional field once record/product's commitment is on main, with its kind, version and decision as $refs.
+  /** The state on this version of every commitment the record holds, derived from record/product's flow.commitments on every read (FR-068, FR-069). Empty under the legacy profile */
+  commitments: CommitmentFacts[];
+
   // STUB(bhn-8vwk): trials and trial_claim (FR-073) join once record/trial and the release purpose are on main.
+}
+
+/** One commitment's state on the version the step judges. The record holds no stale flag: current, stale and unconfirmed are derived (FR-069) */
+model CommitmentFacts {
+  kind: Records.Product.commitment.kind;
+  version: Records.Product.commitment.version;
+  decision: Records.Product.commitment.decision;
+
+  /** Every basis item is unchanged since the commitment, and its decision is the owner's scoped decision. Derived */
+  current: boolean;
+
+  /** A basis item changed since the commitment, or it has an invalidation. It stays stale until the owner re-confirms it. Derived */
+  stale: boolean;
+
+  /** The commitment was migrated from a legacy approval, or its decision isn't a scoped owner decision. It blocks freeze and issue. Derived */
+  unconfirmed: boolean;
+
+  /** How many basis items changed since the commitment. Derived */
+  @minValue(0)
+  changed_count: int32;
+
+  // STUB(bhn-kx84): changed, the list of the changed basis items as record/product's basis_item_name,
+  // joins once cel_scopes maps an anyOf of string branches to string, so the $ref is structural.
 }
 
 /** The gate the requirement belongs to, as the flow declares it */
@@ -228,8 +252,9 @@ model VersionFacts {
   /** The version's frozen marker, as the record holds it. Present once the version is frozen (FR-065) */
   frozen?: Records.Product.frozen;
 
-  // STUB(bhn-bwrg): findings, the findings recorded against this version with their disposition and owning
-  // activity (FR-070, FR-071), join once record/manufacturing-findings 1.1.0 is on main.
+  // STUB(bhn-kx84): findings, the findings recorded against this version with their disposition and
+  // owning activity (FR-070, FR-071). record/manufacturing-findings 1.1.0's disposition is on main, but its
+  // producer.bundle is an anyOf of string branches, which cel_scopes refuses until bhn-kx84 lands.
 }
 
 /** One fast check of a version */
@@ -468,7 +493,9 @@ model StageCheckActivation {
   @uniqueItems
   unconfirmed_decisions: Records.Common.decision[];
 
-  // STUB(bhn-xrpp): commitments, as on GateActivation, join once record/product's commitment is on main.
+  /** The state on this version of every commitment the record holds, as on GateActivation */
+  commitments: CommitmentFacts[];
+
   // STUB(bhn-8vwk): trials and trial_claim, as on GateActivation, join once record/trial is on main.
 }
 
