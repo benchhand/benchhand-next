@@ -216,13 +216,16 @@ def test_a_legacy_human_gate_may_set_asks_user_on_either_gate_kind() -> None:
 def test_the_ajv_validator_accepts_the_hybrid_and_legacy_flows_and_refuses_each_broken_shape() -> None:
     accepted = [_hybrid(), _legacy(), *(_with(change) for change in ACCEPTED.values())]
     instances = [*accepted, *(_with(change) for change in REFUSED.values())]
+    # The cases go on stdin: as one argv string they pass Linux's 128 KiB MAX_ARG_STRLEN.
     script = (
+        'import { readFileSync } from "node:fs";\n'
         f"const {{ validate }} = await import({json.dumps(FLOW_VALIDATOR.as_uri())});\n"
-        "const instances = JSON.parse(process.argv[1]);\n"
+        'const instances = JSON.parse(readFileSync(0, "utf8"));\n'
         "console.log(JSON.stringify(instances.map((instance) => validate(instance))));\n"
     )
     run = subprocess.run(
-        ["node", "--input-type=module", "-e", script, json.dumps(instances)],
+        ["node", "--input-type=module", "-e", script],
+        input=json.dumps(instances),
         capture_output=True,
         text=True,
         check=True,
