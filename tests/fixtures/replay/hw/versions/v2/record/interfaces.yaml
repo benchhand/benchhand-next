@@ -1,0 +1,13 @@
+interfaces:
+  - id: IF-001
+    from: SYN-0001
+    to: SYN-0002
+    type: mechanical
+    functional: seat
+    description: Body seat on the base.
+  - id: IF-002
+    from: SYN-0001
+    to: SYN-0002
+    type: mechanical
+    functional: clamp
+    description: Clamp bore on the base.

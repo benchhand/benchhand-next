@@ -1,0 +1,39 @@
+{
+  "files": {
+    "manufacturing/SYN-0001/manufacturing.json": "e1a25de05a2cc46fb2e390ede2d62e3e19134d8476f3592a0d04ad004814e82e",
+    "manufacturing/SYN-0001/part.3mf": "05fbccbca5ccd0482fc928e2a405f0df6baf2d00b26ab318da3458e8aad3154c",
+    "manufacturing/SYN-0001/part.step": "682790eaee72fdfc881ce61cece8fa57660bbd0589223e73db7e693a4fc71790",
+    "manufacturing/SYN-0001/part.stl": "dd9bc4d76f68a32a24072ebcb3b41fec6fe6b2b3f0fccbd6eeb1fa051ae87b8c",
+    "record/assembly.yaml": "9b87bd59aa391ba64550bac9afcee77c58d3daa7f10f887cfd5fbf728dfadb8e",
+    "record/interfaces.yaml": "cca7d81a16af2db16193b0480cbd7b11431416b9367ff92c0c2aee2e9dd9d2ee",
+    "record/manufacturing/selection.yaml": "c5108e0278bac4ffacbda6d49b2c299a06f087b98c6514abd88da6582149f3d4",
+    "record/product.yaml": "29334450cb637cc9d65949e16f8cf9440ceaafc1e2a3c329a10604c5b6b69488",
+    "record/requirements.yaml": "735d565f259b3a2b39e63b180112132b44672b986968af9f9272bde0b2e374c8"
+  },
+  "joints": [
+    {
+      "child": "SYN-0001",
+      "id": "J-001",
+      "parent": "SYN-0002",
+      "type": "revolute"
+    }
+  ],
+  "label": "v2",
+  "manufacturing": {
+    "SYN-0001": {
+      "eligibility": {
+        "make_buy": "make"
+      }
+    }
+  },
+  "number": 2,
+  "parts": {
+    "SYN-0001": {
+      "source_sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+    },
+    "SYN-0002": {
+      "source_sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+    }
+  },
+  "product_id": "synthetic-replay"
+}

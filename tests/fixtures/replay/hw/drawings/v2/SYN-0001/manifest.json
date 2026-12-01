@@ -1,0 +1,20 @@
+{
+  "files": {
+    "package.json": "d93cf8551cd1efbe5bc0ccd430c034caaa22e7f1087310801a6f5d6db32bf3c5",
+    "sheet-1.pdf": "0b06fe9b62445433974d288cfd7d4cdecd681a82fdecf1ce505cc4b10ed70c67"
+  },
+  "layout": "bundle.drawings",
+  "params": {
+    "S": "SYN-0001",
+    "V": "v2"
+  },
+  "path": "hw/drawings/v2/SYN-0001",
+  "producer": "cad-drawings drawing.py",
+  "recipe": {
+    "part": "SYN-0001"
+  },
+  "replaces": null,
+  "schema_version": 1,
+  "status": "pass",
+  "version_manifest_sha256": "fe3348aeba4bacf3199af05fa99e7012d91e6443425f058fc57118f49abf0bd5"
+}

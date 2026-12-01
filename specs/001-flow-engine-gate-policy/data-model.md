@@ -247,3 +247,35 @@ commit's publish and before the marker write leaves the marker pending, so reade
 crash after the marker write and before `.done` leaves the marker effective, since `product.yaml` holds the
 commit's text. Either way the next write's recovery marks the commit done without a second decision. When
 `product.yaml` changed since the freeze read it, recovery marks the commit superseded and writes nothing (FR-061).
+
+## 2026-11-30 hybrid amendment: new entities
+
+Proposed only. The shapes are proposed in [docs/contract/flow-hybrid-delta.md](../../docs/contract/flow-hybrid-delta.md),
+and none is a contract until the owner approves it. The replay's draft profile and draft record
+(`tools/replay/phase_replay/hybrid-profile.yaml` and the copy's `hybrid.yaml`) show them as data.
+
+| Entity | Holds | Stored | FR |
+| --- | --- | --- | --- |
+| Phase | the phase id and label, its view, and the stages it covers | the profile holds the mapping; a record's phase is *derived* and never stored | FR-066, FR-067 |
+| `asks_user` | one boolean per human step of a gate | the profile | FR-074 |
+| Commitment | `kind` (`brief`, `approach`, `freeze` or `issue`), `version`, `decision`, `basis`, a map from named basis item to sha256, and append-only `invalidations` | the record | FR-068, FR-069 |
+| Commitment state | `current`, `stale` or `unconfirmed`, the changed basis items, and whether it was migrated | *derived* | FR-069 |
+| Finding with disposition | `version`, run, `obligation`, `code`, `outcome`, `disposition` (`open`, `waived` or `accepted_not_verified`), `requirement` and `decision` for an accepted one | the record, append-only | FR-070, FR-071 |
+| Route and attempts | the owning activity, and the count of versions in a row on which the finding's inputs changed | *derived* | FR-070 |
+| Failed version | a version with a failed applicable result of an expected check | *derived* from its own check results | FR-017, FR-072 |
+| Expected checks | the checks a version's full check, a freeze or an issue expects | *derived* from the pinned `checks_by_iteration` list; the profile's `check_evidence` maps each to its bundles | FR-072 |
+| Trial | `revision`, `version`, `specimen`, `requirement`, `conditions`, `result` | the record | FR-073 |
+| Release purpose | `revision`, `claims_trial_evidence` | the record | FR-073 |
+| Profile identity | the profile id and revision a record runs under | the record | FR-075 |
+
+### A commitment
+
+```text
+  none ── owner approves in chat ──▶ current ── a basis item changes ──▶ stale
+                                       ▲                                    │
+                                       └──── owner re-confirms in chat ────┘
+```
+
+A stale commitment counts for no later step. When the basis changes back, the commitment stays stale until the
+owner re-confirms it, which records a new commitment (FR-069). A migrated approval is marked unconfirmed, and blocks
+freeze and issue until the owner re-confirms it (FR-069, FR-075).

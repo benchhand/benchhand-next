@@ -67,6 +67,14 @@ precedence = "closest"
 SPDX-FileCopyrightText = "2026 Sjors Robroek"
 SPDX-License-Identifier = "MPL-2.0"
 
+# The phase replay's synthetic record (tests/test_phase_replay.py): stand-in manufacturing outputs and drawing
+# sheets that a test hashes, so they cannot carry a comment.
+[[annotations]]
+path = "tests/fixtures/replay/**"
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 Sjors Robroek"
+SPDX-License-Identifier = "MPL-2.0"
+
 # The showcase assets: images, a GIF and drawing PDFs copied from a design's record for the docs site
 # (site/src/content/docs/showcases/). They cannot carry a comment. Add each showcase's folder here with its licence.
 [[annotations]]

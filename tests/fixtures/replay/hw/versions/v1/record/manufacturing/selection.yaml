@@ -1,0 +1,15 @@
+status: accepted
+candidates:
+  - id: swivel
+    title: Swivel clamp
+    preference_scores:
+      - criterion: access
+        score: 4
+  - id: slide
+    title: Slide clamp
+    preference_scores:
+      - criterion: access
+        score: 2
+recommendation:
+  status: recommended
+  primary: swivel

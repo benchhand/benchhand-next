@@ -1,0 +1,17 @@
+{
+  "files": {
+    "result.json": "8eda63df7d9ae556e604bc0f2ab1ef770735aeb156c96037cbfe36ad84c50657"
+  },
+  "layout": "bundle.checks",
+  "params": {
+    "S": "stop-reaction",
+    "V": "v2"
+  },
+  "path": "hw/checks/v2/stop-reaction",
+  "producer": "cad-analysis stop_reaction.py",
+  "recipe": {},
+  "replaces": null,
+  "schema_version": 1,
+  "status": "pass",
+  "version_manifest_sha256": "fe3348aeba4bacf3199af05fa99e7012d91e6443425f058fc57118f49abf0bd5"
+}

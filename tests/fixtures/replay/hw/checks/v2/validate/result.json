@@ -1,0 +1,18 @@
+{
+  "complete": true,
+  "dependencies": {},
+  "expected": [
+    {
+      "id": "validate@SYN-0001",
+      "stage": "layout"
+    }
+  ],
+  "findings": [],
+  "outcomes": [
+    {
+      "obligation": "validate@SYN-0001",
+      "outcome": "pass"
+    }
+  ],
+  "result": "pass"
+}

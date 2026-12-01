@@ -1,0 +1,17 @@
+{
+  "files": {
+    "result.json": "660b7050c19c7a464a16abb0426141e51eec0d4603216aa36fdc0d445c453a09"
+  },
+  "layout": "bundle.checks",
+  "params": {
+    "S": "bom.reconcile",
+    "V": "v2"
+  },
+  "path": "hw/checks/v2/bom.reconcile",
+  "producer": "synthetic bom.reconcile",
+  "recipe": {},
+  "replaces": null,
+  "schema_version": 1,
+  "status": "pass",
+  "version_manifest_sha256": "fe3348aeba4bacf3199af05fa99e7012d91e6443425f058fc57118f49abf0bd5"
+}

@@ -1,0 +1,35 @@
+{
+  "files": {
+    "record/assembly.yaml": "9b87bd59aa391ba64550bac9afcee77c58d3daa7f10f887cfd5fbf728dfadb8e",
+    "record/interfaces.yaml": "cca7d81a16af2db16193b0480cbd7b11431416b9367ff92c0c2aee2e9dd9d2ee",
+    "record/manufacturing/selection.yaml": "c5108e0278bac4ffacbda6d49b2c299a06f087b98c6514abd88da6582149f3d4",
+    "record/product.yaml": "cf20e1943c5b2210c0ea7b143e258ec16898f2ff2764dcf7777cf51396722435",
+    "record/requirements.yaml": "735d565f259b3a2b39e63b180112132b44672b986968af9f9272bde0b2e374c8"
+  },
+  "joints": [
+    {
+      "child": "SYN-0001",
+      "id": "J-001",
+      "parent": "SYN-0002",
+      "type": "revolute"
+    }
+  ],
+  "label": "v1",
+  "manufacturing": {
+    "SYN-0001": {
+      "eligibility": {
+        "make_buy": "make"
+      }
+    }
+  },
+  "number": 1,
+  "parts": {
+    "SYN-0001": {
+      "source_sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+    },
+    "SYN-0002": {
+      "source_sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+    }
+  },
+  "product_id": "synthetic-replay"
+}

@@ -272,6 +272,11 @@ The fields are in [data-model.md](data-model.md); this section lists the models,
 
 Spec 008 owns `flow.guide` and `contracts/flow/guide.tsp` (lead 001-Q2), so this plan adds no guide contract.
 
+**Proposed by the 2026-11-30 hybrid amendment** (not made until the owner approves): the per-file changes in
+[docs/contract/flow-hybrid-delta.md](../../docs/contract/flow-hybrid-delta.md), for the phases, `asks_user`,
+the expected checks, commitments, findings with dispositions, trials and the profile identity (spec FR-066 to
+FR-075). The new task beads they need are listed in the spec's amendment section.
+
 Each provisional contract goes to `1.0.0` when spec 24 registers the tools in Phase 3, as spec 011 does for its
 own.
 

@@ -1,0 +1,21 @@
+{
+  "complete": true,
+  "dependencies": {
+    "tool_envelope_1": "3333333333333333333333333333333333333333333333333333333333333333",
+    "version_manifest": ""
+  },
+  "expected": [
+    {
+      "id": "assembly.access@op:op-1",
+      "stage": "detail"
+    }
+  ],
+  "findings": [],
+  "outcomes": [
+    {
+      "obligation": "assembly.access@op:op-1",
+      "outcome": "pass"
+    }
+  ],
+  "result": "pass"
+}
