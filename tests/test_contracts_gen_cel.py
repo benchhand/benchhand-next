@@ -108,6 +108,34 @@ class _HostileStr(str):
     __str__ = __repr__
 
 
+class _EqualsStr(type):
+    """A metaclass whose classes compare equal to ``str``, so an ``in`` test on a tuple of types would admit them."""
+
+    def __eq__(cls, other: object) -> bool:
+        return other is str or type.__eq__(cls, other)
+
+    __hash__ = type.__hash__
+
+
+class _ListPosingAsStr(list, metaclass=_EqualsStr):  # type: ignore[type-arg]
+    """A list subclass whose class equals ``str``, and which the encoder still writes as a list."""
+
+
+class _UnboundedDepth(int):
+    """An int bound that passes every range comparison and is never exceeded by a depth."""
+
+    def __ge__(self, other: object) -> bool:
+        return True
+
+    def __le__(self, other: object) -> bool:
+        return True
+
+    def __lt__(self, other: object) -> bool:
+        return False
+
+    __hash__ = int.__hash__
+
+
 _REFUSED: dict[str, tuple[dict[str, JsonValue], str, str]] = {
     "float": (_with(("extensions", 0, "version"), 1.5), "/extensions/0/version", "1.5"),
     "integral_float": (_with(("extensions", 0, "version"), 1.0), "/extensions/0/version", "1.0"),
@@ -143,6 +171,12 @@ _REFUSED: dict[str, tuple[dict[str, JsonValue], str, str]] = {
     ),
     "hostile_str": (_with(("container",), _HostileStr("secret-\u00ef")), "/container", "secret"),
     "hostile_str_key": (_with_options({_HostileStr("secret-\u00ef"): False}), "/options/*", "secret"),
+    "object_key": (_with_options({object(): False}), "/options/*", "object at"),
+    "list_posing_as_str": (
+        _with(("container",), _ListPosingAsStr(["secret-\u00ef"])),
+        "/container",
+        "secret",
+    ),
 }
 
 
@@ -254,8 +288,12 @@ def test_canonical_depth_bound_is_the_one_given(encode: Callable[..., object]) -
     assert _refusal(encode, _nested_to_depth(11), max_json_depth=10).finding.code == LIMIT_EXCEEDED
 
 
-@pytest.mark.parametrize("bound", [0, MAX_JSON_DEPTH_CEILING + 1], ids=["zero", "past_ceiling"])
-def test_canonical_refuses_a_depth_bound_outside_its_range(bound: int) -> None:
+@pytest.mark.parametrize(
+    "bound",
+    [0, MAX_JSON_DEPTH_CEILING + 1, True, 10.0, _UnboundedDepth(10)],
+    ids=["zero", "past_ceiling", "bool", "float", "int_subclass"],
+)
+def test_canonical_refuses_a_depth_bound_outside_its_range(bound: object) -> None:
     assert MAX_JSON_DEPTH_CEILING == 256
-    with pytest.raises(ValueError, match="max_json_depth"):
-        profile_digest(_MANIFEST, MANIFEST_PATH, max_json_depth=bound)
+    with pytest.raises(ValueError, match="^max_json_depth must be an int from 1 to 256$"):
+        profile_digest(_nested_to_depth(MAX_JSON_DEPTH_CEILING + 1), MANIFEST_PATH, max_json_depth=bound)  # type: ignore[arg-type]

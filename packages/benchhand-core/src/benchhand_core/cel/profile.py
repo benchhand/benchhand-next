@@ -10,7 +10,10 @@ A manifest must stay inside the subset whose canonical bytes every adapter write
 (``dict``, ``list``, ``str``, ``int``, ``bool`` and ``None``, never a subclass), no float, no string or object key
 that isn't ASCII, and no integer beyond ±(2^53 - 1). One outside it is refused with ``cel.profile.not_canonical``.
 A manifest nested deeper than its bound is refused with ``cel.limit.exceeded`` (FR-048). Both refusals come from
-one iterative scan, before the recursive encoder sees the manifest."""
+one iterative scan, before the recursive encoder sees the manifest.
+
+Input is plain JSON values as produced by ``json.loads``. Objects with hostile ``__eq__``, metaclasses or
+overridden dunders beyond these type checks are outside the threat model (single-user, spec 003 FR-063)."""
 
 from __future__ import annotations
 
@@ -39,9 +42,16 @@ MAX_JSON_DEPTH_CEILING = 256
 
 _PLAIN_TYPES = (dict, list, str, int, bool, type(None))
 """The exact types of a manifest value. A subclass could override ``isascii``, ``__abs__`` or ``__int__``, so the
-scan and the encoder would read different values."""
-_NO_KEY = object()
-"""The key of a value that isn't an object member, distinct from every key a dict can hold, ``None`` included."""
+scan and the encoder would read different values. Each is matched by identity, never by ``==``, which a
+metaclass could override."""
+
+
+def _is_plain(value: object) -> bool:
+    return any(type(value) is plain for plain in _PLAIN_TYPES)
+
+
+def _is_container(value: object) -> bool:
+    return type(value) is dict or type(value) is list
 
 
 class ProfileRefused(ValueError):
@@ -72,11 +82,12 @@ def profile_digest(manifest: JsonValue, path: str, max_json_depth: int = MAX_JSO
 
 @dataclass(frozen=True)
 class _Member:
-    """A value met on the scan: its path, its object key (``_NO_KEY`` for a list item or the manifest) and its
-    nesting level, counted in containers. A key that isn't a string is ``*`` in ``parts``, so no raw key reaches
+    """A value met on the scan: its path, whether it is an object member and under which key, and its nesting
+    level, counted in containers. A key that isn't a string is ``*`` in ``parts``, so no raw key reaches
     ``redacted_pointer``, which would read an integer key as an array index and show it."""
 
     parts: tuple[str | int, ...]
+    has_key: bool
     key: object
     value: object
     depth: int
@@ -95,8 +106,8 @@ _TOO_DEEP = _Outside("", "a nesting deeper than its bound")
 
 
 def _refuse(manifest: JsonValue, path: str, max_json_depth: int) -> None:
-    if not 1 <= max_json_depth <= MAX_JSON_DEPTH_CEILING:
-        raise ValueError(f"max_json_depth must be from 1 to {MAX_JSON_DEPTH_CEILING}")
+    if type(max_json_depth) is not int or not 1 <= max_json_depth <= MAX_JSON_DEPTH_CEILING:
+        raise ValueError(f"max_json_depth must be an int from 1 to {MAX_JSON_DEPTH_CEILING}")
     found = _first_refusal(manifest, max_json_depth)
     if found is None:
         return
@@ -117,13 +128,13 @@ def _refuse(manifest: JsonValue, path: str, max_json_depth: int) -> None:
 def _first_refusal(manifest: JsonValue, max_json_depth: int) -> _Outside | None:
     """The first refusal in document order: each member's key, then its value, then the members below it. The
     scan keeps its own stack and stops at the depth bound, so no depth can exhaust Python's stack."""
-    stack = [_Member((), _NO_KEY, manifest, 0)]
+    stack = [_Member((), False, None, manifest, 0)]
     while stack:
         member = stack.pop()
         outside = _key_outside_subset(member) or _value_outside_subset(member)
         if outside is not None:
             return outside
-        if type(member.value) in (dict, list):
+        if _is_container(member.value):
             if member.depth + 1 > max_json_depth:
                 return _TOO_DEEP
             stack.extend(reversed(_children(member)))
@@ -133,10 +144,14 @@ def _first_refusal(manifest: JsonValue, max_json_depth: int) -> _Outside | None:
 def _children(member: _Member) -> list[_Member]:
     depth = member.depth + 1
     value = member.value
-    if isinstance(value, dict):
-        return [_Member((*member.parts, _segment(key)), key, child, depth) for key, child in value.items()]
-    if isinstance(value, list):
-        return [_Member((*member.parts, index), _NO_KEY, child, depth) for index, child in enumerate(value)]
+    if type(value) is dict:
+        return [
+            _Member((*member.parts, _segment(key)), True, key, child, depth) for key, child in value.items()
+        ]
+    if type(value) is list:
+        return [
+            _Member((*member.parts, index), False, None, child, depth) for index, child in enumerate(value)
+        ]
     return []
 
 
@@ -147,7 +162,7 @@ def _segment(key: object) -> str:
 def _key_outside_subset(member: _Member) -> _Outside | None:
     """An object key that isn't a plain ASCII string."""
     key = member.key
-    if key is _NO_KEY:
+    if not member.has_key:
         return None
     if type(key) is not str:
         return _Outside(_pointer(member), "an object key that isn't a string")
@@ -160,7 +175,7 @@ def _value_outside_subset(member: _Member) -> _Outside | None:
     value = member.value
     if type(value) is float:
         return _Outside(_pointer(member), "a number that isn't an integer")
-    if type(value) not in _PLAIN_TYPES:
+    if not _is_plain(value):
         return _Outside(_pointer(member), "a value that isn't a plain JSON value")
     if type(value) is int and not -MAX_PROFILE_INTEGER <= value <= MAX_PROFILE_INTEGER:
         return _Outside(_pointer(member), "an integer larger in magnitude than 2^53 - 1")
