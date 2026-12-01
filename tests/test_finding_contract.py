@@ -61,7 +61,11 @@ VALID: dict[str, dict[str, Any]] = {
     "after_cut true": SUBJECT_FINDING | {"after_cut": True},
     "a measured quantity and a limit quantity": QUANTITY_FINDING,
     "a measured quantity against an interval limit quantity": QUANTITY_FINDING
-    | {"measured": {"value": 75, "units": "deg_C"}, "limit": {"lower": 20, "upper": 60, "units": "deg_C"}},
+    | {
+        "message": "LMP-0001 operating temperature 75 deg_C is outside the 20 to 60 deg_C range",
+        "measured": {"value": 75, "units": "deg_C"},
+        "limit": {"lower": 20, "upper": 60, "units": "deg_C"},
+    },
 }
 
 INVALID: dict[str, dict[str, Any]] = {
