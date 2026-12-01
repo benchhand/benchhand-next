@@ -7,13 +7,18 @@ requirement id given twice, which would let one row stand for two requirements.
 
 The matrix is read by header name (`store.matrix_from_text`). A column the header lacks or names twice leaves the
 checks that need it nothing to judge, so each such check is skipped and named once, with `record.check_skipped`.
-Only a contract-valid row counts toward coverage."""
+Only a contract-valid row counts toward coverage, a not_applicable row with its reason or decision among them. A
+not_applicable or waived row's decision id is checked against the record's decisions by the rule the evidence
+assessment shares."""
 
 from __future__ import annotations
+
+from collections.abc import Collection
 
 from benchhand_core.record import contracts, documents
 from benchhand_core.record.finding import Finding, error, info, pointer
 from benchhand_core.record.model import Requirements
+from benchhand_core.record.rules.decisions import DECIDED_RESULTS, unknown_decision
 from benchhand_core.record.store import MatrixRow, VerificationMatrix
 
 VERIFICATION = documents.VERIFICATION.path
@@ -23,6 +28,7 @@ REQUIRED_COLUMNS = tuple(contracts.schema(documents.VERIFICATION.contract)["requ
 COVERAGE = "verification coverage"  # needs every required column: only a contract-valid row counts
 REQUIREMENT_IDS = "verification requirement ids"  # the unknown and duplicate requirement checks
 ROW_CONTRACT = "verification row contract"  # a row's contract check, which needs every column it judges
+DECISION_REFERENCES = "verification decision references"  # a not_applicable or waived row's decision id
 
 
 def _unusable(matrix: VerificationMatrix) -> dict[str, str]:
@@ -107,3 +113,56 @@ def check(matrix: VerificationMatrix, requirements: Requirements) -> list[Findin
     if not lacking:
         findings.extend(_coverage(matrix.rows, known))
     return findings
+
+
+def _result_unread(row: MatrixRow) -> bool:
+    """Whether the row's result is unknown: its column is missing or ambiguous, or its cell breaks the contract."""
+    return "result" not in row.cells
+
+
+def _decision_ambiguous(matrix: VerificationMatrix) -> list[Finding]:
+    """A decision column named twice hides every row's decision: one skip, when a row may need its decision."""
+    touched = any(_result_unread(row) or row.cells["result"] in DECIDED_RESULTS for row in matrix.rows)
+    return [_skipped(DECISION_REFERENCES, "decision", "named more than once")] if touched else []
+
+
+def _result_skip(matrix: VerificationMatrix) -> Finding:
+    why = _unusable(matrix).get("result")
+    if why is not None:
+        return _skipped(DECISION_REFERENCES, "result", why)
+    message = (
+        f"the {DECISION_REFERENCES} check is skipped for a row whose result cell breaks the row contract"
+    )
+    return info("record.check_skipped", VERIFICATION, message, subject="result")
+
+
+def _unreadable_skip(decision: str) -> Finding:
+    message = f"the {DECISION_REFERENCES} check is skipped for {decision}: its decision record does not read"
+    return info("record.check_skipped", VERIFICATION, message, subject=decision)
+
+
+def decision_references(
+    matrix: VerificationMatrix, decisions: Collection[str], unreadable: Collection[str]
+) -> list[Finding]:
+    """Each not_applicable or waived row whose decision id names none of the record's readable `decisions`
+    (FR-008). The decision column is optional, so a header without it leaves nothing to check. A decision cell
+    that breaks the row contract is the reader's finding. What the check can't judge is named once (FR-027): a
+    decision column named twice, a row whose result is unknown, and each `unreadable` decision a row cites, whose
+    record keeps its reader error instead of a second finding."""
+    if "decision" in matrix.duplicated:
+        return _decision_ambiguous(matrix)
+    findings: list[Finding] = []
+    skipped: dict[str, Finding] = {}
+    for row in matrix.rows:
+        decision = row.cells.get("decision")
+        if not isinstance(decision, str) or decision in decisions:
+            continue
+        if _result_unread(row):
+            skipped.setdefault("result", _result_skip(matrix))
+        elif row.cells["result"] not in DECIDED_RESULTS:
+            continue
+        elif decision in unreadable:
+            skipped.setdefault(decision, _unreadable_skip(decision))
+        elif (finding := unknown_decision(row.cells["result"], decision, decisions, row.index)) is not None:
+            findings.append(finding)
+    return findings + list(skipped.values())

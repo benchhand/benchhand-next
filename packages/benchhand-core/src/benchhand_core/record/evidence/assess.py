@@ -14,7 +14,7 @@ accepted ledger. Pure over (record, built version, today): no I/O and no clock.
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
@@ -46,6 +46,7 @@ from benchhand_core.record.evidence.waivers import WaiverScope, waiver_problem
 from benchhand_core.record.finding import Finding
 from benchhand_core.record.model import Record, as_json
 from benchhand_core.record.rules.assembly import Inventory, Occurrence, inventory
+from benchhand_core.record.rules.decisions import unknown_decision
 
 FINDINGS = "hw/manufacturing/findings.yaml"
 EVIDENCE = "hw/manufacturing/evidence.yaml"
@@ -350,19 +351,26 @@ def _facets(state: _State, statuses: list[dict[str, Any]]) -> dict[str, dict[str
     return facets(collected, {"product", *record.parts, *record.interfaces, *record.requirements})
 
 
-def _verification(state: _State, table: Mapping[str, Mapping[str, str]]) -> None:
+def _unsupported(stated: str, shown: str) -> bool:
+    """A stated pass, waiver or not_assessed that the evidence does not show; a not_applicable row is accepted
+    as stated, since the row contract makes it carry its reason or decision."""
+    return (
+        (stated == "pass" and shown != "pass")
+        or (stated == "waived" and shown not in ("pass", "waived"))
+        or (stated == "not_assessed" and shown != "not_assessed")
+    )
+
+
+def _verification(state: _State, table: Mapping[str, Mapping[str, str]], decisions: Collection[str]) -> None:
     """A stated pass, waiver or not_assessed in verification.csv that the evidence does not show is a
-    finding: a CSV result alone is not evidence (evidence.py:1069-1102)."""
+    finding: a CSV result alone is not evidence (evidence.py:1069-1102). A not_applicable or waived row whose
+    decision id names none of the record's `decisions` is a finding, by the rule validate shares (FR-008)."""
     for index, row in enumerate(state.record.verification):
         req = str(row.get("requirement") or "")
         levels = [result for result in (table.get(req) or {}).values() if result != NOT_REQUIRED]
         shown = worst(levels) or "unknown"
         stated = str(row.get("result") or "").strip()
-        if (
-            (stated == "pass" and shown != "pass")
-            or (stated == "waived" and shown not in ("pass", "waived"))
-            or (stated == "not_assessed" and shown != "not_assessed")
-        ):
+        if _unsupported(stated, shown):
             message = (
                 f"{req} states {stated} but its accepted evidence shows {shown}: record current evidence in "
                 "hw/manufacturing/evidence.yaml (a CSV result alone is not evidence)"
@@ -371,6 +379,9 @@ def _verification(state: _State, table: Mapping[str, Mapping[str, str]]) -> None
             state.findings.append(
                 _finding("evidence.csv_unsupported", "error", "hw/verification.csv", message, pointer=pointer)
             )
+        unknown = unknown_decision(stated, row.get("decision"), decisions, index)
+        if unknown is not None:
+            state.findings.append(unknown)
 
 
 def _acceptance(state: _State) -> dict[str, Any]:
@@ -409,7 +420,7 @@ def assess(record: Record, built: BuiltVersion, today: date) -> EvidenceAssessme
     _dispositions(state)
     statuses = _statuses(state)
     table = _facets(state, statuses)
-    _verification(state, table)
+    _verification(state, table, record.decisions)
     return EvidenceAssessment.model_validate(
         {
             "version": built.label,

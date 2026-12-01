@@ -72,6 +72,9 @@ def validate(root: Path, *, stage_outputs: StageOutputs | None = None) -> list[F
         findings.extend(bom.check(read.bom, read.parts, placed))
     if read.matrix is not None:
         findings.extend(_verification(read.matrix, read.requirements))
+        findings.extend(
+            verification.decision_references(read.matrix, read.decisions, read.unreadable_decisions)
+        )
     if read.product is not None:
         findings.extend(drawing.check(read.product, read.parts))
     return findings

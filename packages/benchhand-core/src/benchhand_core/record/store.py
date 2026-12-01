@@ -68,6 +68,7 @@ from benchhand_core.record.model import (
 )
 
 DECISION_FILE = re.compile(r"(?P<id>DR-[0-9]{3})-(?P<slug>[a-z0-9]+(?:-[a-z0-9]+)*)\.md")
+DECISION_ID = re.compile(r"DR-[0-9]{3}(?=-)")  # the id a decision file name starts with, whatever its slug
 
 Document = ContractModel | list[ContractModel]
 
@@ -112,6 +113,8 @@ class RecordRead:
     )
     parts: dict[str, Part] = field(default_factory=dict)
     decisions: dict[str, Decision] = field(default_factory=dict)
+    # the ids of hw/decisions/DR-###-*.md files that didn't read; each keeps its reader error
+    unreadable_decisions: set[str] = field(default_factory=set)
     manufacturing: dict[str, ContractModel] = field(default_factory=dict)
     guidelines: dict[str, Guideline] = field(default_factory=dict)
     policy: Policy | None = None
@@ -327,9 +330,14 @@ def _matrix_row(index: int, row: KeyedRow, table: KeyedCsv, errors: list[RecordE
 
 def _matrix_violations(cells: dict[str, Any], table: KeyedCsv) -> list[ContractViolation]:
     """The row's contract violations, with each column the header lacks or names twice stated as null: it meets
-    `required`, so the row contract doesn't repeat the header's fault, and its own violations are the header's."""
-    stated = cells | dict.fromkeys(table.missing + table.duplicated)
-    return contracts.violations(documents.VERIFICATION.contract, stated)
+    `required`, so the row contract doesn't repeat the header's fault, and its own violations are the header's.
+    A blank optional cell, read as null, is left out: the contract counts it as absent, so a not_applicable row
+    with a blank reason and decision lacks both rather than holding a decision of the wrong type."""
+    required = contracts.schema(documents.VERIFICATION.contract)["required"]
+    stated = {name: cell for name, cell in cells.items() if cell is not None or name in required}
+    return contracts.violations(
+        documents.VERIFICATION.contract, stated | dict.fromkeys(table.missing + table.duplicated)
+    )
 
 
 def _header_caused(violation: ContractViolation, table: KeyedCsv) -> bool:
@@ -380,7 +388,7 @@ def _value_free(index: int, violation: ContractViolation, cells: dict[str, Any])
     elif violation.schema_path.endswith("/required"):
         required = _rule(violation.schema_path) or []
         lacking = [
-            name for name in required if name not in cells and violation.message.startswith(f"'{name}'")
+            name for name in required if cells.get(name) is None and violation.message.startswith(f"'{name}'")
         ]
         message = f"the row lacks its {lacking[0]}" if lacking else "the row lacks a column its result needs"
     else:
@@ -475,6 +483,8 @@ class _Reader:
                 decision = read_decision(self.root, file_name)
             except RecordError as error:
                 self.read.errors.append(error)
+                if (candidate := DECISION_ID.match(file_name)) is not None:
+                    self.read.unreadable_decisions.add(candidate[0])
                 continue
             if decision.id in self.read.decisions:
                 other = self.read.decisions[decision.id].file_name
