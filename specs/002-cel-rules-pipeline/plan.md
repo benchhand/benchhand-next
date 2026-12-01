@@ -48,7 +48,7 @@ All of it is Phase 2. This spec owns no tool, so it declares no descriptor. In P
 - `cel-expr-python==0.1.4`, moved from the dev group (`pyproject.toml:22`) to a runtime dependency of
   `benchhand-core`. `protobuf`, pinned, joins it for the descriptor pool and the JSON parser (research R9).
 - `benchhand-contracts`: the published schemas, the generated models and `validation.violations()`.
-- Spec 011's `benchhand_core.middleware.digest` for RFC 8785 and SHA-256 (research R6), with a stub until it merges.
+- Spec 011's `benchhand_core.middleware.digest` for RFC 8785 and SHA-256 (research R6), called directly, with no stub.
 - In `tools/celcheck/go.mod`: `cel.dev/cel-go` and its `policy` module at one version each, the spike's
   v0.33.4 and v0.33.3 to start (`research/cel-neutral/go/go.mod`), `google.golang.org/protobuf`, and
   `github.com/cyberphone/json-canonicalization`. Each licence is checked when it is added.
@@ -275,7 +275,7 @@ contract feature only, with a stub swap bead (beads ledger rule).
 | --- | --- | --- | --- |
 | **B1. CEL contracts** (first deliverable) | 2 | nothing | none |
 | **B2. Scope generator** | 2 | B1 | Synthetic scopes over existing record schemas until B7 adds the real ones. |
-| **B3. Host adapter and profile** (early deliverable for spec 001's B2) | 2 | B2; spec 011's `benchhand_core.middleware.digest` (011 B1, its FR-049, `bhn-9rut`) | `_canonical_json` on the FR-009 subset (research R6). **Swap** (`bhn-wht9`): call `middleware.digest` and delete it. |
+| **B3. Host adapter and profile** (early deliverable for spec 001's B2) | 2 | B2; spec 011's `benchhand_core.middleware.digest` (011 B1, its FR-049, `bhn-9rut`) | `_canonical_json` on the FR-009 subset (research R6). **Swap** (`bhn-wht9`): call `middleware.digest` and delete it. Not needed: `middleware.digest` merged first, so `profile.py` calls it directly with no stub (`bhn-nsw`). |
 | **B4. Compile tool** | 2 | B1, B2 | none |
 | **B5. Presence lint** | 2 | B3, B4 | none |
 | **B6. Bundles by origin, and the host compile** (early deliverable for spec 001's B2 and B6) | 2 | B3, B4, B5 | The caller passes a project list's `design/rules/` path with origin `project`; tests use a synthetic project folder (research R18). **Swap** (Phase 2): spec 001's loader passes the project's `design/rules/` lists. CI and development select the repository build through `BENCHHAND_CELCHECK`, because no wheel exists yet. **Swap** (Phase 3): the lookup finds distribution's wheel first once list item 42 ships it (research R11, FR-047). |

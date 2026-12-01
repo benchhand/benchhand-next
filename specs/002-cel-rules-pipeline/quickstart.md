@@ -34,7 +34,7 @@ uv run pytest tests/test_contracts_gen_cel.py -q
 ```
 
 Expected: each of the seven non-structural fixtures gives one refusal that names its schema path and the reason
-(SC-002), and a manifest with a float, a non-ASCII string or an integer beyond 2^53 isn't written (FR-009).
+(SC-002), and a manifest with a float, a non-ASCII string or an integer beyond 2^53 - 1 isn't written (FR-009).
 
 ## 3. Both adapters reproduce the test vector (B3, B4)
 

@@ -48,7 +48,9 @@ Each engine's adapter builds its environment from the manifest and keeps its own
 
 The profile digest is the SHA-256 of the manifest's canonical JSON under RFC 8785 (JCS). RFC 8785 is normative: the canonical bytes are what it defines, whatever encoder an adapter uses. The digest is never taken over protobuf bytes or over the env YAML.
 
-The generator refuses a manifest with a float, a non-ASCII string, or an integer `n` with |n| > 2^53, in either sign. The bound keeps every integer exactly representable as a double. Without the negative bound, a decoder that reads JSON numbers as doubles would round `-9007199254740993` while another keeps it, and the two digests would differ.
+The generator refuses a manifest with a float, a non-ASCII string, or an integer `n` with |n| > 2^53 - 1, in either sign. The bound keeps every integer exactly representable as a double, and distinct from its neighbours. Without the negative bound, a decoder that reads JSON numbers as doubles would round `-9007199254740993` while another keeps it, and the two digests would differ.
+
+**Amended 2026-12-01: the integer bound is 2^53 - 1.** The bound was |n| > 2^53, which let ±2^53 through, but a double can't tell 2^53 from 2^53 + 1. The bound is now I-JSON's safe-integer range, which RFC 8785 recommends for true integers (Appendix B, note 1) and which the shared encoder, `benchhand_core.middleware.digest`, enforces. So the vector's integer bounds are ±(2^53 - 1), and ±2^53 is refused.
 
 The cel-go tool and the host must produce the same canonical bytes for the same manifest. A cross-adapter test vector in CI enforces it: a manifest, its canonical bytes and its digest, which each adapter must reproduce. The vector covers key order, escaping, both integer bounds and the end of the output: the canonical bytes end at the closing brace, with no trailing newline, although some encoders append one.
 
