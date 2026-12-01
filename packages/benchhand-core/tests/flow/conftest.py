@@ -8,6 +8,7 @@ bundles (spec 001, research R6)."""
 from __future__ import annotations
 
 import copy
+import hashlib
 import re
 import shutil
 from collections.abc import Mapping
@@ -61,31 +62,42 @@ class SyntaxOnlyCel:
         return program.eval(data=dict(activation)).plain_value()
 
 
-class FolderFiles:
-    """The flow's files from a folder: a test's own reader, which the loader takes in place of the confined
-    reader of bead `bhn-sbmn`."""
+class TypedCel(SyntaxOnlyCel):
+    """The stand-in, with the type checker's answer for named expressions: the issues it would find, or the
+    output type it would give. A test double for what spec 002's host adapter types (bead `bhn-fl87`)."""
 
-    def __init__(self, folder: Path) -> None:
-        self.folder = folder
+    def __init__(self, answers: Mapping[str, CelCheck]) -> None:
+        super().__init__()
+        self.answers = dict(answers)
 
-    def read(self, path: str) -> bytes:
-        return (self.folder / path).read_bytes()
+    def check(self, scope: ScopeSlot, expression: str) -> CelCheck:
+        checked = super().check(scope, expression)
+        return self.answers.get(expression, checked)
 
 
-def verified_bundles() -> dict[RuleListKind, VerifiedRuleList]:
-    """A verified bundle for each of the prototype flow's rule lists, from the bundle contract's example."""
+def flow_source(folder: Path) -> bytes:
+    """The bytes of flow.yaml in `folder`, as the caller's confined read (bead `bhn-sbmn`) gives them."""
+    return (folder / "flow.yaml").read_bytes()
+
+
+def verified_bundles(folder: Path) -> dict[RuleListKind, VerifiedRuleList]:
+    """A verified rule list for each of the prototype flow's lists in `folder`: the list's bytes, and a bundle from
+    the bundle contract's example, bound to that file and those bytes as spec 002's host binds it."""
     example = schema_at(_BUNDLE)["examples"][0]
     output_types = {RuleListKind.checks_by_iteration: "list(string)", RuleListKind.rigor: "list(string)"}
     bundles = {}
     for kind in RuleListKind:
+        file = f"{kind.value.replace('_', '-')}.celpolicy"
+        source = (folder / file).read_bytes()
         bundle = copy.deepcopy(example)
         bundle["rule_list"] |= {
-            "file": f"{kind.value.replace('_', '-')}.celpolicy",
+            "file": file,
+            "source_sha256": hashlib.sha256(source).hexdigest(),
             "scope": f"rule_list.{kind.value}",
             "kind": kind.value,
             "output_type": output_types.get(kind, "string"),
         }
-        bundles[kind] = VerifiedRuleList(kind, RulesBundle.model_validate(bundle))
+        bundles[kind] = VerifiedRuleList(kind, source, RulesBundle.model_validate(bundle))
     return bundles
 
 

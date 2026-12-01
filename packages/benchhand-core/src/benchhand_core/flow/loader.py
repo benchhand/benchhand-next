@@ -4,20 +4,23 @@
 
 """The flow loader (spec 001, FR-003 to FR-005; research R4 to R6).
 
-`load_flow` reads flow.yaml and its fidelity rule list through the `FlowFiles` it is given, and reports every
-independent issue in one pass, each with its path in the file, its line, its column and a caret. A file that
-can't be composed into YAML nodes gives one structural finding with its line, and its checks stop there.
+`load_flow` takes the bytes of flow.yaml and the rule lists spec 002's host verified, and reports every
+independent issue in one pass, each with its path in the file, its line, its column and a caret. Text that can't
+be composed into YAML nodes gives one structural finding with its line, and its checks stop there. A key given
+twice is refused, and every part of the file that the repeat doesn't make ambiguous is still checked.
 
-The loader opens no file itself. Its caller passes the reader, so confined reads (FR-062, bead `bhn-sbmn`) and the
-size and depth bounds (FR-063, bead `bhn-jg26`) wrap it without a change here.
+The loader opens no file. Its caller reads flow.yaml, so confined reads (FR-062, bead `bhn-sbmn`) and the size and
+depth bounds (FR-063, bead `bhn-jg26`) wrap the read without a change here. A rule list is read from the exact
+bytes the host verified, never from a second read (FR-005).
 """
 
 from __future__ import annotations
 
+import hashlib
 import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import Any
 
 import yaml
 from benchhand_contracts import violations
@@ -33,7 +36,8 @@ from benchhand_core.flow.definition import (
     VerifiedRuleList,
 )
 from benchhand_core.flow.expressions import FoundExpression, standalone_expressions
-from benchhand_core.flow.locate import Location, YamlLocator, compose
+from benchhand_core.flow.literals import literal_offsets, mask_message
+from benchhand_core.flow.locate import DuplicateKey, Location, YamlLocator, compose, first_keys_data
 from benchhand_core.record.contracts import shown_location
 from benchhand_core.record.finding import pointer as json_pointer
 from benchhand_core.record.formats import FormatError, parse_yaml
@@ -41,9 +45,9 @@ from benchhand_core.record.formats import FormatError, parse_yaml
 FLOW_FILE = "flow.yaml"
 FLOW_SCHEMA = "https://benchhand.github.io/benchhand/contracts/flow/flow.schema.json"
 RULES_SCHEMA = "https://benchhand.github.io/benchhand/contracts/flow/rules.schema.json"
+RULE_LIST_FILE = f"{RULES_SCHEMA}#/$defs/RuleListFile"
 
 NOT_YAML = "flow.load.not_yaml"
-UNREADABLE = "flow.load.unreadable"
 DUPLICATE_KEY = "flow.load.duplicate_key"
 CONTRACT = "flow.load.contract"
 DUPLICATE_GATE = "flow.load.duplicate_gate"
@@ -66,42 +70,54 @@ SLOTS: Mapping[str, ScopeSlot] = {
     "reapproval_scope": ScopeSlot.approval_scope_selector,
 }
 
+# STUB(bhn-fl87): this matches the literal by its spelling. A literal whose escapes spell "none", such as
+# "\x6eone", needs the CEL tokenizer of spec 002's host adapter to recognise its value.
 _LITERAL_NONE = re.compile(r"""\s*[rR]?("{3}|'{3}|"|')none\1\s*""")
 # The strict loader states the line of the key it refuses as "line N: …" (record/formats.py).
 _STRICT_LINE = re.compile(r"line (\d+):")
-
-
-class FlowFiles(Protocol):
-    """The files of one flow: flow.yaml and the rule lists it names, by path relative to flow.yaml's folder."""
-
-    def read(self, path: str) -> bytes:
-        """The bytes of the file at `path`. Raises `OSError` when it can't be read."""
-        ...
 
 
 def _caret(location: Location | None) -> str:
     return "" if location is None else " " * (location.column - 1) + "^"
 
 
+def _under(at: str, pointers: Iterable[str]) -> bool:
+    return any(at == pointer or at.startswith(pointer + "/") for pointer in pointers)
+
+
 @dataclass
 class _Document:
-    """One parsed YAML file of the flow: its name, its data and where each value is."""
+    """One parsed YAML file of the flow: its name, its data, where each value is, and the pointers of the keys
+    given twice, whose values are ambiguous."""
 
     file: str
     data: Any
     locator: YamlLocator
+    ambiguous: tuple[str, ...] = ()
+
+    def clear(self, at: str) -> bool:
+        """Whether the value at `at` is outside every ambiguous value."""
+        return not _under(at, self.ambiguous)
 
     def issue(self, code: str, at: str, message: str) -> LoadIssue:
         """An issue about the value at `at`, whose text the issue doesn't carry."""
         location = self.locator.at(at)
         return LoadIssue(code, self.file, at, location.line, location.column, None, _caret(location), message)
 
-    def expression_issue(self, code: str, at: str, offset: int, message: str) -> LoadIssue:
-        """An issue at `offset` in the standalone expression at `at`, with its source line as the excerpt."""
-        location = self.locator.at_offset(at, offset)
-        excerpt = self.locator.source_line(location.line)
+    def expression_issue(self, code: str, found: FoundExpression, offset: int, message: str) -> LoadIssue:
+        """An issue at `offset` in a standalone expression, with the expression's masked source line as its
+        excerpt, and the message's quotes of its literals elided (FR-064)."""
+        location = self.locator.at_offset(found.pointer, offset)
+        excerpt = self.locator.excerpt(found.pointer, location.line, literal_offsets(found.text))
         return LoadIssue(
-            code, self.file, at, location.line, location.column, excerpt, _caret(location), message
+            code,
+            self.file,
+            found.pointer,
+            location.line,
+            location.column,
+            excerpt,
+            _caret(location) if excerpt is not None else "",
+            mask_message(message, found.text),
         )
 
 
@@ -110,7 +126,7 @@ def _issue(code: str, file: str, location: Location | None, message: str) -> Loa
     return LoadIssue(code, file, "", line, column, None, _caret(location), message)
 
 
-def _structural_location(error: FormatError, text: str) -> Location:
+def _structural_location(error: FormatError) -> Location:
     cause = error.__cause__
     if isinstance(cause, yaml.MarkedYAMLError):
         mark = cause.problem_mark or cause.context_mark
@@ -120,61 +136,64 @@ def _structural_location(error: FormatError, text: str) -> Location:
     return Location(int(found.group(1)), 1) if found else Location(1, 1)
 
 
-# STUB(bhn-8y9r): a YAML error becomes spec 008's read-error finding (FR-042); until then the strict loader's
-# FormatError gives its line, and the finding carries no parser text (FR-064).
-def _not_yaml(file: str, error: FormatError, text: str) -> list[LoadIssue]:
-    try:
-        root = compose(text)
-    except yaml.YAMLError:
-        root = None
-    else:
-        duplicates = YamlLocator(text, root).duplicates
-        if duplicates:
-            return [
-                LoadIssue(
-                    DUPLICATE_KEY,
-                    file,
-                    found.pointer,
-                    found.location.line,
-                    found.location.column,
-                    None,
-                    _caret(found.location),
-                    f"{file} gives this key twice in one mapping",
-                )
-                for found in duplicates
-            ]
-    location = _structural_location(error, text)
+def _duplicate_issue(file: str, found: DuplicateKey) -> LoadIssue:
+    return LoadIssue(
+        DUPLICATE_KEY,
+        file,
+        found.pointer,
+        found.location.line,
+        found.location.column,
+        None,
+        _caret(found.location),
+        f"{file} gives this key twice in one mapping",
+    )
+
+
+def _not_yaml(file: str, error: FormatError | None) -> list[LoadIssue]:
+    location = Location(1, 1) if error is None else _structural_location(error)
     return [
         _issue(NOT_YAML, file, location, f"{file} can't be read as YAML, so nothing else in it is checked")
     ]
 
 
-def _parse(file: str, raw: bytes) -> _Document | list[LoadIssue]:
+# STUB(bhn-8y9r): a YAML error becomes spec 008's read-error finding (FR-042); until then the strict loader's
+# FormatError gives its line, and the finding carries no parser text (FR-064).
+def _with_duplicates(file: str, text: str, error: FormatError) -> tuple[_Document | None, list[LoadIssue]]:
+    """A file the strict loader refused: its data with each key's first value when it composes and only repeated
+    keys broke it, else its one structural finding."""
+    try:
+        root = compose(text)
+        locator = YamlLocator(text, root)
+        duplicates = locator.duplicates
+        data = first_keys_data(root) if duplicates else None
+    except (yaml.YAMLError, FormatError, ValueError, TypeError, RecursionError):
+        return None, _not_yaml(file, error)
+    if not duplicates:
+        return None, _not_yaml(file, error)
+    issues = [_duplicate_issue(file, found) for found in duplicates]
+    return _Document(file, data, locator, tuple(found.pointer for found in duplicates)), issues
+
+
+def _parse(file: str, raw: bytes) -> tuple[_Document | None, list[LoadIssue]]:
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError as error:
         location = Location(raw[: error.start].count(b"\n") + 1, 1)
-        return [
+        return None, [
             _issue(NOT_YAML, file, location, f"{file} isn't UTF-8 text, so nothing else in it is checked")
         ]
     try:
         data = parse_yaml(text)
     except FormatError as error:
-        return _not_yaml(file, error, text)
-    return _Document(file, data, YamlLocator(text, compose(text)))
-
-
-def _read(files: FlowFiles, file: str) -> _Document | list[LoadIssue]:
-    try:
-        raw = files.read(file)
-    except OSError:
-        return [_issue(UNREADABLE, file, None, f"{file} can't be read")]
-    return _parse(file, raw)
+        return _with_duplicates(file, text, error)
+    return _Document(file, data, YamlLocator(text, compose(text))), []
 
 
 def _contract_issues(document: _Document, schema_id: str) -> list[LoadIssue]:
     issues = []
     for violation in violations(schema_id, document.data):
+        if not document.clear(violation.pointer):
+            continue
         rule = shown_location(violation.schema_path) or "its contract"
         lacks = f": it lacks {violation.missing}" if violation.missing else ""
         location = document.locator.at(violation.pointer)
@@ -202,6 +221,10 @@ def _entries(data: Any, name: str) -> list[tuple[int, dict[str, Any]]]:
     )
 
 
+def _declared_gates(document: _Document) -> set[str]:
+    return {gate["id"] for _, gate in _entries(document.data, "gates") if isinstance(gate.get("id"), str)}
+
+
 def _gate_ids(document: _Document) -> list[LoadIssue]:
     first: dict[str, int] = {}
     issues = []
@@ -219,7 +242,7 @@ def _gate_ids(document: _Document) -> list[LoadIssue]:
 
 
 def _edge_gates(document: _Document) -> list[LoadIssue]:
-    declared = {gate.get("id") for _, gate in _entries(document.data, "gates")}
+    declared = _declared_gates(document)
     return [
         document.issue(
             UNDECLARED_GATE,
@@ -246,6 +269,12 @@ def _offset(text: str, line: int, column: int) -> int:
     return sum(len(before) + 1 for before in lines[: line - 1]) + column - 1
 
 
+_CEL_UNAVAILABLE_MESSAGE = (
+    "no CEL checker of record is available, so the flow's expressions can't be checked and the flow doesn't "
+    "load: spec 002's host adapter checks them"
+)
+
+
 @dataclass
 class _Expressions:
     """The standalone expressions of flow.yaml, checked once each against their slot's scope (FR-004)."""
@@ -257,17 +286,16 @@ class _Expressions:
         issues: list[LoadIssue] = []
         for found in standalone_expressions(FLOW_SCHEMA, document.data):
             slot = SLOTS.get(found.pointer.split("/")[1])
+            if not document.clear(found.pointer) or slot is ScopeSlot.approval_scope_selector:
+                continue
             if slot is None:
-                issues.append(
-                    document.issue(
-                        UNKNOWN_SLOT, found.pointer, "no slot of the flow takes an expression here"
-                    )
-                )
-            elif slot is not ScopeSlot.approval_scope_selector:
-                try:
-                    issues.extend(self._check(document, found, slot))
-                except CelUnavailableError:
-                    return [*issues, _issue(CEL_UNAVAILABLE, document.file, None, _CEL_UNAVAILABLE_MESSAGE)]
+                message = "no slot of the flow takes an expression here"
+                issues.append(document.issue(UNKNOWN_SLOT, found.pointer, message))
+                continue
+            try:
+                issues.extend(self._check(document, found, slot))
+            except CelUnavailableError:
+                return [*issues, _issue(CEL_UNAVAILABLE, document.file, None, _CEL_UNAVAILABLE_MESSAGE)]
         return issues
 
     def _check(self, document: _Document, found: FoundExpression, slot: ScopeSlot) -> list[LoadIssue]:
@@ -275,7 +303,7 @@ class _Expressions:
         issues = [
             document.expression_issue(
                 EXPRESSION,
-                found.pointer,
+                found,
                 _offset(found.text, issue.line, issue.column),
                 f"this {slot.value} expression doesn't check: {issue.message}",
             )
@@ -283,66 +311,81 @@ class _Expressions:
         ]
         if not issues and result.output_type not in (None, "bool"):
             message = f"this {slot.value} expression gives {result.output_type}, not bool"
-            issues.append(document.expression_issue(NOT_BOOLEAN, found.pointer, 0, message))
+            issues.append(document.expression_issue(NOT_BOOLEAN, found, 0, message))
         if not issues and result.program is not None:
             self.checked.append(CheckedExpression(found.pointer, slot, result.program))
         return issues
 
 
-_CEL_UNAVAILABLE_MESSAGE = (
-    "no CEL checker of record is available, so the flow's expressions can't be checked and the flow doesn't "
-    "load: spec 002's host adapter checks them"
-)
-
-
-def _rule_file(data: Any, kind: RuleListKind) -> str | None:
-    rules = data.get("rules") if isinstance(data, dict) else None
+def _rule_file(document: _Document, kind: RuleListKind) -> str | None:
+    """The rule-list file flow.yaml names for `kind`, when it is a well-formed rule-list path. A malformed one
+    is the contract's issue at /rules/<kind>/file, and the loader uses it for nothing."""
+    rules = document.data.get("rules") if isinstance(document.data, dict) else None
     entry = rules.get(kind.value) if isinstance(rules, dict) else None
     file = entry.get("file") if isinstance(entry, dict) else None
-    return file if isinstance(file, str) else None
+    at = json_pointer("rules", kind.value, "file")
+    if not isinstance(file, str) or not document.clear(at) or violations(RULE_LIST_FILE, file):
+        return None
+    return file
+
+
+def _bound(verified: VerifiedRuleList | None, kind: RuleListKind, file: str) -> bool:
+    if verified is None or verified.kind is not kind:
+        return False
+    rule_list = verified.bundle.rule_list
+    return (
+        rule_list.kind.value == kind.value
+        and rule_list.file == file
+        and rule_list.source_sha256 == hashlib.sha256(verified.source).hexdigest()
+    )
+
+
+def _rule_lists(
+    document: _Document, verified: Mapping[RuleListKind, VerifiedRuleList]
+) -> tuple[dict[RuleListKind, tuple[str, VerifiedRuleList]], list[LoadIssue]]:
+    """Each rule list flow.yaml names, with the verified list bound to that file and its bytes (FR-005)."""
+    bound: dict[RuleListKind, tuple[str, VerifiedRuleList]] = {}
+    issues = []
+    for kind in RuleListKind:
+        file = _rule_file(document, kind)
+        if file is None:
+            continue
+        rule_list = verified.get(kind)
+        if rule_list is not None and _bound(rule_list, kind, file):
+            bound[kind] = (file, rule_list)
+            continue
+        message = (
+            f"the {kind.value} rule list has no bundle that spec 002's host verified for this file and its bytes, "
+            "so it can't run (FR-005): run benchhand rules compile"
+        )
+        issues.append(document.issue(BUNDLE_UNVERIFIED, json_pointer("rules", kind.value), message))
+    return bound, issues
 
 
 def _none_outputs(document: _Document) -> list[LoadIssue]:
     rule = document.data.get("rule") if isinstance(document.data, dict) else None
-    choices = _entries(rule, "match")
     return [
         document.issue(
             FIDELITY_NONE,
             json_pointer("rule", "match", index, "output"),
             'this output is the literal "none", the no-match value only a contributed fidelity list may give',
         )
-        for index, choice in choices
-        if isinstance(choice.get("output"), str) and _LITERAL_NONE.fullmatch(choice["output"])
+        for index, choice in _entries(rule, "match")
+        if isinstance(choice.get("output"), str)
+        and document.clear(json_pointer("rule", "match", index, "output"))
+        and _LITERAL_NONE.fullmatch(choice["output"])
     ]
 
 
-def _fidelity(files: FlowFiles, flow: _Document) -> list[LoadIssue]:
-    file = _rule_file(flow.data, RuleListKind.fidelity)
-    if file is None:
+def _fidelity(bound: Mapping[RuleListKind, tuple[str, VerifiedRuleList]]) -> list[LoadIssue]:
+    # The flow's own fidelity list, read from the bytes its bundle verified.
+    if RuleListKind.fidelity not in bound:
         return []
-    document = _read(files, file)
-    if isinstance(document, list):
-        return document
-    return _contract_issues(document, RULES_SCHEMA) + _none_outputs(document)
-
-
-def _bundles(document: _Document, bundles: Mapping[RuleListKind, VerifiedRuleList]) -> list[LoadIssue]:
-    issues = []
-    for kind in RuleListKind:
-        if _rule_file(document.data, kind) is None:
-            continue
-        verified = bundles.get(kind)
-        if (
-            verified is None
-            or verified.kind is not kind
-            or verified.bundle.rule_list.kind.value != kind.value
-        ):
-            message = (
-                f"the {kind.value} rule list has no bundle that spec 002's host verified, so it can't run (FR-005): "
-                "run benchhand rules compile"
-            )
-            issues.append(document.issue(BUNDLE_UNVERIFIED, json_pointer("rules", kind.value), message))
-    return issues
+    file, rule_list = bound[RuleListKind.fidelity]
+    document, issues = _parse(file, rule_list.source)
+    if document is None:
+        return issues
+    return [*issues, *_contract_issues(document, RULES_SCHEMA), *_none_outputs(document)]
 
 
 def _flow_checks(document: _Document) -> Iterable[LoadIssue]:
@@ -359,7 +402,7 @@ def _flow_checks(document: _Document) -> Iterable[LoadIssue]:
         _reapproval_scope,
     )
     for check in checks:
-        yield from check(document)
+        yield from (issue for issue in check(document) if document.clear(issue.pointer))
 
 
 def _in_file_order(issues: Iterable[LoadIssue]) -> tuple[LoadIssue, ...]:
@@ -372,30 +415,36 @@ def _in_file_order(issues: Iterable[LoadIssue]) -> tuple[LoadIssue, ...]:
 
 
 def load_flow(
-    files: FlowFiles,
+    source: bytes,
     *,
     cel: FlowCel | None = None,
-    bundles: Mapping[RuleListKind, VerifiedRuleList] | None = None,
+    rule_lists: Mapping[RuleListKind, VerifiedRuleList] | None = None,
 ) -> FlowLoad:
-    """Load flow.yaml from `files`, checking its expressions with `cel` and taking each rule list's verified bundle
-    from `bundles`, keyed by kind. Every issue is reported, and the flow loads only when there is none.
+    """Load flow.yaml from its bytes, checking its expressions with `cel` and taking each rule list it names
+    from `rule_lists`, which spec 002's host verified, keyed by kind. Every issue is reported, and the flow loads
+    only when there is none.
 
     Without `cel`, the default `CelHostUnavailable` refuses the load with `flow.load.cel_unavailable`."""
     verified = {
-        kind: VerifiedRuleList(rule_list.kind, rule_list.bundle.model_copy(deep=True))
-        for kind, rule_list in (bundles or {}).items()
+        kind: VerifiedRuleList(
+            rule_list.kind, bytes(rule_list.source), rule_list.bundle.model_copy(deep=True)
+        )
+        for kind, rule_list in (rule_lists or {}).items()
     }
-    document = _read(files, FLOW_FILE)
-    if isinstance(document, list):
-        return FlowLoad(None, _in_file_order(document))
+    document, issues = _parse(FLOW_FILE, bytes(source))
+    if document is None:
+        return FlowLoad(None, _in_file_order(issues))
     expressions = _Expressions(CelHostUnavailable() if cel is None else cel)
+    bound, bundle_issues = _rule_lists(document, verified)
     issues = [
+        *issues,
         *_flow_checks(document),
         *expressions.issues(document),
-        *_fidelity(files, document),
-        *_bundles(document, verified),
+        *bundle_issues,
+        *_fidelity(bound),
     ]
     if issues:
         return FlowLoad(None, _in_file_order(issues))
-    loaded = LoadedFlow(Flow.model_validate(document.data), tuple(expressions.checked), verified)
+    loaded_lists = {kind: rule_list for kind, (_, rule_list) in bound.items()}
+    loaded = LoadedFlow(Flow.model_validate(document.data), tuple(expressions.checked), loaded_lists)
     return FlowLoad(loaded, ())

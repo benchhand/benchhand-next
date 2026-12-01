@@ -43,8 +43,10 @@ class LoadIssue:
 
     `file` is relative to the folder of flow.yaml. `pointer` is the JSON pointer of the value in that file, with
     each key that no contract declares written as `*`. `line` and `column` are 1-based, and None only for an issue
-    about the whole load. `excerpt` is the source line of a standalone expression, and None for any other value,
-    whose text a finding never carries (FR-064). `caret` marks the column."""
+    about the whole load. `excerpt` is the one source line of a standalone expression, showing only the
+    expression's own text with the content of each string and bytes literal elided; every other character is a
+    space, and it is None for any other value, whose text a finding never carries (FR-064). `caret` marks the
+    column under it."""
 
     code: str
     file: str
@@ -56,13 +58,15 @@ class LoadIssue:
     message: str
 
     def finding(self) -> Finding:
-        """The issue as a blocking finding."""
+        """The issue as a blocking finding. The finding has no field for an excerpt, so an excerpt and its caret
+        follow the message, one line each."""
+        message = self.message if self.excerpt is None else f"{self.message}\n{self.excerpt}\n{self.caret}"
         fields: dict[str, object] = {
             "code": self.code,
             "severity": Severity.error,
             "path": self.file,
             "pointer": self.pointer,
-            "message": self.message,
+            "message": message,
         }
         if self.line is not None:
             fields["line"] = self.line
@@ -83,12 +87,15 @@ class CheckedExpression:
 
 @dataclass(frozen=True)
 class VerifiedRuleList:
-    """A rule list of the flow whose bundle spec 002's host judged valid (002, FR-024 and FR-039).
+    """A rule list of the flow whose bundle spec 002's host judged valid (002, FR-024 and FR-039): the exact
+    source bytes the host verified, and their bundle.
 
-    Only the host builds one, after its bundle checks. The engine evaluates a rule list only from its verified
-    bundle and runs no list without one (FR-005)."""
+    Only the host builds one, after its bundle checks. The loader takes it only for the file flow.yaml names,
+    with the bundle's `rule_list.file`, kind and `source_sha256` matching that file and these bytes, and reads
+    the list from these bytes. The engine runs no list without one (FR-005)."""
 
     kind: RuleListKind
+    source: bytes
     bundle: RulesBundle
 
 
