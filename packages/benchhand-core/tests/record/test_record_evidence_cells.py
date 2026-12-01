@@ -20,7 +20,7 @@ from typing import Any
 import pytest
 from benchhand_contracts import validate as validate_contract
 from benchhand_core.record.evidence.path_judge import GitView, PathJudge, judge_all
-from benchhand_core.record.evidence.paths import HOME, OUTSIDE, SCRATCH, PathQuery
+from benchhand_core.record.evidence.paths import HOME, OUTSIDE, SCRATCH, PathQuery, Verdict
 from benchhand_core.record.finding import Finding
 from benchhand_core.record.validate import validate
 
@@ -35,6 +35,7 @@ EVIDENCE_CODES = frozenset(
         "verification.evidence_location",
         "verification.evidence_not_regular",
         "verification.evidence_missing",
+        "verification.evidence_unreadable",
     }
 )
 
@@ -165,25 +166,100 @@ def test_scratch_inside_the_project_is_named_by_its_project_path(root: Path) -> 
 
 @pytest.mark.parametrize(
     "cell",
-    ["ABSOLUTE", "hw/../hw/checks/sweep.json", "hw//checks/sweep.json", "hw/checks/"],
-    ids=["absolute-inside", "dotdot-inside", "empty-part", "trailing-slash"],
+    ["hw/../hw/checks/sweep.json", "hw//checks/sweep.json", "ABSOLUTE/hw/../hw/checks/sweep.json"],
+    ids=["dotdot-inside", "empty-part", "absolute-dotdot-inside"],
 )
-def test_a_path_inside_the_project_that_is_not_plain_and_relative_is_a_location_finding(
+def test_a_path_inside_the_project_with_a_dotdot_or_empty_part_is_a_location_finding(
     root: Path, cell: str
 ) -> None:
-    cell = str(root.resolve() / SWEEP) if cell == "ABSOLUTE" else cell
+    cell = cell.replace("ABSOLUTE", str(root.resolve()))
     set_cells(root, {0: ("pass", cell)})
     [finding] = evidence_findings(root)
     assert (finding.code, finding.pointer) == ("verification.evidence_location", "/0/evidence")
-    assert finding.message.startswith(
-        "row 0 (line 2): the evidence path is not a plain project-relative path"
+    assert finding.message == (
+        "row 0 (line 2): the evidence path is not a plain path: name the file with no .. or empty part"
     )
     assert str(root.resolve()) not in finding.model_dump_json()
 
 
-def test_a_dot_slash_path_to_a_current_file_is_clean(root: Path) -> None:
-    set_cells(root, {0: ("pass", f"./{SWEEP}")})
+@pytest.mark.parametrize(
+    "cell",
+    [f"{SWEEP}/.", "hw/checks/", "hw/checks/.", "hw/checks/..", ".", f"{SWEEP}."],
+    ids=["file-slash-dot", "trailing-slash", "folder-slash-dot", "folder-dotdot", "dot", "trailing-period"],
+)
+def test_a_cell_ending_in_a_dot_or_a_slash_is_a_form_finding_even_below_a_current_file(
+    root: Path, cell: str
+) -> None:
+    set_cells(root, {0: ("pass", cell)})
+    findings = evidence_findings(root)
+    assert shown(findings) == [("verification.evidence_form", "/0/evidence")]
+    assert findings[0].message.endswith("ends in a dot or a slash, not a file name")
+
+
+@pytest.mark.parametrize("cell", [f"./{SWEEP}", "hw/./checks/sweep.json", f"././{SWEEP}"])
+def test_a_dot_part_before_the_file_name_names_the_current_file(root: Path, cell: str) -> None:
+    set_cells(root, {0: ("pass", cell)})
     assert evidence_findings(root) == []
+
+
+def test_an_absolute_path_inside_the_project_is_judged_as_the_project_path_it_names_and_never_echoed(
+    root: Path,
+) -> None:
+    """evidence_paths.py:134-149: an absolute citation that lies inside the root is judged by the usual rules."""
+    (root / "hw/.cad").mkdir()
+    (root / "hw/.cad/builds.json").write_text("scratch\n", encoding="utf-8")
+    (root / "hw/linked-checks").symlink_to("checks")
+    absolute = root.resolve()
+    cells = [
+        SWEEP,
+        "hw/checks/absent.json",
+        "hw/.cad/builds.json",
+        "hw/linked-checks/sweep.json",
+        "hw/checks",
+    ]
+    set_cells(root, {index: ("pass", f"{absolute}/{cell}") for index, cell in enumerate(cells)})
+    findings = evidence_findings(root)
+
+    assert shown(findings) == [
+        ("verification.evidence_missing", "/1/evidence"),
+        ("verification.evidence_location", "/2/evidence"),
+        (
+            "verification.evidence_not_regular",
+            "/3/evidence",
+        ),  # walked from the project folder, no link followed
+        ("verification.evidence_not_regular", "/4/evidence"),
+    ]
+    assert findings[0].message == "row 1 (line 3): evidence hw/checks/absent.json does not exist"
+    assert findings[1].message == f"row 2 (line 4): evidence hw/.cad/builds.json {SCRATCH}"
+    for finding in findings:
+        assert str(absolute) not in finding.model_dump_json()
+
+
+def test_an_absolute_path_through_the_folder_as_validate_was_given_it_lies_inside(
+    root: Path, tmp_path: Path
+) -> None:
+    alias = tmp_path / "alias"
+    alias.symlink_to(root)
+    set_cells(root, {0: ("pass", str(alias / SWEEP))})
+    assert [f for f in validate(alias) if f.code in EVIDENCE_CODES] == []
+
+
+def test_an_absolute_path_outside_the_project_is_outside_even_beside_it_or_under_its_prefix(
+    root: Path,
+) -> None:
+    beside = root.parent / f"{root.name}-other"
+    (beside / "hw/checks").mkdir(parents=True)
+    (beside / SWEEP).write_text("{}\n", encoding="utf-8")
+    set_cells(root, {0: ("pass", str(beside / SWEEP)), 1: ("pass", f"{root.resolve()}/../{root.name}-other")})
+    findings = evidence_findings(root)
+    assert shown(findings) == [
+        ("verification.evidence_location", "/0/evidence"),
+        ("verification.evidence_location", "/1/evidence"),
+    ]
+    assert [finding.message for finding in findings] == [
+        f"row 0 (line 2): the evidence path {OUTSIDE}",
+        f"row 1 (line 3): the evidence path {OUTSIDE}",
+    ]
 
 
 TABLE = [*(cell for cell, _ in LOCATIONS.values()), SWEEP, "hw/checks/absent.json", "hw/checks"]
@@ -296,6 +372,34 @@ def test_a_folder_swapped_for_a_link_after_its_check_is_refused_and_never_follow
     assert shown(findings) == [("verification.evidence_not_regular", "/0/evidence")]
 
 
+def test_a_project_folder_swapped_during_validation_leaves_every_cell_judged_in_the_folder_first_opened(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The project folder is opened once for the whole matrix (spec 003 FR-063's one anchor): after the first
+    cell, the folder is moved away and its name made a link to an outside folder that lacks the file, and the
+    later cells are still judged in the folder the matrix began in."""
+    set_cells(root, {0: ("pass", SWEEP), 1: ("pass", SWEEP), 2: ("pass", "hw/checks/absent.json")})
+    decoy = root.parent / "decoy"
+    (decoy / "hw/checks").mkdir(parents=True)
+    moved = root.parent / "moved"
+    real_stat = os.stat
+    swapped: list[str] = []
+
+    def swapping_stat(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
+        found = real_stat(path, *args, **kwargs)
+        if path == "sweep.json" and kwargs.get("dir_fd") is not None and not swapped:
+            os.rename(root, moved)
+            os.symlink(decoy, root)
+            swapped.append(path)
+        return found
+
+    monkeypatch.setattr(os, "stat", swapping_stat)
+    findings = evidence_findings(root)
+    monkeypatch.undo()
+    assert swapped == ["sweep.json"]
+    assert shown(findings) == [("verification.evidence_missing", "/2/evidence")]
+
+
 # --- existence (FR-011) ----------------------------------------------------------------------------------
 
 
@@ -311,6 +415,25 @@ def test_a_missing_file_below_a_file_or_with_a_long_name_is_missing_and_a_long_n
     ]
     assert findings[0].message == f"row 0 (line 2): evidence {SWEEP}/inner.json does not exist"
     assert findings[1].message == "row 1 (line 3): the evidence path does not exist"
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root opens a folder whatever its mode")
+def test_a_folder_that_cannot_be_opened_is_unreadable_and_never_passes(root: Path) -> None:
+    locked = root / "evidence/locked"
+    locked.mkdir(parents=True)
+    (locked / "result.json").write_text("{}\n", encoding="utf-8")
+    set_cells(root, {0: ("pass", "evidence/locked/result.json"), 1: ("pass", SWEEP)})
+    os.chmod(locked, 0)  # EACCES on its open
+    try:
+        findings = evidence_findings(root)
+    finally:
+        os.chmod(locked, 0o755)
+    assert shown(findings) == [("verification.evidence_unreadable", "/0/evidence")]
+    assert findings[0].message == (
+        "row 0 (line 2): evidence evidence/locked/result.json cannot be checked: a folder on its path cannot be "
+        "opened"
+    )
+    validate_contract(FINDING_ID, findings[0].model_dump(mode="json", exclude_unset=True))
 
 
 # --- skips (FR-027) ----------------------------------------------------------------------------------------
@@ -342,7 +465,52 @@ def test_an_unusable_evidence_column_names_the_evidence_check_skipped_once(
     assert evidence_findings(root) == []
 
 
+def test_without_result_a_bad_filled_cell_keeps_its_finding_and_a_blank_cell_is_named_skipped(
+    root: Path,
+) -> None:
+    """A filled cell is judged whatever the row's result; only a blank one needs result to know whether its row
+    is pass."""
+    set_cells(
+        root, {0: ("pass", "TBD"), 1: ("pass", ""), 2: ("pass", SWEEP)}, header=[*HEADER[:3], "evidence"]
+    )
+    findings = validate(root)
+    evidence = [f for f in findings if f.code in EVIDENCE_CODES or "verification evidence" in f.message]
+    assert [(f.code, f.pointer, f.subject) for f in evidence] == [
+        ("verification.evidence_form", "/0/evidence", None),
+        ("record.check_skipped", None, "result"),
+    ]
+    assert evidence[1].message == "the verification evidence check is skipped: the column result is missing"
+
+
 # --- no git, no subprocess (FR-013) ------------------------------------------------------------------------
+
+
+def test_the_path_judge_refuses_a_home_citation_before_any_filesystem_lookup(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """evidence_paths.py:137: a `~` citation is the home directory, decided before the root is searched."""
+    judge = PathJudge(root, GitView(not_worktree=True))
+    project = str(judge.root)
+    looked_up: list[str] = []
+
+    def refusing(real: Any) -> Any:
+        def lookup(self: Path, *args: Any, **kwargs: Any) -> Any:
+            if str(self).startswith(project):
+                looked_up.append(str(self))
+                raise OSError("a home citation reached a filesystem lookup")
+            return real(self, *args, **kwargs)
+
+        return lookup
+
+    for name in ("resolve", "exists", "stat", "lstat"):
+        monkeypatch.setattr(Path, name, refusing(getattr(Path, name)))
+    verdicts = [
+        judge.judge(PathQuery(cited, structured))
+        for cited in ("~/measurements/result.csv", "~", "~other/x.json")
+        for structured in (True, False)
+    ]
+    monkeypatch.undo()
+    assert (looked_up, verdicts) == ([], [Verdict(None, HOME)] * 6)
 
 
 def test_validate_starts_no_subprocess(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:

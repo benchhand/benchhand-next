@@ -18,7 +18,13 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from benchhand_core.record.evidence.paths import BUNDLE_KINDS, PathQuery, Verdict, project_location
+from benchhand_core.record.evidence.paths import (
+    BUNDLE_KINDS,
+    HOME,
+    PathQuery,
+    Verdict,
+    project_location,
+)
 
 _MANAGED_VERSION = re.compile(r"^hw/versions/v[1-9][0-9]*/.+")
 _VERSION = re.compile(r"v[1-9][0-9]*")
@@ -108,6 +114,8 @@ class PathJudge:
         """evidence_paths.py:135 `judge`. A structured path that does not exist is not refused here: the
         inventory reports it missing."""
         cited = query.cited
+        if cited.startswith("~"):
+            return Verdict(None, HOME)
         candidates = [cited]
         if not query.structured and not cited.startswith(("/", "..", ".cad-work", "hw/")):
             candidates.append(f"hw/{cited}")

@@ -7,11 +7,13 @@ IR-063).
 
 Every filled-in cell is checked, whatever the row's result, and its first fault is its one finding (FR-026):
 
-1. its form: a trailing colon, or only a template placeholder;
-2. where it lies, by the location rule the evidence assessment shares (`evidence.paths.project_location`), and
-   as a plain project-relative path;
-3. that each part of the path is a folder and the last a regular file, with no link (FR-039);
-4. that the file exists.
+1. its form: a trailing colon, a trailing `.` or `/`, or only a template placeholder;
+2. where it lies, by the location rule the evidence assessment shares (`evidence.paths.project_location`), with
+   no `..` or empty part. An absolute path is judged by where it lies, as the prototype does, and walked as the
+   project path it names;
+3. that each part of the path is a folder and the last a regular file, with no link (FR-039), each part reached
+   from the one project folder opened for the whole matrix;
+4. that the file exists; a folder on its path that cannot be opened is a finding of its own.
 
 A `pass` row needs a filled-in cell. Validate calls no git: whether git tracks the file stays the assessment's
 judgement alone. No cited file is opened for reading."""
@@ -22,6 +24,7 @@ import errno
 import os
 import re
 import stat
+from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
@@ -40,9 +43,7 @@ PLACEHOLDERS = frozenset({"tbd", "todo", "n/a", "none", "-"})  # matched case-in
 # STUB(bhn-ektj): spec 009's limit registry gives `record.quote_max_chars`.
 QUOTE_MAX_CHARS = 120
 _PLAIN_PATH = re.compile(r"[A-Za-z0-9_.+-]+(?:/[A-Za-z0-9_.+-]+)*")
-_NOT_RELATIVE = (
-    "is not a plain project-relative path: name it from the project folder, with no .. or empty part"
-)
+_NOT_PLAIN = "is not a plain path: name the file with no .. or empty part"
 _CLOEXEC = getattr(os, "O_CLOEXEC", 0)
 _FOLDER = os.O_RDONLY | os.O_DIRECTORY | _CLOEXEC
 # what a no-follow open of a folder that became a link gives: ELOOP (Linux), ENOTDIR (macOS), EMLINK (FreeBSD)
@@ -71,18 +72,25 @@ def _enter(fd: int, part: str) -> int | _Found:
         raise
 
 
-def _probe(root: Path, parts: tuple[str, ...]) -> _Found:
-    """What `parts` names below `root`, reached one part at a time from the folder before it, following no link
-    and reading no file.
+def _anchor(root: Path) -> int | None:
+    """The project folder, opened once for the whole matrix without following a link; None when it cannot be.
+
+    STUB(bhn-kumu): storage/paths.py's `ProjectAnchor` replaces this open."""
+    try:
+        return os.open(root, _FOLDER | os.O_NOFOLLOW)
+    except OSError:
+        return None
+
+
+def _probe(anchor: int | None, parts: tuple[str, ...]) -> _Found:
+    """What `parts` names below the project folder `anchor`, reached one part at a time from the folder before
+    it, following no link and reading no file.
 
     STUB(bhn-kumu): storage/paths.py's `SafeRoot` replaces this walk; the tests that refuse a link at each part
     stay."""
-    if not parts:
-        return _Found.NOT_REGULAR
-    try:
-        fd = os.open(root, _FOLDER)
-    except OSError:
+    if anchor is None:
         return _Found.UNCHECKED
+    fd = os.dup(anchor)
     try:
         for part in parts[:-1]:
             child = _enter(fd, part)
@@ -119,30 +127,61 @@ def _finding(code: str, row: MatrixRow, path: str | None, problem: str) -> Findi
 
 def _form_fault(cell: str) -> tuple[str, str] | None:
     """The path a malformed cell names, and its fault."""
-    if cell.endswith(":"):
-        return cell.rstrip(":"), "ends in a colon"
     if cell.casefold() in PLACEHOLDERS or (cell.startswith("<") and cell.endswith(">")):
         return cell, "is a placeholder, not a path"
+    if cell.endswith(":"):
+        return cell.rstrip(":"), "ends in a colon"
+    if cell.endswith((".", "/")):
+        return cell, "ends in a dot or a slash, not a file name"
     return None
 
 
-def _cell(root: Path, row: MatrixRow, cell: str) -> Finding | None:
+def _placed(root: Path, given: Path, cell: str) -> Path:
+    """`cell` placed below the resolved project folder `root`, without reading the filesystem: a relative cell
+    joined to it, an absolute one under `root` or the folder as the caller named it (`given`) rebased onto it,
+    and any other absolute one left where it lies."""
+    if not cell.startswith("/"):
+        return Path(os.path.normpath(root / cell))
+    full = Path(os.path.normpath(cell))
+    for prefix in (root, given):
+        if full.is_relative_to(prefix):
+            return root / full.relative_to(prefix)
+    return full
+
+
+@dataclass(frozen=True)
+class _Project:
+    """The project a matrix's cells are judged against: its resolved folder, the folder as the caller named it,
+    and the one open handle of it every walk starts from (None when it could not be opened)."""
+
+    root: Path
+    given: Path
+    anchor: int | None
+
+
+_FOUND_CODES = {
+    _Found.LINK: "verification.evidence_not_regular",
+    _Found.NOT_REGULAR: "verification.evidence_not_regular",
+    _Found.MISSING: "verification.evidence_missing",
+    _Found.UNCHECKED: "verification.evidence_unreadable",
+}
+
+
+def _cell(project: _Project, row: MatrixRow, cell: str) -> Finding | None:
     """The one finding on a filled-in cell, its first fault; None for a cell that names a current file."""
     form = _form_fault(cell)
     if form is not None:
         return _finding("verification.evidence_form", row, *form)
-    location = project_location(root, cell, Path(os.path.normpath(root / cell)))
-    if location.problem is not None:
-        return _finding("verification.evidence_location", row, location.rel, location.problem)
-    parts = cell.split("/")
-    if os.path.isabs(cell) or "\0" in cell or any(part in ("", "..") for part in parts):
-        return _finding("verification.evidence_location", row, None, _NOT_RELATIVE)
-    found = _probe(root, tuple(part for part in parts if part != "."))
-    if found in (_Found.LINK, _Found.NOT_REGULAR):
-        return _finding("verification.evidence_not_regular", row, location.rel, found.value)
-    if found in (_Found.MISSING, _Found.UNCHECKED):
-        return _finding("verification.evidence_missing", row, location.rel, found.value)
-    return None
+    location = project_location(project.root, cell, _placed(project.root, project.given, cell))
+    if location.problem is not None or location.rel is None:
+        return _finding("verification.evidence_location", row, location.rel, location.problem or "")
+    parts = cell.removeprefix("/").split("/")
+    if "\0" in cell or any(part in ("", "..") for part in parts):
+        return _finding("verification.evidence_location", row, None, _NOT_PLAIN)
+    found = _probe(project.anchor, tuple(location.rel.split("/")))
+    if found is _Found.REGULAR:
+        return None
+    return _finding(_FOUND_CODES[found], row, location.rel, found.value)
 
 
 def _skipped(column: str, why: str) -> Finding:
@@ -162,6 +201,20 @@ def check(root: Path, matrix: VerificationMatrix) -> list[Finding]:
     if EVIDENCE in unusable:
         return [_skipped(EVIDENCE, unusable[EVIDENCE])]
     base = root.resolve()
+    project = _Project(base, Path(os.path.abspath(root)), _anchor(base))
+    try:
+        return _rows(project, matrix, unusable)
+    finally:
+        if project.anchor is not None:
+            os.close(project.anchor)
+
+
+def _empty(row: MatrixRow) -> Finding:
+    message = f"row {row.index} (line {row.line}) states pass with no evidence: name the file that shows it"
+    return error("verification.evidence_empty", VERIFICATION, message, pointer=pointer(row.index, EVIDENCE))
+
+
+def _rows(project: _Project, matrix: VerificationMatrix, unusable: dict[str, str]) -> list[Finding]:
     findings: list[Finding] = []
     unjudged = False
     for row in matrix.rows:
@@ -170,19 +223,12 @@ def check(root: Path, matrix: VerificationMatrix) -> list[Finding]:
             continue
         text = cell.strip()
         if text:
-            finding = _cell(base, row, text)
+            finding = _cell(project, row, text)
             findings.extend([finding] if finding is not None else [])
         elif RESULT in unusable:
             unjudged = True
         elif row.cells.get(RESULT) == Result.pass_:
-            message = (
-                f"row {row.index} (line {row.line}) states pass with no evidence: name the file that shows it"
-            )
-            findings.append(
-                error(
-                    "verification.evidence_empty", VERIFICATION, message, pointer=pointer(row.index, EVIDENCE)
-                )
-            )
+            findings.append(_empty(row))
     if unjudged:
         findings.append(_skipped(RESULT, unusable[RESULT]))
     return findings
