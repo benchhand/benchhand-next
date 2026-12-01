@@ -376,42 +376,6 @@ class StagePosition(ContractModel):
     index: Annotated[int, Field(ge=0, le=2147483647)]
 
 
-class CommitmentFacts(ContractModel):
-    """
-    One commitment's state on the version the step judges. The record holds no stale flag: current, stale and unconfirmed are derived (FR-069)
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    kind: decision_schema.CommitmentKind
-    version: Annotated[str, Field(pattern="^v[1-9][0-9]*$")]
-    """
-    A built version label
-    """
-    decision: Annotated[str, Field(pattern="^DR-[0-9]{3}$")]
-    """
-    A decision record id; hw/decisions/DR-###-<slug>.md holds it
-    """
-    current: bool
-    """
-    Every basis item is unchanged since the commitment, and its decision is the owner's scoped decision. Derived
-    """
-    stale: bool
-    """
-    A basis item changed since the commitment, or it has an invalidation. It stays stale until the owner re-confirms it. Derived
-    """
-    unconfirmed: bool
-    """
-    The commitment was migrated from a legacy approval, or its decision isn't a scoped owner decision. It blocks freeze and issue. Derived
-    """
-    changed_count: Annotated[int, Field(ge=0, le=2147483647)]
-    """
-    How many basis items changed since the commitment. Derived
-    """
-
-
 class GateFacts(ContractModel):
     """
     The gate the requirement belongs to, as the flow declares it
@@ -801,6 +765,58 @@ class RigorPolicy(ContractModel):
     rigor: policy_schema.Rigor
     """
     The effective rigor: standard when the policy sets none
+    """
+
+
+class CommitmentFacts(ContractModel):
+    """
+    One commitment's state on the version the step judges. The record holds no stale flag: current, stale and unconfirmed are derived (FR-069)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    kind: decision_schema.CommitmentKind
+    version: Annotated[str, Field(pattern="^v[1-9][0-9]*$")]
+    """
+    A built version label
+    """
+    decision: Annotated[str, Field(pattern="^DR-[0-9]{3}$")]
+    """
+    A decision record id; hw/decisions/DR-###-<slug>.md holds it
+    """
+    current: bool
+    """
+    Every basis item is unchanged since the commitment, and its decision is the owner's scoped decision. Derived
+    """
+    stale: bool
+    """
+    A basis item changed since the commitment, or it has an invalidation. It stays stale until the owner re-confirms it. Derived
+    """
+    unconfirmed: bool
+    """
+    The commitment was migrated from a legacy approval, or its decision isn't a scoped owner decision. It blocks freeze and issue. Derived
+    """
+    changed_count: Annotated[int, Field(ge=0, le=2147483647)]
+    """
+    How many basis items changed since the commitment. Derived
+    """
+    changed: (
+        list[
+            Annotated[
+                str,
+                StringConstraints(
+                    pattern=r"^(?:(?:requirement|verification):REQ-[0-9]{3}|variant:chosen|scores:[a-z][a-z0-9_]*|interface:IF-[0-9]{3})$"
+                ),
+            ]
+            | Annotated[str, StringConstraints(pattern=r"^\.benchhand/sealed/[^\\]+$")]
+            | Annotated[str, StringConstraints(pattern=r"^hw/[^\\]+$")]
+        ]
+        | None
+    ) = None
+    """
+    The basis items that changed since the commitment, each once, as many as changed_count. A rule reads each item as a string, and an absent list as empty, since a repeated field has no presence (ADR-0020). Derived
     """
 
 
