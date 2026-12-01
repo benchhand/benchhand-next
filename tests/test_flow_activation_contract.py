@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""flow/activation 0.1.0: the variables each flow slot and rule-list kind sees (spec 001, FR-001, FR-004,
+"""flow/activation 0.2.0: the variables each flow slot and rule-list kind sees (spec 001, FR-001, FR-004,
 FR-045, FR-057, FR-059, FR-060).
 
 Each activation is typed by the contracts generator's structural walk (``contracts_gen.cel_scopes``), as one
@@ -286,6 +286,10 @@ def test_a_read_the_activation_doesnt_declare_is_unresolved(
             "commitments.all(c, c.current && !c.stale && !c.unconfirmed && c.changed_count == 0)",
         ),
         ("stage_check", 'commitments.exists(c, c.kind == "freeze" && c.version == version.label)'),
+        # Each changed basis item is record/product's basis_item_name, a union of string branches.
+        ("gate_requirement", 'commitments.all(c, !c.changed.exists(i, i.startsWith("requirement:")))'),
+        # A rule that relies on the list being complete checks it against the count.
+        ("gate_requirement", "commitments.all(c, c.changed.size() == c.changed_count)"),
     ],
 )
 def test_the_release_check_the_profile_findings_and_the_version_facts_are_declared(
@@ -303,6 +307,8 @@ def test_the_commitments_refer_to_the_record_commitment(model: str) -> None:
     assert refs["kind"] == "../record/decision.schema.json#/$defs/commitment_kind"
     assert refs["version"] == "../record/common.schema.json#/$defs/version"
     assert refs["decision"] == "../record/common.schema.json#/$defs/decision"
+    changed = definitions["CommitmentFacts"]["properties"]["changed"]
+    assert changed["items"] == {"$ref": "../record/product.schema.json#/$defs/basis_item_name"}
     commitment = {
         "kind": "brief",
         "version": "v4",
@@ -311,9 +317,39 @@ def test_the_commitments_refer_to_the_record_commitment(model: str) -> None:
         "stale": True,
         "unconfirmed": False,
         "changed_count": 3,
+        "changed": ["requirement:REQ-001", ".benchhand/sealed/freeze/v4/drawing.pdf", "hw/cad/part.step"],
     }
     assert violations(f"{ACTIVATION_ID}#/$defs/CommitmentFacts", commitment) == []
+    assert (
+        violations(f"{ACTIVATION_ID}#/$defs/CommitmentFacts", {**commitment, "changed": ["notes.md"]}) != []
+    )
     assert violations(f"{ACTIVATION_ID}#/$defs/CommitmentFacts", {**commitment, "kind": "intent"}) != []
+
+
+COMMITMENT_FACTS = {
+    "kind": "freeze",
+    "version": "v4",
+    "decision": "DR-012",
+    "current": False,
+    "stale": True,
+    "unconfirmed": False,
+    "changed_count": 1,
+}
+
+
+def test_the_changed_basis_items_may_be_omitted() -> None:
+    """changed is optional: the schema can't make a positive changed_count require the list, so a producer
+    supplies it and a rule that relies on it checks it against the count."""
+    assert violations(f"{ACTIVATION_ID}#/$defs/CommitmentFacts", COMMITMENT_FACTS) == []
+
+
+def test_the_changed_basis_items_refuse_a_repeated_item() -> None:
+    once = {**COMMITMENT_FACTS, "changed": ["variant:chosen"]}
+    twice = {**COMMITMENT_FACTS, "changed": ["variant:chosen", "variant:chosen"], "changed_count": 2}
+    assert violations(f"{ACTIVATION_ID}#/$defs/CommitmentFacts", once) == []
+    assert [
+        v.schema_path.rsplit("/", 1)[-1] for v in violations(f"{ACTIVATION_ID}#/$defs/CommitmentFacts", twice)
+    ] == ["uniqueItems"]
 
 
 def _per_variable_scope(tmp_path: Path, slot: str, names: list[str]) -> TypedScope:

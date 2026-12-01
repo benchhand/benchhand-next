@@ -25,6 +25,52 @@
       "additionalProperties": false,
       "properties": {"value": {"anyOf": [{"type": "string"}, {"$ref": "#/$defs/leaf"}]}}
     },
+    "mixed_any_of": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"value": {"anyOf": [{"type": "string", "pattern": "^[a-z]+$"}, {"type": "integer"}]}}
+    },
+    "string_enum_any_of": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"value": {"anyOf": [{"type": "string", "pattern": "^[a-z]+$"}, {"type": "string", "enum": ["A"]}]}}
+    },
+    "string_any_of": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value"],
+      "properties": {
+        "value": {
+          "anyOf": [
+            {"type": "string", "format": "date"},
+            {"type": "string", "pattern": "^[a-z]+$", "not": {"pattern": "x"}},
+            {"$ref": "#/$defs/bounded_text"}
+          ]
+        },
+        "items": {"type": "array", "items": {"$ref": "#/$defs/string_one_of"}},
+        "maybe": {"anyOf": [{"$ref": "#/$defs/string_one_of"}, {"type": "null"}]}
+      }
+    },
+    "string_one_of": {"oneOf": [{"type": "string", "minLength": 1, "maxLength": 3}, {"type": "string", "minLength": 5}]},
+    "bounded_text": {"description": "a $ref link with an annotation", "$ref": "#/$defs/bounded_text_target"},
+    "bounded_text_target": {"type": "string", "maxLength": 9, "title": "Text", "x-note": "an extension annotation"},
+    "string_all_of_inline": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"value": {"anyOf": [{"type": "string", "allOf": [{"maxLength": 3}]}, {"type": "string"}]}}
+    },
+    "string_all_of_ref": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "value": {"anyOf": [{"$ref": "#/$defs/bounded_text", "allOf": [{"type": "integer"}]}, {"type": "string"}]}
+      }
+    },
+    "string_not_enum": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"value": {"anyOf": [{"type": "string", "not": {"enum": ["a"]}}, {"type": "string"}]}}
+    },
     "merging_all_of": {
       "type": "object",
       "additionalProperties": false,

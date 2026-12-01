@@ -19,7 +19,7 @@ namespace Flow.Activation;
 /** Provisional: the activations of the flow's CEL expressions, what each standalone slot of flow.yaml and each rule-list kind sees (spec 001, research R2). The engine builds one for each evaluation from the validated record, the decision records, the evidence assessment and the policy, and spec 002's flow and rule-list scopes point at these models (ADR-0020, "Structural scopes"). Every model is sealed and every node has one shape: no oneOf with shaped branches, no untyped node, no map of lists. A fact whose producer lands after Phase 2 is optional, and the shipped flow guards it with has(), so an absent fact fails the requirement and never passes it (FR-060). The version facts are of the exact version the step judges, never of an earlier one. The engine checks the invariant of freeze and issue over them itself, outside CEL (FR-057, FR-072); a profile's requirements may add conditions on those steps, never remove one. The root accepts any value: the activations are its $defs */
 @summary("benchhand flow activations: the variables each flow slot and rule-list kind sees, provisional")
 @id("https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json")
-@extension("x-version", "0.1.0")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 union Activation {
   unknown,
@@ -122,8 +122,9 @@ model CommitmentFacts {
   @minValue(0)
   changed_count: int32;
 
-  // STUB(bhn-kx84): changed, the list of the changed basis items as record/product's basis_item_name,
-  // joins once cel_scopes maps an anyOf of string branches to string, so the $ref is structural.
+  /** The basis items that changed since the commitment, each once. A producer supplies the complete list whenever changed_count is above 0. The list is optional because a repeated field has no presence (ADR-0020): a rule reads an absent list as empty, so a rule that relies on the list being complete checks it against changed_count. A rule reads each item as a string. Derived */
+  @uniqueItems
+  changed?: Records.Product.basis_item_name[];
 }
 
 /** The gate the requirement belongs to, as the flow declares it */
@@ -252,9 +253,9 @@ model VersionFacts {
   /** The version's frozen marker, as the record holds it. Present once the version is frozen (FR-065) */
   frozen?: Records.Product.frozen;
 
-  // STUB(bhn-kx84): findings, the findings recorded against this version with their disposition and
-  // owning activity (FR-070, FR-071). record/manufacturing-findings 1.1.0's disposition is on main, but its
-  // producer.bundle is an anyOf of string branches, which cel_scopes refuses until bhn-kx84 lands.
+  // STUB(bhn-mol-g7o.3): findings, the findings recorded against this version with their disposition and
+  // owning activity (FR-070, FR-071). The owning activity's type comes from flow 0.3.0's route table, and spec 001
+  // has yet to rule on undispositioned findings and on which disposition is effective.
 }
 
 /** One fast check of a version */

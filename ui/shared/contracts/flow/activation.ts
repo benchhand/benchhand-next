@@ -580,6 +580,12 @@ export interface CommitmentFacts {
    * How many basis items changed since the commitment. Derived
    */
   changed_count: number;
+  /**
+   * The basis items that changed since the commitment, each once. A producer supplies the complete list whenever changed_count is above 0. The list is optional because a repeated field has no presence (ADR-0020): a rule reads an absent list as empty, so a rule that relies on the list being complete checks it against changed_count. A rule reads each item as a string. Derived
+   *
+   * Items: A basis item's name: a named item of a brief or approach, or a sealed file of a freeze or issue, by its project-relative path
+   */
+  changed?: string[];
 }
 /**
  * The approval in a human step's request. An empty, blank or declined answer reads approved false (FR-012)
