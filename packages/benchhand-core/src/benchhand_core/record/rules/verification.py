@@ -7,13 +7,17 @@ requirement id given twice, which would let one row stand for two requirements.
 
 The matrix is read by header name (`store.matrix_from_text`). A column the header lacks or names twice leaves the
 checks that need it nothing to judge, so each such check is skipped and named once, with `record.check_skipped`.
-Only a contract-valid row counts toward coverage."""
+Only a contract-valid row counts toward coverage, a not_applicable row with its reason or decision among them. A
+row's decision id is checked against the record's decisions by the rule the evidence assessment shares."""
 
 from __future__ import annotations
+
+from collections.abc import Collection
 
 from benchhand_core.record import contracts, documents
 from benchhand_core.record.finding import Finding, error, info, pointer
 from benchhand_core.record.model import Requirements
+from benchhand_core.record.rules.decisions import unknown_decision
 from benchhand_core.record.store import MatrixRow, VerificationMatrix
 
 VERIFICATION = documents.VERIFICATION.path
@@ -23,6 +27,7 @@ REQUIRED_COLUMNS = tuple(contracts.schema(documents.VERIFICATION.contract)["requ
 COVERAGE = "verification coverage"  # needs every required column: only a contract-valid row counts
 REQUIREMENT_IDS = "verification requirement ids"  # the unknown and duplicate requirement checks
 ROW_CONTRACT = "verification row contract"  # a row's contract check, which needs every column it judges
+DECISION_REFERENCES = "verification decision references"  # each row's decision id against the record's
 
 
 def _unusable(matrix: VerificationMatrix) -> dict[str, str]:
@@ -106,4 +111,20 @@ def check(matrix: VerificationMatrix, requirements: Requirements) -> list[Findin
     findings.extend(_skipped(COVERAGE, column, unusable[column]) for column in lacking)
     if not lacking:
         findings.extend(_coverage(matrix.rows, known))
+    return findings
+
+
+def decision_references(matrix: VerificationMatrix, decisions: Collection[str]) -> list[Finding]:
+    """Each decision id a row cites that names none of the record's readable `decisions` (FR-008). The decision
+    column is optional, so a header without it leaves nothing to check; one it names twice is named as skipped
+    when there is a row to check. A decision cell that breaks the row contract is the reader's finding."""
+    if "decision" in matrix.duplicated:
+        return [_skipped(DECISION_REFERENCES, "decision", "named more than once")] if matrix.rows else []
+    findings = []
+    for row in matrix.rows:
+        decision = row.cells.get("decision")
+        if not isinstance(decision, str):
+            continue
+        if (finding := unknown_decision(decision, decisions, row.index)) is not None:
+            findings.append(finding)
     return findings

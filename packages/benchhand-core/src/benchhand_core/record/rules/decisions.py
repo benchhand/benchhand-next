@@ -3,11 +3,14 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """Decision references: every cited DR-### has a readable record, a freeze, change or flow profile cites an
-approving decision, and an approved gate records its approval unless hw/policy.yaml sets its gate to auto."""
+approving decision, and an approved gate records its approval unless hw/policy.yaml sets its gate to auto.
+
+`unknown_decision` is the one rule for a verification.csv row's decision id, which validate and the evidence
+assessment both call (FR-008)."""
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from typing import Any
 
 from benchhand_contracts.models.record.decision_schema import Channel, GateDecision
@@ -75,6 +78,18 @@ def _reference(path: str, where: Where, ref: str, read: RecordRead) -> Finding |
     if documents.decision_path(read.decisions[ref].file_name) == path:
         return error("decision.reference", path, f"{ref} names itself", pointer=at, subject=ref)
     return None
+
+
+def unknown_decision(decision: str, decisions: Collection[str], row: int) -> Finding | None:
+    """The finding for the verification.csv data row `row` (from 0) when its decision id names none of the
+    record's readable `decisions`. The caller passes an id that met the row contract, so it is safe to name."""
+    if decision in decisions:
+        return None
+    message = f"{decision} has no readable record {documents.DECISIONS_DIR}/{decision}-<slug>.md"
+    at = pointer(row, "decision")
+    return error(
+        "verification.unknown_decision", documents.VERIFICATION.path, message, pointer=at, subject=decision
+    )
 
 
 def _approvals(product: Product, decisions: dict[str, Decision]) -> Iterator[Finding]:

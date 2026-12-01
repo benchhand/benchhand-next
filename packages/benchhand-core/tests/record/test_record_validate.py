@@ -10,6 +10,7 @@ import csv
 import json
 import shutil
 from collections.abc import Callable
+from datetime import date
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
@@ -22,10 +23,19 @@ from benchhand_contracts.models.flow.flow_schema import (
 )
 from benchhand_contracts.models.flow.flow_schema import FlowStage
 from benchhand_contracts.models.record.common_schema import Stage
-from benchhand_core.record.errors import RecordColumnError, RecordError, RecordRowWidthError
+from benchhand_core.record.errors import (
+    RecordColumnError,
+    RecordError,
+    RecordRowWidthError,
+    RecordSchemaError,
+)
+from benchhand_core.record.evidence.assess import assess
+from benchhand_core.record.evidence.reader import read_built_version
 from benchhand_core.record.finding import Finding, Severity
 from benchhand_core.record.store import load_record, read_record
 from benchhand_core.record.validate import validate
+
+from .evidence.conftest import build
 
 FINDING_ID = "https://benchhand.github.io/benchhand/contracts/common/finding.schema.json"
 FLOW_ID = "https://benchhand.github.io/benchhand/contracts/flow/flow.schema.json"
@@ -858,6 +868,150 @@ def test_a_not_applicable_row_without_reason_or_decision_names_the_rule_and_quot
     )
     assert SEEDED_PATH not in finding.model_dump_json()
     assert SECRET_MARKER not in finding.model_dump_json()
+
+
+def assessed(root: Path) -> list[dict[str, Any]]:
+    """The evidence assessment's findings on `root`'s record, built and sealed as v1 after its edits."""
+    build(root)
+    record = load_record(root)
+    result = assess(record, read_built_version(root, record, "v1", shipped_guidelines=None), date(2026, 6, 1))
+    return result.model_dump(mode="json", exclude_none=True)["findings"]
+
+
+def on_matrix(findings: list[dict[str, Any]]) -> list[tuple[str, str | None, str | None]]:
+    return [(f["code"], f.get("pointer"), f.get("subject")) for f in findings if f["path"] == MATRIX]
+
+
+def set_row(root: Path, index: int, result: str, reason: str, decision: str) -> None:
+    """Give data row `index` the result, reason and decision, with a reason and a decision column on every
+    row."""
+    header = ["requirement", "method", "criteria", "result", "evidence", "reason", "decision"]
+    rows = [{**row, "reason": "", "decision": ""} for row in matrix_rows(root)]
+    rows[index] |= {"result": result, "reason": reason, "decision": decision}
+    write_matrix(root, header, in_order(rows, header))
+
+
+@pytest.mark.parametrize(
+    ("reason", "decision"),
+    [("The lamp has no mains inlet.", ""), ("", "DR-004"), ("The lamp has no mains inlet.", "DR-004")],
+    ids=["reason", "decision", "both"],
+)
+def test_a_justified_not_applicable_row_is_accepted_by_the_evidence_assessment_and_an_unexplained_one_is_a_finding(
+    lamp_arm: Path, reason: str, decision: str
+) -> None:
+    """IR-055 (FR-005 to FR-007): a not_applicable row with its reason or an existing decision covers REQ-003
+    and the assessment states no fault of it; one with neither is no row of REQ-003 and reaches no assessment."""
+    set_row(lamp_arm, 2, "not_applicable", reason, decision)
+    assert validate(lamp_arm) == []
+    assert on_matrix(assessed(lamp_arm)) == []
+
+    set_row(lamp_arm, 2, "not_applicable", "", "")
+    findings = validate(lamp_arm)
+    assert [shown(finding) for finding in findings] == [
+        ("record.schema", "error", MATRIX, None, "/2", None),
+        ("verification.missing", "error", MATRIX, None, None, "REQ-003"),
+    ]
+    # blank reason and decision cells count as absent, so the finding names the row's rule, not a cell
+    assert findings[0].message.startswith(
+        "the row breaks the row contract (record/verification-row.schema.json#/allOf/0"
+    )
+    # the assessment takes only a complete record, so the row is never a stated result
+    with pytest.raises(RecordSchemaError):
+        load_record(lamp_arm)
+
+
+@pytest.mark.parametrize(
+    ("result", "assessment_also"),
+    [
+        ("not_applicable", []),
+        # a waived row's evidence must also show it waived or passed: a separate fault, on the result cell
+        ("waived", [("evidence.csv_unsupported", "/2/result", None)]),
+    ],
+)
+def test_a_not_applicable_or_waived_row_citing_an_unknown_decision_is_one_finding_in_validate_and_the_assessment(
+    lamp_arm: Path, result: str, assessment_also: list[tuple[str, str | None, str | None]]
+) -> None:
+    """FR-008: both callers report it through rules/decisions.unknown_decision, once, naming the id."""
+    set_row(lamp_arm, 2, result, "The lamp has no mains inlet.", "DR-099")
+    findings = validate(lamp_arm)
+    unknown = ("verification.unknown_decision", "error", MATRIX, None, "/2/decision", "DR-099")
+    assert [shown(finding) for finding in findings] == [unknown]
+    assert findings[0].message == "DR-099 has no readable record hw/decisions/DR-099-<slug>.md"
+    validate_contract(FINDING_ID, findings[0].model_dump(mode="json", exclude_unset=True))
+
+    from_assessment = assessed(lamp_arm)
+    assert on_matrix(from_assessment) == [
+        *assessment_also,
+        ("verification.unknown_decision", "/2/decision", "DR-099"),
+    ]
+    assert from_assessment[-1] == findings[0].model_dump(mode="json", exclude_none=True)
+
+
+@pytest.mark.parametrize(
+    ("result", "reason", "decision", "expected"),
+    [
+        ("not_applicable", "The lamp has no mains inlet.", "", []),
+        ("pass", "", "", [("evidence.csv_unsupported", "/2/result", None)]),
+        ("waived", "Too short a run.", "DR-004", [("evidence.csv_unsupported", "/2/result", None)]),
+        ("not_assessed", "", "", [("evidence.csv_unsupported", "/2/result", None)]),
+    ],
+)
+def test_the_assessment_accepts_a_not_applicable_row_as_stated_and_no_unsupported_pass_waived_or_not_assessed(
+    lamp_arm: Path, result: str, reason: str, decision: str, expected: list[tuple[str, str, None]]
+) -> None:
+    """FR-007: with no evidence behind REQ-003, only the not_applicable row stands as stated."""
+    set_row(lamp_arm, 2, result, reason, decision)
+    assert on_matrix(assessed(lamp_arm)) == expected
+
+
+def test_a_waived_row_with_blank_reason_and_decision_cells_lacks_each_by_name(lamp_arm: Path) -> None:
+    """FR-031: a blank cell counts as absent, so each finding names the column the waived row lacks."""
+    set_row(lamp_arm, 2, "waived", "", "")
+    findings = [finding for finding in validate(lamp_arm) if finding.code == "record.schema"]
+    assert [(finding.pointer, finding.message.split(" (")[0]) for finding in findings] == [
+        ("/2", "the row lacks its reason"),
+        ("/2", "the row lacks its decision"),
+    ]
+
+
+def test_a_planned_row_citing_an_unknown_decision_is_the_same_finding(lamp_arm: Path) -> None:
+    """The decision column is open to every row, so no row cites a missing decision unseen."""
+    set_row(lamp_arm, 0, "planned", "", "DR-099")
+    assert [shown(finding) for finding in validate(lamp_arm)] == [
+        ("verification.unknown_decision", "error", MATRIX, None, "/0/decision", "DR-099")
+    ]
+
+
+def test_a_not_applicable_row_with_a_malformed_decision_id_is_the_reader_s_named_finding_and_raises_nothing(
+    lamp_arm: Path,
+) -> None:
+    """SC-004: the reader names the decision cell, and the unknown-decision rule never sees or quotes it."""
+    set_row(lamp_arm, 2, "not_applicable", "", f"DR-4 {SECRET_MARKER}")
+    findings = validate(lamp_arm)
+    assert [shown(finding) for finding in findings] == [
+        ("record.schema", "error", MATRIX, None, "/2/decision", None),
+        ("verification.missing", "error", MATRIX, None, None, "REQ-003"),
+    ]
+    assert all(SECRET_MARKER not in finding.model_dump_json() for finding in findings)
+
+
+def test_csv_header_naming_decision_twice_names_the_decision_reference_check_as_skipped(
+    lamp_arm: Path,
+) -> None:
+    """FR-027: which decision a row cites is ambiguous, so the check is named once as skipped, not per row."""
+    header = ["requirement", "method", "criteria", "result", "evidence", "decision", "decision"]
+    rows = [[*cells, "DR-004", "DR-099"] for cells in in_order(matrix_rows(lamp_arm), header[:5])]
+    write_matrix(lamp_arm, header, rows)
+    findings = validate(lamp_arm)
+    assert [shown(finding) for finding in findings] == [
+        ("record.csv_columns", "error", MATRIX, 1, None, "decision"),
+        ("record.check_skipped", "info", MATRIX, 1, None, "decision"),  # the row contract
+        ("record.check_skipped", "info", MATRIX, 1, None, "decision"),  # the decision references
+    ]
+    assert "decision references" in findings[2].message
+
+    write_matrix(lamp_arm, header, [])  # no row cites anything: nothing is skipped
+    assert "decision references" not in " ".join(finding.message for finding in validate(lamp_arm))
 
 
 # --- assembly -------------------------------------------------------------------------------------------

@@ -327,9 +327,14 @@ def _matrix_row(index: int, row: KeyedRow, table: KeyedCsv, errors: list[RecordE
 
 def _matrix_violations(cells: dict[str, Any], table: KeyedCsv) -> list[ContractViolation]:
     """The row's contract violations, with each column the header lacks or names twice stated as null: it meets
-    `required`, so the row contract doesn't repeat the header's fault, and its own violations are the header's."""
-    stated = cells | dict.fromkeys(table.missing + table.duplicated)
-    return contracts.violations(documents.VERIFICATION.contract, stated)
+    `required`, so the row contract doesn't repeat the header's fault, and its own violations are the header's.
+    A blank optional cell, read as null, is left out: the contract counts it as absent, so a not_applicable row
+    with a blank reason and decision lacks both rather than holding a decision of the wrong type."""
+    required = contracts.schema(documents.VERIFICATION.contract)["required"]
+    stated = {name: cell for name, cell in cells.items() if cell is not None or name in required}
+    return contracts.violations(
+        documents.VERIFICATION.contract, stated | dict.fromkeys(table.missing + table.duplicated)
+    )
 
 
 def _header_caused(violation: ContractViolation, table: KeyedCsv) -> bool:
@@ -380,7 +385,7 @@ def _value_free(index: int, violation: ContractViolation, cells: dict[str, Any])
     elif violation.schema_path.endswith("/required"):
         required = _rule(violation.schema_path) or []
         lacking = [
-            name for name in required if name not in cells and violation.message.startswith(f"'{name}'")
+            name for name in required if cells.get(name) is None and violation.message.startswith(f"'{name}'")
         ]
         message = f"the row lacks its {lacking[0]}" if lacking else "the row lacks a column its result needs"
     else:
