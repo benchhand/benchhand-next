@@ -104,7 +104,7 @@ decision that rests on a probe made for this plan says so, with the command's re
     SHA-256). That plan's file tree says the module is shared with this spec.
   - The Go tool uses `github.com/cyberphone/json-canonicalization`, the RFC author's implementation, pinned in
     `go.mod`.
-  - The generator refuses a manifest with a float, a non-ASCII string or an integer beyond 2^53 in either sign
+  - The generator refuses a manifest with a float, a non-ASCII string or an integer beyond 2^53 - 1 in either sign
     (FR-009).
   - The test vector is committed data under `tests/fixtures/cel/jcs-vector/`: a manifest, its canonical bytes and
     its digest (FR-010). The Go tests and the host tests both read it.

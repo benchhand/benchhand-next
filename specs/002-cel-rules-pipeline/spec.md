@@ -302,7 +302,7 @@ the checks keep that route open.
 - The compile tool is missing from the install: a project list that needs compiling stops the load with a
   finding that names the missing tool, and a list whose bundle verifies still loads.
 - No profile enables `bindings`: a rule that uses `cel.bind` fails the check.
-- A manifest holds a float, a non-ASCII string or an integer beyond 2^53 in either sign: generation fails.
+- A manifest holds a float, a non-ASCII string or an integer beyond 2^53 - 1 in either sign: generation fails.
 - The canonical bytes end at the closing brace, although some encoders append a newline.
 - A list has an explanation on its final choice only: compilation fails, because that explanation
   would explain every output.
@@ -374,10 +374,10 @@ A source given as a quoted section name alone, such as "Structural scopes", is t
   2026-11-28; "The environment profile manifest".)
 - **FR-009**: The profile digest MUST be the SHA-256 of the manifest's canonical JSON under RFC 8785, never of
   protobuf bytes or the env YAML. The generator MUST refuse a manifest with a float, a non-ASCII string or an
-  integer `n` with |n| > 2^53. (Source: "The JCS digest".)
+  integer `n` with |n| > 2^53 - 1. (Source: "The JCS digest", amended 2026-12-01.)
 - **FR-010**: A committed test vector MUST hold a manifest, its canonical bytes and its digest. It covers key
-  order, escaping, both integer bounds and the absence of a trailing newline. The compile tool and the host MUST
-  each reproduce it byte for byte in CI. (Source: "The JCS digest"; design plan, Phase 2.)
+  order, escaping, both integer bounds (±(2^53 - 1)) and the absence of a trailing newline. The compile tool and
+  the host MUST each reproduce it byte for byte in CI. (Source: "The JCS digest"; design plan, Phase 2.)
 
 **Contracts**
 

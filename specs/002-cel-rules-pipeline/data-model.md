@@ -39,7 +39,7 @@ across files in a cycle, because datamodel-codegen breaks on that.
 
 | Model | Fields | Rules | FR |
 | --- | --- | --- | --- |
-| `EnvironmentProfile` | `manifest_version` (the integer `1`), `name` (a `ScopeName`), `descriptor_set`, `variables`, `extensions`, `options`, `checkers_of_record` and `container` | sealed, with no float, no non-ASCII string and no integer beyond ±2^53 | FR-007, FR-009 |
+| `EnvironmentProfile` | `manifest_version` (the integer `1`), `name` (a `ScopeName`), `descriptor_set`, `variables`, `extensions`, `options`, `checkers_of_record` and `container` | sealed, with no float, no non-ASCII string and no integer beyond ±(2^53 - 1) | FR-007, FR-009 |
 | `DescriptorSetRef` | `file`, the descriptor set's file name beside the manifest; `sha256` | the host and the tool hash the bytes they loaded and refuse a mismatch | FR-015, FR-023 |
 | `VariableDeclaration` | `name`; `type`, a CEL type name: a `PrimitiveType` (`bool`, `int`, `uint`, `double`, `string`, `bytes`, `duration`, `timestamp`, `null_type` or `dyn`), or a `MessageTypeName`, the fully qualified name of a message of the descriptor set | each name once; the schema checks a message name's form, and the generator that it names a message of the descriptor set | FR-007 |
 | `Extension` | `name`, one of `math`, `optional`, `lists`, `sets`, `strings` and `encoders`; `version`, an integer in cel-go's numbering | `bindings` isn't a value, so no profile can enable it | FR-008, FR-016 |
@@ -126,7 +126,7 @@ file, and the line and column where they apply (SC-009).
 | --- | --- | --- |
 | `cel.scope.file_invalid` | the scope file fails its contract | FR-043 |
 | `cel.scope.not_structural` | a reachable node has more than one shape; the message names the path and the reason | FR-003 |
-| `cel.profile.not_canonical` | a manifest holds a float, a non-ASCII string or an integer beyond 2^53 | FR-009 |
+| `cel.profile.not_canonical` | a manifest holds a float, a non-ASCII string or an integer beyond 2^53 - 1 | FR-009 |
 | `cel.descriptor_set.mismatch` | the loaded bytes differ from the manifest's SHA-256 | FR-015, FR-023 |
 | `cel.extension.unsupported` | an extension version outside the engine's inventory | FR-016, FR-023 |
 | `cel.option.unsupported` | an option the engine can't set | FR-016, FR-023 |
