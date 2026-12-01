@@ -15,6 +15,7 @@ import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 
+from .cel_scopes import SCOPE_FILE_NAME, check_scope_file
 from .docs import write_docs
 from .emit import write_published_schemas
 from .examples import write_examples
@@ -55,6 +56,7 @@ def generate(out_root: Path, contracts_dir: Path = REPO_ROOT / CONTRACTS_DIR) ->
 def _generate_into(out_root: Path, contracts_dir: Path) -> None:
     schemas_dir = out_root / SCHEMAS_OUT
     tools = write_published_schemas(contracts_dir, schemas_dir)
+    check_scope_file(contracts_dir / SCOPE_FILE_NAME, load_contracts(schemas_dir))
     generate_from_schemas(schemas_dir, out_root, tools)
 
 

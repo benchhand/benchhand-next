@@ -1,0 +1,69 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# The rule-scope file (ADR-0020, "Structural scopes"; spec 002 FR-014 and
+# FR-043). Every rule scope is declared here and nowhere else. contracts_gen
+# validates the file against Cel.Scope.RuleScopeFile (contracts/cel/scope.tsp),
+# then walks every schema node each scope reaches and refuses one with more
+# than one shape (tools/gen/contracts_gen/cel_scopes.py).
+#
+# STUB(bhn-eosu): the scopes below are synthetic, over existing record
+# schemas, so that the generator has real input. bhn-eosu replaces them with
+# the flow and rule-list scopes over Flow.Activation.
+
+profile:
+  # research R5: the first profile's extensions, in cel-go's numbering.
+  extensions:
+    - {name: math, version: 2}
+    - {name: optional, version: 2}
+    - {name: lists, version: 2}
+    - {name: sets, version: 0}
+  options:
+    cross_type_numeric_comparisons: false
+    homogeneous_aggregate_literals: false
+  checkers_of_record:
+    - {engine: benchhand-celcheck, version: 0.1.0, cel_go: v0.33.4}
+    - {engine: cel-expr-python, version: 0.1.4}
+  container: ""
+
+scopes:
+  # A whole part record. intent, drawing and existing reach unions (facts,
+  # scales, tolerances), so the scope leaves them out.
+  - name: synthetic.part
+    slot: checks_by_iteration
+    variables:
+      - name: part
+        schema: "https://benchhand.github.io/benchhand/contracts/\
+          record/part.schema.json"
+        pointer: ""
+    omit:
+      - {variable: part, path: intent}
+      - {variable: part, path: drawing}
+      - {variable: part, path: existing}
+
+  # One gate decision of the decision log.
+  - name: synthetic.gate
+    slot: gate_requirement
+    variables:
+      - name: decision
+        schema: "https://benchhand.github.io/benchhand/contracts/\
+          record/decision.schema.json"
+        pointer: /$defs/gate_decision
+    omit: []
+
+  # Two variables over separate schemas, one with an omitted required field
+  # (critique C3).
+  - name: synthetic.verification
+    slot: rigor
+    variables:
+      - name: row
+        schema: "https://benchhand.github.io/benchhand/contracts/\
+          record/verification-row.schema.json"
+        pointer: ""
+      - name: bom
+        schema: "https://benchhand.github.io/benchhand/contracts/\
+          record/bom-row.schema.json"
+        pointer: ""
+    omit:
+      - {variable: row, path: evidence}

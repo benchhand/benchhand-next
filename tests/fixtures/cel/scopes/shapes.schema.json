@@ -1,0 +1,204 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/test/shapes.schema.json",
+  "description": "Fixture for tests/test_contracts_gen_cel.py: one $defs entry per case of the structural walk (ADR-0020, Structural scopes). Each case is a sealed object whose field value holds the shape under test",
+  "$defs": {
+    "leaf": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["n"],
+      "properties": {"n": {"type": "integer"}, "m": {"type": "string"}}
+    },
+    "other_leaf": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"s": {"type": "string"}}
+    },
+
+    "shaped_one_of": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"value": {"oneOf": [{"type": "string"}, {"type": "integer"}]}}
+    },
+    "shaped_any_of": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"value": {"anyOf": [{"type": "string"}, {"$ref": "#/$defs/leaf"}]}}
+    },
+    "merging_all_of": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"value": {"allOf": [{"$ref": "#/$defs/leaf"}, {"$ref": "#/$defs/other_leaf"}]}}
+    },
+    "untyped": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"value": {"description": "no shape at all"}}
+    },
+    "unsealed": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"value": {"type": "object", "properties": {"a": {"type": "string"}}}}
+    },
+    "map_of_lists": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "value": {"type": "object", "additionalProperties": {"type": "array", "items": {"type": "string"}}}
+      }
+    },
+    "nullable_message": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"value": {"oneOf": [{"$ref": "#/$defs/leaf"}, {"type": "null"}]}}
+    },
+    "reserved_word": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"in": {"type": "string"}}
+    },
+
+    "list_of_lists": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"value": {"type": "array", "items": {"type": "array", "items": {"type": "string"}}}}
+    },
+    "list_of_maps": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "value": {"type": "array", "items": {"type": "object", "additionalProperties": {"type": "string"}}}
+      }
+    },
+    "map_of_maps": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "value": {
+          "type": "object",
+          "additionalProperties": {"type": "object", "additionalProperties": {"type": "string"}}
+        }
+      }
+    },
+
+    "pattern": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"value": {"type": "string", "pattern": "^[a-z]+$"}}
+    },
+    "bounds": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "value": {"type": "integer", "minimum": 0, "maximum": 9},
+        "text": {"type": "string", "minLength": 1, "maxLength": 8},
+        "items": {"type": "array", "minItems": 1, "maxItems": 3, "uniqueItems": true, "items": {"type": "number"}}
+      }
+    },
+    "if_then_else": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"value": {"type": "string"}, "other": {"type": "string"}},
+      "if": {"properties": {"value": {"const": "a"}}, "required": ["value"]},
+      "then": {"required": ["other"]},
+      "else": {"properties": {"other": {"maxLength": 0}}},
+      "allOf": [{"if": {"required": ["other"]}, "then": {"required": ["value"]}}]
+    },
+    "not": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"value": {"type": "string", "not": {"enum": ["forbidden"]}}}
+    },
+    "one_of_required": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"value": {"type": "string"}, "other": {"type": "string"}},
+      "oneOf": [{"required": ["value"]}, {"required": ["other"]}]
+    },
+    "scalar_or_null": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "value": {"type": ["string", "null"]},
+        "other": {"oneOf": [{"type": "integer"}, {"type": "null"}]}
+      }
+    },
+
+    "table": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["req_string", "req_integer", "req_number", "req_boolean"],
+      "properties": {
+        "req_string": {"type": "string"},
+        "req_integer": {"type": "integer"},
+        "req_number": {"type": "number"},
+        "req_boolean": {"type": "boolean"},
+        "opt_string": {"type": "string"},
+        "nullable_string": {"type": ["string", "null"]},
+        "sealed": {"$ref": "#/$defs/leaf"},
+        "map": {"type": "object", "additionalProperties": {"type": "integer"}},
+        "array": {"type": "array", "items": {"type": "string"}},
+        "enum": {"type": "string", "enum": ["low", "high"]}
+      }
+    },
+
+    "collision_nullable": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "foo_bar": {"type": "object", "additionalProperties": false, "properties": {"x": {"type": "string"}}},
+        "fooBar": {"type": ["object", "null"], "additionalProperties": false, "properties": {"y": {"type": "string"}}}
+      }
+    },
+    "collision_holder": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "foo_bar": {"type": "object", "additionalProperties": false, "properties": {"x": {"type": "string"}}},
+        "fooBar": {"type": "object", "additionalProperties": false, "properties": {"y": {"type": "string"}}}
+      }
+    },
+
+    "tree": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"label": {"type": "string"}, "children": {"type": "array", "items": {"$ref": "#/$defs/tree"}}}
+    },
+    "endless": {"type": "object", "additionalProperties": {"$ref": "#/$defs/endless_list"}},
+    "endless_list": {"type": "array", "items": {"$ref": "#/$defs/endless"}},
+
+    "null_type": {"type": "null"},
+    "null_ref": {"$ref": "#/$defs/null_type"},
+    "ref_nullable_scalar": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"value": {"oneOf": [{"type": "string"}, {"$ref": "#/$defs/null_ref"}]}}
+    },
+    "ref_nullable_message": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"value": {"anyOf": [{"$ref": "#/$defs/null_ref"}, {"$ref": "#/$defs/leaf"}]}}
+    },
+
+    "const_float": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"value": {"const": 3.0}}
+    },
+    "enum_numbers": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"value": {"enum": [1, 2.5]}}
+    },
+    "enum_mixed": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"value": {"enum": ["x", 3]}}
+    },
+
+    "with_examples": {
+      "type": "string",
+      "examples": [{"type": "object", "additionalProperties": false, "properties": {"a": {"type": "string"}}}]
+    }
+  }
+}

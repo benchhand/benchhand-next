@@ -19,7 +19,7 @@ import json
 import math
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
-from functools import cache
+from functools import cache, lru_cache
 from importlib.resources import files
 from importlib.resources.abc import Traversable
 from typing import Any
@@ -83,34 +83,56 @@ def schema_at(schema_id: str) -> Any:
         raise UnknownSchemaError(schema_id) from error
 
 
-def violations(schema_id: str, instance: Any) -> list[ContractViolation]:
+def violations(schema_id: str, instance: Any, *, registry: Registry | None = None) -> list[ContractViolation]:
     """Every way ``instance`` breaks the schema at ``schema_id``, the most relevant first; ``[]`` if none.
 
     A NaN or Infinity is the only violation reported, since the schema can't judge one. So is a string or an
     object key that holds a lone surrogate, whose rule is ``I_JSON_RULE``: I-JSON (RFC 7493) forbids one, RFC 8785
-    can't write one, and no ECMAScript pattern the Rust engine also reads can refuse one."""
-    validator = _validator(schema_id)
+    can't write one, and no ECMAScript pattern the Rust engine also reads can refuse one.
+
+    ``registry`` replaces the packaged contracts, for a caller that judges schemas it has just written, such as
+    the contracts generator. Nothing is cached for it."""
+    catalog = _default_catalog() if registry is None else _catalog_of(registry)
+    validator = _validator(schema_id) if registry is None else _validator_in(registry, schema_id)
     parts = _non_finite_number(instance)
     if parts is not None:
         message = "NaN and Infinity are not JSON numbers"
-        return [_with_public_pointer(ContractViolation(schema_id, _pointer(parts), "", message), parts)]
+        violation = ContractViolation(schema_id, _pointer(parts), "", message)
+        return [_with_public_pointer(violation, parts, catalog)]
     parts = _lone_surrogate(instance)
     if parts is not None:
-        return [_with_public_pointer(ContractViolation(schema_id, _pointer(parts), "", I_JSON_RULE), parts)]
+        violation = ContractViolation(schema_id, _pointer(parts), "", I_JSON_RULE)
+        return [_with_public_pointer(violation, parts, catalog)]
     errors = list(validator.iter_errors(instance))
     if not errors:
         return []
-    first = _best_match(errors)
-    rest = [_best_match([error]) for error in errors]
+    first = _best_match(errors, catalog)
+    rest = [_best_match([error], catalog) for error in errors]
     rest.sort(key=lambda error: _pointer(error.absolute_path))
     found: dict[tuple[str, str, str], ContractViolation] = {}
     for error in [first, *rest]:  # best_match of a oneOf error and of its own best branch can agree
-        violation = _violation(schema_id, error)
+        violation = _violation(schema_id, error, catalog)
         found.setdefault((violation.pointer, violation.schema_path, violation.message), violation)
     return list(found.values())
 
 
-def _best_match(errors: list[ValidationError]) -> ValidationError:
+@dataclass(frozen=True)
+class _Catalog:
+    """The contracts a validation reads: a registry and the ``$id#pointer`` of each of its subschemas."""
+
+    registry: Registry
+    locations: Callable[[], dict[int, str]]
+
+
+def _default_catalog() -> _Catalog:
+    return _Catalog(_registry(), _schema_locations)
+
+
+def _catalog_of(registry: Registry) -> _Catalog:
+    return _Catalog(registry, cache(lambda: _index_registry(registry)))
+
+
+def _best_match(errors: list[ValidationError], catalog: _Catalog) -> ValidationError:
     """``best_match``, except at a ``oneOf`` whose branches tie and that a ``const`` discriminator decides.
 
     ``best_match`` stops at a ``oneOf`` when two branches fail equally deep, which happens whenever the
@@ -119,7 +141,7 @@ def _best_match(errors: list[ValidationError]) -> ValidationError:
     instead."""
     best = best_match(errors)
     while best.validator == "oneOf":
-        index = _discriminated_branch(best)
+        index = _discriminated_branch(best, catalog)
         if index is None:
             return best
         branch = [
@@ -133,7 +155,7 @@ def _best_match(errors: list[ValidationError]) -> ValidationError:
     return best
 
 
-def _discriminated_branch(error: ValidationError) -> int | None:
+def _discriminated_branch(error: ValidationError, catalog: _Catalog) -> int | None:
     """The index of the one ``oneOf`` branch that the instance's tags pick, or ``None``. A tag is a property
     that every branch pins with a ``const``, in the branch itself or behind its ``$ref``. Each tag the instance
     gives must equal its branch's ``const`` (JSON Schema equality, so ``1`` equals ``1.0``). Unless the tags
@@ -141,7 +163,7 @@ def _discriminated_branch(error: ValidationError) -> int | None:
     branches = error.validator_value
     if not isinstance(branches, list) or not branches or not isinstance(error.instance, dict):
         return None
-    resolver = _resolver_at(error.schema)
+    resolver = _resolver_at(error.schema, catalog)
     pinned = [_pinned_properties(branch, resolver) for branch in branches]
     supplied = set(pinned[0]).intersection(*pinned[1:]) & error.instance.keys()
     if not supplied:
@@ -153,11 +175,11 @@ def _discriminated_branch(error: ValidationError) -> int | None:
     return candidates.pop() if len(candidates) == 1 else None
 
 
-def _resolver_at(schema: Any) -> Resolver:
+def _resolver_at(schema: Any, catalog: _Catalog) -> Resolver:
     """The resolver in scope at ``schema``, a subschema of a packaged contract, so a relative ``$ref`` in it
     resolves as the validator resolved it."""
-    resolver = _registry().resolver()
-    location = _schema_locations().get(id(schema))
+    resolver = catalog.registry.resolver()
+    location = catalog.locations().get(id(schema))
     return resolver if location is None else resolver.lookup(location).resolver
 
 
@@ -196,7 +218,13 @@ def _json_equal(one: Any, other: Any) -> bool:
     return type(one) is type(other) and one == other
 
 
-@cache
+# STUB(bhn-ektj): spec 009's limit registry gives the value.
+PATTERN_CACHE_SIZE = 256
+"""How many compiled patterns stay cached across calls. The packaged contracts hold under a hundred, and an
+explicit registry's patterns can't pile up past the bound."""
+
+
+@lru_cache(maxsize=PATTERN_CACHE_SIZE)
 def _ecmascript_regex(pattern: str) -> regress.Regex:
     # Ajv compiles patterns with the "u" flag.
     return regress.Regex(pattern, "u")
@@ -244,7 +272,10 @@ ContractValidator.evolve = _evolve_keeping_the_class
 
 @cache
 def _validator(schema_id: str) -> Any:
-    registry = _registry()
+    return _validator_in(_registry(), schema_id)
+
+
+def _validator_in(registry: Registry, schema_id: str) -> Any:
     try:
         registry.resolver().lookup(schema_id)
     except Unresolvable as error:
@@ -316,22 +347,24 @@ def _lone_surrogate(value: Any) -> tuple[str | int, ...] | None:
     return _first(value, _holds_surrogate)
 
 
-def _with_public_pointer(violation: ContractViolation, parts: Iterable[str | int]) -> ContractViolation:
-    violation.public_pointer = redacted_pointer(violation.schema_id, parts)
+def _with_public_pointer(
+    violation: ContractViolation, parts: Iterable[str | int], catalog: _Catalog
+) -> ContractViolation:
+    violation.public_pointer = redacted_pointer(violation.schema_id, parts, registry=catalog.registry)
     return violation
 
 
 _Node = tuple[Any, Resolver]
 
 
-def redacted_pointer(schema_id: str, parts: Iterable[str | int]) -> str:
+def redacted_pointer(schema_id: str, parts: Iterable[str | int], *, registry: Registry | None = None) -> str:
     """The JSON pointer of ``parts`` in an instance of the schema at ``schema_id``, with every object key that
     the schema doesn't name under ``properties`` written as ``*``. The walk follows the schema at each segment,
     through ``$ref``, ``allOf``, ``anyOf``, ``oneOf``, ``then`` and ``else``. A key matched through
     ``additionalProperties`` or ``patternProperties``, or named in one branch and open in another, came from
     the instance and is redacted. A key no branch takes, such as a pydantic union tag, is redacted too, and
-    the walk stays where it was. Array indices stay."""
-    nodes = _lookup(_registry().resolver(), schema_id)
+    the walk stays where it was. Array indices stay. ``registry`` replaces the packaged contracts."""
+    nodes = _lookup((_registry() if registry is None else registry).resolver(), schema_id)
     shown: list[str | int] = []
     for part in parts:
         leaves = _leaves(nodes)
@@ -438,15 +471,15 @@ def _schema_files(directory: Traversable) -> Iterable[Traversable]:
             yield entry
 
 
-def _violation(schema_id: str, error: ValidationError) -> ContractViolation:
+def _violation(schema_id: str, error: ValidationError, catalog: _Catalog) -> ContractViolation:
     violation = ContractViolation(
         schema_id=schema_id,
         pointer=_pointer(error.absolute_path),
-        schema_path=_keyword_location(error),
+        schema_path=_keyword_location(error, catalog),
         message=error.message,
         missing=_missing_property(error),
     )
-    return _with_public_pointer(violation, error.absolute_path)
+    return _with_public_pointer(violation, error.absolute_path, catalog)
 
 
 def _missing_property(error: ValidationError) -> str | None:
@@ -462,10 +495,10 @@ def _missing_property(error: ValidationError) -> str | None:
     return next((name for name in absent if error.message.startswith(f"{name!r} ")), None)
 
 
-def _keyword_location(error: ValidationError) -> str:
+def _keyword_location(error: ValidationError, catalog: _Catalog) -> str:
     """The ``$id`` and JSON pointer of the failing keyword. jsonschema leaves ``$ref`` out of an error's
     schema path, so the subschema that failed is found by identity among the loaded contracts."""
-    location = _schema_locations().get(id(error.schema))
+    location = catalog.locations().get(id(error.schema))
     if location is None or not isinstance(error.validator, str):
         return ""
     return location + _pointer([error.validator])
@@ -474,9 +507,13 @@ def _keyword_location(error: ValidationError) -> str:
 @cache
 def _schema_locations() -> dict[int, str]:
     """``id()`` of every subschema of the packaged contracts -> its ``$id#pointer``."""
+    return _index_registry(_registry())
+
+
+def _index_registry(registry: Registry) -> dict[int, str]:
     locations: dict[int, str] = {}
-    for uri in _registry():
-        _index_schema(_registry().contents(uri), f"{uri}#", locations)
+    for uri in registry:
+        _index_schema(registry.contents(uri), f"{uri}#", locations)
     return locations
 
 

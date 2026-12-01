@@ -243,6 +243,48 @@ def test_a_ref_cycle_behind_a_branch_pins_nothing_and_ends() -> None:
     assert validation._pinned_properties({"$ref": "#/$defs/a"}, resolver) == {}
 
 
+def test_violations_with_an_explicit_registry_judge_its_schemas_and_leave_the_default_alone() -> None:
+    """A generator judges schemas it has just written: here record/common's text is an integer."""
+    common = f"{CONTRACTS}record/common.schema.json"
+    changed = json.loads(_schema_text("record/common.schema.json"))
+    changed["$defs"]["text"] = {"type": "integer"}
+    fresh = Registry().with_resource(common, Resource.from_contents(changed))
+    text = f"{common}#/$defs/text"
+
+    assert [(v.pointer, v.schema_path) for v in violations(text, "words", registry=fresh)] == [
+        ("", f"{common}#/$defs/text/type")
+    ]
+    assert violations(text, 7, registry=fresh) == []
+    assert [v.message for v in violations(text, "\ud800", registry=fresh)] == [validation.I_JSON_RULE]
+    assert violations(text, "words") == []
+    assert [v.schema_path for v in violations(text, 7)] == [f"{common}#/$defs/text/type"]
+
+
+def test_violations_with_an_explicit_registry_redact_a_nested_dynamic_key() -> None:
+    """The redactor reads the explicit registry: a map key two levels down is written as *, a declared
+    property stays."""
+    nested = {
+        "type": "object",
+        "properties": {
+            "groups": {
+                "type": "object",
+                "additionalProperties": {"type": "object", "properties": {"n": {"type": "integer"}}},
+            }
+        },
+    }
+    fresh = Registry().with_resource(SYNTHETIC, Resource.from_contents(_synthetic_document(nested)))
+    (found,) = violations(SYNTHETIC, {"groups": {"private-key": {"n": "x"}}}, registry=fresh)
+    assert (found.pointer, found.public_pointer, found.schema_path) == (
+        "/groups/private-key/n",
+        "/groups/*/n",
+        f"{SYNTHETIC}#/properties/groups/additionalProperties/properties/n/type",
+    )
+
+
+def test_compiled_patterns_are_cached_within_a_bound() -> None:
+    assert validation._ecmascript_regex.cache_info().maxsize == validation.PATTERN_CACHE_SIZE
+
+
 def test_schema_at_returns_the_subschema_a_violation_names() -> None:
     manifest = _manifest_example()
     manifest["name"] = 7
