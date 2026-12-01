@@ -1560,33 +1560,11 @@ def test_profile_env_yaml_builds_a_cel_expr_python_env_with_the_r5_extensions_an
         env.compile("1 == 1.0")
 
 
-# STUB(bhn-sock): flow/activation (PR #68) wraps critique.findings and light_review.findings in an optional
-# message ({items}). Until it is on main, this minimal contract has the same wrapped-list shape; the flow slot's
-# real descriptor set replaces it then.
-_REVIEW_ID = f"{CONTRACTS}test/review.schema.json"
-_REVIEW_PACKAGE = "benchhand.contracts.test.review"
-
-
-def _sealed(properties: dict[str, Any], required: list[str]) -> dict[str, Any]:
-    return {"type": "object", "additionalProperties": False, "properties": properties, "required": required}
-
-
-def _review_contract() -> Contract:
-    """``critique`` and ``light_review`` facts, each with an optional ``findings`` message that wraps a list."""
-    facts = _sealed({"findings": {"$ref": "#/$defs/findings"}}, [])
-    schema = {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "$id": _REVIEW_ID,
-        "$defs": {
-            "finding": _sealed({"summary": {"type": "string"}}, ["summary"]),
-            "findings": _sealed(
-                {"items": {"type": "array", "items": {"$ref": "#/$defs/finding"}}}, ["items"]
-            ),
-            "critique": facts,
-            "light_review": facts,
-        },
-    }
-    return Contract("test/review.schema.json", schema)
+# STUB(bhn-eosu): the shipped scope file has no flow scope yet, so this test declares its own over the real
+# flow/activation nodes that the edge-guard and gate scopes read as `critique` and `light_review`. Swap it for those
+# scopes' committed descriptor sets once bhn-eosu adds them to contracts/cel/scopes.yaml.
+_ACTIVATION_ID = f"{CONTRACTS}flow/activation.schema.json"
+_ACTIVATION_PACKAGE = f"{PROTO_ROOT}.flow.activation"
 
 
 @needs_buf
@@ -1594,17 +1572,22 @@ def _review_contract() -> Contract:
 def test_profile_presence_of_a_wrapped_findings_list_is_false_when_absent_and_true_when_empty(
     tmp_path: Path, variable: str
 ) -> None:
-    contracts = [*load_contracts(REPO_ROOT / SCHEMAS_OUT), _review_contract()]
+    """Flow.Activation wraps each findings list in an optional message (``{items}``), so ``has()`` tells findings
+    not yet returned from a review that returned none (FR-060), under proto semantics over the generated
+    descriptor set."""
     scope = _scope(
-        _variable("critique", "/$defs/critique", _REVIEW_ID),
-        _variable("light_review", "/$defs/light_review", _REVIEW_ID),
+        _variable("critique", "/$defs/CritiqueFacts", _ACTIVATION_ID),
+        _variable("light_review", "/$defs/LightReviewFacts", _ACTIVATION_ID),
     )
-    scopes = _check(tmp_path, contracts, scope)
+    scopes = _check(tmp_path, load_contracts(REPO_ROOT / SCHEMAS_OUT), scope)
     out = tmp_path / "cel"
     write_descriptor_sets(scopes, out)
     write_profiles(scopes, PROFILE, out)
     env, pool = _cel_env(out, "test.scope")
-    types = {"critique": f"{_REVIEW_PACKAGE}.Critique", "light_review": f"{_REVIEW_PACKAGE}.LightReview"}
+    types = {
+        "critique": f"{_ACTIVATION_PACKAGE}.CritiqueFacts",
+        "light_review": f"{_ACTIVATION_PACKAGE}.LightReviewFacts",
+    }
     assert _committed_types(out, "test.scope") == types
     program = env.compile(f"has({variable}.findings)")
     for value, present in [({}, False), ({"findings": {"items": []}}, True)]:
