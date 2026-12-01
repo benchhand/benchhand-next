@@ -372,6 +372,14 @@ export function placeLabels(camera) {
     const ox = r.left - base.left;
     const oy = r.top - base.top;
     const maxW = Math.max(120, r.width / 2 - EDGE * 2);
+    // A new pane size or root font size changes every label's measure: measure again.
+    const size = `${Math.round(r.width)}|${Math.round(r.height)}|${getComputedStyle(document.documentElement).fontSize}`;
+    if (pane.size !== size) {
+      pane.size = size;
+      for (const e of pane.entries) { e.el.style.maxWidth = `${maxW}px`; e.level = -1; }
+      const probe = pane.entries[0]?.items[0];
+      if (probe) rowH = probe.getBoundingClientRect().height || rowH;
+    }
     for (const e of pane.entries) {
       if (!e.local) continue;
       const world = anchorWorld(e, now);

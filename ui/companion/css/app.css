@@ -191,7 +191,9 @@ code { font-family: inherit; font-size: inherit; }
 
 /* Shell: a fixed frame. Only the record column scrolls. */
 /* The frame is the window: html and body both clip, so nothing, not even scrollIntoView, scrolls the page. */
-html { overflow: hidden; }
+/* Everything is sized in rem, so the root size scales the whole page with the window: 16 px at 1280, 17.5 at
+ * 1600, 19 at 1920 and 22 at 2560 and wider. */
+html { overflow: hidden; font-size: clamp(100%, calc(62.5% + 0.47vw), 137.5%); }
 body { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100dvh; overflow: hidden; }
 /* The model takes what the record column leaves; the column is fluid until the owner sets its width. */
 .workbench { display: grid; grid-template-columns: minmax(0, 1fr) var(--space-2) var(--panel-w, var(--size-panel)); min-height: 0; overflow: hidden; }

@@ -273,7 +273,7 @@ def check_r3(page: Page, base: str) -> None:
     for _ in range(4):
         page.keyboard.press("ArrowLeft")
     w1 = float(handle.get_attribute("aria-valuenow"))
-    kept = page.evaluate("() => localStorage.getItem('bh.panelWidth')")
+    kept = page.evaluate("() => localStorage.getItem('bh.panelShare')")
     if not (w1 > w0 and kept):
         fail(f"handle: ArrowLeft should widen the column and keep it ({w0} -> {w1}, kept {kept})")
     page.dblclick("#panel-handle")
@@ -314,24 +314,35 @@ def check_r3(page: Page, base: str) -> None:
           f"chip opens {rows} rows; score {score_rows} criteria; lightbox steps and returns focus")
 
 
-def check_scaling(browser, base: str) -> None:  # noqa: ANN001 - playwright's Browser
-    """R10: the frame fills every window from 1280 to 2560 wide and 720 to 1080 tall; the canvas matches its pane."""
+def check_scaling(browser, base: str, shots: Path | None = None) -> None:  # noqa: ANN001 - playwright's Browser
+    """R10, R31: the frame fills every window from 1280 to 2560 wide and 720 to 1080 tall; the canvas matches its
+    pane and grows with the window, and the type grows with it."""
     ctx = browser.new_context(viewport={"width": 1280, "height": 720})
     page = ctx.new_page()
     page.goto(f"{base}/")
     ready(page)
     out = []
-    for w, hgt in ((1280, 720), (1600, 900), (1920, 1080), (2560, 1080), (1280, 1080)):
+    prev = None
+    for w, hgt in ((1280, 720), (1280, 1080), (1600, 1080), (1920, 1080), (2560, 1080), (1600, 900)):
         page.set_viewport_size({"width": w, "height": hgt})
         page.wait_for_timeout(500)
         m = page.evaluate("""() => { const c = document.querySelector('#views canvas'); const v = c.parentElement;
           const p = document.querySelector('.panel').getBoundingClientRect().width;
-          return { panel: Math.round(p), canvas: [c.width / devicePixelRatio, c.height / devicePixelRatio].map(Math.round),
+          return { app: Math.round(document.body.getBoundingClientRect().width), root: parseFloat(getComputedStyle(document.documentElement).fontSize),
+            panel: Math.round(p), canvas: [c.width / devicePixelRatio, c.height / devicePixelRatio].map(Math.round),
             pane: [v.clientWidth, v.clientHeight], over: document.documentElement.scrollWidth - innerWidth,
             tall: (scrollTo(0, 1e5), scrollY), bottom: Math.round(document.querySelector(".timeline, #timeline")?.getBoundingClientRect().bottom ?? 0) - innerHeight }; }""")
         if m["over"] > 0 or m["tall"] > 0 or m["bottom"] > 0 or abs(m["canvas"][0] - m["pane"][0]) > 1 or abs(m["canvas"][1] - m["pane"][1]) > 1:
             fail(f"scaling {w}x{hgt}: {m}")
-        out.append(f"{w}x{hgt} panel {m['panel']} canvas {m['canvas'][0]}x{m['canvas'][1]}")
+        if m["app"] != w:
+            fail(f"scaling {w}x{hgt}: the app is {m['app']} px wide in a {w} px window")
+        if hgt == 1080 and prev and (m["canvas"][0] <= prev["canvas"][0] or m["root"] < prev["root"]):
+            fail(f"scaling {w}x{hgt}: canvas or type didn't grow ({prev} -> {m})")
+        if hgt == 1080:
+            prev = m
+        if shots and (w, hgt) in ((1280, 1080), (1600, 1080), (1920, 1080), (2560, 1080)):
+            page.screenshot(path=str(shots / f"scale-{w}.png"))
+        out.append(f"{w}x{hgt} app {m['app']} root {m['root']:.1f}px panel {m['panel']} canvas {m['canvas'][0]}x{m['canvas'][1]}")
     ctx.close()
     print("ok scaling:", "; ".join(out))
 
@@ -494,7 +505,7 @@ def main() -> None:
         check_keyboard(page)
         check_viewer(page)
         check_r3(page, base)
-        check_scaling(browser, base)
+        check_scaling(browser, base, r3)
         page.goto(f"{base}/")
         ready(page)
         for tab in ("checks", "parts", "files"):

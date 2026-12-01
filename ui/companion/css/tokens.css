@@ -48,7 +48,7 @@
   --size-step: 1.5rem;      /* 24: a timeline step, the WCAG 2.5.8 minimum */
   --size-icon: 1rem;
   --size-version: 2rem;     /* 32: a version circle on the timeline */
-  --size-panel: clamp(380px, 30vw, 560px); /* the record column: fluid between 380 and 560 */
+  --size-panel: clamp(23.75rem, 30vw, 35rem); /* the record column: 380 to 560 px at 1280, growing with the root size */
   --size-page-min: 64rem;   /* 1024: the narrowest supported width */
 
   /* Radii: the sheet is square. */

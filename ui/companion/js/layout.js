@@ -3,22 +3,26 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // The handle between the model and the record column. The column is fluid (tokens.css `--size-panel`) until the
-// owner drags the handle or moves it with the arrow keys; that width is kept in localStorage. The model takes the
+// owner drags the handle or moves it with the arrow keys; that width is kept in localStorage as a
+// share of the window. The model takes the
 // rest, and its canvas follows through the view's ResizeObserver.
 
 import { copy } from "./copy.js";
 
-const KEY = "bh.panelWidth";
+const KEY = "bh.panelShare"; // the column's share of the window, so a set width scales with it
 const MIN = 320;
 const STEP = 16;
-const max = () => Math.min(720, Math.round(window.innerWidth * 0.5));
+const max = () => Math.round(window.innerWidth * 0.5);
 const clamp = (w) => Math.max(MIN, Math.min(max(), Math.round(w)));
 
 function stored() {
-  try { return Number(localStorage.getItem(KEY)) || null; } catch { return null; }
+  try { const share = Number(localStorage.getItem(KEY)); return share ? share * window.innerWidth : null; } catch { return null; }
 }
 function store(w) {
-  try { if (w === null) localStorage.removeItem(KEY); else localStorage.setItem(KEY, String(w)); } catch { /* the width lasts the session */ }
+  try {
+    localStorage.removeItem("bh.panelWidth"); // the pixel width an earlier version kept
+    if (w === null) localStorage.removeItem(KEY); else localStorage.setItem(KEY, (w / window.innerWidth).toFixed(4));
+  } catch { /* the width lasts the session */ }
 }
 
 export function initLayout() {
