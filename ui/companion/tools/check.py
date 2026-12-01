@@ -13,7 +13,9 @@ It fails when:
 - a tooltip is set in capitals;
 - the design-freeze blocker doesn't open and close again;
 - a phase link doesn't open its page, or Escape doesn't return to the workbench;
-- the page is wider than the viewport.
+- the page is wider than the viewport;
+- a keyboard stop shows no focus ring, or the blocker, the L shortcut, the timeline arrows, Space on a part's
+  visibility, Shift+ArrowDown in Parts or Escape doesn't do its job.
 
 With `--shots <dir>` it also saves the review shots at 1440 and 1280 in light and 1440 in dark.
 """
