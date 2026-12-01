@@ -243,6 +243,23 @@ def test_a_ref_cycle_behind_a_branch_pins_nothing_and_ends() -> None:
     assert validation._pinned_properties({"$ref": "#/$defs/a"}, resolver) == {}
 
 
+def test_violations_with_an_explicit_registry_judge_its_schemas_and_leave_the_default_alone() -> None:
+    """A generator judges schemas it has just written: here record/common's text is an integer."""
+    common = f"{CONTRACTS}record/common.schema.json"
+    changed = json.loads(_schema_text("record/common.schema.json"))
+    changed["$defs"]["text"] = {"type": "integer"}
+    fresh = Registry().with_resource(common, Resource.from_contents(changed))
+    text = f"{common}#/$defs/text"
+
+    assert [(v.pointer, v.schema_path) for v in violations(text, "words", registry=fresh)] == [
+        ("", f"{common}#/$defs/text/type")
+    ]
+    assert violations(text, 7, registry=fresh) == []
+    assert [v.message for v in violations(text, "\ud800", registry=fresh)] == [validation.I_JSON_RULE]
+    assert violations(text, "words") == []
+    assert [v.schema_path for v in violations(text, 7)] == [f"{common}#/$defs/text/type"]
+
+
 def test_schema_at_returns_the_subschema_a_violation_names() -> None:
     manifest = _manifest_example()
     manifest["name"] = 7
