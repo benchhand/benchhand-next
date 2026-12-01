@@ -49,14 +49,15 @@ jobs:
       - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3.1.0
         with:
           just-version: 1.59.0
-      - name: D2 and Vale as pinned in mise.toml, for the domain diagrams and the prose gate
-        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
-        env:
-          MISE_LOCKED: "1" # mise.lock holds each tool's checksum; the install fails without a match
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
           version: 2026.11.6
-          install_args: d2 vale
+          install: false
           cache: false
+      - name: D2 and Vale as pinned in mise.toml, for the domain diagrams and the prose gate
+        uses: ./.github/actions/mise-install-locked
+        with:
+          tools: d2 vale
       - run: uv sync --all-packages --locked
       - name: Prototype at release.toml's reference_commit (ADR-0015)
         run: |
@@ -125,29 +126,15 @@ jobs:
       - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3.1.0
         with:
           just-version: 1.59.0
-      - name: mise 2026.11.6, without its install step (the next step retries it)
-        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
           version: 2026.11.6
           install: false
           cache: false
-      # The tools pinned in mise.toml that the hooks call. mise 2026.11.6 can save a failed GitHub release download as
-      # the tool: the release CDN sometimes answers HTTP 618 with an 11-byte `jwt:expired` body, and mise takes it for
-      # success (jdx/mise#16284, #16287). The lockfile checksum then fails, with a different "Actual" hash each time.
-      # The fix (jdx/mise#16283) is merged but not in a release yet. Until one carries it, run the same locked install
-      # up to three times and clear the downloads between tries. A real mismatch fails all three, so the checksums
-      # stay enforced. Drop the loop and put `install_args` back on the action once the pinned mise has the fix.
       - name: The tools pinned in mise.toml that the hooks call
-        env:
-          MISE_LOCKED: "1"
-        run: |
-          for attempt in 1 2 3; do
-            mise install --locked prek typos taplo gitleaks actionlint zizmor pinact && exit 0
-            echo "::warning::mise install failed (attempt ${attempt} of 3); clearing downloads"
-            rm -rf "${HOME}/.local/share/mise/downloads"
-            sleep $((attempt * 5))
-          done
-          exit 1
+        uses: ./.github/actions/mise-install-locked
+        with:
+          tools: prek typos taplo gitleaks actionlint zizmor pinact
       - run: uv sync --all-packages --locked
       - name: Every hook on every file
         run: just hooks
