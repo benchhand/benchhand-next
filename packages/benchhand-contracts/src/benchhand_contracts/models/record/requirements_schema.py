@@ -102,19 +102,6 @@ class Step(Enum):
     physical = "physical"
 
 
-class Verification(ContractModel):
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    method: Method
-    criteria: Annotated[str, Field(min_length=1)]
-    step: Step | None = None
-    """
-    The flow step that verifies it, so validation can flag a profile that turns that step off (flow.conflict): fea for a strength or stiffness requirement, physical for a trial or inspection outside CAD
-    """
-
-
 class Risk(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -127,6 +114,15 @@ class Risk(ContractModel):
 class WaiverPolicy(Enum):
     forbidden = "forbidden"
     approval_required = "approval_required"
+
+
+class TrialDue(Enum):
+    """
+    The commitment a trial is due before: freeze, the design freeze, or issue, the release
+    """
+
+    freeze = "freeze"
+    issue = "issue"
 
 
 class Preference(ContractModel):
@@ -168,6 +164,23 @@ class Assumption(ContractModel):
     decision: Annotated[str | None, Field(pattern="^DR-[0-9]{3}$")] = None
     """
     A decision record id; hw/decisions/DR-###-<slug>.md holds it
+    """
+
+
+class Verification(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    method: Method
+    criteria: Annotated[str, Field(min_length=1)]
+    step: Step | None = None
+    """
+    The flow step that verifies it, so validation can flag a profile that turns that step off (flow.conflict): fea for a strength or stiffness requirement, physical for a trial or inspection outside CAD
+    """
+    trial: TrialDue | None = None
+    """
+    The commitment that a passing trial of the requirement must precede (spec 001, FR-073). Absent means no trial is due. Method T alone doesn't make a trial due
     """
 
 

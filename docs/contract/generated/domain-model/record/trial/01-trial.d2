@@ -1,0 +1,53 @@
+...@../../classes
+direction: right
+
+"aggregate__record_trial": {
+  class: aggregate
+  label: "trial"
+  "record_trial": {
+    class: document
+    label: "trial  «document»"
+    shape: sql_table
+    "trials": "trial[1..*]" { constraint: "req" }
+  }
+  "record_trial__trial": {
+    class: owned
+    label: "trial  «type»"
+    shape: sql_table
+    "id": "trial_id" { constraint: "req" }
+    "requirement": "requirement_id" { constraint: "req" }
+    "version": "version" { constraint: "req" }
+    "revision": "trial_revision" { constraint: "req" }
+    "specimen": "specimen" { constraint: "req" }
+    "conditions": "nonblank_text" { constraint: "req" }
+    "observed": "nonblank_text" { constraint: "req" }
+    "result": "trial_result = pass|fail|inconclusive" { constraint: "req" }
+    "decision": "decision"
+  }
+  "record_trial__trial_revision": {
+    class: owned
+    label: "trial_revision  «type»"
+    shape: sql_table
+    "id": "revision" { constraint: "req" }
+    "manifest_sha256": "sha256" { constraint: "req" }
+  }
+  "record_trial__specimen": {
+    class: owned
+    label: "specimen  «type»"
+    shape: sql_table
+    "id": "nonblank_text" { constraint: "req" }
+    "made_from": "object" { constraint: "req" }
+  }
+  "record_trial__specimen__made_from": {
+    class: owned
+    label: "specimen.made_from  «type»"
+    shape: sql_table
+    "bundle": "sealed_bundle_path or project_path" { constraint: "req" }
+    "manifest_sha256": "sha256" { constraint: "req" }
+  }
+}
+
+"aggregate__record_trial"."record_trial__trial"."revision" -> "aggregate__record_trial"."record_trial__trial_revision": "revision [1]" { class: composition }
+"aggregate__record_trial"."record_trial__specimen"."made_from" -> "aggregate__record_trial"."record_trial__specimen__made_from": "made_from [1]" { class: composition }
+"aggregate__record_trial"."record_trial__trial"."specimen" -> "aggregate__record_trial"."record_trial__specimen": "specimen [1]" { class: composition }
+"aggregate__record_trial"."record_trial"."trials" -> "aggregate__record_trial"."record_trial__trial": "trials [1..*]" { class: composition }

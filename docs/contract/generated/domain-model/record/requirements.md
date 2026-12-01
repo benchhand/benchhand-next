@@ -118,6 +118,7 @@ Types of other contracts, drawn as stubs: [`common/quantity`](../common/quantity
 | `method` | `enum I\|A\|D\|T` | yes |  |
 | `criteria` | `string` | yes |  |
 | `step` | `enum` | no | The flow step that verifies it, so validation can flag a profile that turns that step off (flow.conflict): fea for a strength or stiffness requirement, physical for a trial or inspection outside CAD |
+| `trial` | `trial_due = freeze\|issue` | no | The commitment that a passing trial of the requirement must precede (spec 001, FR-073). Absent means no trial is due. Method T alone doesn't make a trial due |
 
 ### `requirements.requirements.risk`
 
@@ -141,4 +142,5 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 
 | Enum | Values | Description |
 |---|---|---|
+| `trial_due` | `freeze`, `issue` | The commitment a trial is due before: freeze, the design freeze, or issue, the release |
 | `requirements.requirements.verification.step` | `interference`, `form`, `visibility`, `access`, `process`, `motion`, `stack_up`, `fea`, `drawing`, `critique`, `physical` | The flow step that verifies it, so validation can flag a profile that turns that step off (flow.conflict): fea for a strength or stiffness requirement, physical for a trial or inspection outside CAD |

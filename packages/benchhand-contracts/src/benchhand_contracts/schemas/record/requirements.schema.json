@@ -3,7 +3,7 @@
   "$id": "https://benchhand.github.io/benchhand/contracts/record/requirements.schema.json",
   "title": "benchhand requirements record (hw/requirements.yaml)",
   "description": "Requirements, preferences, assumptions and open questions, kept apart: a mandatory requirement is never downgraded into a preference or an assumption to pass, and an unknown with a filled-in reason is still unknown. Record version 2 carries all four lists; preferences, assumptions and open_questions may be empty.",
-  "x-version": "1.0.0",
+  "x-version": "1.1.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -301,6 +301,10 @@
                   "critique",
                   "physical"
                 ]
+              },
+              "trial": {
+                "description": "The commitment that a passing trial of the requirement must precede (spec 001, FR-073). Absent means no trial is due. Method T alone doesn't make a trial due",
+                "$ref": "#/$defs/trial_due"
               }
             }
           },
@@ -594,5 +598,14 @@
         }
       ]
     }
-  ]
+  ],
+  "$defs": {
+    "trial_due": {
+      "description": "The commitment a trial is due before: freeze, the design freeze, or issue, the release",
+      "enum": [
+        "freeze",
+        "issue"
+      ]
+    }
+  }
 }
