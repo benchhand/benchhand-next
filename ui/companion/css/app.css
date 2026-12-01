@@ -450,7 +450,8 @@ body { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100dvh; o
 /* Parts rows: eye, part number and title on one grid; what opens under a row starts at the part number. */
 .part-head { display: grid; grid-template-columns: var(--size-icon) 5.25rem minmax(0, 1fr); align-items: center; gap: var(--space-2); }
 .part-head .ref { justify-self: start; }
-.part-row > :not(.part-head) { margin-left: calc(var(--size-icon) + var(--space-2)); }
+.part-row > :not(.part-head) { margin-left: calc(var(--size-target) + var(--space-2)); width: auto; max-width: calc(100% - var(--size-target) - var(--space-2)); }
+.part-row > table.compare { width: calc(100% - var(--size-target) - var(--space-2)); }
 .vis:hover { color: var(--color-ink); }
 .vis-all { display: flex; align-items: center; padding-bottom: var(--space-2); border-bottom: var(--kit-rule) solid var(--color-ink); font-size: var(--text-sm); }
 .vis-all .vis { color: var(--color-ink); }
@@ -622,6 +623,11 @@ section.page-aside { gap: var(--space-2); }
 .score-toggle .icon-chevron-down { transition: transform var(--dur-fast) var(--ease-out); }
 .score-toggle[aria-expanded="true"] .icon-chevron-down { transform: rotate(180deg); }
 .score-table { width: 100%; margin-top: var(--space-2); }
+/* An open breakdown takes the whole row of the study, so the criteria read on one or two lines. */
+.concept:has(.score-toggle[aria-expanded="true"]) { grid-column: 1 / -1; grid-template-columns: minmax(0, 14rem) minmax(0, 1fr); column-gap: var(--space-4); }
+.concept:has(.score-toggle[aria-expanded="true"]) > .lightbox-open { grid-row: span 3; align-self: start; }
+.score-table th.end { text-align: right; }
+.score-table thead th { font-family: var(--font-ui); font-weight: var(--weight-medium); color: var(--color-ink-muted); }
 .score-table[hidden] { display: none; }
 .score-table th[scope="row"] { font-weight: var(--weight-regular); text-align: left; }
 .score-table tfoot th, .score-table tfoot td { font-weight: var(--weight-bold); border-top: var(--kit-rule) solid var(--color-ink); }

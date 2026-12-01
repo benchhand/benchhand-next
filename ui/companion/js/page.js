@@ -132,7 +132,7 @@ function scoreBlock(s, rows, total, i) {
   const table = has ? h("table.data.score-table", { id, hidden: true },
     h("caption.visually-hidden", {}, copy.choose.scoreOf(s.name)),
     h("thead", {}, h("tr", {}, ["criterion", "weight", "score", "weighted"].map((c) =>
-      h(c === "criterion" ? "th" : "th.num", { scope: "col" }, copy.choose.cols[c])))),
+      h(c === "criterion" ? "th" : "th.end", { scope: "col" }, copy.choose.cols[c])))),
     h("tbody", {}, rows.map((r) => h("tr", {}, h("th", { scope: "row" }, r.criterion),
       h("td.num", {}, fmt(Number(r.weight))), h("td.num", {}, fmt(Number(r[s.name]))),
       h("td.num", {}, fmt(Number(r.weight) * Number(r[s.name]) / 5))))),

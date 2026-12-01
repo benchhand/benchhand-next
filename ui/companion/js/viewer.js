@@ -211,7 +211,7 @@ function noModel(cur) {
 
 function stageBody(cur) {
   const views = cur.glb ? h("div.views", { id: "views", "aria-busy": "true" }, h("p.loading", {}, copy.viewer.loading(cur.label))) : noModel(cur);
-  const tools = cur.glb ? h("div.viewer-tools", {}, iconButton("scan", copy.viewer.fit, { "data-key": "fit", onClick: () => stage?.fit(true) }), cameraPad(), fullToggle()) : null;
+  const tools = cur.glb ? h("div.viewer-tools", {}, iconButton("scan-search", copy.viewer.fit, { "data-key": "fit", onClick: () => stage?.fit(true) }), cameraPad(), fullToggle()) : null;
   return h("div.stage", {}, views, h("div.callouts", { id: "callouts", role: "group", "aria-label": copy.viewer.labels }), tools,
     h("div.legend", { id: "legend", "aria-label": copy.viewer.legend }));
 }
