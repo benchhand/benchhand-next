@@ -692,6 +692,16 @@ def test_a_stage_in_two_phases_is_refused_at_its_second_listing(hybrid_folder: P
     assert str(_where(text, "  - id: choose")[0]) in issue.message
 
 
+def test_a_stage_in_the_optional_phase_is_refused_at_its_listing(hybrid_folder: Path) -> None:
+    _seed(hybrid_folder, "flow.yaml", "stages: [ground, intent, specify]", "stages: [intent, specify]")
+    text = _seed(
+        hybrid_folder, "flow.yaml", "stages: []\n    optional: true", "stages: [ground]\n    optional: true"
+    )
+    issue = _only(_load(hybrid_folder), loader.OPTIONAL_PHASE_STAGES)
+    line, column = _where(text, "ground]\n    optional: true")
+    _located(issue, "flow.yaml", "/phases/4/stages/0", (line, column))
+
+
 def test_a_flow_with_phases_and_no_commitments_is_refused(hybrid_folder: Path) -> None:
     text = _seed(
         hybrid_folder,

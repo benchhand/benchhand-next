@@ -65,6 +65,7 @@ FIDELITY_NONE = "flow.load.fidelity_none"
 BUNDLE_UNVERIFIED = "flow.load.bundle_unverified"
 PHASE_MISSING_STAGE = "flow.load.phase_missing_stage"
 PHASE_REPEATED_STAGE = "flow.load.phase_repeated_stage"
+OPTIONAL_PHASE_STAGES = "flow.load.optional_phase_stages"
 COMMITMENTS_MISSING = "flow.load.commitments_missing"
 COMMITMENT_MOVED = "flow.load.commitment_moved"
 COMMITMENT_UNDECLARED_GATE = "flow.load.commitment_undeclared_gate"
@@ -415,9 +416,22 @@ def _listed_stages(phase: dict[str, Any]) -> list[tuple[int, str]]:
     ]
 
 
+def _optional_phase_stages(document: _Document, index: int, phase: dict[str, Any]) -> list[LoadIssue]:
+    """Each stage an optional phase lists. An optional phase, such as Make and test, covers no stage (FR-066): the
+    project switches it on, and no stage shows it."""
+    if phase.get("optional") is not True:
+        return []
+    message = "an optional phase covers no stage; this stage belongs in a phase that isn't optional"
+    return [
+        document.issue(OPTIONAL_PHASE_STAGES, json_pointer("phases", index, "stages", position), message)
+        for position, _ in _listed_stages(phase)
+    ]
+
+
 def _phases(document: _Document) -> list[LoadIssue]:
-    """Every stage in exactly one phase (FR-066). A stage in two phases is refused at its second listing. A repeated
-    key stops the check only when it is the phases key itself or in a phase's stage list, which coverage reads."""
+    """Every stage in exactly one phase, and none in an optional phase (FR-066). A stage in two phases is refused at
+    its second listing. A repeated key stops the check only when it is the phases key itself or in a phase's stage
+    list, which coverage reads."""
     if _field(document.data, "phases") is None or not document.clear(json_pointer("phases")):
         return []
     if any(_PHASE_STAGES.fullmatch(pointer) for pointer in document.ambiguous):
@@ -425,6 +439,7 @@ def _phases(document: _Document) -> list[LoadIssue]:
     owner: dict[str, int] = {}
     issues = []
     for index, phase in _entries(document.data, "phases"):
+        issues.extend(_optional_phase_stages(document, index, phase))
         for position, stage in _listed_stages(phase):
             first = owner.setdefault(stage, index)
             if first != index:
