@@ -228,8 +228,24 @@ class ScopeFileRefused(Exception):
 # --- the entry point ---------------------------------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class ScopeFile:
+    """The scope file as one validated read: its ``profile`` (the extensions, options, checkers of record and
+    container every scope's manifest shares) and its typed scopes, in the file's order."""
+
+    profile: dict[str, Any]
+    scopes: tuple[TypedScope, ...]
+
+
 def check_scope_file(path: Path, contracts: Sequence[Contract]) -> tuple[TypedScope, ...]:
     """Every scope of the scope file at ``path``, typed against the published schemas in ``contracts``.
+    Raises as ``load_scope_file`` does."""
+    return load_scope_file(path, contracts).scopes
+
+
+def load_scope_file(path: Path, contracts: Sequence[Contract]) -> ScopeFile:
+    """The scope file at ``path``, read once: its profile settings and every scope, typed against the published
+    schemas in ``contracts``. The profile is the one the contract check accepted, from the same read.
 
     Raise ``ScopeFileRefused`` with every finding when the file fails its contract (then no scope is read),
     or when any scope doesn't resolve or isn't structural."""
@@ -256,13 +272,7 @@ def check_scope_file(path: Path, contracts: Sequence[Contract]) -> tuple[TypedSc
             scopes.append(scope)
     if findings:
         raise ScopeFileRefused(findings)
-    return tuple(scopes)
-
-
-def profile_settings(path: Path) -> dict[str, Any]:
-    """The ``profile`` of the scope file at ``path``: the extensions, options, checkers of record and container
-    that every scope's manifest shares, as a fresh copy. Call it once ``check_scope_file`` accepted the file."""
-    return _read(path)["profile"]
+    return ScopeFile(document["profile"], tuple(scopes))
 
 
 def declared_variables(scope: TypedScope) -> list[dict[str, str]]:

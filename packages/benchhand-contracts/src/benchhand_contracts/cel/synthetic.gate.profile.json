@@ -3,7 +3,7 @@
   "name": "synthetic.gate",
   "descriptor_set": {
     "file": "synthetic.gate.binpb",
-    "sha256": "c4b2f12d6af08a219e785f63851ca5004c23cd5510e0c89fb273255688631375"
+    "sha256": "39d24774fa5ba6baa1148cbca7ec87aa8dc567424170ed87d427e34b06cd2f7b"
   },
   "variables": [
     {

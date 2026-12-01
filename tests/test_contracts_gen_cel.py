@@ -53,9 +53,7 @@ from benchhand_core.cel.profile import (
 from benchhand_core.record.finding import Severity
 from cel_expr_python import cel
 from contracts_gen.cel_profile import (
-    CROSS_TYPE_FEATURE,
     ENV_SUFFIX,
-    HOMOGENEOUS_VALIDATOR,
     PROFILE_SUFFIX,
     env_yaml,
     manifest_path,
@@ -89,7 +87,7 @@ from contracts_gen.cel_scopes import (
     TypedVariable,
     check_declared_types,
     check_scope_file,
-    profile_settings,
+    load_scope_file,
     proto_json_name,
 )
 from contracts_gen.emit import TSP
@@ -1407,12 +1405,23 @@ _CEL_GO_CONFIG_KEYS = frozenset(
     | {"variables", "functions", "validators", "features", "limits"}
 )
 """The YAML keys of ``env.Config`` in cel-go v0.33.4 (``common/env/env.go``), the version the scope file pins."""
+_CEL_GO_CROSS_TYPE_FEATURE = "cel.feature.cross_type_numeric_comparisons"
+"""cel-go v0.33.4's name for the feature (``cel/options.go``, ``featureIDsToNames``), written here, not imported
+from the emitter, so a typo there fails the test."""
+_CEL_GO_HOMOGENEOUS_VALIDATOR = "cel.validator.homogeneous_literals"
+"""cel-go v0.33.4's name for the validator (``cel/validator.go``, ``homogeneousValidatorName``)."""
 
 
 def _shipped_scopes() -> tuple[TypedScope, ...]:
     return check_scope_file(
         REPO_ROOT / CONTRACTS_DIR / SCOPE_FILE_NAME, load_contracts(REPO_ROOT / SCHEMAS_OUT)
     )
+
+
+def _shipped_profile() -> dict[str, Any]:
+    return load_scope_file(
+        REPO_ROOT / CONTRACTS_DIR / SCOPE_FILE_NAME, load_contracts(REPO_ROOT / SCHEMAS_OUT)
+    ).profile
 
 
 def _committed_manifest(scope_name: str) -> dict[str, Any]:
@@ -1422,7 +1431,7 @@ def _committed_manifest(scope_name: str) -> dict[str, Any]:
 def test_profile_of_each_shipped_scope_validates_and_holds_its_descriptor_set_hash() -> None:
     scopes = _shipped_scopes()
     assert scopes
-    settings = profile_settings(REPO_ROOT / CONTRACTS_DIR / SCOPE_FILE_NAME)
+    settings = _shipped_profile()
     for scope in scopes:
         manifest = _committed_manifest(scope.name)
         assert violations(PROFILE_SCHEMA_ID, manifest) == [], scope.name
@@ -1451,7 +1460,7 @@ def test_profile_of_each_shipped_scope_validates_and_holds_its_descriptor_set_ha
 @needs_buf
 def test_profile_write_reproduces_the_committed_manifests_and_env_yaml_byte_for_byte(tmp_path: Path) -> None:
     scopes = _shipped_scopes()
-    settings = profile_settings(REPO_ROOT / CONTRACTS_DIR / SCOPE_FILE_NAME)
+    settings = _shipped_profile()
     for run in ("first", "second"):
         out = tmp_path / run
         write_descriptor_sets(scopes, out)
@@ -1474,7 +1483,7 @@ def test_profile_env_yaml_of_each_shipped_scope_is_the_cel_go_env_config_of_its_
             "name": scope.name,
             "extensions": [{"name": e["name"], "version": str(e["version"])} for e in _R5_EXTENSIONS],
             "variables": [{"name": v["name"], "type_name": v["type"]} for v in manifest["variables"]],
-            "features": [{"name": CROSS_TYPE_FEATURE, "enabled": False}],
+            "features": [{"name": _CEL_GO_CROSS_TYPE_FEATURE, "enabled": False}],
         }
         assert text == env_yaml(manifest)
 
@@ -1485,14 +1494,22 @@ def test_profile_env_yaml_of_each_shipped_scope_is_the_cel_go_env_config_of_its_
         ({"container": "benchhand.contracts"}, {"container": "benchhand.contracts"}),
         ({"extensions": []}, {"extensions": None}),
         (
+            {"options": {"cross_type_numeric_comparisons": True, "homogeneous_aggregate_literals": False}},
+            {"features": [{"name": _CEL_GO_CROSS_TYPE_FEATURE, "enabled": True}]},
+        ),
+        (
+            {"options": {"cross_type_numeric_comparisons": False, "homogeneous_aggregate_literals": True}},
+            {"validators": [{"name": _CEL_GO_HOMOGENEOUS_VALIDATOR}]},
+        ),
+        (
             {"options": {"cross_type_numeric_comparisons": True, "homogeneous_aggregate_literals": True}},
             {
-                "features": [{"name": CROSS_TYPE_FEATURE, "enabled": True}],
-                "validators": [{"name": HOMOGENEOUS_VALIDATOR}],
+                "features": [{"name": _CEL_GO_CROSS_TYPE_FEATURE, "enabled": True}],
+                "validators": [{"name": _CEL_GO_HOMOGENEOUS_VALIDATOR}],
             },
         ),
     ],
-    ids=["container", "no-extensions", "options-true"],
+    ids=["container", "no-extensions", "cross-type-true", "homogeneous-true", "options-true"],
 )
 def test_profile_env_yaml_maps_container_extensions_and_options_as_cel_go_declares_them(
     change: dict[str, Any], expected: dict[str, Any]
@@ -1506,7 +1523,7 @@ def test_profile_env_yaml_maps_container_extensions_and_options_as_cel_go_declar
         "name": "synthetic.gate",
         "extensions": [{"name": e["name"], "version": str(e["version"])} for e in _R5_EXTENSIONS],
         "variables": [{"name": "decision", "type_name": f"{PROTO_ROOT}.record.decision.GateDecision"}],
-        "features": [{"name": CROSS_TYPE_FEATURE, "enabled": False}],
+        "features": [{"name": _CEL_GO_CROSS_TYPE_FEATURE, "enabled": False}],
     }
     merged = {key: value for key, value in {**base, **expected}.items() if value is not None}
     assert config == merged
@@ -1679,3 +1696,29 @@ def test_profile_drift_reports_a_hand_edited_manifest_and_env_yaml(tmp_path: Pat
     edited = tree / env
     edited.write_text(edited.read_text().replace("enabled: false", "enabled: true"))
     assert drift(tree) == [f"changed  {env}", f"changed  {manifest}"]
+
+
+@needs_tsp
+@needs_buf
+def test_profile_setting_that_cel_profile_refuses_stops_generation_and_writes_nothing(tmp_path: Path) -> None:
+    """The manifests take their settings from the one read of the scope file that its contract accepted, so a
+    setting ``Cel.Profile`` refuses never reaches a manifest."""
+    contracts_dir = tmp_path / CONTRACTS_DIR
+    source = REPO_ROOT / CONTRACTS_DIR
+    shutil.copytree(source, contracts_dir, ignore=shutil.ignore_patterns("node_modules", "tsp-output"))
+    (contracts_dir / "node_modules").symlink_to(source / "node_modules")
+    scope_file = contracts_dir / SCOPE_FILE_NAME
+    text = scope_file.read_text()
+    assert text.count("homogeneous_aggregate_literals: false") == 1
+    scope_file.write_text(
+        text.replace("homogeneous_aggregate_literals: false", "homogeneous_aggregate_literals: true")
+    )
+    tree = tmp_path / "tree"
+    with pytest.raises(ScopeFileRefused) as refused:
+        generate(tree, contracts_dir)
+    assert [(f.code, f.pointer) for f in refused.value.findings] == [
+        (FILE_INVALID, "/profile/options/homogeneous_aggregate_literals")
+    ]
+    assert not tree.exists()
+    with pytest.raises(ScopeFileRefused):
+        drift(tree, contracts_dir)

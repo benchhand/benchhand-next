@@ -5,8 +5,8 @@
 """Each rule scope's environment profile manifest and its cel-go env YAML (ADR-0020, "The environment profile
 manifest"; spec 002 FR-006 to FR-009; research R5).
 
-``write_profiles`` takes the scopes ``cel_scopes.check_scope_file`` typed, the scope file's shared ``profile``
-settings (``cel_scopes.profile_settings``) and the folder ``cel_proto.write_descriptor_sets`` wrote, and writes
+``write_profiles`` takes the scopes and the shared ``profile`` settings of one validated read of the scope file
+(``cel_scopes.load_scope_file``) and the folder ``cel_proto.write_descriptor_sets`` wrote, and writes
 beside each ``<scope>.binpb``:
 
 - ``<scope>.profile.json``: the ``Cel.Profile.EnvironmentProfile`` manifest, holding the descriptor set's file
