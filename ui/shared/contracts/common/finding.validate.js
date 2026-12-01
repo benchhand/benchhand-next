@@ -11,20 +11,28 @@ import ajvRuntime_ucs2length from "ajv/dist/runtime/ucs2length.js";
     missingProperty: missing7,
     depsCount: 1,
     deps: "line"},message:"must have property line when property column is present"}];return false;}}}}}}}}}}}}}}}}}}}else {validate20.errors = [{instancePath,schemaPath:"#/type",keyword:"type",params:{type: "object"},message:"must be object"}];return false;}}validate20.errors = vErrors;return errors === 0;}validate20.evaluated = {"props":true,"dynamicProps":false,"dynamicItems":false};export const validateFindingCode = withIJson(validate21);function validate21(data, {instancePath="", parentData, parentDataProperty, rootData=data, dynamicAnchors={}}={}){let vErrors = null;let errors = 0;const evaluated0 = validate21.evaluated;if(evaluated0.dynamicProps){evaluated0.props = undefined;}if(evaluated0.dynamicItems){evaluated0.items = undefined;}if(errors === 0){if(typeof data === "string"){if(!pattern4.test(data)){validate21.errors = [{instancePath,schemaPath:"#/pattern",keyword:"pattern",params:{pattern: "^[a-z][a-z0-9]*(\\.[a-z0-9_]+)+$"},message:"must match pattern \""+"^[a-z][a-z0-9]*(\\.[a-z0-9_]+)+$"+"\""}];return false;}}else {validate21.errors = [{instancePath,schemaPath:"#/type",keyword:"type",params:{type: "string"},message:"must be string"}];return false;}}validate21.errors = vErrors;return errors === 0;}validate21.evaluated = {"dynamicProps":false,"dynamicItems":false};export const validateProjectPath = withIJson(validate22);function validate22(data, {instancePath="", parentData, parentDataProperty, rootData=data, dynamicAnchors={}}={}){let vErrors = null;let errors = 0;const evaluated0 = validate22.evaluated;if(evaluated0.dynamicProps){evaluated0.props = undefined;}if(evaluated0.dynamicItems){evaluated0.items = undefined;}const _errs1 = errors;const _errs2 = errors;if(typeof data === "string"){if(!pattern5.test(data)){const err0 = {};if(vErrors === null){vErrors = [err0];}else {vErrors.push(err0);}errors++;}}var valid0 = _errs2 === errors;if(valid0){validate22.errors = [{instancePath,schemaPath:"#/not",keyword:"not",params:{},message:"must NOT be valid"}];return false;}else {errors = _errs1;if(vErrors !== null){if(_errs1){vErrors.length = _errs1;}else {vErrors = null;}}}if(errors === 0){if(typeof data === "string"){if(func2(data) < 1){validate22.errors = [{instancePath,schemaPath:"#/minLength",keyword:"minLength",params:{limit: 1},message:"must NOT have fewer than 1 characters"}];return false;}else {if(!pattern6.test(data)){validate22.errors = [{instancePath,schemaPath:"#/pattern",keyword:"pattern",params:{pattern: "^[^/\\\\][^\\\\]*$"},message:"must match pattern \""+"^[^/\\\\][^\\\\]*$"+"\""}];return false;}}}else {validate22.errors = [{instancePath,schemaPath:"#/type",keyword:"type",params:{type: "string"},message:"must be string"}];return false;}}validate22.errors = vErrors;return errors === 0;}validate22.evaluated = {"dynamicProps":false,"dynamicItems":false};export const validateFindingArgument = withIJson(validate23);function validate23(data, {instancePath="", parentData, parentDataProperty, rootData=data, dynamicAnchors={}}={}){let vErrors = null;let errors = 0;const evaluated0 = validate23.evaluated;if(evaluated0.dynamicProps){evaluated0.props = undefined;}if(evaluated0.dynamicItems){evaluated0.items = undefined;}if(errors === 0){if(data && typeof data == "object" && !Array.isArray(data)){let missing0;if(((data.pointer === undefined) && (missing0 = "pointer")) || ((data.schema_path === undefined) && (missing0 = "schema_path"))){validate23.errors = [{instancePath,schemaPath:"#/required",keyword:"required",params:{missingProperty: missing0},message:"must have required property '"+missing0+"'"}];return false;}else {const _errs1 = errors;for(const key0 in data){if(!((key0 === "pointer") || (key0 === "schema_path"))){validate23.errors = [{instancePath,schemaPath:"#/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key0},message:"must NOT have additional properties"}];return false;break;}}if(_errs1 === errors){if(data.pointer !== undefined){let data0 = data.pointer;const _errs2 = errors;if(errors === _errs2){if(typeof data0 === "string"){if(!pattern7.test(data0)){validate23.errors = [{instancePath:instancePath+"/pointer",schemaPath:"#/properties/pointer/pattern",keyword:"pattern",params:{pattern: "^(/([^~/]|~[01])*)*$"},message:"must match pattern \""+"^(/([^~/]|~[01])*)*$"+"\""}];return false;}}else {validate23.errors = [{instancePath:instancePath+"/pointer",schemaPath:"#/properties/pointer/type",keyword:"type",params:{type: "string"},message:"must be string"}];return false;}}var valid0 = _errs2 === errors;}else {var valid0 = true;}if(valid0){if(data.schema_path !== undefined){let data1 = data.schema_path;const _errs4 = errors;if(errors === _errs4){if(typeof data1 === "string"){if(func2(data1) < 1){validate23.errors = [{instancePath:instancePath+"/schema_path",schemaPath:"#/properties/schema_path/minLength",keyword:"minLength",params:{limit: 1},message:"must NOT have fewer than 1 characters"}];return false;}}else {validate23.errors = [{instancePath:instancePath+"/schema_path",schemaPath:"#/properties/schema_path/type",keyword:"type",params:{type: "string"},message:"must be string"}];return false;}}var valid0 = _errs4 === errors;}else {var valid0 = true;}}}}}else {validate23.errors = [{instancePath,schemaPath:"#/type",keyword:"type",params:{type: "object"},message:"must be object"}];return false;}}validate23.errors = vErrors;return errors === 0;}validate23.evaluated = {"props":true,"dynamicProps":false,"dynamicItems":false};
-function iJsonPointer(value, pointer) {
-  if (typeof value === "string") return /[\uD800-\uDFFF]/u.test(value) ? pointer : undefined;
-  if (value === null || typeof value !== "object") return undefined;
-  for (const [key, child] of Array.isArray(value) ? value.entries() : Object.entries(value)) {
-    const at = pointer + "/" + String(key).replace(/~/g, "~0").replace(/\//g, "~1");
-    if (typeof key === "string" && /[\uD800-\uDFFF]/u.test(key)) return at;
-    const found = iJsonPointer(child, at);
-    if (found !== undefined) return found;
+function iJsonPointer(root, prefix) {
+  const surrogate = /[\uD800-\uDFFF]/u;
+  const stack = [{ value: root, key: undefined, parent: undefined }];
+  while (stack.length) {
+    const visit = stack.pop();
+    const { value, key } = visit;
+    if ((typeof key === "string" && surrogate.test(key)) || (typeof value === "string" && surrogate.test(value))) {
+      const keys = [];
+      for (let at = visit; at.parent !== undefined; at = at.parent) keys.push(at.key);
+      return prefix + keys.reverse().map((part) => "/" + String(part).replace(/~/g, "~0").replace(/\//g, "~1")).join("");
+    }
+    if (value === null || typeof value !== "object") continue;
+    const children = Array.isArray(value) ? [...value.entries()] : Object.entries(value);
+    for (let index = children.length - 1; index >= 0; index -= 1) {
+      stack.push({ value: children[index][1], key: children[index][0], parent: visit });
+    }
   }
   return undefined;
 }
 function withIJson(check) {
   function validate(data, dataCxt) {
-    const instancePath = iJsonPointer(data, "");
+    const instancePath = iJsonPointer(data, dataCxt?.instancePath ?? "");
     if (instancePath !== undefined) {
       validate.errors = [{ instancePath, schemaPath: "", keyword: "i-json", params: {}, message: "must not hold a lone surrogate" }];
       return false;

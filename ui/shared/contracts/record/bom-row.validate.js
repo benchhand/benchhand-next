@@ -23,20 +23,28 @@ import ajvRuntime_ucs2length from "ajv/dist/runtime/ucs2length.js";
     missingProperty: missing1,
     depsCount: 6,
     deps: "unit, designation, manufacturer, manufacturer_part_number, supplier_part_number, specification_reference"},message:"must have properties unit, designation, manufacturer, manufacturer_part_number, supplier_part_number, specification_reference when property specification_revision is present"}];return false;}}}}}}}}}}}}}}}}}}}}}}}}}}}else {validate20.errors = [{instancePath,schemaPath:"#/type",keyword:"type",params:{type: "object"},message:"must be object"}];return false;}}validate20.errors = vErrors;return errors === 0;}validate20.evaluated = {"props":true,"dynamicProps":false,"dynamicItems":false};
-function iJsonPointer(value, pointer) {
-  if (typeof value === "string") return /[\uD800-\uDFFF]/u.test(value) ? pointer : undefined;
-  if (value === null || typeof value !== "object") return undefined;
-  for (const [key, child] of Array.isArray(value) ? value.entries() : Object.entries(value)) {
-    const at = pointer + "/" + String(key).replace(/~/g, "~0").replace(/\//g, "~1");
-    if (typeof key === "string" && /[\uD800-\uDFFF]/u.test(key)) return at;
-    const found = iJsonPointer(child, at);
-    if (found !== undefined) return found;
+function iJsonPointer(root, prefix) {
+  const surrogate = /[\uD800-\uDFFF]/u;
+  const stack = [{ value: root, key: undefined, parent: undefined }];
+  while (stack.length) {
+    const visit = stack.pop();
+    const { value, key } = visit;
+    if ((typeof key === "string" && surrogate.test(key)) || (typeof value === "string" && surrogate.test(value))) {
+      const keys = [];
+      for (let at = visit; at.parent !== undefined; at = at.parent) keys.push(at.key);
+      return prefix + keys.reverse().map((part) => "/" + String(part).replace(/~/g, "~0").replace(/\//g, "~1")).join("");
+    }
+    if (value === null || typeof value !== "object") continue;
+    const children = Array.isArray(value) ? [...value.entries()] : Object.entries(value);
+    for (let index = children.length - 1; index >= 0; index -= 1) {
+      stack.push({ value: children[index][1], key: children[index][0], parent: visit });
+    }
   }
   return undefined;
 }
 function withIJson(check) {
   function validate(data, dataCxt) {
-    const instancePath = iJsonPointer(data, "");
+    const instancePath = iJsonPointer(data, dataCxt?.instancePath ?? "");
     if (instancePath !== undefined) {
       validate.errors = [{ instancePath, schemaPath: "", keyword: "i-json", params: {}, message: "must not hold a lone surrogate" }];
       return false;

@@ -178,22 +178,32 @@ function esmRuntimeImports(code) {
 // I-JSON (RFC 7493) forbids a lone surrogate and RFC 8785 can't write one, but no pattern that pydantic's Rust
 // engine also reads can refuse one. So each exported validator refuses a string or object key holding one before
 // Ajv runs, with the keyword "i-json", as benchhand_contracts.violations does (docs/contract/versioning.md). The
-// functions are declarations, so they are hoisted above the exports that call withIJson.
+// walk keeps its own stack, so valid input of any depth can't exhaust the call stack, and builds the pointer only
+// for the value it finds, under the caller's dataCxt.instancePath. The functions are declarations, so they are
+// hoisted above the exports that call withIJson.
 const I_JSON_RUNTIME = `
-function iJsonPointer(value, pointer) {
-  if (typeof value === "string") return /[\\uD800-\\uDFFF]/u.test(value) ? pointer : undefined;
-  if (value === null || typeof value !== "object") return undefined;
-  for (const [key, child] of Array.isArray(value) ? value.entries() : Object.entries(value)) {
-    const at = pointer + "/" + String(key).replace(/~/g, "~0").replace(/\\//g, "~1");
-    if (typeof key === "string" && /[\\uD800-\\uDFFF]/u.test(key)) return at;
-    const found = iJsonPointer(child, at);
-    if (found !== undefined) return found;
+function iJsonPointer(root, prefix) {
+  const surrogate = /[\\uD800-\\uDFFF]/u;
+  const stack = [{ value: root, key: undefined, parent: undefined }];
+  while (stack.length) {
+    const visit = stack.pop();
+    const { value, key } = visit;
+    if ((typeof key === "string" && surrogate.test(key)) || (typeof value === "string" && surrogate.test(value))) {
+      const keys = [];
+      for (let at = visit; at.parent !== undefined; at = at.parent) keys.push(at.key);
+      return prefix + keys.reverse().map((part) => "/" + String(part).replace(/~/g, "~0").replace(/\\//g, "~1")).join("");
+    }
+    if (value === null || typeof value !== "object") continue;
+    const children = Array.isArray(value) ? [...value.entries()] : Object.entries(value);
+    for (let index = children.length - 1; index >= 0; index -= 1) {
+      stack.push({ value: children[index][1], key: children[index][0], parent: visit });
+    }
   }
   return undefined;
 }
 function withIJson(check) {
   function validate(data, dataCxt) {
-    const instancePath = iJsonPointer(data, "");
+    const instancePath = iJsonPointer(data, dataCxt?.instancePath ?? "");
     if (instancePath !== undefined) {
       validate.errors = [{ instancePath, schemaPath: "", keyword: "i-json", params: {}, message: "must not hold a lone surrogate" }];
       return false;

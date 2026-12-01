@@ -716,6 +716,76 @@ def test_a_lone_surrogate_in_a_patterned_field_is_a_violation_not_a_crash() -> N
         validate(path_id, "/a\ud800")
 
 
+DEEP = 100_000
+"""Levels of a nested array, past the default call-stack depth of Python and of node."""
+
+
+def _deep_array(innermost: list[Any]) -> list[Any]:
+    """DEEP nested arrays around `innermost`, built in code, since Python's json refuses that depth."""
+    root: list[Any] = []
+    level = root
+    for _ in range(DEEP - 1):
+        inner: list[Any] = []
+        level.append(inner)
+        level = inner
+    level.extend(innermost)
+    return root
+
+
+def test_the_python_scan_walks_a_deep_array_without_recursing() -> None:
+    common = f"{CONTRACTS_BASE}record/common.schema.json"  # its root accepts any JSON value
+    assert violations(common, _deep_array(["fine"])) == []
+    (found,) = violations(common, _deep_array(["x", "\ud800"]))
+    assert (found.pointer, found.message) == ("/0" * (DEEP - 1) + "/1", "i-json")
+    assert violations(common, _deep_array([1.5])) == []
+    (nan,) = violations(common, _deep_array([float("nan")]))
+    assert nan.pointer == "/0" * DEEP
+
+
+@needs_node
+def test_the_ajv_scan_walks_a_deep_array_and_keeps_the_callers_path(tmp_path: Path) -> None:
+    common = (REPO_ROOT / TYPESCRIPT_OUT / "record/common.validate.js").as_uri()
+    job = (REPO_ROOT / TYPESCRIPT_OUT / "jobs/job.validate.js").as_uri()
+    runner = tmp_path / "run.mjs"
+    runner.write_text(
+        f"const {{ validate }} = await import({json.dumps(common)});\n"
+        f"const {{ validateJobHandle, validateJobText }} = await import({json.dumps(job)});\n"
+        f"const handle = {json.dumps(_JOB_HANDLE)};\n"
+        "function deep(innermost) {\n"
+        "  const root = [];\n"
+        "  let level = root;\n"
+        f"  for (let i = 0; i < {DEEP - 1}; i += 1) {{ const inner = []; level.push(inner); level = inner; }}\n"
+        "  level.push(...innermost);\n"
+        "  return root;\n"
+        "}\n"
+        "const out = {};\n"
+        "out.deepValid = validate(deep(['fine']));\n"
+        "out.deepInvalid = [validate(deep(['x', '\\ud800'])), validate.errors[0].instancePath.length];\n"
+        "const cxt = (instancePath) => ({ instancePath, parentData: {}, parentDataProperty: 'job', rootData: {} });\n"
+        "out.prefixed = [validateJobHandle({ ...handle, error: '\\ud800' }, cxt('/job')), validateJobHandle.errors];\n"
+        "out.cleared = [validateJobHandle(handle, cxt('/job')), validateJobHandle.errors];\n"
+        "out.text = [validateJobText('\\ud800', cxt('/job/error')), validateJobText.errors[0].instancePath];\n"
+        "out.textCleared = [validateJobText('ok', cxt('/job/error')), validateJobText.errors];\n"
+        "console.log(JSON.stringify(out));\n"
+    )
+    output = subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
+    surrogate_error = {
+        "instancePath": "/job/error",
+        "schemaPath": "",
+        "keyword": "i-json",
+        "params": {},
+        "message": "must not hold a lone surrogate",
+    }
+    assert json.loads(output) == {
+        "deepValid": True,
+        "deepInvalid": [False, len("/0" * (DEEP - 1) + "/1")],
+        "prefixed": [False, [surrogate_error]],
+        "cleared": [True, None],
+        "text": [False, "/job/error"],
+        "textCleared": [True, None],
+    }
+
+
 def test_jobs_job_1_1_0_adds_the_journal_entry_and_keeps_the_run_record() -> None:
     """jobs/job 1.1.0 (spec 004 B1) is additive: JobRecord stays in the root union, the entry stays outside it.
     2.0.0 bounds the fields (FR-058) and keeps both."""

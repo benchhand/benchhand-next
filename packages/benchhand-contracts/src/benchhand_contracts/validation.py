@@ -17,7 +17,8 @@ from __future__ import annotations
 import copy
 import json
 import math
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass
 from functools import cache
 from importlib.resources import files
 from importlib.resources.abc import Traversable
@@ -259,15 +260,39 @@ def _children(value: Any) -> Iterable[tuple[str | int, Any]]:
     return ()
 
 
-def _non_finite_number(value: Any, parts: tuple[str | int, ...] = ()) -> tuple[str | int, ...] | None:
-    """The path to the first NaN or infinity in ``value``: Python's json accepts them, JSON doesn't."""
-    if isinstance(value, float) and not math.isfinite(value):
-        return parts
-    for key, child in _children(value):
-        found = _non_finite_number(child, (*parts, key))
-        if found is not None:
-            return found
+@dataclass(frozen=True)
+class _Visit:
+    """A value met on a walk, with the key it is under and the visit of its parent, so a path is built only
+    for the value found: a path per value would cost quadratic time in a deep instance."""
+
+    value: Any
+    key: str | int | None = None
+    parent: _Visit | None = None
+
+    def path(self) -> tuple[str | int, ...]:
+        parts: list[str | int] = []
+        visit: _Visit | None = self
+        while visit is not None and visit.key is not None:
+            parts.append(visit.key)
+            visit = visit.parent
+        return tuple(reversed(parts))
+
+
+def _first(value: Any, found: Callable[[_Visit], bool]) -> tuple[str | int, ...] | None:
+    """The path to the first value, in document order, for whose visit ``found`` is true. The walk keeps its
+    own stack, so an instance of any depth can't exhaust Python's."""
+    stack = [_Visit(value)]
+    while stack:
+        visit = stack.pop()
+        if found(visit):
+            return visit.path()
+        stack.extend(_Visit(child, key, visit) for key, child in reversed(list(_children(visit.value))))
     return None
+
+
+def _non_finite_number(value: Any) -> tuple[str | int, ...] | None:
+    """The path to the first NaN or infinity in ``value``: Python's json accepts them, JSON doesn't."""
+    return _first(value, lambda visit: isinstance(visit.value, float) and not math.isfinite(visit.value))
 
 
 def _is_unicode(text: str) -> bool:
@@ -279,18 +304,16 @@ def _is_unicode(text: str) -> bool:
     return True
 
 
-def _lone_surrogate(value: Any, parts: tuple[str | int, ...] = ()) -> tuple[str | int, ...] | None:
-    """The path to the first string in ``value`` that holds a surrogate, or to the key that does. Python's json
-    reads ``"\\ud800"`` into one, and regress, the pattern engine, can't take it."""
-    if isinstance(value, str):
-        return None if _is_unicode(value) else parts
-    for key, child in _children(value):
-        if isinstance(key, str) and not _is_unicode(key):
-            return (*parts, key)
-        found = _lone_surrogate(child, (*parts, key))
-        if found is not None:
-            return found
-    return None
+def _holds_surrogate(visit: _Visit) -> bool:
+    if isinstance(visit.key, str) and not _is_unicode(visit.key):
+        return True
+    return isinstance(visit.value, str) and not _is_unicode(visit.value)
+
+
+def _lone_surrogate(value: Any) -> tuple[str | int, ...] | None:
+    """The path to the first string in ``value`` that holds a surrogate, or to the value under a key that does.
+    Python's json reads ``"\\ud800"`` into one, and regress, the pattern engine, can't take it."""
+    return _first(value, _holds_surrogate)
 
 
 def _with_public_pointer(violation: ContractViolation, parts: Iterable[str | int]) -> ContractViolation:
