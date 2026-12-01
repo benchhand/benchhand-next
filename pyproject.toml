@@ -98,7 +98,8 @@ ignore_decorators = [
   "@pytest.fixture",  # called by pytest
   "@record.command",  # a typer command (packages/benchhand/src/benchhand/cli.py)
   "@record.callback", # a typer group callback (packages/benchhand/src/benchhand/cli.py)
-  "@model_validator", # called by pydantic when it builds the model (benchhand_contracts/finding.py)
+  "@model_validator", # called by pydantic when it builds the model (benchhand_contracts/checked.py)
+  "@field_validator", # called by pydantic when it validates the field (benchhand-contracts/tests/test_checked.py)
 ]
 ignore_names = [
   "model_config",       # read by pydantic

@@ -16,9 +16,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from benchhand_contracts import ProvenanceStamp, violations
+from benchhand_contracts import ContractRefusal, ProvenanceStamp, violations
 from benchhand_contracts.models.tool.provenance_schema import BenchhandProvenanceStampProvisional
-from pydantic import ValidationError
 
 BASE = "https://benchhand.github.io/benchhand/contracts"
 DESCRIPTOR_ID = f"{BASE}/tool/descriptor.schema.json"
@@ -291,7 +290,7 @@ def _pydantic_accepts(instances: list[dict[str, Any]]) -> list[bool]:
     for instance in instances:
         try:
             ProvenanceStamp.model_validate(instance)
-        except ValidationError:
+        except ContractRefusal:
             accepted.append(False)
         else:
             accepted.append(True)
@@ -330,5 +329,5 @@ def test_the_generated_model_alone_accepts_both_a_tool_and_a_tool_digest() -> No
     # the schema.
     both, _ = _identity_cases()["both a tool and a tool digest"]
     BenchhandProvenanceStampProvisional.model_validate(both)
-    with pytest.raises(ValidationError, match="oneOf|valid under each"):
+    with pytest.raises(ContractRefusal, match="oneOf|valid under each"):
         ProvenanceStamp.model_validate(both)

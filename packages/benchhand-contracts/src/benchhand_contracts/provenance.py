@@ -14,25 +14,16 @@ at runtime)."""
 
 from __future__ import annotations
 
-from typing import Self
+from typing import ClassVar
 
-from pydantic import model_validator
-
+from .checked import SchemaCheckedModel
 from .models.tool.provenance_schema import BenchhandProvenanceStampProvisional
-from .validation import violations
 
 PROVENANCE_SCHEMA_ID = "https://benchhand.github.io/benchhand/contracts/tool/provenance.schema.json"
 
 
-class ProvenanceStamp(BenchhandProvenanceStampProvisional):
-    """A provenance stamp, refused with a pydantic ``ValidationError`` unless it matches the published
+class ProvenanceStamp(SchemaCheckedModel, BenchhandProvenanceStampProvisional):
+    """A provenance stamp, refused with a ``ContractRefusal`` unless it matches the published
     schema."""
 
-    @model_validator(mode="after")
-    def _matches_the_published_schema(self) -> Self:
-        # Only the fields the caller gave: a field given as None stays, and the contract, which has no null,
-        # refuses it.
-        found = violations(PROVENANCE_SCHEMA_ID, self.model_dump(mode="json", exclude_unset=True))
-        if found:
-            raise ValueError("; ".join(str(violation) for violation in found))
-        return self
+    published_schema_id: ClassVar[str] = PROVENANCE_SCHEMA_ID

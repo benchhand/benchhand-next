@@ -13,8 +13,12 @@ The stable API:
 - ``benchhand_contracts.models.<dir>.<name>_schema`` holds the pydantic models of the packaged schema
   ``schemas/<dir>/<name>.schema.json``, for example ``benchhand_contracts.models.provider.protocol_schema``.
   The schema is generated from the TypeSpec source ``contracts/<dir>/<name>.tsp`` in the repository.
+- ``SchemaCheckedModel`` is the one base of the wrappers below. Building a wrapper runs the published schema on
+  its wire-form input before pydantic coerces it. A break raises ``ContractRefusal``, a ``ValueError`` that
+  names only redacted pointers and rules, never a value. ``to_wire()`` gives the instance with only the fields
+  that were given.
 - ``Finding`` is the model of the packaged schema ``schemas/common/finding.schema.json``. Building one checks
-  the schema's rules the generated model can't express, and raises pydantic's ``ValidationError`` on a break.
+  the schema's rules the generated model can't express, and raises ``ContractRefusal`` on a break.
 - ``Envelope`` is the model of the packaged schema ``schemas/envelope/envelope.schema.json``, checked the same way.
 - ``ProvenanceStamp`` is the model of the packaged schema ``schemas/tool/provenance.schema.json``, checked the
   same way.
@@ -22,23 +26,30 @@ The stable API:
   same way.
 - ``VerificationRow`` is the model of the packaged schema ``schemas/record/verification-row.schema.json``,
   checked the same way.
+- ``ProviderManifest`` is the model of the packaged schema ``schemas/provider/manifest.schema.json``, checked the
+  same way.
 
 The schemas ship as package data in ``benchhand_contracts/schemas`` and the conformance fixtures in
 ``benchhand_contracts/examples``, so an installed wheel needs no repository checkout.
 """
 
+from .checked import ContractRefusal, SchemaCheckedModel
 from .envelope import Envelope
 from .finding import Finding
 from .provenance import ProvenanceStamp
+from .provider_manifest import ProviderManifest
 from .seal_intent import SealIntent
 from .validation import ContractViolation, UnknownSchemaError, schema_at, validate, violations
 from .verification_row import VerificationRow
 
 __all__ = [
+    "ContractRefusal",
     "ContractViolation",
     "Envelope",
     "Finding",
     "ProvenanceStamp",
+    "ProviderManifest",
+    "SchemaCheckedModel",
     "SealIntent",
     "UnknownSchemaError",
     "VerificationRow",

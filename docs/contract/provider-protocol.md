@@ -134,7 +134,7 @@ summary = "Check the build123d environment."
 ```
 
 - `environment.kind = "uv"`: the host builds a uv environment from `requires-python` and `dependencies`, keyed by the resolved dependency set, so identical sets share one environment.
-- `environment.kind = "freecad"`: the provider runs under FreeCAD's own Python (`freecadcmd`) from a supported version ([ADR-0005](../adr/0005-freecad-supported-versions.md)). Pinned addons (`addons: [{url, commit}]`) and a hashed lock of pure-Python dependencies join this environment in Phase 2. The schema doesn't have them yet ([CAD-libraries decision D-45](../design/cad-libraries-2026-11-27.md)).
+- `environment.kind = "freecad"`: the provider runs under FreeCAD's own Python (`freecadcmd`) from a supported version ([ADR-0005](../adr/0005-freecad-supported-versions.md)). Pinned addons (`addons: [{url, commit}]`) and a hashed lock of pure-Python dependencies (`lock: {path, sha256}`) join this environment: manifest schema 1.1.0 has them ([CAD-libraries decision D-45](../design/cad-libraries-2026-11-27.md)). The host doesn't install them yet.
 - The host starts each provider as its own process, so CadQuery (OCP 7.9) and build123d (OCP 8.0) run in separate interpreters.
 
 ## 8. Requests in flight, cancellation and timeouts

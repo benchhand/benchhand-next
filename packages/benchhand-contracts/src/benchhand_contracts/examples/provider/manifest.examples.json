@@ -55,6 +55,54 @@
               "summary": "Check the build123d environment."
             }
           ]
+        },
+        {
+          "name": "cad-app-freecad",
+          "version": "1.0.0",
+          "protocol": {
+            "min": 1,
+            "max": 1
+          },
+          "kinds": [
+            "cad-app"
+          ],
+          "hooks": [
+            {
+              "kind": "cad-app",
+              "id": "drawing"
+            },
+            {
+              "kind": "cad-app",
+              "id": "unfold"
+            }
+          ],
+          "command": [
+            "freecadcmd",
+            "-c",
+            "import benchhand_cad_app_freecad; benchhand_cad_app_freecad.main()"
+          ],
+          "environment": {
+            "kind": "freecad",
+            "addons": [
+              {
+                "url": "https://github.com/shaise/FreeCAD_SheetMetal",
+                "commit": "5c2a6d3e9f0b1a4c7d8e2f3a6b9c0d1e4f5a7b8c"
+              },
+              {
+                "url": "https://github.com/shaise/FreeCAD_FastenersWB",
+                "commit": "e1f0d9c8b7a6958473625140f9e8d7c6b5a49382"
+              }
+            ],
+            "lock": {
+              "path": "locks/addons.requirements.txt",
+              "sha256": "9f2b6c1e8a4d7035b2e9c6f1a8d4b7e0c3f6a9d2b5e8c1f4a7d0b3e6c9f2a5d8"
+            }
+          },
+          "needs": {
+            "freecad": true,
+            "chromium": false,
+            "network": false
+          }
         }
       ],
       "invalid": [
@@ -227,6 +275,165 @@
                 "summary": "Check the build123d environment."
               }
             ]
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "remove-property",
+          "pointer": "/name",
+          "instance": {
+            "version": "1.0.0",
+            "protocol": {
+              "min": 1,
+              "max": 1
+            },
+            "kinds": [
+              "cad-app"
+            ],
+            "hooks": [
+              {
+                "kind": "cad-app",
+                "id": "drawing"
+              },
+              {
+                "kind": "cad-app",
+                "id": "unfold"
+              }
+            ],
+            "command": [
+              "freecadcmd",
+              "-c",
+              "import benchhand_cad_app_freecad; benchhand_cad_app_freecad.main()"
+            ],
+            "environment": {
+              "kind": "freecad",
+              "addons": [
+                {
+                  "url": "https://github.com/shaise/FreeCAD_SheetMetal",
+                  "commit": "5c2a6d3e9f0b1a4c7d8e2f3a6b9c0d1e4f5a7b8c"
+                },
+                {
+                  "url": "https://github.com/shaise/FreeCAD_FastenersWB",
+                  "commit": "e1f0d9c8b7a6958473625140f9e8d7c6b5a49382"
+                }
+              ],
+              "lock": {
+                "path": "locks/addons.requirements.txt",
+                "sha256": "9f2b6c1e8a4d7035b2e9c6f1a8d4b7e0c3f6a9d2b5e8c1f4a7d0b3e6c9f2a5d8"
+              }
+            },
+            "needs": {
+              "freecad": true,
+              "chromium": false,
+              "network": false
+            }
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "name": "cad-app-freecad",
+            "version": "1.0.0",
+            "protocol": {
+              "min": 1,
+              "max": 1
+            },
+            "kinds": [
+              "cad-app"
+            ],
+            "hooks": [
+              {
+                "kind": "cad-app",
+                "id": "drawing"
+              },
+              {
+                "kind": "cad-app",
+                "id": "unfold"
+              }
+            ],
+            "command": [
+              "freecadcmd",
+              "-c",
+              "import benchhand_cad_app_freecad; benchhand_cad_app_freecad.main()"
+            ],
+            "environment": {
+              "kind": "freecad",
+              "addons": [
+                {
+                  "url": "https://github.com/shaise/FreeCAD_SheetMetal",
+                  "commit": "5c2a6d3e9f0b1a4c7d8e2f3a6b9c0d1e4f5a7b8c"
+                },
+                {
+                  "url": "https://github.com/shaise/FreeCAD_FastenersWB",
+                  "commit": "e1f0d9c8b7a6958473625140f9e8d7c6b5a49382"
+                }
+              ],
+              "lock": {
+                "path": "locks/addons.requirements.txt",
+                "sha256": "9f2b6c1e8a4d7035b2e9c6f1a8d4b7e0c3f6a9d2b5e8c1f4a7d0b3e6c9f2a5d8"
+              }
+            },
+            "needs": {
+              "freecad": true,
+              "chromium": false,
+              "network": false
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/name",
+          "instance": {
+            "name": 12345,
+            "version": "1.0.0",
+            "protocol": {
+              "min": 1,
+              "max": 1
+            },
+            "kinds": [
+              "cad-app"
+            ],
+            "hooks": [
+              {
+                "kind": "cad-app",
+                "id": "drawing"
+              },
+              {
+                "kind": "cad-app",
+                "id": "unfold"
+              }
+            ],
+            "command": [
+              "freecadcmd",
+              "-c",
+              "import benchhand_cad_app_freecad; benchhand_cad_app_freecad.main()"
+            ],
+            "environment": {
+              "kind": "freecad",
+              "addons": [
+                {
+                  "url": "https://github.com/shaise/FreeCAD_SheetMetal",
+                  "commit": "5c2a6d3e9f0b1a4c7d8e2f3a6b9c0d1e4f5a7b8c"
+                },
+                {
+                  "url": "https://github.com/shaise/FreeCAD_FastenersWB",
+                  "commit": "e1f0d9c8b7a6958473625140f9e8d7c6b5a49382"
+                }
+              ],
+              "lock": {
+                "path": "locks/addons.requirements.txt",
+                "sha256": "9f2b6c1e8a4d7035b2e9c6f1a8d4b7e0c3f6a9d2b5e8c1f4a7d0b3e6c9f2a5d8"
+              }
+            },
+            "needs": {
+              "freecad": true,
+              "chromium": false,
+              "network": false
+            }
           }
         }
       ]

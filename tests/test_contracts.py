@@ -3,20 +3,24 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """Every published contract is a valid JSON Schema 2020-12, every $ref resolves, and every example validates.
+The provider/manifest section checks the FreeCAD addon pins and the lock (spec 005, FR-031 to FR-033, FR-082).
 
 The published schemas are generated from contracts/*.tsp into the benchhand_contracts package (ADR-0017)."""
 
 from __future__ import annotations
 
+import copy
 import json
 import re
+import shutil
+import subprocess
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Annotated, Any
 
 import pytest
 import regress
-from benchhand_contracts.validation import ContractValidator
+from benchhand_contracts.validation import ContractValidator, violations
 from jsonschema import Draft202012Validator
 from pydantic import Field, TypeAdapter
 from referencing import Registry, Resource
@@ -162,3 +166,251 @@ def test_every_pattern_is_in_the_portable_dialect(path: Path) -> None:
 )
 def test_a_pattern_the_engines_read_differently_is_outside_the_dialect(pattern: str) -> None:
     assert portable_pattern_problem(pattern) is not None
+
+
+# --- provider/manifest 1.1.0: FreeCAD addon pins and the lock (spec 005, FR-031 to FR-033, FR-082) ----------
+
+MANIFEST = "https://benchhand.github.io/benchhand/contracts/provider/manifest.schema.json"
+VALIDATORS = Path(__file__).resolve().parents[1] / "ui/shared/contracts"
+
+
+def _manifest_examples() -> list[dict[str, Any]]:
+    return json.loads((CONTRACTS / "provider/manifest.schema.json").read_text())["examples"]
+
+
+def _freecad_manifest(**environment: Any) -> dict[str, Any]:
+    (example,) = (example for example in _manifest_examples() if example["environment"]["kind"] == "freecad")
+    manifest = copy.deepcopy(example)
+    manifest["environment"].update(environment)
+    return manifest
+
+
+def _freecad_addon(index: int, **fields: Any) -> dict[str, Any]:
+    manifest = _freecad_manifest()
+    manifest["environment"]["addons"][index].update(fields)
+    return manifest
+
+
+def _freecad_lock(**fields: Any) -> dict[str, Any]:
+    manifest = _freecad_manifest()
+    manifest["environment"]["lock"].update(fields)
+    return manifest
+
+
+def _without_lock_sha256() -> dict[str, Any]:
+    manifest = _freecad_manifest()
+    del manifest["environment"]["lock"]["sha256"]
+    return manifest
+
+
+def test_the_manifest_contract_is_at_1_1_0_with_a_named_environment_lock() -> None:
+    published = json.loads((CONTRACTS / "provider/manifest.schema.json").read_text())
+    assert published["x-version"] == "1.1.0"
+    freecad = published["properties"]["environment"]["oneOf"][1]["properties"]
+    assert freecad["lock"]["$ref"] == "#/$defs/EnvironmentLock"
+    assert published["$defs"]["EnvironmentLock"]["required"] == ["path", "sha256"]
+
+
+def test_the_manifest_examples_are_the_build123d_kernel_and_a_freecad_app_with_two_addons_and_a_lock() -> (
+    None
+):
+    kernel, freecad = _manifest_examples()
+    assert kernel["name"] == "kernel-build123d"
+    assert len(freecad["environment"]["addons"]) == 2
+    assert set(freecad["environment"]["lock"]) == {"path", "sha256"}
+
+
+COMMIT = "5c2a6d3e9f0b1a4c7d8e2f3a6b9c0d1e4f5a7b8c"
+
+MANIFEST_ACCEPTED = {
+    "freecad-without-addons-or-lock": {**_freecad_manifest(), "environment": {"kind": "freecad"}},
+    "freecad-with-a-lock-only": {
+        **_freecad_manifest(),
+        "environment": {"kind": "freecad", "lock": _freecad_manifest()["environment"]["lock"]},
+    },
+    "addon-url-with-a-port-query-and-an-at-in-the-path": _freecad_addon(
+        0, url="https://git.example.org:8443/addons/sheet@metal?ref=x"
+    ),
+    "lock-path-in-the-package-root": _freecad_lock(path="requirements.txt"),
+}
+
+
+@pytest.mark.parametrize("instance", MANIFEST_ACCEPTED.values(), ids=MANIFEST_ACCEPTED.keys())
+def test_the_manifest_schema_accepts(instance: dict[str, Any]) -> None:
+    assert violations(MANIFEST, instance) == []
+
+
+ADDON = f"{MANIFEST}#/$defs/FreecadAddon"
+ADDON_COMMIT = f"{MANIFEST}#/$defs/GitCommitId/pattern"
+ADDON_COMMIT_CONTROL = f"{MANIFEST}#/$defs/GitCommitId/not"
+HTTPS_URL = f"{MANIFEST}#/$defs/HttpsUrl/pattern"
+HTTPS_URL_CONTROL = f"{MANIFEST}#/$defs/HttpsUrl/not"
+LOCK_PATH = "https://benchhand.github.io/benchhand/contracts/common/finding.schema.json#/$defs/ProjectPath"
+FREECAD = f"{MANIFEST}#/properties/environment/oneOf/1/properties"
+URL_WITH_CREDENTIALS = (
+    "https://user:secret@github.com/shaise/FreeCAD_SheetMetal"  # gitleaks:allow (fake credential)
+)
+
+MANIFEST_REFUSED = {
+    "addon-commit-of-a-branch": (
+        _freecad_addon(1, commit="main"),
+        "/environment/addons/1/commit",
+        ADDON_COMMIT,
+    ),
+    "addon-commit-of-a-tag": (
+        _freecad_addon(0, commit="v1.4.2"),
+        "/environment/addons/0/commit",
+        ADDON_COMMIT,
+    ),
+    "addon-commit-of-7-hex": (
+        _freecad_addon(0, commit="5c2a6d3"),
+        "/environment/addons/0/commit",
+        ADDON_COMMIT,
+    ),
+    "addon-commit-in-uppercase": (
+        _freecad_addon(0, commit="5C2A6D3E9F0B1A4C7D8E2F3A6B9C0D1E4F5A7B8C"),
+        "/environment/addons/0/commit",
+        ADDON_COMMIT,
+    ),
+    "addon-url-over-http": (
+        _freecad_addon(0, url="http://github.com/shaise/FreeCAD_SheetMetal"),
+        "/environment/addons/0/url",
+        HTTPS_URL,
+    ),
+    "addon-url-with-a-user": (
+        _freecad_addon(0, url="https://token@github.com/shaise/FreeCAD_SheetMetal"),
+        "/environment/addons/0/url",
+        HTTPS_URL,
+    ),
+    "addon-url-with-a-user-and-password": (
+        _freecad_addon(0, url=URL_WITH_CREDENTIALS),
+        "/environment/addons/0/url",
+        HTTPS_URL,
+    ),
+    "addon-commit-with-a-final-newline": (
+        _freecad_addon(0, commit=f"{COMMIT}\n"),
+        "/environment/addons/0/commit",
+        ADDON_COMMIT_CONTROL,
+    ),
+    "addon-url-with-a-nul": (
+        _freecad_addon(0, url="https://github.com/shaise/FreeCAD_SheetMetal\u0000"),
+        "/environment/addons/0/url",
+        HTTPS_URL_CONTROL,
+    ),
+    "addon-url-with-a-del": (
+        _freecad_addon(0, url="https://github.com/shaise/Free\u007fCAD_SheetMetal"),
+        "/environment/addons/0/url",
+        HTTPS_URL_CONTROL,
+    ),
+    "addon-url-with-a-c1-next-line": (
+        _freecad_addon(0, url="https://github.com/shaise/FreeCAD_SheetMetal\u0085"),
+        "/environment/addons/0/url",
+        HTTPS_URL_CONTROL,
+    ),
+    "addon-url-with-a-final-newline": (
+        _freecad_addon(0, url="https://github.com/shaise/FreeCAD_SheetMetal\n"),
+        "/environment/addons/0/url",
+        HTTPS_URL_CONTROL,
+    ),
+    "addon-url-with-a-backslash-in-the-authority": (
+        _freecad_addon(0, url="https://github.com\\@evil.example/shaise/FreeCAD_SheetMetal"),
+        "/environment/addons/0/url",
+        HTTPS_URL,
+    ),
+    # A URL parser reads https:\/ as https:// and then finds the userinfo token@.
+    "addon-url-with-userinfo-behind-a-backslash-and-a-slash": (
+        _freecad_addon(0, url="https://\\/token@github.com/shaise/FreeCAD_SheetMetal"),
+        "/environment/addons/0/url",
+        HTTPS_URL,
+    ),
+    "addon-url-with-a-backslash-in-the-path": (
+        _freecad_addon(0, url="https://github.com/shaise\\FreeCAD_SheetMetal"),
+        "/environment/addons/0/url",
+        HTTPS_URL,
+    ),
+    "addon-url-with-a-port-and-no-host": (
+        _freecad_addon(0, url="https://:443/"),
+        "/environment/addons/0/url",
+        HTTPS_URL,
+    ),
+    "addon-with-a-branch-field": (
+        _freecad_addon(0, branch="main"),
+        "/environment/addons/0",
+        f"{ADDON}/additionalProperties",
+    ),
+    "no-addons": (_freecad_manifest(addons=[]), "/environment/addons", f"{FREECAD}/addons/minItems"),
+    "the-same-addon-twice": (
+        _freecad_manifest(addons=[_freecad_manifest()["environment"]["addons"][0]] * 2),
+        "/environment/addons",
+        f"{FREECAD}/addons/uniqueItems",
+    ),
+    "lock-path-above-the-package": (
+        _freecad_lock(path="../requirements.txt"),
+        "/environment/lock/path",
+        f"{LOCK_PATH}/not",
+    ),
+    "lock-path-with-an-inner-dot-dot": (
+        _freecad_lock(path="locks/../../requirements.txt"),
+        "/environment/lock/path",
+        f"{LOCK_PATH}/not",
+    ),
+    "lock-path-with-a-leading-slash": (
+        _freecad_lock(path="/etc/requirements.txt"),
+        "/environment/lock/path",
+        f"{LOCK_PATH}/pattern",
+    ),
+    "lock-sha256-too-short": (
+        _freecad_lock(sha256="9f2b6c1e"),
+        "/environment/lock/sha256",
+        "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/Sha256/pattern",
+    ),
+    # No branch of the environment oneOf matches, and none is closer than the others, so the refusal is the oneOf.
+    "lock-without-sha256": (
+        _without_lock_sha256(),
+        "/environment",
+        f"{MANIFEST}#/properties/environment/oneOf",
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    ("instance", "pointer", "schema_path"), MANIFEST_REFUSED.values(), ids=MANIFEST_REFUSED.keys()
+)
+def test_the_manifest_schema_refuses(instance: dict[str, Any], pointer: str, schema_path: str) -> None:
+    assert [(found.pointer, found.schema_path) for found in violations(MANIFEST, instance)] == [
+        (pointer, schema_path)
+    ]
+
+
+@pytest.mark.parametrize("field", ["commit", "url"])
+def test_a_stock_jsonschema_validator_refuses_a_final_newline_through_the_not(field: str) -> None:
+    """Python's re lets a pattern's $ match before a final newline, so for a stock validator only the not refuses."""
+    manifest = _freecad_manifest()
+    manifest["environment"]["addons"][0][field] += "\n"
+    stock = Draft202012Validator({"$ref": MANIFEST}, registry=_registry())
+    (refused,) = stock.iter_errors(manifest)
+    (in_freecad,) = (error for error in refused.context if error.relative_schema_path[0] == 1)
+    assert (list(in_freecad.absolute_path), in_freecad.validator) == (
+        ["environment", "addons", 0, field],
+        "not",
+    )
+
+
+def test_an_environment_lock_without_sha256_is_refused_as_a_missing_field() -> None:
+    lock = {"path": "locks/addons.requirements.txt"}
+    assert [
+        (found.pointer, found.schema_path) for found in violations(f"{MANIFEST}#/$defs/EnvironmentLock", lock)
+    ] == [("", f"{MANIFEST}#/$defs/EnvironmentLock/required")]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_the_ajv_manifest_validator_agrees_with_the_schema(tmp_path: Path) -> None:
+    valid = [*_manifest_examples(), *MANIFEST_ACCEPTED.values()]
+    instances = [*valid, *(instance for instance, _, _ in MANIFEST_REFUSED.values())]
+    runner = tmp_path / "run.mjs"
+    runner.write_text(
+        f"const {{ validate }} = await import({json.dumps((VALIDATORS / 'provider/manifest.validate.js').as_uri())});\n"
+        f"console.log(JSON.stringify({json.dumps(instances)}.map((instance) => validate(instance))));\n"
+    )
+    output = subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
+    assert json.loads(output) == [True] * len(valid) + [False] * len(MANIFEST_REFUSED)

@@ -14,14 +14,14 @@ The general model of benchhand: each capability (a feature), the MCP tools and C
 |---|---|---|---|---|---|---|---|---|
 | P0 | 2 | 1 | 1 | 0 | 0 | 0 | 2 | 0 |
 | P1 | 7 | 5 | 2 | 0 | 0 | 0 | 6 | 1 |
-| P2 | 26 | 0 | 1 | 24 | 1 | 0 | 25 | 1 |
+| P2 | 26 | 1 | 1 | 23 | 1 | 0 | 25 | 1 |
 | P3 | 11 | 0 | 1 | 8 | 2 | 0 | 9 | 2 |
 | P4 | 31 | 0 | 0 | 23 | 8 | 0 | 23 | 8 |
 | P5 | 9 | 0 | 0 | 7 | 1 | 1 | 7 | 2 |
 | P6 | 2 | 0 | 0 | 2 | 0 | 0 | 2 | 0 |
 | P7 | 2 | 0 | 0 | 2 | 0 | 0 | 2 | 0 |
 | no phase | 7 | 0 | 0 | 7 | 0 | 0 | 0 | 7 |
-| **all** | **97** | 6 | 5 | 73 | 12 | 1 | 76 | 21 |
+| **all** | **97** | 7 | 5 | 72 | 12 | 1 | 76 | 21 |
 
 MCP tools: 107 (37 planned, 64 proposed, 6 dropped). CLI commands: 30 (2 built, 15 planned, 13 proposed). Prototype commands: 73. Open questions: 21. Doc corrections: 1.
 
@@ -70,7 +70,7 @@ MCP tools: 107 (37 planned, 64 proposed, 6 dropped). CLI commands: 30 (2 built, 
 | [existing-equipment](#existing-equipment) | Existing equipment and occurrence roles | core | `containers.md:record` | planned | baseline | `contracts`, `packages/benchhand-core` | 0 | 0 |
 | [assembly-steps-and-coupons](#assembly-steps-and-coupons) | Assembly steps and joint evidence | core | `containers.md:record` | planned | baseline | `contracts`, `packages/benchhand-core` | 1 | 0 |
 | [annotation-set](#annotation-set) | Annotation set | contracts | `containers.md:record` | planned | baseline | `contracts`, `packages/benchhand-core` | 0 | 0 |
-| [freecad-environment-pins](#freecad-environment-pins) | FreeCAD addon pins and Python lock | contracts | `containers.md:freecadProvider` | planned | baseline | `contracts`, `providers/freecad` | 0 | 0 |
+| [freecad-environment-pins](#freecad-environment-pins) | FreeCAD addon pins and Python lock | contracts | `containers.md:freecadProvider` | built | baseline | `contracts` | 0 | 0 |
 | [purchased-part-fidelity](#purchased-part-fidelity) | Bought-part fidelity levels | contracts | `containers.md:record` | planned | baseline | `contracts`, `packages/benchhand-core` | 0 | 0 |
 | [supplier-calibration](#supplier-calibration) | Supplier data as calibration | contracts | `containers.md:record` | planned | baseline | `contracts`, `packages/benchhand-core` | 0 | 0 |
 | [product-identity](#product-identity) | Product identity fields | contracts | `containers.md:record` | planned | baseline | `contracts` | 0 | 0 |
@@ -209,7 +209,7 @@ flowchart LR
     existing_equipment["Existing equipment and occurrence roles<br/>P2, planned"]:::planned
     assembly_steps_and_coupons["Assembly steps and joint evidence<br/>P2, planned"]:::planned
     annotation_set["Annotation set<br/>P2, planned"]:::planned
-    freecad_environment_pins["FreeCAD addon pins and Python lock<br/>P2, planned"]:::planned
+    freecad_environment_pins["FreeCAD addon pins and Python lock<br/>P2, built"]:::built
     purchased_part_fidelity["Bought-part fidelity levels<br/>P2, planned"]:::planned
     supplier_calibration["Supplier data as calibration<br/>P2, planned"]:::planned
     product_identity["Product identity fields<br/>P2, planned"]:::planned
@@ -755,7 +755,7 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 - [documentation-set](#documentation-set) (P4, planned)
 - [part-source-provider](#part-source-provider) (P4, planned)
 - [sheet-metal-unfold](#sheet-metal-unfold) (P4, planned)
-- [freecad-environment-pins](#freecad-environment-pins) (P2, planned)
+- [freecad-environment-pins](#freecad-environment-pins) (P2, built)
 - [purchased-part-fidelity](#purchased-part-fidelity) (P2, planned)
 - [supplier-calibration](#supplier-calibration) (P2, planned)
 - [product-identity](#product-identity) (P2, planned)
@@ -2472,15 +2472,16 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 **FreeCAD addon pins and Python lock.** The provider manifest's environment.freecad gains addons: [{url, commit}] and a hashed lock of pure-Python dependencies, so addon generators and the SheetMetal unfolder (which needs networkx) run pinned.
 
 - Layer and container: contracts, `containers.md:freecadProvider`
-- Phase and status: P2, planned, baseline
-- Owner: `contracts`, `providers/freecad`
+- Phase and status: P2, built, baseline
+- Owner: `contracts`
 - Contracts: `provider/manifest.schema.json`
 - MCP tools: –
 - CLI: –
 - Depends on: [provider-environments](#provider-environments)
 - ADRs: ADR-0005, ADR-0013
+- Evidence: `contracts/provider/manifest.tsp`
+- Note: The contract is built (manifest schema 1.1.0), so contracts owns it. Installing the addons, checking each commit after checkout and checking the lock's bytes are runtime work, deferred to the environment builder (spec 010) and the FreeCAD runtime (spec 28, providers/freecad).
 - Source: plan: `docs/design-plan.md:690`
-- Contracts not yet published: environment.freecad addons and the Python lock (provider manifest)
 
 ### purchased-part-fidelity
 

@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from benchhand_contracts import SealIntent, violations
+from benchhand_contracts import ContractRefusal, SealIntent, violations
 from benchhand_contracts.models.record.seal_intent_schema import BenchhandSealIntentSealJsonProvisional
 from pydantic import ValidationError
 
@@ -75,7 +75,7 @@ def test_a_seal_intent_missing_a_field_is_refused(field: str) -> None:
     assert [(violation.pointer, violation.schema_path) for violation in found] == [
         ("", f"{SEAL_INTENT_ID}#/required")
     ]
-    with pytest.raises(ValidationError, match=field):
+    with pytest.raises(ContractRefusal, match=field):
         SealIntent.model_validate(intent)
 
 
@@ -83,11 +83,12 @@ def test_a_seal_intent_missing_a_field_is_refused(field: str) -> None:
 def test_a_seal_intent_field_set_to_null_is_refused_as_a_wrong_type_not_as_missing(field: str) -> None:
     intent = {**_intent(), field: None}
     assert _pointers(intent) == {f"/{field}"}
-    with pytest.raises(ValidationError) as refused:
+    with pytest.raises(ContractRefusal) as refused:
         SealIntent.model_validate(intent)
-    assert [(error["loc"], error["type"] == "missing") for error in refused.value.errors()] == [
-        ((field,), False)
-    ]
+    # The published schema runs on the raw input first, so the refusal is its wrong-type rule, not missing.
+    assert [(error["pointer"], error["missing"]) for error in refused.value.errors()] == [(f"/{field}", None)]
+    assert f"/{field}: " in str(refused.value)
+    assert "required" not in str(refused.value)
 
 
 @pytest.mark.parametrize("field", CARRIED_REQUIRED)
@@ -95,11 +96,13 @@ def test_a_carried_check_field_set_to_null_is_refused_as_a_wrong_type_not_as_mis
     intent = _intent()
     intent["carried"][1][field] = None
     assert _pointers(intent) == {f"/carried/1/{field}"}
-    with pytest.raises(ValidationError) as refused:
+    with pytest.raises(ContractRefusal) as refused:
         SealIntent.model_validate(intent)
-    assert [(error["loc"], error["type"] == "missing") for error in refused.value.errors()] == [
-        (("carried", 1, field), False)
-    ]
+    assert {(error["pointer"], error["missing"]) for error in refused.value.errors()} == {
+        (f"/carried/1/{field}", None)
+    }
+    assert f"/carried/1/{field}: " in str(refused.value)
+    assert "required" not in str(refused.value)
 
 
 @pytest.mark.parametrize("field", CARRIED_REQUIRED)
@@ -110,7 +113,7 @@ def test_a_carried_check_missing_a_field_is_refused(field: str) -> None:
     assert [(violation.pointer, violation.schema_path) for violation in found] == [
         ("/carried/1", f"{SEAL_INTENT_ID}#/$defs/carried_check/required")
     ]
-    with pytest.raises(ValidationError, match=field):
+    with pytest.raises(ContractRefusal, match=field):
         SealIntent.model_validate(intent)
 
 
@@ -118,7 +121,7 @@ def test_a_carried_check_of_kind_versions_is_refused_by_the_schema_and_the_check
     intent = _with_carried(kind="versions")
     assert _pointers(intent) == {"/carried/0/kind"}
     BenchhandSealIntentSealJsonProvisional.model_validate(intent)  # the generated model drops the not
-    with pytest.raises(ValidationError, match="/carried/0/kind"):
+    with pytest.raises(ContractRefusal, match="/carried/0/kind"):
         SealIntent.model_validate(intent)
 
 
@@ -130,7 +133,7 @@ def test_a_carried_check_of_a_kind_that_is_not_a_bundle_kind_is_refused() -> Non
 def test_a_subject_that_is_not_one_path_segment_is_refused(subject: str) -> None:
     intent = _with_carried(subject=subject)
     assert _pointers(intent) == {"/carried/0/subject"}
-    with pytest.raises(ValidationError, match="subject"):
+    with pytest.raises(ContractRefusal, match="subject"):
         SealIntent.model_validate(intent)
 
 
@@ -140,7 +143,7 @@ def test_a_subject_with_a_nul_is_refused_by_the_pattern_the_generated_model_keep
     assert _pointers(intent) == {"/carried/0/subject"}
     with pytest.raises(ValidationError, match="subject"):
         BenchhandSealIntentSealJsonProvisional.model_validate(intent)
-    with pytest.raises(ValidationError, match="subject"):
+    with pytest.raises(ContractRefusal, match="subject"):
         SealIntent.model_validate(intent)
 
 
@@ -152,7 +155,7 @@ def test_the_same_carried_check_twice_is_refused() -> None:
     intent = _intent()
     intent["carried"].append(copy.deepcopy(intent["carried"][0]))
     assert _pointers(intent) == {"/carried"}
-    with pytest.raises(ValidationError, match="/carried"):
+    with pytest.raises(ContractRefusal, match="/carried"):
         SealIntent.model_validate(intent)
 
 

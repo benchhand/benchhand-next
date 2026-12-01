@@ -2,6 +2,15 @@
 // Source: contracts/provider/manifest.tsp
 
 /**
+ * An https URL with a nonempty host, an optional port and no userinfo, so it can't carry credentials. No backslash or whitespace appears anywhere: a URL parser reads a backslash as a / and could then find userinfo in what looks like the path. The pattern leaves control characters to the not, which refuses a C0 or C1 control (U+0000 to U+001F, U+007F to U+009F) anywhere, a final newline included
+ */
+export type HttpsUrl = string;
+/**
+ * A full git commit id, 40 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
+ */
+export type GitCommitId = string;
+
+/**
  * A provider's manifest, benchhand-provider.toml: its name and version, the protocol version and kinds it serves, its hooks, how to start it (command, environment, timeouts), what it needs, and its CLI.
  */
 export interface BenchhandProviderToml {
@@ -64,6 +73,13 @@ export interface BenchhandProviderToml {
       }
     | {
         kind: "freecad";
+        /**
+         * The FreeCAD addons the provider needs, each pinned to a full commit id
+         *
+         * @minItems 1
+         */
+        addons?: [FreecadAddon, ...FreecadAddon[]];
+        lock?: EnvironmentLock;
       }
     | {
         kind: "system";
@@ -88,8 +104,47 @@ export interface HookDecl {
     | "cli";
   id: string;
 }
+/**
+ * A FreeCAD addon pinned to one commit of its repository
+ */
+export interface FreecadAddon {
+  /**
+   * The addon's git repository
+   */
+  url: string;
+  /**
+   * The full commit id, never a branch, a tag or an abbreviated id
+   */
+  commit: string;
+}
+/**
+ * The hashed lock of the pure-Python dependencies the addons need: a requirements file with a hash for every package
+ */
+export interface EnvironmentLock {
+  /**
+   * The lock file, relative to the provider package root, not the project root: / separators, no leading /, no .. segment and no drive letter
+   */
+  path: string;
+  /**
+   * The SHA-256 of exactly the lock file's bytes
+   */
+  sha256: string;
+}
 export interface Needs {
   freecad: boolean;
   chromium: boolean;
   network: boolean;
+}
+/**
+ * A lock file in the provider package and the sha256 of its bytes. The environment builder checks the bytes against sha256 before it installs
+ */
+export interface EnvironmentLock1 {
+  /**
+   * The lock file, relative to the provider package root, not the project root: / separators, no leading /, no .. segment and no drive letter
+   */
+  path: string;
+  /**
+   * The SHA-256 of exactly the lock file's bytes
+   */
+  sha256: string;
 }
