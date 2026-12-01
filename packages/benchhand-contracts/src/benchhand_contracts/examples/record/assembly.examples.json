@@ -803,6 +803,185 @@
               "torque": "none"
             }
           ]
+        },
+        {
+          "subassemblies": [
+            {
+              "id": "base_sub",
+              "title": "Base subassembly (base plate and pivot boss, its bushing)",
+              "parts": [
+                "LMP-0001",
+                "LMP-0008"
+              ]
+            },
+            {
+              "id": "arm_sub",
+              "title": "Arm subassembly, built on the bench (lower link, its pin and the pin's set screw)",
+              "parts": [
+                "LMP-0002",
+                "LMP-0005",
+                "LMP-0006"
+              ]
+            }
+          ],
+          "joints": [],
+          "operations": [
+            {
+              "id": "arm_bench",
+              "kind": "bench",
+              "part": "LMP-0002",
+              "sub_build": "arm_sub",
+              "fixture": "Soft-jaw bench vise",
+              "orientation": [
+                0,
+                0,
+                1
+              ]
+            },
+            {
+              "id": "arm_pin",
+              "kind": "place",
+              "part": "LMP-0005",
+              "into": "LMP-0002",
+              "direction": [
+                0,
+                0,
+                -1
+              ],
+              "acceptance": {
+                "kind": "seated",
+                "features": [
+                  "pin_shoulder"
+                ]
+              },
+              "sub_build": "arm_sub",
+              "retained_by": [
+                "arm_pin_screw"
+              ],
+              "instructions": [
+                "Hold the pin square in its bore while the set screw starts"
+              ]
+            },
+            {
+              "id": "arm_pin_screw",
+              "kind": "fasten",
+              "part": "LMP-0006",
+              "into": "LMP-0002",
+              "direction": [
+                1,
+                0,
+                0
+              ],
+              "acceptance": {
+                "kind": "torqued",
+                "features": [
+                  "screw_head"
+                ]
+              },
+              "sub_build": "arm_sub",
+              "tools": [
+                "1.5 mm hex key"
+              ],
+              "tool_access": [
+                {
+                  "tool": "1.5 mm hex key",
+                  "approach": [
+                    1,
+                    0,
+                    0
+                  ],
+                  "envelope_part": "LMP-0014"
+                }
+              ]
+            },
+            {
+              "id": "bushing_bond",
+              "kind": "join",
+              "part": "LMP-0008",
+              "into": "LMP-0001",
+              "direction": [
+                0,
+                0,
+                -1
+              ],
+              "acceptance": {
+                "kind": "seated",
+                "features": [
+                  "bushing_flange",
+                  "boss_top_face"
+                ]
+              },
+              "consumables": [
+                "Retaining adhesive"
+              ]
+            },
+            {
+              "id": "bushing_glue",
+              "kind": "hold",
+              "part": "LMP-0008",
+              "duration": {
+                "status": "known",
+                "value": {
+                  "value": 30,
+                  "units": "min"
+                },
+                "basis": "user_declared",
+                "sources": [
+                  {
+                    "kind": "user",
+                    "reference": "Clamp time the assembler allows for the bushing's adhesive",
+                    "origin": "product owner",
+                    "date": "2026-11-28"
+                  }
+                ]
+              },
+              "fixture": "Bushing press-down clamp",
+              "orientation": [
+                0,
+                0,
+                1
+              ],
+              "cure": {
+                "time": {
+                  "status": "known",
+                  "value": {
+                    "value": 20,
+                    "units": "min"
+                  },
+                  "basis": "supplier_typical",
+                  "sources": [
+                    {
+                      "kind": "datasheet",
+                      "reference": "Adhesive technical data sheet, fixture time at 23 deg C",
+                      "url": "https://example.com/adhesive-tds",
+                      "accessed": "2026-11-28"
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "id": "arm_install",
+              "kind": "place",
+              "part": "arm_sub",
+              "into": "LMP-0001",
+              "direction": [
+                0,
+                0,
+                -1
+              ],
+              "acceptance": {
+                "kind": "seated",
+                "features": [
+                  "arm_pivot_face"
+                ]
+              },
+              "retained_by": {
+                "status": "unknown",
+                "reason": "The pivot fastener that retains the arm is not chosen yet"
+              }
+            }
+          ]
         }
       ],
       "invalid": [
@@ -3065,6 +3244,524 @@
                 "max": 80,
                 "nominal": 0,
                 "torque": "none"
+              }
+            ]
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "remove-property",
+          "pointer": "/subassemblies",
+          "instance": {
+            "joints": [],
+            "operations": [
+              {
+                "id": "arm_bench",
+                "kind": "bench",
+                "part": "LMP-0002",
+                "sub_build": "arm_sub",
+                "fixture": "Soft-jaw bench vise",
+                "orientation": [
+                  0,
+                  0,
+                  1
+                ]
+              },
+              {
+                "id": "arm_pin",
+                "kind": "place",
+                "part": "LMP-0005",
+                "into": "LMP-0002",
+                "direction": [
+                  0,
+                  0,
+                  -1
+                ],
+                "acceptance": {
+                  "kind": "seated",
+                  "features": [
+                    "pin_shoulder"
+                  ]
+                },
+                "sub_build": "arm_sub",
+                "retained_by": [
+                  "arm_pin_screw"
+                ],
+                "instructions": [
+                  "Hold the pin square in its bore while the set screw starts"
+                ]
+              },
+              {
+                "id": "arm_pin_screw",
+                "kind": "fasten",
+                "part": "LMP-0006",
+                "into": "LMP-0002",
+                "direction": [
+                  1,
+                  0,
+                  0
+                ],
+                "acceptance": {
+                  "kind": "torqued",
+                  "features": [
+                    "screw_head"
+                  ]
+                },
+                "sub_build": "arm_sub",
+                "tools": [
+                  "1.5 mm hex key"
+                ],
+                "tool_access": [
+                  {
+                    "tool": "1.5 mm hex key",
+                    "approach": [
+                      1,
+                      0,
+                      0
+                    ],
+                    "envelope_part": "LMP-0014"
+                  }
+                ]
+              },
+              {
+                "id": "bushing_bond",
+                "kind": "join",
+                "part": "LMP-0008",
+                "into": "LMP-0001",
+                "direction": [
+                  0,
+                  0,
+                  -1
+                ],
+                "acceptance": {
+                  "kind": "seated",
+                  "features": [
+                    "bushing_flange",
+                    "boss_top_face"
+                  ]
+                },
+                "consumables": [
+                  "Retaining adhesive"
+                ]
+              },
+              {
+                "id": "bushing_glue",
+                "kind": "hold",
+                "part": "LMP-0008",
+                "duration": {
+                  "status": "known",
+                  "value": {
+                    "value": 30,
+                    "units": "min"
+                  },
+                  "basis": "user_declared",
+                  "sources": [
+                    {
+                      "kind": "user",
+                      "reference": "Clamp time the assembler allows for the bushing's adhesive",
+                      "origin": "product owner",
+                      "date": "2026-11-28"
+                    }
+                  ]
+                },
+                "fixture": "Bushing press-down clamp",
+                "orientation": [
+                  0,
+                  0,
+                  1
+                ],
+                "cure": {
+                  "time": {
+                    "status": "known",
+                    "value": {
+                      "value": 20,
+                      "units": "min"
+                    },
+                    "basis": "supplier_typical",
+                    "sources": [
+                      {
+                        "kind": "datasheet",
+                        "reference": "Adhesive technical data sheet, fixture time at 23 deg C",
+                        "url": "https://example.com/adhesive-tds",
+                        "accessed": "2026-11-28"
+                      }
+                    ]
+                  }
+                }
+              },
+              {
+                "id": "arm_install",
+                "kind": "place",
+                "part": "arm_sub",
+                "into": "LMP-0001",
+                "direction": [
+                  0,
+                  0,
+                  -1
+                ],
+                "acceptance": {
+                  "kind": "seated",
+                  "features": [
+                    "arm_pivot_face"
+                  ]
+                },
+                "retained_by": {
+                  "status": "unknown",
+                  "reason": "The pivot fastener that retains the arm is not chosen yet"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "subassemblies": [
+              {
+                "id": "base_sub",
+                "title": "Base subassembly (base plate and pivot boss, its bushing)",
+                "parts": [
+                  "LMP-0001",
+                  "LMP-0008"
+                ]
+              },
+              {
+                "id": "arm_sub",
+                "title": "Arm subassembly, built on the bench (lower link, its pin and the pin's set screw)",
+                "parts": [
+                  "LMP-0002",
+                  "LMP-0005",
+                  "LMP-0006"
+                ]
+              }
+            ],
+            "joints": [],
+            "operations": [
+              {
+                "id": "arm_bench",
+                "kind": "bench",
+                "part": "LMP-0002",
+                "sub_build": "arm_sub",
+                "fixture": "Soft-jaw bench vise",
+                "orientation": [
+                  0,
+                  0,
+                  1
+                ]
+              },
+              {
+                "id": "arm_pin",
+                "kind": "place",
+                "part": "LMP-0005",
+                "into": "LMP-0002",
+                "direction": [
+                  0,
+                  0,
+                  -1
+                ],
+                "acceptance": {
+                  "kind": "seated",
+                  "features": [
+                    "pin_shoulder"
+                  ]
+                },
+                "sub_build": "arm_sub",
+                "retained_by": [
+                  "arm_pin_screw"
+                ],
+                "instructions": [
+                  "Hold the pin square in its bore while the set screw starts"
+                ]
+              },
+              {
+                "id": "arm_pin_screw",
+                "kind": "fasten",
+                "part": "LMP-0006",
+                "into": "LMP-0002",
+                "direction": [
+                  1,
+                  0,
+                  0
+                ],
+                "acceptance": {
+                  "kind": "torqued",
+                  "features": [
+                    "screw_head"
+                  ]
+                },
+                "sub_build": "arm_sub",
+                "tools": [
+                  "1.5 mm hex key"
+                ],
+                "tool_access": [
+                  {
+                    "tool": "1.5 mm hex key",
+                    "approach": [
+                      1,
+                      0,
+                      0
+                    ],
+                    "envelope_part": "LMP-0014"
+                  }
+                ]
+              },
+              {
+                "id": "bushing_bond",
+                "kind": "join",
+                "part": "LMP-0008",
+                "into": "LMP-0001",
+                "direction": [
+                  0,
+                  0,
+                  -1
+                ],
+                "acceptance": {
+                  "kind": "seated",
+                  "features": [
+                    "bushing_flange",
+                    "boss_top_face"
+                  ]
+                },
+                "consumables": [
+                  "Retaining adhesive"
+                ]
+              },
+              {
+                "id": "bushing_glue",
+                "kind": "hold",
+                "part": "LMP-0008",
+                "duration": {
+                  "status": "known",
+                  "value": {
+                    "value": 30,
+                    "units": "min"
+                  },
+                  "basis": "user_declared",
+                  "sources": [
+                    {
+                      "kind": "user",
+                      "reference": "Clamp time the assembler allows for the bushing's adhesive",
+                      "origin": "product owner",
+                      "date": "2026-11-28"
+                    }
+                  ]
+                },
+                "fixture": "Bushing press-down clamp",
+                "orientation": [
+                  0,
+                  0,
+                  1
+                ],
+                "cure": {
+                  "time": {
+                    "status": "known",
+                    "value": {
+                      "value": 20,
+                      "units": "min"
+                    },
+                    "basis": "supplier_typical",
+                    "sources": [
+                      {
+                        "kind": "datasheet",
+                        "reference": "Adhesive technical data sheet, fixture time at 23 deg C",
+                        "url": "https://example.com/adhesive-tds",
+                        "accessed": "2026-11-28"
+                      }
+                    ]
+                  }
+                }
+              },
+              {
+                "id": "arm_install",
+                "kind": "place",
+                "part": "arm_sub",
+                "into": "LMP-0001",
+                "direction": [
+                  0,
+                  0,
+                  -1
+                ],
+                "acceptance": {
+                  "kind": "seated",
+                  "features": [
+                    "arm_pivot_face"
+                  ]
+                },
+                "retained_by": {
+                  "status": "unknown",
+                  "reason": "The pivot fastener that retains the arm is not chosen yet"
+                }
+              }
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "wrong-type",
+          "pointer": "/subassemblies",
+          "instance": {
+            "subassemblies": {
+              "not": "an-array"
+            },
+            "joints": [],
+            "operations": [
+              {
+                "id": "arm_bench",
+                "kind": "bench",
+                "part": "LMP-0002",
+                "sub_build": "arm_sub",
+                "fixture": "Soft-jaw bench vise",
+                "orientation": [
+                  0,
+                  0,
+                  1
+                ]
+              },
+              {
+                "id": "arm_pin",
+                "kind": "place",
+                "part": "LMP-0005",
+                "into": "LMP-0002",
+                "direction": [
+                  0,
+                  0,
+                  -1
+                ],
+                "acceptance": {
+                  "kind": "seated",
+                  "features": [
+                    "pin_shoulder"
+                  ]
+                },
+                "sub_build": "arm_sub",
+                "retained_by": [
+                  "arm_pin_screw"
+                ],
+                "instructions": [
+                  "Hold the pin square in its bore while the set screw starts"
+                ]
+              },
+              {
+                "id": "arm_pin_screw",
+                "kind": "fasten",
+                "part": "LMP-0006",
+                "into": "LMP-0002",
+                "direction": [
+                  1,
+                  0,
+                  0
+                ],
+                "acceptance": {
+                  "kind": "torqued",
+                  "features": [
+                    "screw_head"
+                  ]
+                },
+                "sub_build": "arm_sub",
+                "tools": [
+                  "1.5 mm hex key"
+                ],
+                "tool_access": [
+                  {
+                    "tool": "1.5 mm hex key",
+                    "approach": [
+                      1,
+                      0,
+                      0
+                    ],
+                    "envelope_part": "LMP-0014"
+                  }
+                ]
+              },
+              {
+                "id": "bushing_bond",
+                "kind": "join",
+                "part": "LMP-0008",
+                "into": "LMP-0001",
+                "direction": [
+                  0,
+                  0,
+                  -1
+                ],
+                "acceptance": {
+                  "kind": "seated",
+                  "features": [
+                    "bushing_flange",
+                    "boss_top_face"
+                  ]
+                },
+                "consumables": [
+                  "Retaining adhesive"
+                ]
+              },
+              {
+                "id": "bushing_glue",
+                "kind": "hold",
+                "part": "LMP-0008",
+                "duration": {
+                  "status": "known",
+                  "value": {
+                    "value": 30,
+                    "units": "min"
+                  },
+                  "basis": "user_declared",
+                  "sources": [
+                    {
+                      "kind": "user",
+                      "reference": "Clamp time the assembler allows for the bushing's adhesive",
+                      "origin": "product owner",
+                      "date": "2026-11-28"
+                    }
+                  ]
+                },
+                "fixture": "Bushing press-down clamp",
+                "orientation": [
+                  0,
+                  0,
+                  1
+                ],
+                "cure": {
+                  "time": {
+                    "status": "known",
+                    "value": {
+                      "value": 20,
+                      "units": "min"
+                    },
+                    "basis": "supplier_typical",
+                    "sources": [
+                      {
+                        "kind": "datasheet",
+                        "reference": "Adhesive technical data sheet, fixture time at 23 deg C",
+                        "url": "https://example.com/adhesive-tds",
+                        "accessed": "2026-11-28"
+                      }
+                    ]
+                  }
+                }
+              },
+              {
+                "id": "arm_install",
+                "kind": "place",
+                "part": "arm_sub",
+                "into": "LMP-0001",
+                "direction": [
+                  0,
+                  0,
+                  -1
+                ],
+                "acceptance": {
+                  "kind": "seated",
+                  "features": [
+                    "arm_pivot_face"
+                  ]
+                },
+                "retained_by": {
+                  "status": "unknown",
+                  "reason": "The pivot fastener that retains the arm is not chosen yet"
+                }
               }
             ]
           }

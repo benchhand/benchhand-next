@@ -13,7 +13,7 @@ namespace Records.Common;
 /** Record version 3 contracts. A fact is known (with sources and a basis), unknown (with a reason) or not applicable (with a reason); missing information is never a default, a zero or a pass. The record service adds the checks a schema cannot state: finite numbers, ordered intervals, unit dimensions, unit quaternions and resolved references. */
 @summary("Definitions shared by every benchhand record document")
 @id("https://benchhand.github.io/benchhand/contracts/record/common.schema.json")
-@extension("x-version", "1.2.0")
+@extension("x-version", "1.3.0")
 union Common {
   unknown,
 }
@@ -101,6 +101,10 @@ model semantic_ids is semantic_id[];
 
 @minLength(1)
 scalar text extends string;
+
+/** Text with at least one character that isn't whitespace. Whitespace is every Unicode White_Space character (every Zs character among them, and U+0085 NEXT LINE), U+FEFF, which ECMAScript's whitespace class adds, and U+001C to U+001F, which Python's str.isspace adds. The class lists them as code points, since the regex engines read \s differently */
+@pattern("[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]")
+scalar nonblank_text extends text;
 
 @minItems(1)
 model texts is text[];

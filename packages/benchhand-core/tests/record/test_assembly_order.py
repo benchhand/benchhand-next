@@ -500,15 +500,23 @@ class TestNeverInstalledPacket:
         assert self.results(result)["assembly.order@product"] == "pass"
 
 
+# The step kinds record/assembly 1.2.0 added (spec 006 B4) before this module knows them: bhn-yauh teaches it place
+# and bench, and bhn-b120 teaches it hold. Each of those beads removes its kind from this set.
+SCHEMA_ONLY_KINDS = frozenset({"place", "bench", "hold"})
+
+
 class TestSchemaParity:
     """The published record/assembly schema's assembly_operation and this module describe one set of steps.
-    A kind added to one without the other fails here."""
+    A kind added to one without the other fails here, apart from SCHEMA_ONLY_KINDS."""
 
     OPERATION = schema("assembly")["$defs"]["assembly_operation"]
 
     def test_the_schema_kinds_are_the_modules_kinds(self) -> None:
         """test_assembly_operations.py:408 test_the_schema_kinds_are_the_modules_kinds."""
-        assert tuple(self.OPERATION["properties"]["kind"]["enum"]) == ops.KINDS
+        kinds = self.OPERATION["properties"]["kind"]["enum"]
+        assert SCHEMA_ONLY_KINDS <= set(kinds)
+        assert SCHEMA_ONLY_KINDS.isdisjoint(ops.KINDS)
+        assert tuple(kind for kind in kinds if kind not in SCHEMA_ONLY_KINDS) == ops.KINDS
 
     def test_the_schema_requires_per_kind_what_the_module_requires(self) -> None:
         """test_assembly_operations.py:411 test_the_schema_requires_per_kind_what_the_module_requires."""
@@ -519,7 +527,10 @@ class TestSchemaParity:
             if kinds and needs:
                 for kind in kinds.get("enum", [kinds.get("const")]):
                     required[kind] = tuple(needs)
-        assert required == ops.REQUIRED
+        assert SCHEMA_ONLY_KINDS.isdisjoint(ops.REQUIRED)
+        assert {
+            kind: needs for kind, needs in required.items() if kind not in SCHEMA_ONLY_KINDS
+        } == ops.REQUIRED
 
 
 # The pin's kernel-free order cases outside test_assembly_operations.py: cad-motion's OrderTests

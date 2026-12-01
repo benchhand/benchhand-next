@@ -3,7 +3,7 @@
   "$id": "https://benchhand.github.io/benchhand/contracts/record/assembly.schema.json",
   "title": "benchhand assembly record (hw/assembly.yaml)",
   "description": "The assembly record, hw/assembly.yaml: subassemblies and the joints between their parts, with occurrences, operations, coupling profiles and shared mechanisms, and the assembly drawing.",
-  "x-version": "1.1.0",
+  "x-version": "1.2.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -12,7 +12,7 @@
   ],
   "properties": {
     "operations": {
-      "description": "Record version 2 installation, closure, fastening, adjustment, inspection and service operations, independent of drawings; unknown until recorded",
+      "description": "Record version 2 installation, placement, bench, hold, closure, fastening, adjustment, inspection and service operations, independent of drawings; unknown until recorded",
       "oneOf": [
         {
           "type": "array",
@@ -1084,6 +1084,185 @@
           "torque": "none"
         }
       ]
+    },
+    {
+      "subassemblies": [
+        {
+          "id": "base_sub",
+          "title": "Base subassembly (base plate and pivot boss, its bushing)",
+          "parts": [
+            "LMP-0001",
+            "LMP-0008"
+          ]
+        },
+        {
+          "id": "arm_sub",
+          "title": "Arm subassembly, built on the bench (lower link, its pin and the pin's set screw)",
+          "parts": [
+            "LMP-0002",
+            "LMP-0005",
+            "LMP-0006"
+          ]
+        }
+      ],
+      "joints": [],
+      "operations": [
+        {
+          "id": "arm_bench",
+          "kind": "bench",
+          "part": "LMP-0002",
+          "sub_build": "arm_sub",
+          "fixture": "Soft-jaw bench vise",
+          "orientation": [
+            0,
+            0,
+            1
+          ]
+        },
+        {
+          "id": "arm_pin",
+          "kind": "place",
+          "part": "LMP-0005",
+          "into": "LMP-0002",
+          "direction": [
+            0,
+            0,
+            -1
+          ],
+          "acceptance": {
+            "kind": "seated",
+            "features": [
+              "pin_shoulder"
+            ]
+          },
+          "sub_build": "arm_sub",
+          "retained_by": [
+            "arm_pin_screw"
+          ],
+          "instructions": [
+            "Hold the pin square in its bore while the set screw starts"
+          ]
+        },
+        {
+          "id": "arm_pin_screw",
+          "kind": "fasten",
+          "part": "LMP-0006",
+          "into": "LMP-0002",
+          "direction": [
+            1,
+            0,
+            0
+          ],
+          "acceptance": {
+            "kind": "torqued",
+            "features": [
+              "screw_head"
+            ]
+          },
+          "sub_build": "arm_sub",
+          "tools": [
+            "1.5 mm hex key"
+          ],
+          "tool_access": [
+            {
+              "tool": "1.5 mm hex key",
+              "approach": [
+                1,
+                0,
+                0
+              ],
+              "envelope_part": "LMP-0014"
+            }
+          ]
+        },
+        {
+          "id": "bushing_bond",
+          "kind": "join",
+          "part": "LMP-0008",
+          "into": "LMP-0001",
+          "direction": [
+            0,
+            0,
+            -1
+          ],
+          "acceptance": {
+            "kind": "seated",
+            "features": [
+              "bushing_flange",
+              "boss_top_face"
+            ]
+          },
+          "consumables": [
+            "Retaining adhesive"
+          ]
+        },
+        {
+          "id": "bushing_glue",
+          "kind": "hold",
+          "part": "LMP-0008",
+          "duration": {
+            "status": "known",
+            "value": {
+              "value": 30,
+              "units": "min"
+            },
+            "basis": "user_declared",
+            "sources": [
+              {
+                "kind": "user",
+                "reference": "Clamp time the assembler allows for the bushing's adhesive",
+                "origin": "product owner",
+                "date": "2026-11-28"
+              }
+            ]
+          },
+          "fixture": "Bushing press-down clamp",
+          "orientation": [
+            0,
+            0,
+            1
+          ],
+          "cure": {
+            "time": {
+              "status": "known",
+              "value": {
+                "value": 20,
+                "units": "min"
+              },
+              "basis": "supplier_typical",
+              "sources": [
+                {
+                  "kind": "datasheet",
+                  "reference": "Adhesive technical data sheet, fixture time at 23 deg C",
+                  "url": "https://example.com/adhesive-tds",
+                  "accessed": "2026-11-28"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "arm_install",
+          "kind": "place",
+          "part": "arm_sub",
+          "into": "LMP-0001",
+          "direction": [
+            0,
+            0,
+            -1
+          ],
+          "acceptance": {
+            "kind": "seated",
+            "features": [
+              "arm_pivot_face"
+            ]
+          },
+          "retained_by": {
+            "status": "unknown",
+            "reason": "The pivot fastener that retains the arm is not chosen yet"
+          }
+        }
+      ]
     }
   ],
   "$defs": {
@@ -1507,7 +1686,7 @@
       }
     },
     "assembly_operation": {
-      "description": "One assembly operation. An installation step puts `part` into `into` along `direction` (in the receiving part's model frame) until the acceptance holds; the fit, insert or ring comes from the interface limit of the same kind. predecessors name the operations that must come first, closes the parts it encloses, and tool_access the tools that must reach. A tool name alone is display text: its reach stays unknown. path, when given, is the part's insertion path; without it the part travels in a straight line along direction, and checks report that default. edge_distance is a fastener, insert or heat-set joint's distance from its hole to the nearest edge against its sourced criterion",
+      "description": "One assembly operation. A joining step (press_fit, heat_set, retaining_ring, insert, fasten or join) puts `part` into `into` along `direction` (in the receiving part's model frame) until the acceptance holds; the fit, insert or ring comes from the interface limit of the same kind. predecessors name the operations that must come first, closes the parts it encloses, and tool_access the tools that must reach. A tool name alone is display text: its reach stays unknown. path, when given, is the part's insertion path; without it the part travels in a straight line along direction, and checks report that default. edge_distance is a fastener, insert or heat-set joint's distance from its hole to the nearest edge against its sourced criterion. A place step installs `part` without a joint, and retained_by names the later joining steps that hold it. A bench step opens the sub-build named by sub_build on its base `part`. A hold step keeps `part` in its fixture, in orientation, for duration. sub_build is the key of the sub-build unit a step belongs to, and instructions are written guidance that no check reads. The schema refuses a field that a kind forbids; validate checks what needs the whole record",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -1517,8 +1696,7 @@
       ],
       "properties": {
         "id": {
-          "type": "string",
-          "pattern": "^[a-z][a-z0-9_-]*$"
+          "$ref": "common.schema.json#/$defs/assembly_operation_id"
         },
         "kind": {
           "enum": [
@@ -1531,11 +1709,26 @@
             "close",
             "adjust",
             "inspect",
-            "disassemble"
+            "disassemble",
+            "place",
+            "bench",
+            "hold"
           ]
         },
         "part": {
-          "$ref": "#/$defs/part_ref"
+          "description": "The part the step moves or works on, or the id of a sub-build that a place or joining step installs as one unit",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/part_ref"
+            },
+            {
+              "$ref": "#/$defs/subassembly_id"
+            }
+          ]
+        },
+        "sub_build": {
+          "description": "The key of the sub-build unit the step belongs to: the id of the record subassembly the unit builds. A bench step opens the unit",
+          "$ref": "#/$defs/subassembly_id"
         },
         "into": {
           "$ref": "#/$defs/part_ref"
@@ -1544,6 +1737,7 @@
           "$ref": "common.schema.json#/$defs/interface_id"
         },
         "direction": {
+          "description": "The direction `part` travels to its installed pose, in the receiving part's model frame",
           "$ref": "common.schema.json#/$defs/vector"
         },
         "acceptance": {
@@ -1599,8 +1793,7 @@
           "minItems": 1,
           "uniqueItems": true,
           "items": {
-            "type": "string",
-            "pattern": "^[a-z][a-z0-9_-]*$"
+            "$ref": "common.schema.json#/$defs/assembly_operation_id"
           }
         },
         "closes": {
@@ -1630,13 +1823,19 @@
                 "$ref": "common.schema.json#/$defs/profile_id"
               },
               "approach": {
+                "description": "The direction the tool approaches along, in the receiving part's model frame",
                 "$ref": "common.schema.json#/$defs/vector"
               },
               "reach": {
                 "$ref": "common.schema.json#/$defs/quantity_fact"
               },
               "envelope": {
+                "description": "The tool's envelope geometry file, authored in the operated part's model frame at the engaged pose. Only the operated part's composed placement moves it into the assembly frame",
                 "$ref": "common.schema.json#/$defs/text_fact"
+              },
+              "envelope_part": {
+                "description": "The PN of a project part whose built geometry is the tool's envelope, in place of envelope. The geometry is in the operated part's model frame at the engaged pose, and only the operated part's composed placement moves it into the assembly frame",
+                "$ref": "common.schema.json#/$defs/pn"
               }
             }
           }
@@ -1720,6 +1919,53 @@
         "inspection": {
           "type": "string",
           "minLength": 1
+        },
+        "retained_by": {
+          "description": "place only: the later joining steps that hold the placed part, or an open fact with its reason when no step holds it",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/retaining_steps"
+            },
+            {
+              "$ref": "common.schema.json#/$defs/fact_open"
+            }
+          ]
+        },
+        "instructions": {
+          "description": "Written guidance for the step, which the build guide and the assembly sheets print. No check reads it",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "common.schema.json#/$defs/nonblank_text"
+          }
+        },
+        "duration": {
+          "description": "hold: how long the part stays in its fixture, a time",
+          "$ref": "common.schema.json#/$defs/quantity_fact"
+        },
+        "fixture": {
+          "description": "hold or bench: what holds the part",
+          "$ref": "common.schema.json#/$defs/text"
+        },
+        "orientation": {
+          "description": "hold or bench: the part's up direction while it is held, in its own model frame",
+          "$ref": "common.schema.json#/$defs/vector"
+        },
+        "cure": {
+          "description": "hold: the cure time and temperature of the adhesive or potting. Each counts only as a known fact with a datasheet source, and the hold lasts at least the cure time",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "time"
+          ],
+          "properties": {
+            "time": {
+              "$ref": "common.schema.json#/$defs/quantity_fact"
+            },
+            "temperature": {
+              "$ref": "common.schema.json#/$defs/quantity_fact"
+            }
+          }
         }
       },
       "allOf": [
@@ -1851,13 +2097,196 @@
                   "insert",
                   "fasten",
                   "join",
-                  "close"
+                  "close",
+                  "place"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "place"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "into",
+              "direction",
+              "acceptance"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "edge_distance"
+                  ]
+                },
+                {
+                  "required": [
+                    "engagement"
+                  ]
+                },
+                {
+                  "required": [
+                    "torque"
+                  ]
+                },
+                {
+                  "required": [
+                    "retention"
+                  ]
+                },
+                {
+                  "required": [
+                    "closes"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "bench"
+              }
+            }
+          },
+          "then": {
+            "propertyNames": {
+              "enum": [
+                "id",
+                "kind",
+                "part",
+                "sub_build",
+                "fixture",
+                "orientation",
+                "instructions"
+              ]
+            },
+            "required": [
+              "sub_build"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "hold"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "duration",
+              "fixture",
+              "orientation"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "into"
+                  ]
+                },
+                {
+                  "required": [
+                    "direction"
+                  ]
+                },
+                {
+                  "required": [
+                    "path"
+                  ]
+                },
+                {
+                  "required": [
+                    "edge_distance"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "retained_by"
+            ]
+          },
+          "then": {
+            "properties": {
+              "kind": {
+                "const": "place"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "anyOf": [
+              {
+                "required": [
+                  "duration"
+                ]
+              },
+              {
+                "required": [
+                  "cure"
+                ]
+              }
+            ]
+          },
+          "then": {
+            "properties": {
+              "kind": {
+                "const": "hold"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "anyOf": [
+              {
+                "required": [
+                  "fixture"
+                ]
+              },
+              {
+                "required": [
+                  "orientation"
+                ]
+              }
+            ]
+          },
+          "then": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "hold",
+                  "bench"
                 ]
               }
             }
           }
         }
       ]
+    },
+    "retaining_steps": {
+      "description": "The ids of the joining steps that retain a placed part, each once",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "common.schema.json#/$defs/assembly_operation_id"
+      }
     }
   }
 }

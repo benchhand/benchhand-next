@@ -18,3 +18,4 @@ export declare const validateplacement: ValidateFunction;
 export declare const validatedrawing_item: ValidateFunction;
 export declare const validateassembly_drawing: ValidateFunction;
 export declare const validateassembly_operation: ValidateFunction;
+export declare const validateretaining_steps: ValidateFunction;

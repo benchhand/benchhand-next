@@ -174,6 +174,9 @@ class Kind1(Enum):
     adjust = "adjust"
     inspect = "inspect"
     disassemble = "disassemble"
+    place = "place"
+    bench = "bench"
+    hold = "hold"
 
 
 class Kind2(Enum):
@@ -332,6 +335,19 @@ class Path(ContractModel):
     via: Annotated[list[common_schema.Vector] | None, Field(min_length=1)] = None
 
 
+class RetainingSteps(RootModel[list[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]*$")]]]):
+    """
+    The ids of the joining steps that retain a placed part, each once
+    """
+
+    root: Annotated[
+        list[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]*$")]], Field(min_length=1)
+    ]
+    """
+    The ids of the joining steps that retain a placed part, each once
+    """
+
+
 class Occurrence(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -458,6 +474,9 @@ class ToolAccessItem(ContractModel):
     A capability or material profile id: it names a record, never a process
     """
     approach: Annotated[list[float] | None, Field(max_length=3, min_length=3)] = None
+    """
+    The direction the tool approaches along, in the receiving part's model frame
+    """
     reach: Annotated[
         common_schema.QuantityFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable | None,
         Field(discriminator="status"),
@@ -466,6 +485,13 @@ class ToolAccessItem(ContractModel):
         common_schema.TextFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable | None,
         Field(discriminator="status"),
     ] = None
+    """
+    The tool's envelope geometry file, authored in the operated part's model frame at the engaged pose. Only the operated part's composed placement moves it into the assembly frame
+    """
+    envelope_part: Annotated[str | None, Field(pattern="^[A-Z]{2,5}-[0-9]{4}$")] = None
+    """
+    The PN of a project part whose built geometry is the tool's envelope, in place of envelope. The geometry is in the operated part's model frame at the engaged pose, and only the operated part's composed placement moves it into the assembly frame
+    """
 
 
 class Criterion(Criterion_1):
@@ -502,9 +528,28 @@ class EdgeDistance(ContractModel):
     ]
 
 
+class Cure(ContractModel):
+    """
+    hold: the cure time and temperature of the adhesive or potting. Each counts only as a known fact with a datasheet source, and the hold lasts at least the cure time
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    time: Annotated[
+        common_schema.QuantityFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable,
+        Field(discriminator="status"),
+    ]
+    temperature: Annotated[
+        common_schema.QuantityFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable | None,
+        Field(discriminator="status"),
+    ] = None
+
+
 class AssemblyOperation(ContractModel):
     """
-    One assembly operation. An installation step puts `part` into `into` along `direction` (in the receiving part's model frame) until the acceptance holds; the fit, insert or ring comes from the interface limit of the same kind. predecessors name the operations that must come first, closes the parts it encloses, and tool_access the tools that must reach. A tool name alone is display text: its reach stays unknown. path, when given, is the part's insertion path; without it the part travels in a straight line along direction, and checks report that default. edge_distance is a fastener, insert or heat-set joint's distance from its hole to the nearest edge against its sourced criterion
+    One assembly operation. A joining step (press_fit, heat_set, retaining_ring, insert, fasten or join) puts `part` into `into` along `direction` (in the receiving part's model frame) until the acceptance holds; the fit, insert or ring comes from the interface limit of the same kind. predecessors name the operations that must come first, closes the parts it encloses, and tool_access the tools that must reach. A tool name alone is display text: its reach stays unknown. path, when given, is the part's insertion path; without it the part travels in a straight line along direction, and checks report that default. edge_distance is a fastener, insert or heat-set joint's distance from its hole to the nearest edge against its sourced criterion. A place step installs `part` without a joint, and retained_by names the later joining steps that hold it. A bench step opens the sub-build named by sub_build on its base `part`. A hold step keeps `part` in its fixture, in orientation, for duration. sub_build is the key of the sub-build unit a step belongs to, and instructions are written guidance that no check reads. The schema refuses a field that a kind forbids; validate checks what needs the whole record
     """
 
     model_config = ConfigDict(
@@ -512,13 +557,21 @@ class AssemblyOperation(ContractModel):
         populate_by_name=True,
     )
     id: Annotated[str, Field(pattern="^[a-z][a-z0-9_-]*$")]
+    """
+    an assembly.yaml operations id
+    """
     kind: Kind1
     part: (
         Annotated[str, StringConstraints(pattern=r"^[A-Z]{2,5}-[0-9]{4}$")]
         | Annotated[str, StringConstraints(pattern=r"^@[a-z][a-z0-9_-]*$")]
+        | Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]*$")]
     )
     """
-    An occurrence reference, or a PN that has exactly one occurrence
+    The part the step moves or works on, or the id of a sub-build that a place or joining step installs as one unit
+    """
+    sub_build: Annotated[str | None, Field(pattern="^[a-z][a-z0-9_-]*$")] = None
+    """
+    The key of the sub-build unit the step belongs to: the id of the record subassembly the unit builds. A bench step opens the unit
     """
     into: (
         Annotated[str, StringConstraints(pattern=r"^[A-Z]{2,5}-[0-9]{4}$")]
@@ -530,6 +583,9 @@ class AssemblyOperation(ContractModel):
     """
     interface: Annotated[str | None, Field(pattern="^IF-[0-9]{3}$")] = None
     direction: Annotated[list[float] | None, Field(max_length=3, min_length=3)] = None
+    """
+    The direction `part` travels to its installed pose, in the receiving part's model frame
+    """
     acceptance: Acceptance | None = None
     tools: list[Annotated[str, StringConstraints(min_length=1)]] | None = None
     consumables: list[Annotated[str, StringConstraints(min_length=1)]] | None = None
@@ -574,6 +630,45 @@ class AssemblyOperation(ContractModel):
     The insertion path of `part`: its offsets in mm from the installed pose, in the receiving part's model frame, keeping the installed orientation. The part starts at start, passes via in order and arrives installed; the last leg runs along direction
     """
     inspection: Annotated[str | None, Field(min_length=1)] = None
+    retained_by: RetainingSteps | common_schema.FactUnknown | common_schema.FactNotApplicable | None = None
+    """
+    place only: the later joining steps that hold the placed part, or an open fact with its reason when no step holds it
+    """
+    instructions: Annotated[
+        list[
+            Annotated[
+                str,
+                StringConstraints(
+                    min_length=1,
+                    pattern=r"[^\u0009-\u000d\u001c-\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]",
+                ),
+            ]
+        ]
+        | None,
+        Field(min_length=1),
+    ] = None
+    """
+    Written guidance for the step, which the build guide and the assembly sheets print. No check reads it
+    """
+    duration: Annotated[
+        common_schema.QuantityFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable | None,
+        Field(discriminator="status"),
+    ] = None
+    """
+    hold: how long the part stays in its fixture, a time
+    """
+    fixture: Annotated[str | None, Field(min_length=1)] = None
+    """
+    hold or bench: what holds the part
+    """
+    orientation: Annotated[list[float] | None, Field(max_length=3, min_length=3)] = None
+    """
+    hold or bench: the part's up direction while it is held, in its own model frame
+    """
+    cure: Cure | None = None
+    """
+    hold: the cure time and temperature of the adhesive or potting. Each counts only as a known fact with a datasheet source, and the hold lasts at least the cure time
+    """
 
 
 class Joints(ContractModel):
@@ -667,7 +762,7 @@ class BenchhandAssemblyRecordHwAssemblyYaml(ContractModel):
     )
     operations: list[AssemblyOperation] | common_schema.FactUnknown | None = None
     """
-    Record version 2 installation, closure, fastening, adjustment, inspection and service operations, independent of drawings; unknown until recorded
+    Record version 2 installation, placement, bench, hold, closure, fastening, adjustment, inspection and service operations, independent of drawings; unknown until recorded
     """
     occurrences: Annotated[list[Occurrence] | None, Field(min_length=1)] = None
     """

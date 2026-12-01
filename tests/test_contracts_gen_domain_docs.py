@@ -165,7 +165,7 @@ def test_the_readme_lists_each_arrow_of_the_overview_in_a_table() -> None:
     rows = [line for line in section.splitlines() if line.startswith("| ")]
     assert rows[0] == "| Source | Relation | Target | Cardinality |"
     assert len(rows) - 1 == len(overview_rows(build_model(contracts), ref_counts(contracts)))
-    assert "| assembly | references | common (library) | 31 refs |" in rows
+    assert "| assembly | references | common (library) | 42 refs |" in rows
 
 
 def test_every_committed_svg_has_a_title_and_a_description() -> None:
