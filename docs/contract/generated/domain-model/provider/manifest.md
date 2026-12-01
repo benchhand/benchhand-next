@@ -6,7 +6,7 @@ A provider's manifest, benchhand-provider.toml: its name and version, the protoc
 
 ## Diagrams
 
-9 types in 1 diagrams.
+10 types in 1 diagrams.
 
 ### 1. `manifest`
 
@@ -18,9 +18,12 @@ Relationships in diagram 1:
 |---|---|---|---|
 | manifest | composition via `protocol` | manifest.protocol | 1 |
 | manifest | association via `hooks` | HookDecl (provider/protocol) | 1..* |
+| manifest.environment.uv | composition via `lock` | EnvironmentLock | 0..1 |
+| manifest.environment.uv | composition via `files` | PinnedFile | 0..* |
 | manifest.environment | inheritance (the source is the parent) | manifest.environment.uv | — |
 | manifest.environment.freecad | composition via `addons` | FreecadAddon | 0..* |
 | manifest.environment.freecad | composition via `lock` | EnvironmentLock | 0..1 |
+| manifest.environment.freecad | composition via `files` | PinnedFile | 0..* |
 | manifest.environment | inheritance (the source is the parent) | manifest.environment.freecad | — |
 | manifest.environment | inheritance (the source is the parent) | manifest.environment.system | — |
 | manifest | composition via `environment` | manifest.environment | 1 |
@@ -35,7 +38,7 @@ Types of other contracts, drawn as stubs: [`provider/protocol`](protocol.md).
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `name` | `string` | yes |  |
+| `name` | `ProviderName` | yes |  |
 | `version` | `string` | yes |  |
 | `summary` | `string` | no |  |
 | `protocol` | `object` | yes |  |
@@ -68,23 +71,8 @@ Types of other contracts, drawn as stubs: [`provider/protocol`](protocol.md).
 | `kind` | `const uv` | yes |  |
 | `requires-python` | `string` | yes |  |
 | `dependencies` | `string[]` | yes |  |
-
-### `manifest.environment.freecad`
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `kind` | `const freecad` | yes |  |
-| `addons` | `FreecadAddon[1..*]` | no | The FreeCAD addons the provider needs, each pinned to a full commit id |
-| `lock` | `EnvironmentLock` | no | The hashed lock of the pure-Python dependencies the addons need: a requirements file with a hash for every package |
-
-### `FreecadAddon`
-
-A FreeCAD addon pinned to one commit of its repository
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `url` | `HttpsUrl` | yes | The addon's git repository |
-| `commit` | `GitCommitId` | yes | The full commit id, never a branch, a tag or an abbreviated id |
+| `lock` | `EnvironmentLock` | no | The hashed lock of the resolved dependency set, so a rebuild installs the same versions |
+| `files` | `PinnedFile[1..*]` | no | The pinned upstream files the provider needs |
 
 ### `EnvironmentLock`
 
@@ -94,6 +82,34 @@ A lock file in the provider package and the sha256 of its bytes. The environment
 |---|---|---|---|
 | `path` | `ProjectPath` | yes | The lock file, relative to the provider package root, not the project root: / separators, no leading /, no .. segment and no drive letter |
 | `sha256` | `Sha256` | yes | The SHA-256 of exactly the lock file's bytes |
+
+### `PinnedFile`
+
+An upstream file the environment builder downloads into the environment's files folder. It keeps the file only when the sha256 of its bytes matches, and benchhand never rehosts it
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `name` | `PinnedFileName` | yes | The file's name in the files folder, unique in the list |
+| `url` | `HttpsUrl` | yes | Where the builder downloads the file |
+| `sha256` | `Sha256` | yes | The SHA-256 of exactly the file's bytes |
+
+### `manifest.environment.freecad`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `kind` | `const freecad` | yes |  |
+| `addons` | `FreecadAddon[1..*]` | no | The FreeCAD addons the provider needs, each pinned to a full commit id |
+| `lock` | `EnvironmentLock` | no | The hashed lock of the pure-Python dependencies the addons need: a requirements file with a hash for every package |
+| `files` | `PinnedFile[1..*]` | no | The pinned upstream files the provider needs |
+
+### `FreecadAddon`
+
+A FreeCAD addon pinned to one commit of its repository
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `url` | `HttpsUrl` | yes | The addon's git repository |
+| `commit` | `GitCommitId` | yes | The full commit id, never a branch, a tag or an abbreviated id |
 
 ### `manifest.environment.system`
 
@@ -105,5 +121,6 @@ A lock file in the provider package and the sha256 of its bytes. The environment
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `name` | `string` | yes |  |
+| `name` | `CliCommandName` | yes |  |
 | `summary` | `string` | yes |  |
+| `access` | `enum read\|admin` | no | What the subcommand may do: read runs diagnostics, admin administers the provider's own environment. Neither writes the design record. An absent access is read |

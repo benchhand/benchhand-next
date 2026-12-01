@@ -3,12 +3,14 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """The provider/settings contract, the providers table of benchhand.toml (spec 010, plan Contracts, New 1; FR-019,
-FR-042, FR-044), and the provider/protocol 1.2.0 changes: codeDigest and the cli/run params (plan Contracts, Changed;
-FR-029, FR-052). Each case runs through the published schema in Python, the generated model and the generated Ajv
-validator."""
+FR-042, FR-044), the provider/protocol 1.2.0 changes: codeDigest and the cli/run params (plan Contracts, Changed;
+FR-029, FR-052), and the provider/manifest 1.2.0 changes: ProviderName, cli access, the pinned files and the uv lock
+(FR-051, FR-053, FR-062, FR-071; lead decision 010-Q2). Each case runs through the published schema in Python, the
+generated model or its checked wrapper, and the generated Ajv validator."""
 
 from __future__ import annotations
 
+import copy
 import json
 import shutil
 import subprocess
@@ -17,7 +19,7 @@ from typing import Any, NamedTuple
 
 import benchhand_contracts
 import pytest
-from benchhand_contracts import violations
+from benchhand_contracts import ContractRefusal, ProviderManifest, violations
 from benchhand_contracts.models.provider.protocol_schema import CliRunParams, InitializeResult
 from benchhand_contracts.models.provider.settings_schema import BenchhandProviderSettingsProvisional
 from pydantic import ValidationError
@@ -333,3 +335,268 @@ def test_the_ajv_protocol_validators_agree_with_the_schema(tmp_path: Path) -> No
     )
     output = subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
     assert json.loads(output) == [expected for _, _, expected in cases]
+
+
+# --- provider/manifest 1.2.0 ---------------------------------------------------------------------------------
+
+PROVIDER_MANIFEST = f"{CONTRACTS}provider/manifest.schema.json"
+ENVIRONMENT = f"{PROVIDER_MANIFEST}#/properties/environment/oneOf"
+PINNED_FILE = f"{PROVIDER_MANIFEST}#/$defs/PinnedFile"
+PINNED_FILE_NAME = f"{PROVIDER_MANIFEST}#/$defs/PinnedFileName"
+FILE_SHA256 = "3770188f2b2afb697c0c5238caca76ea9483d244170012cf614925b476f22a7d"
+
+
+def _manifest_schema() -> dict[str, Any]:
+    return json.loads((PACKAGE / "schemas/provider/manifest.schema.json").read_text())
+
+
+def _manifest_example(name: str) -> dict[str, Any]:
+    (example,) = (example for example in _manifest_schema()["examples"] if example["name"] == name)
+    return copy.deepcopy(example)
+
+
+def _calculix(**environment: Any) -> dict[str, Any]:
+    manifest = _manifest_example("solver-calculix")
+    manifest["environment"].update(environment)
+    return manifest
+
+
+def _without_lock() -> dict[str, Any]:
+    manifest = _calculix()
+    del manifest["environment"]["lock"]
+    return manifest
+
+
+def _pinned_file(**fields: Any) -> dict[str, Any]:
+    manifest = _calculix()
+    manifest["environment"]["files"][0].update(fields)
+    return manifest
+
+
+def _with_admin_access(access: str) -> dict[str, Any]:
+    manifest = _calculix()
+    manifest["cli"][1]["access"] = access
+    return manifest
+
+
+def _freecad_with_files(files: list[dict[str, Any]]) -> dict[str, Any]:
+    manifest = _manifest_example("cad-app-freecad")
+    manifest["environment"]["files"] = files
+    return manifest
+
+
+def test_the_manifest_contract_is_at_1_2_0_with_its_shapes_by_reference() -> None:
+    published = _manifest_schema()
+    assert published["x-version"] == "1.2.0"
+    uv = published["properties"]["environment"]["oneOf"][0]["properties"]
+    assert uv["lock"]["$ref"] == "#/$defs/EnvironmentLock"
+    assert uv["files"]["items"] == {"$ref": "#/$defs/PinnedFile"}
+    assert published["properties"]["name"] == {"$ref": "#/$defs/ProviderName"}
+    cli = published["properties"]["cli"]["items"]["properties"]
+    assert cli["name"] == {"$ref": "protocol.schema.json#/$defs/CliCommandName"}
+    assert (cli["access"]["enum"], cli["access"]["default"]) == (["read", "admin"], "read")
+
+
+def test_the_calculix_example_has_a_lock_two_pinned_files_and_an_admin_entry() -> None:
+    example = _manifest_example("solver-calculix")
+    assert example["environment"]["kind"] == "uv"
+    assert set(example["environment"]["lock"]) == {"path", "sha256"}
+    assert len(example["environment"]["files"]) == 2
+    assert [entry["access"] for entry in example["cli"]] == ["read", "admin"]
+
+
+def test_a_cli_entry_without_access_is_read() -> None:
+    # The 1.1.0 kernel example's probe entry gives no access.
+    kernel = _manifest_example("kernel-build123d")
+    assert "access" not in kernel["cli"][0]
+    cli = ProviderManifest.model_validate(kernel).cli
+    assert cli is not None
+    assert cli[0].access.value == "read"
+
+
+MANIFEST_ACCEPTED = {
+    "freecad-with-a-pinned-file": _freecad_with_files(
+        [{"name": "FCGear.zip", "url": "https://example.org/fcgear/FCGear.zip", "sha256": FILE_SHA256}]
+    ),
+    "uv-with-files-and-no-lock": _without_lock(),
+    "pinned-file-name-of-128-characters": _pinned_file(name="a" * 128),
+    "pinned-file-name-with-a-digit-dots-dashes-and-underscores": _pinned_file(name="2.21_ccx-src.tar.bz2"),
+}
+
+
+@pytest.mark.parametrize("instance", MANIFEST_ACCEPTED.values(), ids=MANIFEST_ACCEPTED.keys())
+def test_the_manifest_schema_and_wrapper_accept(instance: dict[str, Any]) -> None:
+    assert violations(PROVIDER_MANIFEST, instance) == []
+    ProviderManifest.model_validate(instance)
+
+
+MANIFEST_REFUSED = {
+    "pinned-file-url-over-http": (
+        _pinned_file(url="http://www.dhondt.de/ccx_2.21.src.tar.bz2"),
+        "/environment/files/0/url",
+        f"{PROVIDER_MANIFEST}#/$defs/HttpsUrl/pattern",
+    ),
+    "pinned-file-sha256-of-8-hex": (
+        _pinned_file(sha256="3770188f"),
+        "/environment/files/0/sha256",
+        SHA256_PATTERN,
+    ),
+    "pinned-file-sha256-in-uppercase": (
+        _pinned_file(sha256=FILE_SHA256.upper()),
+        "/environment/files/0/sha256",
+        SHA256_PATTERN,
+    ),
+    "pinned-file-name-with-a-slash": (
+        _pinned_file(name="bin/ccx"),
+        "/environment/files/0/name",
+        f"{PINNED_FILE_NAME}/pattern",
+    ),
+    "pinned-file-name-of-two-dots": (
+        _pinned_file(name=".."),
+        "/environment/files/0/name",
+        f"{PINNED_FILE_NAME}/pattern",
+    ),
+    "pinned-file-name-with-a-leading-dot": (
+        _pinned_file(name=".ccx"),
+        "/environment/files/0/name",
+        f"{PINNED_FILE_NAME}/pattern",
+    ),
+    "pinned-file-name-of-129-characters": (
+        _pinned_file(name="a" * 129),
+        "/environment/files/0/name",
+        f"{PINNED_FILE_NAME}/pattern",
+    ),
+    "pinned-file-name-with-a-final-newline": (
+        _pinned_file(name="ccx\n"),
+        "/environment/files/0/name",
+        f"{PINNED_FILE_NAME}/pattern",
+    ),
+    "pinned-file-without-sha256": (
+        _calculix(files=[{"name": "ccx", "url": "https://www.dhondt.de/ccx"}]),
+        "/environment/files/0",
+        f"{PINNED_FILE}/required",
+    ),
+    "pinned-file-with-a-size-field": (
+        _pinned_file(size=4096),
+        "/environment/files/0",
+        f"{PINNED_FILE}/additionalProperties",
+    ),
+    "empty-uv-files-list": (
+        _calculix(files=[]),
+        "/environment/files",
+        f"{ENVIRONMENT}/0/properties/files/minItems",
+    ),
+    "empty-freecad-files-list": (
+        _freecad_with_files([]),
+        "/environment/files",
+        f"{ENVIRONMENT}/1/properties/files/minItems",
+    ),
+    # A valid system environment but for files, so only the files rule refuses it.
+    "files-on-a-system-environment": (
+        {**_calculix(), "environment": {"kind": "system", "files": _calculix()["environment"]["files"]}},
+        "/environment",
+        f"{ENVIRONMENT}/2/additionalProperties",
+    ),
+    "uv-lock-path-above-the-package": (
+        _calculix(lock={"path": "../requirements.txt", "sha256": FILE_SHA256}),
+        "/environment/lock/path",
+        f"{CONTRACTS}common/finding.schema.json#/$defs/ProjectPath/not",
+    ),
+    "cli-access-of-write": (
+        _with_admin_access("write"),
+        "/cli/1/access",
+        f"{PROVIDER_MANIFEST}#/properties/cli/items/properties/access/enum",
+    ),
+    "provider-name-in-uppercase": (
+        {**_calculix(), "name": "Solver-CalculiX"},
+        "/name",
+        f"{PROVIDER_MANIFEST}#/$defs/ProviderName/pattern",
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    ("instance", "pointer", "schema_path"), MANIFEST_REFUSED.values(), ids=MANIFEST_REFUSED.keys()
+)
+def test_the_manifest_schema_and_wrapper_refuse(
+    instance: dict[str, Any], pointer: str, schema_path: str
+) -> None:
+    assert [(found.pointer, found.schema_path) for found in violations(PROVIDER_MANIFEST, instance)] == [
+        (pointer, schema_path)
+    ]
+    with pytest.raises(ContractRefusal, match="manifest.schema.json"):
+        ProviderManifest.model_validate(instance)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_the_ajv_manifest_validator_agrees_with_the_schema(tmp_path: Path) -> None:
+    accepted = [*_manifest_schema()["examples"], *MANIFEST_ACCEPTED.values()]
+    instances = [*accepted, *(instance for instance, _, _ in MANIFEST_REFUSED.values())]
+    runner = tmp_path / "run.mjs"
+    runner.write_text(
+        f"const {{ validate }} = await import({json.dumps((VALIDATORS / 'provider/manifest.validate.js').as_uri())});\n"
+        f"console.log(JSON.stringify({json.dumps(instances)}.map((instance) => validate(instance))));\n"
+    )
+    output = subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
+    assert json.loads(output) == [True] * len(accepted) + [False] * len(MANIFEST_REFUSED)
+
+
+def _with_cli_name(name: str) -> dict[str, Any]:
+    manifest = _calculix()
+    manifest["cli"][0]["name"] = name
+    return manifest
+
+
+class NameParity(NamedTuple):
+    """A name with a final newline, refused alike by the whole manifest, its name's definition and Ajv."""
+
+    manifest: dict[str, Any]
+    pointer: str
+    definition: str  # the $defs entry, in the contract file named by ``contract``
+    contract: str
+    value: str
+
+
+NAME_PARITY = {
+    "provider-name": NameParity(
+        {**_calculix(), "name": "solver-calculix\n"}, "/name", "ProviderName", "manifest", "solver-calculix\n"
+    ),
+    "cli-command-name": NameParity(
+        _with_cli_name("probe\n"), "/cli/0/name", "CliCommandName", "protocol", "probe\n"
+    ),
+}
+
+
+@pytest.mark.parametrize("case", NAME_PARITY.values(), ids=NAME_PARITY.keys())
+def test_a_name_with_a_final_newline_is_refused_in_the_whole_manifest_as_in_its_definition(
+    case: NameParity,
+) -> None:
+    # Past the root $ref the document's $schema used to select jsonschema's stock validator and Python's re.
+    definition = f"{CONTRACTS}provider/{case.contract}.schema.json#/$defs/{case.definition}"
+    assert [(found.pointer, found.schema_path) for found in violations(PROVIDER_MANIFEST, case.manifest)] == [
+        (case.pointer, f"{definition}/pattern")
+    ]
+    assert [(found.pointer, found.schema_path) for found in violations(definition, case.value)] == [
+        ("", f"{definition}/pattern")
+    ]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_the_ajv_validators_refuse_a_name_with_a_final_newline(tmp_path: Path) -> None:
+    calls = [
+        *(["manifest", "validate", case.manifest] for case in NAME_PARITY.values()),
+        *([case.contract, f"validate{case.definition}", case.value] for case in NAME_PARITY.values()),
+    ]
+    modules = {
+        contract: (VALIDATORS / f"provider/{contract}.validate.js").as_uri()
+        for contract in ("manifest", "protocol")
+    }
+    runner = tmp_path / "run.mjs"
+    runner.write_text(
+        f"const modules = {json.dumps(modules)};\n"
+        "for (const [contract, uri] of Object.entries(modules)) modules[contract] = await import(uri);\n"
+        f"console.log(JSON.stringify({json.dumps(calls)}.map(([contract, name, instance]) =>"
+        " modules[contract][name](instance))));\n"
+    )
+    output = subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
+    assert json.loads(output) == [False] * len(calls)

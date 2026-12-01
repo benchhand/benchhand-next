@@ -201,7 +201,7 @@ def test_a_nested_dict_keyed_by_python_names_is_refused() -> None:
         "dependencies": [f"{SECRET}==1.0"],
     }
     BenchhandProviderToml.model_validate(manifest)  # the generated model alone accepts either name
-    with pytest.raises(ContractRefusal, match="/environment: oneOf") as refused:
+    with pytest.raises(ContractRefusal, match="/environment: required requires-python") as refused:
         ProviderManifest.model_validate(manifest)
     _assert_value_free(refused.value)
 

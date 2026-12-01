@@ -7,6 +7,7 @@ from typing import Annotated, Literal
 from pydantic import ConfigDict, Field, StringConstraints
 from benchhand_contracts.base import ContractModel
 from typing_extensions import TypeAliasType
+from enum import Enum
 from . import protocol_schema
 
 
@@ -22,16 +23,6 @@ class Protocol(ContractModel):
 TimeoutsAdditionalProperty = TypeAliasType("TimeoutsAdditionalProperty", Annotated[int, Field(ge=1)])
 
 
-class Environment(ContractModel):
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    kind: Literal["uv"]
-    requires_python: Annotated[str, Field(alias="requires-python")]
-    dependencies: list[str]
-
-
 class Environment2(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -40,13 +31,13 @@ class Environment2(ContractModel):
     kind: Literal["system"]
 
 
-class CliItem(ContractModel):
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    name: Annotated[str, Field(pattern="^[a-z][a-z0-9-]*$")]
-    summary: str
+class Access(Enum):
+    """
+    What the subcommand may do: read runs diagnostics, admin administers the provider's own environment. Neither writes the design record. An absent access is read
+    """
+
+    read = "read"
+    admin = "admin"
 
 
 class FreecadAddon(ContractModel):
@@ -73,6 +64,22 @@ class FreecadAddon(ContractModel):
     """
 
 
+class CliItem(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    name: Annotated[str, Field(pattern="^[a-z][a-z0-9-]*$")]
+    """
+    A `cli` entry's name, which the manifest and `cli/run` share.
+    """
+    summary: str
+    access: Access = Access.read
+    """
+    What the subcommand may do: read runs diagnostics, admin administers the provider's own environment. Neither writes the design record. An absent access is read
+    """
+
+
 class EnvironmentLock(ContractModel):
     """
     A lock file in the provider package and the sha256 of its bytes. The environment builder checks the bytes against sha256 before it installs
@@ -92,6 +99,52 @@ class EnvironmentLock(ContractModel):
     """
 
 
+class PinnedFile(ContractModel):
+    """
+    An upstream file the environment builder downloads into the environment's files folder. It keeps the file only when the sha256 of its bytes matches, and benchhand never rehosts it
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    name: Annotated[str, Field(pattern="^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")]
+    """
+    The file's name in the files folder, unique in the list
+    """
+    url: Annotated[
+        str,
+        Field(
+            pattern="^https://[^/?#@: \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff\\\\]+(:[0-9]{1,5})?([/?#][^ \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff\\\\]*)?$"
+        ),
+    ]
+    """
+    Where the builder downloads the file
+    """
+    sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
+    """
+    The SHA-256 of exactly the file's bytes
+    """
+
+
+class Environment(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    kind: Literal["uv"]
+    requires_python: Annotated[str, Field(alias="requires-python")]
+    dependencies: list[str]
+    lock: EnvironmentLock | None = None
+    """
+    The hashed lock of the resolved dependency set, so a rebuild installs the same versions
+    """
+    files: Annotated[list[PinnedFile] | None, Field(min_length=1)] = None
+    """
+    The pinned upstream files the provider needs
+    """
+
+
 class Environment1(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -106,6 +159,10 @@ class Environment1(ContractModel):
     """
     The hashed lock of the pure-Python dependencies the addons need: a requirements file with a hash for every package
     """
+    files: Annotated[list[PinnedFile] | None, Field(min_length=1)] = None
+    """
+    The pinned upstream files the provider needs
+    """
 
 
 class BenchhandProviderToml(ContractModel):
@@ -118,6 +175,9 @@ class BenchhandProviderToml(ContractModel):
         populate_by_name=True,
     )
     name: Annotated[str, Field(pattern="^[a-z][a-z0-9-]{1,63}$")]
+    """
+    A provider's name, which its `cli` entries are mounted under
+    """
     version: str
     summary: str | None = None
     protocol: Protocol

@@ -201,6 +201,22 @@ With no release tag reachable the check skips, so the widening is argued here an
 
 A subassembly's `id` and `parent` refer to the new scalar `subassembly_id`, which holds the pattern `id` had inline. The alias rule reads the `id` change as unchanged. The breaking-change check against `main` reports nothing, because every new property is optional. Validate refuses an unknown parent, a cycle, a second final assembly and a context group on an occurrence that isn't `context`. Those rules need the whole record, so they aren't schema rules. The change is additive, so it raises the minor version. Spec 007's change to `record/assembly` and spec 006's step kinds each take the next minor when they land. Migration note: none.
 
+`provider/manifest.schema.json` 1.2.0 makes these changes for spec 010 (FR-051, FR-053, FR-062 and FR-071; lead decision 010-Q2):
+
+- The new scalar `ProviderName` holds the pattern that `name` had inline, `^[a-z][a-z0-9-]{1,63}$`.
+- `cli[].name` refers to `Provider.Protocol.CliCommandName`, which holds the pattern that the field had inline.
+- `cli[].access` is optional, `read` or `admin`, and an absent `access` means `read` (A-15). A `read` entry runs diagnostics. An `admin` entry administers the provider's own environment. Neither writes the design record.
+- The `uv` and `freecad` branches of `environment` gain the optional `files`, with at least one `PinnedFile`. A `PinnedFile` holds a `name`, a `url` and a `sha256`. The `name` is a `PinnedFileName`: one path segment of up to 128 letters, digits, `.`, `_` and `-`, starting with a letter or a digit. A `not` refuses a control character in it, as on `GitCommitId`. The `url` is an `HttpsUrl`, and the `sha256` is a `Provider.Protocol.Sha256` of exactly the file's bytes.
+- The `uv` branch gains the optional `lock`, a `$ref` to the `EnvironmentLock` of 1.1.0, not a copy of it.
+
+The schema can't say that two pinned files have different names, so the manifest check refuses a repeated name (spec 010, FR-001). The new fields are optional, and the `environment` branches stay disjoint by their `kind` constant, so the change is additive and raises the minor version. The breaking-change check against `main` reports no breaking change.
+
+With `lock` and `files` in more than one `environment` branch, a bad lock or file fails each of those branches at the same depth, and the `best_match` of jsonschema stops at the `oneOf`. `benchhand_contracts.violations` now descends into the branch that the instance's tags pick. A tag is a property that every branch pins with a `const`, such as `kind`, in the branch itself or behind the branch's `$ref`, as in `record/common`'s `fact_open`. Tags compare by JSON Schema equality, so `1` equals `1.0`. When the tags the instance gives leave exactly one branch, the report names the failing keyword in that branch. A `oneOf` without tags, or one whose tags leave no branch or more than one, is still reported at the `oneOf`.
+
+`benchhand_contracts.violations` and `validate` now use ECMAScript patterns past a `$ref` to a contract's root, as Ajv does. Before this change, the root's `$schema` made jsonschema switch to its stock validator, so a whole-document check used Python's `re`, whose `$` matches before a final newline. The manifest then accepted the name `"solver-calculix\n"` and the `cli` name `"probe\n"`, which Ajv and the checks of their definitions refuse. A whole-document check of any contract may now refuse a final newline that it accepted before. A `not` on a scalar still refuses a control character for a stock validator, and its `pattern` is now reported first.
+
+Migration note: none. Every 1.1.0 manifest validates unchanged, and a `cli` entry without `access` is `read`. In `benchhand_contracts.models.provider.manifest_schema`, `CliItem` gains `access`, an `Access` enum that defaults to `Access.read`, and the new `PinnedFile` is a model. The generated model drops the `not` of `PinnedFileName` and `HttpsUrl`, and admits a `null` for `files` and `lock`. `benchhand_contracts.ProviderManifest` refuses each of them.
+
 - A breaking change needs a higher major `x-version` than the schema had at the release tag, for example `1.4.0` to `2.0.0`. The check passes a schema whose major version went up, whatever else changed.
 - An additive change raises the minor version. A fix that changes no accepted instance, for example a description, raises the patch version. The check doesn't enforce minor and patch bumps.
 

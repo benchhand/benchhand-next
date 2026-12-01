@@ -143,6 +143,7 @@ name = "benchhand-contracts"
 version = "0.0.0"
 source = { editable = "packages/benchhand-contracts" }
 dependencies = [
+    { name = "attrs" },
     { name = "jsonschema" },
     { name = "pydantic" },
     { name = "referencing" },
@@ -151,6 +152,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "attrs", specifier = ">=22.2" },
     { name = "jsonschema", specifier = ">=4.23" },
     { name = "pydantic", specifier = ">=2.9" },
     { name = "referencing", specifier = ">=0.35" },
