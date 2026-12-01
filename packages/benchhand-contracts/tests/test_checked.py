@@ -12,12 +12,15 @@ from __future__ import annotations
 import copy
 import json
 import traceback
-from typing import Annotated, Any
+from datetime import UTC, datetime, timedelta, timezone
+from typing import Annotated, Any, cast
 
 import benchhand_contracts
 import pytest
 from benchhand_contracts import (
+    AuditEntry,
     ContractRefusal,
+    Envelope,
     Finding,
     ProvenanceStamp,
     ProviderManifest,
@@ -237,3 +240,89 @@ def test_a_root_model_wrapper_takes_its_wire_form_positionally() -> None:
     with pytest.raises(ContractRefusal) as refused:
         ProvenanceStamp(broken)
     _assert_value_free(refused.value)
+
+
+def _with_timestamp(wrapper: type[SchemaCheckedModel], stamp: str) -> dict[str, Any]:
+    """The wrapper's first example with a timestamp, with that timestamp set to ``stamp``: an audit entry's
+    time, or an envelope job's createdAt."""
+    examples = schema_at(wrapper.published_schema_id)["examples"]
+    if wrapper is AuditEntry:
+        return copy.deepcopy(examples[0]) | {"time": stamp}
+    example = copy.deepcopy(next(example for example in examples if "job" in example))
+    example["job"]["createdAt"] = stamp
+    return example
+
+
+TIMESTAMPS = [
+    "2026-03-02T09:14:07Z",
+    "2026-03-02T09:14:07.4Z",
+    "2026-03-02T09:14:07.412Z",
+    "2026-03-02T09:14:07.41200Z",
+    "2026-03-02T09:14:07.412345+02:00",
+]
+
+
+@pytest.mark.parametrize("wrapper", [AuditEntry, Envelope], ids=lambda wrapper: wrapper.__name__)
+@pytest.mark.parametrize("stamp", TIMESTAMPS)
+def test_a_timestamp_keeps_its_exact_string_on_the_wire(
+    wrapper: type[SchemaCheckedModel], stamp: str
+) -> None:
+    # Fractional precisions 0, 1, 3, 5 and 6; pydantic alone would write each but the first as six digits.
+    given = _with_timestamp(wrapper, stamp)
+    built = [
+        wrapper.model_validate(given),
+        wrapper(cast(Any, given)) if wrapper is AuditEntry else wrapper(**given),
+        wrapper.model_validate_json(json.dumps(given)),
+    ]
+    for instance in built:
+        assert instance.to_wire() == given
+        assert instance.to_wire_json() == json.dumps(given, separators=(",", ":"))
+        assert wrapper.model_validate(instance).to_wire() == given
+        assert wrapper.model_validate(instance.model_copy()).to_wire() == given
+
+
+def test_a_timestamp_a_copy_changed_is_written_in_pydantics_form() -> None:
+    entry = AuditEntry.model_validate(_with_timestamp(AuditEntry, "2026-03-02T09:14:07.412Z"))
+    later = datetime(2026, 3, 2, 9, 14, 8, 412000, tzinfo=UTC)
+    # Same instant, another offset: the accepted string no longer says what the field holds.
+    elsewhere = datetime(2026, 3, 2, 11, 14, 7, 412000, tzinfo=timezone(timedelta(hours=2)))
+    for changed, written in [
+        (later, "2026-03-02T09:14:08.412000Z"),
+        (elsewhere, "2026-03-02T11:14:07.412000+02:00"),
+    ]:
+        copied = entry.model_copy(update={"root": entry.root.model_copy(update={"time": changed})})
+        assert copied.to_wire()["time"] == written
+        assert AuditEntry.model_validate(copied).to_wire()["time"] == written
+
+
+@pytest.mark.parametrize("stamp", ["2026-02-30T09:14:07Z", "2026-12-31T23:59:60Z"])
+def test_a_timestamp_the_calendar_lacks_is_refused_without_its_value(stamp: str) -> None:
+    """The stated limit: the schema's pattern checks the form, not the calendar, so the schema and Ajv accept
+    this timestamp, and only the Python path refuses it, because no datetime exists for it."""
+    given = _with_timestamp(AuditEntry, stamp) | {"call_id": SECRET}
+    assert violations(AuditEntry.published_schema_id, given) == []
+    with pytest.raises(ContractRefusal) as refused:
+        AuditEntry.model_validate(given)
+    # Pydantic tries each branch of the entry's union, so the refusal names the date's failure in one branch
+    # and, under redacted pointers, the other branch's own field.
+    assert "datetime_from_date_parsing" in {error["rule"] for error in refused.value.errors()}
+    assert stamp not in refused.value.json()
+    _assert_value_free(refused.value)
+
+
+def test_a_built_stamp_is_a_valid_nested_provenance() -> None:
+    entry = next(
+        example
+        for example in schema_at(AuditEntry.published_schema_id)["examples"]
+        if "tool" in example.get("provenance", {})
+    )
+    stamp = ProvenanceStamp(entry["provenance"])
+    for built in (
+        AuditEntry.model_validate(entry | {"provenance": stamp}),
+        AuditEntry(cast(Any, entry | {"provenance": stamp})),
+    ):
+        assert built.to_wire() == entry
+    broken = ProvenanceStamp(entry["provenance"]).model_copy()
+    broken.root.tool_sha256 = "0" * 64  # both identities: the stamp's oneOf refuses it inside the entry
+    with pytest.raises(ContractRefusal, match="oneOf"):
+        AuditEntry.model_validate(entry | {"provenance": broken})

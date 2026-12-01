@@ -44,6 +44,9 @@ class BenchhandFinding(ContractModel):
         populate_by_name=True,
     )
     code: Annotated[str, Field(pattern="^[a-z][a-z0-9]*(\\.[a-z0-9_]+)+$")]
+    """
+    A finding's stable code, which names its rule: lowercase words joined by dots, such as record.version_unsupported
+    """
     severity: Severity
     path: Annotated[str | None, Field(min_length=1, pattern="^[^/\\\\][^\\\\]*$")] = None
     """

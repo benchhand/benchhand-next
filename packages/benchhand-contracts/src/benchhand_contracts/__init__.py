@@ -28,11 +28,15 @@ The stable API:
   checked the same way.
 - ``ProviderManifest`` is the model of the packaged schema ``schemas/provider/manifest.schema.json``, checked the
   same way.
+- ``AuditEntry`` is the model of the packaged schema ``schemas/tool/audit.schema.json``, checked the same way.
+  Its ``AuditSettings`` needs no check of its own, so it is the generated
+  ``benchhand_contracts.models.tool.audit_schema.AuditSettings``.
 
 The schemas ship as package data in ``benchhand_contracts/schemas`` and the conformance fixtures in
 ``benchhand_contracts/examples``, so an installed wheel needs no repository checkout.
 """
 
+from .audit import AuditEntry
 from .checked import ContractRefusal, SchemaCheckedModel
 from .envelope import Envelope
 from .finding import Finding
@@ -43,6 +47,7 @@ from .validation import ContractViolation, UnknownSchemaError, schema_at, valida
 from .verification_row import VerificationRow
 
 __all__ = [
+    "AuditEntry",
     "ContractRefusal",
     "ContractViolation",
     "Envelope",

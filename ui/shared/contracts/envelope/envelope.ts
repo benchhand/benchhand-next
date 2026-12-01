@@ -50,6 +50,12 @@ export interface BenchhandMCPToolResultEnvelopeProvisional1 {
  * One problem a service reports, such as a record validation finding. code is stable and names the rule; message is for people and may change. error blocks; warning and info never do. A finding names at most one of a project file (path) and a tool argument (argument), and one that names neither names its subject
  */
 export interface BenchhandFinding {
+  /**
+   * A finding's stable code, which names its rule: lowercase words joined by dots, such as record.version_unsupported
+   *
+   * This interface was referenced by `BenchhandFinding`'s JSON-Schema
+   * via the `definition` "FindingCode".
+   */
   code: string;
   severity: "error" | "warning" | "info";
   /**

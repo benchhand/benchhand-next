@@ -216,6 +216,7 @@ def test_the_registry_target_writes_two_self_contained_bundles_per_tool(bundles:
     assert set(bundles["widget.set.input.schema.json"]["$defs"]) == {
         "common.finding",
         "common.finding.FindingArgument",
+        "common.finding.FindingCode",
         "common.finding.ProjectPath",
         "generator-bundle-test.part",
         "generator-bundle-test.widget.Node",
