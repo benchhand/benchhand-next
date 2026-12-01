@@ -72,6 +72,9 @@ export function drawTimeline() {
 
 export function initTimeline(record) {
   rec = record;
+  // The record column's handle and the window change the row's width: keep the shown version in view.
+  new ResizeObserver(() => host().querySelector('[aria-checked="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" }))
+    .observe(host());
   subscribe((_s, patch) => {
     if ("version" in patch || "base" in patch || "pending" in patch || "versions" in patch) drawTimeline();
   });

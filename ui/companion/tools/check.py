@@ -167,8 +167,11 @@ def check_keyboard(page: Page) -> None:
     expect(page.locator("#blocker-status")).to_have_attribute("aria-expanded", "true")
     page.keyboard.press("Escape")
     expect(page.locator("#blocker-status")).to_have_attribute("aria-expanded", "false")
-    # Labels: L turns them off and on.
+    # Labels: L turns them off and on, and only while focus is in the viewer column (WCAG 2.1.4).
     page.focus("#tab-changes")
+    page.keyboard.press("l")
+    expect(page.locator("#labels-toggle")).to_have_attribute("aria-pressed", "true")
+    page.focus("#labels-toggle")
     page.keyboard.press("l")
     expect(page.locator("#labels-toggle")).to_have_attribute("aria-pressed", "false")
     page.keyboard.press("l")
@@ -342,6 +345,7 @@ def check_r3(page: Page, base: str) -> None:
     page.click("li.part-row .row-title >> nth=2")
     if not page.evaluate(SELECTED) or page.locator(".part-detail").count() != 2:
         fail("parts: a row click should select without opening details")
+    page.focus("#full-toggle")
     page.keyboard.press("f")
     page.wait_for_timeout(400)
     full = page.evaluate("() => !!document.fullscreenElement && document.fullscreenElement.matches('.viewer-col')")

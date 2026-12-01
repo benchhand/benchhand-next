@@ -207,6 +207,8 @@ body { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100dvh; o
 }
 .panel-handle:hover::after, .panel-handle.is-dragging::after, .panel-handle:focus-visible::after { background: var(--color-accent); height: var(--space-7); }
 .panel-handle:focus-visible { outline-offset: -2px; }
+/* The hit area is 24 px wide, over the edges either side of the 8 px handle (WCAG 2.5.8). */
+.panel-handle::before { content: ""; position: absolute; inset: 0 calc((var(--size-step) - 100%) / -2); }
 
 /* The band. */
 .band {
@@ -688,6 +690,7 @@ section.page-aside { gap: var(--space-2); }
 }
 .blocker-line:hover, .blocker-line:focus-visible { background: var(--color-surface-2); }
 .blocker-line:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
+.counts .count { white-space: nowrap; }
 .blocker-codes { display: grid; gap: 0; min-width: 0; }
 .blocker-ops { font-size: var(--text-xs); }
 .blocker-line .icon-arrow-up-right { color: var(--color-ink-muted); }

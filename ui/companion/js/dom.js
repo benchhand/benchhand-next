@@ -87,7 +87,9 @@ export function term(text, definition, key = null, { className = "", ...attrs } 
     if (over > 0) tip.style.setProperty("--tip-shift", `${-over}px`);
     else if (under > 0) tip.style.setProperty("--tip-shift", `${under}px`);
     tip.style.removeProperty("--tip-lift");
-    if (r.bottom > innerHeight - 8 && r.top - r.height - wrap.offsetHeight > 8) {
+    // A disclosure's definition opens above it, so it never covers what the disclosure opens below.
+    const disclosure = button.hasAttribute("aria-expanded");
+    if (disclosure ? r.top - r.height - wrap.offsetHeight > 8 : r.bottom > innerHeight - 8 && r.top - r.height - wrap.offsetHeight > 8) {
       // No room below: open above the term.
       tip.style.setProperty("--tip-lift", `${-(r.height + wrap.offsetHeight)}px`);
     }
@@ -97,7 +99,7 @@ export function term(text, definition, key = null, { className = "", ...attrs } 
   wrap.addEventListener("pointerleave", () => { if (!wrap.contains(document.activeElement)) close(); });
   wrap.addEventListener("focusin", open);
   wrap.addEventListener("focusout", close);
-  wrap.addEventListener("click", open);
+  wrap.addEventListener("click", () => { if (button.getAttribute("aria-expanded") === "true") close(); else open(); });
   wrap.addEventListener("keydown", (e) => { if (e.key === "Escape" && wrap.classList.contains("open")) { e.stopPropagation(); close(); } });
   return wrap;
 }

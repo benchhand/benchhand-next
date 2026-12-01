@@ -20,6 +20,8 @@ let drawn = null;
 const STATUS_OF = Object.fromEntries(Object.entries(copy.status).map(([k, words]) => [words, k]));
 const checkName = (family) => copy.checks.families[family] ?? family;
 
+/** A decision title as the page writes it: the record's upper-case gate word ("VARIANT gate") in sentence case. */
+const sentenceCase = (t) => t.replace(/^([A-Z])([A-Z]{2,})\b/, (_m, a, rest) => a + rest.toLowerCase());
 const decisionOf = (decisions, gateId) => {
   const g = rec.flow.gates.find((x) => x.id === gateId);
   const a = [...(g?.history ?? [])].reverse().find((x) => x.state === "approved");
@@ -29,7 +31,7 @@ const decisionOf = (decisions, gateId) => {
 function decisionBlock(d) {
   if (!d) return null;
   return h("section.decision", { "aria-labelledby": `dr-${d.id}` },
-    h("h2.page-section", { id: `dr-${d.id}` }, d.title),
+    h("h2.page-section", { id: `dr-${d.id}` }, sentenceCase(d.title)),
     h("p.muted", {}, copy.brief.decided(d.id, d.date)),
     d.summary ? h("p.prose", {}, d.summary) : null,
     d.refs?.length ? h("p.refs", {}, h("span.muted", {}, copy.brief.refs), d.refs.map((r) => h("span.chip-ref", {}, r))) : null);
@@ -71,7 +73,7 @@ function staleBlock(c, decisions) {
     table.hidden = !open;
   };
   return h("section.stale", { "aria-labelledby": `stale-${c.decision}` },
-    h("h2.page-section", { id: `stale-${c.decision}` }, d ? d.title : c.decision),
+    h("h2.page-section", { id: `stale-${c.decision}` }, d ? sentenceCase(d.title) : c.decision),
     h("p.stale-line", {}, term([icon("triangle-alert"), h("span", {}, copy.phases.stale), icon("chevron-down")],
       copy.phases.staleTip(c.version, c.compared), `stale-chip:${c.decision}`,
       { className: "chip-stale", "aria-expanded": "false", "aria-controls": tableId, onClick: toggle })),

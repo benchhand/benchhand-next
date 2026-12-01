@@ -91,7 +91,7 @@ function countLine(c) {
   if (c.expected && counts.pass !== undefined) bits.push(copy.checks.passedOf(counts.pass, c.expected));
   else if (counts.pass) bits.push(`${counts.pass} ${copy.checks.outcome.pass}`);
   for (const k of ["fail", "unknown", "not_applicable"]) if (counts[k]) bits.push(`${counts[k]} ${copy.checks.outcome[k]}`);
-  return bits.length ? h("p.counts", {}, bits.join(" · ")) : null;
+  return bits.length ? h("p.counts", {}, bits.flatMap((b, i) => [i ? " · " : null, h("span.count", {}, b)])) : null;
 }
 
 /** What the record holds for one finding: its subject, code, and the why, consequence and remedy it states. */
@@ -271,7 +271,7 @@ function syncAll(btn, pns) {
   btn.title = pressed === "true" ? copy.parts.hideAllTip : copy.parts.showAllTip;
   btn.dataset.pns = pns.join(",");
   fill(btn, icon({ true: "eye", false: "eye-off", mixed: "eye" }[pressed]), h("span", {}, copy.parts.showAll),
-    pressed === "mixed" ? h("span.muted", {}, copy.parts.hiddenOf(hidden, pns.length)) : null);
+    pressed === "mixed" ? [" ", h("span.muted", {}, copy.parts.hiddenOf(hidden, pns.length))] : null);
 }
 
 /** A part's fold: opens its details in place, without selecting it. Several can be open at once. */

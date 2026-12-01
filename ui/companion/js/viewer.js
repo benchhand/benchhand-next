@@ -348,7 +348,8 @@ function labelsKey(e) {
   const k = e.key.toLowerCase();
   if ((k !== "l" && k !== "f") || e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.target.closest?.("input, select, textarea, [contenteditable], .pick-menu")) return;
-  if (state.page) return;
+  // Single-key shortcuts work only while focus is in the viewer column, so typing elsewhere never sets them off.
+  if (state.page || !e.target.closest?.(".viewer-col")) return;
   if (k === "f") { e.preventDefault(); toggleFull(); return; }
   if (!state.base) return;
   e.preventDefault();

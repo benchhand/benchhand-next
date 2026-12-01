@@ -168,7 +168,7 @@ The frame is desktop only. It fills any window from 1280 to 2560 px wide and fro
   versions outrun the width and keeps the shown version in view.
 - **Record column** (right, 23rem from 1280, 20rem below): tabs Changes, Checks, Parts and Files. Only the tab
   body scrolls.
-- **Phase pages**: Brief (`#/brief`) and Choose a design (`#/design`) replace the model and the record column
+- **Phase pages**: Brief (`#/brief`) and Design (`#/design`) replace the model and the record column
   under the band. The decision and its alternatives read on the left, at most 40rem wide; requirements, the
   stale approval and the concept study sit beside them.
 
@@ -198,7 +198,7 @@ Square: radius `1` and `2` are 0. `pill` is kept for status dots and the version
 ## Components
 
 - **Phase**: a top rule (accent when current, ink-muted when done, dashed when off) over the phase name
-  and its commitments ("Approved · DR-001", the chosen concept). Brief and Choose a design are links to their
+  and its commitments ("Approved · DR-001", the chosen concept). Brief and Design are links to their
   pages and show `aria-current="page"` while open. An approval whose check results changed since adds a small
   warning mark at the end of the phase's line; its tooltip names the changed results.
 - **Blocker**: one line, "Design freeze blocked on v36 · Assembly access", then a toggle with the reason count and
