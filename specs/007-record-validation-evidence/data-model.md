@@ -157,6 +157,7 @@ assessment's `_verification` accepts it as stated and keeps `evidence.csv_unsupp
 | a filled-in cell ends in a colon | `verification.evidence_form` | FR-010 |
 | a cell is only a placeholder: `TBD`, `TODO`, `N/A`, `none` or `-` in any case, or text in angle brackets | `verification.evidence_form` | FR-010 |
 | the named file doesn't exist | `verification.evidence_missing` | FR-011 |
+| validate can't open a folder on the path, so it can't tell whether the file exists | `verification.evidence_unreadable` | FR-011 |
 | a `pass` row's cell is empty | `verification.evidence_empty` | FR-012 |
 | the path is outside the project, or in scratch, a temp folder or the home folder | `verification.evidence_location` | FR-013 |
 | the path or one of its parts is a link, or the file isn't regular | `verification.evidence_not_regular` | FR-039 |

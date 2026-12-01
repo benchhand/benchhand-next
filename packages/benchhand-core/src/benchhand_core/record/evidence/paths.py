@@ -20,6 +20,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import PurePath, PurePosixPath
 from typing import Any
 
 from benchhand_core.record.evidence.view import JsonMap, items, mapping
@@ -108,6 +109,33 @@ class PathProblem:
 
 Verdicts = Mapping[PathQuery, Verdict]
 UNJUDGED = Verdict(None, "was not judged against the project")
+HOME = "is in the home directory"
+OUTSIDE = "is outside the project root"
+SCRATCH = "is scratch space, not the record"
+
+
+@dataclass(frozen=True)
+class Location:
+    """Where a cited path lies by the location rule: `rel` is its project path when it lies inside the root,
+    `problem` why the rule refuses it."""
+
+    rel: str | None
+    problem: str | None
+
+
+def project_location(root: PurePath, cited: str, full: PurePath) -> Location:
+    """The location rule validate and the assessment share (FR-013; evidence_paths.py:137-149): a `~` path is in
+    the home directory, a path outside `root` (a temp folder among them) is outside the project, and `.cad-work/`
+    or `hw/.cad/` is scratch. `full` is `cited` as the caller placed it below `root`: the assessment resolves
+    links, validate normalises the text and refuses a link itself. Neither the filesystem nor git is read."""
+    if cited.startswith("~"):
+        return Location(None, HOME)
+    if not full.is_relative_to(root):
+        return Location(None, OUTSIDE)
+    rel = full.relative_to(root).as_posix()
+    if ".cad-work" in PurePosixPath(rel).parts or rel == "hw/.cad" or rel.startswith("hw/.cad/"):
+        return Location(rel, SCRATCH)
+    return Location(rel, None)
 
 
 def verdict_of(verdicts: Verdicts, path: str, structured: bool) -> Verdict:

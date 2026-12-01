@@ -18,7 +18,13 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from benchhand_core.record.evidence.paths import BUNDLE_KINDS, PathQuery, Verdict
+from benchhand_core.record.evidence.paths import (
+    BUNDLE_KINDS,
+    HOME,
+    PathQuery,
+    Verdict,
+    project_location,
+)
 
 _MANAGED_VERSION = re.compile(r"^hw/versions/v[1-9][0-9]*/.+")
 _VERSION = re.compile(r"v[1-9][0-9]*")
@@ -109,17 +115,16 @@ class PathJudge:
         inventory reports it missing."""
         cited = query.cited
         if cited.startswith("~"):
-            return Verdict(None, "is in the home directory")
+            return Verdict(None, HOME)
         candidates = [cited]
         if not query.structured and not cited.startswith(("/", "..", ".cad-work", "hw/")):
             candidates.append(f"hw/{cited}")
         resolved = [(self.root / c).resolve() for c in candidates]
         full = next((found for found in resolved if found.exists()), (self.root / cited).resolve())
-        if not full.is_relative_to(self.root):
-            return Verdict(None, "is outside the project root")
-        rel = full.relative_to(self.root).as_posix()
-        if ".cad-work" in PurePosixPath(rel).parts or rel == "hw/.cad" or rel.startswith("hw/.cad/"):
-            return Verdict(rel, "is scratch space, not the record")
+        location = project_location(self.root, cited, full)
+        if location.problem is not None or location.rel is None:
+            return Verdict(location.rel, location.problem)
+        rel = location.rel
         is_managed = managed(rel)
         if not full.exists():
             return Verdict(rel, None if query.structured else "does not exist", is_managed)

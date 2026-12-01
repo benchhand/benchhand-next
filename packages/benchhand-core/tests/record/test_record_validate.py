@@ -694,8 +694,10 @@ def test_csv_header_naming_result_twice_skips_each_check_that_needs_it_and_count
         ("record.csv_columns", "error", MATRIX, 1, None, "result"),
         ("record.check_skipped", "info", MATRIX, 1, None, "result"),  # the row contract
         ("record.check_skipped", "info", MATRIX, 1, None, "result"),  # coverage
+        ("record.check_skipped", "info", MATRIX, 1, None, "result"),  # is an empty evidence cell's row pass?
     ]
     assert ["row contract" in findings[1].message, "coverage" in findings[2].message] == [True, True]
+    assert "verification evidence" in findings[3].message
     matrix = read_record(lamp_arm).matrix
     assert matrix is not None and len(matrix.rows) == 7
     # no row counts toward coverage, and the strict record the assessment takes is refused
@@ -746,10 +748,13 @@ def test_csv_header_missing_result_names_the_row_contract_skip_and_the_coverage_
         ("record.csv_columns", "error", MATRIX, 1, None, "result"),
         ("record.check_skipped", "info", MATRIX, 1, None, "result"),
         ("record.check_skipped", "info", MATRIX, 1, None, "result"),
+        ("record.check_skipped", "info", MATRIX, 1, None, "result"),
     ]
     # without result, a waived or not_applicable row's reason and decision rules can't run: that is named
     assert "row contract" in findings[1].message and "missing" in findings[1].message
     assert "coverage" in findings[2].message
+    # nor can an empty evidence cell be judged, since whether its row states pass is unknown
+    assert "verification evidence" in findings[3].message
 
 
 def test_csv_header_with_a_trailing_comma_names_its_empty_column_by_position(lamp_arm: Path) -> None:
@@ -1055,6 +1060,36 @@ def test_csv_header_naming_decision_twice_names_the_decision_reference_check_as_
 
     write_matrix(lamp_arm, header, [])  # no row cites anything: nothing is skipped
     assert "decision references" not in " ".join(finding.message for finding in validate(lamp_arm))
+
+
+def test_a_trailing_colon_placeholder_text_and_a_missing_file_each_give_a_finding_before_release(
+    lamp_arm: Path,
+) -> None:
+    """IR-063: a pass row must name a current artifact, so validate reports its evidence cell's fault when the
+    row is edited, not at release."""
+    (lamp_arm / "hw/checks").mkdir()
+    (lamp_arm / "hw/checks/sweep.json").write_text("{}\n", encoding="utf-8")
+    header = ["requirement", "method", "criteria", "result", "evidence"]
+    rows = in_order(matrix_rows(lamp_arm), header)
+    rows[0][3:] = ["pass", "hw/checks/sweep.json:"]  # the file exists; the colon is the fault
+    rows[1][3:] = ["pass", "TBD"]
+    rows[2][3:] = ["pass", "hw/checks/absent.json"]
+    rows[3][3:] = ["pass", "hw/checks/sweep.json"]
+    write_matrix(lamp_arm, header, rows)
+    findings = validate(lamp_arm)
+
+    assert [shown(finding) for finding in findings] == [
+        ("verification.evidence_form", "error", MATRIX, None, "/0/evidence", None),
+        ("verification.evidence_form", "error", MATRIX, None, "/1/evidence", None),
+        ("verification.evidence_missing", "error", MATRIX, None, "/2/evidence", None),
+    ]
+    assert [finding.message for finding in findings] == [
+        "row 0 (line 2): evidence hw/checks/sweep.json ends in a colon",
+        "row 1 (line 3): evidence TBD is a placeholder, not a path",
+        "row 2 (line 4): evidence hw/checks/absent.json does not exist",
+    ]
+    for finding in findings:
+        validate_contract(FINDING_ID, finding.model_dump(mode="json", exclude_unset=True))
 
 
 # --- assembly -------------------------------------------------------------------------------------------
