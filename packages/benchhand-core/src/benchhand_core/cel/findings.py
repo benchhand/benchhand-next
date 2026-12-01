@@ -91,6 +91,9 @@ _ENGINE_MESSAGES: tuple[tuple[re.Pattern[str], Callable[[re.Match[str]], str]], 
 
 UNRECOGNISED_MESSAGE = "the checker refuses the expression here"
 NESTING_MESSAGE = "the expression nests deeper than the checker allows"
+LATER_ISSUE_MESSAGE = "another checker issue at this position"
+"""The message of every issue after a refusal's first. Only its location is verified against the source, so
+none of the checker's text after the first header reaches a finding."""
 
 
 def issue_message(engine_message: str) -> str:

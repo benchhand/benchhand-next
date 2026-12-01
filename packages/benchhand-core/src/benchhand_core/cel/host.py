@@ -34,6 +34,7 @@ from google.protobuf.message import DecodeError
 from benchhand_core.cel.findings import (
     CHECK_FAILED,
     CHECK_OUTPUT_TYPE,
+    LATER_ISSUE_MESSAGE,
     NESTING_MESSAGE,
     PROFILE_INVALID,
     UNKNOWN_TYPE,
@@ -105,7 +106,10 @@ _MINT = object()
 class CheckedProgram:
     """A checked expression's ``cel.expr.CheckedExpr`` bytes, bound to the scope and the profile digest it was
     checked against. ``CelHost.check`` makes one; so does the bundle verifier, through
-    ``_verified_bundle_program``. ``CelHost.program`` runs it only in that scope at that profile digest."""
+    ``_verified_bundle_program``. ``CelHost.program`` runs it only in that scope at that profile digest.
+
+    The guard is an in-process API guard, not a security boundary: pickle or ``object.__new__`` can make one
+    without the constructor, which is outside the single-user threat model (spec 003, FR-063)."""
 
     scope: str
     profile_digest: str
@@ -316,10 +320,12 @@ def engine_issues(error: str, expression: str) -> tuple[CheckIssue, ...]:
     The checker writes each issue as a header, ``ERROR: <input>:<line>:<column>: <message>``, then the
     excerpt ``" | "`` and the source line (a tab shown as a space), then a caret line: one ``.`` per ASCII
     code point and one ``．`` per other code point before the column, and ``^``. It writes no excerpt for an
-    empty source line. The first header opens the text, so it is always the checker's. A later header is kept
-    only when its line and column fall inside ``expression`` and its excerpt and caret are those of that spot,
-    since a message that spans lines could carry a header-shaped line of the expression's own text; one that
-    can't be verified is skipped. The excerpts are compared, never quoted."""
+    empty source line. The first header opens the text, so it is always the checker's, and its message is
+    rebuilt by ``issue_message``. A later header is kept only when its line and column fall inside
+    ``expression`` and its excerpt and caret are those of that spot, and one that can't be verified is skipped.
+    A message that spans lines could carry a header-shaped line of the expression's own text, and the source
+    proves only the location, so a kept later issue has its location and the fixed ``LATER_ISSUE_MESSAGE``,
+    never text of the checker's. The excerpts are compared, never quoted."""
     body = _STATUS_SUFFIX.sub("", _STATUS_PREFIX.sub("", error, count=1))
     if body.startswith(_NESTING):
         return (CheckIssue(CHECK_FAILED, 1, 1, NESTING_MESSAGE),)
@@ -334,7 +340,7 @@ def engine_issues(error: str, expression: str) -> tuple[CheckIssue, ...]:
         header = _HEADER.fullmatch(lines[index])
         width = 0 if header is None else _verified_block(lines, index, header, source)
         if header is not None and width:
-            issues.append(_header_issue(header))
+            issues.append(CheckIssue(CHECK_FAILED, int(header[1]), int(header[2]), LATER_ISSUE_MESSAGE))
         index += max(1, width)
     return tuple(issues)
 

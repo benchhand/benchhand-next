@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 
 import pytest
@@ -191,6 +192,53 @@ def test_the_depth_scan_skips_brackets_inside_strings(profiles: Path) -> None:
     refused = _refusal(profiles)
     assert _codes(refused) == [PROFILE_INVALID]
     assert "Cel.Profile at /container" in refused.findings[0].message
+
+
+def _write_manifest(folder: Path, text: str) -> None:
+    (folder / f"{GATE}.profile.json").write_text(text, encoding="utf-8")
+
+
+def test_the_depth_bound_admits_its_bound(profiles: Path) -> None:
+    # 63 nested arrays in the manifest object make 64 levels: past the scan, refused by the contract instead.
+    _write_manifest(profiles, '{"container": ' + _nested(63) + "}")
+    assert _codes(_refusal(profiles)) == [PROFILE_INVALID]
+
+
+def test_an_escaped_backslash_ends_its_escape_so_the_brackets_after_the_string_count(profiles: Path) -> None:
+    _write_manifest(profiles, '{"container": "\\\\", "b": ' + _nested(64) + "}")
+    assert _codes(_refusal(profiles)) == [LIMIT_EXCEEDED]
+
+
+ADVERSARIAL_BOUND = 1024 * 1024
+
+
+def _exactly_the_bound(prefix: str, run: str) -> str:
+    """``prefix`` then ``run`` repeated, cut to exactly ``ADVERSARIAL_BOUND`` bytes."""
+    return (prefix + run * (ADVERSARIAL_BOUND // len(run) + 1))[:ADVERSARIAL_BOUND]
+
+
+ADVERSARIAL = {
+    "quote-backslash runs": _exactly_the_bound('{"a":', '"\\'),
+    "escaped quotes in an unterminated string": _exactly_the_bound('{"a":"', '\\"'),
+    "a run of backslashes": _exactly_the_bound('{"a":"', "\\"),
+    "a run of quotes": _exactly_the_bound('{"a":', '"'),
+    "brackets between unterminated strings": _exactly_the_bound('{"a":', '["\\'),
+}
+
+
+@pytest.mark.parametrize("text", ADVERSARIAL.values(), ids=ADVERSARIAL.keys())
+def test_the_depth_scan_of_a_bound_sized_malformed_manifest_takes_linear_time(
+    profiles: Path, text: str
+) -> None:
+    # The cases of middleware/tests/test_parse.py, whose scanner this read shares: a scan that matched each
+    # string with a backtracking pattern grew with the square of the size on them.
+    _write_manifest(profiles, text)
+    start = time.perf_counter()
+
+    refused = _refusal(profiles, max_artifact_bytes=ADVERSARIAL_BOUND)
+
+    assert time.perf_counter() - start < 10.0
+    assert _codes(refused) in ([PROFILE_INVALID], [LIMIT_EXCEEDED])
 
 
 def test_variable_whose_message_isnt_in_the_descriptor_set_is_refused(profiles: Path) -> None:

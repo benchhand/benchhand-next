@@ -46,6 +46,7 @@ from benchhand_core.cel.findings import (
     profile_finding,
 )
 from benchhand_core.middleware.digest import canonical_json, canonical_sha256
+from benchhand_core.middleware.parse import nests_deeper_than
 from benchhand_core.record.finding import Finding, error
 
 PROFILE_SCHEMA_ID = "https://benchhand.github.io/benchhand/contracts/cel/profile.schema.json"
@@ -326,7 +327,7 @@ def _parsed(data: bytes, scope: str, file: str) -> JsonValue:
         text = data.decode("utf-8")
     except UnicodeDecodeError:
         raise _refused(PROFILE_INVALID, scope, file, "the manifest isn't UTF-8 JSON") from None
-    if _nests_deeper_than(text, MAX_JSON_DEPTH):
+    if nests_deeper_than(text, MAX_JSON_DEPTH):
         message = f"the manifest is nested deeper than {MAX_JSON_DEPTH} levels, the bound cel.max_json_depth (FR-048)"
         raise _refused(LIMIT_EXCEEDED, scope, file, message)
     try:
@@ -348,25 +349,6 @@ def _unique_members(pairs: list[tuple[str, JsonValue]]) -> dict[str, JsonValue]:
             raise _DuplicateKey
         members[key] = value
     return members
-
-
-_JSON_NESTING_TOKEN = re.compile(r'"[^"\\]*(?:\\.[^"\\]*)*"|[\[\]{}]', re.DOTALL)
-"""A JSON string, whose brackets don't nest, or a bracket outside one."""
-
-
-def _nests_deeper_than(text: str, bound: int) -> bool:
-    """Whether the JSON ``text`` opens more than ``bound`` objects and arrays inside each other, counting the
-    outermost as one. The scan is iterative and skips string contents."""
-    depth = 0
-    for token in _JSON_NESTING_TOKEN.finditer(text):
-        mark = token[0]
-        if mark in ("[", "{"):
-            depth += 1
-            if depth > bound:
-                return True
-        elif mark in ("]", "}"):
-            depth = max(0, depth - 1)
-    return False
 
 
 def _digest(document: JsonValue, scope: str, file: str) -> str:

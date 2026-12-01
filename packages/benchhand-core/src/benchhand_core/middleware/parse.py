@@ -53,7 +53,7 @@ def parse_arguments(raw: bytes) -> JsonObject:
         text = raw.decode("utf-8")
     except UnicodeDecodeError:
         _not_json("The arguments are not valid UTF-8.")
-    if _depth_over_bound(text):
+    if nests_deeper_than(text, MAX_ARGUMENTS_DEPTH):
         _too_large(f"The arguments are nested deeper than {MAX_ARGUMENTS_DEPTH} levels.")
     value = _decoded(text)
     if not isinstance(value, dict):
@@ -63,10 +63,11 @@ def parse_arguments(raw: bytes) -> JsonObject:
     return value
 
 
-def _depth_over_bound(text: str) -> bool:
-    """Whether the brackets outside strings nest deeper than the bound, counted before parsing, so a deep value
-    never reaches the recursive parser. One pass over the text: it tracks whether it is inside a string, which
-    character an escape consumes, and the depth."""
+def nests_deeper_than(text: str, bound: int) -> bool:
+    """Whether the brackets outside strings in the JSON ``text`` nest deeper than ``bound``, the outermost
+    counting as one, counted before parsing, so a deep value never reaches the recursive parser. One linear pass
+    over the text, malformed text included: it tracks whether it is inside a string, which character an escape
+    consumes, and the depth. The CEL host's manifest read shares it (spec 002, FR-048)."""
     depth = 0
     in_string = False
     escaped = -1  # the index of the character the last backslash in a string escapes
@@ -82,7 +83,7 @@ def _depth_over_bound(text: str) -> bool:
             in_string = True
         elif char in "[{":
             depth += 1
-            if depth > MAX_ARGUMENTS_DEPTH:
+            if depth > bound:
                 return True
         elif char in "]}":
             depth -= 1

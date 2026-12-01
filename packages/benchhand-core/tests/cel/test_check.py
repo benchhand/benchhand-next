@@ -21,7 +21,13 @@ from benchhand_core.cel import (
     ProgramRefused,
     string_literal,
 )
-from benchhand_core.cel.findings import CHECK_FAILED, CHECK_OUTPUT_TYPE, NESTING_MESSAGE, located_message
+from benchhand_core.cel.findings import (
+    CHECK_FAILED,
+    CHECK_OUTPUT_TYPE,
+    LATER_ISSUE_MESSAGE,
+    NESTING_MESSAGE,
+    located_message,
+)
 from benchhand_core.cel.host import (
     PACKAGED_PROFILES,
     PROGRAM_ELSEWHERE,
@@ -86,6 +92,11 @@ def test_three_issues_are_returned_in_one_result(host: CelHost) -> None:
         (CHECK_FAILED, 1, 9),
         (CHECK_FAILED, 2, 15),
         (CHECK_FAILED, 3, 3),
+    ]
+    assert [issue.message for issue in result.issues] == [
+        f"{GATE_TYPE} has no field nope in this scope: the contract lacks it or the scope leaves it out",
+        LATER_ISSUE_MESSAGE,
+        LATER_ISSUE_MESSAGE,
     ]
     assert result.output_type is None
     assert result.program is None
@@ -183,28 +194,30 @@ def test_a_header_inside_a_literal_is_never_read_as_an_issue(host: CelHost) -> N
     assert [issue.message for issue in result.issues] == ["no overload of _+_ takes (string, int)"]
 
 
-def test_a_message_spanning_lines_keeps_only_the_later_issues_its_source_verifies() -> None:
+def test_a_message_spanning_lines_keeps_only_the_locations_of_later_issues_its_source_verifies() -> None:
+    # A later block whose location and excerpt match the source could still be text of the expression, so it
+    # keeps its location and gets the fixed message, and the identifier it names never reaches a finding.
     expression = "(a\nsomething\n  b"
     error = (
         "INVALID_ARGUMENT: ERROR: <input>:1:2: Syntax error: token 'a\n"
         "ERROR: <input>:2:1: undeclared reference to 'leaked' (in container '')\n | x\n | ^\n"
         "ERROR: <input>:9:1: undeclared reference to 'outside' (in container '')\n | b\n | ^\n"
         "ERROR: <input>:3:1: undeclared reference to 'caret' (in container '')\n |   b\n | ..^\n"
-        "ERROR: <input>:3:3: undeclared reference to 'b' (in container '')\n |   b\n | ..^ [INVALID_ARGUMENT]"
+        "ERROR: <input>:3:3: undeclared reference to 'injected_name' (in container '')\n |   b\n | ..^ [INVALID_ARGUMENT]"
     )
     assert engine_issues(error, expression) == (
         CheckIssue(CHECK_FAILED, 1, 2, "the expression doesn't parse as CEL"),
-        CheckIssue(CHECK_FAILED, 3, 3, "the scope declares no variable or function b"),
+        CheckIssue(CHECK_FAILED, 3, 3, LATER_ISSUE_MESSAGE),
     )
 
 
 def test_two_genuine_issues_on_a_multiline_expression_are_both_returned(host: CelHost) -> None:
     # The second issue sits on an empty line, which the checker writes without an excerpt.
     result = host.check(ScopeSlot.gate_requirement, "(`a\n\n")
-    assert [(issue.code, issue.line, issue.column) for issue in result.issues] == [
-        (CHECK_FAILED, 1, 2),
-        (CHECK_FAILED, 3, 1),
-    ]
+    assert result.issues == (
+        CheckIssue(CHECK_FAILED, 1, 2, "the expression doesn't parse as CEL"),
+        CheckIssue(CHECK_FAILED, 3, 1, LATER_ISSUE_MESSAGE),
+    )
 
 
 def test_excerpts_with_tabs_and_non_ascii_text_verify(host: CelHost) -> None:
