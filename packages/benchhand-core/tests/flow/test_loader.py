@@ -833,6 +833,7 @@ def test_every_hybrid_refusal_is_reported_in_one_pass(hybrid_folder: Path) -> No
             loader.ASKS_USER_MISSING,
             loader.COMMITMENT_MOVED,
             loader.COMMITMENT_UNBOUND,
+            loader.COMMITMENT_UNBOUND,  # the design_freeze edge goes through the gate issue now names
             loader.ROUTE_ACTIVITY_UNDECLARED,
             loader.FULL_SWEEP_REMAPPED,
         ]
@@ -910,3 +911,75 @@ def test_a_repeated_stage_list_stops_stage_coverage(hybrid_folder: Path) -> None
     old = "    stages: [concept, layout]\n"
     _seed(hybrid_folder, "flow.yaml", old, old + old)
     assert _codes(_load(hybrid_folder)) == [loader.DUPLICATE_KEY]
+
+
+_STAGED_REQUIRES = (
+    "    requires:\n"
+    "      provisional:\n"
+    '        - version.fast_checks.all(c, c.status == "pass")\n'
+    "      full:\n"
+    '        - full_check.status == "pass"\n'
+    "      human:\n"
+)
+
+
+def test_the_commitment_gate_kinds_are_the_hybrid_examples() -> None:
+    # The pinned kinds are read back from the prototype's hybrid example, never retyped.
+    example = yaml.safe_load((PROTOTYPE_FLOW / "hybrid-flow.yaml").read_text(encoding="utf-8"))
+    kinds = {gate["id"]: gate["kind"] for gate in example["gates"]}
+    gates = {kind: commitment["gate"] for kind, commitment in example["commitments"].items()}
+    assert {kind: binding.gate_kind for kind, binding in loader.COMMITMENT_BINDINGS.items()} == {
+        kind: kinds[gate] for kind, gate in gates.items()
+    }
+
+
+@pytest.mark.parametrize(
+    ("old", "index"),
+    [
+        (
+            "  - id: brief\n    stage: specify\n    kind: single-human\n    asks_user: true\n"
+            "    requires:\n      human:\n",
+            0,
+        ),
+        (
+            "  - id: design_freeze\n    stage: design_freeze\n    kind: single-human\n    asks_user: true\n"
+            "    requires:\n      human:\n",
+            3,
+        ),
+    ],
+    ids=["brief", "freeze"],
+)
+def test_a_commitment_gate_of_another_kind_is_refused(hybrid_folder: Path, old: str, index: int) -> None:
+    head = old.split("    kind:")[0]
+    staged = head + "    kind: provisional+full+human\n    asks_user: true\n" + _STAGED_REQUIRES
+    text = _seed(hybrid_folder, "flow.yaml", old, staged)
+    issue = _only(_load(hybrid_folder), loader.COMMITMENT_KIND)
+    line, _ = _where(text, staged)
+    _located(issue, "flow.yaml", f"/gates/{index}/kind", (line + 2, 11))
+    assert "provisional" not in issue.message.split("than")[0]
+
+
+def test_an_edge_through_the_issue_gate_is_refused_in_either_direction(hybrid_folder: Path) -> None:
+    old = "  - {from: design_freeze, to: release, gate: design_freeze}\n"
+    text = _seed(
+        hybrid_folder, "flow.yaml", old, old + "  - {from: release, to: design_freeze, gate: release}\n"
+    )
+    issue = _only(_load(hybrid_folder), loader.COMMITMENT_UNBOUND)
+    line, column = _where(text, "design_freeze, gate: release}")
+    _located(issue, "flow.yaml", "/edges/12/gate", (line, column + len("design_freeze, gate: ")))
+
+
+def test_a_repeated_guard_doesnt_hide_an_edge_off_its_commitment_gate(hybrid_folder: Path) -> None:
+    guard = "    guard: record.requirements.size() > 0 && record.interfaces.present\n"
+    _seed(hybrid_folder, "flow.yaml", "    gate: brief\n" + guard, "    gate: intent\n" + guard + guard)
+    assert [(issue.code, issue.pointer) for issue in _load(hybrid_folder).issues] == [
+        (loader.COMMITMENT_UNBOUND, "/edges/2/gate"),
+        (loader.DUPLICATE_KEY, "/edges/2/guard"),
+    ]
+
+
+def test_a_repeated_edges_key_reports_no_crossing_as_missing(hybrid_folder: Path) -> None:
+    _seed(hybrid_folder, "flow.yaml", "\nedges:\n", "\nedges:\n  - {from: ground, to: intent}\nedges:\n")
+    assert [(issue.code, issue.pointer) for issue in _load(hybrid_folder).issues] == [
+        (loader.DUPLICATE_KEY, "/edges")
+    ]

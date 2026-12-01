@@ -21,7 +21,7 @@ import hashlib
 import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, NamedTuple
 
 import yaml
 from benchhand_contracts import ContractViolation, violations
@@ -73,6 +73,7 @@ ASKS_USER_MISSING = "flow.load.asks_user_missing"
 ROUTE_ACTIVITY_UNDECLARED = "flow.load.route_activity_undeclared"
 FULL_SWEEP_REMAPPED = "flow.load.full_sweep_remapped"
 COMMITMENT_UNBOUND = "flow.load.commitment_unbound"
+COMMITMENT_KIND = "flow.load.commitment_kind"
 CHECK_UNKNOWN = "flow.load.check_unknown"
 
 # Each commitment, by its kind, and the gate whose human step makes it (spec 001, FR-068). No profile drops or moves
@@ -83,15 +84,25 @@ COMMITMENT_GATES: Mapping[str, str] = {
     "freeze": "design_freeze",
     "issue": "release",
 }
-# The stage each commitment's gate closes, and the stage after it: the transition the commitment protects (FR-027,
-# FR-068). Every edge that crosses from that stage, or one before it, to the next stage or one after it, carries the
-# commitment's gate, so a skip edge can't go round it. Issue is the release step of FR-057, on the last stage, and
-# guards no edge.
-COMMITMENT_TRANSITIONS: Mapping[str, tuple[Stage, Stage | None]] = {
-    "brief": (Stage.specify, Stage.concept),
-    "approach": (Stage.layout, Stage.parts),
-    "freeze": (Stage.design_freeze, Stage.release),
-    "issue": (Stage.release, None),
+
+
+# How each commitment's gate is bound (FR-027, FR-068): the stage it closes, the stage after it, and its gate kind.
+# The transition from `stage` to `after` is what the commitment protects. Every edge that crosses from that stage, or
+# one before it, to the next stage or one after it, carries the commitment's gate, so a skip edge can't go round it.
+# Issue is the release step of FR-057, on the last stage: its gate sits on no edge. The kinds are those of the hybrid
+# example (tests/fixtures/flow/prototype-412b5d9/hybrid-flow.yaml; the brief's is in
+# docs/contract/flow-hybrid-delta.md): the approach is the staged layout_freeze step, and the others single steps.
+class CommitmentBinding(NamedTuple):
+    stage: Stage
+    after: Stage | None
+    gate_kind: str
+
+
+COMMITMENT_BINDINGS: Mapping[str, CommitmentBinding] = {
+    "brief": CommitmentBinding(Stage.specify, Stage.concept, "single-human"),
+    "approach": CommitmentBinding(Stage.layout, Stage.parts, "provisional+full+human"),
+    "freeze": CommitmentBinding(Stage.design_freeze, Stage.release, "single-human"),
+    "issue": CommitmentBinding(Stage.release, None, "single-human"),
 }
 # The full sweep's check id, and the one check_evidence entry it may have: the pinned bundle identity (a motion
 # bundle of the sweep operation) and the only options and case exclusion that no smoke or changed-only sweep matches
@@ -453,24 +464,41 @@ def _commitment_gates(document: _Document) -> list[LoadIssue]:
     return issues
 
 
-def _gate_stage_issue(document: _Document, kind: str, gate_id: str, stage: Stage) -> list[LoadIssue]:
-    """The commitment's gate closes the stage the commitment is made at."""
-    for index, gate in _entries(document.data, "gates"):
-        at = json_pointer("gates", index, "stage")
-        if gate.get("id") == gate_id and gate.get("stage") != stage.value and _settled(document, at):
-            message = f"the {kind} commitment's gate closes another stage than {stage.value}"
-            return [document.issue(COMMITMENT_UNBOUND, at, message)]
-    return []
+def _gate_binding_issues(
+    document: _Document, kind: str, gate_id: str, binding: CommitmentBinding
+) -> list[LoadIssue]:
+    """The commitment's gate closes the stage the commitment is made at, and is of the commitment's gate kind."""
+    found = next(
+        ((index, gate) for index, gate in _entries(document.data, "gates") if gate.get("id") == gate_id), None
+    )
+    if found is None:
+        return []
+    gate_index, gate = found
+    issues = []
+    at = json_pointer("gates", gate_index, "stage")
+    if gate.get("stage") != binding.stage.value and document.clear(at):
+        message = f"the {kind} commitment's gate closes another stage than {binding.stage.value}"
+        issues.append(document.issue(COMMITMENT_UNBOUND, at, message))
+    at = json_pointer("gates", gate_index, "kind")
+    if gate.get("kind") != binding.gate_kind and document.clear(at):
+        message = f"the {kind} commitment's gate is of another kind than {binding.gate_kind}"
+        issues.append(document.issue(COMMITMENT_KIND, at, message))
+    return issues
+
+
+def _edge_clear(document: _Document, index: int) -> bool:
+    """Whether the edge's from, to and gate, all the binding checks read of it, hold no repeated key."""
+    return all(document.clear(json_pointer("edges", index, key)) for key in ("from", "to", "gate"))
 
 
 def _crossing_edges(document: _Document, boundary: int) -> tuple[list[tuple[int, dict[str, Any]]], bool]:
     """The edges that cross forward from the stage at `boundary`, or one before it, past it; and whether every edge
-    could be read, with no repeated key in it."""
+    could be read, with no repeated key in what the check reads of it."""
     order = {stage.value: index for index, stage in enumerate(Stage)}
     crossing = []
     readable = True
     for index, edge in _entries(document.data, "edges"):
-        if not _settled(document, json_pointer("edges", index)):
+        if not _edge_clear(document, index):
             readable = False
             continue
         start, end = edge.get("from"), edge.get("to")
@@ -499,19 +527,35 @@ def _edge_binding_issues(document: _Document, kind: str, gate_id: str, stage: St
     ]
 
 
+def _off_edge_issues(document: _Document, kind: str, gate_id: str) -> list[LoadIssue]:
+    """The release step's gate sits on no edge, in either direction (FR-057)."""
+    message = f"the {kind} commitment's gate is the release step, which sits on no edge"
+    return [
+        document.issue(COMMITMENT_UNBOUND, json_pointer("edges", index, "gate"), message)
+        for index, edge in _entries(document.data, "edges")
+        if edge.get("gate") == gate_id and _edge_clear(document, index)
+    ]
+
+
 def _commitment_bindings(document: _Document) -> list[LoadIssue]:
-    """Each commitment's gate closes its stage and guards the transition the commitment protects (FR-027, FR-068):
-    a commitment can't be gone round by an edge that its gate doesn't guard."""
+    """Each commitment's gate closes its stage, is of its kind, and guards the transition the commitment protects
+    (FR-027, FR-068): a commitment can't be gone round by an edge that its gate doesn't guard. A repeated edges key
+    makes every edge ambiguous, so the edge checks report nothing."""
     commitments = _field(document.data, "commitments")
     declared = _declared_gates(document)
+    edges_clear = document.clear(json_pointer("edges"))
     issues = []
-    for kind, (stage, after) in COMMITMENT_TRANSITIONS.items():
+    for kind, binding in COMMITMENT_BINDINGS.items():
         gate_id = _field(_field(commitments, kind), "gate")
         if not isinstance(gate_id, str) or gate_id not in declared:
             continue  # no commitments, the contract's issue, or an undeclared gate
-        issues.extend(_gate_stage_issue(document, kind, gate_id, stage))
-        if after is not None:
-            issues.extend(_edge_binding_issues(document, kind, gate_id, stage))
+        issues.extend(_gate_binding_issues(document, kind, gate_id, binding))
+        if not edges_clear:
+            continue
+        if binding.after is None:
+            issues.extend(_off_edge_issues(document, kind, gate_id))
+        else:
+            issues.extend(_edge_binding_issues(document, kind, gate_id, binding.stage))
     return issues
 
 
