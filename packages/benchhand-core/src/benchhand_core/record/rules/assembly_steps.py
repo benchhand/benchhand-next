@@ -15,6 +15,13 @@ start: the base, which with an inventory is the first such occurrence the sequen
 `assembly.never_installed`. A `close` step encloses its `closes` parts, so no later step reaches them.
 `check_order` judges this declared sequence only; whether a part and its tools can travel to their places is
 `assembly.access`, a geometric check this module only plans (`access_plan`).
+
+One check here is spec 006's, not the pin's: `direction_frame_findings` (FR-028, research R14). A step's
+`direction` is in the receiving part's model frame; it warns when the receiver's composed placement rotates it
+and the direction is an axis of the assembly frame but of none of the receiver's axes. Stated limit: a rotation
+by a multiple of 90 degrees about a principal axis maps the axis set onto itself, so this check can't tell the
+two frames apart there and gives no warning. The stronger check, a fasten's direction taken into the assembly
+frame against its joint axis, is the access check's (IR-220, Phase 4).
 """
 
 from __future__ import annotations
@@ -22,14 +29,15 @@ from __future__ import annotations
 import math
 import types
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
 from benchhand_core.record import documents
-from benchhand_core.record.finding import Finding, error, pointer
+from benchhand_core.record.finding import Finding, error, pointer, warning
 from benchhand_core.record.model import Record, as_json
 from benchhand_core.record.rules.assembly import TOO_LARGE, Inventory, Occurrence, too_large
+from benchhand_core.record.rules.pose import Quaternion, net_pose, rotate
 
 ASSEMBLY = documents.ASSEMBLY.path
 
@@ -848,6 +856,68 @@ def validator_findings(assembly: Mapping[str, Any], inventory: Inventory | None)
             error(item["code"], ASSEMBLY, message, pointer=at, subject=step, action=item["remedy"])
         )
     return findings
+
+
+# --------------------------------------------------------------------------- direction frame (FR-028)
+
+DIRECTION_FRAME = "assembly.direction_frame"
+# STUB(bhn-ektj): spec 009's limit registry gives the axis tolerance: the largest distance of a unit direction
+# from a unit axis still read as along that axis (research R14).
+AXIS_TOLERANCE = 1e-6
+_UNIT_AXES: tuple[Vec, ...] = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
+
+
+def _along(direction: Vec, axis: Sequence[float]) -> bool:
+    """Whether the unit `direction` is within the axis tolerance of the unit `axis`, either way along it."""
+    reverse = [-component for component in axis]
+    return min(math.dist(direction, axis), math.dist(direction, reverse)) <= AXIS_TOLERANCE
+
+
+def _looks_assembly_frame(direction: Vec, rotation: Quaternion) -> bool:
+    """An axis of the assembly frame but of none of the receiver's axes, each turned by `rotation`."""
+    if not any(_along(direction, axis) for axis in _UNIT_AXES):
+        return False
+    return not any(_along(direction, rotate(rotation, axis)) for axis in _UNIT_AXES)
+
+
+def _receiver_rotation(op: AssemblyOperation, inventory: Inventory) -> tuple[Occurrence, Quaternion] | None:
+    """The occurrence `into` names and the rotation of its composed placement; None when it doesn't resolve,
+    has no composed placement, or isn't rotated."""
+    if op.into is None:
+        return None
+    receiver = inventory.resolve(op.into)
+    if not isinstance(receiver, Occurrence):
+        return None
+    chain = inventory.placements.get(receiver.id)
+    pose = None if chain is None else net_pose(chain)
+    if pose is None or pose.rotation is None:
+        return None
+    return receiver, pose.rotation
+
+
+def _direction_frame(op: AssemblyOperation, inventory: Inventory) -> Finding | None:
+    found = _receiver_rotation(op, inventory)
+    if op.direction is None or found is None or not _looks_assembly_frame(op.direction, found[1]):
+        return None
+    receiver = found[0].ref
+    message = (
+        f"step {op.id}'s direction is an axis of the assembly frame but not of {receiver}'s model frame, which "
+        f"its composed placement rotates; direction is read in the receiving part's model frame"
+    )
+    action = f"state direction in {receiver}'s model frame"
+    at = pointer("operations", op.index, "direction")
+    return warning(DIRECTION_FRAME, ASSEMBLY, message, pointer=at, subject=op.id, action=action)
+
+
+def direction_frame_findings(assembly: Mapping[str, Any], inventory: Inventory) -> list[Finding]:
+    """One `assembly.direction_frame` warning per step whose direction looks written in the assembly frame
+    (research R14). Steps that can't be normalized give none here: `validator_findings` reports them."""
+    try:
+        operations = normalize(assembly)
+    except OperationsError:
+        return []
+    found = (_direction_frame(op, inventory) for op in operations.items)
+    return [finding for finding in found if finding is not None]
 
 
 # --------------------------------------------------------------------------- access plan

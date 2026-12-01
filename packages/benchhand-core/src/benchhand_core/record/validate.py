@@ -44,6 +44,7 @@ def _placement(read: RecordRead) -> tuple[Inventory | None, list[Finding]]:
     if placed.too_large:
         return placed, findings
     steps = assembly_steps.validator_findings(as_json(read.assembly), placed)
+    steps += assembly_steps.direction_frame_findings(as_json(read.assembly), placed)
     nested = nesting.check(read.assembly, placed)
     return placed, findings + nested + joints(read.assembly, placed) + steps
 

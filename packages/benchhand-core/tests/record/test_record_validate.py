@@ -1530,6 +1530,25 @@ def test_a_steps_instructions_give_no_finding_and_a_blank_one_is_refused(
     assert len(skips) == len(COMPLETENESS_CHECKS)
 
 
+def test_direction_frame_warns_on_an_assembly_frame_direction_of_a_rotated_receiver(lamp_arm: Path) -> None:
+    """Spec 006 US8 scenario 3 (FR-028): base_sub turns the base plate LMP-0001 90 degrees about a diagonal, so
+    the bushing step's direction, -Z, is an assembly axis and none of the plate's. It warns and never blocks."""
+    for pn in ("LMP-0001", "LMP-0008"):
+        part = lamp_arm / "hw/parts" / pn / "part.yaml"
+        part.write_text(part.read_text(encoding="utf-8") + "model_frame: part_local\n", encoding="utf-8")
+    assert validate(lamp_arm) == []
+
+    def rotate_base(assembly: dict[str, Any]) -> None:
+        assembly["subassemblies"][0]["placement"] = {"rotation": {"axis": [1, 1, 0], "angle_deg": 90}}
+
+    edit(lamp_arm, "assembly.yaml", rotate_base)
+    [warning] = validate(lamp_arm)
+    assert (warning.code, warning.severity) == ("assembly.direction_frame", Severity.warning)
+    assert (warning.path, warning.pointer) == ("hw/assembly.yaml", "/operations/0/direction")
+    assert warning.subject == "heat_set_base_bushing"
+    assert "LMP-0001's model frame" in warning.message
+
+
 def test_a_part_modelled_in_assembly_coordinates_is_placed_once_at_the_identity(lamp_arm: Path) -> None:
     ring = lamp_arm / "hw/parts/LMP-0011/part.yaml"
     ring.write_text(
