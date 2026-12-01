@@ -103,26 +103,48 @@ def test_unresolved_and_overlapping_parts_are_errors_at_every_stage(
     assert (item.code, item.severity, item.subject) == (BINDING, Severity.error, "REQ-003")
 
 
+def pairs(root: Path) -> list[tuple[str | None, str]]:
+    """The visibility-binding findings' (pointer, message) pairs, in report order."""
+    return [(item.pointer, item.message) for item in validate(root) if item.code == BINDING]
+
+
 def test_an_unresolved_message_names_the_requirement_and_the_refs_only(lamp_arm: Path) -> None:
     bind(lamp_arm, window=["LMP-0011"], targets=["LMP-0099", "@gone"])
-    messages = {item.pointer: item.message for item in coded(lamp_arm).values()}
-    assert messages == {
-        "/requirements/2/visibility/0/window": (
-            "REQ-003 visibility window parts LMP-0011 do not resolve to one modelled occurrence each"
+    assert pairs(lamp_arm) == [
+        (
+            "/requirements/2/visibility/0/window",
+            "REQ-003 visibility window parts LMP-0011 do not resolve to one modelled occurrence each",
         ),
-        "/requirements/2/visibility/0/targets": (
-            "REQ-003 visibility targets parts LMP-0099, @gone do not resolve to one modelled occurrence each"
+        (
+            "/requirements/2/visibility/0/targets",
+            "REQ-003 visibility targets parts LMP-0099, @gone do not resolve to one modelled occurrence each",
         ),
-    }
+    ]
 
 
 def test_an_overlap_message_names_the_requirement_and_the_occurrence_only(lamp_arm: Path) -> None:
     bind(lamp_arm, window=["LMP-0004"], targets=["LMP-0004"])
-    found = coded(lamp_arm)
-    assert list(found) == [f"{REQUIREMENTS}#/requirements/2/visibility/0"]
-    assert found[f"{REQUIREMENTS}#/requirements/2/visibility/0"].message == (
-        "REQ-003 visibility names LMP-0004 as both window and target"
-    )
+    assert pairs(lamp_arm) == [
+        ("/requirements/2/visibility/0", "REQ-003 visibility names LMP-0004 as both window and target")
+    ]
+
+
+def test_a_repeated_occurrence_id_skips_the_check_and_reports_no_false_overlap(lamp_arm: Path) -> None:
+    """The first of two `pivot` declarations names LMP-0004, so a partial inventory would resolve @pivot and
+    LMP-0004 to one occurrence."""
+    file = lamp_arm / "hw" / "assembly.yaml"
+    assembly = yaml.safe_load(file.read_text(encoding="utf-8"))
+    assembly["occurrences"] += [{"id": "pivot", "PN": "LMP-0004"}, {"id": "pivot", "PN": "LMP-0005"}]
+    assembly["subassemblies"][1]["occurrences"].append("@pivot")
+    file.write_text(yaml.safe_dump(assembly, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    bind(lamp_arm, window=["@pivot"], targets=["LMP-0004"])
+    findings = validate(lamp_arm)
+    assert [item for item in findings if item.code == BINDING] == []
+    duplicate = ("assembly.occurrence", Severity.error, "hw/assembly.yaml", "/occurrences/4/id")
+    assert duplicate in {(item.code, item.severity, item.path, item.pointer) for item in findings}
+    skipped = [item for item in findings if item.code == "record.check_skipped"]
+    assert [(item.path, item.severity) for item in skipped] == [("hw/assembly.yaml", Severity.info)]
+    assert "visibility-binding check" in skipped[0].message
 
 
 @pytest.mark.parametrize("fraction", ["half", 0, 1.5, None])
