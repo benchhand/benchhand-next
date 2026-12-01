@@ -19,6 +19,7 @@ from benchhand_core.record.model import Requirements, as_json
 from benchhand_core.record.rules import (
     assembly_steps,
     bom,
+    criteria_drift,
     decisions,
     drawing,
     evidence_cells,
@@ -48,6 +49,7 @@ def _verification(root: Path, matrix: VerificationMatrix, requirements: Requirem
     findings = verification.contract_skips(matrix)
     if requirements is not None:
         findings.extend(verification.check(matrix, requirements))
+        findings.extend(criteria_drift.check(matrix, requirements))
     findings.extend(evidence_cells.check(root, matrix))
     return findings
 
