@@ -12,14 +12,20 @@ points. The RFC 8785 samples themselves are the shared encoder's cases, in
 The ``scope`` cases cover the rule-scope file and the structural walk of each scope (FR-001, FR-003 to FR-005,
 FR-014 and FR-043; SC-002), in ``contracts_gen.cel_scopes``. Their shapes are ``$defs`` entries of
 ``tests/fixtures/cel/scopes/shapes.schema.json``, published beside the repository's schemas as
-``test/shapes.schema.json``."""
+``test/shapes.schema.json``.
+
+The ``descriptor`` cases cover each scope's ``.proto`` files and descriptor set (FR-005, FR-006; research R4),
+in ``contracts_gen.cel_proto``. They read a descriptor set back as JSON through the pinned ``buf``."""
 
 from __future__ import annotations
 
 import copy
 import json
 import math
+import os
 import shutil
+import subprocess
+import tomllib
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -38,6 +44,15 @@ from benchhand_core.cel.profile import (
     profile_digest,
 )
 from benchhand_core.record.finding import Severity
+from contracts_gen.cel_proto import (
+    BUF_COMMAND,
+    BUF_VERSION,
+    DESCRIPTOR_SET_SUFFIX,
+    PROTO_DIR,
+    BufVersionError,
+    check_buf_version,
+    write_descriptor_sets,
+)
 from contracts_gen.cel_scopes import (
     FILE_INVALID,
     NOT_STRUCTURAL,
@@ -45,6 +60,7 @@ from contracts_gen.cel_scopes import (
     SCOPE_FILE_NAME,
     UNKNOWN_TYPE,
     CelType,
+    MessageField,
     ScopeFileRefused,
     TypedScope,
     check_declared_types,
@@ -52,7 +68,15 @@ from contracts_gen.cel_scopes import (
 )
 from contracts_gen.emit import TSP
 from contracts_gen.generate import drift, generate
-from contracts_gen.sources import CONTRACTS_DIR, REPO_ROOT, SCHEMAS_OUT, Contract, load_contracts
+from contracts_gen.sources import (
+    CEL_OUT,
+    CONTRACTS_DIR,
+    OUTPUT_DIRS,
+    REPO_ROOT,
+    SCHEMAS_OUT,
+    Contract,
+    load_contracts,
+)
 from pydantic import JsonValue
 
 JCS_VECTOR = Path(__file__).parent / "fixtures" / "cel" / "jcs-vector"
@@ -951,3 +975,213 @@ def test_scope_file_refusal_stops_generate_and_drift(tmp_path: Path) -> None:
     assert not tree.exists()
     with pytest.raises(ScopeFileRefused):
         drift(tree, contracts_dir)
+
+
+# === each scope's .proto files and descriptor set (CP-3) ====================================================
+
+IN_CI = os.environ.get("CI") == "true"
+needs_buf = pytest.mark.skipif(
+    shutil.which(BUF_COMMAND) is None and not IN_CI,
+    reason=f"buf is not on PATH: run `mise install` to get buf {BUF_VERSION}, as mise.toml pins it",
+)
+"""Skip a descriptor-set test locally when buf is missing; in CI it runs, and fails without it."""
+
+_WRAPPER_TYPES = {
+    ".google.protobuf.StringValue": "string",
+    ".google.protobuf.Int64Value": "int",
+    ".google.protobuf.DoubleValue": "double",
+    ".google.protobuf.BoolValue": "bool",
+}
+_PROTO_SCALARS = {"TYPE_STRING": "string", "TYPE_INT64": "int", "TYPE_DOUBLE": "double", "TYPE_BOOL": "bool"}
+
+
+def _descriptor_messages(descriptor_set: Path) -> dict[str, dict[str, Any]]:
+    """The messages of a descriptor set by full name, read back as JSON by buf, without the imported
+    well-known types."""
+    output = subprocess.run(
+        [BUF_COMMAND, "build", str(descriptor_set), "-o", "-#format=json"],
+        capture_output=True,
+        check=True,
+        timeout=60,
+    ).stdout
+    return {
+        f"{file['package']}.{message['name']}": message
+        for file in json.loads(output)["file"]
+        if not file["package"].startswith("google.")
+        for message in file.get("messageType", [])
+    }
+
+
+def _reading(field: dict[str, Any], message: dict[str, Any]) -> str:
+    """The CEL type a descriptor field reads as, by ADR-0020's table read backwards."""
+    type_name = field.get("typeName", "")
+    if field["label"] == "LABEL_REPEATED":
+        entries = {nested["name"]: nested for nested in message.get("nestedType", [])}
+        entry = entries.get(type_name.rpartition(".")[2])
+        if entry is not None and entry.get("options", {}).get("mapEntry"):
+            key, value = entry["field"]
+            assert key["type"] == "TYPE_STRING"
+            return f"map(string, {_reading(value, entry)})"
+        return f"list({_reading({**field, 'label': 'LABEL_OPTIONAL'}, message)})"
+    if field["type"] == "TYPE_MESSAGE":
+        wrapped = _WRAPPER_TYPES.get(type_name)
+        return f"wrapper({wrapped})" if wrapped else type_name.removeprefix(".")
+    return _PROTO_SCALARS[field["type"]]
+
+
+def _proto_fields(message: dict[str, Any]) -> dict[str, tuple[str, bool]]:
+    return {
+        field["name"]: (_reading(field, message), field.get("proto3Optional", False))
+        for field in message.get("field", [])
+    }
+
+
+def _expected_fields(fields: tuple[MessageField, ...]) -> dict[str, tuple[str, bool]]:
+    """ADR-0020: only an optional scalar that isn't nullable is a proto3 ``optional`` field."""
+    return {
+        field.name: (
+            field.type.cel_name,
+            field.type.kind == "scalar" and not field.type.nullable and not field.required,
+        )
+        for field in fields
+    }
+
+
+@needs_buf
+def test_descriptor_set_types_each_field_by_the_adr_0020_table(
+    tmp_path: Path, contracts: list[Contract]
+) -> None:
+    scopes = _check(tmp_path, contracts, _scope(_variable("t", "/$defs/table")))
+    out = tmp_path / "cel"
+    write_descriptor_sets(scopes, out)
+    messages = _descriptor_messages(out / f"test.scope{DESCRIPTOR_SET_SUFFIX}")
+    assert sorted(messages) == [f"{PACKAGE}.Leaf", f"{PACKAGE}.Table"]
+    assert _proto_fields(messages[f"{PACKAGE}.Table"]) == {
+        "req_string": ("string", False),
+        "req_integer": ("int", False),
+        "req_number": ("double", False),
+        "req_boolean": ("bool", False),
+        "opt_string": ("string", True),
+        "nullable_string": ("wrapper(string)", False),
+        "sealed": (f"{PACKAGE}.Leaf", False),
+        "map": ("map(string, int)", False),
+        "array": ("list(string)", False),
+        "enum": ("string", True),
+    }
+    assert [f["number"] for f in messages[f"{PACKAGE}.Table"]["field"]] == list(range(1, 11))
+
+
+@needs_buf
+def test_descriptor_set_of_each_shipped_scope_holds_one_message_per_node_it_reaches(tmp_path: Path) -> None:
+    scopes = check_scope_file(
+        REPO_ROOT / CONTRACTS_DIR / SCOPE_FILE_NAME, load_contracts(REPO_ROOT / SCHEMAS_OUT)
+    )
+    write_descriptor_sets(scopes, tmp_path)
+    for scope in scopes:
+        descriptor_set = tmp_path / f"{scope.name}{DESCRIPTOR_SET_SUFFIX}"
+        messages = _descriptor_messages(descriptor_set)
+        assert set(messages) == scope.message_names(), scope.name
+        for message in scope.messages:
+            fields = _proto_fields(messages[message.full_name])
+            assert fields == _expected_fields(message.fields), message.full_name
+        committed = REPO_ROOT / CEL_OUT / descriptor_set.name
+        assert committed.read_bytes() == descriptor_set.read_bytes(), (
+            f"{committed} is stale: run just contracts"
+        )
+
+
+@needs_buf
+def test_descriptor_two_scopes_omitting_different_fields_of_one_node_write_two_projections(
+    tmp_path: Path, contracts: list[Contract]
+) -> None:
+    scopes = _check(
+        tmp_path,
+        contracts,
+        _scope(_variable("leaf", "/$defs/leaf"), omit=[{"variable": "leaf", "path": "m"}], name="test.no_m"),
+        _scope(_variable("leaf", "/$defs/leaf"), omit=[{"variable": "leaf", "path": "n"}], name="test.no_n"),
+    )
+    out = tmp_path / "cel"
+    write_descriptor_sets(scopes, out)
+    proto = "benchhand/contracts/test/shapes.proto"
+    assert sorted(p.relative_to(out).as_posix() for p in (out / PROTO_DIR).rglob("*.proto")) == [
+        f"{PROTO_DIR}/test.no_m/{proto}",
+        f"{PROTO_DIR}/test.no_n/{proto}",
+    ]
+    assert " m = " not in (out / PROTO_DIR / "test.no_m" / proto).read_text()
+    assert " n = " not in (out / PROTO_DIR / "test.no_n" / proto).read_text()
+    no_m = _descriptor_messages(out / f"test.no_m{DESCRIPTOR_SET_SUFFIX}")[f"{PACKAGE}.Leaf"]
+    no_n = _descriptor_messages(out / f"test.no_n{DESCRIPTOR_SET_SUFFIX}")[f"{PACKAGE}.Leaf"]
+    assert _proto_fields(no_m) == {"n": ("int", False)}
+    assert _proto_fields(no_n) == {"m": ("string", True)}
+
+
+@needs_buf
+def test_descriptor_set_past_its_size_bound_refuses_the_scope_and_writes_none(
+    tmp_path: Path, contracts: list[Contract]
+) -> None:
+    scopes = _check(
+        tmp_path,
+        contracts,
+        _scope(_variable("leaf", "/$defs/leaf"), name="test.small"),
+        _scope(_variable("t", "/$defs/table"), name="test.large"),
+    )
+    measured = tmp_path / "measured"
+    write_descriptor_sets(scopes, measured)
+    small, large = (len((measured / f"{s.name}{DESCRIPTOR_SET_SUFFIX}").read_bytes()) for s in scopes)
+    assert small < large
+
+    at_bound = tmp_path / "at_bound"
+    write_descriptor_sets(scopes, at_bound, max_artifact_bytes=large)
+    assert (at_bound / f"test.large{DESCRIPTOR_SET_SUFFIX}").is_file()
+
+    past_bound = tmp_path / "past_bound"
+    with pytest.raises(ScopeFileRefused) as refused:
+        write_descriptor_sets(scopes, past_bound, max_artifact_bytes=large - 1)
+    assert [(f.code, f.path, f.pointer, f.message) for f in refused.value.findings] == [
+        (
+            LIMIT_EXCEEDED,
+            SCOPE_FILE,
+            "/scopes/1",
+            f"the descriptor set of scope test.large is {large} bytes, past cel.max_artifact_bytes ({large - 1})",
+        )
+    ]
+    assert not list(past_bound.glob(f"*{DESCRIPTOR_SET_SUFFIX}"))
+
+
+@pytest.mark.parametrize("output", ["1.74.0", "1.75.1", "1.75.0-rc.1", "buf 1.75.0", ""])
+def test_descriptor_buf_other_than_the_pinned_version_is_refused(output: str) -> None:
+    with pytest.raises(BufVersionError):
+        check_buf_version(output)
+
+
+def test_descriptor_buf_pin_in_mise_is_the_generator_version() -> None:
+    check_buf_version(f"{BUF_VERSION}\n")
+    check_buf_version(f"v{BUF_VERSION}")
+    pinned = tomllib.loads((REPO_ROOT / "mise.toml").read_text(encoding="utf-8"))["tools"]["buf"]
+    locked = tomllib.loads((REPO_ROOT / "mise.lock").read_text(encoding="utf-8"))["tools"]["buf"]
+    assert pinned == BUF_VERSION
+    assert [entry["version"] for entry in locked] == [BUF_VERSION]
+    platforms = {key: value for key, value in locked[0].items() if key.startswith("platforms.")}
+    assert platforms
+    assert all(value["checksum"].startswith("sha256:") for value in platforms.values())
+
+
+@needs_buf
+def test_descriptor_buf_on_path_is_the_pinned_version() -> None:
+    check_buf_version()
+
+
+@needs_tsp
+@needs_buf
+def test_descriptor_drift_reports_a_hand_edited_proto_and_descriptor_set(tmp_path: Path) -> None:
+    tree = tmp_path / "tree"
+    for rel_dir in OUTPUT_DIRS:
+        shutil.copytree(REPO_ROOT / rel_dir, tree / rel_dir)
+    proto = f"{CEL_OUT}/{PROTO_DIR}/synthetic.gate/benchhand/contracts/record/decision.proto"
+    descriptor_set = f"{CEL_OUT}/synthetic.gate{DESCRIPTOR_SET_SUFFIX}"
+    edited = tree / proto
+    edited.write_text(edited.read_text().replace("string id = 1;", "string id = 2;"))
+    flipped = bytearray((tree / descriptor_set).read_bytes())
+    flipped[-1] ^= 0x01
+    (tree / descriptor_set).write_bytes(bytes(flipped))
+    assert drift(tree) == [f"changed  {proto}", f"changed  {descriptor_set}"]

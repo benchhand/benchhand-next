@@ -54,10 +54,10 @@ jobs:
           version: 2026.11.6
           install: false
           cache: false
-      - name: D2 and Vale as pinned in mise.toml, for the domain diagrams and the prose gate
+      - name: D2, buf and Vale as pinned in mise.toml
         uses: ./.github/actions/mise-install-locked
         with:
-          tools: d2 vale
+          tools: d2 buf vale
       - run: uv sync --all-packages --locked
       - name: Prototype at release.toml's reference_commit (ADR-0015)
         run: |
