@@ -10,6 +10,7 @@ dependencies = [
   "benchhand-provider",
   "pyyaml>=6.0",
   "pydantic>=2.9",
+  "platformdirs>=4.14",
   "rfc8785>=0.1.4",
   # The CEL host (spec 002, research R9): the only CEL engine, and the descriptor pool its environments read.
   "cel-expr-python==0.1.4",

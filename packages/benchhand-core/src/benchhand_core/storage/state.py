@@ -34,6 +34,7 @@ from enum import StrEnum
 from pathlib import Path
 from urllib.parse import quote
 
+import platformdirs
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 
@@ -48,7 +49,9 @@ __all__ = [
     "StateUnavailableReason",
     "TableRegistry",
     "TableSchema",
+    "UserFolders",
     "storage_registry",
+    "user_folders",
 ]
 
 _SUBJECT = "state database"
@@ -266,6 +269,31 @@ STORAGE_TABLES = (
 def storage_registry() -> TableRegistry:
     """A registry that holds spec 003's tables, for the edge to open after the other owners register."""
     return TableRegistry(STORAGE_TABLES)
+
+
+# The user folders.
+
+_APP_NAME = "benchhand"
+
+
+@dataclass(frozen=True)
+class UserFolders:
+    """The user state folder and the user cache folder (FR-042). Naming them creates nothing."""
+
+    state: Path  # the project subfolders (hex names) and spec 011's `logs/audit/`
+    cache: Path  # spec 010's provider environments and CLI output folders
+
+
+def user_folders(state_dir: Path | None = None, cache_dir: Path | None = None) -> UserFolders:
+    """Name the user state and cache folders: each is the folder the edge passes, else its platform default.
+
+    The edge reads the state and cache directory variables and passes them here; the core reads no
+    environment variable of its own. The two folders are independent: neither is derived from the other.
+    """
+    return UserFolders(
+        state=platformdirs.user_state_path(_APP_NAME) if state_dir is None else state_dir,
+        cache=platformdirs.user_cache_path(_APP_NAME) if cache_dir is None else cache_dir,
+    )
 
 
 # Where the database lies.

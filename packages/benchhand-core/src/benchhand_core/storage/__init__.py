@@ -16,7 +16,9 @@ from benchhand_core.storage.state import (
     StateUnavailableReason,
     TableRegistry,
     TableSchema,
+    UserFolders,
     storage_registry,
+    user_folders,
 )
 
 __all__ = [
@@ -30,5 +32,7 @@ __all__ = [
     "StateUnavailableReason",
     "TableRegistry",
     "TableSchema",
+    "UserFolders",
     "storage_registry",
+    "user_folders",
 ]

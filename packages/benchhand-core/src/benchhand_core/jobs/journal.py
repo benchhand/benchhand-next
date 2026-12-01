@@ -228,7 +228,7 @@ class JobsDatabase(Protocol):
 # this stand-in, and test_job_journal.py reruns against it.
 class LocalStateDatabase:
     """`.benchhand/state.sqlite` in WAL with only the `jobs` table: no schema version, no reset, and no
-    `BENCHHAND_STATE_DIR`, which are spec 003's (FR-010). Spec 003's open path walks to the folder without
+    state-directory move, which are spec 003's (FR-010). Spec 003's open path walks to the folder without
     following a link, creates the file 0600 with `O_EXCL`, narrows an existing database or sidecar wider than
     0600 through a handle, refuses a link, a hard link or another user's file, and checks the file again after
     SQLite opens it (spec 003 FR-063, FR-065). A `.benchhand/` the stand-in creates is set to exactly 0700 through
