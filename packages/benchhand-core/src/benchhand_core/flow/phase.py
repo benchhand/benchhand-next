@@ -56,11 +56,13 @@ def _latest(commitments: Sequence[CommitmentFacts], kind: CommitmentKind) -> Com
 
 
 def _phase_with_stage(phases: Sequence[FlowPhase], stage: Stage) -> FlowPhase:
+    """The phase that covers `stage`, never an optional one: only the project's opt-in shows Make and test."""
     for phase in phases:
-        if stage in phase.stages:
+        if not phase.optional and stage in phase.stages:
             return phase
-    # The flow loader refuses a profile that leaves a stage out of every phase, so a loaded flow never gets here.
-    raise ValueError(f"no phase of the flow covers stage {stage.value}")
+    # The flow loader refuses a profile that leaves a stage out of every phase or puts one in an optional phase, so a
+    # loaded flow never gets here.
+    raise ValueError(f"no phase of the flow that isn't optional covers stage {stage.value}")
 
 
 def _make_and_test(phases: Sequence[FlowPhase]) -> FlowPhase | None:

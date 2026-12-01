@@ -138,6 +138,38 @@ def test_make_and_test_stays_hidden_otherwise(hybrid: Flow, opt_in: bool, issue_
     assert _label(hybrid, Stage.release, *commitments, opt_in=opt_in) == "Issue a revision"
 
 
+def test_make_and_test_needs_no_issue_on_the_version_and_no_release_stage(hybrid: Flow) -> None:
+    # FR-066 asks only that a current issue commitment exists; the opt-in shows Make and test at any stage.
+    issue = _commitment(CommitmentKind.issue, "v12", current=True)
+    assert _label(hybrid, Stage.parts, issue, version="v36", opt_in=True) == "Make and test"
+
+
+def _with_ground_in_make_and_test(flow: Flow, *, keep_brief: bool) -> Flow:
+    """`flow` with ground listed in its optional phase, put first; a profile the loader refuses, built directly."""
+    moved = flow.model_copy(deep=True)
+    assert moved.phases is not None
+    optional = next(phase for phase in moved.phases if phase.optional)
+    optional.stages.append(Stage.ground)
+    if not keep_brief:
+        for phase in moved.phases:
+            if not phase.optional and Stage.ground in phase.stages:
+                phase.stages.remove(Stage.ground)
+    moved.phases.sort(key=lambda phase: not phase.optional)
+    return moved
+
+
+def test_the_stage_lookup_skips_the_optional_phase(hybrid: Flow) -> None:
+    assert _label(_with_ground_in_make_and_test(hybrid, keep_brief=True), Stage.ground) == "Brief"
+    with pytest.raises(ValueError, match="ground"):
+        phase_of(
+            _with_ground_in_make_and_test(hybrid, keep_brief=False),
+            Stage.ground,
+            "v1",
+            [],
+            make_and_test=False,
+        )
+
+
 def test_the_phase_is_a_copy_of_the_profile(hybrid: Flow) -> None:
     phase = phase_of(hybrid, Stage.parts, "v5", [], make_and_test=False)
     assert phase is not None
