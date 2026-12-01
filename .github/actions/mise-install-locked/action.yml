@@ -31,10 +31,16 @@ runs:
       env:
         MISE_LOCKED: "1"
         TOOLS: ${{ inputs.tools }}
-      run: |
+      run: | # zizmor: ignore[github-env] mise's own bin paths, no caller input
         for attempt in 1 2 3; do
           # shellcheck disable=SC2086 # TOOLS is a word list on purpose
-          mise install --locked ${TOOLS} && exit 0
+          if mise install --locked ${TOOLS}; then
+            # What `jdx/mise-action` does after its own install: put the
+            # tools' bin directories on PATH, so a command run outside the
+            # repository finds them too (a shim only works inside it).
+            mise env --paths >> "${GITHUB_PATH}"
+            exit 0
+          fi
           echo "::warning::mise install failed (attempt ${attempt} of 3)"
           rm -rf "${HOME}/.local/share/mise/downloads"
           sleep $((attempt * 5))
