@@ -1,0 +1,37 @@
+...@../../classes
+direction: right
+
+"aggregate__flow_activation__LightReviewFacts": {
+  class: aggregate
+  label: "LightReviewFacts"
+  "flow_activation__LightReviewFacts": {
+    class: owned
+    label: "LightReviewFacts  «type»"
+    shape: sql_table
+    "mechanical": "ReviewReturn"
+    "dfm": "ReviewReturn"
+    "findings": "LightReviewFindings"
+  }
+  "flow_activation__ReviewReturn": {
+    class: owned
+    label: "ReviewReturn  «type»"
+    shape: sql_table
+    "returned": "boolean" { constraint: "req" }
+  }
+  "flow_activation__LightReviewFindings": {
+    class: owned
+    label: "LightReviewFindings  «type»"
+    shape: sql_table
+    "items": "LightReviewFinding[]" { constraint: "req" }
+  }
+  "flow_activation__LightReviewFinding": {
+    class: owned
+    label: "LightReviewFinding  «type»"
+    shape: sql_table
+    "severity": "string" { constraint: "req" }
+  }
+}
+
+"aggregate__flow_activation__LightReviewFacts"."flow_activation__LightReviewFacts" -> "aggregate__flow_activation__LightReviewFacts"."flow_activation__ReviewReturn": "mechanical, dfm [0..1]" { class: composition }
+"aggregate__flow_activation__LightReviewFacts"."flow_activation__LightReviewFindings"."items" -> "aggregate__flow_activation__LightReviewFacts"."flow_activation__LightReviewFinding": "items [0..*]" { class: composition }
+"aggregate__flow_activation__LightReviewFacts"."flow_activation__LightReviewFacts"."findings" -> "aggregate__flow_activation__LightReviewFacts"."flow_activation__LightReviewFindings": "findings [0..1]" { class: composition }

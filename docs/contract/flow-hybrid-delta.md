@@ -54,8 +54,8 @@ All additions are optional, so the prototype fixture and any 0.2.0 flow stay val
 - `GateActivation` and `StageCheckActivation` gain typed facts of the exact sealed version, never of an earlier one:
   - `commitments`, a list of `{kind, version, decision, current, stale, unconfirmed, changed}`;
   - `version.label` and `version.manifest_sha256`, the sealed identity every other fact is bound to;
-  - `version.failed`, a list of the check ids with a failed applicable result on this version;
-  - `version.outputs`, a list of `{part, path, sha256, sealed}`, one per applicable output: each made part's manufacturing files and each drawing's sheets;
+  - `version.failed`, a list of the expected checks with a failed applicable result on this version. A failed diagnostic that no check expects isn't listed and blocks nothing (FR-072);
+  - `version.outputs`, a list of `{part?, path, sha256, sealed}`, one per applicable output: each made part's manufacturing files and each drawing's sheets. `part` is absent for an assembly-wide output, such as a top-level or subassembly sheet;
   - `version.expected_checks`, a list of `{check, iteration, present, bound, sealed, complete}`. The set is the `checks_by_iteration` result for this version's facts. The `release` iteration's set always holds the `design_freeze` iteration's, so issue keeps every expectation of freeze;
   - `version.results`, a list of `{check, bundle, obligation, outcome, due, in_scope, accepted_not_verified}`, where `outcome` is `pass`, `fail`, `unknown` or `missing`, `due` is the stage predicate, and `in_scope` is spec 007's `scope.in_scope()` for the version's service class. A result is applicable only when both hold (FR-072). `accepted_not_verified` is true only on the one row a disposition names, and only while `outcome` is `unknown`;
   - `version.frozen`, present once the version is frozen: the manifest sha256 and the evidence digest the freeze recorded (FR-065);

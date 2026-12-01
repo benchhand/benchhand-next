@@ -1,0 +1,1368 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json",
+  "title": "benchhand flow activations: the variables each flow slot and rule-list kind sees, provisional",
+  "description": "Provisional: the activations of the flow's CEL expressions, what each standalone slot of flow.yaml and each rule-list kind sees (spec 001, research R2). The engine builds one for each evaluation from the validated record, the decision records, the evidence assessment and the policy, and spec 002's flow and rule-list scopes point at these models (ADR-0020, \"Structural scopes\"). Every model is sealed and every node has one shape: no oneOf with shaped branches, no untyped node, no map of lists. A fact whose producer lands after Phase 2 is optional, and the shipped flow guards it with has(), so an absent fact fails the requirement and never passes it (FR-060). The version facts are of the exact version the step judges, never of an earlier one. The engine checks the invariant of freeze and issue over them itself, outside CEL (FR-057, FR-072); a profile's requirements may add conditions on those steps, never remove one. The root accepts any value: the activations are its $defs",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "examples": [
+    {
+      "obligation": {
+        "id": "process.fdm.orientation@LMP-0002/print",
+        "family": "process.fdm.orientation",
+        "subject": {
+          "PN": "LMP-0002",
+          "operation": "print"
+        },
+        "level": "process_planned",
+        "stage": "parts",
+        "basis": "the fdm route operation print"
+      },
+      "operation": {
+        "kind": "fdm"
+      }
+    },
+    {
+      "obligation": {
+        "id": "purchase.identity@LMP-0004",
+        "family": "purchase.identity",
+        "subject": {
+          "PN": "LMP-0004"
+        },
+        "level": "cad_valid",
+        "stage": "parts",
+        "basis": "the bought part LMP-0004"
+      },
+      "operation": {}
+    },
+    {
+      "stage": "parts",
+      "stage_order": {
+        "ground": 0,
+        "intent": 1,
+        "specify": 2,
+        "concept": 3,
+        "layout": 4,
+        "parts": 5,
+        "detail": 6,
+        "bom": 7,
+        "analysis": 8,
+        "critique": 9,
+        "reconcile": 10,
+        "design_freeze": 11,
+        "release": 12
+      }
+    }
+  ],
+  "$defs": {
+    "CheckId": {
+      "description": "A check id of the checks_by_iteration list, such as sweep.full or evidence.check",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$"
+    },
+    "Iteration": {
+      "description": "The iteration a checks_by_iteration list is evaluated for: a unit's inner loop, a commit, the provisional gate, the full gate, the design freeze or the release",
+      "enum": [
+        "inner",
+        "commit",
+        "provisional",
+        "full",
+        "design_freeze",
+        "release"
+      ]
+    },
+    "StagePosition": {
+      "description": "A stage's position: its id and its index in the record's stage enum (record/common.schema.json#/$defs/stage), from 0",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "index"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "../record/common.schema.json#/$defs/stage"
+        },
+        "index": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        }
+      }
+    },
+    "StageOrder": {
+      "description": "Each stage's index in the record's stage enum, by stage id",
+      "type": "object",
+      "propertyNames": {
+        "$ref": "../record/common.schema.json#/$defs/stage"
+      },
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": -2147483648,
+        "maximum": 2147483647
+      }
+    },
+    "Presence": {
+      "description": "Whether a fact is recorded. Derived",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "present"
+      ],
+      "properties": {
+        "present": {
+          "type": "boolean"
+        }
+      }
+    },
+    "GateActivation": {
+      "description": "What a gate requirement sees, for any of the gate's steps. The provisional and full steps have no answer; only the human step does",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "gate",
+        "light_review",
+        "policy",
+        "decisions",
+        "gates",
+        "record",
+        "unconfirmed_decisions",
+        "commitments"
+      ],
+      "properties": {
+        "gate": {
+          "$ref": "#/$defs/GateFacts"
+        },
+        "version": {
+          "description": "The version the step judges. Absent for a gate on no built version",
+          "$ref": "#/$defs/VersionFacts"
+        },
+        "full_check": {
+          "description": "The full-check packet on this version. Absent until it exists",
+          "$ref": "#/$defs/FullCheckFacts"
+        },
+        "light_review": {
+          "description": "A late fact (FR-060): the light reviews of this version, read through FactReader.light_reviews(version). The engine always binds light_review, as {} until check orchestration produces them (Phase 4), so a requirement guards each field with has(light_review.mechanical)",
+          "$ref": "#/$defs/LightReviewFacts"
+        },
+        "prev_human_gate": {
+          "description": "The previous human gate's state. Absent for the first human gate",
+          "$ref": "#/$defs/GateStateFacts"
+        },
+        "policy": {
+          "$ref": "#/$defs/GatePolicyFacts"
+        },
+        "answer": {
+          "description": "The approval in the request. Only the human step has it",
+          "$ref": "#/$defs/AnswerFacts"
+        },
+        "provisional": {
+          "description": "The gate's provisional decision on this version. Absent until it is recorded",
+          "$ref": "#/$defs/ProvisionalFacts"
+        },
+        "decisions": {
+          "description": "The decision records",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DecisionFacts"
+          }
+        },
+        "gates": {
+          "description": "The state of every gate of the flow",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GateStateFacts"
+          }
+        },
+        "record": {
+          "$ref": "#/$defs/RecordFacts"
+        },
+        "unconfirmed_decisions": {
+          "description": "The migrated decisions the owner hasn't confirmed, unscoped acceptances included (FR-069, FR-071). Each blocks freeze and issue",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "../record/common.schema.json#/$defs/decision"
+          }
+        },
+        "commitments": {
+          "description": "The state on this version of every commitment the record holds, derived from record/product's flow.commitments on every read (FR-068, FR-069). Empty under the legacy profile",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CommitmentFacts"
+          }
+        }
+      }
+    },
+    "CommitmentFacts": {
+      "description": "One commitment's state on the version the step judges. The record holds no stale flag: current, stale and unconfirmed are derived (FR-069)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "version",
+        "decision",
+        "current",
+        "stale",
+        "unconfirmed",
+        "changed_count"
+      ],
+      "properties": {
+        "kind": {
+          "$ref": "../record/decision.schema.json#/$defs/commitment_kind"
+        },
+        "version": {
+          "$ref": "../record/common.schema.json#/$defs/version"
+        },
+        "decision": {
+          "$ref": "../record/common.schema.json#/$defs/decision"
+        },
+        "current": {
+          "description": "Every basis item is unchanged since the commitment, and its decision is the owner's scoped decision. Derived",
+          "type": "boolean"
+        },
+        "stale": {
+          "description": "A basis item changed since the commitment, or it has an invalidation. It stays stale until the owner re-confirms it. Derived",
+          "type": "boolean"
+        },
+        "unconfirmed": {
+          "description": "The commitment was migrated from a legacy approval, or its decision isn't a scoped owner decision. It blocks freeze and issue. Derived",
+          "type": "boolean"
+        },
+        "changed_count": {
+          "description": "How many basis items changed since the commitment. Derived",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        }
+      }
+    },
+    "GateFacts": {
+      "description": "The gate the requirement belongs to, as the flow declares it",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "stage"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "../record/common.schema.json#/$defs/gate_id"
+        },
+        "kind": {
+          "enum": [
+            "single-human",
+            "provisional+full+human"
+          ]
+        },
+        "stage": {
+          "description": "The stage the gate closes",
+          "$ref": "../record/common.schema.json#/$defs/stage"
+        }
+      }
+    },
+    "GateStateFacts": {
+      "description": "One gate's state. approved is derived from the gate's effective decisions",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "approved"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "../record/common.schema.json#/$defs/gate_id"
+        },
+        "kind": {
+          "enum": [
+            "single-human",
+            "provisional+full+human"
+          ]
+        },
+        "approved": {
+          "type": "boolean"
+        }
+      }
+    },
+    "GatePolicyFacts": {
+      "description": "The effective policy for this gate",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "rigor"
+      ],
+      "properties": {
+        "mode": {
+          "description": "The gate's effective mode",
+          "$ref": "../record/policy.schema.json#/$defs/mode"
+        },
+        "rigor": {
+          "description": "The effective rigor: standard when the policy sets none",
+          "$ref": "../record/policy.schema.json#/$defs/rigor"
+        }
+      }
+    },
+    "AnswerFacts": {
+      "description": "The approval in a human step's request. An empty, blank or declined answer reads approved false (FR-012)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "present",
+        "approved",
+        "cites"
+      ],
+      "properties": {
+        "present": {
+          "type": "boolean"
+        },
+        "approved": {
+          "type": "boolean"
+        },
+        "cites": {
+          "description": "The decisions the approval cites",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "../record/common.schema.json#/$defs/decision"
+          }
+        }
+      }
+    },
+    "ProvisionalFacts": {
+      "description": "A provisional decision",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "../record/common.schema.json#/$defs/decision"
+        }
+      }
+    },
+    "DecisionFacts": {
+      "description": "One decision record",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "accepts_unproved_intervals"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "../record/common.schema.json#/$defs/decision"
+        },
+        "version": {
+          "description": "The version the decision is on. Absent for a decision on no version",
+          "$ref": "../record/common.schema.json#/$defs/version"
+        },
+        "accepts_unproved_intervals": {
+          "description": "The decision accepts the unproved between-sample intervals of the full sweep on its version",
+          "type": "boolean"
+        }
+      }
+    },
+    "FullCheckFacts": {
+      "description": "The full-check packet on one version",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "version",
+        "cases",
+        "sweep"
+      ],
+      "properties": {
+        "status": {
+          "$ref": "../record/common.schema.json#/$defs/outcome"
+        },
+        "version": {
+          "$ref": "../record/common.schema.json#/$defs/version"
+        },
+        "cases": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FullCheckCase"
+          }
+        },
+        "sweep": {
+          "$ref": "#/$defs/SweepFacts"
+        }
+      }
+    },
+    "FullCheckCase": {
+      "description": "One case of a full check, such as joint_sweep or fea",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "status"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "../record/common.schema.json#/$defs/outcome"
+        }
+      }
+    },
+    "SweepFacts": {
+      "description": "The full sweep of a full check",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unproved_intervals"
+      ],
+      "properties": {
+        "unproved_intervals": {
+          "description": "The ids of the between-sample intervals the sweep left unproved",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "LightReviewFacts": {
+      "description": "The light reviews of one version. Each field is absent until its producer returns it",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mechanical": {
+          "$ref": "#/$defs/ReviewReturn"
+        },
+        "dfm": {
+          "$ref": "#/$defs/ReviewReturn"
+        },
+        "findings": {
+          "description": "The light-review findings. A list wrapped in a message, so has(light_review.findings) tells findings not yet returned from a return with none (ADR-0020: a repeated field has no presence)",
+          "$ref": "#/$defs/LightReviewFindings"
+        }
+      }
+    },
+    "LightReviewFindings": {
+      "description": "The light-review findings of one version",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "items"
+      ],
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LightReviewFinding"
+          }
+        }
+      }
+    },
+    "ReviewReturn": {
+      "description": "Whether a reviewer returned",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "returned"
+      ],
+      "properties": {
+        "returned": {
+          "type": "boolean"
+        }
+      }
+    },
+    "LightReviewFinding": {
+      "description": "One light-review finding",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "severity"
+      ],
+      "properties": {
+        "severity": {
+          "description": "The reviewer's severity, such as MAJOR",
+          "type": "string"
+        }
+      }
+    },
+    "VersionFacts": {
+      "description": "The facts of one built version, all of that exact version. The facts of its sealed identity, its outputs, its expected checks and its results are what the engine checks the invariant of freeze and issue over (FR-072)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "label",
+        "fast_checks",
+        "drawings",
+        "failed",
+        "outputs",
+        "expected_checks",
+        "results"
+      ],
+      "properties": {
+        "label": {
+          "$ref": "../record/common.schema.json#/$defs/version"
+        },
+        "manifest_sha256": {
+          "description": "The version digest: the sha256 of the sealed version's manifest.json, the identity every other fact is bound to. Absent until the version is sealed",
+          "$ref": "../record/common.schema.json#/$defs/sha256"
+        },
+        "fast_checks": {
+          "description": "The version's fast checks. current is derived from the fingerprints",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FastCheckFacts"
+          }
+        },
+        "drawings": {
+          "description": "The version's drawings",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DrawingFacts"
+          }
+        },
+        "failed": {
+          "description": "The ids of the expected checks, by the pinned checks_by_iteration list, with a failed applicable result on this version. A rerun never removes one, so a version with any stays ineligible for freeze and issue for good. A failed diagnostic that no check expects isn't listed and blocks nothing (FR-017, FR-072)",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/CheckId"
+          }
+        },
+        "outputs": {
+          "description": "One entry per applicable output: each made part's manufacturing files and each drawing's sheets",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/OutputFacts"
+          }
+        },
+        "expected_checks": {
+          "description": "The checks the pinned checks_by_iteration list selects for this version's facts, at the full, design_freeze and release iterations. The release iteration's set holds the design_freeze iteration's",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExpectedCheckFacts"
+          }
+        },
+        "results": {
+          "description": "The results of the expected checks, one per check, bundle and obligation",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ResultFacts"
+          }
+        },
+        "frozen": {
+          "description": "The version's frozen marker, as the record holds it. Present once the version is frozen (FR-065)",
+          "$ref": "../record/product.schema.json#/$defs/frozen"
+        }
+      }
+    },
+    "FastCheckFacts": {
+      "description": "One fast check of a version",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "status",
+        "current"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/CheckId"
+        },
+        "status": {
+          "$ref": "../record/common.schema.json#/$defs/outcome"
+        },
+        "current": {
+          "description": "Its fingerprints match the version's inputs. Derived",
+          "type": "boolean"
+        }
+      }
+    },
+    "DrawingFacts": {
+      "description": "One drawing of a version",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "published"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "published": {
+          "type": "boolean"
+        }
+      }
+    },
+    "OutputFacts": {
+      "description": "One applicable output of a version",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "sha256",
+        "sealed"
+      ],
+      "properties": {
+        "part": {
+          "description": "The made part the output belongs to. Absent for an assembly-wide output, such as a top-level or subassembly drawing sheet",
+          "$ref": "../record/common.schema.json#/$defs/pn"
+        },
+        "path": {
+          "description": "The output's path, as the version manifest's files key it",
+          "type": "string"
+        },
+        "sha256": {
+          "$ref": "../record/common.schema.json#/$defs/sha256"
+        },
+        "sealed": {
+          "description": "The version's seal covers the output with this sha256",
+          "type": "boolean"
+        }
+      }
+    },
+    "ExpectedCheckFacts": {
+      "description": "One expected check of a version, at one iteration",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "check",
+        "iteration",
+        "present",
+        "bound",
+        "sealed",
+        "complete"
+      ],
+      "properties": {
+        "check": {
+          "$ref": "#/$defs/CheckId"
+        },
+        "iteration": {
+          "$ref": "#/$defs/Iteration"
+        },
+        "present": {
+          "description": "A result of the check exists on the version",
+          "type": "boolean"
+        },
+        "bound": {
+          "description": "Its bundle is bound to the version's manifest",
+          "type": "boolean"
+        },
+        "sealed": {
+          "description": "Its seal verifies over every file it lists",
+          "type": "boolean"
+        },
+        "complete": {
+          "description": "It has an outcome for every expected obligation",
+          "type": "boolean"
+        }
+      }
+    },
+    "ResultOutcome": {
+      "description": "An expected check's result on one obligation of one bundle. missing is a result absent from the bundle",
+      "enum": [
+        "pass",
+        "fail",
+        "unknown",
+        "missing"
+      ]
+    },
+    "ResultFacts": {
+      "description": "One result of an expected check. A result is applicable only when both due and in_scope hold (FR-072)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "check",
+        "bundle",
+        "obligation",
+        "outcome",
+        "due",
+        "in_scope",
+        "accepted_not_verified"
+      ],
+      "properties": {
+        "check": {
+          "$ref": "#/$defs/CheckId"
+        },
+        "bundle": {
+          "description": "The result bundle",
+          "$ref": "../record/bundle-manifest.schema.json#/$defs/sealed_bundle_path"
+        },
+        "obligation": {
+          "$ref": "../record/common.schema.json#/$defs/obligation_id"
+        },
+        "outcome": {
+          "description": "An unknown status or not_assessed reads unknown, never pass",
+          "$ref": "#/$defs/ResultOutcome"
+        },
+        "due": {
+          "description": "The obligation is due at or before the version's stage",
+          "type": "boolean"
+        },
+        "in_scope": {
+          "description": "The obligation is in scope for the version's service class, by spec 007's scope.in_scope()",
+          "type": "boolean"
+        },
+        "accepted_not_verified": {
+          "description": "An accepted_not_verified disposition names this row, its decision counts (FR-071), and outcome is unknown. Never true on any other row",
+          "type": "boolean"
+        }
+      }
+    },
+    "RecordFacts": {
+      "description": "The record facts the shipped flow reads, all derived from the validated record",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "use_case",
+        "requirements",
+        "interfaces",
+        "selection",
+        "concept",
+        "bom",
+        "made_parts",
+        "frozen",
+        "flow",
+        "profile"
+      ],
+      "properties": {
+        "use_case": {
+          "description": "The use case is recorded",
+          "$ref": "#/$defs/Presence"
+        },
+        "requirements": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RequirementFacts"
+          }
+        },
+        "interfaces": {
+          "description": "The interfaces document exists",
+          "$ref": "#/$defs/Presence"
+        },
+        "selection": {
+          "$ref": "#/$defs/SelectionFacts"
+        },
+        "concept": {
+          "$ref": "#/$defs/ConceptFacts"
+        },
+        "bom": {
+          "$ref": "#/$defs/BomFacts"
+        },
+        "made_parts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MadePartFacts"
+          }
+        },
+        "frozen": {
+          "description": "The record has a frozen marker",
+          "$ref": "#/$defs/Presence"
+        },
+        "flow": {
+          "$ref": "#/$defs/RecordFlowFacts"
+        },
+        "profile": {
+          "$ref": "#/$defs/ProfileFacts"
+        }
+      }
+    },
+    "RequirementFacts": {
+      "description": "One requirement",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "binds_visibility"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "../record/common.schema.json#/$defs/requirement_id"
+        },
+        "binds_visibility": {
+          "description": "A visibility check verifies the requirement. Derived",
+          "type": "boolean"
+        }
+      }
+    },
+    "SelectionFacts": {
+      "description": "The concept selection: decision is that of the manufacturing-selection record (record/manufacturing-selection)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "decision"
+      ],
+      "properties": {
+        "decision": {
+          "$ref": "#/$defs/Presence"
+        }
+      }
+    },
+    "ConceptFacts": {
+      "description": "The concept's facts",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "handoff": {
+          "description": "A late fact (FR-060): the concept handoff, read through FactReader.concept_handoff(). Absent until its producer lands (Phase 4)",
+          "$ref": "#/$defs/ConceptHandoffFacts"
+        }
+      }
+    },
+    "ConceptHandoffFacts": {
+      "description": "The concept handoff",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "checked"
+      ],
+      "properties": {
+        "checked": {
+          "type": "boolean"
+        }
+      }
+    },
+    "BomFacts": {
+      "description": "The BOM",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "reconciled"
+      ],
+      "properties": {
+        "reconciled": {
+          "description": "The BOM reconciles with the assembly",
+          "type": "boolean"
+        }
+      }
+    },
+    "MadePartFacts": {
+      "description": "One made part",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pn",
+        "manufacturing_outputs"
+      ],
+      "properties": {
+        "pn": {
+          "$ref": "../record/common.schema.json#/$defs/pn"
+        },
+        "manufacturing_outputs": {
+          "$ref": "#/$defs/ManufacturingOutputsFacts"
+        }
+      }
+    },
+    "ManufacturingOutputsFacts": {
+      "description": "A made part's manufacturing outputs",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "complete"
+      ],
+      "properties": {
+        "complete": {
+          "type": "boolean"
+        }
+      }
+    },
+    "RecordFlowFacts": {
+      "description": "The record's flow settings",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "profile"
+      ],
+      "properties": {
+        "profile": {
+          "description": "The approved profile's settings",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ProfileSettingFacts"
+          }
+        }
+      }
+    },
+    "ProfileSettingFacts": {
+      "description": "One setting of the approved flow profile",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "turns_check_off"
+      ],
+      "properties": {
+        "turns_check_off": {
+          "description": "The setting turns a check off",
+          "type": "boolean"
+        }
+      }
+    },
+    "ProfileFacts": {
+      "description": "Spec 005's profile check",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "findings"
+      ],
+      "properties": {
+        "findings": {
+          "description": "The open findings of the profile check, which block from specify on (FR-059)",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ProfileFinding"
+          }
+        }
+      }
+    },
+    "ProfileFinding": {
+      "description": "One open profile-check finding",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code"
+      ],
+      "properties": {
+        "code": {
+          "$ref": "../record/common.schema.json#/$defs/finding_code"
+        }
+      }
+    },
+    "EdgeActivation": {
+      "description": "What an edge guard sees",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "record",
+        "critique"
+      ],
+      "properties": {
+        "record": {
+          "$ref": "#/$defs/RecordFacts"
+        },
+        "critique": {
+          "description": "A late fact (FR-060): the critique verdicts, read through FactReader.critique(). The engine always binds critique, as {} until their producer lands (Phase 4), so a guard checks each field with has(critique.mechanical)",
+          "$ref": "#/$defs/CritiqueFacts"
+        }
+      }
+    },
+    "CritiqueFacts": {
+      "description": "The critique verdicts. Each field is absent until its producer returns it",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mechanical": {
+          "$ref": "#/$defs/CritiqueReview"
+        },
+        "dfm": {
+          "$ref": "#/$defs/CritiqueReview"
+        },
+        "findings": {
+          "description": "The critique findings. A list wrapped in a message, so has(critique.findings) tells findings not yet returned from a critique with none (ADR-0020: a repeated field has no presence)",
+          "$ref": "#/$defs/CritiqueFindings"
+        }
+      }
+    },
+    "CritiqueFindings": {
+      "description": "The critique findings",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "items"
+      ],
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CritiqueFinding"
+          }
+        }
+      }
+    },
+    "CritiqueReview": {
+      "description": "One critique review",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "verdict"
+      ],
+      "properties": {
+        "verdict": {
+          "description": "The review gave its verdict",
+          "$ref": "#/$defs/Presence"
+        }
+      }
+    },
+    "CritiqueFinding": {
+      "description": "One critique finding",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "disposition"
+      ],
+      "properties": {
+        "disposition": {
+          "description": "The finding has a disposition",
+          "$ref": "#/$defs/Presence"
+        }
+      }
+    },
+    "VoidScopeActivation": {
+      "description": "What the VOID scope sees, evaluated once for each stage after the voided one",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "stage",
+        "voided"
+      ],
+      "properties": {
+        "stage": {
+          "$ref": "#/$defs/VoidScopeStage"
+        },
+        "voided": {
+          "$ref": "#/$defs/VoidedFacts"
+        }
+      }
+    },
+    "VoidScopeStage": {
+      "description": "The stage the VOID scope is evaluated for",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "index"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "../record/common.schema.json#/$defs/stage"
+        },
+        "index": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "built_on": {
+          "description": "The version the stage's approval is on. Absent when it has none",
+          "$ref": "../record/common.schema.json#/$defs/version"
+        }
+      }
+    },
+    "VoidedFacts": {
+      "description": "The VOID",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "stage",
+        "version"
+      ],
+      "properties": {
+        "stage": {
+          "$ref": "#/$defs/StagePosition"
+        },
+        "version": {
+          "description": "The voided version",
+          "$ref": "../record/common.schema.json#/$defs/version"
+        }
+      }
+    },
+    "StageCheckActivation": {
+      "description": "What a stage-check condition sees (FR-045). The shipped release condition reads the release gate's approval from gates (FR-057)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "stage",
+        "gates",
+        "unconfirmed_decisions",
+        "commitments"
+      ],
+      "properties": {
+        "stage": {
+          "$ref": "#/$defs/StagePosition"
+        },
+        "gates": {
+          "description": "The state of every gate of the flow",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GateStateFacts"
+          }
+        },
+        "version": {
+          "description": "The version the seal, freeze or release is asked for: for a release, the frozen version. Absent when the ask names none",
+          "$ref": "#/$defs/VersionFacts"
+        },
+        "unconfirmed_decisions": {
+          "description": "The migrated decisions the owner hasn't confirmed, unscoped acceptances included (FR-069, FR-071). Each blocks freeze and issue",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "../record/common.schema.json#/$defs/decision"
+          }
+        },
+        "commitments": {
+          "description": "The state on this version of every commitment the record holds, as on GateActivation",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CommitmentFacts"
+          }
+        }
+      }
+    },
+    "ChecksByIterationActivation": {
+      "description": "What the checks_by_iteration list sees",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "iteration",
+        "stage",
+        "stage_order",
+        "gates",
+        "version",
+        "stale",
+        "record"
+      ],
+      "properties": {
+        "iteration": {
+          "$ref": "#/$defs/Iteration"
+        },
+        "stage": {
+          "$ref": "../record/common.schema.json#/$defs/stage"
+        },
+        "stage_order": {
+          "$ref": "#/$defs/StageOrder"
+        },
+        "gates": {
+          "description": "Each gate's approval, by gate id",
+          "$ref": "#/$defs/GateApprovals"
+        },
+        "version": {
+          "$ref": "#/$defs/ChecksVersionFacts"
+        },
+        "unit": {
+          "description": "The unit in its scratch workspace. Present only for the inner iteration",
+          "$ref": "#/$defs/UnitFacts"
+        },
+        "stale": {
+          "description": "The stale evidence families",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StaleFacts"
+          }
+        },
+        "record": {
+          "$ref": "#/$defs/RecordFacts"
+        }
+      }
+    },
+    "GateApprovals": {
+      "description": "Each gate's approval, by gate id",
+      "type": "object",
+      "propertyNames": {
+        "$ref": "../record/common.schema.json#/$defs/gate_id"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/GateApproval"
+      }
+    },
+    "GateApproval": {
+      "description": "Whether a gate is approved. Derived from the gate's effective decisions",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "approved"
+      ],
+      "properties": {
+        "approved": {
+          "type": "boolean"
+        }
+      }
+    },
+    "ChecksVersionFacts": {
+      "description": "The version facts the checks_by_iteration list reads",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "git_commit",
+        "has_independent_joint"
+      ],
+      "properties": {
+        "git_commit": {
+          "description": "The version is stamped at a git commit of hw/",
+          "type": "boolean"
+        },
+        "has_independent_joint": {
+          "description": "The version has an independent movable joint",
+          "type": "boolean"
+        }
+      }
+    },
+    "UnitFacts": {
+      "description": "A unit of the inner loop",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "moving_pairs_changed",
+        "role"
+      ],
+      "properties": {
+        "moving_pairs_changed": {
+          "description": "A moving pair of the unit changed",
+          "type": "boolean"
+        },
+        "role": {
+          "description": "The agent profile the unit runs under, such as cad-analyst",
+          "type": "string"
+        }
+      }
+    },
+    "StaleFacts": {
+      "description": "One stale evidence family",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "family",
+        "changed_part"
+      ],
+      "properties": {
+        "family": {
+          "description": "The evidence family, such as form, drawing, sourcing, sweep or fea",
+          "type": "string"
+        },
+        "changed_part": {
+          "description": "A changed part made it stale",
+          "type": "boolean"
+        }
+      }
+    },
+    "DispatchActivation": {
+      "description": "What the dispatch list sees: one obligation the process-check producer owns",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "obligation",
+        "operation"
+      ],
+      "properties": {
+        "obligation": {
+          "$ref": "../record/common.schema.json#/$defs/obligation"
+        },
+        "operation": {
+          "description": "The route operation that obligation.subject.operation names, which the dispatcher supplies. The dispatcher always binds operation, as {} when the subject names no operation, so a list guards it with has(operation.kind)",
+          "$ref": "#/$defs/DispatchOperation"
+        }
+      },
+      "examples": [
+        {
+          "obligation": {
+            "id": "process.fdm.orientation@LMP-0002/print",
+            "family": "process.fdm.orientation",
+            "subject": {
+              "PN": "LMP-0002",
+              "operation": "print"
+            },
+            "level": "process_planned",
+            "stage": "parts",
+            "basis": "the fdm route operation print"
+          },
+          "operation": {
+            "kind": "fdm"
+          }
+        },
+        {
+          "obligation": {
+            "id": "purchase.identity@LMP-0004",
+            "family": "purchase.identity",
+            "subject": {
+              "PN": "LMP-0004"
+            },
+            "level": "cad_valid",
+            "stage": "parts",
+            "basis": "the bought part LMP-0004"
+          },
+          "operation": {}
+        }
+      ]
+    },
+    "DispatchOperation": {
+      "description": "The route operation of a dispatched obligation",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "description": "The operation's kind. Absent when obligation.subject.operation names no operation",
+          "$ref": "../record/common.schema.json#/$defs/route_kind"
+        }
+      }
+    },
+    "FidelityActivation": {
+      "description": "What the fidelity list sees",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "stage",
+        "stage_order"
+      ],
+      "properties": {
+        "stage": {
+          "$ref": "../record/common.schema.json#/$defs/stage"
+        },
+        "stage_order": {
+          "$ref": "#/$defs/StageOrder"
+        }
+      },
+      "examples": [
+        {
+          "stage": "parts",
+          "stage_order": {
+            "ground": 0,
+            "intent": 1,
+            "specify": 2,
+            "concept": 3,
+            "layout": 4,
+            "parts": 5,
+            "detail": 6,
+            "bom": 7,
+            "analysis": 8,
+            "critique": 9,
+            "reconcile": 10,
+            "design_freeze": 11,
+            "release": 12
+          }
+        }
+      ]
+    },
+    "RigorActivation": {
+      "description": "What the rigor list sees",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "policy",
+        "record"
+      ],
+      "properties": {
+        "policy": {
+          "$ref": "#/$defs/RigorPolicy"
+        },
+        "record": {
+          "$ref": "#/$defs/RecordFacts"
+        }
+      }
+    },
+    "RigorPolicy": {
+      "description": "The project's rigor policy",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rigor"
+      ],
+      "properties": {
+        "rigor": {
+          "description": "The effective rigor: standard when the policy sets none",
+          "$ref": "../record/policy.schema.json#/$defs/rigor"
+        }
+      }
+    }
+  }
+}

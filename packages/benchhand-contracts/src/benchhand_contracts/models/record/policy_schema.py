@@ -9,19 +9,15 @@ from pydantic import ConfigDict, Field, StringConstraints
 from typing import Annotated, Literal
 
 
-class Rigor(Enum):
-    """
-    The rigor policy. An absent rigor is standard
-    """
-
-    standard = "standard"
-    regulated = "regulated"
-
-
 class Mode(Enum):
     ask = "ask"
     chat = "chat"
     auto = "auto"
+
+
+class Rigor(Enum):
+    standard = "standard"
+    regulated = "regulated"
 
 
 class Gate(ContractModel):

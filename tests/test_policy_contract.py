@@ -198,8 +198,8 @@ FALL_THROUGH = {
         'obligation.family.startsWith("process.welding.")',
         "obligation.family",
         "process.welding.bead",
-        {"obligation": {"family": "process.welding.bead"}},
-        {"obligation": {"family": "route.operation_plan"}},
+        {"obligation": {"family": "process.welding.bead"}, "operation": {}},
+        {"obligation": {"family": "route.operation_plan"}, "operation": {}},
         "route.operation_plan",
     ),
     "fidelity": FallThrough(
@@ -252,7 +252,7 @@ def test_contributions_run_in_ascending_provider_name_before_the_flow(kind: str)
 
 
 def test_the_flows_unknown_dispatch_is_final_and_means_unknown_coverage() -> None:
-    data = {"obligation": {"family": "process.welding.bead"}}
+    data = {"obligation": {"family": "process.welding.bead"}, "operation": {}}
     assert merged("dispatch", {}, _flow_list("dispatch"), data, handlers=HANDLERS) == "unknown"
 
 

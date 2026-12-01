@@ -1,0 +1,500 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""flow/activation 0.1.0: the variables each flow slot and rule-list kind sees (spec 001, FR-001, FR-004,
+FR-045, FR-057, FR-059, FR-060).
+
+Each activation is typed by the contracts generator's structural walk (``contracts_gen.cel_scopes``), as one
+message per slot. Every member read of the prototype fixture's expressions and rule lists is then resolved
+through those messages, so a variable the contract doesn't declare fails here before Phase 2's checker sees it.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from importlib.resources import files
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+from benchhand_contracts import violations
+from contracts_gen.cel_scopes import CelType, TypedScope, check_scope_file
+from contracts_gen.sources import REPO_ROOT, SCHEMAS_OUT, load_contracts
+from rule_lists import holds
+
+PROTOTYPE = Path(__file__).parent / "fixtures" / "flow" / "prototype-412b5d9"
+ACTIVATION_ID = "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json"
+SCOPE_FILE = REPO_ROOT / "contracts" / "cel" / "scopes.yaml"
+
+# The model each standalone slot of flow.yaml and each rule-list kind sees. The approval-scope selector has no
+# scope here: the approvals spec owns it (spec 002, Assumptions).
+ACTIVATIONS = {
+    "gate_requirement": "GateActivation",
+    "edge_guard": "EdgeActivation",
+    "void_scope": "VoidScopeActivation",
+    "stage_check": "StageCheckActivation",
+    "checks_by_iteration": "ChecksByIterationActivation",
+    "dispatch": "DispatchActivation",
+    "fidelity": "FidelityActivation",
+    "rigor": "RigorActivation",
+}
+MACROS = frozenset({"all", "exists", "exists_one", "filter", "map"})
+KEYWORDS = frozenset({"true", "false", "null", "in"})
+_TOKEN = re.compile(
+    r"""\s*(?:(?P<string>"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')|(?P<number>[0-9]+(?:\.[0-9]+)?)"""
+    r"""|(?P<ident>[A-Za-z_][A-Za-z0-9_]*)|(?P<op>&&|\|\||==|!=|>=|<=|[-+*/%!<>?:.,()\[\]{}]))"""
+)
+
+
+def _schema() -> dict[str, Any]:
+    return json.loads((files("benchhand_contracts") / "schemas/flow/activation.schema.json").read_text())
+
+
+@pytest.fixture(scope="module")
+def scopes(tmp_path_factory: pytest.TempPathFactory) -> dict[str, TypedScope]:
+    """Each slot's activation, typed as one message by the generator's structural walk. The walk
+    refuses a node with more than one shape, such as a oneOf with shaped branches, so this fixture fails then."""
+    profile = yaml.safe_load(SCOPE_FILE.read_text(encoding="utf-8"))["profile"]
+    scope_list = [
+        {
+            "name": f"flow.{slot}",
+            "slot": slot,
+            "variables": [{"name": "activation", "schema": ACTIVATION_ID, "pointer": f"/$defs/{model}"}],
+            "omit": [],
+        }
+        for slot, model in ACTIVATIONS.items()
+    ]
+    path = tmp_path_factory.mktemp("scopes") / "scopes.yaml"
+    path.write_text(
+        yaml.safe_dump({"profile": profile, "scopes": scope_list}, sort_keys=False), encoding="utf-8"
+    )
+    typed = check_scope_file(path, load_contracts(REPO_ROOT / SCHEMAS_OUT))
+    return {scope.name.removeprefix("flow."): scope for scope in typed}
+
+
+# --- the member reads of an expression ---------------------------------------------------------------------
+
+
+def _tokens(expression: str) -> list[str]:
+    tokens, position = [], 0
+    while expression[position:].strip():
+        match = _TOKEN.match(expression, position)
+        assert match is not None, f"untokenizable CEL at {position}: {expression!r}"
+        tokens.append(match.group(match.lastgroup or ""))
+        position = match.end()
+    return tokens
+
+
+@dataclass
+class _Frame:
+    """An open bracket: the variable a macro binds in it, and the type the expression continues with after it
+    closes (a filter's list, a map index's value), if any."""
+
+    bindings: dict[str, CelType | None] = field(default_factory=dict)
+    then: CelType | None = None
+
+
+class _Reads:
+    """Resolves every member read of one expression against a typed scope, with the macro variables bound to
+    their list's element type. ``unresolved`` names each read that reaches no declared field."""
+
+    def __init__(self, scope: TypedScope, expression: str) -> None:
+        self.messages = {message.full_name: message for message in scope.messages}
+        self.root = scope.variables[0].type
+        self.tokens = _tokens(expression)
+        self.stack = [_Frame()]
+        self.unresolved: list[str] = []
+        index = 0
+        while index < len(self.tokens):
+            index = self._step(index)
+
+    def _at(self, index: int) -> str:
+        return self.tokens[index] if index < len(self.tokens) else ""
+
+    def _step(self, index: int) -> int:
+        token = self.tokens[index]
+        if token in "([":
+            self.stack.append(_Frame())
+        elif token in ")]":
+            frame = self.stack.pop()
+            if frame.then is not None:
+                return self._chain(frame.then, index + 1, "(...)")
+        elif token == ".":
+            self.unresolved.append(f"a select after {self._at(index - 1)!r}")
+        elif re.fullmatch(r"[A-Za-z_]\w*", token) and token not in KEYWORDS and self._at(index + 1) != "(":
+            bound, cel = self._variable(token)
+            if bound and cel is None:
+                return self._skip(index + 1)
+            return self._chain(cel, index + 1, token)
+        return index + 1
+
+    def _variable(self, name: str) -> tuple[bool, CelType | None]:
+        """Whether a macro binds ``name``, and its type. A variable bound over an unresolved list is ``None``,
+        and its reads aren't reported again."""
+        for frame in reversed(self.stack):
+            if name in frame.bindings:
+                return True, frame.bindings[name]
+        return False, self._field(self.root, name)
+
+    def _skip(self, index: int) -> int:
+        """Step over the rest of a chain whose start the caller reported."""
+        while self._at(index) == ".":
+            if self._at(index + 2) == "(":
+                variable = self._at(index + 3) if self._at(index + 1) in MACROS else ""
+                self.stack.append(_Frame({variable: None} if variable else {}))
+                return index + 4 if variable else index + 3
+            index += 2
+        return index
+
+    def _field(self, cel: CelType | None, name: str) -> CelType | None:
+        if cel is not None and cel.kind == "map":
+            return cel.element
+        if cel is None or cel.kind != "message":
+            return None
+        fields = {f.name: f.type for f in self.messages[cel.name].fields}
+        return fields.get(name)
+
+    def _chain(self, cel: CelType | None, index: int, path: str) -> int:
+        while cel is not None and self._at(index) == "." and self._at(index + 2) != "(":
+            path, cel = f"{path}.{self._at(index + 1)}", self._field(cel, self._at(index + 1))
+            index += 2
+        if cel is None:
+            self.unresolved.append(path)
+            return self._skip(index)
+        if self._at(index) == "[":
+            self.stack.append(_Frame(then=cel.element if cel.kind == "map" else None))
+            return index + 1
+        if self._at(index) == ".":
+            return self._method(cel, index, path)
+        return index
+
+    def _method(self, receiver: CelType, index: int, path: str) -> int:
+        name = self._at(index + 1)
+        if name not in MACROS:
+            self.stack.append(_Frame())
+            return index + 3
+        if receiver.kind != "list" or receiver.element is None:
+            self.unresolved.append(f"{path}.{name}() on a {receiver.kind}")
+            self.stack.append(_Frame({self._at(index + 3): None}))
+            return index + 4
+        variable = self._at(index + 3)
+        self.stack.append(_Frame({variable: receiver.element}, receiver if name == "filter" else None))
+        return index + 4
+
+
+# --- the prototype fixture's expressions, by slot ----------------------------------------------------------
+
+
+def _flow_expressions(flow: dict[str, Any]) -> Iterator[tuple[str, str, str]]:
+    for g, gate in enumerate(flow["gates"]):
+        for step, expressions in gate["requires"].items():
+            for e, expression in enumerate(expressions):
+                yield "gate_requirement", f"flow.yaml#/gates/{g}/requires/{step}/{e}", expression
+    for e, edge in enumerate(flow["edges"]):
+        if "guard" in edge:
+            yield "edge_guard", f"flow.yaml#/edges/{e}/guard", edge["guard"]
+    yield "void_scope", "flow.yaml#/void_scope", flow["void_scope"]
+    for stage_class, condition in flow.get("stage_checks", {}).items():
+        yield "stage_check", f"flow.yaml#/stage_checks/{stage_class}", condition
+
+
+def _rule_list_expressions(flow: dict[str, Any]) -> Iterator[tuple[str, str, str]]:
+    for kind, entry in flow["rules"].items():
+        rule_list = yaml.safe_load((PROTOTYPE / entry["file"]).read_text(encoding="utf-8"))
+        for c, choice in enumerate(rule_list["rule"]["match"]):
+            for key in ("condition", "output", "explanation"):
+                if key in choice:
+                    yield kind, f"{entry['file']}#/rule/match/{c}/{key}", choice[key]
+
+
+def _fixture_expressions() -> list[tuple[str, str, str]]:
+    flow = yaml.safe_load((PROTOTYPE / "flow.yaml").read_text(encoding="utf-8"))
+    return [*_flow_expressions(flow), *_rule_list_expressions(flow)]
+
+
+FIXTURE_EXPRESSIONS = _fixture_expressions()
+
+
+def test_each_slot_and_kind_has_its_activation_as_one_message(scopes: dict[str, TypedScope]) -> None:
+    package = "benchhand.contracts.flow.activation"
+    assert {slot: scope.variables[0].type.name for slot, scope in scopes.items()} == {
+        slot: f"{package}.{model}" for slot, model in ACTIVATIONS.items()
+    }
+
+
+def test_the_fixture_has_an_expression_of_every_slot_but_the_stage_check() -> None:
+    # The prototype has no stage checks. test_flow_contract.py covers their shape.
+    assert {slot for slot, _, _ in FIXTURE_EXPRESSIONS} == set(ACTIVATIONS) - {"stage_check"}
+
+
+@pytest.mark.parametrize(
+    ("slot", "where", "expression"), FIXTURE_EXPRESSIONS, ids=[w for _, w, _ in FIXTURE_EXPRESSIONS]
+)
+def test_every_variable_the_prototype_fixture_reads_is_declared(
+    scopes: dict[str, TypedScope], slot: str, where: str, expression: str
+) -> None:
+    assert _Reads(scopes[slot], expression).unresolved == []
+
+
+@pytest.mark.parametrize(
+    ("slot", "expression", "unresolved"),
+    [
+        ("gate_requirement", "record.colour.present", ["record.colour"]),
+        ("gate_requirement", "nonesuch", ["nonesuch"]),
+        ("gate_requirement", 'light_review.findings.items.exists(f, f.colour == "red")', ["f.colour"]),
+        ("gate_requirement", "gates.filter(g, g.approved).all(g, g.colour)", ["g.colour"]),
+        ("gate_requirement", "record.bom.all(b, b.reconciled)", ["record.bom.all() on a message"]),
+        ("checks_by_iteration", 'stage_order["layout"].index > 0', ["(...).index"]),
+        ("dispatch", "has(operation.family)", ["operation.family"]),
+        ("edge_guard", "answer.approved", ["answer"]),
+    ],
+)
+def test_a_read_the_activation_doesnt_declare_is_unresolved(
+    scopes: dict[str, TypedScope], slot: str, expression: str, unresolved: list[str]
+) -> None:
+    assert _Reads(scopes[slot], expression).unresolved == unresolved
+
+
+@pytest.mark.parametrize(
+    ("slot", "expression"),
+    [
+        # FR-057: the shipped release condition reads the release gate's approval from gates.
+        ("stage_check", 'stage.id == "release" && gates.exists(g, g.id == "release" && g.approved)'),
+        # FR-059: an open profile finding blocks the edge out of specify and every gate after it.
+        ("edge_guard", "record.profile.findings.size() == 0"),
+        ("gate_requirement", 'record.profile.findings.all(f, f.code != "")'),
+        # FR-072: the exact-version facts the engine checks the freeze and issue invariant over.
+        (
+            "gate_requirement",
+            "version.expected_checks.all(c, c.present && c.bound && c.sealed && c.complete)",
+        ),
+        ("stage_check", "version.results.all(r, !(r.due && r.in_scope) || r.outcome == 'pass')"),
+        ("stage_check", "version.outputs.all(o, o.sealed) && version.failed.size() == 0"),
+        (
+            "gate_requirement",
+            "has(version.frozen) && version.frozen.manifest_sha256 == version.manifest_sha256",
+        ),
+        ("gate_requirement", "unconfirmed_decisions.size() == 0"),
+        # FR-068, FR-069: each commitment's derived state on the version.
+        (
+            "gate_requirement",
+            "commitments.all(c, c.current && !c.stale && !c.unconfirmed && c.changed_count == 0)",
+        ),
+        ("stage_check", 'commitments.exists(c, c.kind == "freeze" && c.version == version.label)'),
+    ],
+)
+def test_the_release_check_the_profile_findings_and_the_version_facts_are_declared(
+    scopes: dict[str, TypedScope], slot: str, expression: str
+) -> None:
+    assert _Reads(scopes[slot], expression).unresolved == []
+
+
+@pytest.mark.parametrize("model", ["GateActivation", "StageCheckActivation"])
+def test_the_commitments_refer_to_the_record_commitment(model: str) -> None:
+    definitions = _schema()["$defs"]
+    assert definitions[model]["properties"]["commitments"]["items"] == {"$ref": "#/$defs/CommitmentFacts"}
+    assert "commitments" in definitions[model]["required"]
+    refs = {name: p.get("$ref") for name, p in definitions["CommitmentFacts"]["properties"].items()}
+    assert refs["kind"] == "../record/decision.schema.json#/$defs/commitment_kind"
+    assert refs["version"] == "../record/common.schema.json#/$defs/version"
+    assert refs["decision"] == "../record/common.schema.json#/$defs/decision"
+    commitment = {
+        "kind": "brief",
+        "version": "v4",
+        "decision": "DR-012",
+        "current": False,
+        "stale": True,
+        "unconfirmed": False,
+        "changed_count": 3,
+    }
+    assert violations(f"{ACTIVATION_ID}#/$defs/CommitmentFacts", commitment) == []
+    assert violations(f"{ACTIVATION_ID}#/$defs/CommitmentFacts", {**commitment, "kind": "intent"}) != []
+
+
+def _per_variable_scope(tmp_path: Path, slot: str, names: list[str]) -> TypedScope:
+    """The production layout: each named top-level field of the slot's activation is a variable of its own."""
+    profile = yaml.safe_load(SCOPE_FILE.read_text(encoding="utf-8"))["profile"]
+    model = ACTIVATIONS[slot]
+    variables = [
+        {"name": n, "schema": ACTIVATION_ID, "pointer": f"/$defs/{model}/properties/{n}"} for n in names
+    ]
+    scope = {"name": f"flow.{slot}", "slot": slot, "variables": variables, "omit": []}
+    path = tmp_path / "scopes.yaml"
+    path.write_text(
+        yaml.safe_dump({"profile": profile, "scopes": [scope]}, sort_keys=False), encoding="utf-8"
+    )
+    (typed,) = check_scope_file(path, load_contracts(REPO_ROOT / SCHEMAS_OUT))
+    return typed
+
+
+def _message_fields(scope: TypedScope, message: str) -> dict[str, bool]:
+    found = {m.full_name: m for m in scope.messages}[f"benchhand.contracts.flow.activation.{message}"]
+    return {f.name: f.required for f in found.fields}
+
+
+@pytest.mark.parametrize(
+    ("slot", "late_fact", "message"),
+    [("gate_requirement", "light_review", "LightReviewFacts"), ("edge_guard", "critique", "CritiqueFacts")],
+)
+def test_a_top_level_late_fact_is_always_bound_and_each_of_its_fields_is_optional(
+    tmp_path: Path, slot: str, late_fact: str, message: str
+) -> None:
+    # FR-060: a scope variable is always bound and carries no presence, so the late fact is a required message
+    # the engine binds as {} until its producer lands. Each field is optional, so has(critique.mechanical)
+    # tells an absent review from a returned one, as has(operation.kind) does for dispatch.
+    assert late_fact in _schema()["$defs"][ACTIVATIONS[slot]]["required"]
+    scope = _per_variable_scope(tmp_path, slot, [late_fact])
+    assert [(v.name, v.type.kind) for v in scope.variables] == [(late_fact, "message")]
+    assert _message_fields(scope, message) == {"mechanical": False, "dfm": False, "findings": False}
+    assert violations(f"{ACTIVATION_ID}#/$defs/{message}", {}) == []
+
+
+FINDINGS_LISTS = [("LightReviewFacts", "LightReviewFindings"), ("CritiqueFacts", "CritiqueFindings")]
+
+
+@pytest.mark.parametrize(("model", "wrapper"), FINDINGS_LISTS)
+def test_a_late_findings_list_is_an_optional_message_wrapping_its_items(model: str, wrapper: str) -> None:
+    # ADR-0020 maps an array to a repeated field, which can't tell an omitted list from []. A message field keeps
+    # presence, so the findings are an optional object holding items, never a bare array.
+    definitions = _schema()["$defs"]
+    assert definitions[model]["properties"]["findings"]["$ref"] == f"#/$defs/{wrapper}"
+    assert "findings" not in definitions[model].get("required", [])
+    assert definitions[wrapper]["type"] == "object"
+    assert definitions[wrapper]["required"] == ["items"]
+    assert definitions[wrapper]["properties"]["items"]["type"] == "array"
+
+
+CRITIQUE_GUARD = "has(critique.findings) && critique.findings.items.all(f, f.disposition.present)"
+MAJOR_FREE = '!light_review.findings.items.exists(f, f.severity == "MAJOR")'
+LIGHT_REVIEW_FULL = f"has(light_review.findings) && {MAJOR_FREE}"
+
+
+@pytest.mark.parametrize(
+    ("expression", "data", "holds_"),
+    [
+        ("has(critique.findings)", {"critique": {}}, False),
+        ("has(critique.findings)", {"critique": {"findings": {"items": []}}}, True),
+        (CRITIQUE_GUARD, {"critique": {}}, False),
+        (CRITIQUE_GUARD, {"critique": {"findings": {"items": []}}}, True),
+        (CRITIQUE_GUARD, {"critique": {"findings": {"items": [{"disposition": {"present": False}}]}}}, False),
+        (LIGHT_REVIEW_FULL, {"light_review": {}}, False),
+        (LIGHT_REVIEW_FULL, {"light_review": {"findings": {"items": []}}}, True),
+        (LIGHT_REVIEW_FULL, {"light_review": {"findings": {"items": [{"severity": "MAJOR"}]}}}, False),
+    ],
+)
+def test_has_tells_findings_not_yet_returned_from_a_return_with_none(
+    expression: str, data: dict[str, Any], holds_: bool
+) -> None:
+    # A dyn-map activation through cel-expr-python. Proving the same on proto descriptors is CP-5's (bhn-8un),
+    # which loads the generated descriptor sets.
+    assert holds(expression, data) is holds_
+
+
+def test_the_fixture_guards_both_findings_lists() -> None:
+    flow = yaml.safe_load((PROTOTYPE / "flow.yaml").read_text(encoding="utf-8"))
+    guards = [edge["guard"] for edge in flow["edges"] if edge.get("to") == "design_freeze"]
+    assert guards == [CRITIQUE_GUARD]
+    parts = next(gate for gate in flow["gates"] if gate["id"] == "parts")
+    assert LIGHT_REVIEW_FULL in parts["requires"]["full"]
+
+
+def test_the_concept_handoff_is_an_optional_field_of_the_record_facts(tmp_path: Path) -> None:
+    scope = _per_variable_scope(tmp_path, "edge_guard", ["record"])
+    assert _message_fields(scope, "ConceptFacts") == {"handoff": False}
+
+
+def test_the_void_scopes_built_on_is_optional_and_the_fixture_guards_it(tmp_path: Path) -> None:
+    scope = _per_variable_scope(tmp_path, "void_scope", ["stage", "voided"])
+    assert _message_fields(scope, "VoidScopeStage")["built_on"] is False
+    flow = yaml.safe_load((PROTOTYPE / "flow.yaml").read_text(encoding="utf-8"))
+    assert "has(stage.built_on)" in flow["void_scope"]
+
+
+@pytest.mark.parametrize(
+    ("built_on", "reopened"),
+    [({"built_on": "v3"}, True), ({"built_on": "v2"}, False), ({}, False)],
+)
+def test_the_void_scope_reopens_a_later_stage_built_on_the_voided_version(
+    built_on: dict[str, str], reopened: bool
+) -> None:
+    flow = yaml.safe_load((PROTOTYPE / "flow.yaml").read_text(encoding="utf-8"))
+    data = {
+        "stage": {"id": "detail", "index": 6, **built_on},
+        "voided": {"stage": {"id": "layout", "index": 4}, "version": "v3"},
+    }
+    assert holds(flow["void_scope"], data) is reopened
+
+
+def test_an_assembly_wide_output_names_no_part() -> None:
+    # FR-072: each drawing's sheets are outputs, and a top-level or subassembly sheet belongs to no made part.
+    sheet = {"path": "drawings/assembly/sheet-1.pdf", "sha256": "a" * 64, "sealed": True}
+    assert violations(f"{ACTIVATION_ID}#/$defs/OutputFacts", sheet) == []
+    part_sheet = {**sheet, "part": "LMP-0002"}
+    assert violations(f"{ACTIVATION_ID}#/$defs/OutputFacts", part_sheet) == []
+
+
+@pytest.mark.parametrize(("model", "field_name"), [("GatePolicyFacts", "rigor"), ("RigorPolicy", "rigor")])
+def test_the_rigor_refers_to_the_policy_rigor(model: str, field_name: str) -> None:
+    assert (
+        _schema()["$defs"][model]["properties"][field_name]["$ref"]
+        == "../record/policy.schema.json#/$defs/rigor"
+    )
+
+
+OBJECT_MODELS = sorted(name for name, d in _schema()["$defs"].items() if "properties" in d)
+
+
+@pytest.mark.parametrize("model", OBJECT_MODELS)
+def test_each_model_refuses_an_extra_property(model: str) -> None:
+    refused = violations(f"{ACTIVATION_ID}#/$defs/{model}", {"unexpected": True})
+    assert [v.pointer for v in refused if v.schema_path.endswith(f"/$defs/{model}/additionalProperties")] == [
+        ""
+    ]
+
+
+@pytest.mark.parametrize(
+    ("model", "key", "value", "key_type"),
+    [
+        ("StageOrder", "nowhere", 0, "record/common.schema.json#/$defs/stage/enum"),
+        (
+            "GateApprovals",
+            "Not-A-Gate",
+            {"approved": True},
+            "record/common.schema.json#/$defs/gate_id/pattern",
+        ),
+    ],
+)
+def test_a_map_refuses_a_key_outside_its_key_type(model: str, key: str, value: Any, key_type: str) -> None:
+    refused = violations(f"{ACTIVATION_ID}#/$defs/{model}", {key: value})
+    assert [v.schema_path.rsplit("contracts/", 1)[1] for v in refused] == [key_type]
+
+
+def _property_names(node: Any) -> Iterator[str]:
+    if isinstance(node, dict):
+        yield from node.get("properties", {})
+        for child in node.values():
+            yield from _property_names(child)
+    elif isinstance(node, list):
+        for child in node:
+            yield from _property_names(child)
+
+
+def test_no_model_declares_a_when_or_an_approval_scope_slot() -> None:
+    # FR-004: the flow contract has no when field (ledger 001-M4), and the approval-scope selector's scope is
+    # the approvals spec's (spec 002, Assumptions).
+    definitions = _schema()["$defs"]
+    assert "when" not in set(_property_names(definitions))
+    assert {name for name in definitions if name.endswith("Activation")} == set(ACTIVATIONS.values())
+
+
+def test_the_dispatch_activation_references_the_record_obligation_and_always_binds_the_operation() -> None:
+    dispatch = _schema()["$defs"]["DispatchActivation"]
+    assert dispatch["properties"]["obligation"] == {"$ref": "../record/common.schema.json#/$defs/obligation"}
+    assert sorted(dispatch["required"]) == ["obligation", "operation"]
+    missing = violations(f"{ACTIVATION_ID}#/$defs/DispatchOperation", {})
+    assert missing == []

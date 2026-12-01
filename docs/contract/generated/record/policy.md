@@ -17,7 +17,7 @@ Type: object
 | `default` | [`mode`](#mode) | no | The mode of every gate without its own entry |
 | `decision` | [`decision`](common.md#decision) | no | The decision that records a default other than ask |
 | `gates` | object | no | Per-gate modes, keyed by the gate id flow.yaml declares. A commitment gate's mode is ask or chat |
-| `rigor` | one of `"standard"`, `"regulated"` | no | The rigor policy. An absent rigor is standard |
+| `rigor` | [`rigor`](#rigor) | no | The rigor policy. An absent rigor is standard |
 
 No other properties are allowed.
 
@@ -96,6 +96,10 @@ Example:
 ### `mode`
 
 Type: one of `"ask"`, `"chat"`, `"auto"`
+
+### `rigor`
+
+Type: one of `"standard"`, `"regulated"`
 
 ### `gate`
 

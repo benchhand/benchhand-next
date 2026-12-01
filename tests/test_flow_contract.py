@@ -593,9 +593,10 @@ def test_the_prototype_dispatch_list_follows_handler_for(
     family: str, operation: dict[str, str] | None, handler: str
 ) -> None:
     # dispatch.py handler_for: the operation's kind must match a process family, and the check must be in
-    # that kind's table; anything else, and every coverage obligation, is UNKNOWN.
-    obligation = {"family": family, **({"operation": operation} if operation else {})}
-    assert first_match(_prototype_rules("dispatch"), {"obligation": obligation}) == handler
+    # that kind's table; anything else, and every coverage obligation, is UNKNOWN. The dispatcher always binds
+    # operation, as {} when the obligation's subject names no route operation.
+    activation = {"obligation": {"family": family}, "operation": operation or {}}
+    assert first_match(_prototype_rules("dispatch"), activation) == handler
 
 
 @pytest.mark.parametrize(
@@ -621,8 +622,8 @@ def test_the_prototype_dispatch_list_explains_a_missing_handler_as_the_prototype
 ) -> None:
     # dispatch.py coverage_gap and _no_handler: a coverage obligation has no check contract, and any other
     # unhandled family has no handler; both are UNKNOWN, and the explanation carries the finding's text.
-    obligation = {"family": family, **({"operation": operation} if operation else {})}
-    assert explanation(_prototype_rules("dispatch"), {"obligation": obligation}) == text
+    activation = {"obligation": {"family": family}, "operation": operation or {}}
+    assert explanation(_prototype_rules("dispatch"), activation) == text
 
 
 def test_every_choice_of_the_prototype_dispatch_list_has_an_explanation() -> None:

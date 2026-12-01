@@ -34,10 +34,7 @@
     },
     "rigor": {
       "description": "The rigor policy. An absent rigor is standard",
-      "enum": [
-        "standard",
-        "regulated"
-      ],
+      "$ref": "#/$defs/rigor",
       "default": "standard"
     }
   },
@@ -142,6 +139,12 @@
         "ask",
         "chat",
         "auto"
+      ]
+    },
+    "rigor": {
+      "enum": [
+        "standard",
+        "regulated"
       ]
     },
     "gate": {
