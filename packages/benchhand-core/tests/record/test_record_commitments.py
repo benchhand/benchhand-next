@@ -18,6 +18,7 @@ from benchhand_core.record.validate import validate
 FREEZE_SHA = "a" * 64
 REPEAT_SHA = "b" * 64
 OTHER_SHA = "c" * 64
+SEALED_STEP = ".benchhand/sealed/v1/lamp-arm.step"
 CODES = {"product.commitment_frozen_mismatch", "product.commitment_basis_duplicate"}
 
 
@@ -65,6 +66,13 @@ def commitment_findings(root: Path) -> list[Finding]:
     return [finding for finding in findings if finding.code in CODES]
 
 
+def assert_quotes_none(finding: Finding, *values: str) -> None:
+    """No field of the finding as it serializes, message, pointer and subject included, holds any of `values`."""
+    serialized = finding.model_dump_json()
+    for value in values:
+        assert value not in serialized, value
+
+
 @pytest.fixture
 def decided(lamp_arm: Path) -> Path:
     """The lamp-arm record with two approved freeze decisions, DR-020 and DR-021."""
@@ -100,8 +108,9 @@ def test_a_freeze_commitment_that_names_another_version_or_decision_is_one_findi
     )
     assert "freeze commitment" in finding.message
     assert f"a different {differ};" in finding.message
-    for value in (FREEZE_SHA, "v1", "v2", "DR-020", "DR-021"):
+    for value in ("DR-020", "DR-021"):
         assert value not in finding.message
+    assert_quotes_none(finding, FREEZE_SHA, "v1", "v2")
 
 
 def test_only_the_latest_freeze_commitment_must_match_flow_frozen(decided: Path) -> None:
@@ -147,15 +156,28 @@ def test_a_basis_that_repeats_an_item_is_one_finding_at_its_first_repeat(decided
     )
     set_flow(decided, commitments=[brief])
     [finding] = commitment_findings(decided)
-    assert (finding.code, finding.path, finding.pointer) == (
+    assert (finding.code, finding.path, finding.pointer, finding.subject) == (
         "product.commitment_basis_duplicate",
         "hw/product.yaml",
-        "/flow/commitments/0/basis/2/item",
+        "/flow/commitments/0/basis/2",
+        "DR-020",
     )
     assert "brief commitment" in finding.message
-    assert "requirement:REQ-001" in finding.message
-    for sha in (FREEZE_SHA, REPEAT_SHA, OTHER_SHA):
-        assert sha not in finding.message
+    assert_quotes_none(finding, "requirement:REQ-001", "REQ-001", "v1", FREEZE_SHA, REPEAT_SHA, OTHER_SHA)
+
+
+def test_a_repeated_sealed_path_is_located_by_the_pointer_and_never_quoted(decided: Path) -> None:
+    # A sealed path carries its version, so the finding names neither the path nor the version.
+    sealed = ".benchhand/sealed/v7/manifest.json"
+    freeze = commitment("freeze", "v7", "DR-020", sealed, "hw/product.yaml", sealed)
+    set_flow(decided, frozen=frozen("v7", "DR-020"), commitments=[freeze])
+    [finding] = commitment_findings(decided)
+    assert (finding.code, finding.pointer) == (
+        "product.commitment_basis_duplicate",
+        "/flow/commitments/0/basis/2",
+    )
+    assert "freeze commitment" in finding.message
+    assert_quotes_none(finding, sealed, "manifest.json", "v7", FREEZE_SHA)
 
 
 def test_each_repeated_item_of_each_commitment_is_its_own_finding(decided: Path) -> None:
@@ -166,25 +188,28 @@ def test_each_repeated_item_of_each_commitment_is_its_own_finding(decided: Path)
         ("variant:chosen", FREEZE_SHA),
         ("interface:IF-001", FREEZE_SHA),
     )
-    freeze = commitment("freeze", "v1", "DR-020", "hw/product.yaml", "hw/product.yaml")
+    freeze = commitment("freeze", "v1", "DR-020", SEALED_STEP, SEALED_STEP)
     set_flow(decided, frozen=frozen("v1", "DR-020"), commitments=[approach, freeze])
-    assert sorted((finding.pointer or "", finding.message) for finding in commitment_findings(decided)) == [
+    findings = commitment_findings(decided)
+    assert sorted((finding.pointer or "", finding.message) for finding in findings) == [
         (
-            "/flow/commitments/0/basis/2/item",
-            "the approach commitment at flow/commitments/0 names basis item variant:chosen more than once; "
+            "/flow/commitments/0/basis/2",
+            "the approach commitment at flow/commitments/0 repeats a basis item, which the pointer locates; "
             "each item appears once in a basis",
         ),
         (
-            "/flow/commitments/0/basis/3/item",
-            "the approach commitment at flow/commitments/0 names basis item interface:IF-001 more than once; "
+            "/flow/commitments/0/basis/3",
+            "the approach commitment at flow/commitments/0 repeats a basis item, which the pointer locates; "
             "each item appears once in a basis",
         ),
         (
-            "/flow/commitments/1/basis/1/item",
-            "the freeze commitment at flow/commitments/1 names basis item hw/product.yaml more than once; "
+            "/flow/commitments/1/basis/1",
+            "the freeze commitment at flow/commitments/1 repeats a basis item, which the pointer locates; "
             "each item appears once in a basis",
         ),
     ]
+    for finding in findings:
+        assert_quotes_none(finding, "variant:chosen", "IF-001", SEALED_STEP, "v1", FREEZE_SHA)
 
 
 def test_a_basis_whose_items_are_unique_gives_no_finding(decided: Path) -> None:

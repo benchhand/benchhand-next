@@ -4,8 +4,8 @@
 
 """Commitments in product.yaml flow.commitments (spec 001, FR-068 and FR-069), for the two rules record/product
 leaves to validation: the latest freeze commitment and flow.frozen name the same version and decision, and each
-item appears once in a commitment's basis. A finding names the commitment's kind and the field or item, never a
-sha256."""
+item appears once in a commitment's basis. A finding names the commitment's kind and the differing field, and its
+pointer locates the item; it never quotes a basis item name, a version or a sha256."""
 
 from __future__ import annotations
 
@@ -52,7 +52,8 @@ def _frozen_mismatch(index: int, commitment: Commitment, frozen: Frozen) -> Find
 
 
 def _basis_duplicates(index: int, commitment: Commitment) -> Iterator[Finding]:
-    """One finding per item name the basis repeats, at its first repeat."""
+    """One finding per item name the basis repeats, at its first repeat. The name is never quoted: a sealed path
+    can carry a version."""
     seen: set[str] = set()
     reported: set[str] = set()
     for position, entry in enumerate(commitment.basis):
@@ -60,10 +61,10 @@ def _basis_duplicates(index: int, commitment: Commitment) -> Iterator[Finding]:
         if name in seen and name not in reported:
             reported.add(name)
             message = (
-                f"the {commitment.kind.value} commitment at flow/commitments/{index} names basis item {name} "
-                "more than once; each item appears once in a basis"
+                f"the {commitment.kind.value} commitment at flow/commitments/{index} repeats a basis item, "
+                "which the pointer locates; each item appears once in a basis"
             )
-            at = pointer("flow", "commitments", index, "basis", position, "item")
+            at = pointer("flow", "commitments", index, "basis", position)
             path = documents.PRODUCT.path
             yield error(
                 "product.commitment_basis_duplicate", path, message, pointer=at, subject=commitment.decision
