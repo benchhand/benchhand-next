@@ -29,7 +29,7 @@ from typing import Any
 from benchhand_core.record import documents
 from benchhand_core.record.finding import Finding, error, pointer
 from benchhand_core.record.model import Record, as_json
-from benchhand_core.record.rules.assembly import Inventory, Occurrence
+from benchhand_core.record.rules.assembly import TOO_LARGE, Inventory, Occurrence, too_large
 
 ASSEMBLY = documents.ASSEMBLY.path
 
@@ -194,11 +194,27 @@ class Operations:
 # --------------------------------------------------------------------------- normalization
 
 
+def _within_budget(assembly: Mapping[str, Any]) -> None:
+    """OperationsError `assembly.too_large` when the record is past FR-055's size budget."""
+    refusal = too_large(assembly)
+    if refusal is not None:
+        raise OperationsError(refusal.message, TOO_LARGE)
+
+
+def _inventory_within_budget(inventory: Inventory | None) -> None:
+    """OperationsError `assembly.too_large` for an inventory past the size budget, the one refusal every step
+    entry point gives, so a caller tells a refused record from one with no steps (FR-055)."""
+    if inventory is not None and inventory.size_refusal is not None:
+        raise OperationsError(inventory.size_refusal.message, TOO_LARGE)
+
+
 def normalize(assembly: Mapping[str, Any]) -> Operations:
     """The steps of a parsed assembly.yaml: its top-level `operations` (assembly_operations.py:185).
-    OperationsError when `drawing.operations` is present or an entry is malformed."""
+    OperationsError when `drawing.operations` is present, an entry is malformed or the record is past the size
+    budget (FR-055), so no build state is made from it."""
     if not isinstance(assembly, Mapping):
         raise OperationsError("assembly.yaml must be a mapping")
+    _within_budget(assembly)
     drawing = assembly.get("drawing")
     legacy = drawing.get("operations") if isinstance(drawing, Mapping) else None
     if legacy is not None:
@@ -214,8 +230,10 @@ def normalize(assembly: Mapping[str, Any]) -> Operations:
 
 def from_record(record: Record) -> Operations:
     """The steps of a loaded record, read as the prototype's from_record reads a normalized one
-    (assembly_operations.py:201; manufacturing_intent.py:1997)."""
-    data = as_json(record.assembly).get("operations")
+    (assembly_operations.py:201; manufacturing_intent.py:1997). OperationsError past the size budget."""
+    assembly = as_json(record.assembly)
+    _within_budget(assembly)
+    data = assembly.get("operations")
     if isinstance(data, Mapping):
         return Operations("operations", (), str(data.get("reason") or f"operations are {data.get('status')}"))
     if not isinstance(data, list):
@@ -430,7 +448,7 @@ def resolve_reference(inventory: Inventory, ref: str) -> Occurrence | str:
     """The occurrence `ref` names (`@id`, or a PN placed once), or the pin's reason it names none, which lists
     the occurrences it could have named (assembly_data.py:130-146 at 412b5d9)."""
     found = inventory.resolve(ref)
-    if isinstance(found, Occurrence):
+    if isinstance(found, Occurrence) or inventory.too_large:
         return found
     occurrences = list(inventory.occurrences.values())
     if ref.startswith("@"):
@@ -490,7 +508,9 @@ def _states(resolved: list[Resolved], base: frozenset[str]) -> tuple[StepState, 
 def sequence(operations: Operations, inventory: Inventory | None = None) -> AssemblyState:
     """The assembly state before each step, in record order (assembly_operations.py:400). With an inventory,
     references resolve to occurrence ids and every occurrence counts; without one, the raw references stand
-    for themselves and the base is every referenced part no step installs."""
+    for themselves and the base is every referenced part no step installs. OperationsError
+    `assembly.too_large` for an inventory past the size budget, before any step state is made."""
+    _inventory_within_budget(inventory)
     unresolved: dict[str, str] = {}
     resolved = _resolved(operations, inventory, unresolved)
     installed = {part for op, part, _into, _closes in resolved if op.installs}
@@ -739,7 +759,9 @@ def _outcome(obligation: str, mine: list[JsonDict]) -> JsonDict:
 def check_order(operations: Operations, inventory: Inventory | None = None) -> OrderReport:
     """`assembly.order@op:<id>` for every step, and `assembly.order@product` with an inventory (or
     `intent.assembly_operations@product` unknown when the steps are unknown): pass when the declared sequence
-    is possible, else fail with its findings (assembly_operations.py:460)."""
+    is possible, else fail with its findings (assembly_operations.py:460). OperationsError
+    `assembly.too_large` for an inventory past the size budget (FR-055)."""
+    _inventory_within_budget(inventory)
     if operations.unknown is not None:
         row = {
             "obligation": "intent.assembly_operations@product",
@@ -889,7 +911,9 @@ def _access_unknowns(op: AssemblyOperation, state: AssemblyState) -> tuple[str, 
 
 
 def access_plan(operations: Operations, inventory: Inventory | None = None) -> tuple[AccessRequest, ...]:
-    """One AccessRequest per step, from the declared sequence (assembly_operations.py:589)."""
+    """One AccessRequest per step, from the declared sequence (assembly_operations.py:589). OperationsError
+    `assembly.too_large` for an inventory past the size budget (FR-055)."""
+    _inventory_within_budget(inventory)
     state = sequence(operations, inventory)
     requests = []
     for step in state.steps:

@@ -19,7 +19,7 @@ from benchhand_contracts.models.record.requirements_schema import VisibilityItem
 from benchhand_core.record import documents
 from benchhand_core.record.finding import Finding, error, info, pointer
 from benchhand_core.record.model import Requirements
-from benchhand_core.record.rules.assembly import Inventory, Occurrence
+from benchhand_core.record.rules.assembly import TOO_LARGE_REASON, Inventory, Occurrence
 from benchhand_core.record.store import RecordRead
 
 REQUIREMENTS = documents.REQUIREMENTS.path
@@ -82,8 +82,11 @@ def check(read: RecordRead, placed: Inventory | None) -> list[Finding]:
         message = f"{CHECK} skipped: {documents.ASSEMBLY.path} doesn't read, so no part resolves"
         return [info("record.check_skipped", documents.ASSEMBLY.path, message)]
     if placed.refused:
-        message = (
-            f"{CHECK} skipped: {documents.ASSEMBLY.path}'s occurrences don't normalize, so no part resolves"
+        why = (
+            TOO_LARGE_REASON
+            if placed.too_large
+            else f"{documents.ASSEMBLY.path}'s occurrences don't normalize"
         )
+        message = f"{CHECK} skipped: {why}, so no part resolves"
         return [info("record.check_skipped", documents.ASSEMBLY.path, message)]
     return [finding for bound in bindings for finding in _binding(bound, placed)]

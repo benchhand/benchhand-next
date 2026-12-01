@@ -55,8 +55,8 @@ from benchhand_core.record.migrate.sealed import (
     upgrade_packet,
     upgrade_snapshot_document,
 )
-from benchhand_core.record.model import MANUFACTURING_MODELS, Record
-from benchhand_core.record.rules.assembly import inventory
+from benchhand_core.record.model import MANUFACTURING_MODELS, Record, as_json
+from benchhand_core.record.rules.assembly import TOO_LARGE, inventory, refuse_too_large, too_large
 from benchhand_core.record.store import check_version, document_from_text, read_text
 
 SNAPSHOT_MANUFACTURING = ("capabilities", "materials", "selection")
@@ -341,6 +341,10 @@ def _staleness(
         built = read_snapshot(snapshot, current)
     except RecordError as error:
         return NotComputed(f"the record snapshot does not read: {error.path}: {error.message}"), affected
+    refusal = too_large(as_json(built.assembly))
+    if refusal is not None:
+        # FR-055: no inventory or fingerprint is formed over a snapshot past the size budget.
+        return NotComputed(f"the record snapshot is refused: {TOO_LARGE}: {refusal.message}"), affected
     built_view = with_guideline_digests(view(built), sides.built_guidelines)
     placed_before = inventory(built.assembly, built.parts)[0]
     if catalog_missing:
@@ -399,13 +403,16 @@ def read_built_version(
     root: Path, record: Record, version: str, *, shipped_guidelines: Path | None
 ) -> BuiltVersion:
     """What the evidence of `record` (the current record of the project at `root`) reads about built
-    `version`. BuiltVersionError when it is not built or its directory fails its seal.
+    `version`. BuiltVersionError when it is not built or its directory fails its seal. AssemblyTooLargeError,
+    before anything is read, when `record` is past the size budget (FR-055); a snapshot past it leaves the
+    staleness not computed, with the refusal as its reason.
 
     `shipped_guidelines` is the directory of the shipped guideline sets the project's own sets override;
     None reads the project's sets only, so a build that resolved shipped sets reads as changed (stale, with
     guideline.catalog_missing), never as unchanged. TODO: the shipped sets become a benchhand package asset
     when the guideline catalog is ported (docs/design-plan.md, open items); until then the caller names
     the directory."""
+    refuse_too_large(as_json(record.assembly))
     hw = root / documents.HW
     folder = hw / "versions" / version
     link = linked_on_the_way(root, folder) if folder.exists() or folder.is_symlink() else None

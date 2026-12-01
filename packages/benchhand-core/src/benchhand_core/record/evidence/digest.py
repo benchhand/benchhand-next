@@ -23,6 +23,7 @@ from typing import Any
 from benchhand_core.record.evidence.built import FileState
 from benchhand_core.record.evidence.fingerprints import record_artifacts
 from benchhand_core.record.evidence.view import RecordView, items, mapping
+from benchhand_core.record.rules.assembly import refuse_too_large
 
 INVENTORY_SCHEMA = "cad-acceptance-inventory/1"
 LEDGER_FILES = ("hw/verification.csv", "hw/manufacturing/evidence.yaml", "hw/manufacturing/findings.yaml")
@@ -80,7 +81,9 @@ def inventory_paths(record: RecordView, bundles: Iterable[str], files: Mapping[s
 def acceptance_inventory(
     record: RecordView, bundles: Iterable[str], files: Mapping[str, FileState]
 ) -> tuple[dict[str, str] | None, str | None]:
-    """(inventory, None), or (None, why it cannot be formed): a path the reader could not read."""
+    """(inventory, None), or (None, why it cannot be formed): a path the reader could not read.
+    AssemblyTooLargeError, before any citation is scanned, for a record past the size budget (FR-055)."""
+    refuse_too_large(record.assembly)
     inventory, problems = {}, []
     for path in sorted(inventory_paths(record, bundles, files)):
         state = files.get(path)

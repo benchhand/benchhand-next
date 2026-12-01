@@ -40,6 +40,8 @@ def _placement(read: RecordRead) -> tuple[Inventory | None, list[Finding]]:
     if read.assembly is None:
         return None, []
     placed, findings = inventory(read.assembly, read.parts)
+    if placed.too_large:
+        return placed, findings
     steps = assembly_steps.validator_findings(as_json(read.assembly), placed)
     return placed, findings + joints(read.assembly, placed) + steps
 

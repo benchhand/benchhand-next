@@ -25,7 +25,7 @@ from dataclasses import dataclass
 
 from benchhand_core.record import documents
 from benchhand_core.record.finding import Finding, error, info
-from benchhand_core.record.rules.assembly import Inventory
+from benchhand_core.record.rules.assembly import TOO_LARGE_REASON, Inventory
 from benchhand_core.record.store import RecordRead
 
 ASSEMBLY = documents.ASSEMBLY.path
@@ -98,12 +98,18 @@ def _skipped(check: str, path: str, why: str) -> Finding:
     return info("record.check_skipped", path, f"{check} skipped: {why}")
 
 
+def _unchecked_reason(placed: Inventory | None) -> str:
+    if placed is None:
+        return f"{ASSEMBLY} doesn't read"
+    return TOO_LARGE_REASON if placed.too_large else f"{ASSEMBLY}'s occurrences don't normalize"
+
+
 def _skips(read: RecordRead, placed: Inventory | None) -> list[Finding]:
     """The checks `completeness` didn't run that had something to check: a part record, or a placed part."""
     if placed is None or placed.refused:
         if not read.parts:
             return []
-        why = f"{ASSEMBLY} doesn't read" if placed is None else f"{ASSEMBLY}'s occurrences don't normalize"
+        why = _unchecked_reason(placed)
         return [_skipped(UNUSED_CHECK, ASSEMBLY, why), _skipped(BOM_ROW_CHECK, ASSEMBLY, why)]
     if read.bom is None and _placed_parts(read, placed):
         return [_skipped(BOM_ROW_CHECK, BOM, f"{BOM} doesn't read")]

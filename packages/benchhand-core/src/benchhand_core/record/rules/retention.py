@@ -20,7 +20,7 @@ from benchhand_contracts.models.record.drawing_schema import AxialRetainer, Type
 from benchhand_core.record import documents
 from benchhand_core.record.finding import Finding, error, info, pointer
 from benchhand_core.record.model import Interfaces
-from benchhand_core.record.rules.assembly import Inventory, Occurrence
+from benchhand_core.record.rules.assembly import TOO_LARGE_REASON, Inventory, Occurrence
 from benchhand_core.record.store import RecordRead
 
 INTERFACES = documents.INTERFACES.path
@@ -70,13 +70,13 @@ def _names_parts(fit: Retained) -> bool:
 
 
 def _hardware(fit: Retained, placed: Inventory | None) -> Finding | None:
-    """Why a retainer's hardware is not modelled, or None when it is or `placed` is unknown."""
+    """Why a retainer's hardware is not modelled, or None when it is or `placed` gives no part to resolve."""
     index, interface_id, kind, retainer = fit
     if retainer is None:
         return None
     label = f"{interface_id} {kind} axial_retainer"
     where = ("interfaces", index, "limits", kind, "axial_retainer")
-    missing = _unresolved(retainer, placed) if placed is not None else []
+    missing = _unresolved(retainer, placed) if placed is not None and not placed.too_large else []
     if missing:
         message = f"{label}: parts {', '.join(missing)} do not resolve to one modelled occurrence each"
         return _error(PART, message, interface_id, *where)
@@ -105,12 +105,12 @@ def _fit(fit: Retained, placed: Inventory | None) -> Finding | None:
 
 
 def _skipped(fits: list[Retained], placed: Inventory | None) -> list[Finding]:
-    """One `record.check_skipped` when assembly.yaml did not read and a retainer names parts to resolve."""
-    if placed is not None or not any(_names_parts(fit) for fit in fits):
+    """One `record.check_skipped` when assembly.yaml did not read or is past its size budget, and a retainer
+    names parts to resolve."""
+    if (placed is not None and not placed.too_large) or not any(_names_parts(fit) for fit in fits):
         return []
-    message = (
-        f"{CHECK} skipped for retainer parts: {documents.ASSEMBLY.path} doesn't read, so no part resolves"
-    )
+    why = f"{documents.ASSEMBLY.path} doesn't read" if placed is None else TOO_LARGE_REASON
+    message = f"{CHECK} skipped for retainer parts: {why}, so no part resolves"
     return [info("record.check_skipped", documents.ASSEMBLY.path, message)]
 
 
