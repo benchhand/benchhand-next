@@ -135,7 +135,7 @@ export interface AcceptanceScope {
    */
   version: string;
   /**
-   * A file path relative to the project root, under hw/, with no . or .. segment
+   * A new bundle's project-relative path, under .benchhand/sealed/, with no . or .. segment
    */
   bundle: string;
   result: string;
@@ -160,7 +160,7 @@ export interface CommitmentScope1 {
   basis: string;
 }
 /**
- * The one result row a decision accepts as not verified (spec 001, FR-071): the requirement, the obligation, the version, the result bundle, and result, the sha256 of that bundle's manifest. It covers that exact row and no rerun of it
+ * The one result row a decision accepts as not verified (spec 001, FR-071): the requirement, the obligation, the version, the sealed result bundle under .benchhand/sealed/, and result, the sha256 of that bundle's manifest. It covers that exact row and no rerun of it
  */
 export interface AcceptanceScope1 {
   requirement: string;
@@ -173,7 +173,7 @@ export interface AcceptanceScope1 {
    */
   version: string;
   /**
-   * A file path relative to the project root, under hw/, with no . or .. segment
+   * A new bundle's project-relative path, under .benchhand/sealed/, with no . or .. segment
    */
   bundle: string;
   result: string;

@@ -101,7 +101,7 @@ Example:
     "requirement": "REQ-001",
     "obligation": "assembly.access@op:op-1",
     "version": "v3",
-    "bundle": "hw/checks/v3/assembly-access",
+    "bundle": ".benchhand/sealed/checks/v3/assembly-access",
     "result": "9b74c9897bac770ffc029102a200c5de4c5e7d1f3a2b6c8d9e0f1a2b3c4d5e6f"
   }
 }
@@ -320,7 +320,7 @@ No other properties are allowed.
 
 ### `acceptance_scope`
 
-The one result row a decision accepts as not verified (spec 001, FR-071): the requirement, the obligation, the version, the result bundle, and result, the sha256 of that bundle's manifest. It covers that exact row and no rerun of it
+The one result row a decision accepts as not verified (spec 001, FR-071): the requirement, the obligation, the version, the sealed result bundle under .benchhand/sealed/, and result, the sha256 of that bundle's manifest. It covers that exact row and no rerun of it
 
 Type: object
 
@@ -329,7 +329,7 @@ Type: object
 | `requirement` | [`requirement_id`](common.md#requirement_id) | yes |  |
 | `obligation` | [`obligation_id`](common.md#obligation_id) | yes |  |
 | `version` | [`version`](common.md#version) | yes |  |
-| `bundle` | [`project_path`](common.md#project_path) | yes |  |
+| `bundle` | [`sealed_bundle_path`](bundle-manifest.md#sealed_bundle_path) | yes |  |
 | `result` | [`sha256`](common.md#sha256) | yes |  |
 
 No other properties are allowed.

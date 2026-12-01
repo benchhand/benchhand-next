@@ -118,12 +118,12 @@ model commitment_scope {
   basis: Common.sha256;
 }
 
-/** The one result row a decision accepts as not verified (spec 001, FR-071): the requirement, the obligation, the version, the result bundle, and result, the sha256 of that bundle's manifest. It covers that exact row and no rerun of it */
+/** The one result row a decision accepts as not verified (spec 001, FR-071): the requirement, the obligation, the version, the sealed result bundle under .benchhand/sealed/, and result, the sha256 of that bundle's manifest. It covers that exact row and no rerun of it */
 model acceptance_scope {
   requirement: Common.requirement_id;
   obligation: Common.obligation_id;
   version: Common.version;
-  bundle: Common.project_path;
+  bundle: BundleManifest.sealed_bundle_path;
   result: Common.sha256;
 }
 
@@ -219,7 +219,7 @@ model design_decision {
       requirement: "REQ-001",
       obligation: "assembly.access@op:op-1",
       version: "v3",
-      bundle: "hw/checks/v3/assembly-access",
+      bundle: ".benchhand/sealed/checks/v3/assembly-access",
       result: "9b74c9897bac770ffc029102a200c5de4c5e7d1f3a2b6c8d9e0f1a2b3c4d5e6f",
     },
   }

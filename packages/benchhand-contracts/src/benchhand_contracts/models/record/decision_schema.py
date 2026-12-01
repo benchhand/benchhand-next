@@ -67,7 +67,7 @@ class CommitmentScope(ContractModel):
 
 class AcceptanceScope(ContractModel):
     """
-    The one result row a decision accepts as not verified (spec 001, FR-071): the requirement, the obligation, the version, the result bundle, and result, the sha256 of that bundle's manifest. It covers that exact row and no rerun of it
+    The one result row a decision accepts as not verified (spec 001, FR-071): the requirement, the obligation, the version, the sealed result bundle under .benchhand/sealed/, and result, the sha256 of that bundle's manifest. It covers that exact row and no rerun of it
     """
 
     model_config = ConfigDict(
@@ -88,9 +88,9 @@ class AcceptanceScope(ContractModel):
     """
     A built version label
     """
-    bundle: Annotated[str, Field(pattern="^hw/[^\\\\]+$")]
+    bundle: Annotated[str, Field(pattern="^\\.benchhand/sealed/[^\\\\]+$")]
     """
-    A file path relative to the project root, under hw/, with no . or .. segment
+    A new bundle's project-relative path, under .benchhand/sealed/, with no . or .. segment
     """
     result: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
 
@@ -324,7 +324,7 @@ class BenchhandDecisionRecordFrontMatterHwDecisionsDrSlugMd(
                         "requirement": "REQ-001",
                         "obligation": "assembly.access@op:op-1",
                         "version": "v3",
-                        "bundle": "hw/checks/v3/assembly-access",
+                        "bundle": ".benchhand/sealed/checks/v3/assembly-access",
                         "result": "9b74c9897bac770ffc029102a200c5de4c5e7d1f3a2b6c8d9e0f1a2b3c4d5e6f",
                     },
                 },

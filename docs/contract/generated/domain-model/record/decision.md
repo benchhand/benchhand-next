@@ -90,14 +90,14 @@ A design decision. superseded names the decisions that replace it in superseded_
 
 ### `acceptance_scope`
 
-The one result row a decision accepts as not verified (spec 001, FR-071): the requirement, the obligation, the version, the result bundle, and result, the sha256 of that bundle's manifest. It covers that exact row and no rerun of it
+The one result row a decision accepts as not verified (spec 001, FR-071): the requirement, the obligation, the version, the sealed result bundle under .benchhand/sealed/, and result, the sha256 of that bundle's manifest. It covers that exact row and no rerun of it
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `requirement` | `requirement_id` | yes |  |
 | `obligation` | `obligation_id` | yes |  |
 | `version` | `version` | yes |  |
-| `bundle` | `project_path` | yes |  |
+| `bundle` | `sealed_bundle_path` | yes |  |
 | `result` | `sha256` | yes |  |
 
 ## Enums

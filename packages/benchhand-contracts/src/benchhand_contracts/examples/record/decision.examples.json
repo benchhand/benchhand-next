@@ -71,7 +71,7 @@
             "requirement": "REQ-001",
             "obligation": "assembly.access@op:op-1",
             "version": "v3",
-            "bundle": "hw/checks/v3/assembly-access",
+            "bundle": ".benchhand/sealed/checks/v3/assembly-access",
             "result": "9b74c9897bac770ffc029102a200c5de4c5e7d1f3a2b6c8d9e0f1a2b3c4d5e6f"
           }
         },
@@ -333,7 +333,7 @@
               "requirement": "REQ-001",
               "obligation": "assembly.access@op:op-1",
               "version": "v3",
-              "bundle": "hw/checks/v3/assembly-access",
+              "bundle": ".benchhand/sealed/checks/v3/assembly-access",
               "result": "9b74c9897bac770ffc029102a200c5de4c5e7d1f3a2b6c8d9e0f1a2b3c4d5e6f"
             }
           }
@@ -355,7 +355,7 @@
               "requirement": "REQ-001",
               "obligation": "assembly.access@op:op-1",
               "version": "v3",
-              "bundle": "hw/checks/v3/assembly-access",
+              "bundle": ".benchhand/sealed/checks/v3/assembly-access",
               "result": "9b74c9897bac770ffc029102a200c5de4c5e7d1f3a2b6c8d9e0f1a2b3c4d5e6f"
             },
             "x-conformance-unknown": true
@@ -378,7 +378,7 @@
               "requirement": "REQ-001",
               "obligation": "assembly.access@op:op-1",
               "version": "v3",
-              "bundle": "hw/checks/v3/assembly-access",
+              "bundle": ".benchhand/sealed/checks/v3/assembly-access",
               "result": "9b74c9897bac770ffc029102a200c5de4c5e7d1f3a2b6c8d9e0f1a2b3c4d5e6f"
             }
           }

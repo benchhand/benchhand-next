@@ -312,7 +312,7 @@ The record holds no stale flag. The engine derives the stale state on every read
 `record/decision.schema.json` 1.1.0 adds the decision side of the hybrid profile (spec 001, FR-069 and FR-071; ADR-0019, amendment 2026-11-28). It adds these optional fields and definitions:
 
 - A gate decision gains `commits`, a `commitment_scope` of `kind`, `version` and `basis`, the sha256 of the commitment's basis. The new union `commitment_kind` is `brief`, `approach`, `freeze` or `issue`.
-- A design decision gains `accepts`, an `acceptance_scope` of `requirement`, `obligation`, `version`, `bundle` and `result`, the sha256 of that bundle's manifest. It covers one row of one bundle. A design decision without it accepts no result.
+- A design decision gains `accepts`, an `acceptance_scope` of `requirement`, `obligation`, `version`, `bundle` and `result`. `bundle` is a `sealed_bundle_path` of `record/bundle-manifest`, under `.benchhand/sealed/`, and `result` is the sha256 of that bundle's manifest. It covers one row of one bundle. A design decision without it accepts no result.
 - A design decision also gains `confirms`, the migrated decisions it confirms.
 
 The gate decision's new `allOf` holds one conditional. A decision with `commits` requires `approval`, with channel `chat`, and with `by` and `quote` that each match `Common.nonblank_text`. That pattern is the transition request's rule, so a blank or whitespace-only quote commits nothing. The rule refuses channel `auto`. A provisional or void decision can't carry an approval, so it can't commit either. Validation checks that `by` names the record's `owner`.

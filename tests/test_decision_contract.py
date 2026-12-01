@@ -61,7 +61,7 @@ def _accepts(**fields: Any) -> dict[str, Any]:
         "requirement": "REQ-001",
         "obligation": "assembly.access@op:op-1",
         "version": "v3",
-        "bundle": "hw/checks/v3/assembly-access",
+        "bundle": ".benchhand/sealed/checks/v3/assembly-access",
         "result": "9b74c9897bac770ffc029102a200c5de4c5e7d1f3a2b6c8d9e0f1a2b3c4d5e6f",
     }
     return scope | fields
@@ -150,7 +150,15 @@ def test_a_decision_accepting_one_unknown_row_is_valid() -> None:
     assert violations(DECISION_ID, _design(accepts=_accepts())) == []
     front = DecisionFront.model_validate(_design(accepts=_accepts())).root
     assert isinstance(front, DesignDecision) and front.accepts is not None
-    assert front.accepts.bundle == "hw/checks/v3/assembly-access"
+    assert front.accepts.bundle == ".benchhand/sealed/checks/v3/assembly-access"
+
+
+@pytest.mark.parametrize(
+    "bundle",
+    ["hw/checks/v3/assembly-access", ".benchhand/staging/checks/v3", ".benchhand/sealed/../hw/x"],
+)
+def test_an_acceptance_of_a_bundle_outside_the_sealed_store_is_refused(bundle: str) -> None:
+    assert "/accepts/bundle" in _pointers(_design(accepts=_accepts(bundle=bundle)))
 
 
 @pytest.mark.parametrize("missing", ["requirement", "obligation", "version", "bundle", "result"])
