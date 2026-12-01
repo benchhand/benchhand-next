@@ -196,6 +196,24 @@
       "properties": {"value": {"enum": ["x", 3]}}
     },
 
+    "nullable_list": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"value": {"type": "array", "items": {"type": ["integer", "null"]}}}
+    },
+    "nullable_map": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "value": {"type": "object", "additionalProperties": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+      }
+    },
+    "json_name_collision": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"foo_bar": {"type": "string"}, "fooBar": {"type": "integer"}}
+    },
+
     "with_examples": {
       "type": "string",
       "examples": [{"type": "object", "additionalProperties": false, "properties": {"a": {"type": "string"}}}]

@@ -14,6 +14,17 @@ Every CEL expression is checked against the environment of its scope. A standalo
 
 The generator validates the file against the contract before it reads any scope.
 
+The generator then walks every schema node each scope reaches and types it by ADR-0020's table (`tools/gen/contracts_gen/cel_scopes.py`). It refuses a scope with `cel.scope.not_structural`, naming the schema location and the reason, when a node has more than one shape. It also refuses one that the descriptor set can't hold or that ProtoJSON can't read:
+
+- a list or map of lists or maps, which has no proto3 field type;
+- a list or map of nullable scalars, because ProtoJSON can't read a `null` inside one;
+- after the omissions, contracts that import each other in a cycle; the finding names every contract and field of the cycle. A message that reaches itself within one contract is legal;
+- after the omissions, two fields of one message with the same JSON name, such as `foo_bar` and `fooBar`; the finding names both fields.
+
+## Descriptor sets
+
+For each scope the generator writes one `.proto` file per contract the scope reaches into the scope's own build tree, `benchhand_contracts/cel/proto/<scope>/`. It compiles them with the pinned `buf` into `benchhand_contracts/cel/<scope>.binpb`. Each message holds only the fields its scope keeps, so two scopes that omit different fields of one node give two projections. A scope that reaches no message has the empty descriptor set, zero bytes. A descriptor set that uses a nullable scalar bundles `google/protobuf/wrappers.proto`, under protobuf's BSD-3-Clause licence (`NOTICE`).
+
 ## The environment profile manifest
 
 For each scope the generator writes `benchhand_contracts/cel/<scope>.profile.json`, in the shape of `Cel.Profile.EnvironmentProfile`, beside the scope's descriptor set. Nobody writes a manifest by hand. Every engine builds its environment from it:

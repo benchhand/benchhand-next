@@ -59,3 +59,32 @@ def test_a_wheel_built_from_the_sdist_holds_the_licence(package: Path, tmp_path:
         licences = [name for name in archive.namelist() if name.endswith(".dist-info/licenses/LICENSE")]
         assert len(licences) == 1, archive.namelist()
         assert archive.read(licences[0]) == ROOT_LICENCE.read_bytes()
+
+
+@pytest.mark.wheel
+@pytest.mark.skipif(UV is None, reason="needs uv")
+def test_the_contracts_wheel_holds_protobufs_licence_for_its_descriptor_sets(tmp_path: Path) -> None:
+    """The descriptor sets in benchhand_contracts/cel/ bundle protobuf's wrappers.proto (NOTICE), so the wheel
+    that ships them carries Google's BSD-3-Clause text and declares the licence."""
+    assert UV is not None
+    package = REPO_ROOT / "packages" / "benchhand-contracts"
+    env = {key: value for key, value in os.environ.items() if key not in ("PYTHONPATH", "VIRTUAL_ENV")}
+    result = subprocess.run(
+        [UV, "build", "--wheel", "--quiet", "--out-dir", tmp_path, package],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    (wheel,) = tmp_path.glob("*.whl")
+    with zipfile.ZipFile(wheel) as archive:
+        names = archive.namelist()
+        (notice,) = [name for name in names if name.endswith(".dist-info/licenses/LICENSE-protobuf")]
+        assert archive.read(notice) == (package / "LICENSE-protobuf").read_bytes()
+        assert b"Copyright 2008 Google Inc." in archive.read(notice)
+        assert any(name.startswith("benchhand_contracts/cel/") and name.endswith(".binpb") for name in names)
+        (metadata,) = [name for name in names if name.endswith(".dist-info/METADATA")]
+        lines = archive.read(metadata).decode("utf-8").splitlines()
+    assert "License-Expression: MPL-2.0 AND BSD-3-Clause" in lines
+    assert "License-File: LICENSE-protobuf" in lines

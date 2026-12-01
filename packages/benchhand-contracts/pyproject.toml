@@ -1,8 +1,9 @@
 [project]
 name = "benchhand-contracts"
 version = "0.0.0"
-license = "MPL-2.0"
-license-files = ["LICENSE"]
+license = "MPL-2.0 AND BSD-3-Clause"
+# LICENSE-protobuf: the descriptor sets in cel/ bundle protobuf's wrappers.proto (NOTICE).
+license-files = ["LICENSE", "LICENSE-protobuf"]
 description = "Models and validators generated from benchhand's JSON Schema contracts. Never hand-edited."
 requires-python = ">=3.12"
 dependencies = ["pydantic>=2.9", "jsonschema>=4.23", "referencing>=0.35", "regress>=2026.9", "attrs>=22.2"]

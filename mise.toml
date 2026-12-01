@@ -7,6 +7,9 @@ lockfile = true
 # The domain-model diagrams are laid out by D2, and its layout is part of the committed SVGs. The generator
 # refuses any other version (tools/gen/contracts_gen/domain_d2.py, D2_VERSION).
 d2 = "0.9.0"
+# The descriptor set of each CEL rule scope is built by buf from the generated .proto files, and its bytes are
+# committed. The generator refuses any other version (tools/gen/contracts_gen/cel_proto.py, BUF_VERSION).
+buf = "1.75.0"
 # Git hooks (.pre-commit-config.yaml); `just hooks-install` installs them.
 prek = "0.5.11"
 # Spelling (_typos.toml), TOML formatting (.taplo.toml) and secrets (.gitleaks.toml) in the hooks.

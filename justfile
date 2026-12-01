@@ -135,18 +135,18 @@ test-wheel:
 # The published contract schemas, generated from contracts/*.tsp.
 schemas := "packages/benchhand-contracts/src/benchhand_contracts/schemas"
 # Every directory `just contracts` writes.
-generated := schemas + " packages/benchhand-contracts/src/benchhand_contracts/models packages/benchhand-contracts/src/benchhand_contracts/examples packages/benchhand-contracts/src/benchhand_contracts/tools ui/shared/contracts docs/contract/generated"
+generated := schemas + " packages/benchhand-contracts/src/benchhand_contracts/models packages/benchhand-contracts/src/benchhand_contracts/examples packages/benchhand-contracts/src/benchhand_contracts/tools packages/benchhand-contracts/src/benchhand_contracts/cel ui/shared/contracts docs/contract/generated"
 # contracts/package.json pins the TypeSpec compiler and emitter and the Sourcemeta JSON Schema CLI.
 bin := "contracts/node_modules/.bin"
 
 # Regenerate the published schemas from contracts/*.tsp, then the models, types, validators, fixtures and
 # reference docs from those (ADR-0017). A TypeSpec warning fails the compile.
-contracts: contracts-toolchain contracts-d2
+contracts: contracts-toolchain contracts-d2 contracts-buf
     PYTHONPATH=tools/gen uv run python -m contracts_gen generate
 
 # Fail on unformatted TypeSpec, a schema that fails meta-validation or lint, generated files that differ
 # from a fresh run, and a breaking change without a major bump.
-contracts-check: contracts-validate contracts-d2
+contracts-check: contracts-validate contracts-d2 contracts-buf
     PYTHONPATH=tools/gen uv run python -m contracts_gen check
     PYTHONPATH=tools/gen uv run python -m contracts_gen breaking
 
@@ -171,6 +171,16 @@ contracts-d2:
     set -euo pipefail
     if ! command -v d2 > /dev/null; then
         echo "contracts: d2 is not on PATH; run \`mise install\` (mise.toml pins it)" >&2
+        exit 1
+    fi
+
+# Fail with the install command when buf (pinned in mise.toml) isn't on PATH; it builds each rule scope's
+# descriptor set.
+contracts-buf:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if ! command -v buf > /dev/null; then
+        echo "contracts: buf is not on PATH; run \`mise install\` (mise.toml pins it)" >&2
         exit 1
     fi
 
