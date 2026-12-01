@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -237,6 +238,12 @@ def test_human_approval_key_is_reported_because_those_gates_now_ask(tmp_path: Pa
     [note] = [finding for finding in result.findings if finding.code == "migrate.gates_now_ask"]
     assert (note.severity.value, note.pointer) == ("info", "/flow/profile/human_approval")
     assert "hw/policy.yaml" in (note.action or "")
+    # record/policy 2.0.0 refuses auto on the commitment gates (FR-027): the advice excludes each of them by name,
+    # and no suggestion sets one of them to auto.
+    for gate in ("brief", "layout_freeze", "design_freeze", "release"):
+        assert gate in (note.action or "")
+        for text in (note.message, note.action or ""):
+            assert not re.search(rf"\b{gate}\b\s*:\s*\{{\s*mode\s*:\s*auto", text)
     assert not (root / "hw" / "policy.yaml").exists()
     assert "human_approval" not in product.read_text()
 
