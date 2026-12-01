@@ -57,7 +57,6 @@ model Product {
     /** The flow profile the record runs under. Absent means the pinned legacy profile (spec 001, FR-075) */
     definition?: flow_definition;
 
-    // STUB(bhn-mol-g7o.1): two record validation rules, not built yet: the freeze commitment and flow.frozen name the same version and decision, and each basis item appears once in a commitment's basis.
     /** The owner's commitments, in the order they were made; a later one of a kind supersedes an earlier one. Validation checks that the latest freeze commitment and frozen name the same version and decision, which the schema can't */
     @minItems(1)
     commitments?: commitment[];

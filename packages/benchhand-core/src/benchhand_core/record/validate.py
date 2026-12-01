@@ -19,6 +19,7 @@ from benchhand_core.record.model import Requirements, as_json
 from benchhand_core.record.rules import (
     assembly_steps,
     bom,
+    commitments,
     criteria_drift,
     decisions,
     drawing,
@@ -87,5 +88,6 @@ def validate(root: Path, *, stage_outputs: StageOutputs | None = None) -> list[F
             verification.decision_references(read.matrix, read.decisions, read.unreadable_decisions)
         )
     if read.product is not None:
+        findings.extend(commitments.check(read.product))
         findings.extend(drawing.check(read.product, read.parts))
     return findings
