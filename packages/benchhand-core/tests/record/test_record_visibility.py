@@ -1,0 +1,153 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""Visibility bindings (FR-023), ported from the prototype's oracle `reference/skills/cad-record/tests/
+test_design_rules.py:331-353` and `:364-370`, on a copy of the migrated lamp-arm record.
+
+The prototype's code `visibility.binding` is the data model's `requirements.visibility_binding`; a finding's oracle
+location `requirements.yaml#<pointer>` is its path and pointer. The prototype's `visibility_bindings()` defaults are
+the contract model's, read through the record reader. A message names the requirement id and part refs only (FR-040).
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+from benchhand_contracts.models.record.common_schema import Pn, Stage
+from benchhand_contracts.models.record.requirements_schema import VisibilityItem
+from benchhand_contracts.validation import schema_at
+from benchhand_core.record.finding import Finding, Severity
+from benchhand_core.record.store import read_record
+from benchhand_core.record.validate import validate
+
+REQUIREMENTS = "hw/requirements.yaml"
+BINDING = "requirements.visibility_binding"
+REQUIREMENTS_SCHEMA = "https://benchhand.github.io/benchhand/contracts/record/requirements.schema.json"
+
+
+def bind(root: Path, **binding: Any) -> None:
+    """Give REQ-003 one iso binding, LMP-0004 as window over LMP-0009, with `binding`'s fields over it."""
+    file = root / "hw" / "requirements.yaml"
+    document = yaml.safe_load(file.read_text(encoding="utf-8"))
+    document["requirements"][2]["visibility"] = [
+        {"view": "iso", "window": ["LMP-0004"], "targets": ["LMP-0009"], **binding}
+    ]
+    file.write_text(yaml.safe_dump(document, sort_keys=False, allow_unicode=True), encoding="utf-8")
+
+
+def stage(root: Path, name: str) -> None:
+    file = root / "hw" / "product.yaml"
+    product = yaml.safe_load(file.read_text(encoding="utf-8"))
+    product["flow"]["stage"] = name
+    file.write_text(yaml.safe_dump(product, sort_keys=False, allow_unicode=True), encoding="utf-8")
+
+
+def coded(root: Path) -> dict[str, Finding]:
+    """The visibility-binding findings, by `<path>#<pointer>`."""
+    return {f"{item.path}#{item.pointer}": item for item in validate(root) if item.code == BINDING}
+
+
+def test_bindings_resolve_and_carry_their_defaults(lamp_arm: Path) -> None:
+    bind(lamp_arm)
+    assert coded(lamp_arm) == {}
+    requirements = read_record(lamp_arm).requirements
+    assert requirements is not None
+    requirement = requirements.requirements[2]
+    assert (requirement.id, requirement.visibility) == (
+        "REQ-003",
+        [
+            VisibilityItem(
+                view="iso", window=[Pn("LMP-0004")], targets=[Pn("LMP-0009")], min_visible_fraction=0.5
+            )
+        ],
+    )
+
+
+def test_the_visibility_fraction_default_is_the_one_a_binding_gets(lamp_arm: Path) -> None:
+    bind(lamp_arm)
+    field = "#/properties/requirements/items/properties/visibility/items/properties/min_visible_fraction"
+    published = schema_at(f"{REQUIREMENTS_SCHEMA}{field}")
+    requirements = read_record(lamp_arm).requirements
+    assert requirements is not None
+    visibility = requirements.requirements[2].visibility
+    assert visibility is not None
+    assert (published["default"], visibility[0].min_visible_fraction) == (0.5, 0.5)
+
+
+CASES = {
+    "unknown target": ({"targets": ["LMP-0099"]}, f"{REQUIREMENTS}#/requirements/2/visibility/0/targets"),
+    "ambiguous PN": ({"window": ["LMP-0011"]}, f"{REQUIREMENTS}#/requirements/2/visibility/0/window"),
+    "window is a target": (
+        {"targets": ["LMP-0009", "LMP-0004"]},
+        f"{REQUIREMENTS}#/requirements/2/visibility/0",
+    ),
+}
+
+
+@pytest.mark.parametrize("stage_name", [item.value for item in Stage])
+@pytest.mark.parametrize(("binding", "location"), CASES.values(), ids=CASES.keys())
+def test_unresolved_and_overlapping_parts_are_errors_at_every_stage(
+    lamp_arm: Path, stage_name: str, binding: dict[str, Any], location: str
+) -> None:
+    stage(lamp_arm, stage_name)
+    bind(lamp_arm, **binding)
+    every = validate(lamp_arm)
+    assert [item for item in every if item.code == "record.schema"] == []
+    findings = [item for item in every if item.code == BINDING]
+    assert [f"{item.path}#{item.pointer}" for item in findings] == [location]
+    item = findings[0]
+    assert (item.code, item.severity, item.subject) == (BINDING, Severity.error, "REQ-003")
+
+
+def test_an_unresolved_message_names_the_requirement_and_the_refs_only(lamp_arm: Path) -> None:
+    bind(lamp_arm, window=["LMP-0011"], targets=["LMP-0099", "@gone"])
+    messages = {item.pointer: item.message for item in coded(lamp_arm).values()}
+    assert messages == {
+        "/requirements/2/visibility/0/window": (
+            "REQ-003 visibility window parts LMP-0011 do not resolve to one modelled occurrence each"
+        ),
+        "/requirements/2/visibility/0/targets": (
+            "REQ-003 visibility targets parts LMP-0099, @gone do not resolve to one modelled occurrence each"
+        ),
+    }
+
+
+def test_an_overlap_message_names_the_requirement_and_the_occurrence_only(lamp_arm: Path) -> None:
+    bind(lamp_arm, window=["LMP-0004"], targets=["LMP-0004"])
+    found = coded(lamp_arm)
+    assert list(found) == [f"{REQUIREMENTS}#/requirements/2/visibility/0"]
+    assert found[f"{REQUIREMENTS}#/requirements/2/visibility/0"].message == (
+        "REQ-003 visibility names LMP-0004 as both window and target"
+    )
+
+
+@pytest.mark.parametrize("fraction", ["half", 0, 1.5, None])
+def test_a_malformed_fraction_is_the_readers_schema_finding_and_the_rule_stays_silent(
+    lamp_arm: Path, fraction: object
+) -> None:
+    bind(lamp_arm, min_visible_fraction=fraction)
+    findings = validate(lamp_arm)
+    assert [item for item in findings if item.code == BINDING] == []
+    blocking = {(item.code, item.path) for item in findings if item.severity is Severity.error}
+    assert blocking == {("record.schema", REQUIREMENTS)}
+
+
+def test_an_unreadable_assembly_names_the_binding_check_as_skipped(lamp_arm: Path) -> None:
+    bind(lamp_arm, targets=["LMP-0099"])
+    (lamp_arm / "hw/assembly.yaml").write_text("joints: [\n", encoding="utf-8")
+    findings = validate(lamp_arm)
+    assert [item for item in findings if item.code == BINDING] == []
+    skipped = [
+        item for item in findings if item.code == "record.check_skipped" and "visibility" in item.message
+    ]
+    assert [(item.path, item.severity) for item in skipped] == [("hw/assembly.yaml", Severity.info)]
+
+
+def test_an_unreadable_assembly_with_no_binding_names_no_skip(lamp_arm: Path) -> None:
+    (lamp_arm / "hw/assembly.yaml").write_text("joints: [\n", encoding="utf-8")
+    findings = validate(lamp_arm)
+    assert [item for item in findings if "visibility" in item.message] == []
