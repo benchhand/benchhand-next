@@ -72,6 +72,7 @@ from benchhand_core.record.model import (
     Product,
     Record,
     Requirements,
+    Trials,
     VerificationRow,
     as_json,
 )
@@ -127,6 +128,7 @@ class RecordRead:
     manufacturing: dict[str, ContractModel] = field(default_factory=dict)
     guidelines: dict[str, Guideline] = field(default_factory=dict)
     policy: Policy | None = None
+    trials: Trials | None = None
     errors: list[RecordError] = field(default_factory=list)
 
     def record(self) -> Record:
@@ -148,6 +150,7 @@ class RecordRead:
             manufacturing=self.manufacturing,
             guidelines=self.guidelines,
             policy=self.policy,
+            trials=self.trials,
         )
 
 
@@ -530,6 +533,7 @@ def read_record(root: Path) -> RecordRead:
     read.bom = reader.attempt(documents.BOM)
     reader.verification()
     read.policy = reader.optional(documents.POLICY)
+    read.trials = reader.optional(documents.TRIALS)
     reader.parts()
     reader.decisions()
     reader.manufacturing()
@@ -627,6 +631,8 @@ def _record_documents(record: Record) -> list[tuple[DocumentSpec, Document]]:
     ]
     if record.policy is not None:
         found.append((documents.POLICY, record.policy))
+    if record.trials is not None:
+        found.append((documents.TRIALS, record.trials))
     found.extend((documents.manufacturing(name), document) for name, document in record.manufacturing.items())
     found.extend((documents.guideline(stem), document) for stem, document in record.guidelines.items())
     return found

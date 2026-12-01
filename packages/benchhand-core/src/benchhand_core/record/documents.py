@@ -22,6 +22,7 @@ from benchhand_core.record.model import (
     Policy,
     Product,
     Requirements,
+    Trials,
     VerificationRow,
 )
 
@@ -43,6 +44,7 @@ ASSEMBLY = DocumentSpec(f"{HW}/assembly.yaml", "assembly", "yaml", Assembly)
 BOM = DocumentSpec(f"{HW}/bom.csv", "bom-row", "csv", BomRow)
 VERIFICATION = DocumentSpec(f"{HW}/verification.csv", "verification-row", "csv", VerificationRow)
 POLICY = DocumentSpec(f"{HW}/policy.yaml", "policy", "yaml", Policy)
+TRIALS = DocumentSpec(f"{HW}/trials.yaml", "trial", "yaml", Trials)
 
 PARTS_DIR = f"{HW}/parts"
 DECISIONS_DIR = f"{HW}/decisions"
