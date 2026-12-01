@@ -14,6 +14,10 @@ generated env YAML.
 returns every issue the checker reports, each at its 1-based line and column in code points, and the checked
 output type in CEL's notation. An expression whose output type isn't its slot's gives ``cel.check.output_type``.
 ``check`` writes nothing and builds no bundle (FR-026).
+
+``eval`` runs a ``Program`` of ``program`` on an activation that ``activation.typed_activation`` has validated
+against the scope's declaration (FR-027, FR-051). A failed evaluation, an exhausted iteration budget and an output
+of another type than the slot's each give ``cel.eval.unknown`` with a fixed message and no output (FR-028).
 """
 
 from __future__ import annotations
@@ -311,7 +315,7 @@ def _variable_messages(loaded: LoadedScope) -> dict[str, Descriptor]:
 def _evaluated(program: Program, data: dict[str, object], output_type: str) -> Evaluation:
     try:
         result = program.expression.eval(data=data)
-    except RuntimeError as failed:
+    except (RuntimeError, TypeError, ValueError) as failed:
         return _unknown(program.scope, _raised_message(failed))
     if result.type().name() == "ERROR":
         return _unknown(program.scope, _error_message(str(result.plain_value())))
@@ -325,10 +329,10 @@ def _unknown(scope: str, message: str) -> Evaluation:
     return Evaluation(None, eval_finding(EVAL_UNKNOWN, scope, message))
 
 
-def _raised_message(failed: RuntimeError) -> str:
+def _raised_message(failed: Exception) -> str:
     """The fixed message of an exception the engine raised while evaluating. Only an exhausted iteration budget
     has its own; every other one is ``EVAL_FAILED_MESSAGE``."""
-    if str(failed).startswith(_ITERATION_BUDGET_PREFIX):
+    if isinstance(failed, RuntimeError) and str(failed).startswith(_ITERATION_BUDGET_PREFIX):
         return ITERATION_BUDGET_MESSAGE
     return EVAL_FAILED_MESSAGE
 
