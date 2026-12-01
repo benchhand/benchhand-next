@@ -37,6 +37,7 @@ from benchhand_core.record import documents
 from benchhand_core.record.finding import Finding, error, pointer, warning
 from benchhand_core.record.model import Record, as_json
 from benchhand_core.record.rules.assembly import TOO_LARGE, Inventory, Occurrence, too_large
+from benchhand_core.record.rules.nesting import PARENT_UNKNOWN
 from benchhand_core.record.rules.pose import Quaternion, net_pose, rotate
 
 ASSEMBLY = documents.ASSEMBLY.path
@@ -909,9 +910,18 @@ def _direction_frame(op: AssemblyOperation, inventory: Inventory) -> Finding | N
     return warning(DIRECTION_FRAME, ASSEMBLY, message, pointer=at, subject=op.id, action=action)
 
 
-def direction_frame_findings(assembly: Mapping[str, Any], inventory: Inventory) -> list[Finding]:
+def direction_frame_findings(
+    assembly: Mapping[str, Any], inventory: Inventory, nested: Sequence[Finding]
+) -> list[Finding]:
     """One `assembly.direction_frame` warning per step whose direction looks written in the assembly frame
-    (research R14). Steps that can't be normalized give none here: `validator_findings` reports them."""
+    (research R14). Steps that can't be normalized give none here: `validator_findings` reports them.
+
+    A receiver's composed placement is its pose only when the record's placement chains are whole, so there is
+    no warning when the inventory is refused (an occurrence in two subassemblies, say, whose chain depends on
+    record order) or `nested`, the nesting check's findings, has a parent that names no subassembly, which cuts
+    the chain short. Both already give their own error."""
+    if inventory.refused or any(finding.code == PARENT_UNKNOWN for finding in nested):
+        return []
     try:
         operations = normalize(assembly)
     except OperationsError:
