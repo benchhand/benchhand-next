@@ -31,6 +31,7 @@ export const copy = {
     stale: "Out of date",
     staleTip: (decision, version, items) => `What ${decision} committed to changed on ${version}: ${items}. Confirm it again in chat.`,
     staleList: (made, observed) => `Committed on ${made}. Changed on ${observed}:`,
+    staleAgain: "Confirm it again in chat.",
     basisItem: (item) => {
       const [kind, id] = item.includes(":") ? item.split(/:(.*)/s) : [null, item];
       if (kind === "variant") return "The chosen variant";

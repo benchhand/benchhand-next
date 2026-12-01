@@ -9,7 +9,7 @@
 
 import { copy } from "./copy.js";
 import { get } from "./api.js";
-import { h, fill, status, icon, fmt, skeleton, errorState, term } from "./dom.js";
+import { h, fill, status, icon, fmt, skeleton, errorState } from "./dom.js";
 import { lightboxImage } from "./lightbox.js";
 import { state, set, subscribe, readPage, readHidden } from "./state.js";
 import { phaseSummary } from "./record.js";
@@ -62,7 +62,8 @@ function staleBlock(c, decisions) {
   const tableId = `stale-list-${c.decision}`;
   const table = h("div.stale-list", { id: tableId, hidden: true },
     h("p.muted", {}, copy.phases.staleList(c.stale.version, c.stale.observed)),
-    h("ul.stale-items", {}, c.stale.changed.map((x) => h("li", {}, copy.phases.basisItem(x)))));
+    h("ul.stale-items", {}, c.stale.changed.map((x) => h("li", {}, copy.phases.basisItem(x)))),
+    h("p.muted", {}, copy.phases.staleAgain));
   const toggle = (e) => {
     const open = e.currentTarget.getAttribute("aria-expanded") !== "true";
     e.currentTarget.setAttribute("aria-expanded", String(open));
@@ -70,9 +71,9 @@ function staleBlock(c, decisions) {
   };
   return h("section.stale", { "aria-labelledby": `stale-${c.decision}` },
     h("h2.page-section", { id: `stale-${c.decision}` }, d ? sentenceCase(d.title) : c.decision),
-    h("p.stale-line", {}, term([icon("triangle-alert"), h("span", {}, copy.phases.stale), icon("chevron-down")],
-      copy.phases.staleTip(c.decision, c.stale.observed, c.stale.changed.map(copy.phases.basisItem).join(", ")), `stale-chip:${c.decision}`,
-      { className: "chip-stale", "aria-expanded": "false", "aria-controls": tableId, onClick: toggle })),
+    h("p.stale-line", {}, h("button.chip-stale", { type: "button", "data-key": `stale-chip:${c.decision}`,
+      "aria-expanded": "false", "aria-controls": tableId, onClick: toggle },
+    icon("triangle-alert"), h("span", {}, copy.phases.stale), icon("chevron-down"))),
     table);
 }
 
@@ -151,15 +152,19 @@ function scoreBlock(s, rows, total, i) {
       h("td.num", {}, fmt(Number(r.weight) * Number(r[s.name]) / 5))))),
     h("tfoot", {}, h("tr", {}, h("th", { scope: "row" }, copy.choose.totalRow), h("td.num", {}, fmt(Number(total.weight))), h("td"),
       h("td.num", {}, fmt(s.score))))) : null;
+  const note = has ? h("p.muted.score-note", { hidden: true }, copy.choose.scoreTip) : null;
   const toggle = (e) => {
     const open = e.currentTarget.getAttribute("aria-expanded") !== "true";
     e.currentTarget.setAttribute("aria-expanded", String(open));
     table.hidden = !open;
+    note.hidden = !open;
   };
+  // The breakdown explains itself in its first line, so the toggle needs no hover definition to cover the card.
   return h("div.concept-score", {},
-    term([h("span", {}, copy.choose.score), " ", h("span.val", {}, fmt(s.score)), has ? icon("chevron-down") : null],
-      copy.choose.scoreTip, `score:${i}`, has ? { className: "score-toggle", "aria-expanded": "false", "aria-controls": id, onClick: toggle } : {}),
-    table);
+    has ? h("button.score-toggle", { type: "button", "data-key": `score:${i}`, "aria-expanded": "false", "aria-controls": id, onClick: toggle },
+      h("span", {}, copy.choose.score), " ", h("span.val", {}, fmt(s.score)), icon("chevron-down"))
+      : h("span", {}, copy.choose.score, " ", h("span.val", {}, fmt(s.score))),
+    note, table);
 }
 
 const RENDER = { brief: briefPage, design: designPage };

@@ -638,7 +638,10 @@ section.page-aside { gap: var(--space-2); }
 .viewer-col:fullscreen { background: var(--color-viewer); width: 100vw; height: 100vh; }
 
 /* Concept score: a fold that opens the criteria breakdown. */
-.score-toggle { display: inline-flex; align-items: center; gap: var(--space-1); min-height: var(--size-target); font-weight: var(--weight-medium); cursor: pointer; }
+.score-toggle { display: inline-flex; align-items: center; gap: var(--space-1); min-height: var(--size-target); padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: var(--weight-medium); cursor: pointer; }
+.score-toggle:hover .val { text-decoration: underline; }
+.score-note { margin: var(--space-1) 0 0; font-size: var(--text-sm); }
+.score-note[hidden] { display: none; }
 .score-toggle .icon-chevron-down { transition: transform var(--dur-fast) var(--ease-out); }
 .score-toggle[aria-expanded="true"] .icon-chevron-down { transform: rotate(180deg); }
 .score-table { width: 100%; margin-top: var(--space-2); }
