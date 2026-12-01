@@ -816,7 +816,7 @@ class CommitmentFacts(ContractModel):
         | None
     ) = None
     """
-    The basis items that changed since the commitment, each once, as many as changed_count. A rule reads each item as a string, and an absent list as empty, since a repeated field has no presence (ADR-0020). Derived
+    The basis items that changed since the commitment, each once. A producer supplies the complete list whenever changed_count is above 0. The list is optional because a repeated field has no presence (ADR-0020): a rule reads an absent list as empty, so a rule that relies on the list being complete checks it against changed_count. A rule reads each item as a string. Derived
     """
 
 

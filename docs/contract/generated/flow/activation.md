@@ -161,7 +161,7 @@ Type: object
 | `stale` | boolean | yes | A basis item changed since the commitment, or it has an invalidation. It stays stale until the owner re-confirms it. Derived |
 | `unconfirmed` | boolean | yes | The commitment was migrated from a legacy approval, or its decision isn't a scoped owner decision. It blocks freeze and issue. Derived |
 | `changed_count` | integer | yes | How many basis items changed since the commitment. Derived `minimum: 0`, `maximum: 2147483647` |
-| `changed` | array of [`basis_item_name`](../record/product.md#basis_item_name) | no | The basis items that changed since the commitment, each once, as many as changed_count. A rule reads each item as a string, and an absent list as empty, since a repeated field has no presence (ADR-0020). Derived `uniqueItems: true` |
+| `changed` | array of [`basis_item_name`](../record/product.md#basis_item_name) | no | The basis items that changed since the commitment, each once. A producer supplies the complete list whenever changed_count is above 0. The list is optional because a repeated field has no presence (ADR-0020): a rule reads an absent list as empty, so a rule that relies on the list being complete checks it against changed_count. A rule reads each item as a string. Derived `uniqueItems: true` |
 
 No other properties are allowed.
 

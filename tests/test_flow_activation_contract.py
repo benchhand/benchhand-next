@@ -288,6 +288,8 @@ def test_a_read_the_activation_doesnt_declare_is_unresolved(
         ("stage_check", 'commitments.exists(c, c.kind == "freeze" && c.version == version.label)'),
         # Each changed basis item is record/product's basis_item_name, a union of string branches.
         ("gate_requirement", 'commitments.all(c, !c.changed.exists(i, i.startsWith("requirement:")))'),
+        # A rule that relies on the list being complete checks it against the count.
+        ("gate_requirement", "commitments.all(c, c.changed.size() == c.changed_count)"),
     ],
 )
 def test_the_release_check_the_profile_findings_and_the_version_facts_are_declared(
@@ -322,6 +324,32 @@ def test_the_commitments_refer_to_the_record_commitment(model: str) -> None:
         violations(f"{ACTIVATION_ID}#/$defs/CommitmentFacts", {**commitment, "changed": ["notes.md"]}) != []
     )
     assert violations(f"{ACTIVATION_ID}#/$defs/CommitmentFacts", {**commitment, "kind": "intent"}) != []
+
+
+COMMITMENT_FACTS = {
+    "kind": "freeze",
+    "version": "v4",
+    "decision": "DR-012",
+    "current": False,
+    "stale": True,
+    "unconfirmed": False,
+    "changed_count": 1,
+}
+
+
+def test_the_changed_basis_items_may_be_omitted() -> None:
+    """changed is optional: the schema can't make a positive changed_count require the list, so a producer
+    supplies it and a rule that relies on it checks it against the count."""
+    assert violations(f"{ACTIVATION_ID}#/$defs/CommitmentFacts", COMMITMENT_FACTS) == []
+
+
+def test_the_changed_basis_items_refuse_a_repeated_item() -> None:
+    once = {**COMMITMENT_FACTS, "changed": ["variant:chosen"]}
+    twice = {**COMMITMENT_FACTS, "changed": ["variant:chosen", "variant:chosen"], "changed_count": 2}
+    assert violations(f"{ACTIVATION_ID}#/$defs/CommitmentFacts", once) == []
+    assert [
+        v.schema_path.rsplit("/", 1)[-1] for v in violations(f"{ACTIVATION_ID}#/$defs/CommitmentFacts", twice)
+    ] == ["uniqueItems"]
 
 
 def _per_variable_scope(tmp_path: Path, slot: str, names: list[str]) -> TypedScope:
