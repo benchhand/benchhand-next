@@ -72,6 +72,9 @@
   --kit-red: #d0101e;
   --kit-blue: #0b4aa2;
 
+  /* Behind a modal dialog, in both themes. */
+  --color-scrim: rgb(0 0 0 / 0.6);
+
   /* Colour, light. */
   --color-ground: #ffffff;
   --color-surface: #ffffff;
