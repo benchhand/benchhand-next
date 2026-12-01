@@ -9,9 +9,23 @@ name: security
 on:
   push:
     branches: [main]
-    paths: [uv.lock, ui/pnpm-lock.yaml, contracts/pnpm-lock.yaml, mise.toml, mise.lock]
+    paths:
+      - uv.lock
+      - ui/pnpm-lock.yaml
+      - contracts/pnpm-lock.yaml
+      - mise.toml
+      - mise.lock
+      - .github/workflows/security.yml
+      - .github/actions/mise-install-locked/**
   pull_request:
-    paths: [uv.lock, ui/pnpm-lock.yaml, contracts/pnpm-lock.yaml, mise.toml, mise.lock]
+    paths:
+      - uv.lock
+      - ui/pnpm-lock.yaml
+      - contracts/pnpm-lock.yaml
+      - mise.toml
+      - mise.lock
+      - .github/workflows/security.yml
+      - .github/actions/mise-install-locked/**
   schedule:
     - cron: "23 4 * * 1"
   workflow_dispatch:
