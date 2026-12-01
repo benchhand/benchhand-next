@@ -110,10 +110,9 @@ decision that rests on a probe made for this plan says so, with the command's re
     its digest (FR-010). The Go tests and the host tests both read it.
 - **Rationale**: one canonical-JSON implementation in the core, and RFC 8785 as the norm on each side. The vector
   is committed data that both adapters must reproduce, so neither can agree with itself by construction.
-- **Stub**: spec 011 builds `digest.py` in its B3, and the ledger moves it to B1 or B2. Until it merges, a private
-  `_canonical_json` in `benchhand_core.cel.profile` encodes the subset FR-009 allows: sorted keys, no whitespace,
-  integers and ASCII strings. On that subset it gives the RFC 8785 bytes, and the vector test proves it. **Swap**:
-  call `digest.py` and delete the function.
+- **Stub**: none. Spec 011's `digest.py` merged before this spec's digest task (`bhn-nsw`), so
+  `benchhand_core.cel.profile` calls `middleware.digest` directly and no private `_canonical_json` was written. The
+  planned swap (`bhn-wht9`) isn't needed.
 
 ## R7. Go types from the contracts
 
