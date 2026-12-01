@@ -21,7 +21,8 @@ Third-party files keep their own licences. The licence texts are in LICENSES/.
       well-known types (Copyright 2008 Google Inc., BSD-3-Clause,
       https://github.com/protocolbuffers/protobuf), as buf 1.75.0 ships it.
       REUSE.toml lists those files. That part of each stays under BSD-3-Clause
-      (LICENSES/BSD-3-Clause.txt).
+      (LICENSES/BSD-3-Clause.txt). The benchhand-contracts wheel carries
+      protobuf's licence text as packages/benchhand-contracts/LICENSE-protobuf.
 
   reference/skills/cad-model/tests/fixtures/3mf-schema/
       3MF Consortium XML schemas, BSD 2-Clause (LICENSE.spec_core and

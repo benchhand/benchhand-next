@@ -132,6 +132,13 @@ precedence = "override"
 SPDX-FileCopyrightText = ["2026 Sjors Robroek", "2008 Google Inc."]
 SPDX-License-Identifier = "MPL-2.0 AND BSD-3-Clause"
 
+# The benchhand-contracts wheel's copy of protobuf's licence for those descriptor sets, quoted from wrappers.proto.
+[[annotations]]
+path = "packages/benchhand-contracts/LICENSE-protobuf"
+precedence = "override"
+SPDX-FileCopyrightText = "2008 Google Inc."
+SPDX-License-Identifier = "BSD-3-Clause"
+
 # Spec Kit (github/spec-kit v1.4.5): files written by `specify init --integration pi` from its MIT templates
 [[annotations]]
 path = [".specify/**", ".pi/prompts/speckit.*.md"]
