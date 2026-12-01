@@ -246,7 +246,7 @@ def test_every_variable_the_prototype_fixture_reads_is_declared(
     [
         ("gate_requirement", "record.colour.present", ["record.colour"]),
         ("gate_requirement", "nonesuch", ["nonesuch"]),
-        ("gate_requirement", 'light_review.findings.exists(f, f.colour == "red")', ["f.colour"]),
+        ("gate_requirement", 'light_review.findings.items.exists(f, f.colour == "red")', ["f.colour"]),
         ("gate_requirement", "gates.filter(g, g.approved).all(g, g.colour)", ["g.colour"]),
         ("gate_requirement", "record.bom.all(b, b.reconciled)", ["record.bom.all() on a message"]),
         ("checks_by_iteration", 'stage_order["layout"].index > 0', ["(...).index"]),
@@ -324,6 +324,55 @@ def test_a_top_level_late_fact_is_always_bound_and_each_of_its_fields_is_optiona
     assert [(v.name, v.type.kind) for v in scope.variables] == [(late_fact, "message")]
     assert _message_fields(scope, message) == {"mechanical": False, "dfm": False, "findings": False}
     assert violations(f"{ACTIVATION_ID}#/$defs/{message}", {}) == []
+
+
+FINDINGS_LISTS = [("LightReviewFacts", "LightReviewFindings"), ("CritiqueFacts", "CritiqueFindings")]
+
+
+@pytest.mark.parametrize(("model", "wrapper"), FINDINGS_LISTS)
+def test_a_late_findings_list_is_an_optional_message_wrapping_its_items(model: str, wrapper: str) -> None:
+    # ADR-0020 maps an array to a repeated field, which can't tell an omitted list from []. A message field keeps
+    # presence, so the findings are an optional object holding items, never a bare array.
+    definitions = _schema()["$defs"]
+    assert definitions[model]["properties"]["findings"]["$ref"] == f"#/$defs/{wrapper}"
+    assert "findings" not in definitions[model].get("required", [])
+    assert definitions[wrapper]["type"] == "object"
+    assert definitions[wrapper]["required"] == ["items"]
+    assert definitions[wrapper]["properties"]["items"]["type"] == "array"
+
+
+CRITIQUE_GUARD = "has(critique.findings) && critique.findings.items.all(f, f.disposition.present)"
+MAJOR_FREE = '!light_review.findings.items.exists(f, f.severity == "MAJOR")'
+LIGHT_REVIEW_FULL = f"has(light_review.findings) && {MAJOR_FREE}"
+
+
+@pytest.mark.parametrize(
+    ("expression", "data", "holds_"),
+    [
+        ("has(critique.findings)", {"critique": {}}, False),
+        ("has(critique.findings)", {"critique": {"findings": {"items": []}}}, True),
+        (CRITIQUE_GUARD, {"critique": {}}, False),
+        (CRITIQUE_GUARD, {"critique": {"findings": {"items": []}}}, True),
+        (CRITIQUE_GUARD, {"critique": {"findings": {"items": [{"disposition": {"present": False}}]}}}, False),
+        (LIGHT_REVIEW_FULL, {"light_review": {}}, False),
+        (LIGHT_REVIEW_FULL, {"light_review": {"findings": {"items": []}}}, True),
+        (LIGHT_REVIEW_FULL, {"light_review": {"findings": {"items": [{"severity": "MAJOR"}]}}}, False),
+    ],
+)
+def test_has_tells_findings_not_yet_returned_from_a_return_with_none(
+    expression: str, data: dict[str, Any], holds_: bool
+) -> None:
+    # A dyn-map activation through cel-expr-python. Proving the same on proto descriptors is CP-5's (bhn-8un),
+    # which loads the generated descriptor sets.
+    assert holds(expression, data) is holds_
+
+
+def test_the_fixture_guards_both_findings_lists() -> None:
+    flow = yaml.safe_load((PROTOTYPE / "flow.yaml").read_text(encoding="utf-8"))
+    guards = [edge["guard"] for edge in flow["edges"] if edge.get("to") == "design_freeze"]
+    assert guards == [CRITIQUE_GUARD]
+    parts = next(gate for gate in flow["gates"] if gate["id"] == "parts")
+    assert LIGHT_REVIEW_FULL in parts["requires"]["full"]
 
 
 def test_the_concept_handoff_is_an_optional_field_of_the_record_facts(tmp_path: Path) -> None:

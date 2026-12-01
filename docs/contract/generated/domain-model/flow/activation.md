@@ -6,38 +6,13 @@ Provisional: the activations of the flow's CEL expressions, what each standalone
 
 ## Diagrams
 
-51 types in 6 diagrams.
+53 types in 7 diagrams.
 
-### 1. `GateActivation`
+### 1. `RecordFacts`
 
-![Diagram 1 of flow/activation, GateActivation: the table below lists its relationships](activation/01-gateactivation.svg)
+![Diagram 1 of flow/activation, RecordFacts: the table below lists its relationships](activation/01-recordfacts.svg)
 
 Relationships in diagram 1:
-
-| Source | Relation | Target | Cardinality |
-|---|---|---|---|
-| GateActivation | composition via `gate` | GateFacts | 1 |
-| GateActivation | composition via `version` | VersionFacts | 0..1 |
-| FullCheckFacts | composition via `cases` | FullCheckCase | 0..* |
-| FullCheckFacts | composition via `sweep` | SweepFacts | 1 |
-| GateActivation | composition via `full_check` | FullCheckFacts | 0..1 |
-| LightReviewFacts | composition via `mechanical` | ReviewReturn | 0..1 |
-| LightReviewFacts | composition via `dfm` | ReviewReturn | 0..1 |
-| LightReviewFacts | composition via `findings` | LightReviewFinding | 0..* |
-| GateActivation | composition via `light_review` | LightReviewFacts | 1 |
-| GateActivation | composition via `prev_human_gate` | GateStateFacts | 0..1 |
-| GateActivation | composition via `policy` | GatePolicyFacts | 1 |
-| GateActivation | composition via `answer` | AnswerFacts | 0..1 |
-| GateActivation | composition via `provisional` | ProvisionalFacts | 0..1 |
-| GateActivation | composition via `decisions` | DecisionFacts | 0..* |
-| GateActivation | composition via `gates` | GateStateFacts | 0..* |
-| GateActivation | composition via `record` | RecordFacts | 1 |
-
-### 2. `RecordFacts`
-
-![Diagram 2 of flow/activation, RecordFacts: the table below lists its relationships](activation/02-recordfacts.svg)
-
-Relationships in diagram 2:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
@@ -57,6 +32,28 @@ Relationships in diagram 2:
 | ProfileFacts | composition via `findings` | ProfileFinding | 0..* |
 | RecordFacts | composition via `profile` | ProfileFacts | 1 |
 
+### 2. `GateActivation`
+
+![Diagram 2 of flow/activation, GateActivation: the table below lists its relationships](activation/02-gateactivation.svg)
+
+Relationships in diagram 2:
+
+| Source | Relation | Target | Cardinality |
+|---|---|---|---|
+| GateActivation | composition via `gate` | GateFacts | 1 |
+| GateActivation | composition via `version` | VersionFacts | 0..1 |
+| FullCheckFacts | composition via `cases` | FullCheckCase | 0..* |
+| FullCheckFacts | composition via `sweep` | SweepFacts | 1 |
+| GateActivation | composition via `full_check` | FullCheckFacts | 0..1 |
+| GateActivation | composition via `light_review` | LightReviewFacts | 1 |
+| GateActivation | composition via `prev_human_gate` | GateStateFacts | 0..1 |
+| GateActivation | composition via `policy` | GatePolicyFacts | 1 |
+| GateActivation | composition via `answer` | AnswerFacts | 0..1 |
+| GateActivation | composition via `provisional` | ProvisionalFacts | 0..1 |
+| GateActivation | composition via `decisions` | DecisionFacts | 0..* |
+| GateActivation | composition via `gates` | GateStateFacts | 0..* |
+| GateActivation | composition via `record` | RecordFacts | 1 |
+
 ### 3. `VersionFacts`
 
 ![Diagram 3 of flow/activation, VersionFacts: the table below lists its relationships](activation/03-versionfacts.svg)
@@ -75,11 +72,28 @@ Relationships in diagram 3:
 | StageCheckActivation | composition via `gates` | GateStateFacts | 0..* |
 | StageCheckActivation | composition via `version` | VersionFacts | 0..1 |
 
-### 4. `ChecksByIterationActivation`
+### 4. `EdgeActivation`
 
-![Diagram 4 of flow/activation, ChecksByIterationActivation: the table below lists its relationships](activation/04-checksbyiterationactivation.svg)
+![Diagram 4 of flow/activation, EdgeActivation: the table below lists its relationships](activation/04-edgeactivation.svg)
 
 Relationships in diagram 4:
+
+| Source | Relation | Target | Cardinality |
+|---|---|---|---|
+| EdgeActivation | composition via `record` | RecordFacts | 1 |
+| CritiqueReview | composition via `verdict` | Presence | 1 |
+| CritiqueFacts | composition via `mechanical` | CritiqueReview | 0..1 |
+| CritiqueFacts | composition via `dfm` | CritiqueReview | 0..1 |
+| CritiqueFinding | composition via `disposition` | Presence | 1 |
+| CritiqueFindings | composition via `items` | CritiqueFinding | 0..* |
+| CritiqueFacts | composition via `findings` | CritiqueFindings | 0..1 |
+| EdgeActivation | composition via `critique` | CritiqueFacts | 1 |
+
+### 5. `ChecksByIterationActivation`
+
+![Diagram 5 of flow/activation, ChecksByIterationActivation: the table below lists its relationships](activation/05-checksbyiterationactivation.svg)
+
+Relationships in diagram 5:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
@@ -89,27 +103,24 @@ Relationships in diagram 4:
 | ChecksByIterationActivation | composition via `stale` | StaleFacts | 0..* |
 | ChecksByIterationActivation | composition via `record` | RecordFacts | 1 |
 
-### 5. `EdgeActivation`
+### 6. `LightReviewFacts`
 
-![Diagram 5 of flow/activation, EdgeActivation: the table below lists its relationships](activation/05-edgeactivation.svg)
+![Diagram 6 of flow/activation, LightReviewFacts: the table below lists its relationships](activation/06-lightreviewfacts.svg)
 
-Relationships in diagram 5:
+Relationships in diagram 6:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
-| EdgeActivation | composition via `record` | RecordFacts | 1 |
-| CritiqueReview | composition via `verdict` | Presence | 1 |
-| CritiqueFacts | composition via `mechanical` | CritiqueReview | 0..1 |
-| CritiqueFacts | composition via `dfm` | CritiqueReview | 0..1 |
-| CritiqueFinding | composition via `disposition` | Presence | 1 |
-| CritiqueFacts | composition via `findings` | CritiqueFinding | 0..* |
-| EdgeActivation | composition via `critique` | CritiqueFacts | 1 |
+| LightReviewFacts | composition via `mechanical` | ReviewReturn | 0..1 |
+| LightReviewFacts | composition via `dfm` | ReviewReturn | 0..1 |
+| LightReviewFindings | composition via `items` | LightReviewFinding | 0..* |
+| LightReviewFacts | composition via `findings` | LightReviewFindings | 0..1 |
 
-### 6. `VoidScopeActivation`
+### 7. `VoidScopeActivation`
 
-![Diagram 6 of flow/activation, VoidScopeActivation: the table below lists its relationships](activation/06-voidscopeactivation.svg)
+![Diagram 7 of flow/activation, VoidScopeActivation: the table below lists its relationships](activation/07-voidscopeactivation.svg)
 
-Relationships in diagram 6:
+Relationships in diagram 7:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
@@ -125,9 +136,140 @@ Types of other contracts, drawn as stubs: [`record/common`](../record/common.md)
 
 ## Types
 
-### `GateActivation`
+### `RecordFacts`
 
 In diagram 1.
+
+The record facts the shipped flow reads, all derived from the validated record
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `use_case` | `Presence` | yes | The use case is recorded |
+| `requirements` | `RequirementFacts[]` | yes |  |
+| `interfaces` | `Presence` | yes | The interfaces document exists |
+| `selection` | `SelectionFacts` | yes |  |
+| `concept` | `ConceptFacts` | yes |  |
+| `bom` | `BomFacts` | yes |  |
+| `made_parts` | `MadePartFacts[]` | yes |  |
+| `frozen` | `Presence` | yes | The record has a frozen marker |
+| `flow` | `RecordFlowFacts` | yes |  |
+| `profile` | `ProfileFacts` | yes |  |
+
+### `RequirementFacts`
+
+In diagram 1.
+
+One requirement
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `id` | `requirement_id` | yes |  |
+| `binds_visibility` | `boolean` | yes | A visibility check verifies the requirement. Derived |
+
+### `SelectionFacts`
+
+In diagram 1.
+
+The concept selection: decision is that of the manufacturing-selection record (record/manufacturing-selection)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `decision` | `Presence` | yes |  |
+
+### `ConceptFacts`
+
+In diagram 1.
+
+The concept's facts
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `handoff` | `ConceptHandoffFacts` | no | A late fact (FR-060): the concept handoff, read through FactReader.concept_handoff(). Absent until its producer lands (Phase 4) |
+
+### `ConceptHandoffFacts`
+
+In diagram 1.
+
+The concept handoff
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `checked` | `boolean` | yes |  |
+
+### `BomFacts`
+
+In diagram 1.
+
+The BOM
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `reconciled` | `boolean` | yes | The BOM reconciles with the assembly |
+
+### `MadePartFacts`
+
+In diagram 1.
+
+One made part
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `pn` | `pn` | yes |  |
+| `manufacturing_outputs` | `ManufacturingOutputsFacts` | yes |  |
+
+### `ManufacturingOutputsFacts`
+
+In diagram 1.
+
+A made part's manufacturing outputs
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `complete` | `boolean` | yes |  |
+
+### `RecordFlowFacts`
+
+In diagram 1.
+
+The record's flow settings
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `profile` | `ProfileSettingFacts[]` | yes | The approved profile's settings |
+
+### `ProfileSettingFacts`
+
+In diagram 1.
+
+One setting of the approved flow profile
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `turns_check_off` | `boolean` | yes | The setting turns a check off |
+
+### `ProfileFacts`
+
+In diagram 1.
+
+Spec 005's profile check
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `findings` | `ProfileFinding[]` | yes | The open findings of the profile check, which block from specify on (FR-059) |
+
+### `ProfileFinding`
+
+In diagram 1.
+
+One open profile-check finding
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `code` | `finding_code` | yes |  |
+
+### `GateActivation`
+
+In diagram 2.
 
 What a gate requirement sees, for any of the gate's steps. The provisional and full steps have no answer; only the human step does
 
@@ -148,7 +290,7 @@ What a gate requirement sees, for any of the gate's steps. The provisional and f
 
 ### `GateFacts`
 
-In diagram 1.
+In diagram 2.
 
 The gate the requirement belongs to, as the flow declares it
 
@@ -160,7 +302,7 @@ The gate the requirement belongs to, as the flow declares it
 
 ### `FullCheckFacts`
 
-In diagram 1.
+In diagram 2.
 
 The full-check packet on one version
 
@@ -173,7 +315,7 @@ The full-check packet on one version
 
 ### `FullCheckCase`
 
-In diagram 1.
+In diagram 2.
 
 One case of a full check, such as joint_sweep or fea
 
@@ -184,7 +326,7 @@ One case of a full check, such as joint_sweep or fea
 
 ### `SweepFacts`
 
-In diagram 1.
+In diagram 2.
 
 The full sweep of a full check
 
@@ -192,41 +334,9 @@ The full sweep of a full check
 |---|---|---|---|
 | `unproved_intervals` | `string[]` | yes | The ids of the between-sample intervals the sweep left unproved |
 
-### `LightReviewFacts`
-
-In diagram 1.
-
-The light reviews of one version. Each field is absent until its producer returns it
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `mechanical` | `ReviewReturn` | no |  |
-| `dfm` | `ReviewReturn` | no |  |
-| `findings` | `LightReviewFinding[]` | no |  |
-
-### `ReviewReturn`
-
-In diagram 1.
-
-Whether a reviewer returned
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `returned` | `boolean` | yes |  |
-
-### `LightReviewFinding`
-
-In diagram 1.
-
-One light-review finding
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `severity` | `string` | yes | The reviewer's severity, such as MAJOR |
-
 ### `GatePolicyFacts`
 
-In diagram 1.
+In diagram 2.
 
 The effective policy for this gate
 
@@ -237,7 +347,7 @@ The effective policy for this gate
 
 ### `AnswerFacts`
 
-In diagram 1.
+In diagram 2.
 
 The approval in a human step's request. An empty, blank or declined answer reads approved false (FR-012)
 
@@ -249,7 +359,7 @@ The approval in a human step's request. An empty, blank or declined answer reads
 
 ### `ProvisionalFacts`
 
-In diagram 1.
+In diagram 2.
 
 A provisional decision
 
@@ -259,7 +369,7 @@ A provisional decision
 
 ### `DecisionFacts`
 
-In diagram 1.
+In diagram 2.
 
 One decision record
 
@@ -269,136 +379,17 @@ One decision record
 | `version` | `version` | no | The version the decision is on. Absent for a decision on no version |
 | `accepts_unproved_intervals` | `boolean` | yes | The decision accepts the unproved between-sample intervals of the full sweep on its version |
 
-### `RecordFacts`
+### `GateStateFacts`
 
 In diagram 2.
 
-The record facts the shipped flow reads, all derived from the validated record
+One gate's state. approved is derived from the gate's effective decisions
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `use_case` | `Presence` | yes | The use case is recorded |
-| `requirements` | `RequirementFacts[]` | yes |  |
-| `interfaces` | `Presence` | yes | The interfaces document exists |
-| `selection` | `SelectionFacts` | yes |  |
-| `concept` | `ConceptFacts` | yes |  |
-| `bom` | `BomFacts` | yes |  |
-| `made_parts` | `MadePartFacts[]` | yes |  |
-| `frozen` | `Presence` | yes | The record has a frozen marker |
-| `flow` | `RecordFlowFacts` | yes |  |
-| `profile` | `ProfileFacts` | yes |  |
-
-### `RequirementFacts`
-
-In diagram 2.
-
-One requirement
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `id` | `requirement_id` | yes |  |
-| `binds_visibility` | `boolean` | yes | A visibility check verifies the requirement. Derived |
-
-### `SelectionFacts`
-
-In diagram 2.
-
-The concept selection: decision is that of the manufacturing-selection record (record/manufacturing-selection)
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `decision` | `Presence` | yes |  |
-
-### `ConceptFacts`
-
-In diagram 2.
-
-The concept's facts
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `handoff` | `ConceptHandoffFacts` | no | A late fact (FR-060): the concept handoff, read through FactReader.concept_handoff(). Absent until its producer lands (Phase 4) |
-
-### `ConceptHandoffFacts`
-
-In diagram 2.
-
-The concept handoff
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `checked` | `boolean` | yes |  |
-
-### `BomFacts`
-
-In diagram 2.
-
-The BOM
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `reconciled` | `boolean` | yes | The BOM reconciles with the assembly |
-
-### `MadePartFacts`
-
-In diagram 2.
-
-One made part
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `pn` | `pn` | yes |  |
-| `manufacturing_outputs` | `ManufacturingOutputsFacts` | yes |  |
-
-### `ManufacturingOutputsFacts`
-
-In diagram 2.
-
-A made part's manufacturing outputs
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `complete` | `boolean` | yes |  |
-
-### `RecordFlowFacts`
-
-In diagram 2.
-
-The record's flow settings
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `profile` | `ProfileSettingFacts[]` | yes | The approved profile's settings |
-
-### `ProfileSettingFacts`
-
-In diagram 2.
-
-One setting of the approved flow profile
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `turns_check_off` | `boolean` | yes | The setting turns a check off |
-
-### `ProfileFacts`
-
-In diagram 2.
-
-Spec 005's profile check
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `findings` | `ProfileFinding[]` | yes | The open findings of the profile check, which block from specify on (FR-059) |
-
-### `ProfileFinding`
-
-In diagram 2.
-
-One open profile-check finding
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `code` | `finding_code` | yes |  |
+| `id` | `gate_id` | yes |  |
+| `kind` | `enum single-human\|provisional+full+human` | yes |  |
+| `approved` | `boolean` | yes |  |
 
 ### `VersionFacts`
 
@@ -498,18 +489,6 @@ What a stage-check condition sees (FR-045). The shipped release condition reads 
 | `version` | `VersionFacts` | no | The version the seal, freeze or release is asked for: for a release, the frozen version. Absent when the ask names none |
 | `unconfirmed_decisions` | `decision[]` | yes | The migrated decisions the owner hasn't confirmed, unscoped acceptances included (FR-069, FR-071). Each blocks freeze and issue |
 
-### `GateStateFacts`
-
-In diagram 3.
-
-One gate's state. approved is derived from the gate's effective decisions
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `id` | `gate_id` | yes |  |
-| `kind` | `enum single-human\|provisional+full+human` | yes |  |
-| `approved` | `boolean` | yes |  |
-
 ### `StagePosition`
 
 In diagram 3.
@@ -521,9 +500,72 @@ A stage's position: its id and its index in the record's stage enum (record/comm
 | `id` | `stage` | yes |  |
 | `index` | `integer` | yes |  |
 
-### `ChecksByIterationActivation`
+### `EdgeActivation`
 
 In diagram 4.
+
+What an edge guard sees
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `record` | `RecordFacts` | yes |  |
+| `critique` | `CritiqueFacts` | yes | A late fact (FR-060): the critique verdicts, read through FactReader.critique(). The engine always binds critique, as {} until their producer lands (Phase 4), so a guard checks each field with has(critique.mechanical) |
+
+### `CritiqueFacts`
+
+In diagram 4.
+
+The critique verdicts. Each field is absent until its producer returns it
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `mechanical` | `CritiqueReview` | no |  |
+| `dfm` | `CritiqueReview` | no |  |
+| `findings` | `CritiqueFindings` | no | The critique findings. A list wrapped in a message, so has(critique.findings) tells findings not yet returned from a critique with none (ADR-0020: a repeated field has no presence) |
+
+### `CritiqueReview`
+
+In diagram 4.
+
+One critique review
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `verdict` | `Presence` | yes | The review gave its verdict |
+
+### `CritiqueFindings`
+
+In diagram 4.
+
+The critique findings
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `items` | `CritiqueFinding[]` | yes |  |
+
+### `CritiqueFinding`
+
+In diagram 4.
+
+One critique finding
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `disposition` | `Presence` | yes | The finding has a disposition |
+
+### `Presence`
+
+In diagram 4.
+
+Whether a fact is recorded. Derived
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `present` | `boolean` | yes |  |
+
+### `ChecksByIterationActivation`
+
+In diagram 5.
 
 What the checks_by_iteration list sees
 
@@ -540,7 +582,7 @@ What the checks_by_iteration list sees
 
 ### `GateApproval`
 
-In diagram 4.
+In diagram 5.
 
 Whether a gate is approved. Derived from the gate's effective decisions
 
@@ -550,7 +592,7 @@ Whether a gate is approved. Derived from the gate's effective decisions
 
 ### `ChecksVersionFacts`
 
-In diagram 4.
+In diagram 5.
 
 The version facts the checks_by_iteration list reads
 
@@ -561,7 +603,7 @@ The version facts the checks_by_iteration list reads
 
 ### `UnitFacts`
 
-In diagram 4.
+In diagram 5.
 
 A unit of the inner loop
 
@@ -572,7 +614,7 @@ A unit of the inner loop
 
 ### `StaleFacts`
 
-In diagram 4.
+In diagram 5.
 
 One stale evidence family
 
@@ -581,62 +623,51 @@ One stale evidence family
 | `family` | `string` | yes | The evidence family, such as form, drawing, sourcing, sweep or fea |
 | `changed_part` | `boolean` | yes | A changed part made it stale |
 
-### `EdgeActivation`
+### `LightReviewFacts`
 
-In diagram 5.
+In diagram 6.
 
-What an edge guard sees
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `record` | `RecordFacts` | yes |  |
-| `critique` | `CritiqueFacts` | yes | A late fact (FR-060): the critique verdicts, read through FactReader.critique(). The engine always binds critique, as {} until their producer lands (Phase 4), so a guard checks each field with has(critique.mechanical) |
-
-### `CritiqueFacts`
-
-In diagram 5.
-
-The critique verdicts. Each field is absent until its producer returns it
+The light reviews of one version. Each field is absent until its producer returns it
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `mechanical` | `CritiqueReview` | no |  |
-| `dfm` | `CritiqueReview` | no |  |
-| `findings` | `CritiqueFinding[]` | no |  |
+| `mechanical` | `ReviewReturn` | no |  |
+| `dfm` | `ReviewReturn` | no |  |
+| `findings` | `LightReviewFindings` | no | The light-review findings. A list wrapped in a message, so has(light_review.findings) tells findings not yet returned from a return with none (ADR-0020: a repeated field has no presence) |
 
-### `CritiqueReview`
+### `ReviewReturn`
 
-In diagram 5.
+In diagram 6.
 
-One critique review
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `verdict` | `Presence` | yes | The review gave its verdict |
-
-### `CritiqueFinding`
-
-In diagram 5.
-
-One critique finding
+Whether a reviewer returned
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `disposition` | `Presence` | yes | The finding has a disposition |
+| `returned` | `boolean` | yes |  |
 
-### `Presence`
+### `LightReviewFindings`
 
-In diagram 5.
+In diagram 6.
 
-Whether a fact is recorded. Derived
+The light-review findings of one version
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `present` | `boolean` | yes |  |
+| `items` | `LightReviewFinding[]` | yes |  |
+
+### `LightReviewFinding`
+
+In diagram 6.
+
+One light-review finding
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `severity` | `string` | yes | The reviewer's severity, such as MAJOR |
 
 ### `VoidScopeActivation`
 
-In diagram 6.
+In diagram 7.
 
 What the VOID scope sees, evaluated once for each stage after the voided one
 
@@ -647,7 +678,7 @@ What the VOID scope sees, evaluated once for each stage after the voided one
 
 ### `VoidScopeStage`
 
-In diagram 6.
+In diagram 7.
 
 The stage the VOID scope is evaluated for
 
@@ -659,7 +690,7 @@ The stage the VOID scope is evaluated for
 
 ### `VoidedFacts`
 
-In diagram 6.
+In diagram 7.
 
 The VOID
 
@@ -670,7 +701,7 @@ The VOID
 
 ### `DispatchActivation`
 
-In diagram 6.
+In diagram 7.
 
 What the dispatch list sees: one obligation the process-check producer owns
 
@@ -681,7 +712,7 @@ What the dispatch list sees: one obligation the process-check producer owns
 
 ### `DispatchOperation`
 
-In diagram 6.
+In diagram 7.
 
 The route operation of a dispatched obligation
 
@@ -691,7 +722,7 @@ The route operation of a dispatched obligation
 
 ### `RigorActivation`
 
-In diagram 6.
+In diagram 7.
 
 What the rigor list sees
 
@@ -702,7 +733,7 @@ What the rigor list sees
 
 ### `RigorPolicy`
 
-In diagram 6.
+In diagram 7.
 
 The project's rigor policy
 
@@ -712,7 +743,7 @@ The project's rigor policy
 
 ### `FidelityActivation`
 
-In diagram 6.
+In diagram 7.
 
 What the fidelity list sees
 

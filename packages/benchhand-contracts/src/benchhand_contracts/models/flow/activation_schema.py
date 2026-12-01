@@ -500,18 +500,16 @@ class FullCheckCase(ContractModel):
     status: common_schema.Outcome
 
 
-class LightReviewFacts(ContractModel):
+class LightReviewFindings(ContractModel):
     """
-    The light reviews of one version. Each field is absent until its producer returns it
+    The light-review findings of one version
     """
 
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
     )
-    mechanical: ReviewReturn | None = None
-    dfm: ReviewReturn | None = None
-    findings: list[LightReviewFinding] | None = None
+    items: list[LightReviewFinding]
 
 
 class FastCheckFacts(ContractModel):
@@ -679,18 +677,16 @@ class ProfileFinding(ContractModel):
     """
 
 
-class CritiqueFacts(ContractModel):
+class CritiqueFindings(ContractModel):
     """
-    The critique verdicts. Each field is absent until its producer returns it
+    The critique findings
     """
 
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
     )
-    mechanical: CritiqueReview | None = None
-    dfm: CritiqueReview | None = None
-    findings: list[CritiqueFinding] | None = None
+    items: list[CritiqueFinding]
 
 
 class VoidScopeStage(ContractModel):
@@ -790,6 +786,23 @@ class FullCheckFacts(ContractModel):
     sweep: SweepFacts
 
 
+class LightReviewFacts(ContractModel):
+    """
+    The light reviews of one version. Each field is absent until its producer returns it
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    mechanical: ReviewReturn | None = None
+    dfm: ReviewReturn | None = None
+    findings: LightReviewFindings | None = None
+    """
+    The light-review findings. A list wrapped in a message, so has(light_review.findings) tells findings not yet returned from a return with none (ADR-0020: a repeated field has no presence)
+    """
+
+
 class VersionFacts(ContractModel):
     """
     The facts of one built version, all of that exact version. The facts of its sealed identity, its outputs, its expected checks and its results are what the engine checks the invariant of freeze and issue over (FR-072)
@@ -849,6 +862,23 @@ class ProfileFacts(ContractModel):
     findings: list[ProfileFinding]
     """
     The open findings of the profile check, which block from specify on (FR-059)
+    """
+
+
+class CritiqueFacts(ContractModel):
+    """
+    The critique verdicts. Each field is absent until its producer returns it
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    mechanical: CritiqueReview | None = None
+    dfm: CritiqueReview | None = None
+    findings: CritiqueFindings | None = None
+    """
+    The critique findings. A list wrapped in a message, so has(critique.findings) tells findings not yet returned from a critique with none (ADR-0020: a repeated field has no presence)
     """
 
 

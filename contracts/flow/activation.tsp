@@ -178,7 +178,14 @@ model SweepFacts {
 model LightReviewFacts {
   mechanical?: ReviewReturn;
   dfm?: ReviewReturn;
-  findings?: LightReviewFinding[];
+
+  /** The light-review findings. A list wrapped in a message, so has(light_review.findings) tells findings not yet returned from a return with none (ADR-0020: a repeated field has no presence) */
+  findings?: LightReviewFindings;
+}
+
+/** The light-review findings of one version */
+model LightReviewFindings {
+  items: LightReviewFinding[];
 }
 
 /** Whether a reviewer returned */
@@ -400,7 +407,14 @@ model EdgeActivation {
 model CritiqueFacts {
   mechanical?: CritiqueReview;
   dfm?: CritiqueReview;
-  findings?: CritiqueFinding[];
+
+  /** The critique findings. A list wrapped in a message, so has(critique.findings) tells findings not yet returned from a critique with none (ADR-0020: a repeated field has no presence) */
+  findings?: CritiqueFindings;
+}
+
+/** The critique findings */
+model CritiqueFindings {
+  items: CritiqueFinding[];
 }
 
 /** One critique review */

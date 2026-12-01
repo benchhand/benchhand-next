@@ -325,13 +325,19 @@ export interface SweepFacts {
 export interface LightReviewFacts {
   mechanical?: ReviewReturn;
   dfm?: ReviewReturn;
-  findings?: LightReviewFinding[];
+  findings?: LightReviewFindings;
 }
 /**
  * Whether a reviewer returned
  */
 export interface ReviewReturn {
   returned: boolean;
+}
+/**
+ * The light-review findings. A list wrapped in a message, so has(light_review.findings) tells findings not yet returned from a return with none (ADR-0020: a repeated field has no presence)
+ */
+export interface LightReviewFindings {
+  items: LightReviewFinding[];
 }
 /**
  * One light-review finding
@@ -581,7 +587,13 @@ export interface FullCheckFacts1 {
 export interface LightReviewFacts1 {
   mechanical?: ReviewReturn;
   dfm?: ReviewReturn;
-  findings?: LightReviewFinding[];
+  findings?: LightReviewFindings;
+}
+/**
+ * The light-review findings of one version
+ */
+export interface LightReviewFindings1 {
+  items: LightReviewFinding[];
 }
 /**
  * The facts of one built version, all of that exact version. The facts of its sealed identity, its outputs, its expected checks and its results are what the engine checks the invariant of freeze and issue over (FR-072)
@@ -640,7 +652,7 @@ export interface EdgeActivation {
 export interface CritiqueFacts {
   mechanical?: CritiqueReview;
   dfm?: CritiqueReview;
-  findings?: CritiqueFinding[];
+  findings?: CritiqueFindings;
 }
 /**
  * One critique review
@@ -653,6 +665,12 @@ export interface CritiqueReview {
  */
 export interface Presence4 {
   present: boolean;
+}
+/**
+ * The critique findings. A list wrapped in a message, so has(critique.findings) tells findings not yet returned from a critique with none (ADR-0020: a repeated field has no presence)
+ */
+export interface CritiqueFindings {
+  items: CritiqueFinding[];
 }
 /**
  * One critique finding
@@ -672,7 +690,13 @@ export interface Presence5 {
 export interface CritiqueFacts1 {
   mechanical?: CritiqueReview;
   dfm?: CritiqueReview;
-  findings?: CritiqueFinding[];
+  findings?: CritiqueFindings;
+}
+/**
+ * The critique findings
+ */
+export interface CritiqueFindings1 {
+  items: CritiqueFinding[];
 }
 /**
  * What the VOID scope sees, evaluated once for each stage after the voided one

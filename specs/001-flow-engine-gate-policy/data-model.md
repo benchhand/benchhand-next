@@ -63,7 +63,7 @@ the record doesn't store it.
 | `gate` | `id`, `kind`, `stage` | the flow |
 | `version` | `label`; `fast_checks`, a list of `{id, status, current}`; `drawings`, a list of `{id, published}` | the built or sealed version and its check results; `current` is derived from the fingerprints |
 | `full_check` | `status`, `version`; `cases`, a list of `{kind, status}`; `sweep.unproved_intervals`, a list of interval ids | the full-check packet on this version |
-| `light_review` | `mechanical.returned`, `dfm.returned`; `findings`, a list of `{severity}`, each field optional | a late fact (FR-060): read through `FactReader.light_reviews(version)`. The engine always binds it, as `{}` until check orchestration produces it (Phase 4), so a requirement guards each field with `has()` |
+| `light_review` | `mechanical.returned`, `dfm.returned`; `findings.items`, a list of `{severity}`, each field optional. `findings` wraps its list in a message, so `has(light_review.findings)` tells findings not yet returned from a return with none | a late fact (FR-060): read through `FactReader.light_reviews(version)`. The engine always binds it, as `{}` until check orchestration produces it (Phase 4), so a requirement guards each field with `has()` |
 | `prev_human_gate` | `id`, `approved` (derived) | the gate state of the previous human gate |
 | `policy` | `mode`, `rigor` | the effective policy for this gate |
 | `answer` | `present`, `approved` (derived); `cites`, a list of decision ids | the approval in the request. Only the human step has it, and an empty, blank or declined answer reads `approved: false` (FR-012) |
@@ -91,9 +91,10 @@ part of the scope belongs to the spec that owns scoped re-approval, and isn't he
 | `profile.findings` | a list of `{code}`, the open findings of spec 005's profile check, which block from `specify` on (FR-059) |
 
 **`EdgeActivation`**: what an edge guard sees: `record` (`RecordFacts`) and `critique`, a late fact read through
-`FactReader.critique()` (FR-060), with `mechanical.verdict.present`, `dfm.verdict.present` and `findings`, a list of
-`{disposition.present}`. The engine always binds `critique`, as `{}` until its producer lands, and each of its
-fields is optional, so a guard checks each with `has()`.
+`FactReader.critique()` (FR-060), with `mechanical.verdict.present`, `dfm.verdict.present` and `findings.items`, a
+list of `{disposition.present}`. The engine always binds `critique`, as `{}` until its producer lands, and each of its
+fields is optional, so a guard checks each with `has()`. `findings` wraps its list in a message, because a list has
+no presence of its own (ADR-0020).
 
 **`VoidScopeActivation`**: evaluated once for each stage after the voided one.
 

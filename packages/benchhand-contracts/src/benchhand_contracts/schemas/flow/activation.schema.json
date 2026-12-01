@@ -390,6 +390,20 @@
           "$ref": "#/$defs/ReviewReturn"
         },
         "findings": {
+          "description": "The light-review findings. A list wrapped in a message, so has(light_review.findings) tells findings not yet returned from a return with none (ADR-0020: a repeated field has no presence)",
+          "$ref": "#/$defs/LightReviewFindings"
+        }
+      }
+    },
+    "LightReviewFindings": {
+      "description": "The light-review findings of one version",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "items"
+      ],
+      "properties": {
+        "items": {
           "type": "array",
           "items": {
             "$ref": "#/$defs/LightReviewFinding"
@@ -896,6 +910,20 @@
           "$ref": "#/$defs/CritiqueReview"
         },
         "findings": {
+          "description": "The critique findings. A list wrapped in a message, so has(critique.findings) tells findings not yet returned from a critique with none (ADR-0020: a repeated field has no presence)",
+          "$ref": "#/$defs/CritiqueFindings"
+        }
+      }
+    },
+    "CritiqueFindings": {
+      "description": "The critique findings",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "items"
+      ],
+      "properties": {
+        "items": {
           "type": "array",
           "items": {
             "$ref": "#/$defs/CritiqueFinding"

@@ -276,7 +276,19 @@ Type: object
 |---|---|---|---|
 | `mechanical` | [`ReviewReturn`](#reviewreturn) | no |  |
 | `dfm` | [`ReviewReturn`](#reviewreturn) | no |  |
-| `findings` | array of [`LightReviewFinding`](#lightreviewfinding) | no |  |
+| `findings` | [`LightReviewFindings`](#lightreviewfindings) | no | The light-review findings. A list wrapped in a message, so has(light_review.findings) tells findings not yet returned from a return with none (ADR-0020: a repeated field has no presence) |
+
+No other properties are allowed.
+
+### `LightReviewFindings`
+
+The light-review findings of one version
+
+Type: object
+
+| Property | Type | Required | Description |
+|---|---|---|---|
+| `items` | array of [`LightReviewFinding`](#lightreviewfinding) | yes |  |
 
 No other properties are allowed.
 
@@ -585,7 +597,19 @@ Type: object
 |---|---|---|---|
 | `mechanical` | [`CritiqueReview`](#critiquereview) | no |  |
 | `dfm` | [`CritiqueReview`](#critiquereview) | no |  |
-| `findings` | array of [`CritiqueFinding`](#critiquefinding) | no |  |
+| `findings` | [`CritiqueFindings`](#critiquefindings) | no | The critique findings. A list wrapped in a message, so has(critique.findings) tells findings not yet returned from a critique with none (ADR-0020: a repeated field has no presence) |
+
+No other properties are allowed.
+
+### `CritiqueFindings`
+
+The critique findings
+
+Type: object
+
+| Property | Type | Required | Description |
+|---|---|---|---|
+| `items` | array of [`CritiqueFinding`](#critiquefinding) | yes |  |
 
 No other properties are allowed.
 

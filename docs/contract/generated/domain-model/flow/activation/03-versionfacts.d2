@@ -75,20 +75,17 @@ direction: right
   "version": "VersionFacts"
   "unconfirmed_decisions": "decision[]" { constraint: "req" }
 }
-"flow_activation__GateStateFacts": {
-  class: owned
-  label: "GateStateFacts  «type»"
-  shape: sql_table
-  "id": "gate_id" { constraint: "req" }
-  "kind": "enum single-human|provisional+full+human" { constraint: "req" }
-  "approved": "boolean" { constraint: "req" }
-}
 "flow_activation__StagePosition": {
   class: owned
   label: "StagePosition  «type»"
   shape: sql_table
   "id": "stage" { constraint: "req" }
   "index": "integer" { constraint: "req" }
+}
+"stub__flow_activation__GateStateFacts": {
+  class: stub
+  label: "GateStateFacts"
+  link: "./02-gateactivation.svg"
 }
 "stub__record_product__frozen": {
   class: stub
@@ -103,5 +100,5 @@ direction: right
 "aggregate__flow_activation__VersionFacts"."flow_activation__VersionFacts"."results" -> "aggregate__flow_activation__VersionFacts"."flow_activation__ResultFacts": "results [0..*]" { class: composition }
 "aggregate__flow_activation__VersionFacts"."flow_activation__VersionFacts"."frozen" -> "stub__record_product__frozen": "frozen [0..1]" { class: association }
 "flow_activation__StageCheckActivation"."stage" -> "flow_activation__StagePosition": "stage [1]" { class: composition }
-"flow_activation__StageCheckActivation"."gates" -> "flow_activation__GateStateFacts": "gates [0..*]" { class: composition }
+"flow_activation__StageCheckActivation"."gates" -> "stub__flow_activation__GateStateFacts": "gates [0..*]" { class: composition }
 "flow_activation__StageCheckActivation"."version" -> "aggregate__flow_activation__VersionFacts"."flow_activation__VersionFacts": "version [0..1]" { class: composition }
