@@ -110,16 +110,6 @@ open_questions:
       into hw/; the record store writes YAML, CSV and decisions only.
     pointers:
       - docs/architecture/data-flow.md:345
-  - id: provider-job
-    blocking: true
-    owner: project-owner
-    decision_needed: 'How a provider request becomes a job of the job
-      service.'
-    origin: existing
-    question: How a provider request becomes a job; JobService runs
-      a command under a supervisor.
-    pointers:
-      - docs/architecture/data-flow.md:350
   - id: release-refusals
     blocking: true
     owner: project-owner
@@ -597,7 +587,6 @@ capabilities:
       - contract-validation
     open_questions:
       - cancel-tool
-      - provider-job
     adrs:
       - 4
       - 18
@@ -1653,6 +1642,12 @@ capabilities:
     source:
       kind: plan
       ref: docs/design-plan.md:66
+    note: The owner decided on 2026-11-28 that a long provider call
+      becomes a job of the job service whose work is one request on a
+      connection the host keeps open, not a command that starts its own
+      provider (specs/010-provider-runtime/spec.md:44). The request runs
+      through spec 004's JobWork seam, the lead's decision 004-Q2
+      (specs/004-jobs/plan.md:222).
     owner:
       - packages/benchhand-core
     contracts:
@@ -1663,7 +1658,6 @@ capabilities:
     open_questions:
       - no-phase
       - artifact-placement
-      - provider-job
     adrs:
       - 4
       - 6

@@ -23,7 +23,7 @@ The general model of benchhand: each capability (a feature), the MCP tools and C
 | no phase | 7 | 0 | 0 | 7 | 0 | 0 | 0 | 7 |
 | **all** | **97** | 7 | 5 | 72 | 12 | 1 | 76 | 21 |
 
-MCP tools: 107 (37 planned, 64 proposed, 6 dropped). CLI commands: 30 (2 built, 15 planned, 13 proposed). Prototype commands: 73. Open questions: 21. Doc corrections: 1.
+MCP tools: 107 (37 planned, 64 proposed, 6 dropped). CLI commands: 30 (2 built, 15 planned, 13 proposed). Prototype commands: 73. Open questions: 20. Doc corrections: 1.
 
 ## Capabilities by phase
 
@@ -1126,14 +1126,6 @@ Which component moves a provider's verified artifacts into hw/; the record store
 - Blocking: yes. Owner: project-owner. Decision needed: The component that moves a provider's verified artifacts into hw/.
 - Cited by: [object-store](#object-store), [provider-host](#provider-host), [model-build](#model-build), [store-provider](#store-provider)
 
-### provider-job
-
-How a provider request becomes a job; JobService runs a command under a supervisor. (existing)
-
-- Pointers: `docs/architecture/data-flow.md:350`
-- Blocking: yes. Owner: project-owner. Decision needed: How a provider request becomes a job of the job service.
-- Cited by: [job-service](#job-service), [provider-host](#provider-host)
-
 ### release-refusals
 
 The full list of release refusal checks; the plan names the acceptance digest and the context and tooling refusal only. (existing)
@@ -1406,7 +1398,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Evidence: `packages/benchhand-core/src/benchhand_core/jobs/service.py:119`, `packages/benchhand-core/src/benchhand_core/jobs/supervisor.py`
 - Note: The scoped run claims and the stray-run report of the prototype's process_lifecycle.py are left to Phase 4, with the tools that run those jobs. Jobs end with the session, and a client that disconnects while the server is still up can still fetch a job's result; the owner decided this on 2026-11-27 (Q2, docs/design/edit-loop-performance.md:278). ADR-0023 replaces the per-job JSON store with in-memory jobs and the jobs table of the state database, which job-journal builds.
 - Prototype: `skills/cad-flow/scripts/process_lifecycle.py`
-- Open questions: [cancel-tool](#cancel-tool), [provider-job](#provider-job)
+- Open questions: [cancel-tool](#cancel-tool)
 
 ### flow-engine
 
@@ -1934,8 +1926,9 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: –
 - Depends on: [provider-runtime](#provider-runtime), [job-service](#job-service)
 - ADRs: ADR-0004, ADR-0006, ADR-0013
+- Note: The owner decided on 2026-11-28 that a long provider call becomes a job of the job service whose work is one request on a connection the host keeps open, not a command that starts its own provider (specs/010-provider-runtime/spec.md:44). The request runs through spec 004's JobWork seam, the lead's decision 004-Q2 (specs/004-jobs/plan.md:222).
 - Source: plan: `docs/design-plan.md:66`
-- Open questions: [no-phase](#no-phase), [artifact-placement](#artifact-placement), [provider-job](#provider-job)
+- Open questions: [no-phase](#no-phase), [artifact-placement](#artifact-placement)
 
 ### provider-environments
 
