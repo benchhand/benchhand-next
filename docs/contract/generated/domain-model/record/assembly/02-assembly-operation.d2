@@ -8,9 +8,10 @@ direction: right
     class: owned
     label: "assembly_operation  «type»"
     shape: sql_table
-    "id": "string" { constraint: "req" }
+    "id": "step_id" { constraint: "req" }
     "kind": "enum" { constraint: "req" }
-    "part": "part_ref" { constraint: "req" }
+    "part": "part_ref or subassembly_id" { constraint: "req" }
+    "sub_build": "subassembly_id"
     "into": "part_ref"
     "interface": "interface_id"
     "direction": "vector"
@@ -18,7 +19,7 @@ direction: right
     "tools": "string[]"
     "consumables": "string[]"
     "verify_joint": "string"
-    "predecessors": "string[1..*]"
+    "predecessors": "step_id[1..*]"
     "closes": "part_ref[1..*]"
     "tool_access": "object[1..*]"
     "engagement": "quantity_fact"
@@ -28,6 +29,12 @@ direction: right
     "edge_distance": "object"
     "path": "object"
     "inspection": "string"
+    "retained_by": "retaining_steps or fact_open"
+    "instructions": "nonblank_text[1..*]"
+    "duration": "quantity_fact"
+    "fixture": "text"
+    "orientation": "vector"
+    "cure": "object"
   }
   "record_assembly__assembly_operation__acceptance": {
     class: owned
@@ -45,6 +52,7 @@ direction: right
     "approach": "vector"
     "reach": "quantity_fact"
     "envelope": "text_fact"
+    "envelope_part": "pn"
   }
   "record_assembly__assembly_operation__edge_distance": {
     class: owned
@@ -68,11 +76,23 @@ direction: right
     "start": "vector" { constraint: "req" }
     "via": "vector[1..*]"
   }
+  "record_assembly__assembly_operation__cure": {
+    class: owned
+    label: "assembly_operation.cure  «type»"
+    shape: sql_table
+    "time": "quantity_fact" { constraint: "req" }
+    "temperature": "quantity_fact"
+  }
 }
 "stub__record_common__criterion": {
   class: stub
   label: "criterion\n(record/common)"
   link: "../common/01-finding.svg"
+}
+"stub__record_common__fact_open": {
+  class: stub
+  label: "fact_open\n(record/common)"
+  link: "../common/02-fact.svg"
 }
 "stub__record_common__quantity_fact": {
   class: stub
@@ -90,9 +110,12 @@ direction: right
 "aggregate__record_assembly__assembly_operation"."record_assembly__assembly_operation__tool_access"."reach" -> "stub__record_common__quantity_fact": "reach [0..1]" { class: association }
 "aggregate__record_assembly__assembly_operation"."record_assembly__assembly_operation__tool_access"."envelope" -> "stub__record_common__text_fact": "envelope [0..1]" { class: association }
 "aggregate__record_assembly__assembly_operation"."record_assembly__assembly_operation"."tool_access" -> "aggregate__record_assembly__assembly_operation"."record_assembly__assembly_operation__tool_access": "tool_access [0..*]" { class: composition }
-"aggregate__record_assembly__assembly_operation"."record_assembly__assembly_operation" -> "stub__record_common__quantity_fact": "engagement, torque [0..1]" { class: association }
+"aggregate__record_assembly__assembly_operation"."record_assembly__assembly_operation" -> "stub__record_common__quantity_fact": "engagement, torque, duration [0..1]" { class: association }
 "aggregate__record_assembly__assembly_operation"."record_assembly__assembly_operation" -> "stub__record_common__text_fact": "retention, service_access [0..1]" { class: association }
 "aggregate__record_assembly__assembly_operation"."record_assembly__assembly_operation__edge_distance"."criterion" -> "aggregate__record_assembly__assembly_operation"."record_assembly__assembly_operation__edge_distance__criterion": "criterion [1]" { class: composition }
 "aggregate__record_assembly__assembly_operation"."record_assembly__assembly_operation__edge_distance"."distance" -> "stub__record_common__quantity_fact": "distance [1]" { class: association }
 "aggregate__record_assembly__assembly_operation"."record_assembly__assembly_operation"."edge_distance" -> "aggregate__record_assembly__assembly_operation"."record_assembly__assembly_operation__edge_distance": "edge_distance [0..1]" { class: composition }
 "aggregate__record_assembly__assembly_operation"."record_assembly__assembly_operation"."path" -> "aggregate__record_assembly__assembly_operation"."record_assembly__assembly_operation__path": "path [0..1]" { class: composition }
+"aggregate__record_assembly__assembly_operation"."record_assembly__assembly_operation"."retained_by" -> "stub__record_common__fact_open": "retained_by [0..1]" { class: association }
+"aggregate__record_assembly__assembly_operation"."record_assembly__assembly_operation__cure" -> "stub__record_common__quantity_fact": "time [1]\ntemperature [0..1]" { class: association }
+"aggregate__record_assembly__assembly_operation"."record_assembly__assembly_operation"."cure" -> "aggregate__record_assembly__assembly_operation"."record_assembly__assembly_operation__cure": "cure [0..1]" { class: composition }

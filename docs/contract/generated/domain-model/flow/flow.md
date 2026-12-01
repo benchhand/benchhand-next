@@ -222,8 +222,8 @@ What the flow engine takes to record a human-gate decision, from the gate card (
 | `status` | `GateDecisionStatus = approved\|void` | yes |  |
 | `version` | `version` | no | The built version the decision is on |
 | `channel` | `channel = app\|form\|chat\|auto` | yes |  |
-| `by` | `NonblankText` | no | Who decided |
-| `quote` | `NonblankText` | no | The user's words, quoted |
+| `by` | `nonblank_text` | no | Who decided |
+| `quote` | `nonblank_text` | no | The user's words, quoted |
 | `provisional` | `decision` | no |  |
 
 ### `ApprovedItemState`

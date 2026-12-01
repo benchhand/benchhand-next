@@ -2,10 +2,10 @@
 // Source: contracts/record/assembly.tsp
 
 /**
- * One assembly operation. An installation step puts `part` into `into` along `direction` (in the receiving part's model frame) until the acceptance holds; the fit, insert or ring comes from the interface limit of the same kind. predecessors name the operations that must come first, closes the parts it encloses, and tool_access the tools that must reach. A tool name alone is display text: its reach stays unknown. path, when given, is the part's insertion path; without it the part travels in a straight line along direction, and checks report that default. edge_distance is a fastener, insert or heat-set joint's distance from its hole to the nearest edge against its sourced criterion
+ * One assembly operation. A joining step (press_fit, heat_set, retaining_ring, insert, fasten or join) puts `part` into `into` along `direction` (in the receiving part's model frame) until the acceptance holds; the fit, insert or ring comes from the interface limit of the same kind. predecessors name the operations that must come first, closes the parts it encloses, and tool_access the tools that must reach. A tool name alone is display text: its reach stays unknown. path, when given, is the part's insertion path; without it the part travels in a straight line along direction, and checks report that default. edge_distance is a fastener, insert or heat-set joint's distance from its hole to the nearest edge against its sourced criterion. A place step installs `part` without a joint, and retained_by names the later joining steps that hold it. A bench step opens the sub-build named by sub_build on its base `part`. A hold step keeps `part` in its fixture, in orientation, for duration. sub_build is the key of the sub-build unit a step belongs to, and instructions are written guidance that no check reads. The schema refuses a field that a kind forbids; validate checks what needs the whole record
  */
 export type AssemblyOperation = {
-  id: string;
+  id: StepId;
   kind:
     | "press_fit"
     | "heat_set"
@@ -16,8 +16,18 @@ export type AssemblyOperation = {
     | "close"
     | "adjust"
     | "inspect"
-    | "disassemble";
-  part: PartRef;
+    | "disassemble"
+    | "place"
+    | "bench"
+    | "hold";
+  /**
+   * The part the step moves or works on, or the id of a sub-build that a place or joining step installs as one unit
+   */
+  part: PartRef | SubassemblyId;
+  /**
+   * The key of the sub-build unit the step belongs to: the id of the record subassembly the unit builds. A bench step opens the unit
+   */
+  sub_build?: string;
   into?: PartRef;
   interface?: string;
   direction?: Vector;
@@ -35,7 +45,7 @@ export type AssemblyOperation = {
   /**
    * @minItems 1
    */
-  predecessors?: [string, ...string[]];
+  predecessors?: [StepId, ...StepId[]];
   /**
    * parts this operation encloses: no later operation reaches them
    *
@@ -52,7 +62,7 @@ export type AssemblyOperation = {
        * A capability or material profile id: it names a record, never a process
        */
       capability?: string;
-      approach?: Vector;
+      approach?: Vector1;
       reach?:
         | (FactKnown & {
             value?: Quantity;
@@ -60,6 +70,9 @@ export type AssemblyOperation = {
           })
         | FactUnknown
         | FactNotApplicable;
+      /**
+       * The tool's envelope geometry file, authored in the operated part's model frame at the engaged pose. Only the operated part's composed placement moves it into the assembly frame
+       */
       envelope?:
         | (FactKnown & {
             value?: string;
@@ -67,6 +80,10 @@ export type AssemblyOperation = {
           })
         | FactUnknown
         | FactNotApplicable;
+      /**
+       * A part number
+       */
+      envelope_part?: string;
     },
     ...{
       tool: string;
@@ -74,7 +91,7 @@ export type AssemblyOperation = {
        * A capability or material profile id: it names a record, never a process
        */
       capability?: string;
-      approach?: Vector;
+      approach?: Vector1;
       reach?:
         | (FactKnown & {
             value?: Quantity;
@@ -82,6 +99,9 @@ export type AssemblyOperation = {
           })
         | FactUnknown
         | FactNotApplicable;
+      /**
+       * The tool's envelope geometry file, authored in the operated part's model frame at the engaged pose. Only the operated part's composed placement moves it into the assembly frame
+       */
       envelope?:
         | (FactKnown & {
             value?: string;
@@ -89,6 +109,10 @@ export type AssemblyOperation = {
           })
         | FactUnknown
         | FactNotApplicable;
+      /**
+       * A part number
+       */
+      envelope_part?: string;
     }[]
   ];
   engagement?:
@@ -141,23 +165,83 @@ export type AssemblyOperation = {
    * The insertion path of `part`: its offsets in mm from the installed pose, in the receiving part's model frame, keeping the installed orientation. The part starts at start, passes via in order and arrives installed; the last leg runs along direction
    */
   path?: {
-    start: Vector;
+    start: Vector2;
     /**
      * @minItems 1
      */
-    via?: [Vector, ...Vector[]];
+    via?: [Vector2, ...Vector2[]];
   };
   inspection?: string;
+  /**
+   * place only: the later joining steps that hold the placed part, or an open fact with its reason when no step holds it
+   */
+  retained_by?: RetainingSteps | (FactUnknown | FactNotApplicable);
+  /**
+   * Written guidance for the step, which the build guide and the assembly sheets print. No check reads it
+   *
+   * @minItems 1
+   *
+   * Items: Text with at least one character that isn't whitespace. Whitespace is every Unicode White_Space character (every Zs character among them, and U+0085 NEXT LINE), U+FEFF, which ECMAScript's whitespace class adds, and U+001C to U+001F, which Python's str.isspace adds. The class lists them as code points, since the regex engines read \s differently
+   */
+  instructions?: [string, ...string[]];
+  /**
+   * hold: how long the part stays in its fixture, a time
+   */
+  duration?:
+    | (FactKnown & {
+        value?: Quantity;
+        [k: string]: unknown;
+      })
+    | FactUnknown
+    | FactNotApplicable;
+  /**
+   * hold or bench: what holds the part
+   */
+  fixture?: string;
+  orientation?: Vector3;
+  /**
+   * hold: the cure time and temperature of the adhesive or potting. Each counts only as a known fact with a datasheet source, and the hold lasts at least the cure time
+   */
+  cure?: {
+    time:
+      | (FactKnown & {
+          value?: Quantity;
+          [k: string]: unknown;
+        })
+      | FactUnknown
+      | FactNotApplicable;
+    temperature?:
+      | (FactKnown & {
+          value?: Quantity;
+          [k: string]: unknown;
+        })
+      | FactUnknown
+      | FactNotApplicable;
+  };
 };
+/**
+ * A step id, unique in the operations list
+ */
+export type StepId = string;
 /**
  * An occurrence reference, or a PN that has exactly one occurrence
  */
 export type PartRef = string;
+export type SubassemblyId = string;
 /**
+ * The direction `part` travels to its installed pose, in the receiving part's model frame
+ *
  * @minItems 3
  * @maxItems 3
  */
 export type Vector = [number, number, number];
+/**
+ * The direction the tool approaches along, in the receiving part's model frame
+ *
+ * @minItems 3
+ * @maxItems 3
+ */
+export type Vector1 = [number, number, number];
 export type FactKnown = {
   status: "known";
   value: unknown;
@@ -368,9 +452,26 @@ export type Criterion = {
   conditions?: string;
   note?: string;
 };
+/**
+ * @minItems 3
+ * @maxItems 3
+ */
+export type Vector2 = [number, number, number];
+/**
+ * The ids of the joining steps that retain a placed part, each once
+ *
+ * @minItems 1
+ */
+export type RetainingSteps = [StepId, ...StepId[]];
+/**
+ * hold or bench: the part's up direction while it is held, in its own model frame
+ *
+ * @minItems 3
+ * @maxItems 3
+ */
+export type Vector3 = [number, number, number];
 export type OccurrenceId = string;
 export type JointId = string;
-export type SubassemblyId = string;
 /**
  * A dependent joint's law: its value derives from a driver joint
  */
@@ -406,7 +507,7 @@ export type ContextGroup = "mounting" | "existing" | "neighbours" | "reference";
  */
 export interface BenchhandAssemblyRecordHwAssemblyYaml {
   /**
-   * Record version 2 installation, closure, fastening, adjustment, inspection and service operations, independent of drawings; unknown until recorded
+   * Record version 2 installation, placement, bench, hold, closure, fastening, adjustment, inspection and service operations, independent of drawings; unknown until recorded
    */
   operations?: AssemblyOperation[] | FactUnknown;
   /**
@@ -630,8 +731,8 @@ export interface BenchhandAssemblyRecordHwAssemblyYaml {
     type: "revolute" | "prismatic" | "fixed";
     parent: PartRef;
     child: PartRef;
-    axis: Vector;
-    origin: Vector;
+    axis: Vector2;
+    origin: Vector2;
     min: number;
     max: number;
     /**
@@ -673,9 +774,9 @@ export interface FactNotApplicable {
  * Rest placement x -> R x + t: rotation about the definition's local origin, then translation (mm)
  */
 export interface Placement {
-  translation_mm?: Vector;
+  translation_mm?: Vector2;
   rotation?: {
-    axis: Vector;
+    axis: Vector2;
     angle_deg: number;
   };
 }
@@ -699,9 +800,9 @@ export interface Mechanism {
   id: string;
   type: "slider_crank";
   driver: JointId;
-  origin_mm: Vector;
-  crank_axis: Vector;
-  bank_axis: Vector;
+  origin_mm: Vector2;
+  crank_axis: Vector2;
+  bank_axis: Vector2;
   crank_radius_mm: number;
   rod_length_mm: number;
   phase_deg?: number;
@@ -710,9 +811,9 @@ export interface Mechanism {
  * Rest placement x -> R x + t: rotation about the definition's local origin, then translation (mm)
  */
 export interface Placement1 {
-  translation_mm?: Vector;
+  translation_mm?: Vector2;
   rotation?: {
-    axis: Vector;
+    axis: Vector2;
     angle_deg: number;
   };
 }
@@ -762,7 +863,7 @@ export interface AssemblyDrawing {
    */
   explode?: {
     ref: PartRef;
-    offset_mm: Vector;
+    offset_mm: Vector2;
   }[];
   /**
    * @minItems 1

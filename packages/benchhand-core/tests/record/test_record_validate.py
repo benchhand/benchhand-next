@@ -1348,6 +1348,28 @@ def test_every_explicit_occurrence_has_a_part_and_one_subassembly(lamp_arm: Path
     }
 
 
+@pytest.mark.parametrize(
+    ("instructions", "expected"),
+    [
+        pytest.param(["hold the collar"], set(), id="written-guidance"),
+        pytest.param(
+            [" "], {("record.schema", "hw/assembly.yaml", "/operations/0/instructions/0")}, id="blank"
+        ),
+        pytest.param([], {("record.schema", "hw/assembly.yaml", "/operations/0/instructions")}, id="empty"),
+    ],
+)
+def test_a_steps_instructions_give_no_finding_and_a_blank_one_is_refused(
+    lamp_arm: Path, instructions: list[str], expected: set[tuple[str, str, str]]
+) -> None:
+    """Spec 006 US8 scenario 1 (FR-027): no check reads a step's written guidance."""
+
+    def guide(assembly: dict[str, Any]) -> None:
+        assembly["operations"][0]["instructions"] = instructions
+
+    edit(lamp_arm, "assembly.yaml", guide)
+    assert found(validate(lamp_arm)) == expected
+
+
 def test_a_part_modelled_in_assembly_coordinates_is_placed_once_at_the_identity(lamp_arm: Path) -> None:
     ring = lamp_arm / "hw/parts/LMP-0011/part.yaml"
     ring.write_text(

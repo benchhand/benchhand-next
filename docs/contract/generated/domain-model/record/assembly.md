@@ -6,7 +6,7 @@ The assembly record, hw/assembly.yaml: subassemblies and the joints between thei
 
 ## Diagrams
 
-23 types in 3 diagrams.
+24 types in 3 diagrams.
 
 ### 1. `assembly`
 
@@ -52,6 +52,11 @@ Relationships in diagram 2:
 | assembly_operation.edge_distance | association via `distance` | quantity_fact (record/common) | 1 |
 | assembly_operation | composition via `edge_distance` | assembly_operation.edge_distance | 0..1 |
 | assembly_operation | composition via `path` | assembly_operation.path | 0..1 |
+| assembly_operation | association via `retained_by` | fact_open (record/common) | 0..1 |
+| assembly_operation | association via `duration` | quantity_fact (record/common) | 0..1 |
+| assembly_operation.cure | association via `time` | quantity_fact (record/common) | 1 |
+| assembly_operation.cure | association via `temperature` | quantity_fact (record/common) | 0..1 |
+| assembly_operation | composition via `cure` | assembly_operation.cure | 0..1 |
 
 ### 3. `assembly.joints`
 
@@ -77,7 +82,7 @@ In diagram 1.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `operations` | `assembly_operation[] or fact_unknown` | no | Record version 2 installation, closure, fastening, adjustment, inspection and service operations, independent of drawings; unknown until recorded |
+| `operations` | `assembly_operation[] or fact_unknown` | no | Record version 2 installation, placement, bench, hold, closure, fastening, adjustment, inspection and service operations, independent of drawings; unknown until recorded |
 | `occurrences` | `object[1..*]` | no | Explicit placements of part definitions; a PN listed in a subassembly's parts is one implicit occurrence at the identity placement instead |
 | `profiles` | `profile by key` | no | Reusable periodic tables a periodic_table coupling evaluates, by name |
 | `mechanisms` | `mechanism[1..*]` | no | Shared mechanism parameters whose outputs several slider_crank couplings follow |
@@ -218,21 +223,22 @@ One assembly-drawing item row: a PN and, when it is placed more than once, the o
 
 In diagram 2.
 
-One assembly operation. An installation step puts `part` into `into` along `direction` (in the receiving part's model frame) until the acceptance holds; the fit, insert or ring comes from the interface limit of the same kind. predecessors name the operations that must come first, closes the parts it encloses, and tool_access the tools that must reach. A tool name alone is display text: its reach stays unknown. path, when given, is the part's insertion path; without it the part travels in a straight line along direction, and checks report that default. edge_distance is a fastener, insert or heat-set joint's distance from its hole to the nearest edge against its sourced criterion
+One assembly operation. A joining step (press_fit, heat_set, retaining_ring, insert, fasten or join) puts `part` into `into` along `direction` (in the receiving part's model frame) until the acceptance holds; the fit, insert or ring comes from the interface limit of the same kind. predecessors name the operations that must come first, closes the parts it encloses, and tool_access the tools that must reach. A tool name alone is display text: its reach stays unknown. path, when given, is the part's insertion path; without it the part travels in a straight line along direction, and checks report that default. edge_distance is a fastener, insert or heat-set joint's distance from its hole to the nearest edge against its sourced criterion. A place step installs `part` without a joint, and retained_by names the later joining steps that hold it. A bench step opens the sub-build named by sub_build on its base `part`. A hold step keeps `part` in its fixture, in orientation, for duration. sub_build is the key of the sub-build unit a step belongs to, and instructions are written guidance that no check reads. The schema refuses a field that a kind forbids; validate checks what needs the whole record
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `id` | `string` | yes |  |
+| `id` | `step_id` | yes |  |
 | `kind` | `enum` | yes |  |
-| `part` | `part_ref` | yes |  |
+| `part` | `part_ref or subassembly_id` | yes | The part the step moves or works on, or the id of a sub-build that a place or joining step installs as one unit |
+| `sub_build` | `subassembly_id` | no | The key of the sub-build unit the step belongs to: the id of the record subassembly the unit builds. A bench step opens the unit |
 | `into` | `part_ref` | no |  |
 | `interface` | `interface_id` | no |  |
-| `direction` | `vector` | no |  |
+| `direction` | `vector` | no | The direction `part` travels to its installed pose, in the receiving part's model frame |
 | `acceptance` | `object` | no |  |
 | `tools` | `string[]` | no |  |
 | `consumables` | `string[]` | no |  |
 | `verify_joint` | `string` | no |  |
-| `predecessors` | `string[1..*]` | no |  |
+| `predecessors` | `step_id[1..*]` | no |  |
 | `closes` | `part_ref[1..*]` | no | parts this operation encloses: no later operation reaches them |
 | `tool_access` | `object[1..*]` | no |  |
 | `engagement` | `quantity_fact` | no |  |
@@ -242,6 +248,12 @@ One assembly operation. An installation step puts `part` into `into` along `dire
 | `edge_distance` | `object` | no | The joint's edge distance: the criterion it must meet (property edge_distance, a length bound with its source) and the distance the design gives, a known length (an interval's lower end governs) or an unknown with its reason |
 | `path` | `object` | no | The insertion path of `part`: its offsets in mm from the installed pose, in the receiving part's model frame, keeping the installed orientation. The part starts at start, passes via in order and arrives installed; the last leg runs along direction |
 | `inspection` | `string` | no |  |
+| `retained_by` | `retaining_steps or fact_open` | no | place only: the later joining steps that hold the placed part, or an open fact with its reason when no step holds it |
+| `instructions` | `nonblank_text[1..*]` | no | Written guidance for the step, which the build guide and the assembly sheets print. No check reads it |
+| `duration` | `quantity_fact` | no | hold: how long the part stays in its fixture, a time |
+| `fixture` | `text` | no | hold or bench: what holds the part |
+| `orientation` | `vector` | no | hold or bench: the part's up direction while it is held, in its own model frame |
+| `cure` | `object` | no | hold: the cure time and temperature of the adhesive or potting. Each counts only as a known fact with a datasheet source, and the hold lasts at least the cure time |
 
 ### `assembly_operation.acceptance`
 
@@ -260,9 +272,10 @@ In diagram 2.
 |---|---|---|---|
 | `tool` | `string` | yes |  |
 | `capability` | `profile_id` | no |  |
-| `approach` | `vector` | no |  |
+| `approach` | `vector` | no | The direction the tool approaches along, in the receiving part's model frame |
 | `reach` | `quantity_fact` | no |  |
-| `envelope` | `text_fact` | no |  |
+| `envelope` | `text_fact` | no | The tool's envelope geometry file, authored in the operated part's model frame at the engaged pose. Only the operated part's composed placement moves it into the assembly frame |
+| `envelope_part` | `pn` | no | The PN of a project part whose built geometry is the tool's envelope, in place of envelope. The geometry is in the operated part's model frame at the engaged pose, and only the operated part's composed placement moves it into the assembly frame |
 
 ### `assembly_operation.edge_distance`
 
@@ -291,6 +304,15 @@ In diagram 2.
 |---|---|---|---|
 | `start` | `vector` | yes |  |
 | `via` | `vector[1..*]` | no |  |
+
+### `assembly_operation.cure`
+
+In diagram 2.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `time` | `quantity_fact` | yes |  |
+| `temperature` | `quantity_fact` | no |  |
 
 ### `assembly.joints`
 
@@ -379,7 +401,7 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 |---|---|---|
 | `role` | `product`, `context`, `tooling`, `kit` | What an occurrence is to the product: product is built and ships, context is equipment or surroundings it is shown and checked against and never ships, tooling is used to build it and never ships, kit ships with it as a kit item, mounted or stowed |
 | `context_group` | `mounting`, `existing`, `neighbours`, `reference` | The scene-tree group of a context occurrence: mounting, existing, neighbours or reference |
-| `assembly_operation.kind` | `press_fit`, `heat_set`, `retaining_ring`, `insert`, `fasten`, `join`, `close`, `adjust`, `inspect`, `disassemble` |  |
+| `assembly_operation.kind` | `press_fit`, `heat_set`, `retaining_ring`, `insert`, `fasten`, `join`, `close`, `adjust`, `inspect`, `disassemble`, `place`, `bench`, `hold` |  |
 | `assembly_operation.acceptance.kind` | `seated`, `standoff`, `flush`, `engaged`, `torqued`, `adjusted`, `inspected` |  |
 | `torque_path.type` | `key`, `set_screw`, `d_flat`, `press_fit`, `spline`, `clamp`, `pin`, `adhesive` |  |
 | `assembly_drawing.views.direction` | `front`, `back`, `left`, `right`, `top`, `bottom`, `iso` |  |
