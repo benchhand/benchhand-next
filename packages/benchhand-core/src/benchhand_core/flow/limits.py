@@ -5,8 +5,9 @@
 """The flow engine's bounds (spec 001, FR-063; research R18, R19; ADR-0024).
 
 A flow, policy or contribution file over its byte bound, or nested deeper than its depth bound, is refused with one
-`flow.load.limit_exceeded` finding that names the bound, before it is parsed: `file_bound` is the check each loader
-runs on the bytes it was given. One load reports at most its issue bound, then one `flow.load.too_many_issues`
+`flow.load.limit_exceeded` finding that names the bound, before it is parsed. One with an alias to a collection is
+refused with one `flow.load.alias_not_allowed` finding, since a shallow file of such aliases can expand without
+bound, or cycle, when it is built. `file_bound` is the check each loader runs on the bytes it was given. One load reports at most its issue bound, then one `flow.load.too_many_issues`
 finding with the count of the rest (`capped`). An evaluation whose activation holds a list over its entry bound is
 refused with `flow.eval.limit_exceeded` before the CEL program runs, so before any write (`bounded_eval`). Spec 002
 sets no CEL cost budget (002, FR-048), so the list bound caps a comprehension's work.
@@ -28,6 +29,7 @@ from benchhand_core.flow.definition import LoadIssue
 
 LIMIT_EXCEEDED = "flow.load.limit_exceeded"
 TOO_MANY_ISSUES = "flow.load.too_many_issues"
+ALIAS_NOT_ALLOWED = "flow.load.alias_not_allowed"
 EVAL_LIMIT_EXCEEDED = "flow.eval.limit_exceeded"
 
 
@@ -40,8 +42,8 @@ class FlowLimits:
     max_file_bytes: int = 1_048_576
     # STUB(bhn-ektj): spec 009's limit registry gives `flow.max_depth`.
     max_depth: int = 64
-    """The top-level collection of a file is level 1, and each collection inside it adds a level. An alias counts
-    the levels of the collection it names, where the alias is written."""
+    """The top-level collection of a file is level 1, and each collection inside it adds a level. An alias to a
+    collection is refused (`flow.load.alias_not_allowed`), so the levels written are the levels there are."""
     # STUB(bhn-ektj): spec 009's limit registry gives `flow.max_issues`.
     max_issues: int = 100
     # STUB(bhn-ektj): spec 009's limit registry gives `flow.max_activation_entries`.
@@ -71,55 +73,47 @@ def _whole_file(code: str, file: str, message: str) -> LoadIssue:
     return LoadIssue(code, file, "", None, None, None, "", message)
 
 
-class _DepthScan:
-    """The deepest level a YAML event stream reaches, kept one open collection at a time: no node tree is built
-    and nothing recurses. Each anchor keeps the levels its node spans, so an alias reaches as deep as the data it
-    stands for."""
-
-    def __init__(self) -> None:
-        self._open: list[tuple[str | None, int]] = []
-        """Each open collection's anchor, and the deepest level reached inside it so far."""
-        self._spans: dict[str, int] = {}
-
-    def reached(self, event: yaml.Event) -> int:
-        """The deepest level `event` reaches."""
-        level = len(self._open)
-        if isinstance(event, yaml.CollectionStartEvent):
-            self._open.append((event.anchor, level + 1))
-            return level + 1
-        if isinstance(event, yaml.CollectionEndEvent):
-            anchor, deepest = self._open.pop()
-            if anchor is not None:
-                self._spans[anchor] = deepest - level + 1
-            self._deepen(deepest)
-            return deepest
-        if isinstance(event, yaml.AliasEvent):
-            reached = level + self._spans.get(event.anchor, 0)
-            self._deepen(reached)
-            return reached
-        if isinstance(event, yaml.ScalarEvent) and event.anchor is not None:
-            self._spans[event.anchor] = 0
-        return level
-
-    def _deepen(self, reached: int) -> None:
-        if self._open:
-            anchor, deepest = self._open[-1]
-            self._open[-1] = (anchor, max(deepest, reached))
+def _alias_issue(file: str, alias: yaml.AliasEvent) -> LoadIssue:
+    line, column = alias.start_mark.line + 1, alias.start_mark.column + 1
+    message = f"{file} uses an alias to a collection here; an alias may name only a scalar, so the file isn't parsed"
+    return LoadIssue(ALIAS_NOT_ALLOWED, file, "", line, column, None, " " * (column - 1) + "^", message)
 
 
-def _deeper_than(text: str, max_depth: int) -> bool:
-    scan = _DepthScan()
+def _depth_issue(file: str, max_depth: int) -> LoadIssue:
+    message = f"{file} nests deeper than flow.max_depth, {max_depth} levels, so it isn't parsed"
+    return _whole_file(LIMIT_EXCEEDED, file, message)
+
+
+def _event_scan(file: str, text: str, max_depth: int) -> LoadIssue | None:
+    """One pass over the YAML events of `text`, building no node and recursing nowhere: the first collection
+    deeper than `max_depth`, or the first alias to a collection, open or closed, gives the one issue. An alias
+    to a scalar stays allowed: it can't nest or repeat a collection, so it can't multiply the work."""
+    depth = 0
+    scalar_anchor: dict[str, bool] = {}
+    """Each anchor seen so far, by whether its latest node is a scalar; a later anchor of one name replaces it."""
     try:
-        return any(scan.reached(event) > max_depth for event in yaml.parse(text, Loader=yaml.SafeLoader))
+        for event in yaml.parse(text, Loader=yaml.SafeLoader):
+            if isinstance(event, yaml.CollectionStartEvent):
+                depth += 1
+                if depth > max_depth:
+                    return _depth_issue(file, max_depth)
+            elif isinstance(event, yaml.CollectionEndEvent):
+                depth -= 1
+            elif isinstance(event, yaml.AliasEvent) and scalar_anchor.get(event.anchor) is False:
+                return _alias_issue(file, event)
+            if isinstance(event, yaml.NodeEvent) and event.anchor is not None:
+                scalar_anchor[event.anchor] = isinstance(event, yaml.ScalarEvent)
     except yaml.YAMLError:
-        # Text that isn't YAML gets its structural finding from the parse that follows.
-        return False
+        # Text that isn't YAML, an undefined alias included, gets its structural finding from the parse after.
+        return None
+    return None
 
 
 def file_bound(file: str, raw: bytes, limits: FlowLimits) -> LoadIssue | None:
-    """The one `flow.load.limit_exceeded` issue for the bytes `raw` of `file`, a flow, policy or contribution file,
-    when they are over the byte bound or nest deeper than the depth bound; else None. Nothing is parsed into
-    nodes, and text that isn't UTF-8 is left to the parse that follows."""
+    """The one issue for the bytes `raw` of `file`, a flow, policy or contribution file, that keeps it from being
+    parsed; else None. Bytes over the byte bound, or nesting deeper than the depth bound, give
+    `flow.load.limit_exceeded`, and an alias to a collection gives `flow.load.alias_not_allowed`. Nothing is
+    parsed into nodes, and text that isn't UTF-8 is left to the parse that follows."""
     if len(raw) > limits.max_file_bytes:
         message = f"{file} is over flow.max_file_bytes, {limits.max_file_bytes} bytes, so it isn't parsed"
         return _whole_file(LIMIT_EXCEEDED, file, message)
@@ -127,10 +121,7 @@ def file_bound(file: str, raw: bytes, limits: FlowLimits) -> LoadIssue | None:
         text = raw.decode("utf-8")
     except UnicodeDecodeError:
         return None
-    if _deeper_than(text, limits.max_depth):
-        message = f"{file} nests deeper than flow.max_depth, {limits.max_depth} levels, so it isn't parsed"
-        return _whole_file(LIMIT_EXCEEDED, file, message)
-    return None
+    return _event_scan(file, text, limits.max_depth)
 
 
 def capped(issues: tuple[LoadIssue, ...], file: str, limits: FlowLimits) -> tuple[LoadIssue, ...]:

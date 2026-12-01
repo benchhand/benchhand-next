@@ -497,20 +497,64 @@ def test_flow_file_over_depth_bound(flow_folder: Path) -> None:
     assert limits.LIMIT_EXCEEDED not in at and loader.CONTRACT in at
 
 
-def test_an_alias_counts_the_levels_of_the_collection_it_names() -> None:
-    # No collection is written deeper than 33 levels, but the alias stands for the anchored 32 levels.
-    anchored = "a: &deep " + "[" * 32 + "]" * 32 + "\n"
-    within = anchored + "b: " + "[" * 31 + "*deep" + "]" * 31 + "\n"
-    over = anchored + "b: " + "[" * 32 + "*deep" + "]" * 32 + "\n"
-    assert file_bound("flow.yaml", within.encode(), DEFAULT_LIMITS) is None
-    issue = file_bound("flow.yaml", over.encode(), DEFAULT_LIMITS)
-    assert issue is not None and issue.code == limits.LIMIT_EXCEEDED
+def _with_flow_tail(folder: Path, tail: str) -> FlowLoad:
+    return _load_with(folder, (flow_source(folder).decode() + tail).encode())
+
+
+def _alias_refused(load: FlowLoad, tail_line: int) -> None:
+    issue = _only(load, limits.ALIAS_NOT_ALLOWED)
+    assert (issue.file, issue.pointer, issue.excerpt) == ("flow.yaml", "", None)
+    assert issue.line == tail_line and issue.column is not None
+    assert issue.caret == " " * (issue.column - 1) + "^"
+    assert SECRET not in issue.finding().message
+
+
+def test_an_alias_to_a_collection_is_refused_before_it_is_built(flow_folder: Path) -> None:
+    # Billion laughs: nine levels of nine aliases each would build 9**9 strings.
+    laughs = [f"{SECRET}0: &l0 [lol, lol, lol, lol, lol, lol, lol, lol, lol]\n"]
+    laughs += [f"l{level}: &l{level} [{', '.join([f'*l{level - 1}'] * 9)}]\n" for level in range(1, 10)]
+    first_alias_line = flow_source(flow_folder).decode().count("\n") + 2
+    _alias_refused(_with_flow_tail(flow_folder, "".join(laughs)), first_alias_line)
+
+
+def test_an_alias_to_a_sequence_still_open_is_refused(flow_folder: Path) -> None:
+    # The alias names the sequence it is inside, so building it would never end.
+    line = flow_source(flow_folder).decode().count("\n") + 1
+    _alias_refused(_with_flow_tail(flow_folder, f"{SECRET}: &loop [a, *loop]\n"), line)
+
+
+def test_an_alias_to_a_scalar_still_loads(flow_folder: Path) -> None:
+    _seed(
+        flow_folder,
+        "flow.yaml",
+        "guard: record.use_case.present}",
+        "guard: &present record.use_case.present}",
+    )
+    _seed(flow_folder, "flow.yaml", "guard: record.bom.reconciled}", "guard: *present}")
+    load = _load(flow_folder)
+    assert load.flow is not None, load.issues
 
 
 def test_a_rule_list_over_its_bound_is_refused_without_a_parse(flow_folder: Path) -> None:
     path = flow_folder / "fidelity.celpolicy"
     path.write_text(path.read_text(encoding="utf-8") + _nested(65), encoding="utf-8")
     _bound(_only(_load(flow_folder), limits.LIMIT_EXCEEDED), "fidelity.celpolicy", "flow.max_depth")
+
+
+@pytest.mark.parametrize(
+    "kind", [RuleListKind.checks_by_iteration, RuleListKind.dispatch, RuleListKind.rigor]
+)
+def test_every_verified_rule_list_meets_the_size_bound_before_it_is_admitted(
+    flow_folder: Path, kind: RuleListKind
+) -> None:
+    path = flow_folder / f"{kind.value.replace('_', '-')}.celpolicy"
+    text = path.read_text(encoding="utf-8")
+    path.write_bytes(_padded(text, DEFAULT_LIMITS.max_file_bytes))
+    at = _load(flow_folder)
+    assert at.flow is not None, at.issues
+    path.write_bytes(_padded(text, DEFAULT_LIMITS.max_file_bytes + 1))
+    over = _load(flow_folder)
+    _bound(_only(over, limits.LIMIT_EXCEEDED), path.name, "flow.max_file_bytes")
 
 
 def test_policy_file_over_size_bound() -> None:
@@ -589,7 +633,18 @@ def test_activation_list_over_bound(lamp_arm: Path) -> None:
     assert "flow.max_activation_entries, 10000" in refused.value.message
     assert cel.evaluated == 0
     assert _record_bytes(lamp_arm) == before
-    at = {"record": {"parts": [{"ids": list(range(DEFAULT_LIMITS.max_activation_entries))}]}}
+
+
+def test_an_activation_list_at_the_bound_reaches_the_engine_whole() -> None:
+    # This measures the admission only: the program counts the list, it doesn't iterate it. cel-expr-python's own
+    # iteration budget stops a comprehension at 10,000 iterations, and spec 002's eval (bead bhn-fam2) turns that
+    # into a typed refusal.
+    entries = DEFAULT_LIMITS.max_activation_entries
+    cel = _CountingCel()
+    program = cel.check(
+        ScopeSlot.gate_requirement, f"record.parts.all(part, size(part.ids) == {entries})"
+    ).program
+    at = {"record": {"parts": [{"ids": list(range(entries))}]}}
     assert bounded_eval(cel, program, at, DEFAULT_LIMITS) is True
     assert cel.evaluated == 1
 

@@ -368,9 +368,11 @@ def _bound(verified: VerifiedRuleList | None, kind: RuleListKind, file: str) -> 
 
 
 def _rule_lists(
-    document: _Document, verified: Mapping[RuleListKind, VerifiedRuleList]
+    document: _Document, verified: Mapping[RuleListKind, VerifiedRuleList], limits: FlowLimits
 ) -> tuple[dict[RuleListKind, tuple[str, VerifiedRuleList]], list[LoadIssue]]:
-    """Each rule list flow.yaml names, with the verified list bound to that file and its bytes (FR-005)."""
+    """Each rule list flow.yaml names, with the verified list bound to that file and its bytes (FR-005). A list
+    whose bytes are over a bound of `limits` gives its one `flow.load.limit_exceeded` issue and isn't admitted
+    (FR-063)."""
     bound: dict[RuleListKind, tuple[str, VerifiedRuleList]] = {}
     issues = []
     for kind in RuleListKind:
@@ -379,7 +381,11 @@ def _rule_lists(
             continue
         rule_list = verified.get(kind)
         if rule_list is not None and _bound(rule_list, kind, file):
-            bound[kind] = (file, rule_list)
+            over = file_bound(file, rule_list.source, limits)
+            if over is None:
+                bound[kind] = (file, rule_list)
+            else:
+                issues.append(over)
             continue
         message = (
             f"the {kind.value} rule list has no bundle that spec 002's host verified for this file and its bytes, "
@@ -404,16 +410,11 @@ def _none_outputs(document: _Document) -> list[LoadIssue]:
     ]
 
 
-def _fidelity(
-    bound: Mapping[RuleListKind, tuple[str, VerifiedRuleList]], limits: FlowLimits
-) -> list[LoadIssue]:
-    # The flow's own fidelity list, read from the bytes its bundle verified.
+def _fidelity(bound: Mapping[RuleListKind, tuple[str, VerifiedRuleList]]) -> list[LoadIssue]:
+    # The flow's own fidelity list, read from the bytes its bundle verified, which met the bounds when admitted.
     if RuleListKind.fidelity not in bound:
         return []
     file, rule_list = bound[RuleListKind.fidelity]
-    over = file_bound(file, rule_list.source, limits)
-    if over is not None:
-        return [over]
     document, issues = _parse(file, RULES_SCHEMA, rule_list.source)
     if document is None:
         return issues
@@ -472,13 +473,13 @@ def load_flow(
     if document is None:
         return FlowLoad(None, _in_file_order(issues, limits))
     expressions = _Expressions(CelHostUnavailable() if cel is None else cel)
-    bound, bundle_issues = _rule_lists(document, verified)
+    bound, bundle_issues = _rule_lists(document, verified, limits)
     issues = [
         *issues,
         *_flow_checks(document),
         *expressions.issues(document),
         *bundle_issues,
-        *_fidelity(bound, limits),
+        *_fidelity(bound),
     ]
     if issues:
         return FlowLoad(None, _in_file_order(issues, limits))
