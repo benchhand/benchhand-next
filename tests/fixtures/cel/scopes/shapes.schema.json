@@ -52,8 +52,25 @@
       }
     },
     "string_one_of": {"oneOf": [{"type": "string", "minLength": 1, "maxLength": 3}, {"type": "string", "minLength": 5}]},
-    "bounded_text": {"$ref": "#/$defs/bounded_text_target"},
-    "bounded_text_target": {"type": "string", "maxLength": 9},
+    "bounded_text": {"description": "a $ref link with an annotation", "$ref": "#/$defs/bounded_text_target"},
+    "bounded_text_target": {"type": "string", "maxLength": 9, "title": "Text", "x-note": "an extension annotation"},
+    "string_all_of_inline": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"value": {"anyOf": [{"type": "string", "allOf": [{"maxLength": 3}]}, {"type": "string"}]}}
+    },
+    "string_all_of_ref": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "value": {"anyOf": [{"$ref": "#/$defs/bounded_text", "allOf": [{"type": "integer"}]}, {"type": "string"}]}
+      }
+    },
+    "string_not_enum": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"value": {"anyOf": [{"type": "string", "not": {"enum": ["a"]}}, {"type": "string"}]}}
+    },
     "merging_all_of": {
       "type": "object",
       "additionalProperties": false,

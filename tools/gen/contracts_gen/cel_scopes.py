@@ -31,13 +31,15 @@
    ``enum`` or ``const`` without ``type``          the JSON type its values share: ``int`` for integral
                                                    numbers, ``double`` for any other numbers
    ``oneOf`` or ``anyOf`` whose every branch is    ``string``; the validator keeps the branch
-   ``type: string`` with only validation keywords  constraints
+   ``type: string`` with only ``format``,          constraints
+   ``pattern``, ``minLength``, ``maxLength``,
+   ``not`` and annotations
    ==============================================  ==================================
 
    A node with more than one shape is ``cel.scope.not_structural``, naming its schema location and the
    reason: a ``oneOf`` or ``anyOf`` whose branches carry shapes, other than a union of string branches
-   that only ``format``, ``pattern``, length bounds and other validation keywords tell apart (ADR-0020,
-   amended 2026-12-01), an ``allOf`` (or a ``$ref`` beside shape
+   that only those keywords tell apart, at each ``$ref`` link and in each ``not`` (ADR-0020, amended
+   2026-12-01), an ``allOf`` (or a ``$ref`` beside shape
    keywords) that merges shapes, an untyped node, an object with properties that isn't sealed, a map of lists,
    a message, list or map or ``null``, and a field named with a CEL reserved word. proto3 has no field type for
    a list of lists, a list of maps or a map of maps, nor a field name that isn't an identifier, so those are
@@ -139,6 +141,11 @@ _UNIONS = ("oneOf", "anyOf")
 _UNION_NAMES = {"oneOf": "a oneOf", "anyOf": "an anyOf"}
 _STRING: Mapping[str, str] = {"type": "string"}
 """The part a union of string branches stands for (``_union_part``). Read only."""
+_STRING_KEYWORDS = frozenset({"type", "format", "pattern", "minLength", "maxLength", "not"})
+"""The keywords a branch of a union of strings may hold (ADR-0020, amended 2026-12-01), besides annotations."""
+_ANNOTATION_KEYWORDS = frozenset({"description", "title", "$comment", "examples"})
+"""Keywords that constrain nothing. An ``x-`` extension keyword is an annotation too."""
+_REF_KEYWORD = frozenset({"$ref"})
 _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 # The positions of a JSON Schema 2020-12 document that hold a schema, by how a pointer steps into them.
 _SCHEMA_KEYWORDS = frozenset(
@@ -872,13 +879,41 @@ def _is_null(schemas: _Schemas, node: Any, location: Location, budget: int) -> b
 
 
 def _is_string(schemas: _Schemas, node: Any, location: Location, budget: int) -> bool:
-    """Whether ``node`` is a ``type: string`` whose other keywords only validate, such as ``format``,
-    ``pattern``, ``minLength`` or ``not``, directly or at the end of a ``$ref`` chain of at most ``budget``
-    links. An ``enum``, a ``const`` or a shaped combinator beside the type doesn't count."""
-    node, location = _dereferenced(schemas, node, location, budget)
-    if not isinstance(node, dict) or node.get("type") != "string":
-        return False
-    return not _has_shape({key: value for key, value in node.items() if key != "type"}, location)
+    """Whether ``node`` is a ``type: string`` that only the string keywords constrain (``_STRING_KEYWORDS``),
+    directly or at the end of a ``$ref`` chain of at most ``budget`` links. Each link may hold, beside its
+    ``$ref``, only those keywords without ``type``; every ``not`` subschema is held to them too. Any other
+    keyword, such as ``enum``, ``const`` or an ``allOf``, refuses the branch. A longer chain refuses with
+    ``cel.limit.exceeded``."""
+    for _ in range(budget + 1):
+        if not isinstance(node, dict):
+            return False
+        ref = node.get("$ref")
+        if not isinstance(ref, str):
+            return node.get("type") == "string" and _string_keywords_only(node, location, budget)
+        if "type" in node or not _string_keywords_only(node, location, budget, _REF_KEYWORD):
+            return False
+        location = schemas.resolve(ref, location)
+        node = schemas.node(location)
+    raise _Refusal(LIMIT_EXCEEDED, location, f"the walk passes {MAX_WALK_DEPTH} nested schema nodes")
+
+
+def _string_keywords_only(
+    node: dict[str, Any], location: Location, budget: int, extra: frozenset[str] = frozenset()
+) -> bool:
+    """Whether ``node`` and each ``not`` subschema nested in it hold only ``_STRING_KEYWORDS``, annotations
+    (``_ANNOTATION_KEYWORDS`` and ``x-*``) and, at the top, the ``extra`` keywords, with any ``type``
+    ``string``. The ``not`` chain is followed ``budget`` deep; deeper refuses with ``cel.limit.exceeded``."""
+    current: Any = node
+    allowed = _STRING_KEYWORDS | _ANNOTATION_KEYWORDS | extra
+    for _ in range(budget + 1):
+        if not isinstance(current, dict) or current.get("type", "string") != "string":
+            return False
+        if not all(key in allowed or key.startswith("x-") for key in current):
+            return False
+        if "not" not in current:
+            return True
+        current, allowed = current["not"], _STRING_KEYWORDS | _ANNOTATION_KEYWORDS
+    raise _Refusal(LIMIT_EXCEEDED, location, f"the walk passes {MAX_WALK_DEPTH} nested schema nodes")
 
 
 def _dereferenced(schemas: _Schemas, node: Any, location: Location, budget: int) -> tuple[Any, Location]:

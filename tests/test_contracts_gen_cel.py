@@ -450,6 +450,11 @@ NOT_STRUCTURAL_CASES = [
     # A union of string branches maps to string only when no branch is another JSON type or an enum.
     ("mixed_any_of", "/properties/value", "an anyOf whose branches carry shapes is a union"),
     ("string_enum_any_of", "/properties/value", "an anyOf whose branches carry shapes is a union"),
+    # The branch keywords are an allow-list: an allOf beside the type or beside a $ref link, or a not whose
+    # subschema holds another keyword, refuses the union.
+    ("string_all_of_inline", "/properties/value", "an anyOf whose branches carry shapes is a union"),
+    ("string_all_of_ref", "/properties/value", "an anyOf whose branches carry shapes is a union"),
+    ("string_not_enum", "/properties/value", "an anyOf whose branches carry shapes is a union"),
     ("merging_all_of", "/properties/value", "an allOf that merges shapes"),
     ("untyped", "/properties/value", "an untyped node (true or {}) would be dyn"),
     ("unsealed", "/properties/value", "an object with properties that isn't sealed"),

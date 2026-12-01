@@ -21,7 +21,7 @@ The generator then walks every schema node each scope reaches and types it by AD
 - after the omissions, contracts that import each other in a cycle; the finding names every contract and field of the cycle. A message that reaches itself within one contract is legal;
 - after the omissions, two fields of one message with the same JSON name, such as `foo_bar` and `fooBar`; the finding names both fields.
 
-A `oneOf` or `anyOf` whose every branch is `type: string` is a plain `string`. Only validation keywords, such as `format`, `pattern` or a length bound, may tell the branches apart. Each branch may sit behind a `$ref`. Examples are `record/product`'s `basis_item_name` and the `producer.bundle` of `record/manufacturing-findings`. The validator keeps the branch constraints. A union of mixed JSON types, or one with an object or an `enum` branch, is still refused ([ADR-0020, amended 2026-12-01](../adr/0020-cel-rule-pipeline.md#structural-scopes)).
+A `oneOf` or `anyOf` whose every branch is `type: string` is a plain `string`. Only `format`, `pattern`, `minLength`, `maxLength` and `not` may tell the branches apart, besides annotations such as `description` or an `x-*` keyword. A `not` subschema is held to the same list. Each branch may sit behind a `$ref` chain whose links hold only those keywords. Examples are `record/product`'s `basis_item_name` and the `producer.bundle` of `record/manufacturing-findings`. The validator keeps the branch constraints. Any other keyword refuses the union: an `allOf`, an `enum` or another JSON type in a branch, or an object branch ([ADR-0020, amended 2026-12-01](../adr/0020-cel-rule-pipeline.md#structural-scopes)).
 
 ## Descriptor sets
 
