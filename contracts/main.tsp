@@ -72,6 +72,7 @@ import "./record/policy.tsp";
 import "./record/product.tsp";
 import "./record/requirements.tsp";
 import "./record/seal-intent.tsp";
+import "./record/service-scope.tsp";
 import "./record/staged-build.tsp";
 import "./record/verification-row.tsp";
 import "./tool/descriptor.tsp";
