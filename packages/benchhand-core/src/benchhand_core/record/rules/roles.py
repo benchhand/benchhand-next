@@ -192,13 +192,17 @@ def _sourcing_path(sourcing: MakeBuy | None, purchased: PurchasedClass | None) -
 def _product_path(
     role: Role, sourcing: MakeBuy | None, purchased: PurchasedClass | None, container: TreePath | None
 ) -> TreePath | None:
-    """`container` is the path of the occurrence's subassembly, None when it has no product-tree node."""
+    """`container` is the path of the occurrence's subassembly; `()` when that subassembly is reached from the
+    roots but has no product-tree node, and None when it is on or below a cycle of parent links. A kit occurrence
+    goes under `[Kit]` only when its subassembly is reached, so a cycle never gives a kit node."""
+    if container is None:
+        return None
     if role is Role.kit:
         container = (KIT_GROUP,)
-    elif role is not Role.product:
+    elif role is not Role.product or not container:
         return None
     grouped = _sourcing_path(sourcing, purchased)
-    if container is None or grouped is None:
+    if grouped is None:
         return None
     return (*container, *grouped)
 
@@ -293,14 +297,14 @@ def resolve_occurrences(
         if _role(stated[ident], parts.get(occurrence.pn)) is Role.product
     ]
     paths = _subassembly_paths(assembly, nested, _built(nested, placed, product))
+    reached = set(nested.order)
+
+    def container(ident: str) -> TreePath | None:
+        subassembly = placed.subassembly_of[ident]
+        return paths.get(subassembly, ()) if subassembly in reached else None
+
     return {
-        ident: _resolve(
-            occurrence,
-            stated[ident],
-            parts.get(occurrence.pn),
-            named,
-            paths.get(placed.subassembly_of[ident]),
-        )
+        ident: _resolve(occurrence, stated[ident], parts.get(occurrence.pn), named, container(ident))
         for ident, occurrence in placed.occurrences.items()
     }
 

@@ -15,7 +15,9 @@ import pytest
 from benchhand_contracts.models.record.assembly_schema import ContextGroup, Role
 from benchhand_contracts.models.record.part_schema import MakeBuy, PurchasedClass
 from benchhand_core.record.model import Assembly, Part
+from benchhand_core.record.rules import nesting
 from benchhand_core.record.rules.assembly import AssemblyTooLargeError, ComposedPlacement, inventory
+from benchhand_core.record.rules.nesting import CYCLE
 from benchhand_core.record.rules.roles import (
     FINAL_ASSEMBLY_LABEL,
     KIT_GROUP,
@@ -611,17 +613,29 @@ def test_tree_path_a_product_occurrence_with_no_part_record_has_no_product_path(
 
 
 def test_tree_path_a_subassembly_on_a_cycle_has_no_node_and_its_occurrences_no_product_path() -> None:
+    """Neither the cycle's own occurrences nor a kit occurrence below it reach the product tree, so the cycle
+    gives no `[Kit]` node; validate's one cycle finding is all the record gets."""
     record = {
-        "occurrences": [occurrence("a", MADE), occurrence("b", MADE), occurrence("c", MADE)],
+        "occurrences": [
+            occurrence("a", MADE),
+            occurrence("b", MADE),
+            occurrence("c", MADE),
+            occurrence("spare", BOLT, role="kit"),
+        ],
         "subassemblies": [
             subassembly("base", "c"),
             subassembly("left", "a", parent="right"),
             subassembly("right", "b", parent="left"),
+            subassembly("spares", "spare", parent="left"),
         ],
     }
     found, groups = trees(record)
-    assert (found["a"].product_path, found["b"].product_path) == (None, None)
+    assert [found[ident].product_path for ident in ("a", "b", "spare")] == [None, None, None]
+    assert keys(found["spare"].scene_path) == ("[Product]",)
     assert {path[0].key for path in groups} == {"base"}
+    assembly = Assembly.model_validate({"joints": [], **record})
+    placed, _ = inventory(assembly, CLASSED)
+    assert [finding.code for finding in nesting.check(assembly, placed)] == [CYCLE]
 
 
 def test_tree_path_keys_and_paths_are_stable_when_the_record_is_reordered() -> None:

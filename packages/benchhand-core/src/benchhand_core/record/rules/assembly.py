@@ -190,22 +190,25 @@ def _parent_links(subassemblies: list[Mapping[str, Any]]) -> dict[str, set[str]]
 def _walk_from_roots(links: Mapping[str, set[str]]) -> tuple[dict[str, int], list[str]]:
     """The level of each id the walk reaches from the roots, the longest over all its parents, and the ids it
     walked, each after all its parents. An id is walked once all its parents are; an id in a cycle, or below
-    one, never is, though it may have a level from a parent that was."""
+    one, never is, though it may have a level from a parent that was. The stack takes the roots, and each id's
+    released children, in reverse, so roots and siblings are walked in record order."""
     children: dict[str, list[str]] = {}
     for ident, parents in links.items():
         for parent in parents:
             children.setdefault(parent, []).append(ident)
     waiting = {ident: len(parents) for ident, parents in links.items()}
     depth = {ident: 1 for ident, count in waiting.items() if count == 0}
-    ready, walked = list(depth), []
+    ready, walked = list(depth)[::-1], []
     while ready:
         ident = ready.pop()
         walked.append(ident)
+        released: list[str] = []
         for child in children.get(ident, ()):
             depth[child] = max(depth.get(child, 0), depth[ident] + 1)
             waiting[child] -= 1
             if waiting[child] == 0:
-                ready.append(child)
+                released.append(child)
+        ready.extend(reversed(released))
     return depth, walked
 
 
