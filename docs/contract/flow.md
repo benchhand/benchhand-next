@@ -97,7 +97,20 @@ The decision contract doesn't refer to `ApprovalScope` yet. Phase 2 adds the ref
 
 The fixture holds the prototype's rules only. benchhand's `policy.mode == "auto"`, ADR-0019's `reapproval_scope` and the veto on an item that is `changed_since_approval` came after the prototype, so the schema's example shows them instead.
 
-`tests/test_flow_contract.py` validates each file, and `tests/test_policy_contract.py` runs the merge on the fixture's lists. The fixture tests the schemas. Phase 2 writes the real flow.
+`tests/test_flow_contract.py` validates each file, and `tests/test_policy_contract.py` runs the merge on the fixture's lists. The fixture tests the schemas.
+
+## The shipped profiles
+
+`benchhand_core/flow/data/` ships two profiles as package data, and both name the same four rule lists beside them:
+
+- `flow.yaml` is the pinned legacy profile. A record whose `product.yaml` names no `flow.definition` runs under it. It is the prototype's graph with the activations of this contract, and it adds:
+  - the reads of each gate's mode
+  - the placement of the profile findings
+  - the `has()` guards on the late facts
+  - the stage outputs and the stage checks.
+- `hybrid.yaml` is the hybrid profile, `flow.definition {id: hybrid}`. It keeps that graph and adds the `brief` gate on the edge out of `specify`. It also carries `asks_user` on every human step, and the phases, commitments, check evidence and finding routes of the hybrid wire data.
+
+`packages/benchhand-core/tests/flow/test_shipped_flow.py` evaluates both against activations that this contract accepts.
 
 ## Stage outputs and stage checks
 
