@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import re
 from collections.abc import Mapping
+from importlib.resources import files
 from pathlib import Path
 
 import pytest
@@ -33,6 +34,8 @@ from benchhand_core.flow.records import read_evaluation_record
 from benchhand_core.record import documents
 
 from .conftest import PROTOTYPE_FLOW, SyntaxOnlyCel, TypedCel, flow_source, verified_bundles
+
+SHIPPED_FLOW = files("benchhand_core.flow") / "data"
 
 SECRET = "hunter2-sensitive"  # gitleaks:allow (a synthetic sensitive literal the findings must never show)
 
@@ -652,11 +655,14 @@ def test_an_activation_list_at_the_bound_reaches_the_engine_whole() -> None:
 
 
 def test_shipped_flow_within_bounds() -> None:
-    # STUB(bhn-cqv): the prototype flow stands in for the shipped flow; the test moves to flow/data/ when FE-2 lands.
-    for path in sorted(PROTOTYPE_FLOW.iterdir()):
+    # STUB(bhn-6dy): the prototype's rule lists stand in for spec 002's shipped lists, which have the same names.
+    for name in ("flow.yaml", "hybrid.yaml"):
+        source = (SHIPPED_FLOW / name).read_bytes()
+        assert file_bound(name, source, DEFAULT_LIMITS) is None, name
+        load = _load_with(PROTOTYPE_FLOW, source)
+        assert load.flow is not None, load.issues
+    for path in sorted(PROTOTYPE_FLOW.glob("*.celpolicy")):
         assert file_bound(path.name, path.read_bytes(), DEFAULT_LIMITS) is None, path.name
-    load = _load_with(PROTOTYPE_FLOW, flow_source(PROTOTYPE_FLOW))
-    assert load.flow is not None, load.issues
 
 
 # The hybrid profile (spec 001, FR-066 to FR-074): the loadable hybrid fixture, seeded with one refusal each.

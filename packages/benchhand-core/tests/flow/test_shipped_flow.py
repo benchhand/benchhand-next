@@ -1,0 +1,633 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The shipped flow profiles, flow/data/flow.yaml and flow/data/hybrid.yaml (spec 001, B3; FR-002, FR-046,
+FR-057 to FR-060, FR-066 to FR-075).
+
+Each test evaluates the loaded flow's checked programs against activations that the activation contract accepts,
+so an expression that reads a field the contract doesn't declare fails here, as one that the late facts or the
+mode don't reach does."""
+
+from __future__ import annotations
+
+import copy
+from collections.abc import Iterator, Mapping
+from importlib.resources import files
+from typing import Any, NamedTuple
+
+import pytest
+import yaml
+from benchhand_contracts import schema_at, violations
+from benchhand_core.flow.definition import LoadedFlow
+from benchhand_core.flow.limits import DEFAULT_LIMITS, file_bound
+from benchhand_core.flow.loader import BUNDLE_UNVERIFIED, FLOW_SCHEMA, load_flow
+
+from .conftest import PROTOTYPE_FLOW, SyntaxOnlyCel, verified_bundles
+
+ACTIVATION = "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json"
+STAGES: list[str] = schema_at(
+    "https://benchhand.github.io/benchhand/contracts/record/common.schema.json#/$defs/stage"
+)["enum"]
+SHIPPED = files("benchhand_core.flow") / "data"
+LEGACY, HYBRID = "flow.yaml", "hybrid.yaml"
+PROFILES = (LEGACY, HYBRID)
+RULE_LISTS = ("checks-by-iteration.celpolicy", "dispatch.celpolicy", "fidelity.celpolicy", "rigor.celpolicy")
+STAGED = "provisional+full+human"
+KEY_GATES = {
+    LEGACY: {"layout_freeze", "design_freeze", "release"},
+    HYBRID: {"brief", "layout_freeze", "design_freeze", "release"},
+}
+# STUB(bhn-tsiu): the activation carries no provisional required set, so each staged gate's provisional step holds
+# this always-false requirement, which refuses the step until it does.
+PROVISIONAL_PLACEHOLDER = "false"
+# Each late fact (FR-060), as the path an expression reads it by and where the test activation holds it.
+LATE_FACTS = {
+    "light_review.mechanical": ("light_review", "mechanical"),
+    "light_review.dfm": ("light_review", "dfm"),
+    "light_review.findings": ("light_review", "findings"),
+    "critique.mechanical": ("critique", "mechanical"),
+    "critique.dfm": ("critique", "dfm"),
+    "critique.findings": ("critique", "findings"),
+    "record.concept.handoff": ("record", "concept", "handoff"),
+}
+
+
+class Shipped(NamedTuple):
+    name: str
+    data: dict[str, Any]
+    flow: LoadedFlow
+
+
+def _source(name: str) -> bytes:
+    return (SHIPPED / name).read_bytes()
+
+
+def _load(name: str) -> Shipped:
+    # STUB(bhn-6dy): the prototype's rule lists stand in for spec 002's shipped lists and bundles, which have the
+    # file names the shipped flow gives them.
+    load = load_flow(_source(name), cel=SyntaxOnlyCel(), rule_lists=verified_bundles(PROTOTYPE_FLOW))
+    assert load.flow is not None, load.issues
+    return Shipped(name, yaml.safe_load(_source(name)), load.flow)
+
+
+@pytest.fixture(scope="module", params=PROFILES)
+def shipped(request: pytest.FixtureRequest) -> Shipped:
+    return _load(request.param)
+
+
+@pytest.fixture(scope="module")
+def legacy() -> Shipped:
+    return _load(LEGACY)
+
+
+@pytest.fixture(scope="module")
+def hybrid() -> Shipped:
+    return _load(HYBRID)
+
+
+def _prototype(name: str) -> dict[str, Any]:
+    return yaml.safe_load((PROTOTYPE_FLOW / name).read_text(encoding="utf-8"))
+
+
+# --- the activations ---------------------------------------------------------------------------------------
+
+
+def _contract(model: str, activation: dict[str, Any]) -> dict[str, Any]:
+    """`activation`, once the activation contract's `model` accepts it."""
+    found = violations(f"{ACTIVATION}#/$defs/{model}", activation)
+    assert found == [], [str(violation) for violation in found]
+    return activation
+
+
+def _record() -> dict[str, Any]:
+    return {
+        "use_case": {"present": True},
+        "requirements": [{"id": "REQ-001", "binds_visibility": False}],
+        "interfaces": {"present": True},
+        "selection": {"decision": {"present": True}},
+        "concept": {"handoff": {"checked": True}},
+        "bom": {"reconciled": True},
+        "made_parts": [{"pn": "LMP-0001", "manufacturing_outputs": {"complete": True}}],
+        "frozen": {"present": True},
+        "flow": {"profile": []},
+        "profile": {"findings": []},
+    }
+
+
+def _gate_states(shipped: Shipped, approved: bool = True) -> list[dict[str, Any]]:
+    return [{"id": gate["id"], "kind": gate["kind"], "approved": approved} for gate in shipped.data["gates"]]
+
+
+def _gate_activation(shipped: Shipped, gate: Mapping[str, Any]) -> dict[str, Any]:
+    """A gate activation on which every requirement of every step of `gate` holds."""
+    version = {
+        "label": "v3",
+        "fast_checks": [{"id": "validate", "status": "pass", "current": True}],
+        "drawings": [{"id": "DWG-001", "published": True}],
+        "failed": [],
+        "outputs": [],
+        "expected_checks": [],
+        "results": [],
+    }
+    full_check = {
+        "status": "pass",
+        "version": "v3",
+        "cases": [{"kind": "joint_sweep", "status": "pass"}, {"kind": "fea", "status": "pass"}],
+        "sweep": {"unproved_intervals": []},
+    }
+    return _contract(
+        "GateActivation",
+        {
+            "gate": {"id": gate["id"], "kind": gate["kind"], "stage": gate["stage"]},
+            "version": version,
+            "full_check": full_check,
+            "light_review": {
+                "mechanical": {"returned": True},
+                "dfm": {"returned": True},
+                "findings": {"items": []},
+            },
+            "prev_human_gate": {"id": "intent", "kind": "single-human", "approved": True},
+            "policy": {"mode": "ask", "rigor": "standard"},
+            "answer": {"present": True, "approved": True, "cites": ["DR-001"]},
+            "provisional": {"id": "DR-001"},
+            "decisions": [],
+            "gates": _gate_states(shipped),
+            "record": _record(),
+            "unconfirmed_decisions": [],
+            "commitments": [],
+        },
+    )
+
+
+def _edge_activation() -> dict[str, Any]:
+    """An edge activation on which every edge guard holds."""
+    review = {"verdict": {"present": True}}
+    critique = {
+        "mechanical": review,
+        "dfm": review,
+        "findings": {"items": [{"disposition": {"present": True}}]},
+    }
+    return _contract("EdgeActivation", {"record": _record(), "critique": critique})
+
+
+def _stage_check_activation(shipped: Shipped, stage: str, release_approved: bool) -> dict[str, Any]:
+    gates = [
+        {**state, "approved": release_approved} if state["id"] == "release" else state
+        for state in _gate_states(shipped)
+    ]
+    activation = {
+        "stage": {"id": stage, "index": STAGES.index(stage)},
+        "gates": gates,
+        "unconfirmed_decisions": [],
+        "commitments": [],
+    }
+    return _contract("StageCheckActivation", activation)
+
+
+def _without(activation: dict[str, Any], path: tuple[str, ...]) -> dict[str, Any]:
+    """A copy of `activation` with the field at `path` absent."""
+    absent = copy.deepcopy(activation)
+    node = absent
+    for key in path[:-1]:
+        node = node[key]
+    del node[path[-1]]
+    return absent
+
+
+def _eval(shipped: Shipped, pointer: str, activation: Mapping[str, Any]) -> object:
+    """What the checked program at `pointer` gives: True or False, or the evaluation error's text."""
+    return SyntaxOnlyCel().eval(shipped.flow.program(pointer), activation)
+
+
+# --- the flow's expressions --------------------------------------------------------------------------------
+
+
+class Requirement(NamedTuple):
+    gate: dict[str, Any]
+    step: str
+    pointer: str
+    text: str
+
+
+def _requirements(shipped: Shipped) -> Iterator[Requirement]:
+    """Each gate requirement but the provisional placeholders, which `_placeholders` gives."""
+    for requirement in _every_requirement(shipped):
+        if requirement.text != PROVISIONAL_PLACEHOLDER:
+            yield requirement
+
+
+def _placeholders(shipped: Shipped) -> list[Requirement]:
+    return [r for r in _every_requirement(shipped) if r.text == PROVISIONAL_PLACEHOLDER]
+
+
+def _every_requirement(shipped: Shipped) -> Iterator[Requirement]:
+    for g, gate in enumerate(shipped.data["gates"]):
+        for step, expressions in gate["requires"].items():
+            for e, text in enumerate(expressions):
+                yield Requirement(gate, step, f"/gates/{g}/requires/{step}/{e}", text)
+
+
+class Guard(NamedTuple):
+    edge: dict[str, Any]
+    pointer: str
+    text: str
+
+
+def _guards(shipped: Shipped) -> Iterator[Guard]:
+    for e, edge in enumerate(shipped.data["edges"]):
+        if "guard" in edge:
+            yield Guard(edge, f"/edges/{e}/guard", edge["guard"])
+
+
+def _asks(gate: Mapping[str, Any]) -> bool:
+    """Whether the gate's human step asks the user: absent asks_user means it does (FR-074)."""
+    return bool(gate.get("asks_user", True))
+
+
+def _human(shipped: Shipped, gate_id: str) -> list[Requirement]:
+    return [r for r in _requirements(shipped) if r.gate["id"] == gate_id and r.step == "human"]
+
+
+# --- loading -----------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("name", PROFILES)
+def test_the_shipped_profile_loads_with_no_issue(name: str) -> None:
+    load = load_flow(_source(name), cel=SyntaxOnlyCel(), rule_lists=verified_bundles(PROTOTYPE_FLOW))
+    assert load.issues == ()
+    assert load.flow is not None
+
+
+@pytest.mark.parametrize("name", PROFILES)
+def test_without_spec_002s_bundles_only_the_rule_lists_are_refused(name: str) -> None:
+    # STUB(bhn-6dy): production holds no bundle yet, so every list the flow names is refused, and nothing else is.
+    load = load_flow(_source(name), cel=SyntaxOnlyCel())
+    assert [(issue.code, issue.pointer) for issue in load.issues] == [
+        (BUNDLE_UNVERIFIED, f"/rules/{kind}")
+        for kind in ("checks_by_iteration", "dispatch", "fidelity", "rigor")
+    ]
+
+
+@pytest.mark.parametrize("name", PROFILES)
+def test_the_shipped_profile_names_the_four_rule_lists_beside_it(name: str) -> None:
+    rules = yaml.safe_load(_source(name))["rules"]
+    assert sorted(entry["file"] for entry in rules.values()) == sorted(RULE_LISTS)
+    assert {entry["rules_version"] for entry in rules.values()} == {1}
+
+
+@pytest.mark.parametrize("name", PROFILES)
+def test_the_shipped_profile_is_within_the_bounds(name: str) -> None:
+    assert file_bound(name, _source(name), DEFAULT_LIMITS) is None
+
+
+# --- the prototype's graph (FR-002, SC-002) ----------------------------------------------------------------
+
+
+def _gate_ids(flow: Mapping[str, Any]) -> list[tuple[str, str, str]]:
+    return [(gate["id"], gate["stage"], gate["kind"]) for gate in flow["gates"]]
+
+
+def _edges(flow: Mapping[str, Any]) -> list[tuple[str, str, str | None]]:
+    return [(edge["from"], edge["to"], edge.get("gate")) for edge in flow["edges"]]
+
+
+def _guides(flow: Mapping[str, Any]) -> dict[str, dict[str, str]]:
+    return {stage: entry["guides"] for stage, entry in flow["stages"].items()}
+
+
+def test_the_legacy_profile_is_the_prototype_graph(legacy: Shipped) -> None:
+    prototype = _prototype("flow.yaml")
+    assert _guides(legacy.data) == _guides(prototype)
+    assert list(legacy.data["stages"]) == STAGES
+    assert _gate_ids(legacy.data) == _gate_ids(prototype)
+    assert _edges(legacy.data) == _edges(prototype)
+    assert legacy.data["void_scope"] == prototype["void_scope"]
+    assert "phases" not in legacy.data
+
+
+def test_the_hybrid_profile_keeps_the_graph_and_adds_the_brief(legacy: Shipped, hybrid: Shipped) -> None:
+    assert _guides(hybrid.data) == _guides(legacy.data)
+    assert _gate_ids(hybrid.data) == [("brief", "specify", "single-human"), *_gate_ids(legacy.data)]
+    brief_edge = ("specify", "concept", None)
+    assert _edges(hybrid.data) == [
+        ("specify", "concept", "brief") if edge == brief_edge else edge for edge in _edges(legacy.data)
+    ]
+    assert hybrid.data["void_scope"] == legacy.data["void_scope"]
+    assert hybrid.data["stage_checks"] == legacy.data["stage_checks"]
+
+
+def test_the_hybrid_profile_has_the_prototypes_hybrid_wire_data(hybrid: Shipped) -> None:
+    wire = _prototype("hybrid-flow.yaml")
+    for key in ("phases", "commitments", "check_evidence", "finding_routes"):
+        assert hybrid.data[key] == wire[key], key
+    assert [(g["id"], g["asks_user"]) for g in hybrid.data["gates"]] == [
+        (g["id"], g["asks_user"]) for g in wire["gates"]
+    ]
+
+
+def test_each_gate_sits_on_at_most_one_edge(shipped: Shipped) -> None:
+    on_edges = [edge["gate"] for edge in shipped.data["edges"] if "gate" in edge]
+    assert len(on_edges) == len(set(on_edges))
+    assert "release" not in on_edges
+
+
+# --- every condition can hold ------------------------------------------------------------------------------
+
+
+def test_every_requirement_holds_on_a_passing_activation(shipped: Shipped) -> None:
+    for requirement in _requirements(shipped):
+        activation = _gate_activation(shipped, requirement.gate)
+        assert _eval(shipped, requirement.pointer, activation) is True, requirement.pointer
+
+
+def test_every_edge_guard_holds_on_a_passing_activation(shipped: Shipped) -> None:
+    for guard in _guards(shipped):
+        assert _eval(shipped, guard.pointer, _edge_activation()) is True, guard.pointer
+
+
+# --- the gate's mode (FR-002, FR-027, FR-029, FR-074) ------------------------------------------------------
+
+
+def _human_holds(shipped: Shipped, gate: Mapping[str, Any], activation: Mapping[str, Any]) -> bool:
+    return all(_eval(shipped, r.pointer, activation) is True for r in _human(shipped, gate["id"]))
+
+
+def _with_mode(activation: dict[str, Any], mode: str, answer: dict[str, Any] | None) -> dict[str, Any]:
+    changed = copy.deepcopy(activation)
+    changed["policy"]["mode"] = mode
+    if answer is None:
+        del changed["answer"]
+    else:
+        changed["answer"] = answer
+    return changed
+
+
+DECLINED = {"present": True, "approved": False, "cites": ["DR-001"]}
+APPROVED = {"present": True, "approved": True, "cites": ["DR-001"]}
+
+
+def test_every_human_step_that_asks_reads_the_gates_mode(shipped: Shipped) -> None:
+    for gate in shipped.data["gates"]:
+        texts = [r.text for r in _human(shipped, gate["id"])]
+        if _asks(gate):
+            assert any("policy.mode" in text for text in texts), gate["id"]
+        else:
+            assert not any("policy.mode" in text or "answer" in text for text in texts), gate["id"]
+
+
+def test_a_middle_gate_closes_under_auto_without_an_answer_and_asks_otherwise(legacy: Shipped) -> None:
+    middle = [g for g in legacy.data["gates"] if g["id"] not in KEY_GATES[LEGACY]]
+    assert [g["id"] for g in middle] == ["intent", "variant", "parts", "detail", "analysis"]
+    for gate in middle:
+        activation = _gate_activation(legacy, gate)
+        assert _human_holds(legacy, gate, _with_mode(activation, "auto", None)), gate["id"]
+        for mode in ("ask", "chat"):
+            assert _human_holds(legacy, gate, _with_mode(activation, mode, APPROVED)), (gate["id"], mode)
+            assert not _human_holds(legacy, gate, _with_mode(activation, mode, DECLINED)), (gate["id"], mode)
+            assert not _human_holds(legacy, gate, _with_mode(activation, mode, None)), (gate["id"], mode)
+
+
+def test_a_staged_human_step_needs_the_approval_to_cite_its_provisional_decision(shipped: Shipped) -> None:
+    uncited = {"present": True, "approved": True, "cites": ["DR-002"]}
+    for gate in shipped.data["gates"]:
+        if gate["kind"] == STAGED and _asks(gate):
+            activation = _with_mode(_gate_activation(shipped, gate), "ask", uncited)
+            assert not _human_holds(shipped, gate, activation), gate["id"]
+
+
+def test_the_legacy_layout_freeze_refuses_auto_at_the_human_step(legacy: Shipped) -> None:
+    # FR-027 overrides the prototype, whose layout freeze closed under auto.
+    gate = next(g for g in legacy.data["gates"] if g["id"] == "layout_freeze")
+    activation = _gate_activation(legacy, gate)
+    assert not _human_holds(legacy, gate, _with_mode(activation, "auto", None))
+    assert not _human_holds(legacy, gate, _with_mode(activation, "auto", APPROVED))
+    assert _human_holds(legacy, gate, _with_mode(activation, "ask", APPROVED))
+
+
+def test_the_key_gates_need_the_users_approval_under_every_mode(shipped: Shipped) -> None:
+    for gate in shipped.data["gates"]:
+        if gate["id"] not in KEY_GATES[shipped.name]:
+            continue
+        activation = _gate_activation(shipped, gate)
+        assert not _human_holds(shipped, gate, _with_mode(activation, "auto", None)), gate["id"]
+        assert not _human_holds(shipped, gate, _with_mode(activation, "auto", APPROVED)), gate["id"]
+        for mode in ("ask", "chat"):
+            assert _human_holds(shipped, gate, _with_mode(activation, mode, APPROVED)), (gate["id"], mode)
+            assert not _human_holds(shipped, gate, _with_mode(activation, mode, DECLINED)), (gate["id"], mode)
+
+
+def test_the_hybrid_agent_owned_steps_close_without_an_answer(hybrid: Shipped) -> None:
+    agent_owned = [g for g in hybrid.data["gates"] if not _asks(g)]
+    assert [g["id"] for g in agent_owned] == ["intent", "variant", "parts", "detail", "analysis"]
+    for gate in agent_owned:
+        assert _human_holds(hybrid, gate, _with_mode(_gate_activation(hybrid, gate), "ask", None)), gate["id"]
+
+
+def test_a_staged_human_step_needs_the_unproved_intervals_accepted_on_its_version(shipped: Shipped) -> None:
+    accepted_elsewhere = {"id": "DR-004", "version": "v2", "accepts_unproved_intervals": True}
+    accepted_here = {**accepted_elsewhere, "version": "v3"}
+    for gate in shipped.data["gates"]:
+        if gate["kind"] != STAGED:
+            continue
+        activation = _gate_activation(shipped, gate)
+        activation["full_check"]["sweep"]["unproved_intervals"] = ["pair-1:10-20"]
+        activation["decisions"] = [accepted_elsewhere]
+        assert not _human_holds(shipped, gate, activation), gate["id"]
+        activation["decisions"] = [accepted_here]
+        assert _human_holds(shipped, gate, _contract("GateActivation", activation)), gate["id"]
+
+
+@pytest.mark.parametrize(
+    "fast_checks",
+    [
+        [],
+        [{"id": "validate", "status": "fail", "current": True}],
+        [{"id": "validate", "status": "pass", "current": False}],
+        [
+            {"id": "validate", "status": "pass", "current": True},
+            {"id": "build", "status": "unknown", "current": True},
+        ],
+    ],
+    ids=["none", "failed", "stale", "one-unknown"],
+)
+def test_the_provisional_step_needs_every_fast_check_passed_and_current(
+    shipped: Shipped, fast_checks: list[dict[str, Any]]
+) -> None:
+    for gate in shipped.data["gates"]:
+        if gate["kind"] != STAGED:
+            continue
+        activation = _gate_activation(shipped, gate)
+        activation["version"]["fast_checks"] = fast_checks
+        _contract("GateActivation", activation)
+        pointers = [r.pointer for r in _requirements(shipped) if r.gate is gate and r.step == "provisional"]
+        assert not all(_eval(shipped, pointer, activation) is True for pointer in pointers), gate["id"]
+
+
+def test_each_staged_gate_has_one_provisional_placeholder_and_it_refuses(shipped: Shipped) -> None:
+    staged = [g for g in shipped.data["gates"] if g["kind"] == STAGED]
+    placeholders = _placeholders(shipped)
+    assert [(r.gate["id"], r.step) for r in placeholders] == [(g["id"], "provisional") for g in staged]
+    for requirement in placeholders:
+        activation = _gate_activation(shipped, requirement.gate)
+        assert _eval(shipped, requirement.pointer, activation) is False, requirement.pointer
+
+
+def test_a_fast_check_set_missing_a_required_result_is_refused_through_the_placeholder(
+    shipped: Shipped,
+) -> None:
+    # The pinned provisional rule needs static.result among others; the activation can't say so yet, so only the
+    # STUB(bhn-tsiu) placeholder refuses the step.
+    for gate in shipped.data["gates"]:
+        if gate["kind"] != STAGED:
+            continue
+        activation = _gate_activation(shipped, gate)
+        activation["version"]["fast_checks"] = [{"id": "validate.result", "status": "pass", "current": True}]
+        _contract("GateActivation", activation)
+        refusing = [
+            r.pointer
+            for r in _every_requirement(shipped)
+            if r.gate is gate
+            and r.step == "provisional"
+            and _eval(shipped, r.pointer, activation) is not True
+        ]
+        assert refusing == [r.pointer for r in _placeholders(shipped) if r.gate is gate], gate["id"]
+
+
+# --- the stage checks (FR-046, FR-057) ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("stage", STAGES)
+def test_the_stage_checks_allow_each_class_only_at_its_stages(shipped: Shipped, stage: str) -> None:
+    approved = _stage_check_activation(shipped, stage, release_approved=True)
+    assert _eval(shipped, "/stage_checks/seal", approved) is (STAGES.index(stage) >= STAGES.index("layout"))
+    assert _eval(shipped, "/stage_checks/freeze", approved) is (stage == "design_freeze")
+    assert _eval(shipped, "/stage_checks/release", approved) is (stage == "release")
+
+
+def test_the_release_check_reads_the_release_gates_approval(shipped: Shipped) -> None:
+    others_approved = _stage_check_activation(shipped, "release", release_approved=False)
+    assert _eval(shipped, "/stage_checks/release", others_approved) is False
+
+
+# --- the stage outputs (FR-058) ----------------------------------------------------------------------------
+
+
+def test_the_stage_outputs(shipped: Shipped) -> None:
+    outputs = {
+        stage: entry["outputs"] for stage, entry in shipped.data["stages"].items() if "outputs" in entry
+    }
+    assert outputs == {
+        "ground": ["product.yaml"],
+        "specify": ["requirements.yaml", "interfaces.yaml", "verification.csv"],
+        "layout": ["assembly.yaml", "bom.csv", "parts/"],
+    }
+
+
+# --- the profile findings (FR-059) -------------------------------------------------------------------------
+
+
+def _from_specify_on(stage: str) -> bool:
+    return STAGES.index(stage) >= STAGES.index("specify")
+
+
+def test_only_the_edge_out_of_specify_and_the_gates_from_specify_on_read_the_profile_findings(
+    shipped: Shipped,
+) -> None:
+    reading_guards = [(g.edge["from"], g.edge["to"]) for g in _guards(shipped) if "record.profile" in g.text]
+    assert reading_guards == [("specify", "concept")]
+    for gate in shipped.data["gates"]:
+        reads = {r.step for r in _requirements(shipped) if r.gate is gate and "record.profile" in r.text}
+        # Each step that advances the edge or approves the gate reads them; the full step says only when the
+        # full check counts as done.
+        approving = {"provisional", "human"} if gate["kind"] == STAGED else {"human"}
+        expected = approving if _from_specify_on(gate["stage"]) else set()
+        assert reads == expected, gate["id"]
+
+
+def test_an_open_profile_finding_blocks_from_specify_on_and_nothing_earlier(shipped: Shipped) -> None:
+    finding = [{"code": "profile.fdm.orientation"}]
+    edge = _edge_activation()
+    edge["record"]["profile"]["findings"] = finding
+    for guard in _guards(shipped):
+        blocked = (guard.edge["from"], guard.edge["to"]) == ("specify", "concept")
+        assert _eval(shipped, guard.pointer, _contract("EdgeActivation", edge)) is not blocked, guard.pointer
+    for gate in shipped.data["gates"]:
+        activation = _gate_activation(shipped, gate)
+        activation["record"]["profile"]["findings"] = finding
+        _contract("GateActivation", activation)
+        for step in gate["requires"]:
+            if step == "full":
+                continue
+            holds = all(
+                _eval(shipped, r.pointer, activation) is True
+                for r in _requirements(shipped)
+                if r.gate is gate and r.step == step
+            )
+            assert holds is not _from_specify_on(gate["stage"]), (gate["id"], step)
+
+
+# --- the late facts (FR-060) -------------------------------------------------------------------------------
+
+
+def _conditions_without(shipped: Shipped, path: tuple[str, ...]) -> Iterator[tuple[str, str, dict[str, Any]]]:
+    """Each gate requirement and edge guard whose activation holds the fact at `path`: its pointer, its text, and
+    its passing activation with that fact absent. A gate activation has no critique and an edge activation no
+    light review."""
+    if path[0] != "critique":
+        for requirement in _requirements(shipped):
+            activation = _without(_gate_activation(shipped, requirement.gate), path)
+            yield requirement.pointer, requirement.text, _contract("GateActivation", activation)
+    if path[0] != "light_review":
+        for guard in _guards(shipped):
+            yield guard.pointer, guard.text, _contract("EdgeActivation", _without(_edge_activation(), path))
+
+
+@pytest.mark.parametrize("fact", LATE_FACTS)
+def test_an_absent_late_fact_fails_each_condition_that_reads_it(shipped: Shipped, fact: str) -> None:
+    reading = 0
+    for pointer, text, activation in _conditions_without(shipped, LATE_FACTS[fact]):
+        reads = fact in text
+        reading += reads
+        # False, not an evaluation error: the has() guard makes the absent fact fail the condition.
+        assert _eval(shipped, pointer, activation) is (not reads), pointer
+    assert reading > 0, f"no condition reads {fact}"
+
+
+def test_every_read_of_a_late_fact_is_guarded_with_has(shipped: Shipped) -> None:
+    texts = [r.text for r in _requirements(shipped)] + [g.text for g in _guards(shipped)]
+    for fact in LATE_FACTS:
+        for text in texts:
+            if fact in text:
+                assert f"has({fact})" in text, (fact, text)
+
+
+# --- the VOID scope ----------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("stage", "built_on", "reopened"),
+    [("detail", "v3", True), ("detail", "v2", False), ("detail", None, False), ("layout", "v3", False)],
+)
+def test_the_void_scope_reopens_a_later_stage_built_on_the_voided_version(
+    shipped: Shipped, stage: str, built_on: str | None, reopened: bool
+) -> None:
+    scope_stage: dict[str, Any] = {"id": stage, "index": STAGES.index(stage)}
+    if built_on is not None:
+        scope_stage["built_on"] = built_on
+    voided = {"stage": {"id": "parts", "index": STAGES.index("parts")}, "version": "v3"}
+    activation = _contract("VoidScopeActivation", {"stage": scope_stage, "voided": voided})
+    assert _eval(shipped, "/void_scope", activation) is reopened
+
+
+# --- the guide fragment names ------------------------------------------------------------------------------
+
+
+def test_every_guide_reference_matches_the_fragment_pattern(shipped: Shipped) -> None:
+    # STUB(bhn-51k4): spec 008 writes the guide files; until then only the name's pattern is checked.
+    fragment = f"{FLOW_SCHEMA}#/$defs/FlowGuideFragment"
+    references = [ref for entry in shipped.data["stages"].values() for ref in entry["guides"].values()]
+    assert references
+    for reference in references:
+        assert violations(fragment, reference) == [], reference
+    assert violations(fragment, "guides/Parts.md") != []
