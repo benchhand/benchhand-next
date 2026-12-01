@@ -377,7 +377,8 @@ def shots_workbench(page: Page, base: str, out: Path) -> None:
     page.locator(".panel").screenshot(path=str(out / "parts-folded-panel-1280.png"))
     page.click("#tab-changes")
     ready(page)
-    (a, pa), _ = part_points(page)
+    sx, sy, _ = stack_point(page)
+    pa = (sx, sy)
     page.keyboard.down("Alt")
     page.mouse.click(*pa)
     page.keyboard.up("Alt")
@@ -494,6 +495,8 @@ def main() -> None:
         check_viewer(page)
         check_r3(page, base)
         check_scaling(browser, base)
+        page.goto(f"{base}/")
+        ready(page)
         for tab in ("checks", "parts", "files"):
             page.click(f"#tab-{tab}")
             ready(page)
