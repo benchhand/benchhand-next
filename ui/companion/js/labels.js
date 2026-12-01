@@ -21,6 +21,8 @@ const EDGE = 16;               // px between a label column and the pane edge: t
 const GAP = 8;                 // px between stacked labels (the 4/8 scale)
 const INSET = 8;               // px the clamped anchor keeps from the pane edge
 const NS = "http://www.w3.org/2000/svg";
+/** A coordinate to 0.01 px: still a sub-pixel point for the anti-aliasing, without a long float in the DOM. */
+const q = (n) => Math.round(n * 100) / 100;
 
 let THREE = null;
 let panes = [];                // [{view, entries:[...]}]
@@ -324,7 +326,7 @@ function settleColumn(column, top, dt, hold) {
 function arrow(x, y, angle, kind) {
   const s = 7;
   const pts = [[s, 0], [-s * 0.6, s * 0.7], [-s * 0.6, -s * 0.7]]
-    .map(([px, py]) => `${x + px * Math.cos(angle) - py * Math.sin(angle)},${y + px * Math.sin(angle) + py * Math.cos(angle)}`).join(" ");
+    .map(([px, py]) => `${q(x + px * Math.cos(angle) - py * Math.sin(angle))},${q(y + px * Math.sin(angle) + py * Math.cos(angle))}`).join(" ");
   const el = document.createElementNS(NS, "polygon");
   el.setAttribute("points", pts);
   el.setAttribute("class", `callout-arrow change-${kind}`);
@@ -343,7 +345,7 @@ function leader(points, kind, dim, e) {
   // For tools/orbit.py: the part, whether the anchor is clamped to the edge, and where the stored point projects.
   line.dataset.pn = e.pn;
   line.dataset.out = String(!!e.a.out);
-  line.dataset.rigid = `${e.rigid.x},${e.rigid.y}`;
+  line.dataset.rigid = `${q(e.rigid.x)},${q(e.rigid.y)}`;
   return [make("callout-halo"), line];
 }
 
@@ -422,11 +424,11 @@ export function placeLabels(camera) {
       const elbow = e.right ? ex - 24 : ex + 24;
       const ax = ox + e.a.x;
       const ay = oy + e.a.y;
-      marks.push(...leader(`${ax},${ay} ${elbow},${ey} ${ex},${ey}`, e.change, e.covered && !e.a.out, e));
+      marks.push(...leader(`${q(ax)},${q(ay)} ${q(elbow)},${q(ey)} ${q(ex)},${q(ey)}`, e.change, e.covered && !e.a.out, e));
       if (e.a.out) marks.push(arrow(ax, ay, e.a.angle, e.change));
       else {
         const dot = document.createElementNS(NS, "circle");
-        dot.setAttribute("cx", ax); dot.setAttribute("cy", ay); dot.setAttribute("r", "3");
+        dot.setAttribute("cx", q(ax)); dot.setAttribute("cy", q(ay)); dot.setAttribute("r", "3");
         dot.setAttribute("class", `callout-dot change-${e.change}${e.covered ? " is-occluded" : ""}`);
         marks.push(dot);
       }

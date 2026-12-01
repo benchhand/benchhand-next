@@ -292,6 +292,31 @@ def check_designs(page: Page) -> int:
     return cards
 
 
+DIGEST_JS = """() => { const out = []; const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let n; (n = w.nextNode());) { const m = n.textContent.match(/[0-9a-f]{12,}/gi); if (m) out.push(`${n.parentElement.tagName}: ${m[0]}`); }
+  for (const e of document.querySelectorAll('*')) for (const a of e.attributes) {
+    if (['href', 'src', 'style', 'download'].includes(a.name)) continue;
+    const m = a.value.match(/[0-9a-f]{12,}/gi); if (m) out.push(`${e.tagName}@${a.name}: ${m[0]}`); }
+  for (const m of document.body.innerText.match(/\\b(sha-?256|digest|hash|input_sha256)\\b/gi) ?? []) out.push(`word: ${m}`);
+  return out; }"""
+
+
+def check_no_digests(page: Page, base: str) -> None:
+    """R30: no hash, digest or basis id on any page or tab, in text or attributes: no run of 12 or more hex digits."""
+    seen = []
+    for route, tab in (("/", "changes"), ("/", "checks"), ("/", "parts"), ("/", "files"), ("/#/brief", None), ("/#/design", None)):
+        page.goto(f"{base}{route}")
+        ready(page)
+        if tab:
+            page.click(f"#tab-{tab}")
+            ready(page)
+        hits = page.evaluate(DIGEST_JS)
+        if hits:
+            fail(f"digests on {route} {tab or ''}: {hits[:5]}")
+        seen.append(tab or route)
+    print(f"ok digests: no run of 12+ hex digits, and no sha256, digest or hash, on {', '.join(seen)}")
+
+
 def check_r3(page: Page, base: str) -> None:
     """R11 handle, R12 eyes, R13 folds, R17 lightbox, R18 score, R19 chip, R22 full screen."""
     page.goto(f"{base}/")
@@ -535,6 +560,7 @@ def main() -> None:
         check_keyboard(page)
         check_viewer(page)
         check_r3(page, base)
+        check_no_digests(page, base)
         check_scaling(browser, base, r3)
         page.goto(f"{base}/")
         ready(page)

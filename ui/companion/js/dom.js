@@ -7,6 +7,16 @@
 
 import { copy } from "./copy.js";
 
+/** Record text without its input hashes. A digest is for the agents that check the record; the page can't verify
+ * it, so it never shows one. The data keeps it, and the downloaded report or JSON carries it in full. */
+const DIGEST = /\s*\b(?:input_)?(?:sha-?256|sha1|md5|digest|hash)\b[\s:=]*\b[0-9a-f]{12,}\b/gi;
+const HEX = /\b(?=[0-9a-f]*[a-f])(?=[0-9a-f]*\d)[0-9a-f]{12,}\b/gi;
+export function withoutDigests(text) {
+  if (!/[0-9a-f]{12}/i.test(text)) return text;
+  return text.replace(DIGEST, "").replace(HEX, "").replace(/,\s*([,)])/g, "$1").replace(/\(\s*\)/g, "")
+    .replace(/ {2,}/g, " ").replace(/ ([,.)])/g, "$1");
+}
+
 export function h(spec, attrs = {}, ...children) {
   const [, tag = "div", rest = ""] = spec.match(/^([a-z0-9-]*)(.*)$/i);
   const el = document.createElement(tag || "div");
@@ -28,7 +38,7 @@ export function h(spec, attrs = {}, ...children) {
 function append(el, children) {
   for (const child of children.flat(Infinity)) {
     if (child === null || child === undefined || child === false || child === "") continue;
-    el.append(child instanceof Node ? child : document.createTextNode(String(child)));
+    el.append(child instanceof Node ? child : document.createTextNode(withoutDigests(String(child))));
   }
 }
 
