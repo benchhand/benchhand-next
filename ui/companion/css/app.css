@@ -325,7 +325,7 @@ body { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100dvh; o
 .callout-list li[hidden] { display: none; }
 .callout-more {
   pointer-events: auto; flex: none; padding: 0 var(--space-2); min-height: var(--size-step);
-  border: 0; background: var(--color-surface); cursor: pointer; color: var(--color-accent); font-size: var(--text-xs); font-weight: var(--weight-medium);
+  border: 0; background: var(--color-surface); cursor: pointer; color: var(--color-accent); font-size: var(--text-label); font-weight: var(--weight-medium);
   text-decoration: underline; text-underline-offset: 0.2em;
 }
 .callout-more:hover { text-decoration-thickness: 2px; }
@@ -333,7 +333,7 @@ body { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100dvh; o
 .callout-more[hidden] { display: none; }
 
 .viewer-tools {
-  position: absolute; right: var(--space-3); bottom: var(--space-3); display: flex; align-items: flex-end; gap: var(--space-2); z-index: 3;
+  position: absolute; right: var(--space-4); bottom: var(--space-4); display: flex; align-items: flex-end; gap: var(--space-2); z-index: 3;
 }
 .camera { position: relative; }
 .camera summary { list-style: none; }
@@ -344,7 +344,7 @@ body { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100dvh; o
   border-radius: var(--radius-2); box-shadow: var(--shadow-float); z-index: 8;
 }
 .legend {
-  position: absolute; left: var(--space-3); bottom: var(--space-3); display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3);
+  position: absolute; left: var(--space-4); bottom: var(--space-4); display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3);
   font-size: var(--text-xs); max-width: calc(100% - 7rem); z-index: 3;
   padding: var(--space-1) var(--space-2); background: var(--color-surface); border-radius: var(--radius-2); border: var(--line-1) solid var(--color-line);
 }
@@ -439,7 +439,7 @@ body { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100dvh; o
 .change-removed .change-mark { background: var(--color-removed); }
 .params { display: grid; grid-template-columns: minmax(0, auto) 1fr; gap: var(--space-1) var(--space-3); margin-top: var(--space-2); font-size: var(--text-sm); }
 .params dt { color: var(--color-ink-muted); overflow-wrap: anywhere; }
-.params dd { font-family: var(--font-data); overflow-wrap: anywhere; }
+.params dd { overflow-wrap: anywhere; }
 .delta del { color: var(--color-ink-muted); }
 .delta ins { text-decoration: none; font-weight: var(--weight-medium); background: var(--color-changed-tint); padding: 0 var(--space-1); }
 /* A change in Changes reads as one line of text: name, old value struck, new value. */
@@ -454,10 +454,15 @@ p.row-head > * + * { margin-left: var(--space-2); }
 .findings { display: grid; gap: var(--space-1); margin-top: var(--space-2); }
 .finding-heading { margin-top: var(--space-3); font-size: var(--text-sm); font-weight: var(--weight-medium); }
 .finding-list { display: grid; }
-.finding { padding: var(--space-2) 0 var(--space-2) var(--space-3); border-bottom: var(--line-1) dashed var(--color-line); }
+/* Each finding sits on one grid: the operation and the field names in the first column, the part and the values
+ * in the second, so part numbers and values line up from finding to finding. */
+.finding {
+  display: grid; grid-template-columns: 6.5rem minmax(0, 1fr); column-gap: var(--space-3); row-gap: var(--space-1); align-items: baseline;
+  padding: var(--space-2) 0; border-bottom: var(--line-1) dashed var(--color-line); font-size: var(--text-sm);
+}
 .finding:last-child { border-bottom: 0; }
-.finding-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-2); font-size: var(--text-sm); }
-.finding-fields { display: grid; grid-template-columns: minmax(0, auto) 1fr; gap: var(--space-1) var(--space-3); margin-top: var(--space-1); font-size: var(--text-sm); }
+.finding-subject { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-2); }
+.finding-fields { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; row-gap: var(--space-1); }
 .finding-fields dt { color: var(--color-ink-muted); }
 .finding-fields dd { overflow-wrap: anywhere; }
 .evidence { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); margin-top: var(--space-3); font-size: var(--text-sm); }
@@ -467,14 +472,14 @@ p.row-head > * + * { margin-left: var(--space-2); }
 .compare { width: 100%; margin-top: var(--space-2); table-layout: fixed; }
 .compare th:first-child, .compare td:first-child { width: 36%; }
 .compare tbody th { font-weight: var(--weight-regular); color: var(--color-ink-muted); overflow-wrap: anywhere; }
-.compare td { font-family: var(--font-data); overflow-wrap: anywhere; }
+.compare td { overflow-wrap: anywhere; }
 .compare .metric td { white-space: nowrap; overflow-wrap: normal; }
 .compare .was { color: var(--color-ink-muted); }
 .compare .now { font-weight: var(--weight-medium); }
 .compare thead th { font-weight: var(--weight-bold); }
 
 /* Files. */
-.file-name { font-family: var(--font-data); font-size: var(--text-sm); overflow-wrap: anywhere; }
+.file-name { font-size: var(--text-sm); overflow-wrap: anywhere; }
 .download-all { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding-bottom: var(--space-3); border-bottom: var(--kit-rule) solid var(--color-ink); }
 .download-all progress { flex: 1 1 8rem; accent-color: var(--color-accent); height: var(--space-2); }
 .pack-note { font-size: var(--text-sm); }
@@ -485,6 +490,7 @@ p.row-head > * + * { margin-left: var(--space-2); }
 
 /* A changed record text: removed words struck, added words on the change tint. */
 .field-path { font-size: var(--text-sm); color: var(--color-ink-muted); overflow-wrap: anywhere; }
+.field-path .path { white-space: nowrap; }
 .text-delta { margin-top: var(--space-1); font-size: var(--text-sm); max-width: var(--measure); }
 .text-delta del { color: var(--color-ink-muted); }
 .text-delta ins { text-decoration: none; background: var(--color-changed-tint); }
@@ -517,6 +523,11 @@ p.row-head > * + * { margin-left: var(--space-2); }
 .page-title { margin: 0; font-size: var(--text-xl); font-weight: var(--weight-bold); line-height: var(--leading-tight); }
 .page-title:focus { outline: none; }
 .page-body { display: grid; gap: var(--space-6); max-width: 60rem; }
+.page-main, .page-aside { display: grid; gap: var(--space-6); align-content: start; min-width: 0; }
+.page-aside > .page-section { margin: 0; }
+section.page-aside { gap: var(--space-2); }
+/* Choose a design: the decision and its alternatives read on the left, what changed since and the study beside them. */
+.page-body.page-design, .page-body.page-brief { max-width: none; grid-template-columns: minmax(0, 40rem) minmax(0, 1fr); column-gap: var(--space-7); }
 .page-section { margin: 0 0 var(--space-2); font-size: var(--text-lg); font-weight: var(--weight-bold); line-height: var(--leading-tight); }
 .page .decision .prose { margin-top: var(--space-2); }
 .page .fields { margin-top: 0; }
@@ -528,8 +539,9 @@ p.row-head > * + * { margin-left: var(--space-2); }
 .option.is-chosen { border-top: var(--kit-rule) solid var(--color-ink); }
 .option .option-name { display: flex; align-items: baseline; gap: var(--space-3); margin: 0; font-size: var(--text-md); font-weight: var(--weight-bold); }
 .option .option-name .status, .option .option-name .muted { font-size: var(--text-sm); font-weight: var(--weight-medium); }
-.option-params { width: auto; }
+.option-params { width: 100%; }
+.option-params td { overflow-wrap: anywhere; }
 .option-params th[scope="row"] { font-weight: var(--weight-regular); color: var(--color-ink-muted); padding-right: var(--space-5); }
 .stale-line { margin-bottom: var(--space-2); }
 .stale-table th, .stale-table td { padding-right: var(--space-5); }
-.page .concepts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.page .concepts { grid-template-columns: repeat(2, minmax(0, 1fr)); }

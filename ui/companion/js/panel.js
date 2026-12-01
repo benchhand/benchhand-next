@@ -101,7 +101,8 @@ function findingDetail(x, opPart) {
   const pn = opPart.get(f.subject?.assembly_operation) ?? f.subject?.part ?? null;
   const row = (label, value) => (value ? [h("dt", {}, label), h("dd", {}, value)] : null);
   return h("li.finding", {},
-    h("div.finding-head", {}, f.subject?.assembly_operation ? h("span.op", {}, f.subject.assembly_operation) : null, pn ? partRef(pn) : null,
+    h("span.op", {}, f.subject?.assembly_operation ?? ""),
+    h("span.finding-subject", {}, pn ? partRef(pn) : null,
       f.severity ? h("span.muted", {}, copy.checks.severity[f.severity] ?? f.severity) : null,
       x.segments ? h("span.muted", {}, copy.checks.segments(x.segments)) : null),
     h("dl.finding-fields", {},
@@ -170,7 +171,7 @@ async function partDetail(pn, latest) {
   return h("div.part-detail", {},
     p.part?.make_buy === "make" && p.part.material ? h("p.muted", {}, `${copy.parts.material}: ${p.part.material}`) : null,
     params.length ? [h("h5.finding-heading", {}, `${copy.parts.params} · ${copy.parts.paramsOf(latest)}`),
-      h("dl.params", {}, params.map(([k, v]) => [h("dt", {}, k), h("dd", {}, withUnit(k, v))]))] : h("p.muted", {}, copy.parts.noParams));
+      h("dl.params", {}, params.map(([k, v]) => [h("dt", {}, k), h(typeof v === "number" ? "dd.val" : "dd", {}, withUnit(k, v))]))] : h("p.muted", {}, copy.parts.noParams));
 }
 
 const round1 = (v) => (typeof v === "number" ? Number(v.toFixed(1)) : v);
@@ -194,6 +195,9 @@ function metricRows(pn, ma, mb) {
   return rows;
 }
 
+/** A value cell: mono for a raw number, the text face for words. */
+const valueCell = (cls, key, v) => h(`td.${cls}${typeof v === "number" ? ".val" : ""}`, {}, withUnit(key, v));
+
 /** Both versions' values side by side: parameter, then the compared version, then the shown one. */
 function compareTable(base, cur, params, metrics) {
   if (!params.length && !metrics.length) return null;
@@ -201,8 +205,8 @@ function compareTable(base, cur, params, metrics) {
     h("caption.visually-hidden", {}, copy.parts.compared(base.label, cur.label)),
     h("thead", {}, h("tr", {}, h("td", {}), h("th", { scope: "col" }, base.label), h("th", { scope: "col" }, cur.label))),
     h("tbody", {},
-      params.map((x) => h("tr", {}, h("th", { scope: "row" }, h("code", {}, x.name)), h("td.was", {}, withUnit(x.name, x.from)), h("td.now", {}, withUnit(x.name, x.to)))),
-      metrics.map((m) => h("tr.metric", {}, h("th", { scope: "row" }, m.name), h("td.was", {}, m.from), h("td.now", {}, m.to)))));
+      params.map((x) => h("tr", {}, h("th", { scope: "row" }, x.name), valueCell("was", x.name, x.from), valueCell("now", x.name, x.to))),
+      metrics.map((m) => h("tr.metric", {}, h("th", { scope: "row" }, m.name), h("td.was.val", {}, m.from), h("td.now.val", {}, m.to)))));
 }
 
 /** The compare's part diffs and both versions' metrics; empty with no comparison. */
@@ -376,7 +380,7 @@ async function filesTab(cur) {
     else end = h("span.muted", {}, term(copy.files.notInRecord(cur.label), copy.files.notInRecordTip));
     return h("li.row.file", { id: fileId(f), tabindex: "-1" },
       h("div.row-head", {}, icon(f.kind === "drawing" || f.kind === "report" || f.kind === "guide" ? "file-text" : "box"),
-        h("span.file-name", {}, f.name), f.part && !f.name.includes(f.part) ? h("span.muted", {}, f.part) : null,
+        h("span.file-name.path", {}, f.name), f.part && !f.name.includes(f.part) ? h("span.muted", {}, f.part) : null,
         h("span.row-end", {}, src.url ? h("span.muted", {}, `${f.format} · ${bytes(src.size)}`) : h("span.muted", {}, f.format), end)));
   };
   return [h("h3.panel-heading", {}, copy.files.heading(cur.label)), downloadAll(cur, ready),

@@ -34,7 +34,7 @@
   --weight-medium: 500;
   --weight-bold: 600;
 
-  /* Spacing: a 4 px base. */
+  /* Spacing: one 4/8 px scale (4, 8, 12, 16, 24, 32, 48). Every gap, padding and inset is a step of it. */
   --space-1: 0.25rem;
   --space-2: 0.5rem;
   --space-3: 0.75rem;

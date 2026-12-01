@@ -41,10 +41,10 @@ async function briefPage() {
   const uc = rec.project.use_case ?? {};
   const field = (label, f) => (f?.value ? [h("dt", {}, label), h("dd.prose", {}, f.value)] : null);
   const c = copy.brief.cols;
-  return [
+  return [h("div.page-main", {},
     decisionBlock(decisionOf(decisions, "intent")),
-    uc.purpose?.value || uc.users?.value ? h("dl.fields", {}, field(copy.brief.purpose, uc.purpose), field(copy.brief.users, uc.users)) : null,
-    h("section", { "aria-labelledby": "req-title" },
+    uc.purpose?.value || uc.users?.value ? h("dl.fields", {}, field(copy.brief.purpose, uc.purpose), field(copy.brief.users, uc.users)) : null),
+  h("section.page-aside", { "aria-labelledby": "req-title" },
       h("h2.page-section", { id: "req-title" }, copy.brief.requirementsOf(req.requirements.length)),
       h("table.data.req-table", {},
         h("thead", {}, h("tr", {}, h("th", { scope: "col" }, c.id), h("th", { scope: "col" }, c.text),
@@ -53,8 +53,7 @@ async function briefPage() {
           h("th", { scope: "row" }, r.id),
           h("td.prose", {}, r.text),
           h("td", {}, copy.brief.priority[r.priority] ?? r.priority),
-          h("td", {}, r.verification?.method ? copy.brief.method[r.verification.method] ?? r.verification.method : "")))))),
-  ];
+          h("td", {}, r.verification?.method ? copy.brief.method[r.verification.method] ?? r.verification.method : ""))))))];
 }
 
 /** An approval in this phase whose check results changed since: one status line, then the results as a table. */
@@ -78,7 +77,7 @@ function option(o) {
     o.summary ? h("p.prose", {}, o.summary) : null,
     params.length ? h("table.data.option-params", {},
       h("caption.visually-hidden", {}, copy.choose.paramsOf(o.label)),
-      h("tbody", {}, params.map(([k, v]) => h("tr", {}, h("th", { scope: "row" }, k), h("td.val", {}, withUnit(k, v)))))) : null);
+      h("tbody", {}, params.map(([k, v]) => h("tr", {}, h("th", { scope: "row" }, k), h(typeof v === "number" ? "td.val" : "td", {}, withUnit(k, v)))))) : null);
 }
 
 const optionLetter = (name) => name.match(/^([A-Z])\b/)?.[1] ?? null;
@@ -97,19 +96,19 @@ async function designPage() {
   const study = total ? Object.entries(total).filter(([k]) => k !== "criterion" && k !== "weight")
     .map(([name, score]) => ({ name, score: Number(score), image: concepts.images?.find((i) => i.includes(`concept-${optionLetter(name)}-`)) }))
     .sort((a, b) => b.score - a.score) : [];
-  return [
+  return [h("div.page-main", {},
     decisionBlock(variant),
     h("section", { "aria-labelledby": "alt-title" },
       h("h2.page-section", { id: "alt-title" }, variant ? copy.choose.weighed(variant.id) : copy.choose.alternatives),
-      h("ul.options", {}, options.map(option))),
+      h("ul.options", {}, options.map(option)))),
+  h("div.page-aside", {},
     stale.map((c) => staleBlock(c, decisions)),
     study.length ? h("section", { "aria-labelledby": "study-title" },
       h("h2.page-section", { id: "study-title" }, copy.choose.study(concepts.study)),
       h("ul.concepts", {}, study.map((s) => h("li.concept", {},
         s.image ? h("img", { src: s.image, alt: copy.choose.image(s.name), loading: "lazy", width: "320", height: "240" }) : null,
         h("span.concept-name", {}, s.name),
-        h("span.concept-score", {}, h("span.muted", {}, copy.choose.total), h("span.val", {}, fmt(s.score))))))) : null,
-  ];
+        h("span.concept-score", {}, h("span.muted", {}, copy.choose.total), h("span.val", {}, fmt(s.score))))))) : null)];
 }
 
 const RENDER = { brief: briefPage, design: designPage };
@@ -137,7 +136,7 @@ async function drawPage() {
     return;
   }
   const title = copy.phases.titles[PHASE_OF[state.page]];
-  const body = h("div.page-body", { "aria-busy": "true" }, skeleton(6));
+  const body = h(`div.page-body.page-${state.page}`, { "aria-busy": "true" }, skeleton(6));
   fill(el, h("div.page-head", {},
     h("button.btn.btn-quiet.page-back", { type: "button", "data-key": "page-back", "aria-keyshortcuts": "Escape", title: copy.page.backTip,
       onClick: closePage }, icon("arrow-left"), h("span", {}, copy.page.back)),

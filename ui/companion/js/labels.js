@@ -17,9 +17,9 @@ import { h, fmt } from "./dom.js";
 import { state, isSelected, isHidden } from "./state.js";
 
 const LEVELS = [3, 1, 0];      // lines per label, from the most to the least
-const EDGE = 12;               // px between a label column and the pane edge
-const GAP = 6;                 // px between stacked labels
-const INSET = 10;              // px the clamped anchor keeps from the pane edge
+const EDGE = 16;               // px between a label column and the pane edge: the viewer bar's inset
+const GAP = 8;                 // px between stacked labels (the 4/8 scale)
+const INSET = 8;               // px the clamped anchor keeps from the pane edge
 const NS = "http://www.w3.org/2000/svg";
 
 let THREE = null;
