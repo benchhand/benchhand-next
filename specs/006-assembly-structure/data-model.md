@@ -152,9 +152,11 @@ The `fit-limits-mm` row is out of scope (spec, Out of scope).
 ## In-process entities, which are not wire shapes
 
 - **`ResolvedOccurrence`** (`record/rules/roles.py`): an occurrence's id, PN, resolved role, context group or
-  none, sourcing group (`made`, `purchased` or `existing`), purchased-part class or none, filter category,
-  whether it is a stowed kit item (FR-010), product-tree path or none, scene-tree path, and identity
-  (`PN@occurrence`, or the PN for an implicit occurrence). Each path is a tuple of nodes. A node has a stable
+  none, sourcing, purchased-part class or none, filter category, whether it is a stowed kit item (FR-010),
+  product-tree path or none, scene-tree path, and identity (`PN@occurrence`, or the PN for an implicit
+  occurrence). Sourcing is the part's `make_buy`: `make`, `buy` or `existing`. It's none when the PN has no part
+  record yet. `[Made]` and `[Purchased]` stay the product tree's labels for `make` and `buy`. Each path is a
+  tuple of nodes. A node has a stable
   key (a subassembly's id, or a reserved group name) and a display label (a title, or the bracketed name), so
   the key never depends on a title (FR-036). It's a frozen dataclass that validate, the evidence
   generator and the BOM rule all read. Its values are the contract's unions, never a second spelling of them.

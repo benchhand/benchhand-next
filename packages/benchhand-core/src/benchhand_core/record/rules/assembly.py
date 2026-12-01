@@ -68,6 +68,9 @@ class Inventory:
     # Each occurrence's id to its composed placement (FR-012). An occurrence of a subassembly on or below a cycle
     # has none: its chain never reaches the assembly frame.
     placements: Mapping[str, ComposedPlacement] = field(default_factory=dict)
+    # The id of each subassembly the first definitions' walk from the roots reaches, each after its parent. One on
+    # or below a cycle of parent links is never reached.
+    subassembly_order: tuple[str, ...] = ()
 
     @property
     def too_large(self) -> bool:
@@ -309,9 +312,9 @@ def parent_graph(definitions: Mapping[str, Subassembly]) -> dict[str, set[str]]:
 
 
 def _subassembly_chains(definitions: Mapping[str, Subassembly]) -> dict[str, ComposedPlacement]:
-    """The composed placement of each subassembly the walk from the roots reaches. The walk takes each id after
-    its parent, so a parent's chain is composed before its children's; a subassembly on or below a cycle has
-    none."""
+    """The composed placement of each subassembly the walk from the roots reaches, in the walk's order. The walk
+    takes each id after its parent, so a parent's chain is composed before its children's; a subassembly on or
+    below a cycle has none."""
     _, walked = _walk_from_roots(parent_graph(definitions))
     chains: dict[str, ComposedPlacement] = {}
     for ident in walked:
@@ -409,7 +412,8 @@ def _build_inventory(assembly: Assembly, parts: Mapping[str, Part]) -> tuple[Inv
         if raw.id not in group_of:
             message = f"@{raw.id} belongs to no subassembly"
             findings.append(_error("assembly.occurrence", message, "occurrences", index))
-    placements = _occurrence_placements(assembly, group_of, _subassembly_chains(first_definitions(assembly)))
+    chains = _subassembly_chains(first_definitions(assembly))
+    placements = _occurrence_placements(assembly, group_of, chains)
     frames = _frames(Inventory(occurrences, frozenset(parts), placements=placements), parts)
     findings += frames
     # An occurrence with no composed placement sits on or below a cycle of parent links: refused, though the
@@ -417,7 +421,12 @@ def _build_inventory(assembly: Assembly, parts: Mapping[str, Part]) -> tuple[Inv
     unplaced = placements.keys() != occurrences.keys()
     refused = unplaced or any(finding.code != UNKNOWN_PART for finding in findings)
     built = Inventory(
-        occurrences, frozenset(parts), refused=refused, subassembly_of=group_of, placements=placements
+        occurrences,
+        frozenset(parts),
+        refused=refused,
+        subassembly_of=group_of,
+        placements=placements,
+        subassembly_order=tuple(chains),
     )
     return built, findings
 

@@ -138,6 +138,19 @@ def test_a_member_of_a_cycle_has_no_composed_placement() -> None:
     assert found.placement == {PN: ()}
 
 
+def test_the_nesting_order_puts_each_parent_first_and_leaves_out_a_cycle() -> None:
+    """The order the resolver settles inherited roles in, carried from the inventory's one walk."""
+    record = {
+        "subassemblies": [
+            subassembly("head", parent="arm"),
+            subassembly("arm", parent="base"),
+            subassembly("base"),
+            subassembly("loop", parent="loop"),
+        ]
+    }
+    assert nesting.nesting(*placed(record)).order == ("base", "arm", "head")
+
+
 def test_a_final_marker_on_a_nested_subassembly_with_a_child_changes_nothing_else() -> None:
     """The marked node keeps its parent and its child, its members and every composed placement (FR-013, C3)."""
     unmarked = placed(THREE_DEEP)
