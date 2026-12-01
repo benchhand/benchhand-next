@@ -7,6 +7,7 @@ compiled programs, on cel-expr-python."""
 
 from benchhand_core.cel.host import (
     CelHost,
+    CheckedProgram,
     CheckIssue,
     CheckResult,
     LoadedScope,
@@ -18,6 +19,7 @@ from benchhand_core.cel.profile import ScopeRefused
 
 __all__ = [
     "CelHost",
+    "CheckedProgram",
     "CheckIssue",
     "CheckResult",
     "LoadedScope",

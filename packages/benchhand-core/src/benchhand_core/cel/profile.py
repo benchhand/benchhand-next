@@ -319,10 +319,54 @@ def _read_bounded(root: Traversable, file: str, scope: str, bound: int) -> bytes
 
 
 def _parsed(data: bytes, scope: str, file: str) -> JsonValue:
+    """The manifest ``data`` decoded, after a scan that refuses nesting past ``MAX_JSON_DEPTH`` before the
+    decoder recurses into it. An object that repeats a key is refused, so that no member is dropped before the
+    digest is taken (RFC 8785, section 3.1)."""
     try:
-        return json.loads(data)
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise _refused(PROFILE_INVALID, scope, file, "the manifest isn't UTF-8 JSON") from None
+    if _nests_deeper_than(text, MAX_JSON_DEPTH):
+        message = f"the manifest is nested deeper than {MAX_JSON_DEPTH} levels, the bound cel.max_json_depth (FR-048)"
+        raise _refused(LIMIT_EXCEEDED, scope, file, message)
+    try:
+        return json.loads(text, object_pairs_hook=_unique_members)
+    except _DuplicateKey:
+        raise _refused(PROFILE_INVALID, scope, file, "the manifest repeats a key in one object") from None
     except (ValueError, RecursionError):
         raise _refused(PROFILE_INVALID, scope, file, "the manifest isn't JSON") from None
+
+
+class _DuplicateKey(ValueError):
+    """An object of the manifest repeats a key."""
+
+
+def _unique_members(pairs: list[tuple[str, JsonValue]]) -> dict[str, JsonValue]:
+    members: dict[str, JsonValue] = {}
+    for key, value in pairs:
+        if key in members:
+            raise _DuplicateKey
+        members[key] = value
+    return members
+
+
+_JSON_NESTING_TOKEN = re.compile(r'"[^"\\]*(?:\\.[^"\\]*)*"|[\[\]{}]', re.DOTALL)
+"""A JSON string, whose brackets don't nest, or a bracket outside one."""
+
+
+def _nests_deeper_than(text: str, bound: int) -> bool:
+    """Whether the JSON ``text`` opens more than ``bound`` objects and arrays inside each other, counting the
+    outermost as one. The scan is iterative and skips string contents."""
+    depth = 0
+    for token in _JSON_NESTING_TOKEN.finditer(text):
+        mark = token[0]
+        if mark in ("[", "{"):
+            depth += 1
+            if depth > bound:
+                return True
+        elif mark in ("]", "}"):
+            depth = max(0, depth - 1)
+    return False
 
 
 def _digest(document: JsonValue, scope: str, file: str) -> str:

@@ -13,10 +13,25 @@ from pathlib import Path
 import pytest
 from benchhand_contracts import schema_at
 from benchhand_contracts.models.cel.scope_schema import ScopeSlot
-from benchhand_core.cel import CelHost, CheckIssue, CheckResult, ProgramRefused, string_literal
+from benchhand_core.cel import (
+    CelHost,
+    CheckedProgram,
+    CheckIssue,
+    CheckResult,
+    ProgramRefused,
+    string_literal,
+)
 from benchhand_core.cel.findings import CHECK_FAILED, CHECK_OUTPUT_TYPE, NESTING_MESSAGE, located_message
-from benchhand_core.cel.host import PACKAGED_PROFILES, SLOT_OUTPUT_TYPES, engine_issues
+from benchhand_core.cel.host import (
+    PACKAGED_PROFILES,
+    PROGRAM_ELSEWHERE,
+    SLOT_OUTPUT_TYPES,
+    _verified_bundle_program,
+    engine_issues,
+)
 from cel_expr_python import cel
+
+from .conftest import rewrite_manifest
 
 GATE_TYPE = "benchhand.contracts.record.decision.GateDecision"
 PART_TYPE = "benchhand.contracts.record.part.Part"
@@ -168,19 +183,41 @@ def test_a_header_inside_a_literal_is_never_read_as_an_issue(host: CelHost) -> N
     assert [issue.message for issue in result.issues] == ["no overload of _+_ takes (string, int)"]
 
 
-def test_a_message_spanning_lines_keeps_only_the_first_issue() -> None:
+def test_a_message_spanning_lines_keeps_only_the_later_issues_its_source_verifies() -> None:
+    expression = "(a\nsomething\n  b"
     error = (
         "INVALID_ARGUMENT: ERROR: <input>:1:2: Syntax error: token 'a\n"
-        "ERROR: <input>:3:4: undeclared reference to 'leaked' (in container '')\n | x\n | ^ [INVALID_ARGUMENT]"
+        "ERROR: <input>:2:1: undeclared reference to 'leaked' (in container '')\n | x\n | ^\n"
+        "ERROR: <input>:9:1: undeclared reference to 'outside' (in container '')\n | b\n | ^\n"
+        "ERROR: <input>:3:1: undeclared reference to 'caret' (in container '')\n |   b\n | ..^\n"
+        "ERROR: <input>:3:3: undeclared reference to 'b' (in container '')\n |   b\n | ..^ [INVALID_ARGUMENT]"
     )
-    assert engine_issues(error) == (CheckIssue(CHECK_FAILED, 1, 2, "the expression doesn't parse as CEL"),)
+    assert engine_issues(error, expression) == (
+        CheckIssue(CHECK_FAILED, 1, 2, "the expression doesn't parse as CEL"),
+        CheckIssue(CHECK_FAILED, 3, 3, "the scope declares no variable or function b"),
+    )
+
+
+def test_two_genuine_issues_on_a_multiline_expression_are_both_returned(host: CelHost) -> None:
+    # The second issue sits on an empty line, which the checker writes without an excerpt.
+    result = host.check(ScopeSlot.gate_requirement, "(`a\n\n")
+    assert [(issue.code, issue.line, issue.column) for issue in result.issues] == [
+        (CHECK_FAILED, 1, 2),
+        (CHECK_FAILED, 3, 1),
+    ]
+
+
+def test_excerpts_with_tabs_and_non_ascii_text_verify(host: CelHost) -> None:
+    expression = 'decision.id == "\u00e9\U0001f600" &&\n\tnope &&\n  "\u65e5" == zz'
+    result = host.check(ScopeSlot.gate_requirement, expression)
+    assert [(issue.line, issue.column) for issue in result.issues] == [(2, 2), (3, 10)]
 
 
 def test_an_unrecognised_checker_message_gives_fixed_text() -> None:
     error = (
         "INVALID_ARGUMENT: ERROR: <input>:1:1: something 'quoted-literal' new\n | x\n | ^ [INVALID_ARGUMENT]"
     )
-    assert engine_issues(error) == (
+    assert engine_issues(error, "x") == (
         CheckIssue(CHECK_FAILED, 1, 1, "the checker refuses the expression here"),
     )
 
@@ -219,28 +256,56 @@ def test_check_returns_no_bundle_and_writes_no_file(tmp_path: Path, monkeypatch:
     assert _tree(packaged) == before
 
 
-# --- program: a compiled payload, never checked again --------------------------------------------------------
+# --- program: a checked program of its own scope and profile, never checked again -----------------------------
 
 
-def test_program_evaluates_a_payload_without_checking_it_again(host: CelHost) -> None:
+def test_program_runs_a_checked_program_of_its_scope_without_checking_it_again(host: CelHost) -> None:
+    checked = host.check(ScopeSlot.gate_requirement, "true && !false").program
+    assert checked is not None
+    program = host.program("synthetic.gate", checked)
+    assert (program.scope, program.output_type) == ("synthetic.gate", "bool")
+    assert program.profile_digest == host.load("synthetic.gate").profile_digest
+    assert program.expression.eval().value() is True
+
+
+def test_program_refuses_a_program_checked_in_another_scope(host: CelHost) -> None:
+    # part.decisions reads a variable the gate scope doesn't declare, so running it there would bypass its check.
+    checked = host.check(ScopeSlot.checks_by_iteration, "part.decisions").program
+    assert checked is not None
+    assert host.check(ScopeSlot.gate_requirement, "part.decisions.size() == 0").issues[0].code == CHECK_FAILED
+    with pytest.raises(ProgramRefused, match=PROGRAM_ELSEWHERE):
+        host.program("synthetic.gate", checked)
+
+
+def test_program_refuses_a_program_checked_against_another_profile_digest(
+    host: CelHost, profiles: Path
+) -> None:
+    checked = host.check(ScopeSlot.gate_requirement, 'decision.id == "G1"').program
+    assert checked is not None
+    rewrite_manifest(profiles, "synthetic.gate", {"extensions": [{"name": "math", "version": 2}]})
+    changed = CelHost(SCOPES, profiles=profiles)
+    assert changed.load("synthetic.gate").profile_digest != checked.profile_digest
+    with pytest.raises(ProgramRefused, match=PROGRAM_ELSEWHERE):
+        changed.program("synthetic.gate", checked)
+
+
+def test_program_refuses_a_bundle_program_whose_recorded_digest_was_tampered_with(host: CelHost) -> None:
+    checked = host.check(ScopeSlot.gate_requirement, 'decision.id == "G1"').program
+    assert checked is not None
+    tampered = _verified_bundle_program("synthetic.gate", "0" * 64, checked._payload)
+    with pytest.raises(ProgramRefused, match=PROGRAM_ELSEWHERE):
+        host.program("synthetic.gate", tampered)
+
+
+def test_a_verified_bundle_program_runs_without_a_second_check(host: CelHost) -> None:
     other = cel.NewEnv(
         config=cel.NewEnvConfigFromYaml('name: "other"\nvariables:\n  - name: "w"\n    type_name: "int"\n')
     )
-    payload = other.compile("w + 1").serialize()
-    assert host.check(ScopeSlot.gate_requirement, "w + 1 == 3").issues[0].code == CHECK_FAILED
-
-    program = host.program("synthetic.gate", payload)
-
+    digest = host.load("synthetic.gate").profile_digest
+    verified = _verified_bundle_program("synthetic.gate", digest, other.compile("w + 1").serialize())
+    program = host.program("synthetic.gate", verified)
     assert program.output_type == "int"
     assert program.expression.eval(data={"w": 2}).value() == 3
-
-
-def test_program_round_trips_a_checked_expression_of_the_scope(host: CelHost) -> None:
-    checked = host.check(ScopeSlot.gate_requirement, "true && !false").program
-    assert checked is not None
-    program = host.program("synthetic.gate", checked.expression.serialize())
-    assert program.output_type == "bool"
-    assert program.expression.eval().value() is True
 
 
 @pytest.mark.parametrize(
@@ -248,9 +313,19 @@ def test_program_round_trips_a_checked_expression_of_the_scope(host: CelHost) ->
     [b"\xff\xff not an Any", cel.NewEnv().compile("1 + 1", disable_check=True).serialize()],
     ids=["not-an-any", "parsed-not-checked"],
 )
-def test_program_refuses_a_payload_that_isnt_a_checked_expression(host: CelHost, payload: bytes) -> None:
+def test_program_refuses_bytes_that_arent_a_checked_expression(host: CelHost, payload: bytes) -> None:
+    verified = _verified_bundle_program("synthetic.gate", host.load("synthetic.gate").profile_digest, payload)
     with pytest.raises(ProgramRefused):
-        host.program("synthetic.gate", payload)
+        host.program("synthetic.gate", verified)
+
+
+def test_a_checked_program_is_made_only_by_the_host(host: CelHost) -> None:
+    checked = host.check(ScopeSlot.gate_requirement, "true").program
+    assert checked is not None
+    with pytest.raises(TypeError):
+        CheckedProgram("synthetic.gate", checked.profile_digest, checked._payload)
+    with pytest.raises(TypeError):
+        dataclasses.replace(checked, scope="synthetic.part")
 
 
 # --- one string literal --------------------------------------------------------------------------------------
@@ -266,6 +341,8 @@ def test_program_refuses_a_payload_that_isnt_a_checked_expression(host: CelHost,
         'r"none"',
         "R'none'",
         '"n\\x6fne"',
+        '"""n\\x6fne"""',
+        "'''\\u006eone'''",
         ' ( "none" ) ',
         '"none" // x',
     ],
@@ -286,6 +363,8 @@ def test_string_literal_recognises_every_spelling_of_one_literal(expression: str
         "1",
         'b"none"',
         '["none"][0]',
+        '["none"].map(x, x)[0]',
+        '["x"].exists(x, x == "none") ? "none" : ""',
         "",
     ],
 )

@@ -5,8 +5,8 @@
 """The CEL host adapter on cel-expr-python (spec 002, FR-022 to FR-026; ADR-0020, "Engine roles"; research R9).
 
 ``CelHost`` loads a scope's environment from its packaged, verified profile (``profile.read_scope_profile``),
-checks a standalone expression against it, and turns a compiled bundle payload into a program without checking
-it again. cel-expr-python is the only engine it runs. It builds the environment from the manifest alone: a
+checks a standalone expression against it, and turns a checked program of that scope and profile into an evaluable
+program without checking it again. cel-expr-python is the only engine it runs. It builds the environment from the manifest alone: a
 descriptor pool from the verified descriptor-set bytes, and an env config written in memory, never the
 generated env YAML.
 
@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import InitVar, dataclass, field
 from importlib.resources import files
 from importlib.resources.abc import Traversable
 from types import MappingProxyType
@@ -87,22 +87,51 @@ class CheckIssue:
 
 @dataclass(frozen=True)
 class Program:
-    """A checked expression of one scope, ready to evaluate without checking it again (FR-025)."""
+    """A checked expression of one scope and profile, ready to evaluate without checking it again (FR-025)."""
 
     scope: str
+    profile_digest: str
     output_type: str
     """The checked output type in CEL's notation, such as ``bool`` or ``list(string)``."""
     expression: cel.Expression = field(repr=False, compare=False)
 
 
+_MINT = object()
+"""The token only this module holds, so that a ``CheckedProgram`` comes only from ``CelHost.check`` or
+``_verified_bundle_program``."""
+
+
+@dataclass(frozen=True, eq=False)
+class CheckedProgram:
+    """A checked expression's ``cel.expr.CheckedExpr`` bytes, bound to the scope and the profile digest it was
+    checked against. ``CelHost.check`` makes one; so does the bundle verifier, through
+    ``_verified_bundle_program``. ``CelHost.program`` runs it only in that scope at that profile digest."""
+
+    scope: str
+    profile_digest: str
+    _payload: bytes = field(repr=False)
+    _mint: InitVar[object] = None
+
+    def __post_init__(self, _mint: object) -> None:
+        if _mint is not _MINT:
+            raise TypeError("a CheckedProgram comes only from CelHost.check or a verified bundle")
+
+
+# STUB(bhn-4e7v): the bundle verifier calls this once it has judged a bundle valid, its recorded profile digest
+# included (FR-024, FR-045).
+def _verified_bundle_program(scope: str, profile_digest: str, payload: bytes) -> CheckedProgram:
+    """The ``CheckedProgram`` of a bundle payload of ``scope`` whose bundle records ``profile_digest``."""
+    return CheckedProgram(scope, profile_digest, bytes(payload), _MINT)
+
+
 @dataclass(frozen=True)
 class CheckResult:
     """What checking one standalone expression gives: every issue, the checked output type (None when the
-    expression doesn't type), and the program when there is no issue."""
+    expression doesn't type), and the checked program when there is no issue."""
 
     issues: tuple[CheckIssue, ...]
     output_type: str | None
-    program: Program | None
+    program: CheckedProgram | None
 
 
 @dataclass(frozen=True, eq=False)
@@ -122,8 +151,12 @@ class LoadedScope:
 
 
 class ProgramRefused(ValueError):
-    """A payload that isn't a ``google.protobuf.Any`` holding a ``cel.expr.CheckedExpr`` this scope's
-    environment deserializes."""
+    """A checked program that can't run here: it was checked against another scope or profile, or its bytes
+    aren't a ``google.protobuf.Any`` holding a ``cel.expr.CheckedExpr`` this scope's environment
+    deserializes."""
+
+
+PROGRAM_ELSEWHERE = "the program was checked against another scope or profile, so it can't run in this one"
 
 
 class CelHost:
@@ -165,31 +198,40 @@ class CelHost:
         try:
             expression_checked = loaded.env.compile(expression)
         except RuntimeError as refused:
-            return CheckResult(engine_issues(str(refused)), None, None)
+            return CheckResult(engine_issues(str(refused), expression), None, None)
         output_type = cel_type_name(expression_checked.return_type().name())
         expected = SLOT_OUTPUT_TYPES[scope]
         if output_type != expected:
             message = f"this {scope.value} expression gives {output_type}, not {expected}"
             return CheckResult((CheckIssue(CHECK_OUTPUT_TYPE, 1, 1, message),), output_type, None)
-        return CheckResult((), output_type, Program(name, output_type, expression_checked))
+        checked = CheckedProgram(name, loaded.profile_digest, expression_checked.serialize(), _MINT)
+        return CheckResult((), output_type, checked)
 
-    def program(self, scope: str, payload: bytes) -> Program:
-        """The program of a compiled payload of ``scope``, deserialized without checking it again (FR-025).
-        Raises ``ProgramRefused`` for a payload that isn't a checked expression, and ``ScopeRefused`` as
+    def program(self, scope: str, checked: CheckedProgram) -> Program:
+        """The program of ``checked`` in ``scope``, deserialized without checking it again (FR-025). Raises
+        ``ProgramRefused`` when ``checked`` was checked against another scope, or against a profile digest
+        other than the loaded scope's, and when its bytes aren't a checked expression; ``ScopeRefused`` as
         ``load`` does."""
         loaded = self.load(scope)
-        data = bytes(payload)
-        try:
-            wrapped = any_pb2.Any.FromString(data)
-        except DecodeError:
-            raise ProgramRefused("the payload isn't a google.protobuf.Any") from None
-        if wrapped.type_url != CHECKED_EXPR_TYPE_URL:
-            raise ProgramRefused("the payload doesn't hold a cel.expr.CheckedExpr")
-        try:
-            expression = loaded.env.deserialize(data)
-        except RuntimeError:
-            raise ProgramRefused("the payload doesn't deserialize in this scope's environment") from None
-        return Program(scope, cel_type_name(expression.return_type().name()), expression)
+        if checked.scope != scope or checked.profile_digest != loaded.profile_digest:
+            raise ProgramRefused(PROGRAM_ELSEWHERE)
+        expression = _deserialize(loaded, checked._payload)
+        return Program(
+            scope, loaded.profile_digest, cel_type_name(expression.return_type().name()), expression
+        )
+
+
+def _deserialize(loaded: LoadedScope, payload: bytes) -> cel.Expression:
+    try:
+        wrapped = any_pb2.Any.FromString(payload)
+    except DecodeError:
+        raise ProgramRefused("the payload isn't a google.protobuf.Any") from None
+    if wrapped.type_url != CHECKED_EXPR_TYPE_URL:
+        raise ProgramRefused("the payload doesn't hold a cel.expr.CheckedExpr")
+    try:
+        return loaded.env.deserialize(payload)
+    except RuntimeError:
+        raise ProgramRefused("the payload doesn't deserialize in this scope's environment") from None
 
 
 # --- the environment ----------------------------------------------------------------------------------------
@@ -264,18 +306,20 @@ def _quoted(value: str) -> str:
 _STATUS_PREFIX = re.compile(r"[A-Z_]+: ")
 _STATUS_SUFFIX = re.compile(r" \[[A-Z_]+\]\Z")
 _HEADER = re.compile(r"ERROR: <input>:(\d+):(\d+): (.*)")
-_SNIPPET = re.compile(r" \| .*")
-_CARET = re.compile(r" \| .*\^")
 _NESTING = "Expression recursion limit exceeded."
+_EXCERPT = " | "
 
 
-def engine_issues(error: str) -> tuple[CheckIssue, ...]:
-    """The issues of the checker's refusal ``error``, one per issue it reports, each ``cel.check.failed``.
+def engine_issues(error: str, expression: str) -> tuple[CheckIssue, ...]:
+    """The issues of the checker's refusal ``error`` of ``expression``, each ``cel.check.failed``.
 
-    The checker writes each issue as three lines: ``ERROR: <input>:<line>:<column>: <message>``, the source
-    line, and a caret line. The source lines are never read. When the text doesn't hold that shape
-    throughout, as when a message spans lines, only the first issue is kept, since a later header could come
-    from the expression's own text."""
+    The checker writes each issue as a header, ``ERROR: <input>:<line>:<column>: <message>``, then the
+    excerpt ``" | "`` and the source line (a tab shown as a space), then a caret line: one ``.`` per ASCII
+    code point and one ``．`` per other code point before the column, and ``^``. It writes no excerpt for an
+    empty source line. The first header opens the text, so it is always the checker's. A later header is kept
+    only when its line and column fall inside ``expression`` and its excerpt and caret are those of that spot,
+    since a message that spans lines could carry a header-shaped line of the expression's own text; one that
+    can't be verified is skipped. The excerpts are compared, never quoted."""
     body = _STATUS_SUFFIX.sub("", _STATUS_PREFIX.sub("", error, count=1))
     if body.startswith(_NESTING):
         return (CheckIssue(CHECK_FAILED, 1, 1, NESTING_MESSAGE),)
@@ -283,28 +327,37 @@ def engine_issues(error: str) -> tuple[CheckIssue, ...]:
     first = _HEADER.fullmatch(lines[0])
     if first is None:
         return (CheckIssue(CHECK_FAILED, 1, 1, UNRECOGNISED_MESSAGE),)
-    blocks = _blocks(lines)
-    headers = blocks if blocks is not None else [first]
-    return tuple(
-        CheckIssue(CHECK_FAILED, max(1, int(header[1])), max(1, int(header[2])), issue_message(header[3]))
-        for header in headers
-    )
+    source = expression.split("\n")
+    issues = [_header_issue(first)]
+    index = max(1, _verified_block(lines, 0, first, source))
+    while index < len(lines):
+        header = _HEADER.fullmatch(lines[index])
+        width = 0 if header is None else _verified_block(lines, index, header, source)
+        if header is not None and width:
+            issues.append(_header_issue(header))
+        index += max(1, width)
+    return tuple(issues)
 
 
-def _blocks(lines: list[str]) -> list[re.Match[str]] | None:
-    if len(lines) % 3:
-        return None
-    headers = []
-    for start in range(0, len(lines), 3):
-        header = _HEADER.fullmatch(lines[start])
-        if (
-            header is None
-            or not _SNIPPET.fullmatch(lines[start + 1])
-            or not _CARET.fullmatch(lines[start + 2])
-        ):
-            return None
-        headers.append(header)
-    return headers
+def _header_issue(header: re.Match[str]) -> CheckIssue:
+    return CheckIssue(CHECK_FAILED, max(1, int(header[1])), max(1, int(header[2])), issue_message(header[3]))
+
+
+def _verified_block(lines: list[str], index: int, header: re.Match[str], source: list[str]) -> int:
+    """The number of lines of the issue whose header is ``lines[index]``, when its location and excerpt are
+    those of ``source``; otherwise 0."""
+    line, column = int(header[1]), int(header[2])
+    if not 1 <= line <= len(source):
+        return 0
+    text = source[line - 1]
+    if not 1 <= column <= len(text) + 1:
+        return 0
+    if not text:
+        return 1
+    if index + 2 >= len(lines) or lines[index + 1] != _EXCERPT + text.replace("\t", " "):
+        return 0
+    caret = "".join("." if character.isascii() else "\uff0e" for character in text[: column - 1])
+    return 3 if lines[index + 2] == f"{_EXCERPT}{caret}^" else 0
 
 
 # --- CEL notation of a checked type -------------------------------------------------------------------------

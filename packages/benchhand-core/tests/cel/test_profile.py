@@ -158,6 +158,41 @@ def test_manifest_of_another_scope_is_refused(profiles: Path) -> None:
     assert _codes(_refusal(profiles)) == [PROFILE_INVALID]
 
 
+def test_manifest_that_repeats_a_key_is_refused(profiles: Path) -> None:
+    # json.loads would keep the last member, so the digest would be that of the manifest without the first.
+    manifest = profiles / f"{GATE}.profile.json"
+    text = manifest.read_text(encoding="utf-8")
+    manifest.write_text(
+        text.replace('"container": ""', '"container": "x", "container": ""'), encoding="utf-8"
+    )
+    refused = _refusal(profiles)
+    assert _codes(refused) == [PROFILE_INVALID]
+    assert "repeats a key" in refused.findings[0].message
+
+
+def _nested(levels: int) -> str:
+    return "[" * levels + "]" * levels
+
+
+@pytest.mark.parametrize("levels", [64, 200_000], ids=["65-levels", "past-the-decoders-recursion-limit"])
+def test_manifest_nested_past_its_depth_bound_is_refused_before_it_is_decoded(
+    profiles: Path, levels: int
+) -> None:
+    # The manifest object is level 1, so 64 nested arrays in it make 65 levels.
+    manifest = profiles / f"{GATE}.profile.json"
+    manifest.write_text('{"container": ' + _nested(levels) + "}", encoding="utf-8")
+    refused = _refusal(profiles)
+    assert _codes(refused) == [LIMIT_EXCEEDED]
+    assert "cel.max_json_depth" in refused.findings[0].message
+
+
+def test_the_depth_scan_skips_brackets_inside_strings(profiles: Path) -> None:
+    rewrite_manifest(profiles, GATE, {"container": '\\"' + "[" * 100 + "{" * 100})
+    refused = _refusal(profiles)
+    assert _codes(refused) == [PROFILE_INVALID]
+    assert "Cel.Profile at /container" in refused.findings[0].message
+
+
 def test_variable_whose_message_isnt_in_the_descriptor_set_is_refused(profiles: Path) -> None:
     rewrite_manifest(
         profiles, GATE, {"variables": [{"name": "decision", "type": "benchhand.contracts.Missing"}]}
