@@ -108,7 +108,7 @@ The fixture holds the prototype's rules only. benchhand's `policy.mode == "auto"
   - the placement of the profile findings
   - the `has()` guards on the late facts
   - the stage outputs and the stage checks.
-- `hybrid.yaml` is the hybrid profile, `flow.definition {id: hybrid}`. It keeps that graph and adds the `brief` gate on the edge out of `specify`. It also carries `asks_user` on every human step, and the phases, commitments, check evidence and finding routes of the hybrid wire data.
+- `hybrid.yaml` is the hybrid profile, `flow.definition {id: hybrid, revision: 1}`. It keeps that graph and adds the `brief` gate on the edge out of `specify`. It also carries `asks_user` on every human step, and the phases, commitments, check evidence and finding routes of the hybrid wire data.
 
 `packages/benchhand-core/tests/flow/test_shipped_flow.py` evaluates both against activations that this contract accepts.
 

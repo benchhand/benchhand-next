@@ -35,9 +35,12 @@ PROFILES = (LEGACY, HYBRID)
 RULE_LISTS = ("checks-by-iteration.celpolicy", "dispatch.celpolicy", "fidelity.celpolicy", "rigor.celpolicy")
 STAGED = "provisional+full+human"
 KEY_GATES = {
-    LEGACY: {"design_freeze", "release"},
+    LEGACY: {"layout_freeze", "design_freeze", "release"},
     HYBRID: {"brief", "layout_freeze", "design_freeze", "release"},
 }
+# STUB(bhn-tsiu): the activation carries no provisional required set, so each staged gate's provisional step holds
+# this always-false requirement, which refuses the step until it does.
+PROVISIONAL_PLACEHOLDER = "false"
 # Each late fact (FR-060), as the path an expression reads it by and where the test activation holds it.
 LATE_FACTS = {
     "light_review.mechanical": ("light_review", "mechanical"),
@@ -208,6 +211,17 @@ class Requirement(NamedTuple):
 
 
 def _requirements(shipped: Shipped) -> Iterator[Requirement]:
+    """Each gate requirement but the provisional placeholders, which `_placeholders` gives."""
+    for requirement in _every_requirement(shipped):
+        if requirement.text != PROVISIONAL_PLACEHOLDER:
+            yield requirement
+
+
+def _placeholders(shipped: Shipped) -> list[Requirement]:
+    return [r for r in _every_requirement(shipped) if r.text == PROVISIONAL_PLACEHOLDER]
+
+
+def _every_requirement(shipped: Shipped) -> Iterator[Requirement]:
     for g, gate in enumerate(shipped.data["gates"]):
         for step, expressions in gate["requires"].items():
             for e, text in enumerate(expressions):
@@ -364,7 +378,7 @@ def test_every_human_step_that_asks_reads_the_gates_mode(shipped: Shipped) -> No
 
 def test_a_middle_gate_closes_under_auto_without_an_answer_and_asks_otherwise(legacy: Shipped) -> None:
     middle = [g for g in legacy.data["gates"] if g["id"] not in KEY_GATES[LEGACY]]
-    assert [g["id"] for g in middle] == ["intent", "variant", "layout_freeze", "parts", "detail", "analysis"]
+    assert [g["id"] for g in middle] == ["intent", "variant", "parts", "detail", "analysis"]
     for gate in middle:
         activation = _gate_activation(legacy, gate)
         assert _human_holds(legacy, gate, _with_mode(activation, "auto", None)), gate["id"]
@@ -380,6 +394,15 @@ def test_a_staged_human_step_needs_the_approval_to_cite_its_provisional_decision
         if gate["kind"] == STAGED and _asks(gate):
             activation = _with_mode(_gate_activation(shipped, gate), "ask", uncited)
             assert not _human_holds(shipped, gate, activation), gate["id"]
+
+
+def test_the_legacy_layout_freeze_refuses_auto_at_the_human_step(legacy: Shipped) -> None:
+    # FR-027 overrides the prototype, whose layout freeze closed under auto.
+    gate = next(g for g in legacy.data["gates"] if g["id"] == "layout_freeze")
+    activation = _gate_activation(legacy, gate)
+    assert not _human_holds(legacy, gate, _with_mode(activation, "auto", None))
+    assert not _human_holds(legacy, gate, _with_mode(activation, "auto", APPROVED))
+    assert _human_holds(legacy, gate, _with_mode(activation, "ask", APPROVED))
 
 
 def test_the_key_gates_need_the_users_approval_under_every_mode(shipped: Shipped) -> None:
@@ -439,6 +462,36 @@ def test_the_provisional_step_needs_every_fast_check_passed_and_current(
         _contract("GateActivation", activation)
         pointers = [r.pointer for r in _requirements(shipped) if r.gate is gate and r.step == "provisional"]
         assert not all(_eval(shipped, pointer, activation) is True for pointer in pointers), gate["id"]
+
+
+def test_each_staged_gate_has_one_provisional_placeholder_and_it_refuses(shipped: Shipped) -> None:
+    staged = [g for g in shipped.data["gates"] if g["kind"] == STAGED]
+    placeholders = _placeholders(shipped)
+    assert [(r.gate["id"], r.step) for r in placeholders] == [(g["id"], "provisional") for g in staged]
+    for requirement in placeholders:
+        activation = _gate_activation(shipped, requirement.gate)
+        assert _eval(shipped, requirement.pointer, activation) is False, requirement.pointer
+
+
+def test_a_fast_check_set_missing_a_required_result_is_refused_through_the_placeholder(
+    shipped: Shipped,
+) -> None:
+    # The pinned provisional rule needs static.result among others; the activation can't say so yet, so only the
+    # STUB(bhn-tsiu) placeholder refuses the step.
+    for gate in shipped.data["gates"]:
+        if gate["kind"] != STAGED:
+            continue
+        activation = _gate_activation(shipped, gate)
+        activation["version"]["fast_checks"] = [{"id": "validate.result", "status": "pass", "current": True}]
+        _contract("GateActivation", activation)
+        refusing = [
+            r.pointer
+            for r in _every_requirement(shipped)
+            if r.gate is gate
+            and r.step == "provisional"
+            and _eval(shipped, r.pointer, activation) is not True
+        ]
+        assert refusing == [r.pointer for r in _placeholders(shipped) if r.gate is gate], gate["id"]
 
 
 # --- the stage checks (FR-046, FR-057) ---------------------------------------------------------------------

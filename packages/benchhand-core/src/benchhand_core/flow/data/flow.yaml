@@ -10,10 +10,13 @@
 # single human gates, the three-step gates at L1 to L4, every edge and the
 # VOID scope. What benchhand adds to the prototype:
 # - each human step reads its gate's mode (FR-002, FR-029). A mode other than
-#   auto needs the user's approval in the request; the design-freeze and
-#   release gates need it under every mode (FR-027);
+#   auto needs the user's approval in the request; the layout-freeze,
+#   design-freeze and release gates need it under every mode (FR-027, which
+#   overrides the prototype's auto close of layout freeze);
 # - every fast check of the version passed and is current before the
-#   provisional gate, and a version with no fast check passes none;
+#   provisional gate, and a version with no fast check passes none. The
+#   activation doesn't yet say which fast checks the provisional step needs,
+#   so every provisional step is refused until it does (bhn-tsiu);
 # - an open profile-check finding blocks the edge out of specify and every
 #   gate after it (FR-059);
 # - every read of a late fact, the light reviews, the critique verdicts and
@@ -120,7 +123,10 @@ gates:
   # "LAYOUT freeze, PARTS, DETAIL and ANALYSIS": the provisional gate once the
   # version passed every fast check, the full check on the same version, then
   # the human gate, after the full check passed and the previous stage's human
-  # gate passed. The approval cites the provisional decision. When the sweep
+  # gate passed. The approval cites the provisional decision. Layout freeze is
+  # a commitment, so its human step needs the user's approval under every mode
+  # (FR-027); the engine still records the provisional decision itself
+  # (FR-014). When the sweep
   # left unproved between-sample intervals, a decision on the same version
   # must accept them; the engine supplies that citation from the record, as
   # the request has no field for it (docs/contract/flow.md, "Gate decisions").
@@ -132,6 +138,9 @@ gates:
         - >-
           version.fast_checks.size() > 0
           && version.fast_checks.all(c, c.status == "pass" && c.current)
+        # STUB(bhn-tsiu): the activation carries no provisional required
+        # set; refuse until it does.
+        - "false"
         - record.profile.findings.size() == 0
       full:
         - full_check.status == "pass"
@@ -140,8 +149,8 @@ gates:
         - prev_human_gate.approved
         - record.profile.findings.size() == 0
         - >-
-          policy.mode == "auto"
-          || (answer.approved && provisional.id in answer.cites)
+          policy.mode != "auto"
+          && answer.approved && provisional.id in answer.cites
         - >-
           full_check.sweep.unproved_intervals.size() == 0
           || decisions.exists(d, d.accepts_unproved_intervals
@@ -154,6 +163,9 @@ gates:
         - >-
           version.fast_checks.size() > 0
           && version.fast_checks.all(c, c.status == "pass" && c.current)
+        # STUB(bhn-tsiu): the activation carries no provisional required
+        # set; refuse until it does.
+        - "false"
         - record.profile.findings.size() == 0
       full:
         # "the full check counts as done only after both reviews have
@@ -184,6 +196,9 @@ gates:
         - >-
           version.fast_checks.size() > 0
           && version.fast_checks.all(c, c.status == "pass" && c.current)
+        # STUB(bhn-tsiu): the activation carries no provisional required
+        # set; refuse until it does.
+        - "false"
         - record.profile.findings.size() == 0
       full:
         - full_check.status == "pass"
@@ -207,6 +222,9 @@ gates:
         - >-
           version.fast_checks.size() > 0
           && version.fast_checks.all(c, c.status == "pass" && c.current)
+        # STUB(bhn-tsiu): the activation carries no provisional required
+        # set; refuse until it does.
+        - "false"
         - record.profile.findings.size() == 0
       full:
         # "at L4 the joint sweep case is the full check"

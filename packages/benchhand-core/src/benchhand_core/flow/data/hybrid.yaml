@@ -4,9 +4,9 @@
 
 # The shipped hybrid profile (spec 001, FR-066 to FR-075), beside the pinned
 # legacy profile in flow.yaml. A record runs under it only when its
-# product.yaml names flow.definition {id: hybrid}, after the opt-in migration
-# of FR-075. It keeps flow.yaml's stages, gates, edges, VOID scope, stage
-# checks and rule lists, and adds:
+# product.yaml names flow.definition {id: hybrid, revision: 1}, after the
+# opt-in migration of FR-075. It keeps flow.yaml's stages, gates, edges, VOID
+# scope, stage checks and rule lists, and adds:
 # - the brief gate on the edge out of specify, where the owner commits to the
 #   requirements and their verification plans (FR-068);
 # - asks_user on every human step (FR-074). The four commitment steps, brief,
@@ -139,6 +139,9 @@ gates:
         - >-
           version.fast_checks.size() > 0
           && version.fast_checks.all(c, c.status == "pass" && c.current)
+        # STUB(bhn-tsiu): the activation carries no provisional required
+        # set; refuse until it does.
+        - "false"
         - record.profile.findings.size() == 0
       full:
         - full_check.status == "pass"
@@ -162,6 +165,9 @@ gates:
         - >-
           version.fast_checks.size() > 0
           && version.fast_checks.all(c, c.status == "pass" && c.current)
+        # STUB(bhn-tsiu): the activation carries no provisional required
+        # set; refuse until it does.
+        - "false"
         - record.profile.findings.size() == 0
       full:
         # "the full check counts as done only after both reviews have
@@ -190,6 +196,9 @@ gates:
         - >-
           version.fast_checks.size() > 0
           && version.fast_checks.all(c, c.status == "pass" && c.current)
+        # STUB(bhn-tsiu): the activation carries no provisional required
+        # set; refuse until it does.
+        - "false"
         - record.profile.findings.size() == 0
       full:
         - full_check.status == "pass"
@@ -211,6 +220,9 @@ gates:
         - >-
           version.fast_checks.size() > 0
           && version.fast_checks.all(c, c.status == "pass" && c.current)
+        # STUB(bhn-tsiu): the activation carries no provisional required
+        # set; refuse until it does.
+        - "false"
         - record.profile.findings.size() == 0
       full:
         # "at L4 the joint sweep case is the full check"
