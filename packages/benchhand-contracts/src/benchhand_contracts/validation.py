@@ -19,7 +19,7 @@ import json
 import math
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
-from functools import cache
+from functools import cache, lru_cache
 from importlib.resources import files
 from importlib.resources.abc import Traversable
 from typing import Any
@@ -218,7 +218,13 @@ def _json_equal(one: Any, other: Any) -> bool:
     return type(one) is type(other) and one == other
 
 
-@cache
+# STUB(bhn-ektj): spec 009's limit registry gives the value.
+PATTERN_CACHE_SIZE = 256
+"""How many compiled patterns stay cached across calls. The packaged contracts hold under a hundred, and an
+explicit registry's patterns can't pile up past the bound."""
+
+
+@lru_cache(maxsize=PATTERN_CACHE_SIZE)
 def _ecmascript_regex(pattern: str) -> regress.Regex:
     # Ajv compiles patterns with the "u" flag.
     return regress.Regex(pattern, "u")

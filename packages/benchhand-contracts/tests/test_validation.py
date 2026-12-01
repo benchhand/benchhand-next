@@ -260,6 +260,31 @@ def test_violations_with_an_explicit_registry_judge_its_schemas_and_leave_the_de
     assert [v.schema_path for v in violations(text, 7)] == [f"{common}#/$defs/text/type"]
 
 
+def test_violations_with_an_explicit_registry_redact_a_nested_dynamic_key() -> None:
+    """The redactor reads the explicit registry: a map key two levels down is written as *, a declared
+    property stays."""
+    nested = {
+        "type": "object",
+        "properties": {
+            "groups": {
+                "type": "object",
+                "additionalProperties": {"type": "object", "properties": {"n": {"type": "integer"}}},
+            }
+        },
+    }
+    fresh = Registry().with_resource(SYNTHETIC, Resource.from_contents(_synthetic_document(nested)))
+    (found,) = violations(SYNTHETIC, {"groups": {"private-key": {"n": "x"}}}, registry=fresh)
+    assert (found.pointer, found.public_pointer, found.schema_path) == (
+        "/groups/private-key/n",
+        "/groups/*/n",
+        f"{SYNTHETIC}#/properties/groups/additionalProperties/properties/n/type",
+    )
+
+
+def test_compiled_patterns_are_cached_within_a_bound() -> None:
+    assert validation._ecmascript_regex.cache_info().maxsize == validation.PATTERN_CACHE_SIZE
+
+
 def test_schema_at_returns_the_subschema_a_violation_names() -> None:
     manifest = _manifest_example()
     manifest["name"] = 7
