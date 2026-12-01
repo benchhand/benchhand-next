@@ -3,17 +3,26 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """Trials in hw/trials.yaml (spec 001, FR-073): each trial's revision and specimen must be bound to seals that
-verify. The revision's manifest_sha256 must be the verified version digest of the trial's version. The specimen's
-bundle must verify, have the sha256 that made_from names and be bound to that same version. A finding names the
-trial by its id as the subject, and its pointer locates the field. It never quotes a sha256, a path or a version.
+verify. The revision's manifest_sha256 must be the verified version digest of the trial's version, and its id
+the revision issued from that version. The specimen's bundle must verify, have the sha256 that made_from names
+and be bound to that same version. A trial that cites a decision needs its readable record, and the file stays
+within the trial count and text length limits. A finding names the trial by its id as the subject, and its
+pointer locates the field. It never quotes a sha256, a path, a version or a decision id.
 
-The seals come through TrialSeals. Stated limit: until bhn-sqtk serves seals from the verified reader,
-validate() passes UNSERVED_SEALS, which reads every seal as absent, so every trial is refused as
-trial.identity_unverified. That fails closed: a trial whose identity can't be verified never counts."""
+The seals come through TrialSeals. Two stated limits:
+- Until bhn-sqtk serves seals from the verified reader, validate() passes UNSERVED_SEALS, which reads every seal
+  as absent, so every trial is refused as trial.identity_unverified. That fails closed: a trial whose identity
+  can't be verified never counts.
+- No sealed manifest records a specimen id, so the rule binds the specimen by its bundle's digest and that
+  bundle's version only. A trial that changes only specimen.id still verifies.
+
+A sealed manifest records no product revision either. The version lookup gives the revision issued from the
+version, from the record's issue commitment for it, which the release step reads (bhn-9fbb). A version with no
+issued revision attests none, so every trial on it is refused as trial.revision_unknown."""
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from dataclasses import dataclass
 from enum import Enum
 from typing import Protocol
@@ -24,12 +33,21 @@ from benchhand_core.record import documents
 from benchhand_core.record.finding import Finding, error, pointer
 from benchhand_core.record.model import Trials
 
+# STUB(bhn-ektj): spec 009's limit registry gives `trials.max_trials`.
+MAX_TRIALS = 1_000
+# STUB(bhn-ektj): spec 009's limit registry gives `trials.max_text_length`, of conditions and observed.
+MAX_TEXT_LENGTH = 4_000
+
+TRIALS = documents.TRIALS.path
+
 
 @dataclass(frozen=True)
 class VersionSeal:
-    """A version whose sealed manifest verified, with its version digest."""
+    """A version whose sealed manifest verified: its version digest and the revision issued from it, None when
+    the record issues none from it."""
 
     sha256: str
+    issued_revision: str | None
 
 
 @dataclass(frozen=True)
@@ -83,22 +101,29 @@ def _unread(index: int, trial_id: str, side: str, read: SealUnread, *at: str) ->
             "a trial whose identity can't be verified never counts"
         )
         code = "trial.identity_unverified"
-    return error(code, documents.TRIALS.path, message, pointer=location, subject=trial_id)
+    return error(code, TRIALS, message, pointer=location, subject=trial_id)
 
 
 def _unknown(index: int, trial_id: str, side: str, reason: str, *at: str) -> Finding:
     message = f"the trial at trials/{index} names {reason}; a trial of an unknown {side} never counts"
     location = pointer("trials", index, *at)
-    return error(f"trial.{side}_unknown", documents.TRIALS.path, message, pointer=location, subject=trial_id)
+    return error(f"trial.{side}_unknown", TRIALS, message, pointer=location, subject=trial_id)
 
 
-def _trial_findings(index: int, trial: Trial, seals: TrialSeals) -> Iterator[Finding]:
-    version = seals.version_manifest(trial.version)
+def _revision_findings(index: int, trial: Trial, version: VersionSeal | SealUnread) -> Iterator[Finding]:
     if isinstance(version, SealUnread):
         yield _unread(index, trial.id, "revision", version, "revision")
     elif version.sha256 != trial.revision.manifest_sha256:
         reason = "a revision whose manifest_sha256 isn't the verified version digest of its version"
         yield _unknown(index, trial.id, "revision", reason, "revision", "manifest_sha256")
+    elif version.issued_revision is None or version.issued_revision != trial.revision.id:
+        reason = "a revision that isn't the revision issued from its version"
+        yield _unknown(index, trial.id, "revision", reason, "revision", "id")
+
+
+def _specimen_findings(
+    index: int, trial: Trial, version: VersionSeal | SealUnread, seals: TrialSeals
+) -> Iterator[Finding]:
     made_from = trial.specimen.made_from
     bundle = seals.bundle_manifest(made_from.bundle)
     if isinstance(bundle, SealUnread):
@@ -111,6 +136,28 @@ def _trial_findings(index: int, trial: Trial, seals: TrialSeals) -> Iterator[Fin
         yield _unknown(index, trial.id, "specimen", reason, "specimen", "made_from", "bundle")
 
 
+def _text_findings(index: int, trial: Trial) -> Iterator[Finding]:
+    for name, text in (("conditions", trial.conditions), ("observed", trial.observed)):
+        if len(text) > MAX_TEXT_LENGTH:
+            message = (
+                f"the trial at trials/{index} has {name} longer than {MAX_TEXT_LENGTH} characters, "
+                "the limit trials.max_text_length"
+            )
+            location = pointer("trials", index, name)
+            yield error("trial.text_too_long", TRIALS, message, pointer=location, subject=trial.id)
+
+
+def _decision_findings(index: int, trial: Trial, decisions: Collection[str]) -> Iterator[Finding]:
+    """A cited decision without a readable record. The message is fixed: it never names the decision id."""
+    if trial.decision is not None and trial.decision not in decisions:
+        message = (
+            f"the trial cites a decision that has no readable record in {documents.DECISIONS_DIR}/; "
+            "the pointer locates the citation"
+        )
+        location = pointer("trials", index, "decision")
+        yield error("decision.reference", TRIALS, message, pointer=location, subject=trial.id)
+
+
 def _duplicate_ids(trials: Trials) -> Iterator[Finding]:
     """One finding per trial id the file repeats, at its first repeat."""
     seen: set[str] = set()
@@ -120,15 +167,28 @@ def _duplicate_ids(trials: Trials) -> Iterator[Finding]:
             reported.add(trial.id)
             message = f"the trial at trials/{index} repeats an earlier trial's id; each trial id appears once"
             location = pointer("trials", index, "id")
-            yield error(
-                "trial.duplicate_id", documents.TRIALS.path, message, pointer=location, subject=trial.id
-            )
+            yield error("trial.duplicate_id", TRIALS, message, pointer=location, subject=trial.id)
         seen.add(trial.id)
 
 
-def check(trials: Trials, seals: TrialSeals) -> list[Finding]:
-    """The trial findings on a contract-valid hw/trials.yaml, against `seals`."""
+def _too_many(count: int) -> Finding:
+    message = (
+        f"the file holds {count} trials, more than {MAX_TRIALS}, the limit trials.max_trials; "
+        "no trial in it is checked or counts"
+    )
+    return error("trial.too_many", TRIALS, message, pointer=pointer("trials"))
+
+
+def check(trials: Trials, seals: TrialSeals, decisions: Collection[str]) -> list[Finding]:
+    """The trial findings on a contract-valid hw/trials.yaml, against `seals` and the ids of the record's
+    readable `decisions`. A file past MAX_TRIALS gives one finding, and none of its trials is checked."""
+    if len(trials.trials) > MAX_TRIALS:
+        return [_too_many(len(trials.trials))]
     findings = list(_duplicate_ids(trials))
     for index, trial in enumerate(trials.trials):
-        findings.extend(_trial_findings(index, trial, seals))
+        version = seals.version_manifest(trial.version)
+        findings.extend(_revision_findings(index, trial, version))
+        findings.extend(_specimen_findings(index, trial, version, seals))
+        findings.extend(_text_findings(index, trial))
+        findings.extend(_decision_findings(index, trial, decisions))
     return findings

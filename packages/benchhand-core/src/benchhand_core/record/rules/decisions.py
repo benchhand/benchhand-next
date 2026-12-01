@@ -59,7 +59,6 @@ def _cited(read: RecordRead) -> Iterator[tuple[str, Any]]:
         (documents.INTERFACES, read.interfaces),
         (documents.ASSEMBLY, read.assembly),
         (documents.POLICY, read.policy),
-        (documents.TRIALS, read.trials),
     ):
         if document is not None:
             yield spec.path, as_json(document)

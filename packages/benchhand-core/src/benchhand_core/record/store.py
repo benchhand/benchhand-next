@@ -238,6 +238,23 @@ def read_text(root: Path, path: str) -> str:
         raise RecordReadError(path, f"cannot read: {str(error)[:200]}") from error
 
 
+def _optional_text(root: Path, path: str) -> str | None:
+    """The text of an optional file, None when it is absent. STUB(bhn-kumu): the read still follows a link and
+    opens a special file, as read_text does."""
+    try:
+        data = (root / path).read_bytes()
+    except FileNotFoundError:
+        return None
+    except OSError as failure:
+        name = errno.errorcode.get(failure.errno) if failure.errno is not None else None
+        message = f"cannot be read: the system refused it ({name})" if name else "cannot be read"
+        raise RecordReadError(path, message) from None
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise RecordReadError(path, f"cannot read: {str(error)[:200]}") from error
+
+
 def _parse(spec: DocumentSpec, text: str) -> Any:
     try:
         if spec.format == "csv":
@@ -455,7 +472,14 @@ class _Reader:
             return None
 
     def optional(self, spec: DocumentSpec) -> Any:
-        return self.attempt(spec) if (self.root / spec.path).exists() else None
+        """An optional document: None when it is absent. A file the system refuses to read gives a fixed
+        message with the errno's name, never its own text, which can name a host path."""
+        try:
+            text = _optional_text(self.root, spec.path)
+            return None if text is None else document_from_text(spec, text)
+        except RecordError as error:
+            self.read.errors.append(error)
+            return None
 
     def verification(self) -> None:
         """The matrix, every row of it, and its faults; the strict rows only when it has no fault."""
@@ -647,6 +671,9 @@ def _record_files(root: Path, record: Record) -> list[tuple[str, str | None]]:
 
 
 def _replace(root: Path, path: str, text: str) -> None:
+    if path == documents.TRIALS.path:  # STUB(bhn-kumu): every document joins the no-follow write
+        save_document_text(root, documents.TRIALS, text)
+        return
     target = root / path
     target.parent.mkdir(parents=True, exist_ok=True)
     handle, temporary = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")

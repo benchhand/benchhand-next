@@ -2,19 +2,24 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""record/rules/trials.py: a trial's revision and specimen are bound to seals that verify (spec 001, FR-073), and
-hw/trials.yaml is read against record/trial, and a requirement's verification.trial against record/requirements. Each trial binds its revision to the version digest of its version
-and its specimen to a sealed bundle bound to that version. A trial naming an unknown revision or specimen is
-refused. Until bhn-sqtk serves seals, validate() reads every seal as absent and refuses every trial."""
+"""record/rules/trials.py: a trial's revision and specimen are bound to seals that verify (spec 001, FR-073). Also
+covered: hw/trials.yaml read and saved against record/trial, and a requirement's verification.trial read against
+record/requirements. Each trial binds its revision to the version digest of its version and to the revision
+issued from it, and its specimen to a sealed bundle bound to that version. A trial naming an unknown revision or
+specimen is refused. Until bhn-sqtk serves seals, validate() reads every seal as absent and refuses every trial."""
 
 from __future__ import annotations
 
+import os
+import stat
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
+from benchhand_core.record import documents, store
+from benchhand_core.record.errors import RecordError
 from benchhand_core.record.finding import Finding
 from benchhand_core.record.model import Trials
 from benchhand_core.record.rules import trials
@@ -44,9 +49,9 @@ class FakeSeals:
         return self.bundles.get(bundle, SealUnread.absent)
 
 
-def verified_seals(bound_to: str | None = VERSION_SHA) -> FakeSeals:
+def verified_seals(bound_to: str | None = VERSION_SHA, issued: str | None = "A") -> FakeSeals:
     return FakeSeals(
-        versions={"v3": VersionSeal(VERSION_SHA)},
+        versions={"v3": VersionSeal(VERSION_SHA, issued)},
         bundles={BUNDLE: BundleSeal(BUNDLE_SHA, bound_to)},
     )
 
@@ -77,7 +82,7 @@ def read_trials(root: Path) -> Trials:
 
 
 def trial_findings(root: Path, seals: trials.TrialSeals) -> list[Finding]:
-    return trials.check(read_trials(root), seals)
+    return trials.check(read_trials(root), seals, ())
 
 
 def assert_quotes_none(finding: Finding) -> None:
@@ -148,7 +153,7 @@ def test_a_seal_that_fails_verification_is_an_integrity_error_not_unverified(lam
 
 def test_an_absent_seal_refuses_the_trial_as_unverified(lamp_arm: Path) -> None:
     write_trials(lamp_arm, trial())
-    findings = trial_findings(lamp_arm, FakeSeals(versions={"v3": VersionSeal(VERSION_SHA)}))
+    findings = trial_findings(lamp_arm, FakeSeals(versions={"v3": VersionSeal(VERSION_SHA, "A")}))
     assert [(f.code, f.severity.value, f.pointer) for f in findings] == [
         ("trial.identity_unverified", "error", "/trials/0/specimen/made_from"),
     ]
@@ -212,10 +217,116 @@ def test_a_trial_without_a_required_field_is_a_contract_finding(lamp_arm: Path, 
     assert [error.path for error in read.errors] == ["hw/trials.yaml"]
 
 
-def test_a_trial_citing_a_missing_decision_is_a_decision_reference_finding(lamp_arm: Path) -> None:
-    write_trials(lamp_arm, trial(decision="DR-999"))
-    paths = {f.path for f in validate(lamp_arm) if f.code.startswith("decision.")}
-    assert "hw/trials.yaml" in paths
+def test_a_trial_citing_a_missing_decision_names_the_trial_and_not_the_decision(lamp_arm: Path) -> None:
+    write_trials(lamp_arm, trial(), trial("TRL-002", decision="DR-999"))
+    [finding] = [
+        f for f in validate(lamp_arm) if f.path == "hw/trials.yaml" and f.code.startswith("decision.")
+    ]
+    assert (finding.code, finding.severity.value, finding.pointer, finding.subject) == (
+        "decision.reference",
+        "error",
+        "/trials/1/decision",
+        "TRL-002",
+    )
+    assert "DR-999" not in finding.model_dump_json()
+
+
+def test_a_trial_citing_a_readable_decision_gives_no_decision_finding(lamp_arm: Path) -> None:
+    write_trials(lamp_arm, trial(decision="DR-004"))
+    assert trials.check(read_trials(lamp_arm), verified_seals(), {"DR-004"}) == []
+
+
+def test_a_revision_id_that_is_not_the_issued_revision_is_refused(lamp_arm: Path) -> None:
+    # Only the id changes: the digest still matches the verified version digest.
+    write_trials(lamp_arm, trial(revision={"id": "B", "manifest_sha256": VERSION_SHA}))
+    [finding] = trial_findings(lamp_arm, verified_seals())
+    assert (finding.code, finding.pointer, finding.subject) == (
+        "trial.revision_unknown",
+        "/trials/0/revision/id",
+        "TRL-001",
+    )
+    assert_quotes_none(finding)
+
+
+def test_a_version_that_issues_no_revision_attests_none(lamp_arm: Path) -> None:
+    write_trials(lamp_arm, trial())
+    [finding] = trial_findings(lamp_arm, verified_seals(issued=None))
+    assert (finding.code, finding.pointer) == ("trial.revision_unknown", "/trials/0/revision/id")
+
+
+@pytest.mark.parametrize("name", ["conditions", "observed"])
+def test_a_text_past_the_length_limit_is_refused_and_one_at_it_is_not(lamp_arm: Path, name: str) -> None:
+    write_trials(lamp_arm, trial(**{name: "x" * trials.MAX_TEXT_LENGTH}))
+    assert trial_findings(lamp_arm, verified_seals()) == []
+    write_trials(lamp_arm, trial(**{name: "x" * (trials.MAX_TEXT_LENGTH + 1)}))
+    [finding] = trial_findings(lamp_arm, verified_seals())
+    assert (finding.code, finding.pointer, finding.subject) == (
+        "trial.text_too_long",
+        f"/trials/0/{name}",
+        "TRL-001",
+    )
+
+
+def test_a_file_past_the_trial_count_limit_is_one_finding_and_no_trial_is_checked(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(trials, "MAX_TRIALS", 2)
+    write_trials(lamp_arm, trial(), trial("TRL-002"), trial())
+    [finding] = trial_findings(lamp_arm, verified_seals())
+    assert (finding.code, finding.pointer) == ("trial.too_many", "/trials")
+    write_trials(lamp_arm, trial(), trial("TRL-002"))
+    assert trial_findings(lamp_arm, verified_seals()) == []
+
+
+def test_a_folder_at_trials_yaml_is_refused_with_the_errno_name_and_no_host_path(lamp_arm: Path) -> None:
+    (lamp_arm / "hw/trials.yaml").mkdir()
+    read = read_record(lamp_arm)
+    assert read.trials is None
+    [refusal] = [error for error in read.errors if error.path == "hw/trials.yaml"]
+    [finding] = refusal.findings()
+    assert finding.code == "record.unreadable"
+    assert finding.message.startswith("cannot be read: the system refused it (E")
+    assert str(lamp_arm) not in finding.model_dump_json()
+
+
+def trials_model(observed: str = "no crack") -> Trials:
+    return Trials.model_validate({"trials": [trial(observed=observed)]})
+
+
+def test_save_document_creates_trials_yaml_with_the_new_document_mode(lamp_arm: Path) -> None:
+    store.save_document(lamp_arm, documents.TRIALS, trials_model())
+    assert stat.S_IMODE((lamp_arm / "hw/trials.yaml").stat().st_mode) == store.NEW_DOCUMENT_MODE
+    assert read_trials(lamp_arm) == trials_model()
+
+
+def test_save_record_replaces_trials_yaml_and_keeps_its_mode(lamp_arm: Path) -> None:
+    store.save_document(lamp_arm, documents.TRIALS, trials_model())
+    target = lamp_arm / "hw/trials.yaml"
+    target.chmod(0o640)
+    record = store.load_record(lamp_arm)
+    record.trials = trials_model("a hairline crack at the clip root")
+    store.save_record(lamp_arm, record)
+    assert stat.S_IMODE(target.stat().st_mode) == 0o640
+    assert read_trials(lamp_arm) == trials_model("a hairline crack at the clip root")
+
+
+@pytest.mark.parametrize("bulk", [False, True], ids=["save_document", "save_record"])
+def test_a_trials_yaml_linked_outside_the_root_is_refused_and_left_alone(
+    lamp_arm: Path, tmp_path: Path, bulk: bool
+) -> None:
+    outside = tmp_path / "outside.yaml"
+    outside.write_text("trials: []\n", encoding="utf-8")
+    record = store.load_record(lamp_arm)
+    (lamp_arm / "hw/trials.yaml").symlink_to(outside)
+    with pytest.raises(RecordError) as refused:
+        if bulk:
+            record.trials = trials_model()
+            store.save_record(lamp_arm, record)
+        else:
+            store.save_document(lamp_arm, documents.TRIALS, trials_model())
+    assert refused.value.code == "record.path_refused"
+    assert outside.read_text(encoding="utf-8") == "trials: []\n"
+    assert os.path.islink(lamp_arm / "hw/trials.yaml")
 
 
 def set_trial_due(root: Path, due: str) -> None:

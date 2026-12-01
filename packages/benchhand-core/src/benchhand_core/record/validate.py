@@ -92,5 +92,5 @@ def validate(root: Path, *, stage_outputs: StageOutputs | None = None) -> list[F
         findings.extend(commitments.check(read.product))
         findings.extend(drawing.check(read.product, read.parts))
     if read.trials is not None:
-        findings.extend(trials.check(read.trials, trials.UNSERVED_SEALS))
+        findings.extend(trials.check(read.trials, trials.UNSERVED_SEALS, read.decisions.keys()))
     return findings
