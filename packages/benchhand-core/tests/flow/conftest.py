@@ -23,6 +23,7 @@ from cel_expr_python import cel
 
 REPOSITORY = Path(__file__).resolve().parents[4]
 PROTOTYPE_FLOW = REPOSITORY / "tests" / "fixtures" / "flow" / "prototype-412b5d9"
+HYBRID_FLOW = REPOSITORY / "tests" / "fixtures" / "flow" / "hybrid" / "flow.yaml"
 LAMP_ARM_HW = REPOSITORY / "reference" / "examples" / "lamp-arm" / "hw"
 
 _ACTIVATION = "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json"
@@ -106,6 +107,15 @@ def flow_folder(tmp_path: Path) -> Path:
     """A copy of the prototype flow and its rule lists, for a test to seed."""
     folder = tmp_path / "flow"
     shutil.copytree(PROTOTYPE_FLOW, folder)
+    return folder
+
+
+@pytest.fixture
+def hybrid_folder(tmp_path: Path) -> Path:
+    """The loadable hybrid profile as flow.yaml, beside a copy of the prototype's rule lists, which it names."""
+    folder = tmp_path / "hybrid"
+    shutil.copytree(PROTOTYPE_FLOW, folder)
+    shutil.copyfile(HYBRID_FLOW, folder / "flow.yaml")
     return folder
 
 
