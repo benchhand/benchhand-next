@@ -21,7 +21,11 @@ function sheet(href) {
 }
 
 export function loadStyle() {
-  const asked = new URLSearchParams(location.search).get("style");
+  const params = new URLSearchParams(location.search);
+  // `?theme=dark` or `?theme=light` opens the page in that theme, as the band's switch would.
+  const theme = params.get("theme");
+  if (theme === "dark" || theme === "light") document.documentElement.dataset.theme = theme;
+  const asked = params.get("style");
   const name = SAMPLES.has(asked) ? asked : "kit";
   document.documentElement.dataset.style = name;
   if (name === "kit") return sheet("css/styles/kit.css");
