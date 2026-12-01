@@ -14,7 +14,7 @@ direction: right
     class: owned
     label: "disposition  «type»"
     shape: sql_table
-    "finding": "semantic_id" { constraint: "req" }
+    "finding": "semantic_id"
     "code": "finding_code"
     "producer": "object" { constraint: "req" }
     "status": "enum open|resolved|accepted_waiver|declined|accepted_not_ve…" { constraint: "req" }
@@ -30,7 +30,7 @@ direction: right
     class: owned
     label: "disposition.producer  «type»"
     shape: sql_table
-    "bundle": "project_path" { constraint: "req" }
+    "bundle": "sealed_bundle_path or project_path" { constraint: "req" }
     "manifest_sha256": "sha256" { constraint: "req" }
   }
 }

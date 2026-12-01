@@ -2,17 +2,20 @@
 // Source: contracts/record/manufacturing-findings.tsp
 
 /**
- * One disposition of one producer finding. An accepted_not_verified disposition accepts one unknown row as accepted, not verified: it names one requirement, one version, the result bundle with its manifest sha256 (producer), one obligation in that bundle, and the owner's decision. It counts only while that row reads unknown and the decision's scope names the same requirement, obligation, version, bundle and manifest sha256; the row still reads unknown, and the same obligation in another bundle stays unverified. A disposition with that status on a row that reads pass or fail is refused
+ * One disposition of one producer finding, or of one result row. An accepted_not_verified disposition accepts one unknown row as accepted, not verified: it names one requirement, one version, the result bundle with its manifest sha256 (producer), one obligation in that bundle, and the owner's decision. That scope identifies the row, so it needs no finding id: a check packet can hold an unknown outcome with no findings. Every other status names its finding. It counts only while that row reads unknown and the decision's scope names the same requirement, obligation, version, bundle and manifest sha256; the row still reads unknown, and the same obligation in another bundle stays unverified. A disposition with that status on a row that reads pass or fail is refused
  */
 export type Disposition = {
-  finding: string;
+  /**
+   * the producer finding id; required for every status but accepted_not_verified, whose scope names its row
+   */
+  finding?: string;
   /**
    * A stable finding code, such as process.fdm.overhang
    */
   code?: string;
   producer: {
     /**
-     * the producer bundle directory, project-relative
+     * the producer bundle directory, project-relative: a sealed bundle under .benchhand/sealed/, or a legacy hw/ path
      */
     bundle: string;
     manifest_sha256: string;
@@ -96,7 +99,7 @@ export type Subject = {
 export type RequirementIds = [string, ...string[]];
 
 /**
- * The lead's dispositions of immutable producer findings. Each names the finding id and the exact producer bundle manifest it lives in; producer rows are never copied or edited here. The file is append-only: a later disposition of the same finding in the same bundle manifest supersedes an earlier one, and a rerun publishes a new bundle beside the old one, so it adds findings and never removes a fail. The activity that owns a finding is derived from its code by the flow profile's route table, and is not stored. Declining or waiving a finding never turns a mandatory fail or unknown into a pass: the original outcome is evaluated together with the permitted, scoped disposition
+ * The lead's dispositions of immutable producer findings. Each names the exact producer bundle manifest it lives in and, apart from accepted_not_verified, the finding id; producer rows are never copied or edited here. The file is append-only: a later disposition of the same finding in the same bundle manifest supersedes an earlier one, and a rerun publishes a new bundle beside the old one, so it adds findings and never removes a fail. The activity that owns a finding is derived from its code by the flow profile's route table, and is not stored. Declining or waiving a finding never turns a mandatory fail or unknown into a pass: the original outcome is evaluated together with the permitted, scoped disposition
  */
 export interface BenchhandFindingDispositionsHwManufacturingFindingsYaml {
   dispositions: Disposition[];

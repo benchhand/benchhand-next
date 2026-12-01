@@ -33,16 +33,15 @@
         {
           "dispositions": [
             {
-              "finding": "access_op_1",
               "code": "assembly.access.unknown",
               "producer": {
-                "bundle": "hw/checks/v2/assembly-access",
-                "manifest_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+                "bundle": ".benchhand/sealed/checks/v3/assembly-access",
+                "manifest_sha256": "9b74c9897bac770ffc029102a200c5de4c5e7d1f3a2b6c8d9e0f1a2b3c4d5e6f"
               },
               "status": "accepted_not_verified",
               "reason": "no tool reach model yet; the owner accepts the row unverified",
               "decision": "DR-020",
-              "version": "v2",
+              "version": "v3",
               "requirement": "REQ-001",
               "obligation": "assembly.access@op:op-1"
             }
@@ -105,16 +104,15 @@
           "instance": {
             "dispositions": [
               {
-                "finding": "access_op_1",
                 "code": "assembly.access.unknown",
                 "producer": {
-                  "bundle": "hw/checks/v2/assembly-access",
-                  "manifest_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+                  "bundle": ".benchhand/sealed/checks/v3/assembly-access",
+                  "manifest_sha256": "9b74c9897bac770ffc029102a200c5de4c5e7d1f3a2b6c8d9e0f1a2b3c4d5e6f"
                 },
                 "status": "accepted_not_verified",
                 "reason": "no tool reach model yet; the owner accepts the row unverified",
                 "decision": "DR-020",
-                "version": "v2",
+                "version": "v3",
                 "requirement": "REQ-001",
                 "obligation": "assembly.access@op:op-1"
               }
