@@ -4,7 +4,7 @@
 export type Mode = "ask" | "chat" | "auto";
 
 /**
- * How each flow gate asks for approval (ADR-0003): ask (the default) asks the user through the richest interaction the client offers, chat asks in the conversation, auto approves without a human (for development and tests). Gates guide the process; they are not a security control. Every relaxation from ask cites the decision that records it. rigor is the rigor policy: regulated adds the requirements of flow.yaml's rigor rules. An absent file means every gate asks and the rigor is standard
+ * How each flow gate asks for approval (ADR-0003): ask (the default) asks the user through the richest interaction the client offers, chat asks in the conversation, auto approves without a human (for development and tests). Gates guide the process; they are not a security control. Every relaxation from ask cites the decision that records it. The four commitment gates, brief, layout_freeze, design_freeze and release, always need the user's explicit approval (FR-027): their gates entry can't set auto, and a default of auto leaves them at ask. rigor is the rigor policy: regulated adds the requirements of flow.yaml's rigor rules. An absent file means every gate asks and the rigor is standard
  */
 export interface BenchhandGatePolicyHwPolicyYaml {
   policy_version: 1;
@@ -17,7 +17,7 @@ export interface BenchhandGatePolicyHwPolicyYaml {
    */
   decision?: string;
   /**
-   * Per-gate modes, keyed by the gate id flow.yaml declares
+   * Per-gate modes, keyed by the gate id flow.yaml declares. A commitment gate's mode is ask or chat
    */
   gates?: {
     [k: string]: Gate;

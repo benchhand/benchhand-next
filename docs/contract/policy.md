@@ -1,6 +1,6 @@
 # Policy
 
-Status: `record/policy` is version `1.1.0`. `policy/contribution` is provisional, version `0.1.0`, and Phase 2 builds the merge in the flow interpreter. Decisions: [ADR-0003](../adr/0003-gates-guide.md), [ADR-0014](../adr/0014-flow-rules-cel.md), [ADR-0020](../adr/0020-cel-rule-pipeline.md). Sources: [`contracts/record/policy.tsp`](../../contracts/record/policy.tsp) and [`contracts/policy/contribution.tsp`](../../contracts/policy/contribution.tsp). Reference: [the generated policy reference](generated/record/policy.md) and [the generated contribution reference](generated/policy/contribution.md).
+Status: `record/policy` is version `2.0.0`. `policy/contribution` is provisional, version `0.1.0`, and Phase 2 builds the merge in the flow interpreter. Decisions: [ADR-0003](../adr/0003-gates-guide.md), [ADR-0014](../adr/0014-flow-rules-cel.md), [ADR-0020](../adr/0020-cel-rule-pipeline.md). Sources: [`contracts/record/policy.tsp`](../../contracts/record/policy.tsp) and [`contracts/policy/contribution.tsp`](../../contracts/policy/contribution.tsp). Reference: [the generated policy reference](generated/record/policy.md) and [the generated contribution reference](generated/policy/contribution.md).
 
 Gates guide the standard process. They are not a security control (ADR-0003).
 
@@ -13,6 +13,8 @@ Gates guide the standard process. They are not a security control (ADR-0003).
 - `auto` approves without a human, for development and tests.
 
 **Decided 2026-11-28: key gates.** The owner decided that the design-freeze gate and the release gate always need the user's explicit approval, and can never be `auto`, in `hw/policy.yaml` or through `default`. Another gate may be `auto` when the policy cites the decision that set it. Tests use a test-only override, not the policy file ([flow contract](flow.md#gate-decisions)).
+
+**Amended 2026-11-30: the four commitments.** The rule covers the four commitment gates of spec 001 (FR-027, FR-068): `brief`, `layout_freeze`, `design_freeze` and `release`. The schema refuses `auto` in the `gates` entry of any of them, so each one's mode is `ask` or `chat`. `default: auto` with its decision stays valid, and the policy service reads it as `ask` on those four gates. A file that sets a commitment gate to `auto` fails its contract. The violation's pointer names the gate, such as `/gates/design_freeze/mode`. The migration note is under [Version bumps](versioning.md#version-bumps).
 
 `default` sets the mode of every gate without its own entry in `gates`. A mode other than `ask` cites the decision that records the relaxation.
 
