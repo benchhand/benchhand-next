@@ -4,9 +4,9 @@ Decisions: [ADR-0017](../adr/0017-contracts.md), [ADR-0023](../adr/0023-storage-
 
 ## The handle's budget
 
-`JOB_HANDLE_MAX_BYTES` in `benchhand_core.jobs.limits` is 11,264 bytes (11 KiB). It is the most bytes that one `JobHandle` takes in RFC 8785 JSON (spec 004 FR-058). Spec 011's cut imports it and reserves it inside spec 008's result bound (spec 011 FR-063). The contract's field bounds fix it, so it is a wire budget, not a tunable limit, and it has no entry in spec 009's limit registry (spec 004 research R21).
+`JOB_HANDLE_MAX_BYTES` in `benchhand_core.jobs.limits` is the reserved budget of one `JobHandle` in RFC 8785 JSON: 11,264 bytes (11 KiB, spec 004 FR-058). Spec 011's cut imports it and reserves that many bytes inside spec 008's result bound (spec 011 FR-063). It is a wire budget, not a tunable limit, and it has no entry in spec 009's limit registry (spec 004 research R21).
 
-The largest handle that `jobs/job.schema.json` 2.0.0 accepts is 10,729 bytes, 535 under the budget. `tests/test_contracts_job_handle_bounds.py` builds it from the published schema and prints its size. Each optional field is present and each nullable field takes its longer branch. Each string has its maximum length in the character that RFC 8785 writes longest among those its pattern accepts:
+The largest handle is a different number. It is the most bytes that a handle the contract accepts takes, which the field bounds fix. Under `jobs/job.schema.json` 2.0.0 it is 10,729 bytes, 535 under the reserved budget. `tests/test_contracts_job_handle_bounds.py` builds it from the published schema and prints its size. Each optional field is present and each nullable field takes its longer branch. Each string has its maximum length in the character that RFC 8785 writes longest among those its pattern accepts:
 
 | Field | Largest value | Bytes |
 | --- | --- | --- |
@@ -19,6 +19,6 @@ The largest handle that `jobs/job.schema.json` 2.0.0 accepts is 10,729 bytes, 53
 | `status` | `interrupted` | 13 |
 | `exitCode` | -255 | 4 |
 
-The quoted keys, colons, commas and braces add the other 160 bytes. Each new field or wider bound must keep the largest handle inside the budget. When a change would push it over, narrow a bound in the contract instead. A larger budget is the lead's call, because spec 011's fallback budget includes it.
+The quoted keys, colons, commas and braces add the other 160 bytes. Each new field or wider bound must keep the largest handle inside the reserved budget. When a change would push it over, narrow a bound in the contract instead. A larger reserved budget is the lead's call, because spec 011's fallback budget includes it.
 
-The budget covers the handle only. `JobJournalEntry` shares the bounded scalars (`UtcTimestamp`, `JobFilePath`, `JobText` and the exit status), but no budget covers it.
+The reserved budget covers the handle only. `JobJournalEntry` shares the bounded scalars (`UtcTimestamp`, `JobFilePath`, `JobText` and the exit status), but no budget covers it.

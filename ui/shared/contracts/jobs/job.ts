@@ -19,7 +19,7 @@ export type JobStatus = "queued" | "running" | "succeeded" | "failed" | "cancell
  */
 export type JobText = string;
 /**
- * A job's date-time in UTC, RFC 3339-shaped: an uppercase T, at most three fractional digits of a second, and the offset Z. The pattern refuses a numeric offset, even +00:00, and a lowercase t or z, which the validators of each language disagree on; it doesn't check that the date exists. The job service writes whole seconds.
+ * A job's date-time in UTC, RFC 3339-shaped: an uppercase T, at most three fractional digits of a second, and the offset Z. The pattern refuses a numeric offset, even +00:00, and a lowercase t or z, which the validators of each language disagree on; it doesn't check that the date exists. The job service writes whole seconds. It has no format: date-time, so the generated models hold it as the string given, and a model never writes .412Z back as .412000Z, which the pattern refuses.
  */
 export type UtcTimestamp = string;
 export type OptionalUtcTimestamp = UtcTimestamp | null;
@@ -93,7 +93,7 @@ export interface ProcessIdentity {
    */
   pid: number;
   /**
-   * The boot id and the start time on Linux, ps lstart elsewhere. At most 128 characters.
+   * The boot id and the start time on Linux, ps lstart elsewhere.
    */
   identity: string;
 }
@@ -106,7 +106,7 @@ export interface ProcessIdentity1 {
    */
   pid: number;
   /**
-   * The boot id and the start time on Linux, ps lstart elsewhere. At most 128 characters.
+   * The boot id and the start time on Linux, ps lstart elsewhere.
    */
   identity: string;
 }
@@ -251,7 +251,7 @@ export interface ProcessIdentity2 {
    */
   pid: number;
   /**
-   * The boot id and the start time on Linux, ps lstart elsewhere. At most 128 characters.
+   * The boot id and the start time on Linux, ps lstart elsewhere.
    */
   identity: string;
 }

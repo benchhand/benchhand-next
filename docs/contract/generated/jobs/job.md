@@ -225,11 +225,11 @@ Type: [`Timestamp`](#timestamp) or null
 
 ### `UtcTimestamp`
 
-A job's date-time in UTC, RFC 3339-shaped: an uppercase T, at most three fractional digits of a second, and the offset Z. The pattern refuses a numeric offset, even +00:00, and a lowercase t or z, which the validators of each language disagree on; it doesn't check that the date exists. The job service writes whole seconds.
+A job's date-time in UTC, RFC 3339-shaped: an uppercase T, at most three fractional digits of a second, and the offset Z. The pattern refuses a numeric offset, even +00:00, and a lowercase t or z, which the validators of each language disagree on; it doesn't check that the date exists. The job service writes whole seconds. It has no format: date-time, so the generated models hold it as the string given, and a model never writes .412Z back as .412000Z, which the pattern refuses.
 
 Type: string
 
-Constraints: `pattern: "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\\.[0-9]{1,3})?Z$"`, `format: "date-time"`
+Constraints: `pattern: "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\\.[0-9]{1,3})?Z$"`
 
 ### `OptionalUtcTimestamp`
 
@@ -244,7 +244,7 @@ Type: object
 | Property | Type | Required | Description |
 |---|---|---|---|
 | `pid` | integer | yes | At most the largest pid_t, 2^31 - 1. `minimum: 1`, `maximum: 2147483647` |
-| `identity` | string | yes | The boot id and the start time on Linux, ps lstart elsewhere. At most 128 characters. `minLength: 1`, `maxLength: 128` |
+| `identity` | string | yes | The boot id and the start time on Linux, ps lstart elsewhere. `minLength: 1` |
 
 No other properties are allowed.
 

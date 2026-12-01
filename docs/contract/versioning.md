@@ -219,12 +219,12 @@ Migration note: none. Every 1.1.0 manifest validates unchanged, and a `cli` entr
 
 `jobs/job.schema.json` 2.0.0 is the second of spec 004's three steps. It bounds every string, timestamp and number of `JobHandle`, so a serialised handle has a largest size (spec 004 FR-058; spec 011 FR-063 and A8). The changes are:
 
-- The new `UtcTimestamp`, and `OptionalUtcTimestamp`, is UTC: the offset is `Z`, and a second takes at most three fractional digits. A numeric offset is refused, `+00:00` included. `JobRecord`, `JobHandle` and `JobJournalEntry` take their `createdAt`, `startedAt` and `finishedAt` from it. `Timestamp` stays as it was, because `tool/audit`'s `time` and `record/staged-build`'s `completed_at` refer to it, and FR-058 bounds only the job's times.
+- The new `UtcTimestamp`, and `OptionalUtcTimestamp`, is UTC: the offset is `Z`, and a second takes at most three fractional digits. A numeric offset is refused, `+00:00` included. `JobRecord`, `JobHandle` and `JobJournalEntry` take their `createdAt`, `startedAt` and `finishedAt` from it. `Timestamp` stays as it was, because `tool/audit`'s `time` and `record/staged-build`'s `completed_at` refer to it, and FR-058 bounds only the job's times. `UtcTimestamp` has no `format: date-time`, an annotation, so the generated models hold it as the string given. A model built from `.412Z` writes `.412Z` back, inside an `Envelope` too, where an `AwareDatetime` would write `.412000Z`, which the pattern refuses.
 - The new `JobFilePath` is a `/` and at most 511 more characters, none of them a control character (U+0000 to U+001F and U+007F to U+009F). The handle's and the journal entry's `logPath` and `resultPath` use it.
 - The new `JobText` holds at most 500 characters. The handle's and the entry's `error` use it, and so does `progress.message`, which keeps its 500.
 - `exitCode` is an integer from -255 to 255, or null. A `JobWork` that isn't a POSIX process reports 0 for success and 1 for failure. `JobRecord`, `JobHandle` and `JobJournalEntry` share the property through a spread of `ExitCodeField`, and the `ExitCode` definition is gone. A named integer under a union with null generates a pydantic `RootModel`, so `exit_code == 3` would be false.
 - `JobId` and `JobKind` state `maxLength` 64, and `IdempotencyKey` states 128, the lengths their patterns already allowed.
-- `ProcessIdentity` takes a `pid` of at most 2^31 - 1, the largest `pid_t`, and an `identity` of at most 128 characters.
+- `ProcessIdentity` takes a `pid` of at most 2^31 - 1, the largest `pid_t`. Its `identity` keeps no upper bound, because the handle doesn't carry it.
 
 The largest handle the schema accepts, and the budget `JOB_HANDLE_MAX_BYTES` that it fits, are in [the job contract](jobs.md#the-handles-budget). `JobRecord` keeps its own unbounded strings, because 3.0.0 removes it. The envelope's `job` refers to `JobHandle`, and the envelope stays provisional at `0.2.0`.
 
@@ -237,7 +237,7 @@ The change refuses instances that 1.1.0 accepted. Before the first release a nar
 
 It finds no unannounced breaking change. With no release tag reachable, `just contracts-check` skips it.
 
-Migration note: none for producers. The job service writes whole-second UTC datetimes, which pydantic serialises with `Z`, and its paths are absolute. The generated models carry the path, text and exit-code bounds. They type a timestamp as `AwareDatetime`, which admits another offset and more fractional digits, so a reader validates the raw document with `benchhand_contracts.violations`, as the run store does.
+Migration note: the job service writes its times as whole-second UTC strings ending in `Z`. Its paths are absolute, and it refuses a start whose log or result path `JobFilePath` refuses, before it records or spawns anything. The refusal is a `benchhand_contracts.ContractRefusal` that names the field and the rule, never the path. In `benchhand_contracts.models.jobs.job_schema`, `created_at`, `started_at` and `finished_at` change from `AwareDatetime` to `str` with the pattern. No code in this repository read them as a `datetime`. The generated models carry the path, text, time and exit-code bounds.
 
 - A breaking change needs a higher major `x-version` than the schema had at the release tag, for example `1.4.0` to `2.0.0`. The check passes a schema whose major version went up, whatever else changed.
 - An additive change raises the minor version. A fix that changes no accepted instance, for example a description, raises the patch version. The check doesn't enforce minor and patch bumps.

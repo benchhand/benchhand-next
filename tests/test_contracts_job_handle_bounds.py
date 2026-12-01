@@ -18,7 +18,7 @@ from urllib.parse import urldefrag, urljoin
 
 import pytest
 import rfc8785
-from benchhand_contracts import schema_at, violations
+from benchhand_contracts import Envelope, schema_at, violations
 from benchhand_contracts.models.jobs.job_schema import JobHandle, JobStatus
 from benchhand_core.jobs import JobService, JobSpec
 from benchhand_core.jobs.limits import JOB_HANDLE_MAX_BYTES
@@ -192,6 +192,19 @@ def test_a_timestamp_takes_up_to_three_fractional_digits_and_z() -> None:
 def test_a_field_past_its_bound_is_refused(field: str, value: Any) -> None:
     handle = {**_interrupted_handle(), field: value}
     assert {violation.pointer.split("/")[1] for violation in violations(HANDLE_ID, handle)} == {field}
+
+
+def test_a_timestamp_the_handle_accepts_survives_the_model_into_an_envelope() -> None:
+    """A generated JobHandle holds a UtcTimestamp as the string it was given, so a nested model writes .412Z
+    back as .412Z, not pydantic's .412000Z, which the pattern refuses."""
+    stamps = {"createdAt": "2026-03-02T10:02:00.412Z", "startedAt": "2026-03-02T10:02:01.4Z"}
+    model = JobHandle.model_validate({**_interrupted_handle(), **stamps})
+    (example,) = [
+        envelope for envelope in schema_at(Envelope.published_schema_id)["examples"] if "job" in envelope
+    ]
+    wire = Envelope(**{**example, "job": model}).to_wire()
+    assert {field: wire["job"][field] for field in stamps} == stamps
+    assert violations(Envelope.published_schema_id, wire) == []
 
 
 def _finished(service: JobService, job_id: str) -> JobHandle:

@@ -106,7 +106,7 @@ A process id with its start identity. The kernel reuses ids, so a pid proves not
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `pid` | `integer` | yes | At most the largest pid_t, 2^31 - 1. |
-| `identity` | `string` | yes | The boot id and the start time on Linux, ps lstart elsewhere. At most 128 characters. |
+| `identity` | `string` | yes | The boot id and the start time on Linux, ps lstart elsewhere. |
 
 ### `ReRunCall`
 

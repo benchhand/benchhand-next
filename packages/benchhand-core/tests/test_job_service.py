@@ -13,8 +13,10 @@ import threading
 from pathlib import Path
 
 import pytest
+from benchhand_contracts import ContractRefusal
 from benchhand_contracts.models.jobs.job_schema import JobHandle, JobRecord, JobStatus
 from benchhand_core.jobs import JobError, JobNotSucceeded, JobService, JobSpec, UnknownJob
+from benchhand_core.jobs import service as service_module
 from conftest import Pids
 from job_support import FAMILY, LEAVER, LINGERER, python, running, wait_until
 
@@ -208,6 +210,44 @@ def test_a_program_that_cannot_start_leaves_no_record(service: JobService, proje
         service.start(JobSpec("kernel/build", ["benchhand-no-such-program"]))
     assert list((project / ".benchhand" / "runs").glob("*.json")) == []
     assert list((project / ".benchhand" / "runs").glob("*.log")) == []
+
+
+def _refused_start(
+    root: Path, monkeypatch: pytest.MonkeyPatch, result_path: Path | None = None
+) -> ContractRefusal:
+    """Start a job in a service of `root` and return the refusal, checking that no worker was spawned and
+    nothing was recorded."""
+    spawned: list[object] = []
+    monkeypatch.setattr(service_module, "SupervisedProcess", lambda *args, **kwargs: spawned.append(args))
+    root.mkdir(parents=True)
+    with JobService(root, grace_seconds=0.5) as jobs:
+        with pytest.raises(ContractRefusal) as refused:
+            jobs.start(JobSpec("kernel/build", python("pass"), result_path=result_path))
+        assert jobs.list_jobs() == []
+        assert jobs._live == {}
+    assert spawned == []
+    runs = root / ".benchhand" / "runs"
+    assert [*runs.glob("*.json"), *runs.glob("*.log")] == []
+    return refused.value
+
+
+@pytest.mark.parametrize("name", ["project\nwith-a-newline", "p" * 200 + "/" + "q" * 200 + "/" + "r" * 100])
+def test_a_log_path_the_handle_refuses_starts_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    refusal = _refused_start(tmp_path / name, monkeypatch)
+    assert {violation.pointer for violation in refusal.violations} == {"/logPath", "/resultPath"}
+    assert name.split("/")[0] not in str(refusal) and name.split("/")[0] not in refusal.json()
+
+
+def test_a_result_path_the_handle_refuses_starts_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    refusal = _refused_start(tmp_path / "project", monkeypatch, result_path=tmp_path / "result\n.json")
+    assert [(violation.pointer, violation.message) for violation in refusal.violations] == [
+        ("/resultPath", "pattern")
+    ]
+    assert "result\n.json" not in str(refusal)
 
 
 def test_a_job_needs_a_valid_kind_and_a_command(service: JobService, project: Path) -> None:

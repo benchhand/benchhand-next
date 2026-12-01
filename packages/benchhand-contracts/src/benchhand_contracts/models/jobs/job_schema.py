@@ -107,9 +107,9 @@ class ProcessIdentity(ContractModel):
     """
     At most the largest pid_t, 2^31 - 1.
     """
-    identity: Annotated[str, Field(max_length=128, min_length=1)]
+    identity: Annotated[str, Field(min_length=1)]
     """
-    The boot id and the start time on Linux, ps lstart elsewhere. At most 128 characters.
+    The boot id and the start time on Linux, ps lstart elsewhere.
     """
 
 
@@ -165,12 +165,36 @@ class JobRecord(ContractModel):
     The job's exit status, -255 to 255, or null until it ends. A negative value is the signal that ended it. A JobWork that isn't a POSIX process reports 0 for success and 1 for failure.
     """
     error: str | None
-    created_at: Annotated[AwareDatetime, Field(alias="createdAt")]
+    created_at: Annotated[
+        str,
+        Field(
+            alias="createdAt",
+            pattern="^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\\.[0-9]{1,3})?Z$",
+        ),
+    ]
     """
-    A job's date-time in UTC, RFC 3339-shaped: an uppercase T, at most three fractional digits of a second, and the offset Z. The pattern refuses a numeric offset, even +00:00, and a lowercase t or z, which the validators of each language disagree on; it doesn't check that the date exists. The job service writes whole seconds.
+    A job's date-time in UTC, RFC 3339-shaped: an uppercase T, at most three fractional digits of a second, and the offset Z. The pattern refuses a numeric offset, even +00:00, and a lowercase t or z, which the validators of each language disagree on; it doesn't check that the date exists. The job service writes whole seconds. It has no format: date-time, so the generated models hold it as the string given, and a model never writes .412Z back as .412000Z, which the pattern refuses.
     """
-    started_at: Annotated[AwareDatetime | None, Field(alias="startedAt")]
-    finished_at: Annotated[AwareDatetime | None, Field(alias="finishedAt")]
+    started_at: Annotated[
+        Annotated[
+            str,
+            StringConstraints(
+                pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\.[0-9]{1,3})?Z$"
+            ),
+        ]
+        | None,
+        Field(alias="startedAt"),
+    ]
+    finished_at: Annotated[
+        Annotated[
+            str,
+            StringConstraints(
+                pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\.[0-9]{1,3})?Z$"
+            ),
+        ]
+        | None,
+        Field(alias="finishedAt"),
+    ]
 
 
 class JobHandle(ContractModel):
@@ -216,12 +240,36 @@ class JobHandle(ContractModel):
     The job's exit status, -255 to 255, or null until it ends. A negative value is the signal that ended it. A JobWork that isn't a POSIX process reports 0 for success and 1 for failure.
     """
     error: Annotated[str, StringConstraints(max_length=500)] | None
-    created_at: Annotated[AwareDatetime, Field(alias="createdAt")]
+    created_at: Annotated[
+        str,
+        Field(
+            alias="createdAt",
+            pattern="^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\\.[0-9]{1,3})?Z$",
+        ),
+    ]
     """
-    A job's date-time in UTC, RFC 3339-shaped: an uppercase T, at most three fractional digits of a second, and the offset Z. The pattern refuses a numeric offset, even +00:00, and a lowercase t or z, which the validators of each language disagree on; it doesn't check that the date exists. The job service writes whole seconds.
+    A job's date-time in UTC, RFC 3339-shaped: an uppercase T, at most three fractional digits of a second, and the offset Z. The pattern refuses a numeric offset, even +00:00, and a lowercase t or z, which the validators of each language disagree on; it doesn't check that the date exists. The job service writes whole seconds. It has no format: date-time, so the generated models hold it as the string given, and a model never writes .412Z back as .412000Z, which the pattern refuses.
     """
-    started_at: Annotated[AwareDatetime | None, Field(alias="startedAt")]
-    finished_at: Annotated[AwareDatetime | None, Field(alias="finishedAt")]
+    started_at: Annotated[
+        Annotated[
+            str,
+            StringConstraints(
+                pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\.[0-9]{1,3})?Z$"
+            ),
+        ]
+        | None,
+        Field(alias="startedAt"),
+    ]
+    finished_at: Annotated[
+        Annotated[
+            str,
+            StringConstraints(
+                pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\.[0-9]{1,3})?Z$"
+            ),
+        ]
+        | None,
+        Field(alias="finishedAt"),
+    ]
 
 
 class JobJournalEntry(ContractModel):
@@ -296,12 +344,36 @@ class JobJournalEntry(ContractModel):
     """
     Why the job failed, was cancelled or was interrupted.
     """
-    created_at: Annotated[AwareDatetime, Field(alias="createdAt")]
+    created_at: Annotated[
+        str,
+        Field(
+            alias="createdAt",
+            pattern="^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\\.[0-9]{1,3})?Z$",
+        ),
+    ]
     """
-    A job's date-time in UTC, RFC 3339-shaped: an uppercase T, at most three fractional digits of a second, and the offset Z. The pattern refuses a numeric offset, even +00:00, and a lowercase t or z, which the validators of each language disagree on; it doesn't check that the date exists. The job service writes whole seconds.
+    A job's date-time in UTC, RFC 3339-shaped: an uppercase T, at most three fractional digits of a second, and the offset Z. The pattern refuses a numeric offset, even +00:00, and a lowercase t or z, which the validators of each language disagree on; it doesn't check that the date exists. The job service writes whole seconds. It has no format: date-time, so the generated models hold it as the string given, and a model never writes .412Z back as .412000Z, which the pattern refuses.
     """
-    started_at: Annotated[AwareDatetime | None, Field(alias="startedAt")]
-    finished_at: Annotated[AwareDatetime | None, Field(alias="finishedAt")]
+    started_at: Annotated[
+        Annotated[
+            str,
+            StringConstraints(
+                pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\.[0-9]{1,3})?Z$"
+            ),
+        ]
+        | None,
+        Field(alias="startedAt"),
+    ]
+    finished_at: Annotated[
+        Annotated[
+            str,
+            StringConstraints(
+                pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\.[0-9]{1,3})?Z$"
+            ),
+        ]
+        | None,
+        Field(alias="finishedAt"),
+    ]
 
 
 class BenchhandJob(RootModel[JobRecord | JobHandle]):
