@@ -73,13 +73,8 @@ export function term(text, definition, key = null) {
     const under = 8 - r.left;
     if (over > 0) tip.style.setProperty("--tip-shift", `${-over}px`);
     else if (under > 0) tip.style.setProperty("--tip-shift", `${under}px`);
-    // Opened in the band's top row: lift it so it ends above the blocker line where there is room.
-    const row = wrap.closest(".band-top");
     tip.style.removeProperty("--tip-lift");
-    if (row && getComputedStyle(tip).left !== "0px") {
-      const lift = Math.min(r.top - 8, Math.max(0, r.bottom - row.getBoundingClientRect().bottom));
-      if (lift > 0) tip.style.setProperty("--tip-lift", `${-lift}px`);
-    } else if (r.bottom > innerHeight - 8 && r.top - r.height - wrap.offsetHeight > 8) {
+    if (r.bottom > innerHeight - 8 && r.top - r.height - wrap.offsetHeight > 8) {
       // No room below: open above the term.
       tip.style.setProperty("--tip-lift", `${-(r.height + wrap.offsetHeight)}px`);
     }
@@ -95,7 +90,10 @@ export function term(text, definition, key = null) {
 }
 const closeAllTips = (e) => {
   if (e.key !== "Escape") return;
-  for (const t of document.querySelectorAll(".term.open")) t.classList.remove("open");
+  const open = document.querySelectorAll(".term.open");
+  for (const t of open) t.classList.remove("open");
+  // Escape closed a definition: it closes nothing larger on the same press.
+  if (open.length) e.preventDefault();
 };
 document.addEventListener("keydown", closeAllTips);
 

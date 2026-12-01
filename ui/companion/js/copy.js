@@ -206,7 +206,7 @@ export const copy = {
 
   files: {
     heading: (v) => `Files for ${v}`,
-    groups: { model: "Models", drawing: "Drawings", print: "Print plates", report: "Reports" },
+    groups: { model: "Models", drawing: "Drawings", print: "Print plates", report: "Reports", guide: "Guides" },
     download: (name, size) => `Download ${name}, ${size}`,
     open: (name) => `Open ${name}`,
     none: (v) => `No files recorded for ${v}`,

@@ -157,8 +157,8 @@ export function drawBand() {
   keepFocus(band, () => fill(band,
     h("div.band-top", {},
       h("p.brand", {}, h("span.product", {}, copy.product), h("span.project", {}, rec.project.id)),
-      phases(),
       h("div.band-end", {}, live(), themeSwitch())),
+    phases(),
     blocker()));
 }
 

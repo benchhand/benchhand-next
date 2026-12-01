@@ -2,11 +2,12 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-// A visual style sample, chosen with `?style=kit|contact|cad`. Each style is an alternative token file plus a
-// small style sheet under css/styles/, laid over tokens.css and app.css. Layout, data and copy stay the same.
-// Boot waits for the sheets so the model's paint reads the style's colours from the first frame.
+// The page's style. Kit (a model-kit instruction sheet) is the page's own style: its tokens are tokens.css and
+// its signature is css/styles/kit.css. `?style=contact` and `?style=cad` keep the two earlier samples: each lays
+// an alternative token file and a small style sheet over tokens.css and app.css. Layout, data and copy stay the
+// same. Boot waits for the sheets so the model's paint reads the style's colours from the first frame.
 
-const STYLES = new Set(["kit", "contact", "cad"]);
+const SAMPLES = new Set(["contact", "cad"]);
 
 function sheet(href) {
   return new Promise((resolve) => {
@@ -20,8 +21,9 @@ function sheet(href) {
 }
 
 export function loadStyle() {
-  const name = new URLSearchParams(location.search).get("style");
-  if (!STYLES.has(name)) return Promise.resolve();
+  const asked = new URLSearchParams(location.search).get("style");
+  const name = SAMPLES.has(asked) ? asked : "kit";
   document.documentElement.dataset.style = name;
+  if (name === "kit") return sheet("css/styles/kit.css");
   return Promise.all([sheet(`css/styles/${name}.tokens.css`), sheet(`css/styles/${name}.css`)]);
 }
