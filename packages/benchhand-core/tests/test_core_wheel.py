@@ -2,8 +2,8 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The built benchhand-core wheel runs a job, and loads a shipped rule-scope profile, when installed outside this
-checkout."""
+"""The built benchhand-core wheel runs a job, loads a shipped rule-scope profile and loads both shipped flow profiles,
+when installed outside this checkout."""
 
 from __future__ import annotations
 
@@ -70,6 +70,68 @@ for entry in manifests:
     assert host.load(scope).env.compile("true").eval().value() is True, scope
 """
 
+# Runs in the fresh venv: the packaged flow/data/flow.yaml and hybrid.yaml load with no issue. The CEL check is the
+# syntax-only stand-in of tests/flow/conftest.py, as pytest isn't installed there.
+# STUB(bhn-fl87): spec 002's host adapter replaces the stand-in.
+# STUB(bhn-6dy): the prototype's rule lists, read from the checkout, stand in for spec 002's shipped lists.
+FLOW_SCRIPT = """
+import copy
+import hashlib
+import sys
+from importlib.resources import files
+from pathlib import Path
+
+import benchhand_core
+from benchhand_contracts import schema_at
+from benchhand_core.flow.cel import CelCheck, CelIssue
+from benchhand_core.flow.definition import RuleListKind, RulesBundle, VerifiedRuleList
+from benchhand_core.flow.loader import load_flow
+from cel_expr_python import cel
+
+assert not benchhand_core.__file__.startswith(sys.argv[1]), benchhand_core.__file__
+ACTIVATION = "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json"
+MODELS = {
+    "gate_requirement": "GateActivation",
+    "edge_guard": "EdgeActivation",
+    "void_scope": "VoidScopeActivation",
+    "stage_check": "StageCheckActivation",
+}
+
+
+class SyntaxOnlyCel:
+    def check(self, scope, expression):
+        model = schema_at(f"{ACTIVATION}#/$defs/{MODELS[scope.value]}")
+        env = cel.NewEnv(variables=dict.fromkeys(model["properties"], cel.Type.DYN))
+        try:
+            return CelCheck((), None, env.compile(expression))
+        except RuntimeError:
+            return CelCheck((CelIssue(1, 1, "a syntax error"),), None, None)
+
+    def eval(self, program, activation):
+        return program.eval(data=dict(activation)).plain_value()
+
+
+example = schema_at("https://benchhand.github.io/benchhand/contracts/cel/bundle.schema.json")["examples"][0]
+rule_lists = {}
+for kind in RuleListKind:
+    file = f"{kind.value.replace('_', '-')}.celpolicy"
+    source = (Path(sys.argv[2]) / file).read_bytes()
+    bundle = copy.deepcopy(example)
+    bundle["rule_list"] |= {
+        "file": file,
+        "source_sha256": hashlib.sha256(source).hexdigest(),
+        "scope": f"rule_list.{kind.value}",
+        "kind": kind.value,
+        "output_type": "list(string)" if kind.value in ("checks_by_iteration", "rigor") else "string",
+    }
+    rule_lists[kind] = VerifiedRuleList(kind, source, RulesBundle.model_validate(bundle))
+
+data = files("benchhand_core.flow") / "data"
+for name in ("flow.yaml", "hybrid.yaml"):
+    load = load_flow((data / name).read_bytes(), cel=SyntaxOnlyCel(), rule_lists=rule_lists)
+    assert load.issues == () and load.flow is not None, (name, load.issues)
+"""
+
 
 @pytest.fixture(scope="module")
 def installed_python(tmp_path_factory: pytest.TempPathFactory) -> Path:
@@ -105,3 +167,12 @@ def test_the_installed_wheels_load_a_shipped_profile_without_a_checkout(
     installed_python: Path, tmp_path: Path
 ) -> None:
     _run(tmp_path, installed_python, "-c", PROFILE_SCRIPT, PACKAGES.parent)
+
+
+@pytest.mark.wheel
+@pytest.mark.skipif(UV is None, reason="needs uv")
+def test_the_installed_wheel_loads_the_shipped_flow_profiles_without_a_checkout(
+    installed_python: Path, tmp_path: Path
+) -> None:
+    prototype_lists = PACKAGES.parent / "tests" / "fixtures" / "flow" / "prototype-412b5d9"
+    _run(tmp_path, installed_python, "-c", FLOW_SCRIPT, PACKAGES.parent, prototype_lists)

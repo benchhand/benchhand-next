@@ -1,0 +1,286 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# The shipped flow, the pinned legacy profile (spec 001, FR-002 and FR-075).
+# A record whose product.yaml names no flow.definition runs under it. It is
+# the prototype's flow at 412b5d9 (skills/cad-flow/references/flow.md,
+# "Stages, gates, and durable outputs" and "Gate control"), written against
+# the activations of contracts/flow/activation.tsp: every stage, the four
+# single human gates, the three-step gates at L1 to L4, every edge and the
+# VOID scope. What benchhand adds to the prototype:
+# - each human step reads its gate's mode (FR-002, FR-029). A mode other than
+#   auto needs the user's approval in the request; the design-freeze and
+#   release gates need it under every mode (FR-027);
+# - every fast check of the version passed and is current before the
+#   provisional gate, and a version with no fast check passes none;
+# - an open profile-check finding blocks the edge out of specify and every
+#   gate after it (FR-059);
+# - every read of a late fact, the light reviews, the critique verdicts and
+#   the concept handoff, is guarded with has(), so an absent fact fails its
+#   requirement (FR-060);
+# - the stage outputs (FR-058) and the stage checks of seal, freeze and
+#   release (FR-046, FR-057).
+# The four rule lists beside this file are spec 002's (002, FR-021), which
+# this file only names.
+flow_version: 1
+
+stages:
+  ground:
+    guides: {lead: guides/ground.md}
+    outputs: [product.yaml]
+  intent:
+    guides: {lead: guides/intent.md}
+  specify:
+    guides: {lead: guides/specify.md}
+    outputs: [requirements.yaml, interfaces.yaml, verification.csv]
+  concept:
+    guides:
+      lead: guides/concept.md
+      cad-concept-designer: guides/concept.md#variant-unit
+  layout:
+    guides: {lead: guides/layout.md}
+    outputs: [assembly.yaml, bom.csv, parts/]
+  parts:
+    guides:
+      lead: guides/parts.md
+      cad-part-designer: guides/parts.md#part-unit
+      cad-sourcing-researcher: guides/parts.md#sourcing-unit
+      cad-mech-reviewer: guides/parts.md#light-review
+      cad-dfm-reviewer: guides/parts.md#light-review
+  detail:
+    guides:
+      lead: guides/detail.md
+      cad-part-designer: guides/detail.md#detail-unit
+  bom:
+    guides:
+      lead: guides/bom.md
+      cad-clerk: guides/bom.md#clerk-chore
+  analysis:
+    guides:
+      lead: guides/analysis.md
+      cad-analyst: guides/analysis.md#analysis-case
+  critique:
+    guides:
+      lead: guides/critique.md
+      cad-mech-reviewer: guides/critique.md#mechanical-review
+      cad-dfm-reviewer: guides/critique.md#dfm-review
+  reconcile:
+    guides: {lead: guides/reconcile.md}
+  design_freeze:
+    guides: {lead: guides/design-freeze.md}
+  release:
+    guides: {lead: guides/release.md}
+
+gates:
+  # "INTENT, VARIANT, DESIGN freeze and RELEASE are single human gates." Under
+  # a mode other than auto only the user's explicit approval resolves one:
+  # silence is no answer, and an empty or declined answer reads approved false.
+  - id: intent
+    stage: intent
+    kind: single-human
+    requires:
+      human:
+        - record.selection.decision.present
+        - policy.mode == "auto" || answer.approved
+  - id: variant
+    stage: concept
+    kind: single-human
+    requires:
+      human:
+        - has(record.concept.handoff) && record.concept.handoff.checked
+        - record.profile.findings.size() == 0
+        - policy.mode == "auto" || answer.approved
+  # The design freeze and the release always need the user (FR-027): the
+  # policy refuses auto on them, and the requirement refuses it too.
+  - id: design_freeze
+    stage: design_freeze
+    kind: single-human
+    requires:
+      human:
+        # "After every stage's human gate"
+        - >-
+          gates.filter(g, g.kind == "provisional+full+human")
+          .all(g, g.approved)
+        - record.made_parts.all(p, p.manufacturing_outputs.complete)
+        - record.profile.findings.size() == 0
+        - policy.mode != "auto" && answer.approved
+  # The release gate sits on no edge: the release step at stage release
+  # approves it and leaves the stage at release (FR-057).
+  - id: release
+    stage: release
+    kind: single-human
+    requires:
+      human:
+        - prev_human_gate.approved
+        - record.frozen.present
+        - record.profile.findings.size() == 0
+        - policy.mode != "auto" && answer.approved
+
+  # "LAYOUT freeze, PARTS, DETAIL and ANALYSIS": the provisional gate once the
+  # version passed every fast check, the full check on the same version, then
+  # the human gate, after the full check passed and the previous stage's human
+  # gate passed. The approval cites the provisional decision. When the sweep
+  # left unproved between-sample intervals, a decision on the same version
+  # must accept them; the engine supplies that citation from the record, as
+  # the request has no field for it (docs/contract/flow.md, "Gate decisions").
+  - id: layout_freeze
+    stage: layout
+    kind: provisional+full+human
+    requires:
+      provisional:
+        - >-
+          version.fast_checks.size() > 0
+          && version.fast_checks.all(c, c.status == "pass" && c.current)
+        - record.profile.findings.size() == 0
+      full:
+        - full_check.status == "pass"
+      human:
+        - full_check.status == "pass"
+        - prev_human_gate.approved
+        - record.profile.findings.size() == 0
+        - >-
+          policy.mode == "auto"
+          || (answer.approved && provisional.id in answer.cites)
+        - >-
+          full_check.sweep.unproved_intervals.size() == 0
+          || decisions.exists(d, d.accepts_unproved_intervals
+          && has(d.version) && d.version == version.label)
+  - id: parts
+    stage: parts
+    kind: provisional+full+human
+    requires:
+      provisional:
+        - >-
+          version.fast_checks.size() > 0
+          && version.fast_checks.all(c, c.status == "pass" && c.current)
+        - record.profile.findings.size() == 0
+      full:
+        # "the full check counts as done only after both reviews have
+        # returned", and a MAJOR light-review finding voids the gate.
+        - full_check.status == "pass"
+        - >-
+          has(light_review.mechanical) && light_review.mechanical.returned
+          && has(light_review.dfm) && light_review.dfm.returned
+        - >-
+          has(light_review.findings)
+          && !light_review.findings.items.exists(f, f.severity == "MAJOR")
+      human:
+        - full_check.status == "pass"
+        - prev_human_gate.approved
+        - record.profile.findings.size() == 0
+        - >-
+          policy.mode == "auto"
+          || (answer.approved && provisional.id in answer.cites)
+        - >-
+          full_check.sweep.unproved_intervals.size() == 0
+          || decisions.exists(d, d.accepts_unproved_intervals
+          && has(d.version) && d.version == version.label)
+  - id: detail
+    stage: detail
+    kind: provisional+full+human
+    requires:
+      provisional:
+        - >-
+          version.fast_checks.size() > 0
+          && version.fast_checks.all(c, c.status == "pass" && c.current)
+        - record.profile.findings.size() == 0
+      full:
+        - full_check.status == "pass"
+        - version.drawings.all(d, d.published)
+      human:
+        - full_check.status == "pass"
+        - prev_human_gate.approved
+        - record.profile.findings.size() == 0
+        - >-
+          policy.mode == "auto"
+          || (answer.approved && provisional.id in answer.cites)
+        - >-
+          full_check.sweep.unproved_intervals.size() == 0
+          || decisions.exists(d, d.accepts_unproved_intervals
+          && has(d.version) && d.version == version.label)
+  - id: analysis
+    stage: analysis
+    kind: provisional+full+human
+    requires:
+      provisional:
+        - >-
+          version.fast_checks.size() > 0
+          && version.fast_checks.all(c, c.status == "pass" && c.current)
+        - record.profile.findings.size() == 0
+      full:
+        # "at L4 the joint sweep case is the full check"
+        - >-
+          full_check.cases.exists(c,
+          c.kind == "joint_sweep" && c.status == "pass")
+        - >-
+          full_check.cases.filter(c, c.kind == "fea")
+          .all(c, c.status == "pass")
+      human:
+        - full_check.status == "pass"
+        - prev_human_gate.approved
+        - record.profile.findings.size() == 0
+        - >-
+          policy.mode == "auto"
+          || (answer.approved && provisional.id in answer.cites)
+        - >-
+          full_check.sweep.unproved_intervals.size() == 0
+          || decisions.exists(d, d.accepts_unproved_intervals
+          && has(d.version) && d.version == version.label)
+
+edges:
+  - {from: ground, to: intent, guard: record.use_case.present}
+  - {from: intent, to: specify, gate: intent}
+  - from: specify
+    to: concept
+    guard: >-
+      record.requirements.size() > 0 && record.interfaces.present
+      && record.profile.findings.size() == 0
+  - {from: concept, to: layout, gate: variant}
+  - {from: layout, to: parts, gate: layout_freeze}
+  - {from: parts, to: detail, gate: parts}
+  - {from: detail, to: bom, gate: detail}
+  - {from: bom, to: analysis, guard: record.bom.reconciled}
+  # Critique "may start on the provisional ANALYSIS gate".
+  - {from: analysis, to: critique, gate: analysis}
+  - from: critique
+    to: reconcile
+    guard: >-
+      has(critique.mechanical) && critique.mechanical.verdict.present
+      && has(critique.dfm) && critique.dfm.verdict.present
+  - from: reconcile
+    to: design_freeze
+    # findings wraps its list, so has() tells a critique with no findings
+    # from findings not yet returned.
+    guard: >-
+      has(critique.findings)
+      && critique.findings.items.all(f, f.disposition.present)
+  - {from: design_freeze, to: release, gate: design_freeze}
+
+# "reopens the stage and everything built on it". built_on is absent for a
+# stage whose approval is on no version, so the scope guards it with has().
+void_scope: >-
+  stage.index > voided.stage.index
+  && has(stage.built_on) && stage.built_on == voided.version
+
+# Where a tool of each stage-gate class may run (FR-046): seal at layout,
+# index 4 of the record's stage enum, and every later stage; freeze only at
+# design_freeze; release only at release, once the release step approved the
+# release gate (FR-057).
+stage_checks:
+  seal: stage.index >= 4
+  freeze: stage.id == "design_freeze"
+  release: >-
+    stage.id == "release"
+    && gates.exists(g, g.id == "release" && g.approved)
+
+# STUB(bhn-6dy): spec 002's B8 writes these four lists and their bundles
+# beside this file (002, FR-021); until then a load refuses each with
+# flow.load.bundle_unverified.
+rules:
+  checks_by_iteration:
+    file: checks-by-iteration.celpolicy
+    rules_version: 1
+  dispatch: {file: dispatch.celpolicy, rules_version: 1}
+  fidelity: {file: fidelity.celpolicy, rules_version: 1}
+  rigor: {file: rigor.celpolicy, rules_version: 1}
