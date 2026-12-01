@@ -26,14 +26,23 @@ function phaseState(p, i, currentIndex) {
   return i === currentIndex ? "current" : "notReached";
 }
 
-/** What a gate committed: an approval, the chosen concept, or an approval whose check results changed since. */
+/** The owner commitment a decision records, when the record names its basis items as changed since
+ * (`flow.commitments[].invalidations`, record product 1.2.0). A legacy record has no commitments, so it has none. */
+export function invalidatedBy(rec, decision) {
+  const c = (rec.flow.commitments ?? []).filter((x) => x.decision === decision && x.invalidations?.length).at(-1);
+  if (!c) return null;
+  return { version: c.version, observed: c.invalidations.at(-1).observed_on,
+    changed: [...new Set(c.invalidations.flatMap((i) => i.changed))] };
+}
+
+/** What a gate committed: an approval, the chosen concept, or a commitment whose basis the record says changed. */
 function commitOf(rec, g) {
   const a = lastApproval(g);
   if (!a) return null;
-  const stale = rec.phases.stale?.find((s) => s.gate === g.id && s.approved_on === a.version);
-  if (stale) return { kind: "stale", gate: g.id, decision: a.decision, version: a.version, compared: stale.compared_with, changed: stale.changed };
-  if (g.id === "variant") return { kind: "chosen", decision: a.decision, title: choiceOf(a.title) };
-  if ((rec.flow.milestones ?? []).includes(g.id)) return { kind: "approved", decision: a.decision, version: a.version };
+  const stale = invalidatedBy(rec, a.decision);
+  const base = { gate: g.id, decision: a.decision, version: a.version, stale };
+  if (g.id === "variant") return { ...base, kind: "chosen", title: choiceOf(a.title) };
+  if ((rec.flow.milestones ?? []).includes(g.id) || stale) return { ...base, kind: "approved" };
   return null;
 }
 

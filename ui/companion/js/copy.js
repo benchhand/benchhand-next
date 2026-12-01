@@ -29,17 +29,26 @@ export const copy = {
     approved: (dr) => `Approved · ${dr}`,
     chosen: (title, dr) => `${title} · ${dr}`,
     stale: "Out of date",
-    staleTip: (version, compared) => `Approved on ${version}. Results it was based on changed in ${compared}.`,
-    staleRow: (check, was, now) => `${check}: ${was} → ${now}`,
-    staleList: (decision) => `Check results behind ${decision}`,
-    staleCheck: "Check",
+    staleTip: (decision, version, items) => `What ${decision} committed to changed on ${version}: ${items}. Confirm it again in chat.`,
+    staleList: (made, observed) => `Committed on ${made}. Changed on ${observed}:`,
+    basisItem: (item) => {
+      const [kind, id] = item.includes(":") ? item.split(/:(.*)/s) : [null, item];
+      if (kind === "variant") return "The chosen variant";
+      if (kind === "scores") return `Scores of candidate ${id}`;
+      if (kind === "interface") return `Interface ${id}`;
+      if (kind === "requirement") return `Requirement ${id}`;
+      if (kind === "verification") return `Verification plan of ${id}`;
+      return item;
+    },
   },
 
   blocker: {
     status: (gate) => `${gate} blocked`,
     count: (n) => `${n} ${n === 1 ? "blocker" : "blockers"}`,
     popTitle: (gate, version) => `${gate} · ${version}`,
-    lineLabel: (gate, check, codes, version, n) => `${gate}: ${check}, ${codes}, ${version}, ${n}. Open in Checks`,
+    lineLabel: (gate, check, severity, codes, version, n) =>
+      `${gate}: ${check}${severity ? `, ${severity}` : ""}, ${codes}, ${version}, ${n} ${n === 1 ? "finding" : "findings"}. Open in Checks`,
+    findings: (n) => `${n} ${n === 1 ? "finding" : "findings"}`,
   },
   milestones: { design_freeze: "Design freeze", release: "Issue" },
   glossary: {

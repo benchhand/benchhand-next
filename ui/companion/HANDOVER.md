@@ -65,11 +65,13 @@ A check's row in Files has no `url`. The page asks the record server for
 `record/checks/<version>/<family>/result.json` and offers it when that answers. Proposed: a `url` on the file entry,
 as the other files have.
 
-### When an approval's basis changed
+### When a commitment's basis changed
 
-`api/mock/phases.json` `stale` is hand-written: the record keeps no hash of the results an approval rested on.
-Proposed: the gate history records the check results it relied on, so "changed since" is a lookup rather than a
-comparison the page makes.
+No proposal: the record has the field. "Out of date" renders only from `flow.commitments[].invalidations` (record
+product 1.2.0, `contracts/record/product.tsp`, model `commitment`). The chip names the basis items an invalidation
+lists, such as `variant:chosen`, `scores:<candidate>` or `interface:IF-027`. Check results are never a basis item
+(spec 001, FR-068 and FR-069), so a changed result never puts a commitment out of date. The flow API serves
+`commitments` as the record holds them. The test project's record is legacy, has no commitments and shows no chip.
 
 ## Live updates
 

@@ -1,31 +1,5 @@
 {
  "_note": "PROPOSED GET /api/phases fields. Hand-written from the test project's record; the record has no field for these yet. `derived_from` names each entry's source and is not rendered. HANDOVER.md, Council round, lists them.",
- "stale": [
-  {
-   "gate": "layout_freeze",
-   "approved_on": "v4",
-   "decision": "DR-024",
-   "compared_with": "v36",
-   "derived_from": "versions.json: v4's check results against v36's. The record keeps no hash of an approval's basis, so 'changed since' is a proposed rule.",
-   "changed": [
-    {
-     "check": "assembly-access",
-     "was": "No result",
-     "now": "Failed"
-    },
-    {
-     "check": "process",
-     "was": "Not verified",
-     "now": "No result"
-    },
-    {
-     "check": "stop-reaction",
-     "was": "Passed",
-     "now": "No result"
-    }
-   ]
-  }
- ],
  "accepted": [
   {
    "decision": "DR-036",

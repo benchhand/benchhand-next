@@ -17,8 +17,6 @@ import { phaseSummary } from "./record.js";
 let rec = null;
 let entered = false;   // the page was opened from the workbench, so Back can pop that history entry
 let drawn = null;
-const STATUS_OF = Object.fromEntries(Object.entries(copy.status).map(([k, words]) => [words, k]));
-const checkName = (family) => copy.checks.families[family] ?? family;
 
 /** A decision title as the page writes it: the record's upper-case gate word ("VARIANT gate") in sentence case. */
 const sentenceCase = (t) => t.replace(/^([A-Z])([A-Z]{2,})\b/, (_m, a, rest) => a + rest.toLowerCase());
@@ -57,16 +55,14 @@ async function briefPage() {
           h("td", {}, r.verification?.method ? copy.brief.method[r.verification.method] ?? r.verification.method : ""))))))];
 }
 
-/** An approval in this phase whose check results changed since: an "Out of date" chip that opens the results it
- * rested on, then and now. */
+/** A commitment in this phase whose basis the record says changed: an "Out of date" chip that opens the basis
+ * items that changed, from `flow.commitments[].invalidations`. */
 function staleBlock(c, decisions) {
   const d = decisions.find((x) => x.id === c.decision);
-  const tableId = `stale-table-${c.decision}`;
-  const table = h("table.data.stale-table", { id: tableId, hidden: true },
-    h("caption.visually-hidden", {}, copy.phases.staleList(c.decision)),
-    h("thead", {}, h("tr", {}, h("th", { scope: "col" }, copy.phases.staleCheck), h("th", { scope: "col" }, c.version), h("th", { scope: "col" }, c.compared))),
-    h("tbody", {}, c.changed.map((x) => h("tr", {}, h("th", { scope: "row" }, checkName(x.check)),
-      h("td", {}, status(STATUS_OF[x.was] ?? "nodata", x.was)), h("td", {}, status(STATUS_OF[x.now] ?? "nodata", x.now))))));
+  const tableId = `stale-list-${c.decision}`;
+  const table = h("div.stale-list", { id: tableId, hidden: true },
+    h("p.muted", {}, copy.phases.staleList(c.stale.version, c.stale.observed)),
+    h("ul.stale-items", {}, c.stale.changed.map((x) => h("li", {}, copy.phases.basisItem(x)))));
   const toggle = (e) => {
     const open = e.currentTarget.getAttribute("aria-expanded") !== "true";
     e.currentTarget.setAttribute("aria-expanded", String(open));
@@ -75,13 +71,15 @@ function staleBlock(c, decisions) {
   return h("section.stale", { "aria-labelledby": `stale-${c.decision}` },
     h("h2.page-section", { id: `stale-${c.decision}` }, d ? sentenceCase(d.title) : c.decision),
     h("p.stale-line", {}, term([icon("triangle-alert"), h("span", {}, copy.phases.stale), icon("chevron-down")],
-      copy.phases.staleTip(c.version, c.compared), `stale-chip:${c.decision}`,
+      copy.phases.staleTip(c.decision, c.stale.observed, c.stale.changed.map(copy.phases.basisItem).join(", ")), `stale-chip:${c.decision}`,
       { className: "chip-stale", "aria-expanded": "false", "aria-controls": tableId, onClick: toggle })),
     table);
 }
 
 /** One alternative: its name, chosen or not, and the record fields it carries. */
 const optionLetter = (name) => name.match(/^([A-Z])\b/)?.[1] ?? null;
+/** A candidate name as both groups write it: the record letter, a middle dot, then the name ("A · One large knob"). */
+const label = (name) => name.replace(/^([A-Z])\s+(?!·)/, "$1 · ");
 
 /** A criterion's short name: the record's criterion up to its first comma or bracket. */
 const shortCriterion = (c) => c.split(/[,(]/)[0].trim();
@@ -96,10 +94,10 @@ function designCard(c, ctx) {
     .map((r, i) => ({ r, i })).sort((x, y) => Number(y.r.weight) - Number(x.r.weight) || x.i - y.i).slice(0, 3).map((x) => x.r);
   return h(`li.concept${c.status === "chosen" ? ".is-chosen" : ""}`, {},
     c.image ? lightboxImage(ctx.pictures, ctx.pictures.findIndex((x) => x.src === c.image), { width: "320", height: "240" }) : null,
-    h("h4.concept-name", {}, c.name),
+    h("h4.concept-name", {}, label(c.name)),
     h("p.concept-status", {}, st),
     c.score === undefined ? null : scoreBlock(c, ctx.rows, ctx.total, c.key),
-    top.length ? h("dl.key-figures", { "aria-label": copy.choose.keyFigures(c.name) }, top.map((r) => [
+    top.length ? h("dl.key-figures", { "aria-label": copy.choose.keyFigures(label(c.name)) }, top.map((r) => [
       h("dt", {}, shortCriterion(r.criterion)), h("dd", {}, copy.choose.outOf(fmt(Number(r[c.name]))))])) : null);
 }
 
@@ -120,7 +118,7 @@ async function designPage() {
     ...(ho.alternatives ?? []).map((a, i) => ({ name: a.label, status: a.disposition === "chosen" ? "chosen" : "rejected", decision: dr, key: `v${i + 1}` })),
   ].filter(Boolean);
   const phase = phaseSummary(rec).find((p) => p.id === "choose");
-  const stale = phase?.commits.filter((c) => c.kind === "stale") ?? [];
+  const stale = phase?.commits.filter((c) => c.stale) ?? [];
   const total = concepts.scoring?.find((s) => s.criterion === "total");
   const rows = (concepts.scoring ?? []).filter((r) => r.criterion !== "total");
   // The concept study: every candidate in its scoring table, best first. No decision in the record names it.
@@ -128,7 +126,7 @@ async function designPage() {
     .map(([name, score], i) => ({ name, score: Number(score), status: "open", key: `c${i}`,
       image: concepts.images?.find((im) => im.includes(`concept-${optionLetter(name)}-`)) }))
     .sort((a, b) => b.score - a.score) : [];
-  const pictures = study.filter((x) => x.image).map((x) => ({ src: x.image, caption: copy.choose.image(x.name) }));
+  const pictures = study.filter((x) => x.image).map((x) => ({ src: x.image, caption: copy.choose.image(label(x.name)) }));
   const ctx = { rows, total, pictures };
   return [h("div.page-main", {},
     decisionBlock(variant),
@@ -145,7 +143,7 @@ function scoreBlock(s, rows, total, i) {
   const id = `score-${i}`;
   const has = rows.some((r) => r.weight !== undefined && r[s.name] !== undefined);
   const table = has ? h("table.data.score-table", { id, hidden: true },
-    h("caption.visually-hidden", {}, copy.choose.scoreOf(s.name)),
+    h("caption.visually-hidden", {}, copy.choose.scoreOf(label(s.name))),
     h("thead", {}, h("tr", {}, ["criterion", "weight", "score", "weighted"].map((c) =>
       h(c === "criterion" ? "th" : "th.end", { scope: "col" }, copy.choose.cols[c])))),
     h("tbody", {}, rows.map((r) => h("tr", {}, h("th", { scope: "row" }, r.criterion),

@@ -87,8 +87,15 @@ export function term(text, definition, key = null, { className = "", ...attrs } 
     if (over > 0) tip.style.setProperty("--tip-shift", `${-over}px`);
     else if (under > 0) tip.style.setProperty("--tip-shift", `${under}px`);
     tip.style.removeProperty("--tip-lift");
-    // A disclosure's definition opens above it, so it never covers what the disclosure opens below.
+    wrap.classList.remove("tip-side");
+    // A disclosure's definition opens beside it, at the inline end, so it covers neither the card's own text above
+    // nor what the disclosure opens below. Without room there, it opens above.
     const disclosure = button.hasAttribute("aria-expanded");
+    if (disclosure) {
+      wrap.classList.add("tip-side");
+      if (tip.getBoundingClientRect().right <= document.documentElement.clientWidth - 8) return;
+      wrap.classList.remove("tip-side");
+    }
     if (disclosure ? r.top - r.height - wrap.offsetHeight > 8 : r.bottom > innerHeight - 8 && r.top - r.height - wrap.offsetHeight > 8) {
       // No room below: open above the term.
       tip.style.setProperty("--tip-lift", `${-(r.height + wrap.offsetHeight)}px`);

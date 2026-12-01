@@ -18,16 +18,11 @@ let blockerOpen = false;  // the blocker popover in the title bar
 export const PAGE_OF = { brief: "brief", choose: "design" };
 const checkName = (family) => copy.checks.families[family] ?? family;
 
-function staleTip(c) {
-  return [copy.phases.staleTip(c.version, c.compared),
-    ...c.changed.map((x) => copy.phases.staleRow(checkName(x.check), x.was, x.now))].join("\n");
-}
-
-/** The stale approval in the band: a warning mark beside the phase's last line; the detail is in its tooltip and
- * on the phase's page. */
+/** A commitment whose basis changed, in the band: a warning and the word beside the phase's last line; the
+ * changed items are in its definition and on the phase's page. */
 function staleMark(c) {
-  return term(h("span.stale-mark", {}, icon("triangle-alert"), h("span.visually-hidden", {}, copy.phases.stale)),
-    staleTip(c), `stale:${c.gate}`);
+  return term(h("span.stale-mark", {}, icon("triangle-alert"), h("span", {}, copy.phases.stale)),
+    copy.phases.staleTip(c.decision, c.stale.observed, c.stale.changed.map(copy.phases.basisItem).join(", ")), `stale:${c.gate}`);
 }
 
 function commitLine(c) {
@@ -36,11 +31,12 @@ function commitLine(c) {
 }
 
 function commitLines(p) {
-  const lines = p.commits.filter((c) => c.kind !== "stale").map(commitLine);
-  const marks = p.commits.filter((c) => c.kind === "stale").map(staleMark);
-  if (marks.length && lines.length) lines.at(-1).append(...marks);
-  else if (marks.length) lines.push(h("span.commit", {}, marks));
-  return lines;
+  // A commitment whose basis changed keeps its line, with the warning at its end.
+  return p.commits.map((c) => {
+    const line = commitLine(c);
+    if (c.stale) line.append(" ", staleMark(c));
+    return line;
+  });
 }
 
 function phaseTitle(p, t) {
@@ -73,27 +69,38 @@ function reasonRows(latest, failed) {
 function openCheck(latest, family, kind) {
   show(latest.label);
   set({ tab: "checks" });
-  requestAnimationFrame(() => requestAnimationFrame(() => {
+  // Checks renders after its data loads: wait for the group, then bring it into view, mark it and focus it.
+  const t0 = performance.now();
+  const go = () => {
     const row = document.getElementById(`check-${family}`);
     const target = document.getElementById(`check-${family}-${kind}`) ?? row;
+    if (!target) { if (performance.now() - t0 < 3000) requestAnimationFrame(go); return; }
     row?.scrollIntoView({ block: "start" });
-    target?.scrollIntoView({ block: "nearest" });
-    target?.focus({ preventScroll: true });
-  }));
+    target.scrollIntoView({ block: "nearest" });
+    document.querySelectorAll(".is-target").forEach((e) => e.classList.remove("is-target"));
+    target.classList.add("is-target");
+    target.focus({ preventScroll: true });
+  };
+  requestAnimationFrame(go);
 }
 
-/** One blocker as one line of record fields: the gate, the check and the finding codes that block it, the
- * version and the count. The line opens that finding group in Checks. */
+const SEVERITY = ["critical", "major", "minor"];
+
+/** One blocker as one line of record fields: the check, its most severe finding's severity word, the finding codes
+ * and the steps they name, the version and the number of findings. The line opens that finding group in Checks. */
 function blockerLine(r, gate, close) {
   const codes = [...new Set(r.list.map((x) => x.finding?.code).filter(Boolean))];
+  const sev = SEVERITY.find((s) => r.list.some((x) => x.finding?.severity === s));
+  const sevWord = sev ? copy.checks.severity[sev] : null;
   const ops = [...new Set(r.list.map((x) => x.op).filter(Boolean))];
   const opText = ops.length > 3 ? `${ops.slice(0, 3).join(", ")} +${ops.length - 3}` : ops.join(", ");
   return h("li", {}, h("button.blocker-line", { type: "button", "data-key": `blocker:${r.family}:${r.kind}`,
-    "aria-label": copy.blocker.lineLabel(gate, checkName(r.family), codes.join(", "), r.latest.label, r.count),
+    "aria-label": copy.blocker.lineLabel(gate, checkName(r.family), sevWord, codes.join(", "), r.latest.label, r.count),
     onClick: () => { close(false); openCheck(r.latest, r.family, r.kind); } },
-  status(r.kind === "blocked" ? "fail" : "warn", checkName(r.family)),
+  h("span.blocker-check", {}, status(r.kind === "blocked" ? "fail" : "warn", checkName(r.family)),
+    sevWord ? h("span.blocker-sev", {}, sevWord) : null),
   h("span.blocker-codes", {}, codes.map((c) => h("span.code", {}, c)), opText ? h("span.muted.blocker-ops", {}, opText) : null),
-  h("span.muted.blocker-meta", {}, `${r.latest.label} · ${r.count}`),
+  h("span.muted.blocker-meta", {}, `${r.latest.label} · ${copy.blocker.findings(r.count)}`),
   icon("arrow-up-right")));
 }
 
@@ -110,11 +117,17 @@ function blockerItem() {
     drawBand();
     if (refocus) document.getElementById("blocker-status")?.focus();
   };
-  const pop = h("div.blocker-pop", { id: "blocker-pop", role: "dialog", "aria-labelledby": "blocker-pop-title", hidden: !blockerOpen,
-    onKeydown: (e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } } },
+  const pop = h("div.blocker-pop", { id: "blocker-pop", role: "dialog", "aria-labelledby": "blocker-pop-title", hidden: !blockerOpen },
   h("p.blocker-pop-title", { id: "blocker-pop-title" }, copy.blocker.popTitle(gate, latest.label)),
   h("ul.blocker-lines", {}, rows.map((r) => blockerLine(r, gate, close))));
-  return h("div.blocker-item", {},
+  // Escape closes it from the toggle or a line; focus leaving the item closes it, so Tab never lands on a control
+  // the popover covers (WCAG 2.4.11).
+  return h("div.blocker-item", {
+    onKeydown: (e) => { if (e.key === "Escape" && blockerOpen) { e.stopPropagation(); close(); } },
+    onFocusout: (e) => {
+      if (!blockerOpen || e.currentTarget.contains(e.relatedTarget)) return;
+      setTimeout(() => { if (blockerOpen && !document.querySelector(".blocker-item")?.contains(document.activeElement)) close(false); });
+    } },
     h("button.btn.blocker-status", { type: "button", id: "blocker-status", "data-key": "blocker-toggle",
       "aria-expanded": String(blockerOpen), "aria-controls": "blocker-pop", "aria-haspopup": "dialog",
       onClick: () => {

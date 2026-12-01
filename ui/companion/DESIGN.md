@@ -118,7 +118,10 @@ Two print colours on white, and state colours that only ever carry meaning.
 - `changed`, `added` and `removed` paint the model in a compare. `select` paints the selected parts when the
   selection colour is on; every other part keeps its own paint.
 - Customer equipment (reference geometry) is always drawn in `ghost`, translucent, so it frames the product
-  without competing with it.
+  without competing with it. It is context, not an essential graphic. Against the viewer it measures 1.4 to 2.0:1,
+  under the 3:1 that WCAG 1.4.11 asks of essential graphics. The product's own parts carry everything the
+  owner acts on. The product's lit surfaces hold at least 3:1 against the viewer in both themes
+  (`tools/model_contrast.py`).
 - Tints (`fail-tint`, `changed-tint`) sit only behind text of their own state.
 
 ## Themes
@@ -169,8 +172,8 @@ The frame is desktop only. It fills any window from 1280 to 2560 px wide and fro
 - **Record column** (right, 23rem from 1280, 20rem below): tabs Changes, Checks, Parts and Files. Only the tab
   body scrolls.
 - **Phase pages**: Brief (`#/brief`) and Design (`#/design`) replace the model and the record column
-  under the band. The decision and its alternatives read on the left, at most 40rem wide; requirements, the
-  stale approval and the concept study sit beside them.
+  under the band. Brief reads the decision on the left, at most 40rem wide, with the requirements beside it.
+  Design spreads the decision and every candidate across the width, and an out-of-date commitment sits beside them.
 
 One spacing scale, 4/8 px: 4, 8, 12, 16, 24, 32 and 48. Every region's content starts on one left edge, the
 16 px inset of the band, the viewer bar and the record column. Nothing floats outside its container except
@@ -249,8 +252,10 @@ Square: radius `1` and `2` are 0. `pill` is kept for status dots and the version
   cursor, with "2 of 4 · GHA-0118" by the cursor. Alt-click or right-click opens a menu of that stack, which
   highlights each part as it is hovered or focused. Hidden parts are never picked, and a pick leaves the camera
   where it is.
-- **Out of date**: a chip on an approval whose check results have changed since. Its tooltip reads "Approved on
-  v4. Results it was based on changed in v36." Pressing it opens the then-and-now table.
+- **Out of date**: a chip on a commitment whose basis the record says changed, read from
+  `flow.commitments[].invalidations`. Its definition names the changed items, such as the chosen variant, a
+  candidate's scores or an interface, and pressing it lists them with the version they changed on. Check results
+  are never part of a basis, so a changed result never shows it. A record without commitments shows none.
 - **Score**: a concept's score opens its breakdown: criterion, weight, score and weighted value, then the total.
   Weighted is weight × score ÷ 5.
 - **Lightbox**: every image opens in a modal dialog with its caption. Arrows step through its group, and Z or

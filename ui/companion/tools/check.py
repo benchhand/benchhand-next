@@ -105,7 +105,9 @@ def check_blocker(page: Page) -> None:
     expect(toggle).to_have_attribute("aria-expanded", "true")
     pop = page.locator("#blocker-pop")
     expect(pop).to_be_visible()
-    name = page.evaluate("() => document.getElementById(document.getElementById('blocker-pop').getAttribute('aria-labelledby')).textContent")
+    name = page.evaluate(
+        "() => document.getElementById(document.getElementById('blocker-pop').getAttribute('aria-labelledby')).textContent"
+    )
     rows = pop.locator(".blocker-line").count()
     badge = toggle.locator(".badge").inner_text()
     focused = page.evaluate("() => document.activeElement.classList.contains('blocker-line')")
@@ -117,11 +119,32 @@ def check_blocker(page: Page) -> None:
     toggle.click()
     pop.locator(".blocker-line").first.click()
     ready(page)
-    if page.evaluate("() => document.querySelector('#tab-checks').getAttribute('aria-selected')") != "true":
-        fail("blocker: a line should open its check in Checks")
+    page.wait_for_timeout(300)
+    landed = page.evaluate("() => [document.activeElement.id, document.activeElement.classList.contains('is-target')]")
+    if page.evaluate("() => document.querySelector('#tab-checks').getAttribute('aria-selected')") != "true" or not landed[1]:
+        fail(f"blocker: a line should open, mark and focus its finding group in Checks (focus {landed})")
+    # 2.4.11: Tab out of the popover closes it, so focus never lands on a control it covers; Escape on the toggle closes.
+    toggle.click()
+    lines = pop.locator(".blocker-line").count()
+    for _ in range(lines):
+        page.keyboard.press("Tab")
+    page.wait_for_timeout(100)
+    tabbed = pop.is_hidden()
+    toggle.focus()
+    page.keyboard.press("Enter")
+    toggle.focus()
+    page.keyboard.press("Escape")
+    if not (tabbed and pop.is_hidden()):
+        fail(f"blocker: Tab out closes {tabbed}, Escape on the toggle closes {pop.is_hidden()}")
+    sev = page.evaluate("() => [...document.querySelectorAll('#blocker-pop .blocker-line')].every((b) => /Critical|Major|Minor/.test(b.textContent) && /Critical|Major|Minor/.test(b.getAttribute('aria-label')))")
+    if not sev:
+        fail("blocker: each line should carry its severity word, in text and name")
     page.click("#tab-changes")
     ready(page)
-    print(f"ok blocker: title-bar item '{badge}' opens {rows} lines named {name!r}; Escape returns focus; a line opens Checks")
+    print(
+        f"ok blocker: title-bar item '{badge}' opens {rows} lines named {name!r} with severity words; Escape returns focus;"
+        f" Tab out and Escape on the toggle close it; a line focuses {landed[0]} in Checks"
+    )
 
 
 def check_pages(page: Page) -> None:
@@ -274,12 +297,16 @@ def check_viewer(page: Page) -> None:
     page.mouse.click(sx, sy)
     first = page.evaluate(SELECTED)
     page.mouse.click(sx + 2, sy + 1)
-    hint = page.evaluate("() => { const h = document.getElementById('pick-hint'); return h && !h.hidden ? h.textContent : ''; }")
+    hint = page.evaluate(
+        "() => { const h = document.getElementById('pick-hint'); return h && !h.hidden ? h.textContent : ''; }"
+    )
     second = page.evaluate(SELECTED)
     if first == second or not hint.startswith(f"2 of {n}"):
         fail(f"viewer: a second click should step into the stack ({first} -> {second}, hint {hint!r})")
-    print(f"ok viewer: click {a}, Shift-click {b} selects both; empty space clears; again on {first} gives "
-          f"{second} ({hint!r}); Alt-click lists {n} parts")
+    print(
+        f"ok viewer: click {a}, Shift-click {b} selects both; empty space clears; again on {first} gives "
+        f"{second} ({hint!r}); Alt-click lists {n} parts"
+    )
 
 
 def check_designs(page: Page) -> int:
@@ -288,7 +315,9 @@ def check_designs(page: Page) -> int:
       const t = c.scoring.find((r) => r.criterion === 'total');
       return (c.handoff.variant ? 1 : 0) + (c.handoff.alternatives ?? []).length + Object.keys(t).length - 2; }""")
     cards = page.locator(".designs li.concept").count()
-    most = page.evaluate("() => Math.max(0, ...[...document.querySelectorAll('.designs .key-figures')].map((d) => d.querySelectorAll('dt').length))")
+    most = page.evaluate(
+        "() => Math.max(0, ...[...document.querySelectorAll('.designs .key-figures')].map((d) => d.querySelectorAll('dt').length))"
+    )
     dump = page.locator(".option-params, .designs td.val").count()
     if cards != api or most > 3 or dump:
         fail(f"design: {cards} cards for {api} candidates, {most} key figures, {dump} parameter cells")
@@ -307,17 +336,55 @@ DIGEST_JS = """() => { const out = []; const w = document.createTreeWalker(docum
 def check_no_digests(page: Page, base: str) -> None:
     """R30: no hash, digest or basis id on any page or tab, in text or attributes: no run of 12 or more hex digits."""
     seen = []
-    for route, tab in (("/", "changes"), ("/", "checks"), ("/", "parts"), ("/", "files"), ("/#/brief", None), ("/#/design", None)):
+    for route, tab in (
+        ("/", "changes"),
+        ("/", "checks"),
+        ("/", "parts"),
+        ("/", "files"),
+        ("/#/brief", None),
+        ("/#/design", None),
+    ):
         page.goto(f"{base}{route}")
-        ready(page)
         if tab:
+            ready(page)
             page.click(f"#tab-{tab}")
             ready(page)
+        else:
+            page.wait_for_selector(".page-body:not([aria-busy])")
+            page.wait_for_timeout(300)
         hits = page.evaluate(DIGEST_JS)
         if hits:
             fail(f"digests on {route} {tab or ''}: {hits[:5]}")
         seen.append(tab or route)
     print(f"ok digests: no run of 12+ hex digits, and no sha256, digest or hash, on {', '.join(seen)}")
+
+
+def check_invalidation(browser, base: str) -> None:  # noqa: ANN001 - playwright's Browser
+    """R33: "Out of date" renders from a recorded flow.commitments[].invalidations and names the changed basis items.
+    The record is the test project's with one commitment added in the browser, as product 1.2.0 records it."""
+    ctx = browser.new_context(viewport={"width": 1280, "height": 800})
+    page = ctx.new_page()
+
+    def flow(route):  # noqa: ANN001, ANN202 - playwright's Route
+        body = route.fetch().json()
+        body["commitments"] = [{"kind": "approach", "version": "v4", "decision": "DR-004",
+                                "basis": [{"item": "variant:chosen", "sha256": "0" * 64}],
+                                "invalidations": [{"observed_on": "v36", "changed": ["variant:chosen", "interface:IF-027"]}]}]
+        route.fulfill(json=body)
+
+    page.route("**/api/flow.json", flow)
+    page.goto(f"{base}/#/design")
+    page.wait_for_selector(".page-body:not([aria-busy])")
+    chip = page.locator(".chip-stale")
+    band = page.locator(".stale-mark").count()
+    if chip.count() != 1 or band != 1:
+        fail(f"invalidation: {chip.count()} chips and {band} band marks for one invalidated commitment")
+    chip.click()
+    items = page.locator(".stale-list:not([hidden]) li").all_inner_texts()
+    if items != ["The chosen variant", "Interface IF-027"]:
+        fail(f"invalidation: the chip lists {items}")
+    ctx.close()
+    print(f"ok invalidation: one recorded invalidation gives one chip naming {', '.join(items)}; none without it")
 
 
 def check_r3(page: Page, base: str) -> None:
@@ -348,15 +415,15 @@ def check_r3(page: Page, base: str) -> None:
     page.focus("#full-toggle")
     page.keyboard.press("f")
     page.wait_for_timeout(400)
-    full = page.evaluate("() => !!document.fullscreenElement && document.fullscreenElement.matches('.viewer-col')")
+    full = page.evaluate(
+        "() => !!document.fullscreenElement && document.fullscreenElement.matches('.viewer-col')"
+    )
     page.keyboard.press("f")
     page.wait_for_timeout(300)
     page.goto(f"{base}/#/design")
     page.wait_for_selector(".page-body:not([aria-busy])")
-    chip = page.locator(".chip-stale").first
-    chip.click()
-    expect(chip).to_have_attribute("aria-expanded", "true")
-    rows = page.locator(".stale-table:not([hidden]) tbody tr").count()
+    # R33: the test project's record is legacy, with no commitments, so nothing is out of date.
+    rows = page.locator(".chip-stale, .stale-mark").count()
     page.locator(".score-toggle").first.click()
     score_rows = page.locator(".score-table:not([hidden]) tbody tr").count()
     page.locator(".lightbox-open").first.click()
@@ -366,11 +433,15 @@ def check_r3(page: Page, base: str) -> None:
     cap1 = page.locator("#lightbox-caption").inner_text()
     page.keyboard.press("Escape")
     back = page.evaluate("() => document.activeElement.classList.contains('lightbox-open')")
-    if not (rows == 3 and score_rows >= 1 and cap0 != cap1 and back):
-        fail(f"design: chip rows {rows}, score rows {score_rows}, captions {cap0!r}/{cap1!r}, focus back {back}")
+    if not (rows == 0 and score_rows >= 1 and cap0 != cap1 and back):
+        fail(
+            f"design: chip rows {rows}, score rows {score_rows}, captions {cap0!r}/{cap1!r}, focus back {back}"
+        )
     cards = check_designs(page)
-    print(f"ok r3: handle {w0}->{w1}px kept; two folds open, row click selects; full screen {full}; "
-          f"chip opens {rows} rows; score {score_rows} criteria; lightbox steps and returns focus; {cards} design cards")
+    print(
+        f"ok r3: handle {w0}->{w1}px kept; two folds open, row click selects; full screen {full}; "
+        f"no out-of-date chip; score {score_rows} criteria; lightbox steps and returns focus; {cards} design cards"
+    )
 
 
 def check_scaling(browser, base: str, shots: Path | None = None) -> None:  # noqa: ANN001 - playwright's Browser
@@ -391,7 +462,13 @@ def check_scaling(browser, base: str, shots: Path | None = None) -> None:  # noq
             panel: Math.round(p), canvas: [c.width / devicePixelRatio, c.height / devicePixelRatio].map(Math.round),
             pane: [v.clientWidth, v.clientHeight], over: document.documentElement.scrollWidth - innerWidth,
             tall: (scrollTo(0, 1e5), scrollY), bottom: Math.round(document.querySelector(".timeline, #timeline")?.getBoundingClientRect().bottom ?? 0) - innerHeight }; }""")
-        if m["over"] > 0 or m["tall"] > 0 or m["bottom"] > 0 or abs(m["canvas"][0] - m["pane"][0]) > 1 or abs(m["canvas"][1] - m["pane"][1]) > 1:
+        if (
+            m["over"] > 0
+            or m["tall"] > 0
+            or m["bottom"] > 0
+            or abs(m["canvas"][0] - m["pane"][0]) > 1
+            or abs(m["canvas"][1] - m["pane"][1]) > 1
+        ):
             fail(f"scaling {w}x{hgt}: {m}")
         if m["app"] != w:
             fail(f"scaling {w}x{hgt}: the app is {m['app']} px wide in a {w} px window")
@@ -401,7 +478,9 @@ def check_scaling(browser, base: str, shots: Path | None = None) -> None:  # noq
             prev = m
         if shots and (w, hgt) in ((1280, 1080), (1600, 1080), (1920, 1080), (2560, 1080)):
             page.screenshot(path=str(shots / f"scale-{w}.png"))
-        out.append(f"{w}x{hgt} app {m['app']} root {m['root']:.1f}px panel {m['panel']} canvas {m['canvas'][0]}x{m['canvas'][1]}")
+        out.append(
+            f"{w}x{hgt} app {m['app']} root {m['root']:.1f}px panel {m['panel']} canvas {m['canvas'][0]}x{m['canvas'][1]}"
+        )
     ctx.close()
     print("ok scaling:", "; ".join(out))
 
@@ -470,8 +549,6 @@ def shots_design(page: Page, base: str, out: Path) -> None:
     page.goto(f"{base}/#/design")
     page.wait_for_selector(".page-body:not([aria-busy])")
     page.wait_for_timeout(300)
-    page.locator(".chip-stale").first.click()
-    page.locator(".stale").first.screenshot(path=str(out / "out-of-date-open-1280.png"))
     page.locator(".score-toggle").first.click()
     page.wait_for_timeout(200)
     page.locator(".concept").first.screenshot(path=str(out / "score-breakdown-1280.png"))
@@ -565,6 +642,7 @@ def main() -> None:
         check_viewer(page)
         check_r3(page, base)
         check_no_digests(page, base)
+        check_invalidation(browser, base)
         check_scaling(browser, base, r3)
         page.goto(f"{base}/")
         ready(page)
