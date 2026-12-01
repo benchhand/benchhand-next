@@ -19,6 +19,18 @@ Every benchhand MCP tool returns one envelope as its `structuredContent`. Each p
 
 The verdict is never stronger than the check's weakest assessed part, in the order `fail`, `unknown`, `not_assessed`, `pass`. A check whose parts pass or weren't assessed gives `not_assessed`, never `pass`. A warning or information finding doesn't lower the verdict (spec 008, FR-004).
 
+## Finding order
+
+Every tool orders its findings by severity (spec 008, FR-008):
+
+1. errors
+2. warnings
+3. information findings
+
+Within a severity the findings keep the order their producer gave them. So the first finding is the result's first actionable one. The schema doesn't check the order. `benchhand_core.envelope.order_findings` applies it.
+
+The order doesn't change the verdict. A check whose parts all pass and whose findings are only warnings gives `pass`, with the warnings first in `findings`.
+
 ## Warm
 
 Every result carries `warm`: whether its work ran on a warm path (spec 008, FR-002 and FR-003).
@@ -34,7 +46,7 @@ Every result carries `warm`: whether its work ran on a warm path (spec 008, FR-0
 ## The other parts
 
 - `payload` is the tool's own result. Each tool's output schema narrows it.
-- `findings` uses the [finding](generated/common/finding.md) shape, which the record service reports too.
+- `findings` uses the [finding](generated/common/finding.md) shape, which the record service reports too. [Finding order](#finding-order) gives their order.
 - `next_actions` lists the tool calls that make sense next, most useful first. Each entry names the tool and holds the arguments that the server can fill in. The agent supplies the rest. `reason` says why the call helps. `needs_user` is true when the call has to wait for the user, such as recording a human-gate decision.
 
   Since every result carries `next_actions`, the agent rarely needs `flow.guide` again (plan section 9).
