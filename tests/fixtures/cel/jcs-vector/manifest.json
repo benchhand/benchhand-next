@@ -1,0 +1,39 @@
+{
+  "variables": [
+    { "type": "flow.Gate", "name": "gate" },
+    { "type": "bool", "name": "approved" }
+  ],
+  "manifest_version": 1,
+  "name": "jcs_vector",
+  "container": "",
+  "bounds": {
+    "zero": 0,
+    "min_safe": -9007199254740991,
+    "max_safe": 9007199254740991,
+    "minus_one": -1
+  },
+  "escapes": {
+    "quote_and_backslash": "\"\\",
+    "solidus": "\/",
+    "named_controls": "\b\f\n\r\t",
+    "other_controls": "\u0000\u000F\u001f",
+    "escaped_ascii": "\u0041\u007e",
+    "delete": "\u007f"
+  },
+  "key_order": {
+    "b": "b",
+    "a": "a",
+    "ab": "ab",
+    "aa": "aa",
+    "B": "upper B",
+    "_": "low line",
+    "1": "digit one",
+    "": "empty key",
+    "\u007f": "delete key"
+  },
+  "literals": [true, false, null, [], {}],
+  "extensions": [
+    { "version": 2, "name": "sets" },
+    { "version": 1, "name": "math" }
+  ]
+}
