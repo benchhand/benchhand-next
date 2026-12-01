@@ -57,7 +57,9 @@ model Policy {
 }
 
 /** The rule on a commitment gate's entry: its mode is never auto (FR-027) */
-const commitment_gate = #{ properties: #{ mode: #{ `enum`: #["ask", "chat"] } } };
+const commitment_gate = #{
+  properties: #{ mode: #{ `enum`: #["ask", "chat"] } },
+};
 
 union mode {
   "ask",

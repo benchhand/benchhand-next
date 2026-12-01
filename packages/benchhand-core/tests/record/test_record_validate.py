@@ -343,14 +343,14 @@ def test_a_superseded_decision_no_longer_approves_the_flow_profile(lamp_arm: Pat
     [
         (None, True),
         ({"policy_version": 1, "default": "chat", "decision": "DR-010"}, True),
-        ({"policy_version": 1, "gates": {"layout_freeze": {"mode": "auto", "decision": "DR-010"}}}, False),
+        ({"policy_version": 1, "gates": {"parts": {"mode": "auto", "decision": "DR-010"}}}, False),
         ({"policy_version": 1, "default": "auto", "decision": "DR-010"}, False),
         (
             {
                 "policy_version": 1,
                 "default": "auto",
                 "decision": "DR-010",
-                "gates": {"layout_freeze": {"mode": "ask"}},
+                "gates": {"parts": {"mode": "ask"}},
             },
             True,
         ),
@@ -361,8 +361,9 @@ def test_an_approved_gate_records_its_approval_unless_its_policy_mode_is_auto(
 ) -> None:
     if policy is not None:
         (lamp_arm / "hw/policy.yaml").write_text(yaml.safe_dump(policy), encoding="utf-8")
-    gate = {"kind": "gate", "status": "approved", "gate": "layout_freeze", "stage": "layout"}
-    write_decision(lamp_arm, {"id": "DR-021", "title": "Layout freeze", "date": "2026-11-21", **gate})
+    # parts, not a commitment gate: record/policy 2.0.0 refuses auto on the four commitments (FR-027).
+    gate = {"kind": "gate", "status": "approved", "gate": "parts", "stage": "parts"}
+    write_decision(lamp_arm, {"id": "DR-021", "title": "Parts", "date": "2026-11-21", **gate})
 
     expected = (
         {("decision.approval_missing", "hw/decisions/DR-021-test.md", "/approval")} if blocks else set()
