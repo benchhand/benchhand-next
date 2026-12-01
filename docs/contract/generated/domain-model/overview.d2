@@ -96,6 +96,11 @@ direction: right
   label: "seal-intent"
   link: "./record/seal-intent/01-seal-intent.svg"
 }
+"record/service-scope": {
+  class: overview_document
+  label: "service-scope"
+  link: "./record/service-scope/01-service-scope.svg"
+}
 "record/staged-build": {
   class: overview_document
   label: "staged-build"
@@ -146,6 +151,7 @@ direction: right
 "record/requirements" -> "record/common": "29 refs" { class: reference }
 "record/seal-intent" -> "record/bundle-manifest": "1 ref" { class: reference }
 "record/seal-intent" -> "record/common": "4 refs" { class: reference }
+"record/service-scope" -> "record/common": "2 refs" { class: reference }
 "record/staged-build" -> "record/bundle-manifest": "2 refs" { class: reference }
 "record/staged-build" -> "record/common": "2 refs" { class: reference }
 "record/verification-row" -> "record/common": "2 refs" { class: reference }
