@@ -382,7 +382,11 @@ def _slot_value(value: object, output_type: str) -> bool | str | tuple[str, ...]
         return value if isinstance(value, bool) else None
     if output_type == "string":
         return value if isinstance(value, str) else None
-    if output_type == "list(string)" and isinstance(value, list) and all(isinstance(item, str) for item in value):
+    if (
+        output_type == "list(string)"
+        and isinstance(value, list)
+        and all(isinstance(item, str) for item in value)
+    ):
         return tuple(value)
     return None
 
