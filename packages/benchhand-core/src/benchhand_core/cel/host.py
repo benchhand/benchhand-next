@@ -37,6 +37,7 @@ from google.protobuf.descriptor import Descriptor
 from google.protobuf.message import DecodeError
 
 from benchhand_core.cel.activation import NO_DECLARATION, EvalRefused, typed_activation
+from benchhand_core.cel.declaration import declaration_refusals
 from benchhand_core.cel.findings import (
     ACTIVATION_INVALID,
     CHECK_FAILED,
@@ -95,20 +96,30 @@ class CheckIssue:
     message: str
 
 
+_MINT = object()
+"""The token only this module holds, so that a ``CheckedProgram`` comes only from ``CelHost.check`` or
+``_verified_bundle_program``, and a ``Program`` only from ``CelHost.program``."""
+
+
 @dataclass(frozen=True)
 class Program:
-    """A checked expression of one scope and profile, ready to evaluate without checking it again (FR-025)."""
+    """A checked expression of one scope and profile, ready to evaluate without checking it again (FR-025).
+    Only ``CelHost.program`` makes one, and ``CelHost.eval`` runs it only in that scope at that profile digest.
+    ``dataclasses.replace`` can't make one either, so its expression stays the one deserialized for its scope.
+
+    The guard is an in-process API guard, not a security boundary: pickle or ``object.__new__`` can make one
+    without the constructor, which is outside the single-user threat model (spec 003, FR-063)."""
 
     scope: str
     profile_digest: str
     output_type: str
     """The checked output type in CEL's notation, such as ``bool`` or ``list(string)``."""
     expression: cel.Expression = field(repr=False, compare=False)
+    _mint: InitVar[object] = None
 
-
-_MINT = object()
-"""The token only this module holds, so that a ``CheckedProgram`` comes only from ``CelHost.check`` or
-``_verified_bundle_program``."""
+    def __post_init__(self, _mint: object) -> None:
+        if _mint is not _MINT:
+            raise TypeError("a Program comes only from CelHost.program")
 
 
 @dataclass(frozen=True, eq=False)
@@ -223,6 +234,7 @@ class CelHost:
         self._profiles = profiles
         self._max_artifact_bytes = max_artifact_bytes
         self._loaded: dict[str, LoadedScope] = {}
+        self._verified: dict[str, ScopeDeclaration] = {}
 
     def load(self, scope: str) -> LoadedScope:
         """The environment of ``scope``, built once. Raises ``ScopeRefused`` before any environment is built
@@ -264,28 +276,43 @@ class CelHost:
             raise ProgramRefused(PROGRAM_ELSEWHERE)
         expression = _deserialize(loaded, checked._payload)
         return Program(
-            scope, loaded.profile_digest, cel_type_name(expression.return_type().name()), expression
+            scope, loaded.profile_digest, cel_type_name(expression.return_type().name()), expression, _MINT
         )
 
     def eval(self, program: Program, activation: Mapping[str, object]) -> Evaluation:
         """Evaluate ``program``, a ``program`` result, on ``activation`` without checking it again (FR-025).
 
-        Raises ``EvalRefused`` before the program runs when the activation fails ``typed_activation``
-        (FR-027, FR-051), ``ProgramRefused`` when ``program`` was made against another profile digest than the
-        loaded scope's, and ``ScopeRefused`` as ``load`` does. An evaluation that fails, an exhausted iteration
-        budget included, or whose output isn't its slot's type gives ``cel.eval.unknown`` and no output."""
+        Raises ``EvalRefused`` before the program runs when the scope's declaration is missing or fails
+        ``declaration_refusals``, and when the activation fails ``typed_activation`` (FR-027, FR-051);
+        ``ProgramRefused`` when ``program`` was made against another profile digest than the loaded scope's; and
+        ``ScopeRefused`` as ``load`` does. A program whose checked output type isn't its slot's, an evaluation that
+        fails or raises, an exhausted iteration budget included, and an output that isn't the slot's type each
+        give ``cel.eval.unknown`` and no output. Until the bundle verifier binds an explanation's role
+        (``bhn-jyf5``), an explanation's ``string`` program is not its slot's type, so it fails closed."""
         if not isinstance(program, Program):
             raise TypeError("eval takes a Program from CelHost.program")
         loaded = self.load(program.scope)
         if program.profile_digest != loaded.profile_digest:
             raise ProgramRefused(PROGRAM_ELSEWHERE)
-        declaration = self._declarations.get(program.scope)
-        if declaration is None:
-            raise EvalRefused([eval_finding(ACTIVATION_INVALID, program.scope, NO_DECLARATION)])
-        data = typed_activation(
-            loaded.name, loaded._manifest, _variable_messages(loaded), declaration, activation
-        )
+        messages = _variable_messages(loaded)
+        declaration = self._verified_declaration(loaded, messages)
+        data = typed_activation(loaded.name, loaded._manifest, messages, declaration, activation)
         return _evaluated(program, data, SLOT_OUTPUT_TYPES[declaration.slot])
+
+    def _verified_declaration(self, loaded: LoadedScope, messages: dict[str, Descriptor]) -> ScopeDeclaration:
+        """The declaration of ``loaded``'s scope, once it has passed ``declaration_refusals``. Raises
+        ``EvalRefused`` otherwise; a refused declaration is checked again at the next call."""
+        verified = self._verified.get(loaded.name)
+        if verified is not None:
+            return verified
+        declaration = self._declarations.get(loaded.name)
+        if declaration is None:
+            raise EvalRefused([eval_finding(ACTIVATION_INVALID, loaded.name, NO_DECLARATION)])
+        refusals = declaration_refusals(loaded._manifest, messages, declaration)
+        if refusals:
+            raise EvalRefused(refusals)
+        self._verified[loaded.name] = declaration
+        return declaration
 
 
 def _deserialize(loaded: LoadedScope, payload: bytes) -> cel.Expression:
@@ -313,16 +340,21 @@ def _variable_messages(loaded: LoadedScope) -> dict[str, Descriptor]:
 
 
 def _evaluated(program: Program, data: dict[str, object], output_type: str) -> Evaluation:
+    if program.output_type != output_type:
+        return _unknown(program.scope, OUTPUT_TYPE_MESSAGE)
     try:
         result = program.expression.eval(data=data)
-    except (RuntimeError, TypeError, ValueError) as failed:
-        return _unknown(program.scope, _raised_message(failed))
-    if result.type().name() == "ERROR":
-        return _unknown(program.scope, _error_message(str(result.plain_value())))
-    value = _slot_value(result.plain_value(), output_type)
-    if value is None:
+        failed = result.type().name() == "ERROR"
+        value = result.plain_value()
+        error_text = str(value) if failed else ""
+    except Exception as raised:  # the engine's call and its result only; the activation was validated before
+        return _unknown(program.scope, _raised_message(raised))
+    if failed:
+        return _unknown(program.scope, _error_message(error_text))
+    output = _slot_value(value, output_type)
+    if output is None:
         return _unknown(program.scope, OUTPUT_TYPE_MESSAGE)
-    return Evaluation(value, None)
+    return Evaluation(output, None)
 
 
 def _unknown(scope: str, message: str) -> Evaluation:
@@ -350,7 +382,7 @@ def _slot_value(value: object, output_type: str) -> bool | str | tuple[str, ...]
         return value if isinstance(value, bool) else None
     if output_type == "string":
         return value if isinstance(value, str) else None
-    if isinstance(value, list) and all(isinstance(item, str) for item in value):
+    if output_type == "list(string)" and isinstance(value, list) and all(isinstance(item, str) for item in value):
         return tuple(value)
     return None
 

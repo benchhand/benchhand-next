@@ -7,8 +7,9 @@ FR-051; research R13; ADR-0020, "Presence semantics").
 
 ``typed_activation`` works in this order, and no rule runs before it returns:
 
-1. The scope's declaration (``Cel.Scope.ScopeDeclaration``, which the caller gives ``CelHost``) must name the
-   variables the loaded profile declares, and the activation must hold exactly those variables.
+1. The scope's declaration (``Cel.Scope.ScopeDeclaration``, which the caller gives ``CelHost``) has been checked
+   against the loaded profile (``declaration.declaration_refusals``), and the activation must hold exactly the
+   variables it declares.
 2. Each variable's whole value is validated against the schema node its ``ScopeVariable`` names: the published
    schema's ``$id`` with ``pointer`` as its fragment, through ``benchhand_contracts.validation.violations``. The
    records the activation is built from were validated when the record store read them (spec 001, FR-007), so
@@ -28,7 +29,7 @@ from collections.abc import Mapping, Sequence
 
 from benchhand_contracts.models.cel.profile_schema import PrimitiveType
 from benchhand_contracts.models.cel.scope_schema import ScopeDeclaration, ScopeVariable
-from benchhand_contracts.validation import UnknownSchemaError, violations
+from benchhand_contracts.validation import violations
 from google.protobuf import json_format, message_factory
 from google.protobuf.descriptor import Descriptor, FieldDescriptor
 from google.protobuf.message import Message
@@ -38,7 +39,6 @@ from benchhand_core.cel.profile import EnvironmentProfile
 from benchhand_core.record.finding import Finding
 
 NO_DECLARATION = "the host has no declaration of this scope, so no activation of it can be validated"
-DECLARATION_MISMATCH = "the scope's declaration doesn't match its profile's variables, so it can't be used"
 UNDECLARED_VARIABLE = "the activation holds a variable the scope doesn't declare"
 
 INT64_MIN = -(2**63)
@@ -78,9 +78,10 @@ def typed_activation(
     activation: Mapping[str, object],
 ) -> dict[str, object]:
     """The activation the engine reads: each variable of ``activation`` as its typed message, or as a plain value
-    for a primitive type. ``pool_message`` gives the descriptor of each message-typed variable. Raises
-    ``EvalRefused`` in the order the module describes."""
-    refusals = _shape_refusals(scope, manifest, declaration, activation)
+    for a primitive type. ``declaration`` has passed ``declaration.declaration_refusals`` against ``manifest``.
+    ``pool_message`` gives the descriptor of each message-typed variable. Raises ``EvalRefused`` in the order the
+    module describes."""
+    refusals = _variable_refusals(scope, declaration, activation)
     if refusals:
         raise EvalRefused(refusals)
     for variable in declaration.variables:
@@ -102,15 +103,10 @@ def typed_activation(
     }
 
 
-def _shape_refusals(
-    scope: str,
-    manifest: EnvironmentProfile,
-    declaration: ScopeDeclaration,
-    activation: Mapping[str, object],
+def _variable_refusals(
+    scope: str, declaration: ScopeDeclaration, activation: Mapping[str, object]
 ) -> list[Finding]:
     declared = [variable.name for variable in declaration.variables]
-    if declaration.name != scope or sorted(declared) != sorted(v.name for v in manifest.variables):
-        return [eval_finding(ACTIVATION_INVALID, scope, DECLARATION_MISMATCH)]
     found = [
         eval_finding(ACTIVATION_INVALID, scope, f"the activation has no variable {name}")
         for name in declared
@@ -125,8 +121,8 @@ def _schema_refusal(scope: str, variable: ScopeVariable, value: object) -> Findi
     schema_id = variable.schema_ + (f"#{variable.pointer}" if variable.pointer else "")
     try:
         found = violations(schema_id, value)
-    except UnknownSchemaError:
-        message = f"the schema node of variable {variable.name} isn't a packaged contract"
+    except Exception:  # the declaration resolved; a value the validator can't read refuses with fixed text
+        message = f"variable {variable.name} can't be validated against its schema node"
         return eval_finding(ACTIVATION_INVALID, scope, message)
     if not found:
         return None
@@ -235,7 +231,7 @@ def _typed_value(
 ) -> object:
     value = activation[name]
     if isinstance(type_name, PrimitiveType):
-        return float(value) if type_name is PrimitiveType.double and isinstance(value, int) else value
+        return _primitive_value(type_name, value)
     message_class = message_factory.GetMessageClass(pool_message[name])
     if not isinstance(value, dict):
         message = f"variable {name} doesn't read as its typed message"
@@ -246,3 +242,16 @@ def _typed_value(
         message = f"variable {name} doesn't read as its typed message"
         raise EvalRefused([eval_finding(ACTIVATION_INVALID, scope, message)]) from None
     return typed
+
+
+def _primitive_value(type_name: PrimitiveType, value: object) -> object:
+    """``value`` as CEL reads a variable of ``type_name``. A JSON number the schema took as an integer, such as
+    ``1.0`` or ``-0.0``, becomes an int for ``int`` and ``uint``, once ``_number_refusal`` has found it integral and
+    in range; an int becomes a float for ``double`` once found exact."""
+    if isinstance(value, bool):
+        return value
+    if type_name in (PrimitiveType.int, PrimitiveType.uint) and isinstance(value, float):
+        return int(value)
+    if type_name is PrimitiveType.double and isinstance(value, int):
+        return float(value)
+    return value
