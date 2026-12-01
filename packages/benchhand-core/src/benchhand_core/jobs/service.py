@@ -32,6 +32,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import Any
 
+from benchhand_contracts import ContractRefusal, ContractViolation, violations
 from benchhand_contracts.models.jobs.job_schema import (
     JobHandle,
     JobProgress,
@@ -47,6 +48,9 @@ from benchhand_core.jobs.store import RecordStore
 
 TERMINAL = frozenset({JobStatus.succeeded, JobStatus.failed, JobStatus.cancelled})
 JOB_ID_LENGTH = 12
+JOB_CONTRACT = "https://benchhand.github.io/benchhand/contracts/jobs/job.schema.json"
+JOB_HANDLE_SCHEMA = f"{JOB_CONTRACT}#/$defs/JobHandle"
+JOB_FILE_PATH_SCHEMA = f"{JOB_CONTRACT}#/$defs/JobFilePath"
 
 
 @dataclass(frozen=True)
@@ -88,8 +92,26 @@ class _Outcome:
     error: str | None
 
 
-def _now() -> datetime:
-    return datetime.now(UTC).replace(microsecond=0)
+def _now() -> str:
+    """The current time as a UtcTimestamp: whole seconds and Z."""
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _check_job_file_paths(**paths: str) -> None:
+    """Refuse, before anything is recorded or spawned, a log or result path that the handle's JobFilePath
+    would refuse: over 512 characters, with a control character, or not I-JSON. The ContractRefusal names the
+    handle field and the rule, never the path."""
+    found = [
+        ContractViolation(JOB_HANDLE_SCHEMA, f"/{name}", violation.schema_path, _rule(violation))
+        for name, path in paths.items()
+        for violation in violations(JOB_FILE_PATH_SCHEMA, path)
+    ]
+    if found:
+        raise ContractRefusal(JOB_HANDLE_SCHEMA, found)
+
+
+def _rule(violation: ContractViolation) -> str:
+    return violation.schema_path.rsplit("/", 1)[-1] if violation.schema_path else violation.message
 
 
 def handle_of(record: JobRecord) -> JobHandle:
@@ -140,8 +162,8 @@ class JobService:
     def start(self, spec: JobSpec) -> JobHandle:
         """Start a job in its own process group and record it. A program that cannot be executed
         from the job's cwd raises FileNotFoundError or PermissionError, as subprocess does. An
-        invalid kind raises pydantic's ValidationError (a ValueError). Nothing stays recorded
-        after either."""
+        invalid kind raises pydantic's ValidationError (a ValueError). A log or result path the job contract
+        refuses raises ContractRefusal (a ValueError). Nothing stays recorded after any of them."""
         if not spec.argv:
             raise ValueError("a job needs a command")
         cwd = Path(spec.cwd) if spec.cwd is not None else self.project_root
@@ -169,6 +191,9 @@ class JobService:
             if spec.result_path is not None
             else self._store.default_result_path(job_id)
         )
+        result_path = str(result.resolve())
+        log_path = str(self._store.log_path(job_id))
+        _check_job_file_paths(logPath=log_path, resultPath=result_path)
         record = JobRecord(
             job_id=job_id,
             kind=spec.kind,
@@ -179,8 +204,8 @@ class JobService:
             host=socket.gethostname(),
             owner=self._owner,
             process=None,
-            result_path=str(result.resolve()),
-            log_path=str(self._store.log_path(job_id)),
+            result_path=result_path,
+            log_path=log_path,
             exit_code=None,
             error=None,
             created_at=_now(),

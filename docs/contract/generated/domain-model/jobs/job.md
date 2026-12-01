@@ -49,13 +49,13 @@ In diagram 1.
 | `inputsDigest` | `Sha256` | no | The sha256 of the starting call's arguments without the idempotency key, in RFC 8785 JSON. Required from 3.0.0. |
 | `status` | `JobStatus = queued\|running\|succeeded\|failed\|cancelled\|interrupted` | yes |  |
 | `progress` | `JobProgress` | yes |  |
-| `resultPath` | `string or null` | yes | The job's result file. Set only once the job succeeded and wrote it; null otherwise. |
-| `logPath` | `string` | yes |  |
-| `exitCode` | `ExitCode` | yes |  |
-| `error` | `string or null` | yes |  |
-| `createdAt` | `Timestamp` | yes |  |
-| `startedAt` | `OptionalTimestamp` | yes |  |
-| `finishedAt` | `OptionalTimestamp` | yes |  |
+| `resultPath` | `JobFilePath or null` | yes | The job's result file. Set only once the job succeeded and wrote it; null otherwise. |
+| `logPath` | `JobFilePath` | yes |  |
+| `exitCode` | `integer or null` | yes | The job's exit status, -255 to 255, or null until it ends. A negative value is the signal that ended it. A JobWork that isn't a POSIX process reports 0 for success and 1 for failure. |
+| `error` | `JobText or null` | yes |  |
+| `createdAt` | `UtcTimestamp` | yes |  |
+| `startedAt` | `OptionalUtcTimestamp` | yes |  |
+| `finishedAt` | `OptionalUtcTimestamp` | yes |  |
 
 ### `JobProgress`
 
@@ -66,7 +66,7 @@ The last progress the job reported: the same fraction and message as a provider 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `fraction` | `number or null` | yes |  |
-| `message` | `string or null` | yes |  |
+| `message` | `JobText or null` | yes |  |
 
 ### `job` «union»
 
@@ -91,11 +91,11 @@ In diagram 1.
 | `process` | `ProcessIdentity or null` | yes | The job's supervisor: it starts the command in a process group of its own, ends that group when the command ends or its owner does, and exits with the command's status. Null while queued. |
 | `resultPath` | `string` | yes | Where the job is to write its result. Absolute. |
 | `logPath` | `string` | yes | The job's standard output and error. Absolute. |
-| `exitCode` | `ExitCode` | yes |  |
+| `exitCode` | `integer or null` | yes | The job's exit status, -255 to 255, or null until it ends. A negative value is the signal that ended it. A JobWork that isn't a POSIX process reports 0 for success and 1 for failure. |
 | `error` | `string or null` | yes |  |
-| `createdAt` | `Timestamp` | yes |  |
-| `startedAt` | `OptionalTimestamp` | yes |  |
-| `finishedAt` | `OptionalTimestamp` | yes |  |
+| `createdAt` | `UtcTimestamp` | yes |  |
+| `startedAt` | `OptionalUtcTimestamp` | yes |  |
+| `finishedAt` | `OptionalUtcTimestamp` | yes |  |
 
 ### `ProcessIdentity`
 
@@ -105,8 +105,8 @@ A process id with its start identity. The kernel reuses ids, so a pid proves not
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `pid` | `integer` | yes |  |
-| `identity` | `string` | yes |  |
+| `pid` | `integer` | yes | At most the largest pid_t, 2^31 - 1. |
+| `identity` | `string` | yes | The boot id and the start time on Linux, ps lstart elsewhere. |
 
 ### `ReRunCall`
 
@@ -135,15 +135,15 @@ In diagram 2.
 | `host` | `string` | yes | The host the job ran on. An entry of another host cannot be checked. |
 | `owner` | `ProcessIdentity` | yes | The server process that started the job. |
 | `process` | `ProcessIdentity or null` | yes | The job's supervisor, judged and never signalled. Null while queued. |
-| `logPath` | `string` | yes | The job's log, under .benchhand/logs/jobs/. Absolute. |
-| `resultPath` | `string or null` | yes | The kept result file, once written. Absolute. Null with resultSha256 set means the finalised result was over result_max_bytes and wasn't kept. |
+| `logPath` | `JobFilePath` | yes | The job's log, under .benchhand/logs/jobs/. |
+| `resultPath` | `JobFilePath or null` | yes | The kept result file, once written. Null with resultSha256 set means the finalised result was over result_max_bytes and wasn't kept. |
 | `resultSha256` | `Sha256 or null` | yes | The sha256 of the finalised result's bytes, which are RFC 8785 JSON. Set for every finalised job, kept or not. |
 | `recoveryAction` | `ReRunCall or null` | yes | What to call when the kept result is gone: null to re-run the original call under a fresh key, otherwise the call the originating tool recorded at start. |
-| `exitCode` | `ExitCode` | yes |  |
-| `error` | `string or null` | yes | Why the job failed, was cancelled or was interrupted. |
-| `createdAt` | `Timestamp` | yes |  |
-| `startedAt` | `OptionalTimestamp` | yes |  |
-| `finishedAt` | `OptionalTimestamp` | yes |  |
+| `exitCode` | `integer or null` | yes | The job's exit status, -255 to 255, or null until it ends. A negative value is the signal that ended it. A JobWork that isn't a POSIX process reports 0 for success and 1 for failure. |
+| `error` | `JobText or null` | yes | Why the job failed, was cancelled or was interrupted. |
+| `createdAt` | `UtcTimestamp` | yes |  |
+| `startedAt` | `OptionalUtcTimestamp` | yes |  |
+| `finishedAt` | `OptionalUtcTimestamp` | yes |  |
 
 ### `JobSettings`
 

@@ -72,6 +72,18 @@ def _assert_value_free(refusal: ContractRefusal) -> None:
     assert refusal.__suppress_context__ is True
 
 
+def test_a_lone_surrogate_is_refused_by_the_i_json_rule_without_its_value() -> None:
+    """A string that isn't I-JSON has no schema keyword; the refusal names the rule i-json and the pointer."""
+    (example,) = [e for e in schema_at(Envelope.published_schema_id)["examples"] if "job" in e]
+    broken = copy.deepcopy(example)
+    broken["job"]["error"] = SECRET + "\ud800"
+    with pytest.raises(ContractRefusal) as refused:
+        Envelope.model_validate(broken)
+    # The pointer is redacted by the usual rule, which writes the envelope's job key as *.
+    assert [(error["pointer"], error["rule"]) for error in refused.value.errors()] == [("/*/error", "i-json")]
+    _assert_value_free(refused.value)
+
+
 def test_every_wrapper_is_checked_hides_its_input_and_revalidates() -> None:
     assert {wrapper.__name__ for wrapper in WRAPPERS} >= {
         "Envelope",
@@ -260,10 +272,15 @@ TIMESTAMPS = [
     "2026-03-02T09:14:07.41200Z",
     "2026-03-02T09:14:07.412345+02:00",
 ]
+# An envelope's job is a JobHandle, whose times are UTC with at most three fractional digits (spec 004 FR-058).
+HANDLE_TIMESTAMPS = TIMESTAMPS[:3]
 
 
-@pytest.mark.parametrize("wrapper", [AuditEntry, Envelope], ids=lambda wrapper: wrapper.__name__)
-@pytest.mark.parametrize("stamp", TIMESTAMPS)
+@pytest.mark.parametrize(
+    ("wrapper", "stamp"),
+    [(AuditEntry, stamp) for stamp in TIMESTAMPS] + [(Envelope, stamp) for stamp in HANDLE_TIMESTAMPS],
+    ids=lambda value: value if isinstance(value, str) else value.__name__,
+)
 def test_a_timestamp_keeps_its_exact_string_on_the_wire(
     wrapper: type[SchemaCheckedModel], stamp: str
 ) -> None:

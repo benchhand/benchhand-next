@@ -175,13 +175,68 @@ function esmRuntimeImports(code) {
   return imports.join("") + body;
 }
 
+// I-JSON (RFC 7493) forbids a lone surrogate and RFC 8785 can't write one, but no pattern that pydantic's Rust
+// engine also reads can refuse one. So each exported validator refuses a string or object key holding one before
+// Ajv runs, with the keyword "i-json", as benchhand_contracts.violations does (docs/contract/versioning.md). The
+// walk keeps its own stack, so valid input of any depth can't exhaust the call stack, and builds the pointer only
+// for the value it finds, under the caller's dataCxt.instancePath. The functions are declarations, so they are
+// hoisted above the exports that call withIJson.
+const I_JSON_RUNTIME = `
+function iJsonPointer(root, prefix) {
+  const surrogate = /[\\uD800-\\uDFFF]/u;
+  const stack = [{ value: root, key: undefined, parent: undefined }];
+  while (stack.length) {
+    const visit = stack.pop();
+    const { value, key } = visit;
+    if ((typeof key === "string" && surrogate.test(key)) || (typeof value === "string" && surrogate.test(value))) {
+      const keys = [];
+      for (let at = visit; at.parent !== undefined; at = at.parent) keys.push(at.key);
+      return prefix + keys.reverse().map((part) => "/" + String(part).replace(/~/g, "~0").replace(/\\//g, "~1")).join("");
+    }
+    if (value === null || typeof value !== "object") continue;
+    const children = Array.isArray(value) ? [...value.entries()] : Object.entries(value);
+    for (let index = children.length - 1; index >= 0; index -= 1) {
+      stack.push({ value: children[index][1], key: children[index][0], parent: visit });
+    }
+  }
+  return undefined;
+}
+function withIJson(check) {
+  function validate(data, dataCxt) {
+    const instancePath = iJsonPointer(data, dataCxt?.instancePath ?? "");
+    if (instancePath !== undefined) {
+      validate.errors = [{ instancePath, schemaPath: "", keyword: "i-json", params: {}, message: "must not hold a lone surrogate" }];
+      return false;
+    }
+    const valid = check.call(this, data, dataCxt);
+    validate.errors = check.errors;
+    return valid;
+  }
+  Object.defineProperty(validate, "schema", { get: () => check.schema });
+  return validate;
+}
+`;
+
+function withIJsonExports(code, exports) {
+  let wrapped = 0;
+  const body = code.replace(/export const (\w+) = (validate\d+);/g, (_match, name, inner) => {
+    wrapped += 1;
+    return `export const ${name} = withIJson(${inner});`;
+  });
+  if (wrapped !== Object.keys(exports).length) {
+    throw new Error(`wrapped ${wrapped} of ${Object.keys(exports).length} validators in the I-JSON check`);
+  }
+  return body + I_JSON_RUNTIME;
+}
+
 async function writeOutputs(ajv, relPath, schema) {
   const source = `contracts/${stem(relPath)}.tsp`;
   const base = path.join(outDir, stem(relPath));
   await mkdir(path.dirname(base), { recursive: true });
   const exports = validatorExports(schema);
   await writeFile(`${base}.ts`, header(source) + "\n" + (await typesFor(relPath, schema)));
-  await writeFile(`${base}.validate.js`, header(source) + esmRuntimeImports(standaloneCode(ajv, exports)) + "\n");
+  const validators = withIJsonExports(esmRuntimeImports(standaloneCode(ajv, exports)), exports);
+  await writeFile(`${base}.validate.js`, header(source) + validators + "\n");
   await writeFile(`${base}.validate.d.ts`, header(source) + "\n" + validatorDeclarations(exports));
 }
 

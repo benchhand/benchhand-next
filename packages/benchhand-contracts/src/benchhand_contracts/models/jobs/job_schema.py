@@ -90,17 +90,8 @@ class ReRunCall(ContractModel):
     arguments: dict[str, Any]
 
 
-class JobProgress(ContractModel):
-    """
-    The last progress the job reported: the same fraction and message as a provider $/progress notification. Both are null until the first report.
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    fraction: Annotated[float | None, Field(ge=0.0, le=1.0)]
-    message: Annotated[str | None, Field(max_length=500)]
+class OptionalTimestamp(RootModel[AwareDatetime | None]):
+    root: AwareDatetime | None
 
 
 class ProcessIdentity(ContractModel):
@@ -112,8 +103,27 @@ class ProcessIdentity(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    pid: Annotated[int, Field(ge=1)]
+    pid: Annotated[int, Field(ge=1, le=2147483647)]
+    """
+    At most the largest pid_t, 2^31 - 1.
+    """
     identity: Annotated[str, Field(min_length=1)]
+    """
+    The boot id and the start time on Linux, ps lstart elsewhere.
+    """
+
+
+class JobProgress(ContractModel):
+    """
+    The last progress the job reported: the same fraction and message as a provider $/progress notification. Both are null until the first report.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    fraction: Annotated[float | None, Field(ge=0.0, le=1.0)]
+    message: Annotated[str, StringConstraints(max_length=500)] | None
 
 
 class JobRecord(ContractModel):
@@ -121,8 +131,8 @@ class JobRecord(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    job_id: Annotated[str, Field(alias="jobId", pattern="^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")]
-    kind: Annotated[str, Field(pattern="^[a-z][a-z0-9./-]{0,63}$")]
+    job_id: Annotated[str, Field(alias="jobId", max_length=64, pattern="^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")]
+    kind: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9./-]{0,63}$")]
     """
     What the job does, named by whoever starts it, for example collision/sweep.
     """
@@ -150,17 +160,41 @@ class JobRecord(ContractModel):
     """
     The job's standard output and error. Absolute.
     """
-    exit_code: Annotated[int | None, Field(alias="exitCode")]
+    exit_code: Annotated[int | None, Field(alias="exitCode", ge=-255, le=255)]
     """
-    The job's exit status. A negative value is the signal that ended it. Null until it ends.
+    The job's exit status, -255 to 255, or null until it ends. A negative value is the signal that ended it. A JobWork that isn't a POSIX process reports 0 for success and 1 for failure.
     """
     error: str | None
-    created_at: Annotated[AwareDatetime, Field(alias="createdAt")]
+    created_at: Annotated[
+        str,
+        Field(
+            alias="createdAt",
+            pattern="^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\\.[0-9]{1,3})?Z$",
+        ),
+    ]
     """
-    A date-time, RFC 3339-shaped with an explicit offset: Z or a numeric one, after an uppercase T. The pattern refuses a lowercase t or z, which the validators of each language disagree on; it doesn't check that the date exists. The job service writes UTC.
+    A job's date-time in UTC, RFC 3339-shaped: an uppercase T, at most three fractional digits of a second, and the offset Z. The pattern refuses a numeric offset, even +00:00, and a lowercase t or z, which the validators of each language disagree on; it doesn't check that the date exists. The job service writes whole seconds. It has no format: date-time, so the generated models hold it as the string given, and a model never writes .412Z back as .412000Z, which the pattern refuses.
     """
-    started_at: Annotated[AwareDatetime | None, Field(alias="startedAt")]
-    finished_at: Annotated[AwareDatetime | None, Field(alias="finishedAt")]
+    started_at: Annotated[
+        Annotated[
+            str,
+            StringConstraints(
+                pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\.[0-9]{1,3})?Z$"
+            ),
+        ]
+        | None,
+        Field(alias="startedAt"),
+    ]
+    finished_at: Annotated[
+        Annotated[
+            str,
+            StringConstraints(
+                pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\.[0-9]{1,3})?Z$"
+            ),
+        ]
+        | None,
+        Field(alias="finishedAt"),
+    ]
 
 
 class JobHandle(ContractModel):
@@ -168,13 +202,14 @@ class JobHandle(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    job_id: Annotated[str, Field(alias="jobId", pattern="^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")]
-    kind: Annotated[str, Field(pattern="^[a-z][a-z0-9./-]{0,63}$")]
+    job_id: Annotated[str, Field(alias="jobId", max_length=64, pattern="^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")]
+    kind: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9./-]{0,63}$")]
     """
     What the job does, named by whoever starts it, for example collision/sweep.
     """
     idempotency_key: Annotated[
-        Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")] | None,
+        Annotated[str, StringConstraints(max_length=128, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")]
+        | None,
         Field(alias="idempotencyKey"),
     ] = None
     """
@@ -186,22 +221,55 @@ class JobHandle(ContractModel):
     """
     status: JobStatus
     progress: JobProgress
-    result_path: Annotated[str | None, Field(alias="resultPath")]
+    result_path: Annotated[
+        Annotated[str, StringConstraints(max_length=512, pattern=r"^/[^\u0000-\u001f\u007f-\u009f]*$")]
+        | None,
+        Field(alias="resultPath"),
+    ]
     """
     The job's result file. Set only once the job succeeded and wrote it; null otherwise.
     """
-    log_path: Annotated[str, Field(alias="logPath")]
-    exit_code: Annotated[int | None, Field(alias="exitCode")]
+    log_path: Annotated[
+        str, Field(alias="logPath", max_length=512, pattern="^/[^\\u0000-\\u001f\\u007f-\\u009f]*$")
+    ]
     """
-    The job's exit status. A negative value is the signal that ended it. Null until it ends.
+    The absolute path of one of the job's files: a / and at most 511 more characters, none of them a control character (U+0000 to U+001F, U+007F to U+009F).
     """
-    error: str | None
-    created_at: Annotated[AwareDatetime, Field(alias="createdAt")]
+    exit_code: Annotated[int | None, Field(alias="exitCode", ge=-255, le=255)]
     """
-    A date-time, RFC 3339-shaped with an explicit offset: Z or a numeric one, after an uppercase T. The pattern refuses a lowercase t or z, which the validators of each language disagree on; it doesn't check that the date exists. The job service writes UTC.
+    The job's exit status, -255 to 255, or null until it ends. A negative value is the signal that ended it. A JobWork that isn't a POSIX process reports 0 for success and 1 for failure.
     """
-    started_at: Annotated[AwareDatetime | None, Field(alias="startedAt")]
-    finished_at: Annotated[AwareDatetime | None, Field(alias="finishedAt")]
+    error: Annotated[str, StringConstraints(max_length=500)] | None
+    created_at: Annotated[
+        str,
+        Field(
+            alias="createdAt",
+            pattern="^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\\.[0-9]{1,3})?Z$",
+        ),
+    ]
+    """
+    A job's date-time in UTC, RFC 3339-shaped: an uppercase T, at most three fractional digits of a second, and the offset Z. The pattern refuses a numeric offset, even +00:00, and a lowercase t or z, which the validators of each language disagree on; it doesn't check that the date exists. The job service writes whole seconds. It has no format: date-time, so the generated models hold it as the string given, and a model never writes .412Z back as .412000Z, which the pattern refuses.
+    """
+    started_at: Annotated[
+        Annotated[
+            str,
+            StringConstraints(
+                pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\.[0-9]{1,3})?Z$"
+            ),
+        ]
+        | None,
+        Field(alias="startedAt"),
+    ]
+    finished_at: Annotated[
+        Annotated[
+            str,
+            StringConstraints(
+                pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\.[0-9]{1,3})?Z$"
+            ),
+        ]
+        | None,
+        Field(alias="finishedAt"),
+    ]
 
 
 class JobJournalEntry(ContractModel):
@@ -209,12 +277,12 @@ class JobJournalEntry(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    job_id: Annotated[str, Field(alias="jobId", pattern="^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")]
+    job_id: Annotated[str, Field(alias="jobId", max_length=64, pattern="^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")]
     tool: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$")]
     """
     The tool whose call started the job, such as jobs.start or version.seal.
     """
-    kind: Annotated[str, Field(pattern="^[a-z][a-z0-9./-]{0,63}$")]
+    kind: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9./-]{0,63}$")]
     """
     What the job does, named by whoever starts it, for example collision/sweep.
     """
@@ -223,7 +291,8 @@ class JobJournalEntry(ContractModel):
     The starting call's arguments, the idempotency key included.
     """
     idempotency_key: Annotated[
-        Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")] | None,
+        Annotated[str, StringConstraints(max_length=128, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")]
+        | None,
         Field(alias="idempotencyKey"),
     ]
     inputs_digest: Annotated[str, Field(alias="inputsDigest", pattern="^[0-9a-f]{64}$")]
@@ -243,13 +312,19 @@ class JobJournalEntry(ContractModel):
     """
     The job's supervisor, judged and never signalled. Null while queued.
     """
-    log_path: Annotated[str, Field(alias="logPath")]
+    log_path: Annotated[
+        str, Field(alias="logPath", max_length=512, pattern="^/[^\\u0000-\\u001f\\u007f-\\u009f]*$")
+    ]
     """
-    The job's log, under .benchhand/logs/jobs/. Absolute.
+    The job's log, under .benchhand/logs/jobs/.
     """
-    result_path: Annotated[str | None, Field(alias="resultPath")]
+    result_path: Annotated[
+        Annotated[str, StringConstraints(max_length=512, pattern=r"^/[^\u0000-\u001f\u007f-\u009f]*$")]
+        | None,
+        Field(alias="resultPath"),
+    ]
     """
-    The kept result file, once written. Absolute. Null with resultSha256 set means the finalised result was over result_max_bytes and wasn't kept.
+    The kept result file, once written. Null with resultSha256 set means the finalised result was over result_max_bytes and wasn't kept.
     """
     result_sha256: Annotated[
         Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")] | None, Field(alias="resultSha256")
@@ -261,20 +336,44 @@ class JobJournalEntry(ContractModel):
     """
     What to call when the kept result is gone: null to re-run the original call under a fresh key, otherwise the call the originating tool recorded at start.
     """
-    exit_code: Annotated[int | None, Field(alias="exitCode")]
+    exit_code: Annotated[int | None, Field(alias="exitCode", ge=-255, le=255)]
     """
-    The job's exit status. A negative value is the signal that ended it. Null until it ends.
+    The job's exit status, -255 to 255, or null until it ends. A negative value is the signal that ended it. A JobWork that isn't a POSIX process reports 0 for success and 1 for failure.
     """
-    error: str | None
+    error: Annotated[str, StringConstraints(max_length=500)] | None
     """
     Why the job failed, was cancelled or was interrupted.
     """
-    created_at: Annotated[AwareDatetime, Field(alias="createdAt")]
+    created_at: Annotated[
+        str,
+        Field(
+            alias="createdAt",
+            pattern="^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\\.[0-9]{1,3})?Z$",
+        ),
+    ]
     """
-    A date-time, RFC 3339-shaped with an explicit offset: Z or a numeric one, after an uppercase T. The pattern refuses a lowercase t or z, which the validators of each language disagree on; it doesn't check that the date exists. The job service writes UTC.
+    A job's date-time in UTC, RFC 3339-shaped: an uppercase T, at most three fractional digits of a second, and the offset Z. The pattern refuses a numeric offset, even +00:00, and a lowercase t or z, which the validators of each language disagree on; it doesn't check that the date exists. The job service writes whole seconds. It has no format: date-time, so the generated models hold it as the string given, and a model never writes .412Z back as .412000Z, which the pattern refuses.
     """
-    started_at: Annotated[AwareDatetime | None, Field(alias="startedAt")]
-    finished_at: Annotated[AwareDatetime | None, Field(alias="finishedAt")]
+    started_at: Annotated[
+        Annotated[
+            str,
+            StringConstraints(
+                pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\.[0-9]{1,3})?Z$"
+            ),
+        ]
+        | None,
+        Field(alias="startedAt"),
+    ]
+    finished_at: Annotated[
+        Annotated[
+            str,
+            StringConstraints(
+                pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\.[0-9]{1,3})?Z$"
+            ),
+        ]
+        | None,
+        Field(alias="finishedAt"),
+    ]
 
 
 class BenchhandJob(RootModel[JobRecord | JobHandle]):
@@ -296,8 +395,8 @@ class BenchhandJob(RootModel[JobRecord | JobHandle]):
                     "logPath": "/work/lamp/.benchhand/runs/3f9c1a7b02de.log",
                     "exitCode": None,
                     "error": None,
-                    "createdAt": "2026-03-02T09:14:07+00:00",
-                    "startedAt": "2026-03-02T09:14:07+00:00",
+                    "createdAt": "2026-03-02T09:14:07Z",
+                    "startedAt": "2026-03-02T09:14:07Z",
                     "finishedAt": None,
                 },
                 {
@@ -309,9 +408,9 @@ class BenchhandJob(RootModel[JobRecord | JobHandle]):
                     "logPath": "/work/lamp/.benchhand/runs/3f9c1a7b02de.log",
                     "exitCode": 0,
                     "error": None,
-                    "createdAt": "2026-03-02T09:14:07+00:00",
-                    "startedAt": "2026-03-02T09:14:07+00:00",
-                    "finishedAt": "2026-03-02T09:16:41+00:00",
+                    "createdAt": "2026-03-02T09:14:07Z",
+                    "startedAt": "2026-03-02T09:14:07Z",
+                    "finishedAt": "2026-03-02T09:16:41Z",
                 },
                 {
                     "jobId": "a81e5c0d77b4",
@@ -322,9 +421,9 @@ class BenchhandJob(RootModel[JobRecord | JobHandle]):
                     "logPath": "/work/lamp/.benchhand/runs/a81e5c0d77b4.log",
                     "exitCode": 3,
                     "error": "the job exited with status 3",
-                    "createdAt": "2026-03-02T09:20:00+00:00",
-                    "startedAt": "2026-03-02T09:20:00+00:00",
-                    "finishedAt": "2026-03-02T09:20:12+00:00",
+                    "createdAt": "2026-03-02T09:20:00Z",
+                    "startedAt": "2026-03-02T09:20:00Z",
+                    "finishedAt": "2026-03-02T09:20:12Z",
                 },
                 {
                     "jobId": "5b07d3e8c912",

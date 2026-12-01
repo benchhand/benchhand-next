@@ -163,14 +163,17 @@ export interface JobHandle {
    * The job's result file. Set only once the job succeeded and wrote it; null otherwise.
    */
   resultPath: string | null;
+  /**
+   * The absolute path of one of the job's files: a / and at most 511 more characters, none of them a control character (U+0000 to U+001F, U+007F to U+009F).
+   */
   logPath: string;
   /**
-   * The job's exit status. A negative value is the signal that ended it. Null until it ends.
+   * The job's exit status, -255 to 255, or null until it ends. A negative value is the signal that ended it. A JobWork that isn't a POSIX process reports 0 for success and 1 for failure.
    */
   exitCode: number | null;
   error: string | null;
   /**
-   * A date-time, RFC 3339-shaped with an explicit offset: Z or a numeric one, after an uppercase T. The pattern refuses a lowercase t or z, which the validators of each language disagree on; it doesn't check that the date exists. The job service writes UTC.
+   * A job's date-time in UTC, RFC 3339-shaped: an uppercase T, at most three fractional digits of a second, and the offset Z. The pattern refuses a numeric offset, even +00:00, and a lowercase t or z, which the validators of each language disagree on; it doesn't check that the date exists. The job service writes whole seconds. It has no format: date-time, so the generated models hold it as the string given, and a model never writes .412Z back as .412000Z, which the pattern refuses.
    */
   createdAt: string;
   startedAt: string | null;

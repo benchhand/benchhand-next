@@ -7,6 +7,7 @@ fixtures, TypeScript and docs generated from those, and drift."""
 
 from __future__ import annotations
 
+import copy
 import importlib
 import json
 import re
@@ -17,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from benchhand_contracts import ContractViolation, validate
+from benchhand_contracts import ContractViolation, validate, violations
 from benchhand_contracts.models.jobs.job_schema import JobSettings
 from benchhand_contracts.validation import ContractValidator
 from contracts_gen.docs import type_expr, write_docs
@@ -618,6 +619,22 @@ EDGE_CASES: list[tuple[str, str, Any, bool]] = [
     ("jobs/job", "Timestamp", "2026-11-25t05:08:13Z", False),
     ("jobs/job", "Timestamp", "2026-11-25T05:08:13z", False),
     ("jobs/job", "Timestamp", "2026-11-25 05:08:13Z", False),
+    # A job's date-time is UTC, with at most three fractional digits and Z (spec 004 FR-058).
+    ("jobs/job", "UtcTimestamp", "2026-11-25T05:08:13Z", True),
+    ("jobs/job", "UtcTimestamp", "2026-11-25T05:08:13.134Z", True),
+    ("jobs/job", "UtcTimestamp", "2026-11-25T05:08:13.1345Z", False),
+    ("jobs/job", "UtcTimestamp", "2026-11-25T05:08:13.134+01:00", False),
+    ("jobs/job", "UtcTimestamp", "2026-11-25T05:08:13+00:00", False),
+    ("jobs/job", "UtcTimestamp", "2026-11-25T05:08:13z", False),
+    ("jobs/job", "JobFilePath", "/work/\U0001f600" + "a" * 505, True),
+    ("jobs/job", "JobFilePath", "/work/\U0001f600" + "a" * 506, False),
+    ("jobs/job", "JobFilePath", "/work/lamp/x\n.log", False),
+    ("jobs/job", "JobFilePath", "/work/lamp/x\u0085.log", False),
+    ("jobs/job", "JobFilePath", "work/lamp/x.log", False),
+    ("jobs/job", "JobText", "\U0001f600" * 500, True),
+    ("jobs/job", "JobText", "\U0001f600" * 501, False),
+    ("jobs/job", "JobHandle", {**_JOB_HANDLE, "exitCode": -255}, True),
+    ("jobs/job", "JobHandle", {**_JOB_HANDLE, "exitCode": 256}, False),
     *_JOB_CASES,
 ]
 
@@ -650,11 +667,131 @@ def test_python_and_ajv_validators_agree_on_edge_cases(tmp_path: Path) -> None:
     assert [_python_accepts(stem, name, instance) for stem, name, instance, _ in EDGE_CASES] == expected
 
 
+def _staged_build_with_input(path: str) -> dict[str, Any]:
+    schema = json.loads((REPO_ROOT / SCHEMAS_OUT / "record" / "staged-build.schema.json").read_text())
+    build = copy.deepcopy(schema["examples"][0])
+    build["inputs"][path] = "1" * 64
+    return build
+
+
+# A lone surrogate isn't I-JSON (RFC 7493), so RFC 8785 can't write it: a string or key holding one is refused
+# before the schema runs, with the rule i-json, by both validators, wherever it is (docs/contract/versioning.md).
+LONE_SURROGATE_CASES: list[tuple[str, str, Any, str]] = [
+    ("jobs/job", "#/$defs/JobText", "no \ud800 here", ""),
+    ("jobs/job", "#/$defs/JobFilePath", "/work/\udfff.log", ""),
+    ("jobs/job", "#/$defs/JobHandle", {**_JOB_HANDLE, "error": "\ud83d"}, "/error"),
+    ("record/staged-build", "", _staged_build_with_input("parts/\ud800.yaml"), "/inputs/parts~1\ud800.yaml"),
+]
+
+
+@needs_node
+def test_both_validators_refuse_a_lone_surrogate_at_the_same_pointer(tmp_path: Path) -> None:
+    cases = []
+    for stem, fragment, instance, _ in LONE_SURROGATE_CASES:
+        name = "validate" + fragment.removeprefix("#/$defs/")
+        cases.append([(REPO_ROOT / TYPESCRIPT_OUT / f"{stem}.validate.js").as_uri(), name, instance])
+    runner = tmp_path / "run.mjs"
+    runner.write_text(
+        f"const cases = {json.dumps(cases)};\n"
+        "const results = [];\n"
+        "for (const [module, name, value] of cases) {\n"
+        "  const check = (await import(module))[name];\n"
+        "  results.push([check(value), check.errors.map((e) => [e.keyword, e.instancePath])]);\n"
+        "}\n"
+        "console.log(JSON.stringify(results));\n"
+    )
+    output = subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
+    assert json.loads(output) == [[False, [["i-json", pointer]]] for *_, pointer in LONE_SURROGATE_CASES]
+    for stem, fragment, instance, pointer in LONE_SURROGATE_CASES:
+        found = violations(f"{CONTRACTS_BASE}{stem}.schema.json{fragment}", instance)
+        assert [(violation.pointer, violation.message) for violation in found] == [(pointer, "i-json")]
+
+
+def test_a_lone_surrogate_in_a_patterned_field_is_a_violation_not_a_crash() -> None:
+    """regress, the pattern engine, raised UnicodeEncodeError on a string that UTF-8 can't encode."""
+    path_id = f"{CONTRACTS_BASE}jobs/job.schema.json#/$defs/JobFilePath"
+    assert [violation.message for violation in violations(path_id, "/a\ud800")] == ["i-json"]
+    assert violations(path_id, "/a\U0001f600") == []
+    with pytest.raises(ContractViolation, match="i-json"):
+        validate(path_id, "/a\ud800")
+
+
+DEEP = 100_000
+"""Levels of a nested array, past the default call-stack depth of Python and of node."""
+
+
+def _deep_array(innermost: list[Any]) -> list[Any]:
+    """DEEP nested arrays around `innermost`, built in code, since Python's json refuses that depth."""
+    root: list[Any] = []
+    level = root
+    for _ in range(DEEP - 1):
+        inner: list[Any] = []
+        level.append(inner)
+        level = inner
+    level.extend(innermost)
+    return root
+
+
+def test_the_python_scan_walks_a_deep_array_without_recursing() -> None:
+    common = f"{CONTRACTS_BASE}record/common.schema.json"  # its root accepts any JSON value
+    assert violations(common, _deep_array(["fine"])) == []
+    (found,) = violations(common, _deep_array(["x", "\ud800"]))
+    assert (found.pointer, found.message) == ("/0" * (DEEP - 1) + "/1", "i-json")
+    assert violations(common, _deep_array([1.5])) == []
+    (nan,) = violations(common, _deep_array([float("nan")]))
+    assert nan.pointer == "/0" * DEEP
+
+
+@needs_node
+def test_the_ajv_scan_walks_a_deep_array_and_keeps_the_callers_path(tmp_path: Path) -> None:
+    common = (REPO_ROOT / TYPESCRIPT_OUT / "record/common.validate.js").as_uri()
+    job = (REPO_ROOT / TYPESCRIPT_OUT / "jobs/job.validate.js").as_uri()
+    runner = tmp_path / "run.mjs"
+    runner.write_text(
+        f"const {{ validate }} = await import({json.dumps(common)});\n"
+        f"const {{ validateJobHandle, validateJobText }} = await import({json.dumps(job)});\n"
+        f"const handle = {json.dumps(_JOB_HANDLE)};\n"
+        "function deep(innermost) {\n"
+        "  const root = [];\n"
+        "  let level = root;\n"
+        f"  for (let i = 0; i < {DEEP - 1}; i += 1) {{ const inner = []; level.push(inner); level = inner; }}\n"
+        "  level.push(...innermost);\n"
+        "  return root;\n"
+        "}\n"
+        "const out = {};\n"
+        "out.deepValid = validate(deep(['fine']));\n"
+        "out.deepInvalid = [validate(deep(['x', '\\ud800'])), validate.errors[0].instancePath.length];\n"
+        "const cxt = (instancePath) => ({ instancePath, parentData: {}, parentDataProperty: 'job', rootData: {} });\n"
+        "out.prefixed = [validateJobHandle({ ...handle, error: '\\ud800' }, cxt('/job')), validateJobHandle.errors];\n"
+        "out.cleared = [validateJobHandle(handle, cxt('/job')), validateJobHandle.errors];\n"
+        "out.text = [validateJobText('\\ud800', cxt('/job/error')), validateJobText.errors[0].instancePath];\n"
+        "out.textCleared = [validateJobText('ok', cxt('/job/error')), validateJobText.errors];\n"
+        "console.log(JSON.stringify(out));\n"
+    )
+    output = subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
+    surrogate_error = {
+        "instancePath": "/job/error",
+        "schemaPath": "",
+        "keyword": "i-json",
+        "params": {},
+        "message": "must not hold a lone surrogate",
+    }
+    assert json.loads(output) == {
+        "deepValid": True,
+        "deepInvalid": [False, len("/0" * (DEEP - 1) + "/1")],
+        "prefixed": [False, [surrogate_error]],
+        "cleared": [True, None],
+        "text": [False, "/job/error"],
+        "textCleared": [True, None],
+    }
+
+
 def test_jobs_job_1_1_0_adds_the_journal_entry_and_keeps_the_run_record() -> None:
-    """jobs/job 1.1.0 (spec 004 B1) is additive: JobRecord stays in the root union, the entry stays outside it."""
+    """jobs/job 1.1.0 (spec 004 B1) is additive: JobRecord stays in the root union, the entry stays outside it.
+    2.0.0 bounds the fields (FR-058) and keeps both."""
     schema = json.loads((REPO_ROOT / SCHEMAS_OUT / "jobs" / "job.schema.json").read_text())
     defs = schema["$defs"]
-    assert schema["x-version"] == "1.1.0"
+    assert schema["x-version"] == "2.0.0"
     assert schema["oneOf"] == [{"$ref": "#/$defs/JobRecord"}, {"$ref": "#/$defs/JobHandle"}]
     assert "interrupted" in defs["JobStatus"]["enum"]
     tool_name = "../tool/descriptor.schema.json#/$defs/ToolName"

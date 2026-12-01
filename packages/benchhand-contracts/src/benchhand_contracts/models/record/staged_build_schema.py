@@ -18,7 +18,7 @@ class BenchhandStagedBuildManifestBuildJsonProvisional(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    job_id: Annotated[str, Field(pattern="^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")]
+    job_id: Annotated[str, Field(max_length=64, pattern="^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")]
     """
     The build's job, which names its staging folder
     """

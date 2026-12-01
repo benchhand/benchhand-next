@@ -14,20 +14,20 @@ direction: right
     "inputsDigest": "Sha256"
     "status": "JobStatus = queued|running|succeeded|failed|cancelled|inter…" { constraint: "req" }
     "progress": "JobProgress" { constraint: "req" }
-    "resultPath": "string or null" { constraint: "req" }
-    "logPath": "string" { constraint: "req" }
-    "exitCode": "ExitCode" { constraint: "req" }
-    "error": "string or null" { constraint: "req" }
-    "createdAt": "Timestamp" { constraint: "req" }
-    "startedAt": "OptionalTimestamp" { constraint: "req" }
-    "finishedAt": "OptionalTimestamp" { constraint: "req" }
+    "resultPath": "JobFilePath or null" { constraint: "req" }
+    "logPath": "JobFilePath" { constraint: "req" }
+    "exitCode": "integer or null" { constraint: "req" }
+    "error": "JobText or null" { constraint: "req" }
+    "createdAt": "UtcTimestamp" { constraint: "req" }
+    "startedAt": "OptionalUtcTimestamp" { constraint: "req" }
+    "finishedAt": "OptionalUtcTimestamp" { constraint: "req" }
   }
   "jobs_job__JobProgress": {
     class: owned
     label: "JobProgress  «type»"
     shape: sql_table
     "fraction": "number or null" { constraint: "req" }
-    "message": "string or null" { constraint: "req" }
+    "message": "JobText or null" { constraint: "req" }
   }
   "jobs_job": {
     class: union
@@ -49,11 +49,11 @@ direction: right
     "process": "ProcessIdentity or null" { constraint: "req" }
     "resultPath": "string" { constraint: "req" }
     "logPath": "string" { constraint: "req" }
-    "exitCode": "ExitCode" { constraint: "req" }
+    "exitCode": "integer or null" { constraint: "req" }
     "error": "string or null" { constraint: "req" }
-    "createdAt": "Timestamp" { constraint: "req" }
-    "startedAt": "OptionalTimestamp" { constraint: "req" }
-    "finishedAt": "OptionalTimestamp" { constraint: "req" }
+    "createdAt": "UtcTimestamp" { constraint: "req" }
+    "startedAt": "OptionalUtcTimestamp" { constraint: "req" }
+    "finishedAt": "OptionalUtcTimestamp" { constraint: "req" }
   }
 }
 "jobs_job__ProcessIdentity": {

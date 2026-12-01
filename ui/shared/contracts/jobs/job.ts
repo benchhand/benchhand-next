@@ -15,22 +15,31 @@ export type JobKind = string;
  */
 export type JobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled" | "interrupted";
 /**
- * The job's exit status. A negative value is the signal that ended it. Null until it ends.
+ * Text the job service writes for a person: a progress message or an error. At most 500 characters.
  */
-export type ExitCode = number | null;
+export type JobText = string;
 /**
- * A date-time, RFC 3339-shaped with an explicit offset: Z or a numeric one, after an uppercase T. The pattern refuses a lowercase t or z, which the validators of each language disagree on; it doesn't check that the date exists. The job service writes UTC.
+ * A job's date-time in UTC, RFC 3339-shaped: an uppercase T, at most three fractional digits of a second, and the offset Z. The pattern refuses a numeric offset, even +00:00, and a lowercase t or z, which the validators of each language disagree on; it doesn't check that the date exists. The job service writes whole seconds. It has no format: date-time, so the generated models hold it as the string given, and a model never writes .412Z back as .412000Z, which the pattern refuses.
  */
-export type Timestamp = string;
-export type OptionalTimestamp = Timestamp | null;
+export type UtcTimestamp = string;
+export type OptionalUtcTimestamp = UtcTimestamp | null;
 /**
  * The caller's key for one start. With the same tool and inputs digest, the key replays a queued, running or succeeded job, returning its handle, and starts a fresh run after a failed, cancelled or interrupted one. With another tool or digest it is refused.
  */
 export type IdempotencyKey = string;
 /**
+ * The absolute path of one of the job's files: a / and at most 511 more characters, none of them a control character (U+0000 to U+001F, U+007F to U+009F).
+ */
+export type JobFilePath = string;
+/**
  * A job kind that only its own tool starts, so jobs.start refuses it. The tool is the kind with / read as .: version.seal and release.package.
  */
 export type OwnToolJobKind = "version/seal" | "release/package";
+/**
+ * A date-time, RFC 3339-shaped with an explicit offset: Z or a numeric one, after an uppercase T. The pattern refuses a lowercase t or z, which the validators of each language disagree on; it doesn't check that the date exists. The job service writes UTC.
+ */
+export type Timestamp = string;
+export type OptionalTimestamp = Timestamp | null;
 
 export interface JobRecord {
   jobId: JobId;
@@ -59,31 +68,46 @@ export interface JobRecord {
    * The job's standard output and error. Absolute.
    */
   logPath: string;
-  exitCode: ExitCode;
+  /**
+   * The job's exit status, -255 to 255, or null until it ends. A negative value is the signal that ended it. A JobWork that isn't a POSIX process reports 0 for success and 1 for failure.
+   */
+  exitCode: number | null;
   error: string | null;
-  createdAt: Timestamp;
-  startedAt: OptionalTimestamp;
-  finishedAt: OptionalTimestamp;
+  createdAt: UtcTimestamp;
+  startedAt: OptionalUtcTimestamp;
+  finishedAt: OptionalUtcTimestamp;
 }
 /**
  * The last progress the job reported: the same fraction and message as a provider $/progress notification. Both are null until the first report.
  */
 export interface JobProgress {
   fraction: number | null;
-  message: string | null;
+  message: JobText | null;
 }
 /**
  * The process of the job service that started the job. It reaps the job and writes its final status.
  */
 export interface ProcessIdentity {
+  /**
+   * At most the largest pid_t, 2^31 - 1.
+   */
   pid: number;
+  /**
+   * The boot id and the start time on Linux, ps lstart elsewhere.
+   */
   identity: string;
 }
 /**
  * A process id with its start identity. The kernel reuses ids, so a pid proves nothing once its process is gone: the process runs only while some process has that pid and that identity. On Linux the identity is the boot id and the start time, elsewhere ps lstart.
  */
 export interface ProcessIdentity1 {
+  /**
+   * At most the largest pid_t, 2^31 - 1.
+   */
   pid: number;
+  /**
+   * The boot id and the start time on Linux, ps lstart elsewhere.
+   */
   identity: string;
 }
 export interface JobHandle {
@@ -102,13 +126,16 @@ export interface JobHandle {
   /**
    * The job's result file. Set only once the job succeeded and wrote it; null otherwise.
    */
-  resultPath: string | null;
-  logPath: string;
-  exitCode: ExitCode;
-  error: string | null;
-  createdAt: Timestamp;
-  startedAt: OptionalTimestamp;
-  finishedAt: OptionalTimestamp;
+  resultPath: JobFilePath | null;
+  logPath: JobFilePath;
+  /**
+   * The job's exit status, -255 to 255, or null until it ends. A negative value is the signal that ended it. A JobWork that isn't a POSIX process reports 0 for success and 1 for failure.
+   */
+  exitCode: number | null;
+  error: JobText | null;
+  createdAt: UtcTimestamp;
+  startedAt: OptionalUtcTimestamp;
+  finishedAt: OptionalUtcTimestamp;
 }
 /**
  * The jobs table of benchhand.toml. Each field is the limit jobs.<field> of the settings registry, which holds its ceiling.
@@ -188,13 +215,13 @@ export interface JobJournalEntry {
    */
   process: ProcessIdentity1 | null;
   /**
-   * The job's log, under .benchhand/logs/jobs/. Absolute.
+   * The absolute path of one of the job's files: a / and at most 511 more characters, none of them a control character (U+0000 to U+001F, U+007F to U+009F).
    */
   logPath: string;
   /**
-   * The kept result file, once written. Absolute. Null with resultSha256 set means the finalised result was over result_max_bytes and wasn't kept.
+   * The kept result file, once written. Null with resultSha256 set means the finalised result was over result_max_bytes and wasn't kept.
    */
-  resultPath: string | null;
+  resultPath: JobFilePath | null;
   /**
    * The sha256 of the finalised result's bytes, which are RFC 8785 JSON. Set for every finalised job, kept or not.
    */
@@ -203,19 +230,28 @@ export interface JobJournalEntry {
    * What to call when the kept result is gone: null to re-run the original call under a fresh key, otherwise the call the originating tool recorded at start.
    */
   recoveryAction: ReRunCall | null;
-  exitCode: ExitCode;
+  /**
+   * The job's exit status, -255 to 255, or null until it ends. A negative value is the signal that ended it. A JobWork that isn't a POSIX process reports 0 for success and 1 for failure.
+   */
+  exitCode: number | null;
   /**
    * Why the job failed, was cancelled or was interrupted.
    */
-  error: string | null;
-  createdAt: Timestamp;
-  startedAt: OptionalTimestamp;
-  finishedAt: OptionalTimestamp;
+  error: JobText | null;
+  createdAt: UtcTimestamp;
+  startedAt: OptionalUtcTimestamp;
+  finishedAt: OptionalUtcTimestamp;
 }
 /**
  * A process id with its start identity. The kernel reuses ids, so a pid proves nothing once its process is gone: the process runs only while some process has that pid and that identity. On Linux the identity is the boot id and the start time, elsewhere ps lstart.
  */
 export interface ProcessIdentity2 {
+  /**
+   * At most the largest pid_t, 2^31 - 1.
+   */
   pid: number;
+  /**
+   * The boot id and the start time on Linux, ps lstart elsewhere.
+   */
   identity: string;
 }

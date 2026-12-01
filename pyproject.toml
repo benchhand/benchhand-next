@@ -125,6 +125,8 @@ ignore_names = [
   "metavar",
   "nargs",
   "dest",
+  # Spec 004's handle budget (benchhand_core/jobs/limits.py); spec 011's cut imports it once bhn-ozek lands.
+  "JOB_HANDLE_MAX_BYTES",
 ]
 
 [tool.coverage.run]

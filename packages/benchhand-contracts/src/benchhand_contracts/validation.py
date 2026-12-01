@@ -8,7 +8,8 @@ Schema ids are the ``$id`` of a contract, optionally with a JSON pointer fragmen
 ``https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/InitializeParams``.
 
 The Python and the generated TypeScript (Ajv) validators agree: ``format`` is an annotation in both,
-``pattern`` is an ECMAScript regular expression in both, and NaN and Infinity are never valid numbers.
+``pattern`` is an ECMAScript regular expression in both, NaN and Infinity are never valid numbers, and a string or
+object key that holds a lone surrogate is never valid I-JSON.
 """
 
 from __future__ import annotations
@@ -16,7 +17,8 @@ from __future__ import annotations
 import copy
 import json
 import math
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass
 from functools import cache
 from importlib.resources import files
 from importlib.resources.abc import Traversable
@@ -31,6 +33,8 @@ from referencing._core import Resolver
 from referencing.exceptions import Unresolvable
 
 SCHEMA_SUFFIX = ".schema.json"
+I_JSON_RULE = "i-json"
+"""The message of a violation for a string or key that holds a lone surrogate, which no schema keyword judges."""
 
 
 class ContractViolation(ValueError):
@@ -46,7 +50,7 @@ class ContractViolation(ValueError):
         self.schema_path = schema_path
         """Where the failing keyword is, after following every ``$ref``: the ``$id`` of the schema that
         holds it and a JSON pointer, such as ``…/record/common.schema.json#/$defs/revision/pattern``.
-        ``""`` for a NaN or Infinity."""
+        ``""`` for a NaN or Infinity, or a string or key that isn't I-JSON."""
         self.message = message
         """The validator's message. It may quote the instance, so a refusal that leaves the process uses
         ``public_pointer``, ``schema_path`` and ``missing`` instead."""
@@ -82,12 +86,17 @@ def schema_at(schema_id: str) -> Any:
 def violations(schema_id: str, instance: Any) -> list[ContractViolation]:
     """Every way ``instance`` breaks the schema at ``schema_id``, the most relevant first; ``[]`` if none.
 
-    A NaN or Infinity is the only violation reported, since the schema can't judge one."""
+    A NaN or Infinity is the only violation reported, since the schema can't judge one. So is a string or an
+    object key that holds a lone surrogate, whose rule is ``I_JSON_RULE``: I-JSON (RFC 7493) forbids one, RFC 8785
+    can't write one, and no ECMAScript pattern the Rust engine also reads can refuse one."""
     validator = _validator(schema_id)
     parts = _non_finite_number(instance)
     if parts is not None:
         message = "NaN and Infinity are not JSON numbers"
         return [_with_public_pointer(ContractViolation(schema_id, _pointer(parts), "", message), parts)]
+    parts = _lone_surrogate(instance)
+    if parts is not None:
+        return [_with_public_pointer(ContractViolation(schema_id, _pointer(parts), "", I_JSON_RULE), parts)]
     errors = list(validator.iter_errors(instance))
     if not errors:
         return []
@@ -243,20 +252,68 @@ def _validator(schema_id: str) -> Any:
     return ContractValidator({"$ref": schema_id}, registry=registry)
 
 
-def _non_finite_number(value: Any, parts: tuple[str | int, ...] = ()) -> tuple[str | int, ...] | None:
-    """The path to the first NaN or infinity in ``value``: Python's json accepts them, JSON doesn't."""
-    if isinstance(value, float) and not math.isfinite(value):
-        return parts
-    children: Iterable[tuple[str | int, Any]] = ()
+def _children(value: Any) -> Iterable[tuple[str | int, Any]]:
     if isinstance(value, dict):
-        children = value.items()
-    elif isinstance(value, list):
-        children = enumerate(value)
-    for key, child in children:
-        found = _non_finite_number(child, (*parts, key))
-        if found is not None:
-            return found
+        return value.items()
+    if isinstance(value, list):
+        return enumerate(value)
+    return ()
+
+
+@dataclass(frozen=True)
+class _Visit:
+    """A value met on a walk, with the key it is under and the visit of its parent, so a path is built only
+    for the value found: a path per value would cost quadratic time in a deep instance."""
+
+    value: Any
+    key: str | int | None = None
+    parent: _Visit | None = None
+
+    def path(self) -> tuple[str | int, ...]:
+        parts: list[str | int] = []
+        visit: _Visit | None = self
+        while visit is not None and visit.key is not None:
+            parts.append(visit.key)
+            visit = visit.parent
+        return tuple(reversed(parts))
+
+
+def _first(value: Any, found: Callable[[_Visit], bool]) -> tuple[str | int, ...] | None:
+    """The path to the first value, in document order, for whose visit ``found`` is true. The walk keeps its
+    own stack, so an instance of any depth can't exhaust Python's."""
+    stack = [_Visit(value)]
+    while stack:
+        visit = stack.pop()
+        if found(visit):
+            return visit.path()
+        stack.extend(_Visit(child, key, visit) for key, child in reversed(list(_children(visit.value))))
     return None
+
+
+def _non_finite_number(value: Any) -> tuple[str | int, ...] | None:
+    """The path to the first NaN or infinity in ``value``: Python's json accepts them, JSON doesn't."""
+    return _first(value, lambda visit: isinstance(visit.value, float) and not math.isfinite(visit.value))
+
+
+def _is_unicode(text: str) -> bool:
+    """``text`` holds no surrogate code point: strict UTF-8 refuses one, as I-JSON does."""
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _holds_surrogate(visit: _Visit) -> bool:
+    if isinstance(visit.key, str) and not _is_unicode(visit.key):
+        return True
+    return isinstance(visit.value, str) and not _is_unicode(visit.value)
+
+
+def _lone_surrogate(value: Any) -> tuple[str | int, ...] | None:
+    """The path to the first string in ``value`` that holds a surrogate, or to the value under a key that does.
+    Python's json reads ``"\\ud800"`` into one, and regress, the pattern engine, can't take it."""
+    return _first(value, _holds_surrogate)
 
 
 def _with_public_pointer(violation: ContractViolation, parts: Iterable[str | int]) -> ContractViolation:

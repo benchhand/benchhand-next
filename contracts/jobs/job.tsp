@@ -27,17 +27,19 @@ namespace Jobs.Job;
 @summary("benchhand job")
 @id("https://benchhand.github.io/benchhand/contracts/jobs/job.schema.json")
 @oneOf
-@extension("x-version", "1.1.0")
+@extension("x-version", "2.0.0")
 union Job {
   JobRecord,
   JobHandle,
 }
 
 @pattern("^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+@maxLength(64)
 scalar JobId extends string;
 
 /** What the job does, named by whoever starts it, for example collision/sweep. */
 @pattern("^[a-z][a-z0-9./-]{0,63}$")
+@maxLength(64)
 scalar JobKind extends string;
 
 /** queued: recorded, process not started. running. succeeded: the process exited 0. failed: it exited otherwise. cancelled: cancellation stopped it. interrupted: it was queued or running when its owner went, judged once the judging service holds the job's fence, with finishedAt set at the judgement. succeeded, failed, cancelled and interrupted are final. */
@@ -52,6 +54,7 @@ union JobStatus {
 
 /** The caller's key for one start. With the same tool and inputs digest, the key replays a queued, running or succeeded job, returning its handle, and starts a fresh run after a failed, cancelled or interrupted one. With another tool or digest it is refused. */
 @pattern("^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+@maxLength(128)
 scalar IdempotencyKey extends string;
 
 /** A job kind that only its own tool starts, so jobs.start refuses it. The tool is the kind with / read as .: version.seal and release.package. */
@@ -107,9 +110,18 @@ model JobProgress {
   @maxValue(1)
   fraction: float64 | null;
 
-  @maxLength(500)
-  message: string | null;
+  @oneOf
+  message: JobText | null;
 }
+
+/** Text the job service writes for a person: a progress message or an error. At most 500 characters. */
+@maxLength(500)
+scalar JobText extends string;
+
+/** The absolute path of one of the job's files: a / and at most 511 more characters, none of them a control character (U+0000 to U+001F, U+007F to U+009F). */
+@pattern("^/[^\\u0000-\\u001f\\u007f-\\u009f]*$")
+@maxLength(512)
+scalar JobFilePath extends string;
 
 /** A date-time, RFC 3339-shaped with an explicit offset: Z or a numeric one, after an uppercase T. The pattern refuses a lowercase t or z, which the validators of each language disagree on; it doesn't check that the date exists. The job service writes UTC. */
 @format("date-time")
@@ -122,19 +134,35 @@ union OptionalTimestamp {
   null,
 }
 
+/** A job's date-time in UTC, RFC 3339-shaped: an uppercase T, at most three fractional digits of a second, and the offset Z. The pattern refuses a numeric offset, even +00:00, and a lowercase t or z, which the validators of each language disagree on; it doesn't check that the date exists. The job service writes whole seconds. It has no format: date-time, so the generated models hold it as the string given, and a model never writes .412Z back as .412000Z, which the pattern refuses. */
+@pattern("^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\\.[0-9]{1,3})?Z$")
+scalar UtcTimestamp extends string;
+
+@oneOf
+union OptionalUtcTimestamp {
+  UtcTimestamp,
+  null,
+}
+
 /** A process id with its start identity. The kernel reuses ids, so a pid proves nothing once its process is gone: the process runs only while some process has that pid and that identity. On Linux the identity is the boot id and the start time, elsewhere ps lstart. */
 model ProcessIdentity {
+  /** At most the largest pid_t, 2^31 - 1. */
   @minValue(1)
+  @maxValue(2147483647)
   pid: integer;
 
+  /** The boot id and the start time on Linux, ps lstart elsewhere. */
   @minLength(1)
   identity: string;
 }
 
-/** The job's exit status. A negative value is the signal that ended it. Null until it ends. */
-union ExitCode {
-  integer,
-  null,
+/** The exitCode property that JobRecord, JobHandle and JobJournalEntry share by spread. A named integer scalar under a union with null generates a pydantic RootModel, so the bounds sit on the property. */
+@extension("x-inline", true)
+model ExitCodeField {
+  /** The job's exit status, -255 to 255, or null until it ends. A negative value is the signal that ended it. A JobWork that isn't a POSIX process reports 0 for success and 1 for failure. */
+  @minValue(-255)
+  @maxValue(255)
+  exitCode: integer | null;
 }
 
 model JobRecord {
@@ -164,11 +192,11 @@ model JobRecord {
   /** The job's standard output and error. Absolute. */
   logPath: string;
 
-  exitCode: ExitCode;
+  ...ExitCodeField;
   error: string | null;
-  createdAt: Timestamp;
-  startedAt: OptionalTimestamp;
-  finishedAt: OptionalTimestamp;
+  createdAt: UtcTimestamp;
+  startedAt: OptionalUtcTimestamp;
+  finishedAt: OptionalUtcTimestamp;
 }
 
 model JobHandle {
@@ -186,14 +214,18 @@ model JobHandle {
   progress: JobProgress;
 
   /** The job's result file. Set only once the job succeeded and wrote it; null otherwise. */
-  resultPath: string | null;
+  @oneOf
+  resultPath: JobFilePath | null;
 
-  logPath: string;
-  exitCode: ExitCode;
-  error: string | null;
-  createdAt: Timestamp;
-  startedAt: OptionalTimestamp;
-  finishedAt: OptionalTimestamp;
+  logPath: JobFilePath;
+  ...ExitCodeField;
+
+  @oneOf
+  error: JobText | null;
+
+  createdAt: UtcTimestamp;
+  startedAt: OptionalUtcTimestamp;
+  finishedAt: OptionalUtcTimestamp;
 }
 
 model JobJournalEntry {
@@ -226,11 +258,12 @@ model JobJournalEntry {
   @oneOf
   process: ProcessIdentity | null;
 
-  /** The job's log, under .benchhand/logs/jobs/. Absolute. */
-  logPath: string;
+  /** The job's log, under .benchhand/logs/jobs/. */
+  logPath: JobFilePath;
 
-  /** The kept result file, once written. Absolute. Null with resultSha256 set means the finalised result was over result_max_bytes and wasn't kept. */
-  resultPath: string | null;
+  /** The kept result file, once written. Null with resultSha256 set means the finalised result was over result_max_bytes and wasn't kept. */
+  @oneOf
+  resultPath: JobFilePath | null;
 
   /** The sha256 of the finalised result's bytes, which are RFC 8785 JSON. Set for every finalised job, kept or not. */
   @oneOf
@@ -240,14 +273,15 @@ model JobJournalEntry {
   @oneOf
   recoveryAction: ReRunCall | null;
 
-  exitCode: ExitCode;
+  ...ExitCodeField;
 
   /** Why the job failed, was cancelled or was interrupted. */
-  error: string | null;
+  @oneOf
+  error: JobText | null;
 
-  createdAt: Timestamp;
-  startedAt: OptionalTimestamp;
-  finishedAt: OptionalTimestamp;
+  createdAt: UtcTimestamp;
+  startedAt: OptionalUtcTimestamp;
+  finishedAt: OptionalUtcTimestamp;
 }
 
 @@example(
@@ -272,8 +306,8 @@ model JobJournalEntry {
     logPath: "/work/lamp/.benchhand/runs/3f9c1a7b02de.log",
     exitCode: null,
     error: null,
-    createdAt: "2026-03-02T09:14:07+00:00",
-    startedAt: "2026-03-02T09:14:07+00:00",
+    createdAt: "2026-03-02T09:14:07Z",
+    startedAt: "2026-03-02T09:14:07Z",
     finishedAt: null,
   }
 );
@@ -288,9 +322,9 @@ model JobJournalEntry {
     logPath: "/work/lamp/.benchhand/runs/3f9c1a7b02de.log",
     exitCode: 0,
     error: null,
-    createdAt: "2026-03-02T09:14:07+00:00",
-    startedAt: "2026-03-02T09:14:07+00:00",
-    finishedAt: "2026-03-02T09:16:41+00:00",
+    createdAt: "2026-03-02T09:14:07Z",
+    startedAt: "2026-03-02T09:14:07Z",
+    finishedAt: "2026-03-02T09:16:41Z",
   }
 );
 @@example(
@@ -304,9 +338,9 @@ model JobJournalEntry {
     logPath: "/work/lamp/.benchhand/runs/a81e5c0d77b4.log",
     exitCode: 3,
     error: "the job exited with status 3",
-    createdAt: "2026-03-02T09:20:00+00:00",
-    startedAt: "2026-03-02T09:20:00+00:00",
-    finishedAt: "2026-03-02T09:20:12+00:00",
+    createdAt: "2026-03-02T09:20:00Z",
+    startedAt: "2026-03-02T09:20:00Z",
+    finishedAt: "2026-03-02T09:20:12Z",
   }
 );
 @@example(
