@@ -13,6 +13,7 @@
           "finish": "Phosphated and oiled",
           "mass_target": 0.081,
           "make_buy": "buy",
+          "purchased_class": "retaining",
           "supplier": null,
           "decisions": [
             "DR-004"
@@ -396,6 +397,35 @@
               }
             ]
           }
+        },
+        {
+          "PN": "LMP-0012",
+          "rev": "X1",
+          "title": "Desk edge the base clamps onto",
+          "material": "Wood, as found",
+          "process": "other",
+          "finish": "As found",
+          "mass_target": null,
+          "make_buy": "existing",
+          "existing": {
+            "dimensions": {
+              "status": "known",
+              "value": {
+                "lower": 18,
+                "upper": 40,
+                "units": "mm"
+              },
+              "basis": "user_declared",
+              "sources": [
+                {
+                  "kind": "user",
+                  "reference": "Desk thickness range the lamp must clamp onto",
+                  "origin": "product owner",
+                  "date": "2026-11-28"
+                }
+              ]
+            }
+          }
         }
       ],
       "invalid": [
@@ -411,6 +441,7 @@
             "finish": "Phosphated and oiled",
             "mass_target": 0.081,
             "make_buy": "buy",
+            "purchased_class": "retaining",
             "supplier": null,
             "decisions": [
               "DR-004"
@@ -522,6 +553,7 @@
             "finish": "Phosphated and oiled",
             "mass_target": 0.081,
             "make_buy": "buy",
+            "purchased_class": "retaining",
             "supplier": null,
             "decisions": [
               "DR-004"
@@ -634,6 +666,7 @@
             "finish": "Phosphated and oiled",
             "mass_target": 0.081,
             "make_buy": "buy",
+            "purchased_class": "retaining",
             "supplier": null,
             "decisions": [
               "DR-004"
@@ -1605,6 +1638,108 @@
                   }
                 }
               ]
+            }
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "remove-property",
+          "pointer": "/PN",
+          "instance": {
+            "rev": "X1",
+            "title": "Desk edge the base clamps onto",
+            "material": "Wood, as found",
+            "process": "other",
+            "finish": "As found",
+            "mass_target": null,
+            "make_buy": "existing",
+            "existing": {
+              "dimensions": {
+                "status": "known",
+                "value": {
+                  "lower": 18,
+                  "upper": 40,
+                  "units": "mm"
+                },
+                "basis": "user_declared",
+                "sources": [
+                  {
+                    "kind": "user",
+                    "reference": "Desk thickness range the lamp must clamp onto",
+                    "origin": "product owner",
+                    "date": "2026-11-28"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "PN": "LMP-0012",
+            "rev": "X1",
+            "title": "Desk edge the base clamps onto",
+            "material": "Wood, as found",
+            "process": "other",
+            "finish": "As found",
+            "mass_target": null,
+            "make_buy": "existing",
+            "existing": {
+              "dimensions": {
+                "status": "known",
+                "value": {
+                  "lower": 18,
+                  "upper": 40,
+                  "units": "mm"
+                },
+                "basis": "user_declared",
+                "sources": [
+                  {
+                    "kind": "user",
+                    "reference": "Desk thickness range the lamp must clamp onto",
+                    "origin": "product owner",
+                    "date": "2026-11-28"
+                  }
+                ]
+              }
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "wrong-type",
+          "pointer": "/PN",
+          "instance": {
+            "PN": 12345,
+            "rev": "X1",
+            "title": "Desk edge the base clamps onto",
+            "material": "Wood, as found",
+            "process": "other",
+            "finish": "As found",
+            "mass_target": null,
+            "make_buy": "existing",
+            "existing": {
+              "dimensions": {
+                "status": "known",
+                "value": {
+                  "lower": 18,
+                  "upper": 40,
+                  "units": "mm"
+                },
+                "basis": "user_declared",
+                "sources": [
+                  {
+                    "kind": "user",
+                    "reference": "Desk thickness range the lamp must clamp onto",
+                    "origin": "product owner",
+                    "date": "2026-11-28"
+                  }
+                ]
+              }
             }
           }
         }

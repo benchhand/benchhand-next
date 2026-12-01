@@ -692,6 +692,117 @@
               "verify_joint": "J-003"
             }
           ]
+        },
+        {
+          "occurrences": [
+            {
+              "id": "ring-base",
+              "PN": "LMP-0011",
+              "placement": {
+                "translation_mm": [
+                  0,
+                  0,
+                  21.495
+                ],
+                "rotation": {
+                  "axis": [
+                    1,
+                    0,
+                    0
+                  ],
+                  "angle_deg": 180
+                }
+              }
+            },
+            {
+              "id": "ring-spare",
+              "PN": "LMP-0011",
+              "role": "kit"
+            },
+            {
+              "id": "desk",
+              "PN": "LMP-0012",
+              "role": "context",
+              "context_group": "existing"
+            }
+          ],
+          "subassemblies": [
+            {
+              "id": "base_sub",
+              "title": "Base subassembly (base plate and pivot boss, its bushing)",
+              "parts": [
+                "LMP-0001",
+                "LMP-0008"
+              ],
+              "occurrences": [
+                "@ring-spare"
+              ]
+            },
+            {
+              "id": "arm_sub",
+              "title": "Arm subassembly (lower link and its pin)",
+              "role": "product",
+              "parent": "base_sub",
+              "placement": {
+                "translation_mm": [
+                  0,
+                  0,
+                  40
+                ]
+              },
+              "parts": [
+                "LMP-0002",
+                "LMP-0005"
+              ]
+            },
+            {
+              "id": "final",
+              "title": "Final assembly (the ring that joins the arm to the base)",
+              "final_assembly": true,
+              "occurrences": [
+                "@ring-base"
+              ]
+            },
+            {
+              "id": "press_jig",
+              "title": "Press jig for the pivot pin",
+              "role": "tooling",
+              "parts": [
+                "LMP-0013"
+              ]
+            },
+            {
+              "id": "surroundings",
+              "title": "The desk the base clamps onto",
+              "role": "context",
+              "context_group": "existing",
+              "occurrences": [
+                "@desk"
+              ]
+            }
+          ],
+          "joints": [
+            {
+              "id": "J-001",
+              "type": "revolute",
+              "parent": "LMP-0001",
+              "child": "LMP-0002",
+              "axis": [
+                0,
+                0,
+                1
+              ],
+              "origin": [
+                0,
+                0,
+                40
+              ],
+              "min": -10,
+              "max": 80,
+              "nominal": 0,
+              "torque": "none"
+            }
+          ]
         }
       ],
       "invalid": [
@@ -2689,6 +2800,271 @@
                   ]
                 },
                 "verify_joint": "J-003"
+              }
+            ]
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "remove-property",
+          "pointer": "/subassemblies",
+          "instance": {
+            "occurrences": [
+              {
+                "id": "ring-base",
+                "PN": "LMP-0011",
+                "placement": {
+                  "translation_mm": [
+                    0,
+                    0,
+                    21.495
+                  ],
+                  "rotation": {
+                    "axis": [
+                      1,
+                      0,
+                      0
+                    ],
+                    "angle_deg": 180
+                  }
+                }
+              },
+              {
+                "id": "ring-spare",
+                "PN": "LMP-0011",
+                "role": "kit"
+              },
+              {
+                "id": "desk",
+                "PN": "LMP-0012",
+                "role": "context",
+                "context_group": "existing"
+              }
+            ],
+            "joints": [
+              {
+                "id": "J-001",
+                "type": "revolute",
+                "parent": "LMP-0001",
+                "child": "LMP-0002",
+                "axis": [
+                  0,
+                  0,
+                  1
+                ],
+                "origin": [
+                  0,
+                  0,
+                  40
+                ],
+                "min": -10,
+                "max": 80,
+                "nominal": 0,
+                "torque": "none"
+              }
+            ]
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "occurrences": [
+              {
+                "id": "ring-base",
+                "PN": "LMP-0011",
+                "placement": {
+                  "translation_mm": [
+                    0,
+                    0,
+                    21.495
+                  ],
+                  "rotation": {
+                    "axis": [
+                      1,
+                      0,
+                      0
+                    ],
+                    "angle_deg": 180
+                  }
+                }
+              },
+              {
+                "id": "ring-spare",
+                "PN": "LMP-0011",
+                "role": "kit"
+              },
+              {
+                "id": "desk",
+                "PN": "LMP-0012",
+                "role": "context",
+                "context_group": "existing"
+              }
+            ],
+            "subassemblies": [
+              {
+                "id": "base_sub",
+                "title": "Base subassembly (base plate and pivot boss, its bushing)",
+                "parts": [
+                  "LMP-0001",
+                  "LMP-0008"
+                ],
+                "occurrences": [
+                  "@ring-spare"
+                ]
+              },
+              {
+                "id": "arm_sub",
+                "title": "Arm subassembly (lower link and its pin)",
+                "role": "product",
+                "parent": "base_sub",
+                "placement": {
+                  "translation_mm": [
+                    0,
+                    0,
+                    40
+                  ]
+                },
+                "parts": [
+                  "LMP-0002",
+                  "LMP-0005"
+                ]
+              },
+              {
+                "id": "final",
+                "title": "Final assembly (the ring that joins the arm to the base)",
+                "final_assembly": true,
+                "occurrences": [
+                  "@ring-base"
+                ]
+              },
+              {
+                "id": "press_jig",
+                "title": "Press jig for the pivot pin",
+                "role": "tooling",
+                "parts": [
+                  "LMP-0013"
+                ]
+              },
+              {
+                "id": "surroundings",
+                "title": "The desk the base clamps onto",
+                "role": "context",
+                "context_group": "existing",
+                "occurrences": [
+                  "@desk"
+                ]
+              }
+            ],
+            "joints": [
+              {
+                "id": "J-001",
+                "type": "revolute",
+                "parent": "LMP-0001",
+                "child": "LMP-0002",
+                "axis": [
+                  0,
+                  0,
+                  1
+                ],
+                "origin": [
+                  0,
+                  0,
+                  40
+                ],
+                "min": -10,
+                "max": 80,
+                "nominal": 0,
+                "torque": "none"
+              }
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/occurrences",
+          "instance": {
+            "occurrences": {
+              "not": "an-array"
+            },
+            "subassemblies": [
+              {
+                "id": "base_sub",
+                "title": "Base subassembly (base plate and pivot boss, its bushing)",
+                "parts": [
+                  "LMP-0001",
+                  "LMP-0008"
+                ],
+                "occurrences": [
+                  "@ring-spare"
+                ]
+              },
+              {
+                "id": "arm_sub",
+                "title": "Arm subassembly (lower link and its pin)",
+                "role": "product",
+                "parent": "base_sub",
+                "placement": {
+                  "translation_mm": [
+                    0,
+                    0,
+                    40
+                  ]
+                },
+                "parts": [
+                  "LMP-0002",
+                  "LMP-0005"
+                ]
+              },
+              {
+                "id": "final",
+                "title": "Final assembly (the ring that joins the arm to the base)",
+                "final_assembly": true,
+                "occurrences": [
+                  "@ring-base"
+                ]
+              },
+              {
+                "id": "press_jig",
+                "title": "Press jig for the pivot pin",
+                "role": "tooling",
+                "parts": [
+                  "LMP-0013"
+                ]
+              },
+              {
+                "id": "surroundings",
+                "title": "The desk the base clamps onto",
+                "role": "context",
+                "context_group": "existing",
+                "occurrences": [
+                  "@desk"
+                ]
+              }
+            ],
+            "joints": [
+              {
+                "id": "J-001",
+                "type": "revolute",
+                "parent": "LMP-0001",
+                "child": "LMP-0002",
+                "axis": [
+                  0,
+                  0,
+                  1
+                ],
+                "origin": [
+                  0,
+                  0,
+                  40
+                ],
+                "min": -10,
+                "max": 80,
+                "nominal": 0,
+                "torque": "none"
               }
             ]
           }

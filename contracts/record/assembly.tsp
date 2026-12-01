@@ -13,7 +13,7 @@ namespace Records.Assembly;
 /** The assembly record, hw/assembly.yaml: subassemblies and the joints between their parts, with occurrences, operations, coupling profiles and shared mechanisms, and the assembly drawing. */
 @summary("benchhand assembly record (hw/assembly.yaml)")
 @id("https://benchhand.github.io/benchhand/contracts/record/assembly.schema.json")
-@extension("x-version", "1.0.0")
+@extension("x-version", "1.1.0")
 model Assembly {
   /** Record version 2 installation, closure, fastening, adjustment, inspection and service operations, independent of drawings; unknown until recorded */
   @oneOf
@@ -25,6 +25,12 @@ model Assembly {
     id: occurrence_id;
     PN: Common.pn;
     placement?: placement;
+
+    /** The occurrence's role; absent, it takes the nearest stated role of its subassembly and that subassembly's parents, then its part's default (context for an existing part, product otherwise) */
+    role?: role;
+
+    /** The context group of a context occurrence; absent, it resolves like role, then existing for an existing part and reference for any other context part */
+    context_group?: context_group;
   }[];
 
   /** Reusable periodic tables a periodic_table coupling evaluates, by name */
@@ -54,8 +60,7 @@ model Assembly {
 )
 @extension("x-keyword-order", #["anyOf", "properties"])
 model AssemblySubassembliesItem {
-  @pattern("^[a-z][a-z0-9_-]*$")
-  id: string;
+  id: subassembly_id;
 
   @minLength(1)
   title: string;
@@ -66,6 +71,40 @@ model AssemblySubassembliesItem {
   @minItems(1)
   @uniqueItems
   occurrences?: Common.occurrence_ref[];
+
+  /** The role its members take when they state none, and its child subassemblies' when they state none */
+  role?: role;
+
+  /** The context group its context members take when they state none, and its child subassemblies' when they state none */
+  context_group?: context_group;
+
+  /** The id of the subassembly this one nests in; its own members never include its children's */
+  parent?: subassembly_id;
+
+  /** Applied to every member before the member's own placement; with nesting, the parents' placements compose from the outermost one in */
+  placement?: placement;
+
+  /** Marks the one subassembly whose occurrences form [Final assembly], the parts that join subassemblies; it keeps its place in the nesting */
+  final_assembly?: true;
+}
+
+@pattern("^[a-z][a-z0-9_-]*$")
+scalar subassembly_id extends string;
+
+/** What an occurrence is to the product: product is built and ships, context is equipment or surroundings it is shown and checked against and never ships, tooling is used to build it and never ships, kit ships with it as a kit item, mounted or stowed */
+union role {
+  "product",
+  "context",
+  "tooling",
+  "kit",
+}
+
+/** The scene-tree group of a context occurrence: mounting, existing, neighbours or reference */
+union context_group {
+  "mounting",
+  "existing",
+  "neighbours",
+  "reference",
 }
 
 @extension("x-inline", true)
@@ -306,7 +345,7 @@ model assembly_drawing {
   items: drawing_item[];
 
   @uniqueItems
-  subassembly_sheets?: @pattern("^[a-z][a-z0-9_-]*$") scalar extends string[];
+  subassembly_sheets?: subassembly_id[];
 }
 
 /** One assembly operation. An installation step puts `part` into `into` along `direction` (in the receiving part's model frame) until the acceptance holds; the fit, insert or ring comes from the interface limit of the same kind. predecessors name the operations that must come first, closes the parts it encloses, and tool_access the tools that must reach. A tool name alone is display text: its reach stays unknown. path, when given, is the part's insertion path; without it the part travels in a straight line along direction, and checks report that default. edge_distance is a fastener, insert or heat-set joint's distance from its hole to the nearest edge against its sourced criterion */
@@ -804,6 +843,77 @@ model assembly_operation {
         tools: #["External circlip pliers"],
         acceptance: #{ kind: "engaged", features: #["ring_groove"] },
         verify_joint: "J-003",
+      }
+    ],
+  }
+);
+@@example(
+  Assembly,
+  #{
+    occurrences: #[
+      #{
+        id: "ring-base",
+        PN: "LMP-0011",
+        placement: #{
+          translation_mm: #[0, 0, 21.495],
+          rotation: #{ axis: #[1, 0, 0], angle_deg: 180 },
+        },
+      },
+      #{ id: "ring-spare", PN: "LMP-0011", role: "kit" },
+      #{
+        id: "desk",
+        PN: "LMP-0012",
+        role: "context",
+        context_group: "existing",
+      }
+    ],
+    subassemblies: #[
+      #{
+        id: "base_sub",
+        title: "Base subassembly (base plate and pivot boss, its bushing)",
+        parts: #["LMP-0001", "LMP-0008"],
+        occurrences: #["@ring-spare"],
+      },
+      #{
+        id: "arm_sub",
+        title: "Arm subassembly (lower link and its pin)",
+        role: "product",
+        parent: "base_sub",
+        placement: #{ translation_mm: #[0, 0, 40] },
+        parts: #["LMP-0002", "LMP-0005"],
+      },
+      #{
+        id: "final",
+        title: "Final assembly (the ring that joins the arm to the base)",
+        final_assembly: true,
+        occurrences: #["@ring-base"],
+      },
+      #{
+        id: "press_jig",
+        title: "Press jig for the pivot pin",
+        role: "tooling",
+        parts: #["LMP-0013"],
+      },
+      #{
+        id: "surroundings",
+        title: "The desk the base clamps onto",
+        role: "context",
+        context_group: "existing",
+        occurrences: #["@desk"],
+      }
+    ],
+    joints: #[
+      #{
+        id: "J-001",
+        type: AssemblyAssemblyJointsItemType.revolute,
+        parent: "LMP-0001",
+        child: "LMP-0002",
+        axis: #[0, 0, 1],
+        origin: #[0, 0, 40],
+        min: -10,
+        max: 80,
+        nominal: 0,
+        torque: AssemblyAssemblyJointsItemTorque.none,
       }
     ],
   }

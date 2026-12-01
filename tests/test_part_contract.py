@@ -3,16 +3,23 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """record/part.schema.json's purchase: a bought item named by identity or by a commodity designation. The cases
-are prototype PR #331's test_schema_manufacturing.py purchase cases."""
+are prototype PR #331's test_schema_manufacturing.py purchase cases. Also an existing part's known dimension
+range (prototype PR #333) and a bought part's purchased-part class (spec 006, FR-004 and FR-037)."""
 
 from __future__ import annotations
 
+import json
 import re
+import shutil
+import subprocess
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import pytest
 from benchhand_contracts import violations
+
+PART_VALIDATOR = Path(__file__).resolve().parents[1] / "ui/shared/contracts/record/part.validate.js"
 
 PURCHASE_ID = "https://benchhand.github.io/benchhand/contracts/record/part.schema.json#/$defs/purchase"
 UNKNOWN = {"status": "unknown", "reason": "not recorded in this fixture"}
@@ -165,3 +172,149 @@ def test_the_standard_pattern_accepts_what_the_prototype_regex_accepts() -> None
         text for text in candidates if bool(PROTOTYPE_STANDARD.search(text)) != _accepts_standard(text)
     ]
     assert disagreements == []
+
+
+# make_buy: existing, existing.dimensions and purchased_class (spec 006 B1; FR-004, FR-037; prototype PR #333).
+
+PART_ID = "https://benchhand.github.io/benchhand/contracts/record/part.schema.json"
+USER_SOURCE = {"kind": "user", "reference": "Desk thickness the lamp clamps onto", "origin": "product owner"}
+RANGE = {"lower": 18, "upper": 40, "units": "mm"}
+
+
+def _dimensions(**override: object) -> dict[str, Any]:
+    return {"status": "known", "value": RANGE, "basis": "user_declared", "sources": [USER_SOURCE]} | override
+
+
+def _part(make_buy: str, **fields: object) -> dict[str, Any]:
+    """A part record with only the required fields, `make_buy` and `fields`."""
+    return {
+        "PN": "LMP-0012",
+        "rev": "X1",
+        "title": "Desk edge the base clamps onto",
+        "material": "Wood, as found",
+        "process": "other",
+        "finish": "As found",
+        "mass_target": None,
+        "make_buy": make_buy,
+    } | fields
+
+
+def _existing_part(**dimensions: object) -> dict[str, Any]:
+    return _part("existing", existing={"dimensions": _dimensions(**dimensions)})
+
+
+@pytest.mark.parametrize(
+    "dimensions",
+    [
+        pytest.param({}, id="user-declared"),
+        pytest.param({"basis": "measured"}, id="measured"),
+        pytest.param({"basis": "standard"}, id="standard"),
+        pytest.param({"basis": "assumed", "assumption": "ASM-001"}, id="assumed-under-a-named-assumption"),
+    ],
+)
+def test_an_existing_part_with_a_range_its_basis_and_sources_validates(dimensions: dict[str, object]) -> None:
+    assert violations(PART_ID, _existing_part(**dimensions)) == []
+
+
+def _without(key: str) -> dict[str, Any]:
+    part = _existing_part()
+    del part["existing"]["dimensions"][key]
+    return part
+
+
+@pytest.mark.parametrize(
+    "part",
+    [
+        pytest.param(_part("existing"), id="no-existing"),
+        pytest.param(_part("existing", existing={}), id="no-dimensions"),
+        pytest.param(_without("basis"), id="range-without-basis"),
+        pytest.param(_without("sources"), id="range-without-sources"),
+        pytest.param(_existing_part(sources=[]), id="range-with-empty-sources"),
+        pytest.param(_existing_part(value={"value": 30, "units": "mm"}), id="single-value-not-a-range"),
+        pytest.param(_existing_part(value={"lower": 18, "units": "mm"}), id="one-bound-range"),
+        pytest.param(_existing_part(value=30), id="value-not-a-quantity"),
+        pytest.param(
+            _existing_part(basis="estimate", uncertainty={"note": "eyeballed"}), id="estimate-basis"
+        ),
+        pytest.param(_existing_part(basis="supplier_typical"), id="supplier-typical-basis"),
+        pytest.param(_existing_part(basis="calculated"), id="calculated-basis"),
+        pytest.param(
+            _part("existing", existing={"dimensions": {"status": "unknown", "reason": "not measured yet"}}),
+            id="dimensions-unknown",
+        ),
+    ],
+)
+def test_an_existing_part_without_a_known_sourced_range_is_refused(part: dict[str, Any]) -> None:
+    assert violations(PART_ID, part)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        pytest.param("supplier", "Desk Co", id="supplier"),
+        pytest.param("supplier", None, id="null-supplier"),
+        pytest.param("procurement", {"mode": "catalog"}, id="procurement"),
+        pytest.param("manufacture", {"relationship": "same"}, id="manufacture"),
+        pytest.param("intent", {}, id="intent"),
+    ],
+)
+def test_an_existing_part_with_sourcing_or_manufacturing_fields_is_refused(field: str, value: object) -> None:
+    found = violations(PART_ID, _existing_part() | {field: value})
+    assert [violation.pointer for violation in found if "/allOf/0/then/not" in violation.schema_path] == [""]
+
+
+@pytest.mark.parametrize("make_buy", ["make", "buy"])
+def test_existing_is_refused_on_a_made_or_bought_part(make_buy: str) -> None:
+    found = violations(PART_ID, _part(make_buy, existing={"dimensions": _dimensions()}))
+    assert [violation.schema_path.rsplit("#", 1)[1] for violation in found] == ["/allOf/0/else/not"]
+
+
+@pytest.mark.parametrize(
+    "purchased_class",
+    ["fasteners", "inserts", "bearings_and_shafts", "retaining", "springs", "electrical", "other"],
+)
+def test_a_bought_part_takes_any_purchased_class(purchased_class: str) -> None:
+    assert violations(PART_ID, _part("buy", purchased_class=purchased_class)) == []
+
+
+@pytest.mark.parametrize(
+    "part",
+    [
+        pytest.param(_part("make", purchased_class="fasteners"), id="made-part"),
+        pytest.param(_existing_part() | {"purchased_class": "fasteners"}, id="existing-part"),
+    ],
+)
+def test_a_purchased_class_on_a_part_that_is_not_bought_is_refused(part: dict[str, Any]) -> None:
+    found = violations(PART_ID, part)
+    assert [violation.pointer for violation in found] == ["/make_buy"]
+
+
+def test_an_unknown_purchased_class_is_refused() -> None:
+    found = violations(PART_ID, _part("buy", purchased_class="washers"))
+    assert [violation.pointer for violation in found] == ["/purchased_class"]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_the_ajv_part_validator_agrees_on_the_existing_and_purchased_class_rules() -> None:
+    instances = [
+        _existing_part(),
+        _part("buy", purchased_class="springs"),
+        _without("sources"),
+        _existing_part(value={"value": 30, "units": "mm"}),
+        _existing_part(basis="calculated"),
+        _existing_part() | {"manufacture": {"relationship": "same"}},
+        _part("make", existing={"dimensions": _dimensions()}),
+        _part("make", purchased_class="springs"),
+    ]
+    assert _ajv_verdicts(PART_VALIDATOR, instances) == [True, True, False, False, False, False, False, False]
+
+
+def _ajv_verdicts(validator: Path, instances: list[dict[str, Any]]) -> list[bool]:
+    script = (
+        f"const {{ validate }} = await import({json.dumps(validator.as_uri())});\n"
+        f"console.log(JSON.stringify({json.dumps(instances)}.map((instance) => validate(instance))));\n"
+    )
+    run = subprocess.run(
+        ["node", "--input-type=module", "-e", script], capture_output=True, text=True, check=True
+    )
+    return json.loads(run.stdout)

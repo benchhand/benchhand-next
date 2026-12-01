@@ -15,7 +15,7 @@ direction: right
     "process": "primary_process" { constraint: "req" }
     "finish": "string" { constraint: "req" }
     "mass_target": "number or null" { constraint: "req" }
-    "make_buy": "enum make|buy" { constraint: "req" }
+    "make_buy": "enum make|buy|existing" { constraint: "req" }
     "supplier": "string or null"
     "decisions": "decision[]"
     "model_frame": "enum assembly_zero|part_local"
@@ -26,6 +26,8 @@ direction: right
     "drawing": "part_drawing"
     "manufacture": "object"
     "intent": "intent"
+    "existing": "existing"
+    "purchased_class": "purchased_class"
   }
   "record_part__manufacture": {
     class: owned
@@ -113,6 +115,12 @@ direction: right
     "alternatives": "texts"
     "tradeoffs": "text"
   }
+  "record_part__existing": {
+    class: owned
+    label: "existing  «type»"
+    shape: sql_table
+    "dimensions": "quantity_fact" { constraint: "req" }
+  }
 }
 "stub__record_common__criterion": {
   class: stub
@@ -180,3 +188,5 @@ direction: right
 "aggregate__record_part"."record_part__intent"."route" -> "stub__record_part__operation": "route [0..*]" { class: composition }
 "aggregate__record_part"."record_part__intent"."rationale" -> "aggregate__record_part"."record_part__intent__rationale": "rationale [0..1]" { class: composition }
 "aggregate__record_part"."record_part"."intent" -> "aggregate__record_part"."record_part__intent": "intent [0..1]" { class: composition }
+"aggregate__record_part"."record_part__existing"."dimensions" -> "stub__record_common__quantity_fact": "dimensions [1]" { class: association }
+"aggregate__record_part"."record_part"."existing" -> "aggregate__record_part"."record_part__existing": "existing [0..1]" { class: composition }

@@ -23,6 +23,7 @@ Relationships in diagram 1:
 | assembly | composition via `occurrences` | assembly.occurrences | 0..* |
 | assembly | composition via `profiles` | profile | 0..* |
 | assembly | composition via `mechanisms` | mechanism | 0..* |
+| assembly.subassemblies | composition via `placement` | placement | 0..1 |
 | assembly | composition via `subassemblies` | assembly.subassemblies | 1..* |
 | assembly | composition via `joints` | assembly.joints | 0..* |
 | assembly_drawing | composition via `views` | assembly_drawing.views | 1..* |
@@ -93,6 +94,8 @@ In diagram 1.
 | `id` | `occurrence_id` | yes |  |
 | `PN` | `pn` | yes |  |
 | `placement` | `placement` | no |  |
+| `role` | `role = product\|context\|tooling\|kit` | no | The occurrence's role; absent, it takes the nearest stated role of its subassembly and that subassembly's parents, then its part's default (context for an existing part, product otherwise) |
+| `context_group` | `context_group = mounting\|existing\|neighbours\|reference` | no | The context group of a context occurrence; absent, it resolves like role, then existing for an existing part and reference for any other context part |
 
 ### `placement`
 
@@ -152,10 +155,15 @@ In diagram 1.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `id` | `string` | yes |  |
+| `id` | `subassembly_id` | yes |  |
 | `title` | `string` | yes |  |
 | `parts` | `pn[1..*]` | no |  |
 | `occurrences` | `occurrence_ref[1..*]` | no |  |
+| `role` | `role = product\|context\|tooling\|kit` | no | The role its members take when they state none, and its child subassemblies' when they state none |
+| `context_group` | `context_group = mounting\|existing\|neighbours\|reference` | no | The context group its context members take when they state none, and its child subassemblies' when they state none |
+| `parent` | `subassembly_id` | no | The id of the subassembly this one nests in; its own members never include its children's |
+| `placement` | `placement` | no | Applied to every member before the member's own placement; with nesting, the parents' placements compose from the outermost one in |
+| `final_assembly` | `const true` | no | Marks the one subassembly whose occurrences form [Final assembly], the parts that join subassemblies; it keeps its place in the nesting |
 
 ### `assembly_drawing`
 
@@ -173,7 +181,7 @@ Assembly drawing intent: identity, views, presentation-only explode offsets, par
 | `views` | `object[1..*]` | yes |  |
 | `explode` | `object[]` | no | Exploded-view offsets in mm, assembly frame; each occurrence also moves by its kinematic ancestors' offsets |
 | `items` | `drawing_item[1..*]` | yes |  |
-| `subassembly_sheets` | `string[]` | no |  |
+| `subassembly_sheets` | `subassembly_id[]` | no |  |
 
 ### `assembly_drawing.views`
 
@@ -369,6 +377,8 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 
 | Enum | Values | Description |
 |---|---|---|
+| `role` | `product`, `context`, `tooling`, `kit` | What an occurrence is to the product: product is built and ships, context is equipment or surroundings it is shown and checked against and never ships, tooling is used to build it and never ships, kit ships with it as a kit item, mounted or stowed |
+| `context_group` | `mounting`, `existing`, `neighbours`, `reference` | The scene-tree group of a context occurrence: mounting, existing, neighbours or reference |
 | `assembly_operation.kind` | `press_fit`, `heat_set`, `retaining_ring`, `insert`, `fasten`, `join`, `close`, `adjust`, `inspect`, `disassemble` |  |
 | `assembly_operation.acceptance.kind` | `seated`, `standoff`, `flush`, `engaged`, `torqued`, `adjusted`, `inspected` |  |
 | `torque_path.type` | `key`, `set_screw`, `d_flat`, `press_fit`, `spline`, `clamp`, `pin`, `adhesive` |  |

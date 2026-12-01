@@ -370,6 +370,7 @@ export type Criterion = {
 };
 export type OccurrenceId = string;
 export type JointId = string;
+export type SubassemblyId = string;
 /**
  * A dependent joint's law: its value derives from a driver joint
  */
@@ -391,6 +392,14 @@ export type Coupling =
       mechanism: string;
       output: "displacement" | "rod_angle";
     };
+/**
+ * What an occurrence is to the product: product is built and ships, context is equipment or surroundings it is shown and checked against and never ships, tooling is used to build it and never ships, kit ships with it as a kit item, mounted or stowed
+ */
+export type Role = "product" | "context" | "tooling" | "kit";
+/**
+ * The scene-tree group of a context occurrence: mounting, existing, neighbours or reference
+ */
+export type ContextGroup = "mounting" | "existing" | "neighbours" | "reference";
 
 /**
  * The assembly record, hw/assembly.yaml: subassemblies and the joints between their parts, with occurrences, operations, coupling profiles and shared mechanisms, and the assembly drawing.
@@ -413,6 +422,14 @@ export interface BenchhandAssemblyRecordHwAssemblyYaml {
        */
       PN: string;
       placement?: Placement;
+      /**
+       * The occurrence's role; absent, it takes the nearest stated role of its subassembly and that subassembly's parents, then its part's default (context for an existing part, product otherwise)
+       */
+      role?: "product" | "context" | "tooling" | "kit";
+      /**
+       * The context group of a context occurrence; absent, it resolves like role, then existing for an existing part and reference for any other context part
+       */
+      context_group?: "mounting" | "existing" | "neighbours" | "reference";
     },
     ...{
       id: OccurrenceId;
@@ -421,6 +438,14 @@ export interface BenchhandAssemblyRecordHwAssemblyYaml {
        */
       PN: string;
       placement?: Placement;
+      /**
+       * The occurrence's role; absent, it takes the nearest stated role of its subassembly and that subassembly's parents, then its part's default (context for an existing part, product otherwise)
+       */
+      role?: "product" | "context" | "tooling" | "kit";
+      /**
+       * The context group of a context occurrence; absent, it resolves like role, then existing for an existing part and reference for any other context part
+       */
+      context_group?: "mounting" | "existing" | "neighbours" | "reference";
     }[]
   ];
   /**
@@ -447,7 +472,7 @@ export interface BenchhandAssemblyRecordHwAssemblyYaml {
           [k: string]: unknown;
         }
     ) & {
-      id: string;
+      id: SubassemblyId;
       title: string;
       /**
        * @minItems 1
@@ -461,6 +486,23 @@ export interface BenchhandAssemblyRecordHwAssemblyYaml {
        * Items: One physical instance: @ followed by an occurrence id
        */
       occurrences?: [string, ...string[]];
+      /**
+       * The role its members take when they state none, and its child subassemblies' when they state none
+       */
+      role?: "product" | "context" | "tooling" | "kit";
+      /**
+       * The context group its context members take when they state none, and its child subassemblies' when they state none
+       */
+      context_group?: "mounting" | "existing" | "neighbours" | "reference";
+      /**
+       * The id of the subassembly this one nests in; its own members never include its children's
+       */
+      parent?: string;
+      placement?: Placement1;
+      /**
+       * Marks the one subassembly whose occurrences form [Final assembly], the parts that join subassemblies; it keeps its place in the nesting
+       */
+      final_assembly?: true;
     } & (
         | {
             [k: string]: unknown;
@@ -469,7 +511,7 @@ export interface BenchhandAssemblyRecordHwAssemblyYaml {
             [k: string]: unknown;
           }
       ) & {
-        id: string;
+        id: SubassemblyId;
         title: string;
         /**
          * @minItems 1
@@ -483,6 +525,23 @@ export interface BenchhandAssemblyRecordHwAssemblyYaml {
          * Items: One physical instance: @ followed by an occurrence id
          */
         occurrences?: [string, ...string[]];
+        /**
+         * The role its members take when they state none, and its child subassemblies' when they state none
+         */
+        role?: "product" | "context" | "tooling" | "kit";
+        /**
+         * The context group its context members take when they state none, and its child subassemblies' when they state none
+         */
+        context_group?: "mounting" | "existing" | "neighbours" | "reference";
+        /**
+         * The id of the subassembly this one nests in; its own members never include its children's
+         */
+        parent?: string;
+        placement?: Placement1;
+        /**
+         * Marks the one subassembly whose occurrences form [Final assembly], the parts that join subassemblies; it keeps its place in the nesting
+         */
+        final_assembly?: true;
       },
     ...((
       | {
@@ -492,7 +551,7 @@ export interface BenchhandAssemblyRecordHwAssemblyYaml {
           [k: string]: unknown;
         }
     ) & {
-      id: string;
+      id: SubassemblyId;
       title: string;
       /**
        * @minItems 1
@@ -506,6 +565,23 @@ export interface BenchhandAssemblyRecordHwAssemblyYaml {
        * Items: One physical instance: @ followed by an occurrence id
        */
       occurrences?: [string, ...string[]];
+      /**
+       * The role its members take when they state none, and its child subassemblies' when they state none
+       */
+      role?: "product" | "context" | "tooling" | "kit";
+      /**
+       * The context group its context members take when they state none, and its child subassemblies' when they state none
+       */
+      context_group?: "mounting" | "existing" | "neighbours" | "reference";
+      /**
+       * The id of the subassembly this one nests in; its own members never include its children's
+       */
+      parent?: string;
+      placement?: Placement1;
+      /**
+       * Marks the one subassembly whose occurrences form [Final assembly], the parts that join subassemblies; it keeps its place in the nesting
+       */
+      final_assembly?: true;
     } & (
         | {
             [k: string]: unknown;
@@ -514,7 +590,7 @@ export interface BenchhandAssemblyRecordHwAssemblyYaml {
             [k: string]: unknown;
           }
       ) & {
-        id: string;
+        id: SubassemblyId;
         title: string;
         /**
          * @minItems 1
@@ -528,6 +604,23 @@ export interface BenchhandAssemblyRecordHwAssemblyYaml {
          * Items: One physical instance: @ followed by an occurrence id
          */
         occurrences?: [string, ...string[]];
+        /**
+         * The role its members take when they state none, and its child subassemblies' when they state none
+         */
+        role?: "product" | "context" | "tooling" | "kit";
+        /**
+         * The context group its context members take when they state none, and its child subassemblies' when they state none
+         */
+        context_group?: "mounting" | "existing" | "neighbours" | "reference";
+        /**
+         * The id of the subassembly this one nests in; its own members never include its children's
+         */
+        parent?: string;
+        placement?: Placement1;
+        /**
+         * Marks the one subassembly whose occurrences form [Final assembly], the parts that join subassemblies; it keeps its place in the nesting
+         */
+        final_assembly?: true;
       })[]
   ];
   joints: ({
@@ -614,6 +707,16 @@ export interface Mechanism {
   phase_deg?: number;
 }
 /**
+ * Rest placement x -> R x + t: rotation about the definition's local origin, then translation (mm)
+ */
+export interface Placement1 {
+  translation_mm?: Vector;
+  rotation?: {
+    axis: Vector;
+    angle_deg: number;
+  };
+}
+/**
  * What carries the drive torque across a torque: transmitted joint; required on a fixed joint, optional on a revolute driven through an unmodelled shaft. Hardware types (key, set_screw, pin) name their modelled occurrences in parts
  */
 export interface TorquePath {
@@ -665,7 +768,7 @@ export interface AssemblyDrawing {
    * @minItems 1
    */
   items: [DrawingItem, ...DrawingItem[]];
-  subassembly_sheets?: string[];
+  subassembly_sheets?: SubassemblyId[];
 }
 /**
  * One assembly-drawing item row: a PN and, when it is placed more than once, the occurrences it stands for

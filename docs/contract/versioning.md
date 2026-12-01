@@ -176,6 +176,29 @@ The schema checks only the shape. The environment builder (spec 010, and the Fre
 
 Migration note: none. A manifest without `addons` or `lock` validates unchanged. The generated model drops the `not` rules and the `uniqueItems` of `addons`, and admits a `null` for both new fields. `benchhand_contracts.ProviderManifest` runs the published schema on the wire-form manifest before it builds one, and raises `benchhand_contracts.ContractRefusal` on a break. A reader of raw TOML validates it with `benchhand_contracts.violations`.
 
+`record/part.schema.json` 1.3.0 records pre-existing equipment and a bought part's class (spec 006, FR-004 and FR-037, prototype PR #333). The changes are:
+
+- `make_buy` gains `existing`, for equipment the product mounts onto that isn't part of the device.
+- The optional `existing` holds `dimensions` in #333's form. It is a `Common.quantity_fact` whose `status` is `known` and whose value has `lower` and `upper`, so a single value or an open fact is refused. Its `basis` is `measured`, `standard`, `user_declared` or `assumed`, and a `not` refuses the other four values of `Common.basis`. Its `sources` hold at least one source, as every known fact's do.
+- The optional `purchased_class` is `fasteners`, `inserts`, `bearings_and_shafts`, `retaining`, `springs`, `electrical` or `other`. An absent class reads as `other`.
+- A root `allOf` holds two conditionals. The first makes an existing part require `existing` and refuses its `supplier`, `procurement`, `manufacture` and `intent`, and its `else` refuses `existing` on any other part. The second allows `purchased_class` only with `make_buy: buy`.
+
+The breaking-change check against `main` reports `/allOf/0` and `/allOf/1` as `schema-constrained`. The change still widens the schema (spec 006, research R2):
+
+- the new `make_buy` value is an enum widening;
+- the first `if` matches only `make_buy: existing`, which 1.2.0 refused, so its `then` never applies to a 1.2.0 part;
+- its `else` refuses `existing`, and the second `if` needs `purchased_class`. A 1.2.0 part is a closed object that holds neither property.
+
+With no release tag reachable the check skips, so the widening is argued here and raises the minor version. Spec 005's `bought_geometry` and `parameters` (beads `bhn-2mse` and `bhn-e3i7`) take the next minor. Spec 005's `x-dimension` sweep (bead `bhn-o2v1`) lands after this change, so it declares `x-dimension` on `existing.dimensions` (ledger 006-M4). The generated Python model carries the `quantity_fact` shape only: the range's bounds, the basis refusal and both conditionals are in the published schema and the Ajv validator. The record store checks each document against its schema before it builds the model. A consumer that switches on `make_buy` must handle `existing`. Migration note: none.
+
+`record/assembly.schema.json` 1.1.0 adds roles, context groups and subassembly nesting (spec 006, FR-001, FR-011 to FR-013 and FR-042). The new union `role` is `product`, `context`, `tooling` or `kit`. The new union `context_group` is `mounting`, `existing`, `neighbours` or `reference`. An occurrence gains an optional `role` and `context_group`. A subassembly gains the same two, and also these optional fields:
+
+- `parent`, the id of the subassembly it nests in;
+- `placement`, applied to every member before the member's own placement;
+- `final_assembly`, only ever `true`.
+
+A subassembly's `id` and `parent` refer to the new scalar `subassembly_id`, which holds the pattern `id` had inline. The alias rule reads the `id` change as unchanged. The breaking-change check against `main` reports nothing, because every new property is optional. Validate refuses an unknown parent, a cycle, a second final assembly and a context group on an occurrence that isn't `context`. Those rules need the whole record, so they aren't schema rules. The change is additive, so it raises the minor version. Spec 007's change to `record/assembly` and spec 006's step kinds each take the next minor when they land. Migration note: none.
+
 - A breaking change needs a higher major `x-version` than the schema had at the release tag, for example `1.4.0` to `2.0.0`. The check passes a schema whose major version went up, whatever else changed.
 - An additive change raises the minor version. A fix that changes no accepted instance, for example a description, raises the patch version. The check doesn't enforce minor and patch bumps.
 

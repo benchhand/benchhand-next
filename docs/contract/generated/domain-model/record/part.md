@@ -6,7 +6,7 @@ One part's record, hw/parts/\<PN>/part.yaml: identity and revision, material, pr
 
 ## Diagrams
 
-30 types in 4 diagrams.
+31 types in 4 diagrams.
 
 ### 1. `part`
 
@@ -38,6 +38,8 @@ Relationships in diagram 1:
 | intent | association via `route` | fact_unknown (record/common) | 0..1 |
 | intent | composition via `rationale` | intent.rationale | 0..1 |
 | part | composition via `intent` | intent | 0..1 |
+| existing | association via `dimensions` | quantity_fact (record/common) | 1 |
+| part | composition via `existing` | existing | 0..1 |
 
 ### 2. `operation`
 
@@ -135,7 +137,7 @@ In diagram 1.
 | `process` | `primary_process` | yes | The scalar label of the primary process; intent.route is the authority for the operations |
 | `finish` | `string` | yes |  |
 | `mass_target` | `number or null` | yes | grams |
-| `make_buy` | `enum make\|buy` | yes |  |
+| `make_buy` | `enum make\|buy\|existing` | yes | Sourcing authority. existing marks equipment the product mounts onto or interfaces with that is not part of the device: it needs no SKU, no purchase and no manufacture, and is not built |
 | `supplier` | `string or null` | no |  |
 | `decisions` | `decision[]` | no |  |
 | `model_frame` | `enum assembly_zero\|part_local` | no | Frame of model.py's geometry: assembly_zero (default) is assembly coordinates at the zero joint pose, one identity-placed occurrence only; part_local is the definition's own origin and axes, placed by each occurrence |
@@ -146,6 +148,8 @@ In diagram 1.
 | `drawing` | `part_drawing` | no |  |
 | `manufacture` | `object` | no | How a custom-made part is manufactured relative to its installed definition. Absent: relationship same, compared to 1e-9 relative volume, default mesh. |
 | `intent` | `intent` | no |  |
+| `existing` | `existing` | no | Pre-existing equipment (make_buy existing only): where its interface dimensions come from |
+| `purchased_class` | `purchased_class` | no |  |
 
 ### `part.manufacture`
 
@@ -251,6 +255,16 @@ In diagram 1.
 | `selection` | `semantic_id` | no |  |
 | `alternatives` | `texts` | no |  |
 | `tradeoffs` | `text` | no |  |
+
+### `existing`
+
+In diagram 1.
+
+Pre-existing equipment (make_buy existing): where its interface dimensions come from. dimensions is a known range (lower and upper, never a single value) that is measured, from a standard, declared by the user, or assumed under a named assumption
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `dimensions` | `quantity_fact` | yes | A known fact whose value is a range with lower and upper, and whose basis is measured, standard, user_declared or assumed |
 
 ### `operation`
 
@@ -530,4 +544,5 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 
 | Enum | Values | Description |
 |---|---|---|
+| `purchased_class` | `fasteners`, `inserts`, `bearings_and_shafts`, `retaining`, `springs`, `electrical`, `other` | A bought part's product-tree subgroup under [Purchased] (make_buy buy only); an absent class reads as other |
 | `critical_surface.role` | `datum`, `bore`, `seat`, `journal`, `running`, `sliding`, `flank`, `cam`, `seal`, `fastener`, `locating`, `optical`, `other` |  |
