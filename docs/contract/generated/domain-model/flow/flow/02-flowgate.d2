@@ -1,0 +1,52 @@
+...@../../classes
+direction: right
+
+"aggregate__flow_flow__FlowGate": {
+  class: aggregate
+  label: "FlowGate"
+  "flow_flow__FlowGate": {
+    class: union
+    label: "FlowGate  «abstract»"
+    shape: sql_table
+    "kind": "discriminator" { constraint: "req" }
+  }
+  "flow_flow__FlowSingleHumanGate": {
+    class: owned
+    label: "FlowSingleHumanGate  «type»"
+    shape: sql_table
+    "id": "gate_id" { constraint: "req" }
+    "stage": "stage" { constraint: "req" }
+    "kind": "const single-human" { constraint: "req" }
+    "asks_user": "boolean"
+    "requires": "object" { constraint: "req" }
+  }
+  "flow_flow__FlowSingleHumanGate__requires": {
+    class: owned
+    label: "FlowSingleHumanGate.requires  «type»"
+    shape: sql_table
+    "human": "CelExpressions" { constraint: "req" }
+  }
+  "flow_flow__FlowStagedGate": {
+    class: owned
+    label: "FlowStagedGate  «type»"
+    shape: sql_table
+    "id": "gate_id" { constraint: "req" }
+    "stage": "stage" { constraint: "req" }
+    "kind": "const provisional+full+human" { constraint: "req" }
+    "asks_user": "boolean"
+    "requires": "object" { constraint: "req" }
+  }
+  "flow_flow__FlowStagedGate__requires": {
+    class: owned
+    label: "FlowStagedGate.requires  «type»"
+    shape: sql_table
+    "provisional": "CelExpressions" { constraint: "req" }
+    "full": "CelExpressions" { constraint: "req" }
+    "human": "CelExpressions" { constraint: "req" }
+  }
+}
+
+"aggregate__flow_flow__FlowGate"."flow_flow__FlowSingleHumanGate" -> "aggregate__flow_flow__FlowGate"."flow_flow__FlowGate": { class: inheritance }
+"aggregate__flow_flow__FlowGate"."flow_flow__FlowStagedGate" -> "aggregate__flow_flow__FlowGate"."flow_flow__FlowGate": { class: inheritance }
+"aggregate__flow_flow__FlowGate"."flow_flow__FlowSingleHumanGate"."requires" -> "aggregate__flow_flow__FlowGate"."flow_flow__FlowSingleHumanGate__requires": "requires [1]" { class: composition }
+"aggregate__flow_flow__FlowGate"."flow_flow__FlowStagedGate"."requires" -> "aggregate__flow_flow__FlowGate"."flow_flow__FlowStagedGate__requires": "requires [1]" { class: composition }

@@ -3,13 +3,62 @@
 
 from __future__ import annotations
 
-from benchhand_contracts.base import ContractModel
+from typing import Annotated, Any, Dict, Literal
 from pydantic import ConfigDict, Field, StringConstraints
-from ..common import cel_schema
-from typing import Annotated, Dict, Literal
-from ..record import common_schema, decision_schema
 from enum import Enum
+from benchhand_contracts.base import ContractModel
+from ..record import common_schema, decision_schema
+from ..common import cel_schema
 from . import rules_schema
+
+
+class FlowPhaseView(Enum):
+    """
+    The per-phase view a phase's read shows, one server-side assessment of the version (spec 001, FR-067)
+    """
+
+    obligations = "obligations"
+    risks_and_options = "risks_and_options"
+    iterations_and_coverage = "iterations_and_coverage"
+    packets = "packets"
+    trials = "trials"
+
+
+class FlowSealedCommitment(ContractModel):
+    """
+    A freeze or issue: the gate whose human step makes it. It binds the sealed bytes of its version and evidence, so it lists no items
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    gate: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*$")]
+    """
+    A flow gate id; flow.yaml names the gates
+    """
+
+
+class BasisItemKind(Enum):
+    """
+    The kind of a named basis item, the part before the colon of record/product.schema.json#/$defs/named_basis_item: requirement:<REQ id>, verification:<REQ id>, variant:chosen, scores:<candidate id> or interface:<IF id>
+    """
+
+    requirement = "requirement"
+    verification = "verification"
+    variant = "variant"
+    scores = "scores"
+    interface = "interface"
+
+
+class CheckEvidenceTop(Enum):
+    """
+    The bundle kind that holds a check's evidence, a kind of record/bundle-manifest.schema.json#/$defs/BundleKind
+    """
+
+    checks = "checks"
+    motion = "motion"
+    drawings = "drawings"
 
 
 class FlowStageChecks(ContractModel):
@@ -64,6 +113,10 @@ class FlowSingleHumanGate(ContractModel):
     The stage the gate closes
     """
     kind: Literal["single-human"]
+    asks_user: bool | None = None
+    """
+    Whether the human step asks the user. false makes it agent-owned (spec 001, FR-011, FR-074). Absent means true, the legacy behaviour. The flow loader refuses false on the four commitment gates, brief, layout_freeze, design_freeze and release (FR-027), and a flow with phases that leaves it out of a human step
+    """
     requires: Requires
 
 
@@ -104,6 +157,10 @@ class FlowStagedGate(ContractModel):
     The stage the gate closes
     """
     kind: Literal["provisional+full+human"]
+    asks_user: bool | None = None
+    """
+    Whether the human step asks the user, as on a single-human gate
+    """
     requires: Requires1
 
 
@@ -167,6 +224,89 @@ class ApprovedItemState(ContractModel):
     fingerprint: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
     """
     The item's fingerprint now
+    """
+
+
+class FlowPhase(ContractModel):
+    """
+    One phase of the hybrid profile: its id and label, the view the server assesses for it, and the stages it covers. Make and test is optional, and covers no stage of the enum
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    id: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*$")]
+    """
+    A phase id, such as brief or make_and_test
+    """
+    label: Annotated[
+        str,
+        Field(
+            min_length=1,
+            pattern="[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]",
+        ),
+    ]
+    """
+    Text with at least one character that isn't whitespace. Whitespace is every Unicode White_Space character (every Zs character among them, and U+0085 NEXT LINE), U+FEFF, which ECMAScript's whitespace class adds, and U+001C to U+001F, which Python's str.isspace adds. The class lists them as code points, since the regex engines read \\s differently
+    """
+    view: FlowPhaseView
+    stages: list[common_schema.Stage]
+    optional: bool | None = None
+    """
+    True for a phase the project switches on, such as Make and test. Absent means false
+    """
+
+
+class FlowNamedCommitment(ContractModel):
+    """
+    A brief or approach: the gate whose human step makes it, and the kinds of named basis item it binds, as ADR-0019 binds approved items. The brief binds requirement and verification, the approach variant, scores and interface
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    gate: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*$")]
+    """
+    A flow gate id; flow.yaml names the gates
+    """
+    items: Annotated[list[BasisItemKind], Field(min_length=1)]
+
+
+class CheckEvidence(ContractModel):
+    """
+    How the record shows one check: a bundle under top whose properties match each one given. kind is the check bundle's directory under checks/<version>/; producer starts the bundle's producer; operation is its recipe's operation; options are values its recipe's options must equal; case_excludes is text its recipe's case must not contain
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    top: CheckEvidenceTop
+    kind: Annotated[str | None, Field(min_length=1)] = None
+    producer: Annotated[str | None, Field(min_length=1)] = None
+    operation: Annotated[str | None, Field(min_length=1)] = None
+    options: dict[str, Any] | None = None
+    case_excludes: Annotated[str | None, Field(min_length=1)] = None
+
+
+class FindingRoute(ContractModel):
+    """
+    One route of the route table: a finding whose code starts with prefix goes to activity
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    prefix: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*(\\.[a-z0-9][a-z0-9_]*)*\\.?$")]
+    """
+    The start of a finding code (record/common.schema.json#/$defs/finding_code), such as process. or engineering.fea
+    """
+    activity: Annotated[str, Field(pattern="^[a-z][a-z_]*/[a-z][a-z0-9-]*$")]
+    """
+    An activity, a stage id and a role its guides declare, such as detail/cad-part-designer or layout/lead
     """
 
 
@@ -260,6 +400,21 @@ class ApprovedItem(ContractModel):
     fingerprint: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
 
 
+class FlowCommitments(ContractModel):
+    """
+    The four commitments, by their kind (record/decision.schema.json#/$defs/commitment_kind). A brief or approach binds named basis items and lists their kinds; a freeze or issue binds the sealed bytes of its version and evidence, and lists none (spec 001, FR-068, FR-069)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    brief: FlowNamedCommitment
+    approach: FlowNamedCommitment
+    freeze: FlowSealedCommitment
+    issue: FlowSealedCommitment
+
+
 class FlowStage(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -351,4 +506,25 @@ class BenchhandFlowDefinitionFlowYamlProvisional(ContractModel):
     stage_checks: FlowStageChecks | None = None
     """
     The stages at which a tool of each stage-gate class may run. A flow without stage_checks refuses every seal, freeze and release
+    """
+    phases: Annotated[list[FlowPhase] | None, Field(min_length=1)] = None
+    """
+    The hybrid profile's phases (spec 001, FR-066). A flow without phases is the legacy profile: the engine derives no phase. The phase is the input of a read's projection, derived from the stage, the commitments and the profile on every read; no record field holds it. The flow loader refuses a stage that sits in no phase or in two
+    """
+    commitments: FlowCommitments | None = None
+    """
+    The owner's four commitments, each on its human step (spec 001, FR-068). The flow loader refuses a commitment on a gate the flow doesn't declare, and one that isn't brief, approach, freeze and issue on the gates brief, layout_freeze, design_freeze and release
+    """
+    check_evidence: (
+        dict[
+            Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$")], CheckEvidence
+        ]
+        | None
+    ) = None
+    """
+    How the record shows a check of the checks_by_iteration list, by its check id. A check without an entry is the check bundle named by its id. The pinned list decides which checks are expected (spec 001, FR-072). The flow loader refuses an entry for a full sweep that doesn't require smoke false and changed_only null and exclude a smoke case, so that no smoke sweep matches it
+    """
+    finding_routes: Annotated[list[FindingRoute] | None, Field(min_length=1)] = None
+    """
+    The activity that owns a finding, by the first route whose prefix starts its code (spec 001, FR-070). The flow loader refuses a route whose activity names a stage the flow doesn't have or a role that stage's guides don't declare
     """

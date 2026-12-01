@@ -4,6 +4,18 @@
 import type { ValidateFunction } from "ajv";
 
 export declare const validate: ValidateFunction;
+export declare const validateFlowPhase: ValidateFunction;
+export declare const validateFlowPhaseId: ValidateFunction;
+export declare const validateFlowPhaseView: ValidateFunction;
+export declare const validateFlowCommitments: ValidateFunction;
+export declare const validateFlowNamedCommitment: ValidateFunction;
+export declare const validateFlowSealedCommitment: ValidateFunction;
+export declare const validateBasisItemKind: ValidateFunction;
+export declare const validateCheckEvidence: ValidateFunction;
+export declare const validateCheckEvidenceTop: ValidateFunction;
+export declare const validateFindingRoute: ValidateFunction;
+export declare const validateFindingCodePrefix: ValidateFunction;
+export declare const validateFlowActivity: ValidateFunction;
 export declare const validateFlowStageChecks: ValidateFunction;
 export declare const validateFlowStages: ValidateFunction;
 export declare const validateFlowStage: ValidateFunction;

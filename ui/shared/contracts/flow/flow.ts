@@ -26,11 +26,35 @@ export type CelExpressions = [string, ...string[]];
  * Items: A CEL expression. A standalone one, in flow.yaml or a policy contribution, is checked at load by cel-expr-python against the activation types generated from the contracts; one in a rule list is compiled before load by the pinned cel-go tool (ADR-0020), into the list's own bundle. The host compiles a project's own list when its bundle is missing or stale. The schema only checks that it is a non-empty string. x-cel is a readable annotation that nothing depends on
  */
 export type CelExpressions1 = [string, ...string[]];
-export type GateDecisionStatus = "approved" | "void";
+/**
+ * A phase id, such as brief or make_and_test
+ */
+export type FlowPhaseId = string;
 /**
  * Text with at least one character that isn't whitespace. Whitespace is every Unicode White_Space character (every Zs character among them, and U+0085 NEXT LINE), U+FEFF, which ECMAScript's whitespace class adds, and U+001C to U+001F, which Python's str.isspace adds. The class lists them as code points, since the regex engines read \s differently
  */
 export type NonblankText = string;
+/**
+ * The per-phase view a phase's read shows, one server-side assessment of the version (spec 001, FR-067)
+ */
+export type FlowPhaseView = "obligations" | "risks_and_options" | "iterations_and_coverage" | "packets" | "trials";
+/**
+ * The kind of a named basis item, the part before the colon of record/product.schema.json#/$defs/named_basis_item: requirement:<REQ id>, verification:<REQ id>, variant:chosen, scores:<candidate id> or interface:<IF id>
+ */
+export type BasisItemKind = "requirement" | "verification" | "variant" | "scores" | "interface";
+/**
+ * The bundle kind that holds a check's evidence, a kind of record/bundle-manifest.schema.json#/$defs/BundleKind
+ */
+export type CheckEvidenceTop = "checks" | "motion" | "drawings";
+/**
+ * The start of a finding code (record/common.schema.json#/$defs/finding_code), such as process. or engineering.fea
+ */
+export type FindingCodePrefix = string;
+/**
+ * An activity, a stage id and a role its guides declare, such as detail/cad-part-designer or layout/lead
+ */
+export type FlowActivity = string;
+export type GateDecisionStatus = "approved" | "void";
 export type ApprovedItemKind = "concept" | "envelope" | "interface" | "joint" | "part";
 export type ApprovedItemStatus = "approved" | "changed_since_approval";
 
@@ -58,6 +82,25 @@ export interface BenchhandFlowDefinitionFlowYamlProvisional {
    */
   reapproval_scope?: string;
   stage_checks?: FlowStageChecks;
+  /**
+   * The hybrid profile's phases (spec 001, FR-066). A flow without phases is the legacy profile: the engine derives no phase. The phase is the input of a read's projection, derived from the stage, the commitments and the profile on every read; no record field holds it. The flow loader refuses a stage that sits in no phase or in two
+   *
+   * @minItems 1
+   */
+  phases?: [FlowPhase, ...FlowPhase[]];
+  commitments?: FlowCommitments;
+  /**
+   * How the record shows a check of the checks_by_iteration list, by its check id. A check without an entry is the check bundle named by its id. The pinned list decides which checks are expected (spec 001, FR-072). The flow loader refuses an entry for a full sweep that doesn't require smoke false and changed_only null and exclude a smoke case, so that no smoke sweep matches it
+   */
+  check_evidence?: {
+    [k: string]: CheckEvidence;
+  };
+  /**
+   * The activity that owns a finding, by the first route whose prefix starts its code (spec 001, FR-070). The flow loader refuses a route whose activity names a stage the flow doesn't have or a role that stage's guides don't declare
+   *
+   * @minItems 1
+   */
+  finding_routes?: [FindingRoute, ...FindingRoute[]];
 }
 /**
  * Every stage of the record's stage enum (record/common.schema.json#/$defs/stage), by its id, each once. The order of the stages is the enum's, and the graph is the edges; the order of the keys means nothing
@@ -119,6 +162,10 @@ export interface FlowSingleHumanGate {
     | "design_freeze"
     | "release";
   kind: "single-human";
+  /**
+   * Whether the human step asks the user. false makes it agent-owned (spec 001, FR-011, FR-074). Absent means true, the legacy behaviour. The flow loader refuses false on the four commitment gates, brief, layout_freeze, design_freeze and release (FR-027), and a flow with phases that leaves it out of a human step
+   */
+  asks_user?: boolean;
   requires: {
     human: CelExpressions;
   };
@@ -149,6 +196,10 @@ export interface FlowStagedGate {
     | "design_freeze"
     | "release";
   kind: "provisional+full+human";
+  /**
+   * Whether the human step asks the user, as on a single-human gate
+   */
+  asks_user?: boolean;
   requires: {
     provisional: CelExpressions;
     full: CelExpressions1;
@@ -240,6 +291,96 @@ export interface FlowStageChecks {
    * A CEL expression. A standalone one, in flow.yaml or a policy contribution, is checked at load by cel-expr-python against the activation types generated from the contracts; one in a rule list is compiled before load by the pinned cel-go tool (ADR-0020), into the list's own bundle. The host compiles a project's own list when its bundle is missing or stale. The schema only checks that it is a non-empty string. x-cel is a readable annotation that nothing depends on
    */
   release: string;
+}
+/**
+ * One phase of the hybrid profile: its id and label, the view the server assesses for it, and the stages it covers. Make and test is optional, and covers no stage of the enum
+ */
+export interface FlowPhase {
+  id: FlowPhaseId;
+  label: NonblankText;
+  view: FlowPhaseView;
+  /**
+   * Items: A flow stage, in flow order
+   */
+  stages: (
+    | "ground"
+    | "intent"
+    | "specify"
+    | "concept"
+    | "layout"
+    | "parts"
+    | "detail"
+    | "bom"
+    | "analysis"
+    | "critique"
+    | "reconcile"
+    | "design_freeze"
+    | "release"
+  )[];
+  /**
+   * True for a phase the project switches on, such as Make and test. Absent means false
+   */
+  optional?: boolean;
+}
+/**
+ * The owner's four commitments, each on its human step (spec 001, FR-068). The flow loader refuses a commitment on a gate the flow doesn't declare, and one that isn't brief, approach, freeze and issue on the gates brief, layout_freeze, design_freeze and release
+ */
+export interface FlowCommitments {
+  brief: FlowNamedCommitment;
+  approach: FlowNamedCommitment;
+  freeze: FlowSealedCommitment;
+  issue: FlowSealedCommitment;
+}
+/**
+ * A brief or approach: the gate whose human step makes it, and the kinds of named basis item it binds, as ADR-0019 binds approved items. The brief binds requirement and verification, the approach variant, scores and interface
+ */
+export interface FlowNamedCommitment {
+  /**
+   * A flow gate id; flow.yaml names the gates
+   */
+  gate: string;
+  /**
+   * @minItems 1
+   */
+  items: [BasisItemKind, ...BasisItemKind[]];
+}
+/**
+ * A freeze or issue: the gate whose human step makes it. It binds the sealed bytes of its version and evidence, so it lists no items
+ */
+export interface FlowSealedCommitment {
+  /**
+   * A flow gate id; flow.yaml names the gates
+   */
+  gate: string;
+}
+/**
+ * How the record shows one check: a bundle under top whose properties match each one given. kind is the check bundle's directory under checks/<version>/; producer starts the bundle's producer; operation is its recipe's operation; options are values its recipe's options must equal; case_excludes is text its recipe's case must not contain
+ */
+export interface CheckEvidence {
+  top: CheckEvidenceTop;
+  kind?: string;
+  producer?: string;
+  operation?: string;
+  options?: {
+    [k: string]: unknown;
+  };
+  case_excludes?: string;
+}
+/**
+ * One route of the route table: a finding whose code starts with prefix goes to activity
+ */
+export interface FindingRoute {
+  prefix: FindingCodePrefix;
+  activity: FlowActivity;
+}
+/**
+ * The four commitments, by their kind (record/decision.schema.json#/$defs/commitment_kind). A brief or approach binds named basis items and lists their kinds; a freeze or issue binds the sealed bytes of its version and evidence, and lists none (spec 001, FR-068, FR-069)
+ */
+export interface FlowCommitments1 {
+  brief: FlowNamedCommitment;
+  approach: FlowNamedCommitment;
+  freeze: FlowSealedCommitment;
+  issue: FlowSealedCommitment;
 }
 /**
  * One condition for each stage-gate class the stage check runs (tool/descriptor.schema.json#/$defs/StageGateClass; class none is never checked). Each is evaluated against Flow.Activation.StageCheckActivation, the current stage and the gate state, and holds where a tool of the class may run. A condition that can't be evaluated refuses
