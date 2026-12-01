@@ -7,16 +7,21 @@ IR-063).
 
 Every filled-in cell is checked, whatever the row's result, and its first fault is its one finding (FR-026):
 
-1. its form: a trailing colon, a trailing `.` or `/`, or only a template placeholder;
+1. its form: a trailing colon, a final `.` part or a trailing `/`, or only a template placeholder;
 2. where it lies, by the location rule the evidence assessment shares (`evidence.paths.project_location`), with
-   no `..` or empty part. An absolute path is judged by where it lies, as the prototype does, and walked as the
-   project path it names;
+   no `..` or empty part. An absolute path is judged by where it lies, as the prototype does: it lies inside
+   only when it begins with the resolved project folder as written, and is walked as the project path it names;
 3. that each part of the path is a folder and the last a regular file, with no link (FR-039), each part reached
    from the one project folder opened for the whole matrix;
 4. that the file exists; a folder on its path that cannot be opened is a finding of its own.
 
 A `pass` row needs a filled-in cell. Validate calls no git: whether git tracks the file stays the assessment's
-judgement alone. No cited file is opened for reading."""
+judgement alone. No cited file is opened for reading.
+
+Limit: the project folder is opened after validate has read the matrix, by its resolved path, so another
+process of the same user that swaps the folder between the read and the open gets the cells judged against the
+replacement. That is outside the constitution's single-user threat model (spec 003 FR-063), as for the state
+database's folder (#42). Once opened, the folder stays the one every cell is judged in."""
 
 from __future__ import annotations
 
@@ -131,31 +136,27 @@ def _form_fault(cell: str) -> tuple[str, str] | None:
         return cell, "is a placeholder, not a path"
     if cell.endswith(":"):
         return cell.rstrip(":"), "ends in a colon"
-    if cell.endswith((".", "/")):
-        return cell, "ends in a dot or a slash, not a file name"
+    if cell == "." or cell.endswith(("/", "/.")):
+        return cell, "ends in a . part or a slash, not a file name"
     return None
 
 
-def _placed(root: Path, given: Path, cell: str) -> Path:
+def _placed(root: Path, cell: str) -> Path:
     """`cell` placed below the resolved project folder `root`, without reading the filesystem: a relative cell
-    joined to it, an absolute one under `root` or the folder as the caller named it (`given`) rebased onto it,
-    and any other absolute one left where it lies."""
+    joined to it, and an absolute one taken as written. An absolute cell lies inside only when its parts as
+    written, `..` left in place, begin with `root`'s; one with a `..` part is then refused like a relative one."""
     if not cell.startswith("/"):
         return Path(os.path.normpath(root / cell))
-    full = Path(os.path.normpath(cell))
-    for prefix in (root, given):
-        if full.is_relative_to(prefix):
-            return root / full.relative_to(prefix)
-    return full
+    written = Path(cell)  # pathlib drops `.` and repeated slashes but keeps `..`
+    return Path(os.path.normpath(written)) if written.is_relative_to(root) else written
 
 
 @dataclass(frozen=True)
 class _Project:
-    """The project a matrix's cells are judged against: its resolved folder, the folder as the caller named it,
-    and the one open handle of it every walk starts from (None when it could not be opened)."""
+    """The project a matrix's cells are judged against: its resolved folder and the one open handle of it every
+    walk starts from (None when it could not be opened)."""
 
     root: Path
-    given: Path
     anchor: int | None
 
 
@@ -172,7 +173,7 @@ def _cell(project: _Project, row: MatrixRow, cell: str) -> Finding | None:
     form = _form_fault(cell)
     if form is not None:
         return _finding("verification.evidence_form", row, *form)
-    location = project_location(project.root, cell, _placed(project.root, project.given, cell))
+    location = project_location(project.root, cell, _placed(project.root, cell))
     if location.problem is not None or location.rel is None:
         return _finding("verification.evidence_location", row, location.rel, location.problem or "")
     parts = cell.removeprefix("/").split("/")
@@ -201,7 +202,7 @@ def check(root: Path, matrix: VerificationMatrix) -> list[Finding]:
     if EVIDENCE in unusable:
         return [_skipped(EVIDENCE, unusable[EVIDENCE])]
     base = root.resolve()
-    project = _Project(base, Path(os.path.abspath(root)), _anchor(base))
+    project = _Project(base, _anchor(base))
     try:
         return _rows(project, matrix, unusable)
     finally:

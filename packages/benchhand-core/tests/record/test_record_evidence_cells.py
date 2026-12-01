@@ -166,8 +166,13 @@ def test_scratch_inside_the_project_is_named_by_its_project_path(root: Path) -> 
 
 @pytest.mark.parametrize(
     "cell",
-    ["hw/../hw/checks/sweep.json", "hw//checks/sweep.json", "ABSOLUTE/hw/../hw/checks/sweep.json"],
-    ids=["dotdot-inside", "empty-part", "absolute-dotdot-inside"],
+    [
+        "hw/../hw/checks/sweep.json",
+        "hw//checks/sweep.json",
+        "hw/checks/..",
+        "ABSOLUTE/hw/../hw/checks/sweep.json",
+    ],
+    ids=["dotdot-inside", "empty-part", "final-dotdot", "absolute-dotdot-inside"],
 )
 def test_a_path_inside_the_project_with_a_dotdot_or_empty_part_is_a_location_finding(
     root: Path, cell: str
@@ -184,16 +189,24 @@ def test_a_path_inside_the_project_with_a_dotdot_or_empty_part_is_a_location_fin
 
 @pytest.mark.parametrize(
     "cell",
-    [f"{SWEEP}/.", "hw/checks/", "hw/checks/.", "hw/checks/..", ".", f"{SWEEP}."],
-    ids=["file-slash-dot", "trailing-slash", "folder-slash-dot", "folder-dotdot", "dot", "trailing-period"],
+    [f"{SWEEP}/.", "hw/checks/", "hw/checks/.", ".", f"{SWEEP}/"],
+    ids=["file-slash-dot", "trailing-slash", "folder-slash-dot", "dot", "file-trailing-slash"],
 )
-def test_a_cell_ending_in_a_dot_or_a_slash_is_a_form_finding_even_below_a_current_file(
+def test_a_cell_ending_in_a_dot_part_or_a_slash_is_a_form_finding_even_below_a_current_file(
     root: Path, cell: str
 ) -> None:
     set_cells(root, {0: ("pass", cell)})
     findings = evidence_findings(root)
     assert shown(findings) == [("verification.evidence_form", "/0/evidence")]
-    assert findings[0].message.endswith("ends in a dot or a slash, not a file name")
+    assert findings[0].message.endswith("ends in a . part or a slash, not a file name")
+
+
+def test_a_regular_file_whose_name_ends_in_a_period_is_a_current_file(root: Path) -> None:
+    (root / f"{SWEEP}.").write_text("{}\n", encoding="utf-8")
+    set_cells(root, {0: ("pass", f"{SWEEP}."), 1: ("pass", "hw/checks/absent.json.")})
+    findings = evidence_findings(root)
+    assert shown(findings) == [("verification.evidence_missing", "/1/evidence")]
+    assert findings[0].message == "row 1 (line 3): evidence hw/checks/absent.json. does not exist"
 
 
 @pytest.mark.parametrize("cell", [f"./{SWEEP}", "hw/./checks/sweep.json", f"././{SWEEP}"])
@@ -235,13 +248,43 @@ def test_an_absolute_path_inside_the_project_is_judged_as_the_project_path_it_na
         assert str(absolute) not in finding.model_dump_json()
 
 
-def test_an_absolute_path_through_the_folder_as_validate_was_given_it_lies_inside(
+def test_an_absolute_path_through_another_spelling_of_the_project_folder_is_outside(
     root: Path, tmp_path: Path
 ) -> None:
+    """Only the resolved project folder is the inside prefix: a cell spelled through the alias validate was given
+    is outside, as a link the cell would follow."""
     alias = tmp_path / "alias"
     alias.symlink_to(root)
-    set_cells(root, {0: ("pass", str(alias / SWEEP))})
-    assert [f for f in validate(alias) if f.code in EVIDENCE_CODES] == []
+    set_cells(root, {0: ("pass", str(alias / SWEEP)), 1: ("pass", str(root.resolve() / SWEEP))})
+    findings = [f for f in validate(alias) if f.code in EVIDENCE_CODES]
+    assert shown(findings) == [("verification.evidence_location", "/0/evidence")]
+    assert findings[0].message == f"row 0 (line 2): the evidence path {OUTSIDE}"
+
+
+def test_a_project_folder_named_through_a_link_and_dotdot_has_only_its_resolved_spelling_inside(
+    root: Path, tmp_path: Path
+) -> None:
+    """`elsewhere/link/../lamp-arm` resolves through the link to the project, but read as text it names
+    `elsewhere/lamp-arm`, an unrelated folder. A cell under that lexical spelling, or written with the `..`, is
+    outside; it is never walked as if it named the project's file."""
+    base = tmp_path.resolve()
+    (base / "x").mkdir()
+    (base / "elsewhere").mkdir()
+    (base / "elsewhere/link").symlink_to(base / "x")
+    given = base / "elsewhere/link/../lamp-arm"
+    assert given.resolve() == root.resolve()
+    (base / "elsewhere/lamp-arm/hw/checks").mkdir(parents=True)  # the lexical spelling: no sweep.json
+    cells = [str(base / "elsewhere/lamp-arm" / SWEEP), f"{given}/{SWEEP}", str(root.resolve() / SWEEP)]
+    set_cells(root, {index: ("pass", cell) for index, cell in enumerate(cells)})
+    findings = [f for f in validate(given) if f.code in EVIDENCE_CODES]
+    assert shown(findings) == [
+        ("verification.evidence_location", "/0/evidence"),
+        ("verification.evidence_location", "/1/evidence"),
+    ]
+    assert [f.message for f in findings] == [
+        f"row 0 (line 2): the evidence path {OUTSIDE}",
+        f"row 1 (line 3): the evidence path {OUTSIDE}",
+    ]
 
 
 def test_an_absolute_path_outside_the_project_is_outside_even_beside_it_or_under_its_prefix(
