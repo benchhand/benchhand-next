@@ -220,7 +220,7 @@ Condition:
 
 ### `gate_decision`
 
-A flow gate state. provisional: the fast checks passed and the flow may build on it until the full check and the human gate; approved: the gate is passed; void: a provisional or approved gate is withdrawn. An approved gate supersedes its provisional one, and a void supersedes what it withdraws. An approved gate carries its approval unless the policy mode of its gate is auto, which validation checks against hw/policy.yaml. A decision that commits records the owner's commitment (spec 001, FR-069), so it is approved, in chat, and names who approved and quotes their words, each with at least one character that isn't whitespace (Common.nonblank_text), as the transition request's approval does; channel auto never commits. That by names the project owner (record/product's owner) is a validation rule, not a schema rule
+A flow gate state. provisional: the fast checks passed and the flow may build on it until the full check and the human gate; approved: the gate is passed; void: a provisional or approved gate is withdrawn. An approved gate supersedes its provisional one, and a void supersedes what it withdraws. An approved gate carries its approval unless the policy mode of its gate is auto, which validation checks against hw/policy.yaml. A provisional gate carries no approval, or one with channel auto: the engine records the provisional layout_freeze step itself (spec 001, FR-014 and FR-034). A void gate carries no approval. A decision that commits records the owner's commitment (spec 001, FR-069), so it is approved, in chat, and names who approved and quotes their words, each with at least one character that isn't whitespace (Common.nonblank_text), as the transition request's approval does; channel auto never commits. That by names the project owner (record/product's owner) is a validation rule, not a schema rule
 
 Type: object
 
@@ -248,11 +248,11 @@ Condition:
   "if": {
     "properties": {
       "status": {
-        "const": "approved"
+        "const": "void"
       }
     }
   },
-  "else": {
+  "then": {
     "not": {
       "required": [
         "approval"
@@ -276,6 +276,9 @@ Condition:
       "approval"
     ],
     "properties": {
+      "status": {
+        "const": "approved"
+      },
       "approval": {
         "required": [
           "by",
@@ -290,6 +293,31 @@ Condition:
           },
           "quote": {
             "$ref": "common.schema.json#/$defs/nonblank_text"
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+Condition:
+
+```json
+{
+  "if": {
+    "properties": {
+      "status": {
+        "const": "provisional"
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "approval": {
+        "properties": {
+          "channel": {
+            "const": "auto"
           }
         }
       }

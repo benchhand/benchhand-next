@@ -45,6 +45,10 @@ def _commitment(**fields: Any) -> dict[str, Any]:
     return _gate(commits=scope, approval=OWNER_APPROVAL) | fields
 
 
+def _provisional(**fields: Any) -> dict[str, Any]:
+    return _gate(id="DR-013", title="The layout of v3 provisionally frozen", status="provisional") | fields
+
+
 def _design(**fields: Any) -> dict[str, Any]:
     front = {
         "id": "DR-020",
@@ -130,8 +134,39 @@ def test_a_commitment_with_a_blank_approver_is_refused() -> None:
 def test_a_provisional_decision_cannot_commit() -> None:
     front = _commitment(status="provisional")
     assert violations(DECISION_ID, front) != []
+    front["approval"] = {"channel": "auto"}
+    assert violations(DECISION_ID, front) != []
     del front["approval"]
     assert violations(DECISION_ID, front) != []
+
+
+def test_the_engine_s_provisional_layout_freeze_with_channel_auto_is_valid() -> None:
+    # FR-014 and FR-034: the engine records the provisional layout_freeze step itself, with channel auto.
+    assert violations(DECISION_ID, _provisional(approval={"channel": "auto"})) == []
+    assert violations(DECISION_ID, _provisional()) == []
+
+
+@pytest.mark.parametrize("channel", ["chat", "app", "form"])
+def test_a_provisional_decision_approved_by_a_person_is_refused(channel: str) -> None:
+    approval = {"channel": channel, "by": "A. Owner", "quote": "Yes."}
+    assert "/approval/channel" in _pointers(_provisional(approval=approval))
+
+
+@pytest.mark.parametrize("approval", [None, {"channel": "auto"}, OWNER_APPROVAL])
+def test_a_void_decision_carries_no_approval(approval: dict[str, str] | None) -> None:
+    front = _gate(status="void")
+    assert violations(DECISION_ID, front) == []
+    if approval is not None:
+        assert violations(DECISION_ID, front | {"approval": approval}) != []
+
+
+def test_a_commitment_whose_approval_names_no_approver_is_refused() -> None:
+    approval = {"channel": "chat", "quote": "Yes, that's the approach."}
+    assert "/approval" in _pointers(_commitment(approval=approval))
+
+
+def test_a_commitment_with_an_empty_quote_is_refused() -> None:
+    assert "/approval/quote" in _pointers(_commitment(approval=OWNER_APPROVAL | {"quote": ""}))
 
 
 def test_a_gate_decision_without_commits_keeps_its_approval_rules() -> None:
@@ -197,6 +232,13 @@ def test_the_ajv_validator_refuses_a_commitment_outside_chat_or_with_a_blank_quo
         _commitment(approval=OWNER_APPROVAL | {"quote": "\u00a0 "}),
         _commitment(approval={"channel": "auto"}),
         _gate(approval={"channel": "auto"}),
+        _provisional(approval={"channel": "auto"}),
+        _provisional(),
+        _provisional(approval=OWNER_APPROVAL),
+        _commitment(status="provisional", approval={"channel": "auto"}),
+        _commitment(approval={"channel": "chat", "quote": "Yes."}),
+        _commitment(approval=OWNER_APPROVAL | {"quote": ""}),
+        _gate(status="void", approval={"channel": "auto"}),
     ]
     script = (
         f"const {{ validate }} = await import({json.dumps(DECISION_VALIDATOR.as_uri())});\n"
@@ -205,4 +247,4 @@ def test_the_ajv_validator_refuses_a_commitment_outside_chat_or_with_a_blank_quo
     run = subprocess.run(
         ["node", "--input-type=module", "-e", script], capture_output=True, text=True, check=True
     )
-    assert json.loads(run.stdout) == [True, False, False, True]
+    assert json.loads(run.stdout) == [True, False, False, True, True, True, False, False, False, False, False]

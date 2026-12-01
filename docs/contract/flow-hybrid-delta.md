@@ -103,7 +103,7 @@ All additions are optional, so the prototype fixture and any 0.2.0 flow stay val
   `flow.frozen` stays. Validation checks that a freeze commitment and `flow.frozen` name the same version and decision.
 - `flow.make_and_test?: boolean`: the project's opt-in for the fifth phase.
 - `flow.release_purpose?: {revision, claims_trial_evidence}` (FR-073). `revision` is the revision being issued, and every trial due before issue must name it.
-- `owner?: Common.text`: the project owner, whose approval in chat a commitment decision needs (FR-069).
+- `owner?: Common.nonblank_text`: the project owner, whose approval in chat a commitment decision needs (FR-069). A blank or whitespace-only name is refused, because FR-069 needs an owner who can be identified.
 
 ### `contracts/record/manufacturing-findings.tsp`: 1.0.0 to 1.1.0, minor
 
