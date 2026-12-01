@@ -67,6 +67,8 @@ function reasonRows(latest, failed) {
 }
 
 function openCheck(latest, family, kind) {
+  // From a phase page, go back to the workbench first: Checks lives there, hidden under the page.
+  if (state.page) set({ page: null });
   show(latest.label);
   set({ tab: "checks" });
   // Checks renders after its data loads: wait for the group, then bring it into view, mark it and focus it.
@@ -95,10 +97,10 @@ function blockerLine(r, gate, close) {
   const ops = [...new Set(r.list.map((x) => x.op).filter(Boolean))];
   const opText = ops.length > 3 ? `${ops.slice(0, 3).join(", ")} +${ops.length - 3}` : ops.join(", ");
   return h("li", {}, h("button.blocker-line", { type: "button", "data-key": `blocker:${r.family}:${r.kind}`,
-    "aria-label": copy.blocker.lineLabel(gate, checkName(r.family), sevWord, codes.join(", "), r.latest.label, r.count),
+    "aria-label": copy.blocker.lineLabel(gate, `${copy.checks.groups[r.kind] ?? r.kind}, ${checkName(r.family)}`, sevWord, codes.join(", "), r.latest.label, r.count),
     onClick: () => { close(false); openCheck(r.latest, r.family, r.kind); } },
-  h("span.blocker-check", {}, status(r.kind === "blocked" ? "fail" : "warn", checkName(r.family)),
-    sevWord ? h("span.blocker-sev", {}, sevWord) : null),
+  h("span.blocker-check", {}, status(r.kind === "blocked" ? "fail" : "warn", copy.checks.groups[r.kind] ?? checkName(r.family)),
+    h("span.blocker-sev", {}, [checkName(r.family), sevWord].filter(Boolean).join(" · "))),
   h("span.blocker-codes", {}, codes.map((c) => h("span.code", {}, c)), opText ? h("span.muted.blocker-ops", {}, opText) : null),
   h("span.muted.blocker-meta", {}, `${r.latest.label} · ${copy.blocker.findings(r.count)}`),
   icon("arrow-up-right")));

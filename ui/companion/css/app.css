@@ -649,6 +649,8 @@ section.page-aside { gap: var(--space-2); }
 .concept:has(.score-toggle[aria-expanded="true"]) { grid-column: 1 / -1; grid-template-columns: minmax(0, 14rem) minmax(0, 1fr); column-gap: var(--space-4); }
 .concept:has(.score-toggle[aria-expanded="true"]) > .lightbox-open { grid-row: span 4; align-self: start; }
 .concept:has(.score-toggle[aria-expanded="true"]) > :not(.lightbox-open) { grid-column: 2; }
+/* The open breakdown already gives every criterion's score: the key figures would repeat three of them. */
+.concept:has(.score-toggle[aria-expanded="true"]) > .key-figures { display: none; }
 .score-table th.end { text-align: right; }
 .score-table thead th { font-family: var(--font-ui); font-weight: var(--weight-medium); color: var(--color-ink-muted); }
 .score-table[hidden] { display: none; }

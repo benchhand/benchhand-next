@@ -120,8 +120,13 @@ def check_blocker(page: Page) -> None:
     pop.locator(".blocker-line").first.click()
     ready(page)
     page.wait_for_timeout(300)
-    landed = page.evaluate("() => [document.activeElement.id, document.activeElement.classList.contains('is-target')]")
-    if page.evaluate("() => document.querySelector('#tab-checks').getAttribute('aria-selected')") != "true" or not landed[1]:
+    landed = page.evaluate(
+        "() => [document.activeElement.id, document.activeElement.classList.contains('is-target')]"
+    )
+    if (
+        page.evaluate("() => document.querySelector('#tab-checks').getAttribute('aria-selected')") != "true"
+        or not landed[1]
+    ):
         fail(f"blocker: a line should open, mark and focus its finding group in Checks (focus {landed})")
     # 2.4.11: Tab out of the popover closes it, so focus never lands on a control it covers; Escape on the toggle closes.
     toggle.click()
@@ -136,7 +141,9 @@ def check_blocker(page: Page) -> None:
     page.keyboard.press("Escape")
     if not (tabbed and pop.is_hidden()):
         fail(f"blocker: Tab out closes {tabbed}, Escape on the toggle closes {pop.is_hidden()}")
-    sev = page.evaluate("() => [...document.querySelectorAll('#blocker-pop .blocker-line')].every((b) => /Critical|Major|Minor/.test(b.textContent) && /Critical|Major|Minor/.test(b.getAttribute('aria-label')))")
+    sev = page.evaluate(
+        "() => [...document.querySelectorAll('#blocker-pop .blocker-line')].every((b) => /Critical|Major|Minor/.test(b.textContent) && /Critical|Major|Minor/.test(b.getAttribute('aria-label')))"
+    )
     if not sev:
         fail("blocker: each line should carry its severity word, in text and name")
     page.click("#tab-changes")
@@ -145,6 +152,30 @@ def check_blocker(page: Page) -> None:
         f"ok blocker: title-bar item '{badge}' opens {rows} lines named {name!r} with severity words; Escape returns focus;"
         f" Tab out and Escape on the toggle close it; a line focuses {landed[0]} in Checks"
     )
+
+
+def check_blocker_from_pages(page: Page, base: str) -> None:
+    """A blocker line clicked on a phase page leaves the page, opens Checks and focuses the line's finding group."""
+    seen = []
+    for route in ("/#/brief", "/#/design"):
+        page.goto(f"{base}{route}")
+        page.wait_for_selector(".page-body:not([aria-busy])")
+        page.click("#blocker-status")
+        line = page.locator("#blocker-pop .blocker-line").first
+        key = line.get_attribute("data-key")
+        family, kind = key.split(":")[1:3]
+        line.click()
+        page.wait_for_selector(f"#check-{family}-{kind}.is-target", timeout=5000)
+        page.wait_for_timeout(200)
+        got = page.evaluate("""() => ({ focus: document.activeElement.id, page: !document.getElementById('page').hidden,
+          main: !document.getElementById('main').hidden, tab: document.querySelector('#tab-checks').getAttribute('aria-selected'),
+          hash: location.hash })""")
+        if got["focus"] != f"check-{family}-{kind}" or got["page"] or not got["main"] or got["tab"] != "true":
+            fail(f"blocker from {route}: {got}")
+        seen.append(f"{route} -> {got['focus']}")
+    page.goto(f"{base}/")
+    ready(page)
+    print("ok blocker from pages:", "; ".join(seen))
 
 
 def check_pages(page: Page) -> None:
@@ -367,9 +398,15 @@ def check_invalidation(browser, base: str) -> None:  # noqa: ANN001 - playwright
 
     def flow(route):  # noqa: ANN001, ANN202 - playwright's Route
         body = route.fetch().json()
-        body["commitments"] = [{"kind": "approach", "version": "v4", "decision": "DR-004",
-                                "basis": [{"item": "variant:chosen", "sha256": "0" * 64}],
-                                "invalidations": [{"observed_on": "v36", "changed": ["variant:chosen", "interface:IF-027"]}]}]
+        body["commitments"] = [
+            {
+                "kind": "approach",
+                "version": "v4",
+                "decision": "DR-004",
+                "basis": [{"item": "variant:chosen", "sha256": "0" * 64}],
+                "invalidations": [{"observed_on": "v36", "changed": ["variant:chosen", "interface:IF-027"]}],
+            }
+        ]
         route.fulfill(json=body)
 
     page.route("**/api/flow.json", flow)
@@ -384,7 +421,9 @@ def check_invalidation(browser, base: str) -> None:  # noqa: ANN001 - playwright
     if items != ["The chosen variant", "Interface IF-027"]:
         fail(f"invalidation: the chip lists {items}")
     ctx.close()
-    print(f"ok invalidation: one recorded invalidation gives one chip naming {', '.join(items)}; none without it")
+    print(
+        f"ok invalidation: one recorded invalidation gives one chip naming {', '.join(items)}; none without it"
+    )
 
 
 def check_r3(page: Page, base: str) -> None:
@@ -642,6 +681,7 @@ def main() -> None:
         check_viewer(page)
         check_r3(page, base)
         check_no_digests(page, base)
+        check_blocker_from_pages(page, base)
         check_invalidation(browser, base)
         check_scaling(browser, base, r3)
         page.goto(f"{base}/")
