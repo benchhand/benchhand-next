@@ -15,7 +15,7 @@ from __future__ import annotations
 import graphlib
 import math
 from collections.abc import Iterator, Mapping
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields
 from typing import Any
 
 from benchhand_contracts.models.record import assembly_schema
@@ -61,6 +61,8 @@ class Inventory:
     # Past the size budget (FR-055): its `assembly.too_large`. Nothing is built, so the inventory holds no
     # occurrence and `refused` is set too.
     size_refusal: Finding | None = None
+    # Each occurrence's id to the id of the one subassembly it belongs to; never a child subassembly's (FR-013).
+    subassembly_of: Mapping[str, str] = field(default_factory=dict)
 
     @property
     def too_large(self) -> bool:
@@ -177,19 +179,20 @@ def _parent_links(subassemblies: list[Mapping[str, Any]]) -> dict[str, set[str]]
     return {ident: parents & links.keys() for ident, parents in links.items()}
 
 
-def _walk_from_roots(links: Mapping[str, set[str]]) -> tuple[dict[str, int], int]:
-    """The level of each id the walk reaches from the roots, the longest over all its parents, and how many
-    ids it walked. An id is walked once all its parents are; an id in a cycle, or below one, never is."""
+def _walk_from_roots(links: Mapping[str, set[str]]) -> tuple[dict[str, int], list[str]]:
+    """The level of each id the walk reaches from the roots, the longest over all its parents, and the ids it
+    walked, each after all its parents. An id is walked once all its parents are; an id in a cycle, or below
+    one, never is, though it may have a level from a parent that was."""
     children: dict[str, list[str]] = {}
     for ident, parents in links.items():
         for parent in parents:
             children.setdefault(parent, []).append(ident)
     waiting = {ident: len(parents) for ident, parents in links.items()}
     depth = {ident: 1 for ident, count in waiting.items() if count == 0}
-    ready, walked = list(depth), 0
+    ready, walked = list(depth), []
     while ready:
         ident = ready.pop()
-        walked += 1
+        walked.append(ident)
         for child in children.get(ident, ()):
             depth[child] = max(depth.get(child, 0), depth[ident] + 1)
             waiting[child] -= 1
@@ -205,7 +208,7 @@ def _nesting_depth(subassemblies: list[Mapping[str, Any]]) -> int:
     shortens a chain; such a record also fails the inventory's checks."""
     links = _parent_links(subassemblies)
     depth, walked = _walk_from_roots(links)
-    return max(depth.values(), default=0) + len(links) - walked
+    return max(depth.values(), default=0) + len(links) - len(walked)
 
 
 def too_large(assembly: Mapping[str, Any], limits: SizeLimits | None = None) -> Finding | None:
@@ -349,7 +352,7 @@ def _build_inventory(assembly: Assembly, parts: Mapping[str, Part]) -> tuple[Inv
     frames = _frames(Inventory(occurrences, frozenset(parts)), parts)
     findings += frames
     refused = any(finding.code != UNKNOWN_PART for finding in findings)
-    return Inventory(occurrences, frozenset(parts), refused=refused), findings
+    return Inventory(occurrences, frozenset(parts), refused=refused, subassembly_of=group_of), findings
 
 
 def _ends(joint: Joint, index: int, placed: Inventory) -> list[Finding]:
