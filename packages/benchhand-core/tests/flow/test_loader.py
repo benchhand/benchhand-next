@@ -1,0 +1,425 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The flow loader (spec 001, US2, FR-003 to FR-005, FR-007 and FR-064; SC-003): the prototype flow loads clean on
+the syntax-only stand-in, and each refusal is reported with its path, line, column and caret, all in one pass."""
+
+from __future__ import annotations
+
+import hashlib
+from pathlib import Path
+
+import pytest
+from benchhand_core.flow import loader
+from benchhand_core.flow.cel import CelCheck, CelHostUnavailable, CelIssue, CelUnavailableError, ScopeSlot
+from benchhand_core.flow.definition import FlowLoad, LoadIssue, RuleListKind, VerifiedRuleList
+from benchhand_core.flow.literals import mask_message
+from benchhand_core.flow.loader import load_flow
+from benchhand_core.flow.records import read_evaluation_record
+
+from .conftest import SyntaxOnlyCel, TypedCel, flow_source, verified_bundles
+
+SECRET = "hunter2-sensitive"  # gitleaks:allow (a synthetic sensitive literal the findings must never show)
+
+
+def _seed(folder: Path, file: str, old: str, new: str) -> str:
+    """Replace the one occurrence of `old` in `file`, and give the file's new text."""
+    path = folder / file
+    text = path.read_text(encoding="utf-8")
+    assert text.count(old) == 1, old
+    text = text.replace(old, new)
+    path.write_text(text, encoding="utf-8")
+    return text
+
+
+def _where(text: str, needle: str) -> tuple[int, int]:
+    """The 1-based line and column where the one occurrence of `needle` starts."""
+    assert text.count(needle) == 1, needle
+    before = text[: text.index(needle)]
+    return before.count("\n") + 1, len(before) - (before.rfind("\n") + 1) + 1
+
+
+def _load(
+    folder: Path,
+    rule_lists: dict[RuleListKind, VerifiedRuleList] | None = None,
+    cel: SyntaxOnlyCel | None = None,
+) -> FlowLoad:
+    return load_flow(
+        flow_source(folder),
+        cel=SyntaxOnlyCel() if cel is None else cel,
+        rule_lists=verified_bundles(folder) if rule_lists is None else rule_lists,
+    )
+
+
+def _codes(load: FlowLoad) -> list[str]:
+    assert load.flow is None
+    return [issue.code for issue in load.issues]
+
+
+def _only(load: FlowLoad, code: str) -> LoadIssue:
+    assert _codes(load) == [code], load.issues
+    return load.issues[0]
+
+
+def _located(issue: LoadIssue, file: str, pointer: str, at: tuple[int, int]) -> None:
+    assert (issue.file, issue.pointer, (issue.line, issue.column)) == (file, pointer, at)
+    assert issue.caret in ("", " " * (at[1] - 1) + "^")
+    finding = issue.finding()
+    assert (finding.path, finding.pointer, finding.line, finding.column) == (file, pointer, *at)
+
+
+def test_the_prototype_flow_loads_clean_on_the_stand_in(flow_folder: Path) -> None:
+    cel = SyntaxOnlyCel()
+    load = _load(flow_folder, cel=cel)
+    assert load.issues == ()
+    assert load.flow is not None
+    assert [gate.id for gate in load.flow.flow.gates][:2] == ["intent", "variant"]
+    # Every standalone expression is checked once, against its slot: 42 gate requirements, 5 guards, the VOID scope.
+    slots = [slot for slot, _ in cel.checked]
+    assert (slots.count(ScopeSlot.gate_requirement), slots.count(ScopeSlot.edge_guard)) == (42, 5)
+    assert slots.count(ScopeSlot.void_scope) == 1
+    assert len(load.flow.expressions) == len(cel.checked)
+    assert load.flow.program("/void_scope") is not None
+    assert set(load.flow.rule_lists) == set(RuleListKind)
+
+
+def test_a_duplicate_key_is_refused_with_its_location(flow_folder: Path) -> None:
+    text = _seed(flow_folder, "flow.yaml", "    stage: release\n", "    stage: release\n    stage: release\n")
+    issue = _only(_load(flow_folder), loader.DUPLICATE_KEY)
+    line, _ = _where(text, "    stage: release\n    stage: release\n")
+    _located(issue, "flow.yaml", "/gates/3/stage", (line + 1, 5))
+
+
+def test_a_duplicate_key_leaves_the_rest_of_the_file_checked(flow_folder: Path) -> None:
+    _seed(flow_folder, "flow.yaml", "    stage: release\n", "    stage: release\n    stage: release\n")
+    _seed(flow_folder, "flow.yaml", "guard: record.use_case.present}", "guard: record.use_case.present &&}")
+    text = _seed(flow_folder, "flow.yaml", "gate: variant}", "gate: concept_gate}")
+    load = _load(flow_folder)
+    assert _codes(load) == [loader.DUPLICATE_KEY, loader.EXPRESSION, loader.UNDECLARED_GATE]
+    _located(load.issues[2], "flow.yaml", "/edges/3/gate", _where(text, "concept_gate"))
+
+
+def test_a_repeated_keys_values_are_left_out_before_validation(flow_folder: Path) -> None:
+    # The validator reports a NaN alone, so judging the first value would hide the bad edge.
+    _seed(flow_folder, "flow.yaml", "flow_version: 1\n", "flow_version: .nan\nflow_version: 1\n")
+    text = _seed(flow_folder, "flow.yaml", "{from: ground, to: intent,", "{from: ground, to: nowhere,")
+    load = _load(flow_folder)
+    assert _codes(load) == [loader.DUPLICATE_KEY, loader.CONTRACT]
+    assert load.issues[0].pointer == "/flow_version"
+    _located(load.issues[1], "flow.yaml", "/edges/0/to", _where(text, "nowhere"))
+
+
+def test_a_repeated_key_the_contract_doesnt_declare_is_not_named(flow_folder: Path) -> None:
+    key = f"note_{SECRET}"
+    _seed(flow_folder, "flow.yaml", "flow_version: 1\n", f"flow_version: 1\n{key}: 1\n{key}: 2\n")
+    load = _load(flow_folder)
+    duplicate = next(issue for issue in load.issues if issue.code == loader.DUPLICATE_KEY)
+    assert duplicate.pointer == "/*"
+    assert all(SECRET not in issue.pointer and SECRET not in issue.message for issue in load.issues)
+
+
+def test_two_gates_with_one_id_are_refused_with_the_second_located(flow_folder: Path) -> None:
+    text = _seed(flow_folder, "flow.yaml", "  - id: variant\n", "  - id: intent\n")
+    _seed(flow_folder, "flow.yaml", "gate: variant}", "gate: intent}")
+    issue = _only(_load(flow_folder), loader.DUPLICATE_GATE)
+    line, _ = _where(text, "  - id: intent\n    stage: concept")
+    _located(issue, "flow.yaml", "/gates/1/id", (line, 9))
+    assert "intent" not in issue.message and issue.excerpt is None
+
+
+def test_a_gate_id_that_isnt_text_is_a_finding_not_a_crash(flow_folder: Path) -> None:
+    text = _seed(flow_folder, "flow.yaml", "  - id: variant\n", "  - id: [variant]\n")
+    load = _load(flow_folder)
+    assert set(_codes(load)) == {loader.CONTRACT, loader.UNDECLARED_GATE}
+    assert [issue.pointer for issue in load.issues if issue.code == loader.UNDECLARED_GATE] == [
+        "/edges/3/gate"
+    ]
+    assert any(
+        issue.line == _where(text, "[variant]")[0] for issue in load.issues if issue.code == loader.CONTRACT
+    )
+
+
+def test_an_edge_naming_an_undeclared_gate_is_refused(flow_folder: Path) -> None:
+    text = _seed(flow_folder, "flow.yaml", "gate: variant}", "gate: concept_gate}")
+    issue = _only(_load(flow_folder), loader.UNDECLARED_GATE)
+    _located(issue, "flow.yaml", "/edges/3/gate", _where(text, "concept_gate"))
+
+
+def test_a_literal_none_output_of_the_flows_fidelity_list_is_refused(flow_folder: Path) -> None:
+    text = _seed(flow_folder, "fidelity.celpolicy", """output: '"F0"'""", """output: '"none"'""")
+    issue = _only(_load(flow_folder), loader.FIDELITY_NONE)
+    _located(issue, "fidelity.celpolicy", "/rule/match/3/output", _where(text, """'"none"'"""))
+
+
+@pytest.mark.xfail(
+    reason="STUB(bhn-fl87): telling an escaped literal's value needs the CEL tokenizer of spec 002's host adapter",
+    strict=True,
+)
+def test_an_escaped_literal_none_output_of_the_flows_fidelity_list_is_refused(flow_folder: Path) -> None:
+    _seed(flow_folder, "fidelity.celpolicy", """output: '"F0"'""", """output: '"\\x6eone"'""")
+    _only(_load(flow_folder), loader.FIDELITY_NONE)
+
+
+def test_the_fidelity_list_is_checked_on_the_bytes_its_bundle_verified(flow_folder: Path) -> None:
+    rule_lists = verified_bundles(flow_folder)
+    # The file changes after the host verified it: the loader reads the verified bytes, not the file again.
+    _seed(flow_folder, "fidelity.celpolicy", """output: '"F0"'""", """output: '"none"'""")
+    assert _load(flow_folder, rule_lists).issues == ()
+    assert _codes(_load(flow_folder)) == [loader.FIDELITY_NONE]
+
+
+def test_a_guard_syntax_error_and_an_undeclared_gate_are_reported_together(flow_folder: Path) -> None:
+    # SC-003: one load reports both, each with its location.
+    _seed(flow_folder, "flow.yaml", "guard: record.use_case.present}", "guard: record.use_case.present &&}")
+    text = _seed(flow_folder, "flow.yaml", "gate: variant}", "gate: concept_gate}")
+    load = _load(flow_folder)
+    assert _codes(load) == [loader.EXPRESSION, loader.UNDECLARED_GATE]
+    guard, edge = load.issues
+    line, column = _where(text, "record.use_case.present &&")
+    # cel-expr-python reports the error at the end of the expression, past the `&&`.
+    _located(guard, "flow.yaml", "/edges/0/guard", (line, column + len("record.use_case.present &&")))
+    _located(edge, "flow.yaml", "/edges/3/gate", _where(text, "concept_gate"))
+
+
+def test_a_wrong_output_type_and_a_guard_error_are_reported_together(flow_folder: Path) -> None:
+    # A typed double stands in for spec 002's checker, which types what the syntax-only stand-in can't.
+    text = _seed(flow_folder, "flow.yaml", "- record.frozen.present\n", "- record.made_parts.size()\n")
+    _seed(flow_folder, "flow.yaml", "guard: record.bom.reconciled}", "guard: record.bom.reconciled.oops}")
+    answers = {
+        "record.made_parts.size()": CelCheck((), "int", object()),
+        "record.bom.reconciled.oops": CelCheck((CelIssue(1, 22, "undeclared field 'oops'"),), None, None),
+    }
+    load = _load(flow_folder, cel=TypedCel(answers))
+    assert _codes(load) == [loader.NOT_BOOLEAN, loader.EXPRESSION]
+    _located(
+        load.issues[0], "flow.yaml", "/gates/3/requires/human/1", _where(text, "record.made_parts.size()")
+    )
+    assert load.issues[1].pointer == "/edges/7/guard"
+
+
+def test_an_error_in_a_folded_block_scalar_lands_on_its_own_source_line(flow_folder: Path) -> None:
+    text = _seed(flow_folder, "flow.yaml", "  && has(stage.built_on) &&", "  && has(stage.built_on) & &")
+    issue = _only(_load(flow_folder), loader.EXPRESSION)
+    line, column = _where(text, "& &")
+    assert (issue.pointer, issue.line) == ("/void_scope", line)
+    assert issue.excerpt == text.splitlines()[line - 1]
+    assert issue.column is not None and column <= issue.column <= column + 2
+
+
+def test_an_excerpt_shows_only_the_expression_with_its_literals_elided(flow_folder: Path) -> None:
+    old = "guard: record.use_case.present}"
+    text = _seed(flow_folder, "flow.yaml", old, f'guard: record.use_case.present == "{SECRET}" &&}}')
+    issue = _only(_load(flow_folder), loader.EXPRESSION)
+    assert issue.excerpt is not None
+    line = text.splitlines()[_where(text, SECRET)[0] - 1]
+    assert SECRET not in issue.excerpt and "from: ground" not in issue.excerpt
+    assert issue.excerpt.strip() == f'record.use_case.present == "{"*" * len(SECRET)}" &&'
+    assert issue.excerpt.index("record") == line.index("record")
+    message = issue.finding().message
+    assert SECRET not in message
+    assert message.splitlines()[-2:] == [issue.excerpt, issue.caret]
+    assert issue.caret.index("^") == (issue.column or 0) - 1
+
+
+def test_a_checker_message_never_quotes_a_literal(flow_folder: Path) -> None:
+    expression = f'record.use_case.present == "{SECRET}"'
+    _seed(flow_folder, "flow.yaml", "guard: record.use_case.present}", f"guard: '{expression}'}}")
+    answers = {expression: CelCheck((CelIssue(1, 28, f"no overload for '\"{SECRET}'"),), None, None)}
+    issue = _only(_load(flow_folder, cel=TypedCel(answers)), loader.EXPRESSION)
+    assert SECRET not in issue.message and SECRET not in issue.finding().message
+    assert "*" * len(SECRET) in issue.message
+
+
+def test_a_checker_message_never_quotes_a_later_line_of_a_literal() -> None:
+    expression = f'record.use_case.present == """first line\n  {SECRET} on the second\n"""'
+    for message in (f"unexpected '{SECRET} on the second'", f"near {SECRET} on the second line"):
+        masked = mask_message(message, expression)
+        assert SECRET not in masked
+        assert "*" * len(SECRET) in masked
+
+
+def test_an_escaped_quoted_guard_is_located_at_its_start_without_an_excerpt(flow_folder: Path) -> None:
+    old = "guard: record.use_case.present}"
+    text = _seed(flow_folder, "flow.yaml", old, 'guard: "record.use_case.present == \\"x\\" &&"}')
+    issue = _only(_load(flow_folder), loader.EXPRESSION)
+    line, column = _where(text, '"record.use_case')
+    assert (issue.line, issue.column, issue.excerpt) == (line, column, None)
+    assert issue.caret == " " * (column - 1) + "^"
+
+
+def test_each_alias_of_a_broken_guard_is_located_where_it_is_written(flow_folder: Path) -> None:
+    _seed(
+        flow_folder,
+        "flow.yaml",
+        "guard: record.use_case.present}",
+        "guard: &broken record.use_case.present &&}",
+    )
+    text = _seed(flow_folder, "flow.yaml", "guard: record.bom.reconciled}", "guard: *broken}")
+    load = _load(flow_folder)
+    assert _codes(load) == [loader.EXPRESSION, loader.EXPRESSION]
+    assert [issue.pointer for issue in load.issues] == ["/edges/0/guard", "/edges/7/guard"]
+    alias = load.issues[1]
+    line, column = _where(text, "*broken")
+    assert (alias.line, alias.column, alias.excerpt) == (line, column, None)
+    assert alias.caret == " " * (column - 1) + "^"
+
+
+def test_a_gate_whose_kind_matches_no_branch_still_has_its_human_requirements_checked(
+    flow_folder: Path,
+) -> None:
+    _seed(
+        flow_folder,
+        "flow.yaml",
+        "    kind: single-human\n    requires:\n      human:\n        - prev_human_gate.approved\n",
+        "    kind: single-humane\n    requires:\n      human:\n        - prev_human_gate.approved &&\n",
+    )
+    load = _load(flow_folder)
+    expressions = [issue.pointer for issue in load.issues if issue.code == loader.EXPRESSION]
+    assert expressions == ["/gates/3/requires/human/0"]
+    assert loader.CONTRACT in _codes(load)
+
+
+def test_a_file_that_isnt_yaml_gives_one_structural_finding_with_its_line(flow_folder: Path) -> None:
+    text = _seed(
+        flow_folder,
+        "flow.yaml",
+        "  dispatch: {file: dispatch.celpolicy, rules_version: 1}",
+        "  dispatch: {file: [",
+    )
+    issue = _only(_load(flow_folder), loader.NOT_YAML)
+    line, _ = _where(text, "  rigor: {file")
+    assert issue.line == line
+    assert issue.excerpt is None and "dispatch" not in issue.message
+
+
+def test_without_a_cel_host_the_load_is_refused(flow_folder: Path) -> None:
+    load = load_flow(flow_source(flow_folder), rule_lists=verified_bundles(flow_folder))
+    assert _codes(load) == [loader.CEL_UNAVAILABLE]
+    with pytest.raises(CelUnavailableError):
+        CelHostUnavailable().eval(object(), {})
+
+
+def test_a_rule_list_without_a_verified_bundle_is_refused(flow_folder: Path) -> None:
+    rule_lists = verified_bundles(flow_folder)
+    del rule_lists[RuleListKind.dispatch]
+    rule_lists[RuleListKind.rigor] = rule_lists[RuleListKind.fidelity]  # bound to another list
+    load = _load(flow_folder, rule_lists)
+    assert [(issue.code, issue.pointer) for issue in load.issues] == [
+        (loader.BUNDLE_UNVERIFIED, "/rules/dispatch"),
+        (loader.BUNDLE_UNVERIFIED, "/rules/rigor"),
+    ]
+
+
+def test_a_verified_bundle_counts_only_for_its_own_file_and_bytes(flow_folder: Path) -> None:
+    rule_lists = verified_bundles(flow_folder)
+    # flow.yaml names another, well-formed file for dispatch: the dispatch bundle is of another source.
+    _seed(flow_folder, "flow.yaml", "{file: dispatch.celpolicy,", "{file: other/dispatch.celpolicy,")
+    # The bytes handed over for rigor aren't the bytes its bundle verified.
+    rigor = rule_lists[RuleListKind.rigor]
+    rule_lists[RuleListKind.rigor] = VerifiedRuleList(rigor.kind, rigor.source + b"\n", rigor.bundle)
+    assert hashlib.sha256(rigor.source + b"\n").hexdigest() != rigor.bundle.rule_list.source_sha256
+    load = _load(flow_folder, rule_lists)
+    assert [(issue.code, issue.pointer) for issue in load.issues] == [
+        (loader.BUNDLE_UNVERIFIED, "/rules/dispatch"),
+        (loader.BUNDLE_UNVERIFIED, "/rules/rigor"),
+    ]
+
+
+def test_a_malformed_rule_list_file_name_is_refused_without_its_value(flow_folder: Path) -> None:
+    host = "/home/someone/private.celpolicy"
+    _seed(flow_folder, "flow.yaml", "fidelity: {file: fidelity.celpolicy,", f"fidelity: {{file: {host},")
+    load = _load(flow_folder)
+    assert [(issue.code, issue.pointer) for issue in load.issues] == [
+        (loader.CONTRACT, "/rules/fidelity/file")
+    ]
+    finding = load.issues[0].finding()
+    assert finding.path == "flow.yaml" and "private" not in finding.message
+
+
+def test_a_flow_that_sets_the_reapproval_scope_is_refused_naming_the_approvals_spec(
+    flow_folder: Path,
+) -> None:
+    text = _seed(flow_folder, "flow.yaml", "\nrules:\n", '\nreapproval_scope: "true"\n\nrules:\n')
+    issue = _only(_load(flow_folder), loader.REAPPROVAL_SCOPE)
+    _located(issue, "flow.yaml", "/reapproval_scope", _where(text, '"true"'))
+    assert "approvals spec" in issue.message
+
+
+def test_a_value_that_breaks_the_flow_contract_is_located_without_its_text(flow_folder: Path) -> None:
+    text = _seed(flow_folder, "flow.yaml", "{from: ground, to: intent,", "{from: ground, to: nowhere,")
+    issue = _only(_load(flow_folder), loader.CONTRACT)
+    _located(issue, "flow.yaml", "/edges/0/to", _where(text, "nowhere"))
+    assert "nowhere" not in issue.message
+
+
+# When spec 002's host adapter lands (bhn-fl87), this case drops its skip and swaps the syntax-only stand-in that
+# `_load` passes for the adapter: the skip alone isn't the whole change.
+@pytest.mark.skip(
+    reason="type checks need spec 002's host adapter, which the stand-in can't replace (bead bhn-fl87)"
+)
+def test_a_requirement_that_gives_a_number_is_refused(flow_folder: Path) -> None:
+    text = _seed(flow_folder, "flow.yaml", "- record.frozen.present\n", "- record.made_parts.size()\n")
+    issue = _only(_load(flow_folder), loader.NOT_BOOLEAN)
+    _located(issue, "flow.yaml", "/gates/3/requires/human/1", _where(text, "record.made_parts.size()"))
+
+
+def test_a_malformed_record_gives_findings_before_any_evaluation(lamp_arm: Path) -> None:
+    assert read_evaluation_record(lamp_arm).record is not None
+    product = lamp_arm / "hw" / "product.yaml"
+    product.write_text(product.read_text(encoding="utf-8").replace("record_version: 3", "record_version: [3"))
+    read = read_evaluation_record(lamp_arm)
+    assert read.record is None
+    assert [(finding.code, finding.path) for finding in read.findings] == [
+        ("record.unreadable", "hw/product.yaml")
+    ]
+    assert "[" not in read.findings[0].message and "line" not in read.findings[0].message
+
+
+def test_a_record_version_that_cant_be_formatted_is_a_finding(lamp_arm: Path) -> None:
+    product = lamp_arm / "hw" / "product.yaml"
+    huge = "0x" + "f" * 5000
+    product.write_text(
+        product.read_text(encoding="utf-8").replace("record_version: 3", f"record_version: {huge}")
+    )
+    read = read_evaluation_record(lamp_arm)
+    assert read.record is None
+    assert [(finding.code, finding.path, finding.pointer) for finding in read.findings] == [
+        ("record.version_unsupported", "hw/product.yaml", "/record_version")
+    ]
+
+
+def test_a_record_finding_never_quotes_the_files_values(lamp_arm: Path) -> None:
+    requirements = lamp_arm / "hw" / "requirements.yaml"
+    text = requirements.read_text(encoding="utf-8")
+    requirements.write_text(text.replace("requirements:", f"secret_field: {SECRET}\nrequirements:", 1))
+    read = read_evaluation_record(lamp_arm)
+    assert read.record is None and read.findings
+    assert all(SECRET not in finding.message for finding in read.findings)
+    assert {finding.path for finding in read.findings} == {"hw/requirements.yaml"}
+
+
+def test_an_unsupported_record_version_leaves_the_other_files_checked(lamp_arm: Path) -> None:
+    product = lamp_arm / "hw" / "product.yaml"
+    product.write_text(product.read_text(encoding="utf-8").replace("record_version: 3", "record_version: 99"))
+    requirements = lamp_arm / "hw" / "requirements.yaml"
+    text = requirements.read_text(encoding="utf-8")
+    requirements.write_text(text.replace("requirements:", "stray_field: 1\nrequirements:", 1))
+    read = read_evaluation_record(lamp_arm)
+    assert {(finding.code, finding.path) for finding in read.findings} >= {
+        ("record.version_unsupported", "hw/product.yaml"),
+        ("record.schema", "hw/requirements.yaml"),
+    }
+    assert all("99" not in finding.message for finding in read.findings)
+
+
+def test_a_decision_file_name_with_a_backslash_is_named_by_its_folder(lamp_arm: Path) -> None:
+    decisions = lamp_arm / "hw" / "decisions"
+    decisions.mkdir(exist_ok=True)
+    (decisions / f"DR-999-{SECRET}\\x.md").write_text("---\nid: DR-999\n---\n", encoding="utf-8")
+    read = read_evaluation_record(lamp_arm)
+    assert read.record is None
+    assert [(finding.code, finding.path) for finding in read.findings] == [
+        ("decision.file_name", "hw/decisions")
+    ]
+    assert SECRET not in read.findings[0].message
