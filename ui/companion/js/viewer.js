@@ -74,8 +74,31 @@ function refreshLabels() {
   else clearLabels();
 }
 
+/** The lights for the theme: on the dark viewer the model gets a brighter key and fill and a rim light from
+ * behind, so its mid-tone holds at least 3:1 against the background (tools/model_contrast.py measures it). */
+const LIGHTS = { light: { hemi: 2.2, key: 1.6, rim: 0 }, dark: { hemi: 3.6, key: 3.0, rim: 1.4 } };
+function applyLights(view) {
+  const { THREE } = three;
+  const dark = document.documentElement.dataset.theme === "dark"
+    || (document.documentElement.dataset.theme !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
+  const set_ = LIGHTS[dark ? "dark" : "light"];
+  let rim = view.scene.getObjectByName("rim");
+  if (!rim) {
+    rim = new THREE.DirectionalLight(0xffffff, 0);
+    rim.name = "rim";
+    rim.position.set(-1.2, 0.8, -1.6);
+    view.scene.add(rim);
+  }
+  for (const o of view.scene.children) {
+    if (o.isHemisphereLight) o.intensity = set_.hemi;
+    else if (o.isDirectionalLight && o !== rim) o.intensity = set_.key;
+  }
+  rim.intensity = set_.rim;
+}
+
 function repaint() {
   const side = state.mode === "side" && stage?.views.length > 1;
+  if (three) for (const v of stage?.views ?? []) applyLights(v);
   for (const [i, v] of (stage?.views ?? []).entries()) v.paint(look(i, side));
   drawLegend();
   refreshLabels();
