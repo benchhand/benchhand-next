@@ -18,26 +18,21 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from benchhand_contracts.models.record import assembly_schema
-
 from benchhand_core.record.finding import Finding, error, pointer
 from benchhand_core.record.model import Assembly
 from benchhand_core.record.rules.assembly import (
     ASSEMBLY,
     AssemblyTooLargeError,
+    ComposedPlacement,
     Inventory,
-    Subassembly,
-    _parent_links,
     _walk_from_roots,
+    first_definitions,
+    parent_graph,
 )
 
 PARENT_UNKNOWN = "assembly.subassembly_parent_unknown"
 CYCLE = "assembly.subassembly_cycle"
 FINAL_ASSEMBLY_REPEATED = "assembly.final_assembly_repeated"
-
-ComposedPlacement = tuple[assembly_schema.Placement, ...]
-"""Placements applied outermost first: each enclosing subassembly's, then the occurrence's own. A subassembly or
-occurrence with no placement adds none, so an empty chain is the identity placement."""
 
 
 @dataclass(frozen=True)
@@ -53,63 +48,24 @@ class Nesting:
     final_assembly: str | None
 
 
-def _links(assembly: Assembly) -> dict[str, set[str]]:
-    return _parent_links([{"id": item.id, "parent": item.parent} for item in assembly.subassemblies])
-
-
-def _first_definitions(assembly: Assembly) -> dict[str, Subassembly]:
-    """Each subassembly id's first definition. A repeated id is not refused here (bead bhn-6u25)."""
-    first: dict[str, Subassembly] = {}
-    for item in assembly.subassemblies:
-        first.setdefault(item.id, item)
-    return first
-
-
-def _subassembly_chains(assembly: Assembly) -> tuple[dict[str, str], dict[str, ComposedPlacement]]:
-    """Each subassembly's parent link, and the composed placement of each one the walk from the roots reaches.
-    The walk takes each id after all its parents, so a parent's chain is composed before its children's."""
-    definitions = _first_definitions(assembly)
-    parent = {
-        ident: item.parent
-        for ident, item in definitions.items()
-        if item.parent is not None and item.parent in definitions
-    }
-    _, walked = _walk_from_roots(_links(assembly))
-    chains: dict[str, ComposedPlacement] = {}
-    for ident in walked:
-        own = definitions[ident].placement
-        above = chains[parent[ident]] if ident in parent else ()
-        chains[ident] = (*above, own) if own is not None else above
-    return parent, chains
-
-
-def _occurrence_placements(
-    assembly: Assembly, placed: Inventory, chains: Mapping[str, ComposedPlacement]
-) -> dict[str, ComposedPlacement]:
-    own: dict[str, assembly_schema.Placement | None] = {}
-    for raw in assembly.occurrences or []:
-        own.setdefault(raw.id, raw.placement)
-    placements: dict[str, ComposedPlacement] = {}
-    for ident, subassembly in placed.subassembly_of.items():
-        if subassembly in chains:
-            placement = own.get(ident)
-            above = chains[subassembly]
-            placements[ident] = (*above, placement) if placement is not None else above
-    return placements
-
-
 def _refuse_too_large(placed: Inventory) -> None:
     if placed.size_refusal is not None:
         raise AssemblyTooLargeError(placed.size_refusal)
 
 
 def nesting(assembly: Assembly, placed: Inventory) -> Nesting:
-    """The nesting of the assembly `placed` inventories. AssemblyTooLargeError for a record past the size budget,
-    whose inventory holds nothing to place."""
+    """The nesting of the assembly `placed` inventories, read from each subassembly id's first definition as the
+    inventory reads it. AssemblyTooLargeError for a record past the size budget, whose inventory holds nothing to
+    place."""
     _refuse_too_large(placed)
-    parent, chains = _subassembly_chains(assembly)
+    definitions = first_definitions(assembly)
+    parent = {
+        ident: item.parent
+        for ident, item in definitions.items()
+        if item.parent is not None and item.parent in definitions
+    }
     final = next((item.id for item in assembly.subassemblies if item.final_assembly), None)
-    return Nesting(parent, _occurrence_placements(assembly, placed, chains), final)
+    return Nesting(parent, dict(placed.placements), final)
 
 
 def _error(code: str, message: str, index: int, key: str) -> Finding:
@@ -143,30 +99,29 @@ def _on_cycles(links: Mapping[str, set[str]]) -> set[str]:
     return unwalked - set(below)
 
 
-def _cycle_from(start: str, links: Mapping[str, set[str]], on_cycle: set[str]) -> list[str] | None:
-    """The cycle that following parent links from `start` closes back at `start`, else None. Each id on a cycle
-    has a parent on one; the lowest id is taken, so the walk is the same on every run."""
-    cycle, seen = [start], {start}
-    ident = min(links[start] & on_cycle)
-    while ident not in seen:
+def _cycle_from(start: str, links: Mapping[str, set[str]]) -> list[str]:
+    """The cycle that following parent links from `start`, an id on a cycle, closes back at `start`. Among first
+    definitions each id has one parent at most, so the walk can only lead round its own cycle."""
+    cycle = [start]
+    ident = next(iter(links[start]))
+    while ident != start:
         cycle.append(ident)
-        seen.add(ident)
-        ident = min(links[ident] & on_cycle)
-    return cycle if ident == start else None
+        ident = next(iter(links[ident]))
+    return cycle
 
 
 def _cycles(assembly: Assembly) -> list[Finding]:
-    """One finding per cycle, at the `parent` of its first member in record order."""
-    links = _links(assembly)
+    """One finding per cycle of the first definitions' parent links, at the `parent` of the cycle's first member
+    in record order: always a field the record has."""
+    definitions = first_definitions(assembly)
+    links = parent_graph(definitions)
     on_cycle = _on_cycles(links)
     findings: list[Finding] = []
     reported: set[str] = set()
     for index, item in enumerate(assembly.subassemblies):
-        if item.id not in on_cycle or item.id in reported:
+        if item is not definitions[item.id] or item.id not in on_cycle or item.id in reported:
             continue
-        cycle = _cycle_from(item.id, links, on_cycle)
-        if cycle is None:
-            continue
+        cycle = _cycle_from(item.id, links)
         reported.update(cycle)
         message = f"subassembly {item.id} nests in itself: its parent links form a cycle of {len(cycle)}"
         findings.append(_error(CYCLE, message, index, "parent"))

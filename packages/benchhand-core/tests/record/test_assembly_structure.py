@@ -12,10 +12,12 @@ from typing import Any
 
 import pytest
 import yaml
+from benchhand_contracts.models.record import assembly_schema
 from benchhand_core.record.model import Assembly
 from benchhand_core.record.rules import nesting
 from benchhand_core.record.rules.assembly import AssemblyTooLargeError, Inventory, inventory
 from benchhand_core.record.rules.nesting import CYCLE, FINAL_ASSEMBLY_REPEATED, PARENT_UNKNOWN, Nesting
+from benchhand_core.record.rules.pose import net_pose
 from benchhand_core.record.validate import validate
 
 PN = "LMP-0001"
@@ -190,3 +192,135 @@ def test_validate_reports_each_nesting_finding(lamp_arm: Path) -> None:
     path.write_text(yaml.safe_dump(record, sort_keys=False), encoding="utf-8")
     found = {finding.code for finding in validate(lamp_arm)}
     assert {PARENT_UNKNOWN, CYCLE, FINAL_ASSEMBLY_REPEATED} <= found
+
+
+# --------------------------------------------------------------------------- repeated subassembly ids
+
+
+def test_a_repeated_id_is_read_from_its_first_definition_for_placement_and_cycles() -> None:
+    """`a` is a root; a second `a` names `b` as its parent. The first definition holds, so there's no cycle and
+    every member is placed, the second definition's too (bhn-6u25 owns refusing the repeat)."""
+    record = {
+        "subassemblies": [
+            {"id": "a", "title": "a", "parts": ["LMP-0001"]},
+            {"id": "b", "title": "b", "parts": ["LMP-0002"], "parent": "a"},
+            {"id": "a", "title": "a", "parts": ["LMP-0003"], "parent": "b"},
+        ]
+    }
+    assert codes(record) == []
+    assert set(nesting.nesting(*placed(record)).placement) == {"LMP-0001", "LMP-0002", "LMP-0003"}
+
+
+def test_a_repeated_id_never_hides_a_second_cycle() -> None:
+    """`a` and `b` each nest in themselves; a second `b` names `a`. Each loop gets its own finding, at a parent
+    field the record has."""
+    record = {
+        "subassemblies": [
+            subassembly("a", parent="a"),
+            subassembly("b", parent="b"),
+            subassembly("b", parent="a"),
+        ]
+    }
+    assert codes(record) == [(CYCLE, "/subassemblies/0/parent"), (CYCLE, "/subassemblies/1/parent")]
+
+
+# --------------------------------------------------------------------------- net pose
+
+
+def placement(
+    translation: list[float] | None = None, axis: list[float] | None = None, angle: float = 0
+) -> assembly_schema.Placement:
+    raw: dict[str, Any] = {}
+    if translation is not None:
+        raw["translation_mm"] = translation
+    if axis is not None:
+        raw["rotation"] = turn(axis, angle)
+    return assembly_schema.Placement.model_validate(raw)
+
+
+def test_translations_with_no_rotation_add_as_the_decimals_the_record_wrote() -> None:
+    pose = net_pose([placement([0.1, 0, 0]), placement([0.2, 0, 0]), placement([-0.3, 0, 0])])
+    assert pose is not None and pose.rotation is None and pose.identity
+    pose = net_pose([placement([1e-12, 0, 0])])
+    assert pose is not None and not pose.identity
+
+
+def test_an_outer_rotation_turns_the_inner_translation() -> None:
+    """x -> R_outer (x + t_inner): outermost first puts the inner [10, 0, 0] on +Y after a quarter turn about Z."""
+    pose = net_pose([placement(axis=[0, 0, 1], angle=90), placement([10, 0, 0])])
+    assert pose is not None
+    assert pose.translation == pytest.approx((0.0, 10.0, 0.0))
+    reversed_pose = net_pose([placement([10, 0, 0]), placement(axis=[0, 0, 1], angle=90)])
+    assert reversed_pose is not None
+    assert reversed_pose.translation == pytest.approx((10.0, 0.0, 0.0))
+
+
+def test_opposite_rotations_compose_to_the_identity_within_the_tolerance() -> None:
+    pose = net_pose([placement(axis=[0, 0, 2], angle=90), placement(axis=[0, 0, 1], angle=-90)])
+    assert pose is not None and pose.rotation is not None and pose.identity
+    half = net_pose([placement(axis=[0, 0, 1], angle=90), placement(axis=[0, 0, 1], angle=90)])
+    assert half is not None and not half.identity
+
+
+def test_a_rotation_about_no_axis_has_no_pose_but_a_whole_turn_needs_none() -> None:
+    assert net_pose([placement([0, 0, 0]), placement(axis=[0, 0, 0], angle=90)]) is None
+    whole = net_pose([placement(axis=[0, 0, 0], angle=360)])
+    assert whole is not None and whole.identity
+
+
+# --------------------------------------------------------------------------- the assembly_zero frame check
+
+
+def frame_findings(root: Path, carrier: dict[str, Any], base: dict[str, Any]) -> dict[str, str]:
+    """Each `assembly.model_frame` finding's subject and message, once the lamp arm's base_sub (whose parts are
+    modelled assembly_zero) nests in a new `carrier` that holds one part_local ring and takes `carrier`'s
+    placement, and base_sub takes `base`."""
+    path = root / "hw" / "assembly.yaml"
+    record = yaml.safe_load(path.read_text(encoding="utf-8"))
+    base_sub, arm_sub = record["subassemblies"]
+    arm_sub["occurrences"].remove("@ring-base")
+    base_sub.update(parent="carrier", **base)
+    record["subassemblies"].append(
+        {"id": "carrier", "title": "Carrier", "occurrences": ["@ring-base"], **carrier}
+    )
+    path.write_text(yaml.safe_dump(record, sort_keys=False), encoding="utf-8")
+    return {
+        str(finding.subject): finding.message
+        for finding in validate(root)
+        if finding.code == "assembly.model_frame"
+    }
+
+
+def test_an_inherited_translation_moves_an_assembly_zero_part(lamp_arm: Path) -> None:
+    found = frame_findings(lamp_arm, {"placement": {"translation_mm": [10, 0, 0]}}, {})
+    assert set(found) == {"LMP-0001", "LMP-0008"}
+    assert "LMP-0001 has a non-identity composed placement" in found["LMP-0001"]
+
+
+def test_a_cancelling_pair_of_translations_leaves_it_in_place(lamp_arm: Path) -> None:
+    carrier = {"placement": {"translation_mm": [10, 0, 0]}}
+    assert frame_findings(lamp_arm, carrier, {"placement": {"translation_mm": [-10, 0, 0]}}) == {}
+
+
+@pytest.mark.parametrize(
+    ("inner", "moved"),
+    [
+        # The carrier's quarter turn takes base_sub's [10, 0, 0] to [0, 10, 0], which the carrier's own
+        # [0, -10, 0] cancels; base_sub's opposite turn cancels the rotation.
+        ({"translation_mm": [10, 0, 0], "rotation": {"axis": [0, 0, 1], "angle_deg": -90}}, False),
+        # Without the carrier's turn applied to it, [10, 0, 0] would cancel nothing.
+        ({"translation_mm": [0, 10, 0], "rotation": {"axis": [0, 0, 1], "angle_deg": -90}}, True),
+        ({"translation_mm": [10, 0, 0]}, True),
+    ],
+)
+def test_a_nested_rotation_turns_what_it_holds(lamp_arm: Path, inner: dict[str, Any], moved: bool) -> None:
+    carrier = {"placement": {"translation_mm": [0, -10, 0], "rotation": {"axis": [0, 0, 1], "angle_deg": 90}}}
+    found = frame_findings(lamp_arm, carrier, {"placement": inner})
+    assert set(found) == ({"LMP-0001", "LMP-0008"} if moved else set())
+
+
+def test_a_placement_with_no_rotation_axis_fails_the_check_closed(lamp_arm: Path) -> None:
+    carrier = {"placement": {"rotation": {"axis": [0, 0, 0], "angle_deg": 90}}}
+    found = frame_findings(lamp_arm, carrier, {})
+    assert set(found) == {"LMP-0001", "LMP-0008"}
+    assert found["LMP-0008"].startswith("LMP-0008's composed placement can't be worked out")

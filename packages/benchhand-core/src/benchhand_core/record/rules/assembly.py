@@ -13,7 +13,6 @@ occurrence.
 from __future__ import annotations
 
 import graphlib
-import math
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field, fields
 from typing import Any
@@ -26,6 +25,7 @@ from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError
 from benchhand_core.record.finding import Finding, error, pointer
 from benchhand_core.record.model import Assembly, Part, as_json
+from benchhand_core.record.rules.pose import net_pose
 
 ASSEMBLY = documents.ASSEMBLY.path
 UNKNOWN_PART = "assembly.unknown_part"
@@ -35,6 +35,9 @@ TOO_LARGE_REASON = f"{ASSEMBLY} is past its size budget"
 
 Joint = assembly_schema.Joints | assembly_schema.Joints1
 Subassembly = assembly_schema.Subassemblies | assembly_schema.Subassemblies1
+ComposedPlacement = tuple[assembly_schema.Placement, ...]
+"""Placements applied outermost first: each enclosing subassembly's, then the occurrence's own. A subassembly or
+occurrence with no placement adds none, so an empty chain is the identity placement."""
 
 
 @dataclass(frozen=True)
@@ -42,7 +45,6 @@ class Occurrence:
     id: str
     pn: str
     explicit: bool  # listed under occurrences; False for a PN in a subassembly's parts list (id == PN)
-    identity: bool = True  # placed with no translation and no rotation
 
     @property
     def ref(self) -> str:
@@ -63,6 +65,9 @@ class Inventory:
     size_refusal: Finding | None = None
     # Each occurrence's id to the id of the one subassembly it belongs to; never a child subassembly's (FR-013).
     subassembly_of: Mapping[str, str] = field(default_factory=dict)
+    # Each occurrence's id to its composed placement (FR-012). An occurrence of a subassembly on or below a cycle
+    # has none: its chain never reaches the assembly frame.
+    placements: Mapping[str, ComposedPlacement] = field(default_factory=dict)
 
     @property
     def too_large(self) -> bool:
@@ -247,20 +252,12 @@ def refuse_too_large(assembly: Mapping[str, Any]) -> None:
         raise AssemblyTooLargeError(refusal)
 
 
-def _is_identity(placement: assembly_schema.Placement | None) -> bool:
-    if placement is None:
-        return True
-    still = placement.translation_mm is None or all(value == 0 for value in placement.translation_mm)
-    turned = placement.rotation is not None and math.remainder(placement.rotation.angle_deg, 360.0) != 0
-    return still and not turned
-
-
 def _explicit(
     assembly: Assembly, part_numbers: frozenset[str], findings: list[Finding]
 ) -> dict[str, Occurrence]:
     explicit: dict[str, Occurrence] = {}
     for index, raw in enumerate(assembly.occurrences or []):
-        occurrence = Occurrence(raw.id, raw.pn, explicit=True, identity=_is_identity(raw.placement))
+        occurrence = Occurrence(raw.id, raw.pn, explicit=True)
         if occurrence.id in explicit:
             message = f"occurrence id {occurrence.id} is used twice"
             findings.append(_error("assembly.occurrence", message, "occurrences", index, "id"))
@@ -297,9 +294,73 @@ def _members(subassembly: Subassembly, index: int, explicit: dict[str, Occurrenc
     return members, findings
 
 
+def first_definitions(assembly: Assembly) -> dict[str, Subassembly]:
+    """Each subassembly id's first definition, the one the inventory and the nesting read. A repeated id is not
+    refused here (bead bhn-6u25); the size budget alone counts every definition's link."""
+    first: dict[str, Subassembly] = {}
+    for item in assembly.subassemblies:
+        first.setdefault(item.id, item)
+    return first
+
+
+def parent_graph(definitions: Mapping[str, Subassembly]) -> dict[str, set[str]]:
+    """Each subassembly's parent link among `definitions`, as `_walk_from_roots` reads it."""
+    return _parent_links([{"id": ident, "parent": item.parent} for ident, item in definitions.items()])
+
+
+def _subassembly_chains(definitions: Mapping[str, Subassembly]) -> dict[str, ComposedPlacement]:
+    """The composed placement of each subassembly the walk from the roots reaches. The walk takes each id after
+    its parent, so a parent's chain is composed before its children's; a subassembly on or below a cycle has
+    none."""
+    _, walked = _walk_from_roots(parent_graph(definitions))
+    chains: dict[str, ComposedPlacement] = {}
+    for ident in walked:
+        item = definitions[ident]
+        parent = item.parent
+        above = chains[parent] if parent is not None and parent in definitions else ()
+        chains[ident] = (*above, item.placement) if item.placement is not None else above
+    return chains
+
+
+def _occurrence_placements(
+    assembly: Assembly, subassembly_of: Mapping[str, str], chains: Mapping[str, ComposedPlacement]
+) -> dict[str, ComposedPlacement]:
+    """Each occurrence's composed placement: its subassembly's chain, then its own placement. An implicit
+    occurrence has none of its own."""
+    own: dict[str, assembly_schema.Placement | None] = {}
+    for raw in assembly.occurrences or []:
+        own.setdefault(raw.id, raw.placement)
+    placements: dict[str, ComposedPlacement] = {}
+    for ident, subassembly in subassembly_of.items():
+        if subassembly in chains:
+            placement = own.get(ident)
+            above = chains[subassembly]
+            placements[ident] = (*above, placement) if placement is not None else above
+    return placements
+
+
+def _frame_problem(occurrence: Occurrence, pn: str, placed: Inventory) -> str | None:
+    """Why the one occurrence of an assembly_zero part isn't at the identity placement, read from its composed
+    placement; a placement that can't be composed, or a chain that never reaches the assembly frame, fails."""
+    chain = placed.placements.get(occurrence.id)
+    pose = net_pose(chain) if chain is not None else None
+    if pose is None:
+        return (
+            f"{occurrence.ref}'s composed placement can't be worked out, so it can't be the identity placement "
+            f"that {pn}'s model_frame assembly_zero needs"
+        )
+    if not pose.identity:
+        return (
+            f"{occurrence.ref} has a non-identity composed placement but {pn}'s model_frame is assembly_zero; "
+            "a placed part is modelled part_local"
+        )
+    return None
+
+
 def _frames(placed: Inventory, parts: Mapping[str, Part]) -> list[Finding]:
     """A part modelled in assembly_zero (the default) is already in assembly coordinates, so it is placed
-    once, at the identity placement; a placed or repeated part is modelled part_local."""
+    once, at the identity placement once its subassemblies' placements are composed; a placed or repeated part
+    is modelled part_local."""
     findings: list[Finding] = []
     for pn, part in parts.items():
         occurrences = placed.of(pn)
@@ -312,12 +373,8 @@ def _frames(placed: Inventory, parts: Mapping[str, Part]) -> list[Finding]:
                 "a repeated part is modelled part_local"
             )
             findings.append(error("assembly.model_frame", path, message, subject=pn))
-        elif not occurrences[0].identity:
-            message = (
-                f"{occurrences[0].ref} has a non-identity placement but {pn}'s model_frame is assembly_zero; "
-                "a placed part is modelled part_local"
-            )
-            findings.append(error("assembly.model_frame", path, message, subject=pn))
+        elif (problem := _frame_problem(occurrences[0], pn, placed)) is not None:
+            findings.append(error("assembly.model_frame", path, problem, subject=pn))
     return findings
 
 
@@ -349,10 +406,14 @@ def _build_inventory(assembly: Assembly, parts: Mapping[str, Part]) -> tuple[Inv
         if raw.id not in group_of:
             message = f"@{raw.id} belongs to no subassembly"
             findings.append(_error("assembly.occurrence", message, "occurrences", index))
-    frames = _frames(Inventory(occurrences, frozenset(parts)), parts)
+    placements = _occurrence_placements(assembly, group_of, _subassembly_chains(first_definitions(assembly)))
+    frames = _frames(Inventory(occurrences, frozenset(parts), placements=placements), parts)
     findings += frames
     refused = any(finding.code != UNKNOWN_PART for finding in findings)
-    return Inventory(occurrences, frozenset(parts), refused=refused, subassembly_of=group_of), findings
+    built = Inventory(
+        occurrences, frozenset(parts), refused=refused, subassembly_of=group_of, placements=placements
+    )
+    return built, findings
 
 
 def _ends(joint: Joint, index: int, placed: Inventory) -> list[Finding]:
