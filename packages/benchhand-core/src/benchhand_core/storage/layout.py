@@ -13,6 +13,8 @@ The layout names paths and touches nothing on disk. Opening them safely is `stor
 
 from __future__ import annotations
 
+import hashlib
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -114,6 +116,26 @@ class ProjectLayout:
     def state_database(self) -> Path:
         """The default database path; `BENCHHAND_STATE_DIR` moves it out of the project (FR-042)."""
         return self.machine / "state.sqlite"
+
+    # A state directory, the edge's `BENCHHAND_STATE_DIR`, outside every zone.
+
+    def state_subfolder(self, state_dir: Path) -> Path:
+        """`<state_dir>/<32 hex>/`, this project's subfolder of a state directory (FR-042, research R11).
+
+        The name is the first 32 hex digits of the sha256 of `root`, so `root` must be the resolved absolute
+        project path; the caller resolves it, because the layout touches nothing on disk.
+        """
+        if not self.root.is_absolute():
+            raise ValueError(f"a state subfolder needs the resolved absolute project path, got {self.root!r}")
+        return state_dir / hashlib.sha256(os.fsencode(self.root)).hexdigest()[:32]
+
+    def state_project_file(self, state_dir: Path) -> Path:
+        """`<state_dir>/<32 hex>/project`, which records the project path the subfolder belongs to (FR-042)."""
+        return self.state_subfolder(state_dir) / "project"
+
+    def moved_state_database(self, state_dir: Path) -> Path:
+        """`<state_dir>/<32 hex>/state.sqlite`, the database a state directory moves out of the project."""
+        return self.state_subfolder(state_dir) / self.state_database.name
 
     @property
     def sealed_root(self) -> Path:
