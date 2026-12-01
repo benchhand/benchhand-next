@@ -25,12 +25,12 @@ direction: right
     "host": "string" { constraint: "req" }
     "owner": "ProcessIdentity" { constraint: "req" }
     "process": "ProcessIdentity or null" { constraint: "req" }
-    "logPath": "string" { constraint: "req" }
-    "resultPath": "string or null" { constraint: "req" }
+    "logPath": "JobFilePath" { constraint: "req" }
+    "resultPath": "JobFilePath or null" { constraint: "req" }
     "resultSha256": "Sha256 or null" { constraint: "req" }
     "recoveryAction": "ReRunCall or null" { constraint: "req" }
-    "exitCode": "ExitCode" { constraint: "req" }
-    "error": "string or null" { constraint: "req" }
+    "exitCode": "integer or null" { constraint: "req" }
+    "error": "JobText or null" { constraint: "req" }
     "createdAt": "Timestamp" { constraint: "req" }
     "startedAt": "OptionalTimestamp" { constraint: "req" }
     "finishedAt": "OptionalTimestamp" { constraint: "req" }

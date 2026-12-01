@@ -217,6 +217,28 @@ With `lock` and `files` in more than one `environment` branch, a bad lock or fil
 
 Migration note: none. Every 1.1.0 manifest validates unchanged, and a `cli` entry without `access` is `read`. In `benchhand_contracts.models.provider.manifest_schema`, `CliItem` gains `access`, an `Access` enum that defaults to `Access.read`, and the new `PinnedFile` is a model. The generated model drops the `not` of `PinnedFileName` and `HttpsUrl`, and admits a `null` for `files` and `lock`. `benchhand_contracts.ProviderManifest` refuses each of them.
 
+`jobs/job.schema.json` 2.0.0 is the second of spec 004's three steps. It bounds every string, timestamp and number of `JobHandle`, so a serialised handle has a largest size (spec 004 FR-058; spec 011 FR-063 and A8). The changes are:
+
+- `Timestamp`, and so `OptionalTimestamp`, is UTC: the offset is `Z`, and a second takes at most three fractional digits. A numeric offset is refused, `+00:00` included.
+- The new `JobFilePath` is a `/` and at most 511 more characters, none of them a control character (U+0000 to U+001F and U+007F to U+009F). The handle's and the journal entry's `logPath` and `resultPath` use it.
+- The new `JobText` holds at most 500 characters. The handle's and the entry's `error` use it, and so does `progress.message`, which keeps its 500.
+- `exitCode` is an integer from -255 to 255, or null. A `JobWork` that isn't a POSIX process reports 0 for success and 1 for failure. `JobRecord`, `JobHandle` and `JobJournalEntry` share the property through a spread of `ExitCodeField`, and the `ExitCode` definition is gone. A named integer under a union with null generates a pydantic `RootModel`, so `exit_code == 3` would be false.
+- `JobId` and `JobKind` state `maxLength` 64, and `IdempotencyKey` states 128, the lengths their patterns already allowed.
+- `ProcessIdentity` takes a `pid` of at most 2^31 - 1, the largest `pid_t`, and an `identity` of at most 128 characters.
+
+The largest handle the schema accepts, and the budget `JOB_HANDLE_MAX_BYTES` that it fits, are in [the job contract](jobs.md#the-handles-budget). `JobRecord` keeps its own unbounded strings, because 3.0.0 removes it. `record/staged-build`'s `completed_at` refers to `Timestamp`, so a staged build's time is UTC with `Z` too. That contract is provisional and keeps `0.1.0`, and its example already used `Z`. The envelope's `job` refers to `JobHandle`, and the envelope stays provisional at `0.2.0`.
+
+The change refuses instances that 1.1.0 accepted. Before the first release a narrowing may keep its version, but spec 004's plan announces this one with a major version. The breaking-change check against `main` reports these changes, and accepts each with the major bump:
+
+- `pattern-changed` on `Timestamp`, and `definition-removed` for `ExitCode`;
+- `bound-tightened` and `type-narrowed` on each `exitCode`, and `ref-changed` on each `logPath`;
+- `constraint-added` for the `oneOf` of each `resultPath`, `error` and `progress.message`;
+- `bound-tightened` for each new `maxLength` and the `pid` maximum.
+
+It finds no unannounced breaking change. With no release tag reachable, `just contracts-check` skips it.
+
+Migration note: none for producers. The job service writes whole-second UTC datetimes, which pydantic serialises with `Z`, and its paths are absolute. The generated models carry the path, text and exit-code bounds. They type a timestamp as `AwareDatetime`, which admits another offset and more fractional digits, so a reader validates the raw document with `benchhand_contracts.violations`, as the run store does.
+
 - A breaking change needs a higher major `x-version` than the schema had at the release tag, for example `1.4.0` to `2.0.0`. The check passes a schema whose major version went up, whatever else changed.
 - An additive change raises the minor version. A fix that changes no accepted instance, for example a description, raises the patch version. The check doesn't enforce minor and patch bumps.
 

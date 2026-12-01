@@ -90,7 +90,7 @@ class BenchhandAuditEntryProvisional1(ContractModel):
     """
     The call's wall time, in milliseconds
     """
-    job_id: Annotated[str | None, Field(pattern="^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")] = None
+    job_id: Annotated[str | None, Field(max_length=64, pattern="^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")] = None
     """
     The job of a pending start, or of the job whose result was finalised
     """
@@ -207,7 +207,7 @@ class BenchhandAuditEntryProvisional2(ContractModel):
     """
     The call's wall time, in milliseconds
     """
-    job_id: Annotated[str | None, Field(pattern="^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")] = None
+    job_id: Annotated[str | None, Field(max_length=64, pattern="^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")] = None
     """
     The job of a pending start, or of the job whose result was finalised
     """

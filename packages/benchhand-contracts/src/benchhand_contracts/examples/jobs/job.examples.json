@@ -33,8 +33,8 @@
           "logPath": "/work/lamp/.benchhand/runs/3f9c1a7b02de.log",
           "exitCode": null,
           "error": null,
-          "createdAt": "2026-03-02T09:14:07+00:00",
-          "startedAt": "2026-03-02T09:14:07+00:00",
+          "createdAt": "2026-03-02T09:14:07Z",
+          "startedAt": "2026-03-02T09:14:07Z",
           "finishedAt": null
         },
         {
@@ -49,9 +49,9 @@
           "logPath": "/work/lamp/.benchhand/runs/3f9c1a7b02de.log",
           "exitCode": 0,
           "error": null,
-          "createdAt": "2026-03-02T09:14:07+00:00",
-          "startedAt": "2026-03-02T09:14:07+00:00",
-          "finishedAt": "2026-03-02T09:16:41+00:00"
+          "createdAt": "2026-03-02T09:14:07Z",
+          "startedAt": "2026-03-02T09:14:07Z",
+          "finishedAt": "2026-03-02T09:16:41Z"
         },
         {
           "jobId": "a81e5c0d77b4",
@@ -65,9 +65,9 @@
           "logPath": "/work/lamp/.benchhand/runs/a81e5c0d77b4.log",
           "exitCode": 3,
           "error": "the job exited with status 3",
-          "createdAt": "2026-03-02T09:20:00+00:00",
-          "startedAt": "2026-03-02T09:20:00+00:00",
-          "finishedAt": "2026-03-02T09:20:12+00:00"
+          "createdAt": "2026-03-02T09:20:00Z",
+          "startedAt": "2026-03-02T09:20:00Z",
+          "finishedAt": "2026-03-02T09:20:12Z"
         },
         {
           "jobId": "5b07d3e8c912",
@@ -121,8 +121,8 @@
             "logPath": "/work/lamp/.benchhand/runs/3f9c1a7b02de.log",
             "exitCode": null,
             "error": null,
-            "createdAt": "2026-03-02T09:14:07+00:00",
-            "startedAt": "2026-03-02T09:14:07+00:00",
+            "createdAt": "2026-03-02T09:14:07Z",
+            "startedAt": "2026-03-02T09:14:07Z",
             "finishedAt": null
           }
         },
@@ -159,8 +159,8 @@
             "logPath": "/work/lamp/.benchhand/runs/3f9c1a7b02de.log",
             "exitCode": null,
             "error": null,
-            "createdAt": "2026-03-02T09:14:07+00:00",
-            "startedAt": "2026-03-02T09:14:07+00:00",
+            "createdAt": "2026-03-02T09:14:07Z",
+            "startedAt": "2026-03-02T09:14:07Z",
             "finishedAt": null,
             "x-conformance-unknown": true
           }
@@ -198,8 +198,8 @@
             "logPath": "/work/lamp/.benchhand/runs/3f9c1a7b02de.log",
             "exitCode": null,
             "error": null,
-            "createdAt": "2026-03-02T09:14:07+00:00",
-            "startedAt": "2026-03-02T09:14:07+00:00",
+            "createdAt": "2026-03-02T09:14:07Z",
+            "startedAt": "2026-03-02T09:14:07Z",
             "finishedAt": null
           }
         },
@@ -218,9 +218,9 @@
             "logPath": "/work/lamp/.benchhand/runs/3f9c1a7b02de.log",
             "exitCode": 0,
             "error": null,
-            "createdAt": "2026-03-02T09:14:07+00:00",
-            "startedAt": "2026-03-02T09:14:07+00:00",
-            "finishedAt": "2026-03-02T09:16:41+00:00"
+            "createdAt": "2026-03-02T09:14:07Z",
+            "startedAt": "2026-03-02T09:14:07Z",
+            "finishedAt": "2026-03-02T09:16:41Z"
           }
         },
         {
@@ -239,9 +239,9 @@
             "logPath": "/work/lamp/.benchhand/runs/3f9c1a7b02de.log",
             "exitCode": 0,
             "error": null,
-            "createdAt": "2026-03-02T09:14:07+00:00",
-            "startedAt": "2026-03-02T09:14:07+00:00",
-            "finishedAt": "2026-03-02T09:16:41+00:00",
+            "createdAt": "2026-03-02T09:14:07Z",
+            "startedAt": "2026-03-02T09:14:07Z",
+            "finishedAt": "2026-03-02T09:16:41Z",
             "x-conformance-unknown": true
           }
         },
@@ -261,9 +261,9 @@
             "logPath": "/work/lamp/.benchhand/runs/3f9c1a7b02de.log",
             "exitCode": 0,
             "error": null,
-            "createdAt": "2026-03-02T09:14:07+00:00",
-            "startedAt": "2026-03-02T09:14:07+00:00",
-            "finishedAt": "2026-03-02T09:16:41+00:00"
+            "createdAt": "2026-03-02T09:14:07Z",
+            "startedAt": "2026-03-02T09:14:07Z",
+            "finishedAt": "2026-03-02T09:16:41Z"
           }
         },
         {
@@ -281,9 +281,9 @@
             "logPath": "/work/lamp/.benchhand/runs/a81e5c0d77b4.log",
             "exitCode": 3,
             "error": "the job exited with status 3",
-            "createdAt": "2026-03-02T09:20:00+00:00",
-            "startedAt": "2026-03-02T09:20:00+00:00",
-            "finishedAt": "2026-03-02T09:20:12+00:00"
+            "createdAt": "2026-03-02T09:20:00Z",
+            "startedAt": "2026-03-02T09:20:00Z",
+            "finishedAt": "2026-03-02T09:20:12Z"
           }
         },
         {
@@ -302,9 +302,9 @@
             "logPath": "/work/lamp/.benchhand/runs/a81e5c0d77b4.log",
             "exitCode": 3,
             "error": "the job exited with status 3",
-            "createdAt": "2026-03-02T09:20:00+00:00",
-            "startedAt": "2026-03-02T09:20:00+00:00",
-            "finishedAt": "2026-03-02T09:20:12+00:00",
+            "createdAt": "2026-03-02T09:20:00Z",
+            "startedAt": "2026-03-02T09:20:00Z",
+            "finishedAt": "2026-03-02T09:20:12Z",
             "x-conformance-unknown": true
           }
         },
@@ -324,9 +324,9 @@
             "logPath": "/work/lamp/.benchhand/runs/a81e5c0d77b4.log",
             "exitCode": 3,
             "error": "the job exited with status 3",
-            "createdAt": "2026-03-02T09:20:00+00:00",
-            "startedAt": "2026-03-02T09:20:00+00:00",
-            "finishedAt": "2026-03-02T09:20:12+00:00"
+            "createdAt": "2026-03-02T09:20:00Z",
+            "startedAt": "2026-03-02T09:20:00Z",
+            "finishedAt": "2026-03-02T09:20:12Z"
           }
         },
         {

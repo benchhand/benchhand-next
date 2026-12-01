@@ -114,6 +114,7 @@ ignore_names = [
   "evaluation_context", # a parameter of the OpenFeature provider methods, which the file provider ignores
   "factor",             # a UnitEntry field (benchhand_contracts/quantity.py); read by record/units.py once bhn-zgcd lands
   "evolve",             # ContractValidator's method (benchhand_contracts/validation.py), called by jsonschema
+  "JOB_HANDLE_MAX_BYTES", # spec 004's handle budget (benchhand_core/jobs/limits.py); spec 011's cut imports it once bhn-ozek lands
   # Keys of the TypedDicts that tools/inventory writes to prototype-inventory.json; the renderer and the drift
   # check read them by name.
   "map_entry",
