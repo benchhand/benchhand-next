@@ -79,6 +79,9 @@ No path a rule can reach is typed `dyn`, and there is no exception list. A real 
 | `additionalProperties: {schema}` | `map<string, V>` | `map(string, V)` |
 | array | `repeated` | `list(T)` |
 | `enum` of strings | `string` | `string`; the values aren't checked |
+| `oneOf` or `anyOf` whose branches are all `type: string` (format, pattern, length only) | `string` | `string`; the validator keeps the branch constraints |
+
+**Amended 2026-12-01 (bhn-kx84): a union of string branches is a string.** The lead ruled on this in the PR #68 review on 2026-12-01. A `oneOf` or `anyOf` whose every branch is `type: string` maps to `string` when only validation keywords, such as `format`, `pattern` or a length bound, tell the branches apart. Each branch may sit behind a `$ref`. `record/product`'s `basis_item_name` and the `producer.bundle` of `record/manufacturing-findings` are such unions. The branches differ only in constraints the validator checks, so they carry no shape of their own, and the CEL type stays a scalar. A union of mixed JSON types, or one with an object or an `enum` branch, still carries shapes and is still refused.
 
 ### Presence semantics
 
