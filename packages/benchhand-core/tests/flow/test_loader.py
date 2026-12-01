@@ -2,23 +2,35 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The flow loader (spec 001, US2, FR-003 to FR-005, FR-007 and FR-064; SC-003): the prototype flow loads clean on
-the syntax-only stand-in, and each refusal is reported with its path, line, column and caret, all in one pass."""
+"""The flow loader (spec 001, US2, FR-003 to FR-005, FR-007, FR-063 and FR-064; SC-003): the prototype flow loads
+clean on the syntax-only stand-in, each refusal is reported with its path, line, column and caret, all in one pass,
+and input over a bound is refused with one finding before it is parsed."""
 
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
-from benchhand_core.flow import loader
+import yaml
+from benchhand_contracts import schema_at
+from benchhand_core.flow import limits, loader
 from benchhand_core.flow.cel import CelCheck, CelHostUnavailable, CelIssue, CelUnavailableError, ScopeSlot
 from benchhand_core.flow.definition import FlowLoad, LoadIssue, RuleListKind, VerifiedRuleList
+from benchhand_core.flow.limits import (
+    DEFAULT_LIMITS,
+    ActivationLimitExceeded,
+    FlowLimits,
+    bounded_eval,
+    file_bound,
+)
 from benchhand_core.flow.literals import mask_message
 from benchhand_core.flow.loader import load_flow
 from benchhand_core.flow.records import read_evaluation_record
+from benchhand_core.record import documents
 
-from .conftest import SyntaxOnlyCel, TypedCel, flow_source, verified_bundles
+from .conftest import PROTOTYPE_FLOW, SyntaxOnlyCel, TypedCel, flow_source, verified_bundles
 
 SECRET = "hunter2-sensitive"  # gitleaks:allow (a synthetic sensitive literal the findings must never show)
 
@@ -423,3 +435,168 @@ def test_a_decision_file_name_with_a_backslash_is_named_by_its_folder(lamp_arm: 
         ("decision.file_name", "hw/decisions")
     ]
     assert SECRET not in read.findings[0].message
+
+
+# FR-063: the bounds, each on a fixture just over it.
+
+
+def _padded(text: str, size: int) -> bytes:
+    """`text` with a trailing YAML comment that brings it to `size` bytes. The comment holds the sensitive
+    literal, so a finding that quoted the file would show it."""
+    raw = (text if text.endswith("\n") else text + "\n").encode() + f"# {SECRET} ".encode()
+    assert len(raw) < size
+    return raw + b"x" * (size - len(raw))
+
+
+def _nested(levels: int) -> str:
+    """A top-level key whose value nests so that, with the file's top-level mapping, there are `levels` levels."""
+    return f"{SECRET}: " + "[" * (levels - 1) + "]" * (levels - 1) + "\n"
+
+
+def _bound(issue: LoadIssue, file: str, limit: str) -> None:
+    assert (issue.code, issue.file, issue.pointer, issue.line, issue.excerpt) == (
+        limits.LIMIT_EXCEEDED,
+        file,
+        "",
+        None,
+        None,
+    )
+    assert limit in issue.message
+    assert SECRET not in issue.finding().message
+
+
+def _load_with(
+    folder: Path, source: bytes, bounds: FlowLimits = DEFAULT_LIMITS, cel: SyntaxOnlyCel | None = None
+) -> FlowLoad:
+    return load_flow(
+        source,
+        cel=SyntaxOnlyCel() if cel is None else cel,
+        rule_lists=verified_bundles(folder),
+        limits=bounds,
+    )
+
+
+def test_flow_file_over_size_bound(flow_folder: Path) -> None:
+    text = flow_source(flow_folder).decode()
+    cel = SyntaxOnlyCel()
+    over = _load_with(flow_folder, _padded(text, DEFAULT_LIMITS.max_file_bytes + 1), cel=cel)
+    _bound(_only(over, limits.LIMIT_EXCEEDED), "flow.yaml", "flow.max_file_bytes")
+    assert cel.checked == []  # refused before any parse, so no expression was reached
+    at = _load_with(flow_folder, _padded(text, DEFAULT_LIMITS.max_file_bytes))
+    assert at.flow is not None, at.issues
+
+
+def test_flow_file_over_depth_bound(flow_folder: Path) -> None:
+    text = flow_source(flow_folder).decode()
+    cel = SyntaxOnlyCel()
+    over = _load_with(flow_folder, (text + _nested(65)).encode(), cel=cel)
+    _bound(_only(over, limits.LIMIT_EXCEEDED), "flow.yaml", "flow.max_depth")
+    assert cel.checked == []
+    # At the bound the file is parsed, and the contract refuses the key it doesn't declare.
+    at = _codes(_load_with(flow_folder, (text + _nested(64)).encode()))
+    assert limits.LIMIT_EXCEEDED not in at and loader.CONTRACT in at
+
+
+def test_an_alias_counts_the_levels_of_the_collection_it_names() -> None:
+    # No collection is written deeper than 33 levels, but the alias stands for the anchored 32 levels.
+    anchored = "a: &deep " + "[" * 32 + "]" * 32 + "\n"
+    within = anchored + "b: " + "[" * 31 + "*deep" + "]" * 31 + "\n"
+    over = anchored + "b: " + "[" * 32 + "*deep" + "]" * 32 + "\n"
+    assert file_bound("flow.yaml", within.encode(), DEFAULT_LIMITS) is None
+    issue = file_bound("flow.yaml", over.encode(), DEFAULT_LIMITS)
+    assert issue is not None and issue.code == limits.LIMIT_EXCEEDED
+
+
+def test_a_rule_list_over_its_bound_is_refused_without_a_parse(flow_folder: Path) -> None:
+    path = flow_folder / "fidelity.celpolicy"
+    path.write_text(path.read_text(encoding="utf-8") + _nested(65), encoding="utf-8")
+    _bound(_only(_load(flow_folder), limits.LIMIT_EXCEEDED), "fidelity.celpolicy", "flow.max_depth")
+
+
+def test_policy_file_over_size_bound() -> None:
+    example = schema_at("https://benchhand.github.io/benchhand/contracts/record/policy.schema.json")[
+        "examples"
+    ][1]
+    text = yaml.safe_dump(example, sort_keys=False)
+    over = file_bound(documents.POLICY.path, _padded(text, DEFAULT_LIMITS.max_file_bytes + 1), DEFAULT_LIMITS)
+    assert over is not None
+    _bound(over, "hw/policy.yaml", "flow.max_file_bytes")
+    assert (
+        file_bound(documents.POLICY.path, _padded(text, DEFAULT_LIMITS.max_file_bytes), DEFAULT_LIMITS)
+        is None
+    )
+
+
+def _undeclared_edges(folder: Path, count: int) -> None:
+    edges = "".join("  - {from: ground, to: intent, gate: no_such_gate}\n" for _ in range(count))
+    _seed(folder, "flow.yaml", "edges:\n", "edges:\n" + edges)
+
+
+def test_diagnostics_cap(flow_folder: Path) -> None:
+    _undeclared_edges(flow_folder, 101)
+    issues = _load(flow_folder).issues
+    assert [issue.code for issue in issues] == [loader.UNDECLARED_GATE] * 100 + [limits.TOO_MANY_ISSUES]
+    assert [issue.pointer for issue in issues[:100]] == [f"/edges/{index}/gate" for index in range(100)]
+    cap = issues[-1]
+    assert (cap.file, cap.line) == ("flow.yaml", None)
+    assert cap.message.startswith("1 more issues") and "flow.max_issues, 100" in cap.message
+
+
+def test_diagnostics_at_the_cap_are_all_reported(flow_folder: Path) -> None:
+    _undeclared_edges(flow_folder, 100)
+    assert _codes(_load(flow_folder)) == [loader.UNDECLARED_GATE] * 100
+
+
+def test_a_limit_is_tuned_up_to_its_ceiling(flow_folder: Path) -> None:
+    raised = FlowLimits(
+        max_file_bytes=2 * DEFAULT_LIMITS.max_file_bytes, max_issues=FlowLimits.ceiling("max_issues")
+    )
+    padded = _padded(flow_source(flow_folder).decode(), DEFAULT_LIMITS.max_file_bytes + 1)
+    load = _load_with(flow_folder, padded, raised)
+    assert load.flow is not None, load.issues
+    _undeclared_edges(flow_folder, 101)
+    assert _codes(_load_with(flow_folder, flow_source(flow_folder), raised)) == [loader.UNDECLARED_GATE] * 101
+    assert (FlowLimits.ceiling("max_depth"), FlowLimits.ceiling("max_file_bytes")) == (256, 16 * 1024 * 1024)
+    with pytest.raises(ValueError, match="flow.max_depth must be from 1 to 256"):
+        FlowLimits(max_depth=257)
+
+
+def _record_bytes(root: Path) -> dict[str, bytes]:
+    return {
+        str(path.relative_to(root)): path.read_bytes() for path in sorted(root.rglob("*")) if path.is_file()
+    }
+
+
+class _CountingCel(SyntaxOnlyCel):
+    def __init__(self) -> None:
+        super().__init__()
+        self.evaluated = 0
+
+    def eval(self, program: object, activation: Mapping[str, object]) -> object:
+        self.evaluated += 1
+        return super().eval(program, activation)
+
+
+def test_activation_list_over_bound(lamp_arm: Path) -> None:
+    before = _record_bytes(lamp_arm)
+    cel = _CountingCel()
+    program = cel.check(ScopeSlot.gate_requirement, "record.parts.all(part, size(part.ids) > 0)").program
+    # The list over the bound is two levels inside the activation.
+    over = {"record": {"parts": [{"ids": list(range(DEFAULT_LIMITS.max_activation_entries + 1))}]}}
+    with pytest.raises(ActivationLimitExceeded) as refused:
+        bounded_eval(cel, program, over, DEFAULT_LIMITS)
+    assert refused.value.code == limits.EVAL_LIMIT_EXCEEDED
+    assert "flow.max_activation_entries, 10000" in refused.value.message
+    assert cel.evaluated == 0
+    assert _record_bytes(lamp_arm) == before
+    at = {"record": {"parts": [{"ids": list(range(DEFAULT_LIMITS.max_activation_entries))}]}}
+    assert bounded_eval(cel, program, at, DEFAULT_LIMITS) is True
+    assert cel.evaluated == 1
+
+
+def test_shipped_flow_within_bounds() -> None:
+    # STUB(bhn-cqv): the prototype flow stands in for the shipped flow; the test moves to flow/data/ when FE-2 lands.
+    for path in sorted(PROTOTYPE_FLOW.iterdir()):
+        assert file_bound(path.name, path.read_bytes(), DEFAULT_LIMITS) is None, path.name
+    load = _load_with(PROTOTYPE_FLOW, flow_source(PROTOTYPE_FLOW))
+    assert load.flow is not None, load.issues

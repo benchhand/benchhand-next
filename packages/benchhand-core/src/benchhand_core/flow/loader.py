@@ -9,9 +9,10 @@ independent issue in one pass, each with its path in the file, its line, its col
 be composed into YAML nodes gives one structural finding with its line, and its checks stop there. A key given
 twice is refused, and every part of the file that the repeat doesn't make ambiguous is still checked.
 
-The loader opens no file. Its caller reads flow.yaml, so confined reads (FR-062, bead `bhn-sbmn`) and the size and
-depth bounds (FR-063, bead `bhn-jg26`) wrap the read without a change here. A rule list is read from the exact
-bytes the host verified, never from a second read (FR-005).
+The loader opens no file. Its caller reads flow.yaml, so confined reads (FR-062, bead `bhn-sbmn`) wrap the read
+without a change here. The bytes it is given meet the size and depth bounds before any YAML parse, and one load
+reports at most its issue bound (FR-063, `flow/limits.py`). A rule list is read from the exact bytes the host
+verified, never from a second read (FR-005).
 """
 
 from __future__ import annotations
@@ -37,6 +38,7 @@ from benchhand_core.flow.definition import (
     VerifiedRuleList,
 )
 from benchhand_core.flow.expressions import FoundExpression, standalone_expressions
+from benchhand_core.flow.limits import DEFAULT_LIMITS, FlowLimits, capped, file_bound
 from benchhand_core.flow.literals import literal_offsets, mask_message
 from benchhand_core.flow.locate import DuplicateKey, Location, YamlLocator, compose, unique_keys_data
 from benchhand_core.record.contracts import shown_location
@@ -402,11 +404,16 @@ def _none_outputs(document: _Document) -> list[LoadIssue]:
     ]
 
 
-def _fidelity(bound: Mapping[RuleListKind, tuple[str, VerifiedRuleList]]) -> list[LoadIssue]:
+def _fidelity(
+    bound: Mapping[RuleListKind, tuple[str, VerifiedRuleList]], limits: FlowLimits
+) -> list[LoadIssue]:
     # The flow's own fidelity list, read from the bytes its bundle verified.
     if RuleListKind.fidelity not in bound:
         return []
     file, rule_list = bound[RuleListKind.fidelity]
+    over = file_bound(file, rule_list.source, limits)
+    if over is not None:
+        return [over]
     document, issues = _parse(file, RULES_SCHEMA, rule_list.source)
     if document is None:
         return issues
@@ -430,13 +437,12 @@ def _flow_checks(document: _Document) -> Iterable[LoadIssue]:
         yield from (issue for issue in check(document) if document.clear(issue.pointer))
 
 
-def _in_file_order(issues: Iterable[LoadIssue]) -> tuple[LoadIssue, ...]:
-    return tuple(
-        sorted(
-            issues,
-            key=lambda issue: (issue.file != FLOW_FILE, issue.file, issue.line or 0, issue.column or 0),
-        )
+def _in_file_order(issues: Iterable[LoadIssue], limits: FlowLimits) -> tuple[LoadIssue, ...]:
+    ordered = sorted(
+        issues,
+        key=lambda issue: (issue.file != FLOW_FILE, issue.file, issue.line or 0, issue.column or 0),
     )
+    return capped(tuple(ordered), FLOW_FILE, limits)
 
 
 def load_flow(
@@ -444,21 +450,27 @@ def load_flow(
     *,
     cel: FlowCel | None = None,
     rule_lists: Mapping[RuleListKind, VerifiedRuleList] | None = None,
+    limits: FlowLimits = DEFAULT_LIMITS,
 ) -> FlowLoad:
     """Load flow.yaml from its bytes, checking its expressions with `cel` and taking each rule list it names
-    from `rule_lists`, which spec 002's host verified, keyed by kind. Every issue is reported, and the flow loads
-    only when there is none.
+    from `rule_lists`, which spec 002's host verified, keyed by kind. Every issue is reported, up to
+    `limits.max_issues`, and the flow loads only when there is none. Bytes over `limits`' size or depth bound
+    give their one `flow.load.limit_exceeded` issue and are not parsed.
 
     Without `cel`, the default `CelHostUnavailable` refuses the load with `flow.load.cel_unavailable`."""
+    source = bytes(source)
+    over = file_bound(FLOW_FILE, source, limits)
+    if over is not None:
+        return FlowLoad(None, (over,))
     verified = {
         kind: VerifiedRuleList(
             rule_list.kind, bytes(rule_list.source), rule_list.bundle.model_copy(deep=True)
         )
         for kind, rule_list in (rule_lists or {}).items()
     }
-    document, issues = _parse(FLOW_FILE, FLOW_SCHEMA, bytes(source))
+    document, issues = _parse(FLOW_FILE, FLOW_SCHEMA, source)
     if document is None:
-        return FlowLoad(None, _in_file_order(issues))
+        return FlowLoad(None, _in_file_order(issues, limits))
     expressions = _Expressions(CelHostUnavailable() if cel is None else cel)
     bound, bundle_issues = _rule_lists(document, verified)
     issues = [
@@ -466,10 +478,10 @@ def load_flow(
         *_flow_checks(document),
         *expressions.issues(document),
         *bundle_issues,
-        *_fidelity(bound),
+        *_fidelity(bound, limits),
     ]
     if issues:
-        return FlowLoad(None, _in_file_order(issues))
+        return FlowLoad(None, _in_file_order(issues, limits))
     loaded_lists = {kind: rule_list for kind, (_, rule_list) in bound.items()}
     loaded = LoadedFlow(Flow.model_validate(document.data), tuple(expressions.checked), loaded_lists)
     return FlowLoad(loaded, ())
