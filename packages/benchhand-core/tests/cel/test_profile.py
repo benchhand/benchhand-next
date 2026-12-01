@@ -1,0 +1,264 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The host's load of a scope's packaged profile (spec 002, FR-023, FR-038; US1 scenario 4, the JCS vector)."""
+
+from __future__ import annotations
+
+import json
+import time
+from pathlib import Path
+
+import pytest
+from benchhand_contracts.models.cel.scope_schema import ScopeSlot
+from benchhand_core.cel import CelHost, ScopeRefused
+from benchhand_core.cel.findings import (
+    DESCRIPTOR_SET_MISMATCH,
+    EXTENSION_UNSUPPORTED,
+    LIMIT_EXCEEDED,
+    OPTION_UNSUPPORTED,
+    PROFILE_INVALID,
+    UNKNOWN_TYPE,
+)
+from benchhand_core.cel.host import PACKAGED_PROFILES
+from benchhand_core.cel.profile import EXTENSION_INVENTORY, manifest_digest, profile_digest
+
+from .conftest import GATE, rewrite_manifest
+
+REPO_ROOT = Path(__file__).resolve().parents[4]
+JCS_VECTOR = REPO_ROOT / "tests" / "fixtures" / "cel" / "jcs-vector"
+SCOPES = {ScopeSlot.gate_requirement: GATE}
+
+
+def _refusal(folder: Path, scope: str = GATE, **bounds: int) -> ScopeRefused:
+    with pytest.raises(ScopeRefused) as refused:
+        CelHost(SCOPES, profiles=folder, **bounds).load(scope)
+    return refused.value
+
+
+def _codes(refused: ScopeRefused) -> list[str]:
+    return [finding.code for finding in refused.findings]
+
+
+def test_host_reproduces_the_jcs_vector_digest_from_the_manifest_bytes() -> None:
+    digest = (JCS_VECTOR / "sha256.txt").read_text(encoding="ascii").strip()
+    assert manifest_digest("jcs_vector", (JCS_VECTOR / "manifest.json").read_bytes()) == digest
+
+
+@pytest.mark.parametrize("scope", ["synthetic.gate", "synthetic.part", "synthetic.verification"])
+def test_each_packaged_scope_loads_with_the_digest_of_its_manifest(scope: str) -> None:
+    loaded = CelHost({}).load(scope)
+    manifest = json.loads(PACKAGED_PROFILES.joinpath(f"{scope}.profile.json").read_bytes())
+    assert loaded.name == scope
+    assert loaded.profile_digest == profile_digest(manifest, scope)
+    assert loaded.manifest.name == scope
+
+
+def test_loaded_manifest_is_a_copy() -> None:
+    loaded = CelHost({}).load(GATE)
+    loaded.manifest.variables.clear()
+    assert [variable.name for variable in loaded.manifest.variables] == ["decision"]
+
+
+def test_altered_descriptor_set_bytes_are_refused_before_an_environment_is_built(
+    profiles: Path, no_environment: list[object]
+) -> None:
+    descriptor_set = profiles / f"{GATE}.binpb"
+    data = bytearray(descriptor_set.read_bytes())
+    data[-1] ^= 0x01
+    descriptor_set.write_bytes(bytes(data))
+
+    refused = _refusal(profiles)
+
+    assert _codes(refused) == [DESCRIPTOR_SET_MISMATCH]
+    assert "benchhand_contracts/cel/synthetic.gate.binpb" in refused.findings[0].message
+    assert "Reinstall benchhand" in (refused.findings[0].action or "")
+    assert no_environment == []
+
+
+@pytest.mark.parametrize(
+    "extensions",
+    [
+        [{"name": "math", "version": 3}],
+        [{"name": "sets", "version": 1}],
+        [{"name": "bindings", "version": 0}],
+    ],
+    ids=["math-3", "sets-1", "bindings"],
+)
+def test_extension_version_outside_the_inventory_is_refused_before_an_environment_is_built(
+    profiles: Path, no_environment: list[object], extensions: list[dict[str, object]]
+) -> None:
+    rewrite_manifest(profiles, GATE, {"extensions": extensions})
+    refused = _refusal(profiles)
+    assert _codes(refused) == [EXTENSION_UNSUPPORTED]
+    assert (
+        f"extension {extensions[0]['name']} at version {extensions[0]['version']}"
+        in refused.findings[0].message
+    )
+    assert no_environment == []
+
+
+def test_the_inventory_holds_the_first_profiles_extensions_at_their_research_r5_versions() -> None:
+    for name, version in [("math", 2), ("optional", 2), ("lists", 2), ("sets", 0)]:
+        assert version in EXTENSION_INVENTORY[name]
+
+
+def test_every_extension_and_option_the_engine_cant_set_is_reported_together(
+    profiles: Path, no_environment: list[object]
+) -> None:
+    options = {
+        "cross_type_numeric_comparisons": True,
+        "homogeneous_aggregate_literals": False,
+        "other": False,
+    }
+    rewrite_manifest(profiles, GATE, {"extensions": [{"name": "math", "version": 9}], "options": options})
+    refused = _refusal(profiles)
+    assert _codes(refused) == [EXTENSION_UNSUPPORTED, OPTION_UNSUPPORTED, OPTION_UNSUPPORTED]
+    assert "checker option cross_type_numeric_comparisons" in refused.findings[1].message
+    assert "checker option other" in refused.findings[2].message
+    assert no_environment == []
+
+
+def test_manifest_past_its_size_bound_is_refused(profiles: Path) -> None:
+    size = (profiles / f"{GATE}.profile.json").stat().st_size
+    refused = _refusal(profiles, max_artifact_bytes=size - 1)
+    assert _codes(refused) == [LIMIT_EXCEEDED]
+    assert "cel.max_artifact_bytes" in refused.findings[0].message
+    CelHost(SCOPES, profiles=profiles, max_artifact_bytes=size).load(GATE)
+
+
+@pytest.mark.parametrize(
+    ("content", "reason"),
+    [
+        (b"{not json", "isn't JSON"),
+        (None, "isn't in the installed distribution"),
+    ],
+    ids=["not-json", "missing"],
+)
+def test_manifest_that_cant_be_read_is_refused(profiles: Path, content: bytes | None, reason: str) -> None:
+    manifest = profiles / f"{GATE}.profile.json"
+    if content is None:
+        manifest.unlink()
+    else:
+        manifest.write_bytes(content)
+    refused = _refusal(profiles)
+    assert _codes(refused) == [PROFILE_INVALID]
+    assert reason in refused.findings[0].message
+
+
+def test_manifest_that_breaks_its_contract_is_refused_with_the_pointer(profiles: Path) -> None:
+    rewrite_manifest(profiles, GATE, {"manifest_version": 2})
+    refused = _refusal(profiles)
+    assert _codes(refused) == [PROFILE_INVALID]
+    assert "Cel.Profile at /manifest_version" in refused.findings[0].message
+
+
+def test_manifest_of_another_scope_is_refused(profiles: Path) -> None:
+    rewrite_manifest(profiles, GATE, {"name": "synthetic.other"})
+    assert _codes(_refusal(profiles)) == [PROFILE_INVALID]
+
+
+def test_manifest_that_repeats_a_key_is_refused(profiles: Path) -> None:
+    # json.loads would keep the last member, so the digest would be that of the manifest without the first.
+    manifest = profiles / f"{GATE}.profile.json"
+    text = manifest.read_text(encoding="utf-8")
+    manifest.write_text(
+        text.replace('"container": ""', '"container": "x", "container": ""'), encoding="utf-8"
+    )
+    refused = _refusal(profiles)
+    assert _codes(refused) == [PROFILE_INVALID]
+    assert "repeats a key" in refused.findings[0].message
+
+
+def _nested(levels: int) -> str:
+    return "[" * levels + "]" * levels
+
+
+@pytest.mark.parametrize("levels", [64, 200_000], ids=["65-levels", "past-the-decoders-recursion-limit"])
+def test_manifest_nested_past_its_depth_bound_is_refused_before_it_is_decoded(
+    profiles: Path, levels: int
+) -> None:
+    # The manifest object is level 1, so 64 nested arrays in it make 65 levels.
+    manifest = profiles / f"{GATE}.profile.json"
+    manifest.write_text('{"container": ' + _nested(levels) + "}", encoding="utf-8")
+    refused = _refusal(profiles)
+    assert _codes(refused) == [LIMIT_EXCEEDED]
+    assert "cel.max_json_depth" in refused.findings[0].message
+
+
+def test_the_depth_scan_skips_brackets_inside_strings(profiles: Path) -> None:
+    rewrite_manifest(profiles, GATE, {"container": '\\"' + "[" * 100 + "{" * 100})
+    refused = _refusal(profiles)
+    assert _codes(refused) == [PROFILE_INVALID]
+    assert "Cel.Profile at /container" in refused.findings[0].message
+
+
+def _write_manifest(folder: Path, text: str) -> None:
+    (folder / f"{GATE}.profile.json").write_text(text, encoding="utf-8")
+
+
+def test_the_depth_bound_admits_its_bound(profiles: Path) -> None:
+    # 63 nested arrays in the manifest object make 64 levels: past the scan, refused by the contract instead.
+    _write_manifest(profiles, '{"container": ' + _nested(63) + "}")
+    assert _codes(_refusal(profiles)) == [PROFILE_INVALID]
+
+
+def test_an_escaped_backslash_ends_its_escape_so_the_brackets_after_the_string_count(profiles: Path) -> None:
+    _write_manifest(profiles, '{"container": "\\\\", "b": ' + _nested(64) + "}")
+    assert _codes(_refusal(profiles)) == [LIMIT_EXCEEDED]
+
+
+ADVERSARIAL_BOUND = 1024 * 1024
+
+
+def _exactly_the_bound(prefix: str, run: str) -> str:
+    """``prefix`` then ``run`` repeated, cut to exactly ``ADVERSARIAL_BOUND`` bytes."""
+    return (prefix + run * (ADVERSARIAL_BOUND // len(run) + 1))[:ADVERSARIAL_BOUND]
+
+
+ADVERSARIAL = {
+    "quote-backslash runs": _exactly_the_bound('{"a":', '"\\'),
+    "escaped quotes in an unterminated string": _exactly_the_bound('{"a":"', '\\"'),
+    "a run of backslashes": _exactly_the_bound('{"a":"', "\\"),
+    "a run of quotes": _exactly_the_bound('{"a":', '"'),
+    "brackets between unterminated strings": _exactly_the_bound('{"a":', '["\\'),
+}
+
+
+@pytest.mark.parametrize("text", ADVERSARIAL.values(), ids=ADVERSARIAL.keys())
+def test_the_depth_scan_of_a_bound_sized_malformed_manifest_takes_linear_time(
+    profiles: Path, text: str
+) -> None:
+    # The cases of middleware/tests/test_parse.py, whose scanner this read shares: a scan that matched each
+    # string with a backtracking pattern grew with the square of the size on them.
+    _write_manifest(profiles, text)
+    start = time.perf_counter()
+
+    refused = _refusal(profiles, max_artifact_bytes=ADVERSARIAL_BOUND)
+
+    assert time.perf_counter() - start < 10.0
+    assert _codes(refused) in ([PROFILE_INVALID], [LIMIT_EXCEEDED])
+
+
+def test_variable_whose_message_isnt_in_the_descriptor_set_is_refused(profiles: Path) -> None:
+    rewrite_manifest(
+        profiles, GATE, {"variables": [{"name": "decision", "type": "benchhand.contracts.Missing"}]}
+    )
+    refused = _refusal(profiles)
+    assert _codes(refused) == [UNKNOWN_TYPE]
+    assert "benchhand.contracts.Missing, the type of variable decision" in refused.findings[0].message
+
+
+def test_refusal_names_the_packaged_file_never_a_host_path(profiles: Path) -> None:
+    rewrite_manifest(profiles, GATE, {"extensions": [{"name": "math", "version": 9}]})
+    finding = _refusal(profiles).findings[0]
+    assert str(profiles) not in finding.model_dump_json()
+    assert finding.path is None
+    assert finding.subject == GATE
+    assert finding.message.startswith("benchhand_contracts/cel/synthetic.gate.profile.json: ")
+
+
+def test_a_name_that_isnt_a_scope_name_never_reaches_the_file_system(profiles: Path) -> None:
+    with pytest.raises(ValueError, match="not a scope name"):
+        CelHost(SCOPES, profiles=profiles).load("../cel/synthetic.gate")

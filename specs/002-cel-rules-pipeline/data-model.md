@@ -128,6 +128,7 @@ file, and the line and column where they apply (SC-009).
 | `cel.scope.not_structural` | a reachable node has more than one shape; the message names the path and the reason | FR-003 |
 | `cel.profile.not_canonical` | a manifest holds a float, a non-ASCII string or an integer beyond 2^53 - 1 | FR-009 |
 | `cel.profile.unknown_type` | a variable declaration's type is neither a CEL primitive nor a message of the scope's descriptor set, as when the variable's node types as a list, a map or a nullable scalar; the message names the variable, and the type only when it has a message name's form | FR-007 |
+| `cel.profile.invalid` | a packaged manifest or descriptor set that is missing, isn't JSON, fails `Cel.Profile`, names another scope, or doesn't load; the action is reinstalling benchhand | FR-023, FR-024 |
 | `cel.descriptor_set.mismatch` | the loaded bytes differ from the manifest's SHA-256 | FR-015, FR-023 |
 | `cel.extension.unsupported` | an extension version outside the engine's inventory | FR-016, FR-023 |
 | `cel.option.unsupported` | an option the engine can't set | FR-016, FR-023 |

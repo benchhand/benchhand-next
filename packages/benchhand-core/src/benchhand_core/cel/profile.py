@@ -12,22 +12,44 @@ that isn't ASCII, and no integer beyond ±(2^53 - 1). One outside it is refused 
 A manifest nested deeper than its bound is refused with ``cel.limit.exceeded`` (FR-048). Both refusals come from
 one iterative scan, before the recursive encoder sees the manifest.
 
+``read_scope_profile`` reads a scope's packaged manifest and descriptor set and verifies them before the host
+builds any environment (FR-023, FR-038): the descriptor set's bytes must match the manifest's SHA-256, and every
+extension version and checker option must be one the host's engine can set.
+
 Input is plain JSON values as produced by ``json.loads``. Objects with hostile ``__eq__``, metaclasses or
 overridden dunders beyond these type checks are outside the threat model (single-user, spec 003 FR-063)."""
 
 from __future__ import annotations
 
+import hashlib
+import json
+import re
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from importlib.resources.abc import Traversable
+from types import MappingProxyType
 
-from benchhand_contracts.validation import redacted_pointer
+from benchhand_contracts.models.cel.profile_schema import (
+    BenchhandCelEnvironmentProfileManifestProvisional as EnvironmentProfile,
+)
+from benchhand_contracts.validation import redacted_pointer, violations
 from pydantic import JsonValue
 
+from benchhand_core.cel.findings import (
+    DESCRIPTOR_SET_MISMATCH,
+    EXTENSION_UNSUPPORTED,
+    LIMIT_EXCEEDED,
+    NOT_CANONICAL,
+    OPTION_UNSUPPORTED,
+    PROFILE_INVALID,
+    packaged_file,
+    profile_finding,
+)
 from benchhand_core.middleware.digest import canonical_json, canonical_sha256
+from benchhand_core.middleware.parse import nests_deeper_than
 from benchhand_core.record.finding import Finding, error
 
 PROFILE_SCHEMA_ID = "https://benchhand.github.io/benchhand/contracts/cel/profile.schema.json"
-NOT_CANONICAL = "cel.profile.not_canonical"
-LIMIT_EXCEEDED = "cel.limit.exceeded"
 MAX_PROFILE_INTEGER = 2**53 - 1
 """The largest magnitude of an integer in a manifest: I-JSON's safe range, which RFC 8785 (Appendix B, note 1)
 recommends and ``middleware.digest`` enforces. 2^53 itself is refused, since a double can't tell it from
@@ -186,3 +208,202 @@ def _value_outside_subset(member: _Member) -> _Outside | None:
 
 def _pointer(member: _Member) -> str:
     return redacted_pointer(PROFILE_SCHEMA_ID, member.parts)
+
+
+# --- the packaged profile of a scope (FR-023, FR-038) -----------------------------------------------------
+
+PROFILE_SUFFIX = ".profile.json"
+MAX_ARTIFACT_BYTES = 4 * 1024 * 1024
+"""The size bound on a manifest or a descriptor set, registry entry ``cel.max_artifact_bytes`` (FR-048)."""
+# STUB(bhn-ektj): spec 009's limit registry gives the value.
+MAX_ARTIFACT_BYTES_CEILING = 64 * 1024 * 1024
+"""The ceiling of ``cel.max_artifact_bytes`` (FR-048): no setting may raise the bound past it."""
+# STUB(bhn-ektj): spec 009's limit registry gives the value.
+
+EXTENSION_INVENTORY: Mapping[str, frozenset[int]] = MappingProxyType(
+    {
+        "math": frozenset({0, 1, 2}),
+        "optional": frozenset({0, 1, 2}),
+        "lists": frozenset({0, 1, 2}),
+        "sets": frozenset({0}),
+        "strings": frozenset({0, 1, 2, 3, 4}),
+        "encoders": frozenset({0}),
+    }
+)
+"""The extension versions, in cel-go's numbering, that cel-expr-python 0.1.4 implements (research R5). For a
+version it lacks, the engine builds the environment without an error and the functions are missing, so the host
+refuses any version outside this table (ADR-0020)."""
+OPTION_INVENTORY: Mapping[str, frozenset[bool]] = MappingProxyType(
+    {
+        "cross_type_numeric_comparisons": frozenset({False}),
+        "homogeneous_aggregate_literals": frozenset({False}),
+    }
+)
+"""The checker options the host can honour, with the values it can set. cel-expr-python's ``Options`` sets
+neither, so each takes only the value its checker has without one (research R9)."""
+
+_SCOPE_NAME = re.compile(r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*")
+_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+class ScopeRefused(ValueError):
+    """A scope whose packaged profile the host refuses, before it builds any environment. ``findings`` holds
+    every refusal found at the step that refused."""
+
+    def __init__(self, findings: Sequence[Finding]) -> None:
+        super().__init__("; ".join(finding.message for finding in findings))
+        self.findings = tuple(finding.model_copy(deep=True) for finding in findings)
+
+
+@dataclass(frozen=True)
+class ScopeProfile:
+    """A scope's verified profile: its manifest, its descriptor set's bytes, which match the manifest's SHA-256,
+    and its profile digest."""
+
+    manifest: EnvironmentProfile
+    descriptor_set: bytes
+    profile_digest: str
+
+
+def read_scope_profile(
+    root: Traversable, scope: str, *, max_artifact_bytes: int = MAX_ARTIFACT_BYTES
+) -> ScopeProfile:
+    """Read and verify the profile of ``scope`` from ``root``, the folder of the packaged profiles, in this
+    order: the manifest's size, its JSON, its FR-009 subset and profile digest, its extensions and options
+    against the host's inventory, its contract, and the descriptor set's size and SHA-256. Raises
+    ``ScopeRefused`` at the first step that refuses, and ``ValueError`` for a ``scope`` that isn't a scope
+    name or a bound outside 1 to ``MAX_ARTIFACT_BYTES_CEILING``."""
+    if not _SCOPE_NAME.fullmatch(scope):
+        raise ValueError("not a scope name")
+    if type(max_artifact_bytes) is not int or not 1 <= max_artifact_bytes <= MAX_ARTIFACT_BYTES_CEILING:
+        raise ValueError(f"max_artifact_bytes must be an int from 1 to {MAX_ARTIFACT_BYTES_CEILING}")
+    manifest_file = f"{scope}{PROFILE_SUFFIX}"
+    data = _read_bounded(root, manifest_file, scope, max_artifact_bytes)
+    document = _parsed(data, scope, manifest_file)
+    digest = _digest(document, scope, manifest_file)
+    unsupported = _inventory_refusals(document, scope, manifest_file)
+    if unsupported:
+        raise ScopeRefused(unsupported)
+    manifest = _validated(document, scope, manifest_file)
+    descriptor_file = manifest.descriptor_set.file
+    descriptor_set = _read_bounded(root, descriptor_file, scope, max_artifact_bytes)
+    if hashlib.sha256(descriptor_set).hexdigest() != manifest.descriptor_set.sha256:
+        message = (
+            f"{packaged_file(descriptor_file)}: the descriptor set's SHA-256 differs from the one its manifest "
+            f"{packaged_file(manifest_file)} records, so its types can't be trusted"
+        )
+        raise ScopeRefused([profile_finding(DESCRIPTOR_SET_MISMATCH, scope, message)])
+    return ScopeProfile(manifest, descriptor_set, digest)
+
+
+def manifest_digest(scope: str, data: bytes) -> str:
+    """The profile digest of the manifest bytes ``data`` of ``scope``, read as the host reads a packaged manifest.
+    Raises ``ScopeRefused`` for bytes that aren't JSON or a manifest outside the FR-009 subset."""
+    manifest_file = f"{scope}{PROFILE_SUFFIX}"
+    return _digest(_parsed(data, scope, manifest_file), scope, manifest_file)
+
+
+def _refused(code: str, scope: str, file: str, message: str) -> ScopeRefused:
+    return ScopeRefused([profile_finding(code, scope, f"{packaged_file(file)}: {message}")])
+
+
+def _read_bounded(root: Traversable, file: str, scope: str, bound: int) -> bytes:
+    try:
+        with root.joinpath(file).open("rb") as stream:
+            data = stream.read(bound + 1)
+    except OSError:
+        raise _refused(PROFILE_INVALID, scope, file, "the file isn't in the installed distribution") from None
+    if len(data) > bound:
+        message = f"the file is larger than {bound} bytes, the bound cel.max_artifact_bytes (FR-048)"
+        raise _refused(LIMIT_EXCEEDED, scope, file, message)
+    return data
+
+
+def _parsed(data: bytes, scope: str, file: str) -> JsonValue:
+    """The manifest ``data`` decoded, after a scan that refuses nesting past ``MAX_JSON_DEPTH`` before the
+    decoder recurses into it. An object that repeats a key is refused, so that no member is dropped before the
+    digest is taken (RFC 8785, section 3.1)."""
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise _refused(PROFILE_INVALID, scope, file, "the manifest isn't UTF-8 JSON") from None
+    if nests_deeper_than(text, MAX_JSON_DEPTH):
+        message = f"the manifest is nested deeper than {MAX_JSON_DEPTH} levels, the bound cel.max_json_depth (FR-048)"
+        raise _refused(LIMIT_EXCEEDED, scope, file, message)
+    try:
+        return json.loads(text, object_pairs_hook=_unique_members)
+    except _DuplicateKey:
+        raise _refused(PROFILE_INVALID, scope, file, "the manifest repeats a key in one object") from None
+    except (ValueError, RecursionError):
+        raise _refused(PROFILE_INVALID, scope, file, "the manifest isn't JSON") from None
+
+
+class _DuplicateKey(ValueError):
+    """An object of the manifest repeats a key."""
+
+
+def _unique_members(pairs: list[tuple[str, JsonValue]]) -> dict[str, JsonValue]:
+    members: dict[str, JsonValue] = {}
+    for key, value in pairs:
+        if key in members:
+            raise _DuplicateKey
+        members[key] = value
+    return members
+
+
+def _digest(document: JsonValue, scope: str, file: str) -> str:
+    try:
+        return profile_digest(document, packaged_file(file))
+    except ProfileRefused as refused:
+        raise _refused(refused.finding.code, scope, file, refused.finding.message) from None
+
+
+def _inventory_refusals(document: JsonValue, scope: str, file: str) -> list[Finding]:
+    """The extensions and options of the raw manifest that the host can't set. A part that isn't shaped as
+    the contract says is left to the contract check."""
+    if type(document) is not dict:
+        return []
+    refusals = [_extension_refusal(extension, scope, file) for extension in _list(document.get("extensions"))]
+    options = document.get("options")
+    if type(options) is dict:
+        refusals += [_option_refusal(name, value, scope, file) for name, value in options.items()]
+    return [refusal for refusal in refusals if refusal is not None]
+
+
+def _list(value: object) -> list[object]:
+    return value if type(value) is list else []
+
+
+def _extension_refusal(extension: object, scope: str, file: str) -> Finding | None:
+    if type(extension) is not dict:
+        return None
+    name, version = extension.get("name"), extension.get("version")
+    if type(name) is not str or type(version) is not int:
+        return None
+    if version in EXTENSION_INVENTORY.get(name, frozenset()):
+        return None
+    shown = name if _NAME.fullmatch(name) else "an extension"
+    message = (
+        f"{packaged_file(file)}: extension {shown} at version {version} isn't in cel-expr-python's inventory, "
+        "so the host can't build the environment the manifest names"
+    )
+    return profile_finding(EXTENSION_UNSUPPORTED, scope, message)
+
+
+def _option_refusal(name: object, value: object, scope: str, file: str) -> Finding | None:
+    if type(name) is str and type(value) is bool and value in OPTION_INVENTORY.get(name, frozenset()):
+        return None
+    shown = name if type(name) is str and _NAME.fullmatch(name) else "an option"
+    message = f"{packaged_file(file)}: checker option {shown} can't be set to that value on cel-expr-python"
+    return profile_finding(OPTION_UNSUPPORTED, scope, message)
+
+
+def _validated(document: JsonValue, scope: str, file: str) -> EnvironmentProfile:
+    found = violations(PROFILE_SCHEMA_ID, document)
+    if found:
+        at = found[0].public_pointer or "/"
+        raise _refused(PROFILE_INVALID, scope, file, f"the manifest breaks its contract Cel.Profile at {at}")
+    manifest = EnvironmentProfile.model_validate(document)
+    if manifest.name != scope:
+        raise _refused(PROFILE_INVALID, scope, file, "the manifest names another scope")
+    return manifest
