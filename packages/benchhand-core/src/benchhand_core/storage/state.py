@@ -706,24 +706,78 @@ def _walk(location: _Location) -> int:
 
 
 def _make_anchor(location: _Location) -> None:
-    """A state directory that doesn't exist yet is created; the project folder must exist."""
+    """A state directory that doesn't exist yet is created; the project folder must exist.
+
+    Each folder this call creates is made exactly 0700 through its own handle, whatever the umask (FR-065);
+    a folder that was already there keeps its mode.
+    """
     if location.in_project:
         return
     with _guard(location, location.shown()):
-        os.makedirs(location.anchor, _PRIVATE_FOLDER, exist_ok=True)
+        existing = location.anchor
+        missing: list[str] = []
+        while not _exists(existing):
+            missing.append(existing.name)
+            existing = existing.parent
+        fd = os.open(existing, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+        try:
+            for name in reversed(missing):
+                child = _create_folder(fd, name, _PRIVATE_FOLDER)
+                os.close(fd)
+                fd = child
+        finally:
+            os.close(fd)
+
+
+def _exists(path: Path) -> bool:
+    try:
+        os.stat(path, follow_symlinks=False)
+    except FileNotFoundError:
+        return False
+    return True
+
+
+def _create_folder(parent_fd: int, name: str, mode: int) -> int:
+    """Create folder `name` in `parent_fd` and open it without following a link; its handle.
+
+    A folder this call created gets exactly `mode`, whatever the umask (FR-065). A folder that was already
+    there, whoever made it, keeps its mode.
+    """
+    created = True
+    try:
+        os.mkdir(name, mode, dir_fd=parent_fd)
+    except FileExistsError:
+        created = False
+    fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | _NO_FOLLOW, dir_fd=parent_fd)
+    if created:
+        try:
+            os.fchmod(fd, mode)
+        except BaseException:
+            os.close(fd)
+            raise
+    return fd
 
 
 def _open_folder(location: _Location, parent_fd: int, name: str, shown: str) -> int:
+    created = True
     with _guard(location, shown):
-        with suppress(FileExistsError):
+        try:
             os.mkdir(name, location.folder_mode, dir_fd=parent_fd)
+        except FileExistsError:
+            created = False
         before = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
         if not stat.S_ISDIR(before.st_mode):
             raise _path_refused(location, shown)
         fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | _NO_FOLLOW, dir_fd=parent_fd)
-    if _identity(os.fstat(fd)) != _identity(before):
+    try:
+        if _identity(os.fstat(fd)) != _identity(before):
+            raise _path_refused(location, shown)
+        if created and not location.in_project:
+            with _guard(location, shown):
+                os.fchmod(fd, _PRIVATE_FOLDER)  # exactly 0700, whatever the umask (FR-065)
+    except BaseException:
         os.close(fd)
-        raise _path_refused(location, shown)
+        raise
     return fd
 
 
@@ -800,6 +854,8 @@ def _write_marker(location: _Location, folder_fd: int, name: str, exists: bool) 
     fd = os.open(name, flags, _PRIVATE_FILE, dir_fd=folder_fd)
     with os.fdopen(fd, "wb") as file:
         _one_regular_file(location, os.fstat(fd), name)
+        if not exists:
+            os.fchmod(fd, _PRIVATE_FILE)  # exactly 0600: the create's mode passes through the umask (FR-065)
         file.write(location.project)
 
 
