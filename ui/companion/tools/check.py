@@ -57,7 +57,10 @@ def fail(msg: str) -> None:
 
 def ready(page: Page) -> None:
     page.wait_for_selector("#base-select")
-    page.wait_for_function("() => !document.querySelector('#views[aria-busy]') && !document.querySelector('#panel-body[aria-busy]')", timeout=30000)
+    page.wait_for_function(
+        "() => !document.querySelector('#views[aria-busy]') && !document.querySelector('#panel-body[aria-busy]')",
+        timeout=30000,
+    )
     page.wait_for_timeout(300)
 
 
@@ -74,7 +77,11 @@ def check_compare(page: Page) -> None:
         if value == "none":
             ok = "compare=none" in url and "compared" not in title and shown in heading
         else:
-            ok = f"compare={value}" in url and f"compared with {value}" in title and f"{value} → {shown}" in heading
+            ok = (
+                f"compare={value}" in url
+                and f"compared with {value}" in title
+                and f"{value} → {shown}" in heading
+            )
         if not ok:
             fail(f"compare {value}: url={url} title={title!r} panel={heading[:60]!r}")
         if page.eval_on_selector("#base-select", "e => e.value") != value:
@@ -102,7 +109,10 @@ def check_blocker(page: Page) -> None:
 
 
 def check_pages(page: Page) -> None:
-    for key, route, title in (("phase:brief", "#/brief", "Brief"), ("phase:choose", "#/design", "Choose a design")):
+    for key, route, title in (
+        ("phase:brief", "#/brief", "Brief"),
+        ("phase:choose", "#/design", "Choose a design"),
+    ):
         page.click(f'[data-key="{key}"]')
         expect(page.locator("#page-title")).to_have_text(title)
         if not page.url.endswith(route):
@@ -124,12 +134,14 @@ def check_keyboard(page: Page) -> None:
     walk = []
     for _ in range(40):
         page.keyboard.press("Tab")
-        walk.append(page.evaluate("""() => { const e = document.activeElement; const cs = getComputedStyle(e);
+        walk.append(
+            page.evaluate("""() => { const e = document.activeElement; const cs = getComputedStyle(e);
           const ring = cs.outlineStyle !== 'none' && parseFloat(cs.outlineWidth) > 0;
           const inner = e.matches('.step') ? getComputedStyle(e.querySelector('.step-n')).outlineStyle !== 'none' : false;
           if (e === document.body) return 'page';
           const name = e.dataset.key || e.dataset.v || e.id || `${e.tagName.toLowerCase()}.${e.className}`;
-          return `${name}${ring || inner ? '' : ' (NO RING)'}`; }"""))
+          return `${name}${ring || inner ? '' : ' (NO RING)'}`; }""")
+        )
     print("tab order:", " > ".join(walk))
     if any("NO RING" in w for w in walk):
         fail("keyboard: a focused control shows no focus ring")
@@ -149,7 +161,9 @@ def check_keyboard(page: Page) -> None:
     page.focus('.step[aria-checked="true"]')
     before = page.eval_on_selector('.step[aria-checked="true"]', "e => e.dataset.v")
     page.keyboard.press("ArrowLeft")
-    page.wait_for_function(f"() => document.querySelector('.step[aria-checked=\"true\"]').dataset.v !== '{before}'")
+    page.wait_for_function(
+        f"() => document.querySelector('.step[aria-checked=\"true\"]').dataset.v !== '{before}'"
+    )
     page.keyboard.press("End")
     ready(page)
     # Parts: Space hides a part, Shift+ArrowDown extends the selection, Escape clears it.
@@ -173,7 +187,9 @@ def check_keyboard(page: Page) -> None:
     page.wait_for_function("() => document.querySelectorAll('li.row.is-selected').length === 2")
     page.keyboard.press("Escape")
     page.wait_for_function("() => !document.querySelector('li.row.is-selected')")
-    print("ok keyboard: focus ring on every stop; Enter, L, arrows, Space, Shift+ArrowDown and Escape each work")
+    print(
+        "ok keyboard: focus ring on every stop; Enter, L, arrows, Space, Shift+ArrowDown and Escape each work"
+    )
 
 
 def check_width(page: Page, where: str) -> None:
@@ -221,7 +237,9 @@ def shots(browser, base: str, out: Path) -> None:  # noqa: ANN001 - playwright's
             page.wait_for_timeout(300)
             check_width(page, f"{route} {tag}")
             shoot(page, out, f"{route}-{tag}")
-            page.evaluate("() => { const p = document.getElementById('page'); p.scrollTop = p.scrollHeight; }")
+            page.evaluate(
+                "() => { const p = document.getElementById('page'); p.scrollTop = p.scrollHeight; }"
+            )
             shoot(page, out, f"{route}-end-{tag}")
         ctx.close()
 
