@@ -42,6 +42,12 @@ export function fill(el, ...children) {
 /** A vendored Lucide icon, drawn as a CSS mask so it takes the text colour. Decorative: the label carries meaning. */
 export const icon = (name) => h(`span.icon.icon-${name}`, { "aria-hidden": "true" });
 
+/** A record value as text: numbers to at most four decimals, a missing value as the fixed word. */
+export const fmt = (v) => {
+  if (v === null || v === undefined) return copy.changes.empty;
+  return typeof v === "number" ? String(Number(v.toFixed(4))) : String(v);
+};
+
 /** An icon button whose accessible name and tooltip are the same words. */
 export const iconButton = (name, label, attrs = {}) =>
   h("button.btn.btn-icon", { type: "button", "aria-label": label, title: label, ...attrs }, icon(name));

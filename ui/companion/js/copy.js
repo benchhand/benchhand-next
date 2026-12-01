@@ -99,6 +99,7 @@ export const copy = {
     keys: ". Arrow keys turn, Shift and arrows pan, plus and minus zoom, 0 fits.",
     legend: "Colours on the model",
     paint: { changed: "Changed", added: "Added", removed: "Removed", fail: "Failed", warn: "Not verified", select: "Selected" },
+    paramTag: (name, from, to) => `${name} ${from}→${to}`,
   },
 
   timeline: {

@@ -8,7 +8,7 @@
 
 import { copy } from "./copy.js";
 import { get } from "./api.js";
-import { h, fill, status, term, skeleton, errorState, emptyState, bytes, icon } from "./dom.js";
+import { h, fill, status, term, skeleton, errorState, emptyState, bytes, icon, fmt } from "./dom.js";
 import { state, set, subscribe } from "./state.js";
 import { byLabel, changesBetween, findingGroups, operationParts, referenceParts } from "./record.js";
 
@@ -22,10 +22,6 @@ const partTitle = (pn) => rec.parts.find((p) => p.PN === pn)?.title ?? pn;
 const partRef = (pn, words = pn) => h("button.ref", { type: "button", title: partTitle(pn), "aria-pressed": String(state.selected === pn),
   onClick: () => set({ selected: state.selected === pn ? null : pn }) }, words);
 
-const fmt = (v) => {
-  if (v === null || v === undefined) return copy.changes.empty;
-  return typeof v === "number" ? String(Number(v.toFixed(4))) : String(v);
-};
 /** The unit a record key names itself (`engagement_length_mm`, `hinge_deg`). A key without one gets none. */
 const unitOf = (key) => key.match(/_(mm|deg)$/)?.[1] ?? null;
 const withUnit = (key, v) => (unitOf(key) && typeof v === "number" ? copy.parts.withUnit(fmt(v), unitOf(key)) : fmt(v));

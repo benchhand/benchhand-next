@@ -8,7 +8,7 @@
 // them on the model, Checks paints parts with findings, Parts paints the selected part.
 
 import { copy } from "./copy.js";
-import { h, fill, icon, iconButton, emptyState, errorState, keepFocus } from "./dom.js";
+import { h, fill, icon, iconButton, emptyState, errorState, keepFocus, fmt } from "./dom.js";
 import { state, set, subscribe } from "./state.js";
 import { byLabel, nearestModel, changesBetween, findingMarks, referenceParts } from "./record.js";
 
@@ -61,14 +61,14 @@ function callouts() {
   const box = new three.THREE.Box3();
   const centre = new three.THREE.Vector3();
   const tags = [];
-  for (const [pn, { change }] of changes) {
+  for (const [pn, { change, params }] of changes) {
     const meshes = view.parts.get(pn);
     if (!meshes?.length || change === "removed") continue;
     box.makeEmpty();
     for (const m of meshes) box.expandByObject(m);
     box.getCenter(centre).project(stage.camera);
     if (centre.z > 1) continue;
-    tags.push({ pn, change, x: (centre.x + 1) / 2 * rect.width, y: (1 - centre.y) / 2 * rect.height });
+    tags.push({ pn, change, params, x: (centre.x + 1) / 2 * rect.width, y: (1 - centre.y) / 2 * rect.height });
   }
   tags.sort((a, b) => a.y - b.y);
   const gap = 36;
@@ -89,7 +89,9 @@ function callouts() {
     svg.append(line, dot);
   }
   layer.replaceChildren(svg, ...tags.map((t) => h(`span.callout.change-${t.change}${t.right ? ".right" : ""}`, {
-    "aria-hidden": "true", style: { top: `${t.ty}px`, [t.right ? "right" : "left"]: "var(--space-3)" } }, t.pn)));
+    "aria-hidden": "true", style: { top: `${t.ty}px`, [t.right ? "right" : "left"]: "var(--space-3)" } }, h("span.callout-pn", {}, t.pn),
+    // The recorded parameter changes; a style that shows them on the tag turns them on (css/styles/).
+    (t.params ?? []).map((x) => h("span.callout-param", {}, copy.viewer.paramTag(x.name, fmt(x.from), fmt(x.to)))))));
 }
 
 function drawLegend() {

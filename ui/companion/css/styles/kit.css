@@ -1,0 +1,61 @@
+/* SPDX-FileCopyrightText: 2026 Sjors Robroek
+ *
+ * SPDX-License-Identifier: MPL-2.0
+ *
+ * Style sample "kit": the sheet's signature on top of app.css. Drawn rules between regions, the kit-box
+ * stripe on the band, circled step numbers on the timeline, boxed part numbers, and part tags that carry the
+ * recorded parameter change beside the part number. Tokens only; no layout changes.
+ */
+
+body { font-stretch: condensed; }
+
+/* The kit-box stripe: red over blue along the top of the band. */
+.band {
+  border-bottom: var(--kit-rule) solid var(--color-ink);
+  box-shadow: inset 0 var(--space-1) 0 var(--kit-red), inset 0 var(--space-2) 0 var(--kit-blue);
+  padding-top: calc(var(--space-2) + var(--space-2));
+}
+.product { text-transform: uppercase; letter-spacing: 0.06em; font-weight: var(--weight-bold); }
+.phase { border-top-width: 4px; }
+.phase-current .phase-title, .tab, .group-heading, .viewer-title .v { text-transform: uppercase; letter-spacing: 0.03em; }
+
+/* Drawn edges between regions. */
+.viewer-col { border-right: var(--kit-rule) solid var(--color-ink); }
+.viewer-bar, .tabs { border-bottom: var(--kit-rule) solid var(--color-ink); }
+.timeline { border-top: var(--kit-rule) solid var(--color-ink); }
+.legend { border-color: var(--color-ink); }
+.tab[aria-selected="true"] { border-bottom-width: 4px; }
+
+/* Circled step numbers. The shown version is a filled circle; the compared one a dashed circle. */
+.step { grid-template-rows: var(--space-2) auto var(--space-1); min-height: 2.5rem; color: var(--color-ink); }
+.step-n {
+  display: grid; place-items: center; width: 1.375rem; height: 1.375rem; border: 1.5px solid var(--color-ink);
+  border-radius: var(--radius-pill); font-weight: var(--weight-bold);
+}
+.step:hover { background: transparent; border-color: transparent; }
+.step:hover .step-n { background: var(--color-surface-2); }
+.step[aria-checked="true"] { background: transparent; border-color: transparent; color: var(--color-surface); }
+.step[aria-checked="true"] .step-n { background: var(--color-ink); }
+.step[aria-checked="true"] .step-model { border-color: var(--color-ink); }
+.step[aria-checked="true"].has-model .step-model { background: var(--color-ink); }
+.step.is-base { border-color: transparent; }
+.step.is-base .step-n { border-style: double; border-width: 4px; }
+.step.is-pending .step-n { border-color: var(--color-accent); border-style: dashed; }
+
+/* Boxed part numbers. */
+.ref { border-color: var(--color-ink); text-decoration: none; font-weight: var(--weight-bold); }
+.ref:hover { background: var(--color-surface-2); }
+
+/* Part tags: black leader, the part number boxed in the change colour, then each recorded parameter change. */
+.callout-line { stroke: var(--color-ink); stroke-width: 1; }
+.callout-dot { fill: var(--color-ink); }
+.callout-line.change-added { stroke: var(--color-ink); }
+.callout-dot.change-added { fill: var(--color-ink); }
+.callout {
+  display: inline-flex; align-items: stretch; padding: 0; border-width: var(--kit-rule);
+  max-width: calc(100% - var(--space-5)); flex-wrap: wrap;
+}
+.callout-pn { padding: 0 var(--space-2); background: var(--color-changed); color: var(--color-surface); }
+.callout.change-added .callout-pn { background: var(--color-added); }
+.callout-param { display: inline; padding: 0 var(--space-2); font-weight: var(--weight-regular); white-space: nowrap; }
+.callout-param + .callout-param { border-left: var(--line-1) solid var(--color-ink); }

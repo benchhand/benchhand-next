@@ -15,6 +15,7 @@ import { initBand } from "./band.js";
 import { initViewer, drawViewer } from "./viewer.js";
 import { initTimeline, show } from "./timeline.js";
 import { initPanel } from "./panel.js";
+import { loadStyle } from "./style.js";
 
 let held = [];
 const DEBUG = new URLSearchParams(location.search).has("debug");
@@ -47,6 +48,7 @@ function release(rec, label) {
 }
 
 async function boot() {
+  await loadStyle();
   const rec = await loadRecord();
   document.getElementById("skip").textContent = copy.skip;
   document.querySelector(".panel").setAttribute("aria-label", copy.tabs.label);

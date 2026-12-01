@@ -259,6 +259,7 @@ body { display: grid; grid-template-rows: auto 1fr; min-height: 100dvh; }
   font-family: var(--font-data); font-size: var(--text-xs); font-weight: var(--weight-bold); box-shadow: var(--shadow-float);
 }
 .callout.change-added { border-color: var(--color-added); }
+.callout-param { display: none; }
 
 .viewer-tools {
   position: absolute; right: var(--space-3); bottom: var(--space-3); display: flex; align-items: flex-end; gap: var(--space-2);

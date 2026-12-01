@@ -1,0 +1,58 @@
+/* SPDX-FileCopyrightText: 2026 Sjors Robroek
+ *
+ * SPDX-License-Identifier: MPL-2.0
+ *
+ * Style sample "contact": the contact sheet's signature on top of app.css. The timeline is a film strip with
+ * sprocket holes; each version is a frame; the shown version is the printed frame, and it and the compared
+ * version are ringed in grease pencil. Tokens only; no layout changes.
+ */
+
+/* The strip is dark in both themes, so the timeline carries its own ink and state colours. */
+.timeline {
+  --color-surface: var(--film-base);
+  --color-surface-2: var(--film-frame);
+  --color-ink: var(--film-edge);
+  --color-ink-muted: var(--film-edge-muted);
+  --color-line: var(--film-line);
+  --color-line-strong: var(--film-line-strong);
+  --color-accent: var(--film-edge);
+  --color-accent-ink: var(--film-base);
+  --color-focus: var(--grease);
+  --color-fail: var(--film-fail);
+  --color-warn: var(--film-warn);
+  --color-pass: var(--film-pass);
+  --color-nodata: var(--film-nodata);
+  background:
+    repeating-linear-gradient(90deg, var(--film-hole) 0 var(--space-2), transparent var(--space-2) var(--space-4)) left var(--space-2) top var(--space-1) / 100% 5px no-repeat,
+    repeating-linear-gradient(90deg, var(--film-hole) 0 var(--space-2), transparent var(--space-2) var(--space-4)) left var(--space-2) bottom var(--space-1) / 100% 5px no-repeat,
+    var(--film-base);
+  color: var(--color-ink);
+  padding-block: calc(var(--space-4) + 2px);
+  border-top: 0;
+}
+
+/* Frames. */
+.steps { gap: var(--space-1); }
+.step { background: var(--film-frame); border-radius: var(--radius-1); color: var(--film-edge); min-height: 2.5rem; }
+.step:hover { background: var(--film-line); border-color: var(--film-line-strong); color: var(--film-edge); }
+
+/* The printed frame: the shown version. */
+.step[aria-checked="true"] {
+  --color-fail: var(--print-fail);
+  --color-warn: var(--print-warn);
+  --color-pass: var(--print-pass);
+  --color-nodata: var(--print-nodata);
+  background: var(--film-print); color: var(--film-base); border-color: var(--film-print);
+}
+.step[aria-checked="true"] .step-model { border-color: var(--film-base); }
+.step[aria-checked="true"].has-model .step-model { background: var(--film-base); }
+.step.is-base { border-color: transparent; color: var(--film-edge); }
+
+/* Grease-pencil rings: heavy on the shown version, lighter on the compared one. */
+.step[aria-checked="true"]::before, .step.is-base::before {
+  content: ""; position: absolute; inset: -5px -4px; pointer-events: none;
+  border: 3px solid var(--grease); border-radius: 48% 52% 44% 56% / 56% 44% 52% 48%; transform: rotate(-5deg);
+}
+.step.is-base::before { border-width: 2px; inset: -4px -3px; transform: rotate(4deg); border-radius: 55% 45% 50% 50% / 45% 55% 48% 52%; }
+.step.is-pending { border-color: var(--film-edge); color: var(--film-edge); }
+.timeline-nav .scrub input { accent-color: var(--grease); }
