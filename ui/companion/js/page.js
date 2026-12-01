@@ -9,7 +9,7 @@
 
 import { copy } from "./copy.js";
 import { get } from "./api.js";
-import { h, fill, status, icon, fmt, skeleton, errorState } from "./dom.js";
+import { h, fill, status, icon, fmt, skeleton, errorState, term } from "./dom.js";
 import { state, set, subscribe, readPage, readHidden } from "./state.js";
 import { phaseSummary } from "./record.js";
 
@@ -56,17 +56,27 @@ async function briefPage() {
           h("td", {}, r.verification?.method ? copy.brief.method[r.verification.method] ?? r.verification.method : ""))))))];
 }
 
-/** An approval in this phase whose check results changed since: one status line, then the results as a table. */
+/** An approval in this phase whose check results changed since: an "Out of date" chip that opens the results it
+ * rested on, then and now. */
 function staleBlock(c, decisions) {
   const d = decisions.find((x) => x.id === c.decision);
+  const tableId = `stale-table-${c.decision}`;
+  const table = h("table.data.stale-table", { id: tableId, hidden: true },
+    h("caption.visually-hidden", {}, copy.phases.staleList(c.decision)),
+    h("thead", {}, h("tr", {}, h("th", { scope: "col" }, copy.phases.staleCheck), h("th", { scope: "col" }, c.version), h("th", { scope: "col" }, c.compared))),
+    h("tbody", {}, c.changed.map((x) => h("tr", {}, h("th", { scope: "row" }, checkName(x.check)),
+      h("td", {}, status(STATUS_OF[x.was] ?? "nodata", x.was)), h("td", {}, status(STATUS_OF[x.now] ?? "nodata", x.now))))));
+  const toggle = (e) => {
+    const open = e.currentTarget.getAttribute("aria-expanded") !== "true";
+    e.currentTarget.setAttribute("aria-expanded", String(open));
+    table.hidden = !open;
+  };
   return h("section.stale", { "aria-labelledby": `stale-${c.decision}` },
     h("h2.page-section", { id: `stale-${c.decision}` }, d ? d.title : c.decision),
-    h("p.stale-line", {}, status("stale", copy.phases.stale(c.version, c.changed.length))),
-    h("table.data.stale-table", {},
-      h("caption.visually-hidden", {}, copy.phases.staleList(c.decision)),
-      h("thead", {}, h("tr", {}, h("th", { scope: "col" }, copy.phases.staleCheck), h("th", { scope: "col" }, c.version), h("th", { scope: "col" }, c.compared))),
-      h("tbody", {}, c.changed.map((x) => h("tr", {}, h("th", { scope: "row" }, checkName(x.check)),
-        h("td", {}, status(STATUS_OF[x.was] ?? "nodata", x.was)), h("td", {}, status(STATUS_OF[x.now] ?? "nodata", x.now)))))));
+    h("p.stale-line", {}, term([icon("triangle-alert"), h("span", {}, copy.phases.stale), icon("chevron-down")],
+      copy.phases.staleTip(c.version, c.compared), `stale-chip:${c.decision}`,
+      { className: "chip-stale", "aria-expanded": "false", "aria-controls": tableId, onClick: toggle })),
+    table);
 }
 
 /** One alternative: its name, chosen or not, and the record fields it carries. */

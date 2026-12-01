@@ -543,5 +543,15 @@ section.page-aside { gap: var(--space-2); }
 .option-params td { overflow-wrap: anywhere; }
 .option-params th[scope="row"] { font-weight: var(--weight-regular); color: var(--color-ink-muted); padding-right: var(--space-5); }
 .stale-line { margin-bottom: var(--space-2); }
+/* "Out of date": a status chip that opens the results the approval rested on. */
+.chip-stale {
+  display: inline-flex; align-items: center; gap: var(--space-1); min-height: var(--size-target); padding: 0 var(--space-2);
+  border: var(--line-1) solid var(--color-stale); background: var(--color-warn-tint); color: var(--color-stale);
+  font-size: var(--text-sm); font-weight: var(--weight-medium); text-decoration: none; cursor: pointer;
+}
+.chip-stale:hover { border-width: 2px; padding: 0 calc(var(--space-2) - 1px); }
+.chip-stale .icon-chevron-down { transition: transform var(--dur-fast) var(--ease-out); }
+.chip-stale[aria-expanded="true"] .icon-chevron-down { transform: rotate(180deg); }
+.stale-table[hidden] { display: none; }
 .stale-table th, .stale-table td { padding-right: var(--space-5); }
 .page .concepts { grid-template-columns: repeat(2, minmax(0, 1fr)); }

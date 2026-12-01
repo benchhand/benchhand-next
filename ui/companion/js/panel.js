@@ -367,7 +367,8 @@ function downloadAll(cur, ready) {
 async function filesTab(cur) {
   const list = (await get(`files/${cur.label}`)).files.filter((f) => FILE_KINDS[f.kind]?.includes(f.format));
   if (!list.length) return [emptyState(copy.files.none(cur.label))];
-  const withSrc = await Promise.all(list.map(async (f) => ({ f, src: await source(f, cur) })));
+  // A file the record has no copy of gets no row: Files lists what can be fetched or what a later stage writes.
+  const withSrc = (await Promise.all(list.map(async (f) => ({ f, src: await source(f, cur) })))).filter((x) => !x.src.missing);
   const ready = withSrc.filter((x) => x.src.url);
   const row = ({ f, src }) => {
     const pdf = f.format === "PDF";
@@ -376,8 +377,7 @@ async function filesTab(cur) {
     if (src.url) {
       end = h("a.btn.btn-icon", { href: src.url, download: pdf ? null : f.name.split("/").at(-1), target: pdf ? "_blank" : null, "aria-label": label, title: label },
         icon(pdf ? "file-text" : "download"));
-    } else if (src.later) end = h("span.muted", {}, term(copy.files.madeAt(src.later), copy.files.madeAtTip(src.later, src.now)));
-    else end = h("span.muted", {}, term(copy.files.notInRecord(cur.label), copy.files.notInRecordTip));
+    } else end = h("span.muted", {}, term(copy.files.madeAt(src.later), copy.files.madeAtTip(src.later, src.now)));
     return h("li.row.file", { id: fileId(f), tabindex: "-1" },
       h("div.row-head", {}, icon(f.kind === "drawing" || f.kind === "report" || f.kind === "guide" ? "file-text" : "box"),
         h("span.file-name.path", {}, f.name), f.part && !f.name.includes(f.part) ? h("span.muted", {}, f.part) : null,

@@ -19,14 +19,14 @@ export const PAGE_OF = { brief: "brief", choose: "design" };
 const checkName = (family) => copy.checks.families[family] ?? family;
 
 function staleTip(c) {
-  return [copy.phases.staleTip(c.decision, c.version, c.compared),
+  return [copy.phases.staleTip(c.version, c.compared),
     ...c.changed.map((x) => copy.phases.staleRow(checkName(x.check), x.was, x.now))].join("\n");
 }
 
 /** The stale approval in the band: a warning mark beside the phase's last line; the detail is in its tooltip and
  * on the phase's page. */
 function staleMark(c) {
-  return term(h("span.stale-mark", {}, icon("triangle-alert"), h("span.visually-hidden", {}, copy.phases.stale(c.version, c.changed.length))),
+  return term(h("span.stale-mark", {}, icon("triangle-alert"), h("span.visually-hidden", {}, copy.phases.stale)),
     staleTip(c), `stale:${c.gate}`);
 }
 

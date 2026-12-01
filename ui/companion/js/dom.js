@@ -58,13 +58,16 @@ const STATUS_ICON = { fail: "circle-x", warn: "circle-help", pass: "circle-check
 export const status = (kind, words = copy.status[kind]) =>
   h(`span.status.status-${kind}`, {}, icon(STATUS_ICON[kind]), h("span", {}, words));
 
-/** A short term with its definition on hover, focus and tap. The definition stays while the pointer is on it,
+/** A short term with its definition on hover, focus and tap. `attrs` go on the term's button, so a control (a
+ * disclosure, say) can carry its own definition. The definition stays while the pointer is on it,
  * closes on Escape, and is moved back inside the viewport when it would leave it (WCAG 1.4.13). */
-export function term(text, definition, key = null) {
+export function term(text, definition, key = null, { className = "", ...attrs } = {}) {
   if (!definition) return text;
   const id = `tip-${Math.random().toString(36).slice(2, 8)}`;
   const tip = h("span.tip", { role: "tooltip", id }, definition);
-  const wrap = h("span.term", {}, h("button.term-text", { type: "button", "aria-describedby": id, "data-key": key ?? (typeof text === "string" ? `term:${text}` : null) }, text), tip);
+  const button = h("button.term-text", { type: "button", "aria-describedby": id, "data-key": key ?? (typeof text === "string" ? `term:${text}` : null), ...attrs }, text);
+  if (className) button.classList.add(...className.split(" "));
+  const wrap = h("span.term", {}, button, tip);
   const open = () => {
     wrap.classList.add("open");
     tip.style.removeProperty("--tip-shift");
