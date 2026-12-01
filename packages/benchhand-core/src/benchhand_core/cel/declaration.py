@@ -2,11 +2,13 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""A scope declaration checked against the scope's loaded profile, before ``CelHost.eval`` validates an
-activation by it (spec 002, FR-027).
+"""A scope's packaged declaration checked against the scope's loaded profile, before ``CelHost.eval`` validates
+an activation by it (spec 002, FR-027).
 
-The caller gives ``CelHost`` each scope's ``Cel.Scope.ScopeDeclaration``. The profile is the verified packaged
-artifact, so the declaration is used only when it describes the scope the profile was generated from:
+``CelHost`` reads each scope's ``Cel.Scope.ScopeDeclaration`` from the package, beside its profile
+(``profile.read_scope_declaration``); the generator writes both from ``contracts/cel/scopes.yaml``, and the drift
+check holds them to it. No caller supplies a declaration. The profile is the verified packaged artifact, so the
+declaration is used only when it describes the scope the profile was generated from:
 
 - it declares the profile's variables, by name;
 - each message-typed variable's schema node gives, by the generator's naming rule, the message the profile types
@@ -22,10 +24,9 @@ the fully sound check would put the schema and pointer on ``Cel.Profile.Variable
 the generator's naming instead, and a drift test holds the two together over every scope of
 ``contracts/cel/scopes.yaml``.
 
-Stated limit: caller declarations come from trusted in-process code. This check is an API guard against
-mistakes, not a security boundary (spec 003, FR-063). It binds a message variable by its derived name and field
-set, but it can't bind a primitive variable to its exact schema node: any node of the same JSON type passes.
-``bhn-4r9k`` removes the caller-supplied path by packaging the declarations for the host to load.
+Stated limit, closed: the declaration is packaged data, generated beside the profile, so no caller can point a
+variable at another schema node. This check binds a message variable by its derived name and field set, and a
+primitive variable only by its JSON type; the packaging, not this check, binds a primitive to its exact node.
 """
 
 from __future__ import annotations
@@ -168,7 +169,7 @@ def _resolved(schema_id: str, tokens: list[str]) -> dict[str, Any]:
     """The node at ``tokens`` in the published schema ``schema_id``, walked from its root."""
     try:
         node: Any = schema_at(schema_id)
-    except Exception:  # any resolution failure of a caller's schema refuses, with fixed text
+    except Exception:  # any resolution failure of a declared schema refuses, with fixed text
         raise _Unresolved from None
     for token in tokens:
         if isinstance(node, dict) and token in node:

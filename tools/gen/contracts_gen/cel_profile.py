@@ -39,6 +39,12 @@ encoder the digest uses, so the generator refuses a manifest with a float, a non
 beyond ±(2^53 - 1) with ``cel.profile.not_canonical`` (FR-009), as the host would. A manifest larger than
 ``cel.max_artifact_bytes``, the bound the host and the cel-go tool read it with (FR-048), is refused with
 ``cel.limit.exceeded``. Either refusal writes no manifest and no env YAML.
+
+``write_declarations`` writes ``<scope>.declaration.json`` beside them: the scope's ``Cel.Scope.ScopeDeclaration``
+from the same read of the scope file, with each variable's schema ``$id`` and pointer and the scope's omissions, in
+the contract's key order. ``CelHost`` validates each activation by it (``profile.read_scope_declaration``; FR-027),
+so no caller supplies one. It is no part of the manifest, so no profile digest depends on it. One larger than
+``cel.max_artifact_bytes`` is refused with ``cel.limit.exceeded``, and then no declaration is written.
 """
 
 from __future__ import annotations
@@ -51,7 +57,7 @@ from typing import Any
 
 from benchhand_contracts.finding import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
-from benchhand_core.cel.profile import ProfileRefused, profile_canonical_json
+from benchhand_core.cel.profile import DECLARATION_SUFFIX, ProfileRefused, profile_canonical_json
 
 from .cel_proto import DESCRIPTOR_SET_SUFFIX, MAX_ARTIFACT_BYTES
 from .cel_scopes import LIMIT_EXCEEDED, ScopeFileRefused, TypedScope, declared_variables
@@ -74,6 +80,12 @@ _LIMIT_ACTION = (
 def manifest_path(scope_name: str) -> str:
     """The path a finding names a scope's manifest by, such as ``benchhand_contracts/cel/flow.gate.profile.json``."""
     return f"{MANIFEST_DIR}/{scope_name}{PROFILE_SUFFIX}"
+
+
+def declaration_path(scope_name: str) -> str:
+    """The path a finding names a scope's packaged declaration by, such as
+    ``benchhand_contracts/cel/flow.gate.declaration.json``."""
+    return f"{MANIFEST_DIR}/{scope_name}{DECLARATION_SUFFIX}"
 
 
 # --- the entry point ---------------------------------------------------------------------------------------
@@ -150,6 +162,59 @@ def profile_manifest(scope: TypedScope, settings: Mapping[str, Any], descriptor_
 
 def manifest_text(manifest: Mapping[str, Any]) -> str:
     return json.dumps(manifest, indent=2) + "\n"
+
+
+# --- the packaged declaration ------------------------------------------------------------------------------
+
+
+def write_declarations(
+    declarations: Sequence[Mapping[str, Any]],
+    out_dir: Path,
+    *,
+    max_artifact_bytes: int = MAX_ARTIFACT_BYTES,
+) -> None:
+    """Write each of ``declarations``, the scope file's ``scopes`` entries, as ``<scope>.declaration.json`` into
+    ``out_dir``. A declaration past ``max_artifact_bytes`` raises ``ScopeFileRefused`` with every finding, and
+    then the function writes nothing."""
+    outputs: list[tuple[str, str]] = []
+    findings: list[Finding] = []
+    for declaration in declarations:
+        name = declaration["name"]
+        text = manifest_text(scope_declaration(declaration))
+        size = len(text.encode("utf-8"))
+        if size > max_artifact_bytes:
+            findings.append(
+                Finding(
+                    code=LIMIT_EXCEEDED,
+                    severity=Severity.error,
+                    path=declaration_path(name),
+                    message=(
+                        f"the declaration of scope {name} is {size} bytes, past cel.max_artifact_bytes "
+                        f"({max_artifact_bytes})"
+                    ),
+                    action=_LIMIT_ACTION,
+                )
+            )
+            continue
+        outputs.append((name, text))
+    if findings:
+        raise ScopeFileRefused(findings)
+    for name, text in outputs:
+        (out_dir / f"{name}{DECLARATION_SUFFIX}").write_text(text, encoding="utf-8", newline="\n")
+
+
+def scope_declaration(declaration: Mapping[str, Any]) -> dict[str, Any]:
+    """The ``Cel.Scope.ScopeDeclaration`` of one scope file entry, in the contract's key order. It shares no
+    object with ``declaration``."""
+    return {
+        "name": declaration["name"],
+        "slot": declaration["slot"],
+        "variables": [
+            {"name": v["name"], "schema": v["schema"], "pointer": v["pointer"]}
+            for v in declaration["variables"]
+        ],
+        "omit": [{"variable": o["variable"], "path": o["path"]} for o in declaration["omit"]],
+    }
 
 
 # --- the cel-go env YAML -----------------------------------------------------------------------------------

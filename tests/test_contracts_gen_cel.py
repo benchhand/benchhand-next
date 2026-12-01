@@ -41,11 +41,13 @@ from benchhand_contracts.finding import Finding
 from benchhand_contracts.models.cel.profile_schema import BenchhandCelEnvironmentProfileManifestProvisional
 from benchhand_contracts.validation import violations
 from benchhand_core.cel.profile import (
+    DECLARATION_SUFFIX,
     LIMIT_EXCEEDED,
     MAX_JSON_DEPTH,
     MAX_JSON_DEPTH_CEILING,
     MAX_PROFILE_INTEGER,
     NOT_CANONICAL,
+    SCOPE_DECLARATION_SCHEMA_ID,
     ProfileRefused,
     profile_canonical_json,
     profile_digest,
@@ -55,10 +57,13 @@ from cel_expr_python import cel
 from contracts_gen.cel_profile import (
     ENV_SUFFIX,
     PROFILE_SUFFIX,
+    declaration_path,
     env_yaml,
     manifest_path,
     manifest_text,
     profile_manifest,
+    scope_declaration,
+    write_declarations,
     write_profiles,
 )
 from contracts_gen.cel_proto import (
@@ -1737,6 +1742,70 @@ def test_profile_drift_reports_a_hand_edited_manifest_and_env_yaml(tmp_path: Pat
     edited = tree / env
     edited.write_text(edited.read_text().replace("enabled: false", "enabled: true"))
     assert drift(tree) == [f"changed  {env}", f"changed  {manifest}"]
+
+
+# --- the packaged declarations -------------------------------------------------------------------------------
+
+
+def _shipped_declarations() -> tuple[dict[str, Any], ...]:
+    return load_scope_file(
+        REPO_ROOT / CONTRACTS_DIR / SCOPE_FILE_NAME, load_contracts(REPO_ROOT / SCHEMAS_OUT)
+    ).declarations
+
+
+def test_declaration_of_each_shipped_scope_is_its_scope_file_entry_byte_for_byte(tmp_path: Path) -> None:
+    """Each committed ``<scope>.declaration.json`` is what ``write_declarations`` writes from
+    ``contracts/cel/scopes.yaml``, it validates as ``Cel.Scope.ScopeDeclaration``, and no other is packaged."""
+    declarations = _shipped_declarations()
+    write_declarations(declarations, tmp_path)
+    names = [declaration["name"] for declaration in declarations]
+    packaged = sorted(p.name for p in (REPO_ROOT / CEL_OUT).iterdir() if p.name.endswith(DECLARATION_SUFFIX))
+    assert packaged == sorted(f"{name}{DECLARATION_SUFFIX}" for name in names)
+    for declaration in declarations:
+        file = f"{declaration['name']}{DECLARATION_SUFFIX}"
+        committed = (REPO_ROOT / CEL_OUT / file).read_bytes()
+        assert (tmp_path / file).read_bytes() == committed, f"{file} is stale: run just contracts"
+        assert json.loads(committed) == declaration
+        assert violations(SCOPE_DECLARATION_SCHEMA_ID, json.loads(committed)) == []
+
+
+def test_declaration_shares_no_object_with_the_scope_file_entry() -> None:
+    [entry, *_] = _shipped_declarations()
+    original = copy.deepcopy(entry)
+    declaration = scope_declaration(entry)
+    declaration["variables"][0]["pointer"] = "/properties/qty"
+    declaration["omit"].append({"variable": "x", "path": "y"})
+    assert entry == original
+
+
+def test_declaration_past_its_size_bound_is_refused_and_no_declaration_is_written(tmp_path: Path) -> None:
+    declarations = _shipped_declarations()
+    sizes = [len(manifest_text(scope_declaration(d)).encode()) for d in declarations]
+    bound = max(sizes) - 1
+    with pytest.raises(ScopeFileRefused) as refused:
+        write_declarations(declarations, tmp_path, max_artifact_bytes=bound)
+    assert [(f.code, f.path) for f in refused.value.findings] == [
+        (LIMIT_EXCEEDED, declaration_path(d["name"]))
+        for d, size in zip(declarations, sizes, strict=True)
+        if size > bound
+    ]
+    assert list(tmp_path.iterdir()) == []
+
+
+@needs_tsp
+@needs_buf
+def test_declaration_drift_reports_a_hand_edited_declaration(tmp_path: Path) -> None:
+    """The drift check ties each packaged declaration to ``contracts/cel/scopes.yaml``: pointing ``bom`` at
+    ``qty`` by hand is reported, and no profile changes with it."""
+    tree = tmp_path / "tree"
+    for rel_dir in OUTPUT_DIRS:
+        shutil.copytree(REPO_ROOT / rel_dir, tree / rel_dir)
+    declaration = f"{CEL_OUT}/synthetic.verification{DECLARATION_SUFFIX}"
+    edited = tree / declaration
+    text = edited.read_text()
+    assert text.count('"pointer": ""') == 2
+    edited.write_text(text.replace('"pointer": ""', '"pointer": "/properties/qty"', 1))
+    assert drift(tree) == [f"changed  {declaration}"]
 
 
 @needs_tsp

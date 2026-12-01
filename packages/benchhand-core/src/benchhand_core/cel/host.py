@@ -16,14 +16,15 @@ output type in CEL's notation. An expression whose output type isn't its slot's 
 ``check`` writes nothing and builds no bundle (FR-026).
 
 ``eval`` runs a ``Program`` of ``program`` on an activation that ``activation.typed_activation`` has validated
-against the scope's declaration (FR-027, FR-051). A failed evaluation, an exhausted iteration budget and an output
-of another type than the slot's each give ``cel.eval.unknown`` with a fixed message and no output (FR-028).
+against the scope's packaged declaration (``profile.read_scope_declaration``; FR-027, FR-051). A failed evaluation,
+an exhausted iteration budget and an output of another type than the slot's each give ``cel.eval.unknown`` with a
+fixed message and no output (FR-028).
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import InitVar, dataclass, field
 from enum import Enum
 from importlib.resources import files
@@ -37,7 +38,7 @@ from google.protobuf import any_pb2, descriptor_pb2, descriptor_pool
 from google.protobuf.descriptor import Descriptor
 from google.protobuf.message import DecodeError
 
-from benchhand_core.cel.activation import NO_DECLARATION, EvalRefused, typed_activation
+from benchhand_core.cel.activation import EvalRefused, typed_activation
 from benchhand_core.cel.declaration import declaration_refusals
 from benchhand_core.cel.findings import (
     ACTIVATION_INVALID,
@@ -59,6 +60,7 @@ from benchhand_core.cel.profile import (
     EnvironmentProfile,
     ScopeProfile,
     ScopeRefused,
+    read_scope_declaration,
     read_scope_profile,
 )
 from benchhand_core.record.finding import Finding
@@ -231,25 +233,18 @@ quote a value, so it never reaches a finding (FR-049)."""
 class CelHost:
     """The host's CEL adapter: ``load``, ``check``, ``program`` and ``eval``.
 
-    ``scopes`` names the scope that types each slot ``check`` serves. ``declarations`` are the scopes'
-    ``Cel.Scope.ScopeDeclaration`` entries, which ``eval`` validates each activation by; a scope without one
-    evaluates nothing. ``profiles`` is the folder of the packaged profiles, the installed distribution's unless
-    a test passes another."""
+    ``scopes`` names the scope that types each slot ``check`` serves. ``eval`` validates each activation by the
+    scope's packaged ``Cel.Scope.ScopeDeclaration``, read beside its profile. ``profiles`` is the folder of the
+    packaged profiles and declarations, the installed distribution's unless a test passes another."""
 
     def __init__(
         self,
         scopes: Mapping[ScopeSlot, str],
         *,
-        declarations: Sequence[ScopeDeclaration] = (),
         profiles: Traversable = PACKAGED_PROFILES,
         max_artifact_bytes: int = MAX_ARTIFACT_BYTES,
     ) -> None:
         self._scopes = dict(scopes)
-        self._declarations: dict[str, ScopeDeclaration] = {}
-        for declaration in declarations:
-            if declaration.name in self._declarations:
-                raise ValueError(f"scope {declaration.name} is declared twice")
-            self._declarations[declaration.name] = declaration.model_copy(deep=True)
         self._profiles = profiles
         self._max_artifact_bytes = max_artifact_bytes
         self._loaded: dict[str, LoadedScope] = {}
@@ -306,11 +301,12 @@ class CelHost:
     def eval(self, program: Program, activation: Mapping[str, object]) -> Evaluation:
         """Evaluate ``program``, a ``program`` result, on ``activation`` without checking it again (FR-025).
 
-        Raises ``EvalRefused`` before the program runs when the scope's declaration is missing or fails
-        ``declaration_refusals``, and when the activation fails ``typed_activation`` (FR-027, FR-051);
-        ``ProgramRefused`` when ``program`` was made against another profile digest than the loaded scope's, or
-        for a slot this host doesn't type its scope by; and ``ScopeRefused`` as ``load`` does. The slot is the
-        program's, and the declaration must give the same one. An explanation's program gives
+        Raises ``EvalRefused`` before the program runs when the scope's packaged declaration fails
+        ``declaration_refusals`` or gives another slot, and when the activation fails ``typed_activation`` (FR-027,
+        FR-051); ``ProgramRefused`` when ``program`` was made against another profile digest than the loaded
+        scope's, or for a slot this host doesn't type its scope by; and ``ScopeRefused`` as ``load`` does, and when
+        the packaged declaration fails ``read_scope_declaration``. The slot is the program's, and the declaration
+        must give the same one. An explanation's program gives
         ``cel.eval.unknown`` until ``bhn-jyf5`` binds explanation evaluation (FR-029). A program whose checked
         output type isn't its slot's, an evaluation that fails or raises, an exhausted iteration budget
         included, and an output that isn't the slot's type each give ``cel.eval.unknown`` and no output."""
@@ -327,15 +323,16 @@ class CelHost:
     def _verified_declaration(
         self, loaded: LoadedScope, messages: dict[str, Descriptor], slot: ScopeSlot
     ) -> ScopeDeclaration:
-        """The declaration of ``loaded``'s scope, once it has passed ``declaration_refusals`` and gives ``slot``,
-        the one slot this host types the scope by. Raises ``EvalRefused`` otherwise; a refused declaration is
-        checked again at the next call."""
+        """The packaged declaration of ``loaded``'s scope, once it has passed ``declaration_refusals`` and gives
+        ``slot``, the one slot this host types the scope by. Raises ``EvalRefused`` otherwise, and ``ScopeRefused``
+        when ``read_scope_declaration`` refuses the file; a refused declaration is read and checked again at the
+        next call."""
         verified = self._verified.get(loaded.name)
         if verified is not None and verified.slot == slot:
             return verified
-        declaration = self._declarations.get(loaded.name)
-        if declaration is None:
-            raise EvalRefused([eval_finding(ACTIVATION_INVALID, loaded.name, NO_DECLARATION)])
+        declaration = read_scope_declaration(
+            self._profiles, loaded.name, max_artifact_bytes=self._max_artifact_bytes
+        )
         if declaration.slot != slot:
             raise EvalRefused([eval_finding(ACTIVATION_INVALID, loaded.name, SLOT_MISMATCH)])
         refusals = declaration_refusals(loaded._manifest, messages, declaration)

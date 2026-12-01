@@ -14,7 +14,9 @@ one iterative scan, before the recursive encoder sees the manifest.
 
 ``read_scope_profile`` reads a scope's packaged manifest and descriptor set and verifies them before the host
 builds any environment (FR-023, FR-038): the descriptor set's bytes must match the manifest's SHA-256, and every
-extension version and checker option must be one the host's engine can set.
+extension version and checker option must be one the host's engine can set. ``read_scope_declaration`` reads the
+scope's packaged declaration the same way, so the schema node of each variable comes from the package, never from
+a caller (FR-027).
 
 Input is plain JSON values as produced by ``json.loads``. Objects with hostile ``__eq__``, metaclasses or
 overridden dunders beyond these type checks are outside the threat model (single-user, spec 003 FR-063)."""
@@ -32,6 +34,7 @@ from types import MappingProxyType
 from benchhand_contracts.models.cel.profile_schema import (
     BenchhandCelEnvironmentProfileManifestProvisional as EnvironmentProfile,
 )
+from benchhand_contracts.models.cel.scope_schema import ScopeDeclaration
 from benchhand_contracts.validation import redacted_pointer, violations
 from pydantic import JsonValue
 
@@ -213,6 +216,11 @@ def _pointer(member: _Member) -> str:
 # --- the packaged profile of a scope (FR-023, FR-038) -----------------------------------------------------
 
 PROFILE_SUFFIX = ".profile.json"
+DECLARATION_SUFFIX = ".declaration.json"
+"""The suffix of a scope's packaged ``Cel.Scope.ScopeDeclaration``, beside its manifest."""
+SCOPE_DECLARATION_SCHEMA_ID = (
+    "https://benchhand.github.io/benchhand/contracts/cel/scope.schema.json#/$defs/ScopeDeclaration"
+)
 MAX_ARTIFACT_BYTES = 4 * 1024 * 1024
 """The size bound on a manifest or a descriptor set, registry entry ``cel.max_artifact_bytes`` (FR-048)."""
 # STUB(bhn-ektj): spec 009's limit registry gives the value.
@@ -273,10 +281,7 @@ def read_scope_profile(
     against the host's inventory, its contract, and the descriptor set's size and SHA-256. Raises
     ``ScopeRefused`` at the first step that refuses, and ``ValueError`` for a ``scope`` that isn't a scope
     name or a bound outside 1 to ``MAX_ARTIFACT_BYTES_CEILING``."""
-    if not _SCOPE_NAME.fullmatch(scope):
-        raise ValueError("not a scope name")
-    if type(max_artifact_bytes) is not int or not 1 <= max_artifact_bytes <= MAX_ARTIFACT_BYTES_CEILING:
-        raise ValueError(f"max_artifact_bytes must be an int from 1 to {MAX_ARTIFACT_BYTES_CEILING}")
+    _check_arguments(scope, max_artifact_bytes)
     manifest_file = f"{scope}{PROFILE_SUFFIX}"
     data = _read_bounded(root, manifest_file, scope, max_artifact_bytes)
     document = _parsed(data, scope, manifest_file)
@@ -294,6 +299,34 @@ def read_scope_profile(
         )
         raise ScopeRefused([profile_finding(DESCRIPTOR_SET_MISMATCH, scope, message)])
     return ScopeProfile(manifest, descriptor_set, digest)
+
+
+def read_scope_declaration(
+    root: Traversable, scope: str, *, max_artifact_bytes: int = MAX_ARTIFACT_BYTES
+) -> ScopeDeclaration:
+    """Read the packaged ``Cel.Scope.ScopeDeclaration`` of ``scope`` from ``root``, the folder of the packaged
+    profiles, as ``read_scope_profile`` reads a manifest: its size, its JSON, its contract, and its name. The
+    generator writes it from ``contracts/cel/scopes.yaml``; no caller supplies one. Raises ``ScopeRefused`` at the
+    first step that refuses, and ``ValueError`` as ``read_scope_profile`` does."""
+    _check_arguments(scope, max_artifact_bytes)
+    file = f"{scope}{DECLARATION_SUFFIX}"
+    document = _parsed(_read_bounded(root, file, scope, max_artifact_bytes), scope, file, "declaration")
+    found = violations(SCOPE_DECLARATION_SCHEMA_ID, document)
+    if found:
+        at = found[0].public_pointer or "/"
+        message = f"the declaration breaks its contract Cel.Scope.ScopeDeclaration at {at}"
+        raise _refused(PROFILE_INVALID, scope, file, message)
+    declaration = ScopeDeclaration.model_validate(document)
+    if declaration.name != scope:
+        raise _refused(PROFILE_INVALID, scope, file, "the declaration names another scope")
+    return declaration
+
+
+def _check_arguments(scope: str, max_artifact_bytes: int) -> None:
+    if not _SCOPE_NAME.fullmatch(scope):
+        raise ValueError("not a scope name")
+    if type(max_artifact_bytes) is not int or not 1 <= max_artifact_bytes <= MAX_ARTIFACT_BYTES_CEILING:
+        raise ValueError(f"max_artifact_bytes must be an int from 1 to {MAX_ARTIFACT_BYTES_CEILING}")
 
 
 def manifest_digest(scope: str, data: bytes) -> str:
@@ -319,23 +352,25 @@ def _read_bounded(root: Traversable, file: str, scope: str, bound: int) -> bytes
     return data
 
 
-def _parsed(data: bytes, scope: str, file: str) -> JsonValue:
-    """The manifest ``data`` decoded, after a scan that refuses nesting past ``MAX_JSON_DEPTH`` before the
-    decoder recurses into it. An object that repeats a key is refused, so that no member is dropped before the
-    digest is taken (RFC 8785, section 3.1)."""
+def _parsed(data: bytes, scope: str, file: str, what: str = "manifest") -> JsonValue:
+    """The ``what`` (a manifest or a declaration) ``data`` decoded, after a scan that refuses nesting past
+    ``MAX_JSON_DEPTH`` before the decoder recurses into it. An object that repeats a key is refused, so that no
+    member is dropped before the digest is taken (RFC 8785, section 3.1)."""
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError:
-        raise _refused(PROFILE_INVALID, scope, file, "the manifest isn't UTF-8 JSON") from None
+        raise _refused(PROFILE_INVALID, scope, file, f"the {what} isn't UTF-8 JSON") from None
     if nests_deeper_than(text, MAX_JSON_DEPTH):
-        message = f"the manifest is nested deeper than {MAX_JSON_DEPTH} levels, the bound cel.max_json_depth (FR-048)"
+        message = (
+            f"the {what} is nested deeper than {MAX_JSON_DEPTH} levels, the bound cel.max_json_depth (FR-048)"
+        )
         raise _refused(LIMIT_EXCEEDED, scope, file, message)
     try:
         return json.loads(text, object_pairs_hook=_unique_members)
     except _DuplicateKey:
-        raise _refused(PROFILE_INVALID, scope, file, "the manifest repeats a key in one object") from None
+        raise _refused(PROFILE_INVALID, scope, file, f"the {what} repeats a key in one object") from None
     except (ValueError, RecursionError):
-        raise _refused(PROFILE_INVALID, scope, file, "the manifest isn't JSON") from None
+        raise _refused(PROFILE_INVALID, scope, file, f"the {what} isn't JSON") from None
 
 
 class _DuplicateKey(ValueError):

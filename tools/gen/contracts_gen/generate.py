@@ -16,7 +16,7 @@ import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 
-from .cel_profile import write_profiles
+from .cel_profile import write_declarations, write_profiles
 from .cel_proto import write_descriptor_sets
 from .cel_scopes import SCOPE_FILE_NAME, load_scope_file
 from .docs import write_docs
@@ -64,6 +64,7 @@ def _generate_into(out_root: Path, contracts_dir: Path) -> None:
     generate_from_schemas(schemas_dir, out_root, tools)
     write_descriptor_sets(scope_file.scopes, out_root / CEL_OUT)
     write_profiles(scope_file.scopes, scope_file.profile, out_root / CEL_OUT)
+    write_declarations(scope_file.declarations, out_root / CEL_OUT)
 
 
 def generate_from_schemas(schemas_dir: Path, out_root: Path, tools: Sequence[LiftedTool] = ()) -> None:

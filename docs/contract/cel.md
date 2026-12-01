@@ -39,6 +39,8 @@ For each scope the generator writes `benchhand_contracts/cel/<scope>.profile.jso
 
 The profile digest is the SHA-256 of the manifest's RFC 8785 bytes. The manifest doesn't store it, and each adapter computes it.
 
+Beside the manifest the generator writes `benchhand_contracts/cel/<scope>.declaration.json`. This file holds the scope's entry of the scope file in the shape of `Cel.Scope.ScopeDeclaration`: each variable's schema `$id` and pointer, and the scope's omissions. The host reads it the way it reads the manifest. It validates each activation variable against the schema node the file names (spec 002, FR-027), so no caller can hand it another node. The file isn't part of the manifest, so it changes no profile digest. `just contracts-drift` compares it with the scope file, as it does every generated file.
+
 `Cel.Profile` also defines `ScopeName` and `VariableName`, which the scope file and the bundle refer to. Contracts don't refer to each other in a cycle, because datamodel-codegen generates wrong models from a cross-file reference cycle.
 
 ## Rules bundles

@@ -7,7 +7,8 @@ FR-051; research R13; ADR-0020, "Presence semantics").
 
 ``typed_activation`` works in this order, and no rule runs before it returns:
 
-1. The scope's declaration (``Cel.Scope.ScopeDeclaration``, which the caller gives ``CelHost``) has been checked
+1. The scope's declaration (``Cel.Scope.ScopeDeclaration``, which ``CelHost`` reads from the package) has been
+   checked
    against the loaded profile (``declaration.declaration_refusals``), and the activation must hold exactly the
    variables it declares.
 2. Each variable's whole value is validated against the schema node its ``ScopeVariable`` names: the published
@@ -38,7 +39,6 @@ from benchhand_core.cel.findings import ACTIVATION_INVALID, ACTIVATION_UNREPRESE
 from benchhand_core.cel.profile import EnvironmentProfile
 from benchhand_core.record.finding import Finding
 
-NO_DECLARATION = "the host has no declaration of this scope, so no activation of it can be validated"
 UNDECLARED_VARIABLE = "the activation holds a variable the scope doesn't declare"
 
 INT64_MIN = -(2**63)
