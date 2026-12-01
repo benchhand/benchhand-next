@@ -123,6 +123,21 @@ class Manufacture(ContractModel):
     """
 
 
+class Basis(StrEnum):
+    """
+    What kind of value a known fact holds. supplier_typical and estimate are never allowables; allowable needs its conditions and derivation; assumed names the bounded assumption it rests on
+    """
+
+    measured = "measured"
+    supplier_typical = "supplier_typical"
+    allowable = "allowable"
+    estimate = "estimate"
+    user_declared = "user_declared"
+    assumed = "assumed"
+    standard = "standard"
+    calculated = "calculated"
+
+
 class Dimensions(FactUnknown):
     """
     A known fact whose value is a range with lower and upper, and whose basis is measured, standard, user_declared or assumed
@@ -133,7 +148,7 @@ class Dimensions(FactUnknown):
     )
     status: Literal["known"]
     value: Any | None = None
-    basis: Any | None = None
+    basis: str | None = None
 
 
 class Dimensions1(FactNotApplicable):
@@ -146,7 +161,7 @@ class Dimensions1(FactNotApplicable):
     )
     status: Literal["known"]
     value: Any | None = None
-    basis: Any | None = None
+    basis: str | None = None
 
 
 class PurchasedClass(Enum):
@@ -379,7 +394,10 @@ class Dimensions2(FactKnown):
     )
     value: common_schema.Quantity
     status: Literal["known"]
-    basis: common_schema.Basis
+    basis: Basis
+    """
+    What kind of value a known fact holds. supplier_typical and estimate are never allowables; allowable needs its conditions and derivation; assumed names the bounded assumption it rests on
+    """
 
 
 class Existing(ContractModel):

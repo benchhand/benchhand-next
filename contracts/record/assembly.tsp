@@ -345,7 +345,7 @@ model assembly_drawing {
   items: drawing_item[];
 
   @uniqueItems
-  subassembly_sheets?: @pattern("^[a-z][a-z0-9_-]*$") scalar extends string[];
+  subassembly_sheets?: subassembly_id[];
 }
 
 /** One assembly operation. An installation step puts `part` into `into` along `direction` (in the receiving part's model frame) until the acceptance holds; the fit, insert or ring comes from the interface limit of the same kind. predecessors name the operations that must come first, closes the parts it encloses, and tool_access the tools that must reach. A tool name alone is display text: its reach stays unknown. path, when given, is the part's insertion path; without it the part travels in a straight line along direction, and checks report that default. edge_distance is a fastener, insert or heat-set joint's distance from its hole to the nearest edge against its sourced criterion */

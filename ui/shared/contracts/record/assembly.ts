@@ -768,7 +768,7 @@ export interface AssemblyDrawing {
    * @minItems 1
    */
   items: [DrawingItem, ...DrawingItem[]];
-  subassembly_sheets?: string[];
+  subassembly_sheets?: SubassemblyId[];
 }
 /**
  * One assembly-drawing item row: a PN and, when it is placed more than once, the occurrences it stands for

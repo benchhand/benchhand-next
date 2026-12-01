@@ -302,7 +302,7 @@ def test_the_ajv_part_validator_agrees_on_the_existing_and_purchased_class_rules
         _without("sources"),
         _existing_part(value={"value": 30, "units": "mm"}),
         _existing_part(basis="calculated"),
-        _existing_part() | {"intent": {}},
+        _existing_part() | {"manufacture": {"relationship": "same"}},
         _part("make", existing={"dimensions": _dimensions()}),
         _part("make", purchased_class="springs"),
     ]

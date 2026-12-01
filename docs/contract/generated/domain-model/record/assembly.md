@@ -181,7 +181,7 @@ Assembly drawing intent: identity, views, presentation-only explode offsets, par
 | `views` | `object[1..*]` | yes |  |
 | `explode` | `object[]` | no | Exploded-view offsets in mm, assembly frame; each occurrence also moves by its kinematic ancestors' offsets |
 | `items` | `drawing_item[1..*]` | yes |  |
-| `subassembly_sheets` | `string[]` | no |  |
+| `subassembly_sheets` | `subassembly_id[]` | no |  |
 
 ### `assembly_drawing.views`
 

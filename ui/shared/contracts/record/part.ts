@@ -475,9 +475,7 @@ export type QuantityFact = {
   value?: {
     [k: string]: unknown;
   };
-  basis?: {
-    [k: string]: unknown;
-  };
+  basis?: string;
   [k: string]: unknown;
 } & (
   | (FactKnown & {

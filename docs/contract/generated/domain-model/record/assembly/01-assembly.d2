@@ -90,7 +90,7 @@ direction: right
     "views": "object[1..*]" { constraint: "req" }
     "explode": "object[]"
     "items": "drawing_item[1..*]" { constraint: "req" }
-    "subassembly_sheets": "string[]"
+    "subassembly_sheets": "subassembly_id[]"
   }
   "record_assembly__assembly_drawing__views": {
     class: owned

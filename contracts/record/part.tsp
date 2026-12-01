@@ -185,6 +185,7 @@ model existing {
       status: #{ `const`: "known" },
       value: #{ required: #["lower", "upper"] },
       basis: #{
+        type: "string",
         not: #{
           `enum`: #["supplier_typical", "allowable", "estimate", "calculated"],
         },

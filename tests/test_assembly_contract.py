@@ -9,6 +9,7 @@ parent, a cycle, a second final assembly and a context group outside the context
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 from importlib.resources import files
@@ -19,7 +20,8 @@ import pytest
 from benchhand_contracts import violations
 
 ASSEMBLY_ID = "https://benchhand.github.io/benchhand/contracts/record/assembly.schema.json"
-ASSEMBLY_VALIDATOR = Path(__file__).resolve().parents[1] / "ui/shared/contracts/record/assembly.validate.js"
+UI_SHARED = Path(__file__).resolve().parents[1] / "ui/shared"
+ASSEMBLY_VALIDATOR = UI_SHARED / "contracts/record/assembly.validate.js"
 ROLES = ["product", "context", "tooling", "kit"]
 CONTEXT_GROUPS = ["mounting", "existing", "neighbours", "reference"]
 
@@ -163,3 +165,28 @@ def test_the_ajv_assembly_validator_agrees_on_the_new_fields() -> None:
         ["node", "--input-type=module", "-e", script], capture_output=True, text=True, check=True
     )
     assert json.loads(run.stdout) == [True, True, False, False, False, False]
+
+
+@pytest.mark.skipif(not (UI_SHARED / "node_modules/.bin/tsc").exists(), reason="needs `pnpm install` in ui/")
+@pytest.mark.parametrize("contract", ["part", "assembly"])
+def test_the_generated_typescript_type_takes_each_published_example(contract: str, tmp_path: Path) -> None:
+    """Each published root example, the existing part's included, assigns to the contract's generated root type."""
+    types = UI_SHARED / f"contracts/record/{contract}.ts"
+    [root] = re.findall(r"^export (?:type|interface) (Benchhand\w+)", types.read_text(), re.M)[:1]
+    examples = json.dumps(_published_examples(contract), indent=2)
+    (tmp_path / "check.ts").write_text(
+        f"import type {{ {root} }} from {json.dumps(types.with_suffix('.js').as_posix())};\n"
+        f"export const examples: {root}[] = {examples};\n"
+    )
+    tsconfig = {
+        "compilerOptions": {"module": "NodeNext", "strict": True, "noEmit": True},
+        "files": ["check.ts"],
+    }
+    (tmp_path / "tsconfig.json").write_text(json.dumps(tsconfig))
+    run = subprocess.run(
+        [str(UI_SHARED / "node_modules/.bin/tsc"), "-p", str(tmp_path)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert run.returncode == 0, run.stdout + run.stderr

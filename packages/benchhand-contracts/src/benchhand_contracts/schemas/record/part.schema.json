@@ -774,6 +774,7 @@
               ]
             },
             "basis": {
+              "type": "string",
               "not": {
                 "enum": [
                   "supplier_typical",

@@ -1009,7 +1009,7 @@ Type: object
 | `explode[].ref` | [`part_ref`](#part_ref) | yes |  |
 | `explode[].offset_mm` | [`vector`](common.md#vector) | yes |  |
 | `items` | array of [`drawing_item`](#drawing_item) | yes | `minItems: 1` |
-| `subassembly_sheets` | array of string | no | `uniqueItems: true` |
+| `subassembly_sheets` | array of [`subassembly_id`](#subassembly_id) | no | `uniqueItems: true` |
 
 No other properties are allowed.
 
