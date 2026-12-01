@@ -13,7 +13,9 @@ and "Structural scopes"; spec 002 FR-005 and FR-006; research R4).
   holds only the fields the scope keeps, so two scopes that omit different fields of one schema node each
   write their own projection of it, in their own tree;
 - ``<scope>.binpb``: the FileDescriptorSet ``buf build --exclude-source-info`` compiles from that tree, with
-  ``google/protobuf/wrappers.proto`` included when a nullable scalar uses it.
+  ``google/protobuf/wrappers.proto`` included when a nullable scalar uses it. A scope whose variables are all
+  scalars reaches no message and has no build tree; its descriptor set is the empty one, zero bytes, which
+  buf won't build from an empty tree.
 
 Each field is typed by ADR-0020's table:
 
@@ -71,6 +73,8 @@ MAX_ARTIFACT_BYTES = 4 * 1024 * 1024
 PROTO_DIR = "proto"
 DESCRIPTOR_SET_SUFFIX = ".binpb"
 WRAPPERS_PROTO = "google/protobuf/wrappers.proto"
+EMPTY_DESCRIPTOR_SET = b""
+"""A FileDescriptorSet with no file: protobuf encodes a message with no field set as no bytes."""
 BUF_CONFIG = '{"version":"v2"}'
 """The build tree is its own module, whatever ``buf.yaml`` a parent directory holds."""
 
@@ -117,7 +121,7 @@ def write_descriptor_sets(
             target = tree / proto.path
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(proto.text, encoding="utf-8", newline="\n")
-        built.append((scope, build_descriptor_set(tree)))
+        built.append((scope, build_descriptor_set(tree) if scope.messages else EMPTY_DESCRIPTOR_SET))
     too_large = [
         _too_large(index, scope, len(data), max_artifact_bytes)
         for index, (scope, data) in enumerate(built)
@@ -125,6 +129,7 @@ def write_descriptor_sets(
     ]
     if too_large:
         raise ScopeFileRefused(too_large)
+    out_dir.mkdir(parents=True, exist_ok=True)
     for scope, data in built:
         (out_dir / f"{scope.name}{DESCRIPTOR_SET_SUFFIX}").write_bytes(data)
 
@@ -173,9 +178,10 @@ def check_buf_version(output: str | None = None) -> None:
 
 
 def build_descriptor_set(tree: Path) -> bytes:
-    """The FileDescriptorSet of the ``.proto`` files in ``tree``, without source info, with their imports."""
-    command = [BUF_COMMAND, "build", str(tree), "--config", BUF_CONFIG, "--exclude-source-info", "-o", "-"]
-    result = subprocess.run(command, capture_output=True, timeout=BUF_TIMEOUT_SECONDS, check=False)
+    """The FileDescriptorSet of the ``.proto`` files in ``tree``, without source info, with their imports.
+    buf runs in ``tree``, so the tree is the one module of the build wherever it lies."""
+    command = [BUF_COMMAND, "build", ".", "--config", BUF_CONFIG, "--exclude-source-info", "-o", "-"]
+    result = subprocess.run(command, capture_output=True, timeout=BUF_TIMEOUT_SECONDS, check=False, cwd=tree)
     if result.returncode:
         stderr = result.stderr.decode("utf-8", errors="replace")
         raise RuntimeError(f"buf build failed on {tree}:\n{stderr}")

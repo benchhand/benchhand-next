@@ -15,6 +15,14 @@ Third-party files keep their own licences. The licence texts are in LICENSES/.
       filters the tests; suite-summary.txt, beside it, counts what the filter
       dropped. Both stay under Apache-2.0 (LICENSES/Apache-2.0.txt).
 
+  packages/benchhand-contracts/src/benchhand_contracts/cel/*.binpb
+      A rule scope's descriptor set that uses a nullable scalar bundles the
+      descriptor of google/protobuf/wrappers.proto, one of protobuf's
+      well-known types (Copyright 2008 Google Inc., BSD-3-Clause,
+      https://github.com/protocolbuffers/protobuf), as buf 1.75.0 ships it.
+      REUSE.toml lists those files. That part of each stays under BSD-3-Clause
+      (LICENSES/BSD-3-Clause.txt).
+
   reference/skills/cad-model/tests/fixtures/3mf-schema/
       3MF Consortium XML schemas, BSD 2-Clause (LICENSE.spec_core and
       LICENSE.test_suites beside them). xml.xsd there is the W3C XML namespace

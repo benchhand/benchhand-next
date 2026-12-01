@@ -120,6 +120,18 @@ precedence = "override"
 SPDX-FileCopyrightText = ["Google LLC", "2024-2026 Buf Technologies, Inc."]
 SPDX-License-Identifier = "Apache-2.0"
 
+# The rule-scope descriptor sets that bundle protobuf's google/protobuf/wrappers.proto (NOTICE): the generated
+# messages are benchhand's, the well-known type is Google's. tests/test_contracts_gen_cel.py holds this list equal
+# to the committed descriptor sets that hold wrappers.proto.
+[[annotations]]
+path = [
+  "packages/benchhand-contracts/src/benchhand_contracts/cel/synthetic.part.binpb",
+  "packages/benchhand-contracts/src/benchhand_contracts/cel/synthetic.verification.binpb",
+]
+precedence = "override"
+SPDX-FileCopyrightText = ["2026 Sjors Robroek", "2008 Google Inc."]
+SPDX-License-Identifier = "MPL-2.0 AND BSD-3-Clause"
+
 # Spec Kit (github/spec-kit v1.4.5): files written by `specify init --integration pi` from its MIT templates
 [[annotations]]
 path = [".specify/**", ".pi/prompts/speckit.*.md"]

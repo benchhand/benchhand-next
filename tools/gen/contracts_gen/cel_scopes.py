@@ -37,10 +37,18 @@
    keywords) that merges shapes, an untyped node, an object with properties that isn't sealed, a map of lists,
    a message, list or map or ``null``, and a field named with a CEL reserved word. proto3 has no field type for
    a list of lists, a list of maps or a map of maps, nor a field name that isn't an identifier, so those are
-   refused as well. Validation-only keywords (``pattern``, bounds, ``if``/``then``/``else``, ``not``, a
+   refused as well. ProtoJSON, the activation parser, can't read a ``null`` inside a list or a map, so a list
+   or map of nullable scalars is refused too. Validation-only keywords (``pattern``, bounds, ``if``/``then``/``else``, ``not``, a
    ``oneOf`` of ``required`` clauses and the like) carry no shape and are ignored. A ``null`` branch may be a
    ``$ref`` to ``{"type": "null"}``. No node is typed ``dyn``. A scope gets one finding per schema node and
    code, the first diagnostic, at the first variable that reached it.
+4. It checks what each scope projects, after its omissions, as the ``.proto`` writer will compile it. Each
+   refusal is ``cel.scope.not_structural`` at the scope's pointer:
+
+   - contracts whose messages import each other in a cycle, naming every contract and field of the cycle. A
+     message that reaches itself within one contract, such as a tree, is legal;
+   - two fields of one message with the same JSON name (``proto_json_name``), such as ``foo_bar`` and
+     ``fooBar`` with scalar values, naming both fields.
 
 Message naming, which the ``.proto`` writer and the manifests rely on: a message's name follows from the
 schema node it types, so one node always has one name.
@@ -244,6 +252,7 @@ def check_scope_file(path: Path, contracts: Sequence[Contract]) -> tuple[TypedSc
         if not walk.findings:
             scope = walk.typed_scope(document["scopes"][index])
             findings += _scope_file_type_findings(scope, index, schemas)
+            findings += _projection_findings(scope, index)
             scopes.append(scope)
     if findings:
         raise ScopeFileRefused(findings)
@@ -764,8 +773,7 @@ class _Walk:
         if "items" not in node:
             raise _not_structural(location, "an array without items would be list(dyn)")
         element = self.type_of(node["items"], location.child("items"), depth + 1)
-        if element.kind in ("list", "map"):
-            raise _not_structural(location, f"a list of {element.kind}s has no proto3 field type")
+        _check_element(element, location, "list")
         return CelType("list", element=element)
 
     def _object(self, node: dict[str, Any], location: Location, depth: int) -> CelType:
@@ -779,8 +787,7 @@ class _Walk:
         if not isinstance(extra, dict):
             raise _not_structural(location, "an object without properties or a value schema would be dyn")
         value = self.type_of(extra, location.child("additionalProperties"), depth + 1)
-        if value.kind in ("list", "map"):
-            raise _not_structural(location, f"a map of {value.kind}s has no proto3 field type")
+        _check_element(value, location, "map")
         return CelType("map", element=value)
 
     def _message(self, node: dict[str, Any], location: Location, depth: int) -> _Draft:
@@ -808,6 +815,18 @@ class _Walk:
             raise _not_structural(location, "a field name that isn't an identifier, which CEL can't select")
         if name in self.terms.reserved_words:
             raise _not_structural(location, "a field named with a CEL reserved word")
+
+
+def _check_element(element: CelType, location: Location, container: Literal["list", "map"]) -> None:
+    """Refuse a list item or map value that proto3 can't declare, or that ProtoJSON can't read: the activation
+    parser refuses a ``null`` inside a repeated or map field, so a nullable element has no reading."""
+    if element.kind in ("list", "map"):
+        raise _not_structural(location, f"a {container} of {element.kind}s has no proto3 field type")
+    if element.nullable:
+        what = "item" if container == "list" else "value"
+        raise _not_structural(
+            location, f"a {container} of nullable scalars: ProtoJSON can't read a null {what} in it"
+        )
 
 
 def _has_shape(node: Any, location: Location, depth: int = 0) -> bool:
@@ -971,3 +990,108 @@ def _record_name_collisions(walks: Sequence[_Walk]) -> None:
             if first != location:
                 reason = f"it and {first} both type as the message {draft.full_name}"
                 walk.record(_not_structural(location, reason))
+
+
+# --- the projection: imports between contracts and JSON names -------------------------------------------------
+
+
+def _projection_findings(scope: TypedScope, index: int) -> list[Finding]:
+    """The refusals of what ``scope`` projects after its omissions, which ``buf`` would otherwise refuse without
+    naming the scope: a cycle of imports between contracts, and two fields of a message with one JSON name.
+    A message that reaches itself within one contract is legal: proto3 resolves it within the file."""
+    pointer = f"/scopes/{index}"
+    refusals = [*_import_cycle_refusals(scope), *_json_name_refusals(scope)]
+    return [_walk_finding(refusal, pointer) for refusal in refusals]
+
+
+def _import_edges(scope: TypedScope) -> dict[str, dict[str, Location]]:
+    """For each contract of ``scope``, the other contracts its messages' fields reach, each with the first
+    field that does, in message and field order."""
+    by_name = {message.full_name: message for message in scope.messages}
+    edges: dict[str, dict[str, Location]] = {}
+    for message in scope.messages:
+        source = message.source.rel_path
+        targets = edges.setdefault(source, {})
+        for field_ in message.fields:
+            leaf = field_.type.element or field_.type
+            target = by_name[leaf.name].source.rel_path if leaf.kind == "message" else source
+            if target != source:
+                targets.setdefault(target, message.source.child("properties", field_.name))
+    return edges
+
+
+def _import_cycle_refusals(scope: TypedScope) -> list[_Refusal]:
+    """One refusal per cycle of imports, at the field of its first import, naming every contract and field of
+    the cycle. The cycles are found by iteration: each found cycle's contracts leave the graph."""
+    edges = _import_edges(scope)
+    graph = {source: set(targets) for source, targets in edges.items()}
+    refusals = []
+    for _ in range(len(graph)):
+        graph = _on_cycles(graph)
+        if not graph:
+            break
+        cycle = _one_cycle(graph)
+        fields = [edges[source][target] for source, target in zip(cycle, [*cycle[1:], cycle[0]], strict=True)]
+        chain = " -> ".join([*cycle, cycle[0]])
+        others = ", ".join(str(location) for location in fields[1:])
+        reason = f"the contracts import each other in a cycle ({chain}), through this field and {others}"
+        refusals.append(_not_structural(fields[0], reason))
+        graph = {node: targets - set(cycle) for node, targets in graph.items() if node not in cycle}
+    return refusals
+
+
+def _on_cycles(graph: Mapping[str, set[str]]) -> dict[str, set[str]]:
+    """``graph`` without, until none is left, each node that no edge enters or leaves. Each node left has an
+    edge to another node left, so a walk along the edges comes back to a node it has passed."""
+    nodes = set(graph)
+    for _ in range(len(graph) + 1):
+        incoming = {target for node in nodes for target in graph[node] if target in nodes}
+        kept = {node for node in nodes if node in incoming and graph[node] & nodes}
+        if kept == nodes:
+            break
+        nodes = kept
+    return {node: graph[node] & nodes for node in sorted(nodes)}
+
+
+def _one_cycle(graph: Mapping[str, set[str]]) -> list[str]:
+    """A cycle of ``graph``, which ``_on_cycles`` left: the walk from its first node along each node's first
+    edge, from the node it reaches twice."""
+    node = min(graph)
+    path: list[str] = []
+    seen: dict[str, int] = {}
+    while node not in seen:
+        seen[node] = len(path)
+        path.append(node)
+        node = min(graph[node])
+    return path[seen[node] :]
+
+
+def _json_name_refusals(scope: TypedScope) -> list[_Refusal]:
+    refusals = []
+    for message in scope.messages:
+        first: dict[str, str] = {}
+        for field_ in message.fields:
+            json_name = proto_json_name(field_.name)
+            other = first.setdefault(json_name, field_.name)
+            if other != field_.name:
+                where = message.source.child("properties", field_.name)
+                reason = (
+                    f"it and {message.source.child('properties', other)} have the same JSON name "
+                    f"{json_name}, which proto3 refuses in one message"
+                )
+                refusals.append(_not_structural(where, reason))
+    return refusals
+
+
+def proto_json_name(name: str) -> str:
+    """The JSON name protoc gives a field: without its underscores, each letter after one in upper case
+    (``foo_bar`` and ``foo__bar`` are ``fooBar``, ``_foo`` is ``Foo``)."""
+    parts: list[str] = []
+    upper = False
+    for character in name:
+        if character == "_":
+            upper = True
+        else:
+            parts.append(character.upper() if upper else character)
+            upper = False
+    return "".join(parts)

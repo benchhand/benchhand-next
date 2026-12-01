@@ -48,7 +48,9 @@ from contracts_gen.cel_proto import (
     BUF_COMMAND,
     BUF_VERSION,
     DESCRIPTOR_SET_SUFFIX,
+    EMPTY_DESCRIPTOR_SET,
     PROTO_DIR,
+    WRAPPERS_PROTO,
     BufVersionError,
     check_buf_version,
     write_descriptor_sets,
@@ -65,6 +67,7 @@ from contracts_gen.cel_scopes import (
     TypedScope,
     check_declared_types,
     check_scope_file,
+    proto_json_name,
 )
 from contracts_gen.emit import TSP
 from contracts_gen.generate import drift, generate
@@ -443,6 +446,17 @@ NOT_STRUCTURAL_CASES = [
         "enum_mixed",
         "/properties/value",
         "an enum or const of mixed JSON types (integer, string) has no single CEL type",
+    ),
+    # ProtoJSON, the activation parser, refuses a null inside a repeated or map field.
+    (
+        "nullable_list",
+        "/properties/value",
+        "a list of nullable scalars: ProtoJSON can't read a null item in it",
+    ),
+    (
+        "nullable_map",
+        "/properties/value",
+        "a map of nullable scalars: ProtoJSON can't read a null value in it",
     ),
 ]
 
@@ -1171,6 +1185,26 @@ def test_descriptor_buf_on_path_is_the_pinned_version() -> None:
     check_buf_version()
 
 
+def test_descriptor_sets_that_bundle_wrappers_carry_protobuf_attribution() -> None:
+    """REUSE.toml gives Google's BSD-3-Clause to exactly the committed descriptor sets that hold the descriptor
+    of ``google/protobuf/wrappers.proto`` (NOTICE)."""
+    committed = sorted((REPO_ROOT / CEL_OUT).glob(f"*{DESCRIPTOR_SET_SUFFIX}"))
+    bundling = {
+        path.relative_to(REPO_ROOT).as_posix()
+        for path in committed
+        if WRAPPERS_PROTO.encode() in path.read_bytes()
+    }
+    assert bundling
+    annotations = tomllib.loads((REPO_ROOT / "REUSE.toml").read_text(encoding="utf-8"))["annotations"]
+    (attributed,) = [
+        a for a in annotations if "BSD-3-Clause" in a["SPDX-License-Identifier"] and CEL_OUT in str(a["path"])
+    ]
+    assert set(attributed["path"]) == bundling
+    assert attributed["SPDX-License-Identifier"] == "MPL-2.0 AND BSD-3-Clause"
+    assert "2008 Google Inc." in attributed["SPDX-FileCopyrightText"]
+    assert (REPO_ROOT / "LICENSES" / "BSD-3-Clause.txt").is_file()
+
+
 @needs_tsp
 @needs_buf
 def test_descriptor_drift_reports_a_hand_edited_proto_and_descriptor_set(tmp_path: Path) -> None:
@@ -1185,3 +1219,151 @@ def test_descriptor_drift_reports_a_hand_edited_proto_and_descriptor_set(tmp_pat
     flipped[-1] ^= 0x01
     (tree / descriptor_set).write_bytes(bytes(flipped))
     assert drift(tree) == [f"changed  {proto}", f"changed  {descriptor_set}"]
+
+
+@needs_buf
+def test_descriptor_set_of_a_scope_that_reaches_no_message_is_the_empty_set(tmp_path: Path) -> None:
+    """A gate decision's status, a string enum of the published decision log, reaches no message, and buf
+    builds nothing from an empty tree."""
+    decision = f"{CONTRACTS}record/decision.schema.json"
+    scopes = _check(
+        tmp_path,
+        load_contracts(REPO_ROOT / SCHEMAS_OUT),
+        _scope(_variable("status", "/$defs/gate_decision/properties/status", decision)),
+    )
+    assert [(v.name, v.type.cel_name) for v in scopes[0].variables] == [("status", "string")]
+    out = tmp_path / "cel"
+    write_descriptor_sets(scopes, out)
+    assert (out / f"test.scope{DESCRIPTOR_SET_SUFFIX}").read_bytes() == EMPTY_DESCRIPTOR_SET == b""
+    assert not (out / PROTO_DIR).exists()
+
+
+# --- the projection after omissions: imports between contracts and JSON names ---------------------------------
+
+
+def _cycle_contracts(length: int) -> list[Contract]:
+    """``length`` contracts ``test/cycle-<n>.schema.json``, each of whose ``$defs/node`` holds a ``next`` field of
+    the next contract's node, the last one's of the first's, and a ``label``."""
+    contracts = []
+    for number in range(length):
+        following = f"cycle-{(number + 1) % length}.schema.json#/$defs/node"
+        node = {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {"label": {"type": "string"}, "next": {"$ref": following}},
+        }
+        schema = {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "$id": f"{CONTRACTS}test/cycle-{number}.schema.json",
+            "$defs": {"node": node},
+        }
+        contracts.append(Contract(f"test/cycle-{number}.schema.json", schema))
+    return contracts
+
+
+def _cycle_variable(number: int = 0) -> dict[str, str]:
+    return _variable("node", "/$defs/node", f"{CONTRACTS}test/cycle-{number}.schema.json")
+
+
+@pytest.mark.parametrize("length", [2, 3])
+def test_scope_refuses_contracts_that_import_each_other_in_a_cycle_naming_each_field(
+    tmp_path: Path, contracts: list[Contract], length: int
+) -> None:
+    findings = _refusals(tmp_path, [*contracts, *_cycle_contracts(length)], _scope(_cycle_variable()))
+    files = [f"test/cycle-{n}.schema.json" for n in range(length)]
+    fields = [f"{file}#/$defs/node/properties/next" for file in files]
+    chain = " -> ".join([*files, files[0]])
+    assert [(f.code, f.pointer, f.message) for f in findings] == [
+        (
+            NOT_STRUCTURAL,
+            "/scopes/0",
+            f"{fields[0]}: the contracts import each other in a cycle ({chain}), through this field and "
+            + ", ".join(fields[1:]),
+        )
+    ]
+
+
+@needs_buf
+def test_descriptor_set_of_a_cycle_broken_by_an_omission_builds(
+    tmp_path: Path, contracts: list[Contract]
+) -> None:
+    scopes = _check(
+        tmp_path,
+        [*contracts, *_cycle_contracts(2)],
+        _scope(_cycle_variable(), omit=[{"variable": "node", "path": "next.next"}]),
+    )
+    write_descriptor_sets(scopes, tmp_path / "cel")
+    messages = _descriptor_messages(tmp_path / "cel" / f"test.scope{DESCRIPTOR_SET_SUFFIX}")
+    assert {name: _proto_fields(message) for name, message in messages.items()} == {
+        "benchhand.contracts.test.cycle_0.Node": {
+            "label": ("string", True),
+            "next": ("benchhand.contracts.test.cycle_1.Node", False),
+        },
+        "benchhand.contracts.test.cycle_1.Node": {"label": ("string", True)},
+    }
+
+
+@needs_buf
+def test_descriptor_set_of_a_message_that_reaches_itself_in_one_contract_builds(
+    tmp_path: Path, contracts: list[Contract]
+) -> None:
+    scopes = _check(tmp_path, contracts, _scope(_variable("v", "/$defs/tree")))
+    write_descriptor_sets(scopes, tmp_path / "cel")
+    messages = _descriptor_messages(tmp_path / "cel" / f"test.scope{DESCRIPTOR_SET_SUFFIX}")
+    assert _proto_fields(messages[f"{PACKAGE}.Tree"]) == {
+        "label": ("string", True),
+        "children": (f"list({PACKAGE}.Tree)", False),
+    }
+
+
+def test_scope_refuses_two_fields_with_one_json_name_naming_both(
+    tmp_path: Path, contracts: list[Contract]
+) -> None:
+    findings = _refusals(tmp_path, contracts, _scope(_variable("v", "/$defs/json_name_collision")))
+    holder = f"{SHAPES}#/$defs/json_name_collision/properties"
+    assert [(f.code, f.pointer, f.message) for f in findings] == [
+        (
+            NOT_STRUCTURAL,
+            "/scopes/0",
+            f"{holder}/fooBar: it and {holder}/foo_bar have the same JSON name fooBar, which proto3 refuses in "
+            "one message",
+        )
+    ]
+
+
+def test_scope_omission_of_one_of_two_fields_with_one_json_name_clears_the_refusal(
+    tmp_path: Path, contracts: list[Contract]
+) -> None:
+    omit = [{"variable": "v", "path": "foo_bar"}]
+    (scope,) = _check(tmp_path, contracts, _scope(_variable("v", "/$defs/json_name_collision"), omit=omit))
+    assert list(_fields(scope, f"{PACKAGE}.JsonNameCollision")) == ["fooBar"]
+
+
+_JSON_NAME_PAIRS = [
+    ("foo_bar", "fooBar"),
+    ("foo__bar", "foo_bar"),
+    ("x_1", "x1"),
+    ("_foo", "Foo"),
+    ("foo_", "foo"),
+    ("a1b", "a_1b"),
+    ("foobar", "fooBar"),
+    ("FOO", "foo"),
+    ("foo_bar", "foobar"),
+    ("a_1b", "a1B"),
+]
+
+
+@needs_buf
+@pytest.mark.parametrize(("first", "second"), _JSON_NAME_PAIRS, ids=["-".join(p) for p in _JSON_NAME_PAIRS])
+def test_scope_json_name_matches_what_buf_refuses(tmp_path: Path, first: str, second: str) -> None:
+    (tmp_path / "m.proto").write_text(
+        f'syntax = "proto3";\npackage t;\nmessage M {{\n  string {first} = 1;\n  string {second} = 2;\n}}\n'
+    )
+    built = subprocess.run(
+        [BUF_COMMAND, "build", ".", "--config", '{"version":"v2"}', "-o", "-"],
+        capture_output=True,
+        cwd=tmp_path,
+        check=False,
+        timeout=60,
+    )
+    assert (built.returncode != 0) == (proto_json_name(first) == proto_json_name(second))
