@@ -10,8 +10,13 @@ A check runs only on inputs that read (FR-043). When assembly.yaml doesn't read 
 neither check runs; when bom.csv doesn't read, the BOM-row check doesn't run. Each check that doesn't run, with
 something to check, is named by one `record.check_skipped` (FR-027). A missing input never counts as empty. A part
 folder whose part.yaml doesn't read has the reader's finding, so neither check sees it (FR-026). A placed part
-number with no part record has the assembly rule's finding, or is the template's placeholder, so it needs no BOM
-row. A finding names part numbers and record paths only (FR-040).
+number with no part record needs a BOM row like any other, unless another finding already names it: an explicit
+occurrence's `assembly.unknown_part`, the reader's finding on its part.yaml, or, in a record with no part record
+yet, the template's placeholder. A finding names part numbers and record paths only (FR-040).
+
+The pin's build refuses "parts not connected to the ground" (cad-record `assembly_data.py`): a part placed but
+joined to nothing. That is a different condition from an unused part folder, which no occurrence places at all, and
+this rule doesn't judge it.
 """
 
 from __future__ import annotations
@@ -51,13 +56,29 @@ def missing_bom_row_message(pn: str) -> str:
     return f"{pn} is placed in {ASSEMBLY} but has no row in {BOM}"
 
 
+def _covered(read: RecordRead, placed: Inventory) -> frozenset[str]:
+    """The placed part numbers with no part record whose fault another finding already names (FR-026): an explicit
+    occurrence's `assembly.unknown_part`, or the reader's finding on a part.yaml that doesn't read. A record with no
+    part record at all is the project template's placeholder, which `record.no_parts` covers from its stage on."""
+    unrecorded = {
+        occurrence.pn for occurrence in placed.occurrences.values() if occurrence.pn not in read.parts
+    }
+    if not read.parts:
+        return frozenset(unrecorded)
+    unread = {error.path for error in read.errors}
+    return frozenset(
+        pn
+        for pn in unrecorded
+        if any(occurrence.explicit for occurrence in placed.of(pn)) or documents.part(pn).path in unread
+    )
+
+
 def _placed_parts(read: RecordRead, placed: Inventory) -> frozenset[str]:
-    """The placed part numbers that need a BOM row: each one placed with a part record."""
+    """The placed part numbers that need a BOM row: each one placed, unless another finding already names it."""
     # STUB(bhn-cc12): every occurrence counts as product until spec 006's role resolver gives each its role;
     # then only a product or kit occurrence places its part number.
-    return frozenset(
-        occurrence.pn for occurrence in placed.occurrences.values() if occurrence.pn in read.parts
-    )
+    placed_pns = frozenset(occurrence.pn for occurrence in placed.occurrences.values())
+    return placed_pns - _covered(read, placed)
 
 
 def completeness(read: RecordRead, placed: Inventory | None) -> Completeness:
