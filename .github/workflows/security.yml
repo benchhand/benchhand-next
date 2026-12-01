@@ -9,9 +9,23 @@ name: security
 on:
   push:
     branches: [main]
-    paths: [uv.lock, ui/pnpm-lock.yaml, contracts/pnpm-lock.yaml, mise.toml, mise.lock]
+    paths:
+      - uv.lock
+      - ui/pnpm-lock.yaml
+      - contracts/pnpm-lock.yaml
+      - mise.toml
+      - mise.lock
+      - .github/workflows/security.yml
+      - .github/actions/mise-install-locked/**
   pull_request:
-    paths: [uv.lock, ui/pnpm-lock.yaml, contracts/pnpm-lock.yaml, mise.toml, mise.lock]
+    paths:
+      - uv.lock
+      - ui/pnpm-lock.yaml
+      - contracts/pnpm-lock.yaml
+      - mise.toml
+      - mise.lock
+      - .github/workflows/security.yml
+      - .github/actions/mise-install-locked/**
   schedule:
     - cron: "23 4 * * 1"
   workflow_dispatch:
@@ -36,10 +50,11 @@ jobs:
         with:
           just-version: 1.59.0
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
-        env:
-          MISE_LOCKED: "1"
         with:
           version: 2026.11.6
-          install_args: osv-scanner
+          install: false
           cache: false
+      - uses: ./.github/actions/mise-install-locked
+        with:
+          tools: osv-scanner
       - run: just audit

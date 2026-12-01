@@ -57,12 +57,15 @@ jobs:
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
         with:
           just-version: 1.59.0
-      - name: D2 as pinned in mise.toml, for the domain diagrams
-        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
           version: 2026.11.6
-          install_args: d2
+          install: false
           cache: false
+      - name: D2 as pinned in mise.toml, for the domain diagrams
+        uses: ./.github/actions/mise-install-locked
+        with:
+          tools: d2
       - run: uv sync --all-packages --locked
       - name: Contract tools pinned in contracts/package.json
         run: pnpm install --frozen-lockfile
