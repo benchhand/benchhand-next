@@ -128,6 +128,17 @@ test-fast:
 test-coverage:
     uv run pytest -n auto --cov --cov-report=term-missing:skip-covered --cov-report=xml
 
+# One shard of the tests, in parallel, with line coverage data and no report: CI runs one per `tests` matrix job
+# and the `check` job merges the data. pytest-split deals the tests out by the durations in tests/.test_durations.
+# The shards together run exactly the tests `test` runs.
+test-shard group splits:
+    uv run pytest -n auto --cov --cov-report= --splits {{splits}} --group {{group}} --splitting-algorithm least_duration --durations-path tests/.test_durations
+
+# Refresh the durations `test-shard` splits by, after tests are added or slowed down. A stale file only costs
+# balance between the shards, never a test.
+test-durations:
+    uv run pytest -n auto --store-durations --clean-durations --durations-path tests/.test_durations
+
 # The tests that build a wheel and install it in a fresh venv (docs/testing.md).
 test-wheel:
     uv run pytest -m wheel

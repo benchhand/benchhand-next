@@ -1,0 +1,56 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+---
+# The toolchain the jobs of ci.yml share: uv, just, and on request pnpm with
+# Node and the tools pinned in mise.toml. The caller checks the repository out
+# first. Each job asks only for what it uses, so a job that type-checks the UI
+# does not install D2.
+name: CI toolchain
+description: >-
+  Install uv and just, and optionally pnpm with Node and the mise-pinned tools.
+inputs:
+  node:
+    description: >-
+      `true` installs pnpm and Node, with one pnpm store cached for both
+      lockfiles.
+    required: false
+    default: "false"
+  mise-tools:
+    description: >-
+      Space-separated tool names from mise.toml, as mise-install-locked takes
+      them; empty installs none.
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+      with:
+        enable-cache: true
+    - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3.1.0
+      with:
+        just-version: 1.59.0
+    - if: inputs.node == 'true'
+      uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      with:
+        package_json_file: ui/package.json
+    - if: inputs.node == 'true'
+      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      with:
+        node-version: lts/*
+        # One pnpm store for both installs; either lockfile changes the key.
+        cache: pnpm
+        cache-dependency-path: |
+          ui/pnpm-lock.yaml
+          contracts/pnpm-lock.yaml
+    - if: inputs.mise-tools != ''
+      uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+      with:
+        version: 2026.11.6
+        install: false
+        cache: false
+    - if: inputs.mise-tools != ''
+      uses: ./.github/actions/mise-install-locked
+      with:
+        tools: ${{ inputs.mise-tools }}

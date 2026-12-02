@@ -23,6 +23,7 @@ dev = [
   "vulture==2.16",
   "pytest-cov==7.1.0",
   "pytest-xdist==3.8.0",
+  "pytest-split==0.11.0",
 ]
 
 [tool.ruff]
