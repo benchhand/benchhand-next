@@ -187,12 +187,13 @@ def provider_locations(layers: Sequence[ConfigLayer]) -> tuple[ProviderLocations
 
 def _select(handoff: _Handoff, layer: ConfigLayer, entry: _Entry) -> None:
     """A project entry: nothing when it resolves to a file the user's file names (authorized there, or refused
-    there), an unresolved refusal for a path the OS refuses for any reason but "not found", else a project-only
-    refusal."""
+    there), an unresolved refusal for a path the OS refuses (an errno, not "not found"), else a project-only refusal,
+    which includes an entry that escapes its root: that refusal has no errno, and the entry never reaches
+    discovery."""
     try:
         identity: _FileId | None = _file_id(_resolve(layer.file.parent, entry.location)[1])
     except _Refused as refused:
-        if refused.code != "ENOENT":
+        if refused.code and refused.code != "ENOENT":
             handoff.refuse(layer, entry, refused.reason, _refused_finding(layer, entry, refused))
             return
         identity = None

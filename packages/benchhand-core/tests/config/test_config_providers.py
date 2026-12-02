@@ -427,6 +427,18 @@ def test_a_missing_project_location_stays_project_only(tmp_path: Path) -> None:
     assert finding.code == SETTINGS_PROVIDER_UNAUTHORIZED
 
 
+def test_a_project_location_escaping_its_root_stays_project_only(tmp_path: Path) -> None:
+    _manifest(tmp_path / "elsewhere")
+    project = f'[providers]\nmanifests = ["../elsewhere/{MANIFEST}"]\n'
+
+    loaded = load_config(_paths(tmp_path, project=project))
+
+    assert [item.reason for item in loaded.providers.unauthorized] == [UnauthorizedReason.PROJECT_ONLY]
+    (finding,) = loaded.findings
+    assert finding.code == SETTINGS_PROVIDER_UNAUTHORIZED
+    assert loaded.providers.authorized == ()
+
+
 def test_a_nul_in_a_user_location_is_unresolved_and_keeps_the_others(tmp_path: Path) -> None:
     user_dir = tmp_path / "home" / ".config" / "benchhand"
     manifest = _manifest(user_dir / "p")
