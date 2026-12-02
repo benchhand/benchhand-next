@@ -322,6 +322,7 @@ def _named_on_line(repo_root: Path, pointer: str, name: str, named: Callable[[st
     line = (repo_root / found["path"]).read_text(encoding="utf-8").splitlines()[int(found["line"]) - 1]
     return None if named(name, line) else f"{pointer} doesn't name {name}"
 
+
 # --- the generated tool registry (spec 011, FR-015, research R12) ---------------------------------------------
 
 _TOOL_FIELDS = (

@@ -640,7 +640,9 @@ def test_a_flag_the_catalogue_names_and_the_descriptor_lacks_is_reported() -> No
     data = _registry_catalogue()
     data["tools"][0]["flag"] = "record-migration"
     problems = _registry_problems(data, _agreeing())
-    assert problems == ["tool model.build: flag is None in the descriptor and record-migration in the catalogue"]
+    assert problems == [
+        "tool model.build: flag is None in the descriptor and record-migration in the catalogue"
+    ]
 
 
 def test_a_built_tool_with_no_descriptor_is_reported() -> None:
@@ -670,7 +672,10 @@ def test_an_admin_descriptor_matches_the_cli_entry_of_the_same_words() -> None:
 @pytest.mark.parametrize(
     ("change", "message"),
     [
-        (lambda entry: entry.update(role="dev"), "access is admin in the descriptor and the entry's role is dev"),
+        (
+            lambda entry: entry.update(role="dev"),
+            "access is admin in the descriptor and the entry's role is dev",
+        ),
         (lambda entry: entry.update(phase=4), "phase is 3 in the descriptor and 4 in the catalogue"),
     ],
 )
@@ -687,7 +692,9 @@ def test_an_admin_descriptor_is_not_matched_to_an_mcp_tool_of_its_name() -> None
     assert _registry_problems(data, _agreeing()) == []
 
 
-def test_a_missing_registry_file_is_a_problem_and_not_an_empty_registry(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_missing_registry_file_is_a_problem_and_not_an_empty_registry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr(checks, "REGISTRY_FILE", "no/such/registry.json")
     problems = check_catalogue(Catalogue(_catalogue()), REPO_ROOT)
     assert any("the tool registry" in problem and "doesn't exist" in problem for problem in problems)
@@ -704,7 +711,9 @@ def test_the_committed_catalogue_carries_the_values_spec_011_gives_it() -> None:
     assert all("policy.set" not in command.get("mcp", []) for command in catalogue.cli)
     assert catalogue.capability("middleware-chain")["phase"] == 2
     assert catalogue.capability("provider-host")["phase"] == 4
-    uncovered = {item["id"] for item in catalogue.capabilities if "no-phase" in item.get("open_questions", [])}
+    uncovered = {
+        item["id"] for item in catalogue.capabilities if "no-phase" in item.get("open_questions", [])
+    }
     assert not uncovered & {"middleware-chain", "provider-host"}
     provider = next(command for command in catalogue.cli if command["name"] == "<provider> <cmd>")
     assert (provider["access"], provider["role"]) == ("read", "admin")

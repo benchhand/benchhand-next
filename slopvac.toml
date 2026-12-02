@@ -48,9 +48,9 @@ severity = "suggestion"
 [categories.ste-words]
 severity = "suggestion"
 
-# Index pages are lists of links; they have no prose to score.
+# Index pages are lists of links; they have no prose to score. phase-2.md is a generated index of the same kind.
 [[overrides]]
-files = ["**/README.md"]
+files = ["**/README.md", "docs/specs/phase-2.md"]
 
 [overrides.thresholds]
 max_errors = 0
