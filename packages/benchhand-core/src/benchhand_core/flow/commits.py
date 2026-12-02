@@ -36,7 +36,6 @@ import time
 from collections.abc import Iterator
 from dataclasses import dataclass
 from enum import Enum, StrEnum, auto
-from pathlib import Path
 
 import pydantic
 from benchhand_contracts.models.record.bundle_manifest_schema import (
@@ -45,9 +44,11 @@ from benchhand_contracts.models.record.bundle_manifest_schema import (
 
 from benchhand_core.flow.files import (
     FlowFileError,
+    Root,
     confined_walk,
     read_confined,
     read_in,
+    root_path,
     sha256_hex,
     sync_chain,
 )
@@ -66,6 +67,7 @@ PARENT = "parent"
 PRIOR = "prior"
 
 _ASSEMBLY = ".assembly-"
+_MARKING = ".marking-"  # a marker's temporary file, published at the marker's name by the no-replace rename
 _COMMIT = re.compile(r"DR-[0-9]{3}")
 _NEW_FILE = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
 _SECONDS_PER_DAY = 86_400
@@ -131,23 +133,24 @@ def decision_id(value: int) -> str:
     return f"DR-{value:03d}"
 
 
-def flow_path(root: Path, *parts: str) -> str:
+def flow_path(root: Root, *parts: str) -> str:
     """The project-relative path of `parts` under `.benchhand/flow/`."""
     return "/".join((_flow(root), *parts))
 
 
-def _flow(root: Path) -> str:
-    return ProjectLayout(root).flow.relative_to(root).as_posix()
+def _flow(root: Root) -> str:
+    path = root_path(root)
+    return ProjectLayout(path).flow.relative_to(path).as_posix()
 
 
-def _own_folders(root: Path, walk: FolderWalk) -> None:
+def _own_folders(root: Root, walk: FolderWalk) -> None:
     """Make `.benchhand/flow/` and every folder `walk` holds below it private."""
     for fd in walk.fds[_flow(root).count("/") + 1 :]:
         os.fchmod(fd, FOLDER_MODE)
 
 
 @contextlib.contextmanager
-def _folder(root: Path, *parts: str, create: bool = True) -> Iterator[int]:
+def _folder(root: Root, *parts: str, create: bool = True) -> Iterator[int]:
     """The folder `.benchhand/flow/<parts>`, reached without following a link; a folder it makes is private."""
     with confined_walk(root, flow_path(root, *parts, "entry"), create=create) as walk:
         if create:
@@ -155,7 +158,7 @@ def _folder(root: Path, *parts: str, create: bool = True) -> Iterator[int]:
         yield walk.folder
 
 
-def _listing(root: Path, *parts: str) -> list[str]:
+def _listing(root: Root, *parts: str) -> list[str]:
     return _names(root, flow_path(root, *parts))
 
 
@@ -192,7 +195,7 @@ def _marker(walk: FolderWalk, commit_id: str, state: CommitState) -> _Marker:
     return _Marker.valid if data == _marker_bytes(commit_id, state) else _Marker.invalid
 
 
-def marker_conflicts(root: Path, commit_id: str) -> tuple[str, ...]:
+def marker_conflicts(root: Root, commit_id: str) -> tuple[str, ...]:
     """The paths of the marker names of `commit_id` that hold something other than their marker, or the
     commit's own path when it no longer reaches a folder; none for a commit whose markers are sound."""
     commit = flow_path(root, "commits", commit_id)
@@ -206,7 +209,7 @@ def marker_conflicts(root: Path, commit_id: str) -> tuple[str, ...]:
     )
 
 
-def _commit_state(root: Path, commit_id: str) -> CommitState:
+def _commit_state(root: Root, commit_id: str) -> CommitState:
     if marker_conflicts(root, commit_id):
         return CommitState.conflicted
     with confined_walk(root, flow_path(root, "commits", commit_id, MANIFEST), create=False) as walk:
@@ -217,7 +220,7 @@ def _commit_state(root: Path, commit_id: str) -> CommitState:
     return CommitState.unsettled
 
 
-def commit_states(root: Path) -> dict[str, CommitState]:
+def commit_states(root: Root) -> dict[str, CommitState]:
     """Every published commit's state, by decision id, in id order."""
     names = sorted((name for name in _listing(root, "commits") if _COMMIT.fullmatch(name)), key=number)
     return {name: _commit_state(root, name) for name in names}
@@ -228,14 +231,19 @@ def last_settled(states: dict[str, CommitState]) -> str | None:
     return settled[-1] if settled else None
 
 
-def mark(root: Path, commit_id: str, state: CommitState) -> None:
+def mark(root: Root, commit_id: str, state: CommitState) -> None:
     """Settle the published `commit_id` as done or superseded, by a marker inside it; marking it again is a
-    no-op. A marker name that holds anything else gives MarkerConflictError."""
+    no-op. The marker's bytes go into a private temporary file in the commit folder, flushed to disk, which
+    the no-replace rename then publishes at the marker's name, so a stop at any point leaves either no marker
+    or a whole one. A marker name that holds anything else gives MarkerConflictError."""
     name = _marker_name(state)
     with confined_walk(root, flow_path(root, "commits", commit_id, name), create=False) as walk:
+        temporary = f"{_MARKING}{secrets.token_hex(8)}"
+        write_new_file(walk.folder, temporary, _marker_bytes(commit_id, state))
         try:
-            write_new_file(walk.folder, name, _marker_bytes(commit_id, state))
+            rename_noreplace(walk.folder, temporary, walk.folder, name)
         except FileExistsError:
+            os.unlink(temporary, dir_fd=walk.folder)  # benchhand's own temporary marker, never a record file
             if _marker(walk, commit_id, state) is not _Marker.valid:
                 raise MarkerConflictError(flow_path(root, "commits", commit_id, name)) from None
         sync_chain(walk)
@@ -264,7 +272,7 @@ def write_new_file(folder_fd: int, name: str, data: bytes, mode: int = FILE_MODE
         os.close(fd)
 
 
-def _write_in(root: Path, folder: tuple[str, ...], path: str, data: bytes) -> None:
+def _write_in(root: Root, folder: tuple[str, ...], path: str, data: bytes) -> None:
     """Write the file at `path` inside `.benchhand/flow/<folder>/`, making its folders private, and sync it
     and every folder up to the project folder."""
     with confined_walk(root, flow_path(root, *folder, path)) as walk:
@@ -295,7 +303,7 @@ def _within(path: str, data: bytes, *read_as: str) -> None:
             raise RecordTooLargeError(path, limit)
 
 
-def check_sizes(root: Path, commit: Commit) -> None:
+def check_sizes(root: Root, commit: Commit) -> None:
     """Refuse, with RecordTooLargeError, a commit holding a file a later call couldn't read back under the
     record store's work bounds: a new text at its target or in the commit, a prior copy, or the manifest."""
     stored = flow_path(root, "commits", commit.decision_id)
@@ -308,7 +316,7 @@ def check_sizes(root: Path, commit: Commit) -> None:
     _within(manifest, _manifest_bytes(commit), manifest)
 
 
-def assemble(root: Path, commit: Commit) -> str:
+def assemble(root: Root, commit: Commit) -> str:
     """Write `commit` into a fresh assembly folder beside the commits, every file and folder synced; give the
     folder's name. `check_sizes` comes first."""
     name = f"{_ASSEMBLY}{secrets.token_hex(8)}"
@@ -322,7 +330,7 @@ def assemble(root: Path, commit: Commit) -> str:
     return name
 
 
-def publish(root: Path, assembly: str, commit_id: str) -> None:
+def publish(root: Root, assembly: str, commit_id: str) -> None:
     """Publish the assembly folder as `commits/<commit_id>/` by the no-replace rename, the commit point. A
     taken id gives FileExistsError; the assembly, which holds nothing in force, is then removed."""
     with _folder(root, "commits") as commits:
@@ -334,13 +342,20 @@ def publish(root: Path, assembly: str, commit_id: str) -> None:
         os.fsync(commits)
 
 
-def discard_assembly(root: Path, assembly: str) -> None:
+def discard_assembly(root: Root, assembly: str) -> None:
     """Remove an assembly folder that wasn't published; it holds nothing in force."""
     with _folder(root, "commits") as commits:
         _remove_tree(commits, assembly)
 
 
-def read_commit(root: Path, commit_id: str) -> Commit:
+def sync_published(root: Root, commit_id: str) -> None:
+    """Sync the published commit folder `commit_id` and every folder up to the project folder, `commits/`
+    among them, so its publication is durable before recovery replays it."""
+    with confined_walk(root, flow_path(root, "commits", commit_id, MANIFEST), create=False) as walk:
+        sync_chain(walk)
+
+
+def read_commit(root: Root, commit_id: str) -> Commit:
     """The published commit `commit_id`, checked against its manifest."""
     base = flow_path(root, "commits", commit_id)
     raw = read_confined(root, f"{base}/{MANIFEST}")
@@ -370,7 +385,7 @@ def read_commit(root: Path, commit_id: str) -> Commit:
     return Commit(commit_id, parent_id, texts, {path: prior.get(path) for path in texts})
 
 
-def keep_settled(root: Path, walk: FolderWalk, names: list[str], commit_id: str) -> None:
+def keep_settled(root: Root, walk: FolderWalk, names: list[str], commit_id: str) -> None:
     """Move each set-aside file `names` beside `walk`'s target into `settled/<commit_id>/`, at its own path, by
     the no-replace rename, so it keeps its bytes and an open writer's later bytes, then sync both folders.
     Never unlinks one."""
@@ -407,7 +422,7 @@ def _old_folders(folder_fd: int, names: list[str], before: float) -> Iterator[st
                 yield name
 
 
-def prune(root: Path, now: float | None = None) -> tuple[str, ...]:
+def prune(root: Root, now: float | None = None) -> tuple[str, ...]:
     """Remove each `settled/<DR-NNN>/` older than the retention period, and each assembly folder a crash
     left, only while the flow is idle: the caller holds the flock, and every commit is settled. Gives the
     settled folders it removed."""
@@ -432,7 +447,7 @@ def prune(root: Path, now: float | None = None) -> tuple[str, ...]:
 # --- decision ids -------------------------------------------------------------------------------------------
 
 
-def decision_at(root: Path, commit_id: str) -> str | None:
+def decision_at(root: Root, commit_id: str) -> str | None:
     """The path of a decision file named with the id `commit_id`, or None, from the confined listing."""
     for name in sorted(_names(root, documents.DECISIONS_DIR)):
         match = DECISION_FILE.fullmatch(name)
@@ -441,13 +456,13 @@ def decision_at(root: Path, commit_id: str) -> str | None:
     return None
 
 
-def highest_decision(root: Path) -> int:
+def highest_decision(root: Root) -> int:
     """The highest decision id a decision file is named with, 0 when there is none."""
     found = (DECISION_FILE.fullmatch(name) for name in _names(root, documents.DECISIONS_DIR))
     return max((number(match["id"]) for match in found if match), default=0)
 
 
-def _names(root: Path, folder: str) -> list[str]:
+def _names(root: Root, folder: str) -> list[str]:
     """The entries of the project folder `folder`, reached without following a link; none when it's absent."""
     try:
         with confined_walk(root, f"{folder}/entry", create=False) as walk:

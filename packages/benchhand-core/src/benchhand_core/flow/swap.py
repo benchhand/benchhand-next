@@ -29,10 +29,9 @@ import secrets
 from collections.abc import Iterator
 from dataclasses import dataclass
 from enum import Enum, auto
-from pathlib import Path
 
 from benchhand_core.flow.commits import Commit, keep_settled, write_new_file
-from benchhand_core.flow.files import confined_walk, read_in, regular_status, sha256_hex, sync_chain
+from benchhand_core.flow.files import Root, confined_walk, read_in, regular_status, sha256_hex, sync_chain
 from benchhand_core.record.store import NEW_DOCUMENT_MODE, FolderWalk
 from benchhand_core.storage.bundles import rename_noreplace
 
@@ -182,7 +181,8 @@ def _swap(target: _Target, base: str | None, text: str) -> SwapOutcome:
 
 
 def _act(target: _Target, action: Action, base: str | None, text: str) -> SwapOutcome:
-    if action is Action.keep:
+    if action is Action.keep:  # a stop may have come before its rename's folders were synced
+        sync_chain(target.walk)
         return SwapOutcome(True)
     if action in (Action.install, Action.install_from_aside):
         return _install_verified(target, base, text)
@@ -198,18 +198,18 @@ def _act(target: _Target, action: Action, base: str | None, text: str) -> SwapOu
 
 
 @contextlib.contextmanager
-def _target(root: Path, commit: Commit, path: str) -> Iterator[_Target]:
+def _target(root: Root, commit: Commit, path: str) -> Iterator[_Target]:
     with confined_walk(root, path) as walk:
         yield _Target(walk, commit, path)
 
 
-def plan(root: Path, commit: Commit, path: str) -> Action:
+def plan(root: Root, commit: Commit, path: str) -> Action:
     """The action `path` needs to hold `commit`'s text, changing nothing."""
     with _target(root, commit, path) as target:
         return classify(target.found(), commit.base[path], commit.new_sha256(path))
 
 
-def settle(root: Path, commit: Commit, path: str) -> SwapOutcome:
+def settle(root: Root, commit: Commit, path: str) -> SwapOutcome:
     """Put `commit`'s text at `path` by the swap, or resolve a crash mid-swap; a conflict changes no file
     but by the rules above, and names every file involved. An occupied destination stops the swap there."""
     with _target(root, commit, path) as target:
@@ -221,24 +221,13 @@ def settle(root: Path, commit: Commit, path: str) -> SwapOutcome:
             return SwapOutcome(False, target.involved())
 
 
-def restore(root: Path, commit: Commit, path: str) -> SwapOutcome:
-    """Undo `commit`'s effect at `path`, when the target holds the commit's text: set that text aside as
-    `.flow-new-<DR-NNN>` and put `.flow-prev-<DR-NNN>` back, each by the no-replace rename, then check the
-    target holds its base again. `ok` is whether it does; `involved` names the files, none when the target
-    didn't hold the commit's text. An occupied name stops it with every file where it is."""
+def set_aside(root: Root, commit: Commit, path: str) -> bool:
+    """Whether `commit`'s swap left a `.flow-prev-*` or `.flow-new-*` file beside the target at `path`."""
     with _target(root, commit, path) as target:
-        if target.sha256(target.name) != commit.new_sha256(path):
-            return SwapOutcome(True)
-        try:
-            target.rename(target.name, target.new)
-            if target.sha256(target.prev) is not None:
-                target.rename(target.prev, target.name)
-        except FileExistsError:
-            return SwapOutcome(False, target.involved())
-        return SwapOutcome(target.sha256(target.name) == commit.base[path], target.involved())
+        return target.sha256(target.prev) is not None or target.sha256(target.new) is not None
 
 
-def keep_aside(root: Path, commit: Commit, path: str) -> None:
+def keep_aside(root: Root, commit: Commit, path: str) -> None:
     """After the commit is done, move the target's set-aside files into `settled/<DR-NNN>/`."""
     with _target(root, commit, path) as target:
         folder = target.walk.folder

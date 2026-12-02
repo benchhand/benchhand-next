@@ -12,6 +12,7 @@ import errno
 import fcntl
 import multiprocessing
 import os
+import shutil
 import stat
 import time
 from collections.abc import Callable, Iterator
@@ -20,6 +21,7 @@ from typing import Any
 
 import pytest
 from benchhand_core.flow import boundary as boundary_module
+from benchhand_core.flow import commits as commits_module
 from benchhand_core.flow import swap as swap_module
 from benchhand_core.flow.boundary import (
     CONFLICT,
@@ -34,7 +36,7 @@ from benchhand_core.flow.commits import SETTLED_RETENTION_DAYS, CommitState, com
 from benchhand_core.flow.decisions import RecordStoreDecisionWriter
 from benchhand_core.flow.files import NOT_REGULAR, OUTSIDE_ROOT, FlowFileError, read_confined
 from benchhand_core.record import documents, store
-from benchhand_core.record.errors import RecordError, RecordTooLargeError, WorkLimit
+from benchhand_core.record.errors import RecordTooLargeError, WorkLimit
 from benchhand_core.record.formats import split_front_matter
 from benchhand_core.record.model import Decision
 from benchhand_core.record.store import flow_lock, read_decision
@@ -49,7 +51,7 @@ _SPAWN = multiprocessing.get_context("spawn")
 
 
 def make_boundary(root: Path) -> WriteBoundary:
-    return WriteBoundary(root, RecordStoreDecisionWriter(root))
+    return WriteBoundary(root, RecordStoreDecisionWriter())
 
 
 def the_decision(root: Path) -> Decision:
@@ -171,10 +173,9 @@ def fail_at_call(
 # --- the default decision writer (research R8) --------------------------------------------------------------
 
 
-def test_default_writer_renders_a_decision_through_the_record_store_and_refuses_a_duplicate_id(
-    lamp_arm: Path,
-) -> None:
-    writer = RecordStoreDecisionWriter(lamp_arm)
+def test_default_writer_renders_a_new_decision_through_the_record_store(lamp_arm: Path) -> None:
+    """The writer checks and renders; whether a file already holds the id is the boundary's check."""
+    writer = RecordStoreDecisionWriter()
     decision = the_decision(lamp_arm)
     renamed = boundary_module._with_id(decision, NEW_ID)
 
@@ -184,10 +185,6 @@ def test_default_writer_renders_a_decision_through_the_record_store_and_refuses_
     front, body = split_front_matter(text)
     assert front["id"] == NEW_ID
     assert body == decision.body
-    (lamp_arm / documents.decision_path(f"{NEW_ID}-another-slug.md")).write_text(text, encoding="utf-8")
-    with pytest.raises(RecordError) as caught:
-        writer.render(renamed)
-    assert caught.value.code == "decision.duplicate"
     assert "STUB(bhn-6en6)" in (RecordStoreDecisionWriter.__doc__ or "")
 
 
@@ -764,27 +761,6 @@ def test_a_target_grown_past_its_bound_refuses_the_write_and_keeps_its_bytes(
 TRIALS = documents.TRIALS.path
 
 
-def test_the_default_writer_reads_no_live_decision_file(
-    lamp_arm: Path, outside: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Rendering a new decision opens no decision file; the id check is the confined listing, so a link at
-    the new decision's own path is refused as a duplicate without being followed (research R8)."""
-
-    def no_live_read(*_: Any) -> str:
-        raise AssertionError("the flow's decision writer read a live record file")
-
-    writer = RecordStoreDecisionWriter(lamp_arm)
-    renamed = boundary_module._with_id(the_decision(lamp_arm), NEW_ID)
-    monkeypatch.setattr(store, "read_text", no_live_read)
-    assert writer.render(renamed)[0] == NEW_DECISION
-    (lamp_arm / NEW_DECISION).symlink_to(outside / "secret.yaml")
-
-    with pytest.raises(RecordError) as caught:
-        writer.render(renamed)
-
-    assert caught.value.code == "decision.duplicate"
-
-
 def _edit_before_settling(monkeypatch: pytest.MonkeyPatch, root: Path, path: str, data: bytes) -> None:
     """A save that takes no flock lands at `path` just before the boundary settles it."""
     settle = boundary_module.settle
@@ -802,42 +778,72 @@ def _two_effects(root: Path) -> WriteOutcome:
         return session.commit(the_decision(root), {PRODUCT: moved_text(root), TRIALS: "trials: []\n"})
 
 
-def test_a_conflict_at_a_later_effect_puts_back_the_earlier_ones(
+def test_the_boundary_reads_no_live_decision_file_and_refuses_one_at_the_new_id(
+    lamp_arm: Path, outside: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No live decision file is opened through a reader that follows links: a link at the new decision's path
+    refuses the call with `flow.write.conflict`, naming it, from the confined listing (research R8)."""
+
+    def no_live_read(*_: Any) -> str:
+        raise AssertionError("the flow read a live record file through a reader that follows links")
+
+    decision = the_decision(lamp_arm)
+    renamed = boundary_module._with_id(decision, NEW_ID)
+    monkeypatch.setattr(store, "read_text", no_live_read)
+    assert RecordStoreDecisionWriter().render(renamed)[0] == NEW_DECISION
+
+    with make_boundary(lamp_arm).write([PRODUCT]) as session:
+        (lamp_arm / NEW_DECISION).symlink_to(outside / "secret.yaml")  # after the read: the id stays DR-011
+        outcome = session.commit(decision, {PRODUCT: moved_text(lamp_arm)})
+
+    assert [(finding.code, finding.path) for finding in outcome.findings] == [(CONFLICT, NEW_DECISION)]
+    assert files_under(outside) == {"secret.yaml": b"outside: true\n"}
+    assert commit_states(lamp_arm) == {}
+
+
+@dataclasses.dataclass(frozen=True)
+class _HandSaveFirst:
+    """A decision writer before whose rendering a hand save lands at the allocated decision's path."""
+
+    root: Path
+
+    def render(self, decision: Decision) -> tuple[str, str]:
+        path, text = RecordStoreDecisionWriter().render(decision)
+        (self.root / path).write_text("a hand save at the allocated path\n", encoding="utf-8")
+        return path, text
+
+
+def test_a_hand_save_at_the_allocated_decision_path_is_a_conflict(lamp_arm: Path) -> None:
+    decision = the_decision(lamp_arm)
+    product = (lamp_arm / PRODUCT).read_bytes()
+    with WriteBoundary(lamp_arm, _HandSaveFirst(lamp_arm)).write([PRODUCT]) as session:
+        outcome = session.commit(decision, {PRODUCT: moved_text(lamp_arm)})
+
+    assert [(finding.code, finding.path) for finding in outcome.findings] == [(CONFLICT, NEW_DECISION)]
+    assert (lamp_arm / NEW_DECISION).read_text(encoding="utf-8") == "a hand save at the allocated path\n"
+    assert (lamp_arm / PRODUCT).read_bytes() == product
+    assert commit_states(lamp_arm) == {}
+
+
+def test_a_conflict_at_a_later_effect_leaves_the_earlier_one_and_readers_take_its_prior_bytes(
     lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    original = (lamp_arm / PRODUCT).read_bytes()
+    """The call stops at the conflict with every file where it is (FR-061, Occupied target and Recovery): the
+    first effect keeps its new text, the commit is superseded, and a reader takes the prior bytes."""
+    original, text = (lamp_arm / PRODUCT).read_bytes(), moved_text(lamp_arm)
     _edit_before_settling(monkeypatch, lamp_arm, TRIALS, b"# a save that takes no flock\n")
 
     outcome = _two_effects(lamp_arm)
 
     assert not outcome.written and codes(outcome) == {CONFLICT}
-    assert (lamp_arm / PRODUCT).read_bytes() == original
+    assert (lamp_arm / PRODUCT).read_text(encoding="utf-8") == text
     assert (lamp_arm / TRIALS).read_bytes() == b"# a save that takes no flock\n"
     assert decision_statuses(lamp_arm) == {NEW_ID: DecisionStatus.superseded}
-    assert PRODUCT in {finding.path for finding in outcome.findings}  # named as put back
-    assert make_boundary(lamp_arm).recover() is None
-
-
-def test_recovery_puts_back_the_effects_of_a_superseded_commit(
-    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A stop after the commit is superseded and before its first effect is put back: readers take the prior
-    bytes through `effective_text`, and the next call's recovery puts them back."""
-    original = (lamp_arm / PRODUCT).read_bytes()
-    _edit_before_settling(monkeypatch, lamp_arm, TRIALS, b"# a save that takes no flock\n")
-    fail_at_call(monkeypatch, "restore", 1)
-
-    with pytest.raises(OSError):
-        _two_effects(lamp_arm)
-
-    assert (lamp_arm / PRODUCT).read_bytes() != original  # the effect is still at its path
-    assert effective_text(lamp_arm, PRODUCT) == original  # but a reader takes the stage where it was
-    assert decision_statuses(lamp_arm) == {NEW_ID: DecisionStatus.superseded}
-    monkeypatch.undo()
-    recovery = make_boundary(lamp_arm).recover()
-    assert recovery is not None and recovery.state is CommitState.superseded
-    assert (lamp_arm / PRODUCT).read_bytes() == original
+    assert NEW_ID in ignored_decisions(lamp_arm)
     assert effective_text(lamp_arm, PRODUCT) == original
+    assert effective_text(lamp_arm, TRIALS) == b"# a save that takes no flock\n"  # a later save reads as is
+    assert make_boundary(lamp_arm).recover() is None
+    assert (lamp_arm / PRODUCT).read_text(encoding="utf-8") == text  # recovery overwrites nothing
 
 
 def test_effective_text_is_the_file_once_the_commit_is_done(lamp_arm: Path) -> None:
@@ -845,6 +851,67 @@ def test_effective_text_is_the_file_once_the_commit_is_done(lamp_arm: Path) -> N
     assert write(lamp_arm, text).written
     assert effective_text(lamp_arm, PRODUCT) == text.encode()
     assert effective_text(lamp_arm, TRIALS) is None
+
+
+def _stopped_set_aside(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+    """Stop after the product was set aside and before its new bytes went in."""
+    put = swap_module.put_new_bytes
+
+    def stopped(target: Any) -> None:
+        if target.path == PRODUCT:
+            raise OSError(errno.EIO, "injected")
+        put(target)
+
+    monkeypatch.setattr(swap_module, "put_new_bytes", stopped)
+    with pytest.raises(OSError):
+        write(root, moved_text(root))
+
+
+def _stopped_mid_rollback(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+    """A save lands before the set-aside; the swap installs, finds it, and stops after setting its own text
+    aside as `.flow-new-*` and before putting the save back."""
+    saved = moved_text(root, "a save that landed before the swap").encode()
+
+    def save_before_set_aside(seen: int) -> None:
+        if seen == 2:
+            (root / PRODUCT).write_bytes(saved)
+
+    _occupy_rename(monkeypatch, 0, save_before_set_aside)
+    monkeypatch.setattr(swap_module, "_finish_rollback", _raise_eio)
+    with pytest.raises(OSError):
+        write(root, moved_text(root))
+
+
+def _raise_eio(*_: Any) -> None:
+    raise OSError(errno.EIO, "injected")
+
+
+def _stopped_after_install(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+    fail_at_call(monkeypatch, "mark", 1, when=_done_mark)
+    with pytest.raises(OSError):
+        write(root, moved_text(root))
+    (root / documents.decision_path(f"{NEW_ID}-press-fit-pivot-pins.md")).unlink()  # so it isn't effective
+
+
+@pytest.mark.parametrize(
+    ("stop", "live"),
+    [
+        (_stopped_after_install, "the commit's text"),
+        (_stopped_set_aside, "absent, set aside"),
+        (_stopped_mid_rollback, "absent, mid-rollback"),
+    ],
+    ids=["new-text", "set-aside", "mid-rollback"],
+)
+def test_effective_text_gives_the_prior_bytes_while_the_commit_is_pending(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch, stop: Callable[..., None], live: str
+) -> None:
+    original = (lamp_arm / PRODUCT).read_bytes()
+    stop(monkeypatch, lamp_arm)
+    monkeypatch.undo()
+
+    assert decision_statuses(lamp_arm) == {NEW_ID: DecisionStatus.pending}, live
+    assert ((lamp_arm / PRODUCT).exists(), live.startswith("absent")) in {(True, False), (False, True)}
+    assert effective_text(lamp_arm, PRODUCT) == original
 
 
 def _occupy(marker: Path, occupant: str, outside: Path) -> None:
@@ -883,24 +950,25 @@ def test_an_occupied_done_name_is_a_conflict_never_completion(
     assert commit_states(lamp_arm) == {NEW_ID: CommitState.conflicted}
 
 
-def test_a_done_name_occupied_during_the_write_puts_the_effect_back(
+def test_a_done_name_occupied_during_the_write_leaves_the_effect_and_readers_take_its_prior_bytes(
     lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    original = (lamp_arm / PRODUCT).read_bytes()
+    original, text = (lamp_arm / PRODUCT).read_bytes(), moved_text(lamp_arm)
     publish = boundary_module.publish
 
-    def published_then_occupied(root: Path, assembly: str, key: str) -> None:
+    def published_then_occupied(root: Any, assembly: str, key: str) -> None:
         publish(root, assembly, key)
-        (root / FLOW / "commits" / key / ".done").mkdir()
+        (lamp_arm / FLOW / "commits" / key / ".done").mkdir()
 
     monkeypatch.setattr(boundary_module, "publish", published_then_occupied)
 
-    outcome = write(lamp_arm, moved_text(lamp_arm))
+    outcome = write(lamp_arm, text)
 
     assert not outcome.written
     assert (CONFLICT, f"{FLOW}/commits/{NEW_ID}/.done") in {(f.code, f.path) for f in outcome.findings}
-    assert (lamp_arm / PRODUCT).read_bytes() == original
+    assert (lamp_arm / PRODUCT).read_text(encoding="utf-8") == text
     assert decision_statuses(lamp_arm) == {NEW_ID: DecisionStatus.conflicted}
+    assert effective_text(lamp_arm, PRODUCT) == original
 
 
 def _folders_by_inode(root: Path) -> dict[tuple[int, int], str]:
@@ -930,6 +998,7 @@ def test_every_folder_a_write_adds_an_entry_to_is_synced_before_publish_and_done
     def recorded_mark(root: Path, key: str, state: CommitState) -> None:
         seen[state.value] = frozenset(synced)
         mark(root, key, state)
+        synced.clear()  # what the move into settled/ syncs, apart from what came before it
 
     monkeypatch.setattr(os, "fsync", recorded_fsync)
     monkeypatch.setattr(boundary_module, "publish", recorded_publish)
@@ -945,7 +1014,7 @@ def test_every_folder_a_write_adds_an_entry_to_is_synced_before_publish_and_done
     assert at["publish"] >= chain | assembly
     assert at["done"] >= chain | assembly | {"hw", "hw/decisions"}
     settled = f"{FLOW}/settled/{NEW_ID}"
-    assert at["end"] >= {f"{FLOW}/settled", settled, f"{settled}/hw", "hw"}
+    assert at["end"] >= {f"{FLOW}/settled", settled, f"{settled}/hw", "hw"}  # both folders of the move
 
 
 def test_a_resumed_install_checks_the_set_aside_file(lamp_arm: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1033,3 +1102,102 @@ def test_the_session_gives_the_bytes_the_call_read_and_rechecks_exactly_them(lam
         (lamp_arm / PRODUCT).write_bytes(original)
         outcome = session.commit(decision, {PRODUCT: moved_text(lamp_arm)})
     assert outcome.written
+
+
+# --- review round 3 (PR #103) -------------------------------------------------------------------------------
+
+_STOPPED = 17  # the exit code of a process stopped on purpose
+
+
+def _stopped_marking(root: Path, at: str) -> None:
+    """A write in a process of its own that stops while marking its commit done: at "create" after the
+    marker's file is created and before its bytes are written, at "rename" after they are written and before
+    the file is published at the marker's name."""
+    write_new_file, rename = commits_module.write_new_file, commits_module.rename_noreplace
+    marker = f"{NEW_ID} done\n".encode()
+
+    def marker_file(folder_fd: int, name: str, data: bytes, mode: int = commits_module.FILE_MODE) -> None:
+        if data == marker and at == "create":
+            os.close(os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=folder_fd))
+            os._exit(_STOPPED)
+        write_new_file(folder_fd, name, data, mode)
+
+    def publishing(src_fd: int, src: str, dst_fd: int, dst: str) -> None:
+        if dst == ".done" and at == "rename":
+            os._exit(_STOPPED)
+        rename(src_fd, src, dst_fd, dst)
+
+    setattr(commits_module, "write_new_file", marker_file)  # noqa: B010 - this process only
+    setattr(commits_module, "rename_noreplace", publishing)  # noqa: B010 - this process only
+    write(root, moved_text(root))
+
+
+@pytest.mark.parametrize("at", ["create", "rename"])
+def test_a_stop_while_marking_done_leaves_no_marker_and_recovery_completes(lamp_arm: Path, at: str) -> None:
+    text = moved_text(lamp_arm)
+    stopped = _SPAWN.Process(target=_stopped_marking, args=(lamp_arm, at))
+    stopped.start()
+    stopped.join(120)
+
+    assert stopped.exitcode == _STOPPED
+    assert not (lamp_arm / FLOW / "commits" / NEW_ID / ".done").exists()
+    assert commit_states(lamp_arm) == {NEW_ID: CommitState.unsettled}
+    recovery = make_boundary(lamp_arm).recover()
+    assert recovery is not None and (recovery.state, recovery.findings) == (CommitState.done, ())
+    assert (lamp_arm / PRODUCT).read_text(encoding="utf-8") == text
+
+
+def test_recovery_syncs_the_publication_and_each_kept_target_before_done(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A stop after every target was installed and before `.done`, as if before their folders were synced:
+    recovery syncs the commit's publication before it replays it, and each target it keeps before `.done`."""
+    fail_at_call(monkeypatch, "mark", 1, when=_done_mark)
+    with pytest.raises(OSError):
+        write(lamp_arm, moved_text(lamp_arm))
+    monkeypatch.undo()
+    synced: list[tuple[int, int]] = []
+    seen: dict[str, frozenset[tuple[int, int]]] = {}
+    fsync, plan, mark = os.fsync, boundary_module.plan, boundary_module.mark
+
+    def recorded_fsync(fd: int) -> None:
+        status = os.fstat(fd)
+        if stat.S_ISDIR(status.st_mode):
+            synced.append((status.st_dev, status.st_ino))
+        fsync(fd)
+
+    def recorded_plan(root: Any, commit: Any, path: str) -> Any:
+        seen.setdefault("replay", frozenset(synced))
+        return plan(root, commit, path)
+
+    def recorded_mark(root: Any, key: str, state: CommitState) -> None:
+        seen[state.value] = frozenset(synced)
+        mark(root, key, state)
+
+    monkeypatch.setattr(os, "fsync", recorded_fsync)
+    monkeypatch.setattr(boundary_module, "plan", recorded_plan)
+    monkeypatch.setattr(boundary_module, "mark", recorded_mark)
+    recovery = make_boundary(lamp_arm).recover()
+
+    assert recovery is not None and recovery.state is CommitState.done
+    names = _folders_by_inode(lamp_arm)
+    at = {step: {names[key] for key in keys if key in names} for step, keys in seen.items()}
+    assert at["replay"] >= {f"{FLOW}/commits/{NEW_ID}", f"{FLOW}/commits", FLOW, ".benchhand", "."}
+    assert at["done"] >= {"hw", "hw/decisions", "."}
+
+
+def test_a_project_moved_and_replaced_mid_call_is_never_written(lamp_arm: Path, tmp_path: Path) -> None:
+    """Every walk of the call starts from the project folder opened once (spec 003, FR-063): a project moved
+    away and replaced at its path by another checkout gets the commit, and the other checkout is untouched."""
+    decision, text = the_decision(lamp_arm), moved_text(lamp_arm)
+    moved = tmp_path / "moved"
+    with make_boundary(lamp_arm).write([PRODUCT]) as session:
+        lamp_arm.rename(moved)
+        shutil.copytree(moved, lamp_arm, symlinks=True)  # another checkout at the original path
+        replaced = files_under(lamp_arm)
+        outcome = session.commit(decision, {PRODUCT: text})
+
+    assert outcome.decision_id == NEW_ID
+    assert (moved / PRODUCT).read_text(encoding="utf-8") == text
+    assert commit_states(moved) == {NEW_ID: CommitState.done}
+    assert files_under(lamp_arm) == replaced

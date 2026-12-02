@@ -24,11 +24,17 @@ so between benchhand writers the hash check and the replace are one critical sec
    that doesn't take the flock. It then publishes the commit by the no-replace rename. Any of these refuses
    with `flow.write.conflict` and changes nothing.
 5. **Complete.** It writes the decision, then each effect, each by the swap of `flow.swap`, then marks the
-   commit done and moves the set-aside files to `settled/<DR-NNN>/`. A conflict in a swap marks the commit
-   superseded and puts back each effect it had already installed, so no effect stays in force without its
-   decision.
+   commit done and moves the set-aside files to `settled/<DR-NNN>/`. A conflict in a swap stops the call
+   there with every file where it is, and marks the commit superseded. An effect already installed stays at
+   its path: a reader ignores a decision that isn't effective, and takes the target's prior bytes through
+   `effective_text`, so the stage stays where it was.
 
-`recover` takes the flock the same way. The record store's saves of the flow's targets take the same lock.
+Recovery never overwrites a file. Before it replays a published commit it syncs the commit's publication, and
+a target it finds holding the commit's text has its folders synced before `.done`. `recover` takes the flock
+the same way as `write`.
+
+Every walk of one transaction, the lock's included, starts from the project folder opened once, a
+`ProjectAnchor` (spec 003, FR-063), so a project moved and replaced at its path mid-call is never written. The record store's saves of the flow's targets take the same lock.
 The flock holds no owner and goes away with its process. Where it doesn't reach another writer, the
 no-replace rename still gives one winner. A decision is effective once its commit is done or every target holds
 the commit's text: `ignored_decisions` gives the ids every reader ignores, and `effective_text` the bytes a
@@ -66,11 +72,12 @@ from benchhand_core.flow.commits import (
     prune,
     publish,
     read_commit,
+    sync_published,
 )
 from benchhand_core.flow.decisions import DecisionWriter
-from benchhand_core.flow.files import FlowFileError, read_confined, sha256_hex
+from benchhand_core.flow.files import FlowFileError, Root, project_anchor, read_confined, sha256_hex
 from benchhand_core.flow.records import safe_path
-from benchhand_core.flow.swap import CONFLICTING, keep_aside, plan, restore, settle
+from benchhand_core.flow.swap import CONFLICTING, keep_aside, plan, set_aside, settle
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordTooLargeError
 from benchhand_core.record.finding import error
@@ -87,8 +94,6 @@ _SWAP = "this file changed while the flow wrote it; the files beside it are kept
 _RECOVERED = "this file changed before the flow finished an earlier write, which is superseded"
 _DAMAGED = "this flow commit doesn't match its manifest, so it is superseded"
 _MARKER = "this flow commit's marker name holds something else, so the commit isn't settled"
-_ROLLED_BACK = "the flow put this file back as it was, because its write didn't complete"
-_NOT_RESTORED = "the flow couldn't put this file back as it was; the files beside it are kept for the user"
 # a file the boundary may not read: a link, a file that isn't regular, or one past its work bound
 _REFUSED = (FlowFileError, RecordTooLargeError)
 _UNREADABLE = (CommitDamagedError, FlowFileError, RecordTooLargeError)
@@ -143,7 +148,7 @@ def _conflicts(paths: Iterable[str], message: str) -> tuple[Finding, ...]:
     return tuple(error(CONFLICT, safe_path(path), message) for path in paths)
 
 
-def _sha256(root: Path, path: str) -> str | None:
+def _sha256(root: Root, path: str) -> str | None:
     data = read_confined(root, path)
     return None if data is None else sha256_hex(data)
 
@@ -152,14 +157,14 @@ def _with_id(decision: Decision, key: str) -> Decision:
     return dataclasses.replace(decision, front=decision.front.model_copy(update={"id": key}))
 
 
-def _holds_text(root: Path, commit: Commit) -> bool:
+def _holds_text(root: Root, commit: Commit) -> bool:
     try:
         return all(_sha256(root, path) == commit.new_sha256(path) for path in commit.targets)
     except _REFUSED:
         return False
 
 
-def _status(root: Path, key: str, state: CommitState) -> DecisionStatus:
+def _status(root: Root, key: str, state: CommitState) -> DecisionStatus:
     if state is CommitState.done:
         return DecisionStatus.effective
     if state is not CommitState.unsettled:
@@ -174,7 +179,8 @@ def _status(root: Path, key: str, state: CommitState) -> DecisionStatus:
 def decision_statuses(root: Path) -> dict[str, DecisionStatus]:
     """The status of each decision a commit wrote, by id. A decision with no commit, such as one written by
     hand, has none and is read as it stands."""
-    return {key: _status(root, key, state) for key, state in commit_states(root).items()}
+    with project_anchor(root) as at:
+        return {key: _status(at, key, state) for key, state in commit_states(at).items()}
 
 
 def ignored_decisions(root: Path) -> frozenset[str]:
@@ -186,23 +192,32 @@ def ignored_decisions(root: Path) -> frozenset[str]:
 
 
 def effective_text(root: Path, path: str) -> bytes | None:
-    """The bytes a reader takes for the effect target `path`: the file's own, unless it holds the text of its
-    latest commit while that commit isn't effective, when it is the bytes the target held before that commit
-    (None when it was absent). So the stage stays where it was until the decision is in force (FR-061)."""
-    live = read_confined(root, path)
+    """The bytes a reader takes for the effect target `path`, so the stage stays where it was until the
+    decision is in force (FR-061). While the latest commit with an effect at `path` isn't effective, they are
+    the bytes the target held when that call read it (None when it was absent), whenever the commit's swap is
+    what is there: the target holds the commit's text, or it is absent while the swap's `.flow-prev-*` or
+    `.flow-new-*` file is beside it. Otherwise they are the file's own, a later save included."""
+    with project_anchor(root) as at:
+        live = read_confined(at, path)
+        commit, effective = _latest_effect(at, path)
+        if commit is None or effective:
+            return live
+        if live is not None:
+            return commit.prior[path] if sha256_hex(live) == commit.new_sha256(path) else live
+        return commit.prior[path] if set_aside(at, commit, path) else live
+
+
+def _latest_effect(root: Root, path: str) -> tuple[Commit | None, bool]:
+    """The newest readable commit with an effect at `path`, and whether its decision is effective."""
     states = commit_states(root)
     for key in reversed(states):
         try:
             commit = read_commit(root, key)
         except _UNREADABLE:
             continue
-        if path not in commit.effects:
-            continue
-        if _status(root, key, states[key]) is DecisionStatus.effective:
-            return live
-        holds_text = live is not None and sha256_hex(live) == commit.new_sha256(path)
-        return commit.prior[path] if holds_text else live
-    return live
+        if path in commit.effects:
+            return commit, _status(root, key, states[key]) is DecisionStatus.effective
+    return None, False
 
 
 def _check_effects(state: ReadState, effects: Mapping[str, str]) -> None:
@@ -251,9 +266,10 @@ class WriteSession:
 
 @dataclass(frozen=True)
 class WriteBoundary:
-    """The one write boundary of the project at `root`, rendering decisions through `writer`."""
+    """The one write boundary of the project at `root`, rendering decisions through `writer`. Inside a
+    transaction `root` is the project's anchor."""
 
-    root: Path
+    root: Root
     writer: DecisionWriter
 
     @contextlib.contextmanager
@@ -262,11 +278,12 @@ class WriteBoundary:
         highest decision id; hold the flock until the session's commit is done and the block ends. A path
         outside the project, a link, a file that isn't regular or one past its work bound gives
         `FlowFileError` or `RecordTooLargeError`."""
-        with flow_lock(self.root):
-            recovery = self._recover()
-            files = {path: read_confined(self.root, path) for path in paths}
-            parent = last_settled(commit_states(self.root))
-            session = WriteSession(self, ReadState(files, parent, highest_decision(self.root), recovery))
+        with project_anchor(self.root) as at, flow_lock(at.fd):
+            bound = dataclasses.replace(self, root=at)
+            recovery = bound._recover()
+            files = {path: read_confined(at, path) for path in paths}
+            parent = last_settled(commit_states(at))
+            session = WriteSession(bound, ReadState(files, parent, highest_decision(at), recovery))
             try:
                 yield session
             finally:
@@ -274,8 +291,8 @@ class WriteBoundary:
 
     def recover(self) -> Recovery | None:
         """Settle the newest commit under the flock, as a write's recovery does, and report it."""
-        with flow_lock(self.root):
-            return self._recover()
+        with project_anchor(self.root) as at, flow_lock(at.fd):
+            return dataclasses.replace(self, root=at)._recover()
 
     def _write(self, state: ReadState, decision: Decision, effects: Mapping[str, str]) -> WriteOutcome:
         key = decision_id((number(state.parent) if state.parent else state.highest_decision) + 1)
@@ -323,44 +340,29 @@ class WriteBoundary:
     def _complete(self, commit: Commit, message: str) -> tuple[CommitState, tuple[Finding, ...]]:
         """Write each target of `commit` in order and mark it done. At the first conflict, or the first target
         that is a link, isn't regular or is past its bound, supersede it."""
-        for index, path in enumerate(commit.targets):
+        for path in commit.targets:
             try:
                 outcome = settle(self.root, commit, path)
             except _REFUSED as failure:
-                return self._supersede(commit, _refused(failure), commit.targets[1:index])
+                return self._supersede(commit, _refused(failure))
             if not outcome.ok:
-                return self._supersede(commit, _conflicts(outcome.involved, message), commit.targets[1:index])
+                return self._supersede(commit, _conflicts(outcome.involved, message))
         try:
             mark(self.root, commit.decision_id, CommitState.done)
         except MarkerConflictError as occupied:
-            return self._supersede(commit, _conflicts([occupied.path], _MARKER), commit.effects)
+            return self._supersede(commit, _conflicts([occupied.path], _MARKER))
         self._keep_aside(commit)
         return CommitState.done, ()
 
     def _supersede(
-        self, commit: Commit, findings: tuple[Finding, ...], installed: tuple[str, ...]
+        self, commit: Commit, findings: tuple[Finding, ...]
     ) -> tuple[CommitState, tuple[Finding, ...]]:
-        """Mark `commit` superseded, then put back each effect of `installed` still in force. An occupied
-        marker name leaves the commit conflicted."""
-        state = CommitState.superseded
+        """Mark `commit` superseded and write nothing more; an occupied marker name leaves it conflicted."""
         try:
             mark(self.root, commit.decision_id, CommitState.superseded)
         except MarkerConflictError as occupied:
-            state, findings = CommitState.conflicted, (*findings, *_conflicts([occupied.path], _MARKER))
-        return state, (*findings, *self._roll_back(commit, installed))
-
-    def _roll_back(self, commit: Commit, effects: tuple[str, ...]) -> tuple[Finding, ...]:
-        """Put back the bytes each target of `effects` held before `commit`, where it still holds the commit's
-        text, by the no-replace swap; name each file it put back, or couldn't."""
-        found: list[Finding] = []
-        for path in effects:
-            try:
-                outcome = restore(self.root, commit, path)
-            except _REFUSED as failure:
-                found.extend(_refused(failure))
-                continue
-            found.extend(_conflicts(outcome.involved, _ROLLED_BACK if outcome.ok else _NOT_RESTORED))
-        return tuple(found)
+            return CommitState.conflicted, (*findings, *_conflicts([occupied.path], _MARKER))
+        return CommitState.superseded, findings
 
     def _keep_aside(self, commit: Commit) -> None:
         """Move a done commit's set-aside files to `settled/`, then prune; a set-aside name that is a link
@@ -372,7 +374,7 @@ class WriteBoundary:
 
     def _recover(self) -> Recovery | None:
         """Settle the newest commit; only the newest can be unsettled. A done one's set-aside files a crash
-        left move to `settled/`; a superseded or conflicted one's effects still in force are put back."""
+        left move to `settled/`; a conflicted one is reported, and nothing is written."""
         states = commit_states(self.root)
         if not states:
             return None
@@ -385,11 +387,10 @@ class WriteBoundary:
             self._keep_aside(commit)
             return None
         if state is CommitState.superseded:
-            rolled = self._roll_back(commit, commit.effects)
-            return Recovery(key, state, rolled) if rolled else None
+            return None
         if state is CommitState.conflicted:
-            found = _conflicts(marker_conflicts(self.root, key), _MARKER)
-            return Recovery(key, state, (*found, *self._roll_back(commit, commit.effects)))
+            return Recovery(key, state, _conflicts(marker_conflicts(self.root, key), _MARKER))
+        sync_published(self.root, key)  # a stop may have come between the publish and its folder's sync
         return self._settle_unsettled(commit)
 
     def _recover_damaged(self, key: str, state: CommitState) -> Recovery | None:
@@ -403,7 +404,7 @@ class WriteBoundary:
 
     def _settle_unsettled(self, commit: Commit) -> Recovery:
         """Complete `commit` when every target holds its base or its text; otherwise resolve any crash mid-swap
-        by the swap's rules, write nothing more, supersede it and put back its effects."""
+        by the swap's rules, write nothing more, and supersede it."""
         try:
             actions = {path: plan(self.root, commit, path) for path in commit.targets}
             if not CONFLICTING.intersection(actions.values()):
@@ -415,9 +416,8 @@ class WriteBoundary:
                 for file in settle(self.root, commit, path).involved
             ]
         except _REFUSED as failure:
-            return Recovery(commit.decision_id, *self._supersede(commit, _refused(failure), commit.effects))
-        conflicts = _conflicts(involved, _RECOVERED)
-        return Recovery(commit.decision_id, *self._supersede(commit, conflicts, commit.effects))
+            return Recovery(commit.decision_id, *self._supersede(commit, _refused(failure)))
+        return Recovery(commit.decision_id, *self._supersede(commit, _conflicts(involved, _RECOVERED)))
 
 
 __all__ = [

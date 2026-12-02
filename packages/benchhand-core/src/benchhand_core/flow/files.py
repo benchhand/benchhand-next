@@ -18,6 +18,10 @@ which follows one; there is no second byte cap.
 
 STUB(bhn-kumu): storage/paths.py's SafeRoot replaces the walk, and spec 011's roots (011, FR-065) replace the
 root the caller passes.
+
+A root is a folder's path, or a `ProjectAnchor`: the project folder opened once, whose handle every walk of
+one write boundary transaction starts from (spec 003, FR-063). A walk from a path opens the folder again by
+that path, so the readers outside a transaction see whatever folder the path names at the time.
 """
 
 from __future__ import annotations
@@ -29,6 +33,7 @@ import io
 import os
 import stat
 from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
 
 from benchhand_contracts import Finding
@@ -107,12 +112,41 @@ def read_in(folder_fd: int, name: str, path: str) -> bytes | None:
         return bounded_read(stream, path, byte_limit(path))
 
 
+@dataclass(frozen=True)
+class ProjectAnchor:
+    """The project folder at `path`, opened once as `fd`; a walk from it never reopens the path."""
+
+    path: Path
+    fd: int
+
+
+Root = Path | ProjectAnchor
+
+
+def root_path(root: Root) -> Path:
+    return root.path if isinstance(root, ProjectAnchor) else root
+
+
 @contextlib.contextmanager
-def confined_walk(root: Path, path: str, *, create: bool = True) -> Iterator[FolderWalk]:
-    """The record store's no-follow walk to the folder of the relative `path` inside `root`, with a path that
-    leaves `root` or meets a link, at the walk or while the folders are held, refused as `OUTSIDE_ROOT`."""
+def project_anchor(root: Root) -> Iterator[ProjectAnchor]:
+    """`root` opened once, or the anchor it already is."""
+    if isinstance(root, ProjectAnchor):
+        yield root
+        return
+    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
     try:
-        with walk_to(root, path, create=create) as walk:
+        yield ProjectAnchor(root, fd)
+    finally:
+        os.close(fd)
+
+
+@contextlib.contextmanager
+def confined_walk(root: Root, path: str, *, create: bool = True) -> Iterator[FolderWalk]:
+    """The record store's no-follow walk to the folder of the relative `path` inside `root`, from the anchor's
+    handle when `root` is one, with a path that leaves `root` or meets a link, at the walk or while the folders
+    are held, refused as `OUTSIDE_ROOT`."""
+    try:
+        with walk_to(root.fd if isinstance(root, ProjectAnchor) else root, path, create=create) as walk:
             yield walk
     except ValueError:  # an absolute path, or an empty, . or .. part
         raise FlowFileError(OUTSIDE_ROOT, path) from None
@@ -122,7 +156,7 @@ def confined_walk(root: Path, path: str, *, create: bool = True) -> Iterator[Fol
         raise FlowFileError(OUTSIDE_ROOT, path) from None
 
 
-def read_confined(root: Path, path: str) -> bytes | None:
+def read_confined(root: Root, path: str) -> bytes | None:
     """The bytes of the regular file at the relative `path` inside the folder `root`, None when it or one of
     its folders is absent. `root` is the project folder for a project file, or the provider's package folder
     for a contribution file."""
