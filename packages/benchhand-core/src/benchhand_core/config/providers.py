@@ -46,7 +46,7 @@ SETTINGS_PROVIDER_OUTSIDE_ROOT = "settings.provider_outside_root"
 """A location in the user's file that resolves outside its configured root, through ``..`` or a link."""
 SETTINGS_PROVIDER_UNRESOLVED = "settings.provider_unresolved"
 """A location in the user's file that can't be resolved, such as a missing file, a link loop or a NUL, or one in a
-project's file that no OS path can hold, such as one with a NUL."""
+project's file that the OS refuses for any reason but "not found", such as a NUL, a too-long name or a link loop."""
 SETTINGS_PROVIDER_PIN_CONFLICT = "settings.provider_pin_conflict"
 """Entries of the user's file that name one manifest file with different pins, so neither pin authorizes it."""
 
@@ -64,7 +64,8 @@ class UnauthorizedReason(StrEnum):
     OUTSIDE_ROOT = "outside-root"
     """The user's file names it, but it resolves outside its configured root."""
     UNRESOLVED = "unresolved"
-    """The user's file names it but it can't be resolved, or a project's file names a path no OS can hold."""
+    """The user's file names it but it can't be resolved, or a project's file names a path the OS refuses for any
+    reason but "not found" (a NUL, a too-long name, a link loop)."""
     CONFLICTING_PINS = "conflicting-pins"
     """The user's file names its manifest file more than once, with different pins: neither pin wins."""
 
@@ -186,11 +187,12 @@ def provider_locations(layers: Sequence[ConfigLayer]) -> tuple[ProviderLocations
 
 def _select(handoff: _Handoff, layer: ConfigLayer, entry: _Entry) -> None:
     """A project entry: nothing when it resolves to a file the user's file names (authorized there, or refused
-    there), an unresolved refusal for a path no OS can hold, else a project-only refusal."""
+    there), an unresolved refusal for a path the OS refuses for any reason but "not found", else a project-only
+    refusal."""
     try:
         identity: _FileId | None = _file_id(_resolve(layer.file.parent, entry.location)[1])
     except _Refused as refused:
-        if refused.code == "EINVAL":
+        if refused.code != "ENOENT":
             handoff.refuse(layer, entry, refused.reason, _refused_finding(layer, entry, refused))
             return
         identity = None

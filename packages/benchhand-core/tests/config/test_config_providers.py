@@ -363,21 +363,68 @@ def test_a_nul_in_a_project_location_is_unresolved_and_keeps_the_others(tmp_path
     manifest = _manifest(user_dir / "p")
     pinned = f'{{ path = "{manifest}", sha256 = "{PIN}" }}'
     user = f"[providers]\nmanifests = [{pinned}]\n"
-    project = f'[providers]\nmanifests = ["bad\\u0000/{MANIFEST}", {pinned}]\n'
+    project = f'[providers]\nmanifests = ["bad\\u0000/{MANIFEST}", {pinned}, "later/{MANIFEST}"]\n'
 
     loaded = load_config(_paths(tmp_path, user=user, project=project))
 
     assert [location.path for location in loaded.providers.authorized] == [manifest.resolve()]
     assert [(location.location, location.reason) for location in loaded.providers.unauthorized] == [
-        (f"bad\x00/{MANIFEST}", UnauthorizedReason.UNRESOLVED)
+        (f"bad\x00/{MANIFEST}", UnauthorizedReason.UNRESOLVED),
+        (f"later/{MANIFEST}", UnauthorizedReason.PROJECT_ONLY),
     ]
-    (finding,) = loaded.findings
+    finding, later = loaded.findings
+    assert (later.code, later.pointer) == (SETTINGS_PROVIDER_UNAUTHORIZED, "/providers/manifests/2")
     assert (finding.code, finding.pointer) == (SETTINGS_PROVIDER_UNRESOLVED, "/providers/manifests/0")
     assert finding.message.split(": ", 1)[1] == (
         "providers.manifests[0] can't be resolved (EINVAL), so the provider stays unstarted"
     )
     assert "null byte" not in finding.model_dump_json()
     assert "\\u0000" not in finding.model_dump_json()
+
+
+def _name_too_long(project_dir: Path) -> str:
+    return f"{'a' * 300}/{MANIFEST}"
+
+
+def _link_loop(project_dir: Path) -> str:
+    (project_dir / "loop").symlink_to(project_dir / "loop")
+    return "loop"
+
+
+@pytest.mark.parametrize(
+    ("make", "code"),
+    [(_name_too_long, "ENAMETOOLONG"), (_link_loop, "ELOOP")],
+    ids=["name-too-long", "link-loop"],
+)
+def test_a_project_location_the_os_cannot_resolve_is_unresolved_not_project_only(
+    tmp_path: Path,
+    make,  # noqa: ANN001
+    code: str,
+) -> None:
+    project_dir = _project_file(tmp_path).parent
+    project_dir.mkdir(parents=True)
+    location = make(project_dir)
+
+    loaded = load_config(_paths(tmp_path, project=f'[providers]\nmanifests = ["{location}"]\n'))
+
+    assert [item.reason for item in loaded.providers.unauthorized] == [UnauthorizedReason.UNRESOLVED]
+    (finding,) = loaded.findings
+    assert finding.code == SETTINGS_PROVIDER_UNRESOLVED
+    assert finding.message.split(": ", 1)[1] == (
+        f"providers.manifests[0] can't be resolved ({code}), so the provider stays unstarted"
+    )
+    assert "provider trust" not in finding.message
+    _assert_no_location_quoted(loaded, str(tmp_path))
+
+
+def test_a_missing_project_location_stays_project_only(tmp_path: Path) -> None:
+    project = f'[providers]\nmanifests = ["missing/{MANIFEST}"]\n'
+
+    loaded = load_config(_paths(tmp_path, project=project))
+
+    assert [item.reason for item in loaded.providers.unauthorized] == [UnauthorizedReason.PROJECT_ONLY]
+    (finding,) = loaded.findings
+    assert finding.code == SETTINGS_PROVIDER_UNAUTHORIZED
 
 
 def test_a_nul_in_a_user_location_is_unresolved_and_keeps_the_others(tmp_path: Path) -> None:
