@@ -41,8 +41,6 @@ from benchhand_core.middleware import (
     CallContext,
     CallState,
     Envelope,
-    NamedRoot,
-    ReportedInput,
     Surface,
     ToolBody,
 )
@@ -165,17 +163,16 @@ def _write_registry(folder: Path, name: str) -> Path:
     return folder
 
 
-Seen = list[tuple[CallContext, list[ReportedInput]]]
+Seen = list[CallContext]
 
 
 def _config_body(seen: Seen) -> BodyFactory:
-    """A body that uses the configuration, so it reports the files the edge read, and keeps what its call
-    reported."""
+    """A body that uses the configuration, so it reports the files the edge read; it keeps its call's context."""
 
     def factory(inputs: EdgeInputs) -> ToolBody:
         def body(call: CallState) -> Envelope:
             inputs.report_config(call)
-            seen.append((call.context, list(call.report.inputs)))
+            seen.append(call.context)
             return Envelope(
                 status=EnvelopeStatus.ok, warm=True, warm_reason=NO_PROVIDER_RAN, findings=[], next_actions=[]
             )
@@ -185,11 +182,15 @@ def _config_body(seen: Seen) -> BodyFactory:
     return factory
 
 
-def _sha256(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
+def _stamped(root: str | None, data: bytes) -> dict[str, str]:
+    stamped = {"path": "benchhand.toml", "sha256": hashlib.sha256(data).hexdigest()}
+    return stamped if root is None else {"root": root, **stamped}
 
 
-def _call_config_tool(make_edge: MakeEdge, tmp_path: Path, argv: list[str]) -> tuple[CallContext, list[Any]]:
+def _call_config_tool(
+    make_edge: MakeEdge, tmp_path: Path, argv: list[str]
+) -> tuple[CallContext, list[dict[str, Any]]]:
+    """Call the synthetic tool through the edge's chain; its context and the inputs of the result's stamp."""
     seen: Seen = []
     edge = make_edge(
         argv,
@@ -198,25 +199,25 @@ def _call_config_tool(make_edge: MakeEdge, tmp_path: Path, argv: list[str]) -> t
     )
     envelope = edge.call(CONFIG_TOOL, b"{}")
     assert envelope.status is EnvelopeStatus.ok, envelope.findings
-    [(context, inputs)] = seen
+    assert envelope.provenance is not None
+    [context] = seen
     assert context.surface is Surface.cli
     assert context.user_config_root == (tmp_path / "user-config").resolve()
     assert context.package_root is not None and (context.package_root / "flags.yaml").is_file()
-    return context, inputs
+    return context, [item.model_dump(mode="json", exclude_none=True) for item in envelope.provenance.inputs]
 
 
-def test_a_no_project_call_reports_the_user_config_file_under_the_user_config_root(
+def test_a_no_project_call_stamps_the_user_config_file_under_the_user_config_root(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make_edge: MakeEdge, user_config_dir: Path
 ) -> None:
-    # STUB(bhn-r4e5): the provenance step that stamps these inputs isn't built; the body's report is what it reads.
     (user_config_dir / "benchhand.toml").write_bytes(USER_SETTINGS)
     monkeypatch.chdir(tmp_path)
     context, inputs = _call_config_tool(make_edge, tmp_path, [])
     assert context.project_root is None
-    assert inputs == [ReportedInput(NamedRoot.user_config, "benchhand.toml", _sha256(USER_SETTINGS))]
+    assert inputs == [_stamped("user-config", USER_SETTINGS)]
 
 
-def test_a_project_call_reports_each_config_file_under_its_root(
+def test_a_project_call_stamps_each_config_file_under_its_root(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make_edge: MakeEdge, user_config_dir: Path
 ) -> None:
     (user_config_dir / "benchhand.toml").write_bytes(USER_SETTINGS)
@@ -225,10 +226,7 @@ def test_a_project_call_reports_each_config_file_under_its_root(
     monkeypatch.chdir(tmp_path)
     context, inputs = _call_config_tool(make_edge, tmp_path, ["--project", "project"])
     assert context.project_root == project.resolve()
-    assert inputs == [
-        ReportedInput(NamedRoot.user_config, "benchhand.toml", _sha256(USER_SETTINGS)),
-        ReportedInput(None, "benchhand.toml", _sha256(PROJECT_SETTINGS)),
-    ]
+    assert inputs == [_stamped(None, PROJECT_SETTINGS), _stamped("user-config", USER_SETTINGS)]
 
 
 def test_an_unreadable_registry_fails_the_edge_before_any_command(

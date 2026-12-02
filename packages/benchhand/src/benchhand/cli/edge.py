@@ -120,14 +120,16 @@ class EdgeInputs:
 
     def report_config(self, call: CallState) -> None:
         """Report each configuration file read to the call's provenance, so its stamp names the file under the
-        project or the ``user-config`` root (FR-058). A body that uses the configuration calls this. A file the
+        project or the ``user-config`` root (FR-058). A body that uses the configuration calls this. The stamp's
+        digest is of the bytes read through the chain's handle, so each file is read whole. A file the
         containment walk refuses stays in ``call.report.refusals`` as its finding, and the body goes on."""
         for file in self.config_files:
             try:
                 handle = call.report.open_input(file)
             except InputOutsideRoots:
                 continue
-            handle.close()
+            with handle:
+                handle.read()
 
 
 BodyFactory = Callable[[EdgeInputs], ToolBody]
