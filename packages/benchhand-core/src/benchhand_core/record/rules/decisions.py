@@ -13,6 +13,7 @@ from __future__ import annotations
 from collections.abc import Collection, Iterator
 from typing import Any
 
+from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_contracts.models.record.decision_schema import Channel, GateDecision
 from benchhand_contracts.models.record.policy_schema import Mode
 
@@ -27,6 +28,10 @@ APPROVALS = {
     "change": "only an approving decision opens an engineering change",
     "profile": "only an approving decision sets the flow profile",
 }
+
+# The gates whose approval is never automatic, whatever hw/policy.yaml says (FR-027, FR-034). Gate names are
+# the flow's stage names for these two.
+KEY_GATES = frozenset({Stage.design_freeze.value, Stage.release.value})
 
 Where = tuple[str | int, ...]
 
@@ -142,14 +147,26 @@ def _gate_approval(decision: Decision, front: GateDecision, mode: Mode) -> Findi
     return None
 
 
+def _key_gate_auto(decision: Decision, front: GateDecision) -> Finding | None:
+    """A gate decision on design freeze or release with channel auto: those gates need a person (FR-034)."""
+    if front.gate not in KEY_GATES or front.approval is None or front.approval.channel is not Channel.auto:
+        return None
+    path = documents.decision_path(decision.file_name)
+    message = f"{decision.id} records gate {front.gate} through channel auto; this gate needs a person's approval"
+    return error("decision.key_gate_auto", path, message, pointer="/approval/channel", subject=decision.id)
+
+
 def _gate_approvals(decisions: dict[str, Decision], policy: Policy | None) -> Iterator[Finding]:
     for decision in decisions.values():
         front = decision.front
-        if not isinstance(front, GateDecision) or front.status.value != "approved":
+        if not isinstance(front, GateDecision):
             continue
-        mode = gate_mode(policy, front.gate)
-        if mode is not Mode.auto and (finding := _gate_approval(decision, front, mode)) is not None:
-            yield finding
+        if (key := _key_gate_auto(decision, front)) is not None:
+            yield key  # the one finding for this record: it holds whatever the policy mode is
+        elif front.status.value == "approved":
+            mode = gate_mode(policy, front.gate)
+            if mode is not Mode.auto and (finding := _gate_approval(decision, front, mode)) is not None:
+                yield finding
 
 
 GATE_APPROVAL_CHECK = "gate-approval check"
