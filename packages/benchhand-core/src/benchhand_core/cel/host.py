@@ -379,6 +379,21 @@ class CelHost:
         data = typed_activation(loaded.name, loaded._manifest, messages, declaration, activation)
         return _evaluated(program, data)
 
+    def constant(self, scope: ScopeSlot, checked: CheckedProgram) -> Evaluation:
+        """The value of ``checked``, a ``check`` result for the slot ``scope``, when it is a constant: an
+        expression that reads no variable of its scope. It needs no activation, so a scope with required inputs
+        is no obstacle. It is evaluated with no variable bound, so an expression that reads one fails, and the
+        failure is ``cel.eval.unknown`` and no value, never a value. The caller treats that as no constant (fail
+        closed). Raises ``LookupError`` for a slot the host has no scope for, and ``ProgramRefused`` and
+        ``ScopeRefused`` as ``program`` does."""
+        name = self._scopes.get(scope)
+        if name is None:
+            raise LookupError(f"no scope types the {scope.value} slot")
+        program = self.program(name, checked)
+        if program.slot is not scope:
+            raise ProgramRefused(PROGRAM_ELSEWHERE)
+        return _evaluated(program, {})
+
     def _verified_declaration(
         self, loaded: LoadedScope, messages: dict[str, Descriptor], slot: ScopeSlot
     ) -> ScopeDeclaration:

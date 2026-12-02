@@ -808,17 +808,14 @@ def _provider_file(provider: str, relative: str) -> str:
 
 def _no_match_value(cel: FlowCel, kind: RuleListKind, output: str) -> bool:
     """Whether the CEL value of `output` is `kind`'s no-match value. The host's checker checks the output in the
-    kind's own scope and evaluates it once with no activation, so an output that reads any name, or that the
-    checker refuses, is no constant and doesn't count: the list is refused (fail closed)."""
-    result = cel.check(ScopeSlot(kind.value), output)
+    kind's own scope and asks it for the value of a constant, which needs no activation, so a scope with required
+    inputs is no obstacle. An output that reads any name, or that the checker refuses, is no constant and doesn't
+    count: the list is refused (fail closed)."""
+    slot = ScopeSlot(kind.value)
+    result = cel.check(slot, output)
     if result.issues or result.program is None:
         return False
-    try:
-        value = cel.eval(result.program, {})
-    except CelUnavailableError:
-        raise
-    except Exception:  # noqa: BLE001  # the checker's own error for a name the output reads, or any failure
-        return False
+    value = cel.constant(slot, result.program)
     if kind is RuleListKind.dispatch:
         return isinstance(value, str) and value == "unknown"
     if kind is RuleListKind.fidelity:
@@ -860,7 +857,12 @@ def _contributed_list(
     if document is None:
         return issues
     contract = _contract_issues(document, RULES_SCHEMA)
-    return [*issues, *contract, *([] if contract else _last_choice(cel, kind, document))]
+    if contract:
+        return [*issues, *contract]
+    try:
+        return [*issues, *_last_choice(cel, kind, document)]
+    except CelUnavailableError:
+        return [*issues, _issue(CEL_UNAVAILABLE, FLOW_FILE, None, _CEL_UNAVAILABLE_MESSAGE)]
 
 
 def _contributed_lists(cel: FlowCel, contribution: Contribution, limits: FlowLimits) -> list[LoadIssue]:
@@ -967,10 +969,7 @@ def _contribution_issues(
         if contribution is None or source is None:
             continue
         contributions.append(contribution)
-        try:
-            issues.extend(_contributed_lists(cel, contribution, limits))
-        except CelUnavailableError:
-            issues.append(_issue(CEL_UNAVAILABLE, FLOW_FILE, None, _CEL_UNAVAILABLE_MESSAGE))
+        issues.extend(_contributed_lists(cel, contribution, limits))
         if gates_clear:
             issues.extend(_contributed_requirements(contribution, source, flow))
     return tuple(contributions), issues

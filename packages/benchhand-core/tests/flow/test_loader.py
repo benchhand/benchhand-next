@@ -1250,11 +1250,61 @@ def test_a_contribution_for_a_step_its_gate_lacks_is_refused(flow_folder: Path) 
     assert issue.line is not None
 
 
-def test_the_steps_of_a_gate_kind_come_from_the_generated_gate_models() -> None:
-    assert loader._GATE_STEPS == {
-        "single-human": {"human"},
-        "provisional+full+human": {"provisional", "full", "human"},
-    }
+@pytest.mark.parametrize(
+    ("gate", "step", "accepted"),
+    [
+        ("intent", "provisional", False),
+        ("intent", "full", False),
+        ("intent", "human", True),
+        ("parts", "provisional", True),
+        ("parts", "full", True),
+        ("parts", "human", True),
+    ],
+)
+def test_each_gate_kind_accepts_exactly_its_own_steps(
+    flow_folder: Path, gate: str, step: str, accepted: bool
+) -> None:
+    load = _load_contributions(flow_folder, _contribution("acme", gates={gate: {step: ["true"]}}))
+    if accepted:
+        assert load.flow is not None, load.issues
+    else:
+        issue = _only(load, loader.CONTRIBUTION_NO_STEP)
+        assert issue.pointer == f"/gates/*/{step}"
+
+
+def test_an_unavailable_cel_host_keeps_the_providers_other_findings(flow_folder: Path) -> None:
+    """The first list can't be checked (no CEL host); the later, oversized one still gets its bound check."""
+    first = _contribution("acme", RuleListKind.checks_by_iteration)
+    second = _contribution("acme", RuleListKind.dispatch, pad=(0, 0))
+    both = ContributionSource(
+        "acme",
+        "1.0.0",
+        _CONTRIBUTION_FILE,
+        yaml.safe_dump(
+            {
+                "rules": {
+                    "checks_by_iteration": {"file": "checks-by-iteration.celpolicy", "rules_version": 1},
+                    "dispatch": {"file": "dispatch.celpolicy", "rules_version": 1},
+                }
+            }
+        ).encode(),
+        {**first.rule_lists, **second.rule_lists},
+    )
+    small = replace(DEFAULT_LIMITS, max_file_bytes=len(flow_source(flow_folder)))
+    oversized = _contribution("acme", RuleListKind.dispatch, pad=(0, small.max_file_bytes))
+    both = replace(both, rule_lists={**first.rule_lists, **oversized.rule_lists})
+    load = load_flow(
+        flow_source(flow_folder),
+        cel=CelHostUnavailable(),
+        rule_lists=verified_bundles(flow_folder),
+        contributions=[both],
+        limits=small,
+    )
+    assert load.flow is None
+    codes = sorted(i.code for i in load.issues)
+    assert codes == sorted([loader.CEL_UNAVAILABLE, limits.LIMIT_EXCEEDED])
+    over = next(i for i in load.issues if i.code == limits.LIMIT_EXCEEDED)
+    assert over.file == "provider/acme/dispatch.celpolicy"
 
 
 def test_every_contribution_refusal_is_reported_in_one_pass(flow_folder: Path) -> None:
