@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import posixpath
 from typing import Any
 
 import pytest
@@ -162,7 +163,7 @@ def _is_object(contracts: dict[str, Contract], stem: str, branch: Any) -> bool:
     if not fragment:
         return False
     folder = stem.rsplit("/", 1)[0]
-    other = f"{folder}/{target.removesuffix('.schema.json')}" if target else stem
+    other = posixpath.normpath(f"{folder}/{target.removesuffix('.schema.json')}") if target else stem
     return "properties" in contracts[other].schema.get("$defs", {}).get(fragment, {})
 
 

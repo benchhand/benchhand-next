@@ -1,0 +1,469 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/flow/view.schema.json",
+  "title": "benchhand per-phase view data, provisional",
+  "description": "Provisional: the read-only data of one phase's view (spec 001, FR-067). The engine gives it from one server-side assessment of the version, so the page and the agent read the same blockers; the page reads it and asks nothing. The phase is derived on every read and never stored (FR-066). A view holds record fields and the profile's fixed labels only, never prose of its own. One variant per view of flow/flow's FlowPhaseView, told apart by view",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/ObligationsView"
+    },
+    {
+      "$ref": "#/$defs/RisksAndOptionsView"
+    },
+    {
+      "$ref": "#/$defs/IterationsAndCoverageView"
+    },
+    {
+      "$ref": "#/$defs/PacketsView"
+    },
+    {
+      "$ref": "#/$defs/TrialsView"
+    }
+  ],
+  "examples": [
+    {
+      "view": "obligations",
+      "phase": {
+        "id": "brief",
+        "label": "Brief",
+        "view": "obligations",
+        "stages": [
+          "ground",
+          "intent",
+          "specify"
+        ]
+      },
+      "decisions_on_version": [],
+      "accepted_not_verified": [],
+      "findings_by_route": [],
+      "verification": []
+    },
+    {
+      "view": "packets",
+      "phase": {
+        "id": "issue",
+        "label": "Issue a revision",
+        "view": "packets",
+        "stages": [
+          "release"
+        ]
+      },
+      "decisions_on_version": [],
+      "accepted_not_verified": [
+        {
+          "check": "sweep.full",
+          "bundle": ".benchhand/sealed/checks/v3/assembly-access",
+          "obligation": "assembly.access@op:op-1",
+          "outcome": "unknown",
+          "due": true,
+          "in_scope": true,
+          "accepted_not_verified": true
+        }
+      ],
+      "findings_by_route": []
+    }
+  ],
+  "$defs": {
+    "OwnerDecision": {
+      "description": "One of the owner's decision records, a gate decision or a design decision, as record/decision holds it",
+      "oneOf": [
+        {
+          "$ref": "../record/decision.schema.json#/$defs/gate_decision"
+        },
+        {
+          "$ref": "../record/decision.schema.json#/$defs/design_decision"
+        }
+      ]
+    },
+    "FindingsOfActivity": {
+      "description": "The findings that share one FindingFacts.activity. activity is absent for the findings that no route matches, whose FindingFacts.activity is absent",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "findings"
+      ],
+      "properties": {
+        "activity": {
+          "$ref": "flow.schema.json#/$defs/FlowActivity"
+        },
+        "findings": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "activation.schema.json#/$defs/FindingFacts"
+          }
+        }
+      }
+    },
+    "ObligationsView": {
+      "description": "Brief: the obligations, with their verification method (FR-067)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "view",
+        "phase",
+        "decisions_on_version",
+        "accepted_not_verified",
+        "findings_by_route",
+        "verification"
+      ],
+      "properties": {
+        "view": {
+          "const": "obligations",
+          "$ref": "flow.schema.json#/$defs/FlowPhaseView"
+        },
+        "phase": {
+          "description": "The phase the record shows, derived from the stage, the commitments and the profile (FR-066). Its view is the variant's view",
+          "$ref": "flow.schema.json#/$defs/FlowPhase"
+        },
+        "decisions_on_version": {
+          "description": "The owner's decisions on the version the view assesses (\"your decisions on this version\")",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/OwnerDecision"
+          }
+        },
+        "accepted_not_verified": {
+          "description": "The result rows the assessment lets through on an accepted unknown: each row's accepted_not_verified is true and its outcome unknown (FR-071)",
+          "type": "array",
+          "items": {
+            "$ref": "activation.schema.json#/$defs/ResultFacts"
+          }
+        },
+        "findings_by_route": {
+          "description": "The version's findings, grouped by their FindingFacts.activity, the activity the profile's route table gives each (FR-070). The builder groups them by that field, and routes none itself",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FindingsOfActivity"
+          }
+        },
+        "requirements": {
+          "description": "hw/requirements.yaml, each requirement with its verification method. Absent until the document exists",
+          "$ref": "../record/requirements.schema.json"
+        },
+        "verification": {
+          "description": "The rows of hw/verification.csv. Empty until the document exists",
+          "type": "array",
+          "items": {
+            "$ref": "../record/verification-row.schema.json"
+          }
+        }
+      },
+      "if": {
+        "required": [
+          "phase"
+        ]
+      },
+      "then": {
+        "properties": {
+          "phase": {
+            "properties": {
+              "view": {
+                "const": "obligations"
+              }
+            }
+          }
+        }
+      },
+      "examples": [
+        {
+          "view": "obligations",
+          "phase": {
+            "id": "brief",
+            "label": "Brief",
+            "view": "obligations",
+            "stages": [
+              "ground",
+              "intent",
+              "specify"
+            ]
+          },
+          "decisions_on_version": [],
+          "accepted_not_verified": [],
+          "findings_by_route": [],
+          "verification": []
+        }
+      ]
+    },
+    "RisksAndOptionsView": {
+      "description": "Choose a design: the risks and the options (FR-067)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "view",
+        "phase",
+        "decisions_on_version",
+        "accepted_not_verified",
+        "findings_by_route"
+      ],
+      "properties": {
+        "view": {
+          "const": "risks_and_options",
+          "$ref": "flow.schema.json#/$defs/FlowPhaseView"
+        },
+        "phase": {
+          "description": "The phase the record shows, derived from the stage, the commitments and the profile (FR-066). Its view is the variant's view",
+          "$ref": "flow.schema.json#/$defs/FlowPhase"
+        },
+        "decisions_on_version": {
+          "description": "The owner's decisions on the version the view assesses (\"your decisions on this version\")",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/OwnerDecision"
+          }
+        },
+        "accepted_not_verified": {
+          "description": "The result rows the assessment lets through on an accepted unknown: each row's accepted_not_verified is true and its outcome unknown (FR-071)",
+          "type": "array",
+          "items": {
+            "$ref": "activation.schema.json#/$defs/ResultFacts"
+          }
+        },
+        "findings_by_route": {
+          "description": "The version's findings, grouped by their FindingFacts.activity, the activity the profile's route table gives each (FR-070). The builder groups them by that field, and routes none itself",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FindingsOfActivity"
+          }
+        },
+        "requirements": {
+          "description": "hw/requirements.yaml, each requirement with its risk. Absent until the document exists",
+          "$ref": "../record/requirements.schema.json"
+        },
+        "selection": {
+          "description": "The concept selection, whose candidates are the options. Absent until the document exists",
+          "$ref": "../record/manufacturing-selection.schema.json"
+        }
+      },
+      "if": {
+        "required": [
+          "phase"
+        ]
+      },
+      "then": {
+        "properties": {
+          "phase": {
+            "properties": {
+              "view": {
+                "const": "risks_and_options"
+              }
+            }
+          }
+        }
+      }
+    },
+    "IterationsAndCoverageView": {
+      "description": "Develop and verify: the iterations and the coverage (FR-067)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "view",
+        "phase",
+        "decisions_on_version",
+        "accepted_not_verified",
+        "findings_by_route"
+      ],
+      "properties": {
+        "view": {
+          "const": "iterations_and_coverage",
+          "$ref": "flow.schema.json#/$defs/FlowPhaseView"
+        },
+        "phase": {
+          "description": "The phase the record shows, derived from the stage, the commitments and the profile (FR-066). Its view is the variant's view",
+          "$ref": "flow.schema.json#/$defs/FlowPhase"
+        },
+        "decisions_on_version": {
+          "description": "The owner's decisions on the version the view assesses (\"your decisions on this version\")",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/OwnerDecision"
+          }
+        },
+        "accepted_not_verified": {
+          "description": "The result rows the assessment lets through on an accepted unknown: each row's accepted_not_verified is true and its outcome unknown (FR-071)",
+          "type": "array",
+          "items": {
+            "$ref": "activation.schema.json#/$defs/ResultFacts"
+          }
+        },
+        "findings_by_route": {
+          "description": "The version's findings, grouped by their FindingFacts.activity, the activity the profile's route table gives each (FR-070). The builder groups them by that field, and routes none itself",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FindingsOfActivity"
+          }
+        }
+      },
+      "if": {
+        "required": [
+          "phase"
+        ]
+      },
+      "then": {
+        "properties": {
+          "phase": {
+            "properties": {
+              "view": {
+                "const": "iterations_and_coverage"
+              }
+            }
+          }
+        }
+      }
+    },
+    "PacketsView": {
+      "description": "Issue a revision: the packets and their entry criteria (FR-067)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "view",
+        "phase",
+        "decisions_on_version",
+        "accepted_not_verified",
+        "findings_by_route"
+      ],
+      "properties": {
+        "view": {
+          "const": "packets",
+          "$ref": "flow.schema.json#/$defs/FlowPhaseView"
+        },
+        "phase": {
+          "description": "The phase the record shows, derived from the stage, the commitments and the profile (FR-066). Its view is the variant's view",
+          "$ref": "flow.schema.json#/$defs/FlowPhase"
+        },
+        "decisions_on_version": {
+          "description": "The owner's decisions on the version the view assesses (\"your decisions on this version\")",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/OwnerDecision"
+          }
+        },
+        "accepted_not_verified": {
+          "description": "The result rows the assessment lets through on an accepted unknown: each row's accepted_not_verified is true and its outcome unknown (FR-071)",
+          "type": "array",
+          "items": {
+            "$ref": "activation.schema.json#/$defs/ResultFacts"
+          }
+        },
+        "findings_by_route": {
+          "description": "The version's findings, grouped by their FindingFacts.activity, the activity the profile's route table gives each (FR-070). The builder groups them by that field, and routes none itself",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FindingsOfActivity"
+          }
+        }
+      },
+      "if": {
+        "required": [
+          "phase"
+        ]
+      },
+      "then": {
+        "properties": {
+          "phase": {
+            "properties": {
+              "view": {
+                "const": "packets"
+              }
+            }
+          }
+        }
+      },
+      "examples": [
+        {
+          "view": "packets",
+          "phase": {
+            "id": "issue",
+            "label": "Issue a revision",
+            "view": "packets",
+            "stages": [
+              "release"
+            ]
+          },
+          "decisions_on_version": [],
+          "accepted_not_verified": [
+            {
+              "check": "sweep.full",
+              "bundle": ".benchhand/sealed/checks/v3/assembly-access",
+              "obligation": "assembly.access@op:op-1",
+              "outcome": "unknown",
+              "due": true,
+              "in_scope": true,
+              "accepted_not_verified": true
+            }
+          ],
+          "findings_by_route": []
+        }
+      ]
+    },
+    "TrialsView": {
+      "description": "Make and test: the trials (FR-067)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "view",
+        "phase",
+        "decisions_on_version",
+        "accepted_not_verified",
+        "findings_by_route",
+        "trials"
+      ],
+      "properties": {
+        "view": {
+          "const": "trials",
+          "$ref": "flow.schema.json#/$defs/FlowPhaseView"
+        },
+        "phase": {
+          "description": "The phase the record shows, derived from the stage, the commitments and the profile (FR-066). Its view is the variant's view",
+          "$ref": "flow.schema.json#/$defs/FlowPhase"
+        },
+        "decisions_on_version": {
+          "description": "The owner's decisions on the version the view assesses (\"your decisions on this version\")",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/OwnerDecision"
+          }
+        },
+        "accepted_not_verified": {
+          "description": "The result rows the assessment lets through on an accepted unknown: each row's accepted_not_verified is true and its outcome unknown (FR-071)",
+          "type": "array",
+          "items": {
+            "$ref": "activation.schema.json#/$defs/ResultFacts"
+          }
+        },
+        "findings_by_route": {
+          "description": "The version's findings, grouped by their FindingFacts.activity, the activity the profile's route table gives each (FR-070). The builder groups them by that field, and routes none itself",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FindingsOfActivity"
+          }
+        },
+        "trials": {
+          "description": "The trials of hw/trials.yaml, as the document holds them. Empty until the document exists",
+          "type": "array",
+          "items": {
+            "$ref": "../record/trial.schema.json#/$defs/trial"
+          }
+        }
+      },
+      "if": {
+        "required": [
+          "phase"
+        ]
+      },
+      "then": {
+        "properties": {
+          "phase": {
+            "properties": {
+              "view": {
+                "const": "trials"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -18,18 +18,15 @@ Relationships in diagram 1:
 |---|---|---|---|
 | gate_decision | composition via `approval` | approval | 0..1 |
 | gate_decision | composition via `commits` | commitment_scope | 0..1 |
-| decision | inheritance (the source is the parent) | gate_decision | — |
+| OwnerDecision (flow/view) | inheritance (the source is the parent) | gate_decision | — |
 | design_decision | composition via `accepts` | acceptance_scope | 0..1 |
+| OwnerDecision (flow/view) | inheritance (the source is the parent) | design_decision | — |
+| decision | inheritance (the source is the parent) | gate_decision | — |
 | decision | inheritance (the source is the parent) | design_decision | — |
 
+Types of other contracts, drawn as stubs: [`flow/view`](../flow/view.md).
+
 ## Types
-
-### `decision` «abstract»
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `id` | `decision` | yes |  |
-| `kind` | `enum gate\|design` | yes |  |
 
 ### `gate_decision`
 
@@ -99,6 +96,13 @@ The one result row a decision accepts as not verified (spec 001, FR-071): the re
 | `version` | `version` | yes |  |
 | `bundle` | `sealed_bundle_path` | yes |  |
 | `result` | `sha256` | yes |  |
+
+### `decision` «abstract»
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `id` | `decision` | yes |  |
+| `kind` | `enum gate\|design` | yes |  |
 
 ## Enums
 
