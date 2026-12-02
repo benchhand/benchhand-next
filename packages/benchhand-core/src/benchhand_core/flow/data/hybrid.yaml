@@ -139,9 +139,12 @@ gates:
         - >-
           version.fast_checks.size() > 0
           && version.fast_checks.all(c, c.status == "pass" && c.current)
-        # STUB(bhn-tsiu): the activation carries no provisional required
-        # set; refuse until it does.
-        - "false"
+        # Every fast check the provisional step requires is present, passed
+        # and current (FR-014).
+        - >-
+          has(version.provisional_checks)
+          && version.provisional_checks.items.all(id, version.fast_checks
+          .exists(c, c.id == id && c.status == "pass" && c.current))
         - record.profile.findings.size() == 0
       full:
         - full_check.status == "pass"
@@ -165,9 +168,12 @@ gates:
         - >-
           version.fast_checks.size() > 0
           && version.fast_checks.all(c, c.status == "pass" && c.current)
-        # STUB(bhn-tsiu): the activation carries no provisional required
-        # set; refuse until it does.
-        - "false"
+        # Every fast check the provisional step requires is present, passed
+        # and current (FR-014).
+        - >-
+          has(version.provisional_checks)
+          && version.provisional_checks.items.all(id, version.fast_checks
+          .exists(c, c.id == id && c.status == "pass" && c.current))
         - record.profile.findings.size() == 0
       full:
         # "the full check counts as done only after both reviews have
@@ -196,9 +202,12 @@ gates:
         - >-
           version.fast_checks.size() > 0
           && version.fast_checks.all(c, c.status == "pass" && c.current)
-        # STUB(bhn-tsiu): the activation carries no provisional required
-        # set; refuse until it does.
-        - "false"
+        # Every fast check the provisional step requires is present, passed
+        # and current (FR-014).
+        - >-
+          has(version.provisional_checks)
+          && version.provisional_checks.items.all(id, version.fast_checks
+          .exists(c, c.id == id && c.status == "pass" && c.current))
         - record.profile.findings.size() == 0
       full:
         - full_check.status == "pass"
@@ -220,9 +229,12 @@ gates:
         - >-
           version.fast_checks.size() > 0
           && version.fast_checks.all(c, c.status == "pass" && c.current)
-        # STUB(bhn-tsiu): the activation carries no provisional required
-        # set; refuse until it does.
-        - "false"
+        # Every fast check the provisional step requires is present, passed
+        # and current (FR-014).
+        - >-
+          has(version.provisional_checks)
+          && version.provisional_checks.items.all(id, version.fast_checks
+          .exists(c, c.id == id && c.status == "pass" && c.current))
         - record.profile.findings.size() == 0
       full:
         # "at L4 the joint sweep case is the full check"

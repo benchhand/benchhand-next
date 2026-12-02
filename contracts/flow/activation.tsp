@@ -20,7 +20,7 @@ namespace Flow.Activation;
 /** Provisional: the activations of the flow's CEL expressions, what each standalone slot of flow.yaml and each rule-list kind sees (spec 001, research R2). The engine builds one for each evaluation from the validated record, the decision records, the evidence assessment and the policy, and spec 002's flow and rule-list scopes point at these models (ADR-0020, "Structural scopes"). Every model is sealed and every node has one shape: no oneOf with shaped branches, no untyped node, no map of lists. A fact whose producer lands after Phase 2 is optional, and the shipped flow guards it with has(), so an absent fact fails the requirement and never passes it (FR-060). The version facts are of the exact version the step judges, never of an earlier one. The engine checks the invariant of freeze and issue over them itself, outside CEL (FR-057, FR-072); a profile's requirements may add conditions on those steps, never remove one. The root accepts any value: the activations are its $defs */
 @summary("benchhand flow activations: the variables each flow slot and rule-list kind sees, provisional")
 @id("https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json")
-@extension("x-version", "0.3.0")
+@extension("x-version", "0.4.0")
 @extension("x-status", "provisional")
 union Activation {
   unknown,
@@ -235,6 +235,10 @@ model VersionFacts {
   /** The version's fast checks. current is derived from the fingerprints */
   fast_checks: FastCheckFacts[];
 
+  // STUB(bhn-bmzl): activation.py fills provisional_checks from the verified checks_by_iteration list.
+  /** The fast checks a staged gate's provisional step requires on this version: those the pinned checks_by_iteration list selects for this version's facts at the provisional iteration, with the gate's stage. Each must be among fast_checks, passed and current (FR-014). A list wrapped in a message, so has(version.provisional_checks) tells a set not yet derived from an empty one (ADR-0020: a repeated field has no presence). Absent until it is derived, and on any activation but a staged gate's */
+  provisional_checks?: ProvisionalChecks;
+
   /** The version's drawings */
   drawings: DrawingFacts[];
 
@@ -256,6 +260,12 @@ model VersionFacts {
 
   /** The findings the runs gave on this version, each with its effective disposition and the activity that owns it (FR-070, FR-071). A list wrapped in a message, so has(version.findings) tells findings not yet built from a version with none (ADR-0020: a repeated field has no presence). Findings are facts of the version and never a commitment's basis item (FR-068, FR-069) */
   findings?: VersionFindings;
+}
+
+/** The fast checks a provisional step requires on one version, each once */
+model ProvisionalChecks {
+  @uniqueItems
+  items: CheckId[];
 }
 
 /** The findings of one version: every finding of every result bundle on the version, a rerun's bundles included. The findings are append-only, so a rerun adds findings and never removes a fail (FR-070) */

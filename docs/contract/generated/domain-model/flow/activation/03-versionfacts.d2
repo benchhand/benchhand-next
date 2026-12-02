@@ -11,6 +11,7 @@ direction: right
     "label": "version" { constraint: "req" }
     "manifest_sha256": "sha256"
     "fast_checks": "FastCheckFacts[]" { constraint: "req" }
+    "provisional_checks": "ProvisionalChecks"
     "drawings": "DrawingFacts[]" { constraint: "req" }
     "failed": "CheckId[]" { constraint: "req" }
     "outputs": "OutputFacts[]" { constraint: "req" }
@@ -26,6 +27,12 @@ direction: right
     "id": "CheckId" { constraint: "req" }
     "status": "outcome = pass|fail|unknown|not_applicable|not_assessed" { constraint: "req" }
     "current": "boolean" { constraint: "req" }
+  }
+  "flow_activation__ProvisionalChecks": {
+    class: owned
+    label: "ProvisionalChecks  «type»"
+    shape: sql_table
+    "items": "CheckId[]" { constraint: "req" }
   }
   "flow_activation__DrawingFacts": {
     class: owned
@@ -127,6 +134,7 @@ direction: right
 }
 
 "aggregate__flow_activation__VersionFacts"."flow_activation__VersionFacts"."fast_checks" -> "aggregate__flow_activation__VersionFacts"."flow_activation__FastCheckFacts": "fast_checks [0..*]" { class: composition }
+"aggregate__flow_activation__VersionFacts"."flow_activation__VersionFacts"."provisional_checks" -> "aggregate__flow_activation__VersionFacts"."flow_activation__ProvisionalChecks": "provisional_checks [0..1]" { class: composition }
 "aggregate__flow_activation__VersionFacts"."flow_activation__VersionFacts"."drawings" -> "aggregate__flow_activation__VersionFacts"."flow_activation__DrawingFacts": "drawings [0..*]" { class: composition }
 "aggregate__flow_activation__VersionFacts"."flow_activation__VersionFacts"."outputs" -> "aggregate__flow_activation__VersionFacts"."flow_activation__OutputFacts": "outputs [0..*]" { class: composition }
 "aggregate__flow_activation__VersionFacts"."flow_activation__VersionFacts"."expected_checks" -> "aggregate__flow_activation__VersionFacts"."flow_activation__ExpectedCheckFacts": "expected_checks [0..*]" { class: composition }

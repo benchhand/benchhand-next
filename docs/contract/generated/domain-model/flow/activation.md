@@ -6,7 +6,7 @@ Provisional: the activations of the flow's CEL expressions, what each standalone
 
 ## Diagrams
 
-56 types in 7 diagrams.
+57 types in 7 diagrams.
 
 ### 1. `RecordFacts`
 
@@ -64,6 +64,7 @@ Relationships in diagram 3:
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
 | VersionFacts | composition via `fast_checks` | FastCheckFacts | 0..* |
+| VersionFacts | composition via `provisional_checks` | ProvisionalChecks | 0..1 |
 | VersionFacts | composition via `drawings` | DrawingFacts | 0..* |
 | VersionFacts | composition via `outputs` | OutputFacts | 0..* |
 | VersionFacts | composition via `expected_checks` | ExpectedCheckFacts | 0..* |
@@ -425,6 +426,7 @@ The facts of one built version, all of that exact version. The facts of its seal
 | `label` | `version` | yes |  |
 | `manifest_sha256` | `sha256` | no | The version digest: the sha256 of the sealed version's manifest.json, the identity every other fact is bound to. Absent until the version is sealed |
 | `fast_checks` | `FastCheckFacts[]` | yes | The version's fast checks. current is derived from the fingerprints |
+| `provisional_checks` | `ProvisionalChecks` | no | The fast checks a staged gate's provisional step requires on this version: those the pinned checks_by_iteration list selects for this version's facts at the provisional iteration, with the gate's stage. Each must be among fast_checks, passed and current (FR-014). A list wrapped in a message, so has(version.provisional_checks) tells a set not yet derived from an empty one (ADR-0020: a repeated field has no presence). Absent until it is derived, and on any activation but a staged gate's |
 | `drawings` | `DrawingFacts[]` | yes | The version's drawings |
 | `failed` | `CheckId[]` | yes | The ids of the expected checks, by the pinned checks_by_iteration list, with a failed applicable result on this version. A rerun never removes one, so a version with any stays ineligible for freeze and issue for good. A failed diagnostic that no check expects isn't listed and blocks nothing (FR-017, FR-072) |
 | `outputs` | `OutputFacts[]` | yes | One entry per applicable output: each made part's manufacturing files and each drawing's sheets |
@@ -444,6 +446,16 @@ One fast check of a version
 | `id` | `CheckId` | yes |  |
 | `status` | `outcome = pass\|fail\|unknown\|not_applicable\|not_assessed` | yes |  |
 | `current` | `boolean` | yes | Its fingerprints match the version's inputs. Derived |
+
+### `ProvisionalChecks`
+
+In diagram 3.
+
+The fast checks a provisional step requires on one version, each once
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `items` | `CheckId[]` | yes |  |
 
 ### `DrawingFacts`
 

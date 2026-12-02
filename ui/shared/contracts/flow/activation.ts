@@ -160,6 +160,7 @@ export interface VersionFacts {
    * The version's fast checks. current is derived from the fingerprints
    */
   fast_checks: FastCheckFacts[];
+  provisional_checks?: ProvisionalChecks;
   /**
    * The version's drawings
    */
@@ -196,6 +197,12 @@ export interface FastCheckFacts {
    * Its fingerprints match the version's inputs. Derived
    */
   current: boolean;
+}
+/**
+ * The fast checks a staged gate's provisional step requires on this version: those the pinned checks_by_iteration list selects for this version's facts at the provisional iteration, with the gate's stage. Each must be among fast_checks, passed and current (FR-014). A list wrapped in a message, so has(version.provisional_checks) tells a set not yet derived from an empty one (ADR-0020: a repeated field has no presence). Absent until it is derived, and on any activation but a staged gate's
+ */
+export interface ProvisionalChecks {
+  items: CheckId[];
 }
 /**
  * One drawing of a version
@@ -707,6 +714,7 @@ export interface VersionFacts1 {
    * The version's fast checks. current is derived from the fingerprints
    */
   fast_checks: FastCheckFacts[];
+  provisional_checks?: ProvisionalChecks;
   /**
    * The version's drawings
    */
@@ -729,6 +737,12 @@ export interface VersionFacts1 {
   results: ResultFacts[];
   frozen?: Frozen;
   findings?: VersionFindings;
+}
+/**
+ * The fast checks a provisional step requires on one version, each once
+ */
+export interface ProvisionalChecks1 {
+  items: CheckId[];
 }
 /**
  * The findings of one version: every finding of every result bundle on the version, a rerun's bundles included. The findings are append-only, so a rerun adds findings and never removes a fail (FR-070)
@@ -882,6 +896,7 @@ export interface VersionFacts2 {
    * The version's fast checks. current is derived from the fingerprints
    */
   fast_checks: FastCheckFacts[];
+  provisional_checks?: ProvisionalChecks;
   /**
    * The version's drawings
    */
