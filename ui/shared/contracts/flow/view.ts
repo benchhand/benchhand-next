@@ -1912,6 +1912,10 @@ export interface TrialsView {
    * The version's findings, grouped by the activity that owns them, which the profile's route table sets (FR-070)
    */
   findings_by_route: FindingsOfActivity[];
+  /**
+   * The trials of hw/trials.yaml, as the document holds them. Empty until the document exists
+   */
+  trials: Trial[];
 }
 /**
  * The phase the record shows, derived from the stage, the commitments and the profile (FR-066)
@@ -1951,4 +1955,71 @@ export interface FlowPhase4 {
    * True for a phase the project switches on, such as Make and test. Absent means false
    */
   optional?: boolean;
+}
+/**
+ * One trial. Validation checks that each id appears once in the file, which the schema can't
+ */
+export interface Trial {
+  /**
+   * A trial id
+   */
+  id: string;
+  /**
+   * The requirement the trial verifies
+   */
+  requirement: string;
+  /**
+   * A built version label
+   */
+  version: string;
+  revision: TrialRevision;
+  specimen: Specimen;
+  /**
+   * Text with at least one character that isn't whitespace. Whitespace is every Unicode White_Space character (every Zs character among them, and U+0085 NEXT LINE), U+FEFF, which ECMAScript's whitespace class adds, and U+001C to U+001F, which Python's str.isspace adds. The class lists them as code points, since the regex engines read \s differently
+   */
+  conditions: string;
+  /**
+   * Text with at least one character that isn't whitespace. Whitespace is every Unicode White_Space character (every Zs character among them, and U+0085 NEXT LINE), U+FEFF, which ECMAScript's whitespace class adds, and U+001C to U+001F, which Python's str.isspace adds. The class lists them as code points, since the regex engines read \s differently
+   */
+  observed: string;
+  /**
+   * What a trial observed: pass, fail, or inconclusive, which never counts as a pass
+   */
+  result: "pass" | "fail" | "inconclusive";
+  /**
+   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   */
+  decision?: string;
+}
+/**
+ * The revision the trial's specimen was made at, bound to the version digest it was built from
+ */
+export interface TrialRevision {
+  /**
+   * A part revision: X1, X2… while prototype, then a release letter (no I, O, Q, S, X, Z)
+   */
+  id: string;
+  /**
+   * The version digest: the sha256 of the raw bytes of the trial version's sealed manifest.json. Validation refuses a trial whose digest isn't the verified digest of its version
+   */
+  manifest_sha256: string;
+}
+/**
+ * The item tested, bound to the sealed bundle it was made from
+ */
+export interface Specimen {
+  /**
+   * Text with at least one character that isn't whitespace. Whitespace is every Unicode White_Space character (every Zs character among them, and U+0085 NEXT LINE), U+FEFF, which ECMAScript's whitespace class adds, and U+001C to U+001F, which Python's str.isspace adds. The class lists them as code points, since the regex engines read \s differently
+   */
+  id: string;
+  made_from: {
+    /**
+     * The sealed bundle directory the specimen was made from, project-relative: a sealed bundle under .benchhand/sealed/, or a legacy hw/ path. Validation refuses a bundle that doesn't verify, or that is bound to another version
+     */
+    bundle: string;
+    /**
+     * The sha256 of the raw bytes of the bundle's manifest.json
+     */
+    manifest_sha256: string;
+  };
 }

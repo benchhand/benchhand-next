@@ -8,6 +8,7 @@ from ..record import (
     decision_schema,
     manufacturing_selection_schema,
     requirements_schema,
+    trial_schema,
     verification_row_schema,
 )
 from typing import Annotated, Literal
@@ -160,6 +161,10 @@ class TrialsView(ContractModel):
     findings_by_route: list[FindingsOfActivity]
     """
     The version's findings, grouped by the activity that owns them, which the profile's route table sets (FR-070)
+    """
+    trials: list[trial_schema.Trial]
+    """
+    The trials of hw/trials.yaml, as the document holds them. Empty until the document exists
     """
 
 

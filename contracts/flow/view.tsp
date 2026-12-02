@@ -8,6 +8,7 @@ import "./activation.tsp";
 import "../record/decision.tsp";
 import "../record/manufacturing-selection.tsp";
 import "../record/requirements.tsp";
+import "../record/trial.tsp";
 import "../record/verification-row.tsp";
 
 using TypeSpec.JsonSchema;
@@ -112,5 +113,7 @@ model TrialsView {
   @extension("const", "trials")
   view: FlowPhaseView;
   ...PhaseViewCommon;
-  // STUB(bhn-8vwk): the trials join once record/trial is on main.
+
+  /** The trials of hw/trials.yaml, as the document holds them. Empty until the document exists */
+  trials: Records.Trial.trial[];
 }

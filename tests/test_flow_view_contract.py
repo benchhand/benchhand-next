@@ -49,7 +49,7 @@ COMMON_REFS = {
     "accepted_not_verified": "activation.schema.json#/$defs/ResultFacts",
     "findings_by_route": "#/$defs/FindingsOfActivity",
 }
-# Each view's own data. iterations_and_coverage and packets wait on bhn-1w2n, and trials on bhn-8vwk.
+# Each view's own data. iterations_and_coverage and packets wait on bhn-1w2n.
 OWN_REFS: dict[str, dict[str, str]] = {
     "obligations": {
         "requirements": "../record/requirements.schema.json",
@@ -61,7 +61,7 @@ OWN_REFS: dict[str, dict[str, str]] = {
     },
     "iterations_and_coverage": {},
     "packets": {},
-    "trials": {},
+    "trials": {"trials": "../record/trial.schema.json#/$defs/trial"},
 }
 
 ACCEPTED_ROW = {
@@ -120,6 +120,8 @@ def _own_data(view: str) -> dict[str, Any]:
             "requirements": _examples("record/requirements")[0],
             "selection": _examples("record/manufacturing-selection")[0],
         }
+    if view == "trials":
+        return {"trials": _examples("record/trial")[0]["trials"]}
     return {}
 
 
@@ -193,8 +195,10 @@ def test_a_view_of_each_phase_of_the_hybrid_flow_validates_and_reads_as_its_vari
         ("trials", {"selection": _examples("record/manufacturing-selection")[0]}),
         ("risks_and_options", {"verification": []}),
         ("iterations_and_coverage", {"verification": []}),
+        ("obligations", {"trials": []}),
         # The obligations view always lists the verification rows, empty before hw/verification.csv exists.
         ("obligations", {"verification": None}),
+        ("trials", {"trials": None}),
         ("obligations", {"view": "risks_and_options"}),
         ("packets", {"view": "issue"}),
         # Each $ref binds its owner's shape.
@@ -203,6 +207,7 @@ def test_a_view_of_each_phase_of_the_hybrid_flow_validates_and_reads_as_its_vari
         ("packets", {"accepted_not_verified": [{**ACCEPTED_ROW, "outcome": "inconclusive"}]}),
         ("obligations", {"verification": [{"requirement": "REQ-001"}]}),
         ("risks_and_options", {"selection": {"status": "assessed"}}),
+        ("trials", {"trials": [{"id": "TR-001", "result": "pass"}]}),
         ("packets", {"findings_by_route": [{"activity": "detail", "findings": [OPEN_FINDING]}]}),
         ("packets", {"findings_by_route": [{"findings": [{**OPEN_FINDING, "status": "waived"}]}]}),
         # A group of no findings isn't a group.

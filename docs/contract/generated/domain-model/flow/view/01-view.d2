@@ -76,6 +76,7 @@ direction: right
     "decisions_on_version": "OwnerDecision[]" { constraint: "req" }
     "accepted_not_verified": "ResultFacts[]" { constraint: "req" }
     "findings_by_route": "FindingsOfActivity[]" { constraint: "req" }
+    "trials": "trial[]" { constraint: "req" }
   }
 }
 "stub__flow_activation__FindingFacts": {
@@ -112,6 +113,11 @@ direction: right
   class: stub
   label: "requirements\n(record/requirements)"
   link: "../../record/requirements/01-requirements.svg"
+}
+"stub__record_trial__trial": {
+  class: stub
+  label: "trial\n(record/trial)"
+  link: "../../record/trial/01-trial.svg"
 }
 "stub__record_verification_row": {
   class: stub
@@ -151,3 +157,4 @@ direction: right
 "aggregate__flow_view"."flow_view__TrialsView"."decisions_on_version" -> "aggregate__flow_view"."flow_view__OwnerDecision": "decisions_on_version [0..*]" { class: composition }
 "aggregate__flow_view"."flow_view__TrialsView"."accepted_not_verified" -> "stub__flow_activation__ResultFacts": "accepted_not_verified [0..*]" { class: association }
 "aggregate__flow_view"."flow_view__TrialsView"."findings_by_route" -> "aggregate__flow_view"."flow_view__FindingsOfActivity": "findings_by_route [0..*]" { class: composition }
+"aggregate__flow_view"."flow_view__TrialsView"."trials" -> "stub__record_trial__trial": "trials [0..*]" { class: association }

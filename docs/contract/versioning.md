@@ -411,10 +411,9 @@ The schema only checks that `revision.id` is a well-formed revision. Trials are 
 - `accepted_not_verified`, each item a `flow/activation` `ResultFacts`;
 - `findings_by_route`, each group naming an optional `flow/flow` `FlowActivity`, with at least one `flow/activation` `FindingFacts`. A group without an activity holds the findings that no route matches.
 
-The obligations variant adds `record/requirements` and the rows of `record/verification-row`. The risks and options variant adds `record/requirements` and `record/manufacturing-selection`. Each field is a `$ref` to its owner, and every object is closed. The view holds record fields and the profile's labels, and no prose of its own. Several fields wait on contracts that aren't on `main` yet:
+The obligations variant adds `record/requirements` and the rows of `record/verification-row`. The risks and options variant adds `record/requirements` and `record/manufacturing-selection`. The trials variant adds the trials of `record/trial` 0.1.0, each a `$ref` to its `trial`. Each field is a `$ref` to its owner, and every object is closed. The view holds record fields and the profile's labels, and no prose of its own. Several fields wait on contracts that aren't on `main` yet:
 
 - `blockers` and `commitments` wait on `flow/transition` (`bhn-p7y1`);
-- the trials wait on `record/trial` (`bhn-8vwk`);
 - the data of the iterations and coverage and packets variants waits on `bhn-1w2n`, because FR-067 names no record source for it yet.
 
 Each joins in a later version. Which tool returns the view is still open. Migration note: none, because no file of this shape existed before.

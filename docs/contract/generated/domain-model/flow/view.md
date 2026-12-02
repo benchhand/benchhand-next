@@ -47,9 +47,10 @@ Relationships in diagram 1:
 | TrialsView | composition via `decisions_on_version` | OwnerDecision | 0..* |
 | TrialsView | association via `accepted_not_verified` | ResultFacts (flow/activation) | 0..* |
 | TrialsView | composition via `findings_by_route` | FindingsOfActivity | 0..* |
+| TrialsView | association via `trials` | trial (record/trial) | 0..* |
 | view | inheritance (the source is the parent) | TrialsView | — |
 
-Types of other contracts, drawn as stubs: [`flow/activation`](activation.md), [`flow/flow`](flow.md), [`record/decision`](../record/decision.md), [`record/manufacturing-selection`](../record/manufacturing-selection.md), [`record/requirements`](../record/requirements.md), [`record/verification-row`](../record/verification-row.md).
+Types of other contracts, drawn as stubs: [`flow/activation`](activation.md), [`flow/flow`](flow.md), [`record/decision`](../record/decision.md), [`record/manufacturing-selection`](../record/manufacturing-selection.md), [`record/requirements`](../record/requirements.md), [`record/trial`](../record/trial.md), [`record/verification-row`](../record/verification-row.md).
 
 ## Types
 
@@ -139,3 +140,4 @@ Make and test: the trials (FR-067)
 | `decisions_on_version` | `OwnerDecision[]` | yes | The owner's decisions on the version the view assesses ("your decisions on this version") |
 | `accepted_not_verified` | `ResultFacts[]` | yes | The result rows the assessment lets through on an accepted unknown: each row's accepted_not_verified is true and its outcome unknown (FR-071) |
 | `findings_by_route` | `FindingsOfActivity[]` | yes | The version's findings, grouped by the activity that owns them, which the profile's route table sets (FR-070) |
+| `trials` | `trial[]` | yes | The trials of hw/trials.yaml, as the document holds them. Empty until the document exists |

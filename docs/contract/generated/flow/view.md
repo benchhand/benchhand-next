@@ -113,5 +113,6 @@ Type: object
 | `decisions_on_version` | array of [`OwnerDecision`](#ownerdecision) | yes | The owner's decisions on the version the view assesses ("your decisions on this version") |
 | `accepted_not_verified` | array of [`ResultFacts`](activation.md#resultfacts) | yes | The result rows the assessment lets through on an accepted unknown: each row's accepted_not_verified is true and its outcome unknown (FR-071) |
 | `findings_by_route` | array of [`FindingsOfActivity`](#findingsofactivity) | yes | The version's findings, grouped by the activity that owns them, which the profile's route table sets (FR-070) |
+| `trials` | array of [`trial`](../record/trial.md#trial) | yes | The trials of hw/trials.yaml, as the document holds them. Empty until the document exists |
 
 No other properties are allowed.

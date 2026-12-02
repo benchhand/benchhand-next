@@ -255,7 +255,8 @@
         "phase",
         "decisions_on_version",
         "accepted_not_verified",
-        "findings_by_route"
+        "findings_by_route",
+        "trials"
       ],
       "properties": {
         "view": {
@@ -285,6 +286,13 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/FindingsOfActivity"
+          }
+        },
+        "trials": {
+          "description": "The trials of hw/trials.yaml, as the document holds them. Empty until the document exists",
+          "type": "array",
+          "items": {
+            "$ref": "../record/trial.schema.json#/$defs/trial"
           }
         }
       }
