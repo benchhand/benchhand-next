@@ -100,27 +100,37 @@ direction: right
   label: "StageCheckActivation  «type»"
   shape: sql_table
   "stage": "StagePosition" { constraint: "req" }
-  "gates": "GateStateFacts[]" { constraint: "req" }
+  "gates": "GateStates" { constraint: "req" }
   "version": "VersionFacts"
-  "unconfirmed_decisions": "decision[]" { constraint: "req" }
-  "commitments": "CommitmentFacts[]" { constraint: "req" }
+  "unconfirmed_decisions": "UnconfirmedDecisions" { constraint: "req" }
+  "commitments": "CommitmentStates" { constraint: "req" }
 }
-"flow_activation__StagePosition": {
+"flow_activation__GateStates": {
   class: owned
-  label: "StagePosition  «type»"
+  label: "GateStates  «type»"
   shape: sql_table
-  "id": "stage" { constraint: "req" }
-  "index": "integer" { constraint: "req" }
+  "items": "GateStateFacts[]" { constraint: "req" }
 }
-"stub__flow_activation__CommitmentFacts": {
+"flow_activation__UnconfirmedDecisions": {
+  class: owned
+  label: "UnconfirmedDecisions  «type»"
+  shape: sql_table
+  "items": "decision[]" { constraint: "req" }
+}
+"stub__flow_activation__CommitmentStates": {
   class: stub
-  label: "CommitmentFacts"
+  label: "CommitmentStates"
   link: "./02-gateactivation.svg"
 }
 "stub__flow_activation__GateStateFacts": {
   class: stub
   label: "GateStateFacts"
-  link: "./02-gateactivation.svg"
+  link: "./07-voidscopeactivation.svg"
+}
+"stub__flow_activation__StagePosition": {
+  class: stub
+  label: "StagePosition"
+  link: "./07-voidscopeactivation.svg"
 }
 "stub__record_manufacturing_findings__producer_bundle": {
   class: stub
@@ -143,7 +153,9 @@ direction: right
 "aggregate__flow_activation__VersionFacts"."flow_activation__FindingFacts"."producer" -> "stub__record_manufacturing_findings__producer_bundle": "producer [1]" { class: association }
 "aggregate__flow_activation__VersionFacts"."flow_activation__VersionFindings"."items" -> "aggregate__flow_activation__VersionFacts"."flow_activation__FindingFacts": "items [0..*]" { class: composition }
 "aggregate__flow_activation__VersionFacts"."flow_activation__VersionFacts"."findings" -> "aggregate__flow_activation__VersionFacts"."flow_activation__VersionFindings": "findings [0..1]" { class: composition }
-"flow_activation__StageCheckActivation"."stage" -> "flow_activation__StagePosition": "stage [1]" { class: composition }
-"flow_activation__StageCheckActivation"."gates" -> "stub__flow_activation__GateStateFacts": "gates [0..*]" { class: composition }
+"flow_activation__GateStates"."items" -> "stub__flow_activation__GateStateFacts": "items [0..*]" { class: composition }
+"flow_activation__StageCheckActivation"."stage" -> "stub__flow_activation__StagePosition": "stage [1]" { class: composition }
+"flow_activation__StageCheckActivation"."gates" -> "flow_activation__GateStates": "gates [1]" { class: composition }
 "flow_activation__StageCheckActivation"."version" -> "aggregate__flow_activation__VersionFacts"."flow_activation__VersionFacts": "version [0..1]" { class: composition }
-"flow_activation__StageCheckActivation"."commitments" -> "stub__flow_activation__CommitmentFacts": "commitments [0..*]" { class: composition }
+"flow_activation__StageCheckActivation"."unconfirmed_decisions" -> "flow_activation__UnconfirmedDecisions": "unconfirmed_decisions [1]" { class: composition }
+"flow_activation__StageCheckActivation"."commitments" -> "stub__flow_activation__CommitmentStates": "commitments [1]" { class: composition }

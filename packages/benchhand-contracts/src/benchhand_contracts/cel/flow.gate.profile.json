@@ -1,0 +1,96 @@
+{
+  "manifest_version": 1,
+  "name": "flow.gate",
+  "descriptor_set": {
+    "file": "flow.gate.binpb",
+    "sha256": "8af3871529f29a6c4d1f4f40db63d905503a59abc5c389790758a07cec203366"
+  },
+  "variables": [
+    {
+      "name": "gate",
+      "type": "benchhand.contracts.flow.activation.GateFacts"
+    },
+    {
+      "name": "version",
+      "type": "benchhand.contracts.flow.activation.VersionFacts"
+    },
+    {
+      "name": "full_check",
+      "type": "benchhand.contracts.flow.activation.FullCheckFacts"
+    },
+    {
+      "name": "light_review",
+      "type": "benchhand.contracts.flow.activation.LightReviewFacts"
+    },
+    {
+      "name": "prev_human_gate",
+      "type": "benchhand.contracts.flow.activation.GateStateFacts"
+    },
+    {
+      "name": "policy",
+      "type": "benchhand.contracts.flow.activation.GatePolicyFacts"
+    },
+    {
+      "name": "answer",
+      "type": "benchhand.contracts.flow.activation.AnswerFacts"
+    },
+    {
+      "name": "provisional",
+      "type": "benchhand.contracts.flow.activation.ProvisionalFacts"
+    },
+    {
+      "name": "decisions",
+      "type": "benchhand.contracts.flow.activation.DecisionRecords"
+    },
+    {
+      "name": "gates",
+      "type": "benchhand.contracts.flow.activation.GateStates"
+    },
+    {
+      "name": "record",
+      "type": "benchhand.contracts.flow.activation.RecordFacts"
+    },
+    {
+      "name": "unconfirmed_decisions",
+      "type": "benchhand.contracts.flow.activation.UnconfirmedDecisions"
+    },
+    {
+      "name": "commitments",
+      "type": "benchhand.contracts.flow.activation.CommitmentStates"
+    }
+  ],
+  "extensions": [
+    {
+      "name": "math",
+      "version": 2
+    },
+    {
+      "name": "optional",
+      "version": 2
+    },
+    {
+      "name": "lists",
+      "version": 2
+    },
+    {
+      "name": "sets",
+      "version": 0
+    }
+  ],
+  "options": {
+    "cross_type_numeric_comparisons": false,
+    "homogeneous_aggregate_literals": false
+  },
+  "checkers_of_record": [
+    {
+      "engine": "benchhand-celcheck",
+      "version": "0.1.0",
+      "cel_go": "v0.33.4"
+    },
+    {
+      "engine": "cel-expr-python",
+      "version": "0.1.4"
+    }
+  ],
+  "container": ""
+}

@@ -8,9 +8,9 @@
 # then walks every schema node each scope reaches and refuses one with more
 # than one shape (tools/gen/contracts_gen/cel_scopes.py).
 #
-# STUB(bhn-eosu): the scopes below are synthetic, over existing record
-# schemas, so that the generator has real input. bhn-eosu replaces them with
-# the flow and rule-list scopes over Flow.Activation.
+# Each scope types one slot of Cel.Scope.ScopeSlot. Its variables are the
+# top-level fields of that slot's model in contracts/flow/activation.tsp
+# (spec 001, research R2), each pointing at the field's node.
 
 profile:
   # research R5: the first profile's extensions, in cel-go's numbering.
@@ -28,42 +28,194 @@ profile:
   container: ""
 
 scopes:
-  # A whole part record. intent, drawing and existing reach unions (facts,
-  # scales, tolerances), so the scope leaves them out.
-  - name: synthetic.part
-    slot: checks_by_iteration
-    variables:
-      - name: part
-        schema: "https://benchhand.github.io/benchhand/contracts/\
-          record/part.schema.json"
-        pointer: ""
-    omit:
-      - {variable: part, path: intent}
-      - {variable: part, path: drawing}
-      - {variable: part, path: existing}
-
-  # One gate decision of the decision log.
-  - name: synthetic.gate
+  # What a gate requirement sees, for any of the gate's steps.
+  - name: flow.gate
     slot: gate_requirement
     variables:
-      - name: decision
+      - name: gate
         schema: "https://benchhand.github.io/benchhand/contracts/\
-          record/decision.schema.json"
-        pointer: /$defs/gate_decision
+          flow/activation.schema.json"
+        pointer: /$defs/GateActivation/properties/gate
+      - name: version
+        schema: "https://benchhand.github.io/benchhand/contracts/\
+          flow/activation.schema.json"
+        pointer: /$defs/GateActivation/properties/version
+      - name: full_check
+        schema: "https://benchhand.github.io/benchhand/contracts/\
+          flow/activation.schema.json"
+        pointer: /$defs/GateActivation/properties/full_check
+      - name: light_review
+        schema: "https://benchhand.github.io/benchhand/contracts/\
+          flow/activation.schema.json"
+        pointer: /$defs/GateActivation/properties/light_review
+      - name: prev_human_gate
+        schema: "https://benchhand.github.io/benchhand/contracts/\
+          flow/activation.schema.json"
+        pointer: /$defs/GateActivation/properties/prev_human_gate
+      - name: policy
+        schema: "https://benchhand.github.io/benchhand/contracts/\
+          flow/activation.schema.json"
+        pointer: /$defs/GateActivation/properties/policy
+      - name: answer
+        schema: "https://benchhand.github.io/benchhand/contracts/\
+          flow/activation.schema.json"
+        pointer: /$defs/GateActivation/properties/answer
+      - name: provisional
+        schema: "https://benchhand.github.io/benchhand/contracts/\
+          flow/activation.schema.json"
+        pointer: /$defs/GateActivation/properties/provisional
+      - name: decisions
+        schema: "https://benchhand.github.io/benchhand/contracts/\
+          flow/activation.schema.json"
+        pointer: /$defs/GateActivation/properties/decisions
+      - name: gates
+        schema: "https://benchhand.github.io/benchhand/contracts/\
+          flow/activation.schema.json"
+        pointer: /$defs/GateActivation/properties/gates
+      - name: record
+        schema: "https://benchhand.github.io/benchhand/contracts/\
+          flow/activation.schema.json"
+        pointer: /$defs/GateActivation/properties/record
+      - name: unconfirmed_decisions
+        schema: "https://benchhand.github.io/benchhand/contracts/\
+          flow/activation.schema.json"
+        pointer: /$defs/GateActivation/properties/unconfirmed_decisions
+      - name: commitments
+        schema: "https://benchhand.github.io/benchhand/contracts/\
+          flow/activation.schema.json"
+        pointer: /$defs/GateActivation/properties/commitments
     omit: []
 
-  # Two variables over separate schemas, one with an omitted required field
-  # (critique C3).
-  - name: synthetic.verification
+  # What an edge guard sees.
+  - name: flow.edge
+    slot: edge_guard
+    variables:
+      - name: record
+        schema: "https://benchhand.github.io/benchhand/contracts/\
+          flow/activation.schema.json"
+        pointer: /$defs/EdgeActivation/properties/record
+      - name: critique
+        schema: "https://benchhand.github.io/benchhand/contracts/\
+          flow/activation.schema.json"
+        pointer: /$defs/EdgeActivation/properties/critique
+    omit: []
+
+  # What the VOID scope sees, once for each stage after the voided one.
+  - name: flow.void_scope
+    slot: void_scope
+    variables:
+      - name: stage
+        schema: "https://benchhand.github.io/benchhand/contracts/\
+          flow/activation.schema.json"
+        pointer: /$defs/VoidScopeActivation/properties/stage
+      - name: voided
+        schema: "https://benchhand.github.io/benchhand/contracts/\
+          flow/activation.schema.json"
+        pointer: /$defs/VoidScopeActivation/properties/voided
+    omit: []
+
+  # What a stage-check condition sees.
+  - name: flow.stage_check
+    slot: stage_check
+    variables:
+      - name: stage
+        schema: "https://benchhand.github.io/benchhand/contracts/\
+          flow/activation.schema.json"
+        pointer: /$defs/StageCheckActivation/properties/stage
+      - name: gates
+        schema: "https://benchhand.github.io/benchhand/contracts/\
+          flow/activation.schema.json"
+        pointer: /$defs/StageCheckActivation/properties/gates
+      - name: version
+        schema: "https://benchhand.github.io/benchhand/contracts/\
+          flow/activation.schema.json"
+        pointer: /$defs/StageCheckActivation/properties/version
+      - name: unconfirmed_decisions
+        schema: "https://benchhand.github.io/benchhand/contracts/\
+          flow/activation.schema.json"
+        pointer: /$defs/StageCheckActivation/properties/unconfirmed_decisions
+      - name: commitments
+        schema: "https://benchhand.github.io/benchhand/contracts/\
+          flow/activation.schema.json"
+        pointer: /$defs/StageCheckActivation/properties/commitments
+    omit: []
+
+  # What the checks_by_iteration list sees.
+  - name: rule_list.checks_by_iteration
+    slot: checks_by_iteration
+    variables:
+      - name: iteration
+        schema: "https://benchhand.github.io/benchhand/contracts/\
+          flow/activation.schema.json"
+        pointer: /$defs/ChecksByIterationActivation/properties/iteration
+      - name: stage
+        schema: "https://benchhand.github.io/benchhand/contracts/\
+          flow/activation.schema.json"
+        pointer: /$defs/ChecksByIterationActivation/properties/stage
+      - name: stage_order
+        schema: "https://benchhand.github.io/benchhand/contracts/\
+          flow/activation.schema.json"
+        pointer: /$defs/ChecksByIterationActivation/properties/stage_order
+      - name: gates
+        schema: "https://benchhand.github.io/benchhand/contracts/\
+          flow/activation.schema.json"
+        pointer: /$defs/ChecksByIterationActivation/properties/gates
+      - name: version
+        schema: "https://benchhand.github.io/benchhand/contracts/\
+          flow/activation.schema.json"
+        pointer: /$defs/ChecksByIterationActivation/properties/version
+      - name: unit
+        schema: "https://benchhand.github.io/benchhand/contracts/\
+          flow/activation.schema.json"
+        pointer: /$defs/ChecksByIterationActivation/properties/unit
+      - name: stale
+        schema: "https://benchhand.github.io/benchhand/contracts/\
+          flow/activation.schema.json"
+        pointer: /$defs/ChecksByIterationActivation/properties/stale
+      - name: record
+        schema: "https://benchhand.github.io/benchhand/contracts/\
+          flow/activation.schema.json"
+        pointer: /$defs/ChecksByIterationActivation/properties/record
+    omit: []
+
+  # What the dispatch list sees: one obligation the process-check producer owns.
+  - name: rule_list.dispatch
+    slot: dispatch
+    variables:
+      - name: obligation
+        schema: "https://benchhand.github.io/benchhand/contracts/\
+          flow/activation.schema.json"
+        pointer: /$defs/DispatchActivation/properties/obligation
+      - name: operation
+        schema: "https://benchhand.github.io/benchhand/contracts/\
+          flow/activation.schema.json"
+        pointer: /$defs/DispatchActivation/properties/operation
+    omit: []
+
+  # What the fidelity list sees.
+  - name: rule_list.fidelity
+    slot: fidelity
+    variables:
+      - name: stage
+        schema: "https://benchhand.github.io/benchhand/contracts/\
+          flow/activation.schema.json"
+        pointer: /$defs/FidelityActivation/properties/stage
+      - name: stage_order
+        schema: "https://benchhand.github.io/benchhand/contracts/\
+          flow/activation.schema.json"
+        pointer: /$defs/FidelityActivation/properties/stage_order
+    omit: []
+
+  # What the rigor list sees.
+  - name: rule_list.rigor
     slot: rigor
     variables:
-      - name: row
+      - name: policy
         schema: "https://benchhand.github.io/benchhand/contracts/\
-          record/verification-row.schema.json"
-        pointer: ""
-      - name: bom
+          flow/activation.schema.json"
+        pointer: /$defs/RigorActivation/properties/policy
+      - name: record
         schema: "https://benchhand.github.io/benchhand/contracts/\
-          record/bom-row.schema.json"
-        pointer: ""
-    omit:
-      - {variable: row, path: evidence}
+          flow/activation.schema.json"
+        pointer: /$defs/RigorActivation/properties/record
+    omit: []

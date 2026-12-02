@@ -97,25 +97,11 @@ export interface GateActivation {
   policy: GatePolicyFacts;
   answer?: AnswerFacts;
   provisional?: ProvisionalFacts;
-  /**
-   * The decision records
-   */
-  decisions: DecisionFacts[];
-  /**
-   * The state of every gate of the flow
-   */
-  gates: GateStateFacts1[];
+  decisions: DecisionRecords;
+  gates: GateStates;
   record: RecordFacts;
-  /**
-   * The migrated decisions the owner hasn't confirmed, unscoped acceptances included (FR-069, FR-071). Each blocks freeze and issue
-   *
-   * Items: A decision record id; hw/decisions/DR-###-<slug>.md holds it
-   */
-  unconfirmed_decisions: string[];
-  /**
-   * The state on this version of every commitment the record holds, derived from record/product's flow.commitments on every read (FR-068, FR-069). Empty under the legacy profile
-   */
-  commitments: CommitmentFacts[];
+  unconfirmed_decisions: UnconfirmedDecisions;
+  commitments: CommitmentStates;
 }
 /**
  * The gate the requirement belongs to, as the flow declares it
@@ -459,6 +445,12 @@ export interface ProvisionalFacts {
   id: string;
 }
 /**
+ * The decision records
+ */
+export interface DecisionRecords {
+  items: DecisionFacts[];
+}
+/**
  * One decision record
  */
 export interface DecisionFacts {
@@ -474,6 +466,12 @@ export interface DecisionFacts {
    * The decision accepts the unproved between-sample intervals of the full sweep on its version
    */
   accepts_unproved_intervals: boolean;
+}
+/**
+ * The state of every gate of the flow
+ */
+export interface GateStates {
+  items: GateStateFacts1[];
 }
 /**
  * One gate's state. approved is derived from the gate's effective decisions
@@ -609,6 +607,21 @@ export interface ProfileFinding {
   code: string;
 }
 /**
+ * The migrated decisions the owner hasn't confirmed, unscoped acceptances included (FR-069, FR-071). Each blocks freeze and issue
+ */
+export interface UnconfirmedDecisions {
+  /**
+   * Items: A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   */
+  items: string[];
+}
+/**
+ * The state on this version of every commitment the record holds, derived from record/product's flow.commitments on every read (FR-068, FR-069). Empty under the legacy profile
+ */
+export interface CommitmentStates {
+  items: CommitmentFacts[];
+}
+/**
  * One commitment's state on the version the step judges. The record holds no stale flag: current, stale and unconfirmed are derived (FR-069)
  */
 export interface CommitmentFacts {
@@ -646,6 +659,33 @@ export interface CommitmentFacts {
    * Items: A basis item's name: a named item of a brief or approach, or a sealed file of a freeze or issue, by its project-relative path
    */
   changed?: string[];
+}
+/**
+ * The decision records. A list wrapped in a message, because a scope variable is a CEL primitive or a message, never a list (spec 002, cel.profile.unknown_type)
+ */
+export interface DecisionRecords1 {
+  items: DecisionFacts[];
+}
+/**
+ * The state of every gate of the flow. A list wrapped in a message, because a scope variable is a CEL primitive or a message, never a list (spec 002, cel.profile.unknown_type)
+ */
+export interface GateStates1 {
+  items: GateStateFacts1[];
+}
+/**
+ * The migrated decisions the owner hasn't confirmed, each once. A list wrapped in a message, because a scope variable is a CEL primitive or a message, never a list (spec 002, cel.profile.unknown_type)
+ */
+export interface UnconfirmedDecisions1 {
+  /**
+   * Items: A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   */
+  items: string[];
+}
+/**
+ * The state of every commitment the record holds. A list wrapped in a message, because a scope variable is a CEL primitive or a message, never a list (spec 002, cel.profile.unknown_type)
+ */
+export interface CommitmentStates1 {
+  items: CommitmentFacts[];
 }
 /**
  * The approval in a human step's request. An empty, blank or declined answer reads approved false (FR-012)
@@ -864,21 +904,16 @@ export interface VoidedFacts {
  */
 export interface StageCheckActivation {
   stage: StagePosition;
-  /**
-   * The state of every gate of the flow
-   */
-  gates: GateStateFacts1[];
+  gates: GateStates2;
   version?: VersionFacts2;
-  /**
-   * The migrated decisions the owner hasn't confirmed, unscoped acceptances included (FR-069, FR-071). Each blocks freeze and issue
-   *
-   * Items: A decision record id; hw/decisions/DR-###-<slug>.md holds it
-   */
-  unconfirmed_decisions: string[];
-  /**
-   * The state on this version of every commitment the record holds, as on GateActivation
-   */
-  commitments: CommitmentFacts[];
+  unconfirmed_decisions: UnconfirmedDecisions2;
+  commitments: CommitmentStates2;
+}
+/**
+ * The state of every gate of the flow
+ */
+export interface GateStates2 {
+  items: GateStateFacts1[];
 }
 /**
  * The version the seal, freeze or release is asked for: for a release, the frozen version. Absent when the ask names none
@@ -921,6 +956,21 @@ export interface VersionFacts2 {
   findings?: VersionFindings;
 }
 /**
+ * The migrated decisions the owner hasn't confirmed, unscoped acceptances included (FR-069, FR-071). Each blocks freeze and issue
+ */
+export interface UnconfirmedDecisions2 {
+  /**
+   * Items: A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   */
+  items: string[];
+}
+/**
+ * The state on this version of every commitment the record holds, as on GateActivation
+ */
+export interface CommitmentStates2 {
+  items: CommitmentFacts[];
+}
+/**
  * What the checks_by_iteration list sees
  */
 export interface ChecksByIterationActivation {
@@ -942,15 +992,24 @@ export interface ChecksByIterationActivation {
     | "reconcile"
     | "design_freeze"
     | "release";
-  stage_order: StageOrder;
-  gates: GateApprovals;
+  stage_order: StageOrderEntries;
+  gates: GateApprovalEntries;
   version: ChecksVersionFacts;
   unit?: UnitFacts;
-  /**
-   * The stale evidence families
-   */
-  stale: StaleFacts[];
+  stale: StaleFamilies;
   record: RecordFacts;
+}
+/**
+ * Each stage's index in the record's stage enum. A map wrapped in a message, because a scope variable is a CEL primitive or a message, never a map (spec 002, cel.profile.unknown_type)
+ */
+export interface StageOrderEntries {
+  entries: StageOrder;
+}
+/**
+ * Each gate's approval, by gate id
+ */
+export interface GateApprovalEntries {
+  entries: GateApprovals;
 }
 /**
  * Each gate's approval, by gate id
@@ -991,6 +1050,12 @@ export interface UnitFacts {
   role: string;
 }
 /**
+ * The stale evidence families
+ */
+export interface StaleFamilies {
+  items: StaleFacts[];
+}
+/**
  * One stale evidence family
  */
 export interface StaleFacts {
@@ -1004,10 +1069,16 @@ export interface StaleFacts {
   changed_part: boolean;
 }
 /**
- * Each gate's approval, by gate id
+ * Each gate's approval, by gate id. A map wrapped in a message, because a scope variable is a CEL primitive or a message, never a map (spec 002, cel.profile.unknown_type)
  */
-export interface GateApprovals1 {
-  [k: string]: GateApproval;
+export interface GateApprovalEntries1 {
+  entries: GateApprovals;
+}
+/**
+ * The stale evidence families. A list wrapped in a message, because a scope variable is a CEL primitive or a message, never a list (spec 002, cel.profile.unknown_type)
+ */
+export interface StaleFamilies1 {
+  items: StaleFacts[];
 }
 /**
  * A unit of the inner loop
@@ -1110,7 +1181,7 @@ export interface FidelityActivation {
     | "reconcile"
     | "design_freeze"
     | "release";
-  stage_order: StageOrder;
+  stage_order: StageOrderEntries;
 }
 /**
  * What the rigor list sees

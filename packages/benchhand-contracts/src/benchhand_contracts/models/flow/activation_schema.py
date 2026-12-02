@@ -47,19 +47,21 @@ class BenchhandFlowActivationsTheVariablesEachFlowSlotAndRuleListKindSeesProvisi
                 {
                     "stage": "parts",
                     "stage_order": {
-                        "ground": 0,
-                        "intent": 1,
-                        "specify": 2,
-                        "concept": 3,
-                        "layout": 4,
-                        "parts": 5,
-                        "detail": 6,
-                        "bom": 7,
-                        "analysis": 8,
-                        "critique": 9,
-                        "reconcile": 10,
-                        "design_freeze": 11,
-                        "release": 12,
+                        "entries": {
+                            "ground": 0,
+                            "intent": 1,
+                            "specify": 2,
+                            "concept": 3,
+                            "layout": 4,
+                            "parts": 5,
+                            "detail": 6,
+                            "bom": 7,
+                            "analysis": 8,
+                            "critique": 9,
+                            "reconcile": 10,
+                            "design_freeze": 11,
+                            "release": 12,
+                        }
                     },
                 },
             ],
@@ -312,6 +314,21 @@ class CritiqueFinding(ContractModel):
     """
 
 
+class StageOrderEntries(ContractModel):
+    """
+    Each stage's index in the record's stage enum. A map wrapped in a message, because a scope variable is a CEL primitive or a message, never a map (spec 002, cel.profile.unknown_type)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    entries: dict[common_schema.Stage, StageOrderAdditionalProperty]
+    """
+    Each stage's index in the record's stage enum, by stage id
+    """
+
+
 class GateApproval(ContractModel):
     """
     Whether a gate is approved. Derived from the gate's effective decisions
@@ -392,6 +409,18 @@ class StagePosition(ContractModel):
     )
     id: common_schema.Stage
     index: Annotated[int, Field(ge=0, le=2147483647)]
+
+
+class UnconfirmedDecisions(ContractModel):
+    """
+    The migrated decisions the owner hasn't confirmed, each once. A list wrapped in a message, because a scope variable is a CEL primitive or a message, never a list (spec 002, cel.profile.unknown_type)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    items: list[Annotated[str, StringConstraints(pattern=r"^DR-[0-9]{3}$")]]
 
 
 class GateFacts(ContractModel):
@@ -787,6 +816,18 @@ class VoidedFacts(ContractModel):
     """
 
 
+class StaleFamilies(ContractModel):
+    """
+    The stale evidence families. A list wrapped in a message, because a scope variable is a CEL primitive or a message, never a list (spec 002, cel.profile.unknown_type)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    items: list[StaleFacts]
+
+
 class DispatchOperation(ContractModel):
     """
     The route operation of a dispatched obligation
@@ -812,10 +853,7 @@ class FidelityActivation(ContractModel):
         populate_by_name=True,
     )
     stage: common_schema.Stage
-    stage_order: dict[common_schema.Stage, StageOrderAdditionalProperty]
-    """
-    Each stage's index in the record's stage enum, by stage id
-    """
+    stage_order: StageOrderEntries
 
 
 class RigorPolicy(ContractModel):
@@ -831,6 +869,30 @@ class RigorPolicy(ContractModel):
     """
     The effective rigor: standard when the policy sets none
     """
+
+
+class DecisionRecords(ContractModel):
+    """
+    The decision records. A list wrapped in a message, because a scope variable is a CEL primitive or a message, never a list (spec 002, cel.profile.unknown_type)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    items: list[DecisionFacts]
+
+
+class GateStates(ContractModel):
+    """
+    The state of every gate of the flow. A list wrapped in a message, because a scope variable is a CEL primitive or a message, never a list (spec 002, cel.profile.unknown_type)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    items: list[GateStateFacts]
 
 
 class CommitmentFacts(ContractModel):
@@ -977,6 +1039,21 @@ class VoidScopeActivation(ContractModel):
     voided: VoidedFacts
 
 
+class GateApprovalEntries(ContractModel):
+    """
+    Each gate's approval, by gate id. A map wrapped in a message, because a scope variable is a CEL primitive or a message, never a map (spec 002, cel.profile.unknown_type)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    entries: dict[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]*$")], GateApproval]
+    """
+    Each gate's approval, by gate id
+    """
+
+
 class DispatchActivation(ContractModel):
     """
     What the dispatch list sees: one obligation the process-check producer owns
@@ -991,6 +1068,18 @@ class DispatchActivation(ContractModel):
     """
     The route operation that obligation.subject.operation names, which the dispatcher supplies. The dispatcher always binds operation, as {} when the subject names no operation, so a list guards it with has(operation.kind)
     """
+
+
+class CommitmentStates(ContractModel):
+    """
+    The state of every commitment the record holds. A list wrapped in a message, because a scope variable is a CEL primitive or a message, never a list (spec 002, cel.profile.unknown_type)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    items: list[CommitmentFacts]
 
 
 class VersionFacts(ContractModel):
@@ -1104,7 +1193,7 @@ class StageCheckActivation(ContractModel):
         populate_by_name=True,
     )
     stage: StagePosition
-    gates: list[GateStateFacts]
+    gates: GateStates
     """
     The state of every gate of the flow
     """
@@ -1112,11 +1201,11 @@ class StageCheckActivation(ContractModel):
     """
     The version the seal, freeze or release is asked for: for a release, the frozen version. Absent when the ask names none
     """
-    unconfirmed_decisions: list[Annotated[str, StringConstraints(pattern=r"^DR-[0-9]{3}$")]]
+    unconfirmed_decisions: UnconfirmedDecisions
     """
     The migrated decisions the owner hasn't confirmed, unscoped acceptances included (FR-069, FR-071). Each blocks freeze and issue
     """
-    commitments: list[CommitmentFacts]
+    commitments: CommitmentStates
     """
     The state on this version of every commitment the record holds, as on GateActivation
     """
@@ -1133,11 +1222,8 @@ class ChecksByIterationActivation(ContractModel):
     )
     iteration: Iteration
     stage: common_schema.Stage
-    stage_order: dict[common_schema.Stage, StageOrderAdditionalProperty]
-    """
-    Each stage's index in the record's stage enum, by stage id
-    """
-    gates: dict[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]*$")], GateApproval]
+    stage_order: StageOrderEntries
+    gates: GateApprovalEntries
     """
     Each gate's approval, by gate id
     """
@@ -1146,7 +1232,7 @@ class ChecksByIterationActivation(ContractModel):
     """
     The unit in its scratch workspace. Present only for the inner iteration
     """
-    stale: list[StaleFacts]
+    stale: StaleFamilies
     """
     The stale evidence families
     """
@@ -1201,20 +1287,20 @@ class GateActivation(ContractModel):
     """
     The gate's provisional decision on this version. Absent until it is recorded
     """
-    decisions: list[DecisionFacts]
+    decisions: DecisionRecords
     """
     The decision records
     """
-    gates: list[GateStateFacts]
+    gates: GateStates
     """
     The state of every gate of the flow
     """
     record: RecordFacts
-    unconfirmed_decisions: list[Annotated[str, StringConstraints(pattern=r"^DR-[0-9]{3}$")]]
+    unconfirmed_decisions: UnconfirmedDecisions
     """
     The migrated decisions the owner hasn't confirmed, unscoped acceptances included (FR-069, FR-071). Each blocks freeze and issue
     """
-    commitments: list[CommitmentFacts]
+    commitments: CommitmentStates
     """
     The state on this version of every commitment the record holds, derived from record/product's flow.commitments on every read (FR-068, FR-069). Empty under the legacy profile
     """

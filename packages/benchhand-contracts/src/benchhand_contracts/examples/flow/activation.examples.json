@@ -36,19 +36,21 @@
         {
           "stage": "parts",
           "stage_order": {
-            "ground": 0,
-            "intent": 1,
-            "specify": 2,
-            "concept": 3,
-            "layout": 4,
-            "parts": 5,
-            "detail": 6,
-            "bom": 7,
-            "analysis": 8,
-            "critique": 9,
-            "reconcile": 10,
-            "design_freeze": 11,
-            "release": 12
+            "entries": {
+              "ground": 0,
+              "intent": 1,
+              "specify": 2,
+              "concept": 3,
+              "layout": 4,
+              "parts": 5,
+              "detail": 6,
+              "bom": 7,
+              "analysis": 8,
+              "critique": 9,
+              "reconcile": 10,
+              "design_freeze": 11,
+              "release": 12
+            }
           }
         }
       ],
@@ -179,29 +181,7 @@
         {
           "stage": "parts",
           "stage_order": {
-            "ground": 0,
-            "intent": 1,
-            "specify": 2,
-            "concept": 3,
-            "layout": 4,
-            "parts": 5,
-            "detail": 6,
-            "bom": 7,
-            "analysis": 8,
-            "critique": 9,
-            "reconcile": 10,
-            "design_freeze": 11,
-            "release": 12
-          }
-        }
-      ],
-      "invalid": [
-        {
-          "example": 0,
-          "mutation": "remove-property",
-          "pointer": "/stage",
-          "instance": {
-            "stage_order": {
+            "entries": {
               "ground": 0,
               "intent": 1,
               "specify": 2,
@@ -217,6 +197,32 @@
               "release": 12
             }
           }
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/stage",
+          "instance": {
+            "stage_order": {
+              "entries": {
+                "ground": 0,
+                "intent": 1,
+                "specify": 2,
+                "concept": 3,
+                "layout": 4,
+                "parts": 5,
+                "detail": 6,
+                "bom": 7,
+                "analysis": 8,
+                "critique": 9,
+                "reconcile": 10,
+                "design_freeze": 11,
+                "release": 12
+              }
+            }
+          }
         },
         {
           "example": 0,
@@ -225,19 +231,21 @@
           "instance": {
             "stage": "parts",
             "stage_order": {
-              "ground": 0,
-              "intent": 1,
-              "specify": 2,
-              "concept": 3,
-              "layout": 4,
-              "parts": 5,
-              "detail": 6,
-              "bom": 7,
-              "analysis": 8,
-              "critique": 9,
-              "reconcile": 10,
-              "design_freeze": 11,
-              "release": 12
+              "entries": {
+                "ground": 0,
+                "intent": 1,
+                "specify": 2,
+                "concept": 3,
+                "layout": 4,
+                "parts": 5,
+                "detail": 6,
+                "bom": 7,
+                "analysis": 8,
+                "critique": 9,
+                "reconcile": 10,
+                "design_freeze": 11,
+                "release": 12
+              }
             },
             "x-conformance-unknown": true
           }
@@ -249,19 +257,21 @@
           "instance": {
             "stage": 12345,
             "stage_order": {
-              "ground": 0,
-              "intent": 1,
-              "specify": 2,
-              "concept": 3,
-              "layout": 4,
-              "parts": 5,
-              "detail": 6,
-              "bom": 7,
-              "analysis": 8,
-              "critique": 9,
-              "reconcile": 10,
-              "design_freeze": 11,
-              "release": 12
+              "entries": {
+                "ground": 0,
+                "intent": 1,
+                "specify": 2,
+                "concept": 3,
+                "layout": 4,
+                "parts": 5,
+                "detail": 6,
+                "bom": 7,
+                "analysis": 8,
+                "critique": 9,
+                "reconcile": 10,
+                "design_freeze": 11,
+                "release": 12
+              }
             }
           }
         }

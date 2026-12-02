@@ -1,0 +1,17 @@
+{
+  "name": "rule_list.dispatch",
+  "slot": "dispatch",
+  "variables": [
+    {
+      "name": "obligation",
+      "schema": "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json",
+      "pointer": "/$defs/DispatchActivation/properties/obligation"
+    },
+    {
+      "name": "operation",
+      "schema": "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json",
+      "pointer": "/$defs/DispatchActivation/properties/operation"
+    }
+  ],
+  "omit": []
+}

@@ -1,0 +1,17 @@
+{
+  "name": "rule_list.rigor",
+  "slot": "rigor",
+  "variables": [
+    {
+      "name": "policy",
+      "schema": "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json",
+      "pointer": "/$defs/RigorActivation/properties/policy"
+    },
+    {
+      "name": "record",
+      "schema": "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json",
+      "pointer": "/$defs/RigorActivation/properties/record"
+    }
+  ],
+  "omit": []
+}

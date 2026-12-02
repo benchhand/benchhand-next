@@ -16,11 +16,11 @@ direction: right
     "policy": "GatePolicyFacts" { constraint: "req" }
     "answer": "AnswerFacts"
     "provisional": "ProvisionalFacts"
-    "decisions": "DecisionFacts[]" { constraint: "req" }
-    "gates": "GateStateFacts[]" { constraint: "req" }
+    "decisions": "DecisionRecords" { constraint: "req" }
+    "gates": "GateStates" { constraint: "req" }
     "record": "RecordFacts" { constraint: "req" }
-    "unconfirmed_decisions": "decision[]" { constraint: "req" }
-    "commitments": "CommitmentFacts[]" { constraint: "req" }
+    "unconfirmed_decisions": "UnconfirmedDecisions" { constraint: "req" }
+    "commitments": "CommitmentStates" { constraint: "req" }
   }
   "flow_activation__GateFacts": {
     class: owned
@@ -73,6 +73,12 @@ direction: right
     shape: sql_table
     "id": "decision" { constraint: "req" }
   }
+  "flow_activation__DecisionRecords": {
+    class: owned
+    label: "DecisionRecords  «type»"
+    shape: sql_table
+    "items": "DecisionFacts[]" { constraint: "req" }
+  }
   "flow_activation__DecisionFacts": {
     class: owned
     label: "DecisionFacts  «type»"
@@ -82,26 +88,38 @@ direction: right
     "accepts_unproved_intervals": "boolean" { constraint: "req" }
   }
 }
-"flow_activation__GateStateFacts": {
-  class: owned
-  label: "GateStateFacts  «type»"
-  shape: sql_table
-  "id": "gate_id" { constraint: "req" }
-  "kind": "enum single-human|provisional+full+human" { constraint: "req" }
-  "approved": "boolean" { constraint: "req" }
+"aggregate__flow_activation__CommitmentStates": {
+  class: aggregate
+  label: "CommitmentStates"
+  "flow_activation__CommitmentStates": {
+    class: owned
+    label: "CommitmentStates  «type»"
+    shape: sql_table
+    "items": "CommitmentFacts[]" { constraint: "req" }
+  }
+  "flow_activation__CommitmentFacts": {
+    class: owned
+    label: "CommitmentFacts  «type»"
+    shape: sql_table
+    "kind": "commitment_kind = brief|approach|freeze|issue" { constraint: "req" }
+    "version": "version" { constraint: "req" }
+    "decision": "decision" { constraint: "req" }
+    "current": "boolean" { constraint: "req" }
+    "stale": "boolean" { constraint: "req" }
+    "unconfirmed": "boolean" { constraint: "req" }
+    "changed_count": "integer" { constraint: "req" }
+    "changed": "basis_item_name[]"
+  }
 }
-"flow_activation__CommitmentFacts": {
-  class: owned
-  label: "CommitmentFacts  «type»"
-  shape: sql_table
-  "kind": "commitment_kind = brief|approach|freeze|issue" { constraint: "req" }
-  "version": "version" { constraint: "req" }
-  "decision": "decision" { constraint: "req" }
-  "current": "boolean" { constraint: "req" }
-  "stale": "boolean" { constraint: "req" }
-  "unconfirmed": "boolean" { constraint: "req" }
-  "changed_count": "integer" { constraint: "req" }
-  "changed": "basis_item_name[]"
+"stub__flow_activation__GateStateFacts": {
+  class: stub
+  label: "GateStateFacts"
+  link: "./07-voidscopeactivation.svg"
+}
+"stub__flow_activation__GateStates": {
+  class: stub
+  label: "GateStates"
+  link: "./03-versionfacts.svg"
 }
 "stub__flow_activation__LightReviewFacts": {
   class: stub
@@ -112,6 +130,11 @@ direction: right
   class: stub
   label: "RecordFacts"
   link: "./01-recordfacts.svg"
+}
+"stub__flow_activation__UnconfirmedDecisions": {
+  class: stub
+  label: "UnconfirmedDecisions"
+  link: "./03-versionfacts.svg"
 }
 "stub__flow_activation__VersionFacts": {
   class: stub
@@ -125,10 +148,14 @@ direction: right
 "aggregate__flow_activation__GateActivation"."flow_activation__FullCheckFacts"."sweep" -> "aggregate__flow_activation__GateActivation"."flow_activation__SweepFacts": "sweep [1]" { class: composition }
 "aggregate__flow_activation__GateActivation"."flow_activation__GateActivation"."full_check" -> "aggregate__flow_activation__GateActivation"."flow_activation__FullCheckFacts": "full_check [0..1]" { class: composition }
 "aggregate__flow_activation__GateActivation"."flow_activation__GateActivation"."light_review" -> "stub__flow_activation__LightReviewFacts": "light_review [1]" { class: composition }
-"aggregate__flow_activation__GateActivation"."flow_activation__GateActivation" -> "flow_activation__GateStateFacts": "prev_human_gate [0..1]\ngates [0..*]" { class: composition }
+"aggregate__flow_activation__GateActivation"."flow_activation__GateActivation"."prev_human_gate" -> "stub__flow_activation__GateStateFacts": "prev_human_gate [0..1]" { class: composition }
 "aggregate__flow_activation__GateActivation"."flow_activation__GateActivation"."policy" -> "aggregate__flow_activation__GateActivation"."flow_activation__GatePolicyFacts": "policy [1]" { class: composition }
 "aggregate__flow_activation__GateActivation"."flow_activation__GateActivation"."answer" -> "aggregate__flow_activation__GateActivation"."flow_activation__AnswerFacts": "answer [0..1]" { class: composition }
 "aggregate__flow_activation__GateActivation"."flow_activation__GateActivation"."provisional" -> "aggregate__flow_activation__GateActivation"."flow_activation__ProvisionalFacts": "provisional [0..1]" { class: composition }
-"aggregate__flow_activation__GateActivation"."flow_activation__GateActivation"."decisions" -> "aggregate__flow_activation__GateActivation"."flow_activation__DecisionFacts": "decisions [0..*]" { class: composition }
+"aggregate__flow_activation__GateActivation"."flow_activation__DecisionRecords"."items" -> "aggregate__flow_activation__GateActivation"."flow_activation__DecisionFacts": "items [0..*]" { class: composition }
+"aggregate__flow_activation__GateActivation"."flow_activation__GateActivation"."decisions" -> "aggregate__flow_activation__GateActivation"."flow_activation__DecisionRecords": "decisions [1]" { class: composition }
+"aggregate__flow_activation__GateActivation"."flow_activation__GateActivation"."gates" -> "stub__flow_activation__GateStates": "gates [1]" { class: composition }
 "aggregate__flow_activation__GateActivation"."flow_activation__GateActivation"."record" -> "stub__flow_activation__RecordFacts": "record [1]" { class: composition }
-"aggregate__flow_activation__GateActivation"."flow_activation__GateActivation"."commitments" -> "flow_activation__CommitmentFacts": "commitments [0..*]" { class: composition }
+"aggregate__flow_activation__GateActivation"."flow_activation__GateActivation"."unconfirmed_decisions" -> "stub__flow_activation__UnconfirmedDecisions": "unconfirmed_decisions [1]" { class: composition }
+"aggregate__flow_activation__CommitmentStates"."flow_activation__CommitmentStates"."items" -> "aggregate__flow_activation__CommitmentStates"."flow_activation__CommitmentFacts": "items [0..*]" { class: composition }
+"aggregate__flow_activation__GateActivation"."flow_activation__GateActivation"."commitments" -> "aggregate__flow_activation__CommitmentStates"."flow_activation__CommitmentStates": "commitments [1]" { class: composition }

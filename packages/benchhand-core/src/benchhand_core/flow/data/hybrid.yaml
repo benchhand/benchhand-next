@@ -108,7 +108,7 @@ gates:
       human:
         # "After every stage's human gate"
         - >-
-          gates.filter(g, g.kind == "provisional+full+human")
+          gates.items.filter(g, g.kind == "provisional+full+human")
           .all(g, g.approved)
         - record.made_parts.all(p, p.manufacturing_outputs.complete)
         - record.profile.findings.size() == 0
@@ -157,7 +157,7 @@ gates:
           && answer.approved && provisional.id in answer.cites
         - >-
           full_check.sweep.unproved_intervals.size() == 0
-          || decisions.exists(d, d.accepts_unproved_intervals
+          || decisions.items.exists(d, d.accepts_unproved_intervals
           && has(d.version) && d.version == version.label)
   - id: parts
     stage: parts
@@ -191,7 +191,7 @@ gates:
         - record.profile.findings.size() == 0
         - >-
           full_check.sweep.unproved_intervals.size() == 0
-          || decisions.exists(d, d.accepts_unproved_intervals
+          || decisions.items.exists(d, d.accepts_unproved_intervals
           && has(d.version) && d.version == version.label)
   - id: detail
     stage: detail
@@ -218,7 +218,7 @@ gates:
         - record.profile.findings.size() == 0
         - >-
           full_check.sweep.unproved_intervals.size() == 0
-          || decisions.exists(d, d.accepts_unproved_intervals
+          || decisions.items.exists(d, d.accepts_unproved_intervals
           && has(d.version) && d.version == version.label)
   - id: analysis
     stage: analysis
@@ -250,7 +250,7 @@ gates:
         - record.profile.findings.size() == 0
         - >-
           full_check.sweep.unproved_intervals.size() == 0
-          || decisions.exists(d, d.accepts_unproved_intervals
+          || decisions.items.exists(d, d.accepts_unproved_intervals
           && has(d.version) && d.version == version.label)
 
 edges:
@@ -298,7 +298,7 @@ stage_checks:
   freeze: stage.id == "design_freeze"
   release: >-
     stage.id == "release"
-    && gates.exists(g, g.id == "release" && g.approved)
+    && gates.items.exists(g, g.id == "release" && g.approved)
 
 # STUB(bhn-6dy): spec 002's B8 writes these four lists and their bundles
 # beside this file (002, FR-021); until then a load refuses each with

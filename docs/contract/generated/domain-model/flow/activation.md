@@ -6,7 +6,7 @@ Provisional: the activations of the flow's CEL expressions, what each standalone
 
 ## Diagrams
 
-57 types in 7 diagrams.
+64 types in 7 diagrams.
 
 ### 1. `RecordFacts`
 
@@ -50,10 +50,13 @@ Relationships in diagram 2:
 | GateActivation | composition via `policy` | GatePolicyFacts | 1 |
 | GateActivation | composition via `answer` | AnswerFacts | 0..1 |
 | GateActivation | composition via `provisional` | ProvisionalFacts | 0..1 |
-| GateActivation | composition via `decisions` | DecisionFacts | 0..* |
-| GateActivation | composition via `gates` | GateStateFacts | 0..* |
+| DecisionRecords | composition via `items` | DecisionFacts | 0..* |
+| GateActivation | composition via `decisions` | DecisionRecords | 1 |
+| GateActivation | composition via `gates` | GateStates | 1 |
 | GateActivation | composition via `record` | RecordFacts | 1 |
-| GateActivation | composition via `commitments` | CommitmentFacts | 0..* |
+| GateActivation | composition via `unconfirmed_decisions` | UnconfirmedDecisions | 1 |
+| CommitmentStates | composition via `items` | CommitmentFacts | 0..* |
+| GateActivation | composition via `commitments` | CommitmentStates | 1 |
 
 ### 3. `VersionFacts`
 
@@ -73,16 +76,35 @@ Relationships in diagram 3:
 | FindingFacts | association via `producer` | producer_bundle (record/manufacturing-findings) | 1 |
 | VersionFindings | composition via `items` | FindingFacts | 0..* |
 | VersionFacts | composition via `findings` | VersionFindings | 0..1 |
+| GateStates | composition via `items` | GateStateFacts | 0..* |
 | StageCheckActivation | composition via `stage` | StagePosition | 1 |
-| StageCheckActivation | composition via `gates` | GateStateFacts | 0..* |
+| StageCheckActivation | composition via `gates` | GateStates | 1 |
 | StageCheckActivation | composition via `version` | VersionFacts | 0..1 |
-| StageCheckActivation | composition via `commitments` | CommitmentFacts | 0..* |
+| StageCheckActivation | composition via `unconfirmed_decisions` | UnconfirmedDecisions | 1 |
+| StageCheckActivation | composition via `commitments` | CommitmentStates | 1 |
 
-### 4. `EdgeActivation`
+### 4. `ChecksByIterationActivation`
 
-![Diagram 4 of flow/activation, EdgeActivation: the table below lists its relationships](activation/04-edgeactivation.svg)
+![Diagram 4 of flow/activation, ChecksByIterationActivation: the table below lists its relationships](activation/04-checksbyiterationactivation.svg)
 
 Relationships in diagram 4:
+
+| Source | Relation | Target | Cardinality |
+|---|---|---|---|
+| ChecksByIterationActivation | composition via `stage_order` | StageOrderEntries | 1 |
+| GateApprovalEntries | composition via `entries` | GateApproval | 0..* |
+| ChecksByIterationActivation | composition via `gates` | GateApprovalEntries | 1 |
+| ChecksByIterationActivation | composition via `version` | ChecksVersionFacts | 1 |
+| ChecksByIterationActivation | composition via `unit` | UnitFacts | 0..1 |
+| StaleFamilies | composition via `items` | StaleFacts | 0..* |
+| ChecksByIterationActivation | composition via `stale` | StaleFamilies | 1 |
+| ChecksByIterationActivation | composition via `record` | RecordFacts | 1 |
+
+### 5. `EdgeActivation`
+
+![Diagram 5 of flow/activation, EdgeActivation: the table below lists its relationships](activation/05-edgeactivation.svg)
+
+Relationships in diagram 5:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
@@ -94,20 +116,6 @@ Relationships in diagram 4:
 | CritiqueFindings | composition via `items` | CritiqueFinding | 0..* |
 | CritiqueFacts | composition via `findings` | CritiqueFindings | 0..1 |
 | EdgeActivation | composition via `critique` | CritiqueFacts | 1 |
-
-### 5. `ChecksByIterationActivation`
-
-![Diagram 5 of flow/activation, ChecksByIterationActivation: the table below lists its relationships](activation/05-checksbyiterationactivation.svg)
-
-Relationships in diagram 5:
-
-| Source | Relation | Target | Cardinality |
-|---|---|---|---|
-| ChecksByIterationActivation | composition via `gates` | GateApproval | 0..* |
-| ChecksByIterationActivation | composition via `version` | ChecksVersionFacts | 1 |
-| ChecksByIterationActivation | composition via `unit` | UnitFacts | 0..1 |
-| ChecksByIterationActivation | composition via `stale` | StaleFacts | 0..* |
-| ChecksByIterationActivation | composition via `record` | RecordFacts | 1 |
 
 ### 6. `LightReviewFacts`
 
@@ -135,6 +143,7 @@ Relationships in diagram 7:
 | VoidScopeActivation | composition via `voided` | VoidedFacts | 1 |
 | DispatchActivation | association via `obligation` | obligation (record/common) | 1 |
 | DispatchActivation | composition via `operation` | DispatchOperation | 1 |
+| FidelityActivation | composition via `stage_order` | StageOrderEntries | 1 |
 | RigorActivation | composition via `policy` | RigorPolicy | 1 |
 | RigorActivation | composition via `record` | RecordFacts | 1 |
 
@@ -289,11 +298,11 @@ What a gate requirement sees, for any of the gate's steps. The provisional and f
 | `policy` | `GatePolicyFacts` | yes |  |
 | `answer` | `AnswerFacts` | no | The approval in the request. Only the human step has it |
 | `provisional` | `ProvisionalFacts` | no | The gate's provisional decision on this version. Absent until it is recorded |
-| `decisions` | `DecisionFacts[]` | yes | The decision records |
-| `gates` | `GateStateFacts[]` | yes | The state of every gate of the flow |
+| `decisions` | `DecisionRecords` | yes | The decision records |
+| `gates` | `GateStates` | yes | The state of every gate of the flow |
 | `record` | `RecordFacts` | yes |  |
-| `unconfirmed_decisions` | `decision[]` | yes | The migrated decisions the owner hasn't confirmed, unscoped acceptances included (FR-069, FR-071). Each blocks freeze and issue |
-| `commitments` | `CommitmentFacts[]` | yes | The state on this version of every commitment the record holds, derived from record/product's flow.commitments on every read (FR-068, FR-069). Empty under the legacy profile |
+| `unconfirmed_decisions` | `UnconfirmedDecisions` | yes | The migrated decisions the owner hasn't confirmed, unscoped acceptances included (FR-069, FR-071). Each blocks freeze and issue |
+| `commitments` | `CommitmentStates` | yes | The state on this version of every commitment the record holds, derived from record/product's flow.commitments on every read (FR-068, FR-069). Empty under the legacy profile |
 
 ### `GateFacts`
 
@@ -374,6 +383,16 @@ A provisional decision
 |---|---|---|---|
 | `id` | `decision` | yes |  |
 
+### `DecisionRecords`
+
+In diagram 2.
+
+The decision records. A list wrapped in a message, because a scope variable is a CEL primitive or a message, never a list (spec 002, cel.profile.unknown_type)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `items` | `DecisionFacts[]` | yes |  |
+
 ### `DecisionFacts`
 
 In diagram 2.
@@ -386,17 +405,15 @@ One decision record
 | `version` | `version` | no | The version the decision is on. Absent for a decision on no version |
 | `accepts_unproved_intervals` | `boolean` | yes | The decision accepts the unproved between-sample intervals of the full sweep on its version |
 
-### `GateStateFacts`
+### `CommitmentStates`
 
 In diagram 2.
 
-One gate's state. approved is derived from the gate's effective decisions
+The state of every commitment the record holds. A list wrapped in a message, because a scope variable is a CEL primitive or a message, never a list (spec 002, cel.profile.unknown_type)
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `id` | `gate_id` | yes |  |
-| `kind` | `enum single-human\|provisional+full+human` | yes |  |
-| `approved` | `boolean` | yes |  |
+| `items` | `CommitmentFacts[]` | yes |  |
 
 ### `CommitmentFacts`
 
@@ -550,25 +567,124 @@ What a stage-check condition sees (FR-045). The shipped release condition reads 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `stage` | `StagePosition` | yes |  |
-| `gates` | `GateStateFacts[]` | yes | The state of every gate of the flow |
+| `gates` | `GateStates` | yes | The state of every gate of the flow |
 | `version` | `VersionFacts` | no | The version the seal, freeze or release is asked for: for a release, the frozen version. Absent when the ask names none |
-| `unconfirmed_decisions` | `decision[]` | yes | The migrated decisions the owner hasn't confirmed, unscoped acceptances included (FR-069, FR-071). Each blocks freeze and issue |
-| `commitments` | `CommitmentFacts[]` | yes | The state on this version of every commitment the record holds, as on GateActivation |
+| `unconfirmed_decisions` | `UnconfirmedDecisions` | yes | The migrated decisions the owner hasn't confirmed, unscoped acceptances included (FR-069, FR-071). Each blocks freeze and issue |
+| `commitments` | `CommitmentStates` | yes | The state on this version of every commitment the record holds, as on GateActivation |
 
-### `StagePosition`
+### `GateStates`
 
 In diagram 3.
 
-A stage's position: its id and its index in the record's stage enum (record/common.schema.json#/$defs/stage), from 0
+The state of every gate of the flow. A list wrapped in a message, because a scope variable is a CEL primitive or a message, never a list (spec 002, cel.profile.unknown_type)
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `id` | `stage` | yes |  |
-| `index` | `integer` | yes |  |
+| `items` | `GateStateFacts[]` | yes |  |
+
+### `UnconfirmedDecisions`
+
+In diagram 3.
+
+The migrated decisions the owner hasn't confirmed, each once. A list wrapped in a message, because a scope variable is a CEL primitive or a message, never a list (spec 002, cel.profile.unknown_type)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `items` | `decision[]` | yes |  |
+
+### `ChecksByIterationActivation`
+
+In diagram 4.
+
+What the checks_by_iteration list sees
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `iteration` | `Iteration = inner\|commit\|provisional\|full\|design_freeze\|release` | yes |  |
+| `stage` | `stage` | yes |  |
+| `stage_order` | `StageOrderEntries` | yes |  |
+| `gates` | `GateApprovalEntries` | yes | Each gate's approval, by gate id |
+| `version` | `ChecksVersionFacts` | yes |  |
+| `unit` | `UnitFacts` | no | The unit in its scratch workspace. Present only for the inner iteration |
+| `stale` | `StaleFamilies` | yes | The stale evidence families |
+| `record` | `RecordFacts` | yes |  |
+
+### `GateApprovalEntries`
+
+In diagram 4.
+
+Each gate's approval, by gate id. A map wrapped in a message, because a scope variable is a CEL primitive or a message, never a map (spec 002, cel.profile.unknown_type)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `entries` | `GateApprovals` | yes |  |
+
+### `GateApproval`
+
+In diagram 4.
+
+Whether a gate is approved. Derived from the gate's effective decisions
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `approved` | `boolean` | yes |  |
+
+### `ChecksVersionFacts`
+
+In diagram 4.
+
+The version facts the checks_by_iteration list reads
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `git_commit` | `boolean` | yes | The version is stamped at a git commit of hw/ |
+| `has_independent_joint` | `boolean` | yes | The version has an independent movable joint |
+
+### `UnitFacts`
+
+In diagram 4.
+
+A unit of the inner loop
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `moving_pairs_changed` | `boolean` | yes | A moving pair of the unit changed |
+| `role` | `string` | yes | The agent profile the unit runs under, such as cad-analyst |
+
+### `StaleFamilies`
+
+In diagram 4.
+
+The stale evidence families. A list wrapped in a message, because a scope variable is a CEL primitive or a message, never a list (spec 002, cel.profile.unknown_type)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `items` | `StaleFacts[]` | yes |  |
+
+### `StaleFacts`
+
+In diagram 4.
+
+One stale evidence family
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `family` | `string` | yes | The evidence family, such as form, drawing, sourcing, sweep or fea |
+| `changed_part` | `boolean` | yes | A changed part made it stale |
+
+### `StageOrderEntries`
+
+In diagram 4.
+
+Each stage's index in the record's stage enum. A map wrapped in a message, because a scope variable is a CEL primitive or a message, never a map (spec 002, cel.profile.unknown_type)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `entries` | `StageOrder` | yes |  |
 
 ### `EdgeActivation`
 
-In diagram 4.
+In diagram 5.
 
 What an edge guard sees
 
@@ -579,7 +695,7 @@ What an edge guard sees
 
 ### `CritiqueFacts`
 
-In diagram 4.
+In diagram 5.
 
 The critique verdicts. Each field is absent until its producer returns it
 
@@ -591,7 +707,7 @@ The critique verdicts. Each field is absent until its producer returns it
 
 ### `CritiqueReview`
 
-In diagram 4.
+In diagram 5.
 
 One critique review
 
@@ -601,7 +717,7 @@ One critique review
 
 ### `CritiqueFindings`
 
-In diagram 4.
+In diagram 5.
 
 The critique findings
 
@@ -611,7 +727,7 @@ The critique findings
 
 ### `CritiqueFinding`
 
-In diagram 4.
+In diagram 5.
 
 One critique finding
 
@@ -621,73 +737,13 @@ One critique finding
 
 ### `Presence`
 
-In diagram 4.
+In diagram 5.
 
 Whether a fact is recorded. Derived
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `present` | `boolean` | yes |  |
-
-### `ChecksByIterationActivation`
-
-In diagram 5.
-
-What the checks_by_iteration list sees
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `iteration` | `Iteration = inner\|commit\|provisional\|full\|design_freeze\|release` | yes |  |
-| `stage` | `stage` | yes |  |
-| `stage_order` | `StageOrder` | yes |  |
-| `gates` | `GateApprovals` | yes | Each gate's approval, by gate id |
-| `version` | `ChecksVersionFacts` | yes |  |
-| `unit` | `UnitFacts` | no | The unit in its scratch workspace. Present only for the inner iteration |
-| `stale` | `StaleFacts[]` | yes | The stale evidence families |
-| `record` | `RecordFacts` | yes |  |
-
-### `GateApproval`
-
-In diagram 5.
-
-Whether a gate is approved. Derived from the gate's effective decisions
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `approved` | `boolean` | yes |  |
-
-### `ChecksVersionFacts`
-
-In diagram 5.
-
-The version facts the checks_by_iteration list reads
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `git_commit` | `boolean` | yes | The version is stamped at a git commit of hw/ |
-| `has_independent_joint` | `boolean` | yes | The version has an independent movable joint |
-
-### `UnitFacts`
-
-In diagram 5.
-
-A unit of the inner loop
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `moving_pairs_changed` | `boolean` | yes | A moving pair of the unit changed |
-| `role` | `string` | yes | The agent profile the unit runs under, such as cad-analyst |
-
-### `StaleFacts`
-
-In diagram 5.
-
-One stale evidence family
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `family` | `string` | yes | The evidence family, such as form, drawing, sourcing, sweep or fea |
-| `changed_part` | `boolean` | yes | A changed part made it stale |
 
 ### `LightReviewFacts`
 
@@ -816,7 +872,30 @@ What the fidelity list sees
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `stage` | `stage` | yes |  |
-| `stage_order` | `StageOrder` | yes |  |
+| `stage_order` | `StageOrderEntries` | yes |  |
+
+### `StagePosition`
+
+In diagram 7.
+
+A stage's position: its id and its index in the record's stage enum (record/common.schema.json#/$defs/stage), from 0
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `id` | `stage` | yes |  |
+| `index` | `integer` | yes |  |
+
+### `GateStateFacts`
+
+In diagram 7.
+
+One gate's state. approved is derived from the gate's effective decisions
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `id` | `gate_id` | yes |  |
+| `kind` | `enum single-human\|provisional+full+human` | yes |  |
+| `approved` | `boolean` | yes |  |
 
 ## Enums
 
