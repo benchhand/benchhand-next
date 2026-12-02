@@ -8,9 +8,11 @@ and input over a bound is refused with one finding before it is parsed."""
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import re
 from collections.abc import Mapping
+from dataclasses import replace
 from importlib.resources import files
 from pathlib import Path
 
@@ -20,7 +22,15 @@ from benchhand_contracts import schema_at
 from benchhand_contracts.models.flow.flow_schema import FlowCommitments
 from benchhand_core.flow import expected, limits, loader
 from benchhand_core.flow.cel import CelCheck, CelHostUnavailable, CelIssue, CelUnavailableError, ScopeSlot
-from benchhand_core.flow.definition import FlowLoad, LoadIssue, RuleListKind, VerifiedRuleList
+from benchhand_core.flow.definition import (
+    Contribution,
+    FlowLoad,
+    LoadIssue,
+    PolicyContribution,
+    RuleListKind,
+    RulesBundle,
+    VerifiedRuleList,
+)
 from benchhand_core.flow.limits import (
     DEFAULT_LIMITS,
     ActivationLimitExceeded,
@@ -37,6 +47,7 @@ from .conftest import PROTOTYPE_FLOW, SyntaxOnlyCel, TypedCel, flow_source, veri
 
 SHIPPED_FLOW = files("benchhand_core.flow") / "data"
 
+_BUNDLE = "https://benchhand.github.io/benchhand/contracts/cel/bundle.schema.json"
 SECRET = "hunter2-sensitive"  # gitleaks:allow (a synthetic sensitive literal the findings must never show)
 
 
@@ -1066,3 +1077,153 @@ def test_a_repeated_edges_key_reports_no_crossing_as_missing(hybrid_folder: Path
     assert [(issue.code, issue.pointer) for issue in _load(hybrid_folder).issues] == [
         (loader.DUPLICATE_KEY, "/edges")
     ]
+
+
+# FR-006: policy-provider contributions, synthetic ones, since no provider has a phase (spec 002, Assumptions).
+
+_NO_MATCH_OUTPUTS = {
+    RuleListKind.checks_by_iteration: "'[]'",
+    RuleListKind.dispatch: "'\"unknown\"'",
+    RuleListKind.fidelity: "'\"none\"'",
+    RuleListKind.rigor: "'[]'",
+}
+_OTHER_OUTPUTS = {
+    RuleListKind.checks_by_iteration: "'[\"form_check\"]'",
+    RuleListKind.dispatch: "'\"route.consistency\"'",
+    RuleListKind.fidelity: "'\"F0\"'",
+    RuleListKind.rigor: "'[\"a requirement\"]'",
+}
+
+
+def _contribution(
+    provider: str,
+    kind: RuleListKind | None = None,
+    last_output: str | None = None,
+    gates: dict[str, dict[str, list[str]]] | None = None,
+    pad: int = 0,
+) -> Contribution:
+    """A synthetic contribution: one rule list of `kind` ending in `last_output` (default: its no-match value),
+    and `gates` requirements."""
+    model: dict[str, object] = {}
+    lists: dict[RuleListKind, VerifiedRuleList] = {}
+    if kind is not None:
+        file = f"{kind.value.replace('_', '-')}.celpolicy"
+        output = _NO_MATCH_OUTPUTS[kind] if last_output is None else last_output
+        source = (
+            f'name: synthetic.{kind.value}\nrule:\n  match:\n    - condition: stage == "parts"\n'
+            f"      output: {_OTHER_OUTPUTS[kind]}\n    - output: {output}\n"
+        ).encode() + b"#" * pad
+        bundle = copy.deepcopy(schema_at(_BUNDLE)["examples"][0])
+        bundle["rule_list"] |= {
+            "file": file,
+            "source_sha256": hashlib.sha256(source).hexdigest(),
+            "scope": f"rule_list.{kind.value}",
+            "kind": kind.value,
+            "output_type": "string"
+            if kind in (RuleListKind.dispatch, RuleListKind.fidelity)
+            else "list(string)",
+        }
+        lists[kind] = VerifiedRuleList(kind, source, RulesBundle.model_validate(bundle))
+        model["rules"] = {kind.value: {"file": file, "rules_version": 1}}
+    if gates is not None:
+        model["gates"] = gates
+    return Contribution(provider, "1.0.0", PolicyContribution.model_validate(model), lists)
+
+
+def _load_contributions(
+    folder: Path, *contributions: Contribution, bounds: FlowLimits = DEFAULT_LIMITS
+) -> FlowLoad:
+    return load_flow(
+        flow_source(folder),
+        cel=SyntaxOnlyCel(),
+        rule_lists=verified_bundles(folder),
+        contributions=contributions,
+        limits=bounds,
+    )
+
+
+def test_valid_contributions_load_and_are_kept_in_ascending_provider_name(flow_folder: Path) -> None:
+    zeta = _contribution("zeta", RuleListKind.fidelity, gates={"intent": {"human": ["true"]}})
+    alpha = _contribution("alpha", RuleListKind.dispatch, gates={"parts": {"provisional": ["true"]}})
+    load = _load_contributions(flow_folder, zeta, alpha)
+    assert load.flow is not None, load.issues
+    assert [c.provider for c in load.flow.contributions] == ["alpha", "zeta"]
+    assert load.flow.contributions[0].version == "1.0.0"
+    assert set(load.flow.contributions[1].rule_lists) == {RuleListKind.fidelity}
+
+
+@pytest.mark.parametrize("kind", list(RuleListKind))
+def test_a_contributed_list_ending_in_another_value_is_refused_with_its_location(
+    flow_folder: Path, kind: RuleListKind
+) -> None:
+    load = _load_contributions(flow_folder, _contribution("acme", kind, last_output=_OTHER_OUTPUTS[kind]))
+    issue = _only(load, loader.CONTRIBUTION_LAST_CHOICE)
+    assert issue.file == f"contributions/acme/{kind.value.replace('_', '-')}.celpolicy"
+    assert (issue.pointer, issue.line, issue.column) == ("/rule/match/1/output", 6, 15)
+    assert "F0" not in issue.message
+    assert "route.consistency" not in issue.message
+
+
+def test_a_contributed_list_spelling_its_no_match_value_differently_is_accepted(flow_folder: Path) -> None:
+    load = _load_contributions(
+        flow_folder, _contribution("acme", RuleListKind.checks_by_iteration, last_output="'[ ]'")
+    )
+    assert load.flow is not None, load.issues
+
+
+def test_a_contribution_for_an_undeclared_gate_is_refused(flow_folder: Path) -> None:
+    load = _load_contributions(
+        flow_folder, _contribution("acme", gates={"no_such_gate": {"human": ["true"]}})
+    )
+    issue = _only(load, loader.CONTRIBUTION_UNDECLARED_GATE)
+    assert (issue.file, issue.pointer) == ("contributions/acme", "/gates/no_such_gate")
+
+
+def test_a_contribution_for_a_step_its_gate_lacks_is_refused(flow_folder: Path) -> None:
+    gates = {"intent": {"provisional": ["true"], "human": ["true"]}, "parts": {"full": ["true"]}}
+    load = _load_contributions(flow_folder, _contribution("acme", gates=gates))
+    issue = _only(load, loader.CONTRIBUTION_NO_STEP)
+    assert (issue.file, issue.pointer) == ("contributions/acme", "/gates/intent/provisional")
+
+
+def test_every_contribution_refusal_is_reported_in_one_pass(flow_folder: Path) -> None:
+    bad = _contribution(
+        "acme",
+        RuleListKind.fidelity,
+        last_output="'\"F1\"'",
+        gates={"nope": {"human": ["true"]}, "intent": {"full": ["true"]}},
+    )
+    assert sorted(_codes(_load_contributions(flow_folder, bad))) == sorted(
+        [loader.CONTRIBUTION_LAST_CHOICE, loader.CONTRIBUTION_UNDECLARED_GATE, loader.CONTRIBUTION_NO_STEP]
+    )
+
+
+def test_a_contributed_list_over_its_bound_is_refused_not_treated_as_absent(flow_folder: Path) -> None:
+    bound = len(flow_source(flow_folder))
+    small = replace(DEFAULT_LIMITS, max_file_bytes=bound)
+    base = len(_contribution("acme", RuleListKind.fidelity).rule_lists[RuleListKind.fidelity].source)
+    at = _load_contributions(
+        flow_folder, _contribution("acme", RuleListKind.fidelity, pad=bound - base), bounds=small
+    )
+    assert at.flow is not None, at.issues
+    over = _load_contributions(
+        flow_folder, _contribution("acme", RuleListKind.fidelity, pad=bound - base + 1), bounds=small
+    )
+    issue = _only(over, limits.LIMIT_EXCEEDED)
+    assert issue.file == "contributions/acme/fidelity.celpolicy"
+    assert "flow.max_file_bytes" in issue.message
+
+
+def test_a_contributed_list_without_its_verified_bundle_is_refused(flow_folder: Path) -> None:
+    contribution = _contribution("acme", RuleListKind.fidelity)
+    bare = Contribution("acme", "1.0.0", contribution.contribution, {})
+    _only(_load_contributions(flow_folder, bare), loader.BUNDLE_UNVERIFIED)
+
+
+def test_a_contribution_is_copied_at_the_boundary(flow_folder: Path) -> None:
+    contribution = _contribution("acme", gates={"intent": {"human": ["true"]}})
+    load = _load_contributions(flow_folder, contribution)
+    assert load.flow is not None
+    kept = load.flow.contributions[0].contribution
+    assert kept is not contribution.contribution
+    assert kept == contribution.contribution

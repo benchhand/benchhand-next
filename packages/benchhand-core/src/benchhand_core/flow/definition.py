@@ -18,19 +18,23 @@ from benchhand_contracts import Finding
 from benchhand_contracts.models.cel import bundle_schema
 from benchhand_contracts.models.cel.bundle_schema import RuleListKind
 from benchhand_contracts.models.flow import flow_schema
+from benchhand_contracts.models.policy import contribution_schema
 
 from benchhand_core.flow.cel import ScopeSlot
 from benchhand_core.record.finding import Severity
 
 Flow = flow_schema.BenchhandFlowDefinitionFlowYamlProvisional
 RulesBundle = bundle_schema.BenchhandCelRulesBundleProvisional
+PolicyContribution = contribution_schema.BenchhandPolicyProviderContributionProvisional
 
 __all__ = [
     "CheckedExpression",
+    "Contribution",
     "Flow",
     "FlowLoad",
     "LoadIssue",
     "LoadedFlow",
+    "PolicyContribution",
     "RuleListKind",
     "RulesBundle",
     "VerifiedRuleList",
@@ -100,16 +104,38 @@ class VerifiedRuleList:
 
 
 @dataclass(frozen=True)
-class LoadedFlow:
-    """A flow that loaded with no issue: the validated model, the checked program of every standalone
-    expression, and the verified bundle of each rule list. Built once by `load_flow`."""
+class Contribution:
+    """What one policy provider adds to the flow (spec 001, FR-006; research R15), as spec 002's host loaded it
+    (002, FR-039): the provider's name and version, its `PolicyContribution` model, and the verified bundle of
+    each rule list the model names. The engine calls no provider."""
 
-    flow: Flow
-    expressions: tuple[CheckedExpression, ...]
+    provider: str
+    version: str
+    contribution: PolicyContribution
     rule_lists: Mapping[RuleListKind, VerifiedRuleList]
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "rule_lists", MappingProxyType(dict(self.rule_lists)))
+
+
+def _provider(contribution: Contribution) -> str:
+    return contribution.provider
+
+
+@dataclass(frozen=True)
+class LoadedFlow:
+    """A flow that loaded with no issue: the validated model, the checked program of every standalone
+    expression, the verified bundle of each rule list, and the provider contributions in ascending provider
+    name. Built once by `load_flow`."""
+
+    flow: Flow
+    expressions: tuple[CheckedExpression, ...]
+    rule_lists: Mapping[RuleListKind, VerifiedRuleList]
+    contributions: tuple[Contribution, ...] = ()
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "rule_lists", MappingProxyType(dict(self.rule_lists)))
+        object.__setattr__(self, "contributions", tuple(sorted(self.contributions, key=_provider)))
 
     def program(self, pointer: str) -> object:
         """The checked program of the standalone expression at `pointer` in flow.yaml."""
