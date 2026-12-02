@@ -7,14 +7,21 @@
 `commits/<DR-NNN>/` is one commit, published by the no-replace rename of an assembly folder
 `commits/.assembly-<token>/`. It holds, in spec 003's bundle manifest (`record/bundle-manifest`):
 
-- `files`, the sha256 of each file it holds by its path in the commit: `parent`, and each target's new text at
-  the target's own project-relative path, the decision file's first;
+- `files`, the sha256 of each file it holds by its path in the commit: `parent`; each target's new text at the
+  target's own project-relative path, the decision file's first; and under `prior/` the bytes each effect
+  target held when the call read it, which a reader takes while the commit isn't effective;
 - `inputs`, each target's base sha256 as the caller read it; a target that was absent has none.
 
 `parent` holds the id of the last settled commit the caller read, or nothing before the first commit.
-`commits/<DR-NNN>.done` and `commits/<DR-NNN>.superseded` settle a commit. After `.done`, the files a swap set
-aside move to `settled/<DR-NNN>/`, at their own paths. Every folder this module makes is mode 0700 and every
-file 0600: `.benchhand/flow/` is machine data of this user only.
+`commits/<DR-NNN>/.done` and `commits/<DR-NNN>/.superseded` settle a commit. They can only be made after the
+publish, inside the commit, and each counts only as a regular file, found without following a link, that holds
+its commit's id and state: any other entry at either name makes the commit `conflicted`, never settled. After
+`.done`, the files a swap set aside move to `settled/<DR-NNN>/`, at their own paths.
+
+Every folder this module makes is mode 0700 and every file 0600: `.benchhand/flow/` is machine data of this
+user only. Each write syncs its file and then every folder from its own up to the project folder, so the new
+entries and the folders that link them are on disk before the publish and before `.done`. Every file a later
+call reads back is checked against the record store's work bound before the commit is assembled.
 """
 
 from __future__ import annotations
@@ -28,7 +35,7 @@ import stat
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass
-from enum import StrEnum
+from enum import Enum, StrEnum, auto
 from pathlib import Path
 
 import pydantic
@@ -36,9 +43,17 @@ from benchhand_contracts.models.record.bundle_manifest_schema import (
     BenchhandSealedBundleManifestManifestJson as BundleManifest,
 )
 
-from benchhand_core.flow.files import confined_walk, read_confined, sha256_hex
+from benchhand_core.flow.files import (
+    FlowFileError,
+    confined_walk,
+    read_confined,
+    read_in,
+    sha256_hex,
+    sync_chain,
+)
 from benchhand_core.record import documents
-from benchhand_core.record.store import DECISION_FILE, FolderWalk
+from benchhand_core.record.errors import RecordTooLargeError
+from benchhand_core.record.store import DECISION_FILE, FolderWalk, byte_limit
 from benchhand_core.storage.bundles import rename_noreplace
 from benchhand_core.storage.layout import ProjectLayout
 
@@ -48,10 +63,10 @@ SETTLED_RETENTION_DAYS = 14  # STUB(bhn-5gsb): flow.settled_retention_days, the 
 ASSEMBLY_AGE_SECONDS = 60  # an assembly folder older than this was left by a crash
 MANIFEST = "manifest.json"
 PARENT = "parent"
+PRIOR = "prior"
 
 _ASSEMBLY = ".assembly-"
 _COMMIT = re.compile(r"DR-[0-9]{3}")
-_MARKER = re.compile(r"(?P<id>DR-[0-9]{3})\.(?P<state>done|superseded)")
 _NEW_FILE = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
 _SECONDS_PER_DAY = 86_400
 
@@ -60,25 +75,35 @@ class CommitState(StrEnum):
     unsettled = "unsettled"
     done = "done"
     superseded = "superseded"
+    conflicted = "conflicted"  # a marker name holds something other than its marker
+
+
+SETTLED = frozenset({CommitState.done, CommitState.superseded})
 
 
 @dataclass(frozen=True)
 class Commit:
-    """One commit: its decision id, its parent, and each target's new text and base sha256 (None when the
-    target was absent). `texts` holds the decision file first, then each effect in write order."""
+    """One commit: its decision id, its parent, each target's new text, and the bytes each target held when the
+    call read it (None when it was absent). `texts` holds the decision file first, then each effect in write
+    order."""
 
     decision_id: str
     parent: str | None
     texts: dict[str, str]
-    base: dict[str, str | None]
+    prior: dict[str, bytes | None]
 
     @property
     def targets(self) -> tuple[str, ...]:
         return tuple(self.texts)
 
     @property
-    def decision_path(self) -> str:
-        return self.targets[0]
+    def effects(self) -> tuple[str, ...]:
+        return self.targets[1:]
+
+    @property
+    def base(self) -> dict[str, str | None]:
+        """The base sha256 of each target, None when it was absent."""
+        return {path: None if data is None else sha256_hex(data) for path, data in self.prior.items()}
 
     def new_sha256(self, path: str) -> str:
         return sha256_hex(self.texts[path].encode("utf-8"))
@@ -86,6 +111,14 @@ class Commit:
 
 class CommitDamagedError(Exception):
     """A published commit whose files don't match its manifest; machine data nobody edits by hand."""
+
+
+class MarkerConflictError(Exception):
+    """A marker's name already holds something other than the marker."""
+
+    def __init__(self, path: str) -> None:
+        super().__init__("a flow commit's marker name holds something else")
+        self.path = path
 
 
 def number(decision_id: str) -> int:
@@ -126,20 +159,89 @@ def _listing(root: Path, *parts: str) -> list[str]:
     return _names(root, flow_path(root, *parts))
 
 
+# --- markers ------------------------------------------------------------------------------------------------
+
+
+class _Marker(Enum):
+    absent = auto()
+    valid = auto()
+    invalid = auto()
+
+
+def _marker_name(state: CommitState) -> str:
+    return f".{state.value}"
+
+
+def _marker_bytes(commit_id: str, state: CommitState) -> bytes:
+    return f"{commit_id} {state.value}\n".encode()
+
+
+def _marker(walk: FolderWalk, commit_id: str, state: CommitState) -> _Marker:
+    """What the marker name of `state` in the commit folder `walk` holds, found without following a link."""
+    name = _marker_name(state)
+    try:
+        status = os.stat(name, dir_fd=walk.folder, follow_symlinks=False)
+    except FileNotFoundError:
+        return _Marker.absent
+    if not stat.S_ISREG(status.st_mode):
+        return _Marker.invalid
+    try:
+        data = read_in(walk.folder, name, "/".join((*walk.folders, name)))
+    except (FlowFileError, RecordTooLargeError):
+        return _Marker.invalid
+    return _Marker.valid if data == _marker_bytes(commit_id, state) else _Marker.invalid
+
+
+def marker_conflicts(root: Path, commit_id: str) -> tuple[str, ...]:
+    """The paths of the marker names of `commit_id` that hold something other than their marker, or the
+    commit's own path when it no longer reaches a folder; none for a commit whose markers are sound."""
+    commit = flow_path(root, "commits", commit_id)
+    try:
+        with confined_walk(root, f"{commit}/{MANIFEST}", create=False) as walk:
+            found = {state: _marker(walk, commit_id, state) for state in SETTLED}
+    except (FlowFileError, FileNotFoundError):  # the commit's name holds a link, a file, or nothing now
+        return (commit,)
+    return tuple(
+        f"{commit}/{_marker_name(state)}" for state in sorted(found) if found[state] is _Marker.invalid
+    )
+
+
+def _commit_state(root: Path, commit_id: str) -> CommitState:
+    if marker_conflicts(root, commit_id):
+        return CommitState.conflicted
+    with confined_walk(root, flow_path(root, "commits", commit_id, MANIFEST), create=False) as walk:
+        if _marker(walk, commit_id, CommitState.done) is _Marker.valid:
+            return CommitState.done
+        if _marker(walk, commit_id, CommitState.superseded) is _Marker.valid:
+            return CommitState.superseded
+    return CommitState.unsettled
+
+
 def commit_states(root: Path) -> dict[str, CommitState]:
     """Every published commit's state, by decision id, in id order."""
-    names = _listing(root, "commits")
-    states = {name: CommitState.unsettled for name in names if _COMMIT.fullmatch(name)}
-    for name in names:
-        marker = _MARKER.fullmatch(name)
-        if marker and marker["id"] in states and states[marker["id"]] is not CommitState.done:
-            states[marker["id"]] = CommitState(marker["state"])
-    return dict(sorted(states.items(), key=lambda item: number(item[0])))
+    names = sorted((name for name in _listing(root, "commits") if _COMMIT.fullmatch(name)), key=number)
+    return {name: _commit_state(root, name) for name in names}
 
 
 def last_settled(states: dict[str, CommitState]) -> str | None:
-    settled = [key for key, state in states.items() if state is not CommitState.unsettled]
+    settled = [key for key, state in states.items() if state in SETTLED]
     return settled[-1] if settled else None
+
+
+def mark(root: Path, commit_id: str, state: CommitState) -> None:
+    """Settle the published `commit_id` as done or superseded, by a marker inside it; marking it again is a
+    no-op. A marker name that holds anything else gives MarkerConflictError."""
+    name = _marker_name(state)
+    with confined_walk(root, flow_path(root, "commits", commit_id, name), create=False) as walk:
+        try:
+            write_new_file(walk.folder, name, _marker_bytes(commit_id, state))
+        except FileExistsError:
+            if _marker(walk, commit_id, state) is not _Marker.valid:
+                raise MarkerConflictError(flow_path(root, "commits", commit_id, name)) from None
+        sync_chain(walk)
+
+
+# --- writing ------------------------------------------------------------------------------------------------
 
 
 def write_new_file(folder_fd: int, name: str, data: bytes, mode: int = FILE_MODE) -> None:
@@ -163,28 +265,60 @@ def write_new_file(folder_fd: int, name: str, data: bytes, mode: int = FILE_MODE
 
 
 def _write_in(root: Path, folder: tuple[str, ...], path: str, data: bytes) -> None:
-    """Write the file at `path` inside `.benchhand/flow/<folder>/`, making its folders private."""
+    """Write the file at `path` inside `.benchhand/flow/<folder>/`, making its folders private, and sync it
+    and every folder up to the project folder."""
     with confined_walk(root, flow_path(root, *folder, path)) as walk:
         _own_folders(root, walk)
         write_new_file(walk.folder, walk.name, data)
-        os.fsync(walk.folder)
+        sync_chain(walk)
 
 
 def _manifest(commit: Commit, parent: bytes) -> BundleManifest:
-    files = {path: commit.new_sha256(path) for path in commit.targets} | {PARENT: sha256_hex(parent)}
+    files = {path: commit.new_sha256(path) for path in commit.targets}
+    files |= {f"{PRIOR}/{path}": sha256_hex(data) for path, data in commit.prior.items() if data is not None}
+    files[PARENT] = sha256_hex(parent)
     inputs = {path: base for path, base in commit.base.items() if base is not None}
     return BundleManifest.model_validate({"files": files, "inputs": inputs})
 
 
-def assemble(root: Path, commit: Commit) -> str:
-    """Write `commit` into a fresh assembly folder beside the commits, synced; give the folder's name."""
-    name = f"{_ASSEMBLY}{secrets.token_hex(8)}"
+def _manifest_bytes(commit: Commit) -> bytes:
     parent = (commit.parent or "").encode("utf-8")
+    manifest = _manifest(commit, parent).model_dump_json(by_alias=True, exclude_none=True, indent=2)
+    return f"{manifest}\n".encode()
+
+
+def _within(path: str, data: bytes, *read_as: str) -> None:
+    """Refuse `data`, shown as `path`, when it is past the work bound of any path it will be read back as."""
+    for read_path in read_as:
+        limit = byte_limit(read_path)
+        if limit is not None and len(data) > limit.value:
+            raise RecordTooLargeError(path, limit)
+
+
+def check_sizes(root: Path, commit: Commit) -> None:
+    """Refuse, with RecordTooLargeError, a commit holding a file a later call couldn't read back under the
+    record store's work bounds: a new text at its target or in the commit, a prior copy, or the manifest."""
+    stored = flow_path(root, "commits", commit.decision_id)
+    for path, text in commit.texts.items():
+        _within(path, text.encode("utf-8"), path, f"{stored}/{path}")
+    for path, data in commit.prior.items():
+        if data is not None:
+            _within(path, data, f"{stored}/{PRIOR}/{path}")
+    manifest = f"{stored}/{MANIFEST}"
+    _within(manifest, _manifest_bytes(commit), manifest)
+
+
+def assemble(root: Path, commit: Commit) -> str:
+    """Write `commit` into a fresh assembly folder beside the commits, every file and folder synced; give the
+    folder's name. `check_sizes` comes first."""
+    name = f"{_ASSEMBLY}{secrets.token_hex(8)}"
     for path in commit.targets:
         _write_in(root, ("commits", name), path, commit.texts[path].encode("utf-8"))
-    _write_in(root, ("commits", name), PARENT, parent)
-    manifest = _manifest(commit, parent).model_dump_json(by_alias=True, exclude_none=True, indent=2)
-    _write_in(root, ("commits", name), MANIFEST, f"{manifest}\n".encode())
+    for path, data in commit.prior.items():
+        if data is not None:
+            _write_in(root, ("commits", name, PRIOR), path, data)
+    _write_in(root, ("commits", name), PARENT, (commit.parent or "").encode("utf-8"))
+    _write_in(root, ("commits", name), MANIFEST, _manifest_bytes(commit))
     return name
 
 
@@ -206,12 +340,6 @@ def discard_assembly(root: Path, assembly: str) -> None:
         _remove_tree(commits, assembly)
 
 
-def mark(root: Path, commit_id: str, state: CommitState) -> None:
-    """Settle `commit_id` as done or superseded; marking it again is a no-op."""
-    with contextlib.suppress(FileExistsError):
-        _write_in(root, ("commits",), f"{commit_id}.{state.value}", b"")
-
-
 def read_commit(root: Path, commit_id: str) -> Commit:
     """The published commit `commit_id`, checked against its manifest."""
     base = flow_path(root, "commits", commit_id)
@@ -228,18 +356,24 @@ def read_commit(root: Path, commit_id: str) -> Commit:
         if data is None or sha256_hex(data) != digest:
             raise CommitDamagedError("a flow commit's file doesn't match its manifest")
         held[path] = data
+    parent = held.pop(PARENT, b"")
+    prior = {
+        path.removeprefix(f"{PRIOR}/"): data for path, data in held.items() if path.startswith(f"{PRIOR}/")
+    }
     try:
-        parent = held.pop(PARENT, b"").decode("utf-8") or None
-        texts = {path: data.decode("utf-8") for path, data in held.items()}
+        texts = {
+            path: data.decode("utf-8") for path, data in held.items() if not path.startswith(f"{PRIOR}/")
+        }
+        parent_id = parent.decode("utf-8") or None
     except UnicodeDecodeError:
         raise CommitDamagedError("a flow commit's file isn't UTF-8 text") from None
-    inputs = manifest.inputs or {}
-    return Commit(commit_id, parent, texts, {path: inputs.get(path) for path in texts})
+    return Commit(commit_id, parent_id, texts, {path: prior.get(path) for path in texts})
 
 
 def keep_settled(root: Path, walk: FolderWalk, names: list[str], commit_id: str) -> None:
     """Move each set-aside file `names` beside `walk`'s target into `settled/<commit_id>/`, at its own path, by
-    the no-replace rename, so it keeps its bytes and an open writer's later bytes. Never unlinks one."""
+    the no-replace rename, so it keeps its bytes and an open writer's later bytes, then sync both folders.
+    Never unlinks one."""
     for name in names:
         at = "/".join((*walk.folders, name))
         try:
@@ -247,9 +381,13 @@ def keep_settled(root: Path, walk: FolderWalk, names: list[str], commit_id: str)
                 _own_folders(root, kept)
                 walk.check_still_placed()
                 rename_noreplace(walk.folder, name, kept.folder, name)
-                os.fsync(kept.folder)
+                sync_chain(kept)
+                os.fsync(walk.folder)
         except FileNotFoundError:  # moved already
             continue
+
+
+# --- pruning ------------------------------------------------------------------------------------------------
 
 
 def _remove_tree(folder_fd: int, name: str) -> bool:
@@ -271,9 +409,9 @@ def _old_folders(folder_fd: int, names: list[str], before: float) -> Iterator[st
 
 def prune(root: Path, now: float | None = None) -> tuple[str, ...]:
     """Remove each `settled/<DR-NNN>/` older than the retention period, and each assembly folder a crash
-    left, only while the flow is idle: the caller holds the flock, and no commit is unsettled. Gives the
+    left, only while the flow is idle: the caller holds the flock, and every commit is settled. Gives the
     settled folders it removed."""
-    if CommitState.unsettled in commit_states(root).values():
+    if not SETTLED.issuperset(commit_states(root).values()):
         return ()
     now = time.time() if now is None else now
     removed: list[str] = []
@@ -291,8 +429,11 @@ def prune(root: Path, now: float | None = None) -> tuple[str, ...]:
     return tuple(removed)
 
 
+# --- decision ids -------------------------------------------------------------------------------------------
+
+
 def decision_at(root: Path, commit_id: str) -> str | None:
-    """The path of a decision file named with the id `commit_id`, or None."""
+    """The path of a decision file named with the id `commit_id`, or None, from the confined listing."""
     for name in sorted(_names(root, documents.DECISIONS_DIR)):
         match = DECISION_FILE.fullmatch(name)
         if match and match["id"] == commit_id:

@@ -67,6 +67,13 @@ def sha256_hex(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def sync_chain(walk: FolderWalk) -> None:
+    """Flush every folder `walk` holds to disk, from the file's own folder up to the root, so each entry the
+    write made and each folder it made on the way are durable, bottom-up."""
+    for fd in reversed(walk.fds):
+        os.fsync(fd)
+
+
 def regular_status(folder_fd: int, name: str, path: str) -> os.stat_result | None:
     """The status of `name` in `folder_fd`, not following a link; None when absent. A link or anything but a
     regular file is refused."""

@@ -27,7 +27,15 @@ from benchhand_core.record.model import BomRow, Policy, VerificationRow, as_json
 
 
 def tree(root: Path) -> dict[str, bytes]:
-    return {str(path.relative_to(root)): path.read_bytes() for path in root.rglob("*") if path.is_file()}
+    """The files under `root`, but the flow lock a save holds (machine state, not a record file)."""
+    return {
+        str(path.relative_to(root)): path.read_bytes()
+        for path in root.rglob("*")
+        if path.is_file() and path.relative_to(root).as_posix() != FLOW_LOCK
+    }
+
+
+FLOW_LOCK = ".benchhand/flow/.lock"  # every record save holds the flow write boundary's flock
 
 
 def write_yaml(path: Path, document: object) -> None:

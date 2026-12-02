@@ -781,9 +781,9 @@ def _check_one_file_per_decision(root: Path, key: str, path: str) -> None:
         raise RecordError(path, message, code="decision.duplicate")
 
 
-def _render_decision(root: Path, key: str, decision: Decision) -> tuple[str, str | None]:
-    """The decision file's path and new text (None when unchanged), after checking its front matter, that
-    its id is `key`, the id the record holds it under, and that no other file holds that id."""
+def _checked_decision(key: str, decision: Decision) -> tuple[str, Any]:
+    """The decision file's path and front matter as data, after checking its file name, its front matter and
+    that its id is `key`. Reads no file."""
     path = documents.decision_path(f"{key}-{decision.slug}.md")
     _check_decision_name(path, decision.slug)
     front = as_json(decision.front)
@@ -791,6 +791,21 @@ def _render_decision(root: Path, key: str, decision: Decision) -> tuple[str, str
     if front["id"] != key:
         message = f"front matter id {front['id']} is saved as {key}"
         raise RecordError(path, message, code="decision.id_mismatch")
+    return path, front
+
+
+def render_new_decision(decision: Decision) -> tuple[str, str]:
+    """The path and text of a new decision file, after the checks of its file name and front matter. It reads
+    no file: whether a file already holds the id is the caller's check, through a reader of its own."""
+    path, front = _checked_decision(str(as_json(decision.front).get("id", "")), decision)
+    return path, join_front_matter(front, decision.body)
+
+
+def _render_decision(root: Path, key: str, decision: Decision) -> tuple[str, str | None]:
+    """The decision file's path and new text (None when unchanged), after checking its front matter, that
+    its id is `key`, the id the record holds it under, and that no other file holds that id. It compares with
+    and merges into the file already at its path."""
+    path, front = _checked_decision(key, decision)
     _check_one_file_per_decision(root, key, path)
     try:
         current_front, current_body = split_front_matter(read_text(root, path), record_yaml_bounds())
@@ -832,27 +847,29 @@ def _record_files(root: Path, record: Record) -> list[tuple[str, str | None]]:
 
 
 def _replace(root: Path, path: str, text: str) -> None:
+    """Replace the file at `path` by `text`. A caller that writes a flow effect target holds `flow_lock`."""
     if path == documents.TRIALS.path:  # STUB(bhn-kumu): every document joins the no-follow write
-        save_document_text(root, documents.TRIALS, text)
+        _save_text(root, documents.TRIALS, text)
         return
-    with _flow_locked(root, path):
-        target = root / path
-        target.parent.mkdir(parents=True, exist_ok=True)
-        handle, temporary = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
-        try:
-            with os.fdopen(handle, "w", encoding="utf-8", newline="") as stream:
-                stream.write(text)
-            os.replace(temporary, target)
-        except BaseException:
-            Path(temporary).unlink(missing_ok=True)
-            raise
+    target = root / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    handle, temporary = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8", newline="") as stream:
+            stream.write(text)
+        os.replace(temporary, target)
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise
 
 
 def save_document(root: Path, spec: DocumentSpec, document: Document) -> None:
     """Write one YAML document or the rows of one CSV file, after the checks `save_record` makes of it."""
-    text = _render(root, spec, document)
-    if text is not None:
-        _replace(root, spec.path, text)
+    root.mkdir(parents=True, exist_ok=True)
+    with _flow_locked(root, spec.path):
+        text = _render(root, spec, document)
+        if text is not None:
+            _replace(root, spec.path, text)
 
 
 def save_document_text(root: Path, spec: DocumentSpec, text: str) -> None:
@@ -868,22 +885,33 @@ def save_document_text(root: Path, spec: DocumentSpec, text: str) -> None:
     _plain_parts(spec.path)
     document_from_text(spec, text)
     try:
-        with _flow_locked(root, spec.path), walk_to(root, spec.path) as walk:
+        with _flow_locked(root, spec.path):
+            _save_text(root, spec, text)
+    except OSError as failure:  # the lock's folders, reached as the file's are
+        raise RecordError(spec.path, _write_failure(failure)) from None
+
+
+def _save_text(root: Path, spec: DocumentSpec, text: str) -> None:
+    """`save_document_text`'s no-follow write, for a caller that holds the lock the file needs."""
+    try:
+        with walk_to(root, spec.path) as walk:
             _replace_through(list(walk.fds), list(walk.folders), walk.name, spec.path, text)
     except OSError as failure:
         raise RecordError(spec.path, _write_failure(failure)) from None
 
 
 # --- the flow write boundary's lock (spec 001, FR-061) ------------------------------------------------------
-# A save of a file the flow write boundary also writes holds the boundary's flock, so between benchhand
-# writers the boundary's hash check and its swap are one critical section.
+# A save of a file the flow write boundary also writes holds the boundary's flock from before it renders the
+# file, or checks a decision id, through the replace, so between benchhand writers the boundary's hash check
+# and its swap, and a save's checks and its replace, are each one critical section.
 
 FLOW_FOLDER_MODE = 0o700  # .benchhand/flow/ is machine data of this user only
-_FLOW_EFFECT_TARGETS = frozenset({documents.PRODUCT.path, documents.POLICY.path, documents.TRIALS.path})
+# the record documents a flow write may change as its effect, besides its decision file (spec 001, FR-061)
+FLOW_EFFECT_DOCUMENTS = frozenset({documents.PRODUCT.path, documents.POLICY.path, documents.TRIALS.path})
 
 
 def _is_flow_effect_target(path: str) -> bool:
-    return path in _FLOW_EFFECT_TARGETS or path.startswith(f"{documents.DECISIONS_DIR}/")
+    return path in FLOW_EFFECT_DOCUMENTS or path.startswith(f"{documents.DECISIONS_DIR}/")
 
 
 @contextlib.contextmanager
@@ -1057,24 +1085,29 @@ def _replace_through(fds: list[int], folders: list[str], name: str, path: str, t
     os.fsync(folder)
 
 
-def render_decision(root: Path, decision: Decision) -> tuple[str, str | None]:
-    """The path and text of `decision`'s file, None when the file already states it, after the checks
-    `save_decision` makes: its front matter, its file name, and that no other file holds its id."""
-    return _render_decision(root, str(as_json(decision.front).get("id", "")), decision)
+def _flow_locked_save(root: Path) -> contextlib.AbstractContextManager[None]:
+    """The flow lock a save holds, from before its checks through its last replace; a missing project folder
+    is made first, as the save would make it."""
+    root.mkdir(parents=True, exist_ok=True)
+    return flow_lock(root)
 
 
 def save_decision(root: Path, decision: Decision) -> None:
-    """Write one decision record file, after checking its front matter and file name."""
-    path, text = render_decision(root, decision)
-    if text is not None:
-        _replace(root, path, text)
+    """Write one decision record file, after checking its front matter and file name. The flow lock is held
+    from before the check that no other file holds its id through the replace."""
+    with _flow_locked_save(root):
+        path, text = _render_decision(root, str(as_json(decision.front).get("id", "")), decision)
+        if text is not None:
+            _replace(root, path, text)
 
 
 def save_record(root: Path, record: Record) -> None:
     """Write every document of `record` under `root/hw`. Every document is checked first, so a violation
-    leaves every file as it was. Files the record does not hold are left alone; nothing is deleted."""
-    files = _record_files(root, record)
-    (root / documents.PARTS_DIR).mkdir(parents=True, exist_ok=True)
-    for path, text in files:
-        if text is not None:
-            _replace(root, path, text)
+    leaves every file as it was. Files the record does not hold are left alone; nothing is deleted. The flow
+    lock is held from before the checks through the last replace, as the record holds flow effect targets."""
+    with _flow_locked_save(root):
+        files = _record_files(root, record)
+        (root / documents.PARTS_DIR).mkdir(parents=True, exist_ok=True)
+        for path, text in files:
+            if text is not None:
+                _replace(root, path, text)

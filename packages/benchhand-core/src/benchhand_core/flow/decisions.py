@@ -15,28 +15,31 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
+from benchhand_core.flow.commits import decision_at
 from benchhand_core.record.errors import RecordError
 from benchhand_core.record.model import Decision
-from benchhand_core.record.store import render_decision
+from benchhand_core.record.store import render_new_decision
 
 
 class DecisionWriter(Protocol):
     def render(self, decision: Decision) -> tuple[str, str]:
-        """The project-relative path and the text of `decision`'s file."""
+        """The project-relative path and the text of `decision`'s new file."""
         ...
 
 
 @dataclass(frozen=True)
 class RecordStoreDecisionWriter:
-    """The Phase 2 default: the record store's decision rendering, which checks the front matter and the file
-    name and refuses an id another file already holds (`decision.duplicate`).
+    """The Phase 2 default: the record store's rendering of a new decision file, which checks the front matter
+    and the file name. It reads no decision file: it refuses an id another file already holds
+    (`decision.duplicate`) from the confined listing of the decisions folder.
 
     STUB(bhn-6en6): spec 16's decision writer replaces this default."""
 
     root: Path
 
     def render(self, decision: Decision) -> tuple[str, str]:
-        path, text = render_decision(self.root, decision)
-        if text is None:
+        path, text = render_new_decision(decision)
+        found = decision_at(self.root, decision.id)
+        if found is not None:
             raise RecordError(path, "a decision file already holds this id", code="decision.duplicate")
         return path, text

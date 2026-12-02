@@ -32,7 +32,7 @@ from enum import Enum, auto
 from pathlib import Path
 
 from benchhand_core.flow.commits import Commit, keep_settled, write_new_file
-from benchhand_core.flow.files import confined_walk, read_in, regular_status, sha256_hex
+from benchhand_core.flow.files import confined_walk, read_in, regular_status, sha256_hex, sync_chain
 from benchhand_core.record.store import NEW_DOCUMENT_MODE, FolderWalk
 from benchhand_core.storage.bundles import rename_noreplace
 
@@ -133,7 +133,7 @@ class _Target:
         os.fsync(self.walk.folder)
 
 
-def _put_new_bytes(target: _Target) -> None:
+def put_new_bytes(target: _Target) -> None:
     """Put the commit's text in place of the absent target, from a private temporary file in its folder, with
     the mode of the set-aside file or, for a new file, `NEW_DOCUMENT_MODE`."""
     folder = target.walk.folder
@@ -147,6 +147,7 @@ def _put_new_bytes(target: _Target) -> None:
         with contextlib.suppress(FileNotFoundError):
             os.unlink(temporary, dir_fd=folder)  # benchhand's own temporary, never a set-aside file
         raise
+    sync_chain(target.walk)  # the folders the walk made on the way are durable before .done
 
 
 def _roll_back(target: _Target, text: str) -> None:
@@ -163,22 +164,28 @@ def _finish_rollback(target: _Target, text: str) -> None:
         target.rename(target.new, target.name)
 
 
-def _swap(target: _Target, base: str | None, text: str) -> SwapOutcome:
-    """Set the target aside, put the new bytes in place, and check what was set aside."""
-    target.rename(target.name, target.prev)
-    _put_new_bytes(target)
-    if target.sha256(target.prev) in (base, text):
+def _install_verified(target: _Target, base: str | None, text: str) -> SwapOutcome:
+    """Put the new bytes in place, then check the set-aside file, if any: its base hash or the commit's text
+    means the swap is done; anything else is a save that landed before, and the swap rolls back. Both a
+    fresh swap and one a crash left after its set-aside end here."""
+    put_new_bytes(target)
+    if target.sha256(target.prev) in (base, text):  # a plain install has no base and no set-aside file
         return SwapOutcome(True)
     _roll_back(target, text)
     return SwapOutcome(False, target.involved())
+
+
+def _swap(target: _Target, base: str | None, text: str) -> SwapOutcome:
+    """Set the target aside, then install and verify."""
+    target.rename(target.name, target.prev)
+    return _install_verified(target, base, text)
 
 
 def _act(target: _Target, action: Action, base: str | None, text: str) -> SwapOutcome:
     if action is Action.keep:
         return SwapOutcome(True)
     if action in (Action.install, Action.install_from_aside):
-        _put_new_bytes(target)
-        return SwapOutcome(True)
+        return _install_verified(target, base, text)
     if action is Action.swap:
         return _swap(target, base, text)
     if action is Action.rollback:
@@ -212,6 +219,23 @@ def settle(root: Path, commit: Commit, path: str) -> SwapOutcome:
             return _act(target, action, base, text)
         except FileExistsError:
             return SwapOutcome(False, target.involved())
+
+
+def restore(root: Path, commit: Commit, path: str) -> SwapOutcome:
+    """Undo `commit`'s effect at `path`, when the target holds the commit's text: set that text aside as
+    `.flow-new-<DR-NNN>` and put `.flow-prev-<DR-NNN>` back, each by the no-replace rename, then check the
+    target holds its base again. `ok` is whether it does; `involved` names the files, none when the target
+    didn't hold the commit's text. An occupied name stops it with every file where it is."""
+    with _target(root, commit, path) as target:
+        if target.sha256(target.name) != commit.new_sha256(path):
+            return SwapOutcome(True)
+        try:
+            target.rename(target.name, target.new)
+            if target.sha256(target.prev) is not None:
+                target.rename(target.prev, target.name)
+        except FileExistsError:
+            return SwapOutcome(False, target.involved())
+        return SwapOutcome(target.sha256(target.name) == commit.base[path], target.involved())
 
 
 def keep_aside(root: Path, commit: Commit, path: str) -> None:
