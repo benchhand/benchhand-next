@@ -211,8 +211,9 @@ COMPILE_TOOL = CheckerEngine.benchhand_celcheck
 class ScopeIdentity:
     """What identifies a loaded scope's environment (FR-022), from its verified manifest only: the scope, the
     engine that runs it, the version the manifest's checkers of record pin that engine at, the profile digest, and
-    the compile tool's checker of record. A bundle's identity is the profile digest and its ``checker``, a
-    ``Cel.Bundle.BundleChecker`` (FR-012), so ``checker`` has that type. It is copied out on each read."""
+    the compile tool's checker of record. A bundle's identity (FR-012) is the profile digest, its ``checker`` and
+    each payload's sha256; the first two are what a bundle is compared against here, so ``checker`` has the
+    ``Cel.Bundle.BundleChecker`` type. It is copied out on each read."""
 
     scope: str
     engine: CheckerEngine
