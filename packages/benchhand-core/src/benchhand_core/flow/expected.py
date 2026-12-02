@@ -22,7 +22,9 @@ produced its bundle.
 
 Whether a run was expected is a fact of the run, which each bundle's manifest records in ``expected_when_run``
 (``record/bundle-manifest`` 1.1.0) and the engine reads through spec 003's anchored storage read (spec 003, FR-063).
-A bundle without it counts as expected, so its failed applicable results fail the version closed.
+A bundle without it counts as expected, so its failed applicable results fail the version closed. The manifest
+records the check the run ran as in ``check`` (1.2.0), which attributes a bundle that matches several checks' pinned
+identities, such as an analysis case's, to one of them. Without it, such a bundle is attributed to none.
 
 Each derivation fails closed: a list that wasn't evaluated, or that evaluated to UNKNOWN, gives ``None`` and never
 ``[]``. An empty set that the list did give is accepted.
@@ -32,7 +34,7 @@ from __future__ import annotations
 
 import copy
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 
 from benchhand_contracts.models.flow.activation_schema import (
@@ -42,7 +44,10 @@ from benchhand_contracts.models.flow.activation_schema import (
     ResultOutcome,
 )
 from benchhand_contracts.models.flow.flow_schema import CheckEvidence, CheckEvidenceTop
-from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind
+from benchhand_contracts.models.record.bundle_manifest_schema import (
+    BenchhandSealedBundleManifestManifestJson,
+    BundleKind,
+)
 from benchhand_contracts.models.record.decision_schema import CommitmentKind
 from pydantic import ValidationError
 
@@ -203,8 +208,8 @@ class BundleRow:
     accepted_not_verified: bool
 
 
-# STUB(bhn-2pbd): the sealed-version reader of spec 003 reads each bundle of a version into one of these, with
-# expected_when_run from its manifest's field of that name.
+# STUB(bhn-2pbd): the sealed-version reader of spec 003 reads each bundle of a version into one of these, and takes
+# its manifest's run facts through with_manifest.
 @dataclass(frozen=True)
 class SealedBundle:
     """One sealed bundle of a version, with the properties a check's identity matches. ``top`` is its directory
@@ -233,6 +238,18 @@ class SealedBundle:
     def __post_init__(self) -> None:
         object.__setattr__(self, "rows", tuple(self.rows))
         object.__setattr__(self, "options", MappingProxyType(copy.deepcopy(dict(self.options))))
+
+    def with_manifest(self, manifest: BenchhandSealedBundleManifestManifestJson) -> SealedBundle:
+        """This bundle with the run facts its validated ``manifest`` records: the version manifest it is bound to,
+        the check its run ran as and whether that check was expected when it ran (``record/bundle-manifest``
+        1.2.0). A fact the manifest doesn't record is None, so a bundle without a check that matches several
+        checks is attributed to none of them."""
+        return replace(
+            self,
+            version_manifest_sha256=manifest.version_manifest_sha256,
+            check=manifest.check,
+            expected_when_run=manifest.expected_when_run,
+        )
 
 
 def matches(evidence: CheckEvidence, bundle: SealedBundle) -> bool:

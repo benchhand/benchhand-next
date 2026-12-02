@@ -445,7 +445,7 @@ The facts of one built version, all of that exact version. The facts of its seal
 | `fast_checks` | `FastCheckFacts[]` | yes | The version's fast checks. current is derived from the fingerprints |
 | `provisional_checks` | `ProvisionalChecks` | no | The fast checks a staged gate's provisional step requires on this version: those the pinned checks_by_iteration list selects for this version's facts at the provisional iteration, with the gate's stage. The set holds only the step's pre-advance prerequisites: a check that runs after the stage advances, such as the prototype's evidence.check_stage_after_advance, is never in it. Each must be among fast_checks, passed and current (FR-014). A list wrapped in a message, so has(version.provisional_checks) tells a set not yet derived from an empty one (ADR-0020: a repeated field has no presence). Absent until it is derived, and on any activation but a staged gate's |
 | `drawings` | `DrawingFacts[]` | yes | The version's drawings |
-| `failed` | `CheckId[]` | yes | The ids of the expected checks, by the pinned checks_by_iteration list, with a failed applicable result on this version. A rerun never removes one, so a version with any stays ineligible for freeze and issue for good. A failed diagnostic that no check expects isn't listed and blocks nothing (FR-017, FR-072) |
+| `failed` | `check_id[]` | yes | The ids of the expected checks, by the pinned checks_by_iteration list, with a failed applicable result on this version. A rerun never removes one, so a version with any stays ineligible for freeze and issue for good. A failed diagnostic that no check expects isn't listed and blocks nothing (FR-017, FR-072) |
 | `outputs` | `OutputFacts[]` | yes | One entry per applicable output: each made part's manufacturing files and each drawing's sheets |
 | `expected_checks` | `ExpectedCheckFacts[]` | yes | The checks the pinned checks_by_iteration list selects for this version's facts, at the full, design_freeze and release iterations. The release iteration's set holds the design_freeze iteration's |
 | `results` | `ResultFacts[]` | yes | The results of the expected checks, one per check, bundle and obligation |
@@ -460,7 +460,7 @@ One fast check of a version
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `id` | `CheckId` | yes |  |
+| `id` | `check_id` | yes |  |
 | `status` | `outcome = pass\|fail\|unknown\|not_applicable\|not_assessed` | yes |  |
 | `current` | `boolean` | yes | Its fingerprints match the version's inputs. Derived |
 
@@ -472,7 +472,7 @@ The fast checks a provisional step requires on one version, each once
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `items` | `CheckId[]` | yes |  |
+| `items` | `check_id[]` | yes |  |
 
 ### `DrawingFacts`
 
@@ -506,7 +506,7 @@ One expected check of a version, at one iteration
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `check` | `CheckId` | yes |  |
+| `check` | `check_id` | yes |  |
 | `iteration` | `Iteration = inner\|commit\|provisional\|full\|design_freeze\|release` | yes |  |
 | `present` | `boolean` | yes | A result of the check exists on the version |
 | `bound` | `boolean` | yes | Its bundle is bound to the version's manifest |
@@ -521,7 +521,7 @@ One result of an expected check. A result is applicable only when both due and i
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `check` | `CheckId` | yes |  |
+| `check` | `check_id` | yes |  |
 | `bundle` | `sealed_bundle_path` | yes | The result bundle |
 | `obligation` | `obligation_id` | yes |  |
 | `outcome` | `ResultOutcome = pass\|fail\|unknown\|missing` | yes | An unknown status or not_assessed reads unknown, never pass |

@@ -15,10 +15,14 @@ import pytest
 import yaml
 from benchhand_contracts.models.flow.activation_schema import Iteration, ResultOutcome
 from benchhand_contracts.models.flow.flow_schema import CheckEvidence, CheckEvidenceTop
-from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind
+from benchhand_contracts.models.record.bundle_manifest_schema import (
+    BenchhandSealedBundleManifestManifestJson,
+    BundleKind,
+)
 from benchhand_contracts.models.record.decision_schema import CommitmentKind
 from benchhand_core.flow import loader
 from benchhand_core.flow.expected import (
+    CASE_CHECKS,
     ISSUE_ACT,
     BundleRow,
     ExpectedCheck,
@@ -301,6 +305,35 @@ def test_a_failed_bundle_whose_check_cant_be_told_fails_closed() -> None:
     # It matches both analysis checks and names neither, or names a check its identity doesn't match.
     for check in (None, "sweep.full"):
         assert failed_checks((_analysis("hinge_torque", _row(ResultOutcome.fail), check=check),), SHA) is None
+
+
+def _manifest(**recorded: Any) -> BenchhandSealedBundleManifestManifestJson:
+    return BenchhandSealedBundleManifestManifestJson.model_validate(
+        {"files": {"result.json": SHA}, "version_manifest_sha256": SHA, **recorded}
+    )
+
+
+@pytest.mark.parametrize("check", sorted(CASE_CHECKS))
+def test_the_check_a_manifest_records_attributes_an_analysis_failure_exactly(check: str) -> None:
+    # record/bundle-manifest 1.2.0: the run's check id decides between the two analysis checks, whose pinned
+    # identities the bundle both matches. The bundle is bound to the version its manifest names.
+    run = _analysis("hinge_torque", _row(ResultOutcome.fail), sha=OTHER_SHA)
+    read = run.with_manifest(_manifest(check=check, expected_when_run=True))
+    assert (read.check, read.expected_when_run, read.version_manifest_sha256) == (check, True, SHA)
+    assert failed_checks((read,), SHA) == (check,)
+
+
+def test_a_manifest_without_the_check_fails_an_analysis_failure_closed() -> None:
+    # The run names a check, but the manifest is the record of the run, and it names none.
+    run = _analysis("hinge_torque", _row(ResultOutcome.fail), check="fea.all_cases")
+    read = run.with_manifest(_manifest(expected_when_run=True))
+    assert read.check is None
+    assert failed_checks((read,), SHA) is None
+
+
+def test_a_manifest_without_the_check_still_attributes_a_bundle_that_matches_one_check() -> None:
+    sweep = _sweep("motion/v4/sweep-1", _row(ResultOutcome.fail)).with_manifest(_manifest())
+    assert failed_checks((sweep,), SHA) == ("sweep.full",)
 
 
 def test_a_failed_bundle_bound_to_another_manifest_is_another_versions() -> None:

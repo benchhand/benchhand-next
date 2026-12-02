@@ -569,6 +569,17 @@ def test_the_provisional_checks_refuse_a_repeated_check() -> None:
     assert [v.schema_path.rsplit("/", 1)[-1] for v in twice] == ["uniqueItems"]
 
 
+def test_the_check_id_is_a_bare_ref_to_the_common_check_id() -> None:
+    # ADR-0017: the check id shape lives once, in common/check. CheckId keeps its published name with no sibling
+    # keyword, so the alias rule reads the move as unchanged and a violation names the common definition.
+    assert _schema()["$defs"]["CheckId"] == {"$ref": "../common/check.schema.json#/$defs/check_id"}
+    assert {"type", "pattern"} <= _published("common/check")["$defs"]["check_id"].keys()
+    schema = f"{ACTIVATION_ID}#/$defs/ProvisionalChecks"
+    assert violations(schema, {"items": ["fea.stale_cases"]}) == []
+    (bad,) = violations(schema, {"items": ["Fea.stale_cases"]})
+    assert bad.schema_path.endswith("common/check.schema.json#/$defs/check_id/pattern")
+
+
 @pytest.mark.parametrize(("model", "wrapper"), FINDINGS_LISTS)
 def test_a_late_findings_list_is_an_optional_message_wrapping_its_items(model: str, wrapper: str) -> None:
     # ADR-0020 maps an array to a repeated field, which can't tell an omitted list from []. A message field keeps
