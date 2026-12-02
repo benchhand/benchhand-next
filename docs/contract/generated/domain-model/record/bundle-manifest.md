@@ -34,6 +34,7 @@ Relationships in diagram 1:
 | `version_manifest_sha256` | `sha256` | no | A version-bound bundle's binding to its version: the version digest, the sha256 of the raw bytes of .benchhand/sealed/versions/\<V>/manifest.json. It is never the build digest |
 | `parts` | `version_part by key` | no | A version's parts, by PN |
 | `expected_when_run` | `boolean` | no | A version-bound bundle's record of whether the check that produced it was expected for the version when it ran: true when the pinned check list selected it under the profile in force, false for a diagnostic that no freeze or issue expected. The engine writes it when the check runs and never at read time. An absent value counts as expected, so a failure of a bundle that predates the field keeps its version ineligible (spec 001, FR-017 and FR-072) |
+| `check` | `check_id` | no | A version-bound bundle's record of the check id the run ran as. It decides between checks whose pinned identities the bundle matches, such as fea.all_cases and fea.stale_cases. The engine writes it when the check runs. A bundle without it that matches several checks is attributed to none of them, so its failure fails closed (spec 001, FR-017 and FR-072) |
 
 ### `version_part`
 

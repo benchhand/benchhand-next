@@ -15,7 +15,10 @@ import pytest
 import yaml
 from benchhand_contracts.models.flow.activation_schema import Iteration, ResultOutcome
 from benchhand_contracts.models.flow.flow_schema import CheckEvidence, CheckEvidenceTop
-from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind
+from benchhand_contracts.models.record.bundle_manifest_schema import (
+    BenchhandSealedBundleManifestManifestJson,
+    BundleKind,
+)
 from benchhand_contracts.models.record.decision_schema import CommitmentKind
 from benchhand_core.flow import loader
 from benchhand_core.flow.expected import (
@@ -301,6 +304,91 @@ def test_a_failed_bundle_whose_check_cant_be_told_fails_closed() -> None:
     # It matches both analysis checks and names neither, or names a check its identity doesn't match.
     for check in (None, "sweep.full"):
         assert failed_checks((_analysis("hinge_torque", _row(ResultOutcome.fail), check=check),), SHA) is None
+
+
+def _manifest(**recorded: Any) -> BenchhandSealedBundleManifestManifestJson:
+    return BenchhandSealedBundleManifestManifestJson.model_validate(
+        {"files": {"result.json": SHA}, "version_manifest_sha256": SHA, **recorded}
+    )
+
+
+@pytest.mark.parametrize("check", ["fea.all_cases", "fea.stale_cases"])
+def test_the_check_a_manifest_records_attributes_an_analysis_failure_exactly(check: str) -> None:
+    # record/bundle-manifest 1.2.0: the run's check id decides between the two analysis checks, whose pinned
+    # identities the bundle both matches. The bundle is bound to the version its manifest names.
+    run = _analysis("hinge_torque", _row(ResultOutcome.fail), sha=OTHER_SHA)
+    read = run.with_manifest(_manifest(check=check, expected_when_run=True))
+    assert (read.check, read.expected_when_run, read.version_manifest_sha256) == (check, True, SHA)
+    assert failed_checks((read,), SHA) == (check,)
+
+
+def test_a_manifest_without_the_check_fails_an_analysis_failure_closed() -> None:
+    # The run names a check, but the manifest is the record of the run, and it names none.
+    run = _analysis("hinge_torque", _row(ResultOutcome.fail), check="fea.all_cases")
+    read = run.with_manifest(_manifest(expected_when_run=True))
+    assert read.check is None
+    assert failed_checks((read,), SHA) is None
+
+
+def test_a_manifest_without_the_check_still_attributes_a_bundle_that_matches_one_check() -> None:
+    sweep = _sweep("motion/v4/sweep-1", _row(ResultOutcome.fail)).with_manifest(_manifest())
+    assert failed_checks((sweep,), SHA) == ("sweep.full",)
+
+
+@pytest.mark.parametrize(
+    ("ran", "expected"), [("fea.stale_cases", "fea.all_cases"), ("fea.all_cases", "fea.stale_cases")]
+)
+def test_a_bundle_counts_only_for_the_check_its_manifest_records(ran: str, expected: str) -> None:
+    # Only the sibling check ran: its passing bundle matches both analysis identities, but its manifest names the
+    # check it ran as, so the expected check has no bundle for the case and isn't present. Its other facts judge only
+    # the bundles found, so the invariant reports the case once, as missing (test_invariant).
+    run = _analysis("hinge_torque").with_manifest(_manifest(check=ran, expected_when_run=True))
+    cases = {expected: ("hinge_torque",), ran: ("hinge_torque",)}
+    evidence = match_expected(_expect(expected), (run,), cases, SHA)
+    assert evidence is not None
+    assert evidence.missing_cases == (MissingCase(expected, "hinge_torque"),)
+    assert [facts.present for facts in evidence.expected_checks] == [False]
+    assert evidence.results == ()
+    own = match_expected(_expect(ran), (run,), cases, SHA)
+    assert own is not None and [facts.present for facts in own.expected_checks] == [True]
+    assert [result.bundle for result in own.results] == [run.path]
+
+
+def test_a_bundle_whose_recorded_check_its_identity_doesnt_match_counts_for_no_check() -> None:
+    # The manifest names a check the bundle isn't evidence of, so the bundle stands in for neither analysis check.
+    run = _analysis("hinge_torque").with_manifest(_manifest(check="sweep.full"))
+    cases = {"fea.all_cases": ("hinge_torque",)}
+    evidence = match_expected(_expect("fea.all_cases", "sweep.full"), (run,), cases, SHA)
+    assert evidence is not None
+    assert [facts.present for facts in evidence.expected_checks] == [False, False]
+
+
+def test_a_failed_bundle_recording_a_check_its_identity_lacks_fails_closed() -> None:
+    # Its identity matches only the full sweep, but its run ran as another check, so its failure can't be told.
+    sweep = _sweep("motion/v4/sweep-1", _row(ResultOutcome.fail)).with_manifest(
+        _manifest(check="drawings.all")
+    )
+    assert failed_checks((sweep,), SHA) is None
+
+
+@pytest.mark.parametrize("recorded", ["sweep.full", "no_such.check"])
+def test_a_failed_bundle_recording_a_check_no_identity_of_it_matches_fails_closed(recorded: str) -> None:
+    # A smoke sweep's identity matches no pinned check. Its run records a check, so its failure is never dropped:
+    # a later passing full sweep can't leave the version with no failure on record.
+    smoke = _sweep("motion/v4/smoke", _row(ResultOutcome.fail), smoke=True).with_manifest(
+        _manifest(check=recorded, expected_when_run=True)
+    )
+    full = _sweep("motion/v4/sweep-2").with_manifest(_manifest(check="sweep.full", expected_when_run=True))
+    assert failed_checks((smoke,), SHA) is None
+    assert failed_checks((smoke, full), SHA) is None
+
+
+def test_a_passing_bundle_recording_a_check_its_identity_lacks_is_no_evidence_of_it() -> None:
+    smoke = _sweep("motion/v4/smoke", smoke=True).with_manifest(_manifest(check="sweep.full"))
+    evidence = match_expected(_expect("sweep.full"), (smoke,), {}, SHA)
+    assert evidence is not None
+    assert [facts.present for facts in evidence.expected_checks] == [False]
+    assert evidence.results == ()
 
 
 def test_a_failed_bundle_bound_to_another_manifest_is_another_versions() -> None:
