@@ -46,7 +46,7 @@ from benchhand_core.flow.definition import (
 )
 from benchhand_core.flow.expected import FULL_SWEEP, PINNED_CHECK_IDS, pinned_evidence, same_value
 from benchhand_core.flow.expressions import FoundExpression, standalone_expressions
-from benchhand_core.flow.limits import DEFAULT_LIMITS, FlowLimits, capped, file_bound
+from benchhand_core.flow.limits import DEFAULT_LIMITS, FlowLimits, bounded_excerpt, capped, file_bound
 from benchhand_core.flow.literals import literal_offsets, mask_message
 from benchhand_core.flow.locate import DuplicateKey, Location, YamlLocator, compose, unique_keys_data
 from benchhand_core.record.contracts import shown_location
@@ -997,7 +997,7 @@ def _flow_checks(document: _Document) -> Iterable[LoadIssue]:
 
 def _in_file_order(issues: Iterable[LoadIssue], limits: FlowLimits) -> tuple[LoadIssue, ...]:
     ordered = sorted(
-        issues,
+        (bounded_excerpt(issue, limits) for issue in issues),
         key=lambda issue: (issue.file != FLOW_FILE, issue.file, issue.line or 0, issue.column or 0),
     )
     return capped(tuple(ordered), FLOW_FILE, limits)
