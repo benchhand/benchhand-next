@@ -108,6 +108,7 @@ COMMITMENT_BINDINGS: Mapping[str, CommitmentBinding] = {
     "issue": CommitmentBinding(Stage.release, None, "single-human"),
 }
 FLOW_ACTIVITY = f"{FLOW_SCHEMA}#/$defs/FlowActivity"
+CHECK_EVIDENCE = f"{FLOW_SCHEMA}#/$defs/CheckEvidence"
 # A repeated key in a phase's stage list, the only part of the phases that stage coverage reads.
 _PHASE_STAGES = re.compile(r"/phases/\d+/stages(/.*)?")
 
@@ -588,14 +589,17 @@ def _check_evidence(document: _Document) -> list[LoadIssue]:
     """Each check_evidence entry of a pinned check is that check's pinned bundle identity, with the same keys and
     values of the same types, so no profile moves or narrows which bundles count for it (FR-072; spec 001, "Engine
     regressions carried from the replay review"). The engine matches bundles by the pinned identity alone, and an
-    entry left out keeps it. The full sweep keeps its own code."""
+    entry left out keeps it. Only a contract-valid entry is compared to the pin: an invalid one is the contract's
+    issue alone. The full sweep keeps its own code."""
     evidence = _field(document.data, "check_evidence")
     issues = []
     for key, entry in evidence.items() if isinstance(evidence, dict) else ():
         at = json_pointer("check_evidence", key)
         if key not in PINNED_CHECK_IDS or not isinstance(entry, dict) or not _settled(document, at):
             continue  # an unknown check is an issue of _check_ids, and a non-mapping the contract's
-        if same_value(entry, pinned_evidence(key).model_dump(mode="json", exclude_none=True)):
+        if violations(CHECK_EVIDENCE, entry) or same_value(
+            entry, pinned_evidence(key).model_dump(mode="json", exclude_none=True)
+        ):
             continue
         if key == FULL_SWEEP:
             issues.append(document.issue(FULL_SWEEP_REMAPPED, at, _FULL_SWEEP_REMAPPED_MESSAGE))

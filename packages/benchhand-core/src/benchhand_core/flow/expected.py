@@ -6,11 +6,17 @@
 
 The checks come from the pinned ``checks_by_iteration`` list. Freeze and issue both expect the ``full``
 iteration's checks. Freeze adds the ``design_freeze`` iteration's. Issue adds those and the ``release``
-iteration's, so it keeps every expectation of the freeze. A check's bundles are matched by the identity pinned
+iteration's, so it keeps every expectation of the freeze. Neither expects ``release.seal``, the act of issuing
+that packaging runs after the recheck (FR-057), and a check that no obligation applies to on the version isn't
+expected (FR-072). A check's bundles are matched by the identity pinned
 here with the catalogue, never by a profile's ``check_evidence``. The loader refuses a profile entry that differs
 from it, so no profile can move or narrow which bundles count for a check. The analysis checks ``fea.all_cases``
 and ``fea.stale_cases`` also match each applicable analysis case by its identity, and name each case that has no
 bundle.
+
+Whether a version failed is derived apart from what is expected now (FR-017, amended H-4). It reads every result of
+the version bound to its manifest, of every check the freeze and issue iterations can select and every analysis
+case that applied to the version, so no rerun, change of stale evidence or profile change clears a failure.
 
 Each derivation fails closed: a list that wasn't evaluated, or that evaluated to UNKNOWN, gives ``None`` and never
 ``[]``. An empty set that the list did give is accepted.
@@ -82,6 +88,31 @@ PINNED_CHECK_IDS: frozenset[str] = frozenset(
 )
 
 FULL_SWEEP = "sweep.full"
+# The act of issuing, which the release list selects after the release approval: packaging creates its bundle, so
+# it is never a prerequisite of the issue it creates (FR-057; tools/replay/phase_replay/evidence.py, ISSUE_ACT).
+ISSUE_ACT = "release.seal"
+# STUB(bhn-6dy): the checks the prototype list's full, design_freeze and release iterations can select at 412b5d9,
+# but the issue act: the checks whose failed applicable result makes a version ineligible for good (FR-017, FR-072).
+# A check only the inner, commit or provisional iterations select is a diagnostic, and its fail blocks nothing. The
+# tests pin this set to the fixture's list literals.
+GATE_CHECK_IDS: frozenset[str] = frozenset(
+    {
+        "bom.reconcile",
+        "build_guide",
+        "drawings.all",
+        "evidence.check",
+        "fea.all_cases",
+        "fea.stale_cases",
+        "fits.stackup",
+        "form_check.due",
+        "motion.default_render",
+        "recheck.stamp",
+        "sourcing.selection",
+        "static.all_pairs",
+        "sweep.full",
+        "validate",
+    }
+)
 # The analysis checks whose bundles are one per applicable analysis case, each matched by the case it ran.
 CASE_CHECKS: frozenset[str] = frozenset({"fea.all_cases", "fea.stale_cases"})
 
@@ -141,14 +172,21 @@ class ExpectedCheck:
 
 
 def expected_checks(
-    step: CommitmentKind, outputs: Mapping[Iteration, Sequence[str] | None]
+    step: CommitmentKind,
+    outputs: Mapping[Iteration, Sequence[str] | None],
+    applicable: Mapping[str, bool],
 ) -> tuple[ExpectedCheck, ...] | None:
     """The checks ``step``, a freeze or an issue, expects on a version, from the ``checks_by_iteration`` list's
     output at each iteration for that version's facts.
 
     An iteration missing from ``outputs``, or given as None, is a list not evaluated or evaluated to UNKNOWN, and
     gives None. Each iteration's checks are listed once, in the list's order. An issue's ``release`` entries hold
-    the ``design_freeze`` iteration's checks as well as the release list's own, so issue keeps the freeze's."""
+    the ``design_freeze`` iteration's checks as well as the release list's own, so issue keeps the freeze's. The
+    issue act is never expected.
+
+    ``applicable`` says, by check id, whether any of the check's obligations is due at or before the version's stage
+    and in scope for its service class (FR-072). A check it gives as False isn't expected. A check it doesn't name
+    has an applicability not known, and stays expected."""
     iterations = _STEP_ITERATIONS.get(step)
     if iterations is None:
         raise ValueError("only a freeze or an issue expects checks")
@@ -164,6 +202,7 @@ def expected_checks(
         ExpectedCheck(iteration, check)
         for iteration, checks in selected.items()
         for check in dict.fromkeys(checks)
+        if check != ISSUE_ACT and applicable.get(check, True)
     )
 
 
@@ -235,12 +274,11 @@ class MissingCase:
 @dataclass(frozen=True)
 class ExpectedEvidence:
     """The facts of a version's expected checks: one ``ExpectedCheckFacts`` per expected check and iteration, one
-    ``ResultFacts`` per check, bundle and obligation, the expected checks with a failed applicable result, and the
-    applicable analysis cases that no bundle ran. The models are built fresh for each derivation."""
+    ``ResultFacts`` per check, bundle and obligation, and the applicable analysis cases that no bundle ran. The
+    models are built fresh for each derivation."""
 
     expected_checks: tuple[ExpectedCheckFacts, ...]
     results: tuple[ResultFacts, ...]
-    failed: tuple[str, ...]
     missing_cases: tuple[MissingCase, ...]
 
 
@@ -271,17 +309,22 @@ def _matched(
 def _check_facts(
     expected: ExpectedCheck, matched: _Matched, manifest_sha256: str | None
 ) -> ExpectedCheckFacts:
-    present = not matched.missing_cases if expected.check in CASE_CHECKS else bool(matched.bundles)
+    """An analysis check is present when every applicable case has a bundle, and its other facts judge the bundles
+    found, so a missing case hides no fault of another case's bundle. Any other check's facts need a bundle."""
     bundles = matched.bundles
+    if expected.check in CASE_CHECKS:
+        present, found = not matched.missing_cases, True
+    else:
+        present = found = bool(bundles)
     return ExpectedCheckFacts(
         check=expected.check,
         iteration=expected.iteration,
         present=present,
-        bound=present
+        bound=found
         and manifest_sha256 is not None
         and all(bundle.version_manifest_sha256 == manifest_sha256 for bundle in bundles),
-        sealed=present and all(bundle.seal_verified for bundle in bundles),
-        complete=present and all(bundle.complete for bundle in bundles),
+        sealed=found and all(bundle.seal_verified for bundle in bundles),
+        complete=found and all(bundle.complete for bundle in bundles),
     )
 
 
@@ -301,8 +344,40 @@ def _results(check: str, matched: _Matched) -> list[ResultFacts]:
     ]
 
 
-def _applicable_fail(result: ResultFacts) -> bool:
-    return result.outcome is ResultOutcome.fail and result.due and result.in_scope
+def _version_fails(
+    check: str, bundles: Sequence[SealedBundle], version_cases: Sequence[str], manifest_sha256: str
+) -> bool:
+    evidence = pinned_evidence(check)
+    return any(
+        row.outcome is ResultOutcome.fail and row.due and row.in_scope
+        for bundle in bundles
+        if bundle.version_manifest_sha256 == manifest_sha256
+        and matches(evidence, bundle)
+        and (check not in CASE_CHECKS or bundle.case in version_cases)
+        for row in bundle.rows
+    )
+
+
+# STUB(bhn-bmzl): activation.py puts this into VersionFacts.failed, from every bundle the sealed-version reader
+# reads for the version and the analysis cases that applied to it.
+def failed_checks(
+    bundles: Sequence[SealedBundle], version_cases: Sequence[str] | None, manifest_sha256: str | None
+) -> tuple[str, ...] | None:
+    """The gate checks with a failed applicable result on the version whose manifest has ``manifest_sha256``, in
+    id order, whatever the lists select now (FR-017, amended H-4; FR-072).
+
+    Every bundle bound to that manifest counts, by each gate check's pinned identity, a rerun's beside the one it
+    reran. A bundle bound to another manifest is another version's, and counts for none. ``version_cases`` holds
+    every analysis case that applied to the version, stale or not, so a failed case that is no longer selected still
+    counts. None when those cases weren't enumerated. An unsealed version has no bound result, so nothing failed."""
+    if version_cases is None:
+        return None
+    if manifest_sha256 is None:
+        return ()
+    cases = tuple(version_cases)
+    return tuple(
+        check for check in sorted(GATE_CHECK_IDS) if _version_fails(check, bundles, cases, manifest_sha256)
+    )
 
 
 # STUB(bhn-bmzl): activation.py puts these facts into VersionFacts, from the merged checks_by_iteration outputs of
@@ -316,9 +391,10 @@ def match_expected(
     """The facts of ``expected`` on a version whose manifest has ``manifest_sha256``, from that version's sealed
     ``bundles``. ``cases`` gives the applicable analysis case ids of each analysis check.
 
-    Every bundle of a check counts, the bundle of a rerun beside the bundle it reran, so a retained failure stays
-    failed. A bundle counts for a check only by the check's pinned identity. None when ``expected`` is None, when an
-    expected analysis check's cases weren't enumerated, or when a check id isn't one the activation contract allows."""
+    Every bundle of a check counts, the bundle of a rerun beside the bundle it reran. A bundle counts for a check
+    only by the check's pinned identity. None when ``expected`` is None, when an expected analysis check's cases
+    weren't enumerated, or when a check id isn't one the activation contract allows. Whether the version failed is
+    for ``failed_checks`` to say, apart from what is expected now."""
     if expected is None:
         return None
     matched: dict[str, _Matched] = {}
@@ -332,6 +408,5 @@ def match_expected(
         results = tuple(result for check, found in matched.items() for result in _results(check, found))
     except ValidationError:
         return None
-    failed = tuple(dict.fromkeys(result.check for result in results if _applicable_fail(result)))
     missing = tuple(case for found in matched.values() for case in found.missing_cases)
-    return ExpectedEvidence(facts, results, failed, missing)
+    return ExpectedEvidence(facts, results, missing)

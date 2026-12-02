@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 import pytest
 from benchhand_contracts.models.flow.activation_schema import (
@@ -26,6 +26,7 @@ from benchhand_core.flow.expected import (
     MissingCase,
     SealedBundle,
     expected_checks,
+    failed_checks,
     match_expected,
 )
 from benchhand_core.flow.invariant import invariant_refusals
@@ -35,21 +36,42 @@ SHA = "a" * 64
 MANIFEST = ".benchhand/sealed/versions/v4/manifest.json"
 OBLIGATION = "motion.clearance@product"
 SWEEP_OPTIONS = {"smoke": False, "changed_only": None}
+PASS = BundleRow(OBLIGATION, ResultOutcome.pass_, due=True, in_scope=True, accepted_not_verified=False)
+FAIL = BundleRow(OBLIGATION, ResultOutcome.fail, due=True, in_scope=True, accepted_not_verified=False)
 
 
 def _version(
-    evidence: ExpectedEvidence, outputs: Sequence[OutputFacts] = (), manifest: str | None = SHA
+    evidence: ExpectedEvidence,
+    outputs: Sequence[OutputFacts] = (),
+    manifest: str | None = SHA,
+    failed: Sequence[str] = (),
 ) -> VersionFacts:
     return VersionFacts(
         label="v4",
         manifest_sha256=manifest,
         fast_checks=[],
         drawings=[],
-        failed=list(evidence.failed),
+        failed=list(failed),
         outputs=list(outputs),
         expected_checks=list(evidence.expected_checks),
         results=list(evidence.results),
     )
+
+
+def _derived(
+    outputs: Mapping[Iteration, Sequence[str]],
+    bundles: Sequence[SealedBundle],
+    cases: Mapping[str, Sequence[str]] | None = None,
+    applicable: Mapping[str, bool] | None = None,
+    version_cases: Sequence[str] = (),
+) -> tuple[VersionFacts, ExpectedEvidence]:
+    """The version facts the caller (STUB(bhn-bmzl)) builds from the list outputs and the version's bundles, for an
+    issue when the outputs hold the release list's and for a freeze otherwise."""
+    step = CommitmentKind.issue if Iteration.release in outputs else CommitmentKind.freeze
+    evidence = match_expected(expected_checks(step, outputs, applicable or {}), bundles, cases or {}, SHA)
+    failed = failed_checks(bundles, version_cases, SHA)
+    assert evidence is not None and failed is not None
+    return _version(evidence, failed=failed), evidence
 
 
 def _facts(check: str, **flags: bool) -> ExpectedCheckFacts:
@@ -58,10 +80,15 @@ def _facts(check: str, **flags: bool) -> ExpectedCheckFacts:
 
 
 def _result(
-    outcome: ResultOutcome, *, accepted: bool = False, due: bool = True, in_scope: bool = True
+    outcome: ResultOutcome,
+    *,
+    accepted: bool = False,
+    due: bool = True,
+    in_scope: bool = True,
+    check: str = "validate",
 ) -> ResultFacts:
     return ResultFacts(
-        check="validate",
+        check=check,
         bundle=".benchhand/sealed/checks/v4/validate",
         obligation=OBLIGATION,
         outcome=outcome,
@@ -72,17 +99,16 @@ def _result(
 
 
 def _evidence(
-    checks: Sequence[ExpectedCheckFacts] = (), results: Sequence[ResultFacts] = (), failed: Sequence[str] = ()
+    checks: Sequence[ExpectedCheckFacts] = (), results: Sequence[ResultFacts] = ()
 ) -> ExpectedEvidence:
-    return ExpectedEvidence(tuple(checks), tuple(results), tuple(failed), ())
+    return ExpectedEvidence(tuple(checks), tuple(results), ())
 
 
 def _codes(findings: Sequence[Finding]) -> list[tuple[str, str | None]]:
     return [(finding.code, finding.subject) for finding in findings]
 
 
-def _sweep(path: str, outcome: ResultOutcome) -> SealedBundle:
-    row = BundleRow(OBLIGATION, outcome, due=True, in_scope=True, accepted_not_verified=False)
+def _sweep(path: str, row: BundleRow) -> SealedBundle:
     return SealedBundle(
         f".benchhand/sealed/motion/v4/{path}",
         BundleKind.motion,
@@ -96,11 +122,23 @@ def _sweep(path: str, outcome: ResultOutcome) -> SealedBundle:
     )
 
 
+def _analysis(case: str, row: BundleRow = PASS, *, sealed: bool = True) -> SealedBundle:
+    return SealedBundle(
+        f".benchhand/sealed/checks/v4/fea-{case}",
+        BundleKind.checks,
+        SHA,
+        sealed,
+        True,
+        (row,),
+        producer="cad-analysis",
+        case=case,
+    )
+
+
 def _checks(*checks: str) -> tuple[SealedBundle, ...]:
-    row = BundleRow(OBLIGATION, ResultOutcome.pass_, due=True, in_scope=True, accepted_not_verified=False)
     return tuple(
         SealedBundle(
-            f".benchhand/sealed/checks/v4/{check}", BundleKind.checks, SHA, True, True, (row,), kind=check
+            f".benchhand/sealed/checks/v4/{check}", BundleKind.checks, SHA, True, True, (PASS,), kind=check
         )
         for check in checks
     )
@@ -111,57 +149,82 @@ def test_a_version_with_every_expected_check_passing_holds() -> None:
         Iteration.full: ("validate", "sweep.full"),
         Iteration.design_freeze: ("validate", "recheck.stamp"),
     }
-    evidence = match_expected(
-        expected_checks(CommitmentKind.freeze, outputs),
-        (*_checks("validate", "recheck.stamp"), _sweep("sweep-1", ResultOutcome.pass_)),
-        {},
-        SHA,
-    )
-    assert evidence is not None
-    output = OutputFacts(part="LMP-0001", path="parts/LMP-0001.step", sha256=SHA, sealed=True)
-    assert invariant_refusals(_version(evidence, [output]), evidence.missing_cases) == ()
+    bundles = (*_checks("validate", "recheck.stamp"), _sweep("sweep-1", PASS))
+    version, evidence = _derived(outputs, bundles)
+    version.outputs = [OutputFacts(part="LMP-0001", path="parts/LMP-0001.step", sha256=SHA, sealed=True)]
+    assert invariant_refusals(version, evidence.missing_cases) == ()
+
+
+def test_an_issue_holds_before_packaging_creates_its_seal() -> None:
+    # FR-057: the recheck before packaging runs with no release.seal bundle, which packaging is about to create.
+    outputs = {
+        Iteration.full: ("validate",),
+        Iteration.design_freeze: ("validate",),
+        Iteration.release: ("validate", "build_guide", "release.seal"),
+    }
+    version, evidence = _derived(outputs, _checks("validate", "build_guide"))
+    assert invariant_refusals(version, evidence.missing_cases) == ()
 
 
 def test_a_rerun_never_makes_a_failed_version_eligible() -> None:
     # FR-017 and FR-072: the failed full sweep stays beside its passing rerun, so the version stays failed.
-    evidence = match_expected(
-        expected_checks(
-            CommitmentKind.freeze, {Iteration.full: ("sweep.full",), Iteration.design_freeze: ()}
-        ),
-        (_sweep("sweep-1", ResultOutcome.fail), _sweep("sweep-2", ResultOutcome.pass_)),
-        {},
-        SHA,
-    )
-    assert evidence is not None
-    refusals = invariant_refusals(_version(evidence), evidence.missing_cases)
+    outputs = {Iteration.full: ("sweep.full",), Iteration.design_freeze: ()}
+    version, evidence = _derived(outputs, (_sweep("sweep-1", FAIL), _sweep("sweep-2", PASS)))
+    refusals = invariant_refusals(version, evidence.missing_cases)
     # The fail is the check's one fault: its row isn't refused a second time.
     assert _codes(refusals) == [(invariant.CHECK_FAILED, "sweep.full")]
     assert refusals[0].path == MANIFEST
 
 
+def test_a_failed_case_no_longer_stale_still_refuses() -> None:
+    # FR-017, amended H-4: the rerun passed, so the case isn't stale and the design freeze list selects no FEA check.
+    outputs = {Iteration.full: ("validate",), Iteration.design_freeze: ()}
+    bundles = (*_checks("validate"), _analysis("hinge_torque", FAIL), _analysis("hinge_torque"))
+    version, evidence = _derived(outputs, bundles, version_cases=("hinge_torque",))
+    assert _codes(invariant_refusals(version, evidence.missing_cases)) == [
+        (invariant.CHECK_FAILED, "fea.all_cases"),
+        (invariant.CHECK_FAILED, "fea.stale_cases"),
+    ]
+
+
 def test_an_absent_analysis_case_is_named_missing() -> None:
-    present = SealedBundle(
-        ".benchhand/sealed/checks/v4/fea-bracket",
-        BundleKind.checks,
-        SHA,
-        True,
-        True,
-        (BundleRow("engineering.fea@LMP-0001", ResultOutcome.pass_, True, True, False),),
-        producer="cad-analysis",
-        case="bracket_load",
-    )
-    evidence = match_expected(
-        expected_checks(
-            CommitmentKind.freeze, {Iteration.full: ("fea.all_cases",), Iteration.design_freeze: ()}
-        ),
-        (present,),
-        {"fea.all_cases": ("bracket_load", "hinge_torque")},
-        SHA,
-    )
-    assert evidence is not None
-    refusals = invariant_refusals(_version(evidence), evidence.missing_cases)
+    outputs = {Iteration.full: ("fea.all_cases",), Iteration.design_freeze: ()}
+    cases = {"fea.all_cases": ("bracket_load", "hinge_torque")}
+    version, evidence = _derived(outputs, (_analysis("bracket_load"),), cases)
+    refusals = invariant_refusals(version, evidence.missing_cases)
     assert _codes(refusals) == [(invariant.CASE_MISSING, "hinge_torque")]
     assert "hinge" not in refusals[0].message and "bracket" not in refusals[0].message
+
+
+def test_a_missing_case_and_a_bad_seal_on_another_case_are_both_refused() -> None:
+    outputs = {Iteration.full: ("fea.all_cases",), Iteration.design_freeze: ()}
+    cases = {"fea.all_cases": ("bracket_load", "hinge_torque")}
+    version, evidence = _derived(outputs, (_analysis("bracket_load", sealed=False),), cases)
+    assert _codes(invariant_refusals(version, evidence.missing_cases)) == [
+        (invariant.CHECK_SEAL_UNVERIFIED, "fea.all_cases"),
+        (invariant.CASE_MISSING, "hinge_torque"),
+    ]
+
+
+def test_a_case_two_checks_miss_is_one_finding() -> None:
+    outputs = {Iteration.full: ("fea.all_cases",), Iteration.design_freeze: ("fea.stale_cases",)}
+    cases = {"fea.all_cases": ("hinge_torque",), "fea.stale_cases": ("hinge_torque",)}
+    version, evidence = _derived(outputs, (), cases)
+    assert len(evidence.missing_cases) == 2
+    assert _codes(invariant_refusals(version, evidence.missing_cases)) == [
+        (invariant.CASE_MISSING, "hinge_torque")
+    ]
+
+
+def test_an_absent_check_with_no_applicable_obligation_isnt_missing() -> None:
+    # FR-072: form_check.due is selected at full unconditionally, but none of its obligations applies here.
+    outputs = {Iteration.full: ("validate", "form_check.due"), Iteration.design_freeze: ()}
+    version, evidence = _derived(outputs, _checks("validate"), applicable={"form_check.due": False})
+    assert invariant_refusals(version, evidence.missing_cases) == ()
+    version, evidence = _derived(outputs, _checks("validate"))
+    assert _codes(invariant_refusals(version, evidence.missing_cases)) == [
+        (invariant.CHECK_MISSING, "form_check.due")
+    ]
 
 
 @pytest.mark.parametrize("missing", [None, ()])
@@ -220,6 +283,13 @@ def test_an_applicable_result_must_pass_or_be_an_accepted_unknown(result: Result
     refusals = invariant_refusals(_version(_evidence([_facts("validate")], [result])), ())
     assert _codes(refusals) == ([(invariant.RESULT_NOT_PASSED, OBLIGATION)] if refused else [])
     assert all(finding.path == result.bundle for finding in refusals)
+
+
+def test_a_row_two_checks_share_is_one_finding() -> None:
+    # fea.all_cases and fea.stale_cases match the same bundles, so an unknown row is in both checks' results.
+    results = [_result(ResultOutcome.unknown, check=check) for check in ("fea.all_cases", "fea.stale_cases")]
+    refusals = invariant_refusals(_version(_evidence([], results)), ())
+    assert _codes(refusals) == [(invariant.RESULT_NOT_PASSED, OBLIGATION)]
 
 
 def test_an_unsealed_output_is_refused() -> None:

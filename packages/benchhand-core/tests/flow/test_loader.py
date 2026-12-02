@@ -918,6 +918,27 @@ def test_a_pinned_check_spelled_out_as_its_default_bundle_is_accepted(hybrid_fol
     assert _load(hybrid_folder).issues == ()
 
 
+@pytest.mark.parametrize(
+    ("key", "old", "new"),
+    [
+        ("drawings.all", "{top: drawings}", "{top: drawings, kind: []}"),
+        ("sweep.full", _FULL_SWEEP, "  sweep.full: {top: motion, operation: 7}\n"),
+    ],
+    ids=["pinned-check", "full-sweep"],
+)
+def test_an_invalid_selector_is_only_the_contracts_issue(
+    hybrid_folder: Path, key: str, old: str, new: str
+) -> None:
+    # A selector the contract refuses isn't compared to the pin, so one fault gives one finding.
+    if key == "sweep.full":
+        _seed(hybrid_folder, "flow.yaml", old, new)
+    else:
+        _seed(hybrid_folder, "flow.yaml", f"  {key}: {old}\n", f"  {key}: {new}\n")
+    issue = _only(_load(hybrid_folder), loader.CONTRACT)
+    # The contract finding's pointer doesn't name the key, which is the file's own text.
+    assert issue.pointer.startswith("/check_evidence/*/")
+
+
 def test_a_check_evidence_key_that_is_no_pinned_check_id_is_refused(hybrid_folder: Path) -> None:
     text = _seed(hybrid_folder, "flow.yaml", "  sweep.full:\n", "  sweep.ful:\n")
     issue = _only(_load(hybrid_folder), loader.CHECK_UNKNOWN)

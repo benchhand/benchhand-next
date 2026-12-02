@@ -25,7 +25,7 @@ from collections.abc import Iterator, Sequence
 
 from benchhand_contracts.models.flow.activation_schema import ResultFacts, ResultOutcome, VersionFacts
 
-from benchhand_core.flow.expected import MissingCase
+from benchhand_core.flow.expected import CASE_CHECKS, MissingCase
 from benchhand_core.record.finding import Finding, error
 
 FACTS_ABSENT = "flow.invariant.facts_absent"
@@ -65,23 +65,25 @@ def _manifest_path(version: VersionFacts) -> str:
 
 def _check_refusals(version: VersionFacts, missing_cases: Sequence[MissingCase]) -> Iterator[Finding]:
     """One finding per check and fault, however many iterations expect the check. For a check whose only absence is
-    its missing cases, each case gets the finding instead."""
+    its missing cases, each case gets the finding instead, once however many checks expect it. An analysis check's
+    bound, sealed and complete judge the bundles it has, so they are judged with a case missing too."""
     path = _manifest_path(version)
     by_case = {case.check for case in missing_cases}
     seen: set[tuple[str, str]] = set()
     for facts in version.expected_checks:
+        found = facts.present or facts.check in CASE_CHECKS
         faults = (
             (CHECK_MISSING, not facts.present and facts.check not in by_case),
-            (CHECK_UNBOUND, facts.present and not facts.bound),
-            (CHECK_SEAL_UNVERIFIED, facts.present and not facts.sealed),
-            (CHECK_INCOMPLETE, facts.present and not facts.complete),
+            (CHECK_UNBOUND, found and not facts.bound),
+            (CHECK_SEAL_UNVERIFIED, found and not facts.sealed),
+            (CHECK_INCOMPLETE, found and not facts.complete),
         )
         for code, fault in faults:
             if fault and (code, facts.check) not in seen:
                 seen.add((code, facts.check))
                 yield _refusal(code, path, facts.check)
-    for case in missing_cases:
-        yield _refusal(CASE_MISSING, path, case.case)
+    for case in dict.fromkeys(case.case for case in missing_cases):
+        yield _refusal(CASE_MISSING, path, case)
 
 
 def _not_passed(result: ResultFacts, failed: set[str]) -> bool:
@@ -107,13 +109,12 @@ def invariant_refusals(
     if version.manifest_sha256 is None:
         return (_refusal(VERSION_UNSEALED, path),)
     failed = set(version.failed)
+    not_passed = dict.fromkeys(
+        (result.bundle, result.obligation) for result in version.results if _not_passed(result, failed)
+    )
     return (
         *(_refusal(CHECK_FAILED, path, check) for check in dict.fromkeys(version.failed)),
         *_check_refusals(version, missing_cases),
-        *(
-            _refusal(RESULT_NOT_PASSED, result.bundle, result.obligation)
-            for result in version.results
-            if _not_passed(result, failed)
-        ),
+        *(_refusal(RESULT_NOT_PASSED, bundle, obligation) for bundle, obligation in not_passed),
         *(_refusal(OUTPUT_UNSEALED, path, output.path) for output in version.outputs if not output.sealed),
     )
