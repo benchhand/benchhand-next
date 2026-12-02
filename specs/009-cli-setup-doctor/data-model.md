@@ -125,7 +125,7 @@ Source: `contracts/env/doctor.tsp`, namespace `Env.Doctor`.
 
 | Field | Meaning | Rule | FR |
 | --- | --- | --- | --- |
-| `id` | the check's stable id, such as `uv` or `provider.environment.kernel-cadquery` | the finding code's segment pattern | FR-019 |
+| `id` | the check's stable id, such as `uv` or `provider.environment.kernel_cadquery` | the finding code's segment pattern | FR-019 |
 | `title` | a short human name | non-empty | FR-026 |
 | `owner` | the component that owns the check | non-empty, such as `provider-runtime` | FR-030 |
 | `required` | whether the check counts toward the report | boolean | FR-020 |
