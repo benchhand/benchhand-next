@@ -11,7 +11,10 @@ names is authorized, and only once it resolves under its configured root: the di
 relative path, the path's own directory for an absolute one. A location that only the project's file names, a
 pin there included, stays unstarted: it goes on the unauthorized list with its reason and gives a finding, and is
 never among the locations handed to discovery. So is a user location that leaves its root through ``..`` or a
-link, or that can't be resolved. A finding names the key, never the location or a host path (FR-065)."""
+link, or that can't be resolved. A finding names the key, never the location or a host path (FR-065).
+
+Limit: a project's provider list doesn't narrow the user-authorized set yet. The spec has no selection field
+(gap bhn-fw0s)."""
 
 from __future__ import annotations
 
