@@ -293,8 +293,6 @@ model FindingFacts {
   /** The activity that owns the finding: that of the first route of the flow profile's route table whose prefix starts its code. Absent when no route matches or the flow has no route table, as under the legacy profile. Derived */
   activity?: FindingRoute.activity;
 
-  // STUB(bhn-7vgp): attempts is filled by finding routing and bounded escalation, which also compares it with
-  // the registry entry flow.escalate_after_attempts and routes the finding to chat.
   /** The count of attempts in a row on which the inputs the finding depends on changed: the geometry and parameters of its subject, and its run's own inputs. A rerun on unchanged inputs isn't an attempt. Absent until it is computed. Derived (FR-070) */
   @minValue(0)
   attempts?: integer;

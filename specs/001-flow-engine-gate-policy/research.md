@@ -340,6 +340,7 @@ relies on, in the form decision, rationale, alternatives.
   | `flow.max_activation_entries` | 10,000 | 160,000 | no | FR-063 |
   | `flow.excerpt_max_chars` | 200 | 3,200 | yes | FR-064 |
   | `flow.settled_retention_days` | 14 | 224 | yes | FR-061, R17 |
+  | `flow.escalate_after_attempts` | 3 | 48 | no | FR-070 |
 
 - **Before the registry**: a task that builds a limit before spec 009's registry (bead `bhn-5gsb`) keeps its
   default as a constant marked `# STUB(bhn-5gsb)`, and spec 009's swap (bead `bhn-ektj`) moves it. Bead
