@@ -310,3 +310,37 @@ def test_schema_at_an_unknown_id_is_an_error() -> None:
         schema_at(f"{HOOK_KIND_ID}/no/such/part")
     with pytest.raises(UnknownSchemaError):
         schema_at(f"{CONTRACTS}provider/settings.schema.json#/$defs/PinnedManifest/required/not-an-index")
+
+
+def _redacted(schema: dict[str, Any], *parts: str | int) -> str:
+    document = _synthetic_document(schema)
+    fresh = Registry().with_resource(SYNTHETIC, Resource.from_contents(document))
+    return validation.redacted_pointer(SYNTHETIC, parts, registry=fresh)
+
+
+def test_an_allof_conjunct_that_declares_a_key_keeps_it_while_a_map_key_stays_masked() -> None:
+    """The envelope pattern: one conjunct declares ``job``, another is open and carries a map."""
+    schema = {
+        "allOf": [
+            {"type": "object", "properties": {"job": {"type": "object", "properties": {"error": {"type": "string"}}}}},
+            {"type": "object", "properties": {"tags": {"type": "object", "additionalProperties": {"type": "string"}}}},
+        ]
+    }
+    assert _redacted(schema, "job", "error") == "/job/error"
+    assert _redacted(schema, "tags", "customer-secret") == "/tags/*"
+    assert _redacted(schema, "customer-secret") == "/*"
+
+
+def test_a_key_open_in_one_oneof_branch_and_named_in_another_is_still_masked() -> None:
+    """Which branch applies is unknown, so the key may be the instance's: fail closed."""
+    schema = {
+        "oneOf": [
+            {"type": "object", "properties": {"kind": {"type": "string"}}},
+            {"type": "object"},
+        ]
+    }
+    assert _redacted(schema, "kind") == "/*"
+
+
+def test_a_key_under_an_unresolvable_ref_is_masked() -> None:
+    assert _redacted({"allOf": [{"$ref": "#/$defs/missing"}]}, "job") == "/*"

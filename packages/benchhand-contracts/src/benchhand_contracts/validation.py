@@ -361,8 +361,11 @@ def redacted_pointer(schema_id: str, parts: Iterable[str | int], *, registry: Re
     """The JSON pointer of ``parts`` in an instance of the schema at ``schema_id``, with every object key that
     the schema doesn't name under ``properties`` written as ``*``. The walk follows the schema at each segment,
     through ``$ref``, ``allOf``, ``anyOf``, ``oneOf``, ``then`` and ``else``. A key matched through
-    ``additionalProperties`` or ``patternProperties``, or named in one branch and open in another, came from
-    the instance and is redacted. A key no branch takes, such as a pydantic union tag, is redacted too, and
+    ``additionalProperties`` or ``patternProperties`` came from the instance and is redacted, unless a
+    conjunct (the schema itself, a ``$ref`` target or an ``allOf`` member) names it under ``properties``:
+    that conjunct always applies, so the key is the schema's own, whatever another conjunct leaves open. A
+    key named only in an ``anyOf``/``oneOf`` branch or ``then``/``else`` and open in another is ambiguous,
+    so it is redacted; so is any key below a ``$ref`` that doesn't resolve (fail closed). A key no branch takes, such as a pydantic union tag, is redacted too, and
     the walk stays where it was. Array indices stay. ``registry`` replaces the packaged contracts."""
     nodes = _lookup((_registry() if registry is None else registry).resolver(), schema_id)
     shown: list[str | int] = []
@@ -373,7 +376,8 @@ def redacted_pointer(schema_id: str, parts: Iterable[str | int], *, registry: Re
             nodes = _items_at(leaves, part)
             continue
         named, mapped, below = _key_in(leaves, part)
-        shown.append(part if named and not mapped else "*")
+        declared = _declared(nodes, part)
+        shown.append(part if declared or (named and not mapped) else "*")
         if named or mapped:
             nodes = below
     return _pointer(shown)
@@ -387,8 +391,14 @@ def _lookup(resolver: Resolver, ref: str) -> list[_Node]:
     return [(resolved.contents, resolved.resolver)]
 
 
-def _leaves(nodes: list[_Node]) -> list[_Node]:
-    """Every subschema that applies at the same place as ``nodes``, through references and combinators."""
+def _declared(nodes: list[_Node], key: str) -> bool:
+    """Whether a subschema that always applies at ``nodes`` names ``key`` under ``properties``."""
+    return any(key in schema.get("properties", {}) for schema, _ in _leaves(nodes, conjunctive=True))
+
+
+def _leaves(nodes: list[_Node], *, conjunctive: bool = False) -> list[_Node]:
+    """Every subschema that applies at the same place as ``nodes``, through references and combinators.
+    ``conjunctive`` keeps only those that apply together: ``$ref`` and ``allOf``, not alternatives."""
     found: list[_Node] = []
     seen: set[int] = set()
     stack = list(nodes)
@@ -400,7 +410,10 @@ def _leaves(nodes: list[_Node]) -> list[_Node]:
         found.append((schema, resolver))
         if isinstance(schema.get("$ref"), str):
             stack.extend(_lookup(resolver, schema["$ref"]))
-        for keyword in ("allOf", "anyOf", "oneOf"):
+        stack.extend((branch, resolver) for branch in schema.get("allOf", []))
+        if conjunctive:
+            continue
+        for keyword in ("anyOf", "oneOf"):
             stack.extend((branch, resolver) for branch in schema.get(keyword, []))
         stack.extend((schema[keyword], resolver) for keyword in ("then", "else") if keyword in schema)
     return found
