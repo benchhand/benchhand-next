@@ -459,7 +459,15 @@ CHECKS_BY_ITERATION = [
         "commit, detail, stale form, drawings and sourcing",
         "commit",
         "detail",
-        {"stale": {"items": [{"family": "form", "changed_part": True}, {"family": "drawing"}, {"family": "sourcing"}]}},
+        {
+            "stale": {
+                "items": [
+                    {"family": "form", "changed_part": True},
+                    {"family": "drawing"},
+                    {"family": "sourcing"},
+                ]
+            }
+        },
         ["validate", "build", "form_check.changed", "static.changed_only", "render.views", "bom.reconcile"]
         + ["fits.stackup", "drawings.parts", "sourcing.selection"],
     ),
@@ -665,7 +673,9 @@ def test_a_rule_list_with_an_explanation_on_every_choice_validates() -> None:
     for choice in fidelity["rule"]["match"]:
         choice["explanation"] = '"the fidelity of " + stage'
     assert violations(RULES_ID, fidelity) == []
-    assert explanation(fidelity, {"stage": "parts", "stage_order": {"entries": {}}}) == "the fidelity of parts"
+    assert (
+        explanation(fidelity, {"stage": "parts", "stage_order": {"entries": {}}}) == "the fidelity of parts"
+    )
 
 
 def test_every_dispatch_case_is_an_owned_obligation() -> None:

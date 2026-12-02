@@ -38,11 +38,12 @@ from benchhand_core.cel.host import (
 )
 from cel_expr_python import cel
 
-from .conftest import rewrite_manifest
+from .conftest import GATE, TEST_PART, generated_host, rewrite_manifest
 
-GATE_TYPE = "benchhand.contracts.record.decision.GateDecision"
+CHECKS = "rule_list.checks_by_iteration"
+GATE_TYPE = "benchhand.contracts.flow.activation.GateFacts"
 PART_TYPE = "benchhand.contracts.record.part.Part"
-SCOPES = {ScopeSlot.gate_requirement: "synthetic.gate", ScopeSlot.checks_by_iteration: "synthetic.part"}
+SCOPES = {ScopeSlot.gate_requirement: GATE, ScopeSlot.checks_by_iteration: CHECKS}
 
 
 @pytest.fixture(scope="module")
@@ -65,20 +66,14 @@ def _issue(host: CelHost, slot: ScopeSlot, expression: str) -> CheckIssue:
     [
         (
             ScopeSlot.gate_requirement,
-            'decision.nope == "G1"',
-            9,
+            'gate.nope == "G1"',
+            5,
             f"{GATE_TYPE} has no field nope in this scope: the contract lacks it or the scope leaves it out",
         ),
-        (ScopeSlot.gate_requirement, "decision.id == 1", 13, "no overload of _==_ takes (string, int)"),
-        (
-            ScopeSlot.checks_by_iteration,
-            "part.intent",
-            5,
-            f"{PART_TYPE} has no field intent in this scope: the contract lacks it or the scope leaves it out",
-        ),
+        (ScopeSlot.gate_requirement, "gate.id == 1", 9, "no overload of _==_ takes (string, int)"),
         (ScopeSlot.gate_requirement, "approved", 1, "the scope declares no variable or function approved"),
     ],
-    ids=["wrong-field", "wrong-operand-type", "omitted-field", "undeclared-variable"],
+    ids=["wrong-field", "wrong-operand-type", "undeclared-variable"],
 )
 def test_each_sc_001_reject_case_fails_the_check_at_its_line_and_column(
     host: CelHost, slot: ScopeSlot, expression: str, column: int, message: str
@@ -86,12 +81,19 @@ def test_each_sc_001_reject_case_fails_the_check_at_its_line_and_column(
     assert _issue(host, slot, expression) == CheckIssue(CHECK_FAILED, 1, column, message)
 
 
+def test_the_sc_001_omitted_field_case_fails_the_check_at_its_line_and_column(generated_profiles: Path) -> None:
+    # On a generated test scope: no shipped scope omits a field.
+    part = generated_host(generated_profiles, {ScopeSlot.checks_by_iteration: TEST_PART})
+    message = f"{PART_TYPE} has no field intent in this scope: the contract lacks it or the scope leaves it out"
+    assert _issue(part, ScopeSlot.checks_by_iteration, "part.intent") == CheckIssue(CHECK_FAILED, 1, 5, message)
+
+
 def test_three_issues_are_returned_in_one_result(host: CelHost) -> None:
-    expression = 'decision.nope == "x" &&\n  decision.id == 1 &&\n  approved'
+    expression = 'gate.nope == "x" &&\n  gate.id == 1 &&\n  approved'
     result = host.check(ScopeSlot.gate_requirement, expression)
     assert [(issue.code, issue.line, issue.column) for issue in result.issues] == [
-        (CHECK_FAILED, 1, 9),
-        (CHECK_FAILED, 2, 15),
+        (CHECK_FAILED, 1, 5),
+        (CHECK_FAILED, 2, 11),
         (CHECK_FAILED, 3, 3),
     ]
     assert [issue.message for issue in result.issues] == [
@@ -104,22 +106,22 @@ def test_three_issues_are_returned_in_one_result(host: CelHost) -> None:
 
 
 def test_column_counts_code_points(host: CelHost) -> None:
-    # `nope` starts at code point 23; counted in UTF-8 bytes it would be 24.
-    assert _issue(host, ScopeSlot.gate_requirement, 'decision.id == "\u00e9" && nope').column == 23
+    # `nope` starts at code point 19; counted in UTF-8 bytes it would be 20.
+    assert _issue(host, ScopeSlot.gate_requirement, 'gate.id == "\u00e9" && nope').column == 19
 
 
 # --- the output type ----------------------------------------------------------------------------------------
 
 
 def test_a_well_typed_expression_gives_its_output_type_and_a_program(host: CelHost) -> None:
-    result = host.check(ScopeSlot.gate_requirement, 'decision.id == "G1"')
+    result = host.check(ScopeSlot.gate_requirement, 'gate.id == "G1"')
     assert (result.issues, result.output_type) == ((), "bool")
     assert result.program is not None
-    assert result.program.scope == "synthetic.gate"
+    assert result.program.scope == GATE
 
 
 def test_wrong_output_type_for_the_slot_is_refused(host: CelHost) -> None:
-    result = host.check(ScopeSlot.gate_requirement, "decision.id")
+    result = host.check(ScopeSlot.gate_requirement, "gate.id")
     assert result.issues == (
         CheckIssue(CHECK_OUTPUT_TYPE, 1, 1, "this gate_requirement expression gives string, not bool"),
     )
@@ -128,8 +130,9 @@ def test_wrong_output_type_for_the_slot_is_refused(host: CelHost) -> None:
 
 
 def test_a_rule_list_slot_takes_its_kinds_output_type(host: CelHost) -> None:
-    assert host.check(ScopeSlot.checks_by_iteration, "part.decisions").output_type == "list(string)"
-    assert host.check(ScopeSlot.checks_by_iteration, "part.PN").issues[0].code == CHECK_OUTPUT_TYPE
+    listed = host.check(ScopeSlot.checks_by_iteration, "stale.items.map(s, s.family)")
+    assert listed.output_type == "list(string)"
+    assert host.check(ScopeSlot.checks_by_iteration, "iteration").issues[0].code == CHECK_OUTPUT_TYPE
 
 
 def test_slot_output_types_agree_with_the_bundle_contract() -> None:
@@ -172,7 +175,7 @@ def test_both_options_hold_false(host: CelHost) -> None:
 
 def test_messages_hold_no_literal_of_the_expression(host: CelHost) -> None:
     expression = (
-        'decision.id == "hunter2-literal" && decision.nope == "x" && "s3cret" + 1 == 2 && undeclared_v'
+        'gate.id == "hunter2-literal" && gate.nope == "x" && "s3cret" + 1 == 2 && undeclared_v'
     )
     result = host.check(ScopeSlot.gate_requirement, expression)
     assert len(result.issues) == 3
@@ -222,7 +225,7 @@ def test_two_genuine_issues_on_a_multiline_expression_are_both_returned(host: Ce
 
 
 def test_excerpts_with_tabs_and_non_ascii_text_verify(host: CelHost) -> None:
-    expression = 'decision.id == "\u00e9\U0001f600" &&\n\tnope &&\n  "\u65e5" == zz'
+    expression = 'gate.id == "\u00e9\U0001f600" &&\n\tnope &&\n  "\u65e5" == zz'
     result = host.check(ScopeSlot.gate_requirement, expression)
     assert [(issue.line, issue.column) for issue in result.issues] == [(2, 2), (3, 10)]
 
@@ -263,7 +266,7 @@ def test_check_returns_no_bundle_and_writes_no_file(tmp_path: Path, monkeypatch:
     monkeypatch.chdir(tmp_path)
     packaged = Path(str(PACKAGED_PROFILES))
     before = _tree(packaged)
-    result = CelHost(SCOPES).check(ScopeSlot.gate_requirement, 'decision.id == "G1"')
+    result = CelHost(SCOPES).check(ScopeSlot.gate_requirement, 'gate.id == "G1"')
     assert [item.name for item in dataclasses.fields(CheckResult)] == ["issues", "output_type", "program"]
     assert result.program is not None
     assert list(tmp_path.iterdir()) == []
@@ -276,50 +279,50 @@ def test_check_returns_no_bundle_and_writes_no_file(tmp_path: Path, monkeypatch:
 def test_program_runs_a_checked_program_of_its_scope_without_checking_it_again(host: CelHost) -> None:
     checked = host.check(ScopeSlot.gate_requirement, "true && !false").program
     assert checked is not None
-    program = host.program("synthetic.gate", checked)
-    assert (program.scope, program.output_type) == ("synthetic.gate", "bool")
-    assert program.profile_digest == host.load("synthetic.gate").profile_digest
+    program = host.program(GATE, checked)
+    assert (program.scope, program.output_type) == (GATE, "bool")
+    assert program.profile_digest == host.load(GATE).profile_digest
     assert program.expression.eval().value() is True
 
 
 def test_program_refuses_a_program_checked_in_another_scope(host: CelHost) -> None:
-    # part.decisions reads a variable the gate scope doesn't declare, so running it there would bypass its check.
-    checked = host.check(ScopeSlot.checks_by_iteration, "part.decisions").program
+    # stale reads a variable the gate scope doesn't declare, so running it there would bypass its check.
+    checked = host.check(ScopeSlot.checks_by_iteration, "stale.items.map(s, s.family)").program
     assert checked is not None
-    assert host.check(ScopeSlot.gate_requirement, "part.decisions.size() == 0").issues[0].code == CHECK_FAILED
+    assert host.check(ScopeSlot.gate_requirement, "stale.items.size() == 0").issues[0].code == CHECK_FAILED
     with pytest.raises(ProgramRefused, match=PROGRAM_ELSEWHERE):
-        host.program("synthetic.gate", checked)
+        host.program(GATE, checked)
 
 
 def test_program_refuses_a_program_checked_against_another_profile_digest(
     host: CelHost, profiles: Path
 ) -> None:
-    checked = host.check(ScopeSlot.gate_requirement, 'decision.id == "G1"').program
+    checked = host.check(ScopeSlot.gate_requirement, 'gate.id == "G1"').program
     assert checked is not None
-    rewrite_manifest(profiles, "synthetic.gate", {"extensions": [{"name": "math", "version": 2}]})
+    rewrite_manifest(profiles, GATE, {"extensions": [{"name": "math", "version": 2}]})
     changed = CelHost(SCOPES)
-    assert changed.load("synthetic.gate").profile_digest != checked.profile_digest
+    assert changed.load(GATE).profile_digest != checked.profile_digest
     with pytest.raises(ProgramRefused, match=PROGRAM_ELSEWHERE):
-        changed.program("synthetic.gate", checked)
+        changed.program(GATE, checked)
 
 
 def test_program_refuses_a_bundle_program_whose_recorded_digest_was_tampered_with(host: CelHost) -> None:
-    checked = host.check(ScopeSlot.gate_requirement, 'decision.id == "G1"').program
+    checked = host.check(ScopeSlot.gate_requirement, 'gate.id == "G1"').program
     assert checked is not None
-    tampered = _verified_bundle_program("synthetic.gate", "0" * 64, checked._payload, role=ProgramRole.output)
+    tampered = _verified_bundle_program(GATE, "0" * 64, checked._payload, role=ProgramRole.output)
     with pytest.raises(ProgramRefused, match=PROGRAM_ELSEWHERE):
-        host.program("synthetic.gate", tampered)
+        host.program(GATE, tampered)
 
 
 def test_a_verified_bundle_program_runs_without_a_second_check(host: CelHost) -> None:
     other = cel.NewEnv(
         config=cel.NewEnvConfigFromYaml('name: "other"\nvariables:\n  - name: "w"\n    type_name: "int"\n')
     )
-    digest = host.load("synthetic.gate").profile_digest
+    digest = host.load(GATE).profile_digest
     verified = _verified_bundle_program(
-        "synthetic.gate", digest, other.compile("w + 1").serialize(), role=ProgramRole.output
+        GATE, digest, other.compile("w + 1").serialize(), role=ProgramRole.output
     )
-    program = host.program("synthetic.gate", verified)
+    program = host.program(GATE, verified)
     assert program.output_type == "int"
     assert program.expression.eval(data={"w": 2}).value() == 3
 
@@ -331,19 +334,19 @@ def test_a_verified_bundle_program_runs_without_a_second_check(host: CelHost) ->
 )
 def test_program_refuses_bytes_that_arent_a_checked_expression(host: CelHost, payload: bytes) -> None:
     verified = _verified_bundle_program(
-        "synthetic.gate", host.load("synthetic.gate").profile_digest, payload, role=ProgramRole.output
+        GATE, host.load(GATE).profile_digest, payload, role=ProgramRole.output
     )
     with pytest.raises(ProgramRefused):
-        host.program("synthetic.gate", verified)
+        host.program(GATE, verified)
 
 
 def test_a_checked_program_is_made_only_by_the_host(host: CelHost) -> None:
     checked = host.check(ScopeSlot.gate_requirement, "true").program
     assert checked is not None
     with pytest.raises(TypeError):
-        CheckedProgram("synthetic.gate", checked.profile_digest, checked._payload, ProgramRole.output)
+        CheckedProgram(GATE, checked.profile_digest, checked._payload, ProgramRole.output)
     with pytest.raises(TypeError):
-        dataclasses.replace(checked, scope="synthetic.part")
+        dataclasses.replace(checked, scope=CHECKS)
 
 
 # --- one string literal --------------------------------------------------------------------------------------
