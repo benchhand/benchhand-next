@@ -91,13 +91,11 @@ open_questions:
   - id: no-phase
     blocking: true
     owner: project-owner
-    decision_needed: 'The phase that delivers each of the middleware
-      chain, the provider host, policy-default and the recheck
-      and work modules.'
+    decision_needed: 'The phase that delivers policy-default and
+      the recheck and work modules.'
     origin: existing
-    question: The plan names the middleware chain, the provider host,
-      policy-default and the recheck and work modules,
-      and no phase of its Steps delivers them.
+    question: The plan names policy-default and the recheck and work
+      modules, and no phase of its Steps delivers them.
     pointers:
       - docs/architecture/containers.md:178
   - id: artifact-placement
@@ -1252,7 +1250,7 @@ capabilities:
       the prototype''s build store and provenance in it.'
     layer: core
     container: containers.md:middleware
-    phase: null
+    phase: 2
     status: planned
     scope: deferred
     source:
@@ -1267,8 +1265,6 @@ capabilities:
     depends_on:
       - contract-validation
       - gate-policy
-    open_questions:
-      - no-phase
     adrs:
       - 17
     no_tool_reason: Runs inside every tool call.
@@ -1636,7 +1632,7 @@ capabilities:
       provider or hook gives UNKNOWN coverage, never PASS.'
     layer: core
     container: containers.md:providerHost
-    phase: null
+    phase: 4
     status: planned
     scope: deferred
     source:
@@ -1656,7 +1652,6 @@ capabilities:
       - provider-runtime
       - job-service
     open_questions:
-      - no-phase
       - artifact-placement
     adrs:
       - 4
@@ -3138,7 +3133,8 @@ capabilities:
       docs/design/edit-loop-performance.md:284), and that a part's
       STEP input is keyed by the hash of the STEP data section only,
       ignoring the header (Q6, docs/design/edit-loop-performance.md:286).
-      The middleware chain's own phase stays under no-phase. ADR-0023
+      The middleware chain is Phase 2 and the provider host
+      Phase 4 (spec 011, FR-019). ADR-0023
       puts the store on disk in the facts table of the state database,
       with the fingerprint memo, the interference pair cache and the
       checkpoints of long jobs (docs/adr/0023-storage-layout.md:49).
@@ -3890,23 +3886,6 @@ tools:
       - docs/design-plan.md:250
     open_questions:
       - policy-resources
-  - name: policy.set
-    capability: gate-policy
-    access: write
-    input: not yet defined
-    output: not yet defined
-    envelope: sync
-    gate: none
-    phase: 3
-    status: proposed
-    source:
-      kind: catalogue
-      ref: D3 policy.* resources
-    implied_by:
-      - docs/design-plan.md:11
-      - docs/design-plan.md:250
-    open_questions:
-      - policy-resources
 
   # Phase 4: output, inspect, calculator, motion, drawing, analysis,
   # BOM and release.
@@ -4411,6 +4390,34 @@ tools:
     source:
       kind: study
       ref: lane8-agentcad.md section 3, CLI table
+  - name: version.seal
+    capability: version-snapshots
+    access: write
+    input: not yet defined
+    output: not yet defined
+    envelope: sync-or-job
+    gate: seal
+    phase: 3
+    status: planned
+    source:
+      kind: plan
+      ref: specs/011-tool-contract-middleware/spec.md:496
+    note: Snapshots the record and the latest build outputs into
+      .benchhand/sealed/versions/<V>/. Spec 003 owns its behaviour.
+  - name: result.retrieve
+    capability: bounded-results
+    access: read
+    input: not yet defined
+    output: not yet defined
+    envelope: sync
+    gate: none
+    phase: 3
+    status: planned
+    source:
+      kind: plan
+      ref: specs/011-tool-contract-middleware/spec.md:715
+    note: Spec 008 owns its input contract, which holds the retrieve
+      handle, and its payload contract.
   - name: docs.get
     capability: docs-index
     access: read
@@ -4949,14 +4956,13 @@ cli:
     capability: gate-policy
     status: planned
     phase: 3
-    mcp:
-      - policy.set
     access: write
     role: admin
     source:
       kind: plan
       ref: docs/design-plan.md:250
-    note: Records the relaxation in a DR (D3).
+    note: Records the relaxation in a DR (D3). No MCP tool changes the
+      gate policy (spec 011, FR-018).
   - name: rules compile
     capability: cel-rule-pipeline
     status: planned
@@ -4983,8 +4989,8 @@ cli:
     capability: provider-cli
     status: planned
     phase: 4
-    access: write
-    role: provider
+    access: read
+    role: admin
     source:
       kind: plan
       ref: docs/design-plan.md:254
