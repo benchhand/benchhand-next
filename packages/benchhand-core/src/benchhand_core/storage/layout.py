@@ -114,10 +114,10 @@ class ProjectLayout:
 
     @property
     def state_database(self) -> Path:
-        """The default database path; `BENCHHAND_STATE_DIR` moves it out of the project (FR-042)."""
+        """The default database path; the edge's state directory moves it out of the project (FR-042)."""
         return self.machine / "state.sqlite"
 
-    # A state directory, the edge's `BENCHHAND_STATE_DIR`, outside every zone.
+    # A state directory, the edge's state directory variable, outside every zone.
 
     def state_subfolder(self, state_dir: Path) -> Path:
         """`<state_dir>/<32 hex>/`, this project's subfolder of a state directory (FR-042, research R11).
