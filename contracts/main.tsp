@@ -42,6 +42,7 @@ import "./cel/settings.tsp";
 import "./common/cel.tsp";
 import "./common/finding.tsp";
 import "./common/quantity.tsp";
+import "./common/url.tsp";
 import "./config/benchhand.tsp";
 import "./envelope/envelope.tsp";
 import "./flow/activation.tsp";

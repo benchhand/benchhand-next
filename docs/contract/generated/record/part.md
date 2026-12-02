@@ -760,7 +760,7 @@ Type: object
 | `url` | [`public_url`](common.md#public_url) | no | where the STEP was downloaded |
 | `accessed` | [`date`](common.md#date) | no | the date the url was read |
 | `artifact` | [`artifact_path`](common.md#artifact_path) | no | the committed STEP file, when the supplier's terms allow it |
-| `verified` | [`source`](common.md#source) | no | for a generated STEP: the maker's verification of it |
+| `verified` | [`source`](common.md#source) | no | for a generated STEP: the maker's verification of it. The second conditional holds its url, when it names one, to Common.public_url, so it carries no userinfo; Common.source's url is left as it is |
 
 No other properties are allowed.
 
@@ -779,6 +779,29 @@ Condition:
     "required": [
       "verified"
     ]
+  }
+}
+```
+
+Condition:
+
+```json
+{
+  "if": {
+    "required": [
+      "verified"
+    ]
+  },
+  "then": {
+    "properties": {
+      "verified": {
+        "properties": {
+          "url": {
+            "$ref": "common.schema.json#/$defs/public_url"
+          }
+        }
+      }
+    }
   }
 }
 ```

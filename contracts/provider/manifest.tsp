@@ -4,6 +4,7 @@
 
 import "@typespec/json-schema";
 import "../common/finding.tsp";
+import "../common/url.tsp";
 
 using TypeSpec.JsonSchema;
 
@@ -25,7 +26,7 @@ namespace Provider.Manifest;
 /** A provider's manifest, benchhand-provider.toml: its name and version, the protocol version and kinds it serves, its hooks, how to start it (command, environment, timeouts), what it needs, and its CLI. */
 @summary("benchhand-provider.toml")
 @id("https://benchhand.github.io/benchhand/contracts/provider/manifest.schema.json")
-@extension("x-version", "1.2.0")
+@extension("x-version", "1.2.1")
 @extension("x-keyword-order", #["additionalProperties", "required"])
 model Manifest {
   name: ProviderName;
@@ -105,10 +106,11 @@ scalar ProviderName extends string;
 @minValue(1)
 scalar ManifestTimeoutsValue extends integer;
 
-/** An https URL with a nonempty host, an optional port and no userinfo, so it can't carry credentials. No backslash or whitespace appears anywhere: a URL parser reads a backslash as a / and could then find userinfo in what looks like the path. The pattern leaves control characters to the not, which refuses a C0 or C1 control (U+0000 to U+001F, U+007F to U+009F) anywhere, a final newline included */
-@pattern("^https://[^/?#@: \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff\\\\]+(:[0-9]{1,5})?([/?#][^ \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff\\\\]*)?$")
-@extension("not", #{ pattern: "[\\u0000-\\u001f\\u007f-\\u009f]" })
-scalar HttpsUrl extends string;
+// The https URL shape is defined once, in common/url (Common.Url.https_url). HttpsUrl keeps its published name
+// as a bare $ref to it, with no description, so the alias rule reads it as unchanged (docs/contract/versioning.md).
+union HttpsUrl {
+  Common.Url.https_url,
+}
 
 /** A full git commit id, 40 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines */
 @pattern("^[0-9a-f]{40}$")

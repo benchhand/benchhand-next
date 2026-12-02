@@ -90,7 +90,7 @@ An upstream file the environment builder downloads into the environment's files 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `name` | `PinnedFileName` | yes | The file's name in the files folder, unique in the list |
-| `url` | `HttpsUrl` | yes | Where the builder downloads the file |
+| `url` | `https_url` | yes | Where the builder downloads the file |
 | `sha256` | `Sha256` | yes | The SHA-256 of exactly the file's bytes |
 
 ### `manifest.environment.freecad`
@@ -108,7 +108,7 @@ A FreeCAD addon pinned to one commit of its repository
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `url` | `HttpsUrl` | yes | The addon's git repository |
+| `url` | `https_url` | yes | The addon's git repository |
 | `commit` | `GitCommitId` | yes | The full commit id, never a branch, a tag or an abbreviated id |
 
 ### `manifest.environment.system`

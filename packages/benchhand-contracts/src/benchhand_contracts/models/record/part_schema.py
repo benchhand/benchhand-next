@@ -444,12 +444,7 @@ class DimensionSource(ContractModel):
     """
     the document, the measurement or the statement the dimensions come from
     """
-    url: Annotated[
-        str | None,
-        Field(
-            pattern="^https://[^/?#@: \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff\\\\]+(:[0-9]{1,5})?([/?#][^ \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff\\\\]*)?$"
-        ),
-    ] = None
+    url: common_schema.PublicUrl | None = None
     """
     where the datasheet is published
     """
@@ -490,12 +485,7 @@ class BoughtStep1(ContractModel):
     """
     the sha256 of the STEP file's bytes, which identifies it with or without an artifact
     """
-    url: Annotated[
-        str,
-        Field(
-            pattern="^https://[^/?#@: \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff\\\\]+(:[0-9]{1,5})?([/?#][^ \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff\\\\]*)?$"
-        ),
-    ]
+    url: common_schema.PublicUrl
     """
     where the STEP was downloaded
     """
@@ -513,7 +503,7 @@ class BoughtStep1(ContractModel):
     """
     verified: common_schema.Source | None = None
     """
-    for a generated STEP: the maker's verification of it
+    for a generated STEP: the maker's verification of it. The second conditional holds its url, when it names one, to Common.public_url, so it carries no userinfo; Common.source's url is left as it is
     """
 
 
@@ -531,12 +521,7 @@ class BoughtStep2(ContractModel):
     """
     the sha256 of the STEP file's bytes, which identifies it with or without an artifact
     """
-    url: Annotated[
-        str | None,
-        Field(
-            pattern="^https://[^/?#@: \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff\\\\]+(:[0-9]{1,5})?([/?#][^ \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff\\\\]*)?$"
-        ),
-    ] = None
+    url: common_schema.PublicUrl | None = None
     """
     where the STEP was downloaded
     """
@@ -554,7 +539,7 @@ class BoughtStep2(ContractModel):
     """
     verified: common_schema.Source | None = None
     """
-    for a generated STEP: the maker's verification of it
+    for a generated STEP: the maker's verification of it. The second conditional holds its url, when it names one, to Common.public_url, so it carries no userinfo; Common.source's url is left as it is
     """
 
 

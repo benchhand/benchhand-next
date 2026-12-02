@@ -1014,7 +1014,7 @@
           "$ref": "common.schema.json#/$defs/artifact_path"
         },
         "verified": {
-          "description": "for a generated STEP: the maker's verification of it",
+          "description": "for a generated STEP: the maker's verification of it. The second conditional holds its url, when it names one, to Common.public_url, so it carries no userinfo; Common.source's url is left as it is",
           "$ref": "common.schema.json#/$defs/source"
         }
       },
@@ -1023,6 +1023,40 @@
           "accessed"
         ]
       },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "origin": {
+                "const": "generated"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "verified"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "verified"
+            ]
+          },
+          "then": {
+            "properties": {
+              "verified": {
+                "properties": {
+                  "url": {
+                    "$ref": "common.schema.json#/$defs/public_url"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ],
       "anyOf": [
         {
           "required": [
@@ -1034,19 +1068,7 @@
             "artifact"
           ]
         }
-      ],
-      "if": {
-        "properties": {
-          "origin": {
-            "const": "generated"
-          }
-        }
-      },
-      "then": {
-        "required": [
-          "verified"
-        ]
-      }
+      ]
     },
     "step_origin": {
       "description": "Where a STEP comes from: the supplier, or generated, which needs the maker's verification",

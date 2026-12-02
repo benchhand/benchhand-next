@@ -197,11 +197,7 @@ Constraints: `pattern: "^https://[^\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a
 
 ### `public_url`
 
-An https URL with a nonempty host, an optional port and no userinfo, so it can't carry credentials. No backslash or whitespace appears anywhere: a URL parser reads a backslash as a / and could then find userinfo in what looks like the path. The pattern leaves control characters to the not, which refuses a C0 or C1 control (U+0000 to U+001F, U+007F to U+009F) anywhere, a final newline included. Provider.Manifest.HttpsUrl has the same pattern and not
-
-Type: string
-
-Constraints: `pattern: "^https://[^/?#@: \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff\\\\]+(:[0-9]{1,5})?([/?#][^ \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff\\\\]*)?$"`, `not: {"pattern": "[\\u0000-\\u001f\\u007f-\\u009f]"}`
+Type: [`https_url`](../common/url.md#https_url)
 
 ### `artifact_path`
 

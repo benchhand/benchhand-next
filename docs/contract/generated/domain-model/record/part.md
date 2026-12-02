@@ -219,7 +219,7 @@ Where a bought part's dimensions come from. A datasheet names its published url 
 |---|---|---|---|
 | `kind` | `dimension_source_kind = datasheet\|measurement\|customer` | yes |  |
 | `reference` | `text` | yes | the document, the measurement or the statement the dimensions come from |
-| `url` | `public_url` | no | where the datasheet is published |
+| `url` | `https_url` | no | where the datasheet is published |
 | `accessed` | `date` | no | the date the url was read |
 | `artifact` | `artifact_path` | no | a frozen copy of the document |
 | `sha256` | `sha256` | no |  |
@@ -236,10 +236,10 @@ The STEP that models a bought part, identified by its sha256: a supplier STEP, o
 |---|---|---|---|
 | `origin` | `step_origin = supplier\|generated` | yes |  |
 | `sha256` | `sha256` | yes | the sha256 of the STEP file's bytes, which identifies it with or without an artifact |
-| `url` | `public_url` | no | where the STEP was downloaded |
+| `url` | `https_url` | no | where the STEP was downloaded |
 | `accessed` | `date` | no | the date the url was read |
 | `artifact` | `artifact_path` | no | the committed STEP file, when the supplier's terms allow it |
-| `verified` | `source` | no | for a generated STEP: the maker's verification of it |
+| `verified` | `source` | no | for a generated STEP: the maker's verification of it. The second conditional holds its url, when it names one, to Common.public_url, so it carries no userinfo; Common.source's url is left as it is |
 
 ### `operation`
 

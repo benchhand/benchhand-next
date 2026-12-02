@@ -351,6 +351,12 @@ GENERATED_STEP = {
     "verified": VERIFICATION,
 }
 DATASHEET_ARTIFACT = "parts/LMP-0012/sources/625-2Z.pdf"
+TESTED = {
+    "kind": "test",
+    "reference": "Overlay test report of the generated STEP",
+    "url": DATASHEET_URL,
+    "accessed": "2026-11-28",
+}
 SOURCE_AT = "/bought_geometry/dimension_source"
 STEP_AT = "/bought_geometry/step"
 
@@ -441,7 +447,7 @@ def test_bought_geometry_on_a_part_that_is_not_bought_is_refused(part: dict[str,
         ),
         pytest.param(
             _step_without("verified", base=GENERATED_STEP),
-            (STEP_AT, "/$defs/bought_step/then/required"),
+            (STEP_AT, "/$defs/bought_step/allOf/0/then/required"),
             id="generated-step-without-verified",
         ),
         pytest.param(
@@ -491,22 +497,49 @@ def test_a_bought_geometry_fact_without_its_companion_is_refused_at_its_pointer(
         pytest.param("http://www.skf.com/625-2Z", id="not-https"),
     ],
 )
-@pytest.mark.parametrize("field", ["dimension_source", "step"])
-def test_a_bought_geometry_url_that_could_carry_credentials_is_refused(field: str, url: str) -> None:
-    part = _source_without(url=url) if field == "dimension_source" else _step_without(url=url)
-    assert {pointer for pointer, _ in _rule_failures(part)} == {f"/bought_geometry/{field}/url"}
+@pytest.mark.parametrize("field", ["dimension_source", "step", "step/verified"])
+def test_a_bought_geometry_url_with_userinfo_or_a_misread_host_is_refused(field: str, url: str) -> None:
+    assert {pointer for pointer, _ in _rule_failures(_with_url(field, url))} == {
+        f"/bought_geometry/{field}/url"
+    }
+
+
+def _with_url(field: str, url: str) -> dict[str, Any]:
+    """A bought part whose `field` (dimension_source, step or step/verified) names `url`."""
+    if field == "dimension_source":
+        return _source_without(url=url)
+    if field == "step":
+        return _step_without(url=url)
+    return _step_without(base=GENERATED_STEP, verified=TESTED | {"url": url})
+
+
+@pytest.mark.parametrize("field", ["dimension_source", "step", "step/verified"])
+def test_a_bought_geometry_url_with_a_query_and_a_fragment_validates(field: str) -> None:
+    """FR-082 refuses userinfo only; a datasheet link may carry a query."""
+    assert violations(PART_ID, _with_url(field, f"{DATASHEET_URL}?lang=en&rev=3#dimensions")) == []
+
+
+def test_a_verification_source_keeps_the_legacy_url_rule_elsewhere() -> None:
+    """Only the new verified pointer is held to public_url: a Common.source url outside it still takes
+    userinfo, as it did before."""
+    legacy = SOURCE | {"url": "https://user@www.iso.org/standard/34512.html"}
+    assert (
+        violations(PURCHASE_ID, purchase(lambda document: document["identity"].update(sources=[legacy])))
+        == []
+    )
 
 
 def _published(path: str) -> dict[str, Any]:
     return json.loads(files("benchhand_contracts").joinpath(path).read_text())
 
 
-def test_public_url_refuses_exactly_what_the_provider_https_url_refuses() -> None:
-    """Security S5: Records.Common.public_url keeps the pattern and the not of Provider.Manifest.HttpsUrl."""
-    public_url = _published("schemas/record/common.schema.json")["$defs"]["public_url"]
-    https_url = _published("schemas/provider/manifest.schema.json")["$defs"]["HttpsUrl"]
-    rule = ("pattern", "not")
-    assert {key: public_url[key] for key in rule} == {key: https_url[key] for key in rule}
+def test_both_url_names_are_bare_references_to_the_one_common_url_shape() -> None:
+    """ADR-0017: the https URL shape lives in common/url; record/common and provider/manifest only refer to it,
+    so record validation doesn't depend on the provider manifest."""
+    shape = {"$ref": "../common/url.schema.json#/$defs/https_url"}
+    assert _published("schemas/record/common.schema.json")["$defs"]["public_url"] == shape
+    assert _published("schemas/provider/manifest.schema.json")["$defs"]["HttpsUrl"] == shape
+    assert {"pattern", "not"} <= _published("schemas/common/url.schema.json")["$defs"]["https_url"].keys()
 
 
 def test_the_published_examples_name_a_supplier_step_by_sha256_and_url_alone() -> None:
@@ -529,5 +562,17 @@ def test_the_ajv_part_validator_agrees_on_the_bought_geometry_rules() -> None:
         _source_without("url", "accessed", artifact=DATASHEET_ARTIFACT),
         _step_without("verified", base=GENERATED_STEP),
         _step_without(url="https://user:token@www.skf.com/625-2Z"),  # gitleaks:allow (test literal)
+        _with_url("step/verified", "https://user:token@www.skf.com/625-2Z"),  # gitleaks:allow (test literal)
+        _with_url("step/verified", f"{DATASHEET_URL}?lang=en"),
     ]
-    assert _ajv_verdicts(PART_VALIDATOR, instances) == [True, True, False, False, False, False, False]
+    assert _ajv_verdicts(PART_VALIDATOR, instances) == [
+        True,
+        True,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        True,
+    ]

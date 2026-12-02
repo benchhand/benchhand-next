@@ -760,6 +760,19 @@ class ProjectPath(RootModel[str]):
     """
 
 
+class PublicUrl(RootModel[str]):
+    root: Annotated[
+        str,
+        Field(
+            examples=["https://www.skf.com/group/products/productid-625-2Z?lang=en#dimensions"],
+            pattern="^https://[^/?#@: \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff\\\\]+(:[0-9]{1,5})?([/?#][^ \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff\\\\]*)?$",
+        ),
+    ]
+    """
+    An https URL with a nonempty host, an optional port and no userinfo. No backslash or whitespace appears anywhere: a URL parser reads a backslash as a / and could then find userinfo in what looks like the path. The pattern leaves control characters to the not, which refuses a C0 or C1 control (U+0000 to U+001F, U+007F to U+009F) anywhere, a final newline included. A query or a fragment is allowed
+    """
+
+
 class Units(RootModel[quantity_schema.Units]):
     root: quantity_schema.Units
 

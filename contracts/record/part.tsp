@@ -269,8 +269,27 @@ union dimension_source_kind {
 /** The STEP that models a bought part, identified by its sha256: a supplier STEP, or a generated STEP that the maker verified. It names the url it was downloaded from (with the date) or a committed artifact. Naming an artifact freezes its bytes as required evidence; a STEP with no artifact is never checked for bytes */
 @extension("dependentRequired", #{ url: #["accessed"] })
 @extension("anyOf", #[#{ required: #["url"] }, #{ required: #["artifact"] }])
-@extension("if", #{ properties: #{ origin: #{ `const`: "generated" } } })
-@extension("then", #{ required: #["verified"] })
+@extension(
+  "allOf",
+  #[
+    #{
+      `if`: #{ properties: #{ origin: #{ `const`: "generated" } } },
+      then: #{ required: #["verified"] },
+    },
+    #{
+      `if`: #{ required: #["verified"] },
+      then: #{
+        properties: #{
+          verified: #{
+            properties: #{
+              url: #{ $ref: "common.schema.json#/$defs/public_url" },
+            },
+          },
+        },
+      },
+    }
+  ]
+)
 model bought_step {
   origin: step_origin;
 
@@ -286,7 +305,7 @@ model bought_step {
   /** the committed STEP file, when the supplier's terms allow it */
   artifact?: Common.artifact_path;
 
-  /** for a generated STEP: the maker's verification of it */
+  /** for a generated STEP: the maker's verification of it. The second conditional holds its url, when it names one, to Common.public_url, so it carries no userinfo; Common.source's url is left as it is */
   verified?: Common.source;
 }
 

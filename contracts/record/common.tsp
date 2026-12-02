@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import "@typespec/json-schema";
+import "../common/url.tsp";
 
 using TypeSpec.JsonSchema;
 
@@ -115,10 +116,11 @@ scalar date extends string;
 @pattern("^https://[^\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]+$")
 scalar url extends string;
 
-/** An https URL with a nonempty host, an optional port and no userinfo, so it can't carry credentials. No backslash or whitespace appears anywhere: a URL parser reads a backslash as a / and could then find userinfo in what looks like the path. The pattern leaves control characters to the not, which refuses a C0 or C1 control (U+0000 to U+001F, U+007F to U+009F) anywhere, a final newline included. Provider.Manifest.HttpsUrl has the same pattern and not */
-@pattern("^https://[^/?#@: \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff\\\\]+(:[0-9]{1,5})?([/?#][^ \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff\\\\]*)?$")
-@extension("not", #{ pattern: "[\\u0000-\\u001f\\u007f-\\u009f]" })
-scalar public_url extends string;
+// The https URL shape is defined once, in common/url (Common.Url.https_url). public_url only refers to it, with
+// no description, so the alias rule reads it as one definition (docs/contract/versioning.md).
+union public_url {
+  global.Common.Url.https_url,
+}
 
 /** A frozen supporting file, relative to hw/, under manufacturing/sources/ or a part's sources/ */
 @pattern("^(manufacturing/sources|parts/[A-Z]{2,5}-[0-9]{4}/sources)/[^\\\\]+$")

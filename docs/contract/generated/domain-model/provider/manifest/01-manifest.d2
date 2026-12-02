@@ -56,7 +56,7 @@ direction: right
     label: "PinnedFile  «type»"
     shape: sql_table
     "name": "PinnedFileName" { constraint: "req" }
-    "url": "HttpsUrl" { constraint: "req" }
+    "url": "https_url" { constraint: "req" }
     "sha256": "Sha256" { constraint: "req" }
   }
   "provider_manifest__environment__freecad": {
@@ -72,7 +72,7 @@ direction: right
     class: owned
     label: "FreecadAddon  «type»"
     shape: sql_table
-    "url": "HttpsUrl" { constraint: "req" }
+    "url": "https_url" { constraint: "req" }
     "commit": "GitCommitId" { constraint: "req" }
   }
   "provider_manifest__environment__system": {
