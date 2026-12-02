@@ -68,15 +68,27 @@ def _where(text: str, needle: str) -> tuple[int, int]:
     return before.count("\n") + 1, len(before) - (before.rfind("\n") + 1) + 1
 
 
+def _bounded(load: FlowLoad, bounds: FlowLimits = DEFAULT_LIMITS) -> FlowLoad:
+    """`load`, once every excerpt it gives and its caret line are within the excerpt bound, the caret line plus one
+    for an error at the end of an expression (FR-064). Every load through this module's helpers is checked."""
+    for issue in load.issues:
+        if issue.excerpt is not None:
+            assert len(issue.excerpt) <= bounds.excerpt_max_chars, issue
+            assert len(issue.caret) <= min(len(issue.excerpt), bounds.excerpt_max_chars) + 1, issue
+    return load
+
+
 def _load(
     folder: Path,
     rule_lists: dict[RuleListKind, VerifiedRuleList] | None = None,
     cel: SyntaxOnlyCel | None = None,
 ) -> FlowLoad:
-    return load_flow(
-        flow_source(folder),
-        cel=SyntaxOnlyCel() if cel is None else cel,
-        rule_lists=verified_bundles(folder) if rule_lists is None else rule_lists,
+    return _bounded(
+        load_flow(
+            flow_source(folder),
+            cel=SyntaxOnlyCel() if cel is None else cel,
+            rule_lists=verified_bundles(folder) if rule_lists is None else rule_lists,
+        )
     )
 
 
@@ -545,6 +557,26 @@ def test_a_minimum_width_excerpt_at_the_end_of_input_keeps_its_last_character(fl
     assert guard.finding().message.splitlines()[-2:] == ["&", " ^"]
 
 
+@pytest.mark.parametrize("width", [DEFAULT_LIMITS.excerpt_max_chars, 1])
+def test_trailing_spaces_before_the_end_of_input_dont_pad_the_caret(flow_folder: Path, width: int) -> None:
+    # A block-scalar guard keeps its trailing spaces, which the checker's column counts and the excerpt drops.
+    padding = " " * (20 * DEFAULT_LIMITS.excerpt_max_chars)
+    text = _seed(
+        flow_folder,
+        "flow.yaml",
+        _EDGE,
+        f"from: ground\n    to: intent\n    guard: |-\n      {_LONG_GUARD}{padding}",
+    )
+    load = _load_with(flow_folder, flow_source(flow_folder), FlowLimits(excerpt_max_chars=width))
+    guard = _only(load, loader.EXPRESSION)
+    line, start = _where(text, _LONG_GUARD + padding)
+    # The column stays the absolute one, past the spaces; the caret stands just after the last character shown.
+    assert (guard.line, guard.column) == (line, start + len(_LONG_GUARD) + len(padding))
+    assert guard.excerpt is not None and guard.excerpt.endswith("&") and len(guard.excerpt) <= width
+    assert guard.caret == " " * len(guard.excerpt) + "^"
+    assert guard.finding().message.splitlines()[-2:] == [guard.excerpt, guard.caret]
+
+
 def _checker_error(expression: str) -> CelIssue:
     """cel-expr-python's error for `expression`, with the checker's whole text as its message."""
     with pytest.raises(RuntimeError) as checked:
@@ -772,11 +804,14 @@ def _bound(issue: LoadIssue, file: str, limit: str) -> None:
 def _load_with(
     folder: Path, source: bytes, bounds: FlowLimits = DEFAULT_LIMITS, cel: SyntaxOnlyCel | None = None
 ) -> FlowLoad:
-    return load_flow(
-        source,
-        cel=SyntaxOnlyCel() if cel is None else cel,
-        rule_lists=verified_bundles(folder),
-        limits=bounds,
+    return _bounded(
+        load_flow(
+            source,
+            cel=SyntaxOnlyCel() if cel is None else cel,
+            rule_lists=verified_bundles(folder),
+            limits=bounds,
+        ),
+        bounds,
     )
 
 
@@ -1438,12 +1473,15 @@ def _contribution(
 def _load_contributions(
     folder: Path, *contributions: ContributionSource, bounds: FlowLimits = DEFAULT_LIMITS
 ) -> FlowLoad:
-    return load_flow(
-        flow_source(folder),
-        cel=RuleCel(),
-        rule_lists=verified_bundles(folder),
-        contributions=contributions,
-        limits=bounds,
+    return _bounded(
+        load_flow(
+            flow_source(folder),
+            cel=RuleCel(),
+            rule_lists=verified_bundles(folder),
+            contributions=contributions,
+            limits=bounds,
+        ),
+        bounds,
     )
 
 
