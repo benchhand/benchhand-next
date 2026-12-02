@@ -157,7 +157,7 @@ A `not` refuses an output that starts with `build/` or holds `..` anywhere, as a
 `record/bundle-manifest.schema.json` 1.1.0 adds the optional boolean `expected_when_run` (spec 001, FR-017 as amended on 2026-11-30 (H-4), and FR-072). The field is optional, so the change is additive and raises the minor version. Migration note: none.
 
 - `true` means that the pinned check list expected the bundle's check for the version, under the profile in force when the check ran. The engine writes the field at run time, never at read time, so a later profile change can't clear the failure.
-- `false` marks a diagnostic. No check expected it, so its failure blocks nothing.
+- `false` marks a diagnostic that no check expected when it ran, so its failure doesn't make the version ineligible for good. If the profile in force later expects a check that the bundle matches, the bundle's result still counts toward that check.
 - An absent value means expected. A bundle sealed before 1.1.0 has no record, and reading it as a diagnostic would let a missing field clear a failure. Read as expected, its failed applicable result keeps the version ineligible, which fails closed.
 
 `provider/protocol.schema.json` 1.2.0 makes these changes for spec 010 (FR-029, FR-051, FR-052):

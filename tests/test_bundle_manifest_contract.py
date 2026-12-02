@@ -185,7 +185,6 @@ def test_the_descriptions_keep_the_version_digest_apart_from_the_build_digest() 
     assert "different value" in schema["description"]
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
 def test_a_bundle_records_whether_its_check_was_expected_when_it_ran_as_a_boolean() -> None:
     # spec 001, FR-017 H-4 and FR-072: the record is true, false or absent, and absent counts as expected.
     bound = {"files": {"result.json": DIGEST}, "version_manifest_sha256": DIGEST}
@@ -198,6 +197,7 @@ def test_a_bundle_records_whether_its_check_was_expected_when_it_ran_as_a_boolea
     assert _pointers({**bound, "expected_when_run": "yes"}) == {"/expected_when_run"}
 
 
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
 def test_the_ajv_validator_agrees_on_the_new_fields() -> None:
     instances = [
         _version_example(),

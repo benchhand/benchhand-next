@@ -367,10 +367,11 @@ def failed_checks(
     Every bundle bound to that manifest counts, a rerun's beside the one it reran, and a bundle bound to another
     manifest is another version's. A result is applicable when its obligation is due at or before the version's
     stage and in scope for its service class. Each bundle's ``expected_when_run`` says whether its check was
-    expected when it ran: True makes its failure permanent, False makes it a diagnostic that blocks nothing, and
-    None counts as expected. A failure counts for the check that produced its bundle (``producing_check``). None
-    when a failed bundle matches several checks and names none, so its check can't be told. An unsealed version has
-    no bound result, so nothing failed."""
+    expected when it ran: True makes its failure permanent, and None counts as expected. False makes it a diagnostic
+    whose failure isn't listed here, so it doesn't make the version ineligible for good. A check expected now that
+    the bundle matches still reads its result through ``match_expected``. A failure counts for the check that
+    produced its bundle (``producing_check``). None when a failed bundle matches several checks and names none, so
+    its check can't be told. An unsealed version has no bound result, so nothing failed."""
     if manifest_sha256 is None:
         return ()
     failed: set[str] = set()
