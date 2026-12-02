@@ -371,6 +371,26 @@ def test_a_failed_bundle_recording_a_check_its_identity_lacks_fails_closed() -> 
     assert failed_checks((sweep,), SHA) is None
 
 
+@pytest.mark.parametrize("recorded", ["sweep.full", "no_such.check"])
+def test_a_failed_bundle_recording_a_check_no_identity_of_it_matches_fails_closed(recorded: str) -> None:
+    # A smoke sweep's identity matches no pinned check. Its run records a check, so its failure is never dropped:
+    # a later passing full sweep can't leave the version with no failure on record.
+    smoke = _sweep("motion/v4/smoke", _row(ResultOutcome.fail), smoke=True).with_manifest(
+        _manifest(check=recorded, expected_when_run=True)
+    )
+    full = _sweep("motion/v4/sweep-2").with_manifest(_manifest(check="sweep.full", expected_when_run=True))
+    assert failed_checks((smoke,), SHA) is None
+    assert failed_checks((smoke, full), SHA) is None
+
+
+def test_a_passing_bundle_recording_a_check_its_identity_lacks_is_no_evidence_of_it() -> None:
+    smoke = _sweep("motion/v4/smoke", smoke=True).with_manifest(_manifest(check="sweep.full"))
+    evidence = match_expected(_expect("sweep.full"), (smoke,), {}, SHA)
+    assert evidence is not None
+    assert [facts.present for facts in evidence.expected_checks] == [False]
+    assert evidence.results == ()
+
+
 def test_a_failed_bundle_bound_to_another_manifest_is_another_versions() -> None:
     bundles = (
         _sweep("motion/v3/sweep-1", _row(ResultOutcome.fail), sha=OTHER_SHA),

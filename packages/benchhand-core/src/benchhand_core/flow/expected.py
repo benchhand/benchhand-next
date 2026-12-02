@@ -360,18 +360,21 @@ def _results(check: str, matched: _Matched) -> list[ResultFacts]:
 
 class _Unattributed(Exception):
     """A failed bundle whose check can't be told: it matches several checks' identities and records none of them,
-    or it records a check whose identity it lacks."""
+    or it records a check that isn't pinned or whose identity it lacks."""
 
 
 def producing_check(bundle: SealedBundle) -> str | None:
-    """The check that produced ``bundle``, by the rule of ``_counts_for``: the check its manifest records when its
-    identity matches that check, or else the one pinned check whose identity it matches. None when it matches none,
-    so it is no check's evidence. Raises ``_Unattributed`` when it matches several and records none of them, or
-    when it records a check whose identity it lacks, so its failure is never counted for a check it didn't run as."""
+    """The check that produced ``bundle``, by the rule of ``_counts_for``. A bundle whose manifest records a check
+    is that check's when it has that pinned check's identity, and otherwise raises ``_Unattributed``, even when it
+    matches no identity at all, so a recorded run's failure is never dropped or counted for a check it didn't run
+    as. A bundle that records none is the one pinned check whose identity it matches, None when it matches none,
+    so it is no check's evidence, and raises ``_Unattributed`` when it matches several."""
     matched = [check for check in sorted(PINNED_CHECK_IDS) if matches(pinned_evidence(check), bundle)]
-    if bundle.check in matched:
-        return bundle.check
-    if len(matched) > 1 or (matched and bundle.check is not None):
+    if bundle.check is not None:
+        if bundle.check in matched:
+            return bundle.check
+        raise _Unattributed
+    if len(matched) > 1:
         raise _Unattributed
     return matched[0] if matched else None
 
