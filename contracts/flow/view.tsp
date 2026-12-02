@@ -70,6 +70,7 @@ model FindingsOfActivity {
 model ObligationsView {
   @extension("const", "obligations")
   view: FlowPhaseView;
+
   ...PhaseViewCommon;
 
   /** hw/requirements.yaml, each requirement with its verification method. Absent until the document exists */
@@ -83,6 +84,7 @@ model ObligationsView {
 model RisksAndOptionsView {
   @extension("const", "risks_and_options")
   view: FlowPhaseView;
+
   ...PhaseViewCommon;
 
   /** hw/requirements.yaml, each requirement with its risk. Absent until the document exists */
@@ -96,6 +98,7 @@ model RisksAndOptionsView {
 model IterationsAndCoverageView {
   @extension("const", "iterations_and_coverage")
   view: FlowPhaseView;
+
   ...PhaseViewCommon;
   // STUB(bhn-1w2n): the iterations and the coverage join once FR-067 names the record data they read.
 }
@@ -104,6 +107,7 @@ model IterationsAndCoverageView {
 model PacketsView {
   @extension("const", "packets")
   view: FlowPhaseView;
+
   ...PhaseViewCommon;
   // STUB(bhn-1w2n): the packets and their entry criteria join once FR-067 names the record data they read.
 }
@@ -112,8 +116,55 @@ model PacketsView {
 model TrialsView {
   @extension("const", "trials")
   view: FlowPhaseView;
+
   ...PhaseViewCommon;
 
   /** The trials of hw/trials.yaml, as the document holds them. Empty until the document exists */
   trials: Records.Trial.trial[];
 }
+
+const briefBeforeTheDocuments = #{
+  view: "obligations",
+  phase: #{
+    id: "brief",
+    label: "Brief",
+    view: "obligations",
+    stages: #[
+      Records.Common.stage.ground,
+      Records.Common.stage.intent,
+      Records.Common.stage.specify
+    ],
+  },
+  decisions_on_version: #[],
+  accepted_not_verified: #[],
+  findings_by_route: #[],
+  verification: #[],
+};
+
+const issueARevisionOfV3 = #{
+  view: "packets",
+  phase: #{
+    id: "issue",
+    label: "Issue a revision",
+    view: "packets",
+    stages: #[Records.Common.stage.release],
+  },
+  decisions_on_version: #[],
+  accepted_not_verified: #[
+    #{
+      check: "sweep.full",
+      bundle: ".benchhand/sealed/checks/v3/assembly-access",
+      obligation: "assembly.access@op:op-1",
+      outcome: "unknown",
+      due: true,
+      in_scope: true,
+      accepted_not_verified: true,
+    }
+  ],
+  findings_by_route: #[],
+};
+
+@@example(PhaseView, briefBeforeTheDocuments);
+@@example(PhaseView, issueARevisionOfV3);
+@@example(ObligationsView, briefBeforeTheDocuments);
+@@example(PacketsView, issueARevisionOfV3);

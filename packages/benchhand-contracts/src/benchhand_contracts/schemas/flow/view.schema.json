@@ -22,6 +22,49 @@
       "$ref": "#/$defs/TrialsView"
     }
   ],
+  "examples": [
+    {
+      "view": "obligations",
+      "phase": {
+        "id": "brief",
+        "label": "Brief",
+        "view": "obligations",
+        "stages": [
+          "ground",
+          "intent",
+          "specify"
+        ]
+      },
+      "decisions_on_version": [],
+      "accepted_not_verified": [],
+      "findings_by_route": [],
+      "verification": []
+    },
+    {
+      "view": "packets",
+      "phase": {
+        "id": "issue",
+        "label": "Issue a revision",
+        "view": "packets",
+        "stages": [
+          "release"
+        ]
+      },
+      "decisions_on_version": [],
+      "accepted_not_verified": [
+        {
+          "check": "sweep.full",
+          "bundle": ".benchhand/sealed/checks/v3/assembly-access",
+          "obligation": "assembly.access@op:op-1",
+          "outcome": "unknown",
+          "due": true,
+          "in_scope": true,
+          "accepted_not_verified": true
+        }
+      ],
+      "findings_by_route": []
+    }
+  ],
   "$defs": {
     "OwnerDecision": {
       "description": "One of the owner's decision records, a gate decision or a design decision, as record/decision holds it",
@@ -107,7 +150,26 @@
             "$ref": "../record/verification-row.schema.json"
           }
         }
-      }
+      },
+      "examples": [
+        {
+          "view": "obligations",
+          "phase": {
+            "id": "brief",
+            "label": "Brief",
+            "view": "obligations",
+            "stages": [
+              "ground",
+              "intent",
+              "specify"
+            ]
+          },
+          "decisions_on_version": [],
+          "accepted_not_verified": [],
+          "findings_by_route": [],
+          "verification": []
+        }
+      ]
     },
     "RisksAndOptionsView": {
       "description": "Choose a design: the risks and the options (FR-067)",
@@ -244,7 +306,33 @@
             "$ref": "#/$defs/FindingsOfActivity"
           }
         }
-      }
+      },
+      "examples": [
+        {
+          "view": "packets",
+          "phase": {
+            "id": "issue",
+            "label": "Issue a revision",
+            "view": "packets",
+            "stages": [
+              "release"
+            ]
+          },
+          "decisions_on_version": [],
+          "accepted_not_verified": [
+            {
+              "check": "sweep.full",
+              "bundle": ".benchhand/sealed/checks/v3/assembly-access",
+              "obligation": "assembly.access@op:op-1",
+              "outcome": "unknown",
+              "due": true,
+              "in_scope": true,
+              "accepted_not_verified": true
+            }
+          ],
+          "findings_by_route": []
+        }
+      ]
     },
     "TrialsView": {
       "description": "Make and test: the trials (FR-067)",

@@ -215,7 +215,47 @@ class BenchhandPerPhaseViewDataProvisional(
 ):
     root: Annotated[
         ObligationsView | RisksAndOptionsView | IterationsAndCoverageView | PacketsView | TrialsView,
-        Field(discriminator="view", title="benchhand per-phase view data, provisional"),
+        Field(
+            discriminator="view",
+            examples=[
+                {
+                    "view": "obligations",
+                    "phase": {
+                        "id": "brief",
+                        "label": "Brief",
+                        "view": "obligations",
+                        "stages": ["ground", "intent", "specify"],
+                    },
+                    "decisions_on_version": [],
+                    "accepted_not_verified": [],
+                    "findings_by_route": [],
+                    "verification": [],
+                },
+                {
+                    "view": "packets",
+                    "phase": {
+                        "id": "issue",
+                        "label": "Issue a revision",
+                        "view": "packets",
+                        "stages": ["release"],
+                    },
+                    "decisions_on_version": [],
+                    "accepted_not_verified": [
+                        {
+                            "check": "sweep.full",
+                            "bundle": ".benchhand/sealed/checks/v3/assembly-access",
+                            "obligation": "assembly.access@op:op-1",
+                            "outcome": "unknown",
+                            "due": True,
+                            "in_scope": True,
+                            "accepted_not_verified": True,
+                        }
+                    ],
+                    "findings_by_route": [],
+                },
+            ],
+            title="benchhand per-phase view data, provisional",
+        ),
     ]
     """
     Provisional: the read-only data of one phase's view (spec 001, FR-067). The engine gives it from one server-side assessment of the version, so the page and the agent read the same blockers; the page reads it and asks nothing. The phase is derived on every read and never stored (FR-066). A view holds record fields and the profile's fixed labels only, never prose of its own. One variant per view of flow/flow's FlowPhaseView, told apart by view

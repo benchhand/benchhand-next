@@ -96,7 +96,9 @@ def _published(contract: str) -> dict[str, Any]:
 
 def _examples(contract: str) -> list[Any]:
     """The valid examples of a record contract's root, which its own contract tests hold valid."""
-    cases = json.loads((files("benchhand_contracts") / f"examples/{contract}.examples.json").read_text())["cases"]
+    cases = json.loads((files("benchhand_contracts") / f"examples/{contract}.examples.json").read_text())[
+        "cases"
+    ]
     return next(case["valid"] for case in cases if case["schema_id"].endswith(f"{contract}.schema.json"))
 
 

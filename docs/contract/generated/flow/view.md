@@ -11,6 +11,57 @@ Provisional: the read-only data of one phase's view (spec 001, FR-067). The engi
 
 Type: [`ObligationsView`](#obligationsview) or [`RisksAndOptionsView`](#risksandoptionsview) or [`IterationsAndCoverageView`](#iterationsandcoverageview) or [`PacketsView`](#packetsview) or [`TrialsView`](#trialsview)
 
+Example:
+
+```json
+{
+  "view": "obligations",
+  "phase": {
+    "id": "brief",
+    "label": "Brief",
+    "view": "obligations",
+    "stages": [
+      "ground",
+      "intent",
+      "specify"
+    ]
+  },
+  "decisions_on_version": [],
+  "accepted_not_verified": [],
+  "findings_by_route": [],
+  "verification": []
+}
+```
+
+Example:
+
+```json
+{
+  "view": "packets",
+  "phase": {
+    "id": "issue",
+    "label": "Issue a revision",
+    "view": "packets",
+    "stages": [
+      "release"
+    ]
+  },
+  "decisions_on_version": [],
+  "accepted_not_verified": [
+    {
+      "check": "sweep.full",
+      "bundle": ".benchhand/sealed/checks/v3/assembly-access",
+      "obligation": "assembly.access@op:op-1",
+      "outcome": "unknown",
+      "due": true,
+      "in_scope": true,
+      "accepted_not_verified": true
+    }
+  ],
+  "findings_by_route": []
+}
+```
+
 ## Definitions
 
 ### `OwnerDecision`
@@ -49,6 +100,28 @@ Type: object
 | `verification` | array of [`verification-row.schema.json`](../record/verification-row.md) | yes | The rows of hw/verification.csv. Empty until the document exists |
 
 No other properties are allowed.
+
+Example:
+
+```json
+{
+  "view": "obligations",
+  "phase": {
+    "id": "brief",
+    "label": "Brief",
+    "view": "obligations",
+    "stages": [
+      "ground",
+      "intent",
+      "specify"
+    ]
+  },
+  "decisions_on_version": [],
+  "accepted_not_verified": [],
+  "findings_by_route": [],
+  "verification": []
+}
+```
 
 ### `RisksAndOptionsView`
 
@@ -99,6 +172,35 @@ Type: object
 | `findings_by_route` | array of [`FindingsOfActivity`](#findingsofactivity) | yes | The version's findings, grouped by the activity that owns them, which the profile's route table sets (FR-070) |
 
 No other properties are allowed.
+
+Example:
+
+```json
+{
+  "view": "packets",
+  "phase": {
+    "id": "issue",
+    "label": "Issue a revision",
+    "view": "packets",
+    "stages": [
+      "release"
+    ]
+  },
+  "decisions_on_version": [],
+  "accepted_not_verified": [
+    {
+      "check": "sweep.full",
+      "bundle": ".benchhand/sealed/checks/v3/assembly-access",
+      "obligation": "assembly.access@op:op-1",
+      "outcome": "unknown",
+      "due": true,
+      "in_scope": true,
+      "accepted_not_verified": true
+    }
+  ],
+  "findings_by_route": []
+}
+```
 
 ### `TrialsView`
 
