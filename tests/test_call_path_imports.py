@@ -48,7 +48,7 @@ EXCEPTIONS: frozenset[tuple[str, str]] = frozenset(
         # `record migrate` (spec 009, FR-018) stays as it is on main, outside the chain. Spec 46's epic, bhn-m2vc,
         # gives migration a descriptor and a chain route, and removes this entry. No such code imports a tool-body
         # module yet, so the entry is unused today; it stays so the list holds only this one exception.
-        ("benchhand.cli", "benchhand_core.record.migrate"),
+        ("benchhand.cli.app", "benchhand_core.record.migrate"),
     }
 )
 
@@ -226,12 +226,12 @@ def test_no_edge_module_reaches_a_tool_body_outside_the_chain() -> None:
     all_modules = modules_under(PACKAGES)
     edge_modules = modules_under(PACKAGES, EDGE_PACKAGES)
 
-    assert "benchhand.cli" in edge_modules  # the walk covers something
+    assert {"benchhand.cli", "benchhand.cli.app"} <= set(edge_modules)  # the walk covers every module in the cli package
     assert call_path_violations(all_modules, edge_modules) == []
 
 
 def test_the_exception_list_holds_only_record_migrate() -> None:
-    assert EXCEPTIONS == {("benchhand.cli", "benchhand_core.record.migrate")}
+    assert EXCEPTIONS == {("benchhand.cli.app", "benchhand_core.record.migrate")}
 
 
 def _write(root: Path, relative: str, text: str = "") -> None:
