@@ -30,6 +30,7 @@ PolicyContribution = contribution_schema.BenchhandPolicyProviderContributionProv
 __all__ = [
     "CheckedExpression",
     "Contribution",
+    "ContributionSource",
     "Flow",
     "FlowLoad",
     "LoadIssue",
@@ -104,13 +105,29 @@ class VerifiedRuleList:
 
 
 @dataclass(frozen=True)
-class Contribution:
-    """What one policy provider adds to the flow (spec 001, FR-006; research R15), as spec 002's host loaded it
-    (002, FR-039): the provider's name and version, its `PolicyContribution` model, and the verified bundle of
-    each rule list the model names. The engine calls no provider."""
+class ContributionSource:
+    """What spec 002's host gives `load_flow` for one policy provider (002, FR-039; spec 001, FR-006, research
+    R15): the provider's name and version, the raw bytes of its contribution file with the file's path relative to
+    the provider's root, and the verified bundle of each rule list the file names. The loader bounds and parses
+    the bytes itself (FR-063), so no bound can be skipped by handing over a parsed model. The engine calls no
+    provider."""
 
     provider: str
     version: str
+    path: str
+    source: bytes
+    rule_lists: Mapping[RuleListKind, VerifiedRuleList]
+
+
+@dataclass(frozen=True)
+class Contribution:
+    """One policy provider's contribution as `load_flow` accepted it: its name and version, the path of its
+    contribution file relative to the provider's root, the `PolicyContribution` model the loader parsed from that
+    file, and the verified bundle of each rule list the model names."""
+
+    provider: str
+    version: str
+    path: str
     contribution: PolicyContribution
     rule_lists: Mapping[RuleListKind, VerifiedRuleList]
 
