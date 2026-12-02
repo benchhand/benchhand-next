@@ -9,6 +9,7 @@ spec 010, FR-074; security S1). These tests stop at the loader's handoff; the la
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
 
@@ -357,7 +358,7 @@ def test_a_refused_user_item_keeps_the_next_finding_on_its_written_index(tmp_pat
     )
 
 
-def test_a_nul_in_a_project_location_gives_a_finding_and_keeps_the_others(tmp_path: Path) -> None:
+def test_a_nul_in_a_project_location_is_unresolved_and_keeps_the_others(tmp_path: Path) -> None:
     user_dir = tmp_path / "home" / ".config" / "benchhand"
     manifest = _manifest(user_dir / "p")
     pinned = f'{{ path = "{manifest}", sha256 = "{PIN}" }}'
@@ -368,10 +369,13 @@ def test_a_nul_in_a_project_location_gives_a_finding_and_keeps_the_others(tmp_pa
 
     assert [location.path for location in loaded.providers.authorized] == [manifest.resolve()]
     assert [(location.location, location.reason) for location in loaded.providers.unauthorized] == [
-        (f"bad\x00/{MANIFEST}", UnauthorizedReason.PROJECT_ONLY)
+        (f"bad\x00/{MANIFEST}", UnauthorizedReason.UNRESOLVED)
     ]
     (finding,) = loaded.findings
-    assert (finding.code, finding.pointer) == (SETTINGS_PROVIDER_UNAUTHORIZED, "/providers/manifests/0")
+    assert (finding.code, finding.pointer) == (SETTINGS_PROVIDER_UNRESOLVED, "/providers/manifests/0")
+    assert finding.message.split(": ", 1)[1] == (
+        "providers.manifests[0] can't be resolved (EINVAL), so the provider stays unstarted"
+    )
     assert "null byte" not in finding.model_dump_json()
     assert "\\u0000" not in finding.model_dump_json()
 
@@ -439,4 +443,58 @@ def test_conflicting_pins_for_one_file_authorize_neither(tmp_path: Path) -> None
         (SETTINGS_PROVIDER_PIN_CONFLICT, Severity.error, "~/.config/benchhand/benchhand.toml line 6"),
     ]
     assert loaded.findings[2].message.split(": ", 1)[1].startswith("providers.manifests[3] names ")
+    _assert_no_location_quoted(loaded, str(manifest), PIN, OTHER_PIN)
+
+
+def _hard_link(manifest: Path) -> str:
+    """A second name for ``manifest`` in its own directory: another path string, the same file."""
+    alias = manifest.with_name("alias.toml")
+    os.link(manifest, alias)
+    return f"p/{alias.name}"
+
+
+def _case_variant(manifest: Path) -> str:
+    """``manifest`` spelled in upper case, which a case-insensitive file system resolves to the same file."""
+    variant = manifest.with_name(manifest.name.upper())
+    if not variant.exists() or not variant.samefile(manifest):
+        pytest.skip("the file system is case-sensitive")
+    return f"p/{variant.name}"
+
+
+ALIASES = pytest.mark.parametrize("alias", [_hard_link, _case_variant], ids=["hard-link", "case-variant"])
+
+
+@ALIASES
+@pytest.mark.parametrize("pinned_first", [True, False])
+def test_a_pin_survives_an_alias_with_another_spelling(tmp_path: Path, alias, pinned_first: bool) -> None:  # noqa: ANN001
+    manifest = _manifest(tmp_path / "home" / ".config" / "benchhand" / "p")
+    pinned = f'{{ path = "{manifest}", sha256 = "{PIN}" }}'
+    unpinned = f'"{alias(manifest)}"'
+    entries = [pinned, unpinned] if pinned_first else [unpinned, pinned]
+
+    loaded = load_config(_paths(tmp_path, user=f"[providers]\nmanifests = [{', '.join(entries)}]\n"))
+
+    assert loaded.findings == ()
+    (authorized,) = loaded.providers.authorized
+    assert (authorized.location, authorized.sha256) == (str(manifest), PIN)
+
+
+@ALIASES
+def test_conflicting_pins_through_an_alias_authorize_neither(tmp_path: Path, alias) -> None:  # noqa: ANN001
+    manifest = _manifest(tmp_path / "home" / ".config" / "benchhand" / "p")
+    user = (
+        "[providers]\nmanifests = [\n"
+        f'  {{ path = "{manifest}", sha256 = "{PIN}" }},\n'
+        f'  {{ path = "{alias(manifest)}", sha256 = "{OTHER_PIN}" }},\n'
+        "]\n"
+    )
+
+    loaded = load_config(_paths(tmp_path, user=user))
+
+    assert loaded.providers.authorized == ()
+    assert [location.reason for location in loaded.providers.unauthorized] == [
+        UnauthorizedReason.CONFLICTING_PINS,
+        UnauthorizedReason.CONFLICTING_PINS,
+    ]
+    assert [finding.code for finding in loaded.findings] == [SETTINGS_PROVIDER_PIN_CONFLICT] * 2
     _assert_no_location_quoted(loaded, str(manifest), PIN, OTHER_PIN)
