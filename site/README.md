@@ -90,7 +90,7 @@ The links validator then fails the build on any broken page link or anchor, and 
 ## The CLI reference
 
 `scripts/cli-reference.mjs` runs `uv run --locked typer benchhand.cli utils docs` in the workspace environment and writes the result as the CLI page.
-Change a command's help in `packages/benchhand/src/benchhand/cli.py`; the build needs `uv` on `PATH` and the workspace synced.
+Change a command's help in `packages/benchhand/src/benchhand/cli/app.py`; the build needs `uv` on `PATH` and the workspace synced.
 
 ## The Python API
 

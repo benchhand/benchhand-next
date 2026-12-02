@@ -30,7 +30,7 @@ The layers stack from the clients down to storage. The contracts sit beside them
 | Claude Code CLI, Claude Desktop, Codex CLI, OpenCode, Pi | Outside benchhand | Probe runs in `docs/client-support.md`; run records for Claude Code, Codex, OpenCode and Pi in `tools/probe/runs/` |
 | Codex / ChatGPT desktop | Open, Phase 0 | `docs/client-support.md`: "manual run needed". Phase 0 runs the probe in the 7 hosts |
 | Kiro CLI | Open, Phase 0 | `docs/client-support.md`: Kiro connects and lists the probe tools, and the model's tools lack them, under the default and a custom agent |
-| benchhand CLI | On `main` | `packages/benchhand/src/benchhand/cli.py` has `version` and `record migrate`, which the `record-migration` feature flag keeps off at the first release. The other subcommands, `rules compile` included, are in Phase 3 |
+| benchhand CLI | On `main` | `packages/benchhand/src/benchhand/cli/app.py` has `version` and `record migrate`, which the `record-migration` feature flag keeps off at the first release. The other subcommands, `rules compile` included, are in Phase 3 |
 | Browser UI | Phase 5 | `ui/` holds only `shared/` on `main`. Phase 5 builds the viewer, concept, gallery, gate card and flow view |
 | benchhand server and its MCP surface, interaction layer and tools | Phase 3, Apps and tasks Phase 5 | No `benchhand mcp` on `main`. Phase 3 lists the tools; Phase 4 the output, drawing and release tools |
 | Preview host | Phase 5 | Not on `main` |

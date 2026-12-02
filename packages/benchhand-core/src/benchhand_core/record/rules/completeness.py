@@ -34,6 +34,9 @@ UNUSED_PART = "record.unused_part"
 MISSING_PART = "bom.missing_part"
 UNUSED_CHECK = "unused-part-folder check"
 BOM_ROW_CHECK = "BOM-row check"
+BOM_REFUSED_REASON = (
+    f"{BOM} is past a work limit, so it was not read"  # the one skip of each check that needs it
+)
 
 
 @dataclass(frozen=True)
@@ -107,11 +110,17 @@ def _unchecked_reason(placed: Inventory | None) -> str:
 def _skips(read: RecordRead, placed: Inventory | None) -> list[Finding]:
     """The checks `completeness` didn't run that had something to check: a part record, or a placed part."""
     if placed is None or placed.refused:
-        if not read.parts:
-            return []
-        why = _unchecked_reason(placed)
-        return [_skipped(UNUSED_CHECK, ASSEMBLY, why), _skipped(BOM_ROW_CHECK, ASSEMBLY, why)]
-    if read.bom is None and _placed_parts(read, placed):
+        if read.parts:
+            why = _unchecked_reason(placed)
+            return [_skipped(UNUSED_CHECK, ASSEMBLY, why), _skipped(BOM_ROW_CHECK, ASSEMBLY, why)]
+        if BOM in read.refused_paths:  # no part record to judge, but the refused BOM is still a named skip
+            return [_skipped(BOM_ROW_CHECK, BOM, BOM_REFUSED_REASON)]
+        return []
+    if read.bom is not None:
+        return []
+    if BOM in read.refused_paths:
+        return [_skipped(BOM_ROW_CHECK, BOM, BOM_REFUSED_REASON)]
+    if _placed_parts(read, placed):
         return [_skipped(BOM_ROW_CHECK, BOM, f"{BOM} doesn't read")]
     return []
 

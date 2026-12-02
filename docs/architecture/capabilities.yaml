@@ -54,7 +54,7 @@ open_questions:
       - source: docs/adr/0001-mcp-only-interface.md:11
         says: ADR-0001 lists mcp, serve, install, doctor, setup, policy
           and debug call, without rules compile (ADR-0020 adds it).
-      - source: packages/benchhand/src/benchhand/cli.py:17
+      - source: packages/benchhand/src/benchhand/cli/app.py:17
         says: main has version and record migrate, and neither list
           names them.
   - id: policy-resources
@@ -493,7 +493,7 @@ capabilities:
       uses the same rules and is not behind the flag.'
     evidence:
       - packages/benchhand-core/src/benchhand_core/record/migrate/service.py:674
-      - packages/benchhand/src/benchhand/cli.py:43
+      - packages/benchhand/src/benchhand/cli/app.py:43
       - packages/benchhand/src/benchhand/flags.py:35
     owner:
       - packages/benchhand-core
@@ -1375,7 +1375,7 @@ capabilities:
     status: partial
     scope: baseline
     evidence:
-      - packages/benchhand/src/benchhand/cli.py:17
+      - packages/benchhand/src/benchhand/cli/app.py:17
     note: Only version and record migrate are on main; the plan's
       subcommands arrive in Phases 3 to 6.
     owner:
@@ -4820,26 +4820,26 @@ cli:
     capability: cli-app
     status: built
     evidence:
-      - packages/benchhand/src/benchhand/cli.py:28
+      - packages/benchhand/src/benchhand/cli/app.py:28
     phase: 1
     access: read
     role: admin
     source:
       kind: code
-      ref: packages/benchhand/src/benchhand/cli.py:28
+      ref: packages/benchhand/src/benchhand/cli/app.py:28
     open_questions:
       - cli-command-list
   - name: record migrate
     capability: record-migrate
     status: built
     evidence:
-      - packages/benchhand/src/benchhand/cli.py:43
+      - packages/benchhand/src/benchhand/cli/app.py:43
     phase: 1
     access: write
     role: admin
     source:
       kind: code
-      ref: packages/benchhand/src/benchhand/cli.py:42
+      ref: packages/benchhand/src/benchhand/cli/app.py:42
     note: Behind the record-migration feature flag, off by default; with
       it off the command refuses with feature.disabled.
     open_questions:
