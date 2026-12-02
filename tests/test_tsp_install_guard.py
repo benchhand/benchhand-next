@@ -2,12 +2,13 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Nothing tracked runs ``tsp install``, ``tsp init`` or a bare ``tsp``.
+"""Nothing tracked can run the TypeSpec compiler's package download.
 
-``contracts/osv-scanner.toml`` ignores the tar advisories in the lockfile because the only code that calls tar
-is ``@typespec/compiler``'s package download, which ``tsp install`` and ``tsp init`` run and ``tsp compile``
-doesn't. The ignore is honest only while no script, recipe, workflow or task here runs those commands, so this
-test fails when one does."""
+``contracts/osv-scanner.toml`` ignores the tar advisories in the contracts lockfile because the only code that
+calls tar is ``@typespec/compiler``'s package download. ``tsp install`` and ``tsp init`` run it
+(``core/cli/cli.js:272``, ``init/init.js:83``, both through ``install/install.js:61``); ``tsp compile`` and the
+``compile()`` API don't. The ignore is honest only while nothing here runs those entry points, so this test scans
+every tracked text file, whatever its type, and fails when one does."""
 
 from __future__ import annotations
 
@@ -20,93 +21,167 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
-# `tsp` as a command word (not `main.tsp`, `tsp-output` or `@typespec/tsp`) followed by nothing, a command
-# separator, an option, or one of the subcommands that download packages.
-SHELL_RUN = re.compile(r"(?<![\w.\-])tsp(?=\s*$|\s*[;&|)]|\s+(?:install|init)\b|\s+-)")
-# The same in Python source, where the command is an argv list: `[str(tsp), "install"]` or `[str(tsp)]`.
-PYTHON_ARGV_RUN = re.compile(r"""\btsp\)?\s*,\s*["'](?:install|init)["']|\[\s*(?:str\()?tsp\)?\s*\]""")
-# The tracked files that hold commands. Prose (docs, specs) and the prototype's reference tree may name the
-# commands to forbid them.
-SHELL_FILE = re.compile(r"(?:^|/)(?:justfile|mise\.toml)$|\.(?:sh|just|yml|yaml)$")
-EXCLUDED = re.compile(r"^(?:reference|docs|specs|\.specify|tests/fixtures)/")
+# Files that may name the forbidden commands: the ignore list that explains them, this test, prose, and the
+# generated reference docs.
+EXCLUDED = re.compile(
+    r"^(?:contracts/osv-scanner\.toml|tests/test_tsp_install_guard\.py|docs/contract/generated/.*|.*\.md)$"
+)
+
+# `tsp` as a command word: bare, quoted, or the end of a path (`.bin/tsp`, `cmd/tsp.js`, `tsp.cmd`), but not
+# `main.tsp`, `tsp-output` or `@typespec/tsp`.
+TSP = r"(?<![\w.@-])(?:[\w.{}~/\\-]*[/\\])?tsp(?:\.js|\.cmd)?(?=[\s\"',;&|)\]]|$)"
+SUBCOMMAND = r"(?<![\w./-])[\"']?(?:install|init)[\"']?(?![\w./-])"
+# `tsp` then, in the same statement (no `;`, `&`, `|` or newline between), `install` or `init` as a token, quoted
+# or not: `pnpm exec "tsp" install`, `tsp --pretty init`.
+SHELL_RUN = re.compile(rf"{TSP}[\"']?[^;&|\n]{{0,80}}?{SUBCOMMAND}")
+# The same as an argv list, which may wrap lines: `["tsp", "install"]`.
+ARGV_RUN = re.compile(rf"{TSP}[\"']?\s*,\s*[\"'](?:install|init)[\"']")
+# The CLI entry point, which a script can run under any subcommand.
+CLI_ENTRY = re.compile(r"cmd/tsp(?:\.js)?(?![\w-])")
+# The compiler's installer, reachable without the CLI.
+INSTALLER_API = re.compile(
+    r"installTypeSpecDependencies|downloadAndExtractPackage|downloadPackageVersion|npm-package-download"
+    r"|@typespec/compiler/(?:dist/src/)?(?:install|init)(?![\w-])"
+)
+# Policy, not a download: the CLI rejects a bare `tsp`, but a command that says it is a mistake. Only where
+# commands live; in prose and strings the word is just a name.
+COMMAND_FILE = re.compile(r"(?:^|/)(?:justfile|mise\.toml)$|\.(?:sh|just|yml|yaml)$")
+BARE_TSP = re.compile(rf"^\s*(?:[-\w]+\s+)*{TSP}\s*(?:[;&|)]|$)", re.MULTILINE)
 
 
-def tsp_runs(text: str, *, python: bool = False) -> list[str]:
-    """The lines of ``text`` that run ``tsp`` without a subcommand, or with ``install`` or ``init``."""
-    pattern = PYTHON_ARGV_RUN if python else SHELL_RUN
+def violations(path: str, text: str) -> list[str]:
+    """What in ``text`` runs the compiler's package download, or ``tsp`` with no subcommand."""
     joined = text.replace("\\\n", " ")
-    return [
-        line.strip()
-        for line in joined.splitlines()
-        if not line.lstrip().startswith("#") and pattern.search(line)
+    found = [
+        f"{match.group(0).strip()!r}"
+        for pattern in (SHELL_RUN, ARGV_RUN, CLI_ENTRY, INSTALLER_API)
+        for match in pattern.finditer(joined)
     ]
+    if COMMAND_FILE.search(path):
+        code = "\n".join(line for line in joined.splitlines() if not line.lstrip().startswith("#"))
+        found += [f"bare {match.group(0).strip()!r}" for match in BARE_TSP.finditer(code)]
+    if path.endswith("package.json"):
+        found += bare_tsp_in_scripts(text)
+    return found
 
 
-def tracked_files() -> list[Path]:
+def bare_tsp_in_scripts(text: str) -> list[str]:
+    """The ``package.json`` scripts that run ``tsp`` with no subcommand."""
+    try:
+        scripts = json.loads(text).get("scripts", {})
+    except (json.JSONDecodeError, AttributeError):
+        return []
+    return [f"bare script {value!r}" for value in scripts.values() if BARE_TSP.search(str(value))]
+
+
+def scan(root: Path, paths: list[str]) -> dict[str, list[str]]:
+    """The violations of each of ``paths`` (relative to ``root``) that is a text file and not excluded."""
+    offenders: dict[str, list[str]] = {}
+    for name in paths:
+        if EXCLUDED.match(name):
+            continue
+        data = (root / name).read_bytes()
+        if b"\0" in data:
+            continue
+        if found := violations(name, data.decode("utf-8", errors="replace")):
+            offenders[name] = found
+    return offenders
+
+
+def tracked_files() -> list[str]:
     listing = subprocess.run(
         ["git", "ls-files", "-z"], cwd=REPO_ROOT, capture_output=True, text=True, check=True
     ).stdout
-    return [Path(name) for name in listing.split("\0") if name and not EXCLUDED.match(name)]
+    return [name for name in listing.split("\0") if name and (REPO_ROOT / name).is_file()]
 
 
-def commands_in(path: Path) -> list[str]:
-    """The offending lines of one tracked file, or an empty list for a file that holds no commands."""
-    text = (REPO_ROOT / path).read_text(encoding="utf-8", errors="replace")
-    if path.name == "package.json":
-        scripts = json.loads(text).get("scripts", {})
-        return [line for command in scripts.values() for line in tsp_runs(str(command))]
-    if path.suffix == ".py" and path.parts[0] != "tests":
-        return tsp_runs(text, python=True)
-    if SHELL_FILE.search(path.as_posix()):
-        return tsp_runs(text)
-    return []
+def write(root: Path, path: str, text: str) -> None:
+    (root / path).parent.mkdir(parents=True, exist_ok=True)
+    (root / path).write_text(text, encoding="utf-8")
+
+
+REGRESSIONS = {
+    "quoted tsp after pnpm exec": ("justfile", 'build:\n    pnpm exec "tsp" install\n'),
+    "node on the CLI entry point": (
+        "scripts/setup.sh",
+        "node node_modules/@typespec/compiler/cmd/tsp.js install\n",
+    ),
+    "python argv": ("tools/setup.py", 'subprocess.run(["tsp","install"], check=True)\n'),
+    "python argv across lines": ("tools/setup.py", 'run([\n    "tsp",\n    "init",\n])\n'),
+    "mjs calling the installer": (
+        "contracts/scripts/prepare.mjs",
+        'import { installTypeSpecDependencies } from "@typespec/compiler";\n'
+        "await installTypeSpecDependencies(host, { directory: '.' });\n",
+    ),
+    "mjs importing the download": (
+        "contracts/scripts/prepare.mjs",
+        'import { downloadAndExtractPackage } from "@typespec/compiler/dist/src/install/install.js";\n',
+    ),
+    "specify shell script": (
+        ".specify/scripts/bash/setup.sh",
+        "#!/usr/bin/env bash\ncd contracts && npx tsp init\n",
+    ),
+    "continued shell line": ("justfile", "build:\n    pnpm exec tsp \\\n      install\n"),
+    "workflow step": (".github/workflows/ci.yml", "      - run: pnpm --dir contracts exec tsp install\n"),
+    "package.json script": ("contracts/package.json", '{"scripts": {"prepare": "tsp"}}\n'),
+    "test file": ("tests/helper.py", 'COMMAND = ["tsp", "install"]\n'),
+}
+
+
+@pytest.mark.parametrize(("path", "text"), REGRESSIONS.values(), ids=REGRESSIONS.keys())
+def test_a_file_that_can_run_the_package_download_is_flagged(path: str, text: str, tmp_path: Path) -> None:
+    write(tmp_path, path, text)
+    assert scan(tmp_path, [path]).get(path)
 
 
 @pytest.mark.parametrize(
-    "line",
+    ("path", "text"),
     [
-        "tsp install",
-        "pnpm exec tsp install --save-package-manager",
-        "{{bin}}/tsp init",
-        "cd contracts && npx tsp",
-        "tsp --help",
-        "tsp; echo done",
-        "tsp \\\n  install",
+        ("justfile", "build:\n    ../node_modules/.bin/tsp compile . --warn-as-error\n"),
+        ("justfile", 'fmt:\n    tsp format --check "**/*.tsp"\n'),
+        ("justfile", "for tool in tsp jsonschema; do\n"),
+        ("justfile", "build:\n    ls contracts/tsp-output\n"),
+        ("tools/emit.py", 'raise Error(f"{tsp} not found: run `pnpm install`")\n'),
+        ("tools/emit.py", 'command = [str(tsp), "compile", ".", "--output-dir", "out"]\n'),
+        ("contracts/scripts/declarations.mjs", 'import { compile } from "@typespec/compiler";\n'),
+        ("notes.txt", "node main.tsp\n"),
     ],
 )
-def test_a_line_that_downloads_packages_or_has_no_subcommand_is_flagged(line: str) -> None:
-    assert tsp_runs(line)
+def test_a_file_that_compiles_formats_or_only_names_the_tool_is_not_flagged(
+    path: str, text: str, tmp_path: Path
+) -> None:
+    write(tmp_path, path, text)
+    assert scan(tmp_path, [path]) == {}
 
 
-@pytest.mark.parametrize(
-    "line",
-    [
-        "tsp compile . --warn-as-error",
-        '../{{bin}}/tsp format --check "**/*.tsp"',
-        "for tool in tsp jsonschema; do",
-        "ls contracts/tsp-output",
-        "# run tsp install once",
-        "node main.tsp",
-    ],
-)
-def test_a_line_that_compiles_formats_or_only_names_the_tool_is_not_flagged(line: str) -> None:
-    assert not tsp_runs(line)
+def test_the_excluded_files_may_name_the_commands(tmp_path: Path) -> None:
+    paths = ["contracts/osv-scanner.toml", "docs/contract/generated/x.txt", "docs/notes.md"]
+    for path in paths:
+        write(tmp_path, path, "tsp install\n")
+    assert scan(tmp_path, paths) == {}
 
 
-def test_python_argv_that_downloads_packages_is_flagged() -> None:
-    assert tsp_runs('command = [str(tsp), "install"]', python=True)
-    assert tsp_runs("command = [str(tsp)]", python=True)
-    assert not tsp_runs('command = [str(tsp), "compile", "."]', python=True)
+def test_a_binary_file_is_skipped(tmp_path: Path) -> None:
+    (tmp_path / "blob.bin").write_bytes(b"\0tsp install")
+    assert scan(tmp_path, ["blob.bin"]) == {}
 
 
 def test_the_checkout_has_files_to_scan() -> None:
-    scanned = [path for path in tracked_files() if path.name == "justfile" or path.name == "emit.py"]
-    assert {path.name for path in scanned} == {"justfile", "emit.py"}
+    tracked = set(tracked_files())
+    assert {
+        "justfile",
+        "mise.toml",
+        "contracts/package.json",
+        "contracts/scripts/declarations.mjs",
+    } <= tracked
+    assert any(name.startswith(".specify/") for name in tracked)
 
 
-def test_no_tracked_command_runs_tsp_install_or_tsp_without_a_subcommand() -> None:
-    offenders = {path.as_posix(): lines for path in tracked_files() if (lines := commands_in(path))}
+def test_no_tracked_file_can_run_tsp_install_or_tsp_init() -> None:
+    offenders = scan(REPO_ROOT, tracked_files())
     assert not offenders, (
-        "`tsp install`, `tsp init` and a bare `tsp` download packages through tar, whose advisories "
-        f"contracts/osv-scanner.toml ignores on the grounds that nothing runs them: {offenders}"
+        "These tracked files can run `tsp install` or `tsp init`, the compiler's package download through tar, "
+        "or run a bare `tsp` (the CLI rejects it; banned as policy so a missing subcommand is never a "
+        "silent install). contracts/osv-scanner.toml ignores tar's advisories on the grounds that nothing "
+        f"does: {offenders}"
     )
