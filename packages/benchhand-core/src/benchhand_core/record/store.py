@@ -154,6 +154,9 @@ class RecordRead:
     trials: Trials | None = None
     # hw/parts holds more part folders than MAX_PART_FOLDERS, so no part.yaml was read
     parts_too_large: bool = False
+    # the part folders whose part.yaml is past a work bound; each keeps its record.too_large, and no rule reports
+    # its part number as unknown (FR-026)
+    refused_parts: set[str] = field(default_factory=set)
     errors: list[RecordError] = field(default_factory=list)
 
     def record(self) -> Record:
@@ -253,16 +256,27 @@ def _pointer(parts: tuple[str | int, ...]) -> str:
 # --- reading -----------------------------------------------------------------------------------------
 
 
-def _bounded_bytes(file: Path, path: str, limit: WorkLimit) -> bytes:
-    """The bytes of `file`, refused past `limit` with RecordTooLargeError: on the open file's size, and on the
-    read itself, which stops one byte past the limit."""
-    with file.open("rb") as stream:
+_READ_CHUNK = 1024 * 1024  # the most one os-level read of a bounded file asks for
+
+
+def _bounded_bytes(file: Path, path: str, limit: WorkLimit | None) -> bytes:
+    """The bytes of `file`, refused past `limit` with RecordTooLargeError: early on the open file's size, then
+    on the read itself. The read is unbuffered and asks for at most one byte past the limit in all, so a file
+    that grows after the size check, or whose size is reported short, is never read further. With no limit, the
+    whole file."""
+    with file.open("rb", buffering=0) as stream:
+        if limit is None:
+            return stream.readall()
         if os.fstat(stream.fileno()).st_size > limit.value:
             raise RecordTooLargeError(path, limit)
-        data = stream.read(limit.value + 1)
-    if len(data) > limit.value:
+        chunks: list[bytes] = []
+        budget = limit.value + 1
+        while budget > 0 and (chunk := stream.read(min(budget, _READ_CHUNK))):
+            chunks.append(chunk)
+            budget -= len(chunk)
+    if budget <= 0:
         raise RecordTooLargeError(path, limit)
-    return data
+    return b"".join(chunks)
 
 
 def _read_failure(failure: OSError) -> str:
@@ -279,11 +293,21 @@ def _decoded(path: str, data: bytes) -> str:
 
 
 def read_text(root: Path, path: str) -> str:
-    """The file's text with its line endings as written; past MAX_DOCUMENT_BYTES, RecordTooLargeError."""
-    return _bounded_text(root, path, MAX_DOCUMENT_BYTES)
+    """The file's text with its line endings as written; past the file's `byte_limit`, RecordTooLargeError."""
+    return _bounded_text(root, path, byte_limit(path))
 
 
-def _bounded_text(root: Path, path: str, limit: WorkLimit) -> str:
+def byte_limit(path: str) -> WorkLimit | None:
+    """The byte bound FR-041 sets on the record file at `path`: the matrix's, a record YAML document's, or none
+    for bom.csv, which FR-041 doesn't list."""
+    if path == documents.VERIFICATION.path:
+        return MAX_MATRIX_BYTES
+    if path == documents.BOM.path:
+        return None
+    return MAX_DOCUMENT_BYTES
+
+
+def _bounded_text(root: Path, path: str, limit: WorkLimit | None) -> str:
     try:
         data = _bounded_bytes(root / path, path, limit)
     except FileNotFoundError:
@@ -297,7 +321,7 @@ def _optional_text(root: Path, path: str) -> str | None:
     """The text of an optional file, None when it is absent. STUB(bhn-kumu): the read still follows a link and
     opens a special file, as read_text does."""
     try:
-        data = _bounded_bytes(root / path, path, MAX_DOCUMENT_BYTES)
+        data = _bounded_bytes(root / path, path, byte_limit(path))
     except FileNotFoundError:
         return None
     except OSError as failure:
@@ -519,22 +543,22 @@ def _scan(root: Path, directory: Path, pattern: str) -> list[Path]:
     return sorted(path for path in directory.glob(pattern) if not is_junk(path.relative_to(root)))
 
 
-def _part_folders_past(root: Path, directory: Path, limit: int) -> bool:
-    """Whether `directory` holds more than `limit` folders that `_scan`'s `*/part.yaml` would look in; the count
-    stops at the first folder past the limit. A folder that can't be listed counts none, as `_scan` reads it."""
-    count = 0
+def _part_folders(root: Path, directory: Path, limit: int) -> list[str] | None:
+    """The names of the folders in `directory`, without OS and tool junk, in name order: the ones the reader
+    looks for a part.yaml in. None once the scan meets a folder past `limit`, which it doesn't read past. A
+    directory that can't be listed holds none."""
+    names: list[str] = []
     try:
         with os.scandir(directory) as entries:
             for entry in entries:
-                path = Path(entry.path)
-                if is_junk(path.relative_to(root)) or not entry.is_dir():
+                if is_junk(Path(entry.path).relative_to(root)) or not entry.is_dir():
                     continue
-                count += 1
-                if count > limit:
-                    return True
+                if len(names) >= limit:
+                    return None
+                names.append(entry.name)
     except OSError:
-        return False
-    return False
+        return []
+    return sorted(names)
 
 
 class _Reader:
@@ -562,9 +586,7 @@ class _Reader:
     def verification(self) -> None:
         """The matrix, every row of it, and its faults; the strict rows only when it has no fault."""
         try:
-            matrix, errors = matrix_from_text(
-                _bounded_text(self.root, documents.VERIFICATION.path, MAX_MATRIX_BYTES)
-            )
+            matrix, errors = matrix_from_text(read_text(self.root, documents.VERIFICATION.path))
         except RecordError as error:
             self.read.errors.append(error)
             return
@@ -578,22 +600,36 @@ class _Reader:
         if not directory.is_dir():
             self.read.errors.append(RecordMissingError(documents.PARTS_DIR, "parts directory is missing"))
             return
-        if _part_folders_past(self.root, directory, MAX_PART_FOLDERS.value):
+        names = _part_folders(self.root, directory, MAX_PART_FOLDERS.value)
+        if names is None:
             self.read.errors.append(RecordTooLargeError(documents.PARTS_DIR, MAX_PART_FOLDERS))
             self.read.parts_too_large = True
             return
         found: dict[str, list[str]] = {}
-        for part_file in _scan(self.root, directory, "*/part.yaml"):
-            name = part_file.parent.name
-            part = self.attempt(documents.part(name))
+        for name in names:
+            part = self._part(name)
             if part is not None:
                 found.setdefault(part.pn, []).append(name)
                 if part.pn == name:
                     self.read.parts[name] = part
-        for pn, names in found.items():
-            for name in names:
+        for pn, names_of_pn in found.items():
+            for name in names_of_pn:
                 if name != pn:
-                    self.read.errors.append(_misnamed_part(name, pn, names))
+                    self.read.errors.append(_misnamed_part(name, pn, names_of_pn))
+
+    def _part(self, name: str) -> Part | None:
+        """The part record in the part folder `name`; None when the folder has no part.yaml or it doesn't read. A
+        part.yaml past its byte, depth or alias bound puts `name` in `refused_parts`."""
+        spec = documents.part(name)
+        try:
+            text = _optional_text(self.root, spec.path)
+            return None if text is None else document_from_text(spec, text)
+        except RecordTooLargeError as error:
+            self.read.errors.append(error)
+            self.read.refused_parts.add(name)
+        except RecordError as error:
+            self.read.errors.append(error)
+        return None
 
     def decisions(self) -> None:
         directory = self.root / documents.DECISIONS_DIR
@@ -672,7 +708,7 @@ def _on_disk(root: Path, spec: DocumentSpec) -> Any:
         return None
     try:
         if spec == documents.VERIFICATION:
-            matrix, errors = matrix_from_text(_bounded_text(root, spec.path, MAX_MATRIX_BYTES))
+            matrix, errors = matrix_from_text(read_text(root, spec.path))
             return None if errors else [as_json(row.model) for row in matrix.rows if row.model is not None]
         return _parse(spec, read_text(root, spec.path))
     except RecordError:

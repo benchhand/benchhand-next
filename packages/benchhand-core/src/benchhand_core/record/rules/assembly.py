@@ -13,7 +13,7 @@ occurrence.
 from __future__ import annotations
 
 import graphlib
-from collections.abc import Iterator, Mapping
+from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass, field, fields
 from typing import Any
 
@@ -53,7 +53,7 @@ class Occurrence:
 
 @dataclass(frozen=True)
 class Inventory:
-    """Every occurrence in the assembly, by id, and the PNs that have a part record."""
+    """Every occurrence in the assembly, by id, and the PNs that have a part record, read or refused as too large."""
 
     occurrences: Mapping[str, Occurrence]
     part_numbers: frozenset[str]
@@ -387,19 +387,26 @@ def _frames(placed: Inventory, parts: Mapping[str, Part]) -> list[Finding]:
     return findings
 
 
-def inventory(assembly: Assembly, parts: Mapping[str, Part]) -> tuple[Inventory, list[Finding]]:
+def inventory(
+    assembly: Assembly, parts: Mapping[str, Part], refused: Collection[str] = frozenset()
+) -> tuple[Inventory, list[Finding]]:
     """The inventory of a contract-valid assembly.yaml, and each problem that leaves a reference open or
     places a part its model frame does not allow. A record past the size budget gives an empty refused
-    inventory and its one `assembly.too_large`, and nothing is built (FR-055)."""
+    inventory and its one `assembly.too_large`, and nothing is built (FR-055). A part number in `refused`, whose
+    part.yaml the reader refused as too large, has a part record: its occurrences are no `assembly.unknown_part`
+    (FR-026)."""
+    known = frozenset(parts) | frozenset(refused)
     refusal = too_large(as_json(assembly))
     if refusal is not None:
-        return Inventory({}, frozenset(parts), refused=True, size_refusal=refusal), [refusal]
-    return _build_inventory(assembly, parts)
+        return Inventory({}, known, refused=True, size_refusal=refusal), [refusal]
+    return _build_inventory(assembly, parts, known)
 
 
-def _build_inventory(assembly: Assembly, parts: Mapping[str, Part]) -> tuple[Inventory, list[Finding]]:
+def _build_inventory(
+    assembly: Assembly, parts: Mapping[str, Part], known: frozenset[str]
+) -> tuple[Inventory, list[Finding]]:
     findings: list[Finding] = []
-    explicit = _explicit(assembly, frozenset(parts), findings)
+    explicit = _explicit(assembly, known, findings)
     occurrences: dict[str, Occurrence] = {}
     group_of: dict[str, str] = {}
     for index, subassembly in enumerate(assembly.subassemblies):
@@ -417,7 +424,7 @@ def _build_inventory(assembly: Assembly, parts: Mapping[str, Part]) -> tuple[Inv
             findings.append(_error("assembly.occurrence", message, "occurrences", index))
     chains = _subassembly_chains(first_definitions(assembly))
     placements = _occurrence_placements(assembly, group_of, chains)
-    frames = _frames(Inventory(occurrences, frozenset(parts), placements=placements), parts)
+    frames = _frames(Inventory(occurrences, known, placements=placements), parts)
     findings += frames
     # An occurrence with no composed placement sits on or below a cycle of parent links: refused, though the
     # cycle's own finding comes from the nesting check.
@@ -425,7 +432,7 @@ def _build_inventory(assembly: Assembly, parts: Mapping[str, Part]) -> tuple[Inv
     refused = unplaced or any(finding.code != UNKNOWN_PART for finding in findings)
     built = Inventory(
         occurrences,
-        frozenset(parts),
+        known,
         refused=refused,
         subassembly_of=group_of,
         placements=placements,

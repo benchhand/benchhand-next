@@ -278,9 +278,10 @@ def _csv_rows(text: str) -> list[list[str]]:
         raise FormatError(f"line {reader.line_num}: {error}") from error
 
 
-def _csv_records(text: str) -> Iterator[tuple[int, list[str]]]:
-    """Each CSV record with the line it starts on, read as it is asked for; a quoted cell can span lines."""
-    reader = csv.reader(io.StringIO(text, newline=""), strict=True)
+def _csv_records(stream: io.StringIO) -> Iterator[tuple[int, list[str]]]:
+    """Each CSV record of `stream` with the line it starts on, read as it is asked for; a quoted cell can span
+    lines. Between two records, `stream` stands just after the record last given."""
+    reader = csv.reader(stream, strict=True)
     try:
         while True:
             start = reader.line_num + 1
@@ -293,18 +294,28 @@ def _csv_records(text: str) -> Iterator[tuple[int, list[str]]]:
 
 
 def _data_records(
-    records: Iterator[tuple[int, list[str]]], max_rows: int | None
+    stream: io.StringIO, records: Iterator[tuple[int, list[str]]], max_rows: int | None
 ) -> list[tuple[int, list[str]]]:
-    """The data rows of `records`, each with its line; a blank line is no row. Past `max_rows` rows, TooLarge
-    before the next record is read."""
+    """The data rows of `records`, read from `stream`, each with its line; a blank line is no row. Once `max_rows`
+    rows are read, any text but line breaks left in `stream` is TooLarge, and no record after the bound is parsed."""
     rows: list[tuple[int, list[str]]] = []
+    if max_rows is not None and max_rows <= 0:
+        _refuse_more(stream)
+        return rows
     for line, cells in records:
         if not cells:
             continue
-        if max_rows is not None and len(rows) >= max_rows:
-            raise TooLarge("max_rows")
         rows.append((line, cells))
+        if max_rows is not None and len(rows) >= max_rows:
+            _refuse_more(stream)
+            break
     return rows
+
+
+def _refuse_more(stream: io.StringIO) -> None:
+    """TooLarge when the rest of `stream` holds a record: anything but blank lines."""
+    if stream.read().strip("\r\n"):
+        raise TooLarge("max_rows")
 
 
 @dataclass(frozen=True)
@@ -334,11 +345,12 @@ def parse_csv_by_header(
 ) -> KeyedCsv:
     """The rows of `text` keyed by header name, in any column order, after a UTF-8 byte-order mark if there is
     one. `known` names the columns a row may have; the required ones are `row_schema`'s `required`. A blank line
-    is no row. Past `max_rows` data rows, TooLarge, and no record after the bound is read."""
-    records = _csv_records(text.removeprefix("\ufeff"))
+    is no row. Past `max_rows` data rows, TooLarge, and no record after the bound is parsed."""
+    stream = io.StringIO(text.removeprefix("\ufeff"), newline="")
+    records = _csv_records(stream)
     first = next(records, None)
     header = tuple(first[1]) if first is not None else ()
-    data = _data_records(records, max_rows)
+    data = _data_records(stream, records, max_rows)
     counts = Counter(header)
     positions = {name: index for index, name in enumerate(header) if name in known and counts[name] == 1}
     by_name = {column.name: column for column in columns(row_schema)}

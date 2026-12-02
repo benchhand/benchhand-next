@@ -51,7 +51,7 @@ PART_DECISION_CHECK = "part decision-reference check"  # the decisions each part
 def _placement(read: RecordRead) -> tuple[Inventory | None, list[Finding]]:
     if read.assembly is None:
         return None, []
-    placed, findings = inventory(read.assembly, read.parts)
+    placed, findings = inventory(read.assembly, read.parts, read.refused_parts)
     if placed.too_large:
         return placed, findings
     steps = assembly_steps.validator_findings(as_json(read.assembly), placed)
@@ -81,7 +81,7 @@ def _part_rules(read: RecordRead) -> list[Finding]:
     findings.extend(visibility_check(read, placed))
     findings.extend(completeness_check(read, placed))
     if read.bom is not None:
-        findings.extend(bom.check(read.bom, read.parts, placed))
+        findings.extend(bom.check(read.bom, read.parts, placed, read.refused_parts))
     return findings
 
 
@@ -130,8 +130,8 @@ def validate(root: Path, *, stage_outputs: StageOutputs | None = None) -> list[F
         )
     if read.product is not None:
         findings.extend(commitments.check(read.product))
-        if not read.parts_too_large:
-            findings.extend(drawing.check(read.product, read.parts))
+        # Past the part-folder limit no part record was read, so only product.yaml's own drawing check runs.
+        findings.extend(drawing.check(read.product, read.parts))
     if read.trials is not None:
         findings.extend(trials.check(read.trials, trials.UNSERVED_SEALS, read.decisions.keys()))
     return findings

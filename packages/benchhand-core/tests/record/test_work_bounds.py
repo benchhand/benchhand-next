@@ -8,12 +8,15 @@ with one `record.too_large` naming the document and the limit."""
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import io
+import os
+from collections.abc import Callable, Iterator
 from pathlib import Path
+from types import SimpleNamespace, TracebackType
 from typing import Any
 
 import pytest
-from benchhand_core.record import formats, store
+from benchhand_core.record import documents, formats, store
 from benchhand_core.record.finding import Finding
 from benchhand_core.record.formats import TooLarge, parse_yaml
 from benchhand_core.record.store import (
@@ -114,10 +117,11 @@ def test_a_matrix_over_its_byte_limit_is_one_refusal_and_is_never_parsed(
     assert findings == [refusal]  # the matrix rules give nothing: no row of it counts toward coverage
 
 
-def test_a_matrix_over_its_row_limit_is_one_refusal_and_no_row_past_it_is_read(lamp_arm: Path) -> None:
-    rows = "REQ-001,T,x,planned,\n" * (MAX_MATRIX_ROWS.value + 1)
-    unterminated = 'REQ-002,T,"never closed\n'  # strict CSV refuses this, so reading it would be unreadable
-    (lamp_arm / MATRIX).write_text(HEADER + rows + unterminated, encoding="utf-8")
+def test_a_matrix_over_its_row_limit_is_one_refusal_and_no_record_past_it_is_parsed(lamp_arm: Path) -> None:
+    rows = "REQ-001,T,x,planned,\n" * MAX_MATRIX_ROWS.value
+    # straight after the last row the bound allows; strict CSV refuses it, so parsing it would be unreadable
+    unterminated = 'REQ-002,T,"never closed\n'
+    (lamp_arm / MATRIX).write_text(HEADER + rows + "\n" + unterminated, encoding="utf-8")
     findings = validate(lamp_arm)
     refusal = _refused_once(findings, MATRIX, "record.max_matrix_rows")
     assert findings == [refusal]
@@ -125,7 +129,7 @@ def test_a_matrix_over_its_row_limit_is_one_refusal_and_no_row_past_it_is_read(l
 
 def test_a_matrix_at_its_row_limit_is_read(lamp_arm: Path) -> None:
     rows = "REQ-001,T,x,planned,\n" * MAX_MATRIX_ROWS.value
-    (lamp_arm / MATRIX).write_text(HEADER + rows, encoding="utf-8")
+    (lamp_arm / MATRIX).write_text(HEADER + rows + "\r\n\n", encoding="utf-8")  # blank lines are no rows
     read = store.read_record(lamp_arm)
     assert read.matrix is not None and len(read.matrix.rows) == MAX_MATRIX_ROWS.value
     assert _too_large(validate(lamp_arm)) == []
@@ -251,6 +255,89 @@ def test_without_bounds_the_yaml_reader_is_unbounded() -> None:
     assert len(parse_yaml(_nested(MAX_DOCUMENT_DEPTH.value + 1))) == 1
 
 
+# --- the byte bound on the read itself ----------------------------------------------------------------------
+
+
+class _CountedStream:
+    """An opened file that counts the bytes read from it."""
+
+    def __init__(self, stream: Any) -> None:
+        self.stream = stream
+        self.total = 0
+
+    def __enter__(self) -> _CountedStream:
+        return self
+
+    def __exit__(
+        self, kind: type[BaseException] | None, value: BaseException | None, trace: TracebackType | None
+    ) -> None:
+        self.stream.close()
+
+    def fileno(self) -> int:
+        return self.stream.fileno()
+
+    def read(self, size: int = -1) -> bytes:
+        chunk: bytes = self.stream.read(size)
+        self.total += len(chunk)
+        return chunk
+
+
+def _count_reads(monkeypatch: pytest.MonkeyPatch, target: Path) -> list[_CountedStream]:
+    """Each opening of `target`, counting the bytes read from it. Its stream must be unbuffered, so that what
+    the reader asks for is what the system reads."""
+    opened: list[_CountedStream] = []
+    real_open = Path.open
+
+    def open_counted(self: Path, *args: Any, **named: Any) -> Any:
+        stream = real_open(self, *args, **named)
+        if self != target:
+            return stream
+        assert isinstance(stream, io.FileIO), "the read goes through a buffer"
+        opened.append(_CountedStream(stream))
+        return opened[-1]
+
+    monkeypatch.setattr(Path, "open", open_counted)
+    return opened
+
+
+@pytest.mark.parametrize("path", ["hw/interfaces.yaml", MATRIX])
+def test_a_file_whose_size_is_reported_short_is_refused_one_byte_past_its_limit(
+    lamp_arm: Path, path: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A file that grows after its size is taken: the read itself stops one byte past the limit and refuses."""
+    (lamp_arm / path).write_bytes(b"#" * (2 * MAX_DOCUMENT_BYTES.value))
+    opened = _count_reads(monkeypatch, lamp_arm / path)
+    monkeypatch.setattr(os, "fstat", lambda _fd: SimpleNamespace(st_size=0))
+    findings = validate(lamp_arm)
+    monkeypatch.undo()
+    limit = "record.max_matrix_bytes" if path == MATRIX else "record.max_document_bytes"
+    _refused_once(findings, path, limit)
+    assert [stream.total for stream in opened] == [MAX_DOCUMENT_BYTES.value + 1]
+
+
+def test_a_yaml_document_of_exactly_its_byte_limit_is_read(lamp_arm: Path) -> None:
+    path = lamp_arm / "hw/interfaces.yaml"
+    text = path.read_text(encoding="utf-8")
+    path.write_text(text + "#" * (MAX_DOCUMENT_BYTES.value - len(text.encode())), encoding="utf-8")
+    assert path.stat().st_size == MAX_DOCUMENT_BYTES.value
+    assert validate(lamp_arm) == []
+
+
+def test_bom_csv_has_no_byte_bound(lamp_arm: Path) -> None:
+    """FR-041 bounds the matrix, the record YAML documents and the part folders, not bom.csv."""
+    bom = lamp_arm / "hw/bom.csv"
+    header, first, *_ = bom.read_text(encoding="utf-8").splitlines()
+    title = "t" * 100_000  # under the csv module's field limit
+    cells = first.split(",")
+    row = ",".join([*cells[:4], title, *cells[5:]])
+    rows = [row] * (MAX_DOCUMENT_BYTES.value // len(row) + 1)
+    bom.write_text("\n".join([header, *rows]) + "\n", encoding="utf-8")
+    assert bom.stat().st_size > MAX_DOCUMENT_BYTES.value
+    read = store.read_record(lamp_arm)
+    assert read.bom is not None and len(read.bom) == len(rows)
+    assert not [error for error in read.errors if error.path == "hw/bom.csv"]
+
+
 # --- part folders -------------------------------------------------------------------------------------------
 
 
@@ -261,25 +348,100 @@ def _add_part_folders(root: Path, total: int) -> None:
         (parts / f"EXTRA-{index:05d}").mkdir()
 
 
+def _read_paths(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The record path of every file the reader reads, in order."""
+    paths: list[str] = []
+    bounded_bytes = store._bounded_bytes
+
+    def spy(file: Path, path: str, limit: Any) -> bytes:
+        paths.append(path)
+        return bounded_bytes(file, path, limit)
+
+    monkeypatch.setattr(store, "_bounded_bytes", spy)
+    return paths
+
+
 def test_part_folders_past_their_limit_are_one_refusal_and_each_part_rule_is_skipped(
     lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _add_part_folders(lamp_arm, MAX_PART_FOLDERS.value + 1)
-    read_documents: list[str] = []
-    read_document = store.read_document
-
-    def spy(root: Path, spec: store.DocumentSpec) -> object:
-        read_documents.append(spec.path)
-        return read_document(root, spec)
-
-    monkeypatch.setattr(store, "read_document", spy)
+    read_paths = _read_paths(monkeypatch)
     findings = validate(lamp_arm)
     _refused_once(findings, "hw/parts", "record.max_part_folders")
-    assert not [path for path in read_documents if path.startswith("hw/parts/")]
+    assert not [path for path in read_paths if path.startswith("hw/parts/")]
     skips = [found for found in findings if found.code == SKIPPED]
     assert [found.path for found in skips] == ["hw/parts"] * len(PART_CHECKS)
     assert [found.message.split(" skipped:")[0] for found in skips] == list(PART_CHECKS)
     assert len(findings) == 1 + len(PART_CHECKS)  # no unknown_part, no unused part folder, no BOM-row finding
+
+
+def test_past_the_part_folder_limit_product_drawing_findings_still_hold(lamp_arm: Path) -> None:
+    product = lamp_arm / "hw/product.yaml"
+    text = product.read_text(encoding="utf-8")
+    product.write_text(
+        text.replace("general_tolerance_policy: machining", "general_tolerance_policy: unlisted")
+    )
+    _add_part_folders(lamp_arm, MAX_PART_FOLDERS.value + 1)
+    findings = validate(lamp_arm)
+    assert [found.code for found in findings if found.path == "hw/product.yaml"] == ["drawing.policy"]
+
+
+class _ScanThenAdd:
+    """os.scandir of the parts folder, which adds one more part folder as soon as the scan is over: a folder
+    made between the reader's count and its reads."""
+
+    def __init__(self, entries: Any, late: Callable[[], None]) -> None:
+        self.entries = entries
+        self.late = late
+
+    def __enter__(self) -> Iterator[os.DirEntry[str]]:
+        return self.entries.__enter__()
+
+    def __exit__(
+        self, kind: type[BaseException] | None, value: BaseException | None, trace: TracebackType | None
+    ) -> None:
+        self.entries.__exit__(kind, value, trace)
+        self.late()
+
+    def __iter__(self) -> Iterator[os.DirEntry[str]]:
+        return iter(self.entries)
+
+
+def test_a_part_folder_made_after_the_scan_is_never_read(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _add_part_folders(lamp_arm, MAX_PART_FOLDERS.value)
+    parts = lamp_arm / "hw/parts"
+    late = parts / "ZZZ-LATE"
+    real_scandir = os.scandir
+
+    def add_late() -> None:
+        if not late.exists():
+            late.mkdir()
+            (late / "part.yaml").write_bytes((parts / "LMP-0001/part.yaml").read_bytes())
+
+    def scandir(path: Any = ".") -> Any:
+        entries = real_scandir(path)
+        return _ScanThenAdd(entries, add_late) if Path(path) == parts else entries
+
+    monkeypatch.setattr(os, "scandir", scandir)
+    read_paths = _read_paths(monkeypatch)
+    validate(lamp_arm)
+    assert late.exists()
+    assert "hw/parts/ZZZ-LATE/part.yaml" not in read_paths
+    assert len([path for path in read_paths if path.startswith("hw/parts/")]) <= MAX_PART_FOLDERS.value
+
+
+@pytest.mark.parametrize(
+    "pn", ["LMP-0001", "LMP-0011"]
+)  # placed by a subassembly's parts list; by occurrences
+def test_a_part_refused_as_too_large_is_never_reported_unknown(lamp_arm: Path, pn: str) -> None:
+    path = documents.part(pn).path
+    (lamp_arm / path).write_text("#" * (MAX_DOCUMENT_BYTES.value + 1), encoding="utf-8")
+    findings = validate(lamp_arm)
+    refusal = _refused_once(findings, path, "record.max_document_bytes")
+    assert not [found for found in findings if found.code.endswith("unknown_part")]
+    assert findings == [refusal]  # its one finding (FR-026)
 
 
 def test_part_folders_at_their_limit_are_read(lamp_arm: Path) -> None:
