@@ -320,6 +320,9 @@ def _run_body(tool: BoundTool, run: _Run) -> Envelope:
             run.call.report = reported
         return failures.tool_failed(run.call, error)
     finally:
+        # The digests are fixed as the body returns, before any outbound step copies the report.
+        if isinstance(run.call.report, ToolReport):
+            run.call.report.freeze()
         _attribute_added(run.call, None)
     return envelope.model_copy(deep=True)
 

@@ -11,6 +11,7 @@ digests name explicit files (``:90``), so the stamp names only the inputs the to
 
 from __future__ import annotations
 
+import copy
 import hashlib
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -35,11 +36,11 @@ from benchhand_core.middleware import (
     RegisteredProvider,
     ReportedInput,
     Surface,
+    ToolReport,
     findings,
 )
 from benchhand_core.middleware.chain import ChainSteps, _steps_for
 from benchhand_core.middleware.descriptors import ToolDescriptor
-from benchhand_core.middleware.provenance import PROVIDER_OPTIONAL
 from benchhand_core.middleware.step import NO_PROVIDER_RAN
 from benchhand_core.record.finding import Severity
 
@@ -129,10 +130,10 @@ class Host:
     """A provider-host stand-in: what it keeps for each provider's current process, by name, asked per call."""
 
     kept: dict[str, RegisteredProvider] = field(default_factory=dict)
-    asked: list[str] = field(default_factory=list)
+    asked: list[tuple[Any, ...]] = field(default_factory=list)
 
-    def provider_use(self, call: CallState, name: str) -> RegisteredProvider | None:
-        self.asked.append(name)
+    def provider_use(self, call_id: str, name: str) -> RegisteredProvider | None:
+        self.asked.append((call_id, name))
         return self.kept.get(name)
 
 
@@ -515,7 +516,7 @@ def test_a_restarted_provider_is_stamped_with_its_new_process_digest(project: Pr
 
     assert before["providers"][0]["code_sha256"] == "a" * 64
     assert after["providers"][0]["code_sha256"] == "d" * 64
-    assert host.asked == ["kernel", "kernel"]
+    assert [name for _, name in host.asked] == ["kernel", "kernel"]
 
 
 def test_the_default_host_registers_no_provider(project: Project) -> None:
@@ -529,8 +530,87 @@ def test_the_default_host_registers_no_provider(project: Project) -> None:
     assert len(field_invalid(result)) == 1
 
 
-def test_the_optional_provider_fields_come_from_the_contract() -> None:
-    assert PROVIDER_OPTIONAL == {"code_sha256"}
+def test_the_host_gets_only_the_call_id_and_the_provider_name(project: Project) -> None:
+    host = Host({"kernel": KERNEL})
+
+    chain(Reads(providers=["kernel"]), providers=host).call(TOOL, encoded({}), context(project, "call-3c"))
+
+    assert host.asked == [("call-3c", "kernel")]
+    assert all(type(item) is str for asked in host.asked for item in asked)
+
+
+# --- review round 2: refusals survive a failed stamp; digests freeze at the body boundary ---------------------
+
+
+def test_a_refused_input_keeps_its_finding_when_the_stamp_fails(project: Project, tmp_path: Path) -> None:
+    outside = tmp_path / "outside.yaml"
+    outside.write_bytes(b"outside\n")
+
+    def body(call: CallState) -> Envelope:
+        with pytest.raises(InputOutsideRoots):
+            call.report.open_input(outside)
+        return ok()
+
+    result = chain(body).call(TOOL, encoded({}), context(project, benchhand_version=""))
+
+    assert codes_of(result) == [findings.PROVENANCE_INPUT_OUTSIDE_ROOTS, findings.PROVENANCE_NOT_STAMPED]
+    assert result.provenance is None
+
+
+def test_a_read_after_a_report_copy_does_not_change_the_copy(project: Project) -> None:
+    project.write("part.yaml", b"headtail")
+    report = ToolReport(context(project))
+    handle = report.open_input("part.yaml")
+    handle.read(4)
+
+    snapshot = copy.deepcopy(report)
+    handle.read()
+    handle.close()
+
+    assert snapshot.inputs[0].sha256 == sha256(b"head")
+
+
+class ReadsTheLeakedHandle:
+    """A cache-position step that reads on, on the way out, from a handle the body left open."""
+
+    def __init__(self, leaked: list[Any]) -> None:
+        self.leaked = leaked
+
+    def inbound(self, call: CallState) -> Envelope | None:
+        return None
+
+    def outbound(self, call: CallState) -> None:
+        self.leaked[0].read()
+
+    def commit(self, call: CallState) -> None:
+        return None
+
+
+def test_the_stamp_digests_only_what_the_body_read_before_it_returned(project: Project) -> None:
+    project.write("part.yaml", b"headtail")
+    leaked: list[Any] = []
+
+    def body(call: CallState) -> Envelope:
+        leaked.append(call.report.open_input("part.yaml"))
+        leaked[0].read(4)
+        return ok()
+
+    schemas = {TOOL: no_argument_schemas(TOOL)}
+    steps = _steps_for(ChainSlots(), schemas)._replace(
+        validation=Accepting(), cache=ReadsTheLeakedHandle(leaked)
+    )
+    tool = Chain._with_steps({TOOL: BoundTool(tool_descriptor(TOOL), body)}, steps)
+
+    stamp = stamp_of(tool.call(TOOL, encoded({}), context(project)))
+    leaked[0].close()
+
+    assert stamp["inputs"][0]["sha256"] == sha256(b"head")
+
+
+def test_the_handle_gives_no_descriptor(project: Project) -> None:
+    project.write("part.yaml", b"abc")
+    with ToolReport(context(project)).open_input("part.yaml") as handle, pytest.raises(OSError):
+        handle.fileno()
 
 
 def test_an_unknown_tool_names_only_its_digest_and_no_contracts(project: Project) -> None:

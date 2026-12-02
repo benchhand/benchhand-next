@@ -17,7 +17,7 @@ from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 
 from benchhand_core.middleware import chain_log
 from benchhand_core.middleware import findings as codes
-from benchhand_core.middleware.provenance import without_stamp
+from benchhand_core.middleware.provenance import place_refusals, without_stamp
 from benchhand_core.middleware.step import NO_PROVIDER_RAN, CallState, Envelope
 from benchhand_core.record.finding import Finding, Severity
 
@@ -76,6 +76,7 @@ def step_failed(call: CallState, failure: StepFailure, *, body_ran: bool) -> Env
     else:
         if failure.step == "provenance" and call.envelope is not None:
             call.envelope = without_stamp(call.envelope)
+            place_refusals(call)  # the step's own placement was undone with its other changes (FR-065)
         call.add_finding(_warning(failure))
     return None
 

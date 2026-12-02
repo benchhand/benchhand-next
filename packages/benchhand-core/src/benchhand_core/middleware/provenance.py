@@ -60,18 +60,19 @@ class RegisteredProvider:
 
 
 class ProviderHost(Protocol):
-    """The port to spec 010's host: what it keeps about the provider named ``name`` for the process this call
-    used, or None when it registered no such provider. The step asks once per call, at the stamp, so a provider
-    restarted since an earlier call is stamped with its new process's digest (spec 010, FR-029)."""
+    """The port to spec 010's host: what it keeps about the provider named ``name`` for the process the call
+    ``call_id`` used, or None when it registered no such provider. It gets the call's id and the name only, never
+    the call's state. The step asks once per call, at the stamp, so a provider restarted since an earlier call is
+    stamped with its new process's digest (spec 010, FR-029)."""
 
-    def provider_use(self, call: CallState, name: str) -> RegisteredProvider | None: ...
+    def provider_use(self, call_id: str, name: str) -> RegisteredProvider | None: ...
 
 
 class NoProviderHost:
     """STUB(bhn-funs): the host's per-call provider report lands with spec 010's residency work. Until then no
     provider is registered, so the Phase 2 provider list is empty (research R10)."""
 
-    def provider_use(self, call: CallState, name: str) -> RegisteredProvider | None:
+    def provider_use(self, call_id: str, name: str) -> RegisteredProvider | None:
         return None
 
 
@@ -90,8 +91,7 @@ class ProvenanceStep:
             return
         stamp = self.stamp(call)
         call.envelope = call.envelope.model_copy(update={"provenance": stamp.root})
-        for refusal in call.report.refusals:
-            call.add_finding(refusal)
+        place_refusals(call)
 
     def commit(self, call: CallState) -> None:
         return None
@@ -139,7 +139,7 @@ class ProvenanceStep:
     def _providers_of(self, call: CallState) -> list[JsonObject]:
         stamped: dict[str, JsonObject] = {}
         for name in dict.fromkeys(call.report.providers):
-            registered = self._host.provider_use(call, name)
+            registered = self._host.provider_use(call.context.call_id, name)
             if registered is None:
                 call.add_finding(_left_out("a provider its host did not register"))
                 continue
@@ -201,6 +201,13 @@ def _contracts_wire(schemas: ToolSchemas) -> JsonObject:
 
 def _copied(value: JsonObject) -> JsonObject:
     return {key: dict(item) for key, item in value.items()}
+
+
+def place_refusals(call: CallState) -> None:
+    """Add the ``chain.provenance.input_outside_roots`` finding of each refused input, whether or not a stamp was
+    built (FR-065)."""
+    for refusal in call.report.refusals:
+        call.add_finding(refusal)
 
 
 def without_stamp(envelope: Envelope) -> Envelope:

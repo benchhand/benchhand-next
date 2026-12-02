@@ -280,7 +280,6 @@ def test_the_returned_handle_reads_the_file_the_check_opened(tree: Tree) -> None
     part = tree.project / "hw" / "part.yaml"
     report = ToolReport(call_context(tree.project))
     with report.open_input("hw/part.yaml") as handle:
-        assert os.fstat(handle.fileno()).st_ino == part.stat().st_ino
         replacement = tree.project / "hw" / "replacement"
         replacement.write_bytes(OUTSIDE_BYTES)
         replacement.replace(part)
@@ -289,8 +288,9 @@ def test_the_returned_handle_reads_the_file_the_check_opened(tree: Tree) -> None
     assert report.inputs[0].sha256 == hashlib.sha256(read).hexdigest()
 
 
-def test_the_returned_handle_reads_in_blocking_mode(tree: Tree) -> None:
-    with ToolReport(call_context(tree.project)).open_input("hw/part.yaml") as handle:
+def test_the_contained_handle_reads_in_blocking_mode(tree: Tree) -> None:
+    # The body's handle gives no descriptor, so the check is on the handle containment opens.
+    with containment.open_contained("hw/part.yaml", call_context(tree.project)).handle as handle:
         assert fcntl.fcntl(handle.fileno(), fcntl.F_GETFL) & os.O_NONBLOCK == 0
 
 

@@ -98,9 +98,6 @@ class InputHandle(BufferedIOBase):
     def readable(self) -> bool:
         return True
 
-    def fileno(self) -> int:
-        return self._inner.fileno()
-
     def read(self, size: int | None = -1, /) -> bytes:
         return self._seen(self._inner.read(size))
 
@@ -148,8 +145,9 @@ class _OpenedInput:
 class ToolReport:
     """The input files and providers a tool body reports, which provenance reads (FR-051, FR-065).
 
-    A copy shares each opened input's handle with the original, since a handle can't be copied: the digest is
-    the body's reads, wherever the report went since."""
+    While the body runs, each opened input's digest grows with its reads. ``freeze`` fixes each at the bytes read
+    so far, and the chain calls it as the body returns, so no read after that changes the stamp. A copy is
+    frozen the same way: it holds no handle, and a later read changes no copy."""
 
     context: CallContext
     refusals: list[Finding] = field(default_factory=list)
@@ -183,13 +181,17 @@ class ToolReport:
         self._opened.append(_OpenedInput(root=contained.root, path=contained.path, handle=handle))
         return handle
 
+    def freeze(self) -> None:
+        """Fix each opened input's digest at the bytes read through its handle so far."""
+        self._opened = list(self.inputs)
+
     def __deepcopy__(self, memo: dict[int, Any]) -> ToolReport:
         copied = ToolReport(
             copy.deepcopy(self.context, memo),
             [finding.model_copy(deep=True) for finding in self.refusals],
             list(self.providers),
         )
-        copied._opened = list(self._opened)  # the entries are frozen; their handles are shared, not copied
+        copied._opened = list(self.inputs)  # frozen entries: the copy shares no handle
         return copied
 
 
