@@ -555,8 +555,8 @@ def test_the_provisional_checks_are_an_optional_message_of_check_ids(tmp_path: P
     assert _message_fields(scope, "VersionFacts")["provisional_checks"] is False
     assert _message_fields(scope, "ProvisionalChecks") == {"items": True}
     messages = {m.full_name: m for m in scope.messages}
-    items = {f.name: f.type.cel_name for f in messages["benchhand.contracts.flow.activation.ProvisionalChecks"].fields}
-    assert items == {"items": "list(string)"}
+    checks = messages["benchhand.contracts.flow.activation.ProvisionalChecks"]
+    assert {f.name: f.type.cel_name for f in checks.fields} == {"items": "list(string)"}
 
 
 def test_the_provisional_checks_refuse_a_repeated_check() -> None:

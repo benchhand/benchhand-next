@@ -464,7 +464,9 @@ def test_the_provisional_step_needs_every_fast_check_passed_and_current(
         assert not all(_eval(shipped, pointer, activation) is True for pointer in pointers), gate["id"]
 
 
-def _provisional_refusals(shipped: Shipped, gate: Mapping[str, Any], activation: Mapping[str, Any]) -> list[str]:
+def _provisional_refusals(
+    shipped: Shipped, gate: Mapping[str, Any], activation: Mapping[str, Any]
+) -> list[str]:
     """The pointers of `gate`'s provisional requirements that don't hold on `activation`."""
     _contract("GateActivation", dict(activation))
     return [
@@ -516,7 +518,8 @@ def test_a_required_fast_check_that_didnt_pass_or_is_stale_is_refused(
         activation["version"]["fast_checks"] = [required if c["id"] == required["id"] else c for c in checks]
         refusing = _provisional_refusals(shipped, gate, activation)
         assert len(refusing) == 2, (gate["id"], refusing)
-        assert any("version.provisional_checks" in _text(shipped, pointer) for pointer in refusing), gate["id"]
+        texts = [_text(shipped, pointer) for pointer in refusing]
+        assert any("version.provisional_checks" in text for text in texts), gate["id"]
 
 
 def test_the_provisional_step_is_refused_while_the_required_set_isnt_derived(shipped: Shipped) -> None:
