@@ -119,8 +119,8 @@ def test_a_registry_failing_a_descriptor_check_is_refused_at_load(tmp_path: Path
 
     found = [(f.code, f.subject, f.path) for f in refused.value.findings]
     assert found == [
-        ("tool.read_destructive", "record.read", "record.read.input.schema.json"),
-        ("tool.flag_unknown", "flagged.tool", "flagged.tool.input.schema.json"),
+        ("tool.read_destructive", "record.read", "registry.json"),
+        ("tool.flag_unknown", "flagged.tool", "registry.json"),
     ]
 
 

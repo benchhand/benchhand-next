@@ -16,7 +16,7 @@ from __future__ import annotations
 import copy
 import errno
 import json
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
 from importlib.resources import files
 from importlib.resources.abc import Traversable
@@ -29,12 +29,14 @@ from benchhand_contracts.models.tool.registry_schema import (
     ContractReference,
     ToolRegistryEntry,
 )
+from referencing.exceptions import CannotDetermineSpecification
 
 from benchhand_core.middleware.chain import BoundTool, Chain, ChainSlots, ToolBody
 from benchhand_core.middleware.descriptors import DeclaredTool, ToolDescriptor, check_descriptors
 from benchhand_core.middleware.dispatch import surface_admits
+from benchhand_core.middleware.self_contained import non_local_refs
 from benchhand_core.middleware.step import JsonObject, Surface
-from benchhand_core.record.finding import Finding, error
+from benchhand_core.record.finding import Finding, error, pointer
 
 REGISTRY_FILE = "registry.json"
 REGISTRY_FOLDER: Traversable = files("benchhand_contracts") / "tools"
@@ -42,15 +44,23 @@ REGISTRY_FOLDER: Traversable = files("benchhand_contracts") / "tools"
 REGISTRY_SCHEMA_ID = "https://benchhand.github.io/benchhand/contracts/tool/registry.schema.json"
 TOOLS_BASE_URI = "https://benchhand.github.io/benchhand/contracts/tools/"
 """The ``$id`` of a bundled schema is its file name below this base, as the generator writes it."""
-REF_KEYWORDS = ("$ref", "$dynamicRef", "$recursiveRef")
-DATA_KEYWORDS = frozenset(("const", "enum", "examples", "default", "required", "dependentRequired"))
-"""Keywords whose values are data, not schemas."""
-SCHEMA_MAPS = frozenset(("properties", "patternProperties", "$defs", "dependentSchemas"))
-"""Keywords whose values map names to schemas, so a key there is a name, not a keyword."""
+PUBLISHED_FAILURES = (
+    OSError,
+    LookupError,
+    ValueError,
+    TypeError,
+    RecursionError,
+    CannotDetermineSpecification,
+)
+"""What loading or decoding the published contracts raises when the install is partial or damaged: a missing
+contract is a ``LookupError``, a file that isn't JSON a ``ValueError``."""
+ENVELOPE_CONTRACT = "common/envelope"
+REGISTRY_CONTRACT = "tool/registry"
 
 BODY_WITHOUT_DESCRIPTOR = "tool.body_without_descriptor"
 ENTRY_WITHOUT_BODY = "tool.entry_without_body"
 REGISTRY_INVALID = "tool.registry_invalid"
+CONTRACT_UNAVAILABLE = "tool.contract_unavailable"
 SCHEMA_MISSING = "tool.schema_missing"
 SCHEMA_OUTSIDE_PACKAGE = "tool.schema_outside_package"
 SCHEMA_UNREADABLE = "tool.schema_unreadable"
@@ -154,16 +164,35 @@ def _copied(tool: BoundTool) -> BoundTool:
 
 
 def _registry(folder: Traversable) -> BenchhandToolRegistryProvisional:
-    """``registry.json`` in ``folder``, which must be JSON and match the published ``tool/registry`` contract."""
+    """``registry.json`` in ``folder``, which must lie in the installed package, be JSON and match the published
+    ``tool/registry`` contract."""
+    file = folder / REGISTRY_FILE
     try:
-        document = json.loads((folder / REGISTRY_FILE).read_bytes())
+        if not _contained(folder, file):
+            raise RegistryRefused([_registry_refusal("it lies outside the installed package")])
+        document = json.loads(file.read_bytes())
     except OSError as failure:
         raise RegistryRefused([_registry_refusal(f"it can't be read ({_errno_name(failure)})")]) from None
     except (ValueError, RecursionError):
         raise RegistryRefused([_registry_refusal("it is not JSON")]) from None
-    if violations(REGISTRY_SCHEMA_ID, document):
+    if _published(REGISTRY_CONTRACT, lambda: violations(REGISTRY_SCHEMA_ID, document)):
         raise RegistryRefused([_registry_refusal("it fails the tool/registry contract")])
-    return BenchhandToolRegistryProvisional.model_validate(document)
+    try:
+        return BenchhandToolRegistryProvisional.model_validate(document)
+    except (ValueError, RecursionError):  # a pydantic ValidationError is a ValueError
+        raise RegistryRefused([_registry_refusal("it fails the tool/registry model")]) from None
+
+
+def _published[T](contract: str, load: Callable[[], T]) -> T:
+    """What ``load`` returns from the published contracts, or a refusal naming ``contract`` when the installed
+    package can't supply it, with only the errno name of an OS error."""
+    try:
+        return load()
+    except OSError as failure:
+        message = f"the published {contract} contract can't be read ({_errno_name(failure)})"
+    except PUBLISHED_FAILURES:
+        message = f"the published {contract} contract is missing or can't be decoded"
+    raise RegistryRefused([error(CONTRACT_UNAVAILABLE, REGISTRY_FILE, message, subject=contract)])
 
 
 def _registry_refusal(message: str) -> Finding:
@@ -177,11 +206,16 @@ def _bundled(
     check a bundle fails."""
     loaded: list[_Loaded] = []
     findings: list[Finding] = []
-    envelope = _envelope_reference()
-    for entry in entries:
-        input_schema, input_findings = _bundle(folder, entry, entry.input_schema, _input_header(entry))
+    envelope = _published(ENVELOPE_CONTRACT, _envelope_reference)
+    for index, entry in enumerate(entries):
+        input_schema, input_findings = _bundle(
+            folder, _Field(entry, index, "input_schema"), entry.input_schema, _input_header(entry)
+        )
         output_schema, output_findings = _bundle(
-            folder, entry, entry.output_schema, _output_header(entry, envelope)
+            folder,
+            _Field(entry, index, "output_schema"),
+            entry.output_schema,
+            _output_header(entry, envelope),
         )
         findings += input_findings + output_findings
         if input_schema is not None and output_schema is not None:
@@ -190,57 +224,64 @@ def _bundled(
     return loaded, findings
 
 
+@dataclass(frozen=True)
+class _Field:
+    """The registry field that names a bundled schema: a finding points at it rather than quoting its path."""
+
+    entry: ToolRegistryEntry
+    index: int
+    name: str
+
+    def refusal(self, code: str, message: str) -> Finding:
+        tool = self.entry.descriptor.name
+        where = pointer("tools", self.index, self.name)
+        return error(
+            code, REGISTRY_FILE, f"tool {tool}: its {self.name}: {message}", pointer=where, subject=tool
+        )
+
+
 def _bundle(
-    folder: Traversable, entry: ToolRegistryEntry, file: str, header: JsonObject
+    folder: Traversable, field: _Field, file: str, header: JsonObject
 ) -> tuple[JsonObject | None, list[Finding]]:
-    """The bundled schema ``file`` of ``entry``, or ``None`` with the findings that refuse it: it lies outside
-    ``folder``, is missing or isn't a JSON object, holds a ``$ref`` that leaves it, or its ``$id`` or header
-    differs from what the entry names."""
-    schema, refusal = _read_bundle(folder, entry, file)
+    """The bundled schema ``file`` that ``field`` names, or ``None`` with the findings that refuse it: it lies
+    outside the installed package, is missing or isn't a JSON object, can reach a reference that leaves it, or its
+    ``$id`` or header differs from what the entry names."""
+    schema, refusal = _read_bundle(folder, field, file)
     if schema is None:
         return None, [refusal] if refusal is not None else []
-    findings = [
-        _bundle_refusal(entry, file, code, message)
-        for code, message in _header_mismatches(schema, file, header)
-    ]
-    if _holds_non_local_ref(schema):
-        findings.append(
-            _bundle_refusal(entry, file, SCHEMA_REF_NOT_LOCAL, "it holds a $ref that isn't local")
-        )
+    findings = [field.refusal(code, message) for code, message in _header_mismatches(schema, file, header)]
+    if non_local_refs(schema):
+        findings.append(field.refusal(SCHEMA_REF_NOT_LOCAL, "it can reach a reference that isn't local"))
     return (None if findings else schema), findings
 
 
-def _read_bundle(
-    folder: Traversable, entry: ToolRegistryEntry, file: str
-) -> tuple[JsonObject | None, Finding | None]:
+def _read_bundle(folder: Traversable, field: _Field, file: str) -> tuple[JsonObject | None, Finding | None]:
     target = folder / file
     try:
         if not _contained(folder, target):
-            return None, _bundle_refusal(
-                entry, file, SCHEMA_OUTSIDE_PACKAGE, "it lies outside the installed package"
-            )
+            return None, field.refusal(SCHEMA_OUTSIDE_PACKAGE, "it lies outside the installed package")
         if not target.is_file():
-            return None, _bundle_refusal(entry, file, SCHEMA_MISSING, "the bundled schema is missing")
+            return None, field.refusal(SCHEMA_MISSING, "the bundled schema is missing")
         schema = json.loads(target.read_bytes())
     except OSError as failure:
-        return None, _bundle_refusal(
-            entry, file, SCHEMA_UNREADABLE, f"it can't be read ({_errno_name(failure)})"
-        )
+        return None, field.refusal(SCHEMA_UNREADABLE, f"it can't be read ({_errno_name(failure)})")
     except (ValueError, RecursionError):
         schema = None
     if not isinstance(schema, dict):
-        return None, _bundle_refusal(entry, file, SCHEMA_UNREADABLE, "it is not a JSON object")
+        return None, field.refusal(SCHEMA_UNREADABLE, "it is not a JSON object")
     return schema, None
 
 
 def _contained(folder: Traversable, target: Traversable) -> bool:
-    """Whether ``target``, once its links are followed, lies in ``folder``. The contract's path pattern already
-    keeps a name below the folder; this catches a link out of it. A folder that isn't on the file system, such as
-    one in a zip, holds no links."""
+    """Whether ``target``, once its links are followed, lies in ``folder`` as the installed package names it.
+    The package above ``folder`` is resolved but ``folder`` itself is not, so a link on the folder, which would
+    move the bundles and the root they are checked against together, leaves it. The contract's path pattern
+    already keeps a name below the folder; this catches a link out of it. A folder that isn't on the file
+    system, such as one in a zip, holds no links."""
     if not isinstance(folder, Path) or not isinstance(target, Path):
         return True
     try:
-        return target.resolve().is_relative_to(folder.resolve())
+        return target.resolve().is_relative_to(folder.parent.resolve() / folder.name)
     except RuntimeError:  # a link loop, before Python 3.13 raised it as an OSError
         return False
 
@@ -272,38 +313,6 @@ def _header_mismatches(schema: JsonObject, file: str, header: JsonObject) -> lis
     return found
 
 
-def _holds_non_local_ref(schema: JsonObject) -> bool:
-    """Whether a reference in ``schema`` leaves the document, or a nested ``$id`` changes what a local one means.
-    Data keywords and ``x-`` annotations hold no schemas, so a ``$ref`` key inside them is data."""
-    stack: list[tuple[object, bool]] = [(schema, False)]
-    while stack:
-        node, nested = stack.pop()
-        if isinstance(node, list):
-            stack.extend((item, True) for item in node)
-        elif isinstance(node, dict):
-            if _leaves(node, nested):
-                return True
-            stack.extend(_subschemas(node))
-    return False
-
-
-def _leaves(node: Mapping[str, object], nested: bool) -> bool:
-    refs = [node[key] for key in REF_KEYWORDS if key in node]
-    return any(not isinstance(ref, str) or not ref.startswith("#") for ref in refs) or (
-        nested and "$id" in node
-    )
-
-
-def _subschemas(node: Mapping[str, object]) -> Iterable[tuple[object, bool]]:
-    for key, value in node.items():
-        if key in DATA_KEYWORDS or key.startswith("x-"):
-            continue
-        if key in SCHEMA_MAPS and isinstance(value, dict):
-            yield from ((item, True) for item in value.values())
-        else:
-            yield value, True
-
-
 def _envelope_reference() -> JsonObject:
     """The installed envelope contract, as a bundled output schema's ``x-contract`` names it."""
     return {"id": ENVELOPE_SCHEMA_ID, "version": schema_at(ENVELOPE_SCHEMA_ID).get("x-version")}
@@ -313,20 +322,15 @@ def _reference_json(reference: ContractReference) -> JsonObject:
     return reference.model_dump(mode="json")
 
 
-def _bundle_refusal(entry: ToolRegistryEntry, file: str, code: str, message: str) -> Finding:
-    name = entry.descriptor.name
-    return error(code, file, f"tool {name}: {message}", subject=name)
-
-
 def _errno_name(failure: OSError) -> str:
     return errno.errorcode.get(failure.errno or 0, "no errno")
 
 
 def _declared(tool: _Loaded) -> DeclaredTool:
-    """The entry as the descriptor checks read it. Its findings point at the bundled input schema, relative to
-    the registry's folder, because an entry carries no declaration path."""
+    """The entry as the descriptor checks read it. Its findings point at ``registry.json``, because an entry
+    carries no declaration path and its bundle's path is registry data, which a finding never quotes."""
     fields = list(tool.schemas.input_schema.get("properties", {}))
-    return DeclaredTool(tool.entry.descriptor, tool.entry.input_schema, fields, tool.entry.payload.id)
+    return DeclaredTool(tool.entry.descriptor, REGISTRY_FILE, fields, tool.entry.payload.id)
 
 
 def _flag_on(entry: ToolRegistryEntry, enabled: Collection[str]) -> bool:
