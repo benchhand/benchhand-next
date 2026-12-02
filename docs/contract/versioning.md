@@ -415,7 +415,7 @@ The schema only checks that `revision.id` is a well-formed revision. Trials are 
 - `ChecksByIterationActivation`: `stage_order` is a `StageOrderEntries`, `gates` a `GateApprovalEntries` and `stale` a `StaleFamilies`;
 - `FidelityActivation`: `stage_order` is a `StageOrderEntries`.
 
-Each wrapper refers to the item type it held before, so no item changed. The breaking-change check against `main` reports these eleven fields. No activation is stored, so no file migrates. An expression reads a list through `items`, as in `decisions.items.exists(...)`, and the shipped `flow.yaml` and `hybrid.yaml` now read it so. Migration note: none, because no file of this shape existed before.
+Each wrapper refers to the item type it held before, so no item changed. The breaking-change check against `main` reports these eleven fields. No activation is stored, so no file migrates. An expression reads a list through `items`, as in `decisions.items.exists(...)`, and the shipped `flow.yaml` and `hybrid.yaml` now read it so. Migration note: a project flow profile or rule list that reads one of these fields reads it through `items` or `entries` from version `0.5.0`.
 
 `flow/view.schema.json` (version `0.1.0`) is provisional. `PhaseView` is the read-only data of one phase's view (spec 001, FR-066 and FR-067; [the flow delta](flow-hybrid-delta.md)). It is a `oneOf` of five variants, one per value of `flow/flow`'s `FlowPhaseView`, and `view` tells them apart. Each variant holds `phase`, a `$ref` to `flow/flow`'s `FlowPhase`. An `if`/`then` on the variant requires the phase's `view` to equal the variant's `view`, because FR-067 names one view for each phase. Each variant holds three more fields:
 

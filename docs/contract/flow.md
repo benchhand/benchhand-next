@@ -131,7 +131,24 @@ The flow loader checks what refers across the file. It refuses a stage in no pha
 
 ## Activations
 
-[`contracts/flow/activation.tsp`](../../contracts/flow/activation.tsp), version `0.4.0`, provisional, says what each CEL expression of the flow sees. Each standalone slot of `flow.yaml` and each rule-list kind has one model: `GateActivation`, `EdgeActivation`, `VoidScopeActivation`, `StageCheckActivation`, `ChecksByIterationActivation`, `DispatchActivation`, `FidelityActivation` and `RigorActivation`. Spec 002's flow and rule-list scopes point at these models. The fields are in [the generated activation reference](generated/flow/activation.md).
+[`contracts/flow/activation.tsp`](../../contracts/flow/activation.tsp), version `0.5.0`, provisional, says what each CEL expression of the flow sees. Each standalone slot of `flow.yaml` and each rule-list kind has one model: `GateActivation`, `EdgeActivation`, `VoidScopeActivation`, `StageCheckActivation`, `ChecksByIterationActivation`, `DispatchActivation`, `FidelityActivation` and `RigorActivation`. The fields are in [the generated activation reference](generated/flow/activation.md).
+
+Spec 002's scopes in [`contracts/cel/scopes.yaml`](../../contracts/cel/scopes.yaml) point at these models. Each scope declares one CEL variable per top-level field of its model and omits no field:
+
+| Scope | Slot | Model | Variables |
+| --- | --- | --- | --- |
+| `flow.gate` | gate requirement | `GateActivation` | `gate`, `version`, `full_check`, `light_review`, `prev_human_gate`, `policy`, `answer`, `provisional`, `decisions`, `gates`, `record`, `unconfirmed_decisions`, `commitments` |
+| `flow.edge` | edge guard | `EdgeActivation` | `record`, `critique` |
+| `flow.void_scope` | VOID scope | `VoidScopeActivation` | `stage`, `voided` |
+| `flow.stage_check` | stage check | `StageCheckActivation` | `stage`, `gates`, `version`, `unconfirmed_decisions`, `commitments` |
+| `rule_list.checks_by_iteration` | `checks_by_iteration` | `ChecksByIterationActivation` | `iteration`, `stage`, `stage_order`, `gates`, `version`, `unit`, `stale`, `record` |
+| `rule_list.dispatch` | `dispatch` | `DispatchActivation` | `obligation`, `operation` |
+| `rule_list.fidelity` | `fidelity` | `FidelityActivation` | `stage`, `stage_order` |
+| `rule_list.rigor` | `rigor` | `RigorActivation` | `policy`, `record` |
+
+The approval-scope selector and the design parameters have no scope yet. The selector waits for the approvals spec's node, and the design parameters wait for spec 002's design-parameter work.
+
+- A CEL variable is a message or a scalar, never a list or a map ([CEL scopes](cel.md)). So a top-level list is wrapped in a message that holds it as `items`, and a top-level map in one that holds it as `entries`, as `ProvisionalChecks` holds `version.provisional_checks`. A rule reads `gates.items`, `decisions.items`, `unconfirmed_decisions.items`, `commitments.items` and `stale.items`, and `stage_order.entries` and, in `checks_by_iteration`, the map `gates.entries`. The field names didn't change in version `0.5.0`, only their shapes (`docs/contract/versioning.md`).
 
 - Every model is sealed, and every node has one shape (ADR-0020, "Structural scopes"). The engine builds each activation from the validated record, the decision records, the evidence assessment and the policy. It derives a fact such as `approved` or `current`, and the record doesn't store it.
 - A late fact is a fact whose producer lands after Phase 2: the light reviews, the critique verdicts and the concept handoff. The engine always binds `light_review` and `critique`, as `{}` until their producers land, and each of their fields is optional. A scope variable carries no presence of its own, so the shipped flow guards each field with `has()`, such as `has(critique.mechanical)`. `record.concept.handoff` is an optional field. An absent fact fails a requirement and never passes it (FR-060).
