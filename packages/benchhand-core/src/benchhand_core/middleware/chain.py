@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, NamedTuple
 from pydantic import BaseModel
 
 from benchhand_core.middleware import bounding, failures
+from benchhand_core.middleware.cache import Cache, CacheStep
 from benchhand_core.middleware.descriptors import ToolDescriptor
 from benchhand_core.middleware.digest import text_sha256
 from benchhand_core.middleware.dispatch import DispatchRefused, dispatch
@@ -43,6 +44,7 @@ from benchhand_core.middleware.step import (
     ToolReport,
     ValidationStep,
 )
+from benchhand_core.middleware.telemetry import Telemetry, TelemetryStep
 from benchhand_core.middleware.validation import ContractValidation
 from benchhand_core.record.finding import Finding
 
@@ -68,10 +70,10 @@ class ChainSlots:
     stage_check: StageCheck = field(default_factory=StageCheckUnavailable)
     """The policy step's stage check, asked about every ``seal``, ``freeze`` and ``release`` call (FR-040). The
     default refuses each of them (FR-032)."""
-    cache: None = None
-    """The cache; bhn-w1l5 gives the slot its type."""
-    telemetry: None = None
-    """The telemetry; bhn-w1l5 gives the slot its type."""
+    cache: Cache | None = None
+    """The cache; None passes every call through (FR-053)."""
+    telemetry: Telemetry | None = None
+    """The telemetry; None passes every call through (FR-054)."""
 
 
 class ChainSteps(NamedTuple):
@@ -99,15 +101,15 @@ class PassThroughStep:
 
 
 def _steps_for(slots: ChainSlots, schemas: Mapping[str, ToolSchemas]) -> ChainSteps:
-    # The cache and telemetry slots are empty until bhn-w1l5 gives them types, so those positions pass through.
+    # An empty cache or telemetry slot passes through.
     # The provenance step's provider host is NoProviderHost, STUB(bhn-funs), so the Phase 2 provider list is empty.
     return ChainSteps(
         validation=ContractValidation(schemas),
         policy=PolicyStep(slots.stage_check),
         audit=PassThroughStep(),
         provenance=ProvenanceStep(schemas),
-        cache=PassThroughStep(),
-        telemetry=PassThroughStep(),
+        cache=PassThroughStep() if slots.cache is None else CacheStep(slots.cache),
+        telemetry=PassThroughStep() if slots.telemetry is None else TelemetryStep(slots.telemetry),
     )
 
 
