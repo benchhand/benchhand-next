@@ -505,7 +505,7 @@ def test_an_uncaught_containment_refusal_keeps_its_finding(project: Project, tmp
 # --- providers are resolved per call from the host (spec 010, FR-029, FR-066) -----------------------------------
 
 
-def test_a_restarted_provider_is_stamped_with_its_new_processs_digest(project: Project) -> None:
+def test_a_restarted_provider_is_stamped_with_its_new_process_digest(project: Project) -> None:
     host = Host({"kernel": KERNEL})
     tool = chain(Reads(providers=["kernel"]), providers=host)
 

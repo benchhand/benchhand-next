@@ -28,7 +28,7 @@ from benchhand_core.middleware.descriptors import ToolDescriptor
 from benchhand_core.record.finding import Finding
 
 if TYPE_CHECKING:
-    from collections.abc import Buffer as WriteableBuffer
+    from collections.abc import Buffer
 
 NO_PROVIDER_RAN = "no provider ran"
 """The ``warm_reason`` of a result whose work ran in no provider, which carries ``warm`` true (spec 008, FR-003)."""
@@ -107,10 +107,10 @@ class InputHandle(BufferedIOBase):
     def read1(self, size: int = -1, /) -> bytes:
         return self._seen(self._inner.read1(size))
 
-    def readinto(self, buffer: WriteableBuffer, /) -> int:
+    def readinto(self, buffer: Buffer, /) -> int:
         return self._seen_into(buffer, self._inner.readinto(buffer))
 
-    def readinto1(self, buffer: WriteableBuffer, /) -> int:
+    def readinto1(self, buffer: Buffer, /) -> int:
         return self._seen_into(buffer, self._inner.readinto1(buffer))
 
     def readline(self, size: int | None = -1, /) -> bytes:
@@ -126,7 +126,7 @@ class InputHandle(BufferedIOBase):
         self._hash.update(data)
         return data
 
-    def _seen_into(self, buffer: WriteableBuffer, count: int) -> int:
+    def _seen_into(self, buffer: Buffer, count: int) -> int:
         with memoryview(buffer) as view:
             self._hash.update(view.cast("B")[:count])
         return count
