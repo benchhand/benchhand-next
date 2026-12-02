@@ -804,6 +804,7 @@ def test_primitive_variable_cant_be_swapped_for_another_node_of_its_type(
         "check": ["self", "scope", "expression"],
         "program": ["self", "scope", "checked"],
         "eval": ["self", "program", "activation"],
+        "identity": ["self", "scope"],
     }
     for handed_in in ({"profiles": copy}, {"declarations": [qty]}):
         with pytest.raises(TypeError):

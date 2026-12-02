@@ -19,6 +19,9 @@ output type in CEL's notation. An expression whose output type isn't its slot's 
 against the scope's packaged declaration (``profile.read_scope_declaration``; FR-027, FR-051). A failed evaluation,
 an exhausted iteration budget and an output of another type than the slot's each give ``cel.eval.unknown`` with a
 fixed message and no output (FR-028).
+
+``identity`` names what a loaded scope's environment is: the engine, the version its verified manifest pins the
+engine at, and the profile digest (FR-022).
 """
 
 from __future__ import annotations
@@ -31,7 +34,8 @@ from importlib.resources import files
 from importlib.resources.abc import Traversable
 from types import MappingProxyType
 
-from benchhand_contracts.models.cel.profile_schema import PrimitiveType
+from benchhand_contracts.models.cel.bundle_schema import BundleChecker
+from benchhand_contracts.models.cel.profile_schema import Checker, CheckerEngine, PrimitiveType
 from benchhand_contracts.models.cel.scope_schema import ScopeDeclaration, ScopeSlot
 from cel_expr_python import cel
 from google.protobuf import any_pb2, descriptor_pb2, descriptor_pool
@@ -57,6 +61,7 @@ from benchhand_core.cel.findings import (
 )
 from benchhand_core.cel.profile import (
     MAX_ARTIFACT_BYTES,
+    PROFILE_SUFFIX,
     EnvironmentProfile,
     ScopeProfile,
     ScopeRefused,
@@ -196,6 +201,45 @@ class LoadedScope:
         return self._manifest.model_copy(deep=True)
 
 
+HOST_ENGINE = CheckerEngine.cel_expr_python
+"""The engine ``CelHost`` runs every expression on, and the only one (FR-022)."""
+COMPILE_TOOL = CheckerEngine.benchhand_celcheck
+"""The compile tool, the only checker a bundle records (FR-012)."""
+
+
+@dataclass(frozen=True)
+class ScopeIdentity:
+    """What identifies a loaded scope's environment (FR-022), from its verified manifest only: the scope, the
+    engine that runs it, the version the manifest's checkers of record pin that engine at, the profile digest, and
+    the compile tool's checker of record. A bundle's identity (FR-012) is the profile digest, its ``checker`` and
+    each payload's sha256; the first two are what a bundle is compared against here, so ``checker`` has the
+    ``Cel.Bundle.BundleChecker`` type. It is copied out on each read."""
+
+    scope: str
+    engine: CheckerEngine
+    version: str
+    profile_digest: str
+    _checker: BundleChecker = field(repr=False)
+
+    @property
+    def checker(self) -> BundleChecker:
+        return self._checker.model_copy(deep=True)
+
+
+def _no_pin(engine: CheckerEngine) -> str:
+    return f"the manifest pins no single {engine.value} checker among its checkers of record"
+
+
+def _pinned_checker(loaded: LoadedScope, engine: CheckerEngine) -> Checker:
+    """The one checker of record of ``engine`` in ``loaded``'s verified manifest. Raises ``ScopeRefused`` when the
+    manifest holds none or more than one; the message names the file and quotes no version."""
+    pinned = [checker for checker in loaded._manifest.checkers_of_record if checker.engine is engine]
+    if len(pinned) != 1:
+        message = f"{packaged_file(loaded.name + PROFILE_SUFFIX)}: {_no_pin(engine)}"
+        raise ScopeRefused([profile_finding(PROFILE_INVALID, loaded.name, message)])
+    return pinned[0].model_copy(deep=True)
+
+
 class ProgramRefused(ValueError):
     """A checked program that can't run here: it was checked against another scope or profile, or its bytes
     aren't a ``google.protobuf.Any`` holding a ``cel.expr.CheckedExpr`` this scope's environment
@@ -235,7 +279,7 @@ quote a value, so it never reaches a finding (FR-049)."""
 
 
 class CelHost:
-    """The host's CEL adapter: ``load``, ``check``, ``program`` and ``eval``.
+    """The host's CEL adapter: ``load``, ``check``, ``program``, ``eval`` and ``identity``.
 
     ``scopes`` names the scope that types each slot ``check`` serves. ``eval`` validates each activation by the
     scope's packaged ``Cel.Scope.ScopeDeclaration``, read beside its profile. The host reads both from the
@@ -263,6 +307,18 @@ class CelHost:
             loaded = _environment(scope, profile)
             self._loaded[scope] = loaded
         return loaded
+
+    def identity(self, scope: str) -> ScopeIdentity:
+        """The identity of ``scope``'s environment, read from its verified manifest only: the host's engine and
+        the version the manifest's checkers of record pin it at, the profile digest, and the compile tool's checker
+        of record, its version and cel-go version included. No installed engine or tool is asked its version.
+        Raises ``ScopeRefused`` as ``load`` does, and when the manifest's checkers of record hold the host's engine
+        or the compile tool other than exactly once."""
+        loaded = self.load(scope)
+        host_engine = _pinned_checker(loaded, HOST_ENGINE)
+        tool = _pinned_checker(loaded, COMPILE_TOOL)
+        checker = BundleChecker.model_validate(tool.model_dump(mode="json", exclude_none=True))
+        return ScopeIdentity(scope, HOST_ENGINE, host_engine.version, loaded.profile_digest, checker)
 
     def check(self, scope: ScopeSlot, expression: str) -> CheckResult:
         """Check ``expression`` once against the scope that types the slot ``scope``. Raises ``LookupError``

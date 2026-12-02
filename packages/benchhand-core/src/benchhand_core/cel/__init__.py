@@ -15,6 +15,7 @@ from benchhand_core.cel.host import (
     LoadedScope,
     Program,
     ProgramRefused,
+    ScopeIdentity,
     string_literal,
 )
 from benchhand_core.cel.profile import ScopeRefused
@@ -29,6 +30,7 @@ __all__ = [
     "LoadedScope",
     "Program",
     "ProgramRefused",
+    "ScopeIdentity",
     "ScopeRefused",
     "string_literal",
 ]
