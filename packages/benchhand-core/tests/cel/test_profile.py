@@ -140,11 +140,15 @@ def test_every_extension_and_option_the_engine_cant_set_is_reported_together(
 
 
 def test_manifest_past_its_size_bound_is_refused(profiles: Path) -> None:
-    size = (profiles / f"{GATE}.profile.json").stat().st_size
-    refused = _refusal(max_artifact_bytes=size - 1)
+    # The VOID scope's descriptor set is smaller than its manifest, so the manifest alone decides the bound.
+    scope = "flow.void_scope"
+    size = (profiles / f"{scope}.profile.json").stat().st_size
+    assert (profiles / f"{scope}.binpb").stat().st_size < size
+    refused = _refusal(scope, max_artifact_bytes=size - 1)
     assert _codes(refused) == [LIMIT_EXCEEDED]
     assert "cel.max_artifact_bytes" in refused.findings[0].message
-    CelHost(SCOPES, max_artifact_bytes=size).load(GATE)
+    assert refused.findings[0].message.startswith(f"benchhand_contracts/cel/{scope}.profile.json: ")
+    CelHost(SCOPES, max_artifact_bytes=size).load(scope)
 
 
 @pytest.mark.parametrize(

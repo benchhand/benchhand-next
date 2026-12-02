@@ -14,7 +14,7 @@ import hashlib
 import inspect
 import json
 import shutil
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, cast
 
@@ -30,12 +30,15 @@ from benchhand_contracts.models.cel.scope_schema import (
 )
 from benchhand_contracts.validation import violations
 from benchhand_core.cel import CelHost, EvalRefused, Evaluation, Program, ProgramRefused
+from benchhand_core.cel import declaration as declaration_module
 from benchhand_core.cel import host as host_module
 from benchhand_core.cel.activation import unrepresentable_path
 from benchhand_core.cel.declaration import (
+    _JSON_TYPES,
     CONTRACTS_BASE,
     DECLARATION_MISMATCH,
     _message_name,
+    _scalar_json_type,
     _Unresolved,
     pointer_tokens,
 )
@@ -57,7 +60,7 @@ from benchhand_core.cel.host import (
 from benchhand_core.cel.profile import DECLARATION_SUFFIX, ScopeRefused
 from benchhand_core.flow.limits import DEFAULT_LIMITS
 from benchhand_core.record.finding import Finding
-from contracts_gen.cel_scopes import Location, message_name
+from contracts_gen.cel_scopes import Location, _Refusal, _untyped_values, message_name
 from google.protobuf import descriptor_pb2
 
 from .conftest import TEST_VERIFICATION, generated_host
@@ -503,6 +506,87 @@ def test_declaration_naming_matches_the_generator() -> None:
             assert _message_name(f"{CONTRACTS_BASE}{rel_path}", pointer_tokens(pointer)) == expected
             compared += 1
     assert compared > 100
+
+
+@pytest.mark.parametrize(
+    "node",
+    [
+        {"enum": ["inner", "commit"]},
+        {"const": "x"},
+        {"const": 3},
+        {"const": 3.0},
+        {"enum": [1, 2.5]},
+        {"const": 2.5},
+        {"const": True},
+        {"enum": ["a", 1]},
+        {"enum": [True, 1]},
+        {"enum": []},
+        {"enum": [None]},
+        {"enum": ["a", None]},
+        {"enum": [[1]]},
+        {"const": {"a": 1}},
+    ],
+)
+def test_an_untyped_enum_or_const_gets_the_generators_scalar_type_or_none(node: dict[str, object]) -> None:
+    """Drift: the host's type of a primitive node without ``type`` is the generator's (FR-005), and where the
+    generator refuses the node the host gives no type, so the declaration is refused."""
+    try:
+        generated: str | None = _untyped_values(node, Location("test/edge.schema.json", "")).name
+    except _Refusal:
+        generated = None
+    host_type = _scalar_json_type(node)
+    by_json_type = {json_type: primitive.value for primitive, json_type in _JSON_TYPES.items()}
+    assert (None if host_type is None else by_json_type[host_type]) == generated
+
+
+@pytest.fixture
+def iteration_host(profiles: Path) -> Callable[[str], CelHost]:
+    """A host whose scope ``test.iteration`` has the one variable ``iteration``, of the given CEL primitive, over
+    ``Flow.Activation.Iteration``: an ``enum`` of strings without ``type``, as TypeSpec writes a union of string
+    literals."""
+
+    def build(variable_type: str) -> CelHost:
+        variable = _variable("iteration", "flow/activation.schema.json", "/$defs/Iteration")
+        return _custom_host(profiles, "test.iteration", [], (variable, variable_type))
+
+    return build
+
+
+def test_an_untyped_string_enum_declares_a_string_variable(iteration_host: Callable[[str], CelHost]) -> None:
+    host = iteration_host("string")
+    program = _program(host, ScopeSlot.gate_requirement, "iteration == 'inner'")
+
+    assert host.eval(program, {"iteration": "inner"}) == Evaluation(True, None)
+
+
+ITERATION_MISMATCH = (
+    "the schema node of variable iteration isn't the one its profile types it by, so the scope's declaration "
+    "can't be used"
+)
+
+
+def test_an_untyped_string_enum_declared_int_is_refused(iteration_host: Callable[[str], CelHost]) -> None:
+    host = iteration_host("int")
+    program = _program(host, ScopeSlot.gate_requirement, "iteration == 1")
+
+    [finding] = _refusal(host, program, {"iteration": 1}).findings
+
+    assert (finding.code, finding.message) == (ACTIVATION_INVALID, ITERATION_MISMATCH)
+
+
+@pytest.mark.parametrize("variable_type", ["string", "int"])
+def test_an_untyped_enum_of_mixed_types_is_refused(
+    iteration_host: Callable[[str], CelHost], monkeypatch: pytest.MonkeyPatch, variable_type: str
+) -> None:
+    """An ``enum`` of a string and an integer has no one type, so no primitive declares it. No published node is
+    such an enum, so the schema read gives one."""
+    host = iteration_host(variable_type)
+    program = _program(host, ScopeSlot.gate_requirement, "true")
+    monkeypatch.setattr(declaration_module, "_resolved", lambda _schema, _tokens: {"enum": ["inner", 1]})
+
+    [finding] = _refusal(host, program, {"iteration": "inner"}).findings
+
+    assert (finding.code, finding.message) == (ACTIVATION_INVALID, ITERATION_MISMATCH)
 
 
 # --- the activation (FR-027) ---------------------------------------------------------------------------------
