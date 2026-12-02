@@ -350,7 +350,8 @@ def discard_assembly(root: Root, assembly: str) -> None:
 
 def sync_published(root: Root, commit_id: str) -> None:
     """Sync the published commit folder `commit_id` and every folder up to the project folder, `commits/`
-    among them, so its publication is durable before recovery replays it."""
+    among them, so its publication and any marker in it are durable before recovery replays the commit or
+    accepts the marker; syncing again is harmless."""
     with confined_walk(root, flow_path(root, "commits", commit_id, MANIFEST), create=False) as walk:
         sync_chain(walk)
 

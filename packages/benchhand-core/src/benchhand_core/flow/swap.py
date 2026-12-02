@@ -122,9 +122,13 @@ class _Target:
     def found(self) -> Found:
         return Found(self.sha256(self.name), self.sha256(self.prev), self.sha256(self.new))
 
-    def involved(self) -> tuple[str, ...]:
-        names = (self.name, self.prev, self.new)
-        return tuple(self.shown(name) for name in names if self.sha256(name) is not None)
+    def named(self) -> tuple[str, ...]:
+        """The target's own path, present or not, then each of its set-aside files present."""
+        sidecars = (self.prev, self.new)
+        return (
+            self.shown(self.name),
+            *(self.shown(name) for name in sidecars if self.sha256(name) is not None),
+        )
 
     def rename(self, source: str, destination: str) -> None:
         self.walk.check_still_placed()
@@ -171,7 +175,7 @@ def _install_verified(target: _Target, base: str | None, text: str) -> SwapOutco
     if target.sha256(target.prev) in (base, text):  # a plain install has no base and no set-aside file
         return SwapOutcome(True)
     _roll_back(target, text)
-    return SwapOutcome(False, target.involved())
+    return SwapOutcome(False, target.named())
 
 
 def _swap(target: _Target, base: str | None, text: str) -> SwapOutcome:
@@ -194,7 +198,7 @@ def _act(target: _Target, action: Action, base: str | None, text: str) -> SwapOu
         target.rename(target.prev, target.name)
     elif action is Action.finish_rollback:
         _finish_rollback(target, text)
-    return SwapOutcome(False, target.involved())
+    return SwapOutcome(False, target.named())
 
 
 @contextlib.contextmanager
@@ -218,13 +222,39 @@ def settle(root: Root, commit: Commit, path: str) -> SwapOutcome:
         try:
             return _act(target, action, base, text)
         except FileExistsError:
-            return SwapOutcome(False, target.involved())
+            return SwapOutcome(False, target.named())
 
 
-def set_aside(root: Root, commit: Commit, path: str) -> bool:
-    """Whether `commit`'s swap left a `.flow-prev-*` or `.flow-new-*` file beside the target at `path`."""
+def resolve(root: Root, commit: Commit, path: str, planned: Action) -> tuple[str, ...]:
+    """Resolve the target at `path`, which recovery's plan found in conflict (`planned`, one of CONFLICTING),
+    and name every file involved, the target's own path always first. A crash mid-swap is resolved by the
+    swap's rules, which never install; when the files no longer give the planned action, as after a hand edit
+    since the plan, nothing is moved. An occupied destination stops it with every file where it is."""
     with _target(root, commit, path) as target:
-        return target.sha256(target.prev) is not None or target.sha256(target.new) is not None
+        base, text = commit.base[path], commit.new_sha256(path)
+        if planned is not Action.conflict and classify(target.found(), base, text) is planned:
+            with contextlib.suppress(FileExistsError):
+                _act(target, planned, base, text)
+        return target.named()
+
+
+def has_sidecar(root: Root, commit: Commit, path: str) -> bool:
+    """Whether a `.flow-prev-*` or `.flow-new-*` name of `commit`'s swap is beside the target at `path`, by a
+    status that follows no link; no byte of it is read and no folder is made."""
+    try:
+        with confined_walk(root, path, create=False) as walk:
+            names = (f"{walk.name}.flow-{kind}-{commit.decision_id}" for kind in ("prev", "new"))
+            return any(_present(walk.folder, name) for name in names)
+    except FileNotFoundError:  # a folder of the path is missing
+        return False
+
+
+def _present(folder_fd: int, name: str) -> bool:
+    try:
+        os.stat(name, dir_fd=folder_fd, follow_symlinks=False)
+    except FileNotFoundError:
+        return False
+    return True
 
 
 def keep_aside(root: Root, commit: Commit, path: str) -> None:

@@ -1201,3 +1201,199 @@ def test_a_project_moved_and_replaced_mid_call_is_never_written(lamp_arm: Path, 
     assert (moved / PRODUCT).read_text(encoding="utf-8") == text
     assert commit_states(moved) == {NEW_ID: CommitState.done}
     assert files_under(lamp_arm) == replaced
+
+
+# --- review round 3, the final fixes (PR #103) --------------------------------------------------------------
+
+
+def _marked_unsynced(monkeypatch: pytest.MonkeyPatch, root: Path, kind: CommitState) -> None:
+    """A write that stops after its marker of `kind` is renamed into place and before the marker's folders are
+    synced, so the marker isn't on disk yet."""
+    sync_chain = commits_module.sync_chain
+
+    def stopped_at_the_marker(walk: Any) -> None:
+        if walk.name == f".{kind.value}":
+            raise OSError(errno.EIO, "injected")
+        sync_chain(walk)
+
+    monkeypatch.setattr(commits_module, "sync_chain", stopped_at_the_marker)
+    if kind is CommitState.superseded:
+        _edit_before_settling(monkeypatch, root, PRODUCT, b"# a save that takes no flock\n")
+    with pytest.raises(OSError):
+        write(root, moved_text(root))
+    monkeypatch.undo()
+
+
+@pytest.mark.parametrize("kind", [CommitState.done, CommitState.superseded], ids=["done", "superseded"])
+def test_a_marker_counts_as_a_parent_only_once_its_folder_is_synced(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch, kind: CommitState
+) -> None:
+    """A stop after the marker's rename and before its sync: before the next commit publishes with this one
+    as its parent, recovery syncs the marked commit's folder chain."""
+    _marked_unsynced(monkeypatch, lamp_arm, kind)
+    assert commit_states(lamp_arm) == {NEW_ID: kind}
+    synced: list[tuple[int, int]] = []
+    seen: dict[str, frozenset[tuple[int, int]]] = {}
+    fsync, publish = os.fsync, boundary_module.publish
+
+    def recorded_fsync(fd: int) -> None:
+        status = os.fstat(fd)
+        if stat.S_ISDIR(status.st_mode):
+            synced.append((status.st_dev, status.st_ino))
+        fsync(fd)
+
+    def recorded_publish(root: Any, assembly: str, key: str) -> None:
+        seen.setdefault(key, frozenset(synced))
+        publish(root, assembly, key)
+
+    monkeypatch.setattr(os, "fsync", recorded_fsync)
+    monkeypatch.setattr(boundary_module, "publish", recorded_publish)
+    outcome = write(lamp_arm, moved_text(lamp_arm, "the next commit"))
+
+    assert outcome.decision_id == "DR-012"
+    names = _folders_by_inode(lamp_arm)
+    assert f"{FLOW}/commits/{NEW_ID}" in {names[key] for key in seen["DR-012"] if key in names}
+
+
+def _superseded_leaving_b(monkeypatch: pytest.MonkeyPatch, root: Path) -> bytes:
+    """DR-011 installs B at the product, then meets a save at the trials and is superseded; give B."""
+    _edit_before_settling(monkeypatch, root, TRIALS, b"# a save that takes no flock\n")
+    assert not _two_effects(root).written
+    monkeypatch.undo()
+    assert decision_statuses(root) == {NEW_ID: DecisionStatus.superseded}
+    return (root / PRODUCT).read_bytes()
+
+
+def _pending_proposal(monkeypatch: pytest.MonkeyPatch, root: Path, text: str) -> None:
+    """DR-012 publishes `text` for the product and stops before it installs anything."""
+    fail_at_call(monkeypatch, "settle", 1)
+    with pytest.raises(OSError):
+        write(root, text)
+    monkeypatch.undo()
+    assert decision_statuses(root)["DR-012"] is DecisionStatus.pending
+
+
+def test_effective_text_steps_back_over_every_commit_that_isnt_effective(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """DR-011 is superseded with B live and DR-012 is pending with C: readers see A, the bytes before both."""
+    original = (lamp_arm / PRODUCT).read_bytes()
+    b = _superseded_leaving_b(monkeypatch, lamp_arm)
+    assert b != original and effective_text(lamp_arm, PRODUCT) == original
+
+    _pending_proposal(monkeypatch, lamp_arm, moved_text(lamp_arm, "C"))
+
+    assert (lamp_arm / PRODUCT).read_bytes() == b
+    assert effective_text(lamp_arm, PRODUCT) == original
+
+
+def test_a_hand_save_over_a_superseded_effect_is_never_hidden(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A hand save D over B matches no commit's text: readers take D, and recovery reports it as a conflict."""
+    _superseded_leaving_b(monkeypatch, lamp_arm)
+    _pending_proposal(monkeypatch, lamp_arm, moved_text(lamp_arm, "C"))
+    d = moved_text(lamp_arm, "D, a hand save").encode()
+    (lamp_arm / PRODUCT).write_bytes(d)
+
+    assert effective_text(lamp_arm, PRODUCT) == d
+    recovery = make_boundary(lamp_arm).recover()
+    assert recovery is not None and recovery.state is CommitState.superseded
+    assert [(finding.code, finding.path) for finding in recovery.findings] == [(CONFLICT, PRODUCT)]
+    assert (lamp_arm / PRODUCT).read_bytes() == d
+
+
+def _deleted(monkeypatch: pytest.MonkeyPatch, root: Path, _original: bytes) -> None:
+    (root / PRODUCT).unlink()
+
+
+def _back_to_base_after_the_plan(monkeypatch: pytest.MonkeyPatch, root: Path, original: bytes) -> None:
+    """A hand edit that recovery's plan finds, then undone before recovery resolves the target."""
+    (root / PRODUCT).write_bytes(moved_text(root, "a hand edit").encode())
+    plan = boundary_module.plan
+
+    def planned_then_restored(at: Any, commit: Any, path: str) -> Any:
+        action = plan(at, commit, path)
+        if path == PRODUCT:
+            (root / PRODUCT).write_bytes(original)
+        return action
+
+    monkeypatch.setattr(boundary_module, "plan", planned_then_restored)
+
+
+@pytest.mark.parametrize("change", [_deleted, _back_to_base_after_the_plan], ids=["deleted", "back-to-base"])
+def test_a_recovery_conflict_names_the_target_and_never_installs(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch, change: Callable[..., None]
+) -> None:
+    """A stop before the effect, then the target deleted, or changed and changed back after the plan: recovery
+    supersedes the commit naming the target, installs nothing, and the call writes nothing of its own."""
+    original, text = (lamp_arm / PRODUCT).read_bytes(), moved_text(lamp_arm)
+    fail_at_call(monkeypatch, "settle", 2)
+    with pytest.raises(OSError):
+        write(lamp_arm, text)
+    monkeypatch.undo()
+    change(monkeypatch, lamp_arm, original)
+    expected = None if change is _deleted else original
+
+    decision = the_decision(lamp_arm)
+    with make_boundary(lamp_arm).write([PRODUCT]) as session:
+        recovery = session.state.recovery
+        before = files_under(lamp_arm)
+        outcome = session.commit(decision, {PRODUCT: text})
+
+    assert recovery is not None and recovery.state is CommitState.superseded
+    assert [(finding.code, finding.path) for finding in recovery.findings] == [(CONFLICT, PRODUCT)]
+    assert (outcome.decision_id, outcome.findings) == (None, recovery.findings)
+    assert files_under(lamp_arm) == before
+    assert commit_states(lamp_arm) == {NEW_ID: CommitState.superseded}
+    assert read_confined(lamp_arm, PRODUCT) == expected
+
+
+def test_effective_text_only_checks_that_a_set_aside_name_exists(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A stop between set-aside and install, then an old open writer grows the set-aside file past the
+    document bound: a reader still takes the stored prior bytes, and reads no set-aside byte or makes a
+    folder."""
+    original = (lamp_arm / PRODUCT).read_bytes()
+    _stopped_set_aside(monkeypatch, lamp_arm)
+    monkeypatch.undo()
+    small_document_bound(monkeypatch, len(original) + 100)
+    with (lamp_arm / f"{PRODUCT}.flow-prev-{NEW_ID}").open("ab") as held:
+        held.write(b"#" * 200)
+
+    assert effective_text(lamp_arm, PRODUCT) == original
+    (lamp_arm / documents.HW).rename(lamp_arm / "moved-away")
+    assert effective_text(lamp_arm, PRODUCT) is None
+    assert not (lamp_arm / documents.HW).exists()
+
+
+_STORED = f"{FLOW}/commits/{NEW_ID}"
+
+
+@pytest.mark.parametrize(
+    ("read_back_as", "shown"),
+    [
+        (NEW_DECISION, NEW_DECISION),
+        (f"{_STORED}/prior/{PRODUCT}", PRODUCT),
+        (f"{_STORED}/manifest.json", f"{_STORED}/manifest.json"),
+    ],
+    ids=["decision", "prior-copy", "manifest"],
+)
+def test_each_commit_file_past_the_bound_it_is_read_back_under_is_refused_before_the_publish(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch, read_back_as: str, shown: str
+) -> None:
+    """Only `read_back_as` has a small bound, so each of the decision, prior-copy and manifest checks has a
+    case of its own."""
+    original = (lamp_arm / PRODUCT).read_bytes()
+    small = WorkLimit("record.max_document_bytes", 16, "bytes")
+    byte_limit = commits_module.byte_limit
+    monkeypatch.setattr(
+        commits_module, "byte_limit", lambda path: small if path == read_back_as else byte_limit(path)
+    )
+
+    outcome = write(lamp_arm, moved_text(lamp_arm))
+
+    assert [(finding.code, finding.path) for finding in outcome.findings] == [("record.too_large", shown)]
+    assert (lamp_arm / PRODUCT).read_bytes() == original
+    assert not (lamp_arm / FLOW / "commits").exists()

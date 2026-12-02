@@ -29,9 +29,10 @@ so between benchhand writers the hash check and the replace are one critical sec
    its path: a reader ignores a decision that isn't effective, and takes the target's prior bytes through
    `effective_text`, so the stage stays where it was.
 
-Recovery never overwrites a file. Before it replays a published commit it syncs the commit's publication, and
-a target it finds holding the commit's text has its folders synced before `.done`. `recover` takes the flock
-the same way as `write`.
+Recovery never overwrites a file. Before it accepts a commit's `.done` or `.superseded` marker, or replays an
+unsettled commit, it syncs the commit's folder chain, so a commit becomes a parent only once its marker is on
+disk; a target it finds holding the commit's text has its folders synced before `.done`. `recover` takes the
+flock the same way as `write`.
 
 Every walk of one transaction, the lock's included, starts from the project folder opened once, a
 `ProjectAnchor` (spec 003, FR-063), so a project moved and replaced at its path mid-call is never written. The record store's saves of the flow's targets take the same lock.
@@ -77,7 +78,7 @@ from benchhand_core.flow.commits import (
 from benchhand_core.flow.decisions import DecisionWriter
 from benchhand_core.flow.files import FlowFileError, Root, project_anchor, read_confined, sha256_hex
 from benchhand_core.flow.records import safe_path
-from benchhand_core.flow.swap import CONFLICTING, keep_aside, plan, set_aside, settle
+from benchhand_core.flow.swap import CONFLICTING, has_sidecar, keep_aside, plan, resolve, settle
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordTooLargeError
 from benchhand_core.record.finding import error
@@ -192,23 +193,31 @@ def ignored_decisions(root: Path) -> frozenset[str]:
 
 
 def effective_text(root: Path, path: str) -> bytes | None:
-    """The bytes a reader takes for the effect target `path`, so the stage stays where it was until the
-    decision is in force (FR-061). While the latest commit with an effect at `path` isn't effective, they are
-    the bytes the target held when that call read it (None when it was absent), whenever the commit's swap is
-    what is there: the target holds the commit's text, or it is absent while the swap's `.flow-prev-*` or
-    `.flow-new-*` file is beside it. Otherwise they are the file's own, a later save included."""
+    """The bytes a reader takes for the effect target `path`, so the stage stays where it was until a decision
+    is in force (FR-061). It walks back through the commits with an effect at `path`, newest first, from the
+    file's own bytes. An effective commit gives the bytes reached. A commit that isn't effective, and whose swap
+    is what those bytes are, steps back to the bytes the target held when that call read it (None when it was
+    absent): the bytes are the commit's text, or, for the file itself, it is absent while the swap's
+    `.flow-prev-*` or `.flow-new-*` name is beside it. Bytes no such commit proposed are a save, and stand."""
     with project_anchor(root) as at:
-        live = read_confined(at, path)
-        commit, effective = _latest_effect(at, path)
-        if commit is None or effective:
-            return live
-        if live is not None:
-            return commit.prior[path] if sha256_hex(live) == commit.new_sha256(path) else live
-        return commit.prior[path] if set_aside(at, commit, path) else live
+        current, is_live = read_confined(at, path), True
+        for commit, effective in _effects_at(at, path):
+            if effective:
+                return current
+            if _proposed_by(at, commit, path, current, is_live):
+                current, is_live = commit.prior[path], False
+        return current
 
 
-def _latest_effect(root: Root, path: str) -> tuple[Commit | None, bool]:
-    """The newest readable commit with an effect at `path`, and whether its decision is effective."""
+def _proposed_by(root: Root, commit: Commit, path: str, current: bytes | None, is_live: bool) -> bool:
+    """Whether `current`, the bytes reached at `path`, are what `commit`'s swap left there."""
+    if current is not None:
+        return sha256_hex(current) == commit.new_sha256(path)
+    return is_live and has_sidecar(root, commit, path)
+
+
+def _effects_at(root: Root, path: str) -> Iterator[tuple[Commit, bool]]:
+    """Each readable commit with an effect at `path`, newest first, and whether its decision is effective."""
     states = commit_states(root)
     for key in reversed(states):
         try:
@@ -216,8 +225,7 @@ def _latest_effect(root: Root, path: str) -> tuple[Commit | None, bool]:
         except _UNREADABLE:
             continue
         if path in commit.effects:
-            return commit, _status(root, key, states[key]) is DecisionStatus.effective
-    return None, False
+            yield commit, _status(root, key, states[key]) is DecisionStatus.effective
 
 
 def _check_effects(state: ReadState, effects: Mapping[str, str]) -> None:
@@ -379,6 +387,10 @@ class WriteBoundary:
         if not states:
             return None
         key, state = next(reversed(states.items()))
+        if state is not CommitState.conflicted:  # a stop may have come between a publish or a marker's rename
+            # and its folder's sync. Neither counts until it is on disk: not the replay, the move into
+            # settled/, nor the parent of the call's own commit, which is this one under the same flock.
+            sync_published(self.root, key)
         try:
             commit = read_commit(self.root, key)
         except _UNREADABLE:
@@ -390,7 +402,6 @@ class WriteBoundary:
             return None
         if state is CommitState.conflicted:
             return Recovery(key, state, _conflicts(marker_conflicts(self.root, key), _MARKER))
-        sync_published(self.root, key)  # a stop may have come between the publish and its folder's sync
         return self._settle_unsettled(commit)
 
     def _recover_damaged(self, key: str, state: CommitState) -> Recovery | None:
@@ -403,8 +414,9 @@ class WriteBoundary:
         return Recovery(key, state if state is CommitState.conflicted else CommitState.superseded, damaged)
 
     def _settle_unsettled(self, commit: Commit) -> Recovery:
-        """Complete `commit` when every target holds its base or its text; otherwise resolve any crash mid-swap
-        by the swap's rules, write nothing more, and supersede it."""
+        """Complete `commit` when every target holds its base or its text. Otherwise resolve each target the
+        plan found in conflict by the swap's rules, never installing, name it, write nothing more, and
+        supersede the commit."""
         try:
             actions = {path: plan(self.root, commit, path) for path in commit.targets}
             if not CONFLICTING.intersection(actions.values()):
@@ -413,7 +425,7 @@ class WriteBoundary:
                 file
                 for path, action in actions.items()
                 if action in CONFLICTING
-                for file in settle(self.root, commit, path).involved
+                for file in resolve(self.root, commit, path, action)
             ]
         except _REFUSED as failure:
             return Recovery(commit.decision_id, *self._supersede(commit, _refused(failure)))
