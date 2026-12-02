@@ -35,8 +35,9 @@ EVAL_LIMIT_EXCEEDED = "flow.eval.limit_exceeded"
 
 @dataclass(frozen=True)
 class FlowLimits:
-    """FR-063's bounds. Each value is an estimate that a project and the CLI tune, up to its ceiling (ADR-0024);
-    a project may only lower them (research R19). A field is the limit `flow.<field>`."""
+    """FR-063's bounds, and FR-070's escalation bound. Each value is an estimate that a project and the CLI tune, up
+    to its ceiling (ADR-0024); a project may only lower FR-063's bounds (research R19). A field is the limit
+    `flow.<field>`."""
 
     # STUB(bhn-ektj): spec 009's limit registry gives `flow.max_file_bytes`.
     max_file_bytes: int = 1_048_576
@@ -48,6 +49,11 @@ class FlowLimits:
     max_issues: int = 100
     # STUB(bhn-ektj): spec 009's limit registry gives `flow.max_activation_entries`.
     max_activation_entries: int = 10_000
+    # STUB(bhn-ektj): spec 009's limit registry gives `flow.escalate_after_attempts`. FR-070 lets a project set its
+    # own value, so its entry is `project_may_raise`.
+    escalate_after_attempts: int = 3
+    """K of FR-070: a finding goes to chat for the owner once it has this many attempts in a row
+    (`flow/routing.py`)."""
 
     def __post_init__(self) -> None:
         for name in (item.name for item in fields(self)):
