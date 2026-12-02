@@ -1054,7 +1054,7 @@ def test_scope_file_refusal_stops_generate_and_drift(tmp_path: Path) -> None:
     (contracts_dir / "node_modules").symlink_to(source / "node_modules")
     scope_file = contracts_dir / SCOPE_FILE_NAME
     scope_file.write_text(
-        scope_file.read_text().replace("pointer: /$defs/gate_decision", "pointer: /$defs/absent")
+        scope_file.read_text().replace("pointer: /$defs/GateActivation/properties/gate\n", "pointer: /$defs/absent\n")
     )
     tree = tmp_path / "tree"
     with pytest.raises(ScopeFileRefused) as refused:
@@ -1274,21 +1274,22 @@ def test_descriptor_buf_on_path_is_the_pinned_version() -> None:
 
 def test_descriptor_sets_that_bundle_wrappers_carry_protobuf_attribution() -> None:
     """REUSE.toml gives Google's BSD-3-Clause to exactly the committed descriptor sets that hold the descriptor
-    of ``google/protobuf/wrappers.proto`` (NOTICE)."""
+    of ``google/protobuf/wrappers.proto`` (NOTICE), and to none when no shipped scope reaches a nullable scalar."""
     committed = sorted((REPO_ROOT / CEL_OUT).glob(f"*{DESCRIPTOR_SET_SUFFIX}"))
+    assert committed
     bundling = {
         path.relative_to(REPO_ROOT).as_posix()
         for path in committed
         if WRAPPERS_PROTO.encode() in path.read_bytes()
     }
-    assert bundling
     annotations = tomllib.loads((REPO_ROOT / "REUSE.toml").read_text(encoding="utf-8"))["annotations"]
-    (attributed,) = [
+    attributed = [
         a for a in annotations if "BSD-3-Clause" in a["SPDX-License-Identifier"] and CEL_OUT in str(a["path"])
     ]
-    assert set(attributed["path"]) == bundling
-    assert attributed["SPDX-License-Identifier"] == "MPL-2.0 AND BSD-3-Clause"
-    assert "2008 Google Inc." in attributed["SPDX-FileCopyrightText"]
+    assert {path for a in attributed for path in a["path"]} == bundling
+    for annotation in attributed:
+        assert annotation["SPDX-License-Identifier"] == "MPL-2.0 AND BSD-3-Clause"
+        assert "2008 Google Inc." in annotation["SPDX-FileCopyrightText"]
     assert (REPO_ROOT / "LICENSES" / "BSD-3-Clause.txt").is_file()
 
 
@@ -1298,14 +1299,14 @@ def test_descriptor_drift_reports_a_hand_edited_proto_and_descriptor_set(tmp_pat
     tree = tmp_path / "tree"
     for rel_dir in OUTPUT_DIRS:
         shutil.copytree(REPO_ROOT / rel_dir, tree / rel_dir)
-    proto = f"{CEL_OUT}/{PROTO_DIR}/synthetic.gate/benchhand/contracts/record/decision.proto"
-    descriptor_set = f"{CEL_OUT}/synthetic.gate{DESCRIPTOR_SET_SUFFIX}"
+    proto = f"{CEL_OUT}/{PROTO_DIR}/flow.gate/benchhand/contracts/flow/activation.proto"
+    descriptor_set = f"{CEL_OUT}/flow.gate{DESCRIPTOR_SET_SUFFIX}"
     edited = tree / proto
     edited.write_text(edited.read_text().replace("string id = 1;", "string id = 2;"))
     flipped = bytearray((tree / descriptor_set).read_bytes())
     flipped[-1] ^= 0x01
     (tree / descriptor_set).write_bytes(bytes(flipped))
-    assert drift(tree) == [f"changed  {proto}", f"changed  {descriptor_set}"]
+    assert drift(tree) == [f"changed  {descriptor_set}", f"changed  {proto}"]
 
 
 @needs_buf
@@ -1579,13 +1580,16 @@ def test_profile_env_yaml_maps_container_extensions_and_options_as_cel_go_declar
 ) -> None:
     """An empty container or extension list is left out, as cel-go's ``omitempty`` does; ``None`` in
     ``expected`` marks a key left out."""
-    manifest = {**_committed_manifest("synthetic.gate"), **change}
+    manifest = {**_committed_manifest("flow.edge"), **change}
     config = yaml.safe_load(env_yaml(manifest))
     assert set(config) <= _CEL_GO_CONFIG_KEYS
     base = {
-        "name": "synthetic.gate",
+        "name": "flow.edge",
         "extensions": [{"name": e["name"], "version": str(e["version"])} for e in _R5_EXTENSIONS],
-        "variables": [{"name": "decision", "type_name": f"{PROTO_ROOT}.record.decision.GateDecision"}],
+        "variables": [
+            {"name": "record", "type_name": f"{_ACTIVATION_PACKAGE}.RecordFacts"},
+            {"name": "critique", "type_name": f"{_ACTIVATION_PACKAGE}.CritiqueFacts"},
+        ],
         "features": [{"name": _CEL_GO_CROSS_TYPE_FEATURE, "enabled": False}],
     }
     merged = {key: value for key, value in {**base, **expected}.items() if value is not None}
@@ -1610,11 +1614,11 @@ def _message(pool: descriptor_pool.DescriptorPool, type_name: str, value: dict[s
 def test_profile_env_yaml_builds_a_cel_expr_python_env_with_the_r5_extensions_and_no_cross_type_compare() -> (
     None
 ):
-    env, pool = _cel_env(REPO_ROOT / CEL_OUT, "synthetic.gate")
-    decision = _committed_manifest("synthetic.gate")["variables"][0]["type"]
-    data = {"decision": _message(pool, decision, {"id": "G1"})}
+    env, pool = _cel_env(REPO_ROOT / CEL_OUT, "flow.gate")
+    gate = _committed_types(REPO_ROOT / CEL_OUT, "flow.gate")["gate"]
+    data = {"gate": _message(pool, gate, {"id": "G1"})}
     expression = (
-        'decision.id == "G1" && math.greatest(1, 2) == 2 && [2, 1].sort() == [1, 2] '
+        'gate.id == "G1" && math.greatest(1, 2) == 2 && [2, 1].sort() == [1, 2] '
         "&& sets.contains([1, 2], [1]) && optional.of(1).hasValue()"
     )
     assert env.compile(expression).eval(data=data).value() is True
@@ -1622,35 +1626,23 @@ def test_profile_env_yaml_builds_a_cel_expr_python_env_with_the_r5_extensions_an
         env.compile("1 == 1.0")
 
 
-# STUB(bhn-eosu): the shipped scope file has no flow scope yet, so this test declares its own over the real
-# flow/activation nodes that the edge-guard and gate scopes read as `critique` and `light_review`. Swap it for those
-# scopes' committed descriptor sets once bhn-eosu adds them to contracts/cel/scopes.yaml.
-_ACTIVATION_ID = f"{CONTRACTS}flow/activation.schema.json"
 _ACTIVATION_PACKAGE = f"{PROTO_ROOT}.flow.activation"
 
 
-@needs_buf
-@pytest.mark.parametrize("variable", ["critique", "light_review"])
+@pytest.mark.parametrize(
+    ("scope_name", "variable", "message"),
+    [("flow.edge", "critique", "CritiqueFacts"), ("flow.gate", "light_review", "LightReviewFacts")],
+)
 def test_profile_presence_of_a_wrapped_findings_list_is_false_when_absent_and_true_when_empty(
-    tmp_path: Path, variable: str
+    scope_name: str, variable: str, message: str
 ) -> None:
     """Flow.Activation wraps each findings list in an optional message (``{items}``), so ``has()`` tells findings
-    not yet returned from a review that returned none (FR-060), under proto semantics over the generated
-    descriptor set."""
-    scope = _scope(
-        _variable("critique", "/$defs/CritiqueFacts", _ACTIVATION_ID),
-        _variable("light_review", "/$defs/LightReviewFacts", _ACTIVATION_ID),
-    )
-    scopes = _check(tmp_path, load_contracts(REPO_ROOT / SCHEMAS_OUT), scope)
-    out = tmp_path / "cel"
-    write_descriptor_sets(scopes, out)
-    write_profiles(scopes, PROFILE, out)
-    env, pool = _cel_env(out, "test.scope")
-    types = {
-        "critique": f"{_ACTIVATION_PACKAGE}.CritiqueFacts",
-        "light_review": f"{_ACTIVATION_PACKAGE}.LightReviewFacts",
-    }
-    assert _committed_types(out, "test.scope") == types
+    not yet returned from a review that returned none (FR-060), under proto semantics over the committed
+    descriptor set of the scope that reads it."""
+    out = REPO_ROOT / CEL_OUT
+    env, pool = _cel_env(out, scope_name)
+    types = _committed_types(out, scope_name)
+    assert types[variable] == f"{_ACTIVATION_PACKAGE}.{message}"
     program = env.compile(f"has({variable}.findings)")
     for value, present in [({}, False), ({"findings": {"items": []}}, True)]:
         data = {name: _message(pool, type_name, {}) for name, type_name in types.items()}
@@ -1735,8 +1727,8 @@ def test_profile_drift_reports_a_hand_edited_manifest_and_env_yaml(tmp_path: Pat
     tree = tmp_path / "tree"
     for rel_dir in OUTPUT_DIRS:
         shutil.copytree(REPO_ROOT / rel_dir, tree / rel_dir)
-    manifest = f"{CEL_OUT}/synthetic.gate{PROFILE_SUFFIX}"
-    env = f"{CEL_OUT}/synthetic.gate{ENV_SUFFIX}"
+    manifest = f"{CEL_OUT}/flow.gate{PROFILE_SUFFIX}"
+    env = f"{CEL_OUT}/flow.gate{ENV_SUFFIX}"
     edited = tree / manifest
     edited.write_text(edited.read_text().replace('"version": 0', '"version": 1'))
     edited = tree / env
@@ -1769,6 +1761,43 @@ def test_declaration_of_each_shipped_scope_is_its_scope_file_entry_byte_for_byte
         assert violations(SCOPE_DECLARATION_SCHEMA_ID, json.loads(committed)) == []
 
 
+# The Flow.Activation model of each slot the shipped scope file types (spec 001, research R2). The approval-scope
+# selector waits on spec 16's node (bhn-efb0) and the design parameters on spec 005's parameters (002 B10).
+_SLOT_ACTIVATIONS = {
+    "gate_requirement": "GateActivation",
+    "edge_guard": "EdgeActivation",
+    "void_scope": "VoidScopeActivation",
+    "stage_check": "StageCheckActivation",
+    "checks_by_iteration": "ChecksByIterationActivation",
+    "dispatch": "DispatchActivation",
+    "fidelity": "FidelityActivation",
+    "rigor": "RigorActivation",
+}
+
+
+def test_each_shipped_scope_reads_every_field_of_its_slots_flow_activation_model() -> None:
+    """``contracts/cel/scopes.yaml`` types each slot of ``ScopeSlot`` once, but the approval-scope selector and the
+    design parameters (FR-002). Each scope's variables are the top-level fields of its slot's ``Flow.Activation``
+    model, in order, each pointing at that field's node of the published activation schema, and nothing is
+    omitted."""
+    activation_id = f"{CONTRACTS}flow/activation.schema.json"
+    schemas = REPO_ROOT / SCHEMAS_OUT
+    activation = json.loads((schemas / "flow" / "activation.schema.json").read_text(encoding="utf-8"))
+    scope_contract = json.loads((schemas / "cel" / "scope.schema.json").read_text(encoding="utf-8"))
+    declarations = _shipped_declarations()
+    slots = set(scope_contract["$defs"]["ScopeSlot"]["enum"])
+    assert slots - set(_SLOT_ACTIVATIONS) == {"approval_scope_selector", "design_parameters"}
+    assert sorted(declaration["slot"] for declaration in declarations) == sorted(_SLOT_ACTIVATIONS)
+    for declaration in declarations:
+        model = _SLOT_ACTIVATIONS[declaration["slot"]]
+        fields = list(activation["$defs"][model]["properties"])
+        assert [variable["name"] for variable in declaration["variables"]] == fields, declaration["name"]
+        assert [(variable["schema"], variable["pointer"]) for variable in declaration["variables"]] == [
+            (activation_id, f"/$defs/{model}/properties/{name}") for name in fields
+        ]
+        assert declaration["omit"] == []
+
+
 def test_declaration_shares_no_object_with_the_scope_file_entry() -> None:
     [entry, *_] = _shipped_declarations()
     original = copy.deepcopy(entry)
@@ -1795,16 +1824,17 @@ def test_declaration_past_its_size_bound_is_refused_and_no_declaration_is_writte
 @needs_tsp
 @needs_buf
 def test_declaration_drift_reports_a_hand_edited_declaration(tmp_path: Path) -> None:
-    """The drift check ties each packaged declaration to ``contracts/cel/scopes.yaml``: pointing ``bom`` at
-    ``qty`` by hand is reported, and no profile changes with it."""
+    """The drift check ties each packaged declaration to ``contracts/cel/scopes.yaml``: pointing ``critique`` at
+    ``record`` by hand is reported, and no profile changes with it."""
     tree = tmp_path / "tree"
     for rel_dir in OUTPUT_DIRS:
         shutil.copytree(REPO_ROOT / rel_dir, tree / rel_dir)
-    declaration = f"{CEL_OUT}/synthetic.verification{DECLARATION_SUFFIX}"
+    declaration = f"{CEL_OUT}/flow.edge{DECLARATION_SUFFIX}"
     edited = tree / declaration
     text = edited.read_text()
-    assert text.count('"pointer": ""') == 2
-    edited.write_text(text.replace('"pointer": ""', '"pointer": "/properties/qty"', 1))
+    pointer = '"pointer": "/$defs/EdgeActivation/properties/critique"'
+    assert text.count(pointer) == 1
+    edited.write_text(text.replace(pointer, '"pointer": "/$defs/EdgeActivation/properties/record"'))
     assert drift(tree) == [f"changed  {declaration}"]
 
 
