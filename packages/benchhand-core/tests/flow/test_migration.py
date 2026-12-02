@@ -584,3 +584,61 @@ def test_a_decision_file_saved_while_apply_judges_refuses_the_write(legacy: Path
     outcome = migrate(boundary(legacy), hybrid, facts, shown, today=TODAY)
     assert outcome.write is None and [f.code for f in outcome.findings] == [CONFLICT]
     assert product_flow(legacy).get("definition") is None
+
+
+def test_a_recovery_conflict_stops_the_migration_before_its_commit(
+    legacy: Path, hybrid: Flow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An earlier flow write left unsettled, and a hand save to its target since: the call's recovery supersedes
+    it with a conflict, and the migration commits nothing, so its outcome says it wrote nothing (FR-061)."""
+    _fail_done_mark(monkeypatch)
+    text = (legacy / PRODUCT).read_text(encoding="utf-8") + "# a flow write\n"
+    with pytest.raises(OSError), boundary(legacy).write([PRODUCT]) as session:
+        session.commit(_design("DR-001", Status1.accepted), {PRODUCT: text})
+    (legacy / PRODUCT).write_text(text + "# a hand save\n", encoding="utf-8")
+    facts = facts_of(legacy)
+    shown = preview(legacy, hybrid, facts)
+    assert shown.status is PreviewStatus.ready
+    outcome = migrate(boundary(legacy), hybrid, facts, shown, today=TODAY)
+    assert outcome.write is None and not outcome.written
+    assert {f.code for f in outcome.findings} == {CONFLICT}
+    assert outcome.recovery is not None and outcome.recovery.state is CommitState.superseded
+    assert product_flow(legacy).get("definition") is None
+    assert commit_states(legacy) == {"DR-018": CommitState.superseded}
+
+
+def test_a_record_document_broken_after_the_preview_refuses_the_migration(legacy: Path, hybrid: Flow) -> None:
+    facts = facts_of(legacy)
+    shown = preview(legacy, hybrid, facts)
+    assembly = legacy / documents.ASSEMBLY.path
+    assembly.write_text("occurrences: a broken value\n", encoding="utf-8")
+    before = files_under(legacy)
+    outcome = migrate(boundary(legacy), hybrid, facts, shown, today=TODAY)
+    assert outcome.write is None and outcome.findings
+    assert all(f.path == documents.ASSEMBLY.path for f in outcome.findings)
+    assert all("broken" not in f.message for f in outcome.findings)
+    assert files_under(legacy) == before
+
+
+@dataclasses.dataclass
+class Replacing(Facts):
+    """Facts whose read of the failed versions replaces the project folder with another copy."""
+
+    root: Path | None = None
+    other: Path | None = None
+
+    def failed_versions(self) -> Sequence[str] | None:
+        if self.root is not None and self.other is not None:
+            self.root.rename(self.root.with_name("held"))
+            self.other.rename(self.root)
+            self.root = None
+        return super().failed_versions()
+
+
+def test_a_folder_replaced_during_the_judgment_refuses_the_preview(
+    legacy: Path, hybrid: Flow, tmp_path: Path
+) -> None:
+    other = Path(shutil.copytree(legacy, tmp_path / "other"))
+    facts = Replacing(read_evaluation_record(legacy).record, root=legacy, other=other)
+    shown = preview(legacy, hybrid, facts)
+    assert shown.status is PreviewStatus.refused and [f.code for f in shown.findings] == [MOVED]

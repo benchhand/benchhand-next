@@ -567,7 +567,10 @@ def preview(root: Path, flow: Flow, facts: MigrationFacts) -> MigrationPreview:
             refusals = _record_refusals(at)
             if refusals:
                 return _closed(PreviewStatus.refused, refusals)
-            return _judge(at, _read_through(at, _record_paths(at)), flow, facts)
+            judged = _judge(at, _read_through(at, _record_paths(at)), flow, facts)
+            if not _names_anchor(at):  # replaced during the judgment, a provider read included
+                return _closed(PreviewStatus.refused, (error(MOVED, documents.HW, _MOVED),))
+            return judged
     except (FlowFileError, RecordTooLargeError) as failure:
         return _closed(PreviewStatus.refused, _refusal(failure))
 
@@ -622,6 +625,9 @@ def _apply(
     refused = _refused_by(judged, call.previewed)
     if refused or judged.status is not PreviewStatus.ready:
         return MigrationOutcome(judged, None, refused, recovery)
+    invalid = _record_refusals(at)  # the whole record, as the preview judged it, under this call's anchor
+    if invalid:
+        return MigrationOutcome(judged, None, invalid, recovery)
     product, _ = _parsed(session.state.files)
     if isinstance(judged.commitments, Unavailable):  # a ready preview shows every section; fail closed anyway
         return MigrationOutcome(judged, None, judged.findings, recovery)
@@ -639,20 +645,16 @@ def migrate(
 ) -> MigrationOutcome:
     """Move the project to `flow`, the loaded hybrid profile, through `boundary` in one commit, dated `today`.
 
-    It opens the project once and does every read through that folder. It settles any unsettled commit first,
-    under the flock, then reads product.yaml and every decision file in the write session, and judges the preview
-    again from those bytes. It refuses, writing nothing, unless that preview is `previewed`, the one its caller
-    showed of this same project, and every section is available. A record that already runs under the hybrid
-    profile gives no write and no finding. Every outcome carries the recovery the call did (FR-061)."""
+    It opens the project once and does every read through that folder. In one write session, under the flock, it
+    settles any unsettled commit, reads product.yaml and every decision file, and judges the preview again from
+    those bytes. A recovery that finds a conflict stops the call before its commit. It refuses, writing nothing,
+    unless that preview is `previewed`, the one its caller showed of this same project, every section is
+    available, and the whole record still meets its contracts. A record that already runs under the hybrid
+    profile gives no write and no finding. Every outcome carries the recovery the call did (FR-061), and its
+    write is the session's own commit, so it says whether the call wrote."""
     call = _Apply(flow, facts, previewed, today)
     with project_anchor(boundary.root) as at:
         bound = dataclasses.replace(boundary, root=at)
-        first = bound.recover()
         paths = _record_paths(at)
         with bound.write(paths) as session:
-            outcome = _apply(at, session, paths, call)
-    if first is None:
-        return outcome
-    findings = first.findings or outcome.findings
-    write = None if first.findings else outcome.write
-    return dataclasses.replace(outcome, write=write, findings=findings, recovery=first)
+            return _apply(at, session, paths, call)
