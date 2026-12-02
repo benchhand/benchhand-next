@@ -40,7 +40,8 @@ KEY_GATES = {
 }
 # The prototype's checks_by_iteration list at the provisional iteration, on a version with no independent joint
 # (tests/fixtures/flow/prototype-412b5d9/checks-by-iteration.celpolicy): the fast checks a staged gate's
-# provisional step requires.
+# provisional step requires. evidence.check_stage_after_advance runs after the stage advances, so it is no
+# prerequisite of the step and isn't in the set.
 PROVISIONAL_CHECKS = (
     "validate.result",
     "render.visibility_result",
@@ -49,7 +50,6 @@ PROVISIONAL_CHECKS = (
     "form_check.result",
     "static.result",
     "evidence.check_stage",
-    "evidence.check_stage_after_advance",
 )
 # Each late fact (FR-060), as the path an expression reads it by and where the test activation holds it.
 LATE_FACTS = {

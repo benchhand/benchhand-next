@@ -236,7 +236,7 @@ model VersionFacts {
   fast_checks: FastCheckFacts[];
 
   // STUB(bhn-bmzl): activation.py fills provisional_checks from the verified checks_by_iteration list.
-  /** The fast checks a staged gate's provisional step requires on this version: those the pinned checks_by_iteration list selects for this version's facts at the provisional iteration, with the gate's stage. Each must be among fast_checks, passed and current (FR-014). A list wrapped in a message, so has(version.provisional_checks) tells a set not yet derived from an empty one (ADR-0020: a repeated field has no presence). Absent until it is derived, and on any activation but a staged gate's */
+  /** The fast checks a staged gate's provisional step requires on this version: those the pinned checks_by_iteration list selects for this version's facts at the provisional iteration, with the gate's stage. The set holds only the step's pre-advance prerequisites: a check that runs after the stage advances, such as the prototype's evidence.check_stage_after_advance, is never in it. Each must be among fast_checks, passed and current (FR-014). A list wrapped in a message, so has(version.provisional_checks) tells a set not yet derived from an empty one (ADR-0020: a repeated field has no presence). Absent until it is derived, and on any activation but a staged gate's */
   provisional_checks?: ProvisionalChecks;
 
   /** The version's drawings */
