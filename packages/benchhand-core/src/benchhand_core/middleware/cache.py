@@ -2,14 +2,20 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The chain's cache slot (spec 011, FR-050, FR-053; research R14).
+"""The chain's cache slot (spec 011, FR-050, FR-053; research R6 and R14).
 
 Until the fact cache lands in Phase 4 the slot is empty and every call passes through. The slot's interface
 already carries the stamp's ``cached`` flag, so the step list doesn't change when a cache fills it (US7).
 
+The step asks the cache for an answer on the way in (after validation and policy, so a refused call never reaches
+it), and offers it the miss at commit, on the final stamped envelope, when the status is ``ok`` (research R6, "The
+commit phase"). A failed ``store`` gives the ``chain.cache.failed`` warning and nothing stored; a failed lookup
+runs the body as a miss.
+
 Whatever fills the slot MUST:
 
-- store the miss's stamp with its answer, because the body doesn't run on a hit and reports no inputs (FR-050);
+- keep the envelope ``store`` gets, with the miss's stamp in it, because the body doesn't run on a hit and reports
+  no inputs (FR-050); the stored envelope keeps that call's chain warnings;
 - publish a store atomically, as the last operation of ``store`` that can fail: the chain can't undo a store
   after it happens, and a store needs no undoing when a different step fails later;
 - keep a deep copy of every envelope it stores and return a copy on a hit, because the chain's isolation covers
@@ -21,6 +27,8 @@ from __future__ import annotations
 
 from typing import Protocol
 
+from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
+
 from benchhand_core.middleware.step import CacheOutcome, CallState, Envelope
 
 
@@ -28,20 +36,20 @@ class Cache(Protocol):
     """What fills the cache slot."""
 
     def lookup(self, call: CallState) -> Envelope | None:
-        """The stored envelope of the call, whose stamp is the miss's stamp, or None on a miss. It returns a
-        copy. The step marks the stamp ``cached`` true, so the cache needn't."""
+        """The stored envelope of the call, with the miss's stamp in it, or None on a miss. Return a copy. The
+        step marks the stamp ``cached`` true, so the cache needn't."""
         ...
 
-    def store(self, call: CallState) -> None:
-        """Keep the envelope of a miss. ``call.envelope`` is the call's own object: store a deep copy of it.
-        The outbound pass reaches the cache before the provenance step, so the stamp isn't on it yet; a cache
-        that must store the stamp has to take it from a later hook of its own (open question, bhn-w1l5)."""
+    def store(self, envelope: Envelope) -> None:
+        """Keep the final envelope of a miss whose status is ``ok``. It is a copy the step made, but the cache
+        still keeps its own deep copy, and publishes atomically as its last operation that can fail. Raise to
+        report that nothing was stored."""
         ...
 
 
 class CacheStep:
-    """The cache slot's step: it asks the cache for an answer on the way in and offers it the miss on the way
-    out. A call the cache answered is marked ``call.cache_outcome`` ``hit`` so the provenance step keeps the stored stamp."""
+    """The cache slot's step. A call the cache answered has ``call.cache_outcome`` ``hit``, so the provenance step
+    keeps the stored stamp."""
 
     def __init__(self, cache: Cache) -> None:
         self._cache = cache
@@ -60,9 +68,10 @@ class CacheStep:
         return answer
 
     def outbound(self, call: CallState) -> None:
-        # Only a call that reached the cache and missed is offered: a refused call never is (FR-053).
-        if call.cache_outcome is CacheOutcome.miss and call.envelope is not None:
-            self._cache.store(call)
+        return None
 
     def commit(self, call: CallState) -> None:
-        return None
+        # Only a call that reached the cache and missed is offered, and only an ok result (FR-053).
+        envelope = call.envelope
+        if call.cache_outcome is CacheOutcome.miss and envelope is not None and envelope.status is EnvelopeStatus.ok:
+            self._cache.store(envelope.model_copy(deep=True))

@@ -9,7 +9,8 @@ skips every inbound step and the body (``dispatch``). The six steps sit in a fix
 audit, provenance, cache, telemetry. Inbound they act in
 that order, and the first envelope a step returns, a refusal or a cache answer, ends the inbound pass and skips
 the body. Outbound every step acts in reverse on whatever envelope the call has, with the cut between
-provenance and audit (FR-063). Then audit and telemetry commit, in that order, on the final envelope.
+provenance and audit (FR-063). Then audit, cache and telemetry commit, in that order, on the final envelope; a
+warning a commit adds is placed after the cut, and the envelope is validated once more.
 
 Every step call and the body are isolated (FR-031, FR-061). A step that raises, or that removes the call's
 envelope, has its changes to the call undone, gets the outcome of ``failures.step_failed`` and acts in no later
@@ -194,9 +195,17 @@ class Chain:
             )
 
     def _commit(self, run: _Run) -> None:
-        _attempt(run, "audit", ChainPass.commit, _commit_of(self._steps.audit))
-        _place_added(run.call, Placement.after_cut)
-        _attempt(run, "telemetry", ChainPass.commit, _commit_of(self._steps.telemetry))
+        steps = self._steps
+        _attempt(run, "audit", ChainPass.commit, _commit_of(steps.audit))
+        warned = _place_added(run.call, Placement.after_cut)
+        _attempt(run, "cache", ChainPass.commit, _commit_of(steps.cache))
+        warned = _place_added(run.call, Placement.after_cut) or warned
+        if warned:
+            # A warning added at commit comes after the outbound validation check, so the envelope is checked
+            # once more (research R6, "The commit phase").
+            _attempt(run, "validation", ChainPass.outbound, _outbound_of(steps.validation))
+            _place_added(run.call, Placement.validation_first)
+        _attempt(run, "telemetry", ChainPass.commit, _commit_of(steps.telemetry))
 
 
 @dataclass
@@ -329,12 +338,13 @@ def _run_body(tool: BoundTool, run: _Run) -> Envelope:
     return envelope.model_copy(deep=True)
 
 
-def _place_added(call: CallState, placement: Placement) -> None:
+def _place_added(call: CallState, placement: Placement) -> bool:
     """Move the findings steps added into the envelope by ``placement``, dropping none (FR-028, FR-029), and keep
     the owner of each finding beside it. An envelope whose ``findings`` is no list keeps them waiting, so outbound
-    validation still sees the malformed result, and rebuilds it with them."""
+    validation still sees the malformed result, and rebuilds it with them. True when it placed any."""
     envelope = _envelope(call)
-    if call.added and isinstance(envelope.findings, list):
+    placed = bool(call.added) and isinstance(envelope.findings, list)
+    if placed:
         findings, owners = place_owned(
             envelope.findings, call.owners_of_findings(), call.added, call.added_owners, placement
         )
@@ -342,6 +352,7 @@ def _place_added(call: CallState, placement: Placement) -> None:
         call.finding_owners = owners
         call.added.clear()
         call.added_owners.clear()
+    return placed
 
 
 def _envelope(call: CallState) -> Envelope:
