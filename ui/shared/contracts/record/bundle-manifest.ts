@@ -61,6 +61,10 @@ export interface BenchhandSealedBundleManifestManifestJson {
   parts?: {
     [k: string]: VersionPart;
   };
+  /**
+   * A version-bound bundle's record of whether the check that produced it was expected for the version when it ran: true when the pinned check list selected it under the profile in force, false for a diagnostic that no freeze or issue expected. The engine writes it when the check runs and never at read time. An absent value counts as expected, so a failure of a bundle that predates the field keeps its version ineligible (spec 001, FR-017 and FR-072)
+   */
+  expected_when_run?: boolean;
   [k: string]: unknown;
 }
 /**

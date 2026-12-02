@@ -185,6 +185,18 @@ def test_the_descriptions_keep_the_version_digest_apart_from_the_build_digest() 
     assert "different value" in schema["description"]
 
 
+def test_a_bundle_records_whether_its_check_was_expected_when_it_ran_as_a_boolean() -> None:
+    # spec 001, FR-017 H-4 and FR-072: the record is true, false or absent, and absent counts as expected.
+    bound = {"files": {"result.json": DIGEST}, "version_manifest_sha256": DIGEST}
+    for recorded in (True, False):
+        manifest = BenchhandSealedBundleManifestManifestJson.model_validate(
+            {**bound, "expected_when_run": recorded}
+        )
+        assert manifest.expected_when_run is recorded
+    assert BenchhandSealedBundleManifestManifestJson.model_validate(bound).expected_when_run is None
+    assert _pointers({**bound, "expected_when_run": "yes"}) == {"/expected_when_run"}
+
+
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
 def test_the_ajv_validator_agrees_on_the_new_fields() -> None:
     instances = [
@@ -197,6 +209,8 @@ def test_the_ajv_validator_agrees_on_the_new_fields() -> None:
         _prototype_render_bundle(),
         {**_prototype_render_bundle(), "kind": "renders"},
         _with_outputs("parts/gear..rev.step"),
+        {"files": {"result.json": DIGEST}, "version_manifest_sha256": DIGEST, "expected_when_run": False},
+        {"files": {"result.json": DIGEST}, "version_manifest_sha256": DIGEST, "expected_when_run": "yes"},
     ]
     script = (
         f"const {{ validate }} = await import({json.dumps(BUNDLE_MANIFEST_VALIDATOR.as_uri())});\n"
@@ -205,4 +219,4 @@ def test_the_ajv_validator_agrees_on_the_new_fields() -> None:
     run = subprocess.run(
         ["node", "--input-type=module", "-e", script], capture_output=True, text=True, check=True
     )
-    assert json.loads(run.stdout) == [True, False, False, False, False, True, True, False, False]
+    assert json.loads(run.stdout) == [True, False, False, False, False, True, True, False, False, True, False]

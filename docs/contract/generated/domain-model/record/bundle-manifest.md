@@ -33,6 +33,7 @@ Relationships in diagram 1:
 | `binaries` | `string[]` | no | The keys of files that are generated object-store binaries, which a clone may lack. Each must be a key of files and never a path under record/: a tool rule, not a schema rule |
 | `version_manifest_sha256` | `sha256` | no | A version-bound bundle's binding to its version: the version digest, the sha256 of the raw bytes of .benchhand/sealed/versions/\<V>/manifest.json. It is never the build digest |
 | `parts` | `version_part by key` | no | A version's parts, by PN |
+| `expected_when_run` | `boolean` | no | A version-bound bundle's record of whether the check that produced it was expected for the version when it ran: true when the pinned check list selected it under the profile in force, false for a diagnostic that no freeze or issue expected. The engine writes it when the check runs and never at read time. An absent value counts as expected, so a failure of a bundle that predates the field keeps its version ineligible (spec 001, FR-017 and FR-072) |
 
 ### `version_part`
 
