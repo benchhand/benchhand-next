@@ -696,16 +696,51 @@ def test_an_admin_descriptor_with_an_mcp_tool_row_of_its_name_is_reported(status
     assert problems[0].startswith("tool policy.set: the descriptor's access is admin")
 
 
+def _valid_registry_file(descriptors: list[dict[str, Any]]) -> str:
+    """A registry.json the generated registry model accepts: each descriptor gets annotations and contract refs."""
+    contract = {
+        "id": "https://benchhand.github.io/benchhand/contracts/tool/x.schema.json",
+        "version": "1.0.0",
+    }
+    annotations = {"read_only": False, "destructive": False, "idempotent": False, "open_world": False}
+    entries = [
+        {
+            "descriptor": {"title": "t", "description": "d", "annotations": annotations, **descriptor},
+            "input": contract,
+            "payload": contract,
+            "input_schema": "x.input.json",
+            "output_schema": "x.output.json",
+        }
+        for descriptor in descriptors
+    ]
+    return json.dumps({"tools": entries})
+
+
 def test_a_registry_file_is_read_from_disk_and_its_mismatch_reported(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The loader reads the file: a loader that returned an empty registry would report no mismatch."""
-    descriptors = _agreeing()
-    descriptors[0]["phase"] = 5
-    (tmp_path / "registry.json").write_text(json.dumps(_registry(*descriptors)), encoding="utf-8")
-    monkeypatch.setattr(checks, "REGISTRY_FILE", "registry.json")
-    problems = checks._registry(Catalogue(_registry_catalogue()), tmp_path)
+    """A loader that returned an empty registry would report no mismatch."""
+    descriptors = [_descriptor("model.build", phase=5)]
+    (tmp_path / "registry.json").write_text(_valid_registry_file(descriptors), encoding="utf-8")
+    monkeypatch.setattr(checks, "REGISTRY_FILE", str(tmp_path / "registry.json"))
+    problems = check_catalogue(Catalogue(_registry_catalogue()), REPO_ROOT)
     assert "tool model.build: phase is 5 in the descriptor and 4 in the catalogue" in problems
+
+
+@pytest.mark.parametrize(
+    "content",
+    ["{not json", json.dumps({"tools": [{"descriptor": {"name": "model.build"}}]}), json.dumps({"tools": 3})],
+    ids=["undecodable", "fails-the-model", "wrong-shape"],
+)
+def test_a_malformed_registry_file_is_a_problem_without_the_raw_exception(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, content: str
+) -> None:
+    (tmp_path / "registry.json").write_text(content, encoding="utf-8")
+    monkeypatch.setattr(checks, "REGISTRY_FILE", str(tmp_path / "registry.json"))
+    problems = check_catalogue(Catalogue(_registry_catalogue()), REPO_ROOT)
+    assert [p for p in problems if "registry.json" in p] == [
+        f"the tool registry {tmp_path / 'registry.json'} can't be read as a registry; run `just contracts`"
+    ]
 
 
 def test_a_missing_registry_file_is_a_problem_and_not_an_empty_registry(
