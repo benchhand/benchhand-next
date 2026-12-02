@@ -15,6 +15,7 @@ from benchhand_core.middleware.policy import (
     StageDecision,
     StageRefused,
 )
+from benchhand_core.middleware.provenance import ProvenanceStep, RegisteredProvider
 from benchhand_core.middleware.registry import RegistryRefused, ToolRegistry, ToolSchemas
 from benchhand_core.middleware.step import (
     CallContext,
@@ -44,7 +45,9 @@ __all__ = [
     "JsonObject",
     "NamedRoot",
     "PolicyStep",
+    "ProvenanceStep",
     "RefusedArgument",
+    "RegisteredProvider",
     "RegistryRefused",
     "ReportedInput",
     "StageAllowed",

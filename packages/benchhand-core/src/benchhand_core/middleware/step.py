@@ -77,14 +77,21 @@ class ReportedInput:
 
 @dataclass
 class ToolReport:
-    """The input files and providers a tool body reports, which provenance reads (FR-051, FR-065). Provenance
-    (bhn-r4e5) adds the reported providers."""
+    """The input files and providers a tool body reports, which provenance reads (FR-051, FR-065)."""
 
     context: CallContext
     inputs: list[ReportedInput] = field(default_factory=list)
     """The inputs opened inside an allowed root, in the order the body opened them."""
     refusals: list[Finding] = field(default_factory=list)
     """The ``chain.provenance.input_outside_roots`` finding of each refused input, which has no digest."""
+    providers: list[str] = field(default_factory=list)
+    """The registered name of each provider the body reported, in the order it reported them."""
+
+    def provider(self, name: str) -> None:
+        """Report that the call used the provider registered as ``name``. Only the name is taken: the stamp reads
+        the provider's version and code digest from what spec 010's host registered, never from the provider's
+        reply (FR-066)."""
+        self.providers.append(str(name))
 
     def open_input(self, path: str | PathLike[str]) -> BufferedReader:
         """Open a reported input inside an allowed root and return its read-only handle, which the body reads and

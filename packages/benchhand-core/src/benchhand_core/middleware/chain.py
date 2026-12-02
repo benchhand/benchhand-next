@@ -32,6 +32,7 @@ from benchhand_core.middleware.dispatch import DispatchRefused, dispatch
 from benchhand_core.middleware.failures import ChainPass, StepFailure
 from benchhand_core.middleware.findings import Placement, place_owned
 from benchhand_core.middleware.policy import PolicyStep, StageCheck, StageCheckUnavailable
+from benchhand_core.middleware.provenance import ProvenanceStep
 from benchhand_core.middleware.step import (
     CallContext,
     CallState,
@@ -99,11 +100,13 @@ class PassThroughStep:
 
 def _steps_for(slots: ChainSlots, schemas: Mapping[str, ToolSchemas]) -> ChainSteps:
     # The cache and telemetry slots are empty until bhn-w1l5 gives them types, so those positions pass through.
+    # STUB(bhn-funs): spec 010's host registers the providers and their code digests (spec 010, FR-029 and
+    # FR-066). Until it lands no provider is registered, and the Phase 2 provider list is empty (research R10).
     return ChainSteps(
         validation=ContractValidation(schemas),
         policy=PolicyStep(slots.stage_check),
         audit=PassThroughStep(),
-        provenance=PassThroughStep(),
+        provenance=ProvenanceStep(schemas),
         cache=PassThroughStep(),
         telemetry=PassThroughStep(),
     )

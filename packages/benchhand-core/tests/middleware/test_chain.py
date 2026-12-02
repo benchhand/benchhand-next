@@ -36,6 +36,7 @@ from benchhand_core.middleware import (
     findings,
 )
 from benchhand_core.middleware.chain import ChainSteps
+from benchhand_core.middleware.provenance import without_stamp
 from benchhand_core.middleware.step import NO_PROVIDER_RAN
 from benchhand_core.record.finding import Finding, Severity
 
@@ -290,7 +291,9 @@ def test_empty_slots_pass_the_call_through_to_the_body_and_add_nothing() -> None
     ).call(TOOL, encoded({}), context())
 
     assert (slots.cache, slots.telemetry) == (None, None)
-    assert result == result_of_body
+    # The stamp is the provenance step's, not a slot's; the empty slots add nothing beside it.
+    assert result.provenance is not None
+    assert without_stamp(result) == result_of_body
     assert seen == [{}]
 
 

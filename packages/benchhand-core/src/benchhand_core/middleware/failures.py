@@ -17,6 +17,7 @@ from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 
 from benchhand_core.middleware import chain_log
 from benchhand_core.middleware import findings as codes
+from benchhand_core.middleware.provenance import without_stamp
 from benchhand_core.middleware.step import NO_PROVIDER_RAN, CallState, Envelope
 from benchhand_core.record.finding import Finding, Severity
 
@@ -73,6 +74,8 @@ def step_failed(call: CallState, failure: StepFailure, *, body_ran: bool) -> Env
     elif failure.step == "telemetry":
         chain_log.write(call, codes.TELEMETRY_FAILED, failure.where(), failure.error)
     else:
+        if failure.step == "provenance" and call.envelope is not None:
+            call.envelope = without_stamp(call.envelope)
         call.add_finding(_warning(failure))
     return None
 
