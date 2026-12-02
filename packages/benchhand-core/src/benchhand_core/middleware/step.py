@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import time
 from dataclasses import dataclass, field
 from enum import StrEnum
 from io import BufferedIOBase, BufferedReader
@@ -65,6 +66,20 @@ class CallContext:
     user_config_root: Path | None = None
     package_root: Path | None = None
     provider_root: Path | None = None
+    state_dir: Path | None = None
+    """The user state directory the edge read from ``BENCHHAND_STATE_DIR``, or None for the platform's user state
+    folder (spec 011, FR-045; spec 003, FR-042). The core reads no environment variable of its own."""
+
+
+@dataclass(frozen=True)
+class CallFacts:
+    """What the chain knows of a call that no step decides: when it began (``time.monotonic``, read before
+    dispatch), whether dispatch refused it (FR-064), and the job whose final result this pass finalises, which
+    only the finaliser sets (FR-043, FR-062). The audit entry reads them."""
+
+    started: float = field(default_factory=time.monotonic)
+    dispatch_refused: bool = False
+    finalised_job_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -214,6 +229,8 @@ class CallState:
     audit entry and the stamp carry in its place (FR-043, FR-049). The raw name never enters the call's state, so no
     step can copy it (FR-066)."""
     context: CallContext
+    facts: CallFacts = field(default_factory=CallFacts)
+    """The chain's facts of the call, which no step changes."""
     report: ToolReport = field(init=False)
     """What the body reports, over the call's context."""
     arguments: JsonObject | None = None

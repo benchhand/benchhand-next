@@ -210,8 +210,12 @@ def context(project: Path | None = None, surface: Surface = Surface.mcp) -> Call
 
 
 def snapshot(folder: Path) -> dict[str, bytes]:
+    """Every file of the project but the logs zone, where each call writes its audit entry (FR-043, FR-045)."""
+    logs = folder / ".benchhand" / "logs"
     return {
-        path.relative_to(folder).as_posix(): path.read_bytes() for path in folder.rglob("*") if path.is_file()
+        path.relative_to(folder).as_posix(): path.read_bytes()
+        for path in folder.rglob("*")
+        if path.is_file() and not path.is_relative_to(logs)
     }
 
 
