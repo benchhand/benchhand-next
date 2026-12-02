@@ -152,7 +152,9 @@ def _key_gate_auto(decision: Decision, front: GateDecision) -> Finding | None:
     if front.gate not in KEY_GATES or front.approval is None or front.approval.channel is not Channel.auto:
         return None
     path = documents.decision_path(decision.file_name)
-    message = f"{decision.id} records gate {front.gate} through channel auto; this gate needs a person's approval"
+    message = (
+        f"{decision.id} records gate {front.gate} through channel auto; this gate needs a person's approval"
+    )
     return error("decision.key_gate_auto", path, message, pointer="/approval/channel", subject=decision.id)
 
 
