@@ -226,7 +226,8 @@ def test_no_edge_module_reaches_a_tool_body_outside_the_chain() -> None:
     all_modules = modules_under(PACKAGES)
     edge_modules = modules_under(PACKAGES, EDGE_PACKAGES)
 
-    assert {"benchhand.cli", "benchhand.cli.app"} <= set(edge_modules)  # the walk covers every module in the cli package
+    # the walk covers every module in the cli package
+    assert {"benchhand.cli", "benchhand.cli.app"} <= set(edge_modules)
     assert call_path_violations(all_modules, edge_modules) == []
 
 
