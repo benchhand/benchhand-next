@@ -149,15 +149,15 @@ def capped(issues: tuple[LoadIssue, ...], file: str, limits: FlowLimits) -> tupl
 
 def bounded_excerpt(issue: LoadIssue, limits: FlowLimits) -> LoadIssue:
     """`issue` with its excerpt cut to `flow.excerpt_max_chars` characters around its column, and its caret moved
-    with the cut so it marks the same character (FR-064). An issue without an excerpt, or with one inside the
-    bound, is given back as it is."""
+    with the cut so it marks the same character (FR-064). A column at or past the excerpt's end, as an error at the
+    end of an expression, keeps the excerpt's last characters, with the caret just after them. The excerpt's
+    literals are elided before the cut, so the cut can't show any of their content. An issue without an excerpt,
+    or with one inside the bound, is given back as it is."""
     width = limits.excerpt_max_chars
     if issue.excerpt is None or len(issue.excerpt) <= width:
         return issue
     at = (issue.column or 1) - 1
-    # A column past the excerpt's end, as an error at the end of an expression, still lands inside the window.
-    span = max(len(issue.excerpt), at + 1)
-    start = min(max(at - width // 2, 0), span - width)
+    start = min(max(at - width // 2, 0), len(issue.excerpt) - width)
     excerpt = issue.excerpt[start : start + width].rstrip()
     return replace(issue, excerpt=excerpt, caret=" " * (at - start) + "^")
 

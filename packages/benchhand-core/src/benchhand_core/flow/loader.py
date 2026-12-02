@@ -47,7 +47,7 @@ from benchhand_core.flow.definition import (
 from benchhand_core.flow.expected import FULL_SWEEP, PINNED_CHECK_IDS, pinned_evidence, same_value
 from benchhand_core.flow.expressions import FoundExpression, standalone_expressions
 from benchhand_core.flow.limits import DEFAULT_LIMITS, FlowLimits, bounded_excerpt, capped, file_bound
-from benchhand_core.flow.literals import literal_offsets, mask_message
+from benchhand_core.flow.literals import scan
 from benchhand_core.flow.locate import DuplicateKey, Location, YamlLocator, compose, unique_keys_data
 from benchhand_core.record.contracts import shown_location
 from benchhand_core.record.finding import pointer as json_pointer
@@ -61,6 +61,8 @@ _PROJECT_PATH = (
     "https://benchhand.github.io/benchhand/contracts/common/finding.schema.json#/$defs/ProjectPath"
 )
 CONTRIBUTION_SCHEMA = "https://benchhand.github.io/benchhand/contracts/policy/contribution.schema.json"
+# STUB(bhn-rfso.2): the named root of a provider's files, written as the first segment of a finding's `path`.
+PROVIDER_ROOT = "provider"
 
 NOT_YAML = "flow.load.not_yaml"
 DUPLICATE_KEY = "flow.load.duplicate_key"
@@ -69,6 +71,7 @@ DUPLICATE_GATE = "flow.load.duplicate_gate"
 UNDECLARED_GATE = "flow.load.undeclared_gate"
 REAPPROVAL_SCOPE = "flow.load.reapproval_scope_unsupported"
 UNKNOWN_SLOT = "flow.load.unknown_slot"
+RESERVED_ROOT = "flow.load.reserved_root"
 EXPRESSION = "flow.load.expression_invalid"
 NOT_BOOLEAN = "flow.load.expression_not_bool"
 CEL_UNAVAILABLE = "flow.load.cel_unavailable"
@@ -168,6 +171,10 @@ _GATE_STEPS = _gate_steps()
 # The strict loader states the line of the key it refuses as "line N: …" (record/formats.py).
 _STRICT_LINE = re.compile(r"line (\d+):")
 
+# In place of the checker's text about an expression that holds a literal, or that the scan can't read surely: a
+# checker can quote a fragment of a literal unquoted, so no masking of its text is safe (FR-064).
+CHECKER_WITHHELD = "the checker's text isn't shown, since the expression holds a literal"
+
 
 def _caret(location: Location | None) -> str:
     return "" if location is None else " " * (location.column - 1) + "^"
@@ -198,20 +205,23 @@ class _Document:
         location = self.locator.at(at)
         return LoadIssue(code, self.file, at, location.line, location.column, None, _caret(location), message)
 
-    def expression_issue(self, code: str, found: FoundExpression, offset: int, message: str) -> LoadIssue:
-        """An issue at `offset` in a standalone expression, with the expression's masked source line as its
-        excerpt, and the message's quotes of its literals elided (FR-064)."""
+    def expression_issue(
+        self, code: str, found: FoundExpression, offset: int, message: str, checker: str | None = None
+    ) -> LoadIssue:
+        """An issue at `offset` in a standalone expression, with the expression's source line as its excerpt, each
+        literal's content elided (FR-064). The excerpt is left out when the literal scan is unsure of a literal's
+        bounds. `checker` is the checker's text about the expression: the message adds its first line only when
+        the expression surely holds no literal, and a fixed clause in its place otherwise (fail closed)."""
         location = self.locator.at_offset(found.pointer, offset)
-        excerpt = self.locator.excerpt(found.pointer, location.line, literal_offsets(found.text))
+        scanned = scan(found.text)
+        excerpt = (
+            self.locator.excerpt(found.pointer, location.line, scanned.masked) if scanned.certain else None
+        )
+        if checker is not None:
+            shown = checker.split("\n", 1)[0] if scanned.plain else CHECKER_WITHHELD
+            message = f"{message}: {shown}"
         return LoadIssue(
-            code,
-            self.file,
-            found.pointer,
-            location.line,
-            location.column,
-            excerpt,
-            _caret(location),
-            mask_message(message, found.text),
+            code, self.file, found.pointer, location.line, location.column, excerpt, _caret(location), message
         )
 
 
@@ -714,13 +724,16 @@ class _Expressions:
                 EXPRESSION,
                 found,
                 _offset(found.text, issue.line, issue.column),
-                f"this {slot.value} expression doesn't check: {issue.message}",
+                f"this {slot.value} expression doesn't check",
+                issue.message,
             )
             for issue in result.issues
         ]
         if not issues and result.output_type not in (None, "bool"):
-            message = f"this {slot.value} expression gives {result.output_type}, not bool"
-            issues.append(document.expression_issue(NOT_BOOLEAN, found, 0, message))
+            message = f"this {slot.value} expression doesn't give bool"
+            issues.append(
+                document.expression_issue(NOT_BOOLEAN, found, 0, message, f"it gives {result.output_type}")
+            )
         if not issues and result.program is not None:
             self.checked.append(CheckedExpression(found.pointer, slot, result.program))
         return issues
@@ -736,6 +749,16 @@ def _rule_file(document: _Document, kind: RuleListKind) -> str | None:
     if not isinstance(file, str) or not document.clear(at) or violations(RULE_LIST_FILE, file):
         return None
     return file
+
+
+def _reserved_root(document: _Document, kind: RuleListKind) -> LoadIssue:
+    """The issue for a rule list of the flow in a top-level `provider` folder: a finding about it would read as a
+    policy provider's file (`_provider_file`), so the list is refused and not admitted."""
+    message = (
+        f"the {kind.value} rule list's file is in a top-level folder named {PROVIDER_ROOT}, the name findings keep "
+        "for a policy provider's files, so it can't be told apart from one: move the file"
+    )
+    return document.issue(RESERVED_ROOT, json_pointer("rules", kind.value, "file"), message)
 
 
 def _bound(verified: VerifiedRuleList | None, kind: RuleListKind, file: str) -> bool:
@@ -760,6 +783,9 @@ def _rule_lists(
     for kind in RuleListKind:
         file = _rule_file(document, kind)
         if file is None:
+            continue
+        if file.split("/", 1)[0] == PROVIDER_ROOT:
+            issues.append(_reserved_root(document, kind))
             continue
         rule_list = verified.get(kind)
         if rule_list is not None and _bound(rule_list, kind, file):
@@ -805,13 +831,26 @@ def _fidelity(bound: Mapping[RuleListKind, tuple[str, VerifiedRuleList]]) -> lis
 
 def _provider_file(provider: str, relative: str) -> str:
     """A provider's file as findings name it: the named root `provider`, the provider's name and the file's path
-    relative to the provider's root. It never holds a host path: a name the host gives that isn't a relative path,
-    such as an absolute path or one with a `..` segment, isn't shown, and the finding names the provider's root,
-    or the named root alone (FR-064)."""
-    root = f"provider/{provider}"
-    if "/" in provider or violations(_PROJECT_PATH, root):
-        return "provider"
-    return root if violations(_PROJECT_PATH, relative) else f"{root}/{relative}"
+    relative to the provider's root (FR-064).
+
+    Limit: `Finding` has no field for a named root, so a provider's file is `provider/<name>/<rel>` in `path`
+    until it has one. A project file can't take that name: the loader refuses a flow's rule list in a top-level
+    `provider` folder (`flow.load.reserved_root`), and every record file is under `hw/`.
+
+    It never holds a host path. A name the host gives that isn't a plain relative path, such as an absolute path,
+    one with a `..` segment or one that starts with `~`, has no provenance the loader can verify: the finding
+    leaves the file out and names the provider's root, or the named root alone."""
+    # STUB(bhn-rfso.2): spec 008 adds a named root to Finding; until then the root is the first segment of `path`.
+    if "/" in provider or not _relative_name(provider):
+        return PROVIDER_ROOT
+    root = f"{PROVIDER_ROOT}/{provider}"
+    return f"{root}/{relative}" if _relative_name(relative) else root
+
+
+def _relative_name(path: str) -> bool:
+    """Whether `path` is a project path that names no host location: not absolute, with no `..` segment, drive
+    letter or backslash, and not home-relative (`~`, `~user`)."""
+    return not path.startswith("~") and not violations(_PROJECT_PATH, path)
 
 
 def _no_match_value(cel: FlowCel, kind: RuleListKind, output: str) -> bool:
