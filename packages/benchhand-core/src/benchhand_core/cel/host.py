@@ -34,7 +34,8 @@ from importlib.resources import files
 from importlib.resources.abc import Traversable
 from types import MappingProxyType
 
-from benchhand_contracts.models.cel.profile_schema import CheckerEngine, PrimitiveType
+from benchhand_contracts.models.cel.bundle_schema import BundleChecker
+from benchhand_contracts.models.cel.profile_schema import Checker, CheckerEngine, PrimitiveType
 from benchhand_contracts.models.cel.scope_schema import ScopeDeclaration, ScopeSlot
 from cel_expr_python import cel
 from google.protobuf import any_pb2, descriptor_pb2, descriptor_pool
@@ -202,20 +203,40 @@ class LoadedScope:
 
 HOST_ENGINE = CheckerEngine.cel_expr_python
 """The engine ``CelHost`` runs every expression on, and the only one (FR-022)."""
+COMPILE_TOOL = CheckerEngine.benchhand_celcheck
+"""The compile tool, the only checker a bundle records (FR-012)."""
 
 
 @dataclass(frozen=True)
 class ScopeIdentity:
-    """What identifies a loaded scope's environment (FR-022): the scope, the engine that runs it, the version the
-    scope's verified manifest pins that engine at among its checkers of record, and the profile digest."""
+    """What identifies a loaded scope's environment (FR-022), from its verified manifest only: the scope, the
+    engine that runs it, the version the manifest's checkers of record pin that engine at, the profile digest, and
+    the compile tool's checker of record. A bundle's identity is the profile digest and its ``checker``, a
+    ``Cel.Bundle.BundleChecker`` (FR-012), so ``checker`` has that type. It is copied out on each read."""
 
     scope: str
     engine: CheckerEngine
     version: str
     profile_digest: str
+    _checker: BundleChecker = field(repr=False)
+
+    @property
+    def checker(self) -> BundleChecker:
+        return self._checker.model_copy(deep=True)
 
 
-NO_ENGINE_PIN = f"the manifest pins no single {HOST_ENGINE.value} version among its checkers of record"
+def _no_pin(engine: CheckerEngine) -> str:
+    return f"the manifest pins no single {engine.value} checker among its checkers of record"
+
+
+def _pinned_checker(loaded: LoadedScope, engine: CheckerEngine) -> Checker:
+    """The one checker of record of ``engine`` in ``loaded``'s verified manifest. Raises ``ScopeRefused`` when the
+    manifest holds none or more than one; the message names the file and quotes no version."""
+    pinned = [checker for checker in loaded._manifest.checkers_of_record if checker.engine is engine]
+    if len(pinned) != 1:
+        message = f"{packaged_file(loaded.name + PROFILE_SUFFIX)}: {_no_pin(engine)}"
+        raise ScopeRefused([profile_finding(PROFILE_INVALID, loaded.name, message)])
+    return pinned[0].model_copy(deep=True)
 
 
 class ProgramRefused(ValueError):
@@ -287,20 +308,16 @@ class CelHost:
         return loaded
 
     def identity(self, scope: str) -> ScopeIdentity:
-        """The identity of ``scope``'s environment, read from its verified manifest only: the host's engine, the
-        version the manifest's checkers of record pin it at, and the profile digest. The installed engine is never
-        asked its version. Raises ``ScopeRefused`` as ``load`` does, and when the manifest pins no version of the
-        host's engine or more than one."""
+        """The identity of ``scope``'s environment, read from its verified manifest only: the host's engine and
+        the version the manifest's checkers of record pin it at, the profile digest, and the compile tool's checker
+        of record, its version and cel-go version included. No installed engine or tool is asked its version.
+        Raises ``ScopeRefused`` as ``load`` does, and when the manifest's checkers of record hold the host's engine
+        or the compile tool other than exactly once."""
         loaded = self.load(scope)
-        versions = {
-            checker.version
-            for checker in loaded._manifest.checkers_of_record
-            if checker.engine is HOST_ENGINE
-        }
-        if len(versions) != 1:
-            message = f"{packaged_file(scope + PROFILE_SUFFIX)}: {NO_ENGINE_PIN}"
-            raise ScopeRefused([profile_finding(PROFILE_INVALID, scope, message)])
-        return ScopeIdentity(scope, HOST_ENGINE, versions.pop(), loaded.profile_digest)
+        host_engine = _pinned_checker(loaded, HOST_ENGINE)
+        tool = _pinned_checker(loaded, COMPILE_TOOL)
+        checker = BundleChecker.model_validate(tool.model_dump(mode="json", exclude_none=True))
+        return ScopeIdentity(scope, HOST_ENGINE, host_engine.version, loaded.profile_digest, checker)
 
     def check(self, scope: ScopeSlot, expression: str) -> CheckResult:
         """Check ``expression`` once against the scope that types the slot ``scope``. Raises ``LookupError``
