@@ -152,10 +152,15 @@ def _key_gate_auto(decision: Decision, front: GateDecision) -> Finding | None:
     if front.gate not in KEY_GATES or front.approval is None or front.approval.channel is not Channel.auto:
         return None
     path = documents.decision_path(decision.file_name)
-    message = (
-        f"{decision.id} records gate {front.gate} through channel auto; this gate needs a person's approval"
-    )
+    message = f"gate {front.gate} is recorded through channel auto; this gate needs a person's approval"
     return error("decision.key_gate_auto", path, message, pointer="/approval/channel", subject=decision.id)
+
+
+def _key_gate_autos(decisions: dict[str, Decision]) -> Iterator[Finding]:
+    """FR-034 holds whatever the policy says, or whether it could be read."""
+    for decision in decisions.values():
+        if isinstance(decision.front, GateDecision) and (key := _key_gate_auto(decision, decision.front)):
+            yield key
 
 
 def _gate_approvals(decisions: dict[str, Decision], policy: Policy | None) -> Iterator[Finding]:
@@ -188,6 +193,7 @@ def check(read: RecordRead) -> list[Finding]:
     if documents.POLICY.path in read.refused_paths:
         message = f"{GATE_APPROVAL_CHECK} skipped: {documents.POLICY.path} is past a work bound, so no gate's mode is known"
         findings.append(info("record.check_skipped", documents.POLICY.path, message))
+        findings.extend(_key_gate_autos(read.decisions))  # no mode is needed for a key gate
     else:
         findings.extend(_gate_approvals(read.decisions, read.policy))
     return findings

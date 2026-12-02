@@ -590,6 +590,26 @@ def test_a_refused_policy_assumes_no_gate_mode(lamp_arm: Path, text: str, limit:
     assert skipped == [(SKIPPED, POLICY)]
 
 
+@pytest.mark.parametrize(
+    ("text", "limit"),
+    [(OVERSIZE, "record.max_document_bytes"), (f"default: {TOO_DEEP}\n", "record.max_document_depth")],
+    ids=["bytes", "depth"],
+)
+def test_a_refused_policy_still_reports_a_key_gate_decision_through_channel_auto(
+    lamp_arm: Path, text: str, limit: str
+) -> None:
+    gate = {"id": "DR-021", "title": "Freeze", "date": "2026-11-21", "kind": "gate", "status": "approved"}
+    gate |= {"gate": "design_freeze", "stage": "design_freeze", "approval": {"channel": "auto"}}
+    decision = f"---\n{yaml.safe_dump(gate, sort_keys=False)}---\n\n# Freeze\n"
+    (lamp_arm / "hw/decisions/DR-021-freeze.md").write_text(decision, encoding="utf-8")
+    (lamp_arm / POLICY).write_text(text, encoding="utf-8")
+    findings = validate(lamp_arm)
+    refusal = _refused_once(findings, POLICY, limit)
+    key = [found for found in findings if found.code == "decision.key_gate_auto"]
+    assert len(key) == 1
+    assert set(_faults(findings)) == {refusal, key[0]}
+
+
 # --- a save never replaces a file it couldn't read ---------------------------------------------------------
 
 

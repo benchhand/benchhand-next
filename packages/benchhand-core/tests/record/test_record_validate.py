@@ -397,9 +397,14 @@ def test_a_key_gate_decision_through_channel_auto_is_a_finding_whatever_the_poli
     front = {"kind": "gate", "status": "approved", "gate": gate, "stage": gate}
     approval = {"approval": {"channel": "auto"}}
     write_decision(lamp_arm, {"id": "DR-021", "title": "Key gate", "date": "2026-11-21", **front, **approval})
+    findings = [item for item in validate(lamp_arm) if item.code == "decision.key_gate_auto"]
     assert found(validate(lamp_arm)) == {
         ("decision.key_gate_auto", "hw/decisions/DR-021-test.md", "/approval/channel")
     }
+    (finding,) = findings
+    assert gate in finding.message
+    assert "DR-021" not in finding.message
+    assert finding.subject == "DR-021"
 
 
 def test_a_middle_gate_decision_through_channel_auto_is_fine_under_a_cited_auto_policy(
