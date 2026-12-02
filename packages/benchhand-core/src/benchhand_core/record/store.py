@@ -100,8 +100,18 @@ YAML_ALIASES = WorkLimit("evidence.yaml_aliases", 1_000, "aliases")
 # STUB(bhn-ektj): spec 009's limit registry gives `record.max_part_folders`.
 MAX_PART_FOLDERS = WorkLimit("record.max_part_folders", 5_000, "part folders")
 
-RECORD_YAML_BOUNDS = YamlBounds(MAX_DOCUMENT_BYTES.value, MAX_DOCUMENT_DEPTH.value, YAML_ALIASES.value)
-_YAML_LIMITS = {"max_bytes": MAX_DOCUMENT_BYTES, "max_depth": MAX_DOCUMENT_DEPTH, "max_aliases": YAML_ALIASES}
+
+def record_yaml_bounds() -> YamlBounds:
+    """The bounds every record YAML document is parsed under, read from the constants above at each call."""
+    return YamlBounds(MAX_DOCUMENT_BYTES.value, MAX_DOCUMENT_DEPTH.value, YAML_ALIASES.value)
+
+
+def _yaml_limit(bound: str) -> WorkLimit:
+    """The limit a YamlBounds field `bound` takes its value from."""
+    return {"max_bytes": MAX_DOCUMENT_BYTES, "max_depth": MAX_DOCUMENT_DEPTH, "max_aliases": YAML_ALIASES}[
+        bound
+    ]
+
 
 Document = ContractModel | list[ContractModel]
 
@@ -338,9 +348,9 @@ def _parse(spec: DocumentSpec, text: str) -> Any:
     try:
         if spec.format == "csv":
             return parse_csv(text, contracts.schema(spec.contract))
-        return parse_yaml(text, RECORD_YAML_BOUNDS)
+        return parse_yaml(text, record_yaml_bounds())
     except TooLarge as refusal:
-        raise RecordTooLargeError(spec.path, _YAML_LIMITS[refusal.bound]) from None
+        raise RecordTooLargeError(spec.path, _yaml_limit(refusal.bound)) from None
     except FormatError as error:
         raise RecordReadError(spec.path, str(error)) from error
 
@@ -520,9 +530,9 @@ def read_decision(root: Path, file_name: str) -> Decision:
     if match is None:
         raise RecordReadError(path, "a decision record is named DR-###-<slug>.md", code="decision.file_name")
     try:
-        front, body = split_front_matter(read_text(root, path), RECORD_YAML_BOUNDS)
+        front, body = split_front_matter(read_text(root, path), record_yaml_bounds())
     except TooLarge as refusal:
-        raise RecordTooLargeError(path, _YAML_LIMITS[refusal.bound]) from None
+        raise RecordTooLargeError(path, _yaml_limit(refusal.bound)) from None
     except FormatError as error:
         raise RecordReadError(path, str(error)) from error
     decision = Decision(slug=match["slug"], front=_decision_front(path, front), body=body)
@@ -774,9 +784,9 @@ def _render_decision(root: Path, key: str, decision: Decision) -> tuple[str, str
         raise RecordError(path, message, code="decision.id_mismatch")
     _check_one_file_per_decision(root, key, path)
     try:
-        current_front, current_body = split_front_matter(read_text(root, path), RECORD_YAML_BOUNDS)
+        current_front, current_body = split_front_matter(read_text(root, path), record_yaml_bounds())
     except TooLarge as refusal:  # a file past a work bound is not absent, so it is never replaced
-        raise RecordTooLargeError(path, _YAML_LIMITS[refusal.bound]) from None
+        raise RecordTooLargeError(path, _yaml_limit(refusal.bound)) from None
     except RecordTooLargeError:
         raise
     except (RecordError, FormatError):

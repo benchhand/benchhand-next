@@ -4,7 +4,11 @@
 
 """Validate's work bounds (spec 007 FR-041, FR-026, FR-027): verification.csv's bytes and rows, each record YAML
 document's bytes, nesting and aliases, and the part folders. Each bound refuses before the work past it is done,
-with one `record.too_large` naming the document and the limit."""
+with one `record.too_large` naming the document and the limit.
+
+Every test but the two that use the `default_limits` fixture runs under small limits, set in store where the
+reader reads them, each still above the lamp-arm record: the behaviour at a bound doesn't depend on its size, and
+full-size inputs would cost minutes. One test pins the real defaults against research R16."""
 
 from __future__ import annotations
 
@@ -18,19 +22,72 @@ from typing import Any
 import pytest
 import yaml
 from benchhand_core.record import documents, formats, store
-from benchhand_core.record.errors import RecordTooLargeError
+from benchhand_core.record.errors import RecordTooLargeError, WorkLimit
 from benchhand_core.record.finding import Finding
-from benchhand_core.record.formats import TooLarge, parse_yaml
-from benchhand_core.record.store import (
-    MAX_DOCUMENT_BYTES,
-    MAX_DOCUMENT_DEPTH,
-    MAX_MATRIX_BYTES,
-    MAX_MATRIX_ROWS,
-    MAX_PART_FOLDERS,
-    RECORD_YAML_BOUNDS,
-    YAML_ALIASES,
-)
+from benchhand_core.record.formats import TooLarge, YamlBounds, parse_yaml
 from benchhand_core.record.validate import PART_CHECKS, validate
+
+LIMIT_NAMES = (
+    "MAX_MATRIX_BYTES",
+    "MAX_MATRIX_ROWS",
+    "MAX_DOCUMENT_BYTES",
+    "MAX_DOCUMENT_DEPTH",
+    "YAML_ALIASES",
+    "MAX_PART_FOLDERS",
+)
+DEFAULTS = {name: getattr(store, name) for name in LIMIT_NAMES}  # read at import, before any test lowers them
+
+# The small limits the tests run under: each keeps its registry name and unit.
+MAX_MATRIX_BYTES = WorkLimit("record.max_matrix_bytes", 4 * 1024, "bytes")
+MAX_MATRIX_ROWS = WorkLimit("record.max_matrix_rows", 10, "rows")  # the lamp-arm matrix has 7
+MAX_DOCUMENT_BYTES = WorkLimit("record.max_document_bytes", 64 * 1024, "bytes")  # its largest file is ~20 KiB
+MAX_DOCUMENT_DEPTH = WorkLimit("record.max_document_depth", 16, "levels of nesting")
+YAML_ALIASES = WorkLimit("evidence.yaml_aliases", 20, "aliases")
+MAX_PART_FOLDERS = WorkLimit("record.max_part_folders", 16, "part folders")  # it has 11
+SMALL = {
+    "MAX_MATRIX_BYTES": MAX_MATRIX_BYTES,
+    "MAX_MATRIX_ROWS": MAX_MATRIX_ROWS,
+    "MAX_DOCUMENT_BYTES": MAX_DOCUMENT_BYTES,
+    "MAX_DOCUMENT_DEPTH": MAX_DOCUMENT_DEPTH,
+    "YAML_ALIASES": YAML_ALIASES,
+    "MAX_PART_FOLDERS": MAX_PART_FOLDERS,
+}
+RECORD_YAML_BOUNDS = YamlBounds(MAX_DOCUMENT_BYTES.value, MAX_DOCUMENT_DEPTH.value, YAML_ALIASES.value)
+
+
+@pytest.fixture
+def default_limits() -> None:
+    """Requested by a test that runs under the real limits."""
+
+
+@pytest.fixture(autouse=True)
+def small_limits(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    if "default_limits" in request.fixturenames:
+        return
+    for name, limit in SMALL.items():
+        monkeypatch.setattr(store, name, limit)
+
+
+@pytest.mark.usefixtures("default_limits")
+def test_the_default_limits_are_research_r16s() -> None:
+    shown = {name: (limit.name, limit.value) for name, limit in DEFAULTS.items()}
+    assert shown == {
+        "MAX_MATRIX_BYTES": ("record.max_matrix_bytes", 4_194_304),
+        "MAX_MATRIX_ROWS": ("record.max_matrix_rows", 10_000),
+        "MAX_DOCUMENT_BYTES": ("record.max_document_bytes", 4_194_304),
+        "MAX_DOCUMENT_DEPTH": ("record.max_document_depth", 64),
+        "YAML_ALIASES": ("evidence.yaml_aliases", 1_000),
+        "MAX_PART_FOLDERS": ("record.max_part_folders", 5_000),
+    }
+    assert store.record_yaml_bounds() == YamlBounds(4_194_304, 64, 1_000)
+
+
+def test_the_small_limits_reach_the_reader() -> None:
+    """The fixture's limits are the ones the reader applies, so each test below exercises a real bound."""
+    assert store.record_yaml_bounds() == RECORD_YAML_BOUNDS
+    assert store.byte_limit(documents.VERIFICATION.path) is MAX_MATRIX_BYTES
+    assert store.byte_limit(documents.INTERFACES.path) is MAX_DOCUMENT_BYTES
+
 
 TOO_LARGE = "record.too_large"
 SKIPPED = "record.check_skipped"
@@ -94,8 +151,14 @@ def _alias_bomb(levels: int, width: int) -> str:
 # --- the lamp-arm record (SC-007) ---------------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("default_limits")
 def test_the_lamp_arm_record_is_within_every_bound(lamp_arm: Path) -> None:
     assert _too_large(validate(lamp_arm)) == []
+
+
+def test_the_lamp_arm_record_is_within_the_small_limits(lamp_arm: Path) -> None:
+    """So each test below sees only the fault it sets up."""
+    assert validate(lamp_arm) == []
 
 
 # --- verification.csv ---------------------------------------------------------------------------------------
@@ -115,7 +178,7 @@ def test_a_matrix_over_its_byte_limit_is_one_refusal_and_is_never_parsed(
     monkeypatch.setattr(store, "parse_csv_by_header", parsed)
     findings = validate(lamp_arm)
     refusal = _refused_once(findings, MATRIX, "record.max_matrix_bytes")
-    assert refusal.message == f"{MATRIX} is past the limit of 4,194,304 bytes (record.max_matrix_bytes)"
+    assert refusal.message == f"{MATRIX} is past the limit of 4,096 bytes (record.max_matrix_bytes)"
     assert findings == [refusal]  # the matrix rules give nothing: no row of it counts toward coverage
 
 
@@ -177,7 +240,7 @@ def test_a_yaml_document_over_its_byte_limit_is_one_refusal_and_is_never_parsed(
     _never_parsed_past(monkeypatch, MAX_DOCUMENT_BYTES.value)
     findings = validate(lamp_arm)
     refusal = _refused_once(findings, document, "record.max_document_bytes")
-    assert refusal.message == f"{document} is past the limit of 4,194,304 bytes (record.max_document_bytes)"
+    assert refusal.message == f"{document} is past the limit of 65,536 bytes (record.max_document_bytes)"
     assert _no_second_fault(findings, document)
 
 
@@ -193,10 +256,15 @@ def test_a_yaml_document_nested_past_its_limit_is_one_refusal_before_the_rest_is
     assert _no_second_fault(findings, document)
 
 
+BOMB = _alias_bomb(levels=3, width=4)
+"""12 aliases in the text, under YAML_ALIASES; once expanded, 4 + 20 + 84 alias uses, past it. Only the count of
+the expanded document refuses it, as it refuses the billion-laughs document under the real limit."""
+
+
 def test_an_alias_bomb_is_one_refusal_before_the_parse_ends(lamp_arm: Path, document: str) -> None:
-    bomb = _alias_bomb(levels=9, width=10)  # 90 aliases in the text; 10^9 strings once expanded
+    assert BOMB.count("*") < YAML_ALIASES.value
     # the stray ] after it makes the whole text invalid YAML, so only a refusal before the parse ends is too_large
-    (lamp_arm / document).write_text(_front_matter(document, bomb + "]\n"), encoding="utf-8")
+    (lamp_arm / document).write_text(_front_matter(document, BOMB + "]\n"), encoding="utf-8")
     findings = validate(lamp_arm)
     _refused_once(findings, document, "evidence.yaml_aliases")
     assert _no_second_fault(findings, document)
@@ -206,7 +274,7 @@ def test_an_alias_bomb_is_one_refusal_before_the_parse_ends(lamp_arm: Path, docu
     ("text", "bound"),
     [
         (_nested(MAX_DOCUMENT_DEPTH.value + 1), "max_depth"),
-        (_alias_bomb(levels=9, width=10), "max_aliases"),
+        (BOMB, "max_aliases"),
         ("#" * MAX_DOCUMENT_BYTES.value + "\n", "max_bytes"),
     ],
 )
@@ -312,9 +380,9 @@ def test_a_file_whose_size_is_reported_short_is_refused_one_byte_past_its_limit(
     monkeypatch.setattr(os, "fstat", lambda _fd: SimpleNamespace(st_size=0))
     findings = validate(lamp_arm)
     monkeypatch.undo()
-    limit = "record.max_matrix_bytes" if path == MATRIX else "record.max_document_bytes"
-    _refused_once(findings, path, limit)
-    assert [stream.total for stream in opened] == [MAX_DOCUMENT_BYTES.value + 1]
+    limit = MAX_MATRIX_BYTES if path == MATRIX else MAX_DOCUMENT_BYTES
+    _refused_once(findings, path, limit.name)
+    assert [stream.total for stream in opened] == [limit.value + 1]
 
 
 def test_a_yaml_document_of_exactly_its_byte_limit_is_read(lamp_arm: Path) -> None:
