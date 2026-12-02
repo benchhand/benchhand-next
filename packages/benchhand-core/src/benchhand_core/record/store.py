@@ -19,11 +19,13 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import io
 import os
 import re
 import secrets
 import stat
 import tempfile
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -81,6 +83,8 @@ from benchhand_core.record.model import (
     VerificationRow,
     as_json,
 )
+from benchhand_core.storage.fences import file_fence
+from benchhand_core.storage.layout import ProjectLayout
 
 DECISION_FILE = re.compile(r"(?P<id>DR-[0-9]{3})-(?P<slug>[a-z0-9]+(?:-[a-z0-9]+)*)\.md")
 DECISION_ID = re.compile(r"DR-[0-9]{3}(?=-)")  # the id a decision file name starts with, whatever its slug
@@ -275,20 +279,25 @@ _READ_CHUNK = 1024 * 1024  # the most one os-level read of a bounded file asks f
 
 
 def _bounded_bytes(file: Path, path: str, limit: WorkLimit | None) -> bytes:
-    """The bytes of `file`, refused past `limit` with RecordTooLargeError: early on the open file's size, then
-    on the read itself. The read is unbuffered and asks for at most one byte past the limit in all, so a file
+    """The bytes of `file`, refused past `limit` with RecordTooLargeError, by `bounded_read`."""
+    with file.open("rb", buffering=0) as stream:
+        return bounded_read(stream, path, limit)
+
+
+def bounded_read(stream: io.FileIO, path: str, limit: WorkLimit | None) -> bytes:
+    """The bytes of the open, unbuffered `stream`, refused past `limit` with RecordTooLargeError: early on the
+    open file's size, then on the read itself. It asks for at most one byte past the limit in all, so a file
     that grows after the size check, or whose size is reported short, is never read further. With no limit, the
     whole file."""
-    with file.open("rb", buffering=0) as stream:
-        if limit is None:
-            return stream.readall()
-        if os.fstat(stream.fileno()).st_size > limit.value:
-            raise RecordTooLargeError(path, limit)
-        chunks: list[bytes] = []
-        budget = limit.value + 1
-        while budget > 0 and (chunk := stream.read(min(budget, _READ_CHUNK))):
-            chunks.append(chunk)
-            budget -= len(chunk)
+    if limit is None:
+        return stream.readall()
+    if os.fstat(stream.fileno()).st_size > limit.value:
+        raise RecordTooLargeError(path, limit)
+    chunks: list[bytes] = []
+    budget = limit.value + 1
+    while budget > 0 and (chunk := stream.read(min(budget, _READ_CHUNK))):
+        chunks.append(chunk)
+        budget -= len(chunk)
     if budget <= 0:
         raise RecordTooLargeError(path, limit)
     return b"".join(chunks)
@@ -740,23 +749,35 @@ def _on_disk(root: Path, spec: DocumentSpec) -> Any:
         return None
 
 
-def _render(root: Path, spec: DocumentSpec, document: Document) -> str | None:
-    """The new text of `spec`'s file, after checking `document` and, for a part, that its directory is its
-    PN; None when the file already states it."""
+def _checked(spec: DocumentSpec, document: Document) -> Any:
+    """`document` as data, after the checks that read no file: its contract, for a part that its directory
+    is its PN, and for a CSV file that its rows render under its columns."""
     data = _as_data(spec, document)
     check_document(spec, data)
     if spec.model is Part and spec != documents.part(data["PN"]):
         message = f"PN {data['PN']} is saved as {spec.path}; a part directory is named after its PN"
         raise RecordError(spec.path, message, code="part.directory_mismatch")
+    if spec.format != "yaml":
+        _csv_text(spec, data)
+    return data
+
+
+def _csv_text(spec: DocumentSpec, data: Any) -> str:
+    try:
+        return render_csv(data, contracts.schema(spec.contract))
+    except FormatError as error:
+        raise RecordError(spec.path, str(error), code="record.csv_columns") from error
+
+
+def _render(root: Path, spec: DocumentSpec, document: Document) -> str | None:
+    """The new text of `spec`'s file, after `_checked`; None when the file already states it."""
+    data = _checked(spec, document)
     current = _on_disk(root, spec)
     if current is not None and same(data, current):
         return None
     if spec.format == "yaml":
         return render_yaml(ordered_like(data, current))
-    try:
-        return render_csv(data, contracts.schema(spec.contract))
-    except FormatError as error:
-        raise RecordError(spec.path, str(error), code="record.csv_columns") from error
+    return _csv_text(spec, data)
 
 
 def _check_one_file_per_decision(root: Path, key: str, path: str) -> None:
@@ -772,9 +793,9 @@ def _check_one_file_per_decision(root: Path, key: str, path: str) -> None:
         raise RecordError(path, message, code="decision.duplicate")
 
 
-def _render_decision(root: Path, key: str, decision: Decision) -> tuple[str, str | None]:
-    """The decision file's path and new text (None when unchanged), after checking its front matter, that
-    its id is `key`, the id the record holds it under, and that no other file holds that id."""
+def _checked_decision(key: str, decision: Decision) -> tuple[str, Any]:
+    """The decision file's path and front matter as data, after checking its file name, its front matter and
+    that its id is `key`. Reads no file."""
     path = documents.decision_path(f"{key}-{decision.slug}.md")
     _check_decision_name(path, decision.slug)
     front = as_json(decision.front)
@@ -782,6 +803,21 @@ def _render_decision(root: Path, key: str, decision: Decision) -> tuple[str, str
     if front["id"] != key:
         message = f"front matter id {front['id']} is saved as {key}"
         raise RecordError(path, message, code="decision.id_mismatch")
+    return path, front
+
+
+def render_new_decision(decision: Decision) -> tuple[str, str]:
+    """The path and text of a new decision file, after the checks of its file name and front matter. It reads
+    no file: whether a file already holds the id is the caller's check, through a reader of its own."""
+    path, front = _checked_decision(str(as_json(decision.front).get("id", "")), decision)
+    return path, join_front_matter(front, decision.body)
+
+
+def _render_decision(root: Path, key: str, decision: Decision) -> tuple[str, str | None]:
+    """The decision file's path and new text (None when unchanged), after checking its front matter, that
+    its id is `key`, the id the record holds it under, and that no other file holds that id. It compares with
+    and merges into the file already at its path."""
+    path, front = _checked_decision(key, decision)
     _check_one_file_per_decision(root, key, path)
     try:
         current_front, current_body = split_front_matter(read_text(root, path), record_yaml_bounds())
@@ -822,9 +858,21 @@ def _record_files(root: Path, record: Record) -> list[tuple[str, str | None]]:
     return files
 
 
+def _check_record(record: Record) -> None:
+    """Every check of `save_record` that reads no file: each document's contract, each part's directory and
+    each decision's file name, front matter and id."""
+    for spec, document in _record_documents(record):
+        _checked(spec, document)
+    for pn, part in record.parts.items():
+        _checked(documents.part(pn), part)
+    for key, decision in record.decisions.items():
+        _checked_decision(key, decision)
+
+
 def _replace(root: Path, path: str, text: str) -> None:
+    """Replace the file at `path` by `text`. A caller that writes a flow effect target holds `flow_lock`."""
     if path == documents.TRIALS.path:  # STUB(bhn-kumu): every document joins the no-follow write
-        save_document_text(root, documents.TRIALS, text)
+        _save_text(root, documents.TRIALS, text)
         return
     target = root / path
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -839,10 +887,17 @@ def _replace(root: Path, path: str, text: str) -> None:
 
 
 def save_document(root: Path, spec: DocumentSpec, document: Document) -> None:
-    """Write one YAML document or the rows of one CSV file, after the checks `save_record` makes of it."""
-    text = _render(root, spec, document)
-    if text is not None:
-        _replace(root, spec.path, text)
+    """Write one YAML document or the rows of one CSV file, after the checks `save_record` makes of it. The
+    checks that read no file come first, so a document that breaks its contract creates nothing. A flow effect
+    target is then rendered and replaced under the flow lock, because rendering reads the live file: that
+    creates the project folder and `.benchhand/flow/.lock` when missing."""
+    _checked(spec, document)
+    if _is_flow_effect_target(spec.path):
+        root.mkdir(parents=True, exist_ok=True)
+    with _flow_locked(root, spec.path):
+        text = _render(root, spec, document)
+        if text is not None:
+            _replace(root, spec.path, text)
 
 
 def save_document_text(root: Path, spec: DocumentSpec, text: str) -> None:
@@ -855,19 +910,52 @@ def save_document_text(root: Path, spec: DocumentSpec, text: str) -> None:
     to disk, then renamed over it (FR-080). A link at any part, a target that is not a regular file or absent,
     or a folder no longer where the walk found it gives `record.path_refused`, and nothing outside `root` is
     read or changed. A replaced file keeps its permissions; a new one gets `NEW_DOCUMENT_MODE`."""
-    *folders, name = _plain_parts(spec.path)
+    _plain_parts(spec.path)
     document_from_text(spec, text)
-    fds: list[int] = []
     try:
-        fds.append(os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC))
-        for index, folder in enumerate(folders):
-            fds.append(_enter_folder(fds[-1], folder, spec.path, "/".join(folders[: index + 1])))
-        _replace_through(fds, folders, name, spec.path, text)
+        with _flow_locked(root, spec.path):
+            _save_text(root, spec, text)
+    except OSError as failure:  # the lock's folders, reached as the file's are
+        raise RecordError(spec.path, _write_failure(failure)) from None
+
+
+def _save_text(root: Path, spec: DocumentSpec, text: str) -> None:
+    """`save_document_text`'s no-follow write, for a caller that holds the lock the file needs."""
+    try:
+        with walk_to(root, spec.path) as walk:
+            _replace_through(list(walk.fds), list(walk.folders), walk.name, spec.path, text)
     except OSError as failure:
         raise RecordError(spec.path, _write_failure(failure)) from None
-    finally:
-        for fd in fds:
-            os.close(fd)
+
+
+# --- the flow write boundary's lock (spec 001, FR-061) ------------------------------------------------------
+# A save of a file the flow write boundary also writes holds the boundary's flock from before it renders the
+# file, or checks a decision id, through the replace, so between benchhand writers the boundary's hash check
+# and its swap, and a save's checks and its replace, are each one critical section.
+
+FLOW_FOLDER_MODE = 0o700  # .benchhand/flow/ is machine data of this user only
+FLOW_LOCK_PATH = ProjectLayout(Path("/")).flow_lock.relative_to("/").as_posix()
+# the record documents a flow write may change as its effect, besides its decision file (spec 001, FR-061)
+FLOW_EFFECT_DOCUMENTS = frozenset({documents.PRODUCT.path, documents.POLICY.path, documents.TRIALS.path})
+
+
+def _is_flow_effect_target(path: str) -> bool:
+    return path in FLOW_EFFECT_DOCUMENTS or path.startswith(f"{documents.DECISIONS_DIR}/")
+
+
+@contextlib.contextmanager
+def flow_lock(root: Path | int) -> Iterator[None]:
+    """Hold the exclusive flock on `.benchhand/flow/.lock`, waiting for it. `root` is the project folder's
+    path or a handle to it already open. The file is reached without following a link and created when
+    missing; it names no owner and is never removed (spec 003, FR-070)."""
+    with walk_to(root, FLOW_LOCK_PATH) as walk:
+        os.fchmod(walk.folder, FLOW_FOLDER_MODE)
+        with file_fence(walk.folder, walk.name):
+            yield
+
+
+def _flow_locked(root: Path, path: str) -> contextlib.AbstractContextManager[None]:
+    return flow_lock(root) if _is_flow_effect_target(path) else contextlib.nullcontext()
 
 
 # --- no-follow containment (FR-080) -----------------------------------------------------------------------
@@ -878,9 +966,51 @@ def save_document_text(root: Path, spec: DocumentSpec, text: str) -> None:
 NEW_DOCUMENT_MODE = 0o644  # a record file is text the project shares, like a file git checks out
 _PRIVATE_MODE = 0o600  # the temporary file, whatever the umask, until it is renamed into place
 _FOLDER = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+_ROOT = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC  # the project folder itself, opened by the caller's path
 _TEMPORARY = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
 # what a no-follow open of a folder that is a link gives: ELOOP (Linux), ENOTDIR (macOS), EMLINK (FreeBSD)
 _LINK_ERRNOS = frozenset({errno.ELOOP, errno.ENOTDIR, errno.EMLINK})
+
+
+@dataclass(frozen=True)
+class FolderWalk:
+    """The folders from the root down to a file's folder, each held open, reached without following a link.
+    STUB(bhn-kumu): storage/paths.py's SafeRoot replaces it."""
+
+    fds: tuple[int, ...]  # the root, then each folder of `folders`
+    folders: tuple[str, ...]
+    name: str  # the file's name in the last folder
+    path: str
+
+    @property
+    def folder(self) -> int:
+        return self.fds[-1]
+
+    def check_still_placed(self) -> None:
+        _check_still_placed(list(self.fds), list(self.folders), self.path)
+
+
+@contextlib.contextmanager
+def walk_to(root: Path | int, path: str, *, create: bool = True) -> Iterator[FolderWalk]:
+    """The folders of the project-relative `path` below `root`, opened one at a time without following a link.
+    `root` is the project folder's path, or a handle to it already open, which the walk duplicates and so
+    leaves open. A missing folder is created, or with `create` off gives `FileNotFoundError`. A link at any
+    folder gives `record.path_refused`. Every handle the walk opens is closed on exit."""
+    *folders, name = _plain_parts(path)
+    fds: list[int] = []
+    try:
+        fds.append(os.dup(root) if isinstance(root, int) else os.open(root, _ROOT))
+        for index, folder in enumerate(folders):
+            shown = "/".join(folders[: index + 1])
+            opened = _enter_folder if create else _open_folder
+            fd = opened(fds[-1], folder, path, shown)
+            if fd is None:
+                raise FileNotFoundError(errno.ENOENT, "a folder of the path is missing")
+            fds.append(fd)
+        yield FolderWalk(tuple(fds), tuple(folders), name, path)
+    finally:
+        for fd in fds:
+            os.close(fd)
 
 
 def _write_failure(failure: OSError) -> str:
@@ -987,18 +1117,37 @@ def _replace_through(fds: list[int], folders: list[str], name: str, path: str, t
     os.fsync(folder)
 
 
+def _flow_locked_save(root: Path) -> contextlib.AbstractContextManager[None]:
+    """The flow lock a save holds from its checks that read live files through its last replace. It creates
+    the project folder and `.benchhand/flow/.lock` when missing: a flock needs a file, and taking it after
+    those checks would let a flow write publish the id they found free. STUB(bhn-kumu): the lock and the saves
+    reopen the project by its path; storage/paths.py's SafeRoot gives them one handle (spec 003, FR-063)."""
+    root.mkdir(parents=True, exist_ok=True)
+    return flow_lock(root)
+
+
 def save_decision(root: Path, decision: Decision) -> None:
-    """Write one decision record file, after checking its front matter and file name."""
-    path, text = _render_decision(root, str(as_json(decision.front).get("id", "")), decision)
-    if text is not None:
-        _replace(root, path, text)
+    """Write one decision record file. Its file name, front matter and id are checked first, which creates
+    nothing; then, under the flow lock, that no other file holds its id, and the replace (`_flow_locked_save`
+    says what the lock creates)."""
+    key = str(as_json(decision.front).get("id", ""))
+    _checked_decision(key, decision)
+    with _flow_locked_save(root):
+        path, text = _render_decision(root, key, decision)
+        if text is not None:
+            _replace(root, path, text)
 
 
 def save_record(root: Path, record: Record) -> None:
     """Write every document of `record` under `root/hw`. Every document is checked first, so a violation
-    leaves every file as it was. Files the record does not hold are left alone; nothing is deleted."""
-    files = _record_files(root, record)
-    (root / documents.PARTS_DIR).mkdir(parents=True, exist_ok=True)
-    for path, text in files:
-        if text is not None:
-            _replace(root, path, text)
+    leaves every file as it was. Files the record does not hold are left alone; nothing is deleted. The checks
+    that read no file come first and create nothing; the ones that read live files (whether a file already
+    states its document, and that no other file holds a decision's id) and the replaces run under the flow
+    lock, as the record holds flow effect targets (`_flow_locked_save` says what the lock creates)."""
+    _check_record(record)
+    with _flow_locked_save(root):
+        files = _record_files(root, record)
+        (root / documents.PARTS_DIR).mkdir(parents=True, exist_ok=True)
+        for path, text in files:
+            if text is not None:
+                _replace(root, path, text)

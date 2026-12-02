@@ -56,7 +56,7 @@ _PROJECT_PATH = (
 )
 
 
-def _safe_path(path: str) -> str:
+def safe_path(path: str) -> str:
     """`path`, or its nearest folder that is a valid project path when `path` isn't one, such as a file name with
     a backslash: a finding never carries a name it can't hold, and never the raw name."""
     while path and violations(_PROJECT_PATH, path):
@@ -65,7 +65,7 @@ def _safe_path(path: str) -> str:
 
 
 def _findings(record_error: RecordError) -> list[Finding]:
-    path = _safe_path(record_error.path)
+    path = safe_path(record_error.path)
     if isinstance(record_error, RecordSchemaError):
         return [
             error(

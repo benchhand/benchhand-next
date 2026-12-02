@@ -30,6 +30,9 @@ def tree(root: Path) -> dict[str, bytes]:
     return {str(path.relative_to(root)): path.read_bytes() for path in root.rglob("*") if path.is_file()}
 
 
+FLOW_LOCK = ".benchhand/flow/.lock"  # a save that checks live files holds the flow write boundary's flock
+
+
 def write_yaml(path: Path, document: object) -> None:
     path.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
 
@@ -54,7 +57,7 @@ def test_the_lamp_arm_record_round_trips_through_save_and_load(lamp_arm: Path, t
 def test_saving_what_was_loaded_leaves_every_file_as_it_was(lamp_arm: Path) -> None:
     before = tree(lamp_arm)
     store.save_record(lamp_arm, store.load_record(lamp_arm))
-    assert tree(lamp_arm) == before
+    assert tree(lamp_arm) == before | {FLOW_LOCK: b""}  # the lock its checks of the live files held
 
 
 def test_a_saved_change_keeps_the_file_key_order_and_adds_new_keys_after_it(lamp_arm: Path) -> None:
@@ -363,7 +366,7 @@ def test_a_decision_saved_under_a_new_slug_beside_its_old_file_touches_no_file(l
     record.decisions["DR-001"] = renamed
     with pytest.raises(RecordError, match="DR-001 is also the id of DR-001-"):
         store.save_record(lamp_arm, record)
-    assert tree(lamp_arm) == before
+    assert tree(lamp_arm) == before | {FLOW_LOCK: b""}  # the id check reads the live folder under the lock
 
 
 def test_save_document_and_save_decision_check_the_file_identity_first(lamp_arm: Path) -> None:
@@ -380,6 +383,30 @@ def test_save_document_and_save_decision_check_the_file_identity_first(lamp_arm:
     with pytest.raises(RecordSchemaError, match="'id' is a required property"):
         store.save_decision(lamp_arm, without_id)
     assert tree(lamp_arm) == before
+
+
+def test_a_save_refused_by_a_check_that_reads_no_file_creates_nothing(tmp_path: Path, lamp_arm: Path) -> None:
+    """Contract, part-directory, CSV-column and decision-name checks run before any folder or the flow lock
+    is made, so such a refusal leaves even a missing project folder missing."""
+    record = store.load_record(lamp_arm)
+    absent = tmp_path / "absent"
+    bad_bom = dataclasses.replace(record, bom=[*record.bom, BomRow.model_validate(_PLAIN_BOM_ROW)])
+    bad_slug = dataclasses.replace(record.decisions["DR-001"], slug="Not A Slug")
+
+    with pytest.raises(RecordError):
+        store.save_record(absent, bad_bom)
+    with pytest.raises(RecordError):
+        store.save_decision(absent, bad_slug)
+    with pytest.raises(RecordError):
+        store.save_document(absent, documents.part("LMP-0012"), record.parts["LMP-0011"])
+    with pytest.raises(RecordError):
+        store.save_document(absent, documents.PRODUCT, record.parts["LMP-0011"])
+
+    assert not absent.exists()
+
+
+_PLAIN_BOM_ROW = {"level": 1, "PN": "LMP-0001", "rev": "A", "qty": 1, "title": "Base", "material": None}
+_PLAIN_BOM_ROW |= {"process": None, "make_buy": "make", "supplier": None, "mass": None}
 
 
 @pytest.mark.parametrize("stem", ["../escape", "nested/inner", "..", ""])
@@ -470,7 +497,7 @@ def test_saving_an_unchanged_matrix_in_another_column_order_with_a_byte_order_ma
         lamp_arm, documents.VERIFICATION, store.read_document(lamp_arm, documents.VERIFICATION)
     )
 
-    assert tree(lamp_arm) == before
+    assert tree(lamp_arm) == before | {FLOW_LOCK: b""}  # save_record's checks of the live files held it
 
 
 def test_a_bom_row_without_the_procurement_columns_another_row_states_is_not_saved(tmp_path: Path) -> None:
