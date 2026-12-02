@@ -19,6 +19,9 @@ output type in CEL's notation. An expression whose output type isn't its slot's 
 against the scope's packaged declaration (``profile.read_scope_declaration``; FR-027, FR-051). A failed evaluation,
 an exhausted iteration budget and an output of another type than the slot's each give ``cel.eval.unknown`` with a
 fixed message and no output (FR-028).
+
+``identity`` names what a loaded scope's environment is: the engine, the version its verified manifest pins the
+engine at, and the profile digest (FR-022).
 """
 
 from __future__ import annotations
@@ -31,7 +34,7 @@ from importlib.resources import files
 from importlib.resources.abc import Traversable
 from types import MappingProxyType
 
-from benchhand_contracts.models.cel.profile_schema import PrimitiveType
+from benchhand_contracts.models.cel.profile_schema import CheckerEngine, PrimitiveType
 from benchhand_contracts.models.cel.scope_schema import ScopeDeclaration, ScopeSlot
 from cel_expr_python import cel
 from google.protobuf import any_pb2, descriptor_pb2, descriptor_pool
@@ -57,6 +60,7 @@ from benchhand_core.cel.findings import (
 )
 from benchhand_core.cel.profile import (
     MAX_ARTIFACT_BYTES,
+    PROFILE_SUFFIX,
     EnvironmentProfile,
     ScopeProfile,
     ScopeRefused,
@@ -196,6 +200,24 @@ class LoadedScope:
         return self._manifest.model_copy(deep=True)
 
 
+HOST_ENGINE = CheckerEngine.cel_expr_python
+"""The engine ``CelHost`` runs every expression on, and the only one (FR-022)."""
+
+
+@dataclass(frozen=True)
+class ScopeIdentity:
+    """What identifies a loaded scope's environment (FR-022): the scope, the engine that runs it, the version the
+    scope's verified manifest pins that engine at among its checkers of record, and the profile digest."""
+
+    scope: str
+    engine: CheckerEngine
+    version: str
+    profile_digest: str
+
+
+NO_ENGINE_PIN = f"the manifest pins no single {HOST_ENGINE.value} version among its checkers of record"
+
+
 class ProgramRefused(ValueError):
     """A checked program that can't run here: it was checked against another scope or profile, or its bytes
     aren't a ``google.protobuf.Any`` holding a ``cel.expr.CheckedExpr`` this scope's environment
@@ -235,7 +257,7 @@ quote a value, so it never reaches a finding (FR-049)."""
 
 
 class CelHost:
-    """The host's CEL adapter: ``load``, ``check``, ``program`` and ``eval``.
+    """The host's CEL adapter: ``load``, ``check``, ``program``, ``eval`` and ``identity``.
 
     ``scopes`` names the scope that types each slot ``check`` serves. ``eval`` validates each activation by the
     scope's packaged ``Cel.Scope.ScopeDeclaration``, read beside its profile. The host reads both from the
@@ -263,6 +285,22 @@ class CelHost:
             loaded = _environment(scope, profile)
             self._loaded[scope] = loaded
         return loaded
+
+    def identity(self, scope: str) -> ScopeIdentity:
+        """The identity of ``scope``'s environment, read from its verified manifest only: the host's engine, the
+        version the manifest's checkers of record pin it at, and the profile digest. The installed engine is never
+        asked its version. Raises ``ScopeRefused`` as ``load`` does, and when the manifest pins no version of the
+        host's engine or more than one."""
+        loaded = self.load(scope)
+        versions = {
+            checker.version
+            for checker in loaded._manifest.checkers_of_record
+            if checker.engine is HOST_ENGINE
+        }
+        if len(versions) != 1:
+            message = f"{packaged_file(scope + PROFILE_SUFFIX)}: {NO_ENGINE_PIN}"
+            raise ScopeRefused([profile_finding(PROFILE_INVALID, scope, message)])
+        return ScopeIdentity(scope, HOST_ENGINE, versions.pop(), loaded.profile_digest)
 
     def check(self, scope: ScopeSlot, expression: str) -> CheckResult:
         """Check ``expression`` once against the scope that types the slot ``scope``. Raises ``LookupError``
