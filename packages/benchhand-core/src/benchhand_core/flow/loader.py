@@ -38,6 +38,7 @@ from benchhand_core.flow.definition import (
     RuleListKind,
     VerifiedRuleList,
 )
+from benchhand_core.flow.expected import FULL_SWEEP, PINNED_CHECK_IDS, pinned_evidence, same_value
 from benchhand_core.flow.expressions import FoundExpression, standalone_expressions
 from benchhand_core.flow.limits import DEFAULT_LIMITS, FlowLimits, capped, file_bound
 from benchhand_core.flow.literals import literal_offsets, mask_message
@@ -76,6 +77,7 @@ FULL_SWEEP_REMAPPED = "flow.load.full_sweep_remapped"
 COMMITMENT_UNBOUND = "flow.load.commitment_unbound"
 COMMITMENT_KIND = "flow.load.commitment_kind"
 CHECK_UNKNOWN = "flow.load.check_unknown"
+CHECK_EVIDENCE_REMAPPED = "flow.load.check_evidence_remapped"
 
 # Each commitment, by its kind, and the gate whose human step makes it (spec 001, FR-068). No profile drops or moves
 # one, and none of these gates may set asks_user false (FR-027, FR-074).
@@ -105,66 +107,8 @@ COMMITMENT_BINDINGS: Mapping[str, CommitmentBinding] = {
     "freeze": CommitmentBinding(Stage.design_freeze, Stage.release, "single-human"),
     "issue": CommitmentBinding(Stage.release, None, "single-human"),
 }
-# The full sweep's check id, and the one check_evidence entry it may have: the pinned bundle identity (a motion
-# bundle of the sweep operation) and the only options and case exclusion that no smoke or changed-only sweep matches
-# (spec 001, "Engine regressions carried from the replay review"; docs/contract/flow-hybrid-delta.md, the loader
-# rules). Any other key could move or narrow the match in a way the loader can't judge, so it is refused.
-FULL_SWEEP = "sweep.full"
-FULL_SWEEP_OPTIONS: Mapping[str, object] = {"smoke": False, "changed_only": None}
-FULL_SWEEP_EVIDENCE: Mapping[str, object] = {
-    "top": "motion",
-    "operation": "sweep",
-    "options": FULL_SWEEP_OPTIONS,
-    "case_excludes": "smoke",
-}
-# STUB(bhn-dak7): the check ids of the prototype's checks_by_iteration list at 412b5d9, which a check_evidence key
-# must be one of. The catalogue must come from the verified list the flow names, which bead bhn-dak7 pins with the
-# identity of each check's bundles; no contract holds it yet, and its CEL outputs give no ids without evaluating
-# them. Until then, a project rule list that adds a check id of its own has its check_evidence entry for it refused
-# with flow.load.check_unknown: fail-closed, and no project list exists yet. The loader's tests pin this set to the
-# list literals of the prototype fixture's outputs.
-PINNED_CHECK_IDS: frozenset[str] = frozenset(
-    {
-        "bom.reconcile",
-        "bom.result",
-        "build",
-        "build_guide",
-        "drawings.all",
-        "drawings.completeness_unit",
-        "drawings.parts",
-        "evidence.check",
-        "evidence.check_scratch",
-        "evidence.check_stage",
-        "evidence.check_stage_after_advance",
-        "fea.all_cases",
-        "fea.smoke_coarse",
-        "fea.stale_cases",
-        "fits.stackup",
-        "fits.stackup_result",
-        "form_check.changed",
-        "form_check.due",
-        "form_check.result",
-        "form_check.unit",
-        "motion.default_render",
-        "motion.default_render_result",
-        "recheck.stamp",
-        "release.seal",
-        "render.views",
-        "render.visibility",
-        "render.visibility_result",
-        "scratch.build",
-        "sourcing.selection",
-        "static.all_pairs",
-        "static.changed_only",
-        "static.result",
-        "sweep.full",
-        "sweep.smoke_changed",
-        "sweep.smoke_result",
-        "validate",
-        "validate.result",
-    }
-)
 FLOW_ACTIVITY = f"{FLOW_SCHEMA}#/$defs/FlowActivity"
+CHECK_EVIDENCE = f"{FLOW_SCHEMA}#/$defs/CheckEvidence"
 # A repeated key in a phase's stage list, the only part of the phases that stage coverage reads.
 _PHASE_STAGES = re.compile(r"/phases/\d+/stages(/.*)?")
 
@@ -630,29 +574,38 @@ def _finding_routes(document: _Document) -> list[LoadIssue]:
     return issues
 
 
-def _full_sweep(document: _Document) -> list[LoadIssue]:
-    """The full sweep's check_evidence entry is its pinned bundle identity, and can't be remapped to bundles another
-    check or a smoke sweep gives (spec 001, "Engine regressions carried from the replay review")."""
-    entry = _field(_field(document.data, "check_evidence"), FULL_SWEEP)
-    at = json_pointer("check_evidence", FULL_SWEEP)
-    if not isinstance(entry, dict) or not _settled(document, at):
-        return []
-    options = entry.get("options")
-    pinned = (
-        entry.keys() == FULL_SWEEP_EVIDENCE.keys()
-        and all(entry[key] == FULL_SWEEP_EVIDENCE[key] for key in ("top", "operation", "case_excludes"))
-        and isinstance(options, dict)
-        and options.keys() == FULL_SWEEP_OPTIONS.keys()
-        and all(options[key] is value for key, value in FULL_SWEEP_OPTIONS.items())
-    )
-    if pinned:
-        return []
-    message = (
-        "the full sweep's evidence is its pinned bundle identity, a motion bundle of the sweep operation, which "
-        "requires smoke false and changed_only null, with no other key, and excludes a smoke case, so that no "
-        "other check's bundle and no smoke sweep matches it"
-    )
-    return [document.issue(FULL_SWEEP_REMAPPED, at, message)]
+_FULL_SWEEP_REMAPPED_MESSAGE = (
+    "the full sweep's evidence is its pinned bundle identity, a motion bundle of the sweep operation, which "
+    "requires smoke false and changed_only null, with no other key, and excludes a smoke case, so that no "
+    "other check's bundle and no smoke sweep matches it"
+)
+_CHECK_EVIDENCE_REMAPPED_MESSAGE = (
+    "this check's evidence is its pinned bundle identity, which a profile can't remap, so that no other "
+    "check's bundle stands in for it"
+)
+
+
+def _check_evidence(document: _Document) -> list[LoadIssue]:
+    """Each check_evidence entry of a pinned check is that check's pinned bundle identity, with the same keys and
+    values of the same types, so no profile moves or narrows which bundles count for it (FR-072; spec 001, "Engine
+    regressions carried from the replay review"). The engine matches bundles by the pinned identity alone, and an
+    entry left out keeps it. Only a contract-valid entry is compared to the pin: an invalid one is the contract's
+    issue alone. The full sweep keeps its own code."""
+    evidence = _field(document.data, "check_evidence")
+    issues = []
+    for key, entry in evidence.items() if isinstance(evidence, dict) else ():
+        at = json_pointer("check_evidence", key)
+        if key not in PINNED_CHECK_IDS or not isinstance(entry, dict) or not _settled(document, at):
+            continue  # an unknown check is an issue of _check_ids, and a non-mapping the contract's
+        if violations(CHECK_EVIDENCE, entry) or same_value(
+            entry, pinned_evidence(key).model_dump(mode="json", exclude_none=True)
+        ):
+            continue
+        if key == FULL_SWEEP:
+            issues.append(document.issue(FULL_SWEEP_REMAPPED, at, _FULL_SWEEP_REMAPPED_MESSAGE))
+        else:
+            issues.append(document.issue(CHECK_EVIDENCE_REMAPPED, at, _CHECK_EVIDENCE_REMAPPED_MESSAGE))
+    return issues
 
 
 def _check_ids(document: _Document) -> list[LoadIssue]:
@@ -823,7 +776,7 @@ def _flow_checks(document: _Document) -> Iterable[LoadIssue]:
         _commitment_bindings,
         _asks_user,
         _finding_routes,
-        _full_sweep,
+        _check_evidence,
         _check_ids,
     )
     for check in checks:

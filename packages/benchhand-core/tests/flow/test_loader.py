@@ -18,7 +18,7 @@ import pytest
 import yaml
 from benchhand_contracts import schema_at
 from benchhand_contracts.models.flow.flow_schema import FlowCommitments
-from benchhand_core.flow import limits, loader
+from benchhand_core.flow import expected, limits, loader
 from benchhand_core.flow.cel import CelCheck, CelHostUnavailable, CelIssue, CelUnavailableError, ScopeSlot
 from benchhand_core.flow.definition import FlowLoad, LoadIssue, RuleListKind, VerifiedRuleList
 from benchhand_core.flow.limits import (
@@ -857,7 +857,7 @@ def test_every_hybrid_refusal_is_reported_in_one_pass(hybrid_folder: Path) -> No
 
 
 def test_the_pinned_check_ids_are_the_prototype_lists() -> None:
-    # STUB(bhn-dak7): the expected set is read from the list literals of the fixture's outputs, never retyped. A
+    # STUB(bhn-6dy): the expected set is read from the list literals of the fixture's outputs, never retyped. A
     # list literal is a "[" at the start of an output or after +, (, ? or :, not a subscript or an "in" operand.
     source = yaml.safe_load((PROTOTYPE_FLOW / "checks-by-iteration.celpolicy").read_text(encoding="utf-8"))
     listed: set[str] = set()
@@ -869,7 +869,74 @@ def test_the_pinned_check_ids_are_the_prototype_lists() -> None:
                 listed.update(
                     re.findall(r'"([^"]*)"', output[opening.end() : output.index("]", opening.end())])
                 )
-    assert loader.PINNED_CHECK_IDS == listed
+    assert expected.PINNED_CHECK_IDS == listed
+
+
+@pytest.mark.parametrize(
+    ("key", "old", "new"),
+    [
+        # The replay review's case, from the other side: the default render matched as the full sweep.
+        (
+            "motion.default_render",
+            "{top: motion, operation: motion_render}",
+            "{top: motion, operation: sweep}",
+        ),
+        ("form_check.due", "{top: checks, kind: process}", "{top: checks, kind: process, producer: cad}"),
+        ("fea.all_cases", "{top: checks, producer: cad-analysis}", "{top: checks, producer: cad}"),
+        ("fea.stale_cases", "{top: checks, producer: cad-analysis}", "{top: motion, producer: cad-analysis}"),
+        ("drawings.all", "{top: drawings}", "{top: drawings, case_excludes: sheet}"),
+        # A check that has no entry is the check bundle named by its id, and an entry can't move it either.
+        ("validate", None, "{top: checks, kind: process}"),
+    ],
+    ids=["render-as-sweep", "extra-key", "wider-producer", "other-top", "narrower", "unpinned-check"],
+)
+def test_a_pinned_check_off_its_bundle_identity_is_refused(
+    hybrid_folder: Path, key: str, old: str | None, new: str
+) -> None:
+    if old is None:
+        text = _seed(
+            hybrid_folder,
+            "flow.yaml",
+            "  drawings.all: {top: drawings}\n",
+            f"  drawings.all: {{top: drawings}}\n  {key}: {new}\n",
+        )
+    else:
+        text = _seed(hybrid_folder, "flow.yaml", f"  {key}: {old}\n", f"  {key}: {new}\n")
+    issue = _only(_load(hybrid_folder), loader.CHECK_EVIDENCE_REMAPPED)
+    line, column = _where(text, f"  {key}: {new}\n")
+    _located(issue, "flow.yaml", f"/check_evidence/{key}", (line, column + len(f"  {key}: ")))
+    assert "cad" not in issue.message and "sheet" not in issue.message
+
+
+def test_a_pinned_check_spelled_out_as_its_default_bundle_is_accepted(hybrid_folder: Path) -> None:
+    _seed(
+        hybrid_folder,
+        "flow.yaml",
+        "  drawings.all: {top: drawings}\n",
+        "  drawings.all: {top: drawings}\n  validate: {top: checks, kind: validate}\n",
+    )
+    assert _load(hybrid_folder).issues == ()
+
+
+@pytest.mark.parametrize(
+    ("key", "old", "new"),
+    [
+        ("drawings.all", "{top: drawings}", "{top: drawings, kind: []}"),
+        ("sweep.full", _FULL_SWEEP, "  sweep.full: {top: motion, operation: 7}\n"),
+    ],
+    ids=["pinned-check", "full-sweep"],
+)
+def test_an_invalid_selector_is_only_the_contracts_issue(
+    hybrid_folder: Path, key: str, old: str, new: str
+) -> None:
+    # A selector the contract refuses isn't compared to the pin, so one fault gives one finding.
+    if key == "sweep.full":
+        _seed(hybrid_folder, "flow.yaml", old, new)
+    else:
+        _seed(hybrid_folder, "flow.yaml", f"  {key}: {old}\n", f"  {key}: {new}\n")
+    issue = _only(_load(hybrid_folder), loader.CONTRACT)
+    # The contract finding's pointer doesn't name the key, which is the file's own text.
+    assert issue.pointer.startswith("/check_evidence/*/")
 
 
 def test_a_check_evidence_key_that_is_no_pinned_check_id_is_refused(hybrid_folder: Path) -> None:

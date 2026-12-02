@@ -1,0 +1,417 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The checks a version's freeze or issue expects, and the sealed bundles that show each (spec 001, FR-072).
+
+The checks come from the pinned ``checks_by_iteration`` list. Freeze and issue both expect the ``full``
+iteration's checks. Freeze adds the ``design_freeze`` iteration's. Issue adds those and the ``release``
+iteration's, so it keeps every expectation of the freeze. Neither expects ``release.seal``, the act of issuing
+that packaging runs after the recheck (FR-057), and a check that no obligation applies to on the version isn't
+expected (FR-072). A check's bundles are matched by the identity pinned
+here with the catalogue, never by a profile's ``check_evidence``. The loader refuses a profile entry that differs
+from it, so no profile can move or narrow which bundles count for a check. The analysis checks ``fea.all_cases``
+and ``fea.stale_cases`` also match each applicable analysis case by its identity, and name each case that has no
+bundle.
+
+Whether a version failed is derived apart from what is expected now (FR-017, amended H-4). It reads every result of
+the version bound to its manifest, and counts a failed applicable result of a bundle whose check was expected when
+it ran, so no rerun, change of stale evidence or profile change clears a failure. A diagnostic's failure, of a
+check that wasn't expected when it ran, blocks nothing (FR-072). Each failure counts for the one check that
+produced its bundle.
+
+The limit: whether a run was expected is a fact of the run, which no bundle records yet. Until bead ``bhn-pcwf``
+records it in each sealed bundle, which the engine reads through spec 003's anchored storage read (spec 003,
+FR-063), the caller has no recorded source for ``expected_when_run``. It passes None, and None counts as expected,
+so every failed applicable result fails the version closed.
+
+Each derivation fails closed: a list that wasn't evaluated, or that evaluated to UNKNOWN, gives ``None`` and never
+``[]``. An empty set that the list did give is accepted.
+"""
+
+from __future__ import annotations
+
+import copy
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from types import MappingProxyType
+
+from benchhand_contracts.models.flow.activation_schema import (
+    ExpectedCheckFacts,
+    Iteration,
+    ResultFacts,
+    ResultOutcome,
+)
+from benchhand_contracts.models.flow.flow_schema import CheckEvidence, CheckEvidenceTop
+from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind
+from benchhand_contracts.models.record.decision_schema import CommitmentKind
+from pydantic import ValidationError
+
+# STUB(bhn-6dy): the check ids of the prototype's checks_by_iteration list at 412b5d9. The catalogue must come
+# from the verified list the flow names, and no list or bundle ships until spec 002's B8 (bead bhn-6dy) writes
+# them. Its CEL outputs give no ids without evaluating them. Until then, a project rule list that adds a check id
+# of its own has its check_evidence entry for it refused with flow.load.check_unknown: fail-closed, and no project
+# list exists yet. The loader's tests pin this set to the list literals of the prototype fixture's outputs.
+PINNED_CHECK_IDS: frozenset[str] = frozenset(
+    {
+        "bom.reconcile",
+        "bom.result",
+        "build",
+        "build_guide",
+        "drawings.all",
+        "drawings.completeness_unit",
+        "drawings.parts",
+        "evidence.check",
+        "evidence.check_scratch",
+        "evidence.check_stage",
+        "evidence.check_stage_after_advance",
+        "fea.all_cases",
+        "fea.smoke_coarse",
+        "fea.stale_cases",
+        "fits.stackup",
+        "fits.stackup_result",
+        "form_check.changed",
+        "form_check.due",
+        "form_check.result",
+        "form_check.unit",
+        "motion.default_render",
+        "motion.default_render_result",
+        "recheck.stamp",
+        "release.seal",
+        "render.views",
+        "render.visibility",
+        "render.visibility_result",
+        "scratch.build",
+        "sourcing.selection",
+        "static.all_pairs",
+        "static.changed_only",
+        "static.result",
+        "sweep.full",
+        "sweep.smoke_changed",
+        "sweep.smoke_result",
+        "validate",
+        "validate.result",
+    }
+)
+
+FULL_SWEEP = "sweep.full"
+# The act of issuing, which the release list selects after the release approval: packaging creates its bundle, so
+# it is never a prerequisite of the issue it creates (FR-057; tools/replay/phase_replay/evidence.py, ISSUE_ACT).
+ISSUE_ACT = "release.seal"
+# The analysis checks whose bundles are one per applicable analysis case, each matched by the case it ran.
+CASE_CHECKS: frozenset[str] = frozenset({"fea.all_cases", "fea.stale_cases"})
+
+# The pinned bundle identity of each check that isn't the check bundle named by its id (spec 001, "Engine
+# regressions carried from the replay review"). The full sweep's identity requires smoke false and changed_only
+# null and excludes a smoke case, so no smoke or changed-only sweep matches it.
+_PINNED_EVIDENCE: Mapping[str, CheckEvidence] = MappingProxyType(
+    {
+        "form_check.due": CheckEvidence(top=CheckEvidenceTop.checks, kind="process"),
+        "fea.all_cases": CheckEvidence(top=CheckEvidenceTop.checks, producer="cad-analysis"),
+        "fea.stale_cases": CheckEvidence(top=CheckEvidenceTop.checks, producer="cad-analysis"),
+        FULL_SWEEP: CheckEvidence(
+            top=CheckEvidenceTop.motion,
+            operation="sweep",
+            options={"smoke": False, "changed_only": None},
+            case_excludes="smoke",
+        ),
+        "motion.default_render": CheckEvidence(top=CheckEvidenceTop.motion, operation="motion_render"),
+        "drawings.all": CheckEvidence(top=CheckEvidenceTop.drawings),
+    }
+)
+
+# The iterations whose checks each step expects, in order.
+_STEP_ITERATIONS: Mapping[CommitmentKind, tuple[Iteration, ...]] = MappingProxyType(
+    {
+        CommitmentKind.freeze: (Iteration.full, Iteration.design_freeze),
+        CommitmentKind.issue: (Iteration.full, Iteration.design_freeze, Iteration.release),
+    }
+)
+
+
+def pinned_evidence(check: str) -> CheckEvidence:
+    """The pinned bundle identity of ``check``: its pinned entry, or else the check bundle named by its id. A copy,
+    so no caller changes the pin."""
+    pinned = _PINNED_EVIDENCE.get(check)
+    if pinned is None:
+        return CheckEvidence(top=CheckEvidenceTop.checks, kind=check)
+    return pinned.model_copy(deep=True)
+
+
+def same_value(left: object, right: object) -> bool:
+    """Whether two plain values are equal with the same types throughout, so that ``0`` is not ``false`` and ``[]``
+    is not ``null``."""
+    if isinstance(left, dict) and isinstance(right, dict):
+        return left.keys() == right.keys() and all(same_value(left[key], right[key]) for key in left)
+    if isinstance(left, list) and isinstance(right, list):
+        return len(left) == len(right) and all(map(same_value, left, right))
+    return type(left) is type(right) and left == right
+
+
+@dataclass(frozen=True)
+class ExpectedCheck:
+    """One check a step expects, at the iteration whose list selected it."""
+
+    iteration: Iteration
+    check: str
+
+
+def expected_checks(
+    step: CommitmentKind,
+    outputs: Mapping[Iteration, Sequence[str] | None],
+    applicable: Mapping[str, bool],
+) -> tuple[ExpectedCheck, ...] | None:
+    """The checks ``step``, a freeze or an issue, expects on a version, from the ``checks_by_iteration`` list's
+    output at each iteration for that version's facts.
+
+    An iteration missing from ``outputs``, or given as None, is a list not evaluated or evaluated to UNKNOWN, and
+    gives None. Each iteration's checks are listed once, in the list's order. An issue's ``release`` entries hold
+    the ``design_freeze`` iteration's checks as well as the release list's own, so issue keeps the freeze's. The
+    issue act is never expected.
+
+    ``applicable`` says, by check id, whether any of the check's obligations is due at or before the version's stage
+    and in scope for its service class (FR-072). A check it gives as False isn't expected. A check it doesn't name
+    has an applicability not known, and stays expected."""
+    iterations = _STEP_ITERATIONS.get(step)
+    if iterations is None:
+        raise ValueError("only a freeze or an issue expects checks")
+    selected: dict[Iteration, tuple[str, ...]] = {}
+    for iteration in iterations:
+        output = outputs.get(iteration)
+        if output is None:
+            return None
+        selected[iteration] = tuple(output)
+    if step is CommitmentKind.issue:
+        selected[Iteration.release] = selected[Iteration.design_freeze] + selected[Iteration.release]
+    return tuple(
+        ExpectedCheck(iteration, check)
+        for iteration, checks in selected.items()
+        for check in dict.fromkeys(checks)
+        if check != ISSUE_ACT and applicable.get(check, True)
+    )
+
+
+@dataclass(frozen=True)
+class BundleRow:
+    """One obligation's outcome in a bundle, as the bundle reader reads it before any check is matched to the
+    bundle. ``due`` and ``in_scope`` are the two scope predicates of FR-072, and ``accepted_not_verified`` is FR-071's
+    effective acceptance of this one row. The matcher puts each into a ``ResultFacts`` of the check that it matched."""
+
+    obligation: str
+    outcome: ResultOutcome
+    due: bool
+    in_scope: bool
+    accepted_not_verified: bool
+
+
+# STUB(bhn-2pbd): the sealed-version reader of spec 003 reads each bundle of a version into one of these.
+@dataclass(frozen=True)
+class SealedBundle:
+    """One sealed bundle of a version, with the properties a check's identity matches. ``top`` is its directory
+    under ``.benchhand/sealed/``, ``kind`` its directory under ``checks/<version>/``, ``producer`` its producer,
+    and ``operation``, ``options`` and ``case`` its recipe's. ``check`` is the check id its run names, which
+    decides between checks whose pinned identities it matches, such as ``fea.all_cases`` and ``fea.stale_cases``.
+    ``seal_verified`` is whether its seal verifies over every file it lists, and ``complete`` whether it has an
+    outcome for every expected obligation. The options and rows are copied in."""
+
+    path: str
+    top: BundleKind
+    version_manifest_sha256: str | None
+    seal_verified: bool
+    complete: bool
+    rows: tuple[BundleRow, ...] = ()
+    kind: str | None = None
+    producer: str | None = None
+    operation: str | None = None
+    options: Mapping[str, object] = field(default_factory=dict)
+    case: str | None = None
+    check: str | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "rows", tuple(self.rows))
+        object.__setattr__(self, "options", MappingProxyType(copy.deepcopy(dict(self.options))))
+
+
+def matches(evidence: CheckEvidence, bundle: SealedBundle) -> bool:
+    """Whether ``bundle`` has the bundle identity ``evidence`` gives: its top, and each property the identity
+    names. Producer is a prefix of the bundle's producer, each option must equal the recipe's with its type, and a
+    case must not contain ``case_excludes``."""
+    wanted = evidence.options or {}
+    checks = (
+        bundle.top.value == evidence.top.value,
+        evidence.kind is None or bundle.kind == evidence.kind,
+        evidence.producer is None or (bundle.producer or "").startswith(evidence.producer),
+        evidence.operation is None or bundle.operation == evidence.operation,
+        all(
+            key in bundle.options and same_value(bundle.options[key], value) for key, value in wanted.items()
+        ),
+        evidence.case_excludes is None or evidence.case_excludes not in (bundle.case or ""),
+    )
+    return all(checks)
+
+
+@dataclass(frozen=True)
+class MissingCase:
+    """An applicable analysis case that no bundle of its expected check ran."""
+
+    check: str
+    case: str
+
+
+@dataclass(frozen=True)
+class ExpectedEvidence:
+    """The facts of a version's expected checks: one ``ExpectedCheckFacts`` per expected check and iteration, one
+    ``ResultFacts`` per check, bundle and obligation, and the applicable analysis cases that no bundle ran. The
+    models are built fresh for each derivation."""
+
+    expected_checks: tuple[ExpectedCheckFacts, ...]
+    results: tuple[ResultFacts, ...]
+    missing_cases: tuple[MissingCase, ...]
+
+
+@dataclass(frozen=True)
+class _Matched:
+    bundles: tuple[SealedBundle, ...]
+    missing_cases: tuple[MissingCase, ...]
+
+
+def _matched(
+    check: str, bundles: Sequence[SealedBundle], cases: Mapping[str, Sequence[str] | None]
+) -> _Matched | None:
+    """The bundles of ``check`` by its pinned identity and, for an analysis check, by each applicable case, which
+    is None when its cases weren't enumerated."""
+    evidence = pinned_evidence(check)
+    found = tuple(bundle for bundle in bundles if matches(evidence, bundle))
+    if check not in CASE_CHECKS:
+        return _Matched(found, ())
+    applicable = cases.get(check)
+    if applicable is None:
+        return None
+    wanted = tuple(dict.fromkeys(applicable))
+    by_case = tuple(bundle for bundle in found if bundle.case in wanted)
+    ran = {bundle.case for bundle in by_case}
+    return _Matched(by_case, tuple(MissingCase(check, case) for case in wanted if case not in ran))
+
+
+def _check_facts(
+    expected: ExpectedCheck, matched: _Matched, manifest_sha256: str | None
+) -> ExpectedCheckFacts:
+    """An analysis check is present when every applicable case has a bundle, and its other facts judge the bundles
+    found, so a missing case hides no fault of another case's bundle. Any other check's facts need a bundle."""
+    bundles = matched.bundles
+    if expected.check in CASE_CHECKS:
+        present, found = not matched.missing_cases, True
+    else:
+        present = found = bool(bundles)
+    return ExpectedCheckFacts(
+        check=expected.check,
+        iteration=expected.iteration,
+        present=present,
+        bound=found
+        and manifest_sha256 is not None
+        and all(bundle.version_manifest_sha256 == manifest_sha256 for bundle in bundles),
+        sealed=found and all(bundle.seal_verified for bundle in bundles),
+        complete=found and all(bundle.complete for bundle in bundles),
+    )
+
+
+def _results(check: str, matched: _Matched) -> list[ResultFacts]:
+    return [
+        ResultFacts(
+            check=check,
+            bundle=bundle.path,
+            obligation=row.obligation,
+            outcome=row.outcome,
+            due=row.due,
+            in_scope=row.in_scope,
+            accepted_not_verified=row.accepted_not_verified,
+        )
+        for bundle in matched.bundles
+        for row in bundle.rows
+    ]
+
+
+class _Unattributed(Exception):
+    """A failed bundle whose pinned identity matches more than one check, and which names none of them."""
+
+
+def producing_check(bundle: SealedBundle) -> str | None:
+    """The check that produced ``bundle``, read from its own identity: the one pinned check whose identity it
+    matches, or, when it matches several, the one its run names. None when it matches none, so it is no check's
+    evidence. Raises ``_Unattributed`` when it matches several and names none of them."""
+    matched = [check for check in sorted(PINNED_CHECK_IDS) if matches(pinned_evidence(check), bundle)]
+    if bundle.check in matched:
+        return bundle.check
+    if len(matched) > 1:
+        raise _Unattributed
+    return matched[0] if matched else None
+
+
+def _applicable_fail(bundle: SealedBundle) -> bool:
+    return any(row.outcome is ResultOutcome.fail and row.due and row.in_scope for row in bundle.rows)
+
+
+# STUB(bhn-bmzl): activation.py puts this into VersionFacts.failed, from every bundle the sealed-version reader
+# reads for the version.
+def failed_checks(
+    bundles: Sequence[SealedBundle],
+    expected_when_run: Mapping[str, bool | None],
+    manifest_sha256: str | None,
+) -> tuple[str, ...] | None:
+    """The checks with a failed applicable result on the version whose manifest has ``manifest_sha256``, each
+    once, in id order, whatever the lists select now (FR-017, amended H-4; FR-072).
+
+    Every bundle bound to that manifest counts, a rerun's beside the one it reran, and a bundle bound to another
+    manifest is another version's. A result is applicable when its obligation is due at or before the version's
+    stage and in scope for its service class. ``expected_when_run`` says, by bundle path, whether the bundle's check
+    was expected when it ran (STUB(bhn-pcwf)): True makes its failure permanent, False makes it a diagnostic that
+    blocks nothing, and None, or a bundle it doesn't name, counts as expected. A failure counts for the check that
+    produced its bundle (``producing_check``). None when a failed bundle matches several checks and names none, so
+    its check can't be told. An unsealed version has no bound result, so nothing failed."""
+    if manifest_sha256 is None:
+        return ()
+    failed: set[str] = set()
+    for bundle in bundles:
+        if bundle.version_manifest_sha256 != manifest_sha256 or not _applicable_fail(bundle):
+            continue
+        if expected_when_run.get(bundle.path) is False:
+            continue
+        try:
+            check = producing_check(bundle)
+        except _Unattributed:
+            return None
+        if check is not None:
+            failed.add(check)
+    return tuple(sorted(failed))
+
+
+# STUB(bhn-bmzl): activation.py puts these facts into VersionFacts, from the merged checks_by_iteration outputs of
+# the verified lists and the bundles the sealed-version reader reads.
+def match_expected(
+    expected: Sequence[ExpectedCheck] | None,
+    bundles: Sequence[SealedBundle],
+    cases: Mapping[str, Sequence[str] | None],
+    manifest_sha256: str | None,
+) -> ExpectedEvidence | None:
+    """The facts of ``expected`` on a version whose manifest has ``manifest_sha256``, from that version's sealed
+    ``bundles``. ``cases`` gives the applicable analysis case ids of each analysis check.
+
+    Every bundle of a check counts, the bundle of a rerun beside the bundle it reran. A bundle counts for a check
+    only by the check's pinned identity. None when ``expected`` is None, when an expected analysis check's cases
+    weren't enumerated, or when a check id isn't one the activation contract allows. Whether the version failed is
+    for ``failed_checks`` to say, apart from what is expected now."""
+    if expected is None:
+        return None
+    matched: dict[str, _Matched] = {}
+    for check in dict.fromkeys(item.check for item in expected):
+        found = _matched(check, bundles, cases)
+        if found is None:
+            return None
+        matched[check] = found
+    try:
+        facts = tuple(_check_facts(item, matched[item.check], manifest_sha256) for item in expected)
+        results = tuple(result for check, found in matched.items() for result in _results(check, found))
+    except ValidationError:
+        return None
+    missing = tuple(case for found in matched.values() for case in found.missing_cases)
+    return ExpectedEvidence(facts, results, missing)
