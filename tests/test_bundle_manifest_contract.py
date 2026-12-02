@@ -197,6 +197,18 @@ def test_a_bundle_records_whether_its_check_was_expected_when_it_ran_as_a_boolea
     assert _pointers({**bound, "expected_when_run": "yes"}) == {"/expected_when_run"}
 
 
+def test_a_bundle_records_the_check_its_run_ran_as_by_the_common_check_id() -> None:
+    # spec 001, FR-017 and FR-072: the check id decides between checks whose identities the bundle matches.
+    bound = {"files": {"result.json": DIGEST}, "version_manifest_sha256": DIGEST}
+    assert _schema()["properties"]["check"]["$ref"] == "../common/check.schema.json#/$defs/check_id"
+    for check in ("fea.all_cases", "fea.stale_cases"):
+        assert (
+            BenchhandSealedBundleManifestManifestJson.model_validate({**bound, "check": check}).check == check
+        )
+    assert BenchhandSealedBundleManifestManifestJson.model_validate(bound).check is None
+    assert _pointers({**bound, "check": "FEA.all_cases"}) == {"/check"}
+
+
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
 def test_the_ajv_validator_agrees_on_the_new_fields() -> None:
     instances = [
@@ -211,6 +223,8 @@ def test_the_ajv_validator_agrees_on_the_new_fields() -> None:
         _with_outputs("parts/gear..rev.step"),
         {"files": {"result.json": DIGEST}, "version_manifest_sha256": DIGEST, "expected_when_run": False},
         {"files": {"result.json": DIGEST}, "version_manifest_sha256": DIGEST, "expected_when_run": "yes"},
+        {"files": {"result.json": DIGEST}, "version_manifest_sha256": DIGEST, "check": "fea.stale_cases"},
+        {"files": {"result.json": DIGEST}, "version_manifest_sha256": DIGEST, "check": "fea stale"},
     ]
     script = (
         f"const {{ validate }} = await import({json.dumps(BUNDLE_MANIFEST_VALIDATOR.as_uri())});\n"
@@ -219,4 +233,18 @@ def test_the_ajv_validator_agrees_on_the_new_fields() -> None:
     run = subprocess.run(
         ["node", "--input-type=module", "-e", script], capture_output=True, text=True, check=True
     )
-    assert json.loads(run.stdout) == [True, False, False, False, False, True, True, False, False, True, False]
+    assert json.loads(run.stdout) == [
+        True,
+        False,
+        False,
+        False,
+        False,
+        True,
+        True,
+        False,
+        False,
+        True,
+        False,
+        True,
+        False,
+    ]

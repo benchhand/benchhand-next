@@ -977,6 +977,7 @@ def test_primitive_variable_cant_be_swapped_for_another_node_of_its_type(
         "check": ["self", "scope", "expression"],
         "program": ["self", "scope", "checked"],
         "eval": ["self", "program", "activation"],
+        "constant": ["self", "scope", "checked"],
         "identity": ["self", "scope"],
     }
     for handed_in in ({"profiles": copy}, {"declarations": [qty]}):
@@ -1102,3 +1103,49 @@ def test_eval_unknown_result_extraction(host: CelHost) -> None:
     finding = _unknown(host.eval(_spied(program, _Spy(result=_BrokenValue())), _void()))
 
     assert finding.message == EVAL_FAILED_MESSAGE
+
+
+# `CelHost.constant`: a checked expression's value with no activation (spec 001, FR-006).
+
+_RULE_SCOPES = {
+    ScopeSlot.dispatch: "rule_list.dispatch",
+    ScopeSlot.fidelity: "rule_list.fidelity",
+    ScopeSlot.rigor: RIGOR,
+}
+
+
+@pytest.mark.parametrize(
+    ("slot", "expression", "expected"),
+    [
+        (ScopeSlot.dispatch, '"unknown"', "unknown"),
+        (ScopeSlot.dispatch, '"\\x75nknown"', "unknown"),
+        (ScopeSlot.fidelity, '"no" + "ne"', "none"),
+        (ScopeSlot.rigor, '["a"].filter(x, false)', ()),
+    ],
+)
+def test_a_constant_gives_its_value_in_a_scope_with_required_inputs(
+    slot: ScopeSlot, expression: str, expected: object
+) -> None:
+    host = CelHost(_RULE_SCOPES)
+    assert host.load(_RULE_SCOPES[slot]).manifest.variables  # the scope has inputs an activation must give
+    checked = host.check(slot, expression).program
+    assert checked is not None
+    result = host.constant(slot, checked)
+    assert (result.value, result.unknown) == (expected, None)
+
+
+def test_an_expression_that_reads_a_scope_variable_is_no_constant() -> None:
+    host = CelHost(_RULE_SCOPES)
+    checked = host.check(ScopeSlot.dispatch, 'obligation.family == "x" ? "unknown" : "unknown"').program
+    assert checked is not None
+    result = host.constant(ScopeSlot.dispatch, checked)
+    assert result.value is None
+    assert result.unknown is not None
+
+
+def test_a_constant_of_a_slot_the_host_has_no_scope_for_is_refused() -> None:
+    host = CelHost(_RULE_SCOPES)
+    checked = host.check(ScopeSlot.dispatch, '"unknown"').program
+    assert checked is not None
+    with pytest.raises(LookupError):
+        host.constant(ScopeSlot.checks_by_iteration, checked)

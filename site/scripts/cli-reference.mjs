@@ -4,7 +4,7 @@
 
 // Write the CLI reference page from the benchhand CLI itself: Typer's `utils docs` renders every
 // command of `benchhand.cli` to Markdown, run through `uv run` in the workspace environment. The page
-// is gitignored and has no edit link; change a command's help text in packages/benchhand/src/benchhand/cli.py.
+// is gitignored and has no edit link; change a command's help text in packages/benchhand/src/benchhand/cli/app.py.
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import { repoRoot, repoUrl } from "../site-url.mjs";
 
 const CLI_MODULE = "benchhand.cli";
-const CLI_SOURCE = "packages/benchhand/src/benchhand/cli.py";
+const CLI_SOURCE = "packages/benchhand/src/benchhand/cli/app.py";
 const page = fileURLToPath(new URL("../src/content/docs/reference/cli.md", import.meta.url));
 
 function typerDocs() {

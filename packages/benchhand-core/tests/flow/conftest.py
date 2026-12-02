@@ -62,6 +62,14 @@ class SyntaxOnlyCel:
         assert isinstance(program, cel.Expression)
         return program.eval(data=dict(activation)).plain_value()
 
+    def constant(self, scope: ScopeSlot, program: object) -> object | None:
+        """The program's value with no variable bound: an expression that reads one fails, and gives None."""
+        assert isinstance(program, cel.Expression)
+        try:
+            return program.eval(data={}).plain_value()
+        except RuntimeError:
+            return None
+
 
 class TypedCel(SyntaxOnlyCel):
     """The stand-in, with the type checker's answer for named expressions: the issues it would find, or the

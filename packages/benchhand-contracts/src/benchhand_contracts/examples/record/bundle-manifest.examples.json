@@ -49,7 +49,8 @@
             "design/manufacturing/capabilities.yaml": "9999999999999999999999999999999999999999999999999999999999999999"
           },
           "version_manifest_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-          "expected_when_run": true
+          "expected_when_run": true,
+          "check": "static.changed_only"
         }
       ],
       "invalid": [
@@ -136,7 +137,8 @@
               "design/manufacturing/capabilities.yaml": "9999999999999999999999999999999999999999999999999999999999999999"
             },
             "version_manifest_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-            "expected_when_run": true
+            "expected_when_run": true,
+            "check": "static.changed_only"
           }
         },
         {
@@ -155,7 +157,8 @@
               "design/manufacturing/capabilities.yaml": "9999999999999999999999999999999999999999999999999999999999999999"
             },
             "version_manifest_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-            "expected_when_run": true
+            "expected_when_run": true,
+            "check": "static.changed_only"
           }
         }
       ]

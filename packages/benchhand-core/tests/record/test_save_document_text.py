@@ -434,3 +434,39 @@ def test_a_folder_that_cannot_be_flushed_after_the_rename_is_reported(
     assert caught.value.message == "cannot be written: the system refused it (EIO)"
     assert "/Users/someone" not in str(caught.value)
     assert sorted(os.listdir(root / documents.HW)) == ["product.yaml"]
+
+
+def test_a_folder_moved_out_of_the_root_is_refused_before_the_file_in_it_is_read(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hw = root / documents.HW
+    (hw / "product.yaml").write_bytes(b"record_version: 3\n")
+    moved = tmp_path / "elsewhere"
+    moved.mkdir()
+    reads: list[str] = []
+    read_bounded = store.bounded_read
+
+    def spy(stream: Any, path: str, limit: Any) -> bytes:
+        reads.append(path)
+        return read_bounded(stream, path, limit)
+
+    monkeypatch.setattr(store, "bounded_read", spy)
+
+    def move_out() -> None:
+        hw.rename(moved / "hw")
+
+    enter = store._enter_folder
+
+    def entered_then_moved_out(parent: int, name: str, path: str, shown: str) -> int:
+        fd = enter(parent, name, path, shown)
+        if path == documents.PRODUCT.path:  # not the walk to the flow lock
+            move_out()
+        return fd
+
+    monkeypatch.setattr(store, "_enter_folder", entered_then_moved_out)
+
+    with pytest.raises(RecordError) as caught:
+        store.save_document_text(root, documents.PRODUCT, flow_style_text())
+
+    assert_refused(caught, tmp_path)
+    assert reads == []  # nothing outside the root was read

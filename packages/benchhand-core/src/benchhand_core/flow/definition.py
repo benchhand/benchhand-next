@@ -18,19 +18,24 @@ from benchhand_contracts import Finding
 from benchhand_contracts.models.cel import bundle_schema
 from benchhand_contracts.models.cel.bundle_schema import RuleListKind
 from benchhand_contracts.models.flow import flow_schema
+from benchhand_contracts.models.policy import contribution_schema
 
 from benchhand_core.flow.cel import ScopeSlot
 from benchhand_core.record.finding import Severity
 
 Flow = flow_schema.BenchhandFlowDefinitionFlowYamlProvisional
 RulesBundle = bundle_schema.BenchhandCelRulesBundleProvisional
+PolicyContribution = contribution_schema.BenchhandPolicyProviderContributionProvisional
 
 __all__ = [
     "CheckedExpression",
+    "Contribution",
+    "ContributionSource",
     "Flow",
     "FlowLoad",
     "LoadIssue",
     "LoadedFlow",
+    "PolicyContribution",
     "RuleListKind",
     "RulesBundle",
     "VerifiedRuleList",
@@ -100,16 +105,54 @@ class VerifiedRuleList:
 
 
 @dataclass(frozen=True)
-class LoadedFlow:
-    """A flow that loaded with no issue: the validated model, the checked program of every standalone
-    expression, and the verified bundle of each rule list. Built once by `load_flow`."""
+class ContributionSource:
+    """What spec 002's host gives `load_flow` for one policy provider (002, FR-039; spec 001, FR-006, research
+    R15): the provider's name and version, the raw bytes of its contribution file with the file's path relative to
+    the provider's root, and the verified bundle of each rule list the file names. The loader bounds and parses
+    the bytes itself (FR-063), so no bound can be skipped by handing over a parsed model. The engine calls no
+    provider."""
 
-    flow: Flow
-    expressions: tuple[CheckedExpression, ...]
+    provider: str
+    version: str
+    path: str
+    source: bytes
+    rule_lists: Mapping[RuleListKind, VerifiedRuleList]
+
+
+@dataclass(frozen=True)
+class Contribution:
+    """One policy provider's contribution as `load_flow` accepted it: its name and version, the path of its
+    contribution file relative to the provider's root, the `PolicyContribution` model the loader parsed from that
+    file, and the verified bundle of each rule list the model names."""
+
+    provider: str
+    version: str
+    path: str
+    contribution: PolicyContribution
     rule_lists: Mapping[RuleListKind, VerifiedRuleList]
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "rule_lists", MappingProxyType(dict(self.rule_lists)))
+
+
+def _provider(contribution: Contribution) -> str:
+    return contribution.provider
+
+
+@dataclass(frozen=True)
+class LoadedFlow:
+    """A flow that loaded with no issue: the validated model, the checked program of every standalone
+    expression, the verified bundle of each rule list, and the provider contributions in ascending provider
+    name. Built once by `load_flow`."""
+
+    flow: Flow
+    expressions: tuple[CheckedExpression, ...]
+    rule_lists: Mapping[RuleListKind, VerifiedRuleList]
+    contributions: tuple[Contribution, ...] = ()
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "rule_lists", MappingProxyType(dict(self.rule_lists)))
+        object.__setattr__(self, "contributions", tuple(sorted(self.contributions, key=_provider)))
 
     def program(self, pointer: str) -> object:
         """The checked program of the standalone expression at `pointer` in flow.yaml."""

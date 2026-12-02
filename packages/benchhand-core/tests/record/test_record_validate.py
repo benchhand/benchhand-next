@@ -387,6 +387,37 @@ def test_an_automatic_approval_does_not_pass_a_gate_that_asks(
     }
 
 
+@pytest.mark.parametrize("gate", ["design_freeze", "release"])
+@pytest.mark.parametrize("policy", [None, {"policy_version": 1, "default": "auto", "decision": "DR-010"}])
+def test_a_key_gate_decision_through_channel_auto_is_a_finding_whatever_the_policy_says(
+    lamp_arm: Path, gate: str, policy: dict[str, Any] | None
+) -> None:
+    if policy is not None:
+        (lamp_arm / "hw/policy.yaml").write_text(yaml.safe_dump(policy), encoding="utf-8")
+    front = {"kind": "gate", "status": "approved", "gate": gate, "stage": gate}
+    approval = {"approval": {"channel": "auto"}}
+    write_decision(lamp_arm, {"id": "DR-021", "title": "Key gate", "date": "2026-11-21", **front, **approval})
+    findings = [item for item in validate(lamp_arm) if item.code == "decision.key_gate_auto"]
+    assert found(validate(lamp_arm)) == {
+        ("decision.key_gate_auto", "hw/decisions/DR-021-test.md", "/approval/channel")
+    }
+    (finding,) = findings
+    assert gate in finding.message
+    assert "DR-021" not in finding.message
+    assert finding.subject == "DR-021"
+
+
+def test_a_middle_gate_decision_through_channel_auto_is_fine_under_a_cited_auto_policy(
+    lamp_arm: Path,
+) -> None:
+    policy = {"policy_version": 1, "default": "auto", "decision": "DR-010"}
+    (lamp_arm / "hw/policy.yaml").write_text(yaml.safe_dump(policy), encoding="utf-8")
+    front = {"kind": "gate", "status": "approved", "gate": "parts", "stage": "parts"}
+    approval = {"approval": {"channel": "auto"}}
+    write_decision(lamp_arm, {"id": "DR-021", "title": "Parts", "date": "2026-11-21", **front, **approval})
+    assert found(validate(lamp_arm)) == set()
+
+
 def test_supersedes_must_name_another_existing_decision(lamp_arm: Path) -> None:
     gate = {"kind": "gate", "status": "void", "gate": "layout_freeze", "stage": "layout"}
     write_decision(
