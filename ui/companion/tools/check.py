@@ -301,6 +301,52 @@ def check_keyboard(page: Page) -> None:
 SELECTED = "async () => (await import('/js/state.js')).state.selected.join()"
 
 
+def check_visibility_keeps_selection(page: Page, base: str) -> None:
+    """Round 5: hiding or showing parts, by any control, changes visibility only, never the selection."""
+    page.goto(f"{base}/#/")
+    ready(page)
+    page.click("#tab-parts")
+    ready(page)
+    a, b, c = (page.locator("li.part-row").nth(i).get_attribute("data-pn") for i in range(3))
+    hidden = "async () => (await import('/js/state.js')).state.hidden.join()"
+
+    def row(pn: str):  # noqa: ANN202 - playwright's Locator
+        return page.locator(f'li.part-row[data-pn="{pn}"]')
+
+    def assert_selection(want: set, what: str) -> None:
+        got = set(filter(None, page.evaluate(SELECTED).split(",")))
+        if got != want:
+            fail(f"visibility: {what} changed the selection to {sorted(got)}, expected {sorted(want)}")
+
+    for mode in ("single", "multi"):
+        page.evaluate("async () => (await import('/js/state.js')).set({ selected: [], hidden: [] })")
+        row(a).locator(".row-title").click()
+        want = {a}
+        if mode == "multi":
+            row(b).locator(".row-title").click(modifiers=["Shift"])
+            want = {a, b}
+        assert_selection(want, "selecting")
+        row(c).locator(".vis-eye").click()
+        if page.evaluate(hidden) != c:
+            fail(f"visibility: the eye should hide {c}")
+        assert_selection(want, f"{mode}: hiding {c}")
+        row(c).locator(".vis-eye").click()
+        assert_selection(want, f"{mode}: showing {c}")
+        row(a).locator(".vis-eye").click()  # a selected part's own eye leaves it selected
+        assert_selection(want, f"{mode}: hiding selected {a}")
+        page.locator("#vis-all").click()  # some hidden: shows all
+        if page.evaluate(hidden):
+            fail("visibility: the all-parts control should show every part")
+        assert_selection(want, f"{mode}: show all parts")
+        page.locator("#vis-all").click()  # none hidden: hides all
+        assert_selection(want, f"{mode}: hide all parts")
+        page.locator('[data-key="show-all"]').click()
+        if page.evaluate(hidden):
+            fail("visibility: the viewer's Show all should show every part")
+        assert_selection(want, f"{mode}: the viewer's Show all")
+    print(f"ok visibility: eye, all-parts and viewer Show all keep the selection ({a}, {b}) and never select {c}")
+
+
 def part_points(page: Page) -> list:
     """Points on the canvas over two different parts, found by clicking a grid and reading the selection."""
     box = page.locator("#views canvas").first.bounding_box()
@@ -711,6 +757,7 @@ def main() -> None:
         check_compare(page)
         check_keyboard(page)
         check_viewer(page)
+        check_visibility_keeps_selection(page, base)
         check_r3(page, base)
         check_no_digests(page, base)
         check_blocker_from_pages(page, base)

@@ -234,7 +234,7 @@ async function partsTab(cur) {
     const ref = partRef(p.PN);
     ref.dataset.key = `ref:${p.PN}`;
     ref.title = copy.parts.selectTip(p.title);
-    return h(`li.row.part-row${isSelected(p.PN) ? ".is-selected" : ""}${isHidden(p.PN) ? ".is-hidden" : ""}${changed ? ".change-changed" : ""}`, { dataset: { pn: p.PN }, onClick: (e) => { if (!e.target.closest("button, a, input, summary")) set({ selected: picked(p.PN, e.shiftKey || e.metaKey || e.ctrlKey) }); } },
+    return h(`li.row.part-row${isSelected(p.PN) ? ".is-selected" : ""}${isHidden(p.PN) ? ".is-hidden" : ""}${changed ? ".change-changed" : ""}`, { dataset: { pn: p.PN }, onClick: (e) => { if (!e.composedPath().some((el) => el.matches?.("button, a, input, summary"))) set({ selected: picked(p.PN, e.shiftKey || e.metaKey || e.ctrlKey) }); } },
       h("div.row-head.part-head", {}, visibilityBox(p.PN), ref, h("span.row-title", {}, p.title), foldButton(p.PN)),
       base ? compareTable(base, cur, params, metrics) : null,
       details.get(p.PN) ?? null);
