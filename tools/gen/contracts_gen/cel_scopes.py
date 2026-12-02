@@ -244,15 +244,18 @@ class ScopeFileRefused(Exception):
 @dataclass(frozen=True)
 class ScopeFile:
     """The scope file as one validated read: its ``profile`` (the extensions, options, checkers of record and
-    container every scope's manifest shares) and its typed scopes, in the file's order."""
+    container every scope's manifest shares), its typed scopes, in the file's order, and each scope's
+    ``Cel.Scope.ScopeDeclaration`` as the file holds it, in the same order."""
 
     profile: dict[str, Any]
     scopes: tuple[TypedScope, ...]
+    declarations: tuple[dict[str, Any], ...]
 
 
 def load_scope_file(path: Path, contracts: Sequence[Contract]) -> ScopeFile:
-    """The scope file at ``path``, read once: its profile settings and every scope, typed against the published
-    schemas in ``contracts``. The profile is the one the contract check accepted, from the same read.
+    """The scope file at ``path``, read once: its profile settings, every scope, typed against the published
+    schemas in ``contracts``, and every scope's declaration. The profile and the declarations are the ones the
+    contract check accepted, from the same read.
 
     Raise ``ScopeFileRefused`` with every finding when the file fails its contract (then no scope is read),
     or when any scope doesn't resolve or isn't structural."""
@@ -279,7 +282,7 @@ def load_scope_file(path: Path, contracts: Sequence[Contract]) -> ScopeFile:
             scopes.append(scope)
     if findings:
         raise ScopeFileRefused(findings)
-    return ScopeFile(document["profile"], tuple(scopes))
+    return ScopeFile(document["profile"], tuple(scopes), tuple(document["scopes"]))
 
 
 def declared_variables(scope: TypedScope) -> list[dict[str, str]]:

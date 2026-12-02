@@ -11,10 +11,12 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import inspect
 import json
+import shutil
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 import yaml
@@ -41,6 +43,7 @@ from benchhand_core.cel.findings import (
     ACTIVATION_INVALID,
     ACTIVATION_UNREPRESENTABLE,
     EVAL_UNKNOWN,
+    PROFILE_INVALID,
 )
 from benchhand_core.cel.host import (
     EVAL_FAILED_MESSAGE,
@@ -51,6 +54,7 @@ from benchhand_core.cel.host import (
     ProgramRole,
     _verified_bundle_program,
 )
+from benchhand_core.cel.profile import DECLARATION_SUFFIX, ScopeRefused
 from benchhand_core.flow.limits import DEFAULT_LIMITS
 from benchhand_core.record.finding import Finding
 from contracts_gen.cel_scopes import Location, message_name
@@ -76,7 +80,7 @@ SLOTS = {ScopeSlot.gate_requirement: GATE, ScopeSlot.rigor: VERIFICATION}
 
 @pytest.fixture(scope="module")
 def host() -> CelHost:
-    return CelHost(SLOTS, declarations=_declarations())
+    return CelHost(SLOTS)
 
 
 def _program(host: CelHost, slot: ScopeSlot, expression: str) -> Program:
@@ -225,7 +229,7 @@ def test_eval_refuses_a_program_of_another_slot(host: CelHost) -> None:
     ids=["no_slot", "two_slots"],
 )
 def test_program_needs_one_slot_for_its_scope(slots: dict[ScopeSlot, str]) -> None:
-    unbound = CelHost(slots, declarations=_declarations())
+    unbound = CelHost(slots)
     loaded = unbound.load(GATE)
     payload = loaded.env.compile("true").serialize()
     checked = _verified_bundle_program(GATE, loaded.profile_digest, payload, role=ProgramRole.output)
@@ -253,12 +257,21 @@ def test_program_comes_only_from_celhost_program(host: CelHost) -> None:
         dataclasses.replace(program, expression=other.expression)
 
 
-# --- the declaration against the profile ---------------------------------------------------------------------
+# --- the packaged declaration against the profile -----------------------------------------------------------
 
 
-def _host_with(declaration: ScopeDeclaration, slots: Mapping[ScopeSlot, str] = SLOTS) -> CelHost:
-    others = [scope for scope in _declarations() if scope.name != declaration.name]
-    return CelHost(slots, declarations=[*others, declaration])
+def _write_declaration(profiles: Path, declaration: ScopeDeclaration) -> None:
+    """Replace the packaged declaration of ``declaration``'s scope in the profile folder ``profiles``."""
+    path = profiles / f"{declaration.name}{DECLARATION_SUFFIX}"
+    path.write_text(declaration.model_dump_json(by_alias=True), encoding="utf-8")
+
+
+def _host_with(
+    profiles: Path, declaration: ScopeDeclaration, slots: Mapping[ScopeSlot, str] = SLOTS
+) -> CelHost:
+    """A host over ``profiles`` whose packaged declaration of ``declaration``'s scope is ``declaration``."""
+    _write_declaration(profiles, declaration)
+    return CelHost(slots)
 
 
 def _gate_declaration(**variable: str) -> ScopeDeclaration:
@@ -268,9 +281,9 @@ def _gate_declaration(**variable: str) -> ScopeDeclaration:
 
 
 def _declaration_refusal(
-    declaration: ScopeDeclaration, slot: ScopeSlot, activation: dict[str, object]
+    profiles: Path, declaration: ScopeDeclaration, slot: ScopeSlot, activation: dict[str, object]
 ) -> str:
-    changed = _host_with(declaration)
+    changed = _host_with(profiles, declaration)
     [finding] = _refusal(
         changed,
         _program(changed, slot, "true" if slot is ScopeSlot.gate_requirement else "['x']"),
@@ -286,15 +299,18 @@ MISMATCH = (
 )
 
 
-def test_declaration_of_another_schema_node() -> None:
-    """A declaration that points ``decision`` at ``design_decision`` is refused, although a design decision would
-    pass that node's validation and ``ParseDict`` would drop its own fields into a ``GateDecision``."""
+def test_declaration_of_another_schema_node(profiles: Path) -> None:
+    """A packaged declaration that points ``decision`` at ``design_decision`` is refused, although a design
+    decision would pass that node's validation and ``ParseDict`` would drop its own fields into a
+    ``GateDecision``."""
     declaration = _gate_declaration(pointer="/$defs/design_decision")
     examples = json.loads((EXAMPLES / "record" / "decision.examples.json").read_text(encoding="utf-8"))
     [design, *_] = [value for value in examples["cases"][0]["valid"] if value["kind"] == "design"]
     assert violations(f"{DECISION_SCHEMA}#/$defs/design_decision", design) == []
 
-    assert _declaration_refusal(declaration, ScopeSlot.gate_requirement, {"decision": design}) == MISMATCH
+    message = _declaration_refusal(profiles, declaration, ScopeSlot.gate_requirement, {"decision": design})
+
+    assert message == MISMATCH
 
 
 @pytest.mark.parametrize(
@@ -322,31 +338,31 @@ def test_declaration_of_another_schema_node() -> None:
         "unknown_schema",
     ],
 )
-def test_declaration_pointer_unresolvable(variable: dict[str, str]) -> None:
+def test_declaration_pointer_unresolvable(profiles: Path, variable: dict[str, str]) -> None:
     """A pointer that doesn't resolve, resolves through a combinator, or lands on a node of another shape refuses
     with fixed text, never a resolver's exception."""
     message = _declaration_refusal(
-        _gate_declaration(**variable), ScopeSlot.gate_requirement, {"decision": _decision()}
+        profiles, _gate_declaration(**variable), ScopeSlot.gate_requirement, {"decision": _decision()}
     )
 
     assert message == MISMATCH
 
 
-def test_declaration_omissions_must_be_the_profiles() -> None:
+def test_declaration_omissions_must_be_the_profiles(profiles: Path) -> None:
     """Without the omission of ``row.evidence`` the scope's ``VerificationRow`` lacks a field the node has."""
     [declaration] = [scope for scope in _declarations() if scope.name == VERIFICATION]
     changed = declaration.model_copy(update={"omit": []})
 
-    message = _declaration_refusal(changed, ScopeSlot.rigor, {"row": _row(), "bom": _bom()})
+    message = _declaration_refusal(profiles, changed, ScopeSlot.rigor, {"row": _row(), "bom": _bom()})
 
     assert message.startswith("the schema node of variable row isn't")
 
 
-def test_declaration_slot_must_be_the_hosts() -> None:
-    """A declaration that gives ``synthetic.gate`` the ``checks_by_iteration`` slot is refused, so it can't make
-    a list program pass for a scope the host types the gate requirement by."""
+def test_declaration_slot_must_be_the_hosts(profiles: Path) -> None:
+    """A packaged declaration that gives ``synthetic.gate`` the ``checks_by_iteration`` slot is refused, so it
+    can't make a list program pass for a scope the host types the gate requirement by."""
     [gate] = [scope for scope in _declarations() if scope.name == GATE]
-    changed = _host_with(gate.model_copy(update={"slot": ScopeSlot.checks_by_iteration}))
+    changed = _host_with(profiles, gate.model_copy(update={"slot": ScopeSlot.checks_by_iteration}))
     program = _program(changed, ScopeSlot.gate_requirement, "true")
 
     [finding] = _refusal(changed, program, {"decision": _decision()}).findings
@@ -378,31 +394,34 @@ def test_pointer_tokens_refuses(pointer: str) -> None:
         pointer_tokens(pointer)
 
 
-def test_declaration_percent_encoded_pointer_of_the_same_node() -> None:
+def test_declaration_percent_encoded_pointer_of_the_same_node(profiles: Path) -> None:
     """A percent-encoded spelling of ``/$defs/gate_decision`` names the same node, so it passes."""
-    changed = _host_with(_gate_declaration(pointer="/$defs/gate%5Fdecision"))
+    changed = _host_with(profiles, _gate_declaration(pointer="/$defs/gate%5Fdecision"))
     program = _program(changed, ScopeSlot.gate_requirement, "decision.gate == 'layout_freeze'")
 
     assert changed.eval(program, {"decision": _decision()}) == Evaluation(True, None)
 
 
-def test_declaration_of_other_variables() -> None:
+def test_declaration_of_other_variables(profiles: Path) -> None:
     declaration = _gate_declaration(name="gate")
 
-    message = _declaration_refusal(declaration, ScopeSlot.gate_requirement, {"gate": _decision()})
+    message = _declaration_refusal(profiles, declaration, ScopeSlot.gate_requirement, {"gate": _decision()})
 
     assert message == DECLARATION_MISMATCH
 
 
 def test_declaration_naming_matches_the_generator() -> None:
-    """Drift: every scope of ``contracts/cel/scopes.yaml`` passes against its packaged profile, and the naming
-    rule ``declaration`` mirrors gives ``contracts_gen.cel_scopes.message_name`` for every ``$defs`` node and
-    root of every published schema."""
+    """Drift: every scope's packaged declaration is its entry of ``contracts/cel/scopes.yaml`` and passes against
+    its packaged profile, and the naming rule ``declaration`` mirrors gives
+    ``contracts_gen.cel_scopes.message_name`` for every ``$defs`` node and root of every published schema."""
     declarations = _declarations()
-    checker = CelHost({scope.slot: scope.name for scope in declarations}, declarations=declarations)
+    checker = CelHost({scope.slot: scope.name for scope in declarations})
     for declaration in declarations:
         loaded = checker.load(declaration.name)
-        checker._verified_declaration(loaded, host_module._variable_messages(loaded), declaration.slot)
+        verified = checker._verified_declaration(
+            loaded, host_module._variable_messages(loaded), declaration.slot
+        )
+        assert verified == declaration
     compared = 0
     for path in sorted(SCHEMAS.rglob("*.schema.json")):
         rel_path = path.relative_to(SCHEMAS).as_posix()
@@ -479,15 +498,45 @@ def test_activation_invalid_variables(host: CelHost, activation: dict[str, objec
     ]
 
 
-def test_activation_invalid_without_a_declaration() -> None:
+def test_eval_refuses_a_scope_without_its_packaged_declaration(profiles: Path) -> None:
+    """The declaration is read from the package, as the profile is: a folder without it refuses the scope before
+    the rule runs."""
+    (profiles / f"{GATE}{DECLARATION_SUFFIX}").unlink()
     bare = CelHost({ScopeSlot.gate_requirement: GATE})
     program = _program(bare, ScopeSlot.gate_requirement, "true")
+    spy = _Spy()
 
-    refused = _refusal(bare, program, {"decision": _decision()})
+    with pytest.raises(ScopeRefused) as refused:
+        bare.eval(_spied(program, spy), {"decision": _decision()})
 
-    [finding] = refused.findings
-    assert finding.code == ACTIVATION_INVALID
-    assert "no declaration" in finding.message
+    assert spy.calls == []
+    [finding] = refused.value.findings
+    assert finding.code == PROFILE_INVALID
+    assert f"{GATE}{DECLARATION_SUFFIX}" in finding.message
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"slot": "no_such_slot"}, "the declaration breaks its contract Cel.Scope.ScopeDeclaration at /slot"),
+        ({"name": VERIFICATION}, "the declaration names another scope"),
+    ],
+    ids=["breaks_its_contract", "names_another_scope"],
+)
+def test_eval_refuses_a_packaged_declaration_the_reader_refuses(
+    profiles: Path, change: dict[str, str], message: str
+) -> None:
+    path = profiles / f"{GATE}{DECLARATION_SUFFIX}"
+    path.write_text(json.dumps(json.loads(path.read_text(encoding="utf-8")) | change), encoding="utf-8")
+    changed = CelHost(SLOTS)
+    program = _program(changed, ScopeSlot.gate_requirement, "true")
+
+    with pytest.raises(ScopeRefused) as refused:
+        changed.eval(program, {"decision": _decision()})
+
+    [finding] = refused.value.findings
+    assert finding.code == PROFILE_INVALID
+    assert finding.message.endswith(message)
 
 
 def test_two_variable_scope(host: CelHost) -> None:
@@ -552,7 +601,8 @@ def _custom_host(
     declaration = ScopeDeclaration(
         name=scope, slot=ScopeSlot.gate_requirement, variables=[variable], omit=omissions
     )
-    return CelHost({ScopeSlot.gate_requirement: scope}, declarations=[declaration], profiles=profiles)
+    _write_declaration(profiles, declaration)
+    return CelHost({ScopeSlot.gate_requirement: scope})
 
 
 def _variable(name: str, schema: str, pointer: str) -> ScopeVariable:
@@ -727,6 +777,52 @@ def test_primitive_integer_refuses_a_fraction(level_host: CelHost) -> None:
     assert finding.code == ACTIVATION_INVALID
 
 
+def test_primitive_variable_cant_be_swapped_for_another_node_of_its_type(
+    profiles: Path, level_host: CelHost, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The PR #86 review case: ``bom-row``'s ``qty`` (minimum 1) and ``level`` (minimum 0) are both integers, so
+    the profile's ``int`` alone can't tell a declaration of one from the other. A copied profile folder whose
+    ``test.level`` declaration points at ``qty``, with the manifest and descriptor set unchanged, would refuse
+    ``level: 0``. No public route reaches it: the constructor takes only the slot mapping and the size bound, no
+    public method takes a folder or a declaration, and a host built after the copy exists still reads the
+    installed folder (here ``profiles``, through the private seam), where 0 passes."""
+    copy = profiles.parent / "copy"
+    shutil.copytree(profiles, copy)
+    qty = ScopeDeclaration(
+        name="test.level",
+        slot=ScopeSlot.gate_requirement,
+        variables=[_variable("level", "record/bom-row.schema.json", "/properties/qty")],
+        omit=[],
+    )
+    _write_declaration(copy, qty)
+    slots = {ScopeSlot.gate_requirement: "test.level"}
+
+    assert list(inspect.signature(CelHost).parameters) == ["scopes", "max_artifact_bytes"]
+    public = {name: member for name, member in vars(CelHost).items() if not name.startswith("_")}
+    assert {name: list(inspect.signature(member).parameters) for name, member in public.items()} == {
+        "load": ["self", "scope"],
+        "check": ["self", "scope", "expression"],
+        "program": ["self", "scope", "checked"],
+        "eval": ["self", "program", "activation"],
+    }
+    for handed_in in ({"profiles": copy}, {"declarations": [qty]}):
+        with pytest.raises(TypeError):
+            CelHost(slots, **cast(dict[str, Any], handed_in))
+
+    for checked in (level_host, CelHost(slots)):
+        program = _program(checked, ScopeSlot.gate_requirement, "level == 0")
+        assert checked.eval(program, {"level": 0}) == Evaluation(True, None)
+        [finding] = _refusal(checked, program, {"level": -1}).findings
+        assert finding.code == ACTIVATION_INVALID
+
+    # Only the private seam reaches the copy, and there the swap shows: 0 breaks the qty node.
+    monkeypatch.setattr(host_module, "_profiles_root", copy)
+    swapped = CelHost(slots)
+    program = _program(swapped, ScopeSlot.gate_requirement, "level == 0")
+    [finding] = _refusal(swapped, program, {"level": 0}).findings
+    assert finding.code == ACTIVATION_INVALID
+
+
 # --- a failed evaluation (FR-028) ----------------------------------------------------------------------------
 
 
@@ -790,11 +886,11 @@ def test_eval_explanation_fails_closed(host: CelHost) -> None:
 
 
 @pytest.mark.parametrize("slot", [ScopeSlot.dispatch, ScopeSlot.fidelity], ids=["dispatch", "fidelity"])
-def test_eval_explanation_fails_closed_on_a_string_slot(slot: ScopeSlot) -> None:
+def test_eval_explanation_fails_closed_on_a_string_slot(profiles: Path, slot: ScopeSlot) -> None:
     """A dispatch or fidelity slot's output is a ``string``, as an explanation's is, so only the program's role
     keeps an explanation, such as one giving ``"unknown"``, from being read as the output."""
     [gate] = [scope for scope in _declarations() if scope.name == GATE]
-    string_host = _host_with(gate.model_copy(update={"slot": slot}), {slot: GATE})
+    string_host = _host_with(profiles, gate.model_copy(update={"slot": slot}), {slot: GATE})
     activation = {"decision": _decision()}
 
     output = _bundle_program(string_host, GATE, "'unknown'", ProgramRole.output)

@@ -19,10 +19,12 @@ GATE = "synthetic.gate"
 
 
 @pytest.fixture
-def profiles(tmp_path: Path) -> Path:
-    """A copy of the packaged profile folder."""
+def profiles(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A copy of the packaged profile folder, which every ``CelHost`` built after this fixture reads, through the
+    host's private ``_profiles_root``. A host built before it, such as a module-scoped one, keeps the package's."""
     folder = tmp_path / "cel"
     shutil.copytree(Path(str(PACKAGED_PROFILES)), folder)
+    monkeypatch.setattr(host, "_profiles_root", folder)
     return folder
 
 
