@@ -1,0 +1,13 @@
+# osv-scanner reads this file for contracts/pnpm-lock.yaml (`just audit`).
+# Each ignore names the advisory, why the affected code is not reached, and a date it lapses on.
+
+[[IgnoredVulns]]
+id = "GHSA-25mm-r35j-6hgm"
+effectiveUntil = 2027-01-15
+reason = """\
+tar 7.5.23 is a dev-only dependency of @typespec/compiler 1.18.0, which pins tar ^7.5.22; the fix is tar 8. \
+The advisory is a hang in synchronous stream extraction (UnpackSync, or x({sync: true}) without `file`). \
+The compiler's only use of tar is the asynchronous extract in its package manager (tsp install), \
+which this repository never runs: the build runs tsp compile only. \
+Drop this entry once @typespec/compiler allows tar 8 (bead bhn-xcxf).\
+"""
