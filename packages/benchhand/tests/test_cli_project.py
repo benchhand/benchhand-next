@@ -23,7 +23,7 @@ import typer
 from benchhand import flags
 from benchhand.cli import edge as edge_module
 from benchhand.cli import main
-from benchhand.cli.edge import BodyFactory, Edge, EdgeFailed, EdgeInputs, ProjectOption
+from benchhand.cli.edge import BodyFactory, Edge, EdgeFailed, EdgeInputs, ProjectOption, project_argument
 from benchhand.flags import FLAGS
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.tool.descriptor_schema import (
@@ -105,6 +105,87 @@ def test_a_project_value_the_edge_did_not_read_is_a_usage_error(
     monkeypatch.chdir(tmp_path)
     result = CliRunner().invoke(project_app, ["--project", "project"], obj=make_edge([]))
     assert result.exit_code == 2
+    assert "--project: give it once" in result.stderr
+    assert result.stdout == ""
+
+
+probe_app = typer.Typer()
+
+
+@probe_app.command(context_settings={"allow_extra_args": True, "ignore_unknown_options": True})
+def probe(ctx: typer.Context, project: ProjectOption = None) -> None:
+    """Print what Typer parsed for ``--project`` and for the words it left over."""
+    typer.echo(json.dumps({"project": None if project is None else str(project), "rest": ctx.args}))
+
+
+FORMS = {
+    "separate": ["--project", "a"],
+    "equals": ["--project=a"],
+    "last one wins": ["--project", "a", "--project=b", "--project", "c"],
+    "equals then separate": ["--project=a", "--project", "b"],
+    "after the options end": ["--", "--project", "a"],
+    "value that looks like an option": ["--project", "--x"],
+    "empty equals": ["--project="],
+}
+
+
+@pytest.mark.parametrize("argv", FORMS.values(), ids=FORMS.keys())
+def test_project_argument_reads_the_value_typer_parses(argv: list[str]) -> None:
+    result = CliRunner().invoke(probe_app, argv)
+    assert result.exit_code == 0, result.output
+    parsed = json.loads(result.stdout)["project"]
+    read = project_argument(argv)
+    assert (None if read is None else str(read)) == parsed
+
+
+@pytest.mark.parametrize("argv", [["--project", "project"], ["--project=project"]])
+def test_both_forms_of_project_give_the_same_result(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make_edge: MakeEdge, argv: list[str]
+) -> None:
+    project = _project(tmp_path / "project")
+    monkeypatch.chdir(tmp_path)
+    edge = make_edge(argv)
+    assert edge.project_root == project.resolve()
+    result = CliRunner().invoke(project_app, argv, obj=edge)
+    assert (result.exit_code, result.output) == (0, f"{project.resolve()}\n")
+
+
+def _lines(text: str) -> list[str]:
+    return [line.rstrip() for line in text.splitlines()]
+
+
+HELP_ENV = {"COLUMNS": "80", "NO_COLOR": "1", "TERM": "dumb"}
+MAIN_HELP = {
+    "root": ["--help"],
+    "record-migrate": ["record", "migrate", "--help"],
+}
+
+
+@pytest.mark.usefixtures("user_config_dir")
+@pytest.mark.parametrize("name", MAIN_HELP)
+def test_help_is_what_main_printed_before_the_edge(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], name: str
+) -> None:
+    """The text in ``data/main-help-*.txt`` was captured from origin/main before the edge existed. The early
+    ``--project`` read adds no option to the root app, and ``--help`` needs neither a project nor a readable
+    configuration: here the working directory holds no ``hw/`` and the user's file is malformed."""
+    for key, value in HELP_ENV.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "user-config" / "benchhand.toml").write_text("[nope\n")
+    with pytest.raises(SystemExit) as exited:
+        main(MAIN_HELP[name])
+    assert exited.value.code == 0
+    expected = (Path(__file__).parent / "data" / f"main-help-{name}.txt").read_text(encoding="utf-8")
+    assert _lines(capsys.readouterr().out) == _lines(expected)
+
+
+def test_a_project_command_help_shows_project_as_its_option_defines_it() -> None:
+    result = CliRunner().invoke(project_app, ["--help"], env=HELP_ENV)
+    assert result.exit_code == 0
+    text = re.sub(r"[\s│]+", " ", result.output)
+    assert "--project DIR" in text
+    assert "The project folder, which holds hw/; default: the working directory." in text
 
 
 class CountingProvider(InMemoryProvider):

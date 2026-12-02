@@ -246,7 +246,7 @@ def build_edge(argv: Sequence[str], host: Host, bodies: Mapping[str, BodyFactory
         project_root=project,
         user_config_root=user_config_root,
         package_root=_resolved(host.package_dir),
-        # Spec 010 names no folder for installed providers yet, so the provider root holds none.
+        # STUB(bhn-cy83.1): no spec names the installed-provider root folder yet, so the provider root holds none.
         provider_root=None,
         registry=registry,
         chain=chain,
