@@ -43,6 +43,7 @@ from benchhand_core.record.errors import (
     RecordRowWidthError,
     RecordSchemaError,
     RecordVersionError,
+    ValueFreeViolation,
 )
 from benchhand_core.record.formats import (
     FormatError,
@@ -345,7 +346,7 @@ def _matrix_row(index: int, row: KeyedRow, table: KeyedCsv, errors: list[RecordE
     kept = [violation for violation in found if not _header_caused(violation, table)]
     model = None
     if kept:
-        shown = [_value_free(index, violation, row.cells) for violation in kept]
+        shown: list[ContractViolation] = [_value_free(index, violation, row.cells) for violation in kept]
         errors.append(RecordSchemaError(spec.path, shown))
     elif not found:
         try:
@@ -408,7 +409,7 @@ def _named_columns(rule: Any) -> set[str]:
     return named.union(*(_named_columns(value) for value in rule.values()))
 
 
-def _value_free(index: int, violation: ContractViolation, cells: dict[str, Any]) -> ContractViolation:
+def _value_free(index: int, violation: ContractViolation, cells: dict[str, Any]) -> ValueFreeViolation:
     """`violation` at its row, with a message that quotes no cell: the column it is in, or for a `required` rule
     the column the row lacks. The schema location names the rule."""
     column = _column(violation.pointer)
@@ -422,7 +423,7 @@ def _value_free(index: int, violation: ContractViolation, cells: dict[str, Any])
         message = f"the row lacks its {lacking[0]}" if lacking else "the row lacks a column its result needs"
     else:
         message = "the row breaks the row contract"
-    return ContractViolation(
+    return ValueFreeViolation(
         violation.schema_id, f"/{index}{violation.pointer}", violation.schema_path, message
     )
 

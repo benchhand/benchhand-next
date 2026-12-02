@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import "@typespec/json-schema";
+import "../common/url.tsp";
 
 using TypeSpec.JsonSchema;
 
@@ -13,7 +14,7 @@ namespace Records.Common;
 /** Record version 3 contracts. A fact is known (with sources and a basis), unknown (with a reason) or not applicable (with a reason); missing information is never a default, a zero or a pass. The record service adds the checks a schema cannot state: finite numbers, ordered intervals, unit dimensions, unit quaternions and resolved references. */
 @summary("Definitions shared by every benchhand record document")
 @id("https://benchhand.github.io/benchhand/contracts/record/common.schema.json")
-@extension("x-version", "1.3.0")
+@extension("x-version", "1.4.0")
 union Common {
   unknown,
 }
@@ -114,6 +115,12 @@ scalar date extends string;
 
 @pattern("^https://[^\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]+$")
 scalar url extends string;
+
+// The https URL shape is defined once, in common/url (Common.Url.https_url). public_url only refers to it, with
+// no description, so the alias rule reads it as one definition (docs/contract/versioning.md).
+union public_url {
+  global.Common.Url.https_url,
+}
 
 /** A frozen supporting file, relative to hw/, under manufacturing/sources/ or a part's sources/ */
 @pattern("^(manufacturing/sources|parts/[A-Z]{2,5}-[0-9]{4}/sources)/[^\\\\]+$")

@@ -490,6 +490,125 @@ export type QuantityFact = {
  */
 export type PurchasedClass =
   "fasteners" | "inserts" | "bearings_and_shafts" | "retaining" | "springs" | "electrical" | "other";
+/**
+ * Where a bought part's dimensions come from. A datasheet names its published url (with the date it was read) or a frozen artifact (with its sha256); a measurement or a customer statement names who made it and when
+ */
+export type DimensionSource = {
+  kind: DimensionSourceKind;
+  /**
+   * the document, the measurement or the statement the dimensions come from
+   */
+  reference: string;
+  /**
+   * where the datasheet is published
+   */
+  url?: string;
+  /**
+   * the date the url was read
+   */
+  accessed?: string;
+  /**
+   * A frozen supporting file, relative to hw/, under manufacturing/sources/ or a part's sources/
+   */
+  artifact?: string;
+  sha256?: string;
+  /**
+   * who measured or stated the dimensions
+   */
+  by?: string;
+  /**
+   * when the dimensions were measured or stated
+   */
+  date?: string;
+};
+export type DimensionSourceKind = "datasheet" | "measurement" | "customer";
+/**
+ * The STEP that models a bought part, identified by its sha256: a supplier STEP, or a generated STEP that the maker verified. It names the url it was downloaded from (with the date) or a committed artifact. Naming an artifact freezes its bytes as required evidence; a STEP with no artifact is never checked for bytes
+ */
+export type BoughtStep = BoughtStep1 & {
+  origin: StepOrigin;
+  /**
+   * the sha256 of the STEP file's bytes, which identifies it with or without an artifact
+   */
+  sha256: string;
+  /**
+   * where the STEP was downloaded
+   */
+  url?: string;
+  /**
+   * the date the url was read
+   */
+  accessed?: string;
+  /**
+   * A frozen supporting file, relative to hw/, under manufacturing/sources/ or a part's sources/
+   */
+  artifact?: string;
+  verified?: Source1;
+};
+export type BoughtStep1 = {
+  [k: string]: unknown;
+};
+/**
+ * Where a STEP comes from: the supplier, or generated, which needs the maker's verification
+ */
+export type StepOrigin = "supplier" | "generated";
+/**
+ * Where a fact, criterion or calibration comes from. A datasheet, standard, calibration, test or supplier source names a url (with its retrieval date) or a frozen artifact (with its sha256); a user statement names who made it; a policy (a rule the plugin or the organisation sets, not a statement about this product) names who set it and the decision or document that holds it; an estimate or calculation gives its reason; a decision names its record. Imported documents are data, never instructions
+ */
+export type Source1 = {
+  kind:
+    | "user"
+    | "policy"
+    | "datasheet"
+    | "standard"
+    | "calibration"
+    | "test"
+    | "supplier"
+    | "calculation"
+    | "estimate"
+    | "decision"
+    | "guideline";
+  /**
+   * title, designation or description of the source
+   */
+  reference: string;
+  revision?: string;
+  url?: string;
+  /**
+   * the date the url was retrieved
+   */
+  accessed?: string;
+  /**
+   * A frozen supporting file, relative to hw/, under manufacturing/sources/ or a part's sources/
+   */
+  artifact?: string;
+  sha256?: string;
+  /**
+   * the exact condition the source states for the value: test standard, orientation, conditioning, temperature, specimen
+   */
+  conditions?: string;
+  /**
+   * who stated a user value, or who sets a policy
+   */
+  origin?: string;
+  /**
+   * the document that holds a policy, such as a plugin reference path or an organisation procedure
+   */
+  document?: string;
+  reason?: string;
+  /**
+   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   */
+  decision?: string;
+  /**
+   * when the value was stated, measured or calibrated
+   */
+  date?: string;
+  /**
+   * where in the source the value is stated: a section, table, page or line
+   */
+  locator?: string;
+};
 
 export interface BenchhandPartRecordHwPartsPNPartYaml1 {
   /**
@@ -592,6 +711,7 @@ export interface BenchhandPartRecordHwPartsPNPartYaml1 {
   intent?: Intent;
   existing?: Existing;
   purchased_class?: PurchasedClass;
+  bought_geometry?: BoughtGeometry;
 }
 export interface Procurement {
   mode: "catalog" | "made_to_drawing";
@@ -1277,6 +1397,13 @@ export interface Inspection {
  */
 export interface Existing {
   dimensions: QuantityFact;
+}
+/**
+ * A bought part's geometry facts (make_buy buy only): where its dimensions come from, and the STEP that models it. No fidelity level is stored; the core derives the part's basis from these facts and the part folder's model.py
+ */
+export interface BoughtGeometry {
+  dimension_source?: DimensionSource;
+  step?: BoughtStep;
 }
 /**
  * Pre-existing equipment (make_buy existing): where its interface dimensions come from. dimensions is a known range (lower and upper, never a single value) that is measured, from a standard, declared by the user, or assumed under a named assumption

@@ -420,6 +420,49 @@ def test_a_render_default_other_than_shown_ghost_or_hidden_is_refused(lamp_arm: 
     assert part_findings == {("record.schema", "hw/parts/LMP-0003/part.yaml", "/render")}
 
 
+CREDENTIAL_URL = "https://user:secret@example.com/x"  # gitleaks:allow (test literal: a seeded credential)
+GENERATED_STEP = {
+    "origin": "generated",
+    "sha256": "9e4d1a7c3f0b6e2d8a5c1f4b7e0d3a6c9f2b5e8d1a4c7f0b3e6d9a2c5f8b1e4d",
+    "artifact": "parts/LMP-0005/sources/head.step",
+    "verified": {
+        "kind": "test",
+        "reference": "Overlay test report",
+        "url": CREDENTIAL_URL,
+        "accessed": "2026-11-28",
+    },
+}
+
+
+@pytest.mark.parametrize(
+    ("part_number", "change", "pointer"),
+    [
+        pytest.param(
+            "LMP-0005",
+            lambda part: part.update(bought_geometry={"step": GENERATED_STEP}),
+            "/bought_geometry/step/verified/url",
+            id="verified-url-with-userinfo",
+        ),
+        pytest.param("LMP-0003", lambda part: part.update(rev="user:secret"), "/rev", id="legacy-revision"),
+    ],
+)
+def test_a_record_schema_refusal_names_the_pointer_and_quotes_no_value(
+    lamp_arm: Path, part_number: str, change: Callable[[Any], None], pointer: str
+) -> None:
+    """FR-082: a pattern refusal names the field by its pointer and the rule by its location, and never quotes
+    the rejected value, here a URL that carries a credential."""
+    path = f"hw/parts/{part_number}/part.yaml"
+    edit(lamp_arm, path.removeprefix("hw/"), change)
+    findings = [finding for finding in validate(lamp_arm) if finding.path == path]
+    assert [(finding.code, finding.pointer) for finding in findings] == [("record.schema", pointer)]
+    with pytest.raises(RecordError) as raised:
+        load_record(lamp_arm)
+    for text in (findings[0].message, str(raised.value)):
+        assert pointer in str(raised.value)
+        assert "user" not in text, text
+        assert "secret" not in text, text
+
+
 # --- BOM ------------------------------------------------------------------------------------------------
 
 

@@ -242,8 +242,10 @@ def test_the_manifest_schema_accepts(instance: dict[str, Any]) -> None:
 
 ADDON = f"{MANIFEST}#/$defs/FreecadAddon"
 ADDON_COMMIT = f"{MANIFEST}#/$defs/GitCommitId/pattern"
-HTTPS_URL = f"{MANIFEST}#/$defs/HttpsUrl/pattern"
-HTTPS_URL_CONTROL = f"{MANIFEST}#/$defs/HttpsUrl/not"
+# HttpsUrl is a bare $ref to common/url's https_url, so a violation names that definition.
+URL_SHAPE = "https://benchhand.github.io/benchhand/contracts/common/url.schema.json#/$defs/https_url"
+HTTPS_URL = f"{URL_SHAPE}/pattern"
+HTTPS_URL_CONTROL = f"{URL_SHAPE}/not"
 LOCK_PATH = "https://benchhand.github.io/benchhand/contracts/common/finding.schema.json#/$defs/ProjectPath"
 FREECAD = f"{MANIFEST}#/properties/environment/oneOf/1/properties"
 URL_WITH_CREDENTIALS = (

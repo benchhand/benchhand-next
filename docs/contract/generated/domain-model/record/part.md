@@ -6,7 +6,7 @@ One part's record, hw/parts/\<PN>/part.yaml: identity and revision, material, pr
 
 ## Diagrams
 
-31 types in 4 diagrams.
+34 types in 5 diagrams.
 
 ### 1. `part`
 
@@ -20,26 +20,13 @@ Relationships in diagram 1:
 | part | association via `drawing` | part_drawing (record/drawing) | 0..1 |
 | part.manufacture | composition via `mesh` | part.manufacture.mesh | 0..1 |
 | part | composition via `manufacture` | part.manufacture | 0..1 |
-| intent | association via `functions` | function_entry (record/common) | 0..* |
-| intent | association via `functions` | fact_unknown (record/common) | 0..1 |
-| intent | association via `material_profile` | fact_open (record/common) | 0..1 |
-| intent.service.1 | association via `life` | quantity_fact (record/common) | 0..1 |
-| intent.service | inheritance (the source is the parent) | intent.service.1 | — |
-| intent.service | inheritance (the source is the parent) | fact_open (record/common) | — |
-| intent | composition via `service` | intent.service | 1 |
-| component | association via `locator` | target (record/common) | 0..1 |
-| component | association via `material_profile` | fact_open (record/common) | 0..1 |
-| component | association via `functions` | function_entry (record/common) | 0..* |
-| intent | composition via `components` | component | 0..* |
-| critical_surface | association via `criteria` | criterion (record/common) | 0..* |
-| intent | composition via `critical_surfaces` | critical_surface | 0..* |
-| intent | association via `critical_surfaces` | fact_open (record/common) | 0..1 |
-| intent | composition via `route` | operation | 0..* |
-| intent | association via `route` | fact_unknown (record/common) | 0..1 |
-| intent | composition via `rationale` | intent.rationale | 0..1 |
 | part | composition via `intent` | intent | 0..1 |
 | existing | association via `dimensions` | quantity_fact (record/common) | 1 |
 | part | composition via `existing` | existing | 0..1 |
+| bought_geometry | composition via `dimension_source` | dimension_source | 0..1 |
+| bought_step | association via `verified` | source (record/common) | 0..1 |
+| bought_geometry | composition via `step` | bought_step | 0..1 |
+| part | composition via `bought_geometry` | bought_geometry | 0..1 |
 
 ### 2. `operation`
 
@@ -74,11 +61,37 @@ Relationships in diagram 2:
 | operation | association via `criteria` | criterion (record/common) | 0..* |
 | operation | composition via `purchase` | purchase | 0..1 |
 
-### 3. `purchase`
+### 3. `intent`
 
-![Diagram 3 of record/part, purchase: the table below lists its relationships](part/03-purchase.svg)
+![Diagram 3 of record/part, intent: the table below lists its relationships](part/03-intent.svg)
 
 Relationships in diagram 3:
+
+| Source | Relation | Target | Cardinality |
+|---|---|---|---|
+| intent | association via `functions` | function_entry (record/common) | 0..* |
+| intent | association via `functions` | fact_unknown (record/common) | 0..1 |
+| intent | association via `material_profile` | fact_open (record/common) | 0..1 |
+| intent.service.1 | association via `life` | quantity_fact (record/common) | 0..1 |
+| intent.service | inheritance (the source is the parent) | intent.service.1 | — |
+| intent.service | inheritance (the source is the parent) | fact_open (record/common) | — |
+| intent | composition via `service` | intent.service | 1 |
+| component | association via `locator` | target (record/common) | 0..1 |
+| component | association via `material_profile` | fact_open (record/common) | 0..1 |
+| component | association via `functions` | function_entry (record/common) | 0..* |
+| intent | composition via `components` | component | 0..* |
+| critical_surface | association via `criteria` | criterion (record/common) | 0..* |
+| intent | composition via `critical_surfaces` | critical_surface | 0..* |
+| intent | association via `critical_surfaces` | fact_open (record/common) | 0..1 |
+| intent | composition via `route` | operation | 0..* |
+| intent | association via `route` | fact_unknown (record/common) | 0..1 |
+| intent | composition via `rationale` | intent.rationale | 0..1 |
+
+### 4. `purchase`
+
+![Diagram 4 of record/part, purchase: the table below lists its relationships](part/04-purchase.svg)
+
+Relationships in diagram 4:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
@@ -94,11 +107,11 @@ Relationships in diagram 3:
 | purchase | association via `availability` | text_fact (record/common) | 0..1 |
 | purchase | association via `supplier_evidence` | source (record/common) | 0..* |
 
-### 4. `setup`
+### 5. `setup`
 
-![Diagram 4 of record/part, setup: the table below lists its relationships](part/04-setup.svg)
+![Diagram 5 of record/part, setup: the table below lists its relationships](part/05-setup.svg)
 
-Relationships in diagram 4:
+Relationships in diagram 5:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
@@ -150,6 +163,7 @@ In diagram 1.
 | `intent` | `intent` | no |  |
 | `existing` | `existing` | no | Pre-existing equipment (make_buy existing only): where its interface dimensions come from |
 | `purchased_class` | `purchased_class` | no |  |
+| `bought_geometry` | `bought_geometry` | no |  |
 
 ### `part.manufacture`
 
@@ -174,88 +188,6 @@ In diagram 1.
 | `linear_deflection_mm` | `number` | no |  |
 | `angular_deflection_rad` | `number` | no |  |
 
-### `intent`
-
-In diagram 1.
-
-Record version 2 manufacturing intent: what the part does, the qualified material profile, the service it sees, its critical surfaces and its complete ordered route. make_buy and procurement.mode stay the sourcing authority; manufacture stays the manufacturing-state authority. A sole solid is the implicit main component; a part with several solids lists components
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `functions` | `function_entry[1..*] or fact_unknown` | yes |  |
-| `material_profile` | `profile_id or fact_open` | yes | a profile id in manufacturing/materials.yaml |
-| `color` | `string` | no | The part's print colour as an sRGB hex string #RRGGBB (for example #FF8000 for orange). 3MF export uses it as the part's display colour |
-| `selection` | `semantic_id` | no | the selection.yaml candidate this intent implements |
-| `service` | `object or fact_open` | yes |  |
-| `components` | `component[1..*]` | no |  |
-| `critical_surfaces` | `critical_surface[1..*] or fact_open` | yes |  |
-| `route` | `operation[1..*] or fact_unknown` | yes |  |
-| `rationale` | `object` | no |  |
-
-### `intent.service` «union»
-
-In diagram 1.
-
-No fields of its own.
-
-### `intent.service.1`
-
-In diagram 1.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `requirements` | `requirement_ids` | no |  |
-| `loads` | `semantic_ids` | no | product.yaml use_case.loads ids |
-| `environment` | `text` | no |  |
-| `duty` | `text` | no |  |
-| `life` | `quantity_fact` | no |  |
-| `differences` | `text` | no | where this part's service differs from the product use case |
-
-### `component`
-
-In diagram 1.
-
-One disconnected solid of the part, bound by an interior witness point in the native manufacturing frame (mm) or a semantic locator; every solid binds exactly once. Equivalent members list their multiplicity
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `id` | `semantic_id` | yes |  |
-| `witness` | `vector` | no |  |
-| `locator` | `target` | no |  |
-| `material_profile` | `profile_id or fact_open` | no |  |
-| `functions` | `function_entry[1..*]` | no |  |
-| `multiplicity` | `integer` | no |  |
-| `note` | `text` | no |  |
-
-### `critical_surface`
-
-In diagram 1.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `id` | `semantic_id` | yes |  |
-| `feature` | `semantic_id` | yes |  |
-| `region` | `semantic_id` | no |  |
-| `component` | `semantic_id` | no |  |
-| `role` | `enum` | yes |  |
-| `interfaces` | `interface_id[1..*]` | no |  |
-| `requirements` | `requirement_ids` | no |  |
-| `criteria` | `criterion[1..*]` | no |  |
-| `finish` | `text` | no |  |
-| `inspection` | `semantic_id` | no | the route inspection id that verifies it |
-| `dimension_state` | `dimension_state = as_manufactured\|after_finish\|assembled` | yes |  |
-
-### `intent.rationale`
-
-In diagram 1.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `decision` | `decision` | no |  |
-| `selection` | `semantic_id` | no |  |
-| `alternatives` | `texts` | no |  |
-| `tradeoffs` | `text` | no |  |
-
 ### `existing`
 
 In diagram 1.
@@ -265,6 +197,49 @@ Pre-existing equipment (make_buy existing): where its interface dimensions come 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `dimensions` | `quantity_fact` | yes | A known fact whose value is a range with lower and upper, and whose basis is measured, standard, user_declared or assumed |
+
+### `bought_geometry`
+
+In diagram 1.
+
+A bought part's geometry facts (make_buy buy only): where its dimensions come from, and the STEP that models it. No fidelity level is stored; the core derives the part's basis from these facts and the part folder's model.py
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `dimension_source` | `dimension_source` | no |  |
+| `step` | `bought_step` | no |  |
+
+### `dimension_source`
+
+In diagram 1.
+
+Where a bought part's dimensions come from. A datasheet names its published url (with the date it was read) or a frozen artifact (with its sha256); a measurement or a customer statement names who made it and when
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `kind` | `dimension_source_kind = datasheet\|measurement\|customer` | yes |  |
+| `reference` | `text` | yes | the document, the measurement or the statement the dimensions come from |
+| `url` | `https_url` | no | where the datasheet is published |
+| `accessed` | `date` | no | the date the url was read |
+| `artifact` | `artifact_path` | no | a frozen copy of the document |
+| `sha256` | `sha256` | no |  |
+| `by` | `text` | no | who measured or stated the dimensions |
+| `date` | `date` | no | when the dimensions were measured or stated |
+
+### `bought_step`
+
+In diagram 1.
+
+The STEP that models a bought part, identified by its sha256: a supplier STEP, or a generated STEP that the maker verified. It names the url it was downloaded from (with the date) or a committed artifact. Naming an artifact freezes its bytes as required evidence; a STEP with no artifact is never checked for bytes
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `origin` | `step_origin = supplier\|generated` | yes |  |
+| `sha256` | `sha256` | yes | the sha256 of the STEP file's bytes, which identifies it with or without an artifact |
+| `url` | `https_url` | no | where the STEP was downloaded |
+| `accessed` | `date` | no | the date the url was read |
+| `artifact` | `artifact_path` | no | the committed STEP file, when the supplier's terms allow it |
+| `verified` | `source` | no | for a generated STEP: the maker's verification of it. The second conditional holds its url, when it names one, to Common.public_url, so it carries no userinfo; Common.source's url is left as it is |
 
 ### `operation`
 
@@ -407,9 +382,91 @@ In diagram 2.
 | `coupon` | `boolean` | no | true when a representative coupon or test piece is the inspected item |
 | `evidence` | `evidence_id[1..*]` | no |  |
 
-### `purchase`
+### `intent`
 
 In diagram 3.
+
+Record version 2 manufacturing intent: what the part does, the qualified material profile, the service it sees, its critical surfaces and its complete ordered route. make_buy and procurement.mode stay the sourcing authority; manufacture stays the manufacturing-state authority. A sole solid is the implicit main component; a part with several solids lists components
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `functions` | `function_entry[1..*] or fact_unknown` | yes |  |
+| `material_profile` | `profile_id or fact_open` | yes | a profile id in manufacturing/materials.yaml |
+| `color` | `string` | no | The part's print colour as an sRGB hex string #RRGGBB (for example #FF8000 for orange). 3MF export uses it as the part's display colour |
+| `selection` | `semantic_id` | no | the selection.yaml candidate this intent implements |
+| `service` | `object or fact_open` | yes |  |
+| `components` | `component[1..*]` | no |  |
+| `critical_surfaces` | `critical_surface[1..*] or fact_open` | yes |  |
+| `route` | `operation[1..*] or fact_unknown` | yes |  |
+| `rationale` | `object` | no |  |
+
+### `intent.service` «union»
+
+In diagram 3.
+
+No fields of its own.
+
+### `intent.service.1`
+
+In diagram 3.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `requirements` | `requirement_ids` | no |  |
+| `loads` | `semantic_ids` | no | product.yaml use_case.loads ids |
+| `environment` | `text` | no |  |
+| `duty` | `text` | no |  |
+| `life` | `quantity_fact` | no |  |
+| `differences` | `text` | no | where this part's service differs from the product use case |
+
+### `component`
+
+In diagram 3.
+
+One disconnected solid of the part, bound by an interior witness point in the native manufacturing frame (mm) or a semantic locator; every solid binds exactly once. Equivalent members list their multiplicity
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `id` | `semantic_id` | yes |  |
+| `witness` | `vector` | no |  |
+| `locator` | `target` | no |  |
+| `material_profile` | `profile_id or fact_open` | no |  |
+| `functions` | `function_entry[1..*]` | no |  |
+| `multiplicity` | `integer` | no |  |
+| `note` | `text` | no |  |
+
+### `critical_surface`
+
+In diagram 3.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `id` | `semantic_id` | yes |  |
+| `feature` | `semantic_id` | yes |  |
+| `region` | `semantic_id` | no |  |
+| `component` | `semantic_id` | no |  |
+| `role` | `enum` | yes |  |
+| `interfaces` | `interface_id[1..*]` | no |  |
+| `requirements` | `requirement_ids` | no |  |
+| `criteria` | `criterion[1..*]` | no |  |
+| `finish` | `text` | no |  |
+| `inspection` | `semantic_id` | no | the route inspection id that verifies it |
+| `dimension_state` | `dimension_state = as_manufactured\|after_finish\|assembled` | yes |  |
+
+### `intent.rationale`
+
+In diagram 3.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `decision` | `decision` | no |  |
+| `selection` | `semantic_id` | no |  |
+| `alternatives` | `texts` | no |  |
+| `tradeoffs` | `text` | no |  |
+
+### `purchase`
+
+In diagram 4.
 
 Traceable purchase criteria: the identity, specification and ratings that make a bought item the right one, never an unidentified description. A commodity item names a designation instead of, or beside, an identity
 
@@ -427,7 +484,7 @@ Traceable purchase criteria: the identity, specification and ratings that make a
 
 ### `designation` «abstract»
 
-In diagram 3.
+In diagram 4.
 
 A commodity item identified by standard or family instead of a vendor part number. standard_designation names the standard (ISO 4762, ISO 7380, ISO 4032, ISO 7089, ISO 8734 ...), size, length, property class or material and finish; family_designation covers items no ISO standard defines, such as a heat-set insert (thread, length, outside diameter, recommended hole)
 
@@ -437,7 +494,7 @@ A commodity item identified by standard or family instead of a vendor part numbe
 
 ### `designation.standard_designation`
 
-In diagram 3.
+In diagram 4.
 
 A part standard and its designation items: size; length in mm, or not_applicable for an item without a length (a nut, a washer); property_class, the strength class or material (8.8, A2-70, 300 HV); and an optional finish
 
@@ -452,7 +509,7 @@ A part standard and its designation items: size; length in mm, or not_applicable
 
 ### `designation.family_designation`
 
-In diagram 3.
+In diagram 4.
 
 A commodity family no ISO standard defines, such as heat_set_insert: its thread, and its length, outside diameter and recommended hole in mm
 
@@ -469,7 +526,7 @@ A commodity family no ISO standard defines, such as heat_set_insert: its thread,
 
 ### `purchase.reference_catalogue`
 
-In diagram 3.
+In diagram 4.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -479,7 +536,7 @@ In diagram 3.
 
 ### `setup`
 
-In diagram 4.
+In diagram 5.
 
 Stock, datums, workholding and access of one operation. Nothing here is guessed from a bounding box
 
@@ -493,7 +550,7 @@ Stock, datums, workholding and access of one operation. Nothing here is guessed 
 
 ### `setup.stock`
 
-In diagram 4.
+In diagram 5.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -507,7 +564,7 @@ In diagram 4.
 
 ### `setup.workholding`
 
-In diagram 4.
+In diagram 5.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -519,7 +576,7 @@ In diagram 4.
 
 ### `setup.access`
 
-In diagram 4.
+In diagram 5.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -528,7 +585,7 @@ In diagram 4.
 
 ### `setup.access.tools`
 
-In diagram 4.
+In diagram 5.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -545,4 +602,6 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 | Enum | Values | Description |
 |---|---|---|
 | `purchased_class` | `fasteners`, `inserts`, `bearings_and_shafts`, `retaining`, `springs`, `electrical`, `other` | A bought part's product-tree subgroup under [Purchased] (make_buy buy only); an absent class reads as other |
+| `dimension_source_kind` | `datasheet`, `measurement`, `customer` |  |
+| `step_origin` | `supplier`, `generated` | Where a STEP comes from: the supplier, or generated, which needs the maker's verification |
 | `critical_surface.role` | `datum`, `bore`, `seat`, `journal`, `running`, `sliding`, `flank`, `cam`, `seal`, `fastener`, `locating`, `optical`, `other` |  |

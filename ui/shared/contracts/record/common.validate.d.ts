@@ -28,6 +28,7 @@ export declare const validatenonblank_text: ValidateFunction;
 export declare const validatetexts: ValidateFunction;
 export declare const validatedate: ValidateFunction;
 export declare const validateurl: ValidateFunction;
+export declare const validatepublic_url: ValidateFunction;
 export declare const validateartifact_path: ValidateFunction;
 export declare const validatevector: ValidateFunction;
 export declare const validateunits: ValidateFunction;

@@ -3,7 +3,7 @@
   "name": "synthetic.part",
   "descriptor_set": {
     "file": "synthetic.part.binpb",
-    "sha256": "bffc49585cfd38d50b973ba17344dd8df3d22151f8224cab310dbd1224f820db"
+    "sha256": "7e4217090f2c57a820b9ea54afbd26347e191bd8a584fd2a24f0474088076721"
   },
   "variables": [
     {

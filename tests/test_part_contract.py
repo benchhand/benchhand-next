@@ -4,7 +4,8 @@
 
 """record/part.schema.json's purchase: a bought item named by identity or by a commodity designation. The cases
 are prototype PR #331's test_schema_manufacturing.py purchase cases. Also an existing part's known dimension
-range (prototype PR #333) and a bought part's purchased-part class (spec 006, FR-004 and FR-037)."""
+range (prototype PR #333) and a bought part's purchased-part class (spec 006, FR-004 and FR-037). Also a bought
+part's geometry facts, its dimension source and its STEP (spec 005, FR-011, FR-014, FR-015 and FR-082)."""
 
 from __future__ import annotations
 
@@ -13,6 +14,7 @@ import re
 import shutil
 import subprocess
 from collections.abc import Callable
+from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
@@ -318,3 +320,259 @@ def _ajv_verdicts(validator: Path, instances: list[dict[str, Any]]) -> list[bool
         ["node", "--input-type=module", "-e", script], capture_output=True, text=True, check=True
     )
     return json.loads(run.stdout)
+
+
+# bought_geometry: a bought part's dimension source and its STEP (spec 005 B4; FR-011, FR-014, FR-015, FR-082).
+
+STEP_SHA256 = "3b1f6c0e9a4d2b7c8e5f1a0d6c3b9e2f4a7d0c1b8e6f3a5d2c9b7e4f1a0d3c6b"
+DATASHEET_URL = "https://www.skf.com/group/products/productid-625-2Z"
+DATASHEET = {
+    "kind": "datasheet",
+    "reference": "SKF 625-2Z dimensions table",
+    "url": DATASHEET_URL,
+    "accessed": "2026-11-28",
+}
+MEASUREMENT = {
+    "kind": "measurement",
+    "reference": "Calliper measurement",
+    "by": "product owner",
+    "date": "2026-11-28",
+}
+SUPPLIER_STEP = {"origin": "supplier", "sha256": STEP_SHA256, "url": DATASHEET_URL, "accessed": "2026-11-28"}
+VERIFICATION = {
+    "kind": "user",
+    "reference": "Overlay of the STEP on the calliper measurements",
+    "origin": "product owner",
+}
+GENERATED_STEP = {
+    "origin": "generated",
+    "sha256": STEP_SHA256,
+    "artifact": "parts/LMP-0012/sources/head.step",
+    "verified": VERIFICATION,
+}
+DATASHEET_ARTIFACT = "parts/LMP-0012/sources/625-2Z.pdf"
+TESTED = {
+    "kind": "test",
+    "reference": "Overlay test report of the generated STEP",
+    "url": DATASHEET_URL,
+    "accessed": "2026-11-28",
+}
+SOURCE_AT = "/bought_geometry/dimension_source"
+STEP_AT = "/bought_geometry/step"
+
+
+def _bought(**geometry: object) -> dict[str, Any]:
+    return _part("buy", bought_geometry=geometry)
+
+
+def _source_without(*keys: str, base: dict[str, Any] = DATASHEET, **override: object) -> dict[str, Any]:
+    """A bought part whose dimension source is `base` minus `keys`, with `override` applied."""
+    return _bought(dimension_source={key: value for key, value in base.items() if key not in keys} | override)
+
+
+def _step_without(*keys: str, base: dict[str, Any] = SUPPLIER_STEP, **override: object) -> dict[str, Any]:
+    """A bought part whose STEP is `base` minus `keys`, with `override` applied."""
+    return _bought(step={key: value for key, value in base.items() if key not in keys} | override)
+
+
+def _rule_failures(part: dict[str, Any]) -> list[tuple[str, str]]:
+    return [
+        (violation.pointer, violation.schema_path.rsplit("#", 1)[1])
+        for violation in violations(PART_ID, part)
+    ]
+
+
+@pytest.mark.parametrize(
+    "part",
+    [
+        pytest.param(_bought(step=SUPPLIER_STEP), id="supplier-step-by-sha256-and-url-without-artifact"),
+        pytest.param(_bought(step=GENERATED_STEP), id="verified-generated-step-with-artifact"),
+        pytest.param(_bought(dimension_source=DATASHEET), id="datasheet-with-url"),
+        pytest.param(
+            _source_without("url", "accessed", artifact=DATASHEET_ARTIFACT, sha256=STEP_SHA256),
+            id="datasheet-with-artifact",
+        ),
+        pytest.param(_bought(dimension_source=MEASUREMENT), id="measurement"),
+        pytest.param(_source_without(base=MEASUREMENT, kind="customer"), id="customer"),
+        pytest.param(_bought(dimension_source=MEASUREMENT, step=SUPPLIER_STEP), id="source-and-step"),
+    ],
+)
+def test_a_bought_part_with_its_geometry_facts_validates(part: dict[str, Any]) -> None:
+    assert violations(PART_ID, part) == []
+
+
+@pytest.mark.parametrize(
+    "part",
+    [
+        pytest.param(_part("make", bought_geometry={"step": SUPPLIER_STEP}), id="made-part"),
+        pytest.param(_existing_part() | {"bought_geometry": {"step": SUPPLIER_STEP}}, id="existing-part"),
+    ],
+)
+def test_bought_geometry_on_a_part_that_is_not_bought_is_refused(part: dict[str, Any]) -> None:
+    assert _rule_failures(part) == [("/make_buy", "/allOf/2/then/properties/make_buy/const")]
+
+
+@pytest.mark.parametrize(
+    ("part", "failure"),
+    [
+        pytest.param(
+            _source_without("url", "accessed"),
+            (SOURCE_AT, "/$defs/dimension_source/allOf/0/then/anyOf"),
+            id="datasheet-without-url-or-artifact",
+        ),
+        pytest.param(
+            _source_without("url", "accessed", artifact=DATASHEET_ARTIFACT),
+            (SOURCE_AT, "/$defs/dimension_source/dependentRequired"),
+            id="artifact-without-sha256",
+        ),
+        pytest.param(
+            _source_without("accessed"),
+            (SOURCE_AT, "/$defs/dimension_source/dependentRequired"),
+            id="url-without-accessed",
+        ),
+        pytest.param(
+            _source_without("date", base=MEASUREMENT),
+            (SOURCE_AT, "/$defs/dimension_source/allOf/1/then/required"),
+            id="measurement-without-date",
+        ),
+        pytest.param(
+            _source_without("by", base=MEASUREMENT, kind="customer"),
+            (SOURCE_AT, "/$defs/dimension_source/allOf/1/then/required"),
+            id="customer-without-by",
+        ),
+        pytest.param(
+            _source_without(kind="catalogue"),
+            (f"{SOURCE_AT}/kind", "/$defs/dimension_source_kind/enum"),
+            id="unknown-kind",
+        ),
+        pytest.param(
+            _step_without("verified", base=GENERATED_STEP),
+            (STEP_AT, "/$defs/bought_step/allOf/0/then/required"),
+            id="generated-step-without-verified",
+        ),
+        pytest.param(
+            _step_without("url", "accessed"),
+            (STEP_AT, "/$defs/bought_step/anyOf"),
+            id="step-without-url-or-artifact",
+        ),
+        pytest.param(
+            _step_without("sha256"),
+            (STEP_AT, "/$defs/bought_step/required"),
+            id="step-without-sha256",
+        ),
+        pytest.param(
+            _step_without("accessed"),
+            (STEP_AT, "/$defs/bought_step/dependentRequired"),
+            id="step-url-without-accessed",
+        ),
+        pytest.param(
+            _step_without(artifact="/home/owner/head.step"),
+            (f"{STEP_AT}/artifact", "/$defs/artifact_path/pattern"),
+            id="absolute-artifact-path",
+        ),
+        pytest.param(
+            _step_without(artifact="parts/LMP-0012/sources/../../LMP-0013/sources/head.step"),
+            (f"{STEP_AT}/artifact", "/$defs/artifact_path/not"),
+            id="artifact-path-with-dot-dot",
+        ),
+    ],
+)
+def test_a_bought_geometry_fact_without_its_companion_is_refused_at_its_pointer(
+    part: dict[str, Any], failure: tuple[str, str]
+) -> None:
+    failures = _rule_failures(part)
+    assert failure in failures
+    assert {pointer for pointer, _ in failures} == {failure[0]}
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        pytest.param("https://user:token@www.skf.com/625-2Z", id="userinfo"),  # gitleaks:allow (test literal)
+        pytest.param("https://token@www.skf.com/625-2Z", id="user-without-password"),
+        pytest.param("https:\\\\token@www.skf.com/625-2Z", id="backslash-userinfo"),
+        pytest.param("https://www.skf.com\\@evil.example/625-2Z", id="backslash-in-host"),
+        pytest.param("https:///625-2Z", id="empty-host"),
+        pytest.param("https://www.skf.com/625-2Z\n", id="final-newline"),
+        pytest.param("http://www.skf.com/625-2Z", id="not-https"),
+    ],
+)
+@pytest.mark.parametrize("field", ["dimension_source", "step", "step/verified"])
+def test_a_bought_geometry_url_with_userinfo_or_a_misread_host_is_refused(field: str, url: str) -> None:
+    assert {pointer for pointer, _ in _rule_failures(_with_url(field, url))} == {
+        f"/bought_geometry/{field}/url"
+    }
+
+
+def _with_url(field: str, url: str) -> dict[str, Any]:
+    """A bought part whose `field` (dimension_source, step or step/verified) names `url`."""
+    if field == "dimension_source":
+        return _source_without(url=url)
+    if field == "step":
+        return _step_without(url=url)
+    return _step_without(base=GENERATED_STEP, verified=TESTED | {"url": url})
+
+
+@pytest.mark.parametrize("field", ["dimension_source", "step", "step/verified"])
+def test_a_bought_geometry_url_with_a_query_and_a_fragment_validates(field: str) -> None:
+    """FR-082 refuses userinfo only; a datasheet link may carry a query."""
+    assert violations(PART_ID, _with_url(field, f"{DATASHEET_URL}?lang=en&rev=3#dimensions")) == []
+
+
+def test_a_verification_source_keeps_the_legacy_url_rule_elsewhere() -> None:
+    """Only the new verified pointer is held to public_url: a Common.source url outside it still takes
+    userinfo, as it did before."""
+    legacy = SOURCE | {"url": "https://user@www.iso.org/standard/34512.html"}
+    assert (
+        violations(PURCHASE_ID, purchase(lambda document: document["identity"].update(sources=[legacy])))
+        == []
+    )
+
+
+def _published(path: str) -> dict[str, Any]:
+    return json.loads(files("benchhand_contracts").joinpath(path).read_text())
+
+
+def test_both_url_names_are_bare_references_to_the_one_common_url_shape() -> None:
+    """ADR-0017: the https URL shape lives in common/url; record/common and provider/manifest only refer to it,
+    so record validation doesn't depend on the provider manifest."""
+    shape = {"$ref": "../common/url.schema.json#/$defs/https_url"}
+    assert _published("schemas/record/common.schema.json")["$defs"]["public_url"] == shape
+    assert _published("schemas/provider/manifest.schema.json")["$defs"]["HttpsUrl"] == shape
+    assert {"pattern", "not"} <= _published("schemas/common/url.schema.json")["$defs"]["https_url"].keys()
+
+
+def test_the_published_examples_name_a_supplier_step_by_sha256_and_url_alone() -> None:
+    cases = _published("examples/record/part.examples.json")["cases"]
+    [root] = [case for case in cases if "#" not in case["schema_id"]]
+    parts = root["valid"]
+    steps = [part["bought_geometry"]["step"] for part in parts if "step" in part.get("bought_geometry", {})]
+    assert [step["origin"] for step in steps if "url" in step and "artifact" not in step] == ["supplier"]
+    assert [step["origin"] for step in steps if "verified" in step] == ["generated"]
+    assert [violations(PART_ID, part) for part in parts] == [[] for _ in parts]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_the_ajv_part_validator_agrees_on_the_bought_geometry_rules() -> None:
+    instances = [
+        _bought(step=SUPPLIER_STEP),
+        _bought(dimension_source=MEASUREMENT, step=GENERATED_STEP),
+        _part("make", bought_geometry={"step": SUPPLIER_STEP}),
+        _source_without("url", "accessed"),
+        _source_without("url", "accessed", artifact=DATASHEET_ARTIFACT),
+        _step_without("verified", base=GENERATED_STEP),
+        _step_without(url="https://user:token@www.skf.com/625-2Z"),  # gitleaks:allow (test literal)
+        _with_url("step/verified", "https://user:token@www.skf.com/625-2Z"),  # gitleaks:allow (test literal)
+        _with_url("step/verified", f"{DATASHEET_URL}?lang=en"),
+    ]
+    assert _ajv_verdicts(PART_VALIDATOR, instances) == [
+        True,
+        True,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        True,
+    ]

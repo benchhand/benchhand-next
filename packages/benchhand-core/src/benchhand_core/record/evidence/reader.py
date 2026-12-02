@@ -26,7 +26,7 @@ from typing import Any
 from benchhand_contracts.base import ContractModel
 
 from benchhand_core.record import contracts, documents
-from benchhand_core.record.errors import RECORD_VERSION, RecordError, RecordReadError
+from benchhand_core.record.errors import RECORD_VERSION, RecordError, RecordReadError, described
 from benchhand_core.record.evidence import fingerprints as fp
 from benchhand_core.record.evidence.built import (
     BuiltVersion,
@@ -108,7 +108,7 @@ def _manifest(directory: Path) -> tuple[dict[str, Any] | None, str | None]:
         return None, f"cannot read {MANIFEST}: {error}"
     found = contracts.violations("bundle-manifest", data)
     if found:
-        return None, f"{MANIFEST} breaks its contract at {found[0].pointer or '/'}: {found[0].message}"
+        return None, f"{MANIFEST} breaks its contract at {found[0].pointer or '/'}: {described(found[0])}"
     return data, None
 
 
@@ -203,7 +203,7 @@ def _upgraded_packet(bundle: str, data: Any) -> tuple[Any, Finding | None]:
     if not found:
         return upgraded, None
     problem = (
-        f"result.json breaks manufacturing-check-result at {found[0].pointer or '/'}: {found[0].message}"
+        f"result.json breaks manufacturing-check-result at {found[0].pointer or '/'}: {described(found[0])}"
     )
     if upgraded is data:
         return data, _packet_invalid(bundle, problem)

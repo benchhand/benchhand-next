@@ -385,9 +385,10 @@ def _freecad_with_files(files: list[dict[str, Any]]) -> dict[str, Any]:
     return manifest
 
 
-def test_the_manifest_contract_is_at_1_2_0_with_its_shapes_by_reference() -> None:
+def test_the_manifest_contract_is_at_1_2_1_with_its_shapes_by_reference() -> None:
     published = _manifest_schema()
-    assert published["x-version"] == "1.2.0"
+    assert published["x-version"] == "1.2.1"
+    assert published["$defs"]["HttpsUrl"] == {"$ref": "../common/url.schema.json#/$defs/https_url"}
     uv = published["properties"]["environment"]["oneOf"][0]["properties"]
     assert uv["lock"]["$ref"] == "#/$defs/EnvironmentLock"
     assert uv["files"]["items"] == {"$ref": "#/$defs/PinnedFile"}
@@ -434,7 +435,7 @@ MANIFEST_REFUSED = {
     "pinned-file-url-over-http": (
         _pinned_file(url="http://www.dhondt.de/ccx_2.21.src.tar.bz2"),
         "/environment/files/0/url",
-        f"{PROVIDER_MANIFEST}#/$defs/HttpsUrl/pattern",
+        f"{CONTRACTS}common/url.schema.json#/$defs/https_url/pattern",
     ),
     "pinned-file-sha256-of-8-hex": (
         _pinned_file(sha256="3770188f"),
