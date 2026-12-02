@@ -40,6 +40,10 @@ The flock holds no owner and goes away with its process. Where it doesn't reach 
 no-replace rename still gives one winner. A decision is effective once its commit is done or every target holds
 the commit's text: `ignored_decisions` gives the ids every reader ignores, and `effective_text` the bytes a
 reader takes for an effect target.
+
+Known limit: a hand save whose bytes exactly equal an older superseded commit's new text can't be told apart
+from that commit's leftover, so `effective_text` steps back over it and readers see the bytes from before that
+commit. Benchhand has a single user (spec 003, FR-063), so such a save repeats the flow's own proposal.
 """
 
 from __future__ import annotations
@@ -198,7 +202,9 @@ def effective_text(root: Path, path: str) -> bytes | None:
     file's own bytes. An effective commit gives the bytes reached. A commit that isn't effective, and whose swap
     is what those bytes are, steps back to the bytes the target held when that call read it (None when it was
     absent): the bytes are the commit's text, or, for the file itself, it is absent while the swap's
-    `.flow-prev-*` or `.flow-new-*` name is beside it. Bytes no such commit proposed are a save, and stand."""
+    `.flow-prev-*` or `.flow-new-*` name is beside it. Bytes no such commit proposed are a save, and stand. An
+    absent target stops the walk at a commit that read it present and has no set-aside name of its own: the
+    target existed after every older commit, so the absence is a deletion, whatever an older swap left."""
     with project_anchor(root) as at:
         current, is_live = read_confined(at, path), True
         for commit, effective in _effects_at(at, path):
@@ -206,6 +212,8 @@ def effective_text(root: Path, path: str) -> bytes | None:
                 return current
             if _proposed_by(at, commit, path, current, is_live):
                 current, is_live = commit.prior[path], False
+            elif current is None and commit.prior[path] is not None:
+                return current  # it read the target present after every older commit: a deletion since
         return current
 
 

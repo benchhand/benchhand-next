@@ -1276,7 +1276,8 @@ def _pending_proposal(monkeypatch: pytest.MonkeyPatch, root: Path, text: str) ->
 def test_effective_text_steps_back_over_every_commit_that_isnt_effective(
     lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """DR-011 is superseded with B live and DR-012 is pending with C: readers see A, the bytes before both."""
+    """DR-011 is superseded with B live and DR-012 is pending with C: readers see A, the bytes before both. A
+    hand deletion after DR-012 read B reads as absent, though DR-011's set-aside file is still beside it."""
     original = (lamp_arm / PRODUCT).read_bytes()
     b = _superseded_leaving_b(monkeypatch, lamp_arm)
     assert b != original and effective_text(lamp_arm, PRODUCT) == original
@@ -1285,6 +1286,11 @@ def test_effective_text_steps_back_over_every_commit_that_isnt_effective(
 
     assert (lamp_arm / PRODUCT).read_bytes() == b
     assert effective_text(lamp_arm, PRODUCT) == original
+
+    (lamp_arm / PRODUCT).unlink()
+    assert (lamp_arm / f"{PRODUCT}.flow-prev-{NEW_ID}").is_file()
+    assert not (lamp_arm / f"{PRODUCT}.flow-prev-DR-012").exists()
+    assert effective_text(lamp_arm, PRODUCT) is None
 
 
 def test_a_hand_save_over_a_superseded_effect_is_never_hidden(
