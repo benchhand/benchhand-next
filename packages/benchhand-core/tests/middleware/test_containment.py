@@ -84,7 +84,7 @@ def assert_refused(report: ToolReport, given: str, tree: Tree) -> None:
         report.open_input(given)
     finding = refused.value.finding
     assert finding.code == findings.PROVENANCE_INPUT_OUTSIDE_ROOTS
-    assert finding.subject in {given, findings.INPUT_PATH_SUBJECT}
+    assert finding.subject == findings.INPUT_PATH_SUBJECT
     assert_findings_match_contract([finding])
     assert report.inputs == []
     assert report.refusals == [finding]
@@ -148,17 +148,18 @@ def test_the_finding_names_a_relative_given_path_as_its_path(tree: Tree) -> None
     with pytest.raises(InputOutsideRoots) as refused:
         report.open_input("hw/out-file")
     assert refused.value.finding.path == "hw/out-file"
-    assert "hw/out-file" in refused.value.finding.message
+    assert "hw/out-file" not in refused.value.finding.message
 
 
-def test_an_absolute_given_path_is_named_only_in_the_message(tree: Tree) -> None:
+def test_an_absolute_given_path_is_named_nowhere_in_the_finding(tree: Tree) -> None:
     report = ToolReport(call_context(tree.project))
     with pytest.raises(InputOutsideRoots) as refused:
         report.open_input(outside_file(tree))
     finding = refused.value.finding
     assert finding.path is None
     assert finding.subject == findings.INPUT_PATH_SUBJECT
-    assert outside_file(tree) in finding.message
+    assert str(tree.outside.parent) not in finding.model_dump_json()
+    assert str(tree.outside.parent) not in str(refused.value)
 
 
 @pytest.mark.parametrize("given", ["", "../outside/part.yaml", "hw\\part.yaml"])
@@ -170,7 +171,7 @@ def test_a_given_path_that_is_not_a_project_path_is_named_by_the_input_path_subj
         report.open_input(given)
     finding = refused.value.finding
     assert (finding.path, finding.subject) == (None, findings.INPUT_PATH_SUBJECT)
-    assert repr(given) in finding.message
+    assert not given or given not in finding.message
 
 
 @pytest.mark.parametrize("given", ["hw/part.yaml", "user.toml"])
@@ -279,7 +280,6 @@ def test_the_returned_handle_reads_the_file_the_check_opened(tree: Tree) -> None
     part = tree.project / "hw" / "part.yaml"
     report = ToolReport(call_context(tree.project))
     with report.open_input("hw/part.yaml") as handle:
-        assert os.fstat(handle.fileno()).st_ino == part.stat().st_ino
         replacement = tree.project / "hw" / "replacement"
         replacement.write_bytes(OUTSIDE_BYTES)
         replacement.replace(part)
@@ -288,8 +288,9 @@ def test_the_returned_handle_reads_the_file_the_check_opened(tree: Tree) -> None
     assert report.inputs[0].sha256 == hashlib.sha256(read).hexdigest()
 
 
-def test_the_returned_handle_reads_in_blocking_mode(tree: Tree) -> None:
-    with ToolReport(call_context(tree.project)).open_input("hw/part.yaml") as handle:
+def test_the_contained_handle_reads_in_blocking_mode(tree: Tree) -> None:
+    # The body's handle gives no descriptor, so the check is on the handle containment opens.
+    with containment.open_contained("hw/part.yaml", call_context(tree.project)).handle as handle:
         assert fcntl.fcntl(handle.fileno(), fcntl.F_GETFL) & os.O_NONBLOCK == 0
 
 
