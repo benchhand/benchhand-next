@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import dataclasses
 import datetime
+import errno
+import shutil
 from collections.abc import Sequence
 from importlib.resources import files
 from pathlib import Path
@@ -29,17 +31,21 @@ from benchhand_contracts.models.record.decision_schema import (
     Status1,
 )
 from benchhand_contracts.models.record.product_schema import BasisItem, Commitment
+from benchhand_core.flow import boundary as boundary_module
 from benchhand_core.flow import migration as migration_module
 from benchhand_core.flow.basis import approach_items, brief_items
-from benchhand_core.flow.boundary import WriteBoundary, ignored_decisions
+from benchhand_core.flow.boundary import CONFLICT, WriteBoundary, ignored_decisions
 from benchhand_core.flow.commits import CommitState, commit_states
 from benchhand_core.flow.decisions import RecordStoreDecisionWriter
 from benchhand_core.flow.definition import Flow
 from benchhand_core.flow.loader import load_flow
 from benchhand_core.flow.migration import (
     HYBRID,
+    INVALID_RESULT,
+    MOVED,
     NOT_AVAILABLE,
     OTHER_PROFILE,
+    OTHER_PROJECT,
     PREVIEW_CHANGED,
     SECTION_NOT_AVAILABLE,
     JudgedCommitments,
@@ -52,6 +58,7 @@ from benchhand_core.flow.migration import (
 from benchhand_core.flow.records import read_evaluation_record
 from benchhand_core.record import documents
 from benchhand_core.record.model import Decision, Record
+from benchhand_core.record.rules import commitments as commitment_rules
 from benchhand_core.record.store import read_decision, save_decision
 
 from .conftest import PROTOTYPE_FLOW, SyntaxOnlyCel, verified_bundles
@@ -158,6 +165,15 @@ def record_files(root: Path) -> dict[str, bytes]:
 
 def product_flow(root: Path) -> dict:
     return yaml.safe_load((root / PRODUCT).read_text(encoding="utf-8"))["flow"]
+
+
+OWNER_NAME = "A. Owner"
+
+
+def set_owner(root: Path) -> None:
+    """Name the project owner in product.yaml, as a top-level key."""
+    text = (root / PRODUCT).read_text(encoding="utf-8")
+    (root / PRODUCT).write_text(f"{text.rstrip()}\nowner: {OWNER_NAME}\n", encoding="utf-8")
 
 
 def test_the_preview_writes_nothing_and_migrates_only_the_commitment_approvals(
@@ -368,15 +384,203 @@ def _design(key: str, status: Status1, **fields: Any) -> Decision:
 
 def test_the_unscoped_acceptances_come_from_the_decision_records(legacy: Path, hybrid: Flow) -> None:
     """No provider supplies them, no heuristic picks them, and apply doesn't wait on them (ruling G4, Q2)."""
+    set_owner(legacy)
     scope = AcceptanceScope(
         requirement="REQ-001", obligation="sweep@REQ-001", version="v1", bundle=".benchhand/sealed/v1/sweep",
         result="b" * 64,
     )  # fmt: skip
     save_decision(legacy, _design("DR-018", Status1.accepted, accepts=scope))  # scoped
     save_decision(legacy, _design("DR-019", Status1.rejected))  # accepts nothing
-    save_decision(legacy, _design("DR-020", Status1.accepted, confirms=["DR-002"]))  # confirms DR-002
+    # the owner confirms DR-002
+    save_decision(
+        legacy, _design("DR-020", Status1.accepted, confirms=["DR-002"], decision_makers=[OWNER_NAME])
+    )
     facts = facts_of(legacy)
     shown = preview(legacy, hybrid, facts)
     assert shown.unscoped_acceptances == ("DR-001", "DR-004", "DR-005", "DR-010", "DR-020")
     assert shown.status is PreviewStatus.ready
     assert migrate(boundary(legacy), hybrid, facts, shown, today=TODAY).written
+
+
+@pytest.mark.parametrize(
+    "confirmation",
+    [
+        {"status": Status1.rejected, "decision_makers": [OWNER_NAME]},
+        {"status": Status1.proposed, "decision_makers": [OWNER_NAME]},
+        {"status": Status1.accepted, "decision_makers": ["Someone Else"]},
+        {"status": Status1.accepted},
+    ],
+    ids=["rejected", "proposed", "not the owner", "no decision makers"],
+)
+def test_only_an_accepted_owner_confirmation_hides_an_acceptance(
+    legacy: Path, hybrid: Flow, confirmation: dict[str, Any]
+) -> None:
+    set_owner(legacy)
+    status = confirmation.pop("status")
+    save_decision(legacy, _design("DR-018", status, confirms=["DR-002"], **confirmation))
+    shown = preview(legacy, hybrid, facts_of(legacy))
+    assert "DR-002" in shown.unscoped_acceptances
+
+
+def test_a_confirmation_hides_nothing_when_the_record_names_no_owner(legacy: Path, hybrid: Flow) -> None:
+    save_decision(
+        legacy, _design("DR-018", Status1.accepted, confirms=["DR-002"], decision_makers=[OWNER_NAME])
+    )
+    assert "DR-002" in preview(legacy, hybrid, facts_of(legacy)).unscoped_acceptances
+
+
+def test_a_preview_of_an_identical_copy_doesnt_authorize_the_other(
+    legacy: Path, hybrid: Flow, tmp_path: Path
+) -> None:
+    facts = facts_of(legacy)
+    shown = preview(legacy, hybrid, facts)
+    copy = Path(shutil.copytree(legacy, tmp_path / "copy"))
+    before = files_under(copy)
+    outcome = migrate(boundary(copy), hybrid, facts, shown, today=TODAY)
+    assert outcome.write is None and [f.code for f in outcome.findings] == [OTHER_PROJECT]
+    assert files_under(copy) == before
+    assert migrate(boundary(copy), hybrid, facts, preview(copy, hybrid, facts), today=TODAY).written
+
+
+def test_a_folder_swapped_in_after_the_anchor_never_supplies_the_judgment(
+    legacy: Path, hybrid: Flow, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The judgment reads through the folder the call anchored. A copy of the previewed state, put at the path
+    once the call holds the original, doesn't make the original's changed state pass for the preview."""
+    facts = facts_of(legacy)
+    shown = preview(legacy, hybrid, facts)
+    stale = Path(shutil.copytree(legacy, tmp_path / "stale"))
+    save_decision(legacy, _gate("DR-018", "layout_freeze", Stage.layout, Status.approved, version="v2"))
+    held = tmp_path / "held"
+    lock = boundary_module.flow_lock
+
+    def swap_then_lock(fd: int) -> Any:
+        if not held.exists():
+            legacy.rename(held)
+            stale.rename(legacy)
+        return lock(fd)
+
+    monkeypatch.setattr(boundary_module, "flow_lock", swap_then_lock)
+    original, swapped_in = record_files(legacy), record_files(stale)
+    outcome = migrate(boundary(legacy), hybrid, facts, shown, today=TODAY)
+    assert outcome.write is None and [f.code for f in outcome.findings] == [PREVIEW_CHANGED]
+    assert record_files(held) == original and record_files(legacy) == swapped_in
+
+
+def test_a_preview_whose_folder_is_replaced_during_its_read_is_refused(
+    legacy: Path, hybrid: Flow, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    other = Path(shutil.copytree(legacy, tmp_path / "other"))
+    read = migration_module.read_evaluation_record
+
+    def replacing_read(root: Path) -> Any:
+        legacy.rename(tmp_path / "held")
+        other.rename(legacy)
+        return read(root)
+
+    monkeypatch.setattr(migration_module, "read_evaluation_record", replacing_read)
+    shown = preview(legacy, hybrid, facts_of(legacy))
+    assert shown.status is PreviewStatus.refused and [f.code for f in shown.findings] == [MOVED]
+
+
+def _with_frozen(root: Path, decision: str) -> bytes:
+    text = (root / PRODUCT).read_text(encoding="utf-8")
+    frozen = f'  frozen: {{version: v1, manifest_sha256: "{"c" * 64}", decision: {decision}}}\n'
+    (root / PRODUCT).write_text(
+        text.replace("  recheck_from: layout\n", "  recheck_from: layout\n" + frozen), encoding="utf-8"
+    )
+    return (root / PRODUCT).read_bytes()
+
+
+def test_a_freeze_approval_the_frozen_marker_doesnt_name_is_refused(legacy: Path, hybrid: Flow) -> None:
+    """The migrated freeze commitment names DR-015 while the marker names DR-014: the migrated record would fail
+    validation, so the preview refuses and apply leaves the marker as it is."""
+    original = _with_frozen(legacy, "DR-014")
+    facts = facts_of(legacy)
+    shown = preview(legacy, hybrid, facts)
+    assert shown.status is PreviewStatus.refused and [f.code for f in shown.findings] == [INVALID_RESULT]
+    assert all("DR-01" not in f.message and "v1" not in f.message for f in shown.findings)
+    outcome = migrate(boundary(legacy), hybrid, facts, shown, today=TODAY)
+    assert outcome.write is None and [f.code for f in outcome.findings] == [INVALID_RESULT]
+    assert (legacy / PRODUCT).read_bytes() == original
+
+
+def test_a_freeze_approval_the_frozen_marker_names_migrates(legacy: Path, hybrid: Flow) -> None:
+    _with_frozen(legacy, "DR-015")
+    facts = facts_of(legacy)
+    shown = preview(legacy, hybrid, facts)
+    assert shown.status is PreviewStatus.ready
+    assert migrate(boundary(legacy), hybrid, facts, shown, today=TODAY).written
+    record = read_evaluation_record(legacy).record
+    assert record is not None and commitment_rules.check(record.product) == []
+
+
+def _fail_done_mark(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make the boundary's done marker raise EIO once, which leaves its commit unsettled."""
+    mark = boundary_module.mark
+
+    def failing(root: Any, key: str, state: CommitState) -> None:
+        if state is CommitState.done:
+            monkeypatch.setattr(boundary_module, "mark", mark)
+            raise OSError(errno.EIO, "injected")
+        mark(root, key, state)
+
+    monkeypatch.setattr(boundary_module, "mark", failing)
+
+
+def test_a_hybrid_rerun_reports_the_recovery_it_did(
+    legacy: Path, hybrid: Flow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    facts = facts_of(legacy)
+    shown = preview(legacy, hybrid, facts)
+    _fail_done_mark(monkeypatch)
+    with pytest.raises(OSError):
+        migrate(boundary(legacy), hybrid, facts, shown, today=TODAY)
+    assert commit_states(legacy) == {"DR-018": CommitState.unsettled}
+    again = migrate(boundary(legacy), hybrid, facts, preview(legacy, hybrid, facts), today=TODAY)
+    assert again.write is None and again.findings == ()
+    assert again.recovery is not None
+    assert (again.recovery.decision_id, again.recovery.state) == ("DR-018", CommitState.done)
+    assert commit_states(legacy) == {"DR-018": CommitState.done}
+
+
+def test_a_stale_preview_refusal_reports_the_recovery_it_did(
+    legacy: Path, hybrid: Flow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    facts = facts_of(legacy)
+    shown = preview(legacy, hybrid, facts)
+    _fail_done_mark(monkeypatch)
+    text = (legacy / PRODUCT).read_text(encoding="utf-8") + "# a flow write\n"
+    with pytest.raises(OSError), boundary(legacy).write([PRODUCT]) as session:
+        session.commit(_design("DR-001", Status1.accepted), {PRODUCT: text})
+    outcome = migrate(boundary(legacy), hybrid, facts, shown, today=TODAY)
+    assert outcome.write is None and [f.code for f in outcome.findings] == [PREVIEW_CHANGED]
+    assert outcome.recovery is not None
+    assert (outcome.recovery.decision_id, outcome.recovery.state) == ("DR-018", CommitState.done)
+
+
+@dataclasses.dataclass
+class HandSaving(Facts):
+    """Facts whose read of the commitment states lands a hand-written decision file, which takes no flock."""
+
+    root: Path | None = None
+
+    def commitment_states(self, commitments: Sequence[Commitment]) -> JudgedCommitments | None:
+        if self.root is not None:
+            source = (
+                self.root
+                / documents.DECISIONS_DIR
+                / "DR-002-rebaseline-part-mass-targets-from-f3-references.md"
+            )
+            text = source.read_text(encoding="utf-8").replace("id: DR-002", "id: DR-030", 1)
+            (self.root / documents.DECISIONS_DIR / "DR-030-a-hand-save.md").write_text(text, encoding="utf-8")
+            self.root = None
+        return super().commitment_states(commitments)
+
+
+def test_a_decision_file_saved_while_apply_judges_refuses_the_write(legacy: Path, hybrid: Flow) -> None:
+    shown = preview(legacy, hybrid, facts_of(legacy))
+    facts = HandSaving(read_evaluation_record(legacy).record, root=legacy)
+    outcome = migrate(boundary(legacy), hybrid, facts, shown, today=TODAY)
+    assert outcome.write is None and [f.code for f in outcome.findings] == [CONFLICT]
+    assert product_flow(legacy).get("definition") is None
