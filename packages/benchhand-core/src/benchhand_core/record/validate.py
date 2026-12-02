@@ -133,5 +133,7 @@ def validate(root: Path, *, stage_outputs: StageOutputs | None = None) -> list[F
         # Past the part-folder limit no part record was read, so only product.yaml's own drawing check runs.
         findings.extend(drawing.check(read.product, read.parts))
     if read.trials is not None:
-        findings.extend(trials.check(read.trials, trials.UNSERVED_SEALS, read.decisions.keys()))
+        # a refused decision's record exists, so a trial citing it is no unknown decision (FR-026)
+        known = read.decisions.keys() | read.refused_decisions
+        findings.extend(trials.check(read.trials, trials.UNSERVED_SEALS, known))
     return findings

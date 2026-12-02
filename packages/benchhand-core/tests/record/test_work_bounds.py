@@ -16,7 +16,9 @@ from types import SimpleNamespace, TracebackType
 from typing import Any
 
 import pytest
+import yaml
 from benchhand_core.record import documents, formats, store
+from benchhand_core.record.errors import RecordTooLargeError
 from benchhand_core.record.finding import Finding
 from benchhand_core.record.formats import TooLarge, parse_yaml
 from benchhand_core.record.store import (
@@ -449,3 +451,99 @@ def test_part_folders_at_their_limit_are_read(lamp_arm: Path) -> None:
     assert (
         validate(lamp_arm) == []
     )  # the lamp-arm record's own verdict; a folder without part.yaml holds nothing
+
+
+# --- a refused decision or policy is never read as absent (FR-026) -------------------------------------------
+
+PROFILE_DECISION = "hw/decisions/DR-010-flow-profile.md"  # product.yaml's flow profile cites DR-010
+POLICY = "hw/policy.yaml"
+OVERSIZE = "#" * (MAX_DOCUMENT_BYTES.value + 1)
+TOO_DEEP = _nested(MAX_DOCUMENT_DEPTH.value + 1)
+
+
+def _faults(findings: list[Finding]) -> list[Finding]:
+    """Every finding but the info ones, which name a skipped check."""
+    return [found for found in findings if found.severity.value != "info"]
+
+
+def test_a_refused_decision_is_never_reported_unknown(lamp_arm: Path) -> None:
+    (lamp_arm / PROFILE_DECISION).write_text(OVERSIZE, encoding="utf-8")
+    findings = validate(lamp_arm)
+    refusal = _refused_once(findings, PROFILE_DECISION, "record.max_document_bytes")
+    assert findings == [refusal]
+
+
+def _trial_citing(decision: str) -> str:
+    made_from = {"bundle": "hw/checks/v3/x", "manifest_sha256": "1" * 64}
+    trial = {
+        "id": "TRL-001",
+        "requirement": "REQ-001",
+        "version": "v3",
+        "revision": {"id": "A", "manifest_sha256": "0" * 64},
+        "specimen": {"id": "unit 1", "made_from": made_from},
+        "conditions": "11 N static load for 10 minutes",
+        "observed": "no crack",
+        "result": "pass",
+        "decision": decision,
+    }
+    return yaml.safe_dump({"trials": [trial]}, sort_keys=False)
+
+
+def test_a_trial_citing_a_refused_decision_has_the_findings_of_one_citing_a_readable_one(
+    lamp_arm: Path,
+) -> None:
+    (lamp_arm / "hw/trials.yaml").write_text(_trial_citing("DR-010"), encoding="utf-8")
+    readable = [found for found in validate(lamp_arm) if found.path == "hw/trials.yaml"]
+    assert readable  # the unsealed version still gives findings, so the comparison isn't of two empty lists
+    (lamp_arm / PROFILE_DECISION).write_text(OVERSIZE, encoding="utf-8")
+    findings = validate(lamp_arm)
+    _refused_once(findings, PROFILE_DECISION, "record.max_document_bytes")
+    assert [found for found in findings if found.path == "hw/trials.yaml"] == readable
+    assert not [found for found in findings if found.code == "decision.reference"]
+
+
+@pytest.mark.parametrize(
+    ("text", "limit"),
+    [(OVERSIZE, "record.max_document_bytes"), (f"default: {TOO_DEEP}\n", "record.max_document_depth")],
+    ids=["bytes", "depth"],
+)
+def test_a_refused_policy_assumes_no_gate_mode(lamp_arm: Path, text: str, limit: str) -> None:
+    """With no policy, an approved gate without an approval blocks (mode ask). A refused policy's mode is unknown,
+    so the gate-approval check is skipped, and the refusal is the one fault."""
+    gate = {"id": "DR-021", "title": "Parts", "date": "2026-11-21", "kind": "gate", "status": "approved"}
+    gate |= {"gate": "parts", "stage": "parts"}
+    decision = f"---\n{yaml.safe_dump(gate, sort_keys=False)}---\n\n# Parts\n"
+    (lamp_arm / "hw/decisions/DR-021-parts.md").write_text(decision, encoding="utf-8")
+    (lamp_arm / POLICY).write_text(text, encoding="utf-8")
+    findings = validate(lamp_arm)
+    refusal = _refused_once(findings, POLICY, limit)
+    assert _faults(findings) == [refusal]
+    skipped = [(found.code, found.path) for found in findings if found.severity.value == "info"]
+    assert skipped == [(SKIPPED, POLICY)]
+
+
+# --- a save never replaces a file it couldn't read ---------------------------------------------------------
+
+
+@pytest.mark.parametrize("text", [OVERSIZE, f"{TOO_DEEP}\n"], ids=["bytes", "depth"])
+def test_save_document_over_a_refused_file_is_refused_and_keeps_its_bytes(lamp_arm: Path, text: str) -> None:
+    record = store.load_record(lamp_arm)
+    target = lamp_arm / documents.INTERFACES.path
+    target.write_text(text, encoding="utf-8")
+    before = target.read_bytes()
+    with pytest.raises(RecordTooLargeError) as refused:
+        store.save_document(lamp_arm, documents.INTERFACES, record.interfaces)
+    assert refused.value.code == TOO_LARGE and refused.value.path == documents.INTERFACES.path
+    assert target.read_bytes() == before
+
+
+@pytest.mark.parametrize("front", [OVERSIZE, f"key: {TOO_DEEP}\n"], ids=["bytes", "depth"])
+def test_save_decision_over_a_refused_file_is_refused_and_keeps_its_bytes(lamp_arm: Path, front: str) -> None:
+    record = store.load_record(lamp_arm)
+    target = lamp_arm / PROFILE_DECISION
+    target.write_text(f"---\n{front}---\nBody.\n", encoding="utf-8")
+    before = target.read_bytes()
+    with pytest.raises(RecordTooLargeError) as refused:
+        store.save_decision(lamp_arm, record.decisions["DR-010"])
+    assert refused.value.code == TOO_LARGE and refused.value.path == PROFILE_DECISION
+    assert target.read_bytes() == before

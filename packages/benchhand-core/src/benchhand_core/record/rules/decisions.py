@@ -17,7 +17,7 @@ from benchhand_contracts.models.record.decision_schema import Channel, GateDecis
 from benchhand_contracts.models.record.policy_schema import Mode
 
 from benchhand_core.record import documents
-from benchhand_core.record.finding import Finding, error, pointer
+from benchhand_core.record.finding import Finding, error, info, pointer
 from benchhand_core.record.model import Decision, Policy, Product, as_json
 from benchhand_core.record.store import RecordRead
 
@@ -72,6 +72,8 @@ def _cited(read: RecordRead) -> Iterator[tuple[str, Any]]:
 
 def _reference(path: str, where: Where, ref: str, read: RecordRead) -> Finding | None:
     at = pointer(*where)
+    if ref in read.refused_decisions:
+        return None  # its record exists; its one finding is its record.too_large (FR-026)
     if ref not in read.decisions:
         message = f"{ref} has no readable record {documents.DECISIONS_DIR}/{ref}-<slug>.md"
         return error("decision.reference", path, message, pointer=at, subject=ref)
@@ -150,7 +152,12 @@ def _gate_approvals(decisions: dict[str, Decision], policy: Policy | None) -> It
             yield finding
 
 
+GATE_APPROVAL_CHECK = "gate-approval check"
+
+
 def check(read: RecordRead) -> list[Finding]:
+    """The decision references and approvals. With hw/policy.yaml past a work bound no gate's mode is known, and
+    no default stands in for it: the gate-approval check is named as skipped on the policy."""
     findings = [
         finding
         for path, document in _cited(read)
@@ -159,5 +166,9 @@ def check(read: RecordRead) -> list[Finding]:
     ]
     if read.product is not None:
         findings.extend(_approvals(read.product, read.decisions))
-    findings.extend(_gate_approvals(read.decisions, read.policy))
+    if documents.POLICY.path in read.refused_paths:
+        message = f"{GATE_APPROVAL_CHECK} skipped: {documents.POLICY.path} is past a work bound, so no gate's mode is known"
+        findings.append(info("record.check_skipped", documents.POLICY.path, message))
+    else:
+        findings.extend(_gate_approvals(read.decisions, read.policy))
     return findings

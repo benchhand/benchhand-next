@@ -157,6 +157,11 @@ class RecordRead:
     # the part folders whose part.yaml is past a work bound; each keeps its record.too_large, and no rule reports
     # its part number as unknown (FR-026)
     refused_parts: set[str] = field(default_factory=set)
+    # the ids of hw/decisions/DR-###-*.md files past a work bound; a citation of one is no unknown decision
+    refused_decisions: set[str] = field(default_factory=set)
+    # the path of every document or folder past a work bound, each with its one record.too_large (FR-026): a rule
+    # never reads such a document as absent and never assumes its default
+    refused_paths: set[str] = field(default_factory=set)
     errors: list[RecordError] = field(default_factory=list)
 
     def record(self) -> Record:
@@ -566,11 +571,17 @@ class _Reader:
         self.root = root
         self.read = RecordRead()
 
+    def keep(self, error: RecordError) -> None:
+        """Keep `error`; one past a work bound also names its path in `refused_paths`."""
+        self.read.errors.append(error)
+        if isinstance(error, RecordTooLargeError):
+            self.read.refused_paths.add(error.path)
+
     def attempt(self, spec: DocumentSpec) -> Any:
         try:
             return read_document(self.root, spec)
         except RecordError as error:
-            self.read.errors.append(error)
+            self.keep(error)
             return None
 
     def optional(self, spec: DocumentSpec) -> Any:
@@ -580,7 +591,7 @@ class _Reader:
             text = _optional_text(self.root, spec.path)
             return None if text is None else document_from_text(spec, text)
         except RecordError as error:
-            self.read.errors.append(error)
+            self.keep(error)
             return None
 
     def verification(self) -> None:
@@ -588,7 +599,7 @@ class _Reader:
         try:
             matrix, errors = matrix_from_text(read_text(self.root, documents.VERIFICATION.path))
         except RecordError as error:
-            self.read.errors.append(error)
+            self.keep(error)
             return
         self.read.errors.extend(errors)
         self.read.matrix = matrix
@@ -602,7 +613,7 @@ class _Reader:
             return
         names = _part_folders(self.root, directory, MAX_PART_FOLDERS.value)
         if names is None:
-            self.read.errors.append(RecordTooLargeError(documents.PARTS_DIR, MAX_PART_FOLDERS))
+            self.keep(RecordTooLargeError(documents.PARTS_DIR, MAX_PART_FOLDERS))
             self.read.parts_too_large = True
             return
         found: dict[str, list[str]] = {}
@@ -624,11 +635,10 @@ class _Reader:
         try:
             text = _optional_text(self.root, spec.path)
             return None if text is None else document_from_text(spec, text)
-        except RecordTooLargeError as error:
-            self.read.errors.append(error)
-            self.read.refused_parts.add(name)
         except RecordError as error:
-            self.read.errors.append(error)
+            self.keep(error)
+            if isinstance(error, RecordTooLargeError):
+                self.read.refused_parts.add(name)
         return None
 
     def decisions(self) -> None:
@@ -638,9 +648,11 @@ class _Reader:
             try:
                 decision = read_decision(self.root, file_name)
             except RecordError as error:
-                self.read.errors.append(error)
+                self.keep(error)
                 if (candidate := DECISION_ID.match(file_name)) is not None:
                     self.read.unreadable_decisions.add(candidate[0])
+                    if isinstance(error, RecordTooLargeError):
+                        self.read.refused_decisions.add(candidate[0])
                 continue
             if decision.id in self.read.decisions:
                 other = self.read.decisions[decision.id].file_name
@@ -703,7 +715,8 @@ def _as_data(spec: DocumentSpec, document: Document) -> Any:
 def _on_disk(root: Path, spec: DocumentSpec) -> Any:
     """What the file at `spec` states now, or None if it is absent or unreadable. The matrix is read by header
     name, so a file in another column order or with a byte-order mark that states the same rows is unchanged.
-    hw/trials.yaml is never read here, so it always reaches save_document_text's no-follow walk."""
+    hw/trials.yaml is never read here, so it always reaches save_document_text's no-follow walk. A file past a
+    work bound is not absent: its RecordTooLargeError is raised, so a save never replaces a file it couldn't read."""
     if spec == documents.TRIALS:  # STUB(bhn-kumu): a guarded read lets trials compare as every document does
         return None
     try:
@@ -711,6 +724,8 @@ def _on_disk(root: Path, spec: DocumentSpec) -> Any:
             matrix, errors = matrix_from_text(read_text(root, spec.path))
             return None if errors else [as_json(row.model) for row in matrix.rows if row.model is not None]
         return _parse(spec, read_text(root, spec.path))
+    except RecordTooLargeError:
+        raise
     except RecordError:
         return None
 
@@ -760,6 +775,10 @@ def _render_decision(root: Path, key: str, decision: Decision) -> tuple[str, str
     _check_one_file_per_decision(root, key, path)
     try:
         current_front, current_body = split_front_matter(read_text(root, path), RECORD_YAML_BOUNDS)
+    except TooLarge as refusal:  # a file past a work bound is not absent, so it is never replaced
+        raise RecordTooLargeError(path, _YAML_LIMITS[refusal.bound]) from None
+    except RecordTooLargeError:
+        raise
     except (RecordError, FormatError):
         current_front, current_body = None, None
     if current_body == decision.body and same(front, current_front):
