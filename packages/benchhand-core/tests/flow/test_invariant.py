@@ -63,13 +63,13 @@ def _derived(
     bundles: Sequence[SealedBundle],
     cases: Mapping[str, Sequence[str]] | None = None,
     applicable: Mapping[str, bool] | None = None,
-    version_cases: Sequence[str] = (),
+    expected_when_run: Mapping[str, bool | None] | None = None,
 ) -> tuple[VersionFacts, ExpectedEvidence]:
     """The version facts the caller (STUB(bhn-bmzl)) builds from the list outputs and the version's bundles, for an
     issue when the outputs hold the release list's and for a freeze otherwise."""
     step = CommitmentKind.issue if Iteration.release in outputs else CommitmentKind.freeze
     evidence = match_expected(expected_checks(step, outputs, applicable or {}), bundles, cases or {}, SHA)
-    failed = failed_checks(bundles, version_cases, SHA)
+    failed = failed_checks(bundles, expected_when_run or {}, SHA)
     assert evidence is not None and failed is not None
     return _version(evidence, failed=failed), evidence
 
@@ -122,9 +122,11 @@ def _sweep(path: str, row: BundleRow) -> SealedBundle:
     )
 
 
-def _analysis(case: str, row: BundleRow = PASS, *, sealed: bool = True) -> SealedBundle:
+def _analysis(
+    case: str, row: BundleRow = PASS, *, sealed: bool = True, check: str | None = "fea.all_cases"
+) -> SealedBundle:
     return SealedBundle(
-        f".benchhand/sealed/checks/v4/fea-{case}",
+        f".benchhand/sealed/checks/v4/fea-{case}-{row.outcome.value}",
         BundleKind.checks,
         SHA,
         sealed,
@@ -132,6 +134,7 @@ def _analysis(case: str, row: BundleRow = PASS, *, sealed: bool = True) -> Seale
         (row,),
         producer="cad-analysis",
         case=case,
+        check=check,
     )
 
 
@@ -179,12 +182,36 @@ def test_a_rerun_never_makes_a_failed_version_eligible() -> None:
 def test_a_failed_case_no_longer_stale_still_refuses() -> None:
     # FR-017, amended H-4: the rerun passed, so the case isn't stale and the design freeze list selects no FEA check.
     outputs = {Iteration.full: ("validate",), Iteration.design_freeze: ()}
-    bundles = (*_checks("validate"), _analysis("hinge_torque", FAIL), _analysis("hinge_torque"))
-    version, evidence = _derived(outputs, bundles, version_cases=("hinge_torque",))
+    bundles = (
+        *_checks("validate"),
+        _analysis("hinge_torque", FAIL, check="fea.stale_cases"),
+        _analysis("hinge_torque", check="fea.stale_cases"),
+    )
+    version, evidence = _derived(outputs, bundles)
+    # The failed bundle counts for the one check that produced it, so one fault gives one finding.
     assert _codes(invariant_refusals(version, evidence.missing_cases)) == [
-        (invariant.CHECK_FAILED, "fea.all_cases"),
         (invariant.CHECK_FAILED, "fea.stale_cases"),
     ]
+
+
+def test_a_failure_expected_when_it_ran_still_refuses_after_a_profile_change() -> None:
+    # Profile A selected static.changed_only at full and its run failed. Profile B selects only validate now.
+    outputs = {Iteration.full: ("validate",), Iteration.design_freeze: ()}
+    run = SealedBundle(
+        ".benchhand/sealed/checks/v4/static",
+        BundleKind.checks,
+        SHA,
+        True,
+        True,
+        (FAIL,),
+        kind="static.changed_only",
+    )
+    version, evidence = _derived(outputs, (*_checks("validate"), run), expected_when_run={run.path: True})
+    assert _codes(invariant_refusals(version, evidence.missing_cases)) == [
+        (invariant.CHECK_FAILED, "static.changed_only")
+    ]
+    version, evidence = _derived(outputs, (*_checks("validate"), run), expected_when_run={run.path: False})
+    assert invariant_refusals(version, evidence.missing_cases) == ()
 
 
 def test_an_absent_analysis_case_is_named_missing() -> None:

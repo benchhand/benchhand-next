@@ -15,8 +15,15 @@ and ``fea.stale_cases`` also match each applicable analysis case by its identity
 bundle.
 
 Whether a version failed is derived apart from what is expected now (FR-017, amended H-4). It reads every result of
-the version bound to its manifest, of every check the freeze and issue iterations can select and every analysis
-case that applied to the version, so no rerun, change of stale evidence or profile change clears a failure.
+the version bound to its manifest, and counts a failed applicable result of a bundle whose check was expected when
+it ran, so no rerun, change of stale evidence or profile change clears a failure. A diagnostic's failure, of a
+check that wasn't expected when it ran, blocks nothing (FR-072). Each failure counts for the one check that
+produced its bundle.
+
+The limit: whether a run was expected is a fact of the run, which no bundle records yet. Until bead ``bhn-pcwf``
+records it in each sealed bundle, which the engine reads through spec 003's anchored storage read (spec 003,
+FR-063), the caller has no recorded source for ``expected_when_run``. It passes None, and None counts as expected,
+so every failed applicable result fails the version closed.
 
 Each derivation fails closed: a list that wasn't evaluated, or that evaluated to UNKNOWN, gives ``None`` and never
 ``[]``. An empty set that the list did give is accepted.
@@ -91,28 +98,6 @@ FULL_SWEEP = "sweep.full"
 # The act of issuing, which the release list selects after the release approval: packaging creates its bundle, so
 # it is never a prerequisite of the issue it creates (FR-057; tools/replay/phase_replay/evidence.py, ISSUE_ACT).
 ISSUE_ACT = "release.seal"
-# STUB(bhn-6dy): the checks the prototype list's full, design_freeze and release iterations can select at 412b5d9,
-# but the issue act: the checks whose failed applicable result makes a version ineligible for good (FR-017, FR-072).
-# A check only the inner, commit or provisional iterations select is a diagnostic, and its fail blocks nothing. The
-# tests pin this set to the fixture's list literals.
-GATE_CHECK_IDS: frozenset[str] = frozenset(
-    {
-        "bom.reconcile",
-        "build_guide",
-        "drawings.all",
-        "evidence.check",
-        "fea.all_cases",
-        "fea.stale_cases",
-        "fits.stackup",
-        "form_check.due",
-        "motion.default_render",
-        "recheck.stamp",
-        "sourcing.selection",
-        "static.all_pairs",
-        "sweep.full",
-        "validate",
-    }
-)
 # The analysis checks whose bundles are one per applicable analysis case, each matched by the case it ran.
 CASE_CHECKS: frozenset[str] = frozenset({"fea.all_cases", "fea.stale_cases"})
 
@@ -224,9 +209,10 @@ class BundleRow:
 class SealedBundle:
     """One sealed bundle of a version, with the properties a check's identity matches. ``top`` is its directory
     under ``.benchhand/sealed/``, ``kind`` its directory under ``checks/<version>/``, ``producer`` its producer,
-    and ``operation``, ``options`` and ``case`` its recipe's. ``seal_verified`` is whether its seal verifies over
-    every file it lists, and ``complete`` whether it has an outcome for every expected obligation. The options and
-    rows are copied in."""
+    and ``operation``, ``options`` and ``case`` its recipe's. ``check`` is the check id its run names, which
+    decides between checks whose pinned identities it matches, such as ``fea.all_cases`` and ``fea.stale_cases``.
+    ``seal_verified`` is whether its seal verifies over every file it lists, and ``complete`` whether it has an
+    outcome for every expected obligation. The options and rows are copied in."""
 
     path: str
     top: BundleKind
@@ -239,6 +225,7 @@ class SealedBundle:
     operation: str | None = None
     options: Mapping[str, object] = field(default_factory=dict)
     case: str | None = None
+    check: str | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "rows", tuple(self.rows))
@@ -344,40 +331,58 @@ def _results(check: str, matched: _Matched) -> list[ResultFacts]:
     ]
 
 
-def _version_fails(
-    check: str, bundles: Sequence[SealedBundle], version_cases: Sequence[str], manifest_sha256: str
-) -> bool:
-    evidence = pinned_evidence(check)
-    return any(
-        row.outcome is ResultOutcome.fail and row.due and row.in_scope
-        for bundle in bundles
-        if bundle.version_manifest_sha256 == manifest_sha256
-        and matches(evidence, bundle)
-        and (check not in CASE_CHECKS or bundle.case in version_cases)
-        for row in bundle.rows
-    )
+class _Unattributed(Exception):
+    """A failed bundle whose pinned identity matches more than one check, and which names none of them."""
+
+
+def producing_check(bundle: SealedBundle) -> str | None:
+    """The check that produced ``bundle``, read from its own identity: the one pinned check whose identity it
+    matches, or, when it matches several, the one its run names. None when it matches none, so it is no check's
+    evidence. Raises ``_Unattributed`` when it matches several and names none of them."""
+    matched = [check for check in sorted(PINNED_CHECK_IDS) if matches(pinned_evidence(check), bundle)]
+    if bundle.check in matched:
+        return bundle.check
+    if len(matched) > 1:
+        raise _Unattributed
+    return matched[0] if matched else None
+
+
+def _applicable_fail(bundle: SealedBundle) -> bool:
+    return any(row.outcome is ResultOutcome.fail and row.due and row.in_scope for row in bundle.rows)
 
 
 # STUB(bhn-bmzl): activation.py puts this into VersionFacts.failed, from every bundle the sealed-version reader
-# reads for the version and the analysis cases that applied to it.
+# reads for the version.
 def failed_checks(
-    bundles: Sequence[SealedBundle], version_cases: Sequence[str] | None, manifest_sha256: str | None
+    bundles: Sequence[SealedBundle],
+    expected_when_run: Mapping[str, bool | None],
+    manifest_sha256: str | None,
 ) -> tuple[str, ...] | None:
-    """The gate checks with a failed applicable result on the version whose manifest has ``manifest_sha256``, in
-    id order, whatever the lists select now (FR-017, amended H-4; FR-072).
+    """The checks with a failed applicable result on the version whose manifest has ``manifest_sha256``, each
+    once, in id order, whatever the lists select now (FR-017, amended H-4; FR-072).
 
-    Every bundle bound to that manifest counts, by each gate check's pinned identity, a rerun's beside the one it
-    reran. A bundle bound to another manifest is another version's, and counts for none. ``version_cases`` holds
-    every analysis case that applied to the version, stale or not, so a failed case that is no longer selected still
-    counts. None when those cases weren't enumerated. An unsealed version has no bound result, so nothing failed."""
-    if version_cases is None:
-        return None
+    Every bundle bound to that manifest counts, a rerun's beside the one it reran, and a bundle bound to another
+    manifest is another version's. A result is applicable when its obligation is due at or before the version's
+    stage and in scope for its service class. ``expected_when_run`` says, by bundle path, whether the bundle's check
+    was expected when it ran (STUB(bhn-pcwf)): True makes its failure permanent, False makes it a diagnostic that
+    blocks nothing, and None, or a bundle it doesn't name, counts as expected. A failure counts for the check that
+    produced its bundle (``producing_check``). None when a failed bundle matches several checks and names none, so
+    its check can't be told. An unsealed version has no bound result, so nothing failed."""
     if manifest_sha256 is None:
         return ()
-    cases = tuple(version_cases)
-    return tuple(
-        check for check in sorted(GATE_CHECK_IDS) if _version_fails(check, bundles, cases, manifest_sha256)
-    )
+    failed: set[str] = set()
+    for bundle in bundles:
+        if bundle.version_manifest_sha256 != manifest_sha256 or not _applicable_fail(bundle):
+            continue
+        if expected_when_run.get(bundle.path) is False:
+            continue
+        try:
+            check = producing_check(bundle)
+        except _Unattributed:
+            return None
+        if check is not None:
+            failed.add(check)
+    return tuple(sorted(failed))
 
 
 # STUB(bhn-bmzl): activation.py puts these facts into VersionFacts, from the merged checks_by_iteration outputs of
