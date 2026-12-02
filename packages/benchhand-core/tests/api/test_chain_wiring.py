@@ -28,7 +28,6 @@ from middleware.conftest import encoded, write_registry
 
 from .conftest import (
     JOB,
-    READ,
     TOOLS,
     WRITE,
     Log,
@@ -77,13 +76,14 @@ def test_every_step_acts_on_every_tool_in_the_order_of_fr_021(
     assert result.status is EnvelopeStatus.ok
 
 
+@pytest.mark.parametrize("tool", TOOLS)
 @pytest.mark.parametrize("step", ["policy", "cache"])
 def test_a_refused_call_skips_the_later_inbound_steps_and_the_body_yet_every_step_acts_outbound(
-    registry: ToolRegistry, cut_log: Log, step: str
+    registry: ToolRegistry, cut_log: Log, step: str, tool: str
 ) -> None:
     chain = recording_chain(registry, recording_steps(cut_log, {step: refusal()}))
 
-    result = chain.call(READ, ARGUMENTS, context())
+    result = chain.call(tool, ARGUMENTS, context())
 
     ended = INBOUND.index(f"{step}.inbound") + 1
     assert cut_log.events == [
@@ -102,9 +102,11 @@ def test_a_validation_refusal_skips_the_body_and_every_later_inbound_step(
     refused = (RefusedArgument(findings.VALIDATION_ARGUMENT_INVALID, "/value"),)
     steps = recording_steps(cut_log, {"validation": refusal()}, refused)
 
-    recording_chain(registry, steps).call(WRITE, ARGUMENTS, context())
+    result = recording_chain(registry, steps).call(WRITE, ARGUMENTS, context())
 
     assert cut_log.events == ["validation.check", *OUTBOUND_BEFORE_CUT, "cut", *OUTBOUND_AFTER_CUT, *COMMIT]
+    assert result.status is EnvelopeStatus.error
+    assert [f.code for f in result.findings] == ["synthetic.refused"]
 
 
 @pytest.mark.parametrize(("tool", "raw"), [("synthetic.unknown", ARGUMENTS), (JOB, b"{not json")])
