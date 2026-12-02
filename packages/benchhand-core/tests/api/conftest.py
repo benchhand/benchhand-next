@@ -111,7 +111,9 @@ class RecordingValidation(RecordingStep):
         return self.answer
 
 
-def recording_steps(log: Log, refusal: tuple[RefusedArgument, ...] | None = None, **answers: Envelope) -> ChainSteps:
+def recording_steps(
+    log: Log, refusal: tuple[RefusedArgument, ...] | None = None, **answers: Envelope
+) -> ChainSteps:
     """Six recording steps; ``answers`` names the steps that end the inbound pass with an envelope, and
     ``refusal`` is the refused arguments validation reports."""
     later = {name: RecordingStep(log, name, answers.get(name)) for name in ChainSteps._fields[1:]}

@@ -15,6 +15,7 @@ import pytest
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_core.middleware import (
     ChainSlots,
+    Envelope,
     RefusedArgument,
     RegistryRefused,
     Surface,
@@ -52,7 +53,7 @@ COMMIT = ["audit.commit", "telemetry.commit"]
 ARGUMENTS = encoded({"value": "seed-7f3a"})
 
 
-def refusal() -> object:
+def refusal() -> Envelope:
     found = Finding(code="synthetic.refused", severity=Severity.error, path="benchhand.toml", message="no")
     return ok_envelope().model_copy(update={"status": EnvelopeStatus.error, "findings": [found]})
 
@@ -117,7 +118,9 @@ def test_a_dispatch_refusal_runs_no_inbound_step_and_no_body_yet_audit_and_telem
 
 
 @pytest.mark.parametrize("tool", TOOLS)
-def test_the_registry_chain_with_empty_slots_runs_each_body(registry: ToolRegistry, log: Log, tool: str) -> None:
+def test_the_registry_chain_with_empty_slots_runs_each_body(
+    registry: ToolRegistry, log: Log, tool: str
+) -> None:
     result = registry.chain(ChainSlots()).call(tool, encoded({}), context(Surface.debug))
 
     assert log.events == [f"body:{tool}"]
