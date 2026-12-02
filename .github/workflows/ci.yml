@@ -22,10 +22,11 @@ permissions:
 # PRs labelled `e2e`. Add a step only when it catches a failure that matters.
 #
 # The work is split so that no job runs much longer than ten minutes (bead bhn-ir5r): the tests are sharded
-# across the `tests` matrix, and reuse, wheels, typescript, contracts and prose run beside them. The `check`
-# job needs all of them, merges the shard coverage and fails unless every one passed; `check` was the single
-# job before the split, so a branch rule that requires it still gates the whole run. Each job and each `tests`
-# shard is also a required check of its own (docs/tooling.md lists the names).
+# across the `tests` matrix, and reuse, shards, wheels, typescript, contracts and prose run beside them. The
+# `check` job needs all of them, merges the shard coverage and fails unless every one passed; `check` was the
+# single job before the split, so a branch rule that requires it still gates everything it gated. It does not
+# need `hooks`, which stays a required check of its own.
+
 jobs:
   # The REUSE check; the `hooks` job skips the reuse hook (`just reuse` runs it locally).
   reuse:
@@ -96,7 +97,23 @@ jobs:
           name: coverage-shard-${{ matrix.group }}
           path: coverage-shard-${{ matrix.group }}.data
           if-no-files-found: error
-          retention-days: 1
+          # The window GitHub allows for re-running failed jobs: a rerun of `check` alone needs these files.
+          retention-days: 30
+
+  # The shards together must run exactly the tests a full run collects. pytest-split deals out whatever it
+  # collects, so a bad split would drop a test without failing any shard. Collection only: no tests run, and
+  # the job runs beside the shards, so it adds nothing to the run time.
+  shards:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-ci
+      - run: uv sync --all-packages --locked
+      - name: The four shards collect the same tests as the full run
+        run: just test-shards-complete 4
 
   wheels:
     runs-on: ubuntu-latest
@@ -175,7 +192,7 @@ jobs:
   # The gate of the run: the coverage of every shard in the job summary (no threshold), and a failure unless every
   # job above passed. Its name is what the branch rule required when this was one job.
   check:
-    needs: [reuse, tests, wheels, typescript, contracts, prose]
+    needs: [reuse, tests, shards, wheels, typescript, contracts, prose]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -194,12 +211,19 @@ jobs:
       - name: Line coverage of all shards in the job summary
         if: needs.tests.result == 'success'
         run: |
+          # A missing shard file would give a partial report that looks complete.
+          for group in 1 2 3 4; do
+            if [ ! -s "coverage-shard-${group}.data" ]; then
+              echo "::error::coverage-shard-${group}.data is missing: the coverage report would be partial"
+              exit 1
+            fi
+          done
           uv sync --all-packages --locked
           uv run coverage combine coverage-shard-*.data
           { echo "### Line coverage"; echo; uv run coverage report --format=markdown --skip-covered; } >> "$GITHUB_STEP_SUMMARY"
       - name: Every job passed
         env:
-          RESULTS: reuse=${{ needs.reuse.result }} tests=${{ needs.tests.result }} wheels=${{ needs.wheels.result }} typescript=${{ needs.typescript.result }} contracts=${{ needs.contracts.result }} prose=${{ needs.prose.result }}
+          RESULTS: reuse=${{ needs.reuse.result }} tests=${{ needs.tests.result }} shards=${{ needs.shards.result }} wheels=${{ needs.wheels.result }} typescript=${{ needs.typescript.result }} contracts=${{ needs.contracts.result }} prose=${{ needs.prose.result }}
           EVENT: ${{ github.event_name }}
         run: |
           echo "$RESULTS"
