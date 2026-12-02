@@ -78,7 +78,7 @@
       ]
     },
     "FindingsOfActivity": {
-      "description": "The findings one activity owns. activity is absent for the findings that no route matches",
+      "description": "The findings that share one FindingFacts.activity. activity is absent for the findings that no route matches, whose FindingFacts.activity is absent",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -115,7 +115,7 @@
           "$ref": "flow.schema.json#/$defs/FlowPhaseView"
         },
         "phase": {
-          "description": "The phase the record shows, derived from the stage, the commitments and the profile (FR-066)",
+          "description": "The phase the record shows, derived from the stage, the commitments and the profile (FR-066). Its view is the variant's view",
           "$ref": "flow.schema.json#/$defs/FlowPhase"
         },
         "decisions_on_version": {
@@ -133,7 +133,7 @@
           }
         },
         "findings_by_route": {
-          "description": "The version's findings, grouped by the activity that owns them, which the profile's route table sets (FR-070)",
+          "description": "The version's findings, grouped by their FindingFacts.activity, the activity the profile's route table gives each (FR-070). The builder groups them by that field, and routes none itself",
           "type": "array",
           "items": {
             "$ref": "#/$defs/FindingsOfActivity"
@@ -148,6 +148,22 @@
           "type": "array",
           "items": {
             "$ref": "../record/verification-row.schema.json"
+          }
+        }
+      },
+      "if": {
+        "required": [
+          "phase"
+        ]
+      },
+      "then": {
+        "properties": {
+          "phase": {
+            "properties": {
+              "view": {
+                "const": "obligations"
+              }
+            }
           }
         }
       },
@@ -188,7 +204,7 @@
           "$ref": "flow.schema.json#/$defs/FlowPhaseView"
         },
         "phase": {
-          "description": "The phase the record shows, derived from the stage, the commitments and the profile (FR-066)",
+          "description": "The phase the record shows, derived from the stage, the commitments and the profile (FR-066). Its view is the variant's view",
           "$ref": "flow.schema.json#/$defs/FlowPhase"
         },
         "decisions_on_version": {
@@ -206,7 +222,7 @@
           }
         },
         "findings_by_route": {
-          "description": "The version's findings, grouped by the activity that owns them, which the profile's route table sets (FR-070)",
+          "description": "The version's findings, grouped by their FindingFacts.activity, the activity the profile's route table gives each (FR-070). The builder groups them by that field, and routes none itself",
           "type": "array",
           "items": {
             "$ref": "#/$defs/FindingsOfActivity"
@@ -219,6 +235,22 @@
         "selection": {
           "description": "The concept selection, whose candidates are the options. Absent until the document exists",
           "$ref": "../record/manufacturing-selection.schema.json"
+        }
+      },
+      "if": {
+        "required": [
+          "phase"
+        ]
+      },
+      "then": {
+        "properties": {
+          "phase": {
+            "properties": {
+              "view": {
+                "const": "risks_and_options"
+              }
+            }
+          }
         }
       }
     },
@@ -239,7 +271,7 @@
           "$ref": "flow.schema.json#/$defs/FlowPhaseView"
         },
         "phase": {
-          "description": "The phase the record shows, derived from the stage, the commitments and the profile (FR-066)",
+          "description": "The phase the record shows, derived from the stage, the commitments and the profile (FR-066). Its view is the variant's view",
           "$ref": "flow.schema.json#/$defs/FlowPhase"
         },
         "decisions_on_version": {
@@ -257,10 +289,26 @@
           }
         },
         "findings_by_route": {
-          "description": "The version's findings, grouped by the activity that owns them, which the profile's route table sets (FR-070)",
+          "description": "The version's findings, grouped by their FindingFacts.activity, the activity the profile's route table gives each (FR-070). The builder groups them by that field, and routes none itself",
           "type": "array",
           "items": {
             "$ref": "#/$defs/FindingsOfActivity"
+          }
+        }
+      },
+      "if": {
+        "required": [
+          "phase"
+        ]
+      },
+      "then": {
+        "properties": {
+          "phase": {
+            "properties": {
+              "view": {
+                "const": "iterations_and_coverage"
+              }
+            }
           }
         }
       }
@@ -282,7 +330,7 @@
           "$ref": "flow.schema.json#/$defs/FlowPhaseView"
         },
         "phase": {
-          "description": "The phase the record shows, derived from the stage, the commitments and the profile (FR-066)",
+          "description": "The phase the record shows, derived from the stage, the commitments and the profile (FR-066). Its view is the variant's view",
           "$ref": "flow.schema.json#/$defs/FlowPhase"
         },
         "decisions_on_version": {
@@ -300,10 +348,26 @@
           }
         },
         "findings_by_route": {
-          "description": "The version's findings, grouped by the activity that owns them, which the profile's route table sets (FR-070)",
+          "description": "The version's findings, grouped by their FindingFacts.activity, the activity the profile's route table gives each (FR-070). The builder groups them by that field, and routes none itself",
           "type": "array",
           "items": {
             "$ref": "#/$defs/FindingsOfActivity"
+          }
+        }
+      },
+      "if": {
+        "required": [
+          "phase"
+        ]
+      },
+      "then": {
+        "properties": {
+          "phase": {
+            "properties": {
+              "view": {
+                "const": "packets"
+              }
+            }
           }
         }
       },
@@ -352,7 +416,7 @@
           "$ref": "flow.schema.json#/$defs/FlowPhaseView"
         },
         "phase": {
-          "description": "The phase the record shows, derived from the stage, the commitments and the profile (FR-066)",
+          "description": "The phase the record shows, derived from the stage, the commitments and the profile (FR-066). Its view is the variant's view",
           "$ref": "flow.schema.json#/$defs/FlowPhase"
         },
         "decisions_on_version": {
@@ -370,7 +434,7 @@
           }
         },
         "findings_by_route": {
-          "description": "The version's findings, grouped by the activity that owns them, which the profile's route table sets (FR-070)",
+          "description": "The version's findings, grouped by their FindingFacts.activity, the activity the profile's route table gives each (FR-070). The builder groups them by that field, and routes none itself",
           "type": "array",
           "items": {
             "$ref": "#/$defs/FindingsOfActivity"
@@ -381,6 +445,22 @@
           "type": "array",
           "items": {
             "$ref": "../record/trial.schema.json#/$defs/trial"
+          }
+        }
+      },
+      "if": {
+        "required": [
+          "phase"
+        ]
+      },
+      "then": {
+        "properties": {
+          "phase": {
+            "properties": {
+              "view": {
+                "const": "trials"
+              }
+            }
           }
         }
       }

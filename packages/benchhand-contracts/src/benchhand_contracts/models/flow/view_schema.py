@@ -18,7 +18,7 @@ from . import activation_schema, flow_schema
 
 class FindingsOfActivity(ContractModel):
     """
-    The findings one activity owns. activity is absent for the findings that no route matches
+    The findings that share one FindingFacts.activity. activity is absent for the findings that no route matches, whose FindingFacts.activity is absent
     """
 
     model_config = ConfigDict(
@@ -47,7 +47,7 @@ class ObligationsView(ContractModel):
     """
     phase: flow_schema.FlowPhase
     """
-    The phase the record shows, derived from the stage, the commitments and the profile (FR-066)
+    The phase the record shows, derived from the stage, the commitments and the profile (FR-066). Its view is the variant's view
     """
     decisions_on_version: list[decision_schema.GateDecision | decision_schema.DesignDecision]
     """
@@ -59,7 +59,7 @@ class ObligationsView(ContractModel):
     """
     findings_by_route: list[FindingsOfActivity]
     """
-    The version's findings, grouped by the activity that owns them, which the profile's route table sets (FR-070)
+    The version's findings, grouped by their FindingFacts.activity, the activity the profile's route table gives each (FR-070). The builder groups them by that field, and routes none itself
     """
     requirements: requirements_schema.BenchhandRequirementsRecordHwRequirementsYaml | None = None
     """
@@ -86,7 +86,7 @@ class IterationsAndCoverageView(ContractModel):
     """
     phase: flow_schema.FlowPhase
     """
-    The phase the record shows, derived from the stage, the commitments and the profile (FR-066)
+    The phase the record shows, derived from the stage, the commitments and the profile (FR-066). Its view is the variant's view
     """
     decisions_on_version: list[decision_schema.GateDecision | decision_schema.DesignDecision]
     """
@@ -98,7 +98,7 @@ class IterationsAndCoverageView(ContractModel):
     """
     findings_by_route: list[FindingsOfActivity]
     """
-    The version's findings, grouped by the activity that owns them, which the profile's route table sets (FR-070)
+    The version's findings, grouped by their FindingFacts.activity, the activity the profile's route table gives each (FR-070). The builder groups them by that field, and routes none itself
     """
 
 
@@ -117,7 +117,7 @@ class PacketsView(ContractModel):
     """
     phase: flow_schema.FlowPhase
     """
-    The phase the record shows, derived from the stage, the commitments and the profile (FR-066)
+    The phase the record shows, derived from the stage, the commitments and the profile (FR-066). Its view is the variant's view
     """
     decisions_on_version: list[decision_schema.GateDecision | decision_schema.DesignDecision]
     """
@@ -129,7 +129,7 @@ class PacketsView(ContractModel):
     """
     findings_by_route: list[FindingsOfActivity]
     """
-    The version's findings, grouped by the activity that owns them, which the profile's route table sets (FR-070)
+    The version's findings, grouped by their FindingFacts.activity, the activity the profile's route table gives each (FR-070). The builder groups them by that field, and routes none itself
     """
 
 
@@ -148,7 +148,7 @@ class TrialsView(ContractModel):
     """
     phase: flow_schema.FlowPhase
     """
-    The phase the record shows, derived from the stage, the commitments and the profile (FR-066)
+    The phase the record shows, derived from the stage, the commitments and the profile (FR-066). Its view is the variant's view
     """
     decisions_on_version: list[decision_schema.GateDecision | decision_schema.DesignDecision]
     """
@@ -160,7 +160,7 @@ class TrialsView(ContractModel):
     """
     findings_by_route: list[FindingsOfActivity]
     """
-    The version's findings, grouped by the activity that owns them, which the profile's route table sets (FR-070)
+    The version's findings, grouped by their FindingFacts.activity, the activity the profile's route table gives each (FR-070). The builder groups them by that field, and routes none itself
     """
     trials: list[trial_schema.Trial]
     """
@@ -183,7 +183,7 @@ class RisksAndOptionsView(ContractModel):
     """
     phase: flow_schema.FlowPhase
     """
-    The phase the record shows, derived from the stage, the commitments and the profile (FR-066)
+    The phase the record shows, derived from the stage, the commitments and the profile (FR-066). Its view is the variant's view
     """
     decisions_on_version: list[decision_schema.GateDecision | decision_schema.DesignDecision]
     """
@@ -195,7 +195,7 @@ class RisksAndOptionsView(ContractModel):
     """
     findings_by_route: list[FindingsOfActivity]
     """
-    The version's findings, grouped by the activity that owns them, which the profile's route table sets (FR-070)
+    The version's findings, grouped by their FindingFacts.activity, the activity the profile's route table gives each (FR-070). The builder groups them by that field, and routes none itself
     """
     requirements: requirements_schema.BenchhandRequirementsRecordHwRequirementsYaml | None = None
     """

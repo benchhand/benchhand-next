@@ -696,7 +696,7 @@ export interface ObligationsView {
    */
   accepted_not_verified: ResultFacts[];
   /**
-   * The version's findings, grouped by the activity that owns them, which the profile's route table sets (FR-070)
+   * The version's findings, grouped by their FindingFacts.activity, the activity the profile's route table gives each (FR-070). The builder groups them by that field, and routes none itself
    */
   findings_by_route: FindingsOfActivity[];
   requirements?: BenchhandRequirementsRecordHwRequirementsYaml;
@@ -706,7 +706,7 @@ export interface ObligationsView {
   verification: BenchhandVerificationMatrixRowHwVerificationCsv[];
 }
 /**
- * The phase the record shows, derived from the stage, the commitments and the profile (FR-066)
+ * The phase the record shows, derived from the stage, the commitments and the profile (FR-066). Its view is the variant's view
  */
 export interface FlowPhase {
   /**
@@ -841,7 +841,7 @@ export interface ResultFacts {
   accepted_not_verified: boolean;
 }
 /**
- * The findings one activity owns. activity is absent for the findings that no route matches
+ * The findings that share one FindingFacts.activity. activity is absent for the findings that no route matches, whose FindingFacts.activity is absent
  */
 export interface FindingsOfActivity {
   /**
@@ -1221,14 +1221,14 @@ export interface RisksAndOptionsView {
    */
   accepted_not_verified: ResultFacts[];
   /**
-   * The version's findings, grouped by the activity that owns them, which the profile's route table sets (FR-070)
+   * The version's findings, grouped by their FindingFacts.activity, the activity the profile's route table gives each (FR-070). The builder groups them by that field, and routes none itself
    */
   findings_by_route: FindingsOfActivity[];
   requirements?: BenchhandRequirementsRecordHwRequirementsYaml1;
   selection?: BenchhandMaterialProcessAndArchitectureSelectionHwManufacturingSelectionYaml;
 }
 /**
- * The phase the record shows, derived from the stage, the commitments and the profile (FR-066)
+ * The phase the record shows, derived from the stage, the commitments and the profile (FR-066). Its view is the variant's view
  */
 export interface FlowPhase1 {
   /**
@@ -1787,12 +1787,12 @@ export interface IterationsAndCoverageView {
    */
   accepted_not_verified: ResultFacts[];
   /**
-   * The version's findings, grouped by the activity that owns them, which the profile's route table sets (FR-070)
+   * The version's findings, grouped by their FindingFacts.activity, the activity the profile's route table gives each (FR-070). The builder groups them by that field, and routes none itself
    */
   findings_by_route: FindingsOfActivity[];
 }
 /**
- * The phase the record shows, derived from the stage, the commitments and the profile (FR-066)
+ * The phase the record shows, derived from the stage, the commitments and the profile (FR-066). Its view is the variant's view
  */
 export interface FlowPhase2 {
   /**
@@ -1848,12 +1848,12 @@ export interface PacketsView {
    */
   accepted_not_verified: ResultFacts[];
   /**
-   * The version's findings, grouped by the activity that owns them, which the profile's route table sets (FR-070)
+   * The version's findings, grouped by their FindingFacts.activity, the activity the profile's route table gives each (FR-070). The builder groups them by that field, and routes none itself
    */
   findings_by_route: FindingsOfActivity[];
 }
 /**
- * The phase the record shows, derived from the stage, the commitments and the profile (FR-066)
+ * The phase the record shows, derived from the stage, the commitments and the profile (FR-066). Its view is the variant's view
  */
 export interface FlowPhase3 {
   /**
@@ -1909,7 +1909,7 @@ export interface TrialsView {
    */
   accepted_not_verified: ResultFacts[];
   /**
-   * The version's findings, grouped by the activity that owns them, which the profile's route table sets (FR-070)
+   * The version's findings, grouped by their FindingFacts.activity, the activity the profile's route table gives each (FR-070). The builder groups them by that field, and routes none itself
    */
   findings_by_route: FindingsOfActivity[];
   /**
@@ -1918,7 +1918,7 @@ export interface TrialsView {
   trials: Trial[];
 }
 /**
- * The phase the record shows, derived from the stage, the commitments and the profile (FR-066)
+ * The phase the record shows, derived from the stage, the commitments and the profile (FR-066). Its view is the variant's view
  */
 export interface FlowPhase4 {
   /**

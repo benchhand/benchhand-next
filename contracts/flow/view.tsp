@@ -33,9 +33,9 @@ union PhaseView {
   TrialsView,
 }
 
-/** What every phase's view holds, beside its own data. An alias, so each variant holds the fields itself */
+/** What every phase's view holds, beside its own data. An alias, so each variant holds the fields itself. Each variant's if/then holds its phase's view to the variant's own view */
 alias PhaseViewCommon = {
-  /** The phase the record shows, derived from the stage, the commitments and the profile (FR-066) */
+  /** The phase the record shows, derived from the stage, the commitments and the profile (FR-066). Its view is the variant's view */
   phase: FlowPhase;
 
   // STUB(bhn-p7y1): blockers and commitments join once flow/transition's blockers and CommitmentState are on
@@ -47,7 +47,7 @@ alias PhaseViewCommon = {
   /** The result rows the assessment lets through on an accepted unknown: each row's accepted_not_verified is true and its outcome unknown (FR-071) */
   accepted_not_verified: ResultFacts[];
 
-  /** The version's findings, grouped by the activity that owns them, which the profile's route table sets (FR-070) */
+  /** The version's findings, grouped by their FindingFacts.activity, the activity the profile's route table gives each (FR-070). The builder groups them by that field, and routes none itself */
   findings_by_route: FindingsOfActivity[];
 };
 
@@ -58,7 +58,7 @@ union OwnerDecision {
   Records.Decision.design_decision,
 }
 
-/** The findings one activity owns. activity is absent for the findings that no route matches */
+/** The findings that share one FindingFacts.activity. activity is absent for the findings that no route matches, whose FindingFacts.activity is absent */
 model FindingsOfActivity {
   activity?: FlowActivity;
 
@@ -67,6 +67,15 @@ model FindingsOfActivity {
 }
 
 /** Brief: the obligations, with their verification method (FR-067) */
+@extension("if", #{ required: #["phase"] })
+@extension(
+  "then",
+  #{
+    properties: #{
+      phase: #{ properties: #{ view: #{ `const`: "obligations" } } },
+    },
+  }
+)
 model ObligationsView {
   @extension("const", "obligations")
   view: FlowPhaseView;
@@ -81,6 +90,15 @@ model ObligationsView {
 }
 
 /** Choose a design: the risks and the options (FR-067) */
+@extension("if", #{ required: #["phase"] })
+@extension(
+  "then",
+  #{
+    properties: #{
+      phase: #{ properties: #{ view: #{ `const`: "risks_and_options" } } },
+    },
+  }
+)
 model RisksAndOptionsView {
   @extension("const", "risks_and_options")
   view: FlowPhaseView;
@@ -95,6 +113,17 @@ model RisksAndOptionsView {
 }
 
 /** Develop and verify: the iterations and the coverage (FR-067) */
+@extension("if", #{ required: #["phase"] })
+@extension(
+  "then",
+  #{
+    properties: #{
+      phase: #{
+        properties: #{ view: #{ `const`: "iterations_and_coverage" } },
+      },
+    },
+  }
+)
 model IterationsAndCoverageView {
   @extension("const", "iterations_and_coverage")
   view: FlowPhaseView;
@@ -104,6 +133,13 @@ model IterationsAndCoverageView {
 }
 
 /** Issue a revision: the packets and their entry criteria (FR-067) */
+@extension("if", #{ required: #["phase"] })
+@extension(
+  "then",
+  #{
+    properties: #{ phase: #{ properties: #{ view: #{ `const`: "packets" } } } },
+  }
+)
 model PacketsView {
   @extension("const", "packets")
   view: FlowPhaseView;
@@ -113,6 +149,13 @@ model PacketsView {
 }
 
 /** Make and test: the trials (FR-067) */
+@extension("if", #{ required: #["phase"] })
+@extension(
+  "then",
+  #{
+    properties: #{ phase: #{ properties: #{ view: #{ `const`: "trials" } } } },
+  }
+)
 model TrialsView {
   @extension("const", "trials")
   view: FlowPhaseView;

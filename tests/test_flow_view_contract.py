@@ -30,6 +30,7 @@ from benchhand_contracts.models.flow.view_schema import (
 )
 
 VIEW_ID = "https://benchhand.github.io/benchhand/contracts/flow/view.schema.json"
+FLOW_ID = "https://benchhand.github.io/benchhand/contracts/flow/flow.schema.json"
 HYBRID_FLOW = Path(__file__).parent / "fixtures/flow/prototype-412b5d9/hybrid-flow.yaml"
 VIEW_VALIDATOR = Path(__file__).resolve().parents[1] / "ui/shared/contracts/flow/view.validate.js"
 needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
@@ -84,6 +85,36 @@ OPEN_FINDING = {
     },
     "status": "open",
 }
+# A code that starts with no prefix of the hybrid profile's route table.
+UNROUTED_FINDING = {
+    **OPEN_FINDING,
+    "id": "clearance_1",
+    "code": "critique.mechanical.clearance",
+    "severity": "minor",
+}
+
+
+def _route(code: str) -> str | None:
+    """The activity of the first route of the hybrid profile whose prefix starts `code`, as FindingFacts.activity
+    holds it (FR-070)."""
+    routes = yaml.safe_load(HYBRID_FLOW.read_text())["finding_routes"]
+    return next((route["activity"] for route in routes if code.startswith(route["prefix"])), None)
+
+
+def _by_route(*findings: dict[str, Any]) -> list[dict[str, Any]]:
+    """The findings grouped by their FindingFacts.activity, a group without an activity for the unrouted ones."""
+    groups: dict[str | None, list[dict[str, Any]]] = {}
+    for finding in findings:
+        groups.setdefault(finding.get("activity"), []).append(finding)
+    return [
+        {**({"activity": activity} if activity else {}), "findings": members}
+        for activity, members in groups.items()
+    ]
+
+
+def _routed(finding: dict[str, Any]) -> dict[str, Any]:
+    activity = _route(finding["code"])
+    return {**finding, **({"activity": activity} if activity else {})}
 
 
 def _schema() -> dict[str, Any]:
@@ -133,10 +164,7 @@ def _view(view: str, change: dict[str, Any] | None = None) -> dict[str, Any]:
         "phase": _phase(view),
         "decisions_on_version": [_decision("DR-014"), _decision("DR-020")],
         "accepted_not_verified": [ACCEPTED_ROW],
-        "findings_by_route": [
-            {"activity": "detail/cad-part-designer", "findings": [OPEN_FINDING]},
-            {"findings": [{**OPEN_FINDING, "id": "overhang_2"}]},
-        ],
+        "findings_by_route": _by_route(_routed(OPEN_FINDING), _routed(UNROUTED_FINDING)),
         **_own_data(view),
     }
     return {**instance, **(change or {})}
@@ -224,12 +252,35 @@ def test_a_view_refuses_data_its_variant_or_an_owner_doesnt_hold(view: str, chan
     assert violations(VIEW_ID, instance) != []
 
 
+@pytest.mark.parametrize(
+    ("view", "phase_view"), [(view, other) for view in VARIANTS for other in VARIANTS if other != view]
+)
+def test_a_view_refuses_a_phase_of_another_view(view: str, phase_view: str) -> None:
+    # Each half is valid alone: the phase is the profile's own, and the variant is complete. FR-067 names one view
+    # per phase, so the two tags must agree.
+    assert violations(f"{FLOW_ID}#/$defs/FlowPhase", _phase(phase_view)) == []
+    assert violations(VIEW_ID, _view(view, {"phase": _phase(phase_view)})) != []
+
+
+def test_the_findings_group_by_the_profiles_route_and_an_unrouted_code_has_no_activity() -> None:
+    # The hybrid profile routes process. to parts/cad-dfm-reviewer, and no route's prefix starts critique.
+    assert _view("packets")["findings_by_route"] == [
+        {
+            "activity": "parts/cad-dfm-reviewer",
+            "findings": [{**OPEN_FINDING, "activity": "parts/cad-dfm-reviewer"}],
+        },
+        {"findings": [UNROUTED_FINDING]},
+    ]
+
+
 @needs_node
 def test_the_ajv_validator_accepts_each_variant_and_refuses_another_views_data() -> None:
     accepted = [_view(view) for view in VARIANTS]
     refused = [
         _view("packets", {"requirements": _examples("record/requirements")[0]}),
         _view("trials", {"findings_by_route": [{"findings": []}]}),
+        _view("packets", {"phase": _phase("iterations_and_coverage")}),
+        _view("iterations_and_coverage", {"phase": _phase("packets")}),
     ]
     script = (
         'import { readFileSync } from "node:fs";\n'

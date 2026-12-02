@@ -72,7 +72,7 @@ Type: [`gate_decision`](../record/decision.md#gate_decision) or [`design_decisio
 
 ### `FindingsOfActivity`
 
-The findings one activity owns. activity is absent for the findings that no route matches
+The findings that share one FindingFacts.activity. activity is absent for the findings that no route matches, whose FindingFacts.activity is absent
 
 Type: object
 
@@ -92,14 +92,37 @@ Type: object
 | Property | Type | Required | Description |
 |---|---|---|---|
 | `view` | [`FlowPhaseView`](flow.md#flowphaseview) | yes |  |
-| `phase` | [`FlowPhase`](flow.md#flowphase) | yes | The phase the record shows, derived from the stage, the commitments and the profile (FR-066) |
+| `phase` | [`FlowPhase`](flow.md#flowphase) | yes | The phase the record shows, derived from the stage, the commitments and the profile (FR-066). Its view is the variant's view |
 | `decisions_on_version` | array of [`OwnerDecision`](#ownerdecision) | yes | The owner's decisions on the version the view assesses ("your decisions on this version") |
 | `accepted_not_verified` | array of [`ResultFacts`](activation.md#resultfacts) | yes | The result rows the assessment lets through on an accepted unknown: each row's accepted_not_verified is true and its outcome unknown (FR-071) |
-| `findings_by_route` | array of [`FindingsOfActivity`](#findingsofactivity) | yes | The version's findings, grouped by the activity that owns them, which the profile's route table sets (FR-070) |
+| `findings_by_route` | array of [`FindingsOfActivity`](#findingsofactivity) | yes | The version's findings, grouped by their FindingFacts.activity, the activity the profile's route table gives each (FR-070). The builder groups them by that field, and routes none itself |
 | `requirements` | [`requirements.schema.json`](../record/requirements.md) | no | hw/requirements.yaml, each requirement with its verification method. Absent until the document exists |
 | `verification` | array of [`verification-row.schema.json`](../record/verification-row.md) | yes | The rows of hw/verification.csv. Empty until the document exists |
 
 No other properties are allowed.
+
+Condition:
+
+```json
+{
+  "if": {
+    "required": [
+      "phase"
+    ]
+  },
+  "then": {
+    "properties": {
+      "phase": {
+        "properties": {
+          "view": {
+            "const": "obligations"
+          }
+        }
+      }
+    }
+  }
+}
+```
 
 Example:
 
@@ -132,14 +155,37 @@ Type: object
 | Property | Type | Required | Description |
 |---|---|---|---|
 | `view` | [`FlowPhaseView`](flow.md#flowphaseview) | yes |  |
-| `phase` | [`FlowPhase`](flow.md#flowphase) | yes | The phase the record shows, derived from the stage, the commitments and the profile (FR-066) |
+| `phase` | [`FlowPhase`](flow.md#flowphase) | yes | The phase the record shows, derived from the stage, the commitments and the profile (FR-066). Its view is the variant's view |
 | `decisions_on_version` | array of [`OwnerDecision`](#ownerdecision) | yes | The owner's decisions on the version the view assesses ("your decisions on this version") |
 | `accepted_not_verified` | array of [`ResultFacts`](activation.md#resultfacts) | yes | The result rows the assessment lets through on an accepted unknown: each row's accepted_not_verified is true and its outcome unknown (FR-071) |
-| `findings_by_route` | array of [`FindingsOfActivity`](#findingsofactivity) | yes | The version's findings, grouped by the activity that owns them, which the profile's route table sets (FR-070) |
+| `findings_by_route` | array of [`FindingsOfActivity`](#findingsofactivity) | yes | The version's findings, grouped by their FindingFacts.activity, the activity the profile's route table gives each (FR-070). The builder groups them by that field, and routes none itself |
 | `requirements` | [`requirements.schema.json`](../record/requirements.md) | no | hw/requirements.yaml, each requirement with its risk. Absent until the document exists |
 | `selection` | [`manufacturing-selection.schema.json`](../record/manufacturing-selection.md) | no | The concept selection, whose candidates are the options. Absent until the document exists |
 
 No other properties are allowed.
+
+Condition:
+
+```json
+{
+  "if": {
+    "required": [
+      "phase"
+    ]
+  },
+  "then": {
+    "properties": {
+      "phase": {
+        "properties": {
+          "view": {
+            "const": "risks_and_options"
+          }
+        }
+      }
+    }
+  }
+}
+```
 
 ### `IterationsAndCoverageView`
 
@@ -150,12 +196,35 @@ Type: object
 | Property | Type | Required | Description |
 |---|---|---|---|
 | `view` | [`FlowPhaseView`](flow.md#flowphaseview) | yes |  |
-| `phase` | [`FlowPhase`](flow.md#flowphase) | yes | The phase the record shows, derived from the stage, the commitments and the profile (FR-066) |
+| `phase` | [`FlowPhase`](flow.md#flowphase) | yes | The phase the record shows, derived from the stage, the commitments and the profile (FR-066). Its view is the variant's view |
 | `decisions_on_version` | array of [`OwnerDecision`](#ownerdecision) | yes | The owner's decisions on the version the view assesses ("your decisions on this version") |
 | `accepted_not_verified` | array of [`ResultFacts`](activation.md#resultfacts) | yes | The result rows the assessment lets through on an accepted unknown: each row's accepted_not_verified is true and its outcome unknown (FR-071) |
-| `findings_by_route` | array of [`FindingsOfActivity`](#findingsofactivity) | yes | The version's findings, grouped by the activity that owns them, which the profile's route table sets (FR-070) |
+| `findings_by_route` | array of [`FindingsOfActivity`](#findingsofactivity) | yes | The version's findings, grouped by their FindingFacts.activity, the activity the profile's route table gives each (FR-070). The builder groups them by that field, and routes none itself |
 
 No other properties are allowed.
+
+Condition:
+
+```json
+{
+  "if": {
+    "required": [
+      "phase"
+    ]
+  },
+  "then": {
+    "properties": {
+      "phase": {
+        "properties": {
+          "view": {
+            "const": "iterations_and_coverage"
+          }
+        }
+      }
+    }
+  }
+}
+```
 
 ### `PacketsView`
 
@@ -166,12 +235,35 @@ Type: object
 | Property | Type | Required | Description |
 |---|---|---|---|
 | `view` | [`FlowPhaseView`](flow.md#flowphaseview) | yes |  |
-| `phase` | [`FlowPhase`](flow.md#flowphase) | yes | The phase the record shows, derived from the stage, the commitments and the profile (FR-066) |
+| `phase` | [`FlowPhase`](flow.md#flowphase) | yes | The phase the record shows, derived from the stage, the commitments and the profile (FR-066). Its view is the variant's view |
 | `decisions_on_version` | array of [`OwnerDecision`](#ownerdecision) | yes | The owner's decisions on the version the view assesses ("your decisions on this version") |
 | `accepted_not_verified` | array of [`ResultFacts`](activation.md#resultfacts) | yes | The result rows the assessment lets through on an accepted unknown: each row's accepted_not_verified is true and its outcome unknown (FR-071) |
-| `findings_by_route` | array of [`FindingsOfActivity`](#findingsofactivity) | yes | The version's findings, grouped by the activity that owns them, which the profile's route table sets (FR-070) |
+| `findings_by_route` | array of [`FindingsOfActivity`](#findingsofactivity) | yes | The version's findings, grouped by their FindingFacts.activity, the activity the profile's route table gives each (FR-070). The builder groups them by that field, and routes none itself |
 
 No other properties are allowed.
+
+Condition:
+
+```json
+{
+  "if": {
+    "required": [
+      "phase"
+    ]
+  },
+  "then": {
+    "properties": {
+      "phase": {
+        "properties": {
+          "view": {
+            "const": "packets"
+          }
+        }
+      }
+    }
+  }
+}
+```
 
 Example:
 
@@ -211,10 +303,33 @@ Type: object
 | Property | Type | Required | Description |
 |---|---|---|---|
 | `view` | [`FlowPhaseView`](flow.md#flowphaseview) | yes |  |
-| `phase` | [`FlowPhase`](flow.md#flowphase) | yes | The phase the record shows, derived from the stage, the commitments and the profile (FR-066) |
+| `phase` | [`FlowPhase`](flow.md#flowphase) | yes | The phase the record shows, derived from the stage, the commitments and the profile (FR-066). Its view is the variant's view |
 | `decisions_on_version` | array of [`OwnerDecision`](#ownerdecision) | yes | The owner's decisions on the version the view assesses ("your decisions on this version") |
 | `accepted_not_verified` | array of [`ResultFacts`](activation.md#resultfacts) | yes | The result rows the assessment lets through on an accepted unknown: each row's accepted_not_verified is true and its outcome unknown (FR-071) |
-| `findings_by_route` | array of [`FindingsOfActivity`](#findingsofactivity) | yes | The version's findings, grouped by the activity that owns them, which the profile's route table sets (FR-070) |
+| `findings_by_route` | array of [`FindingsOfActivity`](#findingsofactivity) | yes | The version's findings, grouped by their FindingFacts.activity, the activity the profile's route table gives each (FR-070). The builder groups them by that field, and routes none itself |
 | `trials` | array of [`trial`](../record/trial.md#trial) | yes | The trials of hw/trials.yaml, as the document holds them. Empty until the document exists |
 
 No other properties are allowed.
+
+Condition:
+
+```json
+{
+  "if": {
+    "required": [
+      "phase"
+    ]
+  },
+  "then": {
+    "properties": {
+      "phase": {
+        "properties": {
+          "view": {
+            "const": "trials"
+          }
+        }
+      }
+    }
+  }
+}
+```
