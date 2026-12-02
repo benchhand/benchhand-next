@@ -17,6 +17,7 @@ from collections.abc import Iterator, Mapping
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
+from urllib.parse import urldefrag, urljoin
 
 import pytest
 import yaml
@@ -24,7 +25,7 @@ from benchhand_contracts.models.cel.scope_schema import ScopeSlot
 from benchhand_core.cel import CelHost
 from benchhand_core.cel.findings import CHECK_OUTPUT_TYPE
 from benchhand_core.cel.host import SLOT_OUTPUT_TYPES
-from benchhand_core.flow.expressions import standalone_expressions
+from benchhand_core.flow.expressions import CEL_EXPRESSION, CEL_EXPRESSIONS, standalone_expressions
 from benchhand_core.flow.loader import FLOW_SCHEMA, SLOTS
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -189,27 +190,81 @@ def test_an_output_of_another_type_than_its_kinds_fails(host: CelHost, output: s
 # --- the published contract examples ------------------------------------------------------------------------
 
 
-def _published_examples(path: str) -> Iterator[tuple[str, Any]]:
-    """The valid instances of a published schema's root: its ``examples`` and its conformance examples' valid
-    cases, each once."""
+def _locations(path: str) -> Iterator[tuple[str, str, Any]]:
+    """Every published example of a schema, as its location's URI, where it is, and the instance: the ``examples``
+    of the root and of each ``$defs`` node, and the valid cases of its conformance examples, each once per
+    location."""
     schema = json.loads(CONTRACTS.joinpath("schemas", path).read_text(encoding="utf-8"))
     conformance = json.loads(
         CONTRACTS.joinpath("examples", path.replace(".schema.json", ".examples.json")).read_text(
             encoding="utf-8"
         )
     )
-    seen: set[str] = set()
-    valid = [
-        value
+    located = [(schema["$id"], "", value) for value in schema.get("examples", [])]
+    located += [
+        (f"{schema['$id']}#/$defs/{name}", f"/$defs/{name}", value)
+        for name, node in schema.get("$defs", {}).items()
+        for value in node.get("examples", [])
+    ]
+    located += [
+        (case["schema_id"], urldefrag(case["schema_id"]).fragment, value)
         for case in conformance["cases"]
-        if case["schema_id"] in (schema["$id"], f"{schema['$id']}#/$defs/CelExpression")
         for value in case["valid"]
     ]
-    for index, value in enumerate([*schema.get("examples", []), *valid]):
-        key = json.dumps(value, sort_keys=True)
+    seen: set[tuple[str, str]] = set()
+    for index, (uri, fragment, value) in enumerate(located):
+        key = (uri, json.dumps(value, sort_keys=True))
         if key not in seen:
             seen.add(key)
-            yield f"{path}#{index}", value
+            yield uri, f"{path}#{fragment}[{index}]", value
+
+
+def _published_examples(path: str) -> Iterator[tuple[str, Any]]:
+    """The published examples of a schema's root."""
+    root = f"{CONTRACTS_BASE}{path}"
+    return ((where, value) for uri, where, value in _locations(path) if uri == root)
+
+
+def _cel_bearing_contracts() -> set[str]:
+    """Every published schema that types a node as a CEL expression, by ``$ref`` to ``Common.CelExpression`` or
+    ``CelExpressions``, with ``common/cel`` itself."""
+    root = CONTRACTS.joinpath("schemas")
+    found = {"common/cel.schema.json"}
+    for path in sorted(Path(str(root)).rglob("*.schema.json")):
+        schema = json.loads(path.read_text(encoding="utf-8"))
+        references = re.findall(r'"\$ref":\s*"([^"]+)"', path.read_text(encoding="utf-8"))
+        if any(
+            urljoin(schema["$id"], reference) in (CEL_EXPRESSION, CEL_EXPRESSIONS) for reference in references
+        ):
+            found.add(path.relative_to(Path(str(root))).as_posix())
+    return found
+
+
+MAPPED_CONTRACTS = {
+    "flow/flow.schema.json": "each standalone slot of flow.yaml, by its field (flow/loader.py SLOTS)",
+    "flow/rules.schema.json": "the rule-list kind the example is named after",
+    "policy/contribution.schema.json": "gate requirement",
+    "common/cel.schema.json": "gate requirement",
+}
+"""The scope each CEL-bearing contract's examples check against in this module."""
+
+
+def test_every_cel_bearing_contract_has_a_scope_mapping() -> None:
+    """A contract that comes to hold a CEL expression fails here until its examples are checked against a scope."""
+    assert _cel_bearing_contracts() == set(MAPPED_CONTRACTS)
+
+
+@pytest.mark.parametrize("path", sorted(set(MAPPED_CONTRACTS) - {"common/cel.schema.json"}))
+def test_no_defs_example_of_a_cel_bearing_contract_holds_an_unchecked_expression(path: str) -> None:
+    """The root examples are checked below. An example of a ``$defs`` node is checked by no test here, so one that
+    holds a CEL expression fails until its slot is mapped."""
+    root = f"{CONTRACTS_BASE}{path}"
+    unchecked = {
+        where: [item.pointer for item in standalone_expressions(uri, value)]
+        for uri, where, value in _locations(path)
+        if uri != root and standalone_expressions(uri, value)
+    }
+    assert unchecked == {}
 
 
 def test_every_cel_expression_of_the_published_flow_examples_checks_against_its_slots_scope(
@@ -263,11 +318,17 @@ def test_every_cel_expression_of_the_published_policy_contribution_examples_chec
     assert _failures(host, expressions) == {}
 
 
-def test_the_published_cel_expression_example_checks_as_a_gate_requirement(host: CelHost) -> None:
-    """``Common.CelExpression``'s example reads a version's fast checks, which a gate requirement sees."""
-    examples = [(where, value) for where, value in _published_examples("common/cel.schema.json")]
-    assert examples
-    assert all(isinstance(value, str) for _, value in examples)
-    expressions = [(where, ScopeSlot.gate_requirement, value, "bool") for where, value in examples]
+def test_every_published_cel_expression_example_checks_as_a_gate_requirement(host: CelHost) -> None:
+    """Every example of ``common/cel``, of its root and of ``$defs/CelExpression`` and ``CelExpressions``, reads a
+    version's fast checks, which a gate requirement sees."""
+    examples = list(_locations("common/cel.schema.json"))
+    expressions: list[Checked] = []
+    for uri, where, value in examples:
+        texts = value if uri == CEL_EXPRESSIONS else [value]
+        assert all(isinstance(text, str) for text in texts), where
+        expressions += [
+            (f"{where}/{index}", ScopeSlot.gate_requirement, text, "bool") for index, text in enumerate(texts)
+        ]
 
+    assert {uri for uri, _, _ in examples} >= {f"{CONTRACTS_BASE}common/cel.schema.json", CEL_EXPRESSION}
     assert _failures(host, expressions) == {}

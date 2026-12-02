@@ -1275,7 +1275,8 @@ def test_descriptor_buf_on_path_is_the_pinned_version() -> None:
     check_buf_version()
 
 
-_PROTO_IMPORT = re.compile(r'^\s*import\s+(?:public\s+|weak\s+)?"(google/protobuf/[^"]+)"', re.MULTILINE)
+_PROTO_IMPORT = re.compile(r'\bimport\s+(?:public\s+|weak\s+)?"([^"]+)"')
+"""An import statement of a ``.proto`` file, wherever it sits on its line."""
 
 
 def _well_known_types(path: Path, root: Path) -> list[str]:
@@ -1308,6 +1309,27 @@ def test_no_packaged_descriptor_set_or_proto_holds_a_protobuf_well_known_type() 
         "for these files"
     )
     assert WRAPPERS_PROTO.startswith("google/protobuf/")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'syntax = "proto3";\nimport "google/protobuf/wrappers.proto";\n',
+        'syntax = "proto3"; import "google/protobuf/wrappers.proto";\n',
+        'syntax = "proto3";\n  import public "google/protobuf/wrappers.proto";\n',
+        'syntax = "proto3";import weak "google/protobuf/wrappers.proto";',
+    ],
+    ids=["own-line", "after-syntax-on-its-line", "public-indented", "weak-unspaced"],
+)
+def test_the_guard_finds_a_well_known_type_import_wherever_it_sits(tmp_path: Path, text: str) -> None:
+    proto = tmp_path / "nested" / "scope.proto"
+    proto.parent.mkdir()
+    proto.write_text(text, encoding="utf-8")
+    assert _well_known_types(proto, tmp_path) == [WRAPPERS_PROTO]
+    proto.write_text(
+        'syntax = "proto3"; import "benchhand/contracts/flow/activation.proto";', encoding="utf-8"
+    )
+    assert _well_known_types(proto, tmp_path) == []
 
 
 @needs_tsp
