@@ -243,6 +243,29 @@ def test_a_case_two_checks_miss_is_one_finding() -> None:
     ]
 
 
+def test_a_freeze_refuses_a_case_only_the_sibling_analysis_check_ran() -> None:
+    # record/bundle-manifest 1.2.0: the passing bundle's run ran as fea.stale_cases, so it is no fea.all_cases
+    # evidence for the case, and the freeze is refused with the case missing.
+    stale = SealedBundle(
+        ".benchhand/sealed/checks/v4/fea-hinge_torque",
+        BundleKind.checks,
+        SHA,
+        seal_verified=True,
+        complete=True,
+        rows=(PASS,),
+        producer="cad-analysis",
+        case="hinge_torque",
+        check="fea.stale_cases",
+        expected_when_run=True,
+    )
+    outputs = {Iteration.full: ("fea.all_cases",), Iteration.design_freeze: ()}
+    version, evidence = _derived(outputs, (stale,), {"fea.all_cases": ("hinge_torque",)})
+    assert [facts.present for facts in evidence.expected_checks] == [False]
+    assert _codes(invariant_refusals(version, evidence.missing_cases)) == [
+        (invariant.CASE_MISSING, "hinge_torque")
+    ]
+
+
 def test_an_absent_check_with_no_applicable_obligation_isnt_missing() -> None:
     # FR-072: form_check.due is selected at full unconditionally, but none of its obligations applies here.
     outputs = {Iteration.full: ("validate", "form_check.due"), Iteration.design_freeze: ()}

@@ -14,7 +14,7 @@ dependencies = [
 ]
 
 [project.scripts]
-benchhand = "benchhand.cli:app"
+benchhand = "benchhand.cli:main"
 
 [tool.uv.sources]
 benchhand-core = { workspace = true }

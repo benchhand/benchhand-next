@@ -270,14 +270,6 @@ def accepted_headers(row_schema: dict[str, Any]) -> tuple[tuple[str, ...], ...]:
     return tuple(layout.header(group | subset) for group in groups for subset in subsets)
 
 
-def _csv_rows(text: str) -> list[list[str]]:
-    reader = csv.reader(io.StringIO(text, newline=""), strict=True)
-    try:
-        return list(reader)
-    except csv.Error as error:
-        raise FormatError(f"line {reader.line_num}: {error}") from error
-
-
 def _csv_records(stream: io.StringIO) -> Iterator[tuple[int, list[str]]]:
     """Each CSV record of `stream` with the line it starts on, read as it is asked for; a quoted cell can span
     lines. Between two records, `stream` stands just after the record last given."""
@@ -376,18 +368,23 @@ def _keyed_row(
     return KeyedRow(line=line, width=len(cells), cells=read)
 
 
-def parse_csv(text: str, row_schema: dict[str, Any]) -> list[dict[str, Any]]:
-    rows = _csv_rows(text)
+def parse_csv(text: str, row_schema: dict[str, Any], *, max_rows: int | None = None) -> list[dict[str, Any]]:
+    """The rows of `text`, whose header is one of the schema's accepted headers. Past `max_rows` data rows,
+    TooLarge, and no record after the bound is parsed."""
+    stream = io.StringIO(text, newline="")
+    records = _csv_records(stream)
+    first = next(records, None)
+    header = tuple(first[1]) if first is not None else ()
+    data = _data_records(
+        stream, records, max_rows
+    )  # before the header check: too many rows is too_large first
     headers = accepted_headers(row_schema)
-    header = tuple(rows[0]) if rows else ()
     if header not in headers:
         expected = " or ".join(",".join(columns_) for columns_ in headers)
         raise FormatError(f"expected CSV columns in order: {expected}")
     by_name = {column.name: column for column in columns(row_schema)}
     parsed = []
-    for number, cells in enumerate(rows[1:], start=2):
-        if not cells:
-            continue
+    for number, cells in data:
         if len(cells) != len(header):
             raise FormatError(f"line {number}: {len(cells)} cells, expected {len(header)}")
         parsed.append(_csv_row(number, header, cells, by_name))

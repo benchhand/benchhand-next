@@ -40,6 +40,7 @@ import "./cel/profile.tsp";
 import "./cel/scope.tsp";
 import "./cel/settings.tsp";
 import "./common/cel.tsp";
+import "./common/check.tsp";
 import "./common/finding.tsp";
 import "./common/quantity.tsp";
 import "./common/url.tsp";

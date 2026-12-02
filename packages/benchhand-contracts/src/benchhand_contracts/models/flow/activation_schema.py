@@ -150,18 +150,6 @@ class LightReviewFinding(ContractModel):
     """
 
 
-class ProvisionalChecks(ContractModel):
-    """
-    The fast checks a provisional step requires on one version, each once
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    items: list[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$")]]
-
-
 class DrawingFacts(ContractModel):
     """
     One drawing of a version
@@ -173,38 +161,6 @@ class DrawingFacts(ContractModel):
     )
     id: str
     published: bool
-
-
-class ExpectedCheckFacts(ContractModel):
-    """
-    One expected check of a version, at one iteration
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    check: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$")]
-    """
-    A check id of the checks_by_iteration list, such as sweep.full or evidence.check
-    """
-    iteration: Iteration
-    present: bool
-    """
-    A result of the check exists on the version
-    """
-    bound: bool
-    """
-    Its bundle is bound to the version's manifest
-    """
-    sealed: bool
-    """
-    Its seal verifies over every file it lists
-    """
-    complete: bool
-    """
-    It has an outcome for every expected obligation
-    """
 
 
 class ResultOutcome(Enum):
@@ -559,6 +515,18 @@ class LightReviewFindings(ContractModel):
     items: list[LightReviewFinding]
 
 
+class ProvisionalChecks(ContractModel):
+    """
+    The fast checks a provisional step requires on one version, each once
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    items: list[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$")]]
+
+
 class FindingFacts(ContractModel):
     """
     One producer finding on the version, as its result bundle holds it, with its effective disposition from the findings record (record/manufacturing-findings). The effective disposition is the latest disposition that names the same finding id and the same producer bundle and manifest sha256; a finding that no disposition names reads open. An accepted_not_verified disposition names a result row, never a finding, so it sets no finding's status and shows only as the row's accepted_not_verified (FR-071)
@@ -615,7 +583,7 @@ class FastCheckFacts(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    id: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$")]
+    id: Annotated[str, Field(examples=["fea.stale_cases"], pattern="^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$")]
     """
     A check id of the checks_by_iteration list, such as sweep.full or evidence.check
     """
@@ -650,6 +618,40 @@ class OutputFacts(ContractModel):
     """
 
 
+class ExpectedCheckFacts(ContractModel):
+    """
+    One expected check of a version, at one iteration
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    check: Annotated[
+        str, Field(examples=["fea.stale_cases"], pattern="^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$")
+    ]
+    """
+    A check id of the checks_by_iteration list, such as sweep.full or evidence.check
+    """
+    iteration: Iteration
+    present: bool
+    """
+    A result of the check exists on the version
+    """
+    bound: bool
+    """
+    Its bundle is bound to the version's manifest
+    """
+    sealed: bool
+    """
+    Its seal verifies over every file it lists
+    """
+    complete: bool
+    """
+    It has an outcome for every expected obligation
+    """
+
+
 class ResultFacts(ContractModel):
     """
     One result of an expected check. A result is applicable only when both due and in_scope hold (FR-072)
@@ -659,7 +661,9 @@ class ResultFacts(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    check: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$")]
+    check: Annotated[
+        str, Field(examples=["fea.stale_cases"], pattern="^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$")
+    ]
     """
     A check id of the checks_by_iteration list, such as sweep.full or evidence.check
     """

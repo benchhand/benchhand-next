@@ -60,6 +60,11 @@ class FlowCel(Protocol):
         """Evaluate a program that `check` gave, without checking it again."""
         ...
 
+    def constant(self, scope: ScopeSlot, program: object) -> object | None:
+        """The value of a program that `check` gave for `scope`, when it is a constant: it reads no variable of
+        its scope, so no activation is needed. None when it isn't one, or when it fails (fail closed)."""
+        ...
+
 
 # STUB(bhn-fl87): spec 002's host adapter replaces this default.
 class CelHostUnavailable:
@@ -70,3 +75,6 @@ class CelHostUnavailable:
 
     def eval(self, program: object, activation: Mapping[str, object]) -> object:
         raise CelUnavailableError("eval")
+
+    def constant(self, scope: ScopeSlot, program: object) -> object | None:
+        raise CelUnavailableError("constant")

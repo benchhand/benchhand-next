@@ -13,7 +13,7 @@ direction: right
     "fast_checks": "FastCheckFacts[]" { constraint: "req" }
     "provisional_checks": "ProvisionalChecks"
     "drawings": "DrawingFacts[]" { constraint: "req" }
-    "failed": "CheckId[]" { constraint: "req" }
+    "failed": "check_id[]" { constraint: "req" }
     "outputs": "OutputFacts[]" { constraint: "req" }
     "expected_checks": "ExpectedCheckFacts[]" { constraint: "req" }
     "results": "ResultFacts[]" { constraint: "req" }
@@ -24,7 +24,7 @@ direction: right
     class: owned
     label: "FastCheckFacts  «type»"
     shape: sql_table
-    "id": "CheckId" { constraint: "req" }
+    "id": "check_id" { constraint: "req" }
     "status": "outcome = pass|fail|unknown|not_applicable|not_assessed" { constraint: "req" }
     "current": "boolean" { constraint: "req" }
   }
@@ -32,7 +32,7 @@ direction: right
     class: owned
     label: "ProvisionalChecks  «type»"
     shape: sql_table
-    "items": "CheckId[]" { constraint: "req" }
+    "items": "check_id[]" { constraint: "req" }
   }
   "flow_activation__DrawingFacts": {
     class: owned
@@ -54,7 +54,7 @@ direction: right
     class: owned
     label: "ExpectedCheckFacts  «type»"
     shape: sql_table
-    "check": "CheckId" { constraint: "req" }
+    "check": "check_id" { constraint: "req" }
     "iteration": "Iteration = inner|commit|provisional|full|design_freeze|rel…" { constraint: "req" }
     "present": "boolean" { constraint: "req" }
     "bound": "boolean" { constraint: "req" }
@@ -65,7 +65,7 @@ direction: right
     class: owned
     label: "ResultFacts  «type»"
     shape: sql_table
-    "check": "CheckId" { constraint: "req" }
+    "check": "check_id" { constraint: "req" }
     "bundle": "sealed_bundle_path" { constraint: "req" }
     "obligation": "obligation_id" { constraint: "req" }
     "outcome": "ResultOutcome = pass|fail|unknown|missing" { constraint: "req" }

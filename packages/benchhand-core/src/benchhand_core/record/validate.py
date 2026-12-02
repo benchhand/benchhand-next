@@ -33,7 +33,7 @@ from benchhand_core.record.rules import (
     visibility,
 )
 from benchhand_core.record.rules.assembly import Inventory, inventory, joints
-from benchhand_core.record.rules.completeness import BOM_ROW_CHECK, UNUSED_CHECK
+from benchhand_core.record.rules.completeness import BOM_REFUSED_REASON, BOM_ROW_CHECK, UNUSED_CHECK
 from benchhand_core.record.rules.completeness import check as completeness_check
 from benchhand_core.record.rules.margins import check as margins_check
 from benchhand_core.record.rules.retention import check as retention_check
@@ -82,6 +82,8 @@ def _part_rules(read: RecordRead) -> list[Finding]:
     findings.extend(completeness_check(read, placed))
     if read.bom is not None:
         findings.extend(bom.check(read.bom, read.parts, placed, read.refused_parts))
+    elif documents.BOM.path in read.refused_paths:
+        findings.append(info(CHECK_SKIPPED, documents.BOM.path, f"{BOM_CHECK} skipped: {BOM_REFUSED_REASON}"))
     return findings
 
 

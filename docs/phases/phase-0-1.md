@@ -138,7 +138,7 @@ Source: `/Users/sjors/personal/dev/benchhand-test-project/hw`, 4,220 files, 418 
 
 The original was only read. I copied it to a `mktemp -d` directory (`diff -rq` found the copy identical, log 00), ran everything on copies, and deleted the directory at the end. Raw logs are in `.git/agent-scratch/phase-gate/` in the main repo's git dir, not committed.
 
-`main` has no `record validate` and no evidence command. `benchhand --help` lists `version` and `record`, and `record` has only `migrate` (`packages/benchhand/src/benchhand/cli.py:21,29`). I ran `validate()` and `assess()` through the Python API with the driver scripts kept beside the logs. `benchhand` below means `uv run benchhand` from this worktree.
+`main` has no `record validate` and no evidence command. `benchhand --help` lists `version` and `record`, and `record` has only `migrate` (`packages/benchhand/src/benchhand/cli/app.py:21,29`). I ran `validate()` and `assess()` through the Python API with the driver scripts kept beside the logs. `benchhand` below means `uv run benchhand` from this worktree.
 
 | Step | Command | Exit | Result |
 |---|---|---|---|
