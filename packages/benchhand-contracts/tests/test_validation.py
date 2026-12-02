@@ -263,8 +263,8 @@ def test_violations_with_an_explicit_registry_judge_its_schemas_and_leave_the_de
 
 
 def test_violations_with_an_explicit_registry_redact_a_nested_dynamic_key() -> None:
-    """The redactor reads the explicit registry: a map key two levels down is written as *, a declared
-    property stays."""
+    """The redactor reads the explicit registry: a map key is written as *, and so is every key below it; a
+    declared property above the map stays."""
     nested = {
         "type": "object",
         "properties": {
@@ -278,7 +278,7 @@ def test_violations_with_an_explicit_registry_redact_a_nested_dynamic_key() -> N
     (found,) = violations(SYNTHETIC, {"groups": {"private-key": {"n": "x"}}}, registry=fresh)
     assert (found.pointer, found.public_pointer, found.schema_path) == (
         "/groups/private-key/n",
-        "/groups/*/n",
+        "/groups/*/*",
         f"{SYNTHETIC}#/properties/groups/additionalProperties/properties/n/type",
     )
 
@@ -514,3 +514,52 @@ def test_below_an_id_that_is_no_string_every_key_is_masked() -> None:
         "properties": {"inner": {"$id": 5, "properties": {"name": {"type": "string"}}}},
     }
     assert _redacted(schema, "inner", "name") == "/inner/*"
+
+
+def _map_of_marked(keyword: str) -> dict[str, Any]:
+    """An object whose values, under ``keyword``, are objects an ``allOf`` conjunct declares ``marker`` in."""
+    value = {"allOf": [{"type": "object", "properties": {"marker": {"type": "string"}}}]}
+    if keyword == "patternProperties":
+        return {"type": "object", "patternProperties": {"^": value}}
+    return {"type": "object", "additionalProperties": value}
+
+
+@pytest.mark.parametrize("keyword", ["additionalProperties", "patternProperties"])
+def test_a_violation_below_a_map_key_has_every_key_masked_even_one_the_value_schema_declares(
+    keyword: str,
+) -> None:
+    """A map's value schema is reached through a key the instance picks, so it authorizes no key below it."""
+    fresh = Registry().with_resource(
+        SYNTHETIC, Resource.from_contents(_synthetic_document(_map_of_marked(keyword)))
+    )
+    (found,) = violations(SYNTHETIC, {"k": {"marker": 7}}, registry=fresh)
+    assert found.pointer == "/k/marker"
+    assert found.public_pointer == "/*/*"
+
+
+def test_a_malformed_id_in_an_unused_anyof_branch_leaves_the_real_finding() -> None:
+    """Entering that branch's scope fails, so the branch is dropped from the walk instead of raising."""
+    schema = {
+        "type": "object",
+        "properties": {"n": {"type": "string"}},
+        # The validator stops at the first branch that matches, so it never enters the malformed one.
+        "anyOf": [True, {"$id": "http://[malformed"}],
+    }
+    fresh = Registry().with_resource(SYNTHETIC, Resource.from_contents(_synthetic_document(schema)))
+    (found,) = violations(SYNTHETIC, {"n": 7}, registry=fresh)
+    assert (found.public_pointer, found.schema_path) == ("/n", f"{SYNTHETIC}#/properties/n/type")
+
+
+@pytest.mark.parametrize("ref", ["#/$defs/text/0", "#/$defs/number/x"])
+def test_a_key_under_a_ref_that_traverses_a_scalar_is_masked(ref: str) -> None:
+    schema = {"type": "object", "properties": {"a": {"$ref": ref}}, "$defs": {"text": "str", "number": 5}}
+    assert _redacted(schema, "a", "k") == "/a/*"
+
+
+def test_a_key_under_a_ref_into_a_schema_whose_id_is_no_string_is_masked() -> None:
+    schema = {
+        "type": "object",
+        "properties": {"a": {"$ref": "#/$defs/odd/properties/k"}},
+        "$defs": {"odd": {"$id": 5, "properties": {"k": {"properties": {"name": {"type": "string"}}}}}},
+    }
+    assert _redacted(schema, "a", "name") == "/a/*"

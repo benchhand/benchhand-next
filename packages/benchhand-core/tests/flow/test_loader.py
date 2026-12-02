@@ -1248,7 +1248,8 @@ def test_a_contribution_for_a_step_its_gate_lacks_is_refused(flow_folder: Path) 
     issue = _only(
         _load_contributions(flow_folder, _contribution("acme", gates=gates)), loader.CONTRIBUTION_NO_STEP
     )
-    assert (issue.file, issue.pointer) == (f"provider/acme/{_CONTRIBUTION_FILE}", "/gates/*/provisional")
+    # The step sits below a gate id, a map key, so it is masked too.
+    assert (issue.file, issue.pointer) == (f"provider/acme/{_CONTRIBUTION_FILE}", "/gates/*/*")
     assert issue.line is not None
 
 
@@ -1271,7 +1272,7 @@ def test_each_gate_kind_accepts_exactly_its_own_steps(
         assert load.flow is not None, load.issues
     else:
         issue = _only(load, loader.CONTRIBUTION_NO_STEP)
-        assert issue.pointer == f"/gates/*/{step}"
+        assert issue.pointer == "/gates/*/*"
 
 
 def test_an_unavailable_cel_host_keeps_the_providers_other_findings(flow_folder: Path) -> None:

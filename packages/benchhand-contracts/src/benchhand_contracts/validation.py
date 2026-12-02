@@ -10,6 +10,10 @@ Schema ids are the ``$id`` of a contract, optionally with a JSON pointer fragmen
 The Python and the generated TypeScript (Ajv) validators agree: ``format`` is an annotation in both,
 ``pattern`` is an ECMAScript regular expression in both, NaN and Infinity are never valid numbers, and a string or
 object key that holds a lone surrogate is never valid I-JSON.
+
+A violation's ``public_pointer`` shows only the object keys that a schema which always applies declares, reached
+from the root through named ``properties``. Every other key is masked as ``*``: a map's keys, every key below a
+map key, and a key only an ``anyOf``/``oneOf`` branch declares. Array indices stay.
 """
 
 from __future__ import annotations
@@ -58,8 +62,8 @@ class ContractViolation(ValueError):
         self.missing = missing
         """For a ``required`` violation, the property the schema asks for and the instance lacks."""
         self.public_pointer = pointer
-        """``pointer`` with every object key that no packaged contract declares as a property, such as a key
-        of a map, written as ``*``. Array indices and declared property names stay. ``violations`` sets it;
+        """``pointer`` with every object key that the module's disclosure rule doesn't show, such as a key of a
+        map or any key below one, written as ``*``. Array indices stay. ``violations`` sets it;
         a violation built elsewhere keeps ``pointer``."""
 
 
@@ -372,13 +376,13 @@ def redacted_pointer(
 ) -> str:
     """The JSON pointer of ``parts`` in an instance of the schema at ``schema_id``, with every object key written
     as ``*`` unless a subschema that always applies at that depth names it under ``properties``: one reached
-    from the root through ``properties``, the value schemas of a map (``additionalProperties`` and
-    ``patternProperties``), array items, ``$ref`` and ``allOf`` alone, never through an ``anyOf``/``oneOf``
-    branch or ``then``/``else``. A map's own keys are masked.
+    from the root through named ``properties``, array items, ``$ref`` and ``allOf`` alone, never through the
+    value schemas of a map (``additionalProperties`` and ``patternProperties``), an ``anyOf``/``oneOf`` branch
+    or ``then``/``else``. A map's own keys are masked, and so is every key below one.
     It is an allow-list: a key only a branch names is masked, whatever the other branches take, since which
     branch applies is unknown. Each ``$ref`` resolves in the scope of the schema that holds it, entering every
     embedded ``$id`` on the way as the validator does; a key below a ``$ref`` that doesn't resolve, or below an
-    ``$id`` that is no string, is masked (fail closed). Below a key no schema takes, every key is masked, since
+    ``$id`` that is no string or isn't a valid URI, is masked (fail closed). Below a key no schema takes, every key is masked, since
     the schema says nothing there. The one exception, only when ``union_labels`` says ``parts`` is a pydantic
     location, is the label pydantic writes for a union's branch, which is not in the instance: it is masked,
     and past it the walk stays at the union. An instance path holds no such label, so by default every
@@ -397,7 +401,7 @@ def redacted_pointer(
         declared = any(part in schema.get("properties", {}) for schema, _ in always)
         shown.append(part if declared else "*")
         if named or mapped:
-            nodes, fixed = below, _key_in(always, part)[2]
+            nodes, fixed = below, _named_below(always, part)
         elif not (union_labels and _is_union_label(leaves, part)):
             nodes, fixed = [], []
     return _pointer(shown)
@@ -407,18 +411,19 @@ def _enter(resolver: Resolver, segments: tuple[str | int, ...], child: Any) -> l
     """``child``, reached through ``segments`` from a schema in ``resolver``'s scope, with the resolver of its
     own scope: referencing enters ``child``'s ``$id`` where ``segments`` make it a subresource, so a relative
     ``$ref`` in ``child`` resolves as the validator resolves it. ``[]`` when that scope is unknown, an ``$id``
-    that is no string, so nothing below ``child`` is trusted."""
+    that is no string or isn't a valid URI, so nothing below ``child`` is trusted."""
     if not isinstance(child, dict):
         return [(child, resolver)]
     if "$id" in child and not isinstance(child["$id"], str):
         return []
     subresource = DRAFT202012.create_resource(child)
-    return [
-        (
-            child,
-            DRAFT202012.maybe_in_subresource(segments=segments, resolver=resolver, subresource=subresource),
+    try:
+        scope = DRAFT202012.maybe_in_subresource(
+            segments=segments, resolver=resolver, subresource=subresource
         )
-    ]
+    except ValueError:  # urllib refuses a malformed $id, such as one with an unclosed IPv6 bracket.
+        return []
+    return [(child, scope)]
 
 
 def _subschemas(schema: dict[str, Any], resolver: Resolver, keywords: tuple[str, ...]) -> list[_Node]:
@@ -445,7 +450,9 @@ def _is_union_label(leaves: list[_Node], part: str) -> bool:
 def _lookup(resolver: Resolver, ref: str) -> list[_Node]:
     try:
         resolved = resolver.lookup(ref)
-    except (Unresolvable, ValueError):  # A non-numeric index into an array is a ValueError.
+    # A non-numeric index into an array, or a malformed $id on the way, is a ValueError; a pointer through a
+    # scalar, or through a schema whose $id is no string, is an AttributeError in referencing.
+    except (Unresolvable, ValueError, AttributeError):
         return []
     return [(resolved.contents, resolved.resolver)]
 
@@ -493,6 +500,18 @@ def _key_in(leaves: list[_Node], key: str) -> tuple[bool, bool, list[_Node]]:
                 node for segments, subschema in taken for node in _enter(resolver, segments, subschema)
             )
     return named, mapped, below
+
+
+def _named_below(leaves: list[_Node], key: str) -> list[_Node]:
+    """The subschemas the leaves that name ``key`` under ``properties`` hold for it, each in its own scope: the
+    only way a schema that always applies reaches the next depth, since a map's value schemas sit below a key
+    the instance picks."""
+    return [
+        node
+        for schema, resolver in leaves
+        if key in schema.get("properties", {})
+        for node in _enter(resolver, ("properties", key), schema["properties"][key])
+    ]
 
 
 def _map_value_schemas(schema: dict[str, Any], key: str) -> list[tuple[tuple[str, ...], Any]] | None:
