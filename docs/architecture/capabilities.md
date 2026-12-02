@@ -23,7 +23,7 @@ The general model of benchhand: each capability (a feature), the MCP tools and C
 | no phase | 5 | 0 | 0 | 5 | 0 | 0 | 0 | 5 |
 | **all** | **97** | 7 | 5 | 72 | 12 | 1 | 76 | 21 |
 
-MCP tools: 108 (39 planned, 63 proposed, 6 dropped). CLI commands: 30 (2 built, 15 planned, 13 proposed). Prototype commands: 73. Open questions: 20. Doc corrections: 1.
+MCP tools: 108 (39 planned, 63 proposed, 6 dropped). CLI commands: 30 (2 built, 15 planned, 13 proposed). Prototype commands: 73. Open questions: 18. Doc corrections: 1.
 
 ## Capabilities by phase
 
@@ -1083,16 +1083,6 @@ Which subcommands does the CLI have? The lists differ, and `main` has two comman
 - Blocking: yes. Owner: project-owner. Decision needed: The CLI subcommand list, reconciling D1, ADR-0001 and the version and record migrate commands on main, before the cli-app spec.
 - Cited by: [record-migrate](#record-migrate), [mcp-server](#mcp-server), [cli-app](#cli-app), `benchhand version`, `benchhand record migrate`, `benchhand rules compile`
 
-### policy-resources
-
-How does the agent read and change gate modes over MCP? D3 says the `policy.*` resources change them, but an MCP resource is read-only, and ADR-0018 makes a tool the baseline for readable content. No policy tool is named. (catalogue)
-
-- Pointers: `docs/design-plan.md:11`, `docs/adr/0018-baseline-and-no-forms.md:28`
-- `docs/design-plan.md:11`: `benchhand policy` and the `policy.*` resources change it, and every relaxation is recorded in a DR.
-- `docs/adr/0018-baseline-and-no-forms.md:28`: readable content comes from a tool; a resource is an enhancement.
-- Blocking: yes. Owner: project-owner. Decision needed: The tools that read and change gate modes over MCP, with the policy.* resources as an enhancement, or no MCP path at all.
-- Cited by: [gate-policy](#gate-policy), `policy.get`
-
 ### cancel-tool
 
 The plan names jobs.start, jobs.status and jobs.result, and no cancel tool, although the job service cancels. (existing)
@@ -1224,14 +1214,6 @@ The CAD-libraries study (lane 8, adoption item 1) proposes a bounded envelope wi
 - Pointers: `contracts/envelope/envelope.tsp:18`
 - Blocking: yes. Owner: project-owner. Decision needed: Whether to accept the bounded envelope with truncated, estimate and a retrieve handle.
 - Cited by: [bounded-results](#bounded-results)
-
-### setup-over-mcp
-
-Can the agent run setup? The plan makes setup a CLI command that includes the managed FreeCAD install, and env.doctor only reports; no tool installs anything. (catalogue)
-
-- Pointers: `docs/design-plan.md:249`, `docs/design-plan.md:258`
-- Blocking: yes. Owner: project-owner. Decision needed: Whether the agent can run setup over MCP, or setup stays a CLI command that env.doctor points to.
-- Cited by: [setup](#setup), `benchhand setup`
 
 ### sketch-mode-checks
 
@@ -1453,7 +1435,6 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - ADRs: ADR-0003, ADR-0006, ADR-0020
 - Note: The owner decided the composition on 2026-11-27. Contributed lists run in ascending provider name, then the flow's list, which is final; a list that gives its kind's no-match value falls through; rigor is the union of every list's messages, and no list waives one (docs/phases/phase-0-1.md:125, docs/adr/0020-cel-rule-pipeline.md:228-234). The owner decided on 2026-11-28 that the design-freeze and release gates are never auto, and that another gate may be auto when the policy cites the decision that set it (docs/specs/flow-engine.md REQ-27, docs/contract/policy.md:15).
 - Source: plan: `docs/design-plan.md:552`
-- Open questions: [policy-resources](#policy-resources)
 
 ### decision-records
 
@@ -1827,7 +1808,6 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - ADRs: ADR-0001, ADR-0002, ADR-0005
 - Source: plan: `docs/design-plan.md:576`
 - Prototype: `skills/cad-flow/scripts/setup.py`
-- Open questions: [setup-over-mcp](#setup-over-mcp)
 
 ### record-ops
 

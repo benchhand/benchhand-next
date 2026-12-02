@@ -348,7 +348,8 @@ def check_registry(catalogue: Catalogue, registry: dict[str, Any]) -> list[str]:
     execution mode, phase or flag. The descriptor is the source and the catalogue is checked against it.
 
     An admin descriptor is no MCP tool, so it matches the CLI entry of the same words (``policy.set`` matches
-    ``policy set``). A CLI entry has no stage-gate class, execution mode or flag: it must have role ``admin``
+    ``policy set``), and any MCP tool row of its name, built or planned, is a problem (FR-018). A CLI entry has
+    no stage-gate class, execution mode or flag: it must have role ``admin``
     and the descriptor's phase."""
     descriptors = {entry["descriptor"]["name"]: entry["descriptor"] for entry in registry["tools"]}
     tools = {tool["name"]: tool for tool in catalogue.tools}
@@ -361,6 +362,11 @@ def check_registry(catalogue: Catalogue, registry: dict[str, Any]) -> list[str]:
     for name, descriptor in descriptors.items():
         if descriptor["access"] == "admin":
             problems += _admin_problems(name, descriptor, commands.get(name.replace(".", " ")))
+            if name in tools:
+                problems.append(
+                    f"tool {name}: the descriptor's access is admin, and the catalogue lists an MCP tool for it"
+                    " (an admin command has no MCP tool, spec 011 FR-018)"
+                )
         else:
             problems += _tool_problems(name, descriptor, tools.get(name))
     return problems

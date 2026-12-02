@@ -57,27 +57,6 @@ open_questions:
       - source: packages/benchhand/src/benchhand/cli/app.py:17
         says: main has version and record migrate, and neither list
           names them.
-  - id: policy-resources
-    blocking: true
-    owner: project-owner
-    decision_needed: 'The tools that read and change gate modes over MCP,
-      with the policy.* resources as an enhancement, or no MCP path at
-      all.'
-    origin: catalogue
-    question: How does the agent read and change gate modes over MCP?
-      D3 says the `policy.*` resources change them, but an MCP resource
-      is read-only, and ADR-0018 makes a tool the baseline for readable
-      content. No policy tool is named.
-    pointers:
-      - docs/design-plan.md:11
-      - docs/adr/0018-baseline-and-no-forms.md:28
-    positions:
-      - source: docs/design-plan.md:11
-        says: '`benchhand policy` and the `policy.*` resources change
-          it, and every relaxation is recorded in a DR.'
-      - source: docs/adr/0018-baseline-and-no-forms.md:28
-        says: readable content comes from a tool; a resource is an
-          enhancement.
   - id: cancel-tool
     blocking: true
     owner: project-owner
@@ -256,18 +235,6 @@ open_questions:
       that retrieves a saved result is named.
     pointers:
       - contracts/envelope/envelope.tsp:18
-  - id: setup-over-mcp
-    blocking: true
-    owner: project-owner
-    decision_needed: 'Whether the agent can run setup over MCP, or setup
-      stays a CLI command that env.doctor points to.'
-    origin: catalogue
-    question: Can the agent run setup? The plan makes setup a CLI
-      command that includes the managed FreeCAD install, and env.doctor
-      only reports; no tool installs anything.
-    pointers:
-      - docs/design-plan.md:249
-      - docs/design-plan.md:258
   - id: sketch-mode-checks
     blocking: false
     owner: project-owner
@@ -729,8 +696,6 @@ capabilities:
       - flow-engine
       - decision-records
       - rule-lists
-    open_questions:
-      - policy-resources
     adrs:
       - 3
       - 6
@@ -1460,8 +1425,6 @@ capabilities:
       - skills/cad-flow/scripts/setup.py
     depends_on:
       - freecad-runtime
-    open_questions:
-      - setup-over-mcp
     adrs:
       - 1
       - 2
@@ -3884,8 +3847,6 @@ tools:
     implied_by:
       - docs/design-plan.md:11
       - docs/design-plan.md:250
-    open_questions:
-      - policy-resources
 
   # Phase 4: output, inspect, calculator, motion, drawing, analysis,
   # BOM and release.
@@ -4939,8 +4900,6 @@ cli:
     source:
       kind: plan
       ref: docs/design-plan.md:249
-    open_questions:
-      - setup-over-mcp
   - name: policy get
     capability: gate-policy
     status: planned

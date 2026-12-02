@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import copy
+import json
 from pathlib import Path
 from typing import Any
 
@@ -686,10 +687,25 @@ def test_an_admin_descriptor_that_disagrees_with_its_cli_entry_is_reported(chang
     assert problems == [f"CLI command policy set, the entry of descriptor policy.set: {message}"]
 
 
-def test_an_admin_descriptor_is_not_matched_to_an_mcp_tool_of_its_name() -> None:
+@pytest.mark.parametrize("status", ["built", "planned"])
+def test_an_admin_descriptor_with_an_mcp_tool_row_of_its_name_is_reported(status: str) -> None:
     data = _registry_catalogue()
-    data["tools"].append({**data["tools"][1], "name": "policy.set", "status": "planned"})
-    assert _registry_problems(data, _agreeing()) == []
+    data["tools"].append({**data["tools"][1], "name": "policy.set", "status": status})
+    problems = _registry_problems(data, _agreeing())
+    assert len(problems) == 1
+    assert problems[0].startswith("tool policy.set: the descriptor's access is admin")
+
+
+def test_a_registry_file_is_read_from_disk_and_its_mismatch_reported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The loader reads the file: a loader that returned an empty registry would report no mismatch."""
+    descriptors = _agreeing()
+    descriptors[0]["phase"] = 5
+    (tmp_path / "registry.json").write_text(json.dumps(_registry(*descriptors)), encoding="utf-8")
+    monkeypatch.setattr(checks, "REGISTRY_FILE", "registry.json")
+    problems = checks._registry(Catalogue(_registry_catalogue()), tmp_path)
+    assert "tool model.build: phase is 5 in the descriptor and 4 in the catalogue" in problems
 
 
 def test_a_missing_registry_file_is_a_problem_and_not_an_empty_registry(
