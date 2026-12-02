@@ -8,7 +8,12 @@
 calls tar is ``@typespec/compiler``'s package download. ``tsp install`` and ``tsp init`` run it
 (``core/cli/cli.js:272``, ``init/init.js:83``, both through ``install/install.js:61``); ``tsp compile`` and the
 ``compile()`` API don't. The ignore is honest only while nothing here runs those entry points, so this test scans
-every tracked text file, whatever its type, and fails when one does."""
+every tracked text file, whatever its type, and fails when one does.
+
+The guard is a literal accident check under the single-user threat model (003 FR-063), not a defence against a
+writer who means to evade it. It matches the text of a command, so it does not trace variables or build
+strings: ``[str(contracts_dir / TSP), "init"]``, with ``TSP`` a path constant, gets past it, and so does a command
+built at run time or split over more than 80 characters."""
 
 from __future__ import annotations
 
@@ -49,29 +54,41 @@ COMMAND_FILE = re.compile(r"(?:^|/)(?:justfile|mise\.toml)$|\.(?:sh|just|yml|yam
 BARE_TSP = re.compile(rf"^\s*(?:[-\w]+\s+)*{TSP}\s*(?:[;&|)]|$)", re.MULTILINE)
 
 
-def violations(path: str, text: str) -> list[str]:
-    """What in ``text`` runs the compiler's package download, or ``tsp`` with no subcommand."""
+def installer_runs(text: str) -> list[str]:
+    """What in ``text`` can run the compiler's package download."""
     joined = text.replace("\\\n", " ")
-    found = [
+    return [
         f"{match.group(0).strip()!r}"
         for pattern in (SHELL_RUN, ARGV_RUN, CLI_ENTRY, INSTALLER_API)
         for match in pattern.finditer(joined)
     ]
+
+
+def violations(path: str, text: str) -> list[str]:
+    """What in ``text`` runs the compiler's package download, or ``tsp`` with no subcommand."""
+    found = installer_runs(text)
     if COMMAND_FILE.search(path):
-        code = "\n".join(line for line in joined.splitlines() if not line.lstrip().startswith("#"))
+        code = "\n".join(
+            line for line in text.replace("\\\n", " ").splitlines() if not line.lstrip().startswith("#")
+        )
         found += [f"bare {match.group(0).strip()!r}" for match in BARE_TSP.finditer(code)]
     if path.endswith("package.json"):
-        found += bare_tsp_in_scripts(text)
+        found += script_violations(text)
     return found
 
 
-def bare_tsp_in_scripts(text: str) -> list[str]:
-    """The ``package.json`` scripts that run ``tsp`` with no subcommand."""
+def script_violations(text: str) -> list[str]:
+    """The ``package.json`` scripts that run the package download or ``tsp`` with no subcommand, matched on the
+    decoded commands: raw JSON escapes a quote as ``\\"``, which hides ``pnpm exec "tsp" init``."""
     try:
         scripts = json.loads(text).get("scripts", {})
     except (json.JSONDecodeError, AttributeError):
         return []
-    return [f"bare script {value!r}" for value in scripts.values() if BARE_TSP.search(str(value))]
+    found: list[str] = []
+    for value in map(str, scripts.values()):
+        found += [f"script {run}" for run in installer_runs(value)]
+        found += [f"bare script {value!r}" for _ in BARE_TSP.finditer(value)]
+    return found
 
 
 def scan(root: Path, paths: list[str]) -> dict[str, list[str]]:
@@ -124,6 +141,10 @@ REGRESSIONS = {
     "continued shell line": ("justfile", "build:\n    pnpm exec tsp \\\n      install\n"),
     "workflow step": (".github/workflows/ci.yml", "      - run: pnpm --dir contracts exec tsp install\n"),
     "package.json script": ("contracts/package.json", '{"scripts": {"prepare": "tsp"}}\n'),
+    "package.json script with an escaped quote": (
+        "contracts/package.json",
+        '{"scripts": {"prepare": "pnpm exec \\"tsp\\" init"}}\n',
+    ),
     "test file": ("tests/helper.py", 'COMMAND = ["tsp", "install"]\n'),
 }
 

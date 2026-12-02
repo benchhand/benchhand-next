@@ -16,8 +16,8 @@ effectiveUntil = 2027-01-15
 reason = """\
 tar 7.5.24 is a dev-only dependency of @typespec/compiler 1.18.0, which pins tar ^7.5.22; the fix is tar 8. \
 The advisory is a hang in synchronous stream extraction (UnpackSync, or x({sync: true}) without `file`). \
-The compiler's only use of tar is the asynchronous extract in its package manager (tsp install), \
-which this repository never runs: the build runs tsp compile only. \
+The compiler's only use of tar is the asynchronous extract in its package download, run by `tsp install` (core/cli/cli.js:272) \
+and `tsp init` (init/init.js:83, then install/install.js:61); this repository runs neither: the build runs tsp compile only. \
 Drop this entry once @typespec/compiler allows tar 8 (bead bhn-xcxf).\
 """
 
