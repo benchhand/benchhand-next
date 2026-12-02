@@ -1274,25 +1274,26 @@ def test_descriptor_buf_on_path_is_the_pinned_version() -> None:
     check_buf_version()
 
 
-def test_descriptor_sets_that_bundle_wrappers_carry_protobuf_attribution() -> None:
-    """REUSE.toml gives Google's BSD-3-Clause to exactly the committed descriptor sets that hold the descriptor
-    of ``google/protobuf/wrappers.proto`` (NOTICE), and to none when no shipped scope reaches a nullable scalar."""
+def test_no_packaged_descriptor_set_holds_a_protobuf_well_known_type() -> None:
+    """No shipped scope reaches a nullable scalar, so no packaged descriptor set holds or imports any
+    ``google/protobuf/*`` file, and the package carries no protobuf licence (NOTICE)."""
     committed = sorted((REPO_ROOT / CEL_OUT).glob(f"*{DESCRIPTOR_SET_SUFFIX}"))
     assert committed
     bundling = {
-        path.relative_to(REPO_ROOT).as_posix()
+        path.relative_to(REPO_ROOT).as_posix(): sorted(
+            name
+            for file in descriptor_pb2.FileDescriptorSet.FromString(path.read_bytes()).file
+            for name in (file.name, *file.dependency)
+            if name.startswith("google/protobuf/")
+        )
         for path in committed
-        if WRAPPERS_PROTO.encode() in path.read_bytes()
     }
-    annotations = tomllib.loads((REPO_ROOT / "REUSE.toml").read_text(encoding="utf-8"))["annotations"]
-    attributed = [
-        a for a in annotations if "BSD-3-Clause" in a["SPDX-License-Identifier"] and CEL_OUT in str(a["path"])
-    ]
-    assert {path for a in attributed for path in a["path"]} == bundling
-    for annotation in attributed:
-        assert annotation["SPDX-License-Identifier"] == "MPL-2.0 AND BSD-3-Clause"
-        assert "2008 Google Inc." in annotation["SPDX-FileCopyrightText"]
-    assert (REPO_ROOT / "LICENSES" / "BSD-3-Clause.txt").is_file()
+    assert {path: names for path, names in bundling.items() if names} == {}, (
+        "a packaged descriptor set holds protobuf's well-known types (Copyright 2008 Google Inc., BSD-3-Clause): "
+        "restore the BSD-3-Clause attribution (LICENSES/BSD-3-Clause.txt, its REUSE.toml annotations, the "
+        "benchhand-contracts LICENSE-protobuf and licence expression) and the NOTICE paragraph for these files"
+    )
+    assert WRAPPERS_PROTO.startswith("google/protobuf/")
 
 
 @needs_tsp

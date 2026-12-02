@@ -120,16 +120,6 @@ precedence = "override"
 SPDX-FileCopyrightText = ["Google LLC", "2024-2026 Buf Technologies, Inc."]
 SPDX-License-Identifier = "Apache-2.0"
 
-# The benchhand-contracts wheel's copy of protobuf's licence, quoted from wrappers.proto, for any rule-scope
-# descriptor set that bundles google/protobuf/wrappers.proto (NOTICE). Such a descriptor set is annotated
-# "MPL-2.0 AND BSD-3-Clause" here; tests/test_contracts_gen_cel.py holds those annotations equal to the committed
-# descriptor sets that hold wrappers.proto, none while no shipped scope reaches a nullable scalar.
-[[annotations]]
-path = "packages/benchhand-contracts/LICENSE-protobuf"
-precedence = "override"
-SPDX-FileCopyrightText = "2008 Google Inc."
-SPDX-License-Identifier = "BSD-3-Clause"
-
 # Spec Kit (github/spec-kit v1.4.5): files written by `specify init --integration pi` from its MIT templates
 [[annotations]]
 path = [".specify/**", ".pi/prompts/speckit.*.md"]
