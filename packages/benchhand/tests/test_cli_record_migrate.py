@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 from benchhand import flags
-from benchhand.cli import app
+from benchhand.cli import cli_app as app
 from openfeature.provider.in_memory_provider import InMemoryFlag, InMemoryProvider
 from typer.testing import CliRunner, Result
 

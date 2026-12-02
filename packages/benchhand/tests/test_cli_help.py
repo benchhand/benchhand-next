@@ -6,7 +6,8 @@
 
 import re
 
-from benchhand.cli import app
+import typer.main
+from benchhand.cli import cli_app as app
 from benchhand.flags import RECORD_MIGRATION
 from typer.testing import CliRunner
 
@@ -15,9 +16,9 @@ BUILT = {"record", "version"}
 
 
 def test_top_level_commands_are_fr001_commands_built_so_far() -> None:
-    names = {c.name or c.callback.__name__ for c in app.registered_commands if c.callback}
-    names |= {g.name for g in app.registered_groups}
-    assert names == BUILT
+    group = typer.main.get_group(app)
+    listed = {name for name, command in group.commands.items() if not command.hidden}
+    assert listed == BUILT
 
 
 def test_record_migrate_help_says_experimental_and_names_its_flag() -> None:
