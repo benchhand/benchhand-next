@@ -361,7 +361,13 @@ _Node = tuple[Any, Resolver]
 _PYDANTIC_UNION_LABEL = regress.Regex(r"^[A-Za-z_][A-Za-z0-9_-]*(\[.*\])?$", "u")
 
 
-def redacted_pointer(schema_id: str, parts: Iterable[str | int], *, registry: Registry | None = None) -> str:
+def redacted_pointer(
+    schema_id: str,
+    parts: Iterable[str | int],
+    *,
+    registry: Registry | None = None,
+    union_labels: bool = False,
+) -> str:
     """The JSON pointer of ``parts`` in an instance of the schema at ``schema_id``, with every object key that
     the schema doesn't name under ``properties`` written as ``*``. The walk follows the schema at each segment,
     through ``$ref``, ``allOf``, ``anyOf``, ``oneOf``, ``then`` and ``else``. A key matched through
@@ -370,9 +376,11 @@ def redacted_pointer(schema_id: str, parts: Iterable[str | int], *, registry: Re
     through ``properties``, array items, ``$ref`` and ``allOf`` alone, never through an ``anyOf``/``oneOf``
     branch or ``then``/``else``. A key named only under a branch and open in another is ambiguous, so it is
     redacted; so is any key below a ``$ref`` that doesn't resolve (fail closed). A key no schema takes is
-    redacted, and so is every key below it, since the schema says nothing there. The one exception is the
-    label pydantic writes for a union's branch, which is not in the instance: past it the walk stays at the
-    union. Array indices stay. ``registry`` replaces the packaged contracts."""
+    redacted, and so is every key below it, since the schema says nothing there. The one exception, only when
+    ``union_labels`` says ``parts`` is a pydantic location, is the label pydantic writes for a union's branch,
+    which is not in the instance: past it the walk stays at the union. An instance path holds no such label, so
+    by default every unmatched key clears the walk. Array indices stay. ``registry`` replaces the packaged
+    contracts."""
     nodes = _lookup((_registry() if registry is None else registry).resolver(), schema_id)
     fixed = nodes
     shown: list[str | int] = []
@@ -388,7 +396,7 @@ def redacted_pointer(schema_id: str, parts: Iterable[str | int], *, registry: Re
         shown.append(part if declared or (named and not mapped) else "*")
         if named or mapped:
             nodes, fixed = below, _properties_at(always, part)
-        elif not _is_union_label(leaves, part):
+        elif not (union_labels and _is_union_label(leaves, part)):
             nodes, fixed = [], []
     return _pointer(shown)
 

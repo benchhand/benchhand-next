@@ -312,10 +312,10 @@ def test_schema_at_an_unknown_id_is_an_error() -> None:
         schema_at(f"{CONTRACTS}provider/settings.schema.json#/$defs/PinnedManifest/required/not-an-index")
 
 
-def _redacted(schema: dict[str, Any], *parts: str | int) -> str:
+def _redacted(schema: dict[str, Any], *parts: str | int, union_labels: bool = False) -> str:
     document = _synthetic_document(schema)
     fresh = Registry().with_resource(SYNTHETIC, Resource.from_contents(document))
-    return validation.redacted_pointer(SYNTHETIC, parts, registry=fresh)
+    return validation.redacted_pointer(SYNTHETIC, parts, registry=fresh, union_labels=union_labels)
 
 
 def test_an_allof_conjunct_that_declares_a_key_keeps_it_while_a_map_key_stays_masked() -> None:
@@ -396,5 +396,35 @@ def test_a_pydantic_union_tag_keeps_the_walk_at_the_union() -> None:
     """Pydantic puts the branch's class name in a location; the key after it is the branch's own."""
     branch = {"type": "object", "properties": {"time": {"type": "string"}}, "additionalProperties": False}
     schema = {"oneOf": [branch, {**branch, "required": ["time"]}]}
-    assert _redacted(schema, "BenchhandEntry1", "time") == "/*/time"
-    assert _redacted(schema, "not a tag", "time") == "/*/*"
+    assert _redacted(schema, "BenchhandEntry1", "time", union_labels=True) == "/*/time"
+    assert _redacted(schema, "not a tag", "time", union_labels=True) == "/*/*"
+
+
+def test_in_an_instance_path_a_label_shaped_key_under_a_union_clears_the_walk() -> None:
+    """An instance path holds no pydantic label, so a key no schema takes is the instance's own, however it
+    looks, and a key below it can't be matched to a declaration at the union's depth."""
+    schema = {
+        "type": "object",
+        "properties": {"name": {"type": "string"}},
+        "additionalProperties": False,
+        "oneOf": [{"required": ["name"]}, {"required": ["name"]}],
+    }
+    assert _redacted(schema, "Unknown1", "name") == "/*/*"
+    assert _redacted(schema, "Unknown1", "name", union_labels=True) == "/*/name"
+
+
+def test_a_violation_below_a_key_branches_split_on_has_the_key_masked_in_its_public_pointer() -> None:
+    """The public pointer the validation middleware copies into a finding and its message. The tag picks the
+    branch that maps keys under ``p``; the other branch names ``secret`` there, so the key stays masked."""
+    named = {"type": "object", "properties": {"secret": {"type": "string"}}}
+    open_map = {"type": "object", "additionalProperties": {"type": "string"}}
+    wrap = {
+        "oneOf": [
+            {"type": "object", "properties": {"kind": {"const": "named"}, "p": named}},
+            {"type": "object", "properties": {"kind": {"const": "open"}, "p": open_map}},
+        ]
+    }
+    schema = {"type": "object", "properties": {"wrap": wrap}}
+    fresh = Registry().with_resource(SYNTHETIC, Resource.from_contents(_synthetic_document(schema)))
+    (found,) = violations(SYNTHETIC, {"wrap": {"kind": "open", "p": {"secret": 7}}}, registry=fresh)
+    assert found.public_pointer == "/wrap/p/*"

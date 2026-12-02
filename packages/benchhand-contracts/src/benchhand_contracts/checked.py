@@ -172,7 +172,7 @@ class SchemaCheckedModel(BaseModel):
         found = [
             ContractViolation(
                 cls.published_schema_id,
-                redacted_pointer(cls.published_schema_id, item["loc"]),
+                redacted_pointer(cls.published_schema_id, item["loc"], union_labels=True),
                 "",
                 item["type"],
             )
