@@ -148,7 +148,6 @@ def test_a_registry_load_with_a_body_that_has_no_descriptor_is_refused(tmp_path:
     ]
 
 
-
 @dataclass
 class StandInCache:
     """A recording stand-in for the cache slot. It keeps a deep copy of each envelope it stores, answers a later
@@ -239,7 +238,9 @@ def test_slots_an_error_result_is_looked_up_but_never_stored(registry: ToolRegis
     assert (cache.lookups, cache.stores) == (1, [])
 
 
-def test_slots_a_cache_hit_differs_from_its_miss_only_in_the_cached_flag(registry: ToolRegistry, log: Log) -> None:
+def test_slots_a_cache_hit_differs_from_its_miss_only_in_the_cached_flag(
+    registry: ToolRegistry, log: Log
+) -> None:
     cache = StandInCache()
     chain = registry.chain(ChainSlots(cache=cache))
     miss = chain.call(READ, encoded({}), context(Surface.debug))

@@ -73,5 +73,9 @@ class CacheStep:
     def commit(self, call: CallState) -> None:
         # Only a call that reached the cache and missed is offered, and only an ok result (FR-053).
         envelope = call.envelope
-        if call.cache_outcome is CacheOutcome.miss and envelope is not None and envelope.status is EnvelopeStatus.ok:
+        if (
+            call.cache_outcome is CacheOutcome.miss
+            and envelope is not None
+            and envelope.status is EnvelopeStatus.ok
+        ):
             self._cache.store(envelope.model_copy(deep=True))
