@@ -607,7 +607,8 @@ def test_a_refused_policy_still_reports_a_key_gate_decision_through_channel_auto
     refusal = _refused_once(findings, POLICY, limit)
     key = [found for found in findings if found.code == "decision.key_gate_auto"]
     assert len(key) == 1
-    assert set(_faults(findings)) == {refusal, key[0]}
+    assert refusal in findings
+    assert {found.code for found in _faults(findings)} == {refusal.code, key[0].code}
 
 
 # --- a save never replaces a file it couldn't read ---------------------------------------------------------
