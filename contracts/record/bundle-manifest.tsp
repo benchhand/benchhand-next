@@ -13,7 +13,7 @@ namespace Records.BundleManifest;
 /** The manifest.json of a sealed bundle under .benchhand/sealed/<kind>/, a version (.benchhand/sealed/versions/<V>/) or a version-bound bundle such as .benchhand/sealed/checks/<V>/<S>/, and of a staged result beside a staged build. A version is identified by its version digest, the sha256 of the raw bytes of this file. That digest is a different value from the build digest, the sha256 of the staged build's build.json in RFC 8785 canonical JSON, even for the copy of build.json a version holds. Every key apart from files is optional, and every other key is accepted unread, so a prototype manifest under hw/ still validates. kind tells the two apart: a manifest that names its kind is a new bundle, and its path must be under .benchhand/sealed/. A manifest without kind is a prototype manifest, and its path may be the hw/ path the prototype's publisher wrote. That each binaries entry and each part's output names a file of the bundle is a tool rule, not a schema rule */
 @summary("benchhand sealed bundle manifest (manifest.json)")
 @id("https://benchhand.github.io/benchhand/contracts/record/bundle-manifest.schema.json")
-@extension("x-version", "1.0.0")
+@extension("x-version", "1.1.0")
 @extension("if", #{ required: #["kind"] })
 @extension(
   "then",
@@ -47,6 +47,9 @@ model BundleManifest {
 
   /** A version's parts, by PN */
   parts?: Record<version_part>;
+
+  /** A version-bound bundle's record of whether the check that produced it was expected for the version when it ran: true when the pinned check list selected it under the profile in force, false for a diagnostic that no freeze or issue expected. The engine writes it when the check runs and never at read time. An absent value counts as expected, so a failure of a bundle that predates the field keeps its version ineligible (spec 001, FR-017 and FR-072) */
+  expected_when_run?: boolean;
 
   ...Record<unknown>;
 }
@@ -138,5 +141,6 @@ model version_part {
       `design/manufacturing/capabilities.yaml`: "9999999999999999999999999999999999999999999999999999999999999999",
     },
     version_manifest_sha256: "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    expected_when_run: true,
   }
 );

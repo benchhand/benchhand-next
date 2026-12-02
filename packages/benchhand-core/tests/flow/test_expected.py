@@ -209,7 +209,7 @@ def test_a_retained_full_sweep_failure_counts_whatever_the_profile_maps(hybrid_f
     rerun = _sweep("motion/v4/sweep-2")
     render = _bundle("motion/v4/render-1", BundleKind.motion, operation="motion_render")
     bundles = (failed, rerun, render)
-    assert failed_checks(bundles, {}, SHA) == ("sweep.full",)
+    assert failed_checks(bundles, SHA) == ("sweep.full",)
     evidence = match_expected(_expect("sweep.full", "motion.default_render"), bundles, {}, SHA)
     assert evidence is not None
     by_check = {(result.check, result.bundle) for result in evidence.results}
@@ -224,28 +224,58 @@ def test_a_check_expected_when_it_ran_stays_failed_after_a_profile_change() -> N
     # FR-017, amended H-4: profile A selected static.changed_only at full, and its run failed. Profile B omits it,
     # so the current selection has no result of it, and the failure still counts.
     run = _bundle(
-        "checks/v4/static-1", BundleKind.checks, _row(ResultOutcome.fail), kind="static.changed_only"
+        "checks/v4/static-1",
+        BundleKind.checks,
+        _row(ResultOutcome.fail),
+        kind="static.changed_only",
+        expected_when_run=True,
     )
     evidence = match_expected(_expect("validate"), (run,), {}, SHA)
     assert evidence is not None and evidence.results == ()
-    assert failed_checks((run,), {run.path: True}, SHA) == ("static.changed_only",)
+    assert failed_checks((run,), SHA) == ("static.changed_only",)
 
 
 def test_a_diagnostic_run_blocks_nothing() -> None:
-    # FR-072: sourcing.selection ran at commit on a detail-stage version, where no freeze or issue expects it.
+    # FR-072: sourcing.selection ran at commit on a detail-stage version, where no freeze or issue expects it, so its
+    # bundle records that it wasn't expected.
     run = _bundle(
-        "checks/v4/sourcing-1", BundleKind.checks, _row(ResultOutcome.fail), kind="sourcing.selection"
+        "checks/v4/sourcing-1",
+        BundleKind.checks,
+        _row(ResultOutcome.fail),
+        kind="sourcing.selection",
+        expected_when_run=False,
     )
-    assert failed_checks((run,), {run.path: False}, SHA) == ()
+    assert failed_checks((run,), SHA) == ()
 
 
 def test_a_run_whose_expectation_isnt_recorded_fails_closed() -> None:
-    # STUB(bhn-pcwf): no bundle records it yet, so the caller passes None, which counts as expected.
+    # A bundle whose manifest predates expected_when_run counts as expected.
     run = _bundle(
         "checks/v4/sourcing-1", BundleKind.checks, _row(ResultOutcome.fail), kind="sourcing.selection"
     )
-    assert failed_checks((run,), {run.path: None}, SHA) == ("sourcing.selection",)
-    assert failed_checks((run,), {}, SHA) == ("sourcing.selection",)
+    assert run.expected_when_run is None
+    assert failed_checks((run,), SHA) == ("sourcing.selection",)
+
+
+def test_a_diagnostic_rerun_doesnt_clear_an_expected_failure() -> None:
+    # FR-017, amended H-4: the expected run failed, and a later diagnostic run of the same check failed too. Each
+    # bundle counts by its own record, so the diagnostic blocks nothing and the expected failure stands.
+    expected = _bundle(
+        "checks/v4/static-1",
+        BundleKind.checks,
+        _row(ResultOutcome.fail),
+        kind="static.changed_only",
+        expected_when_run=True,
+    )
+    diagnostic = _bundle(
+        "checks/v4/static-2",
+        BundleKind.checks,
+        _row(ResultOutcome.fail),
+        kind="static.changed_only",
+        expected_when_run=False,
+    )
+    assert failed_checks((diagnostic,), SHA) == ()
+    assert failed_checks((expected, diagnostic), SHA) == ("static.changed_only",)
 
 
 def test_a_failed_case_no_longer_selected_still_counts() -> None:
@@ -257,23 +287,20 @@ def test_a_failed_case_no_longer_selected_still_counts() -> None:
     )
     evidence = match_expected(_expect("fea.stale_cases"), bundles, {"fea.stale_cases": ()}, SHA)
     assert evidence is not None and evidence.results == ()
-    assert failed_checks(bundles, {}, SHA) == ("fea.stale_cases",)
+    assert failed_checks(bundles, SHA) == ("fea.stale_cases",)
 
 
 def test_a_failed_analysis_bundle_counts_for_the_check_that_produced_it() -> None:
     # Both analysis checks have one pinned identity, so the bundle's run names its check, and one fault gives one
     # check failed.
     run = _analysis("hinge_torque", _row(ResultOutcome.fail), check="fea.all_cases")
-    assert failed_checks((run,), {}, SHA) == ("fea.all_cases",)
+    assert failed_checks((run,), SHA) == ("fea.all_cases",)
 
 
 def test_a_failed_bundle_whose_check_cant_be_told_fails_closed() -> None:
     # It matches both analysis checks and names neither, or names a check its identity doesn't match.
     for check in (None, "sweep.full"):
-        assert (
-            failed_checks((_analysis("hinge_torque", _row(ResultOutcome.fail), check=check),), {}, SHA)
-            is None
-        )
+        assert failed_checks((_analysis("hinge_torque", _row(ResultOutcome.fail), check=check),), SHA) is None
 
 
 def test_a_failed_bundle_bound_to_another_manifest_is_another_versions() -> None:
@@ -281,17 +308,17 @@ def test_a_failed_bundle_bound_to_another_manifest_is_another_versions() -> None
         _sweep("motion/v3/sweep-1", _row(ResultOutcome.fail), sha=OTHER_SHA),
         _analysis("hinge_torque", _row(ResultOutcome.fail), sha=OTHER_SHA, check="fea.stale_cases"),
     )
-    assert failed_checks(bundles, {}, SHA) == ()
-    assert failed_checks(bundles, {}, OTHER_SHA) == ("fea.stale_cases", "sweep.full")
+    assert failed_checks(bundles, SHA) == ()
+    assert failed_checks(bundles, OTHER_SHA) == ("fea.stale_cases", "sweep.full")
 
 
 def test_a_failed_bundle_that_is_no_checks_evidence_counts_for_none() -> None:
     smoke = _sweep("motion/v4/smoke", _row(ResultOutcome.fail), smoke=True)
-    assert failed_checks((smoke,), {}, SHA) == ()
+    assert failed_checks((smoke,), SHA) == ()
 
 
 def test_an_unsealed_version_has_nothing_failed() -> None:
-    assert failed_checks((_sweep("motion/v4/sweep-1", _row(ResultOutcome.fail)),), {}, None) == ()
+    assert failed_checks((_sweep("motion/v4/sweep-1", _row(ResultOutcome.fail)),), None) == ()
 
 
 def test_no_smoke_or_changed_only_sweep_stands_in_for_the_full_sweep() -> None:
@@ -399,7 +426,7 @@ def test_a_fail_outside_either_scope_isnt_failed(due: bool, in_scope: bool) -> N
         _row(ResultOutcome.fail, due=due, in_scope=in_scope),
         kind="validate",
     )
-    assert failed_checks((bundle,), {}, SHA) == ()
+    assert failed_checks((bundle,), SHA) == ()
     evidence = match_expected(_expect("validate"), (bundle,), {}, SHA)
     assert evidence is not None
     assert [result.outcome for result in evidence.results] == [ResultOutcome.fail]

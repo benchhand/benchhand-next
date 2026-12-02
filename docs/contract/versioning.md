@@ -154,6 +154,12 @@ The descriptions keep two digests apart (FR-059). The version digest is the sha2
 
 A `not` refuses an output that starts with `build/` or holds `..` anywhere, as a segment or inside a name such as `parts/gear..rev.step`. The published schema and the Ajv validator carry it, and the generated Python model carries only the pattern, so a reader checks a manifest with `benchhand_contracts.violations`. The root Python model's name follows the new title: `BenchhandSealedBundleManifestManifestJson`, where it was `BenchhandSealedDirectoryManifestManifestJsonProvisional`. No code in this repository used the old name. Every consumer validates the raw document with `benchhand_contracts.violations` at each read and write boundary (ADR-0017), and the staged build manifest follows the same rule. Migration note: none. A prototype manifest under `hw/` validates unchanged.
 
+`record/bundle-manifest.schema.json` 1.1.0 adds the optional boolean `expected_when_run` (spec 001, FR-017 as amended on 2026-11-30 (H-4), and FR-072). The field is optional, so the change is additive and raises the minor version. Migration note: none.
+
+- `true` means that the pinned check list expected the bundle's check for the version, under the profile in force when the check ran. The engine writes the field at run time, never at read time, so a later profile change can't clear the failure.
+- `false` marks a diagnostic. No check expected it, so its failure blocks nothing.
+- An absent value means expected. A bundle sealed before 1.1.0 has no record, and reading it as a diagnostic would let a missing field clear a failure. Read as expected, its failed applicable result keeps the version ineligible, which fails closed.
+
 `provider/protocol.schema.json` 1.2.0 makes these changes for spec 010 (FR-029, FR-051, FR-052):
 
 - `InitializeResult.provider` gains the optional `codeDigest`, a `Sha256`. It is the provider's code digest, computed once per provider process. The provider reports it, and the host doesn't verify it. Spec 010's research, R14, says what it hashes.

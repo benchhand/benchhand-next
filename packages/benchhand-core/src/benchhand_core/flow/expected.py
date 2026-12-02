@@ -20,10 +20,9 @@ it ran, so no rerun, change of stale evidence or profile change clears a failure
 check that wasn't expected when it ran, blocks nothing (FR-072). Each failure counts for the one check that
 produced its bundle.
 
-The limit: whether a run was expected is a fact of the run, which no bundle records yet. Until bead ``bhn-pcwf``
-records it in each sealed bundle, which the engine reads through spec 003's anchored storage read (spec 003,
-FR-063), the caller has no recorded source for ``expected_when_run``. It passes None, and None counts as expected,
-so every failed applicable result fails the version closed.
+Whether a run was expected is a fact of the run, which each bundle's manifest records in ``expected_when_run``
+(``record/bundle-manifest`` 1.1.0) and the engine reads through spec 003's anchored storage read (spec 003, FR-063).
+A bundle without it counts as expected, so its failed applicable results fail the version closed.
 
 Each derivation fails closed: a list that wasn't evaluated, or that evaluated to UNKNOWN, gives ``None`` and never
 ``[]``. An empty set that the list did give is accepted.
@@ -204,13 +203,16 @@ class BundleRow:
     accepted_not_verified: bool
 
 
-# STUB(bhn-2pbd): the sealed-version reader of spec 003 reads each bundle of a version into one of these.
+# STUB(bhn-2pbd): the sealed-version reader of spec 003 reads each bundle of a version into one of these, with
+# expected_when_run from its manifest's field of that name.
 @dataclass(frozen=True)
 class SealedBundle:
     """One sealed bundle of a version, with the properties a check's identity matches. ``top`` is its directory
     under ``.benchhand/sealed/``, ``kind`` its directory under ``checks/<version>/``, ``producer`` its producer,
     and ``operation``, ``options`` and ``case`` its recipe's. ``check`` is the check id its run names, which
     decides between checks whose pinned identities it matches, such as ``fea.all_cases`` and ``fea.stale_cases``.
+    ``expected_when_run`` is its manifest's record of whether that check was expected for the version when it ran,
+    and None when the manifest doesn't record it.
     ``seal_verified`` is whether its seal verifies over every file it lists, and ``complete`` whether it has an
     outcome for every expected obligation. The options and rows are copied in."""
 
@@ -226,6 +228,7 @@ class SealedBundle:
     options: Mapping[str, object] = field(default_factory=dict)
     case: str | None = None
     check: str | None = None
+    expected_when_run: bool | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "rows", tuple(self.rows))
@@ -352,10 +355,10 @@ def _applicable_fail(bundle: SealedBundle) -> bool:
 
 
 # STUB(bhn-bmzl): activation.py puts this into VersionFacts.failed, from every bundle the sealed-version reader
-# reads for the version.
+# reads for the version. The engine's check run writes each bundle's expected_when_run when the check runs, from
+# whether the pinned list selected it for the version under the profile in force; no engine code writes bundles yet.
 def failed_checks(
     bundles: Sequence[SealedBundle],
-    expected_when_run: Mapping[str, bool | None],
     manifest_sha256: str | None,
 ) -> tuple[str, ...] | None:
     """The checks with a failed applicable result on the version whose manifest has ``manifest_sha256``, each
@@ -363,18 +366,18 @@ def failed_checks(
 
     Every bundle bound to that manifest counts, a rerun's beside the one it reran, and a bundle bound to another
     manifest is another version's. A result is applicable when its obligation is due at or before the version's
-    stage and in scope for its service class. ``expected_when_run`` says, by bundle path, whether the bundle's check
-    was expected when it ran (STUB(bhn-pcwf)): True makes its failure permanent, False makes it a diagnostic that
-    blocks nothing, and None, or a bundle it doesn't name, counts as expected. A failure counts for the check that
-    produced its bundle (``producing_check``). None when a failed bundle matches several checks and names none, so
-    its check can't be told. An unsealed version has no bound result, so nothing failed."""
+    stage and in scope for its service class. Each bundle's ``expected_when_run`` says whether its check was
+    expected when it ran: True makes its failure permanent, False makes it a diagnostic that blocks nothing, and
+    None counts as expected. A failure counts for the check that produced its bundle (``producing_check``). None
+    when a failed bundle matches several checks and names none, so its check can't be told. An unsealed version has
+    no bound result, so nothing failed."""
     if manifest_sha256 is None:
         return ()
     failed: set[str] = set()
     for bundle in bundles:
         if bundle.version_manifest_sha256 != manifest_sha256 or not _applicable_fail(bundle):
             continue
-        if expected_when_run.get(bundle.path) is False:
+        if bundle.expected_when_run is False:
             continue
         try:
             check = producing_check(bundle)
