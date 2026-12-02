@@ -57,6 +57,9 @@ FLOW_FILE = "flow.yaml"
 FLOW_SCHEMA = "https://benchhand.github.io/benchhand/contracts/flow/flow.schema.json"
 RULES_SCHEMA = "https://benchhand.github.io/benchhand/contracts/flow/rules.schema.json"
 RULE_LIST_FILE = f"{RULES_SCHEMA}#/$defs/RuleListFile"
+_PROJECT_PATH = (
+    "https://benchhand.github.io/benchhand/contracts/common/finding.schema.json#/$defs/ProjectPath"
+)
 CONTRIBUTION_SCHEMA = "https://benchhand.github.io/benchhand/contracts/policy/contribution.schema.json"
 
 NOT_YAML = "flow.load.not_yaml"
@@ -802,8 +805,13 @@ def _fidelity(bound: Mapping[RuleListKind, tuple[str, VerifiedRuleList]]) -> lis
 
 def _provider_file(provider: str, relative: str) -> str:
     """A provider's file as findings name it: the named root `provider`, the provider's name and the file's path
-    relative to the provider's root. It never holds a host path."""
-    return f"provider/{provider}/{relative}"
+    relative to the provider's root. It never holds a host path: a name the host gives that isn't a relative path,
+    such as an absolute path or one with a `..` segment, isn't shown, and the finding names the provider's root,
+    or the named root alone (FR-064)."""
+    root = f"provider/{provider}"
+    if "/" in provider or violations(_PROJECT_PATH, root):
+        return "provider"
+    return root if violations(_PROJECT_PATH, relative) else f"{root}/{relative}"
 
 
 def _no_match_value(cel: FlowCel, kind: RuleListKind, output: str) -> bool:

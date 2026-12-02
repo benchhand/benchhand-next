@@ -341,6 +341,12 @@ def _disclosure_findings(flow_folder: Path, lamp_arm: Path) -> list[Finding]:
 def test_finding_paths_not_host_paths(flow_folder: Path, lamp_arm: Path) -> None:
     findings = _disclosure_findings(flow_folder, lamp_arm)
     assert {finding.path for finding in findings} == {"flow.yaml", "hw/decisions/DR-099-layout-freeze.md"}
+    # A contribution whose path, as the host gives it, is a host path or leaves the provider's root.
+    broken = _contribution("acme", gates={"intent": {"human": CANARY}})  # type: ignore[dict-item]
+    for given in (str(flow_folder / _CONTRIBUTION_FILE), f"../{CANARY}.yaml"):
+        contributed = _load_contributions(flow_folder, replace(broken, path=given)).findings()
+        assert {finding.path for finding in contributed} == {"flow.yaml", "provider/acme"}
+        findings.extend(contributed)
     for finding in findings:
         assert finding.host_path is None and finding.path is not None
         assert not PurePosixPath(finding.path).is_absolute() and ".." not in PurePosixPath(finding.path).parts
