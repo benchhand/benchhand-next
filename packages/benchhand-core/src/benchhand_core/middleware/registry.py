@@ -29,12 +29,13 @@ from benchhand_contracts.models.tool.registry_schema import (
     ContractReference,
     ToolRegistryEntry,
 )
-from referencing.exceptions import CannotDetermineSpecification
+from referencing.exceptions import CannotDetermineSpecification, Unresolvable
+from referencing.jsonschema import UnknownDialect
 
 from benchhand_core.middleware.chain import BoundTool, Chain, ChainSlots, ToolBody
 from benchhand_core.middleware.descriptors import DeclaredTool, ToolDescriptor, check_descriptors
 from benchhand_core.middleware.dispatch import surface_admits
-from benchhand_core.middleware.self_contained import non_local_refs
+from benchhand_core.middleware.self_contained import declares_bundle_dialect, non_local_refs
 from benchhand_core.middleware.step import JsonObject, Surface
 from benchhand_core.record.finding import Finding, error, pointer
 
@@ -51,9 +52,13 @@ PUBLISHED_FAILURES = (
     TypeError,
     RecursionError,
     CannotDetermineSpecification,
+    UnknownDialect,
+    Unresolvable,
 )
 """What loading or decoding the published contracts raises when the install is partial or damaged: a missing
-contract is a ``LookupError``, a file that isn't JSON a ``ValueError``."""
+contract is a ``LookupError``, a file that isn't JSON a ``ValueError``, a contract naming a dialect the
+validator doesn't know an ``UnknownDialect``, and a reference to a contract that isn't there, followed while
+validating, an ``Unresolvable``."""
 ENVELOPE_CONTRACT = "common/envelope"
 REGISTRY_CONTRACT = "tool/registry"
 
@@ -65,6 +70,7 @@ SCHEMA_MISSING = "tool.schema_missing"
 SCHEMA_OUTSIDE_PACKAGE = "tool.schema_outside_package"
 SCHEMA_UNREADABLE = "tool.schema_unreadable"
 SCHEMA_REF_NOT_LOCAL = "tool.schema_ref_not_local"
+SCHEMA_DIALECT_UNSUPPORTED = "tool.schema_dialect_unsupported"
 SCHEMA_ID_MISMATCH = "tool.schema_id_mismatch"
 SCHEMA_VERSION_MISMATCH = "tool.schema_version_mismatch"
 SCHEMA_CONTRACT_MISMATCH = "tool.schema_contract_mismatch"
@@ -244,12 +250,16 @@ def _bundle(
     folder: Traversable, field: _Field, file: str, header: JsonObject
 ) -> tuple[JsonObject | None, list[Finding]]:
     """The bundled schema ``file`` that ``field`` names, or ``None`` with the findings that refuse it: it lies
-    outside the installed package, is missing or isn't a JSON object, can reach a reference that leaves it, or its
-    ``$id`` or header differs from what the entry names."""
+    outside the installed package, is missing or isn't a JSON object, declares a dialect other than the
+    validator's, can reach a reference that leaves it, or its ``$id`` or header differs from what the entry
+    names."""
     schema, refusal = _read_bundle(folder, field, file)
     if schema is None:
         return None, [refusal] if refusal is not None else []
     findings = [field.refusal(code, message) for code, message in _header_mismatches(schema, file, header)]
+    if not declares_bundle_dialect(schema):
+        message = "its $schema names a dialect the validator doesn't support"
+        findings.append(field.refusal(SCHEMA_DIALECT_UNSUPPORTED, message))
     if non_local_refs(schema):
         findings.append(field.refusal(SCHEMA_REF_NOT_LOCAL, "it can reach a reference that isn't local"))
     return (None if findings else schema), findings
@@ -314,8 +324,10 @@ def _header_mismatches(schema: JsonObject, file: str, header: JsonObject) -> lis
 
 
 def _envelope_reference() -> JsonObject:
-    """The installed envelope contract, as a bundled output schema's ``x-contract`` names it."""
-    return {"id": ENVELOPE_SCHEMA_ID, "version": schema_at(ENVELOPE_SCHEMA_ID).get("x-version")}
+    """The installed envelope contract, as a bundled output schema's ``x-contract`` names it. The generated model
+    requires its version, so a contract with none raises a ``ValueError`` rather than matching a null header."""
+    version = schema_at(ENVELOPE_SCHEMA_ID).get("x-version")
+    return _reference_json(ContractReference.model_validate({"id": ENVELOPE_SCHEMA_ID, "version": version}))
 
 
 def _reference_json(reference: ContractReference) -> JsonObject:

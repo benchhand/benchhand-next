@@ -16,27 +16,45 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
-from referencing import Registry
+from benchhand_contracts.validation import ContractValidator
+from referencing import Registry, Resource
 from referencing._core import Resolver
 from referencing.exceptions import Unresolvable
-from referencing.jsonschema import DRAFT202012
+from referencing.jsonschema import specification_with
 
 from benchhand_core.record.finding import pointer
 
+BUNDLE_DIALECT: str = ContractValidator.META_SCHEMA["$id"].rstrip("#")
+"""The one JSON Schema dialect a bundled tool schema may declare: the runtime validator's
+(``ContractValidator``), and the one this module and the validation step resolve references in."""
+BUNDLE_SPECIFICATION = specification_with(BUNDLE_DIALECT)
 REF_KEYWORDS = ("$ref", "$dynamicRef", "$recursiveRef")
 ROOT = "/"
 """The pointer ``non_local_refs`` reports for the document's root."""
 
 
+def declares_bundle_dialect(schema: dict[str, Any]) -> bool:
+    """Whether ``schema`` declares no ``$schema``, or the bundle dialect. A bundle that declares another one
+    would have its references resolved by that dialect's rules at validation, not the rules checked here."""
+    dialect = schema.get("$schema", BUNDLE_DIALECT)
+    return isinstance(dialect, str) and dialect.rstrip("#") == BUNDLE_DIALECT
+
+
+def bundle_resource(schema: dict[str, Any]) -> Resource[Any]:
+    """``schema`` as a resource of the bundle dialect, whatever its ``$schema`` says: the startup check and the
+    validation step both build their resolver from this, so the two resolve each reference alike."""
+    return BUNDLE_SPECIFICATION.create_resource(schema)
+
+
 def non_local_refs(schema: object) -> list[str]:
     """The JSON Pointer of each schema in ``schema`` that a validator can reach and that holds a reference
     leaving the document, a local reference to nothing or to no schema, a nested ``$id`` (which would change what
-    a local reference below it means), or a subschema keyword whose value isn't a schema. ``ROOT`` names the root,
-    and stands for the whole document when it isn't an object with a string ``$id`` or none."""
+    a local reference below it means), a nested ``$schema`` naming another dialect, or a subschema keyword whose
+    value isn't a schema. ``ROOT`` names the root, and stands for the whole document when it isn't an object with
+    a string ``$id`` or none. The root's own ``$schema`` is the caller's check (``declares_bundle_dialect``)."""
     if not isinstance(schema, dict) or not isinstance(schema.get("$id", ""), str):
         return [ROOT]
-    root = DRAFT202012.create_resource(schema)
-    resolver = Registry().resolver_with_root(root)
+    resolver = Registry().resolver_with_root(bundle_resource(schema))
     places = _places(schema)
     found: set[str] = set()
     pending: list[Any] = [schema]
@@ -55,9 +73,9 @@ def non_local_refs(schema: object) -> list[str]:
 
 def _reached(node: dict[str, Any], resolver: Resolver[Any], *, nested: bool) -> tuple[list[Any], bool]:
     """The object schemas the validator can evaluate next from ``node``, and whether ``node`` is sound."""
-    sound = not (nested and "$id" in node)
+    sound = not (nested and ("$id" in node or not declares_bundle_dialect(node)))
     try:
-        children = list(DRAFT202012.subresources_of(node))
+        children = list(BUNDLE_SPECIFICATION.subresources_of(node))
     except (AttributeError, TypeError):  # a subschema map or list that isn't one
         children, sound = [], False
     for key in REF_KEYWORDS:
