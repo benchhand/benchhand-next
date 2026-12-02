@@ -94,6 +94,10 @@ DECISION_ID = re.compile(r"DR-[0-9]{3}(?=-)")  # the id a decision file name sta
 MAX_MATRIX_BYTES = WorkLimit("record.max_matrix_bytes", 4 * 1024 * 1024, "bytes")
 # STUB(bhn-ektj): spec 009's limit registry gives `record.max_matrix_rows`.
 MAX_MATRIX_ROWS = WorkLimit("record.max_matrix_rows", 10_000, "rows")
+# STUB(bhn-ektj): spec 009's limit registry gives `record.max_bom_bytes`.
+MAX_BOM_BYTES = WorkLimit("record.max_bom_bytes", 2 * 1024 * 1024, "bytes")
+# STUB(bhn-ektj): spec 009's limit registry gives `record.max_bom_rows`.
+MAX_BOM_ROWS = WorkLimit("record.max_bom_rows", 5_000, "rows")
 # STUB(bhn-ektj): spec 009's limit registry gives `record.max_document_bytes`, for every other record file.
 MAX_DOCUMENT_BYTES = WorkLimit("record.max_document_bytes", 4 * 1024 * 1024, "bytes")
 # STUB(bhn-ektj): spec 009's limit registry gives `record.max_document_depth`.
@@ -321,17 +325,17 @@ def read_text(root: Path, path: str) -> str:
     return _bounded_text(root, path, byte_limit(path))
 
 
-def byte_limit(path: str) -> WorkLimit | None:
-    """The byte bound FR-041 sets on the record file at `path`: the matrix's, a record YAML document's, or none
-    for bom.csv, which FR-041 doesn't list."""
+def byte_limit(path: str) -> WorkLimit:
+    """The byte bound FR-041 sets on the record file at `path`: the matrix's, the BOM's, or a record YAML
+    document's."""
     if path == documents.VERIFICATION.path:
         return MAX_MATRIX_BYTES
     if path == documents.BOM.path:
-        return None
+        return MAX_BOM_BYTES
     return MAX_DOCUMENT_BYTES
 
 
-def _bounded_text(root: Path, path: str, limit: WorkLimit | None) -> str:
+def _bounded_text(root: Path, path: str, limit: WorkLimit) -> str:
     try:
         data = _bounded_bytes(root / path, path, limit)
     except FileNotFoundError:
@@ -356,10 +360,11 @@ def _optional_text(root: Path, path: str) -> str | None:
 def _parse(spec: DocumentSpec, text: str) -> Any:
     try:
         if spec.format == "csv":
-            return parse_csv(text, contracts.schema(spec.contract))
+            return parse_csv(text, contracts.schema(spec.contract), max_rows=MAX_BOM_ROWS.value)
         return parse_yaml(text, record_yaml_bounds())
     except TooLarge as refusal:
-        raise RecordTooLargeError(spec.path, _yaml_limit(refusal.bound)) from None
+        limit = MAX_BOM_ROWS if refusal.bound == "max_rows" else _yaml_limit(refusal.bound)
+        raise RecordTooLargeError(spec.path, limit) from None
     except FormatError as error:
         raise RecordReadError(spec.path, str(error)) from error
 
@@ -734,9 +739,11 @@ def _as_data(spec: DocumentSpec, document: Document) -> Any:
 def _on_disk(root: Path, spec: DocumentSpec) -> Any:
     """What the file at `spec` states now, or None if it is absent or unreadable. The matrix is read by header
     name, so a file in another column order or with a byte-order mark that states the same rows is unchanged.
-    hw/trials.yaml is never read here, so it always reaches save_document_text's no-follow walk. A file past a
-    work bound is not absent: its RecordTooLargeError is raised, so a save never replaces a file it couldn't read."""
+    hw/trials.yaml is read only by `_refuse_past_bounds`, which refuses it past a work bound; it is never compared,
+    so it always reaches save_document_text's no-follow walk. A file past a work bound is not absent: its
+    RecordTooLargeError is raised, so a save never replaces a file it couldn't read."""
     if spec == documents.TRIALS:  # STUB(bhn-kumu): a guarded read lets trials compare as every document does
+        _preflight_existing(root, spec)
         return None
     try:
         if spec == documents.VERIFICATION:
@@ -747,6 +754,31 @@ def _on_disk(root: Path, spec: DocumentSpec) -> Any:
         raise
     except RecordError:
         return None
+
+
+def _past_row_bounds(spec: DocumentSpec, text: str) -> None:
+    """RecordTooLargeError when `text`, which is within its byte bound, is past a row, depth or alias bound. Any
+    other fault of the text is not this check's: the contract checks name it."""
+    try:
+        if spec == documents.VERIFICATION:
+            matrix_from_text(text)
+        else:
+            _parse(spec, text)
+    except RecordTooLargeError:
+        raise
+    except RecordError:
+        return
+
+
+def _check_publishable(path: str, text: str, spec: DocumentSpec | None = None) -> None:
+    """Refuse a `text` that the next read of `path` would refuse: past its byte bound with RecordTooLargeError,
+    and, given its `spec`, on any error the reader raises when it reads `text` back. A save never writes a file
+    it can't read back, since that leaves the record stuck."""
+    limit = byte_limit(path)
+    if len(text.encode("utf-8", "surrogatepass")) > limit.value:
+        raise RecordTooLargeError(path, limit)
+    if spec is not None:
+        document_from_text(spec, text)
 
 
 def _checked(spec: DocumentSpec, document: Document) -> Any:
@@ -775,9 +807,9 @@ def _render(root: Path, spec: DocumentSpec, document: Document) -> str | None:
     current = _on_disk(root, spec)
     if current is not None and same(data, current):
         return None
-    if spec.format == "yaml":
-        return render_yaml(ordered_like(data, current))
-    return _csv_text(spec, data)
+    text = render_yaml(ordered_like(data, current)) if spec.format == "yaml" else _csv_text(spec, data)
+    _check_publishable(spec.path, text, spec)
+    return text
 
 
 def _check_one_file_per_decision(root: Path, key: str, path: str) -> None:
@@ -829,7 +861,15 @@ def _render_decision(root: Path, key: str, decision: Decision) -> tuple[str, str
         current_front, current_body = None, None
     if current_body == decision.body and same(front, current_front):
         return path, None
-    return path, join_front_matter(ordered_like(front, current_front), decision.body)
+    text = join_front_matter(ordered_like(front, current_front), decision.body)
+    _check_publishable(path, text)
+    try:
+        split_front_matter(text, record_yaml_bounds())
+    except TooLarge as refusal:
+        raise RecordTooLargeError(path, _yaml_limit(refusal.bound)) from None
+    except FormatError as error:
+        raise RecordReadError(path, str(error)) from error
+    return path, text
 
 
 def _record_documents(record: Record) -> list[tuple[DocumentSpec, Document]]:
@@ -911,6 +951,7 @@ def save_document_text(root: Path, spec: DocumentSpec, text: str) -> None:
     or a folder no longer where the walk found it gives `record.path_refused`, and nothing outside `root` is
     read or changed. A replaced file keeps its permissions; a new one gets `NEW_DOCUMENT_MODE`."""
     _plain_parts(spec.path)
+    _check_publishable(spec.path, text)
     document_from_text(spec, text)
     try:
         with _flow_locked(root, spec.path):
@@ -920,9 +961,11 @@ def save_document_text(root: Path, spec: DocumentSpec, text: str) -> None:
 
 
 def _save_text(root: Path, spec: DocumentSpec, text: str) -> None:
-    """`save_document_text`'s no-follow write, for a caller that holds the lock the file needs."""
+    """`save_document_text`'s no-follow write, for a caller that holds the lock the file needs. The file it
+    replaces is checked against the work bounds first, through the held folders."""
     try:
         with walk_to(root, spec.path) as walk:
+            _refuse_past_bounds(list(walk.fds), list(walk.folders), walk.name, spec)
             _replace_through(list(walk.fds), list(walk.folders), walk.name, spec.path, text)
     except OSError as failure:
         raise RecordError(spec.path, _write_failure(failure)) from None
@@ -970,6 +1013,7 @@ _ROOT = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC  # the project folder itself
 _TEMPORARY = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
 # what a no-follow open of a folder that is a link gives: ELOOP (Linux), ENOTDIR (macOS), EMLINK (FreeBSD)
 _LINK_ERRNOS = frozenset({errno.ELOOP, errno.ENOTDIR, errno.EMLINK})
+_NOT_REGULAR = "is a symbolic link or not a regular file"
 
 
 @dataclass(frozen=True)
@@ -1095,8 +1139,59 @@ def _write_private(fd: int, text: str) -> None:
         data = data[os.write(fd, data) :]
 
 
+def _refuse_past_bounds(fds: list[int], folders: list[str], name: str, spec: DocumentSpec) -> None:
+    """Preflight of the file `name` in the last folder of `fds`, before anything is replaced: RecordTooLargeError
+    when it is past a work bound, so a save never replaces a file it couldn't read. The held folders are checked to
+    be still under the root first, and only then is the file opened, without following a link, and found regular
+    on the open descriptor. An absent file, or one this user may not read, is replaceable as it always was."""
+    _check_still_placed(fds, folders, spec.path)
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, dir_fd=fds[-1])
+    except (FileNotFoundError, PermissionError):
+        return
+    except OSError as failure:
+        if failure.errno in _LINK_ERRNOS | {errno.ENXIO}:
+            raise _path_refused(spec.path, _NOT_REGULAR) from None
+        raise
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise _path_refused(spec.path, _NOT_REGULAR)
+        stream = os.fdopen(fd, "rb", buffering=0)
+    except BaseException:
+        os.close(fd)
+        raise
+    with stream:
+        data = bounded_read(stream, spec.path, byte_limit(spec.path))
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return
+    _past_row_bounds(spec, text)
+
+
+def _preflight_existing(root: Path, spec: DocumentSpec) -> None:
+    """`_refuse_past_bounds` for the file at `spec` as `save_record` meets it before its first replacement, walking
+    from `root` without following a link and without creating a folder."""
+    *folders, name = _plain_parts(spec.path)
+    fds: list[int] = []
+    try:
+        fds.append(os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC))
+        for index, folder in enumerate(folders):
+            held = _open_folder(fds[-1], folder, spec.path, "/".join(folders[: index + 1]))
+            if held is None:
+                return
+            fds.append(held)
+        _refuse_past_bounds(fds, folders, name, spec)
+    except OSError as failure:
+        raise RecordError(spec.path, _read_failure(failure)) from None
+    finally:
+        for fd in fds:
+            os.close(fd)
+
+
 def _replace_through(fds: list[int], folders: list[str], name: str, path: str, text: str) -> None:
-    """Replace `name` in the last folder of `fds` by `text`, through a temporary file and a rename."""
+    """Replace `name` in the last folder of `fds` by `text`, through a temporary file and a rename. The file it
+    replaces was checked before the save's first replacement; only the replacement text is checked here."""
     folder = fds[-1]
     mode = _target_mode(folder, name, path)
     _check_still_placed(fds, folders, path)

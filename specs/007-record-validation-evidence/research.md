@@ -278,6 +278,8 @@ the findings, and a copy is a second shape (checklist item 4).
   | --- | --- | --- | --- | --- |
   | `record.max_matrix_bytes` | 4 MiB | 64 MiB | no | FR-041 |
   | `record.max_matrix_rows` | 10,000 | 160,000 | no | FR-041 |
+  | `record.max_bom_bytes` | 2 MiB | 32 MiB | no | FR-041 |
+  | `record.max_bom_rows` | 5,000 | 80,000 | no | FR-041 |
   | `record.max_document_bytes` | 4 MiB | 64 MiB | no | FR-041 |
   | `record.max_document_depth` | 64 | 256 | no | FR-041 |
   | `evidence.yaml_aliases` | 1,000 | 16,000 | no | FR-041 |
@@ -290,6 +292,12 @@ the findings, and a copy is a second shape (checklist item 4).
   | `evidence.git_timeout_s` | 10 | 160 | no | FR-042 |
   | `evidence.git_max_output_bytes` | 1 MiB | 16 MiB | no | FR-042 |
 
+- **The `bom.csv` bounds** (owner, 2026-12-02, bead `bhn-7cwl`): the BOM is parsed into rows, so it takes a
+  byte bound and a row bound, each its own entry. Both are estimates, sized from two real records: the lamp-arm
+  record's `bom.csv` is 1,809 bytes and 11 rows, and the test project's is 5,372 bytes and 22 rows. The defaults
+  sit about 390 times (bytes) and 227 times (rows) above the larger. 5,000 rows is the part-folder bound's
+  number, since the BOM holds one row per part; 2 MiB holds 5,000 rows of about 400 bytes, so the row bound
+  binds first on a real BOM. A project may lower each and never raise it.
 - **Shared entries**: the shared YAML reader takes each bound from its caller. `record.max_document_bytes`
   and `record.max_document_depth` are also what spec 005's checks pass. The alias bound is the caller's
   own: validate and the assessment pass `evidence.yaml_aliases` (1,000, FR-041), and spec 005 passes
