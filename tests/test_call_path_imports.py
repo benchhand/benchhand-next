@@ -24,8 +24,9 @@ from __future__ import annotations
 import ast
 import dataclasses
 from collections import deque
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 import pytest
@@ -67,12 +68,31 @@ def modules_under(packages: Path, only: tuple[str, ...] | None = None) -> dict[s
     return found
 
 
+DYNAMIC_IMPORTS = frozenset({"import_module", "__import__"})
+
+
+def _parsed(path: Path) -> ast.AST:
+    return ast.parse(path.read_text(encoding="utf-8"))
+
+
+def _literal_dynamic_import(node: ast.Call) -> str | None:
+    """The module named by a literal ``importlib.import_module("x")`` or ``__import__("x")`` call, if any."""
+    func = node.func
+    called = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", None)
+    if called in DYNAMIC_IMPORTS and node.args:
+        first = node.args[0]
+        if isinstance(first, ast.Constant) and isinstance(first.value, str):
+            return first.value
+    return None
+
+
 def imported_names(name: str, path: Path) -> set[str]:
-    """The dotted modules ``path`` imports, relative imports resolved against ``name``. ``from a import b``
-    yields ``a`` and ``a.b``, since ``b`` may be a submodule."""
+    """The dotted modules ``path`` imports, relative imports resolved against ``name``, and the literal
+    ``import_module`` and ``__import__`` calls. ``from a import b`` yields ``a`` and ``a.b``, since ``b`` may be a
+    submodule."""
     package = name.split(".") if path.name == "__init__.py" else name.split(".")[:-1]
     found: set[str] = set()
-    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+    for node in ast.walk(_parsed(path)):
         if isinstance(node, ast.Import):
             found.update(alias.name for alias in node.names)
         elif isinstance(node, ast.ImportFrom):
@@ -80,19 +100,33 @@ def imported_names(name: str, path: Path) -> set[str]:
             target = ".".join([*base, *(node.module.split(".") if node.module else [])])
             found.add(target)
             found.update(f"{target}.{alias.name}" for alias in node.names)
+        elif isinstance(node, ast.Call) and (dynamic := _literal_dynamic_import(node)):
+            found.add(dynamic)
     return found
 
 
+def _registry_names(tree: ast.AST) -> set[str]:
+    """The local names bound to ``ToolRegistry``, ``from x import ToolRegistry as R`` aliases included."""
+    names = {"ToolRegistry"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            names.update(a.asname for a in node.names if a.name == "ToolRegistry" and a.asname)
+    return names
+
+
 def supplies_bodies(path: Path) -> bool:
-    """Whether the module calls ``ToolRegistry.load``: it supplies the ``bodies`` mapping."""
-    return any(
-        isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and node.func.attr == "load"
-        and isinstance(node.func.value, ast.Name)
-        and node.func.value.id == "ToolRegistry"
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
-    )
+    """Whether the module calls ``ToolRegistry.load``, by any name the class is bound to or through a qualified
+    name such as ``registry.ToolRegistry.load``: it supplies the ``bodies`` mapping."""
+    tree = _parsed(path)
+    names = _registry_names(tree)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "load":
+            owner = node.func.value
+            if (isinstance(owner, ast.Name) and owner.id in names) or (
+                isinstance(owner, ast.Attribute) and owner.attr == "ToolRegistry"
+            ):
+                return True
+    return False
 
 
 def _in(name: str, package: str) -> bool:
@@ -103,28 +137,49 @@ def tool_body_modules(modules: dict[str, Path]) -> set[str]:
     return {
         name
         for name, path in modules.items()
-        if not _in(name, GATE) and (name.startswith(BODIES_PREFIX + ".") or supplies_bodies(path))
+        if not _in(name, GATE) and (_in(name, BODIES_PREFIX) or supplies_bodies(path))
     }
 
 
+def _import_path(target: str) -> list[str]:
+    """``a.b.c`` as ``a``, ``a.b``, ``a.b.c``: Python runs each package initializer on the way to the leaf. The
+    gate stops the path."""
+    parts = target.split(".")
+    return [dotted for n in range(1, len(parts) + 1) if not _in(dotted := ".".join(parts[:n]), GATE)]
+
+
+def _bodies_reached(
+    current: str, modules: dict[str, Path], bodies: set[str], seen: set[str]
+) -> tuple[list[str], list[str]]:
+    """The tool-body modules ``current`` imports (a package root only when no module inside it is imported too) and the in-tree modules to walk."""
+    hit: list[str] = []
+    walk: list[str] = []
+    for target in sorted(imported_names(current, modules[current])):
+        if (current, target) in EXCEPTIONS:
+            continue
+        fresh = [step for step in _import_path(target) if step not in seen]
+        seen.update(fresh)
+        hit.extend(step for step in fresh if step in bodies)
+        walk.extend(step for step in fresh if step in modules and step not in bodies)
+    return [h for h in hit if not any(o.startswith(h + ".") for o in hit)], walk
+
+
 def call_path_violations(all_modules: dict[str, Path], edge_modules: dict[str, Path]) -> list[str]:
-    """``module -> body module (via ...)`` for each module an edge module reaches that imports a tool-body
-    module without going through the gate, minus ``EXCEPTIONS``."""
+    """``edge reaches body (via module)`` for each module an edge module reaches, the edge module itself
+    included, that supplies or imports a tool-body module without going through the gate, minus
+    ``EXCEPTIONS``."""
     bodies = tool_body_modules(all_modules)
     violations: set[str] = set()
     for edge in sorted(edge_modules):
+        if edge in bodies:
+            violations.add(f"{edge} reaches {edge} (via {edge})")
         seen = {edge}
-        queue: deque[tuple[str, tuple[str, ...]]] = deque([(edge, ())])
+        queue = deque([edge])
         while queue:
-            current, via = queue.popleft()
-            for target in sorted(imported_names(current, all_modules[current])):
-                if (current, target) in EXCEPTIONS or target in seen or _in(target, GATE):
-                    continue
-                seen.add(target)
-                if target in bodies:
-                    violations.add(f"{edge} reaches {target} (via {current})")
-                elif target in all_modules:
-                    queue.append((target, (*via, target)))
+            current = queue.popleft()
+            hit, walk = _bodies_reached(current, all_modules, bodies, seen)
+            violations.update(f"{edge} reaches {body} (via {current})" for body in hit)
+            queue.extend(walk)
     return sorted(violations)
 
 
@@ -148,21 +203,26 @@ def _write(root: Path, relative: str, text: str = "") -> None:
 
 @pytest.fixture
 def scratch(tmp_path: Path) -> Path:
-    """A scratch tree under ``tmp_path``: a core package with a gate, a body module and a wiring module, and an
-    edge package."""
-    _write(tmp_path, "core/src/benchhand_core/__init__.py")
-    _write(tmp_path, "core/src/benchhand_core/middleware/__init__.py")
-    _write(tmp_path, "core/src/benchhand_core/middleware/registry.py", "class ToolRegistry: ...\n")
-    _write(tmp_path, "core/src/benchhand_core/tools/__init__.py")
-    _write(tmp_path, "core/src/benchhand_core/tools/search.py", "def body(call): ...\n")
-    _write(
-        tmp_path,
-        "core/src/benchhand_core/wiring.py",
-        "from benchhand_core.middleware.registry import ToolRegistry\n"
-        "REGISTRY = ToolRegistry.load({'a': 1}, defined_flags=(), enabled_flags=())\n",
-    )
+    """A scratch tree under ``tmp_path``: a core package with a gate (a body import behind it), a body package, a
+    wiring module and a bridge package whose initializer imports a body, and an edge package."""
+    core = "core/src/benchhand_core"
+    _write(tmp_path, f"{core}/__init__.py")
+    _write(tmp_path, f"{core}/middleware/__init__.py")
+    _write(tmp_path, f"{core}/middleware/registry.py", "class ToolRegistry: ...\n")
+    _write(tmp_path, f"{core}/middleware/behind.py", "from benchhand_core.tools import search\n")
+    _write(tmp_path, f"{core}/tools/__init__.py")
+    _write(tmp_path, f"{core}/tools/search.py", "def body(call): ...\n")
+    _write(tmp_path, f"{core}/wiring.py", WIRING)
+    _write(tmp_path, f"{core}/bridge/__init__.py", "from benchhand_core.tools import search\n")
+    _write(tmp_path, f"{core}/bridge/child.py")
     _write(tmp_path, "edge/src/edge/__init__.py")
     return tmp_path
+
+
+WIRING = (
+    "from benchhand_core.middleware.registry import ToolRegistry\n"
+    "REGISTRY = ToolRegistry.load({'a': 1}, defined_flags=(), enabled_flags=())\n"
+)
 
 
 def scan(root: Path) -> list[str]:
@@ -170,7 +230,7 @@ def scan(root: Path) -> list[str]:
 
 
 def test_the_scratch_edge_that_goes_through_the_gate_is_clean(scratch: Path) -> None:
-    _write(scratch, "edge/src/edge/app.py", "from benchhand_core.middleware import registry\n")
+    _write(scratch, "edge/src/edge/app.py", "from benchhand_core.middleware import registry, behind\n")
 
     assert scan(scratch) == []
 
@@ -181,6 +241,27 @@ def test_the_scratch_edge_that_goes_through_the_gate_is_clean(scratch: Path) -> 
         ("import benchhand_core.tools.search\n", "benchhand_core.tools.search"),
         ("from benchhand_core.tools import search\n", "benchhand_core.tools.search"),
         ("from benchhand_core import wiring\n", "benchhand_core.wiring"),
+        ("import benchhand_core.tools\n", "benchhand_core.tools"),
+        (
+            "import importlib\nimportlib.import_module('benchhand_core.tools.search')\n",
+            "benchhand_core.tools.search",
+        ),
+        (
+            "from importlib import import_module\nimport_module('benchhand_core.wiring')\n",
+            "benchhand_core.wiring",
+        ),
+        ("__import__('benchhand_core.tools.search')\n", "benchhand_core.tools.search"),
+        ("import benchhand_core.bridge.child\n", "benchhand_core.bridge.child"),
+    ],
+    ids=[
+        "import",
+        "from-import",
+        "wiring",
+        "package-root",
+        "import_module",
+        "bare-import_module",
+        "__import__",
+        "package-initializer",
     ],
 )
 def test_a_scratch_edge_that_imports_a_tool_body_directly_fails(
@@ -188,7 +269,34 @@ def test_a_scratch_edge_that_imports_a_tool_body_directly_fails(
 ) -> None:
     _write(scratch, "edge/src/edge/app.py", source)
 
-    assert scan(scratch) == [f"edge.app reaches {target} (via edge.app)"]
+    found = scan(scratch)
+
+    if target.endswith("bridge.child"):  # the initializer Python runs first holds the body import
+        assert found == ["edge.app reaches benchhand_core.tools.search (via benchhand_core.bridge)"]
+    else:
+        assert found == [f"edge.app reaches {target} (via edge.app)"]
+
+
+@pytest.mark.parametrize(
+    "load",
+    [
+        "from benchhand_core.middleware.registry import ToolRegistry as R\nR.load({})\n",
+        "from benchhand_core.middleware import registry\nregistry.ToolRegistry.load({})\n",
+        "from benchhand_core.middleware.registry import ToolRegistry\nToolRegistry.load({})\n",
+    ],
+    ids=["aliased", "qualified", "plain"],
+)
+def test_an_edge_module_that_supplies_bodies_is_itself_a_tool_body_module(scratch: Path, load: str) -> None:
+    _write(scratch, "edge/src/edge/app.py", load)
+
+    assert scan(scratch) == ["edge.app reaches edge.app (via edge.app)"]
+
+
+def test_a_tool_body_module_is_also_found_when_the_package_root_defines_it(scratch: Path) -> None:
+    _write(scratch, "core/src/benchhand_core/tools/__init__.py", "def body(call): ...\n")
+    _write(scratch, "edge/src/edge/app.py", "from benchhand_core import tools\n")
+
+    assert scan(scratch) == ["edge.app reaches benchhand_core.tools (via edge.app)"]
 
 
 def test_a_scratch_edge_that_reaches_a_tool_body_through_a_helper_fails(scratch: Path) -> None:
@@ -204,30 +312,33 @@ def test_a_scratch_edge_that_reaches_a_tool_body_through_a_helper_fails(scratch:
 def test_an_exception_entry_lets_exactly_its_pair_through(
     scratch: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _write(scratch, "edge/src/edge/app.py", "from benchhand_core.tools import search\n")
+    _write(scratch, "edge/src/edge/app.py", "import benchhand_core.tools.search\n")
     monkeypatch.setattr(f"{__name__}.EXCEPTIONS", frozenset({("edge.app", "benchhand_core.tools.search")}))
 
     assert scan(scratch) == []
 
 
+def _children(value: object) -> list[Any]:
+    if isinstance(value, Mapping):  # dicts and mapping proxies
+        return [*value.keys(), *value.values()]
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return list(value)
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        return [getattr(value, f.name) for f in dataclasses.fields(value)]
+    if hasattr(value, "__dict__") and not isinstance(value, type):
+        return list(vars(value).values())
+    return []
+
+
 def _bodies_in(value: object, body: object, seen: set[int] | None = None) -> Iterator[object]:
-    """Every reachable object that is ``body``, through containers, dataclasses and object attributes."""
+    """Every reachable object that is ``body``, through mappings, containers, dataclasses and attributes."""
     seen = set() if seen is None else seen
     if id(value) in seen:
         return
     seen.add(id(value))
     if value is body:
         yield value
-    children: list[Any] = []
-    if isinstance(value, dict):
-        children = [*value.keys(), *value.values()]
-    elif isinstance(value, (list, tuple, set, frozenset)):
-        children = list(value)
-    elif dataclasses.is_dataclass(value) and not isinstance(value, type):
-        children = [getattr(value, f.name) for f in dataclasses.fields(value)]
-    elif hasattr(value, "__dict__") and not isinstance(value, type):
-        children = list(vars(value).values())
-    for child in children:
+    for child in _children(value):
         yield from _bodies_in(child, body, seen)
 
 
@@ -242,13 +353,15 @@ def test_the_scan_finds_a_body_a_getter_would_return() -> None:
     registry, body = demo_registry()
 
     assert list(_bodies_in(registry._tools_for_chain(), body))  # noqa: SLF001
+    assert list(_bodies_in(MappingProxyType({"demo.tool": [body]}), body))
 
 
-def _results(registry: ToolRegistry, name: str) -> list[object]:
-    """What the public attribute ``name`` returns for each argument it accepts."""
-    attribute = getattr(registry, name)
-    if not callable(attribute):
-        return [attribute]
+HANDOFF = frozenset({"chain", "load"})
+"""`chain` is the one handoff: the chain holds the bodies (FR-060). `load` builds a registry."""
+
+
+def _calls(attribute: Any) -> list[object]:
+    """What a public method returns for each argument shape it accepts."""
     results: list[object] = []
     for arguments in ((), (Surface.mcp,), (Surface.cli,), ("demo.tool",)):
         try:
@@ -258,11 +371,84 @@ def _results(registry: ToolRegistry, name: str) -> list[object]:
     return results
 
 
+def _protocol_results(registry: object) -> list[object]:
+    """What iterating over the registry and indexing it return, when its type supports either."""
+    results: list[object] = []
+    if hasattr(type(registry), "__iter__"):
+        results.append(list(iter(registry)))  # type: ignore[call-overload]
+    if hasattr(type(registry), "__getitem__"):
+        results.extend(registry[key] for key in ("demo.tool", 0))  # type: ignore[index]
+    return results
+
+
+def registry_leaks(registry: object, body: object) -> list[str]:
+    """The public attributes, methods' results and protocols of ``registry`` that hand out ``body``. The
+    attribute's identity is checked before it is called."""
+    leaks: list[str] = []
+    for name in sorted(n for n in dir(registry) if not n.startswith("_") and n not in HANDOFF):
+        attribute = getattr(registry, name)
+        if list(_bodies_in(attribute, body)):  # before any call: the attribute may be the body itself
+            leaks.append(name)
+        elif callable(attribute) and any(list(_bodies_in(r, body)) for r in _calls(attribute)):
+            leaks.append(name)
+    if any(list(_bodies_in(result, body)) for result in _protocol_results(registry)):
+        leaks.append("__iter__/__getitem__")
+    return leaks
+
+
 def test_no_public_registry_attribute_returns_a_body() -> None:
     registry, body = demo_registry()
-    public = {name for name in dir(registry) if not name.startswith("_")}
 
-    assert {"view", "schemas", "chain", "load"} <= public
-    for name in sorted(public - {"chain", "load"}):  # `chain` is the one handoff: the chain holds the bodies
-        for result in _results(registry, name):
-            assert not list(_bodies_in(result, body)), f"ToolRegistry.{name} returns a tool body"
+    assert {"view", "schemas", "chain", "load"} <= {n for n in dir(registry) if not n.startswith("_")}
+    assert registry_leaks(registry, body) == []
+
+
+class _Iterable:
+    def __init__(self, body: object) -> None:
+        self._body = body
+
+    def __iter__(self) -> Iterator[object]:
+        return iter([self._body])
+
+
+class _Indexable:
+    def __init__(self, body: object) -> None:
+        self._body = body
+
+    def __getitem__(self, key: object) -> object:
+        return self._body
+
+
+class _Attribute:
+    def __init__(self, body: object) -> None:
+        self.runner = body  # a callable body: calling it must not be what finds it
+
+
+class _Proxy:
+    def __init__(self, body: object) -> None:
+        self.bodies = MappingProxyType({"demo.tool": body})
+
+
+class _Getter:
+    def __init__(self, body: object) -> None:
+        self._body = body
+
+    def tools(self) -> dict[str, object]:
+        return {"demo.tool": self._body}
+
+
+@pytest.mark.parametrize(
+    ("fake", "leak"),
+    [
+        (_Attribute, "runner"),
+        (_Proxy, "bodies"),
+        (_Getter, "tools"),
+        (_Iterable, "__iter__/__getitem__"),
+        (_Indexable, "__iter__/__getitem__"),
+    ],
+)
+def test_the_check_finds_each_way_a_registry_could_hand_out_a_body(fake: type, leak: str) -> None:
+    def body(call: object) -> None:
+        raise AssertionError("the check must not call a body")
+
+    assert registry_leaks(fake(body), body) == [leak]
