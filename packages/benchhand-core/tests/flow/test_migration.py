@@ -28,6 +28,7 @@ from benchhand_contracts.models.record.decision_schema import (
     Status1,
 )
 from benchhand_contracts.models.record.product_schema import BasisItem, Commitment
+from benchhand_core.flow import migration as migration_module
 from benchhand_core.flow.basis import approach_items, brief_items
 from benchhand_core.flow.boundary import WriteBoundary, ignored_decisions
 from benchhand_core.flow.commits import CommitState, commit_states
@@ -217,20 +218,25 @@ def test_the_approach_and_brief_bind_each_named_item_on_its_own(lamp_arm: Path) 
     assert {name for name in brief if brief[name] != after[name]} == {f"verification:{first.id}"}
 
 
+# Each fact the provider can't supply, by the preview section it leaves not available. A sealed basis that names
+# one file twice isn't a basis (each item once), so it is not available either.
 UNAVAILABLE = {
-    "commitments": {"snapshot": None},
-    "states": {"states": False},
-    "failed_versions": {"failed": None},
-    "expected_checks": {"expected": None},
-    "unscoped_acceptances": {"unscoped": None},
+    "no snapshot": ("commitments", {"snapshot": None}),
+    "no sealed files": ("commitments", {"sealed": None}),
+    "a sealed file twice": ("commitments", {"sealed": (*SEALED, *SEALED)}),
+    "no states": ("states", {"states": False}),
+    "no failed versions": ("failed_versions", {"failed": None}),
+    "no expected checks": ("expected_checks", {"expected": None}),
+    "no unscoped acceptances": ("unscoped_acceptances", {"unscoped": None}),
 }
 
 
-@pytest.mark.parametrize("section", sorted(UNAVAILABLE))
+@pytest.mark.parametrize("case", sorted(UNAVAILABLE))
 def test_a_section_the_facts_cant_supply_is_not_available_and_migrate_refuses(
-    legacy: Path, hybrid: Flow, section: str
+    legacy: Path, hybrid: Flow, case: str
 ) -> None:
-    facts = facts_of(legacy, **UNAVAILABLE[section])
+    section, fields = UNAVAILABLE[case]
+    facts = facts_of(legacy, **fields)
     shown = preview(legacy, hybrid, facts)
     assert getattr(shown, section) is NOT_AVAILABLE  # never an empty list
     assert shown.status is PreviewStatus.incomplete
@@ -318,3 +324,41 @@ def test_a_preview_judged_ready_compares_equal_to_itself(legacy: Path, hybrid: F
     facts = facts_of(legacy)
     first: MigrationPreview = preview(legacy, hybrid, facts)
     assert preview(legacy, hybrid, facts) == first
+
+
+def test_a_decision_every_reader_ignores_doesnt_migrate(
+    legacy: Path, hybrid: Flow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A pending or superseded commit's decision isn't in force (FR-061), so its approval gives no commitment."""
+    monkeypatch.setattr(migration_module, "ignored_decisions", lambda root: frozenset({"DR-013"}))
+    shown = preview(legacy, hybrid, facts_of(legacy))
+    assert isinstance(shown.commitments, tuple)
+    assert [c.decision for c in shown.commitments] == ["DR-015"]
+    assert "DR-013" not in {kept.decision for kept in shown.kept}
+
+
+def test_a_commitment_the_record_holds_stays_and_its_approval_migrates_once(
+    legacy: Path, hybrid: Flow
+) -> None:
+    held = Commitment(
+        kind=CommitmentKind.approach,
+        version="v1",
+        decision="DR-013",
+        basis=list(SEALED),
+        migrated_from="DR-013",
+    )
+    flow = product_flow(legacy)
+    text = (legacy / PRODUCT).read_text(encoding="utf-8")
+    entry = yaml.safe_dump(
+        {"commitments": [held.model_dump(mode="json", exclude_none=True)]}, sort_keys=False
+    )
+    indented = "".join(f"  {line}\n" for line in entry.splitlines())
+    marker = f"  recheck_from: {flow['recheck_from']}\n"
+    (legacy / PRODUCT).write_text(text.replace(marker, marker + indented, 1), encoding="utf-8")
+    facts = facts_of(legacy)
+    shown = preview(legacy, hybrid, facts)
+    assert isinstance(shown.commitments, tuple)
+    assert [c.decision for c in shown.commitments] == ["DR-015"]  # DR-013 is a commitment already
+    assert isinstance(shown.states, JudgedCommitments) and len(shown.states.states) == 2
+    assert migrate(boundary(legacy), hybrid, facts, shown, today=TODAY).written
+    assert [c["decision"] for c in product_flow(legacy)["commitments"]] == ["DR-013", "DR-015"]
