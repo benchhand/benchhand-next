@@ -1,0 +1,267 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The edge built once in ``main()`` (spec 009, FR-011, FR-013, FR-058; critique C7): the project from
+``--project`` or the working directory and the refusal outside one, the flags decided once per run, the
+configuration files handed to the chain under their roots, and no flag evaluated in benchhand-core.
+
+No product command works on a project yet, so a synthetic command and a synthetic tool stand in for one."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import benchhand_core
+import pytest
+import typer
+from benchhand import flags
+from benchhand.cli import edge as edge_module
+from benchhand.cli import main
+from benchhand.cli.edge import BodyFactory, Edge, EdgeFailed, EdgeInputs, ProjectOption
+from benchhand.flags import FLAGS
+from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
+from benchhand_contracts.models.tool.descriptor_schema import (
+    Access,
+    BenchhandToolDescriptorProvisional,
+    ExecutionMode,
+    StageGateClass,
+    ToolAnnotations,
+)
+from benchhand_contracts.models.tool.registry_schema import (
+    BenchhandToolRegistryProvisional,
+    ToolRegistryEntry,
+)
+from benchhand_core.middleware import (
+    CallContext,
+    CallState,
+    Envelope,
+    NamedRoot,
+    ReportedInput,
+    Surface,
+    ToolBody,
+)
+from benchhand_core.middleware.step import NO_PROVIDER_RAN
+from openfeature.evaluation_context import EvaluationContext
+from openfeature.flag_evaluation import FlagResolutionDetails
+from openfeature.provider.in_memory_provider import InMemoryFlag, InMemoryProvider
+from typer.testing import CliRunner
+
+MakeEdge = Callable[..., Edge]
+
+CONTRACTS = "https://benchhand.github.io/benchhand/contracts/"
+NO_ARGUMENTS_ID = f"{CONTRACTS}tool/descriptor.schema.json#/$defs/NoArguments"
+NO_PAYLOAD_ID = f"{CONTRACTS}tool/descriptor.schema.json#/$defs/NoPayload"
+CONFIG_TOOL = "synthetic.config"
+USER_SETTINGS = b"# the user's settings\n"
+PROJECT_SETTINGS = b"# the project's settings\n"
+
+project_app = typer.Typer()
+
+
+@project_app.command()
+def where(ctx: typer.Context, project: ProjectOption = None) -> None:
+    """A synthetic command that works on a project: it prints the project root the edge resolved."""
+    edge = ctx.find_object(Edge)
+    assert edge is not None
+    typer.echo(edge.require_project(project))
+
+
+def _project(folder: Path) -> Path:
+    (folder / "hw").mkdir(parents=True)
+    return folder
+
+
+@pytest.mark.parametrize("argv", [[], ["--project", "elsewhere"], ["--project=elsewhere"]])
+def test_a_project_command_outside_a_project_exits_1_with_a_fix_naming_project(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make_edge: MakeEdge, argv: list[str]
+) -> None:
+    (tmp_path / "elsewhere").mkdir()
+    monkeypatch.chdir(tmp_path)
+    result = CliRunner().invoke(project_app, argv, obj=make_edge(argv))
+    assert result.exit_code == 1
+    assert result.output.startswith("error cli.project_required: ")
+    assert "fix: run this in a project folder, or name one with --project DIR" in result.output
+
+
+@pytest.mark.parametrize("argv", [["--project", "project"], ["--project=project"], []])
+def test_a_project_command_runs_on_the_project_given_else_the_working_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make_edge: MakeEdge, argv: list[str]
+) -> None:
+    project = _project(tmp_path / "project")
+    monkeypatch.chdir(tmp_path if argv else project)
+    result = CliRunner().invoke(project_app, argv, obj=make_edge(argv))
+    assert result.exit_code == 0, result.output
+    assert result.output == f"{project.resolve()}\n"
+
+
+def test_a_project_value_the_edge_did_not_read_is_a_usage_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make_edge: MakeEdge
+) -> None:
+    _project(tmp_path / "project")
+    monkeypatch.chdir(tmp_path)
+    result = CliRunner().invoke(project_app, ["--project", "project"], obj=make_edge([]))
+    assert result.exit_code == 2
+
+
+class CountingProvider(InMemoryProvider):
+    """The in-memory provider, counting the evaluations of each flag."""
+
+    def __init__(self, flags: dict[str, InMemoryFlag[Any]]) -> None:
+        super().__init__(flags)
+        self.evaluations: dict[str, int] = {}
+
+    def resolve_boolean_details(
+        self, flag_key: str, default_value: bool, evaluation_context: EvaluationContext | None = None
+    ) -> FlagResolutionDetails[bool]:
+        self.evaluations[flag_key] = self.evaluations.get(flag_key, 0) + 1
+        return super().resolve_boolean_details(flag_key, default_value, evaluation_context)
+
+
+@pytest.mark.usefixtures("user_config_dir")
+def test_main_decides_each_flag_once_per_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """``record migrate`` reads a flag decision; ``main()`` decides each flag once and the command decides none."""
+    provider = CountingProvider({flag.key: InMemoryFlag("off", {"on": True, "off": False}) for flag in FLAGS})
+    monkeypatch.setattr(edge_module, "file_provider", lambda: provider)
+    with pytest.raises(SystemExit) as exited:
+        main(["record", "migrate", "--undo", str(tmp_path)])
+    assert exited.value.code == 1
+    assert provider.evaluations == {flag.key: 1 for flag in FLAGS}
+
+
+def _write_registry(folder: Path, name: str) -> Path:
+    """A generated-registry folder holding one read tool ``name`` whose input contract is ``NoArguments``."""
+    folder.mkdir()
+    descriptor = BenchhandToolDescriptorProvisional(
+        name=name,
+        title=name,
+        description=f"The synthetic tool {name}.",
+        access=Access.read,
+        stage_gate_class=StageGateClass.none,
+        execution_mode=ExecutionMode.sync,
+        phase=2,
+        annotations=ToolAnnotations(read_only=True, destructive=False, idempotent=True, open_world=False),
+    )
+    entry = ToolRegistryEntry.model_validate(
+        {
+            "descriptor": descriptor.model_dump(mode="json", exclude_none=True),
+            "input": {"id": NO_ARGUMENTS_ID, "version": "0.1.0"},
+            "payload": {"id": NO_PAYLOAD_ID, "version": "0.1.0"},
+            "input_schema": f"{name}.input.schema.json",
+            "output_schema": f"{name}.output.schema.json",
+        }
+    )
+    registry = BenchhandToolRegistryProvisional(tools=[entry])
+    (folder / "registry.json").write_text(registry.model_dump_json(exclude_none=True))
+    input_schema = {"$id": f"{CONTRACTS}tools/{name}.input.schema.json", "properties": {"value": {}}}
+    (folder / entry.input_schema).write_text(json.dumps(input_schema))
+    output_schema = {"$id": f"{CONTRACTS}tools/{name}.output.schema.json", "properties": {"payload": {}}}
+    (folder / entry.output_schema).write_text(json.dumps(output_schema))
+    return folder
+
+
+Seen = list[tuple[CallContext, list[ReportedInput]]]
+
+
+def _config_body(seen: Seen) -> BodyFactory:
+    """A body that uses the configuration, so it reports the files the edge read, and keeps what its call
+    reported."""
+
+    def factory(inputs: EdgeInputs) -> ToolBody:
+        def body(call: CallState) -> Envelope:
+            inputs.report_config(call)
+            seen.append((call.context, list(call.report.inputs)))
+            return Envelope(
+                status=EnvelopeStatus.ok, warm=True, warm_reason=NO_PROVIDER_RAN, findings=[], next_actions=[]
+            )
+
+        return body
+
+    return factory
+
+
+def _sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _call_config_tool(make_edge: MakeEdge, tmp_path: Path, argv: list[str]) -> tuple[CallContext, list[Any]]:
+    seen: Seen = []
+    edge = make_edge(
+        argv,
+        bodies={CONFIG_TOOL: _config_body(seen)},
+        registry_folder=_write_registry(tmp_path / "tools", CONFIG_TOOL),
+    )
+    envelope = edge.call(CONFIG_TOOL, b"{}")
+    assert envelope.status is EnvelopeStatus.ok, envelope.findings
+    [(context, inputs)] = seen
+    assert context.surface is Surface.cli
+    assert context.user_config_root == (tmp_path / "user-config").resolve()
+    assert context.package_root is not None and (context.package_root / "flags.yaml").is_file()
+    return context, inputs
+
+
+def test_a_no_project_call_reports_the_user_config_file_under_the_user_config_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make_edge: MakeEdge, user_config_dir: Path
+) -> None:
+    # STUB(bhn-r4e5): the provenance step that stamps these inputs isn't built; the body's report is what it reads.
+    (user_config_dir / "benchhand.toml").write_bytes(USER_SETTINGS)
+    monkeypatch.chdir(tmp_path)
+    context, inputs = _call_config_tool(make_edge, tmp_path, [])
+    assert context.project_root is None
+    assert inputs == [ReportedInput(NamedRoot.user_config, "benchhand.toml", _sha256(USER_SETTINGS))]
+
+
+def test_a_project_call_reports_each_config_file_under_its_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make_edge: MakeEdge, user_config_dir: Path
+) -> None:
+    (user_config_dir / "benchhand.toml").write_bytes(USER_SETTINGS)
+    project = _project(tmp_path / "project")
+    (project / "benchhand.toml").write_bytes(PROJECT_SETTINGS)
+    monkeypatch.chdir(tmp_path)
+    context, inputs = _call_config_tool(make_edge, tmp_path, ["--project", "project"])
+    assert context.project_root == project.resolve()
+    assert inputs == [
+        ReportedInput(NamedRoot.user_config, "benchhand.toml", _sha256(USER_SETTINGS)),
+        ReportedInput(None, "benchhand.toml", _sha256(PROJECT_SETTINGS)),
+    ]
+
+
+def test_an_unreadable_registry_fails_the_edge_before_any_command(
+    tmp_path: Path, make_edge: MakeEdge
+) -> None:
+    with pytest.raises(EdgeFailed, match="the tool registry can't be read"):
+        make_edge([], registry_folder=tmp_path / "no-registry")
+
+
+def test_a_config_finding_is_printed_on_stderr_without_a_host_path_and_the_command_runs(
+    tmp_path: Path, user_config_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (user_config_dir / "benchhand.toml").write_text("[nope]\nkey = 1\n")
+    with pytest.raises(SystemExit) as exited:
+        main(["version"])
+    assert exited.value.code == 0
+    printed = capsys.readouterr()
+    assert printed.out.strip() != ""
+    assert "settings.unknown_key: the user's benchhand.toml has a setting" in printed.err
+    assert "fix: run `benchhand doctor`" in printed.err
+    assert str(tmp_path) not in printed.err and "nope" not in printed.err
+
+
+FLAG_EVALUATION = re.compile(
+    r"\bopenfeature\b|\bbenchhand\.flags\b|\bbenchhand\.flag_provider\b"
+    r"|\bget_(?:boolean|string|integer|float|object)_(?:value|details)\b"
+)
+
+
+def test_no_benchhand_core_module_evaluates_a_flag() -> None:
+    """FR-013: only the edge evaluates a flag; benchhand-core takes the decisions as values."""
+    sources = sorted(Path(benchhand_core.__file__).parent.rglob("*.py"))
+    assert len(sources) > 10
+    assert FLAG_EVALUATION.search(Path(flags.__file__).read_text(encoding="utf-8"))
+    offenders = [path.name for path in sources if FLAG_EVALUATION.search(path.read_text(encoding="utf-8"))]
+    assert offenders == []

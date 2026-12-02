@@ -48,6 +48,10 @@ class FlagDecisions:
 
     record_migration: bool
 
+    def enabled(self) -> frozenset[str]:
+        """The key of every flag decided on, for the views of spec 011's tool registry."""
+        return frozenset(flag.key for flag in FLAGS if getattr(self, flag.key.replace("-", "_")))
+
 
 def file_provider(path: Path = FLAGS_FILE) -> FeatureProvider:
     """The provider over a flags.yaml; it reads the file on each evaluation."""
