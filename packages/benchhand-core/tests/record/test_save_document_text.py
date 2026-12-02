@@ -27,6 +27,7 @@ from benchhand_core.record.errors import RecordError, RecordSchemaError
 
 OUTSIDE_TEXT = b"record_version: 3\nid: outside-the-root\n"
 OUTSIDE_MTIME_NS = 1_000_000_000_000_000_000  # set on the outside folder, so any entry made in it shows
+FLOW_LOCK = ".benchhand/flow/.lock"  # a save of product.yaml holds the flow write boundary's flock
 
 
 def product_example() -> dict[str, Any]:
@@ -279,7 +280,15 @@ def test_a_folder_moved_out_of_the_root_before_the_temporary_file_is_made_is_ref
         hw.rename(moved / "hw")
         os.utime(moved / "hw", ns=(OUTSIDE_MTIME_NS, OUTSIDE_MTIME_NS))
 
-    run_after(monkeypatch, "_enter_folder", move_out)
+    enter = store._enter_folder
+
+    def entered_then_moved_out(parent: int, name: str, path: str, shown: str) -> int:
+        fd = enter(parent, name, path, shown)
+        if path == documents.PRODUCT.path:  # not the walk to the flow lock
+            move_out()
+        return fd
+
+    monkeypatch.setattr(store, "_enter_folder", entered_then_moved_out)
 
     with pytest.raises(RecordError) as caught:
         store.save_document_text(root, documents.PRODUCT, flow_style_text())
@@ -382,7 +391,7 @@ def test_a_temporary_name_already_taken_is_refused_and_left_alone(
 
     [finding] = caught.value.findings()
     assert finding.message == "cannot be written: the system refused it (EEXIST)"
-    assert files_under(root) == {f"hw/{taken.name}": b"another writer's bytes\n"}
+    assert files_under(root) == {f"hw/{taken.name}": b"another writer's bytes\n", FLOW_LOCK: b""}
 
 
 def fail_fsync(monkeypatch: pytest.MonkeyPatch, of_folder: bool) -> None:
@@ -408,7 +417,10 @@ def test_a_file_that_cannot_be_flushed_is_not_renamed_into_place(
         store.save_document_text(root, documents.PRODUCT, flow_style_text())
 
     assert caught.value.message == "cannot be written: the system refused it (EIO)"
-    assert files_under(root) == {documents.PRODUCT.path: b"record_version: 3\n"}  # the temporary is removed
+    assert files_under(root) == {
+        documents.PRODUCT.path: b"record_version: 3\n",
+        FLOW_LOCK: b"",
+    }  # the temporary is removed
 
 
 def test_a_folder_that_cannot_be_flushed_after_the_rename_is_reported(

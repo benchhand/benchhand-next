@@ -24,6 +24,7 @@ import re
 import secrets
 import stat
 import tempfile
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -81,6 +82,8 @@ from benchhand_core.record.model import (
     VerificationRow,
     as_json,
 )
+from benchhand_core.storage.fences import file_fence
+from benchhand_core.storage.layout import ProjectLayout
 
 DECISION_FILE = re.compile(r"(?P<id>DR-[0-9]{3})-(?P<slug>[a-z0-9]+(?:-[a-z0-9]+)*)\.md")
 DECISION_ID = re.compile(r"DR-[0-9]{3}(?=-)")  # the id a decision file name starts with, whatever its slug
@@ -826,16 +829,17 @@ def _replace(root: Path, path: str, text: str) -> None:
     if path == documents.TRIALS.path:  # STUB(bhn-kumu): every document joins the no-follow write
         save_document_text(root, documents.TRIALS, text)
         return
-    target = root / path
-    target.parent.mkdir(parents=True, exist_ok=True)
-    handle, temporary = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
-    try:
-        with os.fdopen(handle, "w", encoding="utf-8", newline="") as stream:
-            stream.write(text)
-        os.replace(temporary, target)
-    except BaseException:
-        Path(temporary).unlink(missing_ok=True)
-        raise
+    with _flow_locked(root, path):
+        target = root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        handle, temporary = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
+        try:
+            with os.fdopen(handle, "w", encoding="utf-8", newline="") as stream:
+                stream.write(text)
+            os.replace(temporary, target)
+        except BaseException:
+            Path(temporary).unlink(missing_ok=True)
+            raise
 
 
 def save_document(root: Path, spec: DocumentSpec, document: Document) -> None:
@@ -855,19 +859,39 @@ def save_document_text(root: Path, spec: DocumentSpec, text: str) -> None:
     to disk, then renamed over it (FR-080). A link at any part, a target that is not a regular file or absent,
     or a folder no longer where the walk found it gives `record.path_refused`, and nothing outside `root` is
     read or changed. A replaced file keeps its permissions; a new one gets `NEW_DOCUMENT_MODE`."""
-    *folders, name = _plain_parts(spec.path)
+    _plain_parts(spec.path)
     document_from_text(spec, text)
-    fds: list[int] = []
     try:
-        fds.append(os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC))
-        for index, folder in enumerate(folders):
-            fds.append(_enter_folder(fds[-1], folder, spec.path, "/".join(folders[: index + 1])))
-        _replace_through(fds, folders, name, spec.path, text)
+        with _flow_locked(root, spec.path), walk_to(root, spec.path) as walk:
+            _replace_through(list(walk.fds), list(walk.folders), walk.name, spec.path, text)
     except OSError as failure:
         raise RecordError(spec.path, _write_failure(failure)) from None
-    finally:
-        for fd in fds:
-            os.close(fd)
+
+
+# --- the flow write boundary's lock (spec 001, FR-061) ------------------------------------------------------
+# A save of a file the flow write boundary also writes holds the boundary's flock, so between benchhand
+# writers the boundary's hash check and its swap are one critical section.
+
+FLOW_FOLDER_MODE = 0o700  # .benchhand/flow/ is machine data of this user only
+_FLOW_EFFECT_TARGETS = frozenset({documents.PRODUCT.path, documents.POLICY.path, documents.TRIALS.path})
+
+
+def _is_flow_effect_target(path: str) -> bool:
+    return path in _FLOW_EFFECT_TARGETS or path.startswith(f"{documents.DECISIONS_DIR}/")
+
+
+@contextlib.contextmanager
+def flow_lock(root: Path) -> Iterator[None]:
+    """Hold the exclusive flock on `.benchhand/flow/.lock`, waiting for it. The file is reached without
+    following a link and created when missing; it names no owner and is never removed (spec 003, FR-070)."""
+    with walk_to(root, ProjectLayout(root).flow_lock.relative_to(root).as_posix()) as walk:
+        os.fchmod(walk.folder, FLOW_FOLDER_MODE)
+        with file_fence(walk.folder, walk.name):
+            yield
+
+
+def _flow_locked(root: Path, path: str) -> contextlib.AbstractContextManager[None]:
+    return flow_lock(root) if _is_flow_effect_target(path) else contextlib.nullcontext()
 
 
 # --- no-follow containment (FR-080) -----------------------------------------------------------------------
@@ -881,6 +905,46 @@ _FOLDER = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 _TEMPORARY = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
 # what a no-follow open of a folder that is a link gives: ELOOP (Linux), ENOTDIR (macOS), EMLINK (FreeBSD)
 _LINK_ERRNOS = frozenset({errno.ELOOP, errno.ENOTDIR, errno.EMLINK})
+
+
+@dataclass(frozen=True)
+class FolderWalk:
+    """The folders from the root down to a file's folder, each held open, reached without following a link.
+    STUB(bhn-kumu): storage/paths.py's SafeRoot replaces it."""
+
+    fds: tuple[int, ...]  # the root, then each folder of `folders`
+    folders: tuple[str, ...]
+    name: str  # the file's name in the last folder
+    path: str
+
+    @property
+    def folder(self) -> int:
+        return self.fds[-1]
+
+    def check_still_placed(self) -> None:
+        _check_still_placed(list(self.fds), list(self.folders), self.path)
+
+
+@contextlib.contextmanager
+def walk_to(root: Path, path: str, *, create: bool = True) -> Iterator[FolderWalk]:
+    """The folders of the project-relative `path` below `root`, opened one at a time without following a link.
+    A missing folder is created, or with `create` off gives `FileNotFoundError`. A link at any folder gives
+    `record.path_refused`. Every handle is closed on exit."""
+    *folders, name = _plain_parts(path)
+    fds: list[int] = []
+    try:
+        fds.append(os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC))
+        for index, folder in enumerate(folders):
+            shown = "/".join(folders[: index + 1])
+            opened = _enter_folder if create else _open_folder
+            fd = opened(fds[-1], folder, path, shown)
+            if fd is None:
+                raise FileNotFoundError(errno.ENOENT, "a folder of the path is missing")
+            fds.append(fd)
+        yield FolderWalk(tuple(fds), tuple(folders), name, path)
+    finally:
+        for fd in fds:
+            os.close(fd)
 
 
 def _write_failure(failure: OSError) -> str:
@@ -987,9 +1051,15 @@ def _replace_through(fds: list[int], folders: list[str], name: str, path: str, t
     os.fsync(folder)
 
 
+def render_decision(root: Path, decision: Decision) -> tuple[str, str | None]:
+    """The path and text of `decision`'s file, None when the file already states it, after the checks
+    `save_decision` makes: its front matter, its file name, and that no other file holds its id."""
+    return _render_decision(root, str(as_json(decision.front).get("id", "")), decision)
+
+
 def save_decision(root: Path, decision: Decision) -> None:
     """Write one decision record file, after checking its front matter and file name."""
-    path, text = _render_decision(root, str(as_json(decision.front).get("id", "")), decision)
+    path, text = render_decision(root, decision)
     if text is not None:
         _replace(root, path, text)
 
