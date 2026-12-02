@@ -1,0 +1,48 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""Fences: advisory `fcntl.flock` locks held across one short step (spec 003, FR-069).
+
+STUB(bhn-4npe): this module holds only `file_fence`, the fence on a regular file that spec 001's
+`.benchhand/flow/.lock` is (003, FR-070). The folder fences, their bounded wait and `storage.fence_busy` land
+with that bead.
+
+A fence is no lock file of the kind 003 FR-049 bans: it names no owner, guards no run, and goes away when its
+process exits, so a crash leaves nothing to clear.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import fcntl
+import os
+import stat
+from collections.abc import Iterator
+
+FENCE_MODE = 0o600  # the fence file holds no data; only its owner opens it
+_OPEN = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC
+
+
+class FenceNotRegularError(OSError):
+    """The fence's name holds a link or something other than a regular file."""
+
+
+@contextlib.contextmanager
+def file_fence(folder_fd: int, name: str) -> Iterator[None]:
+    """Hold an exclusive `flock` on the regular file `name` in the folder `folder_fd`, waiting for it.
+
+    The file is created, mode `FENCE_MODE`, when it is missing, and opened without following a link. A link
+    or a file that isn't regular gives `FenceNotRegularError`. The file is never removed."""
+    fd = os.open(name, _OPEN, FENCE_MODE, dir_fd=folder_fd)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise FenceNotRegularError("the fence is not a regular file")
+        os.fchmod(fd, FENCE_MODE)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
