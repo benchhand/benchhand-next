@@ -1,0 +1,215 @@
+// SPDX-FileCopyrightText: 2026 Sjors Robroek
+//
+// SPDX-License-Identifier: MPL-2.0
+
+// The arguments and the payload of config.list, config.get and config.set, which `benchhand config` runs
+// (spec 009, FR-071 to FR-075; ADR-0024). The registry of named limits is benchhand_core.config.limits; this
+// contract is how it is read and written.
+
+import "@typespec/json-schema";
+import "../tool/descriptor.tsp";
+
+using TypeSpec.JsonSchema;
+
+@jsonSchema
+@baseUri("https://benchhand.github.io/benchhand/contracts/config/limits/")
+namespace Config.Limits;
+
+const configListTool: Tool.Descriptor.ToolDescriptor = #{
+  name: "config.list",
+  title: "List the limits",
+  description: "Reports every registered limit with its value, default, minimum, ceiling, unit and the source that set the value: the default, the user's benchhand.toml, the project's benchhand.toml or --limit. Merges the project's file only inside a project. Writes nothing.",
+  access: "admin",
+  stage_gate_class: "none",
+  execution_mode: "sync",
+  phase: 3,
+  annotations: #{
+    read_only: true,
+    destructive: false,
+    idempotent: true,
+    open_world: false,
+  },
+};
+
+const configGetTool: Tool.Descriptor.ToolDescriptor = #{
+  name: "config.get",
+  title: "Show a limit",
+  description: "Reports one registered limit with its value, default, minimum, ceiling, unit and the source that set the value. A name that no entry has is refused. Writes nothing.",
+  access: "admin",
+  stage_gate_class: "none",
+  execution_mode: "sync",
+  phase: 3,
+  annotations: #{
+    read_only: true,
+    destructive: false,
+    idempotent: true,
+    open_world: false,
+  },
+};
+
+const configSetTool: Tool.Descriptor.ToolDescriptor = #{
+  name: "config.set",
+  title: "Set a limit",
+  description: "Writes one limit's value into the user's benchhand.toml, or the project's, keeping the file's comments, order and layout and changing no other key; creates a missing file. Refuses, before it writes, a name that no entry has, a value outside the entry's minimum and ceiling, and a project value above the lower layers' value on an entry a project may not raise.",
+  access: "admin",
+  stage_gate_class: "none",
+  execution_mode: "sync",
+  phase: 3,
+  annotations: #{
+    read_only: false,
+    destructive: false,
+    idempotent: true,
+    open_world: false,
+  },
+};
+
+/** Provisional: the limit list, the payload of config.list, config.get and config.set (spec 009, FR-075; ADR-0024). limits holds one LimitReport per limit, sorted by name; get and set give the one limit they name */
+@summary("benchhand limit list, provisional")
+@id("https://benchhand.github.io/benchhand/contracts/config/limits.schema.json")
+@extension("x-version", "0.1.0")
+@extension("x-status", "provisional")
+model LimitList {
+  /** One entry per limit, sorted by name */
+  limits: LimitReport[];
+}
+
+/** The arguments of config.list, which benchhand config list runs. --project DIR names the project whose file joins the merge; outside a project the merge has no project layer */
+@extension("x-tool", configListTool)
+@extension("x-tool-payload", LimitList)
+model LimitListInput {}
+
+/** The arguments of config.get, which benchhand config get runs */
+@extension("x-tool", configGetTool)
+@extension("x-tool-payload", LimitList)
+model LimitGetInput {
+  name: LimitName;
+}
+
+/** The arguments of config.set, which benchhand config set runs. The body checks value against the entry's minimum and ceiling, and for project against FR-074's rule, not this contract */
+@extension("x-tool", configSetTool)
+@extension("x-tool-payload", LimitList)
+model LimitSetInput {
+  name: LimitName;
+
+  /** The value to write */
+  value: integer;
+
+  /** The file to write: the user's benchhand.toml, or with --project DIR that project's */
+  target: "user" | "project";
+}
+
+/** One registered limit and its value in force (FR-071 to FR-075). minimum is at most default, and default at most ceiling, which the registry enforces. file names the file that set the value, so a user or project source has one and a default or cli source has none */
+@extension(
+  "allOf",
+  #[
+    #{
+      `if`: #{
+        properties: #{ source: #{ `enum`: #["user", "project"] } },
+        required: #["source"],
+      },
+      then: #{ required: #["file"] },
+    },
+    #{
+      `if`: #{
+        properties: #{ source: #{ `enum`: #["default", "cli"] } },
+        required: #["source"],
+      },
+      then: #{ not: #{ required: #["file"] } },
+    }
+  ]
+)
+model LimitReport {
+  name: LimitName;
+
+  /** The spec that registered the limit, such as 009 */
+  @minLength(1)
+  owner: string;
+
+  /** The value in force */
+  value: integer;
+
+  /** The entry's default, from its owner's settings model */
+  default: integer;
+
+  /** The entry's minimum, from its owner's settings model */
+  minimum: integer;
+
+  /** The entry's hard ceiling */
+  ceiling: integer;
+
+  /** What the limit counts */
+  unit: "bytes" | "entries" | "levels" | "seconds" | "milliseconds" | "days";
+
+  /** The layer that set the value: the default, the user's file, the project's file or --limit */
+  source: "default" | "user" | "project" | "cli";
+
+  /** The file that set the value, shown with ~ for the home folder (FR-065). Only for a user or project source */
+  @minLength(1)
+  file?: string;
+
+  /** Whether a project's file may raise the limit; it may always lower it (FR-074) */
+  project_may_raise: boolean;
+}
+
+/** A limit's name, `<table>.<field>` in benchhand.toml, such as jobs.result_max_bytes */
+@extension("x-inline", true)
+@pattern("^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$")
+scalar LimitName extends string;
+
+@@example(LimitListInput, #{});
+@@example(LimitGetInput, #{ name: "doctor.probe_timeout_s" });
+@@example(LimitSetInput, #{ name: "setup.download_timeout_s", value: 3600, target: "user" });
+@@example(LimitSetInput, #{ name: "doctor.probe_timeout_s", value: 3, target: "project" });
+@@example(
+  LimitList,
+  #{
+    limits: #[
+      #{
+        name: "doctor.probe_timeout_s",
+        owner: "009",
+        value: 3,
+        default: 5,
+        minimum: 1,
+        ceiling: 80,
+        unit: "seconds",
+        source: "project",
+        file: "~/projects/lamp/benchhand.toml",
+        project_may_raise: false,
+      },
+      #{
+        name: "rules.max_walk_depth",
+        owner: "009",
+        value: 64,
+        default: 32,
+        minimum: 1,
+        ceiling: 256,
+        unit: "levels",
+        source: "cli",
+        project_may_raise: false,
+      },
+      #{
+        name: "setup.download_timeout_s",
+        owner: "009",
+        value: 3600,
+        default: 1800,
+        minimum: 1,
+        ceiling: 28800,
+        unit: "seconds",
+        source: "user",
+        file: "~/.config/benchhand/benchhand.toml",
+        project_may_raise: false,
+      },
+      #{
+        name: "setup.extract_max_entries",
+        owner: "009",
+        value: 200000,
+        default: 200000,
+        minimum: 1,
+        ceiling: 3200000,
+        unit: "entries",
+        source: "default",
+        project_may_raise: false,
+      }
+    ],
+  }
+);

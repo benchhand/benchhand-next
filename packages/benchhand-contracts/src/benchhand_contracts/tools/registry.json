@@ -2,6 +2,87 @@
   "tools": [
     {
       "descriptor": {
+        "name": "config.get",
+        "title": "Show a limit",
+        "description": "Reports one registered limit with its value, default, minimum, ceiling, unit and the source that set the value. A name that no entry has is refused. Writes nothing.",
+        "access": "admin",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "annotations": {
+          "read_only": true,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.github.io/benchhand/contracts/config/limits.schema.json#/$defs/LimitGetInput",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.github.io/benchhand/contracts/config/limits.schema.json",
+        "version": "0.1.0"
+      },
+      "input_schema": "config.get.input.schema.json",
+      "output_schema": "config.get.output.schema.json"
+    },
+    {
+      "descriptor": {
+        "name": "config.list",
+        "title": "List the limits",
+        "description": "Reports every registered limit with its value, default, minimum, ceiling, unit and the source that set the value: the default, the user's benchhand.toml, the project's benchhand.toml or --limit. Merges the project's file only inside a project. Writes nothing.",
+        "access": "admin",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "annotations": {
+          "read_only": true,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.github.io/benchhand/contracts/config/limits.schema.json#/$defs/LimitListInput",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.github.io/benchhand/contracts/config/limits.schema.json",
+        "version": "0.1.0"
+      },
+      "input_schema": "config.list.input.schema.json",
+      "output_schema": "config.list.output.schema.json"
+    },
+    {
+      "descriptor": {
+        "name": "config.set",
+        "title": "Set a limit",
+        "description": "Writes one limit's value into the user's benchhand.toml, or the project's, keeping the file's comments, order and layout and changing no other key; creates a missing file. Refuses, before it writes, a name that no entry has, a value outside the entry's minimum and ceiling, and a project value above the lower layers' value on an entry a project may not raise.",
+        "access": "admin",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "annotations": {
+          "read_only": false,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.github.io/benchhand/contracts/config/limits.schema.json#/$defs/LimitSetInput",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.github.io/benchhand/contracts/config/limits.schema.json",
+        "version": "0.1.0"
+      },
+      "input_schema": "config.set.input.schema.json",
+      "output_schema": "config.set.output.schema.json"
+    },
+    {
+      "descriptor": {
         "name": "env.doctor",
         "title": "Check the machine",
         "description": "Reports each prerequisite on this machine with its status, and the fix for each that isn't met: uv, `benchhand.toml`, the provider manifests and environments, Chromium and the viewer cache, FreeCAD against the supported list, and the registered hosts. In a project whose profile enables FEA, it also checks the solver. Installs, downloads and starts nothing.",
@@ -53,6 +134,33 @@
       },
       "input_schema": "env.setup.input.schema.json",
       "output_schema": "env.setup.output.schema.json"
+    },
+    {
+      "descriptor": {
+        "name": "provider.trust",
+        "title": "Trust a provider manifest",
+        "description": "Reads the provider manifest at one location and reports its name and the SHA-256 of its bytes. With consent and the SHA-256 the user saw, pins the location and that digest in the user's benchhand.toml, replacing a stale pin, and refuses without writing when the manifest's bytes no longer match. Needs a terminal. Starts, builds, installs and downloads nothing.",
+        "access": "admin",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 4,
+        "annotations": {
+          "read_only": false,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.github.io/benchhand/contracts/config/trust.schema.json",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.github.io/benchhand/contracts/config/trust.schema.json#/$defs/ProviderTrustResult",
+        "version": "0.1.0"
+      },
+      "input_schema": "provider.trust.input.schema.json",
+      "output_schema": "provider.trust.output.schema.json"
     },
     {
       "descriptor": {
