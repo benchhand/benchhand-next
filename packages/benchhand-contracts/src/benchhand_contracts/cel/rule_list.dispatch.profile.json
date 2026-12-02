@@ -1,0 +1,52 @@
+{
+  "manifest_version": 1,
+  "name": "rule_list.dispatch",
+  "descriptor_set": {
+    "file": "rule_list.dispatch.binpb",
+    "sha256": "19cd40c6695a560a0c12b2e2391c46e30906334d9b15c823dce2f746f4534d43"
+  },
+  "variables": [
+    {
+      "name": "obligation",
+      "type": "benchhand.contracts.record.common.Obligation"
+    },
+    {
+      "name": "operation",
+      "type": "benchhand.contracts.flow.activation.DispatchOperation"
+    }
+  ],
+  "extensions": [
+    {
+      "name": "math",
+      "version": 2
+    },
+    {
+      "name": "optional",
+      "version": 2
+    },
+    {
+      "name": "lists",
+      "version": 2
+    },
+    {
+      "name": "sets",
+      "version": 0
+    }
+  ],
+  "options": {
+    "cross_type_numeric_comparisons": false,
+    "homogeneous_aggregate_literals": false
+  },
+  "checkers_of_record": [
+    {
+      "engine": "benchhand-celcheck",
+      "version": "0.1.0",
+      "cel_go": "v0.33.4"
+    },
+    {
+      "engine": "cel-expr-python",
+      "version": "0.1.4"
+    }
+  ],
+  "container": ""
+}

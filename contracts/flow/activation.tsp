@@ -20,7 +20,7 @@ namespace Flow.Activation;
 /** Provisional: the activations of the flow's CEL expressions, what each standalone slot of flow.yaml and each rule-list kind sees (spec 001, research R2). The engine builds one for each evaluation from the validated record, the decision records, the evidence assessment and the policy, and spec 002's flow and rule-list scopes point at these models (ADR-0020, "Structural scopes"). Every model is sealed and every node has one shape: no oneOf with shaped branches, no untyped node, no map of lists. A fact whose producer lands after Phase 2 is optional, and the shipped flow guards it with has(), so an absent fact fails the requirement and never passes it (FR-060). The version facts are of the exact version the step judges, never of an earlier one. The engine checks the invariant of freeze and issue over them itself, outside CEL (FR-057, FR-072); a profile's requirements may add conditions on those steps, never remove one. The root accepts any value: the activations are its $defs */
 @summary("benchhand flow activations: the variables each flow slot and rule-list kind sees, provisional")
 @id("https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json")
-@extension("x-version", "0.4.0")
+@extension("x-version", "0.5.0")
 @extension("x-status", "provisional")
 union Activation {
   unknown,
@@ -87,21 +87,41 @@ model GateActivation {
   provisional?: ProvisionalFacts;
 
   /** The decision records */
-  decisions: DecisionFacts[];
+  decisions: DecisionRecords;
 
   /** The state of every gate of the flow */
-  gates: GateStateFacts[];
+  gates: GateStates;
 
   record: RecordFacts;
 
   /** The migrated decisions the owner hasn't confirmed, unscoped acceptances included (FR-069, FR-071). Each blocks freeze and issue */
-  @uniqueItems
-  unconfirmed_decisions: Records.Common.decision[];
+  unconfirmed_decisions: UnconfirmedDecisions;
 
   /** The state on this version of every commitment the record holds, derived from record/product's flow.commitments on every read (FR-068, FR-069). Empty under the legacy profile */
-  commitments: CommitmentFacts[];
+  commitments: CommitmentStates;
 
   // STUB(bhn-8vwk): trials and trial_claim (FR-073) join once record/trial and the release purpose are on main.
+}
+
+/** The decision records. A list wrapped in a message, because a scope variable is a CEL primitive or a message, never a list (spec 002, cel.profile.unknown_type) */
+model DecisionRecords {
+  items: DecisionFacts[];
+}
+
+/** The state of every gate of the flow. A list wrapped in a message, because a scope variable is a CEL primitive or a message, never a list (spec 002, cel.profile.unknown_type) */
+model GateStates {
+  items: GateStateFacts[];
+}
+
+/** The migrated decisions the owner hasn't confirmed, each once. A list wrapped in a message, because a scope variable is a CEL primitive or a message, never a list (spec 002, cel.profile.unknown_type) */
+model UnconfirmedDecisions {
+  @uniqueItems
+  items: Records.Common.decision[];
+}
+
+/** The state of every commitment the record holds. A list wrapped in a message, because a scope variable is a CEL primitive or a message, never a list (spec 002, cel.profile.unknown_type) */
+model CommitmentStates {
+  items: CommitmentFacts[];
 }
 
 /** One commitment's state on the version the step judges. The record holds no stale flag: current, stale and unconfirmed are derived (FR-069) */
@@ -525,17 +545,16 @@ model StageCheckActivation {
   stage: StagePosition;
 
   /** The state of every gate of the flow */
-  gates: GateStateFacts[];
+  gates: GateStates;
 
   /** The version the seal, freeze or release is asked for: for a release, the frozen version. Absent when the ask names none */
   version?: VersionFacts;
 
   /** The migrated decisions the owner hasn't confirmed, unscoped acceptances included (FR-069, FR-071). Each blocks freeze and issue */
-  @uniqueItems
-  unconfirmed_decisions: Records.Common.decision[];
+  unconfirmed_decisions: UnconfirmedDecisions;
 
   /** The state on this version of every commitment the record holds, as on GateActivation */
-  commitments: CommitmentFacts[];
+  commitments: CommitmentStates;
 
   // STUB(bhn-8vwk): trials and trial_claim, as on GateActivation, join once record/trial is on main.
 }
@@ -544,10 +563,10 @@ model StageCheckActivation {
 model ChecksByIterationActivation {
   iteration: Iteration;
   stage: Records.Common.stage;
-  stage_order: StageOrder;
+  stage_order: StageOrderEntries;
 
   /** Each gate's approval, by gate id */
-  gates: GateApprovals;
+  gates: GateApprovalEntries;
 
   version: ChecksVersionFacts;
 
@@ -555,9 +574,24 @@ model ChecksByIterationActivation {
   unit?: UnitFacts;
 
   /** The stale evidence families */
-  stale: StaleFacts[];
+  stale: StaleFamilies;
 
   record: RecordFacts;
+}
+
+/** Each stage's index in the record's stage enum. A map wrapped in a message, because a scope variable is a CEL primitive or a message, never a map (spec 002, cel.profile.unknown_type) */
+model StageOrderEntries {
+  entries: StageOrder;
+}
+
+/** Each gate's approval, by gate id. A map wrapped in a message, because a scope variable is a CEL primitive or a message, never a map (spec 002, cel.profile.unknown_type) */
+model GateApprovalEntries {
+  entries: GateApprovals;
+}
+
+/** The stale evidence families. A list wrapped in a message, because a scope variable is a CEL primitive or a message, never a list (spec 002, cel.profile.unknown_type) */
+model StaleFamilies {
+  items: StaleFacts[];
 }
 
 /** Each gate's approval, by gate id */
@@ -618,7 +652,7 @@ model DispatchOperation {
 /** What the fidelity list sees */
 model FidelityActivation {
   stage: Records.Common.stage;
-  stage_order: StageOrder;
+  stage_order: StageOrderEntries;
 }
 
 /** What the rigor list sees */
@@ -660,19 +694,21 @@ const dispatchOfNoOperation = #{
 const fidelityAtParts = #{
   stage: Records.Common.stage.parts,
   stage_order: #{
-    ground: 0,
-    intent: 1,
-    specify: 2,
-    concept: 3,
-    layout: 4,
-    parts: 5,
-    detail: 6,
-    bom: 7,
-    analysis: 8,
-    critique: 9,
-    reconcile: 10,
-    design_freeze: 11,
-    release: 12,
+    entries: #{
+      ground: 0,
+      intent: 1,
+      specify: 2,
+      concept: 3,
+      layout: 4,
+      parts: 5,
+      detail: 6,
+      bom: 7,
+      analysis: 8,
+      critique: 9,
+      reconcile: 10,
+      design_freeze: 11,
+      release: 12,
+    },
   },
 };
 

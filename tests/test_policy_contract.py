@@ -168,7 +168,7 @@ def _contributed(kind: str, condition: str, output: str) -> dict[str, Any]:
 WELDED = "record.welded_parts.size() > 0"
 # The dispatch handler ids that exist in these tests: one of the prototype's, and the welding provider's.
 HANDLERS = frozenset({"route.operation_plan", "process.welding.bead"})
-STAGE_ORDER = {"layout": 4, "detail": 6}
+STAGE_ORDER = {"entries": {"layout": 4, "detail": 6}}
 
 
 class FallThrough(NamedTuple):
@@ -184,7 +184,7 @@ class FallThrough(NamedTuple):
     flow_value: Any
 
 
-RELEASE_APPROVED = {"iteration": "release", "gates": {"release": {"approved": True}}}
+RELEASE_APPROVED = {"iteration": "release", "gates": {"entries": {"release": {"approved": True}}}}
 FALL_THROUGH = {
     "checks_by_iteration": FallThrough(
         WELDED,
@@ -257,7 +257,7 @@ def test_the_flows_unknown_dispatch_is_final_and_means_unknown_coverage() -> Non
 
 
 def test_the_flows_empty_checks_list_is_final_and_runs_no_check() -> None:
-    data = {"iteration": "release", "gates": {"release": {"approved": False}}}
+    data = {"iteration": "release", "gates": {"entries": {"release": {"approved": False}}}}
     assert merged("checks_by_iteration", {}, _flow_list("checks_by_iteration"), data) == []
 
 

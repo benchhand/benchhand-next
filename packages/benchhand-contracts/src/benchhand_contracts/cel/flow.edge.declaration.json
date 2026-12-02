@@ -1,0 +1,17 @@
+{
+  "name": "flow.edge",
+  "slot": "edge_guard",
+  "variables": [
+    {
+      "name": "record",
+      "schema": "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json",
+      "pointer": "/$defs/EdgeActivation/properties/record"
+    },
+    {
+      "name": "critique",
+      "schema": "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json",
+      "pointer": "/$defs/EdgeActivation/properties/critique"
+    }
+  ],
+  "omit": []
+}

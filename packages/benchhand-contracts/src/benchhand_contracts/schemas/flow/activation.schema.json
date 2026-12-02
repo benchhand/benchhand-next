@@ -4,7 +4,7 @@
   "title": "benchhand flow activations: the variables each flow slot and rule-list kind sees, provisional",
   "description": "Provisional: the activations of the flow's CEL expressions, what each standalone slot of flow.yaml and each rule-list kind sees (spec 001, research R2). The engine builds one for each evaluation from the validated record, the decision records, the evidence assessment and the policy, and spec 002's flow and rule-list scopes point at these models (ADR-0020, \"Structural scopes\"). Every model is sealed and every node has one shape: no oneOf with shaped branches, no untyped node, no map of lists. A fact whose producer lands after Phase 2 is optional, and the shipped flow guards it with has(), so an absent fact fails the requirement and never passes it (FR-060). The version facts are of the exact version the step judges, never of an earlier one. The engine checks the invariant of freeze and issue over them itself, outside CEL (FR-057, FR-072); a profile's requirements may add conditions on those steps, never remove one. The root accepts any value: the activations are its $defs",
   "x-status": "provisional",
-  "x-version": "0.4.0",
+  "x-version": "0.5.0",
   "examples": [
     {
       "obligation": {
@@ -38,19 +38,21 @@
     {
       "stage": "parts",
       "stage_order": {
-        "ground": 0,
-        "intent": 1,
-        "specify": 2,
-        "concept": 3,
-        "layout": 4,
-        "parts": 5,
-        "detail": 6,
-        "bom": 7,
-        "analysis": 8,
-        "critique": 9,
-        "reconcile": 10,
-        "design_freeze": 11,
-        "release": 12
+        "entries": {
+          "ground": 0,
+          "intent": 1,
+          "specify": 2,
+          "concept": 3,
+          "layout": 4,
+          "parts": 5,
+          "detail": 6,
+          "bom": 7,
+          "analysis": 8,
+          "critique": 9,
+          "reconcile": 10,
+          "design_freeze": 11,
+          "release": 12
+        }
       }
     }
   ],
@@ -162,31 +164,83 @@
         },
         "decisions": {
           "description": "The decision records",
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/DecisionFacts"
-          }
+          "$ref": "#/$defs/DecisionRecords"
         },
         "gates": {
           "description": "The state of every gate of the flow",
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/GateStateFacts"
-          }
+          "$ref": "#/$defs/GateStates"
         },
         "record": {
           "$ref": "#/$defs/RecordFacts"
         },
         "unconfirmed_decisions": {
           "description": "The migrated decisions the owner hasn't confirmed, unscoped acceptances included (FR-069, FR-071). Each blocks freeze and issue",
+          "$ref": "#/$defs/UnconfirmedDecisions"
+        },
+        "commitments": {
+          "description": "The state on this version of every commitment the record holds, derived from record/product's flow.commitments on every read (FR-068, FR-069). Empty under the legacy profile",
+          "$ref": "#/$defs/CommitmentStates"
+        }
+      }
+    },
+    "DecisionRecords": {
+      "description": "The decision records. A list wrapped in a message, because a scope variable is a CEL primitive or a message, never a list (spec 002, cel.profile.unknown_type)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "items"
+      ],
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DecisionFacts"
+          }
+        }
+      }
+    },
+    "GateStates": {
+      "description": "The state of every gate of the flow. A list wrapped in a message, because a scope variable is a CEL primitive or a message, never a list (spec 002, cel.profile.unknown_type)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "items"
+      ],
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GateStateFacts"
+          }
+        }
+      }
+    },
+    "UnconfirmedDecisions": {
+      "description": "The migrated decisions the owner hasn't confirmed, each once. A list wrapped in a message, because a scope variable is a CEL primitive or a message, never a list (spec 002, cel.profile.unknown_type)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "items"
+      ],
+      "properties": {
+        "items": {
           "type": "array",
           "uniqueItems": true,
           "items": {
             "$ref": "../record/common.schema.json#/$defs/decision"
           }
-        },
-        "commitments": {
-          "description": "The state on this version of every commitment the record holds, derived from record/product's flow.commitments on every read (FR-068, FR-069). Empty under the legacy profile",
+        }
+      }
+    },
+    "CommitmentStates": {
+      "description": "The state of every commitment the record holds. A list wrapped in a message, because a scope variable is a CEL primitive or a message, never a list (spec 002, cel.profile.unknown_type)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "items"
+      ],
+      "properties": {
+        "items": {
           "type": "array",
           "items": {
             "$ref": "#/$defs/CommitmentFacts"
@@ -1184,10 +1238,7 @@
         },
         "gates": {
           "description": "The state of every gate of the flow",
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/GateStateFacts"
-          }
+          "$ref": "#/$defs/GateStates"
         },
         "version": {
           "description": "The version the seal, freeze or release is asked for: for a release, the frozen version. Absent when the ask names none",
@@ -1195,18 +1246,11 @@
         },
         "unconfirmed_decisions": {
           "description": "The migrated decisions the owner hasn't confirmed, unscoped acceptances included (FR-069, FR-071). Each blocks freeze and issue",
-          "type": "array",
-          "uniqueItems": true,
-          "items": {
-            "$ref": "../record/common.schema.json#/$defs/decision"
-          }
+          "$ref": "#/$defs/UnconfirmedDecisions"
         },
         "commitments": {
           "description": "The state on this version of every commitment the record holds, as on GateActivation",
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/CommitmentFacts"
-          }
+          "$ref": "#/$defs/CommitmentStates"
         }
       }
     },
@@ -1231,11 +1275,11 @@
           "$ref": "../record/common.schema.json#/$defs/stage"
         },
         "stage_order": {
-          "$ref": "#/$defs/StageOrder"
+          "$ref": "#/$defs/StageOrderEntries"
         },
         "gates": {
           "description": "Each gate's approval, by gate id",
-          "$ref": "#/$defs/GateApprovals"
+          "$ref": "#/$defs/GateApprovalEntries"
         },
         "version": {
           "$ref": "#/$defs/ChecksVersionFacts"
@@ -1246,13 +1290,52 @@
         },
         "stale": {
           "description": "The stale evidence families",
+          "$ref": "#/$defs/StaleFamilies"
+        },
+        "record": {
+          "$ref": "#/$defs/RecordFacts"
+        }
+      }
+    },
+    "StageOrderEntries": {
+      "description": "Each stage's index in the record's stage enum. A map wrapped in a message, because a scope variable is a CEL primitive or a message, never a map (spec 002, cel.profile.unknown_type)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "entries"
+      ],
+      "properties": {
+        "entries": {
+          "$ref": "#/$defs/StageOrder"
+        }
+      }
+    },
+    "GateApprovalEntries": {
+      "description": "Each gate's approval, by gate id. A map wrapped in a message, because a scope variable is a CEL primitive or a message, never a map (spec 002, cel.profile.unknown_type)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "entries"
+      ],
+      "properties": {
+        "entries": {
+          "$ref": "#/$defs/GateApprovals"
+        }
+      }
+    },
+    "StaleFamilies": {
+      "description": "The stale evidence families. A list wrapped in a message, because a scope variable is a CEL primitive or a message, never a list (spec 002, cel.profile.unknown_type)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "items"
+      ],
+      "properties": {
+        "items": {
           "type": "array",
           "items": {
             "$ref": "#/$defs/StaleFacts"
           }
-        },
-        "record": {
-          "$ref": "#/$defs/RecordFacts"
         }
       }
     },
@@ -1409,26 +1492,28 @@
           "$ref": "../record/common.schema.json#/$defs/stage"
         },
         "stage_order": {
-          "$ref": "#/$defs/StageOrder"
+          "$ref": "#/$defs/StageOrderEntries"
         }
       },
       "examples": [
         {
           "stage": "parts",
           "stage_order": {
-            "ground": 0,
-            "intent": 1,
-            "specify": 2,
-            "concept": 3,
-            "layout": 4,
-            "parts": 5,
-            "detail": 6,
-            "bom": 7,
-            "analysis": 8,
-            "critique": 9,
-            "reconcile": 10,
-            "design_freeze": 11,
-            "release": 12
+            "entries": {
+              "ground": 0,
+              "intent": 1,
+              "specify": 2,
+              "concept": 3,
+              "layout": 4,
+              "parts": 5,
+              "detail": 6,
+              "bom": 7,
+              "analysis": 8,
+              "critique": 9,
+              "reconcile": 10,
+              "design_freeze": 11,
+              "release": 12
+            }
           }
         }
       ]

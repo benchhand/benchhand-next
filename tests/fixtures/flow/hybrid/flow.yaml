@@ -88,7 +88,7 @@ gates:
       human:
         # "After every stage's human gate"
         - >-
-          gates.filter(g, g.kind == "provisional+full+human")
+          gates.items.filter(g, g.kind == "provisional+full+human")
           .all(g, g.approved)
         - record.made_parts.all(p, p.manufacturing_outputs.complete)
         - answer.approved
@@ -126,7 +126,7 @@ gates:
         - provisional.id in answer.cites
         - >-
           full_check.sweep.unproved_intervals.size() == 0
-          || decisions.exists(d, d.id in answer.cites
+          || decisions.items.exists(d, d.id in answer.cites
           && d.accepts_unproved_intervals && d.version == version.label)
   - id: parts
     stage: parts
@@ -148,7 +148,7 @@ gates:
         - prev_human_gate.approved
         - >-
           full_check.sweep.unproved_intervals.size() == 0
-          || decisions.exists(d, d.accepts_unproved_intervals
+          || decisions.items.exists(d, d.accepts_unproved_intervals
           && d.version == version.label)
   - id: detail
     stage: detail
@@ -165,7 +165,7 @@ gates:
         - prev_human_gate.approved
         - >-
           full_check.sweep.unproved_intervals.size() == 0
-          || decisions.exists(d, d.accepts_unproved_intervals
+          || decisions.items.exists(d, d.accepts_unproved_intervals
           && d.version == version.label)
   - id: analysis
     stage: analysis
@@ -187,7 +187,7 @@ gates:
         - prev_human_gate.approved
         - >-
           full_check.sweep.unproved_intervals.size() == 0
-          || decisions.exists(d, d.accepts_unproved_intervals
+          || decisions.items.exists(d, d.accepts_unproved_intervals
           && d.version == version.label)
 
 edges:

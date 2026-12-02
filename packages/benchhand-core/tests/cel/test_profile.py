@@ -51,7 +51,19 @@ def test_host_reproduces_the_jcs_vector_digest_from_the_manifest_bytes() -> None
     assert manifest_digest("jcs_vector", (JCS_VECTOR / "manifest.json").read_bytes()) == digest
 
 
-@pytest.mark.parametrize("scope", ["synthetic.gate", "synthetic.part", "synthetic.verification"])
+@pytest.mark.parametrize(
+    "scope",
+    [
+        "flow.gate",
+        "flow.edge",
+        "flow.void_scope",
+        "flow.stage_check",
+        "rule_list.checks_by_iteration",
+        "rule_list.dispatch",
+        "rule_list.fidelity",
+        "rule_list.rigor",
+    ],
+)
 def test_each_packaged_scope_loads_with_the_digest_of_its_manifest(scope: str) -> None:
     loaded = CelHost({}).load(scope)
     manifest = json.loads(PACKAGED_PROFILES.joinpath(f"{scope}.profile.json").read_bytes())
@@ -62,8 +74,10 @@ def test_each_packaged_scope_loads_with_the_digest_of_its_manifest(scope: str) -
 
 def test_loaded_manifest_is_a_copy() -> None:
     loaded = CelHost({}).load(GATE)
+    names = [variable.name for variable in loaded.manifest.variables]
+    assert names[0] == "gate"
     loaded.manifest.variables.clear()
-    assert [variable.name for variable in loaded.manifest.variables] == ["decision"]
+    assert [variable.name for variable in loaded.manifest.variables] == names
 
 
 def test_altered_descriptor_set_bytes_are_refused_before_an_environment_is_built(
@@ -77,7 +91,7 @@ def test_altered_descriptor_set_bytes_are_refused_before_an_environment_is_built
     refused = _refusal()
 
     assert _codes(refused) == [DESCRIPTOR_SET_MISMATCH]
-    assert "benchhand_contracts/cel/synthetic.gate.binpb" in refused.findings[0].message
+    assert f"benchhand_contracts/cel/{GATE}.binpb" in refused.findings[0].message
     assert "Reinstall benchhand" in (refused.findings[0].action or "")
     assert no_environment == []
 
@@ -126,11 +140,15 @@ def test_every_extension_and_option_the_engine_cant_set_is_reported_together(
 
 
 def test_manifest_past_its_size_bound_is_refused(profiles: Path) -> None:
-    size = (profiles / f"{GATE}.profile.json").stat().st_size
-    refused = _refusal(max_artifact_bytes=size - 1)
+    # The VOID scope's descriptor set is smaller than its manifest, so the manifest alone decides the bound.
+    scope = "flow.void_scope"
+    size = (profiles / f"{scope}.profile.json").stat().st_size
+    assert (profiles / f"{scope}.binpb").stat().st_size < size
+    refused = _refusal(scope, max_artifact_bytes=size - 1)
     assert _codes(refused) == [LIMIT_EXCEEDED]
     assert "cel.max_artifact_bytes" in refused.findings[0].message
-    CelHost(SCOPES, max_artifact_bytes=size).load(GATE)
+    assert refused.findings[0].message.startswith(f"benchhand_contracts/cel/{scope}.profile.json: ")
+    CelHost(SCOPES, max_artifact_bytes=size).load(scope)
 
 
 @pytest.mark.parametrize(
@@ -160,7 +178,7 @@ def test_manifest_that_breaks_its_contract_is_refused_with_the_pointer(profiles:
 
 
 def test_manifest_of_another_scope_is_refused(profiles: Path) -> None:
-    rewrite_manifest(profiles, GATE, {"name": "synthetic.other"})
+    rewrite_manifest(profiles, GATE, {"name": "flow.other"})
     assert _codes(_refusal()) == [PROFILE_INVALID]
 
 
@@ -247,12 +265,10 @@ def test_the_depth_scan_of_a_bound_sized_malformed_manifest_takes_linear_time(
 
 
 def test_variable_whose_message_isnt_in_the_descriptor_set_is_refused(profiles: Path) -> None:
-    rewrite_manifest(
-        profiles, GATE, {"variables": [{"name": "decision", "type": "benchhand.contracts.Missing"}]}
-    )
+    rewrite_manifest(profiles, GATE, {"variables": [{"name": "gate", "type": "benchhand.contracts.Missing"}]})
     refused = _refusal()
     assert _codes(refused) == [UNKNOWN_TYPE]
-    assert "benchhand.contracts.Missing, the type of variable decision" in refused.findings[0].message
+    assert "benchhand.contracts.Missing, the type of variable gate" in refused.findings[0].message
 
 
 def test_refusal_names_the_packaged_file_never_a_host_path(profiles: Path) -> None:
@@ -261,9 +277,9 @@ def test_refusal_names_the_packaged_file_never_a_host_path(profiles: Path) -> No
     assert str(profiles) not in finding.model_dump_json()
     assert finding.path is None
     assert finding.subject == GATE
-    assert finding.message.startswith("benchhand_contracts/cel/synthetic.gate.profile.json: ")
+    assert finding.message.startswith(f"benchhand_contracts/cel/{GATE}.profile.json: ")
 
 
 def test_a_name_that_isnt_a_scope_name_never_reaches_the_file_system(profiles: Path) -> None:
     with pytest.raises(ValueError, match="not a scope name"):
-        CelHost(SCOPES).load("../cel/synthetic.gate")
+        CelHost(SCOPES).load(f"../cel/{GATE}")

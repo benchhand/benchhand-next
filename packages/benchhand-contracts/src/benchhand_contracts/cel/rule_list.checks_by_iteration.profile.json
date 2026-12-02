@@ -1,0 +1,76 @@
+{
+  "manifest_version": 1,
+  "name": "rule_list.checks_by_iteration",
+  "descriptor_set": {
+    "file": "rule_list.checks_by_iteration.binpb",
+    "sha256": "d1ead4f7dfac83bb01588aa52eed6c5344ee4af5df9a3efd7a917e1847ba512b"
+  },
+  "variables": [
+    {
+      "name": "iteration",
+      "type": "string"
+    },
+    {
+      "name": "stage",
+      "type": "string"
+    },
+    {
+      "name": "stage_order",
+      "type": "benchhand.contracts.flow.activation.StageOrderEntries"
+    },
+    {
+      "name": "gates",
+      "type": "benchhand.contracts.flow.activation.GateApprovalEntries"
+    },
+    {
+      "name": "version",
+      "type": "benchhand.contracts.flow.activation.ChecksVersionFacts"
+    },
+    {
+      "name": "unit",
+      "type": "benchhand.contracts.flow.activation.UnitFacts"
+    },
+    {
+      "name": "stale",
+      "type": "benchhand.contracts.flow.activation.StaleFamilies"
+    },
+    {
+      "name": "record",
+      "type": "benchhand.contracts.flow.activation.RecordFacts"
+    }
+  ],
+  "extensions": [
+    {
+      "name": "math",
+      "version": 2
+    },
+    {
+      "name": "optional",
+      "version": 2
+    },
+    {
+      "name": "lists",
+      "version": 2
+    },
+    {
+      "name": "sets",
+      "version": 0
+    }
+  ],
+  "options": {
+    "cross_type_numeric_comparisons": false,
+    "homogeneous_aggregate_literals": false
+  },
+  "checkers_of_record": [
+    {
+      "engine": "benchhand-celcheck",
+      "version": "0.1.0",
+      "cel_go": "v0.33.4"
+    },
+    {
+      "engine": "cel-expr-python",
+      "version": "0.1.4"
+    }
+  ],
+  "container": ""
+}

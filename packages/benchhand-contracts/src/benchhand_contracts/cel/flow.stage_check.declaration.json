@@ -1,0 +1,32 @@
+{
+  "name": "flow.stage_check",
+  "slot": "stage_check",
+  "variables": [
+    {
+      "name": "stage",
+      "schema": "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json",
+      "pointer": "/$defs/StageCheckActivation/properties/stage"
+    },
+    {
+      "name": "gates",
+      "schema": "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json",
+      "pointer": "/$defs/StageCheckActivation/properties/gates"
+    },
+    {
+      "name": "version",
+      "schema": "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json",
+      "pointer": "/$defs/StageCheckActivation/properties/version"
+    },
+    {
+      "name": "unconfirmed_decisions",
+      "schema": "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json",
+      "pointer": "/$defs/StageCheckActivation/properties/unconfirmed_decisions"
+    },
+    {
+      "name": "commitments",
+      "schema": "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json",
+      "pointer": "/$defs/StageCheckActivation/properties/commitments"
+    }
+  ],
+  "omit": []
+}

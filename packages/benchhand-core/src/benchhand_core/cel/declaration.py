@@ -121,7 +121,7 @@ def _matches(
         return False
     if isinstance(type_name, PrimitiveType):
         expected = _JSON_TYPES.get(type_name)
-        return expected is not None and node.get("type") == expected
+        return expected is not None and _scalar_json_type(node) == expected
     properties = node.get("properties")
     if node.get("additionalProperties") is not False or not isinstance(properties, dict):
         return False
@@ -129,6 +129,37 @@ def _matches(
         return False
     fields = {field.name for field in messages[variable.name].fields}
     return fields == set(properties) - omitted
+
+
+def _scalar_json_type(node: dict[str, Any]) -> str | None:
+    """The JSON type of a scalar node: its ``type``, or for an ``enum`` or ``const`` without one the one type its
+    values share, as ``contracts_gen.cel_scopes._untyped_values`` types it (FR-005). An integer beside a fraction
+    reads ``number``. Mixed types, no value, or a ``null`` value give ``None``, so the declaration is refused."""
+    if "type" in node:
+        declared = node["type"]
+        return declared if isinstance(declared, str) else None
+    values = (
+        node["enum"] if isinstance(node.get("enum"), list) else [node["const"]] if "const" in node else []
+    )
+    kinds = {_value_type(value) for value in values}
+    if kinds == {"integer", "number"}:
+        kinds = {"number"}
+    if len(kinds) != 1:
+        return None
+    (kind,) = kinds
+    return kind
+
+
+def _value_type(value: object) -> str | None:
+    """The scalar JSON type of an ``enum`` or ``const`` value, an integral float an ``integer``; ``None`` for any
+    other value, ``null`` included."""
+    if isinstance(value, bool):
+        return "boolean"
+    if isinstance(value, int):
+        return "integer"
+    if isinstance(value, float):
+        return "integer" if value.is_integer() else "number"
+    return "string" if isinstance(value, str) else None
 
 
 def _schema_node(schema_id: str, pointer: str) -> tuple[str, list[str], dict[str, Any]]:

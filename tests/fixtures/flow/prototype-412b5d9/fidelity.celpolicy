@@ -10,6 +10,6 @@ rule:
       output: '"F1"'
     - condition: stage == "parts"
       output: '"F2"'
-    - condition: stage_order[stage] >= stage_order["detail"]
+    - condition: stage_order.entries[stage] >= stage_order.entries["detail"]
       output: '"F3"'
     - output: '"F0"'

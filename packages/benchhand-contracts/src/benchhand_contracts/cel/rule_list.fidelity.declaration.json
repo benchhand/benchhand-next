@@ -1,0 +1,17 @@
+{
+  "name": "rule_list.fidelity",
+  "slot": "fidelity",
+  "variables": [
+    {
+      "name": "stage",
+      "schema": "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json",
+      "pointer": "/$defs/FidelityActivation/properties/stage"
+    },
+    {
+      "name": "stage_order",
+      "schema": "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json",
+      "pointer": "/$defs/FidelityActivation/properties/stage_order"
+    }
+  ],
+  "omit": []
+}

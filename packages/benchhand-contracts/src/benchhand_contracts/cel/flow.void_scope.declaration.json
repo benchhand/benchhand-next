@@ -1,0 +1,17 @@
+{
+  "name": "flow.void_scope",
+  "slot": "void_scope",
+  "variables": [
+    {
+      "name": "stage",
+      "schema": "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json",
+      "pointer": "/$defs/VoidScopeActivation/properties/stage"
+    },
+    {
+      "name": "voided",
+      "schema": "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json",
+      "pointer": "/$defs/VoidScopeActivation/properties/voided"
+    }
+  ],
+  "omit": []
+}

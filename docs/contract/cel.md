@@ -25,7 +25,7 @@ A `oneOf` or `anyOf` whose every branch is `type: string` is a plain `string`. O
 
 ## Descriptor sets
 
-For each scope the generator writes one `.proto` file per contract the scope reaches into the scope's own build tree, `benchhand_contracts/cel/proto/<scope>/`. It compiles them with the pinned `buf` into `benchhand_contracts/cel/<scope>.binpb`. Each message holds only the fields its scope keeps, so two scopes that omit different fields of one node give two projections. A scope that reaches no message has the empty descriptor set, zero bytes. A descriptor set that uses a nullable scalar bundles `google/protobuf/wrappers.proto`, under protobuf's BSD-3-Clause licence (`NOTICE`).
+For each scope the generator writes one `.proto` file per contract the scope reaches into the scope's own build tree, `benchhand_contracts/cel/proto/<scope>/`. It compiles them with the pinned `buf` into `benchhand_contracts/cel/<scope>.binpb`. Each message holds only the fields its scope keeps, so two scopes that omit different fields of one node give two projections. A scope that reaches no message has the empty descriptor set, zero bytes. A descriptor set that uses a nullable scalar bundles `google/protobuf/wrappers.proto`, which is under protobuf's BSD-3-Clause licence. No shipped scope uses one. A test fails if a packaged descriptor set holds a `google/protobuf/` file, because that file needs its attribution in `NOTICE` and `REUSE.toml`.
 
 ## The environment profile manifest
 

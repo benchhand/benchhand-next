@@ -1,0 +1,52 @@
+{
+  "manifest_version": 1,
+  "name": "rule_list.rigor",
+  "descriptor_set": {
+    "file": "rule_list.rigor.binpb",
+    "sha256": "e32fb184a3729a274ebce4154fec7ce9822ac58158fea7502cf6dd04c0152968"
+  },
+  "variables": [
+    {
+      "name": "policy",
+      "type": "benchhand.contracts.flow.activation.RigorPolicy"
+    },
+    {
+      "name": "record",
+      "type": "benchhand.contracts.flow.activation.RecordFacts"
+    }
+  ],
+  "extensions": [
+    {
+      "name": "math",
+      "version": 2
+    },
+    {
+      "name": "optional",
+      "version": 2
+    },
+    {
+      "name": "lists",
+      "version": 2
+    },
+    {
+      "name": "sets",
+      "version": 0
+    }
+  ],
+  "options": {
+    "cross_type_numeric_comparisons": false,
+    "homogeneous_aggregate_literals": false
+  },
+  "checkers_of_record": [
+    {
+      "engine": "benchhand-celcheck",
+      "version": "0.1.0",
+      "cel_go": "v0.33.4"
+    },
+    {
+      "engine": "cel-expr-python",
+      "version": "0.1.4"
+    }
+  ],
+  "container": ""
+}

@@ -100,8 +100,7 @@
                   "full_check.status == \"pass\""
                 ],
                 "human": [
-                  "full_check.status == \"pass\" && prev_human_gate.approved && (policy.mode == \"auto\" || answer.present)",
-                  "approvals.all(i, i.status != \"changed_since_approval\" || answer.confirms(i))"
+                  "full_check.status == \"pass\" && prev_human_gate.approved && (policy.mode == \"auto\" || answer.present)"
                 ]
               }
             }
@@ -118,7 +117,7 @@
           "stage_checks": {
             "seal": "stage.index >= 4",
             "freeze": "stage.id == \"design_freeze\"",
-            "release": "stage.id == \"release\" && gates.exists(g, g.id == \"release\" && g.approved)"
+            "release": "stage.id == \"release\" && gates.items.exists(g, g.id == \"release\" && g.approved)"
           },
           "rules": {
             "checks_by_iteration": {
@@ -240,8 +239,7 @@
                     "full_check.status == \"pass\""
                   ],
                   "human": [
-                    "full_check.status == \"pass\" && prev_human_gate.approved && (policy.mode == \"auto\" || answer.present)",
-                    "approvals.all(i, i.status != \"changed_since_approval\" || answer.confirms(i))"
+                    "full_check.status == \"pass\" && prev_human_gate.approved && (policy.mode == \"auto\" || answer.present)"
                   ]
                 }
               }
@@ -258,7 +256,7 @@
             "stage_checks": {
               "seal": "stage.index >= 4",
               "freeze": "stage.id == \"design_freeze\"",
-              "release": "stage.id == \"release\" && gates.exists(g, g.id == \"release\" && g.approved)"
+              "release": "stage.id == \"release\" && gates.items.exists(g, g.id == \"release\" && g.approved)"
             },
             "rules": {
               "checks_by_iteration": {
@@ -380,8 +378,7 @@
                     "full_check.status == \"pass\""
                   ],
                   "human": [
-                    "full_check.status == \"pass\" && prev_human_gate.approved && (policy.mode == \"auto\" || answer.present)",
-                    "approvals.all(i, i.status != \"changed_since_approval\" || answer.confirms(i))"
+                    "full_check.status == \"pass\" && prev_human_gate.approved && (policy.mode == \"auto\" || answer.present)"
                   ]
                 }
               }
@@ -398,7 +395,7 @@
             "stage_checks": {
               "seal": "stage.index >= 4",
               "freeze": "stage.id == \"design_freeze\"",
-              "release": "stage.id == \"release\" && gates.exists(g, g.id == \"release\" && g.approved)"
+              "release": "stage.id == \"release\" && gates.items.exists(g, g.id == \"release\" && g.approved)"
             },
             "rules": {
               "checks_by_iteration": {
@@ -521,8 +518,7 @@
                     "full_check.status == \"pass\""
                   ],
                   "human": [
-                    "full_check.status == \"pass\" && prev_human_gate.approved && (policy.mode == \"auto\" || answer.present)",
-                    "approvals.all(i, i.status != \"changed_since_approval\" || answer.confirms(i))"
+                    "full_check.status == \"pass\" && prev_human_gate.approved && (policy.mode == \"auto\" || answer.present)"
                   ]
                 }
               }
@@ -539,7 +535,7 @@
             "stage_checks": {
               "seal": "stage.index >= 4",
               "freeze": "stage.id == \"design_freeze\"",
-              "release": "stage.id == \"release\" && gates.exists(g, g.id == \"release\" && g.approved)"
+              "release": "stage.id == \"release\" && gates.items.exists(g, g.id == \"release\" && g.approved)"
             },
             "rules": {
               "checks_by_iteration": {

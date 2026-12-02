@@ -1,0 +1,41 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# Test-only rule scopes over record schemas, for the host cases that need an
+# omitted field, a nullable scalar, a double field or variables over two
+# schemas, none of which the shipped flow and rule-list scopes have. The
+# fixture generated_profiles (packages/benchhand-core/tests/cel/conftest.py)
+# joins these scopes to the profile of contracts/cel/scopes.yaml and writes
+# their outputs with contracts_gen into a temporary folder, once per session.
+# Nothing here is packaged.
+scopes:
+  # A whole part record. intent, drawing and existing reach unions (facts,
+  # scales, tolerances), so the scope leaves them out.
+  - name: test.part
+    slot: checks_by_iteration
+    variables:
+      - name: part
+        schema: "https://benchhand.github.io/benchhand/contracts/\
+          record/part.schema.json"
+        pointer: ""
+    omit:
+      - {variable: part, path: intent}
+      - {variable: part, path: drawing}
+      - {variable: part, path: existing}
+
+  # Two variables over separate schemas, one with an omitted required field
+  # (critique C3), a double (mass) and a nullable scalar (supplier).
+  - name: test.verification
+    slot: rigor
+    variables:
+      - name: row
+        schema: "https://benchhand.github.io/benchhand/contracts/\
+          record/verification-row.schema.json"
+        pointer: ""
+      - name: bom
+        schema: "https://benchhand.github.io/benchhand/contracts/\
+          record/bom-row.schema.json"
+        pointer: ""
+    omit:
+      - {variable: row, path: evidence}

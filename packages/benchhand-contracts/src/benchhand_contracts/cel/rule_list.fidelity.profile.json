@@ -1,0 +1,52 @@
+{
+  "manifest_version": 1,
+  "name": "rule_list.fidelity",
+  "descriptor_set": {
+    "file": "rule_list.fidelity.binpb",
+    "sha256": "8183733e2a40df223a550038d441117cbd62879aa8692a5e4922770151b9235e"
+  },
+  "variables": [
+    {
+      "name": "stage",
+      "type": "string"
+    },
+    {
+      "name": "stage_order",
+      "type": "benchhand.contracts.flow.activation.StageOrderEntries"
+    }
+  ],
+  "extensions": [
+    {
+      "name": "math",
+      "version": 2
+    },
+    {
+      "name": "optional",
+      "version": 2
+    },
+    {
+      "name": "lists",
+      "version": 2
+    },
+    {
+      "name": "sets",
+      "version": 0
+    }
+  ],
+  "options": {
+    "cross_type_numeric_comparisons": false,
+    "homogeneous_aggregate_literals": false
+  },
+  "checkers_of_record": [
+    {
+      "engine": "benchhand-celcheck",
+      "version": "0.1.0",
+      "cel_go": "v0.33.4"
+    },
+    {
+      "engine": "cel-expr-python",
+      "version": "0.1.4"
+    }
+  ],
+  "container": ""
+}

@@ -162,11 +162,11 @@ def _gate_activation(shipped: Shipped, gate: Mapping[str, Any]) -> dict[str, Any
             "policy": {"mode": "ask", "rigor": "standard"},
             "answer": {"present": True, "approved": True, "cites": ["DR-001"]},
             "provisional": {"id": "DR-001"},
-            "decisions": [],
-            "gates": _gate_states(shipped),
+            "decisions": {"items": []},
+            "gates": {"items": _gate_states(shipped)},
             "record": _record(),
-            "unconfirmed_decisions": [],
-            "commitments": [],
+            "unconfirmed_decisions": {"items": []},
+            "commitments": {"items": []},
         },
     )
 
@@ -189,9 +189,9 @@ def _stage_check_activation(shipped: Shipped, stage: str, release_approved: bool
     ]
     activation = {
         "stage": {"id": stage, "index": STAGES.index(stage)},
-        "gates": gates,
-        "unconfirmed_decisions": [],
-        "commitments": [],
+        "gates": {"items": gates},
+        "unconfirmed_decisions": {"items": []},
+        "commitments": {"items": []},
     }
     return _contract("StageCheckActivation", activation)
 
@@ -432,9 +432,9 @@ def test_a_staged_human_step_needs_the_unproved_intervals_accepted_on_its_versio
             continue
         activation = _gate_activation(shipped, gate)
         activation["full_check"]["sweep"]["unproved_intervals"] = ["pair-1:10-20"]
-        activation["decisions"] = [accepted_elsewhere]
+        activation["decisions"] = {"items": [accepted_elsewhere]}
         assert not _human_holds(shipped, gate, activation), gate["id"]
-        activation["decisions"] = [accepted_here]
+        activation["decisions"] = {"items": [accepted_here]}
         assert _human_holds(shipped, gate, _contract("GateActivation", activation)), gate["id"]
 
 

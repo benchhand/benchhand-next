@@ -247,9 +247,9 @@ def test_every_variable_the_prototype_fixture_reads_is_declared(
         ("gate_requirement", "record.colour.present", ["record.colour"]),
         ("gate_requirement", "nonesuch", ["nonesuch"]),
         ("gate_requirement", 'light_review.findings.items.exists(f, f.colour == "red")', ["f.colour"]),
-        ("gate_requirement", "gates.filter(g, g.approved).all(g, g.colour)", ["g.colour"]),
+        ("gate_requirement", "gates.items.filter(g, g.approved).all(g, g.colour)", ["g.colour"]),
         ("gate_requirement", "record.bom.all(b, b.reconciled)", ["record.bom.all() on a message"]),
-        ("checks_by_iteration", 'stage_order["layout"].index > 0', ["(...).index"]),
+        ("checks_by_iteration", 'stage_order.entries["layout"].index > 0', ["(...).index"]),
         ("dispatch", "has(operation.family)", ["operation.family"]),
         ("edge_guard", "answer.approved", ["answer"]),
         # A finding carries its effective disposition's status and decision, never the disposition row.
@@ -272,7 +272,7 @@ OPEN_MAJOR_FREE = (
     ("slot", "expression"),
     [
         # FR-057: the shipped release condition reads the release gate's approval from gates.
-        ("stage_check", 'stage.id == "release" && gates.exists(g, g.id == "release" && g.approved)'),
+        ("stage_check", 'stage.id == "release" && gates.items.exists(g, g.id == "release" && g.approved)'),
         # FR-059: an open profile finding blocks the edge out of specify and every gate after it.
         ("edge_guard", "record.profile.findings.size() == 0"),
         ("gate_requirement", 'record.profile.findings.all(f, f.code != "")'),
@@ -293,17 +293,17 @@ OPEN_MAJOR_FREE = (
             "gate_requirement",
             "has(version.frozen) && version.frozen.manifest_sha256 == version.manifest_sha256",
         ),
-        ("gate_requirement", "unconfirmed_decisions.size() == 0"),
+        ("gate_requirement", "unconfirmed_decisions.items.size() == 0"),
         # FR-068, FR-069: each commitment's derived state on the version.
         (
             "gate_requirement",
-            "commitments.all(c, c.current && !c.stale && !c.unconfirmed && c.changed_count == 0)",
+            "commitments.items.all(c, c.current && !c.stale && !c.unconfirmed && c.changed_count == 0)",
         ),
-        ("stage_check", 'commitments.exists(c, c.kind == "freeze" && c.version == version.label)'),
+        ("stage_check", 'commitments.items.exists(c, c.kind == "freeze" && c.version == version.label)'),
         # Each changed basis item is record/product's basis_item_name, a union of string branches.
-        ("gate_requirement", 'commitments.all(c, !c.changed.exists(i, i.startsWith("requirement:")))'),
+        ("gate_requirement", 'commitments.items.all(c, !c.changed.exists(i, i.startsWith("requirement:")))'),
         # A rule that relies on the list being complete checks it against the count.
-        ("gate_requirement", "commitments.all(c, c.changed.size() == c.changed_count)"),
+        ("gate_requirement", "commitments.items.all(c, c.changed.size() == c.changed_count)"),
         # FR-070, FR-071: the version's findings, each with its effective disposition and owning activity.
         ("gate_requirement", OPEN_MAJOR_FREE),
         (
@@ -332,8 +332,11 @@ def test_the_release_check_the_profile_findings_and_the_version_facts_are_declar
 @pytest.mark.parametrize("model", ["GateActivation", "StageCheckActivation"])
 def test_the_commitments_refer_to_the_record_commitment(model: str) -> None:
     definitions = _schema()["$defs"]
-    assert definitions[model]["properties"]["commitments"]["items"] == {"$ref": "#/$defs/CommitmentFacts"}
+    assert definitions[model]["properties"]["commitments"]["$ref"] == "#/$defs/CommitmentStates"
     assert "commitments" in definitions[model]["required"]
+    states = definitions["CommitmentStates"]
+    assert states["properties"]["items"]["items"] == {"$ref": "#/$defs/CommitmentFacts"}
+    assert states["required"] == ["items"]
     refs = {name: p.get("$ref") for name, p in definitions["CommitmentFacts"]["properties"].items()}
     assert refs["kind"] == "../record/decision.schema.json#/$defs/commitment_kind"
     assert refs["version"] == "../record/common.schema.json#/$defs/version"
