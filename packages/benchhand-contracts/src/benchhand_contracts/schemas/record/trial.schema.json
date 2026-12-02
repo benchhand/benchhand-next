@@ -1,0 +1,170 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/record/trial.schema.json",
+  "title": "benchhand trial record (hw/trials.yaml), provisional",
+  "description": "Provisional: the trials of a project, hw/trials.yaml (spec 001, FR-073). A trial is an observation on a specimen of a revision, against one requirement, under stated conditions. It names its revision and its specimen, and binds each to a sealed manifest by its sha256, because a name alone doesn't identify what was tested. Validation verifies both against the version's seals: the revision's manifest_sha256 must be the version digest of the trial's version, and the specimen's bundle must verify, have that manifest sha256 and be bound to the same version. A trial that fails either check never counts. Which trials are due is read from the version's sealed requirements (record/requirements verification.trial), never from this file. A trial counts only when it passed, is on the candidate version and verifies; one due before issue must also name the revision the release issues (record/product flow.release_purpose)",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "trials"
+  ],
+  "properties": {
+    "trials": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/trial"
+      }
+    }
+  },
+  "examples": [
+    {
+      "trials": [
+        {
+          "id": "TRL-001",
+          "requirement": "REQ-001",
+          "version": "v3",
+          "revision": {
+            "id": "A",
+            "manifest_sha256": "9f2c4e1a7b3d5f6e8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f7"
+          },
+          "specimen": {
+            "id": "unit 1",
+            "made_from": {
+              "bundle": ".benchhand/sealed/drawings/v3/print-set",
+              "manifest_sha256": "6b1d0e2f3a4c5b6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d"
+            }
+          },
+          "conditions": "11 N static load on the clip for 10 minutes at 23 °C",
+          "observed": "no crack and no permanent set",
+          "result": "pass",
+          "decision": "DR-004"
+        }
+      ]
+    }
+  ],
+  "$defs": {
+    "trial_id": {
+      "description": "A trial id",
+      "type": "string",
+      "pattern": "^TRL-[0-9]{3}$"
+    },
+    "trial_result": {
+      "description": "What a trial observed: pass, fail, or inconclusive, which never counts as a pass",
+      "enum": [
+        "pass",
+        "fail",
+        "inconclusive"
+      ]
+    },
+    "trial": {
+      "description": "One trial. Validation checks that each id appears once in the file, which the schema can't",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "requirement",
+        "version",
+        "revision",
+        "specimen",
+        "conditions",
+        "observed",
+        "result"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/trial_id"
+        },
+        "requirement": {
+          "description": "The requirement the trial verifies",
+          "$ref": "common.schema.json#/$defs/requirement_id"
+        },
+        "version": {
+          "description": "The candidate version the trial was run on",
+          "$ref": "common.schema.json#/$defs/version"
+        },
+        "revision": {
+          "$ref": "#/$defs/trial_revision"
+        },
+        "specimen": {
+          "$ref": "#/$defs/specimen"
+        },
+        "conditions": {
+          "description": "The conditions the trial ran under: setup, load, environment and duration",
+          "$ref": "common.schema.json#/$defs/nonblank_text"
+        },
+        "observed": {
+          "description": "What was observed",
+          "$ref": "common.schema.json#/$defs/nonblank_text"
+        },
+        "result": {
+          "$ref": "#/$defs/trial_result"
+        },
+        "decision": {
+          "description": "The decision that records the trial, when one does",
+          "$ref": "common.schema.json#/$defs/decision"
+        }
+      }
+    },
+    "trial_revision": {
+      "description": "The revision the trial's specimen was made at, bound to the version digest it was built from",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "manifest_sha256"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "common.schema.json#/$defs/revision"
+        },
+        "manifest_sha256": {
+          "description": "The version digest: the sha256 of the raw bytes of the trial version's sealed manifest.json. Validation refuses a trial whose digest isn't the verified digest of its version",
+          "$ref": "common.schema.json#/$defs/sha256"
+        }
+      }
+    },
+    "specimen": {
+      "description": "The item tested, bound to the sealed bundle it was made from",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "made_from"
+      ],
+      "properties": {
+        "id": {
+          "description": "The specimen's identity, such as a serial number or a coupon label",
+          "$ref": "common.schema.json#/$defs/nonblank_text"
+        },
+        "made_from": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "bundle",
+            "manifest_sha256"
+          ],
+          "properties": {
+            "bundle": {
+              "description": "The sealed bundle directory the specimen was made from, project-relative: a sealed bundle under .benchhand/sealed/, or a legacy hw/ path. Validation refuses a bundle that doesn't verify, or that is bound to another version",
+              "anyOf": [
+                {
+                  "$ref": "bundle-manifest.schema.json#/$defs/sealed_bundle_path"
+                },
+                {
+                  "$ref": "common.schema.json#/$defs/project_path"
+                }
+              ]
+            },
+            "manifest_sha256": {
+              "description": "The sha256 of the raw bytes of the bundle's manifest.json",
+              "$ref": "common.schema.json#/$defs/sha256"
+            }
+          }
+        }
+      }
+    }
+  }
+}

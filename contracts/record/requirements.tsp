@@ -13,7 +13,7 @@ namespace Records.Requirements;
 /** Requirements, preferences, assumptions and open questions, kept apart: a mandatory requirement is never downgraded into a preference or an assumption to pass, and an unknown with a filled-in reason is still unknown. Record version 2 carries all four lists; preferences, assumptions and open_questions may be empty. */
 @summary("benchhand requirements record (hw/requirements.yaml)")
 @id("https://benchhand.github.io/benchhand/contracts/record/requirements.schema.json")
-@extension("x-version", "1.0.0")
+@extension("x-version", "1.1.0")
 model Requirements {
   /** What ranks feasible options; a preference never compensates a mandatory failure */
   preferences?: {
@@ -71,6 +71,9 @@ model Requirements {
         | "drawing"
         | "critique"
         | "physical";
+
+      /** The commitment that a passing trial of the requirement must precede (spec 001, FR-073). Absent means no trial is due. Method T alone doesn't make a trial due */
+      trial?: trial_due;
     };
 
     @minItems(1)
@@ -193,6 +196,12 @@ enum RequirementsRequirementsItemVerificationMethod {
   A,
   D,
   T,
+}
+
+/** The commitment a trial is due before: freeze, the design freeze, or issue, the release */
+union trial_due {
+  "freeze",
+  "issue",
 }
 
 @@example(

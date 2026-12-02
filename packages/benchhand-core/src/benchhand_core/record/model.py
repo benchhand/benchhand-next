@@ -26,6 +26,7 @@ from benchhand_contracts.models.record import (
     policy_schema,
     product_schema,
     requirements_schema,
+    trial_schema,
 )
 
 Product = product_schema.BenchhandProductRecordHwProductYaml
@@ -36,6 +37,7 @@ BomRow = bom_row_schema.BenchhandEbomRowHwBomCsv
 VerificationRow = benchhand_contracts.VerificationRow  # the generated row model, checked against its schema
 Part = part_schema.BenchhandPartRecordHwPartsPnPartYaml
 Policy = policy_schema.BenchhandGatePolicyHwPolicyYaml
+Trials = trial_schema.BenchhandTrialRecordHwTrialsYamlProvisional
 DecisionFrontMatter = decision_schema.BenchhandDecisionRecordFrontMatterHwDecisionsDrSlugMd
 DecisionFront = decision_schema.GateDecision | decision_schema.DesignDecision
 Guideline = manufacturing_guideline_schema.BenchhandManufacturingGuidelineSetHwManufacturingGuidelinesYaml
@@ -85,7 +87,7 @@ class Decision:
 class Record:
     """Every record document of one project. Parts are keyed by their directory name, decisions by the id in
     their file name, manufacturing documents by name (capabilities, materials, selection, findings, evidence)
-    and guideline sets by file stem. Optional documents that are absent are left out (policy is None)."""
+    and guideline sets by file stem. Optional documents that are absent are left out (policy and trials are None)."""
 
     product: Product
     requirements: Requirements
@@ -98,3 +100,4 @@ class Record:
     manufacturing: dict[str, ContractModel] = field(default_factory=dict)
     guidelines: dict[str, Guideline] = field(default_factory=dict)
     policy: Policy | None = None
+    trials: Trials | None = None

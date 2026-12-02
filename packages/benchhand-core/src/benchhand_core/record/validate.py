@@ -27,6 +27,7 @@ from benchhand_core.record.rules import (
     interfaces,
     nesting,
     stage_documents,
+    trials,
     verification,
 )
 from benchhand_core.record.rules.assembly import Inventory, inventory, joints
@@ -90,4 +91,6 @@ def validate(root: Path, *, stage_outputs: StageOutputs | None = None) -> list[F
     if read.product is not None:
         findings.extend(commitments.check(read.product))
         findings.extend(drawing.check(read.product, read.parts))
+    if read.trials is not None:
+        findings.extend(trials.check(read.trials, trials.UNSERVED_SEALS, read.decisions.keys()))
     return findings

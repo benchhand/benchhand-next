@@ -384,6 +384,10 @@ export type Quantity = {
 } & {
   [k: string]: unknown;
 };
+/**
+ * The commitment a trial is due before: freeze, the design freeze, or issue, the release
+ */
+export type TrialDue = "freeze" | "issue";
 
 /**
  * Requirements, preferences, assumptions and open questions, kept apart: a mandatory requirement is never downgraded into a preference or an assumption to pass, and an unknown with a filled-in reason is still unknown. Record version 2 carries all four lists; preferences, assumptions and open_questions may be empty.
@@ -477,6 +481,10 @@ export interface BenchhandRequirementsRecordHwRequirementsYaml {
           | "drawing"
           | "critique"
           | "physical";
+        /**
+         * The commitment that a passing trial of the requirement must precede (spec 001, FR-073). Absent means no trial is due. Method T alone doesn't make a trial due
+         */
+        trial?: "freeze" | "issue";
       };
       /**
        * @minItems 1
@@ -590,6 +598,10 @@ export interface BenchhandRequirementsRecordHwRequirementsYaml {
           | "drawing"
           | "critique"
           | "physical";
+        /**
+         * The commitment that a passing trial of the requirement must precede (spec 001, FR-073). Absent means no trial is due. Method T alone doesn't make a trial due
+         */
+        trial?: "freeze" | "issue";
       };
       /**
        * @minItems 1
