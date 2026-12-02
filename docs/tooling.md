@@ -13,8 +13,10 @@ What the repo runs to keep code, config and workflows clean, where each check ru
 |---|---|---|
 | pre-commit | On every commit: merge-conflict, private-key, large-file, YAML/TOML/JSON syntax, trailing whitespace and end-of-file (on the staged files), `reuse lint` and typos (whole project), and gitleaks on the staged diff. When the staged files match: ruff (a `.py` file or the root `pyproject.toml`), taplo (a `.toml` file), workflow lint (a file under `.github/`), and the contract checks (a file under `contracts/`, `tools/gen/`, or one of the generated directories) | About 1.2 s for a commit that touches one Python file. About 11 s when a `contracts/` file is staged, because `tsp compile` runs. |
 | pre-push | By the files in the push: pyright (a `.py` file, the root `pyproject.toml` or `uv.lock`), vulture (a `.py` file or the root `pyproject.toml`), and the unit and API tests (`packages/`, in parallel; a change under `packages/`, to the root `pyproject.toml` or to `uv.lock`). A Python file outside `packages/` triggers pyright and vulture but not the tests | About 77 s: pyright 12 s, vulture 1 s, tests about 60 s. |
-| CI `hooks` job | Every hook on every file except `reuse`, `gitleaks`, `contracts` and `tests` (see above; the `check` job runs `contracts-check` and the tests), then the online workflow checks (pin comments match their SHAs, zizmor's online audits) | Not measured; the same recipes, plus setup. |
-| CI `check` job | The full test suite in parallel with a coverage summary, the wheel tests, TypeScript types, the contract checks (format, lint, drift and breaking changes), the prose gate | Before this change the test step took 622 s, serially, on run 46134297884. Not yet measured under `-n auto` in CI. |
+| CI `hooks` job | Every hook on every file except `reuse`, `gitleaks`, `contracts` and `tests` (see above; the `contracts` and `tests` jobs run `contracts-check` and the tests), then the online workflow checks (pin comments match their SHAs, zizmor's online audits) | Not measured; the same recipes, plus setup. |
+| CI `tests` jobs | The full test suite, dealt out to four shards by recorded durations (`tests/.test_durations`, refreshed with `just test-durations`). Each shard runs its tests in parallel with line coverage | See "CI run time" below. |
+| CI `reuse`, `shards`, `wheels`, `typescript`, `contracts` and `prose` jobs | One check each: the shards collect exactly the tests a full run collects (`just test-shards-complete`), REUSE compliance, the wheel tests, TypeScript types, the contract checks (format, lint, drift, breaking changes), and the prose gate on changed Markdown (pull requests only) | See "CI run time" below. |
+| CI `check` job | Needs `reuse`, `tests`, `shards`, `wheels`, `typescript`, `contracts` and `prose`, not `hooks`: it merges the shard coverage into the job summary and fails unless all of those passed, and fails if a shard's coverage file is missing. It is the job that was called `check` when CI was a single job, so requiring `check` keeps what it gated. `hooks` stays a required check of its own | See "CI run time" below. |
 | CI `security` workflow | osv-scanner on the three lockfiles | On lockfile and `mise.toml` changes, and weekly. The audit covers `uv.lock`, `ui/pnpm-lock.yaml` and `contracts/pnpm-lock.yaml` only. The tools pinned in `mise.toml` and the `reuse` install are not audited: nothing here reads their advisories. |
 | CI `secrets` workflow | gitleaks over the whole history (`just secrets-history`) | On every pull request, forks included, and every push to `main`. No path filter. The CLI needs no licence key or secret. |
 | CI `trivy` workflow | `trivy config` (misconfiguration), SARIF to code scanning | On pull requests, pushes to `main` and weekly. It finds nothing until the repo holds a Dockerfile or a manifest. |
@@ -33,7 +35,7 @@ Each check is defined once, as a `just` recipe. Each layer calls that recipe; no
 |---|---|---|---|---|---|
 | Generic file checks: merge conflicts, private keys, large files, YAML, TOML and JSON syntax, trailing whitespace, end of file | prek built-ins | Staged files | Large files, trailing whitespace and end of file, on the pushed files | | `hooks` job, every file |
 | ruff lint and format | `lint` | A `.py` file or `pyproject.toml` | | Yes | `hooks` job |
-| Licence and copyright data | `reuse` | Yes (the REUSE hook) | | Yes | `check` job (`fsfe/reuse-action`) |
+| Licence and copyright data | `reuse` | Yes (the REUSE hook) | | Yes | `reuse` job (`fsfe/reuse-action`) |
 | Spelling | `spell` | Yes | | Yes | `hooks` job |
 | TOML format | `lint-toml` | A `.toml` file | | Yes | `hooks` job |
 | Workflow lint, offline | `lint-workflows` | A file under `.github/` | | Yes | `hooks` job |
@@ -42,22 +44,22 @@ Each check is defined once, as a `just` recipe. Each layer calls that recipe; no
 | Secrets in the history | `secrets-history` | | | | `secrets` workflow |
 | Python types | `typecheck-python` (in `typecheck`) | | A `.py` file, `pyproject.toml` or `uv.lock` | Yes | `hooks` job, pre-push stage |
 | Dead code | `dead-code` | | A `.py` file or `pyproject.toml` | Yes | `hooks` job, pre-push stage |
-| TypeScript types | `typecheck-ui` (in `typecheck`) | | | Yes | `check` job |
-| Contract format, compile, schema lint | `contracts-validate` | A contract or generated file | | In `contracts-check` | `check` job, in `contracts-check` |
-| Contract drift and breaking changes | `contracts-check` | | | Yes | `check` job |
-| Unit and API tests (`packages/`) | `test-fast` | | A change under `packages/`, `pyproject.toml` or `uv.lock` | In `test` | `check` job, in `test-coverage` |
-| Every test, the committed function map, inventory, issue register, catalogue and specs included | `test`, or `test-coverage` in CI | | | Yes | `check` job |
-| Wheel tests | `test-wheel` | | | Yes | `check` job |
+| TypeScript types | `typecheck-ui` (in `typecheck`) | | | Yes | `typescript` job |
+| Contract format, compile, schema lint | `contracts-validate` | A contract or generated file | | In `contracts-check` | `contracts` job, in `contracts-check` |
+| Contract drift and breaking changes | `contracts-check` | | | Yes | `contracts` job |
+| Unit and API tests (`packages/`) | `test-fast` | | A change under `packages/`, `pyproject.toml` or `uv.lock` | In `test` | `tests` job, in `test-shard` |
+| Every test, the committed function map, inventory, issue register, catalogue and specs included | `test`, or `test-shard` in CI | | | Yes | `tests` job |
+| Wheel tests | `test-wheel` | | | Yes | `wheels` job |
 | Dependency vulnerabilities | `audit` | | | | `security` workflow |
 | Misconfiguration | none (`trivy-action`) | | | | `trivy` workflow |
-| Prose on changed Markdown | none (`uvx slopvac`) | | | | `check` job, pull requests only |
+| Prose on changed Markdown | none (`uvx slopvac`) | | | | `prose` job, pull requests only |
 
 The duplicates removed:
 
 - `just check` ran `reference-map`, `inventory`, `issues`, `capabilities` and `specs`. Tests in `tests/` call the same functions on the committed files, so `test` covers them. The recipes stay for `--write` and for running one check on its own.
 - CI ran `reference-map` and `inventory` as their own steps. CI sets `BENCHHAND_REFERENCE_DIR` before the tests, and with `CI=true` the tests that check the map's coverage and the inventory against the prototype fail instead of skipping. The steps ran the same check a second time.
 - CI ran `contracts-drift` after `contracts-check`. On a clean checkout, the drift half of `contracts-check` compares a fresh generation with the same tree, so CI now runs it once.
-- The CI `hooks` job ran the contracts hook (`contracts-validate`), which `contracts-check` in the `check` job runs too. `just hooks` now skips it, so the `hooks` job doesn't install Node, pnpm, the contract tools or D2.
+- The CI `hooks` job ran the contracts hook (`contracts-validate`), which `contracts-check` in the `contracts` job runs too. `just hooks` now skips it, so the `hooks` job doesn't install Node, pnpm, the contract tools or D2.
 - CI ran the wheel tests with its own `pytest -m wheel` line. It now calls `just test-wheel`.
 
 The overlaps kept, and why:
@@ -135,7 +137,20 @@ The tests set the length of a run. Inside `just check` they take 73 to 82 s, and
 
 ## What CI runs, and what it doesn't
 
-`ci.yml` runs on every push to `main` and every pull request, except a pull request that changes only `reference/**`. Its `check` job runs every test with coverage, the wheel tests (which build a wheel of each package and install it outside the checkout), the TypeScript type check and `contracts-check`. Of the last 30 runs on `main` (checked on 2026-11-28), the `check` job passed 21 times, was cancelled 8 times and failed once. For the code, CI is the full gate: it runs every recipe that `just check` runs.
+`ci.yml` runs on every push to `main` and every pull request, except a pull request that changes only `reference/**`. Its jobs run every test with coverage (four `tests` shards), the wheel tests (which build a wheel of each package and install it outside the checkout), the TypeScript type check and `contracts-check`; the `check` job gates on all of them. Of the last 30 runs on `main` (checked on 2026-11-28), the `check` job passed 21 times, was cancelled 8 times and failed once. For the code, CI is the full gate: it runs every recipe that `just check` runs.
+
+### CI run time
+
+Measured on 2026-12-02 from the job timestamps of each run (`gh run view <run> --json jobs`).
+
+| | Before: one `check` job (main, run 46803224111) | After: separate jobs (this branch, run 46816005551) |
+| --- | ---: | ---: |
+| Slowest job | 567 s (`check`) | 262 s (`tests (3/4)`) |
+| Run, start to finish | 567 s | 282 s |
+| Tests | 504 s in one step | 137 s to 220 s per shard (four shards) |
+| Wheels, TypeScript, contracts, prose | 23 s of steps in the same job | 15 s to 55 s per job, setup included, beside the tests |
+
+The cap is 15 minutes per job. An earlier run of the single job (run 46794419314) took 890 s, 817 s of it in the tests, so the cap was close. The test shards are about 20 s of setup plus the tests. The shards are unequal because `tests/.test_durations` was recorded on a developer laptop, not on a CI runner. Refresh it with `just test-durations` when a shard drifts far from the others.
 
 Why CI looked as if it didn't build or test:
 

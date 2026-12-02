@@ -128,6 +128,44 @@ test-fast:
 test-coverage:
     uv run pytest -n auto --cov --cov-report=term-missing:skip-covered --cov-report=xml
 
+# One shard of the tests, in parallel, with line coverage data and no report: CI runs one per `tests` matrix job
+# and the `check` job merges the data. pytest-split deals the tests out by the durations in tests/.test_durations.
+# The shards together run exactly the tests `test` runs.
+test-shard group splits:
+    uv run pytest -n auto --cov --cov-report= --splits {{splits}} --group {{group}} --splitting-algorithm least_duration --durations-path tests/.test_durations
+
+# Fail unless the `splits` shards of `test-shard` together collect exactly the tests `test` collects: every test
+# in one shard, none in two. A mismatch would mean a test CI never runs. CI runs it in the `shards` job.
+test-shards-complete splits:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    work=$(mktemp -d "${TMPDIR:-/tmp}/benchhand-shards.XXXXXX")
+    trap 'rm -rf "$work"' EXIT
+    # addopts in pyproject.toml already holds one -q; a second turns the node ids into per-file counts.
+    collect() { uv run pytest --collect-only "$@" | grep '::' | sort; }
+    collect > "$work/full"
+    : > "$work/union"
+    for group in $(seq 1 {{splits}}); do
+        collect --splits {{splits}} --group "$group" --splitting-algorithm least_duration --durations-path tests/.test_durations > "$work/shard-$group"
+        cat "$work/shard-$group" >> "$work/union"
+    done
+    sort -o "$work/union" "$work/union"
+    full=$(wc -l < "$work/full" | tr -d " ")
+    union=$(wc -l < "$work/union" | tr -d " ")
+    if [ "$full" -eq 0 ] || ! cmp -s "$work/full" "$work/union"; then
+        echo "shards: {{splits}} shards collect $union test ids (duplicates counted) but the full run collects $full" >&2
+        diff "$work/full" "$work/union" | head -20 >&2 || true
+        exit 1
+    fi
+    echo "shards: {{splits}} shards collect the $full tests of the full run, each once"
+
+# Refresh the durations `test-shard` splits by, after tests are added or slowed down. A stale file only costs
+# balance between the shards, never a test. The echo ends the file with a newline, which the pre-commit
+# end-of-file fixer requires.
+test-durations:
+    uv run pytest -n auto --store-durations --clean-durations --durations-path tests/.test_durations
+    echo >> tests/.test_durations
+
 # The tests that build a wheel and install it in a fresh venv (docs/testing.md).
 test-wheel:
     uv run pytest -m wheel
