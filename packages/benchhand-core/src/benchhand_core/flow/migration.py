@@ -24,13 +24,21 @@ The migration backfills no consent:
   decision that commits, confirms or accepts.
 - A legacy acceptance keeps what it states. The migration infers no scope, so an acceptance without an
   `accepts` scope stays unscoped and counts for no result (FR-071). The preview lists every such acceptance
-  straight from the decision records: each accepted design decision with no `accepts` that no decision
-  confirms. No heuristic picks them out, and none grants a scope.
+  straight from the decision records: each accepted design decision with no `accepts` that no effective, accepted
+  decision of the project owner confirms. No heuristic picks them out, and none grants a scope.
 - A failed version stays failed: the migration writes nothing about versions or results.
 
 The write is one commit of the write boundary (FR-061): a design decision that records the move, and the
 `product.yaml` effect, which names the hybrid profile and appends the migrated commitments. A record that
 already names the hybrid profile gives no write, so running the migration twice writes no second decision.
+Before a preview is ready, the migrated `product.yaml` is checked against its contract and the commitment rules
+of validation, so a frozen marker that names another freeze than the latest freeze commitment refuses the
+migration and stays as it is.
+
+A preview is bound to its project: it carries a digest of the record's product id and the identity of the folder
+it read through, so a preview of one copy never authorizes another. `migrate` opens the project once, and every
+read it judges from goes through that folder, never by reopening its path. Every outcome carries the recovery
+the call did first, apart from its own findings.
 
 STUB(bhn-bmzl): the failed versions, the newly expected checks and the commitment states, with the record a
 version was built from and the sealed files of a freeze or issue that a commitment's basis binds, come from
@@ -615,7 +623,8 @@ def _apply(
     if refused or judged.status is not PreviewStatus.ready:
         return MigrationOutcome(judged, None, refused, recovery)
     product, _ = _parsed(session.state.files)
-    assert isinstance(judged.commitments, tuple)  # a ready preview shows every section
+    if isinstance(judged.commitments, Unavailable):  # a ready preview shows every section; fail closed anyway
+        return MigrationOutcome(judged, None, judged.findings, recovery)
     written = session.commit(_decision(call.today), {PRODUCT: _product_text(product, judged.commitments)})
     return MigrationOutcome(judged, written, written.findings, recovery)
 
