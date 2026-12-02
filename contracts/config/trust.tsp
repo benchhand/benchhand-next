@@ -97,7 +97,10 @@ model ProviderTrustResult {
   previous_sha256?: Provider.Protocol.Sha256;
 }
 
-@@example(ProviderTrustInput, #{ location: "providers/cad/benchhand-provider.toml" });
+@@example(
+  ProviderTrustInput,
+  #{ location: "providers/cad/benchhand-provider.toml" }
+);
 @@example(
   ProviderTrustInput,
   #{

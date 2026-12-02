@@ -170,7 +170,7 @@ def test_the_report_refuses_a_source_the_registry_has_not() -> None:
     assert _pointers(REPORT_ID, _report("environment")) == ["/source"]
 
 
-def test_the_units_and_sources_are_the_registrys() -> None:
+def test_the_units_and_sources_match_the_registry() -> None:
     assert {member.value for member in Unit} == {member.value for member in LimitUnit}
     assert {member.value for member in Source} == {member.value for member in LimitSource}
 

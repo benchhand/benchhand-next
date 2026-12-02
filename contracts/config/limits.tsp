@@ -158,8 +158,14 @@ scalar LimitName extends string;
 
 @@example(LimitListInput, #{});
 @@example(LimitGetInput, #{ name: "doctor.probe_timeout_s" });
-@@example(LimitSetInput, #{ name: "setup.download_timeout_s", value: 3600, target: "user" });
-@@example(LimitSetInput, #{ name: "doctor.probe_timeout_s", value: 3, target: "project" });
+@@example(
+  LimitSetInput,
+  #{ name: "setup.download_timeout_s", value: 3600, target: "user" }
+);
+@@example(
+  LimitSetInput,
+  #{ name: "doctor.probe_timeout_s", value: 3, target: "project" }
+);
 @@example(
   LimitList,
   #{
