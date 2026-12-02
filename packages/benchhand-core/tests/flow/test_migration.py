@@ -642,3 +642,27 @@ def test_a_folder_replaced_during_the_judgment_refuses_the_preview(
     facts = Replacing(read_evaluation_record(legacy).record, root=legacy, other=other)
     shown = preview(legacy, hybrid, facts)
     assert shown.status is PreviewStatus.refused and [f.code for f in shown.findings] == [MOVED]
+
+
+def test_a_valid_folder_swapped_in_during_apply_s_record_check_never_passes_a_broken_record(
+    legacy: Path, hybrid: Flow, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Apply's whole-record check reads by path, so a valid copy swapped in while it reads must not vouch for
+    the anchored folder, whose assembly broke after the preview."""
+    facts = facts_of(legacy)
+    shown = preview(legacy, hybrid, facts)
+    valid = Path(shutil.copytree(legacy, tmp_path / "valid"))
+    (legacy / documents.ASSEMBLY.path).write_text("occurrences: a broken value\n", encoding="utf-8")
+    held = tmp_path / "held"
+    read = migration_module.read_evaluation_record
+
+    def swapping_read(root: Path) -> Any:
+        if not held.exists():
+            legacy.rename(held)
+            valid.rename(legacy)
+        return read(root)
+
+    monkeypatch.setattr(migration_module, "read_evaluation_record", swapping_read)
+    outcome = migrate(boundary(legacy), hybrid, facts, shown, today=TODAY)
+    assert outcome.write is None and [f.code for f in outcome.findings] == [MOVED]
+    assert yaml.safe_load((held / PRODUCT).read_text(encoding="utf-8"))["flow"].get("definition") is None
