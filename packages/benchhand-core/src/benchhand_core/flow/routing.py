@@ -69,7 +69,11 @@ class FindingObservation:
 @dataclass(frozen=True)
 class VersionObservation:
     """One version's runs and the findings they gave. `runs` names each run that ran on the version. A run that
-    gave a finding ran, even when `runs` leaves it out."""
+    gave any finding ran, a passing one included, even when `runs` leaves it out.
+
+    `findings` holds only the findings of the version's current bundles, those no rerun has replaced, in the
+    replay's order: bundle by bundle, and each bundle's findings in its order. A replaced bundle's findings stay in
+    the version's append-only `VersionFindings`, but they are no attempt, so they are left out here."""
 
     runs: frozenset[str]
     findings: tuple[FindingObservation, ...]
@@ -107,15 +111,13 @@ def finding_activity(flow: Flow, code: str) -> str | None:
 
 
 def _unresolved(version: VersionObservation) -> dict[FindingKey, str | None]:
-    """The inputs digest of each finding the version's runs gave unresolved. Two findings with one key and
-    different digests have an unknown digest."""
-    found: dict[FindingKey, str | None] = {}
-    for observation in version.findings:
-        if observation.outcome not in _UNRESOLVED:
-            continue
-        key, digest = observation.key, observation.inputs_sha256
-        found[key] = digest if found.get(key, digest) == digest else None
-    return found
+    """The inputs digest of each finding the version's runs gave unresolved. Of several findings with one key, the
+    last one's digest counts, as the phase replay keeps the last finding per key."""
+    return {
+        observation.key: observation.inputs_sha256
+        for observation in version.findings
+        if observation.outcome in _UNRESOLVED
+    }
 
 
 def count_attempts(history: Sequence[VersionObservation]) -> dict[FindingKey, int]:
@@ -130,7 +132,7 @@ def count_attempts(history: Sequence[VersionObservation]) -> dict[FindingKey, in
     found: dict[FindingKey, str | None] = {}
     for version in history:
         found = _unresolved(version)
-        ran = version.runs | {key.run for key in found}
+        ran = version.runs | {observation.key.run for observation in version.findings}
         for key in [key for key in attempts if key.run in ran and key not in found]:
             del attempts[key]
         for key, digest in found.items():
@@ -158,17 +160,20 @@ def route_findings(
     """Copies of `findings`, each with the activity the route table gives it and its attempts from `attempts`, by
     `finding_ref`. A finding with no entry in `attempts` keeps `attempts` absent and never escalates. An open
     finding, failing or unknown, goes to chat for the owner once its attempts reach `limits.escalate_after_attempts`
-    (FR-070). Each copy is checked against its contract, and `findings` is left as it is."""
-    routed = [
-        FindingFacts.model_validate(
-            finding.model_dump()
-            | {
-                "activity": finding_activity(flow, finding.code),
-                "attempts": attempts.get(finding_ref(finding)),
-            }
-        )
-        for finding in findings.items
-    ]
+    (FR-070). Each copy is checked against its contract and holds only the fields that are set, so an absent
+    `activity` or `attempts` stays absent on the wire. `findings` is left as it is."""
+    routed = [_routed(flow, finding, attempts.get(finding_ref(finding))) for finding in findings.items]
     limit = limits.escalate_after_attempts
     escalated = tuple(finding.model_copy(deep=True) for finding in routed if _escalates(finding, limit))
     return RoutedFindings(VersionFindings(items=routed), escalated)
+
+
+def _routed(flow: Flow, finding: FindingFacts, attempts: int | None) -> FindingFacts:
+    """A copy of `finding` with its set fields, and `activity` and `attempts` only where they have a value."""
+    data = finding.model_dump(exclude_unset=True, exclude={"activity", "attempts"})
+    activity = finding_activity(flow, finding.code)
+    if activity is not None:
+        data["activity"] = activity
+    if attempts is not None:
+        data["attempts"] = attempts
+    return FindingFacts.model_validate(data)

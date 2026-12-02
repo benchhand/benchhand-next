@@ -9,8 +9,10 @@ them. The cases are the phase replay's (`tools/replay/phase_replay/replay.py`, `
 from __future__ import annotations
 
 from importlib.resources import files
+from pathlib import Path
 
 import pytest
+from benchhand_contracts import violations
 from benchhand_contracts.models.flow.activation_schema import FindingFacts, VersionFindings
 from benchhand_contracts.models.flow.flow_schema import FindingRoute
 from benchhand_contracts.models.record.common_schema import Outcome, Severity
@@ -27,13 +29,21 @@ from benchhand_core.flow.routing import (
     finding_ref,
     route_findings,
 )
+from phase_replay.evidence import current
+from phase_replay.profile import load_profile
+from phase_replay.record import Bundle
+from phase_replay.record import Finding as ReplayFinding
+from phase_replay.replay import Replay
 from pydantic import ValidationError
 
 from .conftest import PROTOTYPE_FLOW, SyntaxOnlyCel, verified_bundles
 
 _SHIPPED = files("benchhand_core.flow") / "data"
-_ACCESS = FindingKey("checks/assembly-access", "assembly.access_unknown", "assembly_operation=op-1")
-_INPUTS, _CHANGED = "1" * 64, "2" * 64
+_RUN = "assembly-access"
+_SUBJECT = {"assembly_operation": "op-1"}
+_ACCESS = FindingKey(_RUN, "assembly.access_unknown", "assembly_operation=op-1")  # gitleaks:allow (no secret)
+_INPUTS, _CHANGED, _THIRD = "1" * 64, "2" * 64, "3" * 64
+_ACTIVATION = "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json"
 
 
 def _shipped(name: str) -> Flow:
@@ -79,6 +89,88 @@ def _facts(
     )
 
 
+def _bundle(
+    path: str,
+    inputs: str,
+    outcome: Outcome | None = None,
+    *,
+    kind: str = _RUN,
+    replaces: str | None = None,
+) -> Bundle:
+    """A replay bundle of `kind` at `path`, giving the access finding with `outcome`, or no finding. `inputs`
+    stands in for the inputs digest the replay derives from the record."""
+    findings = () if outcome is None else (ReplayFinding(_ACCESS.code, _SUBJECT, "", outcome.value),)
+    status = outcome.value if outcome in (Outcome.fail, Outcome.unknown) else "pass"
+    return Bundle(
+        top="checks",
+        kind=kind,
+        path=f"checks/{path}/{kind}",
+        producer="test",
+        status=status,
+        bound_sha="",
+        identity="",
+        replaces=replaces,
+        recipe={},
+        seal=(),
+        result="present",
+        complete=True,
+        missing_outcomes=0,
+        outcomes=(),
+        findings=findings,
+        dependencies={"inputs": inputs},
+    )
+
+
+def _sealed(bundle: Bundle) -> str:
+    return f".benchhand/sealed/{bundle.path}"
+
+
+class _ReplayOracle(Replay):
+    """The phase replay's own routing over given bundles. Each bundle's `inputs` stands in for the replay's
+    fingerprint, the digest builder that bead `bhn-2pbd` ports."""
+
+    versions: dict[str, tuple[Bundle, ...]]
+
+    def bundles(self, label: str) -> tuple[Bundle, ...]:
+        return self.versions[label]
+
+    def fingerprint(self, label: str, finding: ReplayFinding, bundle: Bundle) -> str:
+        return bundle.dependencies["inputs"]
+
+
+def _observed(bundles: tuple[Bundle, ...]) -> VersionObservation:
+    """The version as routing sees it: the current bundles' findings in bundle order. Only a run with no finding
+    is named in `runs`, so a run that gave a finding counts as ran from its finding alone."""
+    live = current(bundles)
+    findings = tuple(
+        FindingObservation(
+            FindingKey(bundle.kind, found.code, found.subject_text),
+            Outcome(found.outcome),
+            bundle.dependencies["inputs"],
+        )
+        for bundle in live
+        for found in bundle.findings
+    )
+    return VersionObservation(frozenset(bundle.kind for bundle in live if not bundle.findings), findings)
+
+
+def _against_the_replay(
+    tmp_path: Path, versions: dict[str, tuple[Bundle, ...]]
+) -> list[dict[FindingKey, int]]:
+    """Each version's attempts by `count_attempts`, after checking them against the replay's own counts."""
+    oracle = _ReplayOracle(tmp_path, load_profile())
+    oracle.versions = versions
+    history: list[VersionObservation] = []
+    counts: list[dict[FindingKey, int]] = []
+    for label, bundles in versions.items():
+        history.append(_observed(bundles))
+        ours = count_attempts(history)
+        replay = {FindingKey(r.kind, r.code, r.subject): r.attempts for r in oracle._route(label)}
+        assert ours == replay, label
+        counts.append(ours)
+    return counts
+
+
 @pytest.mark.parametrize(
     ("code", "activity"),
     [
@@ -112,22 +204,73 @@ def test_the_first_matching_route_in_profile_order_wins(hybrid: Flow) -> None:
     assert finding_activity(reversed_flow, "engineering.fea.stress") == "detail/cad-part-designer"
 
 
-def test_a_rerun_on_unchanged_inputs_is_not_an_attempt(hybrid: Flow) -> None:
+def test_a_rerun_on_unchanged_inputs_is_not_an_attempt(hybrid: Flow, tmp_path: Path) -> None:
     # The replay's case: v2 gives the finding, v3 is a candidate on the same inputs, and v4 changes a part the
     # operation joins. With K at 2 the finding goes to chat on v4, and keeps its activity.
-    v2, v3, v4 = _seen((_ACCESS, _INPUTS)), _seen((_ACCESS, _INPUTS)), _seen((_ACCESS, _CHANGED))
-    counts = [count_attempts(history)[_ACCESS] for history in ([v2], [v2, v3], [v2, v3, v4])]
-    assert counts == [1, 1, 2]
+    versions = {
+        "v2": (_bundle("v2", _INPUTS, Outcome.unknown),),
+        "v3": (_bundle("v3", _INPUTS, Outcome.unknown),),
+        "v4": (_bundle("v4", _THIRD, Outcome.unknown),),
+    }
+    counts = _against_the_replay(tmp_path, versions)
+    assert counts == [{_ACCESS: 1}, {_ACCESS: 1}, {_ACCESS: 2}]
     found = _facts()
     routed = route_findings(
-        hybrid, VersionFindings(items=[found]), {finding_ref(found): 2}, FlowLimits(escalate_after_attempts=2)
+        hybrid,
+        VersionFindings(items=[found]),
+        {finding_ref(found): counts[-1][_ACCESS]},
+        FlowLimits(escalate_after_attempts=2),
     )
     assert [(f.activity, f.attempts) for f in routed.findings.items] == [("detail/cad-part-designer", 2)]
     assert routed.escalated == tuple(routed.findings.items)
 
 
+def test_of_one_key_on_a_version_the_last_finding_counts_as_in_the_replay(tmp_path: Path) -> None:
+    # Two current bundles of one run give the finding with digests B and then A: A counts, so v2 is a rerun.
+    versions = {
+        "v1": (_bundle("v1", _INPUTS, Outcome.unknown),),
+        "v2": (_bundle("v2", _CHANGED, Outcome.unknown), _bundle("v2/again", _INPUTS, Outcome.unknown)),
+    }
+    assert _against_the_replay(tmp_path, versions) == [{_ACCESS: 1}, {_ACCESS: 1}]
+    versions["v2"] = versions["v2"][::-1]
+    assert _against_the_replay(tmp_path, versions) == [{_ACCESS: 1}, {_ACCESS: 2}]
+
+
+def test_a_replaced_bundle_is_no_attempt_but_its_finding_stays_in_the_output(
+    hybrid: Flow, tmp_path: Path
+) -> None:
+    first = _bundle("v2", _CHANGED, Outcome.unknown)
+    rerun = _bundle("v2/rerun", _INPUTS, Outcome.unknown, replaces=first.path)
+    versions = {"v1": (_bundle("v1", _INPUTS, Outcome.unknown),), "v2": (first, rerun)}
+    counts = _against_the_replay(tmp_path, versions)
+    assert counts == [{_ACCESS: 1}, {_ACCESS: 1}]
+    replaced, current_one = _facts(bundle=_sealed(first)), _facts(bundle=_sealed(rerun))
+    findings = VersionFindings(items=[replaced, current_one])
+    routed = route_findings(hybrid, findings, {finding_ref(current_one): counts[-1][_ACCESS]})
+    assert [f.attempts for f in routed.findings.items] == [None, 1]
+
+
+def test_a_pass_after_the_finding_ends_its_attempts_as_in_the_replay(tmp_path: Path) -> None:
+    # unknown on A, pass on B, unknown on C: the pass shows the run ran, so C starts a new run of attempts.
+    versions = {
+        "v1": (_bundle("v1", _INPUTS, Outcome.unknown),),
+        "v2": (_bundle("v2", _CHANGED, Outcome.pass_),),
+        "v3": (_bundle("v3", _THIRD, Outcome.unknown),),
+    }
+    assert _against_the_replay(tmp_path, versions) == [{_ACCESS: 1}, {}, {_ACCESS: 1}]
+
+
+def test_a_version_without_the_run_leaves_the_attempts_as_in_the_replay(tmp_path: Path) -> None:
+    versions = {
+        "v1": (_bundle("v1", _INPUTS, Outcome.unknown),),
+        "v2": (_bundle("v2/static", _CHANGED, kind="static"),),
+        "v3": (_bundle("v3", _THIRD, Outcome.unknown),),
+    }
+    assert _against_the_replay(tmp_path, versions) == [{_ACCESS: 1}, {}, {_ACCESS: 2}]
+
+
 def test_each_change_of_inputs_is_one_more_attempt() -> None:
-    history = [_seen((_ACCESS, digest)) for digest in ("1" * 64, "2" * 64, "3" * 64)]
+    history = [_seen((_ACCESS, digest)) for digest in (_INPUTS, _CHANGED, _THIRD)]
     assert count_attempts(history) == {_ACCESS: 3}
 
 
@@ -137,9 +280,10 @@ def test_an_unknown_inputs_digest_counts_as_changed() -> None:
     assert count_attempts([_seen((_ACCESS, None)), _seen((_ACCESS, _INPUTS))]) == {_ACCESS: 2}
 
 
-def test_one_key_with_two_digests_on_a_version_counts_as_changed() -> None:
-    history = [_seen((_ACCESS, _INPUTS)), _seen((_ACCESS, _INPUTS), (_ACCESS, _CHANGED))]
-    assert count_attempts(history) == {_ACCESS: 2}
+def test_of_one_key_on_a_version_the_last_digest_counts() -> None:
+    first = _seen((_ACCESS, _INPUTS))
+    assert count_attempts([first, _seen((_ACCESS, _CHANGED), (_ACCESS, _INPUTS))]) == {_ACCESS: 1}
+    assert count_attempts([first, _seen((_ACCESS, _INPUTS), (_ACCESS, _CHANGED))]) == {_ACCESS: 2}
 
 
 def test_a_run_that_ran_without_the_finding_ends_its_attempts_in_a_row() -> None:
@@ -148,8 +292,9 @@ def test_a_run_that_ran_without_the_finding_ends_its_attempts_in_a_row() -> None
 
 
 def test_a_passing_finding_ends_its_attempts_in_a_row() -> None:
+    # No run is named: the passing observation alone shows the run ran. C differs from A, so only a reset gives 1.
     passed = _seen((_ACCESS, _CHANGED), outcome=Outcome.pass_)
-    assert count_attempts([_seen((_ACCESS, _INPUTS)), passed, _seen((_ACCESS, _INPUTS))]) == {_ACCESS: 1}
+    assert count_attempts([_seen((_ACCESS, _INPUTS)), passed, _seen((_ACCESS, _THIRD))]) == {_ACCESS: 1}
 
 
 def test_a_version_whose_run_did_not_run_leaves_the_attempts() -> None:
@@ -200,6 +345,22 @@ def test_a_finding_without_counted_attempts_keeps_them_absent_and_stays_routed(h
     first, second = routed.findings.items
     assert (first.activity, first.attempts) == ("parts/cad-dfm-reviewer", None)
     assert routed.escalated == (second,)
+
+
+def test_the_routed_findings_meet_the_published_activation_schema(hybrid: Flow) -> None:
+    # The wire form, as the contracts' serializer gives it: exclude_unset, by alias, in JSON mode.
+    routed_one = _facts()
+    unrouted = _facts("validate.schema", bundle=".benchhand/sealed/checks/v4/validate")
+    given = unrouted.model_copy(update={"activity": "layout/lead"})
+    routed = route_findings(hybrid, VersionFindings(items=[routed_one, given]), {finding_ref(routed_one): 3})
+    wire = routed.findings.model_dump(mode="json", by_alias=True, exclude_unset=True)
+    assert violations(f"{_ACTIVATION}#/$defs/VersionFindings", wire) == []
+    first, second = wire["items"]
+    assert (first["activity"], first["attempts"]) == ("detail/cad-part-designer", 3)
+    assert not {"activity", "attempts", "obligation", "decision"} & second.keys()
+    for finding in routed.escalated:
+        escalated = finding.model_dump(mode="json", by_alias=True, exclude_unset=True)
+        assert violations(f"{_ACTIVATION}#/$defs/FindingFacts", escalated) == []
 
 
 def test_routing_copies_the_findings(hybrid: Flow) -> None:
