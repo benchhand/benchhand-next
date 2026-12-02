@@ -80,7 +80,9 @@ def test_a_lone_surrogate_is_refused_by_the_i_json_rule_without_its_value() -> N
     with pytest.raises(ContractRefusal) as refused:
         Envelope.model_validate(broken)
     # job is declared by the envelope schema, so its key stays; only instance-chosen keys are masked.
-    assert [(error["pointer"], error["rule"]) for error in refused.value.errors()] == [("/job/error", "i-json")]
+    assert [(error["pointer"], error["rule"]) for error in refused.value.errors()] == [
+        ("/job/error", "i-json")
+    ]
     _assert_value_free(refused.value)
 
 

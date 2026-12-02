@@ -322,8 +322,14 @@ def test_an_allof_conjunct_that_declares_a_key_keeps_it_while_a_map_key_stays_ma
     """The envelope pattern: one conjunct declares ``job``, another is open and carries a map."""
     schema = {
         "allOf": [
-            {"type": "object", "properties": {"job": {"type": "object", "properties": {"error": {"type": "string"}}}}},
-            {"type": "object", "properties": {"tags": {"type": "object", "additionalProperties": {"type": "string"}}}},
+            {
+                "type": "object",
+                "properties": {"job": {"type": "object", "properties": {"error": {"type": "string"}}}},
+            },
+            {
+                "type": "object",
+                "properties": {"tags": {"type": "object", "additionalProperties": {"type": "string"}}},
+            },
         ]
     }
     assert _redacted(schema, "job", "error") == "/job/error"
