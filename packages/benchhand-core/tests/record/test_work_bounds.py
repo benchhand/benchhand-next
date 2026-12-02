@@ -2,8 +2,8 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Validate's work bounds (spec 007 FR-041, FR-026, FR-027): verification.csv's bytes and rows, each record YAML
-document's bytes, nesting and aliases, and the part folders. Each bound refuses before the work past it is done,
+"""Validate's work bounds (spec 007 FR-041, FR-026, FR-027): verification.csv's and bom.csv's bytes and rows, each
+record YAML document's bytes, nesting and aliases, and the part folders. Each bound refuses before the work past it is done,
 with one `record.too_large` naming the document and the limit.
 
 Every test but the two that use the `default_limits` fixture runs under small limits, set in store where the
@@ -12,8 +12,10 @@ full-size inputs would cost minutes. One test pins the real defaults against res
 
 from __future__ import annotations
 
+import dataclasses
 import io
 import os
+import shutil
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import SimpleNamespace, TracebackType
@@ -21,15 +23,19 @@ from typing import Any
 
 import pytest
 import yaml
+from benchhand_contracts.base import ContractModel
 from benchhand_core.record import documents, formats, store
-from benchhand_core.record.errors import RecordTooLargeError, WorkLimit
+from benchhand_core.record.errors import RecordError, RecordTooLargeError, WorkLimit
 from benchhand_core.record.finding import Finding
 from benchhand_core.record.formats import TooLarge, YamlBounds, parse_yaml
+from benchhand_core.record.model import Record
 from benchhand_core.record.validate import PART_CHECKS, validate
 
 LIMIT_NAMES = (
     "MAX_MATRIX_BYTES",
     "MAX_MATRIX_ROWS",
+    "MAX_BOM_BYTES",
+    "MAX_BOM_ROWS",
     "MAX_DOCUMENT_BYTES",
     "MAX_DOCUMENT_DEPTH",
     "YAML_ALIASES",
@@ -40,6 +46,8 @@ DEFAULTS = {name: getattr(store, name) for name in LIMIT_NAMES}  # read at impor
 # The small limits the tests run under: each keeps its registry name and unit.
 MAX_MATRIX_BYTES = WorkLimit("record.max_matrix_bytes", 4 * 1024, "bytes")
 MAX_MATRIX_ROWS = WorkLimit("record.max_matrix_rows", 10, "rows")  # the lamp-arm matrix has 7
+MAX_BOM_BYTES = WorkLimit("record.max_bom_bytes", 8 * 1024, "bytes")  # the lamp-arm BOM is ~1.8 KiB
+MAX_BOM_ROWS = WorkLimit("record.max_bom_rows", 16, "rows")  # the lamp-arm BOM has 11
 MAX_DOCUMENT_BYTES = WorkLimit("record.max_document_bytes", 64 * 1024, "bytes")  # its largest file is ~20 KiB
 MAX_DOCUMENT_DEPTH = WorkLimit("record.max_document_depth", 16, "levels of nesting")
 YAML_ALIASES = WorkLimit("evidence.yaml_aliases", 20, "aliases")
@@ -47,6 +55,8 @@ MAX_PART_FOLDERS = WorkLimit("record.max_part_folders", 16, "part folders")  # i
 SMALL = {
     "MAX_MATRIX_BYTES": MAX_MATRIX_BYTES,
     "MAX_MATRIX_ROWS": MAX_MATRIX_ROWS,
+    "MAX_BOM_BYTES": MAX_BOM_BYTES,
+    "MAX_BOM_ROWS": MAX_BOM_ROWS,
     "MAX_DOCUMENT_BYTES": MAX_DOCUMENT_BYTES,
     "MAX_DOCUMENT_DEPTH": MAX_DOCUMENT_DEPTH,
     "YAML_ALIASES": YAML_ALIASES,
@@ -74,6 +84,8 @@ def test_the_default_limits_are_research_r16s() -> None:
     assert shown == {
         "MAX_MATRIX_BYTES": ("record.max_matrix_bytes", 4_194_304),
         "MAX_MATRIX_ROWS": ("record.max_matrix_rows", 10_000),
+        "MAX_BOM_BYTES": ("record.max_bom_bytes", 2_097_152),
+        "MAX_BOM_ROWS": ("record.max_bom_rows", 5_000),
         "MAX_DOCUMENT_BYTES": ("record.max_document_bytes", 4_194_304),
         "MAX_DOCUMENT_DEPTH": ("record.max_document_depth", 64),
         "YAML_ALIASES": ("evidence.yaml_aliases", 1_000),
@@ -86,6 +98,7 @@ def test_the_small_limits_reach_the_reader() -> None:
     """The fixture's limits are the ones the reader applies, so each test below exercises a real bound."""
     assert store.record_yaml_bounds() == RECORD_YAML_BOUNDS
     assert store.byte_limit(documents.VERIFICATION.path) is MAX_MATRIX_BYTES
+    assert store.byte_limit(documents.BOM.path) is MAX_BOM_BYTES
     assert store.byte_limit(documents.INTERFACES.path) is MAX_DOCUMENT_BYTES
 
 
@@ -370,7 +383,10 @@ def _count_reads(monkeypatch: pytest.MonkeyPatch, target: Path) -> list[_Counted
     return opened
 
 
-@pytest.mark.parametrize("path", ["hw/interfaces.yaml", MATRIX])
+BOM = "hw/bom.csv"
+
+
+@pytest.mark.parametrize("path", ["hw/interfaces.yaml", MATRIX, BOM])
 def test_a_file_whose_size_is_reported_short_is_refused_one_byte_past_its_limit(
     lamp_arm: Path, path: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -380,7 +396,7 @@ def test_a_file_whose_size_is_reported_short_is_refused_one_byte_past_its_limit(
     monkeypatch.setattr(os, "fstat", lambda _fd: SimpleNamespace(st_size=0))
     findings = validate(lamp_arm)
     monkeypatch.undo()
-    limit = MAX_MATRIX_BYTES if path == MATRIX else MAX_DOCUMENT_BYTES
+    limit = {MATRIX: MAX_MATRIX_BYTES, BOM: MAX_BOM_BYTES}.get(path, MAX_DOCUMENT_BYTES)
     _refused_once(findings, path, limit.name)
     assert [stream.total for stream in opened] == [limit.value + 1]
 
@@ -393,19 +409,248 @@ def test_a_yaml_document_of_exactly_its_byte_limit_is_read(lamp_arm: Path) -> No
     assert validate(lamp_arm) == []
 
 
-def test_bom_csv_has_no_byte_bound(lamp_arm: Path) -> None:
-    """FR-041 bounds the matrix, the record YAML documents and the part folders, not bom.csv."""
-    bom = lamp_arm / "hw/bom.csv"
-    header, first, *_ = bom.read_text(encoding="utf-8").splitlines()
-    title = "t" * 100_000  # under the csv module's field limit
-    cells = first.split(",")
-    row = ",".join([*cells[:4], title, *cells[5:]])
-    rows = [row] * (MAX_DOCUMENT_BYTES.value // len(row) + 1)
-    bom.write_text("\n".join([header, *rows]) + "\n", encoding="utf-8")
-    assert bom.stat().st_size > MAX_DOCUMENT_BYTES.value
+# --- bom.csv (FR-041, owner decision of 2026-12-02) ---------------------------------------------------------
+
+BOM_CHECKS = ("BOM-row check", "BOM check")
+BOM_SKIP_REASON = "hw/bom.csv is past a work limit, so it was not read"
+
+
+def _lamp_arm_bom_rows(lamp_arm: Path) -> tuple[str, list[str]]:
+    header, *rows = (lamp_arm / BOM).read_text(encoding="utf-8").splitlines()
+    return header, rows
+
+
+def _oversize_bom(lamp_arm: Path) -> None:
+    """A BOM past MAX_BOM_BYTES that is otherwise a readable one: one title cell holds the excess."""
+    header, rows = _lamp_arm_bom_rows(lamp_arm)
+    cells = rows[0].split(",")
+    padded = ",".join([*cells[:4], "t" * MAX_BOM_BYTES.value, *cells[5:]])
+    (lamp_arm / BOM).write_text("\n".join([header, padded, *rows[1:]]) + "\n", encoding="utf-8")
+
+
+def _too_many_bom_rows(lamp_arm: Path) -> None:
+    """A BOM of MAX_BOM_ROWS rows, then, immediately after the last one, a record that strict CSV refuses: only a
+    refusal made before that record is parsed is `record.too_large`."""
+    header, rows = _lamp_arm_bom_rows(lamp_arm)
+    full = [rows[0]] * MAX_BOM_ROWS.value
+    (lamp_arm / BOM).write_text("\n".join([header, *full]) + '\nLMP-9999,"never closed\n', encoding="utf-8")
+
+
+BOM_REFUSALS = [
+    pytest.param(_oversize_bom, "record.max_bom_bytes", id="bytes"),
+    pytest.param(_too_many_bom_rows, "record.max_bom_rows", id="rows"),
+]
+
+
+@pytest.mark.parametrize(("make", "limit"), BOM_REFUSALS)
+def test_a_bom_past_a_limit_is_one_refusal_and_each_check_that_needs_it_is_skipped_once(
+    lamp_arm: Path, make: Callable[[Path], None], limit: str
+) -> None:
+    make(lamp_arm)
+    findings = validate(lamp_arm)
+    refusal = _refused_once(findings, BOM, limit)
+    skips = [found for found in findings if found.code == SKIPPED]
+    assert [(found.path, found.message) for found in skips] == [
+        (BOM, f"{check} skipped: {BOM_SKIP_REASON}") for check in BOM_CHECKS
+    ]
+    assert findings == [refusal, *skips]  # not missing, not empty: no BOM-row finding, no second fault
+
+
+@pytest.mark.parametrize(("make", "limit"), BOM_REFUSALS)
+def test_a_refused_bom_is_not_read_as_absent(
+    lamp_arm: Path, make: Callable[[Path], None], limit: str
+) -> None:
+    make(lamp_arm)
     read = store.read_record(lamp_arm)
-    assert read.bom is not None and len(read.bom) == len(rows)
-    assert not [error for error in read.errors if error.path == "hw/bom.csv"]
+    assert read.bom is None
+    assert read.refused_paths == {BOM}
+    assert [(error.path, error.code) for error in read.errors] == [(BOM, TOO_LARGE)]
+
+
+def test_an_oversize_bom_is_never_parsed(lamp_arm: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _oversize_bom(lamp_arm)
+
+    def parsed(*_: object, **__: object) -> None:
+        raise AssertionError("bom.csv was parsed")
+
+    monkeypatch.setattr(store, "parse_csv", parsed)
+    _refused_once(validate(lamp_arm), BOM, "record.max_bom_bytes")
+
+
+def test_a_bom_at_its_row_limit_is_read_with_its_blank_lines(lamp_arm: Path) -> None:
+    header, rows = _lamp_arm_bom_rows(lamp_arm)
+    lines = [header, *[rows[0]] * MAX_BOM_ROWS.value]
+    (lamp_arm / BOM).write_text("\n".join(lines) + "\r\n\n", encoding="utf-8")
+    read = store.read_record(lamp_arm)
+    assert read.bom is not None and len(read.bom) == MAX_BOM_ROWS.value
+    assert read.refused_paths == set()
+
+
+def test_a_bom_of_exactly_its_byte_limit_is_read(lamp_arm: Path) -> None:
+    path = lamp_arm / BOM
+    header, rows = _lamp_arm_bom_rows(lamp_arm)
+    cells = rows[0].split(",")
+    bare = "\n".join([header, ",".join([*cells[:4], "", *cells[5:]]), *rows[1:]]) + "\n"
+    padded = ",".join([*cells[:4], "t" * (MAX_BOM_BYTES.value - len(bare.encode())), *cells[5:]])
+    path.write_text("\n".join([header, padded, *rows[1:]]) + "\n", encoding="utf-8")
+    assert path.stat().st_size == MAX_BOM_BYTES.value
+    read = store.read_record(lamp_arm)
+    assert read.refused_paths == set()
+    assert read.bom is not None and len(read.bom) == len(rows)  # it read: no other fault hid behind the bound
+
+
+def test_the_matrix_row_limit_does_not_bound_the_bom(lamp_arm: Path) -> None:
+    """Each document keeps its own limit: more BOM rows than the matrix allows, within the BOM's, is read."""
+    assert MAX_BOM_ROWS.value > MAX_MATRIX_ROWS.value
+    header, rows = _lamp_arm_bom_rows(lamp_arm)
+    lines = [header, *[rows[0]] * (MAX_MATRIX_ROWS.value + 1)]
+    (lamp_arm / BOM).write_text("\n".join(lines) + "\n", encoding="utf-8")
+    assert store.read_record(lamp_arm).bom is not None
+
+
+@pytest.mark.parametrize(("make", "limit"), BOM_REFUSALS)
+def test_save_document_over_a_refused_bom_is_refused_and_keeps_its_bytes(
+    lamp_arm: Path, make: Callable[[Path], None], limit: str
+) -> None:
+    record = store.load_record(lamp_arm)
+    make(lamp_arm)
+    target = lamp_arm / BOM
+    before = target.read_bytes()
+    rows: list[ContractModel] = list(record.bom)
+    with pytest.raises(RecordTooLargeError) as refused:
+        store.save_document(lamp_arm, documents.BOM, rows)
+    assert refused.value.code == TOO_LARGE and refused.value.path == BOM and refused.value.limit.name == limit
+    assert target.read_bytes() == before
+
+
+@pytest.mark.parametrize(("make", "limit"), BOM_REFUSALS)
+def test_save_document_text_over_a_refused_bom_is_refused_and_keeps_its_bytes(
+    lamp_arm: Path, make: Callable[[Path], None], limit: str
+) -> None:
+    valid = (lamp_arm / BOM).read_text(encoding="utf-8")
+    make(lamp_arm)
+    target = lamp_arm / BOM
+    before = target.read_bytes()
+    with pytest.raises(RecordTooLargeError) as refused:
+        store.save_document_text(lamp_arm, documents.BOM, valid)
+    assert refused.value.code == TOO_LARGE and refused.value.path == BOM and refused.value.limit.name == limit
+    assert target.read_bytes() == before
+    assert not [path for path in target.parent.iterdir() if path.name.endswith(".tmp")]
+
+
+def test_save_document_text_of_a_bom_past_its_limit_is_refused_before_any_write(lamp_arm: Path) -> None:
+    before = (lamp_arm / BOM).read_bytes()
+    header, rows = _lamp_arm_bom_rows(lamp_arm)
+    for lines, limit in (
+        ([header, *[rows[0]] * (MAX_BOM_ROWS.value + 1)], "record.max_bom_rows"),
+        ([header, rows[0].replace("Base plate", "t" * MAX_BOM_BYTES.value)], "record.max_bom_bytes"),
+    ):
+        with pytest.raises(RecordTooLargeError) as refused:
+            store.save_document_text(lamp_arm, documents.BOM, "\n".join(lines) + "\n")
+        assert refused.value.limit.name == limit
+        assert (lamp_arm / BOM).read_bytes() == before
+
+
+def _typed_bom_past_rows(record: Record) -> list[ContractModel]:
+    return [*record.bom, *record.bom]
+
+
+def _typed_bom_past_bytes(record: Record) -> list[ContractModel]:
+    return [record.bom[0].model_copy(update={"title": "t" * MAX_BOM_BYTES.value}), *record.bom[1:]]
+
+
+@pytest.mark.parametrize(
+    ("rows", "limit"),
+    [(_typed_bom_past_rows, "record.max_bom_rows"), (_typed_bom_past_bytes, "record.max_bom_bytes")],
+    ids=["rows", "bytes"],
+)
+def test_a_typed_save_never_writes_a_bom_the_next_read_refuses(
+    lamp_arm: Path, rows: Callable[[Record], list[ContractModel]], limit: str
+) -> None:
+    record = store.load_record(lamp_arm)
+    before = (lamp_arm / BOM).read_bytes()
+    with pytest.raises(RecordTooLargeError) as refused:
+        store.save_document(lamp_arm, documents.BOM, rows(record))
+    assert refused.value.path == BOM and refused.value.limit.name == limit
+    assert (lamp_arm / BOM).read_bytes() == before
+    assert not [path for path in (lamp_arm / "hw").iterdir() if path.name.endswith(".tmp")]
+
+
+def test_save_record_with_a_bom_past_its_limit_writes_no_file(lamp_arm: Path) -> None:
+    record = store.load_record(lamp_arm)
+    product = record.product.model_copy(update={"general_tolerance": "ISO 2768-f"})  # a change to write
+    record = dataclasses.replace(record, product=product, bom=_typed_bom_past_rows(record))  # type: ignore[arg-type]
+    before = {path: path.read_bytes() for path in (lamp_arm / "hw").rglob("*") if path.is_file()}
+    with pytest.raises(RecordTooLargeError):
+        store.save_record(lamp_arm, record)
+    assert {path: path.read_bytes() for path in (lamp_arm / "hw").rglob("*") if path.is_file()} == before
+
+
+def test_a_typed_save_of_a_matrix_past_its_limits_is_refused_and_keeps_its_bytes(lamp_arm: Path) -> None:
+    record = store.load_record(lamp_arm)
+    before = (lamp_arm / MATRIX).read_bytes()
+    longer = record.verification[0].model_copy(update={"criteria": "c" * MAX_MATRIX_BYTES.value})
+    for rows, limit in (
+        ([*record.verification, *record.verification], "record.max_matrix_rows"),
+        ([longer, *record.verification[1:]], "record.max_matrix_bytes"),
+    ):
+        with pytest.raises(RecordTooLargeError) as refused:
+            store.save_document(lamp_arm, documents.VERIFICATION, list[ContractModel](rows))
+        assert refused.value.limit.name == limit
+        assert (lamp_arm / MATRIX).read_bytes() == before
+
+
+def test_a_typed_save_of_a_yaml_document_past_its_byte_limit_is_refused_and_keeps_its_bytes(
+    lamp_arm: Path,
+) -> None:
+    record = store.load_record(lamp_arm)
+    before = (lamp_arm / "hw/product.yaml").read_bytes()
+    product = record.product.model_copy(update={"general_tolerance": "t" * MAX_DOCUMENT_BYTES.value})
+    with pytest.raises(RecordTooLargeError) as refused:
+        store.save_document(lamp_arm, documents.PRODUCT, product)
+    assert refused.value.limit.name == "record.max_document_bytes"
+    assert (lamp_arm / "hw/product.yaml").read_bytes() == before
+
+
+def test_a_typed_save_of_a_decision_past_its_byte_limit_is_refused_and_keeps_its_bytes(
+    lamp_arm: Path,
+) -> None:
+    record = store.load_record(lamp_arm)
+    before = (lamp_arm / PROFILE_DECISION).read_bytes()
+    decision = dataclasses.replace(record.decisions["DR-010"], body="b" * MAX_DOCUMENT_BYTES.value)
+    with pytest.raises(RecordTooLargeError) as refused:
+        store.save_decision(lamp_arm, decision)
+    assert refused.value.limit.name == "record.max_document_bytes"
+    assert (lamp_arm / PROFILE_DECISION).read_bytes() == before
+
+
+def _without_assembly(lamp_arm: Path) -> None:
+    """No assembly.yaml and no part record: the completeness rule has no inventory and no part to judge."""
+    (lamp_arm / "hw/assembly.yaml").unlink()
+    for folder in (lamp_arm / "hw/parts").iterdir():
+        shutil.rmtree(folder)
+
+
+@pytest.mark.parametrize("parts", [False, True], ids=["no-part-records", "part-records"])
+def test_a_refused_bom_keeps_its_bom_row_skip_when_the_assembly_is_unavailable(
+    lamp_arm: Path, parts: bool
+) -> None:
+    _oversize_bom(lamp_arm)
+    if parts:
+        (lamp_arm / "hw/assembly.yaml").unlink()
+    else:
+        _without_assembly(lamp_arm)
+    skips = [found.message.split(" skipped:")[0] for found in validate(lamp_arm) if found.code == SKIPPED]
+    assert skips.count("BOM-row check") == 1
+    assert skips.count("BOM check") == 1
+
+
+def test_a_refused_bom_past_the_part_folder_limit_is_skipped_once_per_check(lamp_arm: Path) -> None:
+    _oversize_bom(lamp_arm)
+    _add_part_folders(lamp_arm, MAX_PART_FOLDERS.value + 1)
+    skips = [found.message.split(" skipped:")[0] for found in validate(lamp_arm) if found.code == SKIPPED]
+    assert skips.count("BOM-row check") == 1
+    assert skips.count("BOM check") == 1
 
 
 # --- part folders -------------------------------------------------------------------------------------------
@@ -615,3 +860,57 @@ def test_save_decision_over_a_refused_file_is_refused_and_keeps_its_bytes(lamp_a
         store.save_decision(lamp_arm, record.decisions["DR-010"])
     assert refused.value.code == TOO_LARGE and refused.value.path == PROFILE_DECISION
     assert target.read_bytes() == before
+
+
+# --- a save checks every existing file before its first replacement, and its text as the reader reads it ----
+
+
+def test_a_bom_with_the_wrong_header_and_too_many_rows_is_refused_as_too_large(lamp_arm: Path) -> None:
+    """The row bound comes before the header check, so a file the next read calls too_large is never replaceable."""
+    valid = (lamp_arm / BOM).read_text(encoding="utf-8")
+    (lamp_arm / BOM).write_text("a,b,c\n" + "1,2,3\n" * (MAX_BOM_ROWS.value + 1), encoding="utf-8")
+    before = (lamp_arm / BOM).read_bytes()
+    _refused_once(validate(lamp_arm), BOM, "record.max_bom_rows")
+    with pytest.raises(RecordTooLargeError):
+        store.save_document_text(lamp_arm, documents.BOM, valid)
+    assert (lamp_arm / BOM).read_bytes() == before
+
+
+def test_a_typed_save_never_writes_a_bom_the_reader_cannot_read_back(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A title past the csv module's field limit is within the byte bound but unreadable: refused before writing."""
+    monkeypatch.setattr(store, "MAX_BOM_BYTES", WorkLimit("record.max_bom_bytes", 1024 * 1024, "bytes"))
+    record = store.load_record(lamp_arm)
+    before = (lamp_arm / BOM).read_bytes()
+    long = record.bom[0].model_copy(update={"title": "t" * 200_000})
+    with pytest.raises(RecordError) as refused:
+        store.save_document(lamp_arm, documents.BOM, [long, *record.bom[1:]])
+    assert not isinstance(refused.value, RecordTooLargeError)
+    assert refused.value.path == BOM
+    assert (lamp_arm / BOM).read_bytes() == before
+    assert not [path for path in (lamp_arm / "hw").iterdir() if path.name.endswith(".tmp")]
+
+
+def test_an_oversize_trials_file_refuses_the_save_before_an_earlier_file_is_replaced(lamp_arm: Path) -> None:
+    trials = lamp_arm / "hw/trials.yaml"
+    trials.write_text(_trial_citing("DR-010"), encoding="utf-8")
+    record = store.load_record(lamp_arm)
+    trials.write_text("#" * (MAX_DOCUMENT_BYTES.value + 1), encoding="utf-8")
+    product = record.product.model_copy(update={"general_tolerance": "ISO 2768-f"})  # a change to write
+    before = {path: path.read_bytes() for path in (lamp_arm / "hw").rglob("*") if path.is_file()}
+    with pytest.raises(RecordTooLargeError) as refused:
+        store.save_record(lamp_arm, dataclasses.replace(record, product=product))
+    assert refused.value.path == "hw/trials.yaml"
+    assert {path: path.read_bytes() for path in (lamp_arm / "hw").rglob("*") if path.is_file()} == before
+
+
+def test_a_write_only_matrix_is_replaced_by_an_in_bounds_text_save(lamp_arm: Path) -> None:
+    target = lamp_arm / MATRIX
+    text = target.read_text(encoding="utf-8") + "REQ-001,T,x,planned,\n"
+    target.chmod(0o200)
+    try:
+        store.save_document_text(lamp_arm, documents.VERIFICATION, text)
+    finally:
+        target.chmod(0o644)
+    assert target.read_text(encoding="utf-8") == text
