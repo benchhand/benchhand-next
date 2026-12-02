@@ -21,20 +21,26 @@ import hashlib
 import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, get_args
 
 import yaml
 from benchhand_contracts import ContractViolation, violations
+from benchhand_contracts.models.flow import flow_schema
+from benchhand_contracts.models.policy.contribution_schema import PolicyGateRequirements
 from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_contracts.validation import redacted_pointer
+from pydantic import BaseModel
 
 from benchhand_core.flow.cel import CelHostUnavailable, CelUnavailableError, FlowCel, ScopeSlot
 from benchhand_core.flow.definition import (
     CheckedExpression,
+    Contribution,
+    ContributionSource,
     Flow,
     FlowLoad,
     LoadedFlow,
     LoadIssue,
+    PolicyContribution,
     RuleListKind,
     VerifiedRuleList,
 )
@@ -51,6 +57,7 @@ FLOW_FILE = "flow.yaml"
 FLOW_SCHEMA = "https://benchhand.github.io/benchhand/contracts/flow/flow.schema.json"
 RULES_SCHEMA = "https://benchhand.github.io/benchhand/contracts/flow/rules.schema.json"
 RULE_LIST_FILE = f"{RULES_SCHEMA}#/$defs/RuleListFile"
+CONTRIBUTION_SCHEMA = "https://benchhand.github.io/benchhand/contracts/policy/contribution.schema.json"
 
 NOT_YAML = "flow.load.not_yaml"
 DUPLICATE_KEY = "flow.load.duplicate_key"
@@ -78,6 +85,9 @@ COMMITMENT_UNBOUND = "flow.load.commitment_unbound"
 COMMITMENT_KIND = "flow.load.commitment_kind"
 CHECK_UNKNOWN = "flow.load.check_unknown"
 CHECK_EVIDENCE_REMAPPED = "flow.load.check_evidence_remapped"
+CONTRIBUTION_LAST_CHOICE = "flow.load.contribution_last_choice"
+CONTRIBUTION_UNDECLARED_GATE = "flow.load.contribution_undeclared_gate"
+CONTRIBUTION_NO_STEP = "flow.load.contribution_no_step"
 
 # Each commitment, by its kind, and the gate whose human step makes it (spec 001, FR-068). No profile drops or moves
 # one, and none of these gates may set asks_user false (FR-027, FR-074).
@@ -125,6 +135,33 @@ SLOTS: Mapping[str, ScopeSlot] = {
 # STUB(bhn-fl87): this matches the literal by its spelling. A literal whose escapes spell "none", such as
 # "\x6eone", needs the CEL tokenizer of spec 002's host adapter to recognise its value.
 _LITERAL_NONE = re.compile(r"""\s*[rR]?("{3}|'{3}|"|')none\1\s*""")
+# Each kind's no-match value (spec 001, FR-006; docs/contract/policy.md, "Provider contributions"): a list kind
+# gives the empty list, dispatch "unknown" and fidelity "none". A contributed list's last output is decided by
+# its CEL value, evaluated once by the host's checker, never by its spelling.
+_NO_MATCH_TEXT: Mapping[RuleListKind, str] = {
+    RuleListKind.checks_by_iteration: "[]",
+    RuleListKind.dispatch: '"unknown"',
+    RuleListKind.fidelity: '"none"',
+    RuleListKind.rigor: "[]",
+}
+
+
+def _gate_steps() -> Mapping[str, frozenset[str]]:
+    """The steps each gate kind has, read from the generated gate models (ADR-0017): the `requires` fields of
+    each model of flow.yaml's gate union, by the kind that model fixes."""
+    steps = {}
+    for model in (flow_schema.FlowSingleHumanGate, flow_schema.FlowStagedGate):
+        (kind,) = get_args(model.model_fields["kind"].annotation)
+        requires = model.model_fields["requires"].annotation
+        if not (isinstance(requires, type) and issubclass(requires, BaseModel)):
+            raise TypeError(f"the {kind} gate's requires is no model")
+        steps[kind] = frozenset(requires.model_fields)
+    return steps
+
+
+_GATE_STEPS = _gate_steps()
+
+
 # The strict loader states the line of the key it refuses as "line N: …" (record/formats.py).
 _STRICT_LINE = re.compile(r"line (\d+):")
 
@@ -763,6 +800,181 @@ def _fidelity(bound: Mapping[RuleListKind, tuple[str, VerifiedRuleList]]) -> lis
     return [*issues, *_contract_issues(document, RULES_SCHEMA), *_none_outputs(document)]
 
 
+def _provider_file(provider: str, relative: str) -> str:
+    """A provider's file as findings name it: the named root `provider`, the provider's name and the file's path
+    relative to the provider's root. It never holds a host path."""
+    return f"provider/{provider}/{relative}"
+
+
+def _no_match_value(cel: FlowCel, kind: RuleListKind, output: str) -> bool:
+    """Whether the CEL value of `output` is `kind`'s no-match value. The host's checker checks the output in the
+    kind's own scope and asks it for the value of a constant, which needs no activation, so a scope with required
+    inputs is no obstacle. An output that reads any name, or that the checker refuses, is no constant and doesn't
+    count: the list is refused (fail closed)."""
+    slot = ScopeSlot(kind.value)
+    result = cel.check(slot, output)
+    if result.issues or result.program is None:
+        return False
+    value = cel.constant(slot, result.program)
+    if kind is RuleListKind.dispatch:
+        return isinstance(value, str) and value == "unknown"
+    if kind is RuleListKind.fidelity:
+        return isinstance(value, str) and value == "none"
+    return isinstance(value, list | tuple) and not value
+
+
+def _last_choice(cel: FlowCel, kind: RuleListKind, document: _Document) -> list[LoadIssue]:
+    """A contributed list ends in its kind's no-match value, so it passes to the next list (FR-006)."""
+    match = _field(_field(document.data, "rule"), "match")
+    if not isinstance(match, list) or not match:
+        return []  # the contract's issue
+    at = json_pointer("rule", "match", len(match) - 1, "output")
+    output = _field(match[-1], "output")
+    if not isinstance(output, str) or not document.clear(at) or _no_match_value(cel, kind, output):
+        return []
+    value = _NO_MATCH_TEXT[kind]
+    message = f"the last choice of a contributed {kind.value} list doesn't give its no-match value {value} as a constant"
+    return [document.issue(CONTRIBUTION_LAST_CHOICE, at, message)]
+
+
+def _contributed_list(
+    cel: FlowCel, contribution: Contribution, kind: RuleListKind, file: str, limits: FlowLimits
+) -> list[LoadIssue]:
+    """One contributed rule list: bound to the file and bytes its bundle verified, within the bounds before any
+    parse, a valid list, and ending in its kind's no-match value. A file over a bound is refused, never absent."""
+    name = _provider_file(contribution.provider, file)
+    verified = contribution.rule_lists.get(kind)
+    if verified is None or not _bound(verified, kind, file):
+        message = (
+            f"the {kind.value} rule list of this provider has no bundle that spec 002's host "
+            "verified for this file and its bytes, so it can't run (FR-005)"
+        )
+        return [_issue(BUNDLE_UNVERIFIED, name, None, message)]
+    over = file_bound(name, verified.source, limits)
+    if over is not None:
+        return [over]
+    document, issues = _parse(name, RULES_SCHEMA, verified.source)
+    if document is None:
+        return issues
+    contract = _contract_issues(document, RULES_SCHEMA)
+    if contract:
+        return [*issues, *contract]
+    try:
+        return [*issues, *_last_choice(cel, kind, document)]
+    except CelUnavailableError:
+        return [*issues, _issue(CEL_UNAVAILABLE, FLOW_FILE, None, _CEL_UNAVAILABLE_MESSAGE)]
+
+
+def _contributed_lists(cel: FlowCel, contribution: Contribution, limits: FlowLimits) -> list[LoadIssue]:
+    rules = contribution.contribution.rules
+    named = {
+        kind: reference.file
+        for kind in RuleListKind
+        if rules is not None and (reference := getattr(rules, kind.value)) is not None
+    }
+    issues = [
+        issue
+        for kind, file in named.items()
+        for issue in _contributed_list(cel, contribution, kind, file, limits)
+    ]
+    for kind in contribution.rule_lists:
+        if kind not in named:
+            message = f"this provider gives a {kind.value} bundle that its contribution doesn't name"
+            issues.append(
+                _issue(
+                    BUNDLE_UNVERIFIED, _provider_file(contribution.provider, contribution.path), None, message
+                )
+            )
+    return issues
+
+
+def _requirement_issue(code: str, document: _Document, parts: tuple[str, ...], message: str) -> LoadIssue:
+    """An issue at `parts` of a contribution file: located in the file, with the pointer's gate id redacted (FR-064)."""
+    location = document.locator.at(json_pointer(*parts))
+    return LoadIssue(
+        code,
+        document.file,
+        redacted_pointer(CONTRIBUTION_SCHEMA, parts),
+        location.line,
+        location.column,
+        None,
+        _caret(location),
+        message,
+    )
+
+
+def _contributed_requirements(
+    contribution: Contribution, source: _Document, flow: _Document
+) -> list[LoadIssue]:
+    """Each requirement a contribution adds is for a gate flow.yaml declares and a step that gate has (FR-006)."""
+    kinds = {
+        gate["id"]: gate.get("kind")
+        for _, gate in _entries(flow.data, "gates")
+        if isinstance(gate.get("id"), str)
+    }
+    issues = []
+    for gate_id, requirements in (contribution.contribution.gates or {}).items():
+        if gate_id not in kinds:
+            message = "this contribution gives requirements for a gate the flow doesn't declare"
+            issues.append(
+                _requirement_issue(CONTRIBUTION_UNDECLARED_GATE, source, ("gates", gate_id), message)
+            )
+            continue
+        steps = _GATE_STEPS.get(str(kinds[gate_id]), frozenset())
+        message = "this contribution gives requirements for a step its gate doesn't have"
+        issues.extend(
+            _requirement_issue(CONTRIBUTION_NO_STEP, source, ("gates", gate_id, step), message)
+            for step in PolicyGateRequirements.model_fields
+            if getattr(requirements, step) is not None and step not in steps
+        )
+    return issues
+
+
+def _read_contribution(
+    item: ContributionSource, limits: FlowLimits
+) -> tuple[Contribution | None, _Document | None, list[LoadIssue]]:
+    """The contribution file's bytes, bounded before any parse (FR-063), parsed and validated against the
+    contribution contract, then built as the generated model. A refused file gives its issues and no contribution:
+    it is never treated as absent."""
+    name = _provider_file(item.provider, item.path)
+    raw = bytes(item.source)
+    over = file_bound(name, raw, limits)
+    if over is not None:
+        return None, None, [over]
+    document, issues = _parse(name, CONTRIBUTION_SCHEMA, raw)
+    if document is None:
+        return None, None, issues
+    issues = [*issues, *_contract_issues(document, CONTRIBUTION_SCHEMA)]
+    if issues:
+        return None, document, issues
+    rule_lists = {
+        kind: VerifiedRuleList(
+            rule_list.kind, bytes(rule_list.source), rule_list.bundle.model_copy(deep=True)
+        )
+        for kind, rule_list in item.rule_lists.items()
+    }
+    model = PolicyContribution.model_validate(document.data)
+    return Contribution(item.provider, item.version, item.path, model, rule_lists), document, []
+
+
+def _contribution_issues(
+    cel: FlowCel, items: Iterable[ContributionSource], flow: _Document, limits: FlowLimits
+) -> tuple[tuple[Contribution, ...], list[LoadIssue]]:
+    gates_clear = flow.clear(json_pointer("gates"))
+    contributions: list[Contribution] = []
+    issues: list[LoadIssue] = []
+    for item in items:
+        contribution, source, found = _read_contribution(item, limits)
+        issues.extend(found)
+        if contribution is None or source is None:
+            continue
+        contributions.append(contribution)
+        issues.extend(_contributed_lists(cel, contribution, limits))
+        if gates_clear:
+            issues.extend(_contributed_requirements(contribution, source, flow))
+    return tuple(contributions), issues
+
+
 def _flow_checks(document: _Document) -> Iterable[LoadIssue]:
     # The checks over flow.yaml alone. Each reads the raw document, so each reports its issues even when another
     # check fails. The last five are the hybrid profile's (spec 001, FR-066 to FR-074).
@@ -796,12 +1008,18 @@ def load_flow(
     *,
     cel: FlowCel | None = None,
     rule_lists: Mapping[RuleListKind, VerifiedRuleList] | None = None,
+    contributions: Iterable[ContributionSource] = (),
     limits: FlowLimits = DEFAULT_LIMITS,
 ) -> FlowLoad:
     """Load flow.yaml from its bytes, checking its expressions with `cel` and taking each rule list it names
     from `rule_lists`, which spec 002's host verified, keyed by kind. Every issue is reported, up to
     `limits.max_issues`, and the flow loads only when there is none. Bytes over `limits`' size or depth bound
     give their one `flow.load.limit_exceeded` issue and are not parsed.
+
+    `contributions` are the policy providers' contribution files as spec 002's host loaded them (FR-006; research R15):
+    each file's raw bytes meet the bounds before the loader parses them. The engine calls no provider. A contributed list that doesn't end in its kind's no-match value, and a
+    requirement for a gate the flow doesn't declare or a step its gate lacks, are refused. `LoadedFlow` holds them
+    in ascending provider name.
 
     Without `cel`, the default `CelHostUnavailable` refuses the load with `flow.load.cel_unavailable`."""
     source = bytes(source)
@@ -817,17 +1035,24 @@ def load_flow(
     document, issues = _parse(FLOW_FILE, FLOW_SCHEMA, source)
     if document is None:
         return FlowLoad(None, _in_file_order(issues, limits))
-    expressions = _Expressions(CelHostUnavailable() if cel is None else cel)
+    checker = CelHostUnavailable() if cel is None else cel
+    expressions = _Expressions(checker)
     bound, bundle_issues = _rule_lists(document, verified, limits)
+    contributed, contribution_issues = _contribution_issues(checker, contributions, document, limits)
     issues = [
         *issues,
         *_flow_checks(document),
         *expressions.issues(document),
         *bundle_issues,
         *_fidelity(bound),
+        *contribution_issues,
     ]
+    unavailable = [issue for issue in issues if issue.code == CEL_UNAVAILABLE]
+    issues = [issue for issue in issues if issue.code != CEL_UNAVAILABLE] + unavailable[:1]
     if issues:
         return FlowLoad(None, _in_file_order(issues, limits))
     loaded_lists = {kind: rule_list for kind, (_, rule_list) in bound.items()}
-    loaded = LoadedFlow(Flow.model_validate(document.data), tuple(expressions.checked), loaded_lists)
+    loaded = LoadedFlow(
+        Flow.model_validate(document.data), tuple(expressions.checked), loaded_lists, contributed
+    )
     return FlowLoad(loaded, ())

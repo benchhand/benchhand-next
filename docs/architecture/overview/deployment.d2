@@ -41,7 +41,7 @@ machine: "The designer's machine" {
       provider_host: "Provider host\nopen: no phase in Steps" {class: open}
       jobs: "Job service, benchhand_core.jobs\nsupervisor in its own session,\nanchored process group" {class: main}
     }
-    cli: "benchhand record migrate\nbehind the record-migration flag, off\npackages/benchhand/src/benchhand/cli.py" {class: main}
+    cli: "benchhand record migrate\nbehind the record-migration flag, off\npackages/benchhand/src/benchhand/cli/app.py" {class: main}
     rules_compile: "benchhand rules compile\nruns the benchhand-celcheck binary\non a user's rule lists (ADR-0020)\nPhase 3" {class: planned}
     probe: "Capability probe, dev only\ntools/probe/probe.py (ADR-0016)" {class: main}
     providers: "Provider processes, providers/\none per provider, each in its own uv env\nPhase 4" {
