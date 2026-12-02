@@ -279,6 +279,56 @@ def test_a_location_that_cannot_be_resolved_is_refused_with_its_errno(tmp_path: 
     _assert_no_location_quoted(loaded, str(tmp_path))
 
 
+def test_a_missing_user_location_does_not_block_the_others(tmp_path: Path) -> None:
+    user_dir = tmp_path / "home" / ".config" / "benchhand"
+    first = _manifest(user_dir / "first")
+    last = _manifest(tmp_path / "providers" / "last")
+    missing = tmp_path / "providers" / "gone" / MANIFEST
+    user = (
+        "[providers]\nmanifests = [\n"
+        f'  "first/{MANIFEST}",\n'
+        f'  {{ path = "{missing}", sha256 = "{PIN}" }},\n'
+        f'  {{ path = "{last}", sha256 = "{PIN}" }},\n'
+        "]\n"
+    )
+
+    loaded = load_config(_paths(tmp_path, user=user))
+
+    assert [location.path for location in loaded.providers.authorized] == [first.resolve(), last.resolve()]
+    assert loaded.providers.unauthorized == (
+        UnauthorizedLocation(
+            str(missing),
+            _user_file(tmp_path),
+            "~/.config/benchhand/benchhand.toml",
+            UnauthorizedReason.UNRESOLVED,
+        ),
+    )
+    (finding,) = loaded.findings
+    assert (finding.code, finding.severity) == (SETTINGS_PROVIDER_UNRESOLVED, Severity.error)
+    assert finding.message == (
+        "~/.config/benchhand/benchhand.toml line 4: providers.manifests[1] can't be resolved (ENOENT), "
+        "so the provider stays unstarted"
+    )
+
+
+def test_a_relative_user_entry_resolves_against_the_user_file_directory(tmp_path: Path) -> None:
+    # The contract's rule: a relative manifest path is relative to the file that holds it. The same relative path
+    # in the project folder, or in the working directory, is never read for the user's entry.
+    project_copy = _manifest(tmp_path / "project" / "providers" / "p")
+    user = f'[providers]\nmanifests = ["providers/p/{MANIFEST}"]\n'
+
+    loaded = load_config(_paths(tmp_path, user=user, project=""))
+    assert loaded.providers.authorized == ()
+    assert [location.reason for location in loaded.providers.unauthorized] == [UnauthorizedReason.UNRESOLVED]
+
+    user_dir = tmp_path / "home" / ".config" / "benchhand"
+    user_copy = _manifest(user_dir / "providers" / "p")
+    loaded = load_config(_paths(tmp_path, user=user, project=""))
+    (authorized,) = loaded.providers.authorized
+    assert (authorized.root, authorized.path) == (user_dir.resolve(), user_copy.resolve())
+    assert authorized.path != project_copy.resolve()
+
+
 def test_a_finding_after_a_refused_item_points_at_its_own_line(tmp_path: Path) -> None:
     project = f'[providers]\nmanifests = [\n  7,\n  "p/{MANIFEST}",\n]\n'
 

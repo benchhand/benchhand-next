@@ -26,6 +26,7 @@ from benchhand_contracts.base import ContractModel
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 
 from benchhand_core.config.lines import KeyPath, Position, key_positions, locate
+from benchhand_core.config.oserror import errno_name
 from benchhand_core.config.providers import ProviderLocations, provider_locations, without_project_manifests
 from benchhand_core.record.finding import Severity
 
@@ -222,8 +223,9 @@ def _load_source(
     except FileNotFoundError:
         return {}, [], None
     except OSError as error:
-        reason = error.strerror or type(error).__name__
-        return {}, [_finding(source, SETTINGS_UNREADABLE, f"can't be read: {reason}")], None
+        # The OS's message can quote the path, so only the errno name is kept (FR-065).
+        what = f"can't be read ({errno_name(error)})"
+        return {}, [_finding(source, SETTINGS_UNREADABLE, what)], None
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError as error:

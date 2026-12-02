@@ -15,7 +15,6 @@ link, or that can't be resolved. A finding names the key, never the location or 
 
 from __future__ import annotations
 
-import errno
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
@@ -25,6 +24,7 @@ from typing import TYPE_CHECKING, Any
 from benchhand_contracts import Finding
 
 from benchhand_core.config.lines import KeyPath
+from benchhand_core.config.oserror import errno_name
 from benchhand_core.record.finding import Severity
 
 if TYPE_CHECKING:
@@ -167,8 +167,10 @@ def _authorize(layer: ConfigLayer, entry: _Entry) -> AuthorizedLocation:
 
 def _resolve(holder: Path, location: str) -> tuple[Path, Path]:
     """The configured root of ``location`` and the manifest file, both resolved, the file strictly under the root.
-    A relative location's root is ``holder``, the directory of the file that lists it; an absolute one's is its
-    own directory, and a ``..`` in it is refused, since it leaves that directory."""
+    A relative location's root is ``holder``, the directory of the file that lists it, as the contract states
+    (``Provider.Settings.ProviderSettings.manifests``: a path relative to the file that holds it; spec 010 research
+    R13). An absolute one's root is its own manifest directory, and any ``..`` in it is refused (lead ruling,
+    2026-12-02). Each part must exist: a missing file or a link loop is refused as unresolved."""
     written = Path(location)
     if written.is_absolute() and ".." in written.parts:
         raise _Refused(UnauthorizedReason.OUTSIDE_ROOT)
@@ -176,7 +178,7 @@ def _resolve(holder: Path, location: str) -> tuple[Path, Path]:
         root = (written.parent if written.is_absolute() else holder).resolve(strict=True)
         path = (holder / written).resolve(strict=True)
     except OSError as error:
-        raise _Refused(UnauthorizedReason.UNRESOLVED, _errno_name(error)) from None
+        raise _Refused(UnauthorizedReason.UNRESOLVED, errno_name(error)) from None
     except RuntimeError:
         # Python 3.12 raises RuntimeError for a link loop; its message names the path, so it is never kept.
         raise _Refused(UnauthorizedReason.UNRESOLVED, "ELOOP") from None
@@ -190,11 +192,6 @@ def _resolved_or_none(holder: Path, location: str) -> Path | None:
         return _resolve(holder, location)[1]
     except _Refused:
         return None
-
-
-def _errno_name(error: OSError) -> str:
-    """The errno's symbolic name, such as ``ENOENT``: never the OS's message, which can name the path."""
-    return errno.errorcode.get(error.errno, type(error).__name__) if error.errno else type(error).__name__
 
 
 def _unauthorized(layer: ConfigLayer, entry: _Entry, reason: UnauthorizedReason) -> UnauthorizedLocation:

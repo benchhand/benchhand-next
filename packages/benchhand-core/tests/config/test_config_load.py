@@ -11,9 +11,11 @@ instead: it has defaults (``hook_timeout_s``), a table (``timeouts``) and an arr
 
 from __future__ import annotations
 
+import errno
 import tomllib
 from pathlib import Path
 
+import pytest
 from benchhand_contracts import Finding
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.provider.settings_schema import (
@@ -247,6 +249,24 @@ def test_a_file_that_cannot_be_read_gives_a_finding(tmp_path: Path) -> None:
 
     assert finding.code == SETTINGS_UNREADABLE
     assert finding.host_path == "~/.config/benchhand/benchhand.toml"
+    assert finding.message == "~/.config/benchhand/benchhand.toml: can't be read (EISDIR)"
+
+
+def test_an_unreadable_file_finding_names_the_errno_never_the_os_message(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    paths = _paths(tmp_path, project="hook_timeout_s = 600\n")
+    os_text = f"Permission denied: {tmp_path}/secret"
+
+    def refuse(self: Path) -> bytes:
+        raise PermissionError(errno.EACCES, os_text)
+
+    monkeypatch.setattr(Path, "read_bytes", refuse)
+    finding = _only(_load(ConfigPaths(user_file=None, project_file=paths.project_file)).findings)
+
+    assert (finding.code, finding.message) == (SETTINGS_UNREADABLE, "benchhand.toml: can't be read (EACCES)")
+    assert "Permission denied" not in finding.model_dump_json()
+    assert str(tmp_path) not in finding.model_dump_json()
 
 
 def test_a_user_file_outside_home_never_shows_its_full_path(tmp_path: Path) -> None:
