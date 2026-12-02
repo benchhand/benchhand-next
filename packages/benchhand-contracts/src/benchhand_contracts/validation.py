@@ -356,31 +356,65 @@ def _with_public_pointer(
 
 _Node = tuple[Any, Resolver]
 
+# The label pydantic writes into a location for the branch of a union it tried: a class name such as
+# BenchhandAuditEntryProvisional1, or a core-schema name such as str or function-after[check(), str].
+_PYDANTIC_UNION_LABEL = regress.Regex(r"^[A-Za-z_][A-Za-z0-9_-]*(\[.*\])?$", "u")
+
 
 def redacted_pointer(schema_id: str, parts: Iterable[str | int], *, registry: Registry | None = None) -> str:
     """The JSON pointer of ``parts`` in an instance of the schema at ``schema_id``, with every object key that
     the schema doesn't name under ``properties`` written as ``*``. The walk follows the schema at each segment,
     through ``$ref``, ``allOf``, ``anyOf``, ``oneOf``, ``then`` and ``else``. A key matched through
     ``additionalProperties`` or ``patternProperties`` came from the instance and is redacted, unless a
-    conjunct (the schema itself, a ``$ref`` target or an ``allOf`` member) names it under ``properties``:
-    that conjunct always applies, so the key is the schema's own, whatever another conjunct leaves open. A
-    key named only in an ``anyOf``/``oneOf`` branch or ``then``/``else`` and open in another is ambiguous,
-    so it is redacted; so is any key below a ``$ref`` that doesn't resolve (fail closed). A key no branch takes, such as a pydantic union tag, is redacted too, and
-    the walk stays where it was. Array indices stay. ``registry`` replaces the packaged contracts."""
+    subschema that always applies at that depth names it under ``properties``: one reached from the root
+    through ``properties``, array items, ``$ref`` and ``allOf`` alone, never through an ``anyOf``/``oneOf``
+    branch or ``then``/``else``. A key named only under a branch and open in another is ambiguous, so it is
+    redacted; so is any key below a ``$ref`` that doesn't resolve (fail closed). A key no schema takes is
+    redacted, and so is every key below it, since the schema says nothing there. The one exception is the
+    label pydantic writes for a union's branch, which is not in the instance: past it the walk stays at the
+    union. Array indices stay. ``registry`` replaces the packaged contracts."""
     nodes = _lookup((_registry() if registry is None else registry).resolver(), schema_id)
+    fixed = nodes
     shown: list[str | int] = []
     for part in parts:
         leaves = _leaves(nodes)
+        always = _leaves(fixed, conjunctive=True)
         if isinstance(part, int):
             shown.append(part)
-            nodes = _items_at(leaves, part)
+            nodes, fixed = _items_at(leaves, part), _items_at(always, part)
             continue
         named, mapped, below = _key_in(leaves, part)
-        declared = _declared(nodes, part)
+        declared = any(part in schema.get("properties", {}) for schema, _ in always)
         shown.append(part if declared or (named and not mapped) else "*")
         if named or mapped:
-            nodes = below
+            nodes, fixed = below, _properties_at(always, part)
+        elif not _is_union_label(leaves, part):
+            nodes, fixed = [], []
     return _pointer(shown)
+
+
+def _properties_at(leaves: list[_Node], key: str) -> list[_Node]:
+    return [
+        (schema["properties"][key], resolver)
+        for schema, resolver in leaves
+        if key in schema.get("properties", {})
+    ]
+
+
+def _is_union_label(leaves: list[_Node], part: str) -> bool:
+    """Whether ``part``, which no schema at ``leaves`` takes as a key, is the label pydantic gives a branch of a
+    union there: the union is in ``leaves``, and ``part`` has a label's form or is a branch's tag value."""
+    branches = [
+        (branch, resolver)
+        for schema, resolver in leaves
+        for keyword in ("anyOf", "oneOf")
+        for branch in schema.get(keyword, [])
+    ]
+    if not branches:
+        return False
+    if _PYDANTIC_UNION_LABEL.find(part) is not None:
+        return True
+    return any(part in _pinned_properties(branch, resolver).values() for branch, resolver in branches)
 
 
 def _lookup(resolver: Resolver, ref: str) -> list[_Node]:
@@ -389,11 +423,6 @@ def _lookup(resolver: Resolver, ref: str) -> list[_Node]:
     except Unresolvable:
         return []
     return [(resolved.contents, resolved.resolver)]
-
-
-def _declared(nodes: list[_Node], key: str) -> bool:
-    """Whether a subschema that always applies at ``nodes`` names ``key`` under ``properties``."""
-    return any(key in schema.get("properties", {}) for schema, _ in _leaves(nodes, conjunctive=True))
 
 
 def _leaves(nodes: list[_Node], *, conjunctive: bool = False) -> list[_Node]:

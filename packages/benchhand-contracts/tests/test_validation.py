@@ -350,3 +350,51 @@ def test_a_key_open_in_one_oneof_branch_and_named_in_another_is_still_masked() -
 
 def test_a_key_under_an_unresolvable_ref_is_masked() -> None:
     assert _redacted({"allOf": [{"$ref": "#/$defs/missing"}]}, "job") == "/*"
+
+
+def _branches_split_on(key: str) -> dict[str, Any]:
+    """Two alternatives for an object with ``key``: one names ``secret`` under it, the other takes any key there."""
+    named = {"type": "object", "properties": {"secret": {"type": "string"}}}
+    open_map = {"type": "object", "additionalProperties": {"type": "string"}}
+    return {
+        "oneOf": [
+            {"type": "object", "properties": {key: named}},
+            {"type": "object", "properties": {key: open_map}},
+        ]
+    }
+
+
+def test_a_key_one_branch_below_a_property_names_and_another_maps_is_masked() -> None:
+    """The branch is chosen a level up, so under the other branch the key is the instance's own."""
+    schema = {"type": "object", "properties": {"wrap": _branches_split_on("p")}}
+    assert _redacted(schema, "wrap", "p", "secret") == "/wrap/p/*"
+
+
+def test_a_key_one_branch_in_an_array_item_names_and_another_maps_is_masked() -> None:
+    schema = {"type": "object", "properties": {"list": {"type": "array", "items": _branches_split_on("p")}}}
+    assert _redacted(schema, "list", 0, "p", "secret") == "/list/0/p/*"
+
+
+def test_a_key_a_conjunct_below_a_property_declares_is_kept() -> None:
+    open_map = {"type": "object", "additionalProperties": {"type": "string"}}
+    declares = {"type": "object", "properties": {"job": {"type": "string"}}}
+    schema = {
+        "type": "object",
+        "properties": {"list": {"type": "array", "items": {"allOf": [declares, open_map]}}},
+    }
+    assert _redacted(schema, "list", 0, "job") == "/list/0/job"
+    assert _redacted(schema, "list", 0, "other") == "/list/0/*"
+
+
+def test_below_a_key_no_schema_takes_every_key_is_masked() -> None:
+    """The schema says nothing below the key, so a deeper key can't be matched to a declaration higher up."""
+    schema = {"type": "object", "properties": {"name": {"type": "string"}}, "additionalProperties": False}
+    assert _redacted(schema, "unknown", "name") == "/*/*"
+
+
+def test_a_pydantic_union_tag_keeps_the_walk_at_the_union() -> None:
+    """Pydantic puts the branch's class name in a location; the key after it is the branch's own."""
+    branch = {"type": "object", "properties": {"time": {"type": "string"}}, "additionalProperties": False}
+    schema = {"oneOf": [branch, {**branch, "required": ["time"]}]}
+    assert _redacted(schema, "BenchhandEntry1", "time") == "/*/time"
+    assert _redacted(schema, "not a tag", "time") == "/*/*"
