@@ -188,8 +188,8 @@ def test_the_preview_writes_nothing_and_migrates_only_the_commitment_approvals(
     assert all(state.unconfirmed and not state.current for state in states.states)
     assert shown.phase != NOT_AVAILABLE and shown.phase.id == "choose"  # type: ignore[union-attr]
     assert (shown.failed_versions, shown.expected_checks) == (("v1",), ("sweep.full",))
-    # Every accepted lamp-arm design decision names no acceptance scope, so each is an unscoped acceptance.
-    assert shown.unscoped_acceptances == ("DR-001", "DR-002", "DR-003", "DR-004", "DR-005", "DR-010")
+    # Every accepted lamp-arm design decision names no acceptance scope; DR-003 is superseded, so it accepts nothing.
+    assert shown.unscoped_acceptances == ("DR-001", "DR-002", "DR-004", "DR-005", "DR-010")
 
 
 def test_the_approach_and_brief_bind_each_named_item_on_its_own(lamp_arm: Path) -> None:
@@ -324,11 +324,12 @@ def test_a_decision_every_reader_ignores_doesnt_migrate(
     legacy: Path, hybrid: Flow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A pending or superseded commit's decision isn't in force (FR-061), so its approval gives no commitment."""
-    monkeypatch.setattr(migration_module, "ignored_decisions", lambda root: frozenset({"DR-013"}))
+    monkeypatch.setattr(migration_module, "ignored_decisions", lambda root: frozenset({"DR-013", "DR-001"}))
     shown = preview(legacy, hybrid, facts_of(legacy))
     assert isinstance(shown.commitments, tuple)
     assert [c.decision for c in shown.commitments] == ["DR-015"]
     assert "DR-013" not in {kept.decision for kept in shown.kept}
+    assert shown.unscoped_acceptances == ("DR-002", "DR-004", "DR-005", "DR-010")  # DR-001 is not in force
 
 
 def test_a_commitment_the_record_holds_stays_and_its_approval_migrates_once(
@@ -376,6 +377,6 @@ def test_the_unscoped_acceptances_come_from_the_decision_records(legacy: Path, h
     save_decision(legacy, _design("DR-020", Status1.accepted, confirms=["DR-002"]))  # confirms DR-002
     facts = facts_of(legacy)
     shown = preview(legacy, hybrid, facts)
-    assert shown.unscoped_acceptances == ("DR-001", "DR-003", "DR-004", "DR-005", "DR-010", "DR-020")
+    assert shown.unscoped_acceptances == ("DR-001", "DR-004", "DR-005", "DR-010", "DR-020")
     assert shown.status is PreviewStatus.ready
     assert migrate(boundary(legacy), hybrid, facts, shown, today=TODAY).written
