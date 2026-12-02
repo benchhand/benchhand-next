@@ -7,7 +7,7 @@ steps that log every act on a call, and a log of the cut."""
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -112,10 +112,13 @@ class RecordingValidation(RecordingStep):
 
 
 def recording_steps(
-    log: Log, refusal: tuple[RefusedArgument, ...] | None = None, **answers: Envelope
+    log: Log,
+    answers: Mapping[str, Envelope] | None = None,
+    refusal: tuple[RefusedArgument, ...] | None = None,
 ) -> ChainSteps:
     """Six recording steps; ``answers`` names the steps that end the inbound pass with an envelope, and
     ``refusal`` is the refused arguments validation reports."""
+    answers = answers or {}
     later = {name: RecordingStep(log, name, answers.get(name)) for name in ChainSteps._fields[1:]}
     validation = RecordingValidation(log, "validation", answers.get("validation"), refusal)
     return ChainSteps(validation=validation, **later)

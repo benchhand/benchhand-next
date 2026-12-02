@@ -81,7 +81,7 @@ def test_every_step_acts_on_every_tool_in_the_order_of_fr_021(
 def test_a_refused_call_skips_the_later_inbound_steps_and_the_body_yet_every_step_acts_outbound(
     registry: ToolRegistry, cut_log: Log, step: str
 ) -> None:
-    chain = recording_chain(registry, recording_steps(cut_log, **{step: refusal()}))
+    chain = recording_chain(registry, recording_steps(cut_log, {step: refusal()}))
 
     result = chain.call(READ, ARGUMENTS, context())
 
@@ -100,7 +100,7 @@ def test_a_validation_refusal_skips_the_body_and_every_later_inbound_step(
     registry: ToolRegistry, cut_log: Log
 ) -> None:
     refused = (RefusedArgument(findings.VALIDATION_ARGUMENT_INVALID, "/value"),)
-    steps = recording_steps(cut_log, refused, validation=refusal())
+    steps = recording_steps(cut_log, {"validation": refusal()}, refused)
 
     recording_chain(registry, steps).call(WRITE, ARGUMENTS, context())
 
