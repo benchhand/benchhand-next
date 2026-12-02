@@ -29,6 +29,8 @@ BUNDLE_DIALECT: str = ContractValidator.META_SCHEMA["$id"].rstrip("#")
 (``ContractValidator``), and the one this module and the validation step resolve references in."""
 BUNDLE_SPECIFICATION = specification_with(BUNDLE_DIALECT)
 REF_KEYWORDS = ("$ref", "$dynamicRef", "$recursiveRef")
+METADATA_KEYWORDS = ("$schema", "$id", "$anchor", "$dynamicAnchor")
+"""The keywords the resolver reads from every subschema it crawls to find an anchor, each as a string."""
 ROOT = "/"
 """The pointer ``non_local_refs`` reports for the document's root."""
 
@@ -46,6 +48,51 @@ def bundle_resource(schema: dict[str, Any]) -> Resource[Any]:
     return BUNDLE_SPECIFICATION.create_resource(schema)
 
 
+def malformed_metadata(schema: dict[str, Any]) -> list[str]:
+    """The JSON Pointer of each subschema the resolver crawls to find an anchor whose ``$schema``, ``$id``,
+    ``$anchor`` or ``$dynamicAnchor`` isn't a string. The resolver raises on such a value rather than refusing it,
+    so this is checked before any reference is resolved. The root's own ``$schema`` is the caller's check."""
+    return sorted({place for node, place in _crawled(schema) if _malformed(node, root=node is schema)})
+
+
+def _malformed(node: dict[str, Any], *, root: bool) -> bool:
+    keywords = METADATA_KEYWORDS[1:] if root else METADATA_KEYWORDS
+    return any(not isinstance(node.get(key, ""), str) for key in keywords)
+
+
+def _crawl_unsafe(schema: dict[str, Any]) -> list[str]:
+    """The pointer of each subschema the anchor crawl would raise on or read by another dialect's rules."""
+    return sorted(
+        {
+            place
+            for node, place in _crawled(schema)
+            if _malformed(node, root=node is schema)
+            or (node is not schema and not declares_bundle_dialect(node))
+        }
+    )
+
+
+def _crawled(schema: dict[str, Any]) -> Iterable[tuple[dict[str, Any], str]]:
+    """Each object subschema the resolver crawls from the root to find an anchor, with its pointer. A subschema
+    in another dialect, or with a malformed ``$schema``, is yielded but not descended into."""
+    places = _places(schema)
+    pending: list[dict[str, Any]] = [schema]
+    seen: set[int] = set()
+    while pending:
+        node = pending.pop()
+        if id(node) in seen:
+            continue
+        seen.add(id(node))
+        yield node, places.get(id(node), ROOT)
+        if node is not schema and not declares_bundle_dialect(node):
+            continue
+        try:
+            children = list(BUNDLE_SPECIFICATION.subresources_of(node))
+        except (AttributeError, TypeError):  # a subschema map or list that isn't one
+            continue
+        pending.extend(child for child in children if isinstance(child, dict))
+
+
 def non_local_refs(schema: object) -> list[str]:
     """The JSON Pointer of each schema in ``schema`` that a validator can reach and that holds a reference
     leaving the document, a local reference to nothing or to no schema, a nested ``$id`` (which would change what
@@ -54,6 +101,9 @@ def non_local_refs(schema: object) -> list[str]:
     a string ``$id`` or none. The root's own ``$schema`` is the caller's check (``declares_bundle_dialect``)."""
     if not isinstance(schema, dict) or not isinstance(schema.get("$id", ""), str):
         return [ROOT]
+    unsafe = _crawl_unsafe(schema)
+    if unsafe:
+        return unsafe
     resolver = Registry().resolver_with_root(bundle_resource(schema))
     places = _places(schema)
     found: set[str] = set()

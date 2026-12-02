@@ -9,7 +9,12 @@ It loads the generated ``registry.json`` and the bundled schemas beside it, runs
 binds each tool body to its descriptor. A body with no descriptor is refused, and so is an entry with no body.
 Each surface has its own view: ``mcp`` and ``debug`` leave out admin descriptors, ``cli`` includes them, and every
 view leaves out a tool whose flag is off, from the set of enabled flags the edge passes in once (research R15).
-Every view and every schema it hands out is a copy, so no caller changes what the registry holds."""
+Every view and every schema it hands out is a copy, so no caller changes what the registry holds.
+
+Two limits of the load checks. If the installed shared contract catalogue is so damaged that the refusal finding
+itself can't be built, loading raises and no chain starts: that fails closed, but without a fixed finding.
+Another process replacing installed files while the registry loads is outside the single-user threat model
+(spec 003, FR-063)."""
 
 from __future__ import annotations
 
@@ -35,7 +40,11 @@ from referencing.jsonschema import UnknownDialect
 from benchhand_core.middleware.chain import BoundTool, Chain, ChainSlots, ToolBody
 from benchhand_core.middleware.descriptors import DeclaredTool, ToolDescriptor, check_descriptors
 from benchhand_core.middleware.dispatch import surface_admits
-from benchhand_core.middleware.self_contained import declares_bundle_dialect, non_local_refs
+from benchhand_core.middleware.self_contained import (
+    declares_bundle_dialect,
+    malformed_metadata,
+    non_local_refs,
+)
 from benchhand_core.middleware.step import JsonObject, Surface
 from benchhand_core.record.finding import Finding, error, pointer
 
@@ -72,6 +81,8 @@ SCHEMA_UNREADABLE = "tool.schema_unreadable"
 SCHEMA_REF_NOT_LOCAL = "tool.schema_ref_not_local"
 SCHEMA_DIALECT_UNSUPPORTED = "tool.schema_dialect_unsupported"
 SCHEMA_ID_MISMATCH = "tool.schema_id_mismatch"
+SCHEMA_ID_FRAGMENT = "tool.schema_id_fragment"
+SCHEMA_METADATA_MALFORMED = "tool.schema_metadata_malformed"
 SCHEMA_VERSION_MISMATCH = "tool.schema_version_mismatch"
 SCHEMA_CONTRACT_MISMATCH = "tool.schema_contract_mismatch"
 
@@ -251,8 +262,8 @@ def _bundle(
 ) -> tuple[JsonObject | None, list[Finding]]:
     """The bundled schema ``file`` that ``field`` names, or ``None`` with the findings that refuse it: it lies
     outside the installed package, is missing or isn't a JSON object, declares a dialect other than the
-    validator's, can reach a reference that leaves it, or its ``$id`` or header differs from what the entry
-    names."""
+    validator's, has a subschema whose ``$schema``, ``$id`` or ``$anchor`` isn't a string, can reach a reference
+    that leaves it, or its ``$id`` or header differs from what the entry names, or either holds a URI fragment."""
     schema, refusal = _read_bundle(folder, field, file)
     if schema is None:
         return None, [refusal] if refusal is not None else []
@@ -260,7 +271,10 @@ def _bundle(
     if not declares_bundle_dialect(schema):
         message = "its $schema names a dialect the validator doesn't support"
         findings.append(field.refusal(SCHEMA_DIALECT_UNSUPPORTED, message))
-    if non_local_refs(schema):
+    if malformed_metadata(schema):
+        message = "a subschema's $schema, $id or $anchor is not a string"
+        findings.append(field.refusal(SCHEMA_METADATA_MALFORMED, message))
+    elif non_local_refs(schema):
         findings.append(field.refusal(SCHEMA_REF_NOT_LOCAL, "it can reach a reference that isn't local"))
     return (None if findings else schema), findings
 
@@ -313,7 +327,11 @@ def _output_header(entry: ToolRegistryEntry, envelope: JsonObject) -> JsonObject
 
 def _header_mismatches(schema: JsonObject, file: str, header: JsonObject) -> list[tuple[str, str]]:
     found = []
-    if schema.get("$id") != f"{TOOLS_BASE_URI}{file}":
+    schema_id = schema.get("$id")
+    if "#" in file or (isinstance(schema_id, str) and "#" in schema_id):
+        # the validation step looks a bundle up by its $id, and would read what follows a # as a fragment
+        found.append((SCHEMA_ID_FRAGMENT, "its $id or file name holds a URI fragment"))
+    elif schema_id != f"{TOOLS_BASE_URI}{file}":
         found.append((SCHEMA_ID_MISMATCH, "its $id is not the one its registry entry names"))
     if schema.get("x-version") != header["x-version"]:
         found.append((SCHEMA_VERSION_MISMATCH, "its x-version differs from its registry entry"))

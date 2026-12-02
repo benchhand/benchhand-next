@@ -29,7 +29,9 @@ from benchhand_core.middleware.registry import (
     REGISTRY_INVALID,
     SCHEMA_CONTRACT_MISMATCH,
     SCHEMA_DIALECT_UNSUPPORTED,
+    SCHEMA_ID_FRAGMENT,
     SCHEMA_ID_MISMATCH,
+    SCHEMA_METADATA_MALFORMED,
     SCHEMA_MISSING,
     SCHEMA_OUTSIDE_PACKAGE,
     SCHEMA_REF_NOT_LOCAL,
@@ -423,6 +425,54 @@ def test_a_bundled_schema_whose_id_differs_from_its_entry_is_refused(folder: Pat
     )
 
     assert found(folder) == [(SCHEMA_ID_MISMATCH, READ, READ_OUTPUT)]
+
+
+def test_a_bundle_whose_file_name_holds_a_fragment_is_refused(folder: Path) -> None:
+    """Its ``$id`` matches the file name literally, but the validation step would look the bundle up by the part
+    before the ``#`` and read the rest as a fragment."""
+    renamed = f"{READ}.output#x.schema.json"
+    registry = json.loads((folder / "registry.json").read_text())
+    registry["tools"][0]["output_schema"] = renamed
+    (folder / "registry.json").write_text(json.dumps(registry))
+    (folder / OUTPUT).rename(folder / renamed)
+    edit(folder / renamed, {"$id": f"{registry_module.TOOLS_BASE_URI}{renamed}"})
+
+    assert found(folder) == [(SCHEMA_ID_FRAGMENT, READ, READ_OUTPUT)]
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        pytest.param({"$schema": 5, "$anchor": "a"}, id="schema"),
+        pytest.param({"$id": 5}, id="id"),
+        pytest.param({"$anchor": 5}, id="anchor"),
+        pytest.param({"$dynamicAnchor": 5}, id="dynamic-anchor"),
+    ],
+)
+def test_a_subschema_whose_metadata_is_not_a_string_is_refused_before_any_anchor_is_resolved(
+    folder: Path, value: dict[str, Any]
+) -> None:
+    """Resolving ``#a`` crawls every subschema for anchors, and the resolver raises on such a value."""
+    edit(
+        folder / INPUT,
+        {"properties": {"value": {"$ref": "#a"}, "other": value}, "$defs": {"A": {"$anchor": "a"}}},
+    )
+
+    (finding,) = refusals(folder)
+
+    assert (finding.code, finding.subject, finding.pointer) == (SCHEMA_METADATA_MALFORMED, READ, READ_INPUT)
+    assert "5" not in finding.message
+
+
+def test_a_subschema_in_another_dialect_is_refused_before_its_rules_are_crawled(folder: Path) -> None:
+    """Draft-04 reads ``id`` as the identifier, and its resolver raises when that isn't a string."""
+    other = {"$schema": "http://json-schema.org/draft-04/schema#", "properties": {"x": {"id": 5}}}
+    edit(
+        folder / INPUT,
+        {"properties": {"value": {"$ref": "#a"}, "other": other}, "$defs": {"A": {"$anchor": "a"}}},
+    )
+
+    assert found(folder) == [(SCHEMA_REF_NOT_LOCAL, READ, READ_INPUT)]
 
 
 @pytest.mark.parametrize("file", [INPUT, OUTPUT])
