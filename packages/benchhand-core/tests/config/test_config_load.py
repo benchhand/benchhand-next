@@ -5,8 +5,9 @@
 """The ``benchhand.toml`` loader: defaults, the per-key merge, per-file validation and the line of each finding
 (spec 009, FR-061 and FR-063; critique C9; security S3).
 
-``BenchhandConfig`` 0.1.0 has no tables yet, so most cases load the closed ``provider/settings`` contract as the
-root instead: it has defaults (``hook_timeout_s``), a table (``timeouts``) and an array (``manifests``)."""
+``BenchhandConfig`` 0.1.0 had no tables, so most cases load the closed ``provider/settings`` contract as the root
+instead: it has defaults (``hook_timeout_s``), a table (``timeouts``) and an array (``manifests``). The
+``providers`` table itself, and its authority rule, are in ``test_config_providers``."""
 
 from __future__ import annotations
 

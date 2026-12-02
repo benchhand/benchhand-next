@@ -36,6 +36,15 @@ from .load import (
     LoadedConfig,
     load_config,
 )
+from .providers import (
+    SETTINGS_PROVIDER_OUTSIDE_ROOT,
+    SETTINGS_PROVIDER_UNAUTHORIZED,
+    SETTINGS_PROVIDER_UNRESOLVED,
+    AuthorizedLocation,
+    ProviderLocations,
+    UnauthorizedLocation,
+    UnauthorizedReason,
+)
 
 __all__ = [
     "BENCHHAND_CONFIG_SCHEMA_ID",
@@ -47,8 +56,12 @@ __all__ = [
     "SETTINGS_LIMIT_PROJECT_RAISE",
     "SETTINGS_LIMIT_UNKNOWN",
     "SETTINGS_PARSE_ERROR",
+    "SETTINGS_PROVIDER_OUTSIDE_ROOT",
+    "SETTINGS_PROVIDER_UNAUTHORIZED",
+    "SETTINGS_PROVIDER_UNRESOLVED",
     "SETTINGS_UNKNOWN_KEY",
     "SETTINGS_UNREADABLE",
+    "AuthorizedLocation",
     "ConfigLayer",
     "ConfigPaths",
     "DuplicateLimitError",
@@ -58,7 +71,10 @@ __all__ = [
     "LimitUnit",
     "LimitValue",
     "LoadedConfig",
+    "ProviderLocations",
     "ResolvedLimits",
+    "UnauthorizedLocation",
+    "UnauthorizedReason",
     "load_config",
     "register",
     "resolve_limits",
