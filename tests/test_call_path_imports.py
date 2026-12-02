@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import ast
 import dataclasses
+import importlib.util
 from collections import deque
 from collections.abc import Iterator, Mapping
 from pathlib import Path
@@ -68,65 +69,103 @@ def modules_under(packages: Path, only: tuple[str, ...] | None = None) -> dict[s
     return found
 
 
-DYNAMIC_IMPORTS = frozenset({"import_module", "__import__"})
+IMPORT_MODULE = "importlib.import_module"
+REGISTRY_CLASSES = frozenset(
+    {"benchhand_core.middleware.registry.ToolRegistry", "benchhand_core.middleware.ToolRegistry"}
+)
+"""The qualified names of ``ToolRegistry``: where it is defined and where the gate package re-exports it."""
 
 
 def _parsed(path: Path) -> ast.AST:
     return ast.parse(path.read_text(encoding="utf-8"))
 
 
-def _literal_dynamic_import(node: ast.Call) -> str | None:
-    """The module named by a literal ``importlib.import_module("x")`` or ``__import__("x")`` call, if any."""
-    func = node.func
-    called = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", None)
-    if called in DYNAMIC_IMPORTS and node.args:
-        first = node.args[0]
-        if isinstance(first, ast.Constant) and isinstance(first.value, str):
-            return first.value
+def _package_of(name: str, path: Path) -> list[str]:
+    return name.split(".") if path.name == "__init__.py" else name.split(".")[:-1]
+
+
+def _from_module(node: ast.ImportFrom, package: list[str]) -> str:
+    base = package[: len(package) - (node.level - 1)] if node.level else []
+    return ".".join([*base, *(node.module.split(".") if node.module else [])])
+
+
+def _bindings(tree: ast.AST, package: list[str]) -> dict[str, str]:
+    """The qualified name each local import name stands for: ``import a.b as c`` binds ``c`` to ``a.b``,
+    ``import a.b`` binds ``a`` to ``a``, and ``from m import x as y`` binds ``y`` to ``m.x``."""
+    bound: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                bound[alias.asname or alias.name.split(".")[0]] = (
+                    alias.name if alias.asname else alias.name.split(".")[0]
+                )
+        elif isinstance(node, ast.ImportFrom):
+            module = _from_module(node, package)
+            for alias in node.names:
+                bound[alias.asname or alias.name] = f"{module}.{alias.name}"
+    return bound
+
+
+def _qualified(node: ast.expr, bound: dict[str, str]) -> str | None:
+    """The qualified name a ``Name`` or dotted ``Attribute`` refers to through the imports, or ``None``. The
+    builtin ``__import__`` stands for itself unless the module rebinds it."""
+    if isinstance(node, ast.Name):
+        return bound.get(node.id, "__import__" if node.id == "__import__" else None)
+    if isinstance(node, ast.Attribute) and (owner := _qualified(node.value, bound)):
+        return f"{owner}.{node.attr}"
     return None
+
+
+def _literal(node: ast.expr | None) -> str | None:
+    return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None
+
+
+def _dynamic_target(node: ast.Call, bound: dict[str, str]) -> str | None:
+    """The module named by a literal ``importlib.import_module("x")`` or ``__import__("x")`` call, if any. A
+    relative name resolves against a literal ``package`` argument."""
+    target = _qualified(node.func, bound)
+    if target not in {IMPORT_MODULE, "__import__"} or not node.args:
+        return None
+    name = _literal(node.args[0])
+    if name is None or not name.startswith("."):
+        return name
+    keywords = {k.arg: k.value for k in node.keywords}
+    package = _literal(keywords.get("package") or (node.args[1] if len(node.args) > 1 else None))
+    return importlib.util.resolve_name(name, package) if package else None
 
 
 def imported_names(name: str, path: Path) -> set[str]:
     """The dotted modules ``path`` imports, relative imports resolved against ``name``, and the literal
     ``import_module`` and ``__import__`` calls. ``from a import b`` yields ``a`` and ``a.b``, since ``b`` may be a
     submodule."""
-    package = name.split(".") if path.name == "__init__.py" else name.split(".")[:-1]
+    tree = _parsed(path)
+    package = _package_of(name, path)
+    bound = _bindings(tree, package)
     found: set[str] = set()
-    for node in ast.walk(_parsed(path)):
+    for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             found.update(alias.name for alias in node.names)
         elif isinstance(node, ast.ImportFrom):
-            base = package[: len(package) - (node.level - 1)] if node.level else []
-            target = ".".join([*base, *(node.module.split(".") if node.module else [])])
+            target = _from_module(node, package)
             found.add(target)
             found.update(f"{target}.{alias.name}" for alias in node.names)
-        elif isinstance(node, ast.Call) and (dynamic := _literal_dynamic_import(node)):
+        elif isinstance(node, ast.Call) and (dynamic := _dynamic_target(node, bound)):
             found.add(dynamic)
     return found
 
 
-def _registry_names(tree: ast.AST) -> set[str]:
-    """The local names bound to ``ToolRegistry``, ``from x import ToolRegistry as R`` aliases included."""
-    names = {"ToolRegistry"}
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom):
-            names.update(a.asname for a in node.names if a.name == "ToolRegistry" and a.asname)
-    return names
-
-
-def supplies_bodies(path: Path) -> bool:
-    """Whether the module calls ``ToolRegistry.load``, by any name the class is bound to or through a qualified
-    name such as ``registry.ToolRegistry.load``: it supplies the ``bodies`` mapping."""
+def supplies_bodies(name: str, path: Path) -> bool:
+    """Whether the module calls ``load`` on ``ToolRegistry``, resolved through its imports to
+    ``REGISTRY_CLASSES``: it supplies the ``bodies`` mapping."""
     tree = _parsed(path)
-    names = _registry_names(tree)
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "load":
-            owner = node.func.value
-            if (isinstance(owner, ast.Name) and owner.id in names) or (
-                isinstance(owner, ast.Attribute) and owner.attr == "ToolRegistry"
-            ):
-                return True
-    return False
+    bound = _bindings(tree, _package_of(name, path))
+    return any(
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "load"
+        and _qualified(node.func.value, bound) in REGISTRY_CLASSES
+        for node in ast.walk(tree)
+    )
 
 
 def _in(name: str, package: str) -> bool:
@@ -137,7 +176,7 @@ def tool_body_modules(modules: dict[str, Path]) -> set[str]:
     return {
         name
         for name, path in modules.items()
-        if not _in(name, GATE) and (_in(name, BODIES_PREFIX) or supplies_bodies(path))
+        if not _in(name, GATE) and (_in(name, BODIES_PREFIX) or supplies_bodies(name, path))
     }
 
 
@@ -252,6 +291,19 @@ def test_the_scratch_edge_that_goes_through_the_gate_is_clean(scratch: Path) -> 
         ),
         ("__import__('benchhand_core.tools.search')\n", "benchhand_core.tools.search"),
         ("import benchhand_core.bridge.child\n", "benchhand_core.bridge.child"),
+        (
+            "from importlib import import_module as load\nload('benchhand_core.wiring')\n",
+            "benchhand_core.wiring",
+        ),
+        ("import importlib as il\nil.import_module('benchhand_core.wiring')\n", "benchhand_core.wiring"),
+        (
+            "import importlib\nimportlib.import_module('.wiring', package='benchhand_core')\n",
+            "benchhand_core.wiring",
+        ),
+        (
+            "from importlib import import_module\nimport_module('.wiring', 'benchhand_core')\n",
+            "benchhand_core.wiring",
+        ),
     ],
     ids=[
         "import",
@@ -262,6 +314,10 @@ def test_the_scratch_edge_that_goes_through_the_gate_is_clean(scratch: Path) -> 
         "bare-import_module",
         "__import__",
         "package-initializer",
+        "aliased-import_module",
+        "aliased-importlib",
+        "relative-keyword-package",
+        "relative-positional-package",
     ],
 )
 def test_a_scratch_edge_that_imports_a_tool_body_directly_fails(
@@ -275,6 +331,33 @@ def test_a_scratch_edge_that_imports_a_tool_body_directly_fails(
         assert found == ["edge.app reaches benchhand_core.tools.search (via benchhand_core.bridge)"]
     else:
         assert found == [f"edge.app reaches {target} (via edge.app)"]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "class Docs:\n    def import_module(self, name): ...\nDocs().import_module('benchhand_core.wiring')\n",
+        "def import_module(name): ...\nimport_module('benchhand_core.wiring')\n",
+        "from other import import_module\nimport_module('benchhand_core.wiring')\n",
+        "import importlib\nimportlib.import_module('.wiring')\n",
+        "from other.registry import ToolRegistry\nToolRegistry.load({})\n",
+        "from other import registry\nregistry.ToolRegistry.load({})\n",
+        "class ToolRegistry:\n    @classmethod\n    def load(cls, bodies): ...\nToolRegistry.load({})\n",
+    ],
+    ids=[
+        "method-named-import_module",
+        "local-import_module",
+        "foreign-import_module",
+        "relative-without-package",
+        "foreign-ToolRegistry",
+        "foreign-qualified-ToolRegistry",
+        "local-ToolRegistry",
+    ],
+)
+def test_a_call_that_only_shares_a_spelling_is_not_flagged(scratch: Path, source: str) -> None:
+    _write(scratch, "edge/src/edge/app.py", source)
+
+    assert scan(scratch) == []
 
 
 @pytest.mark.parametrize(
@@ -377,7 +460,11 @@ def _protocol_results(registry: object) -> list[object]:
     if hasattr(type(registry), "__iter__"):
         results.append(list(iter(registry)))  # type: ignore[call-overload]
     if hasattr(type(registry), "__getitem__"):
-        results.extend(registry[key] for key in ("demo.tool", 0))  # type: ignore[index]
+        for key in ("demo.tool", 0, "", None):
+            try:
+                results.append(registry[key])  # type: ignore[index]
+            except (KeyError, IndexError, TypeError):
+                continue  # a key this registry does not support; the others are still probed
     return results
 
 
@@ -419,6 +506,18 @@ class _Indexable:
         return self._body
 
 
+class _KeyedIndexable:
+    """Hands the body out for a string key and raises ``KeyError`` for any other key."""
+
+    def __init__(self, body: object) -> None:
+        self._body = body
+
+    def __getitem__(self, key: object) -> object:
+        if key != "demo.tool":
+            raise KeyError(key)
+        return self._body
+
+
 class _Attribute:
     def __init__(self, body: object) -> None:
         self.runner = body  # a callable body: calling it must not be what finds it
@@ -445,6 +544,7 @@ class _Getter:
         (_Getter, "tools"),
         (_Iterable, "__iter__/__getitem__"),
         (_Indexable, "__iter__/__getitem__"),
+        (_KeyedIndexable, "__iter__/__getitem__"),
     ],
 )
 def test_the_check_finds_each_way_a_registry_could_hand_out_a_body(fake: type, leak: str) -> None:
