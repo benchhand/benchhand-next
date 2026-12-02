@@ -22,11 +22,12 @@ The step also places in the envelope the ``chain.provenance.input_outside_roots`
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 from benchhand_contracts import ProvenanceStamp, violations
+from benchhand_contracts.models.tool.provenance_schema import ProvenanceProvider
 from benchhand_contracts.provenance import PROVENANCE_SCHEMA_ID
 
 from benchhand_core.middleware import findings as codes
@@ -39,31 +40,47 @@ if TYPE_CHECKING:
 
 INPUT_DEF = f"{PROVENANCE_SCHEMA_ID}#/$defs/ProvenanceInput"
 PROVIDER_DEF = f"{PROVENANCE_SCHEMA_ID}#/$defs/ProvenanceProvider"
-PROVIDER_OPTIONAL = frozenset({"code_sha256"})
-"""The provider fields the stamp may leave out on their own; any other field that fails leaves out the provider."""
+PROVIDER_OPTIONAL = frozenset(
+    info.alias or name for name, info in ProvenanceProvider.model_fields.items() if not info.is_required()
+)
+"""The provider fields the contract lets the stamp leave out on their own, read from the generated model; any
+other field that fails leaves out the provider."""
 
 
 @dataclass(frozen=True)
 class RegisteredProvider:
-    """A provider as its host registered it: the name and version from the manifest the host registered, and the
-    code digest the provider's runtime reported, or None (spec 010, FR-029 and FR-066). In-process only: it
-    crosses no boundary, and the stamp takes its fields through the contract's own provider rules."""
+    """A provider as its host knows it for the process a call used: the name and version from the manifest the
+    host registered, and the code digest that process's runtime reported, or None (spec 010, FR-029 and
+    FR-066). In-process only: it crosses no boundary, and the stamp takes its fields through the contract's own
+    provider rules."""
 
     name: str
     version: str
     code_sha256: str | None = None
 
 
-class ProvenanceStep:
-    """The chain's provenance step, over each tool's contracts by name and the providers the host registered."""
+class ProviderHost(Protocol):
+    """The port to spec 010's host: what it keeps about the provider named ``name`` for the process this call
+    used, or None when it registered no such provider. The step asks once per call, at the stamp, so a provider
+    restarted since an earlier call is stamped with its new process's digest (spec 010, FR-029)."""
 
-    def __init__(
-        self,
-        schemas: Mapping[str, ToolSchemas],
-        providers: Iterable[RegisteredProvider] = (),
-    ) -> None:
+    def provider_use(self, call: CallState, name: str) -> RegisteredProvider | None: ...
+
+
+class NoProviderHost:
+    """STUB(bhn-funs): the host's per-call provider report lands with spec 010's residency work. Until then no
+    provider is registered, so the Phase 2 provider list is empty (research R10)."""
+
+    def provider_use(self, call: CallState, name: str) -> RegisteredProvider | None:
+        return None
+
+
+class ProvenanceStep:
+    """The chain's provenance step, over each tool's contracts by name and the port to the provider host."""
+
+    def __init__(self, schemas: Mapping[str, ToolSchemas], host: ProviderHost | None = None) -> None:
         self._contracts = {name: _contracts_wire(tool) for name, tool in schemas.items()}
-        self._providers = {provider.name: provider for provider in providers}
+        self._host: ProviderHost = host or NoProviderHost()
 
     def inbound(self, call: CallState) -> Envelope | None:
         return None  # the stamp is built on the way out, from what the call reported
@@ -122,7 +139,7 @@ class ProvenanceStep:
     def _providers_of(self, call: CallState) -> list[JsonObject]:
         stamped: dict[str, JsonObject] = {}
         for name in dict.fromkeys(call.report.providers):
-            registered = self._providers.get(name)
+            registered = self._host.provider_use(call, name)
             if registered is None:
                 call.add_finding(_left_out("a provider its host did not register"))
                 continue
@@ -134,10 +151,10 @@ class ProvenanceStep:
 
 def _provider_wire(call: CallState, registered: RegisteredProvider) -> JsonObject | None:
     """The stamp's entry for ``registered``, less an optional field that fails its rule; None, with a warning,
-    when a field the entry can't go without fails."""
-    wire: JsonObject = {"name": registered.name, "version": registered.version}
+    when a field the entry can't go without fails. The entry is a copy of the host's answer, never the answer."""
+    wire: JsonObject = {"name": str(registered.name), "version": str(registered.version)}
     if registered.code_sha256 is not None:
-        wire["code_sha256"] = registered.code_sha256
+        wire["code_sha256"] = str(registered.code_sha256)
     failed = _failed_set(PROVIDER_DEF, wire)
     if not failed:
         return wire

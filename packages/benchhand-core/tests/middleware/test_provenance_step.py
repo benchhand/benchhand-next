@@ -39,6 +39,7 @@ from benchhand_core.middleware import (
 )
 from benchhand_core.middleware.chain import ChainSteps, _steps_for
 from benchhand_core.middleware.descriptors import ToolDescriptor
+from benchhand_core.middleware.provenance import PROVIDER_OPTIONAL
 from benchhand_core.middleware.step import NO_PROVIDER_RAN
 from benchhand_core.record.finding import Severity
 
@@ -123,20 +124,33 @@ class Reads:
         return ok()
 
 
+@dataclass
+class Host:
+    """A provider-host stand-in: what it keeps for each provider's current process, by name, asked per call."""
+
+    kept: dict[str, RegisteredProvider] = field(default_factory=dict)
+    asked: list[str] = field(default_factory=list)
+
+    def provider_use(self, call: CallState, name: str) -> RegisteredProvider | None:
+        self.asked.append(name)
+        return self.kept.get(name)
+
+
 def chain(
     body: Callable[[CallState], Envelope],
     *,
-    providers: tuple[RegisteredProvider, ...] = (),
+    providers: tuple[RegisteredProvider, ...] | Host = (),
     descriptor: ToolDescriptor | None = None,
     validation: Any = None,
 ) -> Chain:
-    """The real chain over one tool, with the providers ``providers`` registered and, unless ``validation`` is
-    the real one, a validation stand-in that accepts any arguments."""
+    """The real chain over one tool, with a host that keeps ``providers`` and, unless ``validation`` is the real
+    one, a validation stand-in that accepts any arguments."""
     schemas = {TOOL: no_argument_schemas(TOOL)}
     real = _steps_for(ChainSlots(), schemas)
+    host = providers if isinstance(providers, Host) else Host({each.name: each for each in providers})
     steps: ChainSteps = real._replace(
         validation=real.validation if validation == "real" else Accepting(),
-        provenance=ProvenanceStep(schemas, providers),
+        provenance=ProvenanceStep(schemas, host),
     )
     return Chain._with_steps({TOOL: BoundTool(descriptor or tool_descriptor(TOOL), body)}, steps)
 
@@ -355,7 +369,7 @@ def test_an_input_path_that_fails_its_pattern_is_left_out_with_field_invalid(pro
     project.write("fine.yaml", b"y\n")
 
     def body(call: CallState) -> Envelope:
-        call.report.inputs.append(ReportedInput(root=None, path="odd\\name-4e1d.yaml", sha256="c" * 64))
+        call.report._opened.append(ReportedInput(root=None, path="odd\\name-4e1d.yaml", sha256="c" * 64))
         return Reads(["fine.yaml"])(call)
 
     result = chain(body).call(TOOL, encoded({}), context(project))
@@ -379,6 +393,144 @@ def test_a_refused_input_gives_its_finding_and_no_digest(project: Project, tmp_p
 
     assert codes_of(result) == [findings.PROVENANCE_INPUT_OUTSIDE_ROOTS]
     assert stamp_of(result)["inputs"] == []
+    # The finding's message is fixed: no host path reaches the envelope (CWE-209).
+    serialized = result.model_dump_json()
+    assert str(tmp_path) not in serialized
+    assert "outside.yaml" not in serialized
+
+
+# --- the digest is of the bytes the body read (FR-065, research R10) -------------------------------------------
+
+
+def test_a_partial_read_digests_only_the_bytes_read(project: Project) -> None:
+    project.write("long.bin", b"head" + b"tail-never-read" * 100)
+
+    def body(call: CallState) -> Envelope:
+        with call.report.open_input("long.bin") as handle:
+            assert handle.read(4) == b"head"
+        return ok()
+
+    stamp = stamp_of(chain(body).call(TOOL, encoded({}), context(project)))
+
+    assert stamp["inputs"] == [{"path": "long.bin", "sha256": sha256(b"head")}]
+
+
+def test_an_edit_in_place_between_reads_digests_what_the_body_read(project: Project) -> None:
+    # Far past the handle's read-ahead buffer, so the body's second read sees the edit.
+    edit_at = 1 << 17
+    path = project.write("part.bin", b"a" * (2 * edit_at))
+    read: list[bytes] = []
+
+    def body(call: CallState) -> Envelope:
+        with call.report.open_input("part.bin") as handle:
+            read.append(handle.read(4))
+            with path.open("r+b") as writer:  # the same file, rewritten in place, not replaced
+                writer.seek(edit_at)
+                writer.write(b"XXXX")
+            read.append(handle.read())
+        return ok()
+
+    stamp = stamp_of(chain(body).call(TOOL, encoded({}), context(project)))
+
+    assert b"XXXX" in read[1]
+    assert stamp["inputs"][0]["sha256"] == sha256(b"".join(read))
+    assert stamp["inputs"][0]["sha256"] != sha256(b"a" * (2 * edit_at))
+
+
+def test_every_read_method_of_the_handle_is_digested(project: Project) -> None:
+    data = b"line one\nline two\nrest of it"
+    project.write("lines.txt", data)
+
+    def body(call: CallState) -> Envelope:
+        with call.report.open_input("lines.txt") as handle:
+            first = handle.readline()
+            buffer = bytearray(5)
+            count = handle.readinto(buffer)
+            rest = handle.read1(4) + handle.read()
+        assert first + bytes(buffer[:count]) + rest == data
+        return ok()
+
+    stamp = stamp_of(chain(body).call(TOOL, encoded({}), context(project)))
+
+    assert stamp["inputs"][0]["sha256"] == sha256(data)
+
+
+def test_the_handle_cannot_seek(project: Project) -> None:
+    project.write("part.yaml", b"abc")
+
+    def body(call: CallState) -> Envelope:
+        with call.report.open_input("part.yaml") as handle:
+            assert not handle.seekable()
+            with pytest.raises(OSError):
+                handle.seek(0)
+        return ok()
+
+    assert chain(body).call(TOOL, encoded({}), context(project)).status is EnvelopeStatus.ok
+
+
+# --- a body that raises keeps what it reported (FR-048, FR-065) --------------------------------------------------
+
+
+def test_a_body_that_reads_an_input_and_then_raises_stamps_that_input(project: Project) -> None:
+    project.write("part.yaml", b"name: bracket\n")
+
+    def body(call: CallState) -> Envelope:
+        with call.report.open_input("part.yaml") as handle:
+            handle.read()
+        raise RuntimeError("the body broke after reading")
+
+    result = chain(body).call(TOOL, encoded({}), context(project))
+
+    assert result.status is EnvelopeStatus.error
+    assert codes_of(result) == [findings.TOOL_FAILED]
+    assert stamp_of(result)["inputs"] == [{"path": "part.yaml", "sha256": sha256(b"name: bracket\n")}]
+
+
+def test_an_uncaught_containment_refusal_keeps_its_finding(project: Project, tmp_path: Path) -> None:
+    outside = tmp_path / "outside.yaml"
+    outside.write_bytes(b"outside\n")
+
+    def body(call: CallState) -> Envelope:
+        call.report.open_input(outside)
+        return ok()
+
+    result = chain(body).call(TOOL, encoded({}), context(project))
+
+    assert result.status is EnvelopeStatus.error
+    assert codes_of(result) == [findings.TOOL_FAILED, findings.PROVENANCE_INPUT_OUTSIDE_ROOTS]
+    assert stamp_of(result)["inputs"] == []
+    assert str(tmp_path) not in result.model_dump_json()
+
+
+# --- providers are resolved per call from the host (spec 010, FR-029, FR-066) -----------------------------------
+
+
+def test_a_restarted_provider_is_stamped_with_its_new_processs_digest(project: Project) -> None:
+    host = Host({"kernel": KERNEL})
+    tool = chain(Reads(providers=["kernel"]), providers=host)
+
+    before = stamp_of(tool.call(TOOL, encoded({}), context(project)))
+    host.kept["kernel"] = RegisteredProvider(name="kernel", version="1.4.2", code_sha256="d" * 64)
+    after = stamp_of(tool.call(TOOL, encoded({}), context(project)))
+
+    assert before["providers"][0]["code_sha256"] == "a" * 64
+    assert after["providers"][0]["code_sha256"] == "d" * 64
+    assert host.asked == ["kernel", "kernel"]
+
+
+def test_the_default_host_registers_no_provider(project: Project) -> None:
+    schemas = {TOOL: no_argument_schemas(TOOL)}
+    steps = _steps_for(ChainSlots(), schemas)._replace(validation=Accepting())
+    tool = Chain._with_steps({TOOL: BoundTool(tool_descriptor(TOOL), Reads(providers=["kernel"]))}, steps)
+
+    result = tool.call(TOOL, encoded({}), context(project))
+
+    assert stamp_of(result)["providers"] == []
+    assert len(field_invalid(result)) == 1
+
+
+def test_the_optional_provider_fields_come_from_the_contract() -> None:
+    assert PROVIDER_OPTIONAL == {"code_sha256"}
 
 
 def test_an_unknown_tool_names_only_its_digest_and_no_contracts(project: Project) -> None:

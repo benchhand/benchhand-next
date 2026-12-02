@@ -100,8 +100,7 @@ class PassThroughStep:
 
 def _steps_for(slots: ChainSlots, schemas: Mapping[str, ToolSchemas]) -> ChainSteps:
     # The cache and telemetry slots are empty until bhn-w1l5 gives them types, so those positions pass through.
-    # STUB(bhn-funs): spec 010's host registers the providers and their code digests (spec 010, FR-029 and
-    # FR-066). Until it lands no provider is registered, and the Phase 2 provider list is empty (research R10).
+    # The provenance step's provider host is NoProviderHost, STUB(bhn-funs), so the Phase 2 provider list is empty.
     return ChainSteps(
         validation=ContractValidation(schemas),
         policy=PolicyStep(slots.stage_check),
@@ -313,7 +312,12 @@ def _run_body(tool: BoundTool, run: _Run) -> Envelope:
         if not isinstance(envelope, Envelope):
             raise TypeError("the tool body returned no envelope")
     except Exception as error:
+        # The body's other changes are undone, but what it read and reported stands: the stamp names each input
+        # it read and each refusal it hit, raised or caught (FR-048, FR-065).
+        reported = copy.deepcopy(run.call.report)
         before.restore(run.call)
+        if isinstance(reported, ToolReport):
+            run.call.report = reported
         return failures.tool_failed(run.call, error)
     finally:
         _attribute_added(run.call, None)

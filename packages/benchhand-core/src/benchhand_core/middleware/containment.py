@@ -12,8 +12,9 @@ before and with ``O_NOFOLLOW``, so a folder that changed after the check fails t
 outside the root. ``O_NONBLOCK`` keeps a FIFO from blocking the open. Last, ``fstat`` must show a regular file,
 and only then is ``O_NONBLOCK`` cleared for the reads.
 
-A refusal raises ``InputOutsideRoots`` with the finding ``chain.provenance.input_outside_roots``. It names the
-path as the tool gave it and never the resolved path. A file missing inside a root raises the
+A refusal raises ``InputOutsideRoots`` with the finding ``chain.provenance.input_outside_roots``. Its message is
+fixed and quotes no path; the finding names the path as the tool gave it in ``path`` only when that is a safe
+project-relative path, and never names the resolved path. A file missing inside a root raises the
 ``FileNotFoundError`` of the open."""
 
 from __future__ import annotations
@@ -33,7 +34,7 @@ from typing import TYPE_CHECKING
 from benchhand_contracts import violations
 
 from benchhand_core.middleware.findings import INPUT_PATH_SUBJECT, PROVENANCE_INPUT_OUTSIDE_ROOTS
-from benchhand_core.record.finding import Finding, Severity, error
+from benchhand_core.record.finding import Finding, Severity
 
 if TYPE_CHECKING:
     from benchhand_core.middleware.step import CallContext
@@ -245,7 +246,7 @@ def _open_beneath(located: _Located, given: str) -> int:
         return _walk(located)
     except OSError as failure:
         if failure.errno in _LINK_ERRNOS:
-            raise _refusal(given, _CHANGED) from None
+            raise _refusal(given, f"{_CHANGED} ({errno.errorcode.get(failure.errno, 'OSError')})") from None
         raise
 
 
@@ -281,15 +282,15 @@ def _require_regular(fd: int, given: str) -> None:
 
 
 def _refusal(given: str, reason: str, action: str | None = None) -> InputOutsideRoots:
-    """The refusal of ``given``. Its finding names ``given`` as its path when it fits the finding's path rule,
-    and otherwise names no project file and has the subject ``INPUT_PATH_SUBJECT``."""
-    message = f"input {given!r} {reason}"
-    if not violations(_PROJECT_PATH, given):
-        return InputOutsideRoots(
-            error(PROVENANCE_INPUT_OUTSIDE_ROOTS, given, message, subject=given, action=action)
-        )
+    """The refusal of ``given``, with a fixed message that never quotes the path (CWE-209). Its finding names
+    ``given`` as its ``path`` only when it fits the finding's project-relative path rule, and otherwise names no
+    file; the subject is always ``INPUT_PATH_SUBJECT``."""
+    message = f"A reported input {reason}."
+    path = given if not violations(_PROJECT_PATH, given) else None
     fields = {"code": PROVENANCE_INPUT_OUTSIDE_ROOTS, "severity": Severity.error.value}
     fields |= {"subject": INPUT_PATH_SUBJECT, "message": message}
+    if path is not None:
+        fields["path"] = path
     if action is not None:
         fields["action"] = action
     return InputOutsideRoots(Finding.model_validate(fields))

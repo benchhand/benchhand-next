@@ -15,12 +15,13 @@ from benchhand_core.middleware.policy import (
     StageDecision,
     StageRefused,
 )
-from benchhand_core.middleware.provenance import ProvenanceStep, RegisteredProvider
+from benchhand_core.middleware.provenance import ProvenanceStep, ProviderHost, RegisteredProvider
 from benchhand_core.middleware.registry import RegistryRefused, ToolRegistry, ToolSchemas
 from benchhand_core.middleware.step import (
     CallContext,
     CallState,
     Envelope,
+    InputHandle,
     JsonObject,
     RefusedArgument,
     ReportedInput,
@@ -40,12 +41,14 @@ __all__ = [
     "ChainSlots",
     "ContractValidation",
     "Envelope",
+    "InputHandle",
     "InputModelMissing",
     "InputOutsideRoots",
     "JsonObject",
     "NamedRoot",
     "PolicyStep",
     "ProvenanceStep",
+    "ProviderHost",
     "RefusedArgument",
     "RegisteredProvider",
     "RegistryRefused",
