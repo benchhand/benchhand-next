@@ -28,6 +28,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import tomllib
@@ -1274,24 +1275,37 @@ def test_descriptor_buf_on_path_is_the_pinned_version() -> None:
     check_buf_version()
 
 
-def test_no_packaged_descriptor_set_holds_a_protobuf_well_known_type() -> None:
-    """No shipped scope reaches a nullable scalar, so no packaged descriptor set holds or imports any
-    ``google/protobuf/*`` file, and the package carries no protobuf licence (NOTICE)."""
-    committed = sorted((REPO_ROOT / CEL_OUT).glob(f"*{DESCRIPTOR_SET_SUFFIX}"))
-    assert committed
-    bundling = {
-        path.relative_to(REPO_ROOT).as_posix(): sorted(
-            name
-            for file in descriptor_pb2.FileDescriptorSet.FromString(path.read_bytes()).file
-            for name in (file.name, *file.dependency)
-            if name.startswith("google/protobuf/")
-        )
-        for path in committed
-    }
+_PROTO_IMPORT = re.compile(r'^\s*import\s+(?:public\s+|weak\s+)?"(google/protobuf/[^"]+)"', re.MULTILINE)
+
+
+def _well_known_types(path: Path, root: Path) -> list[str]:
+    """The ``google/protobuf/*`` files a packaged descriptor set holds or imports, or that a packaged ``.proto``
+    is or imports."""
+    if path.suffix == DESCRIPTOR_SET_SUFFIX:
+        files = descriptor_pb2.FileDescriptorSet.FromString(path.read_bytes()).file
+        names = [name for file in files for name in (file.name, *file.dependency)]
+    else:
+        names = [path.relative_to(root).as_posix(), *_PROTO_IMPORT.findall(path.read_text(encoding="utf-8"))]
+    return sorted(name for name in names if "google/protobuf/" in name)
+
+
+def test_no_packaged_descriptor_set_or_proto_holds_a_protobuf_well_known_type() -> None:
+    """No shipped scope reaches a nullable scalar, so no descriptor set and no ``.proto`` anywhere in the packaged
+    tree holds or imports any ``google/protobuf/*`` file, and the package carries no protobuf licence (NOTICE)."""
+    package = (REPO_ROOT / CEL_OUT).parent
+    scanned = sorted(
+        path
+        for path in package.rglob("*")
+        if path.suffix in (DESCRIPTOR_SET_SUFFIX, ".proto") and path.is_file()
+    )
+    assert {path.suffix for path in scanned} == {DESCRIPTOR_SET_SUFFIX, ".proto"}
+    assert any(path.parent != REPO_ROOT / CEL_OUT for path in scanned if path.suffix == ".proto")
+    bundling = {path.relative_to(REPO_ROOT).as_posix(): _well_known_types(path, package) for path in scanned}
     assert {path: names for path, names in bundling.items() if names} == {}, (
-        "a packaged descriptor set holds protobuf's well-known types (Copyright 2008 Google Inc., BSD-3-Clause): "
-        "restore the BSD-3-Clause attribution (LICENSES/BSD-3-Clause.txt, its REUSE.toml annotations, the "
-        "benchhand-contracts LICENSE-protobuf and licence expression) and the NOTICE paragraph for these files"
+        "a packaged descriptor set or .proto holds protobuf's well-known types (Copyright 2008 Google Inc., "
+        "BSD-3-Clause): restore the BSD-3-Clause attribution (LICENSES/BSD-3-Clause.txt, its REUSE.toml "
+        "annotations, the benchhand-contracts LICENSE-protobuf and licence expression) and the NOTICE paragraph "
+        "for these files"
     )
     assert WRAPPERS_PROTO.startswith("google/protobuf/")
 

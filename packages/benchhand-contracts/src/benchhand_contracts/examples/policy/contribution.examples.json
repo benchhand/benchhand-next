@@ -14,7 +14,7 @@
           "gates": {
             "design_freeze": {
               "human": [
-                "record.verification.all(v, v.reviewed_by.present)"
+                "record.bom.reconciled"
               ]
             }
           }
@@ -43,7 +43,7 @@
             "gates": {
               "design_freeze": {
                 "human": [
-                  "record.verification.all(v, v.reviewed_by.present)"
+                  "record.bom.reconciled"
                 ]
               }
             },
@@ -61,7 +61,7 @@
             "gates": {
               "design_freeze": {
                 "human": [
-                  "record.verification.all(v, v.reviewed_by.present)"
+                  "record.bom.reconciled"
                 ]
               }
             }
