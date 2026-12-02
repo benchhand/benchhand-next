@@ -16,7 +16,7 @@ link, or that can't be resolved. A finding names the key, never the location or 
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -40,7 +40,9 @@ SETTINGS_PROVIDER_UNAUTHORIZED = "settings.provider_unauthorized"
 SETTINGS_PROVIDER_OUTSIDE_ROOT = "settings.provider_outside_root"
 """A location in the user's file that resolves outside its configured root, through ``..`` or a link."""
 SETTINGS_PROVIDER_UNRESOLVED = "settings.provider_unresolved"
-"""A location in the user's file that can't be resolved, such as a missing file or a link loop."""
+"""A location in the user's file that can't be resolved, such as a missing file, a link loop or a NUL."""
+SETTINGS_PROVIDER_PIN_CONFLICT = "settings.provider_pin_conflict"
+"""Entries of the user's file that name one manifest file with different pins, so neither pin authorizes it."""
 
 _FIX = "run `benchhand provider trust <location>` to authorize it in the user's benchhand.toml"
 
@@ -54,6 +56,8 @@ class UnauthorizedReason(StrEnum):
     """The user's file names it, but it resolves outside its configured root."""
     UNRESOLVED = "unresolved"
     """The user's file names it, but it can't be resolved."""
+    CONFLICTING_PINS = "conflicting-pins"
+    """The user's file names its manifest file more than once, with different pins: neither pin wins."""
 
 
 @dataclass(frozen=True)
@@ -102,6 +106,9 @@ class _Entry:
     """One item of ``providers.manifests``: where the file lists it, the location and its pin."""
 
     index: int
+    """The item's index in the layer's values, after the contract check removed any refused item."""
+    written: int
+    """The item's index as the file wrote it, which a finding names."""
     location: str
     sha256: str | None
 
@@ -125,39 +132,75 @@ def without_project_manifests(data: dict[str, Any], *, in_project: bool) -> dict
     return {**data, _TABLE: kept}
 
 
+@dataclass
+class _Handoff:
+    """The handoff being built: the user's resolved entries by manifest file, in file order, and what was
+    refused."""
+
+    by_file: dict[Path, list[_Named]] = field(default_factory=dict)
+    unauthorized: list[UnauthorizedLocation] = field(default_factory=list)
+    findings: list[Finding] = field(default_factory=list)
+
+    def refuse(self, layer: ConfigLayer, entry: _Entry, reason: UnauthorizedReason, finding: Finding) -> None:
+        self.unauthorized.append(_unauthorized(layer, entry, reason))
+        self.findings.append(finding)
+
+
+@dataclass(frozen=True)
+class _Named:
+    """One entry of the user's file and the location it resolved to."""
+
+    layer: ConfigLayer
+    entry: _Entry
+    location: AuthorizedLocation
+
+
 def provider_locations(layers: Sequence[ConfigLayer]) -> tuple[ProviderLocations, list[Finding]]:
     """The handoff from each layer's valid ``providers.manifests``, and a finding for each refused location. The
     user's layers authorize; a project location is handed over only as the user's location it resolves to."""
-    authorized: dict[Path, AuthorizedLocation] = {}
-    unauthorized: list[UnauthorizedLocation] = []
-    findings: list[Finding] = []
+    handoff = _Handoff()
     for layer in (layer for layer in layers if not layer.in_project):
         for entry in _entries(layer):
             try:
                 found = _authorize(layer, entry)
             except _Refused as refused:
-                unauthorized.append(_unauthorized(layer, entry, refused.reason))
-                findings.append(_refused_finding(layer, entry, refused))
+                handoff.refuse(layer, entry, refused.reason, _refused_finding(layer, entry, refused))
                 continue
-            authorized.setdefault(found.path, found)
+            handoff.by_file.setdefault(found.path, []).append(_Named(layer, entry, found))
+    authorized = [_one_pin(handoff, named) for named in handoff.by_file.values()]
     for layer in (layer for layer in layers if layer.in_project):
         for entry in _entries(layer):
-            if _resolved_or_none(layer.file.parent, entry.location) in authorized:
-                continue
-            unauthorized.append(_unauthorized(layer, entry, UnauthorizedReason.PROJECT_ONLY))
-            findings.append(_project_only_finding(layer, entry))
-    return ProviderLocations(tuple(authorized.values()), tuple(unauthorized)), findings
+            if _resolved_or_none(layer.file.parent, entry.location) in handoff.by_file:
+                continue  # A selection of a file the user's file names: authorized there, or refused there.
+            handoff.refuse(layer, entry, UnauthorizedReason.PROJECT_ONLY, _project_only_finding(layer, entry))
+    found = tuple(location for location in authorized if location is not None)
+    return ProviderLocations(found, tuple(handoff.unauthorized)), handoff.findings
+
+
+def _one_pin(handoff: _Handoff, named: list[_Named]) -> AuthorizedLocation | None:
+    """The one authorized location for a manifest file the user's file names, perhaps more than once: the first
+    pinned entry when any entry pins it, else the first entry, so an unpinned alias never drops a pin. Entries
+    that pin it differently authorize nothing, and each entry naming the file gives a finding (fail closed)."""
+    pinned = [one.location for one in named if one.location.sha256 is not None]
+    if len({location.sha256 for location in pinned}) > 1:
+        for one in named:
+            finding = _pin_conflict_finding(one.layer, one.entry)
+            handoff.refuse(one.layer, one.entry, UnauthorizedReason.CONFLICTING_PINS, finding)
+        return None
+    return (pinned or [named[0].location])[0]
 
 
 def _entries(layer: ConfigLayer) -> Iterable[_Entry]:
     table = layer.values.get(_TABLE)
     items = table.get(_KEY) if isinstance(table, dict) else None
     for index, item in enumerate(items if isinstance(items, list) else []):
+        written = layer.written_path((*MANIFESTS, index))[-1]
+        written = written if isinstance(written, int) else index
         if isinstance(item, str):
-            yield _Entry(index, item, None)
+            yield _Entry(index, written, item, None)
         elif isinstance(item, dict) and isinstance(item.get("path"), str):
             sha256 = item.get("sha256")
-            yield _Entry(index, item["path"], sha256 if isinstance(sha256, str) else None)
+            yield _Entry(index, written, item["path"], sha256 if isinstance(sha256, str) else None)
 
 
 def _authorize(layer: ConfigLayer, entry: _Entry) -> AuthorizedLocation:
@@ -170,7 +213,10 @@ def _resolve(holder: Path, location: str) -> tuple[Path, Path]:
     A relative location's root is ``holder``, the directory of the file that lists it, as the contract states
     (``Provider.Settings.ProviderSettings.manifests``: a path relative to the file that holds it; spec 010 research
     R13). An absolute one's root is its own manifest directory, and any ``..`` in it is refused (lead ruling,
-    2026-12-02). Each part must exist: a missing file or a link loop is refused as unresolved."""
+    2026-12-02). Each part must exist: a missing file, a link loop or a NUL, which no OS path holds, is refused as
+    unresolved."""
+    if "\x00" in location:
+        raise _Refused(UnauthorizedReason.UNRESOLVED, "EINVAL")
     written = Path(location)
     if written.is_absolute() and ".." in written.parts:
         raise _Refused(UnauthorizedReason.OUTSIDE_ROOT)
@@ -182,6 +228,9 @@ def _resolve(holder: Path, location: str) -> tuple[Path, Path]:
     except RuntimeError:
         # Python 3.12 raises RuntimeError for a link loop; its message names the path, so it is never kept.
         raise _Refused(UnauthorizedReason.UNRESOLVED, "ELOOP") from None
+    except ValueError:
+        # A path the OS can't hold; the message can quote it, so it is never kept.
+        raise _Refused(UnauthorizedReason.UNRESOLVED, "EINVAL") from None
     if path == root or not path.is_relative_to(root):
         raise _Refused(UnauthorizedReason.OUTSIDE_ROOT)
     return root, path
@@ -206,6 +255,14 @@ def _project_only_finding(layer: ConfigLayer, entry: _Entry) -> Finding:
     return layer.finding(SETTINGS_PROVIDER_UNAUTHORIZED, Severity.warning, (*MANIFESTS, entry.index), what)
 
 
+def _pin_conflict_finding(layer: ConfigLayer, entry: _Entry) -> Finding:
+    what = (
+        f"{_key(entry)} names a provider manifest that another entry pins differently, so neither pin authorizes "
+        f"it and it stays unstarted: {_FIX}"
+    )
+    return layer.finding(SETTINGS_PROVIDER_PIN_CONFLICT, Severity.error, (*MANIFESTS, entry.index), what)
+
+
 def _refused_finding(layer: ConfigLayer, entry: _Entry, refused: _Refused) -> Finding:
     parts = (*MANIFESTS, entry.index)
     if refused.reason is UnauthorizedReason.OUTSIDE_ROOT:
@@ -218,4 +275,4 @@ def _refused_finding(layer: ConfigLayer, entry: _Entry, refused: _Refused) -> Fi
 
 
 def _key(entry: _Entry) -> str:
-    return f"providers.manifests[{entry.index}]"
+    return f"providers.manifests[{entry.written}]"

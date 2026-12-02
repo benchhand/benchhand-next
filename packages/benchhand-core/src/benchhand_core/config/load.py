@@ -114,6 +114,10 @@ class ConfigLayer:
     """For each array the contract check removed an item from, by its path as written: the original index of
     each item left in ``values``, so a finding about an item points at its own line."""
 
+    def written_path(self, parts: KeyPath) -> KeyPath:
+        """``parts`` into ``values`` as the path the file wrote, each array index mapped back through ``kept``."""
+        return _original_path(self.kept, parts)
+
     def finding(self, code: str, severity: Severity, parts: KeyPath, what: str) -> Finding:
         """A finding about the key at ``parts`` of ``values`` in this file, at the line the source names it on."""
         parts = _original_path(self.kept, parts)

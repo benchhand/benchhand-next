@@ -17,6 +17,7 @@ from benchhand_contracts.models.provider.settings_schema import PinnedManifest
 from benchhand_core.config import (
     SETTINGS_INVALID_VALUE,
     SETTINGS_PROVIDER_OUTSIDE_ROOT,
+    SETTINGS_PROVIDER_PIN_CONFLICT,
     SETTINGS_PROVIDER_UNAUTHORIZED,
     SETTINGS_PROVIDER_UNRESOLVED,
     AuthorizedLocation,
@@ -338,4 +339,104 @@ def test_a_finding_after_a_refused_item_points_at_its_own_line(tmp_path: Path) -
         (SETTINGS_INVALID_VALUE, 3, "/providers/manifests/0"),
         (SETTINGS_PROVIDER_UNAUTHORIZED, 4, "/providers/manifests/1"),
     ]
+    # The message names the index the file wrote, as the pointer and the line do.
+    assert loaded.findings[1].message.startswith("benchhand.toml line 4: providers.manifests[1] names ")
     assert [location.location for location in loaded.providers.unauthorized] == [f"p/{MANIFEST}"]
+
+
+def test_a_refused_user_item_keeps_the_next_finding_on_its_written_index(tmp_path: Path) -> None:
+    user = f'[providers]\nmanifests = [\n  7,\n  "missing/{MANIFEST}",\n]\n'
+
+    loaded = load_config(_paths(tmp_path, user=user))
+
+    finding = loaded.findings[1]
+    assert (finding.code, finding.message) == (
+        SETTINGS_PROVIDER_UNRESOLVED,
+        "~/.config/benchhand/benchhand.toml line 4: providers.manifests[1] can't be resolved (ENOENT), "
+        "so the provider stays unstarted",
+    )
+
+
+def test_a_nul_in_a_project_location_gives_a_finding_and_keeps_the_others(tmp_path: Path) -> None:
+    user_dir = tmp_path / "home" / ".config" / "benchhand"
+    manifest = _manifest(user_dir / "p")
+    pinned = f'{{ path = "{manifest}", sha256 = "{PIN}" }}'
+    user = f"[providers]\nmanifests = [{pinned}]\n"
+    project = f'[providers]\nmanifests = ["bad\\u0000/{MANIFEST}", {pinned}]\n'
+
+    loaded = load_config(_paths(tmp_path, user=user, project=project))
+
+    assert [location.path for location in loaded.providers.authorized] == [manifest.resolve()]
+    assert [(location.location, location.reason) for location in loaded.providers.unauthorized] == [
+        (f"bad\x00/{MANIFEST}", UnauthorizedReason.PROJECT_ONLY)
+    ]
+    (finding,) = loaded.findings
+    assert (finding.code, finding.pointer) == (SETTINGS_PROVIDER_UNAUTHORIZED, "/providers/manifests/0")
+    assert "null byte" not in finding.model_dump_json()
+    assert "\\u0000" not in finding.model_dump_json()
+
+
+def test_a_nul_in_a_user_location_is_unresolved_and_keeps_the_others(tmp_path: Path) -> None:
+    user_dir = tmp_path / "home" / ".config" / "benchhand"
+    manifest = _manifest(user_dir / "p")
+    user = (
+        f'[providers]\nmanifests = [{{ path = "bad\\u0000/{MANIFEST}", sha256 = "{PIN}" }}, "p/{MANIFEST}"]\n'
+    )
+
+    loaded = load_config(_paths(tmp_path, user=user))
+
+    assert [location.path for location in loaded.providers.authorized] == [manifest.resolve()]
+    assert [location.reason for location in loaded.providers.unauthorized] == [UnauthorizedReason.UNRESOLVED]
+    (finding,) = loaded.findings
+    assert (finding.code, finding.message.split(": ", 1)[1]) == (
+        SETTINGS_PROVIDER_UNRESOLVED,
+        "providers.manifests[0] can't be resolved (EINVAL), so the provider stays unstarted",
+    )
+    assert "null byte" not in finding.model_dump_json()
+    assert "\\u0000" not in finding.model_dump_json()
+
+
+@pytest.mark.parametrize("pinned_first", [True, False])
+def test_a_pin_survives_an_unpinned_alias_in_either_order(tmp_path: Path, pinned_first: bool) -> None:
+    user_dir = tmp_path / "home" / ".config" / "benchhand"
+    manifest = _manifest(user_dir / "p")
+    pinned = f'{{ path = "{manifest}", sha256 = "{PIN}" }}'
+    entries = [pinned, f'"./p/{MANIFEST}"', pinned] if pinned_first else [f'"p/{MANIFEST}"', pinned, pinned]
+
+    loaded = load_config(_paths(tmp_path, user=f"[providers]\nmanifests = [{', '.join(entries)}]\n"))
+
+    assert loaded.findings == ()
+    (authorized,) = loaded.providers.authorized
+    assert (authorized.path, authorized.sha256) == (manifest.resolve(), PIN)
+    assert authorized.location == str(manifest)
+
+
+def test_conflicting_pins_for_one_file_authorize_neither(tmp_path: Path) -> None:
+    user_dir = tmp_path / "home" / ".config" / "benchhand"
+    manifest = _manifest(user_dir / "p")
+    other = _manifest(user_dir / "q")
+    user = (
+        "[providers]\nmanifests = [\n"
+        f'  {{ path = "{manifest}", sha256 = "{PIN}" }},\n'
+        f'  "q/{MANIFEST}",\n'
+        f'  "p/{MANIFEST}",\n'
+        f'  {{ path = "p/{MANIFEST}", sha256 = "{OTHER_PIN}" }},\n'
+        "]\n"
+    )
+
+    loaded = load_config(_paths(tmp_path, user=user))
+
+    assert [location.path for location in loaded.providers.authorized] == [other.resolve()]
+    assert [(location.location, location.reason) for location in loaded.providers.unauthorized] == [
+        (str(manifest), UnauthorizedReason.CONFLICTING_PINS),
+        (f"p/{MANIFEST}", UnauthorizedReason.CONFLICTING_PINS),
+        (f"p/{MANIFEST}", UnauthorizedReason.CONFLICTING_PINS),
+    ]
+    # A finding about the user's file has its line in the message alone (STUB(bhn-bpvi) in load.py).
+    assert [(f.code, f.severity, f.message.split(":", 1)[0]) for f in loaded.findings] == [
+        (SETTINGS_PROVIDER_PIN_CONFLICT, Severity.error, "~/.config/benchhand/benchhand.toml line 3"),
+        (SETTINGS_PROVIDER_PIN_CONFLICT, Severity.error, "~/.config/benchhand/benchhand.toml line 5"),
+        (SETTINGS_PROVIDER_PIN_CONFLICT, Severity.error, "~/.config/benchhand/benchhand.toml line 6"),
+    ]
+    assert loaded.findings[2].message.split(": ", 1)[1].startswith("providers.manifests[3] names ")
+    _assert_no_location_quoted(loaded, str(manifest), PIN, OTHER_PIN)
