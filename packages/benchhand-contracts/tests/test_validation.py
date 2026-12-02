@@ -110,13 +110,14 @@ def _uv_manifest(**environment: Any) -> dict[str, Any]:
 
 
 def test_a_oneof_tie_descends_into_the_branch_that_its_kind_const_picks() -> None:
-    # lock is in both the uv and the freecad branch, so best_match alone ties them and stops at the oneOf.
+    # lock is in both the uv and the freecad branch, so best_match alone ties them and stops at the oneOf. Only
+    # branches declare lock and path, so the public pointer masks them.
     manifest = _uv_manifest(lock={"path": "../requirements.txt", "sha256": "0" * 64})
     found = violations(MANIFEST_ID, manifest)
     assert [(violation.pointer, violation.public_pointer, violation.schema_path) for violation in found] == [
         (
             "/environment/lock/path",
-            "/environment/lock/path",
+            "/environment/*/*",
             f"{CONTRACTS}common/finding.schema.json#/$defs/ProjectPath/not",
         )
     ]
@@ -209,14 +210,15 @@ def test_tags_that_together_pick_one_branch_descend_into_it(
 ) -> None:
     schema_id = synthetic({"oneOf": [_tagged({"a": "x", "b": "y"}), _tagged({"a": "x", "b": "w"})]})
     assert _found(schema_id, {"a": "x", "b": "w", "n": {"m": 7}}) == [
-        ("/n/m", "/n/m", f"{SYNTHETIC}#/oneOf/1/properties/n/properties/m/type")
+        ("/n/m", "/*/*", f"{SYNTHETIC}#/oneOf/1/properties/n/properties/m/type")
     ]
 
 
 def test_a_map_key_in_the_branch_a_discriminator_picks_is_redacted(
     synthetic: Callable[[dict[str, Any]], str],
 ) -> None:
-    # Each branch gets its own entries dict: a violation's schema_path is found by the subschema's identity.
+    # Each branch gets its own entries dict: a violation's schema_path is found by the subschema's identity. Only
+    # the branches declare entries, so it is masked with the map key below it.
     branches = [
         {
             "type": "object",
@@ -231,7 +233,7 @@ def test_a_map_key_in_the_branch_a_discriminator_picks_is_redacted(
     assert _found(schema_id, {"kind": "a", "entries": {"hidden~/key": "bad"}}) == [
         (
             "/entries/hidden~0~1key",
-            "/entries/*",
+            "/*/*",
             f"{SYNTHETIC}#/oneOf/0/properties/entries/additionalProperties/type",
         )
     ]
@@ -365,14 +367,15 @@ def _branches_split_on(key: str) -> dict[str, Any]:
 
 
 def test_a_key_one_branch_below_a_property_names_and_another_maps_is_masked() -> None:
-    """The branch is chosen a level up, so under the other branch the key is the instance's own."""
+    """The branch is chosen a level up, so under the other branch the key is the instance's own; only the
+    branches declare ``p``, so it is masked too."""
     schema = {"type": "object", "properties": {"wrap": _branches_split_on("p")}}
-    assert _redacted(schema, "wrap", "p", "secret") == "/wrap/p/*"
+    assert _redacted(schema, "wrap", "p", "secret") == "/wrap/*/*"
 
 
 def test_a_key_one_branch_in_an_array_item_names_and_another_maps_is_masked() -> None:
     schema = {"type": "object", "properties": {"list": {"type": "array", "items": _branches_split_on("p")}}}
-    assert _redacted(schema, "list", 0, "p", "secret") == "/list/0/p/*"
+    assert _redacted(schema, "list", 0, "p", "secret") == "/list/0/*/*"
 
 
 def test_a_key_a_conjunct_below_a_property_declares_is_kept() -> None:
@@ -393,10 +396,17 @@ def test_below_a_key_no_schema_takes_every_key_is_masked() -> None:
 
 
 def test_a_pydantic_union_tag_keeps_the_walk_at_the_union() -> None:
-    """Pydantic puts the branch's class name in a location; the key after it is the branch's own."""
-    branch = {"type": "object", "properties": {"time": {"type": "string"}}, "additionalProperties": False}
-    schema = {"oneOf": [branch, {**branch, "required": ["time"]}]}
+    """Pydantic puts the branch's class name in a location; past it the walk stays at the union, where a key
+    declared beside the union is shown and a key only its branches declare is masked."""
+    branch = {"type": "object", "properties": {"zone": {"type": "string"}}, "additionalProperties": False}
+    schema = {
+        "type": "object",
+        "properties": {"time": {"type": "string"}},
+        "additionalProperties": False,
+        "oneOf": [branch, {**branch, "required": ["zone"]}],
+    }
     assert _redacted(schema, "BenchhandEntry1", "time", union_labels=True) == "/*/time"
+    assert _redacted(schema, "BenchhandEntry1", "zone", union_labels=True) == "/*/*"
     assert _redacted(schema, "not a tag", "time", union_labels=True) == "/*/*"
 
 
@@ -415,7 +425,8 @@ def test_in_an_instance_path_a_label_shaped_key_under_a_union_clears_the_walk() 
 
 def test_a_violation_below_a_key_branches_split_on_has_the_key_masked_in_its_public_pointer() -> None:
     """The public pointer the validation middleware copies into a finding and its message. The tag picks the
-    branch that maps keys under ``p``; the other branch names ``secret`` there, so the key stays masked."""
+    branch that maps keys under ``p``; the other branch names ``secret`` there, so the key stays masked, and so
+    does ``p``, which only the branches declare."""
     named = {"type": "object", "properties": {"secret": {"type": "string"}}}
     open_map = {"type": "object", "additionalProperties": {"type": "string"}}
     wrap = {
@@ -427,4 +438,79 @@ def test_a_violation_below_a_key_branches_split_on_has_the_key_masked_in_its_pub
     schema = {"type": "object", "properties": {"wrap": wrap}}
     fresh = Registry().with_resource(SYNTHETIC, Resource.from_contents(_synthetic_document(schema)))
     (found,) = violations(SYNTHETIC, {"wrap": {"kind": "open", "p": {"secret": 7}}}, registry=fresh)
-    assert found.public_pointer == "/wrap/p/*"
+    assert found.public_pointer == "/wrap/*/*"
+
+
+def _named_or_implicitly_open(name: str) -> dict[str, Any]:
+    """Two alternatives: one names ``name`` under ``properties``; the other asks only for ``id``, so with no
+    ``type``, ``properties`` or ``additionalProperties`` it takes any other key, ``name`` included."""
+    return {"anyOf": [{"type": "object", "properties": {name: {"type": "string"}}}, {"required": ["id"]}]}
+
+
+def test_a_key_only_a_branch_names_is_masked_when_another_branch_is_implicitly_open() -> None:
+    schema = {"type": "object", "properties": {"wrap": _named_or_implicitly_open("secret")}}
+    assert _redacted(schema, "wrap", "secret") == "/wrap/*"
+
+
+def test_a_violation_under_a_key_only_a_branch_names_has_the_key_masked_in_its_public_pointer() -> None:
+    schema = {"type": "object", "properties": {"wrap": _named_or_implicitly_open("secret")}}
+    fresh = Registry().with_resource(SYNTHETIC, Resource.from_contents(_synthetic_document(schema)))
+    (found,) = violations(SYNTHETIC, {"wrap": {"id": 1, "secret": float("nan")}}, registry=fresh)
+    assert found.public_pointer == "/wrap/*"
+
+
+def test_a_key_only_a_branch_behind_a_ref_in_an_allof_names_is_masked() -> None:
+    schema = {
+        "type": "object",
+        "properties": {"wrap": {"allOf": [{"$ref": "#/$defs/Tagged"}]}},
+        "$defs": {"Tagged": _named_or_implicitly_open("secret")},
+    }
+    assert _redacted(schema, "wrap", "secret") == "/wrap/*"
+
+
+def _two_parts() -> dict[str, Any]:
+    """Two schemas a relative ``part.schema.json`` can mean: one beside the root, which declares ``secret``,
+    and one beside an embedded resource, an open map that declares only ``shown``."""
+    return {
+        "type": "object",
+        "properties": {
+            "outer": {"$ref": "part.schema.json"},
+            "inner": {"$id": "embedded/inner.schema.json", "$ref": "part.schema.json"},
+        },
+        "$defs": {
+            "RootPart": {
+                "$id": "part.schema.json",
+                "type": "object",
+                "properties": {"secret": {"type": "string"}},
+            },
+            "EmbeddedPart": {
+                "$id": "embedded/part.schema.json",
+                "type": "object",
+                "properties": {"shown": {"type": "string"}},
+                "additionalProperties": {"type": "string"},
+            },
+        },
+    }
+
+
+def test_a_relative_ref_resolves_against_the_embedded_id_in_scope() -> None:
+    """Under ``inner`` the reference means the embedded open map, so ``secret`` there is a map key."""
+    assert _redacted(_two_parts(), "outer", "secret") == "/outer/secret"
+    assert _redacted(_two_parts(), "inner", "secret") == "/inner/*"
+    assert _redacted(_two_parts(), "inner", "shown") == "/inner/shown"
+
+
+def test_a_violation_under_an_embedded_resource_has_its_map_key_masked_in_its_public_pointer() -> None:
+    fresh = Registry().with_resource(SYNTHETIC, Resource.from_contents(_synthetic_document(_two_parts())))
+    (found,) = violations(SYNTHETIC, {"inner": {"secret": 7}}, registry=fresh)
+    assert found.pointer == "/inner/secret"
+    assert found.public_pointer == "/inner/*"
+
+
+def test_below_an_id_that_is_no_string_every_key_is_masked() -> None:
+    """The scope a relative reference would resolve in is unknown there, so nothing below is trusted."""
+    schema = {
+        "type": "object",
+        "properties": {"inner": {"$id": 5, "properties": {"name": {"type": "string"}}}},
+    }
+    assert _redacted(schema, "inner", "name") == "/inner/*"

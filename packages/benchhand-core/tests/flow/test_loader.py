@@ -116,7 +116,8 @@ def test_a_duplicate_key_is_refused_with_its_location(flow_folder: Path) -> None
     text = _seed(flow_folder, "flow.yaml", "    stage: release\n", "    stage: release\n    stage: release\n")
     issue = _only(_load(flow_folder), loader.DUPLICATE_KEY)
     line, _ = _where(text, "    stage: release\n    stage: release\n")
-    _located(issue, "flow.yaml", "/gates/3/stage", (line + 1, 5))
+    # A gate is one of two kinds, and only the kinds declare stage, so the pointer masks it.
+    _located(issue, "flow.yaml", "/gates/3/*", (line + 1, 5))
 
 
 def test_a_duplicate_key_leaves_the_rest_of_the_file_checked(flow_folder: Path) -> None:
@@ -782,8 +783,9 @@ def test_a_flow_with_phases_refuses_a_human_step_without_asks_user(hybrid_folder
 def test_a_repeated_asks_user_key_is_not_read_as_a_missing_one(hybrid_folder: Path) -> None:
     old = "  - id: intent\n    stage: intent\n    kind: single-human\n    asks_user: false\n"
     _seed(hybrid_folder, "flow.yaml", old, old + "    asks_user: false\n")
+    # Only the gate kinds declare asks_user, so the pointer masks it.
     assert [(issue.code, issue.pointer) for issue in _load(hybrid_folder).issues] == [
-        (loader.DUPLICATE_KEY, "/gates/1/asks_user")
+        (loader.DUPLICATE_KEY, "/gates/1/*")
     ]
 
 

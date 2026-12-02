@@ -108,8 +108,9 @@ def test_a_schema_refusal_holds_no_value_and_no_map_key() -> None:
     assert SECRET in " ".join(f"{violation.pointer} {violation.message}" for violation in raw)
     with pytest.raises(ContractRefusal) as refused:
         ProviderManifest.model_validate(manifest)
+    # Only the environment union's branches declare addons and url, so they are masked as well.
     assert [(error["pointer"], error["rule"]) for error in refused.value.errors()] == [
-        ("/environment/addons/0/url", "pattern"),
+        ("/environment/*/0/*", "pattern"),
         ("/timeouts/*", "minimum"),
     ]
     _assert_value_free(refused.value)
