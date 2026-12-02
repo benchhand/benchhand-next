@@ -33,6 +33,7 @@ STALE = "9a1f3c5e7b9d1f3a5c7e9b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a"
 LOCATION = "providers/cad/benchhand-provider.toml"
 REPO_ROOT = Path(__file__).resolve().parents[1]
 FLAGS_FILE = REPO_ROOT / "packages" / "benchhand" / "src" / "benchhand" / "flags.yaml"
+PLAN = REPO_ROOT / "specs" / "009-cli-setup-doctor" / "plan.md"
 TOOLS = files("benchhand_contracts") / "tools"
 TOOL = "provider.trust"
 
@@ -183,6 +184,12 @@ def test_the_descriptor_has_the_conformance_values_of_fr_054() -> None:
     assert {"idempotency_key", "flag"}.isdisjoint(descriptor)
     assert entry["input"] == {"id": TRUST_ID, "version": "0.1.0"}
     assert entry["payload"] == {"id": RESULT_ID, "version": "0.1.0"}
+
+
+def test_the_description_is_the_one_plan_md_records() -> None:
+    description = _entry()["descriptor"]["description"]
+
+    assert f'`{TOOL}`: "{description}"' in " ".join(PLAN.read_text().split())
 
 
 def test_the_descriptor_passes_spec_011s_descriptor_check() -> None:

@@ -2,9 +2,9 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-// The arguments and the payload of provider.trust, which `benchhand provider trust` runs (spec 009, FR-078;
-// spec 010, FR-045 and FR-074). The entry it writes into the user's benchhand.toml is spec 010's
-// Provider.Settings.PinnedManifest, in providers.manifests; this contract doesn't restate it.
+// The arguments and the payload of provider.trust, which `benchhand provider trust` runs (spec 009, FR-078,
+// and spec 010, FR-045 and FR-074). The entry it writes into the user's benchhand.toml is spec 010's
+// PinnedManifest, in providers.manifests. This contract doesn't restate it.
 
 import "@typespec/json-schema";
 import "../provider/manifest.tsp";
@@ -20,7 +20,7 @@ namespace Config.Trust;
 const providerTrustTool: Tool.Descriptor.ToolDescriptor = #{
   name: "provider.trust",
   title: "Trust a provider manifest",
-  description: "Reads the provider manifest at one location and reports its name and the SHA-256 of its bytes. With consent and the SHA-256 the user saw, pins the location and that digest in the user's benchhand.toml, replacing a stale pin, and refuses without writing when the manifest's bytes no longer match. Needs a terminal. Starts, builds, installs and downloads nothing.",
+  description: "Reads the provider manifest at one location and reports its name and the SHA-256 of its bytes. With consent and the SHA-256 the user saw, pins that location and digest in the user's benchhand.toml. A new pin replaces a stale one. Refuses, writing nothing, when the manifest's bytes differ from the digest the user saw. Needs a terminal. Starts, builds, installs and downloads nothing.",
   access: "admin",
   stage_gate_class: "none",
   execution_mode: "sync",
@@ -33,7 +33,7 @@ const providerTrustTool: Tool.Descriptor.ToolDescriptor = #{
   },
 };
 
-/** Provisional: the arguments of provider.trust, which benchhand provider trust runs (spec 009, FR-078). Without consent the call reads the manifest, reports its identity and writes nothing. With consent it carries the manifest_sha256 the user saw; the body rereads the manifest and refuses a different digest with provider.trust.manifest_changed and the new identity, writing nothing. The entry written is spec 010's Provider.Settings.PinnedManifest */
+/** Provisional: the arguments of provider.trust, which benchhand provider trust runs (spec 009, FR-078). Without consent the call reads the manifest, reports its identity and writes nothing. With consent it carries the manifest_sha256 the user saw. The body rereads the manifest and refuses a different digest with provider.trust.manifest_changed and the new identity, writing nothing. The entry written is spec 010's PinnedManifest */
 @summary("benchhand provider trust arguments, provisional")
 @id("https://benchhand.github.io/benchhand/contracts/config/trust.schema.json")
 @extension("x-version", "0.1.0")
@@ -46,7 +46,7 @@ const providerTrustTool: Tool.Descriptor.ToolDescriptor = #{
 )
 @extension("then", #{ required: #["manifest_sha256"] })
 model ProviderTrustInput {
-  /** The manifest location, as the user or the project's file wrote it; a relative location resolves from the project root */
+  /** The manifest location, as the user or the project's file wrote it. A relative location resolves from the project root */
   @minLength(1)
   location: string;
 

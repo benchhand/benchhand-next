@@ -32,6 +32,7 @@ SET_INPUT_ID = f"{LIMITS_ID}#/$defs/LimitSetInput"
 REPORT_ID = f"{LIMITS_ID}#/$defs/LimitReport"
 REPO_ROOT = Path(__file__).resolve().parents[1]
 FLAGS_FILE = REPO_ROOT / "packages" / "benchhand" / "src" / "benchhand" / "flags.yaml"
+PLAN = REPO_ROOT / "specs" / "009-cli-setup-doctor" / "plan.md"
 TOOLS = files("benchhand_contracts") / "tools"
 INPUTS = {"config.list": LIST_INPUT_ID, "config.get": GET_INPUT_ID, "config.set": SET_INPUT_ID}
 READ_ONLY = {"read_only": True, "destructive": False, "idempotent": True, "open_world": False}
@@ -79,6 +80,11 @@ def _pointers(schema_id: str, instance: Any) -> list[str]:
 def _schema_paths(schema_id: str, instance: Any) -> list[str]:
     """The fragment of each violation's schema path, in the contract that holds the rule."""
     return [violation.schema_path.rsplit("#", 1)[1] for violation in violations(schema_id, instance)]
+
+
+def _plan_text() -> str:
+    """plan.md with each run of whitespace folded to one space, so a description wrapped there reads whole."""
+    return " ".join(PLAN.read_text().split())
 
 
 def _body(call: CallState) -> Envelope:
@@ -196,6 +202,13 @@ def test_each_descriptor_has_the_conformance_values_of_fr_054(name: str) -> None
     assert descriptor["phase"] == 3
     assert descriptor["annotations"] == HINTS[name]
     assert {"idempotency_key", "flag"}.isdisjoint(descriptor)
+
+
+@pytest.mark.parametrize("name", list(INPUTS))
+def test_each_description_is_the_one_plan_md_records(name: str) -> None:
+    descriptor = _entries()[name]["descriptor"]
+
+    assert f'`{name}`: "{descriptor["description"]}"' in _plan_text()
 
 
 @pytest.mark.parametrize("name", list(INPUTS))

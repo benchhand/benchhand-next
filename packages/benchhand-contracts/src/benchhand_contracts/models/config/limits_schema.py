@@ -11,7 +11,7 @@ from enum import Enum
 
 class LimitListInput(ContractModel):
     """
-    The arguments of config.list, which benchhand config list runs. --project DIR names the project whose file joins the merge; outside a project the merge has no project layer
+    The arguments of config.list, which benchhand config list runs. --project DIR names the project whose file joins the merge. Outside a project the merge has no project layer
     """
 
     model_config = ConfigDict(
@@ -93,7 +93,7 @@ class Source(Enum):
 
 class LimitReport(ContractModel):
     """
-    One registered limit and its value in force (FR-071 to FR-075). minimum is at most default, and default at most ceiling, which the registry enforces. file names the file that set the value, so a user or project source has one and a default or cli source has none
+    One registered limit and its value in force (FR-071 to FR-075). minimum is at most default, and default at most ceiling, which the registry enforces. file names the file that set the value. A user or project source needs it, and a default or cli source takes none
     """
 
     model_config = ConfigDict(
@@ -138,13 +138,13 @@ class LimitReport(ContractModel):
     """
     project_may_raise: bool
     """
-    Whether a project's file may raise the limit; it may always lower it (FR-074)
+    Whether a project's file may raise the limit. It may always lower it (FR-074)
     """
 
 
 class BenchhandLimitListProvisional(ContractModel):
     """
-    Provisional: the limit list, the payload of config.list, config.get and config.set (spec 009, FR-075; ADR-0024). limits holds one LimitReport per limit, sorted by name; get and set give the one limit they name
+    Provisional: the limit list, the payload of config.list, config.get and config.set (spec 009, FR-075). limits holds one LimitReport per limit, sorted by name. get and set give the one limit they name
     """
 
     model_config = ConfigDict(

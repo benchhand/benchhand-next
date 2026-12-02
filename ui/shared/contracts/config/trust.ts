@@ -2,11 +2,11 @@
 // Source: contracts/config/trust.tsp
 
 /**
- * Provisional: the arguments of provider.trust, which benchhand provider trust runs (spec 009, FR-078). Without consent the call reads the manifest, reports its identity and writes nothing. With consent it carries the manifest_sha256 the user saw; the body rereads the manifest and refuses a different digest with provider.trust.manifest_changed and the new identity, writing nothing. The entry written is spec 010's Provider.Settings.PinnedManifest
+ * Provisional: the arguments of provider.trust, which benchhand provider trust runs (spec 009, FR-078). Without consent the call reads the manifest, reports its identity and writes nothing. With consent it carries the manifest_sha256 the user saw. The body rereads the manifest and refuses a different digest with provider.trust.manifest_changed and the new identity, writing nothing. The entry written is spec 010's PinnedManifest
  */
 export interface BenchhandProviderTrustArgumentsProvisional {
   /**
-   * The manifest location, as the user or the project's file wrote it; a relative location resolves from the project root
+   * The manifest location, as the user or the project's file wrote it. A relative location resolves from the project root
    */
   location: string;
   /**

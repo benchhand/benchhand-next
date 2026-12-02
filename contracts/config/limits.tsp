@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // The arguments and the payload of config.list, config.get and config.set, which `benchhand config` runs
-// (spec 009, FR-071 to FR-075; ADR-0024). The registry of named limits is benchhand_core.config.limits; this
-// contract is how it is read and written.
+// (spec 009, FR-071 to FR-075). The registry of named limits is benchhand_core.config.limits.
+// The tools read and write it through this contract.
 
 import "@typespec/json-schema";
 import "../tool/descriptor.tsp";
@@ -18,7 +18,7 @@ namespace Config.Limits;
 const configListTool: Tool.Descriptor.ToolDescriptor = #{
   name: "config.list",
   title: "List the limits",
-  description: "Reports every registered limit with its value, default, minimum, ceiling, unit and the source that set the value: the default, the user's benchhand.toml, the project's benchhand.toml or --limit. Merges the project's file only inside a project. Writes nothing.",
+  description: "Reports every registered limit with its value, default, minimum, ceiling, unit and source. The source is the default, the user's benchhand.toml, the project's benchhand.toml or --limit. Merges the project's file only inside a project. Writes nothing.",
   access: "admin",
   stage_gate_class: "none",
   execution_mode: "sync",
@@ -34,7 +34,7 @@ const configListTool: Tool.Descriptor.ToolDescriptor = #{
 const configGetTool: Tool.Descriptor.ToolDescriptor = #{
   name: "config.get",
   title: "Show a limit",
-  description: "Reports one registered limit with its value, default, minimum, ceiling, unit and the source that set the value. A name that no entry has is refused. Writes nothing.",
+  description: "Reports one registered limit with its value, default, minimum, ceiling, unit and source. Refuses a name that no entry has. Writes nothing.",
   access: "admin",
   stage_gate_class: "none",
   execution_mode: "sync",
@@ -50,7 +50,7 @@ const configGetTool: Tool.Descriptor.ToolDescriptor = #{
 const configSetTool: Tool.Descriptor.ToolDescriptor = #{
   name: "config.set",
   title: "Set a limit",
-  description: "Writes one limit's value into the user's benchhand.toml, or the project's, keeping the file's comments, order and layout and changing no other key; creates a missing file. Refuses, before it writes, a name that no entry has, a value outside the entry's minimum and ceiling, and a project value above the lower layers' value on an entry a project may not raise.",
+  description: "Writes one limit's value into the user's benchhand.toml, or into the project's. Keeps the file's comments, order and layout, and changes no other key. Creates a missing file. Before it writes, it refuses a name that no entry has and a value outside the entry's range. It also refuses a project value that the project may not raise.",
   access: "admin",
   stage_gate_class: "none",
   execution_mode: "sync",
@@ -63,7 +63,7 @@ const configSetTool: Tool.Descriptor.ToolDescriptor = #{
   },
 };
 
-/** Provisional: the limit list, the payload of config.list, config.get and config.set (spec 009, FR-075; ADR-0024). limits holds one LimitReport per limit, sorted by name; get and set give the one limit they name */
+/** Provisional: the limit list, the payload of config.list, config.get and config.set (spec 009, FR-075). limits holds one LimitReport per limit, sorted by name. get and set give the one limit they name */
 @summary("benchhand limit list, provisional")
 @id("https://benchhand.github.io/benchhand/contracts/config/limits.schema.json")
 @extension("x-version", "0.1.0")
@@ -73,7 +73,7 @@ model LimitList {
   limits: LimitReport[];
 }
 
-/** The arguments of config.list, which benchhand config list runs. --project DIR names the project whose file joins the merge; outside a project the merge has no project layer */
+/** The arguments of config.list, which benchhand config list runs. --project DIR names the project whose file joins the merge. Outside a project the merge has no project layer */
 @extension("x-tool", configListTool)
 @extension("x-tool-payload", LimitList)
 model LimitListInput {}
@@ -98,7 +98,7 @@ model LimitSetInput {
   target: "user" | "project";
 }
 
-/** One registered limit and its value in force (FR-071 to FR-075). minimum is at most default, and default at most ceiling, which the registry enforces. file names the file that set the value, so a user or project source has one and a default or cli source has none */
+/** One registered limit and its value in force (FR-071 to FR-075). minimum is at most default, and default at most ceiling, which the registry enforces. file names the file that set the value. A user or project source needs it, and a default or cli source takes none */
 @extension(
   "allOf",
   #[
@@ -147,7 +147,7 @@ model LimitReport {
   @minLength(1)
   file?: string;
 
-  /** Whether a project's file may raise the limit; it may always lower it (FR-074) */
+  /** Whether a project's file may raise the limit. It may always lower it (FR-074) */
   project_may_raise: boolean;
 }
 
