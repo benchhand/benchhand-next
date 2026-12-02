@@ -10,6 +10,7 @@ import csv
 import io
 import re
 from collections import Counter
+from collections.abc import Iterator
 from dataclasses import dataclass
 from itertools import combinations
 from typing import Any
@@ -19,6 +20,27 @@ import yaml
 
 class FormatError(ValueError):
     """Text that is not valid in its record format."""
+
+
+class TooLarge(FormatError):
+    """Text past a work bound its caller set (FR-041). `bound` names the bound: a field of `YamlBounds`, or
+    `max_rows` for a CSV file. The message is fixed and quotes nothing from the text."""
+
+    def __init__(self, bound: str) -> None:
+        super().__init__(f"is past its {bound} bound")
+        self.bound = bound
+
+
+@dataclass(frozen=True)
+class YamlBounds:
+    """The work bounds of one YAML parse, each given by the caller. The depth and the aliases count the document
+    as its aliases expand it: an alias counts once plus the aliases of the node it names, and adds that node's
+    depth where it stands. So an alias bomb is past `max_aliases` long before it expands, and an alias inside the
+    node it names is past any depth."""
+
+    max_bytes: int  # the text's UTF-8 bytes
+    max_depth: int  # the levels of nested mappings and sequences
+    max_aliases: int  # the alias uses of the expanded document
 
 
 class _StrictLoader(yaml.SafeLoader):
@@ -55,6 +77,65 @@ def _construct_mapping(loader: _StrictLoader, node: yaml.MappingNode) -> dict[st
 _StrictLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _construct_mapping)
 
 
+class _Shape:
+    """What the composed part of one collection holds so far: the height of its deepest child and its alias
+    uses, each as the aliases expand it."""
+
+    def __init__(self) -> None:
+        self.height = 0
+        self.aliases = 0
+
+
+class _BoundedLoader(_StrictLoader):
+    """The strict loader, refusing a document past its depth or alias bound while the document is composed, so
+    nothing past the bound is parsed and no value is built."""
+
+    def __init__(self, text: str, bounds: YamlBounds) -> None:
+        super().__init__(text)
+        self.bounds = bounds
+        self.alias_uses = 0
+        self.open: list[_Shape] = []  # each collection being composed, outermost first
+        self.composed: dict[int, tuple[int, int]] = {}  # id of each composed collection: its height, aliases
+
+    def compose_node(self, parent: yaml.Node | None, index: Any) -> yaml.Node | None:
+        if self.check_event(yaml.AliasEvent):
+            self._count_alias(self.peek_event().anchor)
+            return super().compose_node(parent, index)
+        if not self.check_event(yaml.SequenceStartEvent, yaml.MappingStartEvent):
+            return super().compose_node(parent, index)
+        if len(self.open) >= self.bounds.max_depth:
+            raise TooLarge("max_depth")
+        shape = _Shape()
+        self.open.append(shape)
+        node = super().compose_node(parent, index)
+        self.open.pop()
+        self.composed[id(node)] = (shape.height + 1, shape.aliases)
+        self._add(shape.height + 1, shape.aliases)
+        return node
+
+    def _count_alias(self, anchor: str | None) -> None:
+        """Count one alias as its node expands it. An alias to a collection still being composed holds itself."""
+        target = self.anchors.get(anchor) if anchor is not None else None
+        if target is None:
+            return  # the composer refuses an undefined alias
+        height, aliases = (
+            (0, 0) if isinstance(target, yaml.ScalarNode) else self.composed.get(id(target), (-1, 0))
+        )
+        if height < 0 or len(self.open) + height > self.bounds.max_depth:
+            raise TooLarge("max_depth")
+        self.alias_uses += 1 + aliases
+        if self.alias_uses > self.bounds.max_aliases:
+            raise TooLarge("max_aliases")
+        self._add(height, 1 + aliases)
+
+    def _add(self, height: int, aliases: int) -> None:
+        """Add a composed child to the collection that holds it."""
+        if self.open:
+            holder = self.open[-1]
+            holder.height = max(holder.height, height)
+            holder.aliases += aliases
+
+
 def _not_yaml(error: BaseException) -> FormatError:
     """A fixed reason with the parser's line and column; the parser's own text quotes the file's line."""
     mark = error.problem_mark if isinstance(error, yaml.MarkedYAMLError) else None
@@ -63,10 +144,14 @@ def _not_yaml(error: BaseException) -> FormatError:
     return FormatError(f"line {mark.line + 1}: is not valid YAML, at column {mark.column + 1}")
 
 
-def parse_yaml(text: str) -> Any:
+def parse_yaml(text: str, bounds: YamlBounds | None = None) -> Any:
+    """The one document of `text`. With `bounds`, TooLarge for a text past them: its bytes before the parse, its
+    depth and aliases while it is composed, before any value is built."""
+    if bounds is not None and len(text.encode("utf-8", "surrogatepass")) > bounds.max_bytes:
+        raise TooLarge("max_bytes")
     try:
         # The loader reads the stream as it is built, so a forbidden character fails here already.
-        loader = _StrictLoader(text)
+        loader = _StrictLoader(text) if bounds is None else _BoundedLoader(text, bounds)
     except yaml.YAMLError as error:
         raise _not_yaml(error) from error
     try:
@@ -193,19 +278,44 @@ def _csv_rows(text: str) -> list[list[str]]:
         raise FormatError(f"line {reader.line_num}: {error}") from error
 
 
-def _csv_records(text: str) -> list[tuple[int, list[str]]]:
-    """Each CSV record with the line it starts on; a quoted cell can span lines."""
-    reader = csv.reader(io.StringIO(text, newline=""), strict=True)
-    records = []
+def _csv_records(stream: io.StringIO) -> Iterator[tuple[int, list[str]]]:
+    """Each CSV record of `stream` with the line it starts on, read as it is asked for; a quoted cell can span
+    lines. Between two records, `stream` stands just after the record last given."""
+    reader = csv.reader(stream, strict=True)
     try:
         while True:
             start = reader.line_num + 1
             cells = next(reader, None)
             if cells is None:
-                return records
-            records.append((start, cells))
+                return
+            yield start, cells
     except csv.Error as error:
         raise FormatError(f"line {reader.line_num}: {error}") from error
+
+
+def _data_records(
+    stream: io.StringIO, records: Iterator[tuple[int, list[str]]], max_rows: int | None
+) -> list[tuple[int, list[str]]]:
+    """The data rows of `records`, read from `stream`, each with its line; a blank line is no row. Once `max_rows`
+    rows are read, any text but line breaks left in `stream` is TooLarge, and no record after the bound is parsed."""
+    rows: list[tuple[int, list[str]]] = []
+    if max_rows is not None and max_rows <= 0:
+        _refuse_more(stream)
+        return rows
+    for line, cells in records:
+        if not cells:
+            continue
+        rows.append((line, cells))
+        if max_rows is not None and len(rows) >= max_rows:
+            _refuse_more(stream)
+            break
+    return rows
+
+
+def _refuse_more(stream: io.StringIO) -> None:
+    """TooLarge when the rest of `stream` holds a record: anything but blank lines."""
+    if stream.read().strip("\r\n"):
+        raise TooLarge("max_rows")
 
 
 @dataclass(frozen=True)
@@ -230,12 +340,17 @@ class KeyedCsv:
     rows: tuple[KeyedRow, ...]
 
 
-def parse_csv_by_header(text: str, row_schema: dict[str, Any], known: tuple[str, ...]) -> KeyedCsv:
+def parse_csv_by_header(
+    text: str, row_schema: dict[str, Any], known: tuple[str, ...], *, max_rows: int | None = None
+) -> KeyedCsv:
     """The rows of `text` keyed by header name, in any column order, after a UTF-8 byte-order mark if there is
     one. `known` names the columns a row may have; the required ones are `row_schema`'s `required`. A blank line
-    is no row."""
-    records = _csv_records(text.removeprefix("\ufeff"))
-    header = tuple(records[0][1]) if records else ()
+    is no row. Past `max_rows` data rows, TooLarge, and no record after the bound is parsed."""
+    stream = io.StringIO(text.removeprefix("\ufeff"), newline="")
+    records = _csv_records(stream)
+    first = next(records, None)
+    header = tuple(first[1]) if first is not None else ()
+    data = _data_records(stream, records, max_rows)
     counts = Counter(header)
     positions = {name: index for index, name in enumerate(header) if name in known and counts[name] == 1}
     by_name = {column.name: column for column in columns(row_schema)}
@@ -244,7 +359,7 @@ def parse_csv_by_header(text: str, row_schema: dict[str, Any], known: tuple[str,
         missing=tuple(name for name in row_schema.get("required", []) if name not in counts),
         unknown=tuple(name for name in counts if name not in known),
         duplicated=tuple(name for name in counts if name in known and counts[name] > 1),
-        rows=tuple(_keyed_row(line, cells, positions, by_name) for line, cells in records[1:] if cells),
+        rows=tuple(_keyed_row(line, cells, positions, by_name) for line, cells in data),
     )
 
 
@@ -318,13 +433,13 @@ def render_csv(rows: list[dict[str, Any]], row_schema: dict[str, Any]) -> str:
 FRONT_MATTER = re.compile(r"\A---\r?\n(?P<front>.*?\n)?---\r?\n(?P<body>.*)\Z", re.DOTALL)
 
 
-def split_front_matter(text: str) -> tuple[Any, str]:
+def split_front_matter(text: str, bounds: YamlBounds | None = None) -> tuple[Any, str]:
     """The parsed YAML front matter and the verbatim Markdown body of a decision file; the delimiter lines
-    end in LF or CRLF."""
+    end in LF or CRLF. `bounds` bound the front matter's parse, as `parse_yaml` takes them."""
     match = FRONT_MATTER.match(text)
     if match is None:
         raise FormatError("no YAML front matter between --- lines at the top of the file")
-    return parse_yaml(match["front"] or ""), match["body"]
+    return parse_yaml(match["front"] or "", bounds), match["body"]
 
 
 def join_front_matter(front: dict[str, Any], body: str) -> str:

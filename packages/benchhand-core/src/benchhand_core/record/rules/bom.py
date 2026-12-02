@@ -13,7 +13,7 @@ is the designation column a BOM row states for a part, so the BOM and its valida
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from typing import Any
 
 from benchhand_core.record import documents
@@ -331,8 +331,20 @@ def _quantities(rows: list[BomRow], placed: Inventory) -> list[Finding]:
     return findings
 
 
-def check(rows: list[BomRow], parts: Mapping[str, Part], placed: Inventory | None) -> list[Finding]:
-    findings = [finding for index in range(len(rows)) for finding in _row(rows, index, parts)]
+def check(
+    rows: list[BomRow],
+    parts: Mapping[str, Part],
+    placed: Inventory | None,
+    refused: Collection[str] = frozenset(),
+) -> list[Finding]:
+    """The BOM's findings. A row whose part.yaml the reader `refused` as too large is compared with nothing: the
+    reader's `record.too_large` is its one finding (FR-026)."""
+    findings = [
+        finding
+        for index in range(len(rows))
+        if rows[index].pn not in refused
+        for finding in _row(rows, index, parts)
+    ]
     findings.extend(_levels(rows))
     if placed is not None and placed.too_large:
         if rows:

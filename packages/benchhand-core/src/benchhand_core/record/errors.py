@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from benchhand_contracts import ContractViolation
 
 from benchhand_core.record.contracts import shown_location
@@ -43,6 +45,30 @@ class RecordReadError(RecordError):
     """A file that is not readable as its format: YAML, CSV columns, decision front matter or file name."""
 
     code = "record.unreadable"
+
+
+@dataclass(frozen=True)
+class WorkLimit:
+    """One of FR-041's work bounds: its registry entry (research R16), its value and what it counts, as its
+    finding words it."""
+
+    name: str
+    value: int
+    counted: str
+
+
+class RecordTooLargeError(RecordError):
+    """A document or folder past a work bound of FR-041, refused before the work past it. Its one finding names
+    the path and the limit, and quotes nothing from the file."""
+
+    code = "record.too_large"
+
+    def __init__(self, path: str, limit: WorkLimit) -> None:
+        super().__init__(path, f"{path} is past the limit of {limit.value:,} {limit.counted} ({limit.name})")
+        self.limit = limit
+
+    def findings(self) -> list[Finding]:
+        return [error(self.code, self.path, self.message, subject=self.limit.name)]
 
 
 class RecordVersionError(RecordError):

@@ -14,7 +14,7 @@ from pathlib import Path
 
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordMissingError
-from benchhand_core.record.finding import Finding
+from benchhand_core.record.finding import Finding, info
 from benchhand_core.record.model import Requirements, as_json
 from benchhand_core.record.rules import (
     assembly_steps,
@@ -26,11 +26,14 @@ from benchhand_core.record.rules import (
     evidence_cells,
     interfaces,
     nesting,
+    retention,
     stage_documents,
     trials,
     verification,
+    visibility,
 )
 from benchhand_core.record.rules.assembly import Inventory, inventory, joints
+from benchhand_core.record.rules.completeness import BOM_ROW_CHECK, UNUSED_CHECK
 from benchhand_core.record.rules.completeness import check as completeness_check
 from benchhand_core.record.rules.margins import check as margins_check
 from benchhand_core.record.rules.retention import check as retention_check
@@ -38,11 +41,17 @@ from benchhand_core.record.rules.stage_documents import StageOutputs
 from benchhand_core.record.rules.visibility import check as visibility_check
 from benchhand_core.record.store import RecordRead, VerificationMatrix, read_record
 
+CHECK_SKIPPED = "record.check_skipped"
+PLACEMENT_CHECK = "assembly placement check"  # the inventory, nesting, joints and assembly steps
+BOM_CHECK = "BOM check"
+PART_DRAWING_CHECK = "part drawing check"
+PART_DECISION_CHECK = "part decision-reference check"  # the decisions each part.yaml cites
+
 
 def _placement(read: RecordRead) -> tuple[Inventory | None, list[Finding]]:
     if read.assembly is None:
         return None, []
-    placed, findings = inventory(read.assembly, read.parts)
+    placed, findings = inventory(read.assembly, read.parts, read.refused_parts)
     if placed.too_large:
         return placed, findings
     steps = assembly_steps.validator_findings(as_json(read.assembly), placed)
@@ -61,20 +70,10 @@ def _verification(root: Path, matrix: VerificationMatrix, requirements: Requirem
     return findings
 
 
-def validate(root: Path, *, stage_outputs: StageOutputs | None = None) -> list[Finding]:
-    """Every finding on the record of the project at `root`; an error blocks, a warning or info never does.
-
-    `stage_outputs` maps each record document to the stage that produces it, from the loaded flow (FR-014): a
-    missing document is a finding only from that stage on, and with no readable product.yaml the check is named as
-    skipped. With no map, every missing document is a finding at every stage, and part records are needed from the
-    layout stage on."""
-    if not (root / documents.HW).is_dir():
-        return RecordMissingError(documents.HW, "the project has no hw/ directory").findings()
-    read = read_record(root)
-    findings = stage_documents.check(read, stage_outputs)
-    findings.extend(decisions.check(read))
-    placed, placement_findings = _placement(read)
-    findings.extend(placement_findings)
+def _part_rules(read: RecordRead) -> list[Finding]:
+    """The rules whose input holds the part records or the inventory built from them, in validate's order. The
+    clearance-margin check reads neither and keeps its place among them."""
+    placed, findings = _placement(read)
     if read.interfaces is not None and placed is not None:
         findings.extend(interfaces.check(read.interfaces, placed))
     findings.extend(retention_check(read, placed))
@@ -82,7 +81,48 @@ def validate(root: Path, *, stage_outputs: StageOutputs | None = None) -> list[F
     findings.extend(visibility_check(read, placed))
     findings.extend(completeness_check(read, placed))
     if read.bom is not None:
-        findings.extend(bom.check(read.bom, read.parts, placed))
+        findings.extend(bom.check(read.bom, read.parts, placed, read.refused_parts))
+    return findings
+
+
+# The checks whose input holds the part records, each named as skipped when hw/parts is past MAX_PART_FOLDERS.
+PART_CHECKS = (
+    PLACEMENT_CHECK,
+    interfaces.CHECK,
+    retention.CHECK,
+    visibility.CHECK,
+    UNUSED_CHECK,
+    BOM_ROW_CHECK,
+    BOM_CHECK,
+    PART_DRAWING_CHECK,
+    PART_DECISION_CHECK,
+)
+
+
+def _part_skips() -> list[Finding]:
+    """One skip per check of PART_CHECKS: past the part-folder limit no part record was read, so each would judge
+    a partial record. Its one fault is the reader's `record.too_large` (FR-026, FR-027)."""
+    why = f"{documents.PARTS_DIR} is past its part-folder limit, so no part record was read"
+    return [info(CHECK_SKIPPED, documents.PARTS_DIR, f"{check} skipped: {why}") for check in PART_CHECKS]
+
+
+def validate(root: Path, *, stage_outputs: StageOutputs | None = None) -> list[Finding]:
+    """Every finding on the record of the project at `root`; an error blocks, a warning or info never does.
+
+    `stage_outputs` maps each record document to the stage that produces it, from the loaded flow (FR-014): a
+    missing document is a finding only from that stage on, and with no readable product.yaml the check is named as
+    skipped. With no map, every missing document is a finding at every stage, and part records are needed from the
+    layout stage on. With hw/parts past its part-folder limit, the rules on the part records don't run and are
+    named as skipped."""
+    if not (root / documents.HW).is_dir():
+        return RecordMissingError(documents.HW, "the project has no hw/ directory").findings()
+    read = read_record(root)
+    findings = stage_documents.check(read, stage_outputs)
+    findings.extend(decisions.check(read))
+    if read.parts_too_large:
+        findings.extend([*_part_skips(), *margins_check(read)])
+    else:
+        findings.extend(_part_rules(read))
     if read.matrix is not None:
         findings.extend(_verification(root, read.matrix, read.requirements))
         findings.extend(
@@ -90,7 +130,10 @@ def validate(root: Path, *, stage_outputs: StageOutputs | None = None) -> list[F
         )
     if read.product is not None:
         findings.extend(commitments.check(read.product))
+        # Past the part-folder limit no part record was read, so only product.yaml's own drawing check runs.
         findings.extend(drawing.check(read.product, read.parts))
     if read.trials is not None:
-        findings.extend(trials.check(read.trials, trials.UNSERVED_SEALS, read.decisions.keys()))
+        # a refused decision's record exists, so a trial citing it is no unknown decision (FR-026)
+        known = read.decisions.keys() | read.refused_decisions
+        findings.extend(trials.check(read.trials, trials.UNSERVED_SEALS, known))
     return findings
