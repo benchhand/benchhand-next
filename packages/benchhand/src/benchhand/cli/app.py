@@ -20,7 +20,7 @@ app.add_typer(record, name="record")
 
 
 @app.callback()
-def main() -> None:
+def root() -> None:
     """benchhand: agent-guided mechanical CAD."""
 
 

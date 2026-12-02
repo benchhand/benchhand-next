@@ -374,6 +374,6 @@ sequenceDiagram
   - Prototype `skills/cad-flow/references/flow.md` "Gate control" at `412b5d9`: RELEASE is a single human gate, and a release decision that isn't approved is refused.
 - (e) Migrate:
   - `docs/contract/record-migration.md`: [Dry run and apply](../contract/record-migration.md#dry-run-and-apply), on `main`: the ownership and lock order, the backup, the stopped apply, resume, undo, and "if that process was killed, delete the owner file by hand".
-  - Code on `main`: `packages/benchhand-core/src/benchhand_core/record/migrate/` (`service.py` `migrate`, `_lock_state`, `_run_for`, `_owned_apply`, `_write_all`, `_stopped`, `_current`, `undo`, `_owned_undo`, `_restore`, `MigrationStatus`; `recovery.py` `acquire_owner`, `release_owner`, `write_lock`, `write_backup`, `abandon`) and `packages/benchhand/src/benchhand/cli.py` (`record migrate`).
+  - Code on `main`: `packages/benchhand-core/src/benchhand_core/record/migrate/` (`service.py` `migrate`, `_lock_state`, `_run_for`, `_owned_apply`, `_write_all`, `_stopped`, `_current`, `undo`, `_owned_undo`, `_restore`, `MigrationStatus`; `recovery.py` `acquire_owner`, `release_owner`, `write_lock`, `write_backup`, `abandon`) and `packages/benchhand/src/benchhand/cli/app.py` (`record migrate`).
   - `docs/design-plan.md`: [Steps (phased)](../design-plan.md#steps-phased), Phase 1 ("typed reads and writes, validate, migrate and evidence").
   - `docs/phases/phase-0-1.md`: [Not built, which the plan puts in Phase 1](../phases/phase-0-1.md#not-built-which-the-plan-puts-in-phase-1).
