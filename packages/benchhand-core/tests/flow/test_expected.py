@@ -22,7 +22,6 @@ from benchhand_contracts.models.record.bundle_manifest_schema import (
 from benchhand_contracts.models.record.decision_schema import CommitmentKind
 from benchhand_core.flow import loader
 from benchhand_core.flow.expected import (
-    CASE_CHECKS,
     ISSUE_ACT,
     BundleRow,
     ExpectedCheck,
@@ -313,7 +312,7 @@ def _manifest(**recorded: Any) -> BenchhandSealedBundleManifestManifestJson:
     )
 
 
-@pytest.mark.parametrize("check", sorted(CASE_CHECKS))
+@pytest.mark.parametrize("check", ["fea.all_cases", "fea.stale_cases"])
 def test_the_check_a_manifest_records_attributes_an_analysis_failure_exactly(check: str) -> None:
     # record/bundle-manifest 1.2.0: the run's check id decides between the two analysis checks, whose pinned
     # identities the bundle both matches. The bundle is bound to the version its manifest names.
@@ -334,6 +333,42 @@ def test_a_manifest_without_the_check_fails_an_analysis_failure_closed() -> None
 def test_a_manifest_without_the_check_still_attributes_a_bundle_that_matches_one_check() -> None:
     sweep = _sweep("motion/v4/sweep-1", _row(ResultOutcome.fail)).with_manifest(_manifest())
     assert failed_checks((sweep,), SHA) == ("sweep.full",)
+
+
+@pytest.mark.parametrize(
+    ("ran", "expected"), [("fea.stale_cases", "fea.all_cases"), ("fea.all_cases", "fea.stale_cases")]
+)
+def test_a_bundle_counts_only_for_the_check_its_manifest_records(ran: str, expected: str) -> None:
+    # Only the sibling check ran: its passing bundle matches both analysis identities, but its manifest names the
+    # check it ran as, so the expected check has no bundle for the case and isn't present. Its other facts judge only
+    # the bundles found, so the invariant reports the case once, as missing (test_invariant).
+    run = _analysis("hinge_torque").with_manifest(_manifest(check=ran, expected_when_run=True))
+    cases = {expected: ("hinge_torque",), ran: ("hinge_torque",)}
+    evidence = match_expected(_expect(expected), (run,), cases, SHA)
+    assert evidence is not None
+    assert evidence.missing_cases == (MissingCase(expected, "hinge_torque"),)
+    assert [facts.present for facts in evidence.expected_checks] == [False]
+    assert evidence.results == ()
+    own = match_expected(_expect(ran), (run,), cases, SHA)
+    assert own is not None and [facts.present for facts in own.expected_checks] == [True]
+    assert [result.bundle for result in own.results] == [run.path]
+
+
+def test_a_bundle_whose_recorded_check_its_identity_doesnt_match_counts_for_no_check() -> None:
+    # The manifest names a check the bundle isn't evidence of, so the bundle stands in for neither analysis check.
+    run = _analysis("hinge_torque").with_manifest(_manifest(check="sweep.full"))
+    cases = {"fea.all_cases": ("hinge_torque",)}
+    evidence = match_expected(_expect("fea.all_cases", "sweep.full"), (run,), cases, SHA)
+    assert evidence is not None
+    assert [facts.present for facts in evidence.expected_checks] == [False, False]
+
+
+def test_a_failed_bundle_recording_a_check_its_identity_lacks_fails_closed() -> None:
+    # Its identity matches only the full sweep, but its run ran as another check, so its failure can't be told.
+    sweep = _sweep("motion/v4/sweep-1", _row(ResultOutcome.fail)).with_manifest(
+        _manifest(check="drawings.all")
+    )
+    assert failed_checks((sweep,), SHA) is None
 
 
 def test_a_failed_bundle_bound_to_another_manifest_is_another_versions() -> None:
