@@ -17,7 +17,7 @@ rule:
     - condition: iteration == "inner"
       output: >-
         ["validate"]
-        + (stage_order[stage] >= stage_order["layout"]
+        + (stage_order.entries[stage] >= stage_order.entries["layout"]
         ? ["scratch.build", "form_check.unit"] : [])
         + ["evidence.check_scratch"]
         + (stage == "detail"
@@ -32,17 +32,17 @@ rule:
     - condition: iteration == "commit"
       output: >-
         ["validate", "build"]
-        + (stale.exists(s, s.family == "form" && s.changed_part)
+        + (stale.items.exists(s, s.family == "form" && s.changed_part)
         ? ["form_check.changed"] : [])
         + ["static.changed_only"]
         + (version.has_independent_joint ? ["sweep.smoke_changed"] : [])
         + ["render.views"]
         + (version.has_independent_joint ? ["motion.default_render"] : [])
-        + (stage_order[stage] >= stage_order["layout"] ? ["bom.reconcile"] : [])
-        + (stage_order[stage] >= stage_order["detail"] ? ["fits.stackup"] : [])
-        + (stage_order[stage] >= stage_order["detail"]
-        && stale.exists(s, s.family == "drawing") ? ["drawings.parts"] : [])
-        + (stale.exists(s, s.family == "sourcing")
+        + (stage_order.entries[stage] >= stage_order.entries["layout"] ? ["bom.reconcile"] : [])
+        + (stage_order.entries[stage] >= stage_order.entries["detail"] ? ["fits.stackup"] : [])
+        + (stage_order.entries[stage] >= stage_order.entries["detail"]
+        && stale.items.exists(s, s.family == "drawing") ? ["drawings.parts"] : [])
+        + (stale.items.exists(s, s.family == "sourcing")
         ? ["sourcing.selection"] : [])
         + (version.git_commit ? ["recheck.stamp"] : [])
     # "Provisional gate": it reads the commit results and runs no static or
@@ -82,13 +82,13 @@ rule:
         ["validate", "bom.reconcile", "fits.stackup", "evidence.check",
         "recheck.stamp"]
         + (version.has_independent_joint
-        && stale.exists(s, s.family == "sweep") ? ["sweep.full"] : [])
-        + (stale.exists(s, s.family == "drawing") ? ["drawings.all"] : [])
-        + (stale.exists(s, s.family == "fea") ? ["fea.stale_cases"] : [])
+        && stale.items.exists(s, s.family == "sweep") ? ["sweep.full"] : [])
+        + (stale.items.exists(s, s.family == "drawing") ? ["drawings.all"] : [])
+        + (stale.items.exists(s, s.family == "fea") ? ["fea.stale_cases"] : [])
     # "Release": the guide and the seal run only after the user approved the
     # RELEASE gate ("After approval, seal"), so before it nothing runs;
     # release.py runs the evidence check itself and refuses a release
     # decision that isn't accepted.
-    - condition: iteration == "release" && gates.release.approved
+    - condition: iteration == "release" && gates.entries.release.approved
       output: '["validate", "bom.reconcile", "build_guide", "release.seal"]'
     - output: "[]"

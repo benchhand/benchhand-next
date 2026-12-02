@@ -89,7 +89,7 @@ def test_the_prototype_flow_validates() -> None:
 STAGE_CHECKS = {
     "seal": 'stage.id == "layout" || stage.index > 4',
     "freeze": 'stage.id == "design_freeze"',
-    "release": 'stage.id == "release" && gates.exists(g, g.id == "release" && g.approved)',
+    "release": 'stage.id == "release" && gates.items.exists(g, g.id == "release" && g.approved)',
 }
 STAGE_OUTPUTS = {
     "ground": ["product.yaml"],
@@ -288,10 +288,12 @@ def _staged_human_activation(*, unproved: bool, cites: list[str], approved: bool
         "prev_human_gate": {"approved": True},
         "version": {"label": "v3"},
         "provisional": {"id": "DR-012"},
-        "decisions": [
-            {"id": "DR-012", "accepts_unproved_intervals": False, "version": "v3"},
-            {"id": "DR-013", "accepts_unproved_intervals": True, "version": "v3"},
-        ],
+        "decisions": {
+            "items": [
+                {"id": "DR-012", "accepts_unproved_intervals": False, "version": "v3"},
+                {"id": "DR-013", "accepts_unproved_intervals": True, "version": "v3"},
+            ]
+        },
         "answer": {"approved": approved, "cites": cites},
     }
 
@@ -457,7 +459,7 @@ CHECKS_BY_ITERATION = [
         "commit, detail, stale form, drawings and sourcing",
         "commit",
         "detail",
-        {"stale": [{"family": "form", "changed_part": True}, {"family": "drawing"}, {"family": "sourcing"}]},
+        {"stale": {"items": [{"family": "form", "changed_part": True}, {"family": "drawing"}, {"family": "sourcing"}]}},
         ["validate", "build", "form_check.changed", "static.changed_only", "render.views", "bom.reconcile"]
         + ["fits.stackup", "drawings.parts", "sourcing.selection"],
     ),
@@ -501,21 +503,21 @@ CHECKS_BY_ITERATION = [
         "design freeze, a stale sweep, a movable joint",
         "design_freeze",
         "design_freeze",
-        {"stale": [{"family": "sweep"}], **JOINT},
+        {"stale": {"items": [{"family": "sweep"}]}, **JOINT},
         ["validate", "bom.reconcile", "fits.stackup", "evidence.check", "recheck.stamp", "sweep.full"],
     ),
     (
         "design freeze, a stale sweep, fixed joints only",
         "design_freeze",
         "design_freeze",
-        {"stale": [{"family": "sweep"}]},
+        {"stale": {"items": [{"family": "sweep"}]}},
         ["validate", "bom.reconcile", "fits.stackup", "evidence.check", "recheck.stamp"],
     ),
     (
         "design freeze, stale drawings and FEA",
         "design_freeze",
         "design_freeze",
-        {"stale": [{"family": "drawing"}, {"family": "fea"}]},
+        {"stale": {"items": [{"family": "drawing"}, {"family": "fea"}]}},
         ["validate", "bom.reconcile", "fits.stackup", "evidence.check", "recheck.stamp", "drawings.all"]
         + ["fea.stale_cases"],
     ),
@@ -524,7 +526,7 @@ CHECKS_BY_ITERATION = [
         "release, approved",
         "release",
         "release",
-        {"gates": {"release": {"approved": True}}},
+        {"gates": {"entries": {"release": {"approved": True}}}},
         ["validate", "bom.reconcile", "build_guide", "release.seal"],
     ),
 ]
@@ -536,12 +538,12 @@ def _checks_activation(iteration: str, stage: str, overrides: dict[str, Any]) ->
     return {
         "iteration": iteration,
         "stage": stage,
-        "stage_order": {name: index for index, name in enumerate(STAGES)},
+        "stage_order": {"entries": {name: index for index, name in enumerate(STAGES)}},
         "unit": {"moving_pairs_changed": False, "role": "cad-part-designer"},
         "record": {"requirements": []},
-        "stale": [],
+        "stale": {"items": []},
         "version": {"has_independent_joint": False, "git_commit": False},
-        "gates": {"release": {"approved": False}},
+        "gates": {"entries": {"release": {"approved": False}}},
         **overrides,
     }
 
@@ -663,7 +665,7 @@ def test_a_rule_list_with_an_explanation_on_every_choice_validates() -> None:
     for choice in fidelity["rule"]["match"]:
         choice["explanation"] = '"the fidelity of " + stage'
     assert violations(RULES_ID, fidelity) == []
-    assert explanation(fidelity, {"stage": "parts", "stage_order": {}}) == "the fidelity of parts"
+    assert explanation(fidelity, {"stage": "parts", "stage_order": {"entries": {}}}) == "the fidelity of parts"
 
 
 def test_every_dispatch_case_is_an_owned_obligation() -> None:
@@ -683,7 +685,7 @@ def test_the_prototype_dispatch_list_only_routes_owned_families() -> None:
     [("concept", "F0"), ("layout", "F1"), ("parts", "F2"), ("detail", "F3"), ("analysis", "F3")],
 )
 def test_the_prototype_fidelity_list_gives_the_stage_fidelity(stage: str, fidelity: str) -> None:
-    stage_order = {name: index for index, name in enumerate(STAGES)}
+    stage_order = {"entries": {name: index for index, name in enumerate(STAGES)}}
     assert first_match(_prototype_rules("fidelity"), {"stage": stage, "stage_order": stage_order}) == fidelity
 
 

@@ -51,11 +51,11 @@ def _activation(iteration: str, facts: VersionFacts) -> dict[str, Any]:
     return {
         "iteration": iteration,
         "stage": facts.stage,
-        "stage_order": STAGE_ORDER,
+        "stage_order": {"entries": STAGE_ORDER},
         "version": {"has_independent_joint": facts.has_independent_joint, "git_commit": ""},
-        "stale": [{"family": family, "changed_part": False} for family in sorted(facts.stale)],
+        "stale": {"items": [{"family": family, "changed_part": False} for family in sorted(facts.stale)]},
         "record": {"requirements": []},
-        "gates": {"release": {"approved": True}},
+        "gates": {"entries": {"release": {"approved": True}}},
         "unit": {"moving_pairs_changed": False, "role": ""},
     }
 
