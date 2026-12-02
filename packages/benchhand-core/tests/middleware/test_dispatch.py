@@ -315,8 +315,8 @@ class Spy:
 
 
 def test_an_unknown_name_reaches_the_steps_only_as_its_digest(registry: ToolRegistry, tmp_path: Path) -> None:
-    # STUB(bhn-mjd7, bhn-r4e5): the audit and provenance positions hold the shipped default steps until those
-    # steps land; their beads rerun this check through the real audit entry and stamp.
+    # STUB(bhn-mjd7): the audit position holds the shipped default step until the audit step lands; its bead
+    # reruns this check through the real audit entry. The provenance position holds the real step.
     name = f"secret.{SEED.replace('-', '_')}"
     seen: list[str] = []
     real = _steps_for(ChainSlots(), {})
@@ -335,6 +335,9 @@ def test_an_unknown_name_reaches_the_steps_only_as_its_digest(registry: ToolRegi
     assert any(digest in state for state in seen)
     assert codes_of(result) == [findings.DISPATCH_UNKNOWN_TOOL]
     assert name not in result.model_dump_json()
+    assert result.provenance is not None
+    assert result.provenance.tool_sha256 == digest
+    assert result.provenance.tool is None
     [line] = (tmp_path / ".benchhand" / "logs" / "chain.log").read_text().splitlines()
     assert "tool" not in json.loads(line)
     assert name not in line

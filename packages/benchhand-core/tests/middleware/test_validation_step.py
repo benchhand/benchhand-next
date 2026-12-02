@@ -50,6 +50,7 @@ from benchhand_core.middleware import (
 from benchhand_core.middleware.chain import ChainSteps, PassThroughStep, _steps_for
 from benchhand_core.middleware.descriptors import defined_flags
 from benchhand_core.middleware.digest import arguments_digest, canonical_json
+from benchhand_core.middleware.provenance import without_stamp
 from benchhand_core.middleware.registry import REGISTRY_FILE, REGISTRY_FOLDER
 from benchhand_core.middleware.step import NO_PROVIDER_RAN
 from benchhand_core.middleware.validation import (
@@ -529,7 +530,8 @@ def test_a_valid_payload_leaves_the_result_as_the_body_gave_it(tools: Tools) -> 
 
     result = tools.call(ENVELOPE_TOOL, encoded(VALID_ENVELOPE))
 
-    assert result == ok(PAYLOAD)
+    assert result.provenance is not None
+    assert without_stamp(result) == ok(PAYLOAD)
 
 
 class AddsAnInvalidFinding(PassThroughStep):
@@ -576,7 +578,9 @@ def test_a_chain_built_without_schemas_refuses_every_call() -> None:
     result = chain.call("example.tool", encoded({}), context())
 
     assert result.status is EnvelopeStatus.error
-    assert [f.code for f in result.findings] == [findings.VALIDATION_FAILED]
+    # With no contracts to name, the stamp can't be built either, and its warning stands in its place (FR-048).
+    assert [f.code for f in result.findings] == [findings.VALIDATION_FAILED, findings.PROVENANCE_NOT_STAMPED]
+    assert result.provenance is None
     assert ran == []
 
 

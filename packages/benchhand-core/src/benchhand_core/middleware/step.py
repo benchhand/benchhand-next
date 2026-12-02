@@ -11,20 +11,24 @@ ADR-0017 doesn't apply; whatever of them reaches the wire goes through a contrac
 
 from __future__ import annotations
 
+import copy
+import hashlib
 from dataclasses import dataclass, field
 from enum import StrEnum
-from io import BufferedReader
+from io import BufferedIOBase, BufferedReader
 from os import PathLike
 from pathlib import Path
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from benchhand_contracts import Envelope
 from pydantic import BaseModel
 
 from benchhand_core.middleware.containment import InputOutsideRoots, NamedRoot, open_contained
 from benchhand_core.middleware.descriptors import ToolDescriptor
-from benchhand_core.middleware.digest import file_sha256
 from benchhand_core.record.finding import Finding
+
+if TYPE_CHECKING:
+    from collections.abc import Buffer
 
 NO_PROVIDER_RAN = "no provider ran"
 """The ``warm_reason`` of a result whose work ran in no provider, which carries ``warm`` true (spec 008, FR-003)."""
@@ -68,42 +72,127 @@ class RefusedArgument:
 @dataclass(frozen=True)
 class ReportedInput:
     """An input file a body opened through ``open_input``: its root (None for the project), its path relative to
-    that root with ``/`` separators, and the sha256 of the bytes of the opened handle (FR-051, FR-065)."""
+    that root with ``/`` separators, and the sha256 of the bytes the body read through the handle (FR-051,
+    FR-065)."""
 
     root: NamedRoot | None
     path: str
     sha256: str
 
 
+class InputHandle(BufferedIOBase):
+    """The read-only handle ``open_input`` returns. It hashes each byte as the body reads it, so the digest is of
+    the bytes the body consumed: a partial read digests only what was read, and an edit in place between two
+    reads digests what the body saw (FR-065, research R10). It can't seek, so no byte is read twice or skipped
+    over."""
+
+    def __init__(self, inner: BufferedReader) -> None:
+        super().__init__()
+        self._inner = inner
+        self._hash = hashlib.sha256()
+
+    def hexdigest(self) -> str:
+        """The sha256 of the bytes read so far."""
+        return self._hash.hexdigest()
+
+    def readable(self) -> bool:
+        return True
+
+    def read(self, size: int | None = -1, /) -> bytes:
+        return self._seen(self._inner.read(size))
+
+    def read1(self, size: int = -1, /) -> bytes:
+        return self._seen(self._inner.read1(size))
+
+    def readinto(self, buffer: Buffer, /) -> int:
+        return self._seen_into(buffer, self._inner.readinto(buffer))
+
+    def readinto1(self, buffer: Buffer, /) -> int:
+        return self._seen_into(buffer, self._inner.readinto1(buffer))
+
+    def readline(self, size: int | None = -1, /) -> bytes:
+        return self._seen(self._inner.readline(-1 if size is None else size))
+
+    def close(self) -> None:
+        try:
+            self._inner.close()
+        finally:
+            super().close()
+
+    def _seen(self, data: bytes) -> bytes:
+        self._hash.update(data)
+        return data
+
+    def _seen_into(self, buffer: Buffer, count: int) -> int:
+        with memoryview(buffer) as view:
+            self._hash.update(view.cast("B")[:count])
+        return count
+
+
+@dataclass(frozen=True)
+class _OpenedInput:
+    """An input as it was opened: where it lies, and the handle whose digest grows as the body reads."""
+
+    root: NamedRoot | None
+    path: str
+    handle: InputHandle
+
+    def reported(self) -> ReportedInput:
+        return ReportedInput(root=self.root, path=self.path, sha256=self.handle.hexdigest())
+
+
 @dataclass
 class ToolReport:
-    """The input files and providers a tool body reports, which provenance reads (FR-051, FR-065). Provenance
-    (bhn-r4e5) adds the reported providers."""
+    """The input files and providers a tool body reports, which provenance reads (FR-051, FR-065).
+
+    While the body runs, each opened input's digest grows with its reads. ``freeze`` fixes each at the bytes read
+    so far, and the chain calls it as the body returns, so no read after that changes the stamp. A copy is
+    frozen the same way: it holds no handle, and a later read changes no copy."""
 
     context: CallContext
-    inputs: list[ReportedInput] = field(default_factory=list)
-    """The inputs opened inside an allowed root, in the order the body opened them."""
     refusals: list[Finding] = field(default_factory=list)
     """The ``chain.provenance.input_outside_roots`` finding of each refused input, which has no digest."""
+    providers: list[str] = field(default_factory=list)
+    """The registered name of each provider the body reported, in the order it reported them."""
+    _opened: list[_OpenedInput | ReportedInput] = field(default_factory=list, repr=False)
 
-    def open_input(self, path: str | PathLike[str]) -> BufferedReader:
+    @property
+    def inputs(self) -> list[ReportedInput]:
+        """The inputs opened inside an allowed root, in the order the body opened them, each with the digest of
+        the bytes read through its handle so far."""
+        return [item.reported() if isinstance(item, _OpenedInput) else item for item in self._opened]
+
+    def provider(self, name: str) -> None:
+        """Report that the call used the provider registered as ``name``. Only the name is taken: the stamp reads
+        the provider's version and code digest from what spec 010's host keeps, never from the provider's reply
+        (FR-066)."""
+        self.providers.append(str(name))
+
+    def open_input(self, path: str | PathLike[str]) -> InputHandle:
         """Open a reported input inside an allowed root and return its read-only handle, which the body reads and
-        closes. The digest is of that handle's bytes; the path is never opened again. A refused input is kept
-        in ``refusals`` and raises ``InputOutsideRoots``."""
+        closes. The digest is of the bytes the body reads through that handle; the path is never opened again.
+        A refused input is kept in ``refusals`` and raises ``InputOutsideRoots``."""
         try:
             contained = open_contained(path, self.context)
         except InputOutsideRoots as refused:
             self.refusals.append(refused.finding.model_copy(deep=True))
             raise
-        handle = contained.handle
-        try:
-            sha256 = file_sha256(handle)
-            handle.seek(0)
-        except BaseException:
-            handle.close()
-            raise
-        self.inputs.append(ReportedInput(root=contained.root, path=contained.path, sha256=sha256))
+        handle = InputHandle(contained.handle)
+        self._opened.append(_OpenedInput(root=contained.root, path=contained.path, handle=handle))
         return handle
+
+    def freeze(self) -> None:
+        """Fix each opened input's digest at the bytes read through its handle so far."""
+        self._opened = list(self.inputs)
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> ToolReport:
+        copied = ToolReport(
+            copy.deepcopy(self.context, memo),
+            [finding.model_copy(deep=True) for finding in self.refusals],
+            list(self.providers),
+        )
+        copied._opened = list(self.inputs)  # frozen entries: the copy shares no handle
+        return copied
 
 
 @dataclass(kw_only=True)
