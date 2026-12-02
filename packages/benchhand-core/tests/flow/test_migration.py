@@ -19,6 +19,7 @@ import yaml
 from benchhand_contracts.models.flow.activation_schema import CommitmentFacts
 from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_contracts.models.record.decision_schema import (
+    AcceptanceScope,
     Approval,
     Channel,
     CommitmentKind,
@@ -110,7 +111,6 @@ class Facts:
     sealed: tuple[BasisItem, ...] | None = SEALED
     failed: tuple[str, ...] | None = ("v1",)
     expected: tuple[str, ...] | None = ("sweep.full",)
-    unscoped: tuple[str, ...] | None = ("DR-002",)
     states: bool = True
     calls_migrated_current: bool = False
 
@@ -137,9 +137,6 @@ class Facts:
 
     def newly_expected_checks(self) -> Sequence[str] | None:
         return self.expected
-
-    def unscoped_acceptances(self) -> Sequence[str] | None:
-        return self.unscoped
 
 
 def facts_of(root: Path, **fields: Any) -> Facts:
@@ -190,11 +187,9 @@ def test_the_preview_writes_nothing_and_migrates_only_the_commitment_approvals(
     assert isinstance(states, JudgedCommitments)
     assert all(state.unconfirmed and not state.current for state in states.states)
     assert shown.phase != NOT_AVAILABLE and shown.phase.id == "choose"  # type: ignore[union-attr]
-    assert (shown.failed_versions, shown.expected_checks, shown.unscoped_acceptances) == (
-        ("v1",),
-        ("sweep.full",),
-        ("DR-002",),
-    )
+    assert (shown.failed_versions, shown.expected_checks) == (("v1",), ("sweep.full",))
+    # Every accepted lamp-arm design decision names no acceptance scope, so each is an unscoped acceptance.
+    assert shown.unscoped_acceptances == ("DR-001", "DR-002", "DR-003", "DR-004", "DR-005", "DR-010")
 
 
 def test_the_approach_and_brief_bind_each_named_item_on_its_own(lamp_arm: Path) -> None:
@@ -227,7 +222,6 @@ UNAVAILABLE = {
     "no states": ("states", {"states": False}),
     "no failed versions": ("failed_versions", {"failed": None}),
     "no expected checks": ("expected_checks", {"expected": None}),
-    "no unscoped acceptances": ("unscoped_acceptances", {"unscoped": None}),
 }
 
 
@@ -362,3 +356,26 @@ def test_a_commitment_the_record_holds_stays_and_its_approval_migrates_once(
     assert isinstance(shown.states, JudgedCommitments) and len(shown.states.states) == 2
     assert migrate(boundary(legacy), hybrid, facts, shown, today=TODAY).written
     assert [c["decision"] for c in product_flow(legacy)["commitments"]] == ["DR-013", "DR-015"]
+
+
+def _design(key: str, status: Status1, **fields: Any) -> Decision:
+    front = DesignDecision(
+        id=key, kind="design", title=f"Design decision {key}", date="2026-11-21", status=status, **fields
+    )
+    return Decision(slug="a-design-decision", front=front, body="A legacy design decision.\n")
+
+
+def test_the_unscoped_acceptances_come_from_the_decision_records(legacy: Path, hybrid: Flow) -> None:
+    """No provider supplies them, no heuristic picks them, and apply doesn't wait on them (ruling G4, Q2)."""
+    scope = AcceptanceScope(
+        requirement="REQ-001", obligation="sweep@REQ-001", version="v1", bundle=".benchhand/sealed/v1/sweep",
+        result="b" * 64,
+    )  # fmt: skip
+    save_decision(legacy, _design("DR-018", Status1.accepted, accepts=scope))  # scoped
+    save_decision(legacy, _design("DR-019", Status1.rejected))  # accepts nothing
+    save_decision(legacy, _design("DR-020", Status1.accepted, confirms=["DR-002"]))  # confirms DR-002
+    facts = facts_of(legacy)
+    shown = preview(legacy, hybrid, facts)
+    assert shown.unscoped_acceptances == ("DR-001", "DR-003", "DR-004", "DR-005", "DR-010", "DR-020")
+    assert shown.status is PreviewStatus.ready
+    assert migrate(boundary(legacy), hybrid, facts, shown, today=TODAY).written

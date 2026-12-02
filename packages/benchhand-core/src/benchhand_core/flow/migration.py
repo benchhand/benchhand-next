@@ -16,22 +16,26 @@ The migration backfills no consent:
   those gates. Under the shipped hybrid profile, `layout_freeze` gives the approach, `design_freeze` the
   freeze and `release` the issue. The brief's gate is new in the hybrid profile, so no legacy decision gives
   a brief, and the INTENT route never becomes one. Every other gate decision stays as it is, and the preview
-  lists it.
+  lists it. STUB(bhn-snsr): the record migration turns a prototype gate decision into a design decision
+  without its gate, so a prototype-migrated record gives no migrated commitment, which fails closed: the owner
+  makes each commitment again. A structured prototype-gate field on the design decision will name the gate.
 - A migrated commitment names its legacy approval as its `decision` and its `migrated_from`, so it is
   unconfirmed, and it blocks freeze and issue until the owner confirms it (FR-069). The migration writes no
   decision that commits, confirms or accepts.
 - A legacy acceptance keeps what it states. The migration infers no scope, so an acceptance without an
-  `accepts` scope stays unscoped and counts for no result (FR-071). The preview lists the unscoped acceptances.
+  `accepts` scope stays unscoped and counts for no result (FR-071). The preview lists every such acceptance
+  straight from the decision records: each accepted design decision with no `accepts` that no decision
+  confirms. No heuristic picks them out, and none grants a scope.
 - A failed version stays failed: the migration writes nothing about versions or results.
 
 The write is one commit of the write boundary (FR-061): a design decision that records the move, and the
 `product.yaml` effect, which names the hybrid profile and appends the migrated commitments. A record that
 already names the hybrid profile gives no write, so running the migration twice writes no second decision.
 
-STUB(bhn-bmzl): the failed versions, the newly expected checks, the commitment states, the unscoped acceptances,
-the record a version was built from and the sealed files of a freeze or issue come from `MigrationFacts`,
-which the activation builder implements. Until it does, its caller's provider answers None, and the preview
-shows that section as not available, never as empty.
+STUB(bhn-bmzl): the failed versions, the newly expected checks and the commitment states, with the record a
+version was built from and the sealed files of a freeze or issue that a commitment's basis binds, come from
+`MigrationFacts`, which the activation builder implements. Until it does, its caller's provider answers None,
+and the preview shows that section as not available, never as empty.
 
 STUB(bhn-mol-g7o.5): the CLI command and the tool that run `preview` and `migrate`.
 """
@@ -114,7 +118,6 @@ _MESSAGES = {
     "states": "the migration can't show the state of each commitment yet, so it can't run",
     "failed_versions": "the migration can't show the failed versions yet, so it can't run",
     "expected_checks": "the migration can't show the newly expected checks yet, so it can't run",
-    "unscoped_acceptances": "the migration can't show the unscoped acceptances yet, so it can't run",
 }
 _OTHER_PROFILE = "this record runs under a flow profile this migration doesn't move from"
 _UNSETTLED = "an earlier flow write to this file isn't settled, so the migration can't read it"
@@ -181,10 +184,6 @@ class MigrationFacts(Protocol):
         """The check ids the hybrid profile's pinned check list expects that the legacy profile didn't (FR-072)."""
         ...
 
-    def unscoped_acceptances(self) -> Sequence[str] | None:
-        """The decisions that accept results without an acceptance scope, which count for no result (FR-071)."""
-        ...
-
 
 @dataclass(frozen=True)
 class MigrationPreview:
@@ -242,9 +241,27 @@ def _number(decision: Decision) -> int:
 
 
 def _gate_decisions(record: Record, ignored: frozenset[str]) -> list[GateDecision]:
-    """The effective gate decisions of `record`, in id order (FR-061: every reader ignores the rest)."""
-    decisions = sorted((d for d in record.decisions.values() if d.id not in ignored), key=_number)
-    return [d.front for d in decisions if isinstance(d.front, GateDecision)]
+    """The effective gate decisions of `record`, in id order (FR-061: every reader ignores the rest).
+
+    STUB(bhn-snsr): a prototype gate decision that the record migration made a design decision isn't one."""
+    return [d.front for d in _effective(record, ignored) if isinstance(d.front, GateDecision)]
+
+
+def _effective(record: Record, ignored: frozenset[str]) -> list[Decision]:
+    return sorted((d for d in record.decisions.values() if d.id not in ignored), key=_number)
+
+
+def _unscoped_acceptances(record: Record, ignored: frozenset[str]) -> tuple[str, ...]:
+    """Each effective accepted design decision with no `accepts` scope that no effective decision confirms, in id
+    order: an acceptance that counts for no result until the owner confirms or scopes it (FR-071, ruling G4)."""
+    decisions = _effective(record, ignored)
+    designs = [d.front for d in decisions if isinstance(d.front, DesignDecision)]
+    confirmed = {key for front in designs for key in front.confirms or ()}
+    return tuple(
+        front.id
+        for front in designs
+        if front.status is Status1.accepted and front.accepts is None and front.id not in confirmed
+    )
 
 
 def _migrates(front: GateDecision, kinds: dict[str, CommitmentKind], withdrawn: set[str]) -> bool:
@@ -358,7 +375,7 @@ def _plan(record: Record, ignored: frozenset[str], flow: Flow, facts: MigrationF
         kept=tuple(kept),
         failed_versions=_listed(facts.failed_versions()),
         expected_checks=_listed(facts.newly_expected_checks()),
-        unscoped_acceptances=_listed(facts.unscoped_acceptances()),
+        unscoped_acceptances=_unscoped_acceptances(record, ignored),
     )
     missing = tuple(
         error(SECTION_NOT_AVAILABLE, PRODUCT, message)
