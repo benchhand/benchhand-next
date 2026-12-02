@@ -81,11 +81,17 @@ def test_each_sc_001_reject_case_fails_the_check_at_its_line_and_column(
     assert _issue(host, slot, expression) == CheckIssue(CHECK_FAILED, 1, column, message)
 
 
-def test_the_sc_001_omitted_field_case_fails_the_check_at_its_line_and_column(generated_profiles: Path) -> None:
+def test_the_sc_001_omitted_field_case_fails_the_check_at_its_line_and_column(
+    generated_profiles: Path,
+) -> None:
     # On a generated test scope: no shipped scope omits a field.
     part = generated_host(generated_profiles, {ScopeSlot.checks_by_iteration: TEST_PART})
-    message = f"{PART_TYPE} has no field intent in this scope: the contract lacks it or the scope leaves it out"
-    assert _issue(part, ScopeSlot.checks_by_iteration, "part.intent") == CheckIssue(CHECK_FAILED, 1, 5, message)
+    message = (
+        f"{PART_TYPE} has no field intent in this scope: the contract lacks it or the scope leaves it out"
+    )
+    assert _issue(part, ScopeSlot.checks_by_iteration, "part.intent") == CheckIssue(
+        CHECK_FAILED, 1, 5, message
+    )
 
 
 def test_three_issues_are_returned_in_one_result(host: CelHost) -> None:
@@ -174,9 +180,7 @@ def test_both_options_hold_false(host: CelHost) -> None:
 
 
 def test_messages_hold_no_literal_of_the_expression(host: CelHost) -> None:
-    expression = (
-        'gate.id == "hunter2-literal" && gate.nope == "x" && "s3cret" + 1 == 2 && undeclared_v'
-    )
+    expression = 'gate.id == "hunter2-literal" && gate.nope == "x" && "s3cret" + 1 == 2 && undeclared_v'
     result = host.check(ScopeSlot.gate_requirement, expression)
     assert len(result.issues) == 3
     for issue in result.issues:

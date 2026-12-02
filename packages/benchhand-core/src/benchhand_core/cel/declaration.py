@@ -138,7 +138,9 @@ def _scalar_json_type(node: dict[str, Any]) -> str | None:
     if "type" in node:
         declared = node["type"]
         return declared if isinstance(declared, str) else None
-    values = node["enum"] if isinstance(node.get("enum"), list) else [node["const"]] if "const" in node else []
+    values = (
+        node["enum"] if isinstance(node.get("enum"), list) else [node["const"]] if "const" in node else []
+    )
     kinds = {_value_type(value) for value in values}
     if kinds == {"integer", "number"}:
         kinds = {"number"}

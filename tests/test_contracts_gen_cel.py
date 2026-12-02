@@ -1054,7 +1054,9 @@ def test_scope_file_refusal_stops_generate_and_drift(tmp_path: Path) -> None:
     (contracts_dir / "node_modules").symlink_to(source / "node_modules")
     scope_file = contracts_dir / SCOPE_FILE_NAME
     scope_file.write_text(
-        scope_file.read_text().replace("pointer: /$defs/GateActivation/properties/gate\n", "pointer: /$defs/absent\n")
+        scope_file.read_text().replace(
+            "pointer: /$defs/GateActivation/properties/gate\n", "pointer: /$defs/absent\n"
+        )
     )
     tree = tmp_path / "tree"
     with pytest.raises(ScopeFileRefused) as refused:
