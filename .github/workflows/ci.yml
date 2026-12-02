@@ -204,9 +204,11 @@ jobs:
         run: |
           echo "$RESULTS"
           for result in $RESULTS; do
+            if [ "$result" = prose=skipped ] && [ "$EVENT" != pull_request ]; then
+              continue
+            fi
             case "$result" in
               *=success) ;;
-              prose=skipped) [ "$EVENT" = pull_request ] && exit 1 ;;
               *) exit 1 ;;
             esac
           done

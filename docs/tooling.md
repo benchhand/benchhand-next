@@ -139,6 +139,19 @@ The tests set the length of a run. Inside `just check` they take 73 to 82 s, and
 
 `ci.yml` runs on every push to `main` and every pull request, except a pull request that changes only `reference/**`. Its jobs run every test with coverage (four `tests` shards), the wheel tests (which build a wheel of each package and install it outside the checkout), the TypeScript type check and `contracts-check`; the `check` job gates on all of them. Of the last 30 runs on `main` (checked on 2026-11-28), the `check` job passed 21 times, was cancelled 8 times and failed once. For the code, CI is the full gate: it runs every recipe that `just check` runs.
 
+### CI run time
+
+Measured on 2026-12-02 from the job timestamps of each run (`gh run view <run> --json jobs`).
+
+| | Before: one `check` job (main, run 46803224111) | After: separate jobs (this branch, run 46816005551) |
+| --- | ---: | ---: |
+| Slowest job | 567 s (`check`) | 262 s (`tests (3/4)`) |
+| Run, start to finish | 567 s | 282 s |
+| Tests | 504 s in one step | 137 s to 220 s per shard (four shards) |
+| Wheels, TypeScript, contracts, prose | 23 s of steps in the same job | 15 s to 55 s per job, setup included, beside the tests |
+
+The cap is 15 minutes per job. An earlier run of the single job (run 46794419314) took 890 s, 817 s of it in the tests, so the cap was close. The test shards are about 20 s of setup plus the tests. The shards are unequal because `tests/.test_durations` was recorded on a developer laptop, not on a CI runner. Refresh it with `just test-durations` when a shard drifts far from the others.
+
 Why CI looked as if it didn't build or test:
 
 - Every one of those 30 runs was red, because the `hooks` job failed: the whitespace fixers rewrote files under `.specify/` and `.beads/metadata.json`. A red run hides a passing `check` job.
