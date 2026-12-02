@@ -48,6 +48,7 @@ import "./envelope/envelope.tsp";
 import "./flow/activation.tsp";
 import "./flow/flow.tsp";
 import "./flow/rules.tsp";
+import "./flow/view.tsp";
 import "./jobs/job.tsp";
 import "./policy/contribution.tsp";
 import "./provider/manifest.tsp";
