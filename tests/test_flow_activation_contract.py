@@ -2,8 +2,8 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""flow/activation 0.3.0: the variables each flow slot and rule-list kind sees (spec 001, FR-001, FR-004,
-FR-045, FR-057, FR-059, FR-060, FR-070, FR-071).
+"""flow/activation 0.4.0: the variables each flow slot and rule-list kind sees (spec 001, FR-001, FR-004,
+FR-014, FR-045, FR-057, FR-059, FR-060, FR-070, FR-071).
 
 Each activation is typed by the contracts generator's structural walk (``contracts_gen.cel_scopes``), as one
 message per slot. Every member read of the prototype fixture's expressions and rule lists is then resolved
@@ -282,6 +282,12 @@ OPEN_MAJOR_FREE = (
             "version.expected_checks.all(c, c.present && c.bound && c.sealed && c.complete)",
         ),
         ("stage_check", "version.results.all(r, !(r.due && r.in_scope) || r.outcome == 'pass')"),
+        # FR-014: the fast checks a staged gate's provisional step requires.
+        (
+            "gate_requirement",
+            "has(version.provisional_checks) && version.provisional_checks.items.all(id,"
+            ' version.fast_checks.exists(c, c.id == id && c.status == "pass" && c.current))',
+        ),
         ("stage_check", "version.outputs.all(o, o.sealed) && version.failed.size() == 0"),
         (
             "gate_requirement",
@@ -540,6 +546,24 @@ def test_has_tells_version_findings_not_yet_built_from_a_version_with_none(
 
 
 FINDINGS_LISTS = [("LightReviewFacts", "LightReviewFindings"), ("CritiqueFacts", "CritiqueFindings")]
+
+
+def test_the_provisional_checks_are_an_optional_message_of_check_ids(tmp_path: Path) -> None:
+    # FR-014: the set is an optional message wrapping its items, so has(version.provisional_checks) tells a set
+    # not yet derived from an empty one (ADR-0020), as with version.findings.
+    scope = _per_variable_scope(tmp_path, "gate_requirement", ["version"])
+    assert _message_fields(scope, "VersionFacts")["provisional_checks"] is False
+    assert _message_fields(scope, "ProvisionalChecks") == {"items": True}
+    messages = {m.full_name: m for m in scope.messages}
+    checks = messages["benchhand.contracts.flow.activation.ProvisionalChecks"]
+    assert {f.name: f.type.cel_name for f in checks.fields} == {"items": "list(string)"}
+
+
+def test_the_provisional_checks_refuse_a_repeated_check() -> None:
+    schema = f"{ACTIVATION_ID}#/$defs/ProvisionalChecks"
+    assert violations(schema, {"items": ["static.result"]}) == []
+    twice = violations(schema, {"items": ["static.result", "static.result"]})
+    assert [v.schema_path.rsplit("/", 1)[-1] for v in twice] == ["uniqueItems"]
 
 
 @pytest.mark.parametrize(("model", "wrapper"), FINDINGS_LISTS)

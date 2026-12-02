@@ -38,9 +38,19 @@ KEY_GATES = {
     LEGACY: {"layout_freeze", "design_freeze", "release"},
     HYBRID: {"brief", "layout_freeze", "design_freeze", "release"},
 }
-# STUB(bhn-tsiu): the activation carries no provisional required set, so each staged gate's provisional step holds
-# this always-false requirement, which refuses the step until it does.
-PROVISIONAL_PLACEHOLDER = "false"
+# The prototype's checks_by_iteration list at the provisional iteration, on a version with no independent joint
+# (tests/fixtures/flow/prototype-412b5d9/checks-by-iteration.celpolicy): the fast checks a staged gate's
+# provisional step requires. evidence.check_stage_after_advance runs after the stage advances, so it is no
+# prerequisite of the step and isn't in the set.
+PROVISIONAL_CHECKS = (
+    "validate.result",
+    "render.visibility_result",
+    "bom.result",
+    "fits.stackup_result",
+    "form_check.result",
+    "static.result",
+    "evidence.check_stage",
+)
 # Each late fact (FR-060), as the path an expression reads it by and where the test activation holds it.
 LATE_FACTS = {
     "light_review.mechanical": ("light_review", "mechanical"),
@@ -123,7 +133,8 @@ def _gate_activation(shipped: Shipped, gate: Mapping[str, Any]) -> dict[str, Any
     """A gate activation on which every requirement of every step of `gate` holds."""
     version = {
         "label": "v3",
-        "fast_checks": [{"id": "validate", "status": "pass", "current": True}],
+        "fast_checks": [{"id": check, "status": "pass", "current": True} for check in PROVISIONAL_CHECKS],
+        "provisional_checks": {"items": list(PROVISIONAL_CHECKS)},
         "drawings": [{"id": "DWG-001", "published": True}],
         "failed": [],
         "outputs": [],
@@ -211,17 +222,6 @@ class Requirement(NamedTuple):
 
 
 def _requirements(shipped: Shipped) -> Iterator[Requirement]:
-    """Each gate requirement but the provisional placeholders, which `_placeholders` gives."""
-    for requirement in _every_requirement(shipped):
-        if requirement.text != PROVISIONAL_PLACEHOLDER:
-            yield requirement
-
-
-def _placeholders(shipped: Shipped) -> list[Requirement]:
-    return [r for r in _every_requirement(shipped) if r.text == PROVISIONAL_PLACEHOLDER]
-
-
-def _every_requirement(shipped: Shipped) -> Iterator[Requirement]:
     for g, gate in enumerate(shipped.data["gates"]):
         for step, expressions in gate["requires"].items():
             for e, text in enumerate(expressions):
@@ -464,34 +464,84 @@ def test_the_provisional_step_needs_every_fast_check_passed_and_current(
         assert not all(_eval(shipped, pointer, activation) is True for pointer in pointers), gate["id"]
 
 
-def test_each_staged_gate_has_one_provisional_placeholder_and_it_refuses(shipped: Shipped) -> None:
-    staged = [g for g in shipped.data["gates"] if g["kind"] == STAGED]
-    placeholders = _placeholders(shipped)
-    assert [(r.gate["id"], r.step) for r in placeholders] == [(g["id"], "provisional") for g in staged]
-    for requirement in placeholders:
-        activation = _gate_activation(shipped, requirement.gate)
-        assert _eval(shipped, requirement.pointer, activation) is False, requirement.pointer
+def _provisional_refusals(
+    shipped: Shipped, gate: Mapping[str, Any], activation: Mapping[str, Any]
+) -> list[str]:
+    """The pointers of `gate`'s provisional requirements that don't hold on `activation`."""
+    _contract("GateActivation", dict(activation))
+    return [
+        r.pointer
+        for r in _requirements(shipped)
+        if r.gate is gate and r.step == "provisional" and _eval(shipped, r.pointer, activation) is not True
+    ]
 
 
-def test_a_fast_check_set_missing_a_required_result_is_refused_through_the_placeholder(
-    shipped: Shipped,
-) -> None:
-    # The pinned provisional rule needs static.result among others; the activation can't say so yet, so only the
-    # STUB(bhn-tsiu) placeholder refuses the step.
-    for gate in shipped.data["gates"]:
-        if gate["kind"] != STAGED:
-            continue
+def _staged(shipped: Shipped) -> list[dict[str, Any]]:
+    staged = [gate for gate in shipped.data["gates"] if gate["kind"] == STAGED]
+    assert [gate["id"] for gate in staged] == ["layout_freeze", "parts", "detail", "analysis"]
+    return staged
+
+
+def test_the_provisional_step_passes_on_the_complete_required_set(shipped: Shipped) -> None:
+    for gate in _staged(shipped):
+        assert _provisional_refusals(shipped, gate, _gate_activation(shipped, gate)) == [], gate["id"]
+
+
+@pytest.mark.parametrize("missing", PROVISIONAL_CHECKS)
+def test_a_fast_check_set_missing_one_required_result_is_refused(shipped: Shipped, missing: str) -> None:
+    # The fast checks that remain all passed and are current, so only the required-set requirement refuses.
+    for gate in _staged(shipped):
         activation = _gate_activation(shipped, gate)
-        activation["version"]["fast_checks"] = [{"id": "validate.result", "status": "pass", "current": True}]
-        _contract("GateActivation", activation)
-        refusing = [
-            r.pointer
-            for r in _every_requirement(shipped)
-            if r.gate is gate
-            and r.step == "provisional"
-            and _eval(shipped, r.pointer, activation) is not True
-        ]
-        assert refusing == [r.pointer for r in _placeholders(shipped) if r.gate is gate], gate["id"]
+        checks = activation["version"]["fast_checks"]
+        activation["version"]["fast_checks"] = [c for c in checks if c["id"] != missing]
+        refusing = _provisional_refusals(shipped, gate, activation)
+        assert len(refusing) == 1, (gate["id"], refusing)
+        assert "version.provisional_checks" in _text(shipped, refusing[0]), gate["id"]
+
+
+@pytest.mark.parametrize(
+    "required",
+    [
+        {"id": "static.result", "status": "fail", "current": True},
+        {"id": "static.result", "status": "unknown", "current": True},
+        {"id": "static.result", "status": "pass", "current": False},
+    ],
+    ids=["failed", "unknown", "stale"],
+)
+def test_a_required_fast_check_that_didnt_pass_or_is_stale_is_refused(
+    shipped: Shipped, required: dict[str, Any]
+) -> None:
+    # Both the every-fast-check requirement and the required-set requirement refuse it.
+    for gate in _staged(shipped):
+        activation = _gate_activation(shipped, gate)
+        checks = activation["version"]["fast_checks"]
+        activation["version"]["fast_checks"] = [required if c["id"] == required["id"] else c for c in checks]
+        refusing = _provisional_refusals(shipped, gate, activation)
+        assert len(refusing) == 2, (gate["id"], refusing)
+        texts = [_text(shipped, pointer) for pointer in refusing]
+        assert any("version.provisional_checks" in text for text in texts), gate["id"]
+
+
+def test_the_provisional_step_is_refused_while_the_required_set_isnt_derived(shipped: Shipped) -> None:
+    # STUB(bhn-bmzl): no producer fills version.provisional_checks yet, so every provisional step is refused.
+    for gate in _staged(shipped):
+        activation = _without(_gate_activation(shipped, gate), ("version", "provisional_checks"))
+        refusing = _provisional_refusals(shipped, gate, activation)
+        assert len(refusing) == 1, (gate["id"], refusing)
+        assert "has(version.provisional_checks)" in _text(shipped, refusing[0]), gate["id"]
+
+
+def test_an_empty_required_set_leaves_only_the_fast_checks_requirement(shipped: Shipped) -> None:
+    for gate in _staged(shipped):
+        activation = _gate_activation(shipped, gate)
+        activation["version"]["provisional_checks"] = {"items": []}
+        assert _provisional_refusals(shipped, gate, activation) == [], gate["id"]
+        activation["version"]["fast_checks"] = []
+        assert _provisional_refusals(shipped, gate, activation) != [], gate["id"]
+
+
+def _text(shipped: Shipped, pointer: str) -> str:
+    return next(r.text for r in _requirements(shipped) if r.pointer == pointer)
 
 
 # --- the stage checks (FR-046, FR-057) ---------------------------------------------------------------------

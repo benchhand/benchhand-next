@@ -25,6 +25,7 @@ export declare const validateLightReviewFindings: ValidateFunction;
 export declare const validateReviewReturn: ValidateFunction;
 export declare const validateLightReviewFinding: ValidateFunction;
 export declare const validateVersionFacts: ValidateFunction;
+export declare const validateProvisionalChecks: ValidateFunction;
 export declare const validateVersionFindings: ValidateFunction;
 export declare const validateFindingFacts: ValidateFunction;
 export declare const validateFastCheckFacts: ValidateFunction;

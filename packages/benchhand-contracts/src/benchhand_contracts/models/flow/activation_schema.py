@@ -148,6 +148,18 @@ class LightReviewFinding(ContractModel):
     """
 
 
+class ProvisionalChecks(ContractModel):
+    """
+    The fast checks a provisional step requires on one version, each once
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    items: list[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$")]]
+
+
 class DrawingFacts(ContractModel):
     """
     One drawing of a version
@@ -1001,6 +1013,10 @@ class VersionFacts(ContractModel):
     fast_checks: list[FastCheckFacts]
     """
     The version's fast checks. current is derived from the fingerprints
+    """
+    provisional_checks: ProvisionalChecks | None = None
+    """
+    The fast checks a staged gate's provisional step requires on this version: those the pinned checks_by_iteration list selects for this version's facts at the provisional iteration, with the gate's stage. The set holds only the step's pre-advance prerequisites: a check that runs after the stage advances, such as the prototype's evidence.check_stage_after_advance, is never in it. Each must be among fast_checks, passed and current (FR-014). A list wrapped in a message, so has(version.provisional_checks) tells a set not yet derived from an empty one (ADR-0020: a repeated field has no presence). Absent until it is derived, and on any activation but a staged gate's
     """
     drawings: list[DrawingFacts]
     """
