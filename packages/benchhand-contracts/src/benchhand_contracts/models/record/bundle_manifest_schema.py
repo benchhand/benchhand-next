@@ -99,3 +99,9 @@ class BenchhandSealedBundleManifestManifestJson(ContractModel):
     """
     A version-bound bundle's record of whether the check that produced it was expected for the version when it ran: true when the pinned check list selected it under the profile in force, false for a diagnostic that no freeze or issue expected. The engine writes it when the check runs and never at read time. An absent value counts as expected, so a failure of a bundle that predates the field keeps its version ineligible (spec 001, FR-017 and FR-072)
     """
+    check: Annotated[
+        str | None, Field(examples=["fea.stale_cases"], pattern="^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$")
+    ] = None
+    """
+    A version-bound bundle's record of the check id the run ran as. It decides between checks whose pinned identities the bundle matches, such as fea.all_cases and fea.stale_cases. The engine writes it when the check runs. A bundle without it that matches several checks is attributed to none of them, so its failure fails closed (spec 001, FR-017 and FR-072)
+    """
