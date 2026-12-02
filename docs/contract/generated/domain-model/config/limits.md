@@ -38,8 +38,8 @@ One registered limit and its value in force (FR-071 to FR-075). minimum is at mo
 | `default` | `integer` | yes | The entry's default, from its owner's settings model |
 | `minimum` | `integer` | yes | The entry's minimum, from its owner's settings model |
 | `ceiling` | `integer` | yes | The entry's hard ceiling |
-| `unit` | `enum bytes\|entries\|levels\|seconds\|milliseconds\|days` | yes | What the limit counts |
-| `source` | `enum default\|user\|project\|cli` | yes | The layer that set the value: the default, the user's file, the project's file or --limit |
+| `unit` | `LimitUnit = bytes\|entries\|levels\|seconds\|milliseconds\|days` | yes | What the limit counts |
+| `source` | `LimitSource = default\|user\|project\|cli` | yes | The layer that set the value: the default, the user's file, the project's file or --limit |
 | `file` | `string` | no | The file that set the value, shown with ~ for the home folder (FR-065). Only for a user or project source |
 | `project_may_raise` | `boolean` | yes | Whether a project's file may raise the limit. It may always lower it (FR-074) |
 
@@ -60,3 +60,12 @@ The arguments of config.set, which benchhand config set runs. The body checks va
 | `name` | `string` | yes | A limit's name, `<table>.<field>` in benchhand.toml, such as jobs.result_max_bytes |
 | `value` | `integer` | yes | The value to write |
 | `target` | `enum user\|project` | yes | The file to write: the user's benchhand.toml, or with --project DIR that project's |
+
+## Enums
+
+Named enum definitions, and the enums of fields that have more than 6 values, which the field's type does not spell out. Enums have no colour in the diagrams.
+
+| Enum | Values | Description |
+|---|---|---|
+| `LimitUnit` | `bytes`, `entries`, `levels`, `seconds`, `milliseconds`, `days` | What a limit counts (ADR-0024, decision 2). The registry in benchhand_core.config.limits uses this vocabulary |
+| `LimitSource` | `default`, `user`, `project`, `cli` | The layer that set a limit's value (FR-072): the default, the user's file, the project's file or --limit. The registry in benchhand_core.config.limits uses this vocabulary |

@@ -156,8 +156,8 @@ Type: object
 | `default` | integer | yes | The entry's default, from its owner's settings model |
 | `minimum` | integer | yes | The entry's minimum, from its owner's settings model |
 | `ceiling` | integer | yes | The entry's hard ceiling |
-| `unit` | one of `"bytes"`, `"entries"`, `"levels"`, `"seconds"`, `"milliseconds"`, `"days"` | yes | What the limit counts |
-| `source` | one of `"default"`, `"user"`, `"project"`, `"cli"` | yes | The layer that set the value: the default, the user's file, the project's file or --limit |
+| `unit` | [`LimitUnit`](#limitunit) | yes | What the limit counts |
+| `source` | [`LimitSource`](#limitsource) | yes | The layer that set the value: the default, the user's file, the project's file or --limit |
 | `file` | string | no | The file that set the value, shown with ~ for the home folder (FR-065). Only for a user or project source `minLength: 1` |
 | `project_may_raise` | boolean | yes | Whether a project's file may raise the limit. It may always lower it (FR-074) |
 
@@ -214,3 +214,15 @@ Condition:
   }
 }
 ```
+
+### `LimitUnit`
+
+What a limit counts (ADR-0024, decision 2). The registry in benchhand_core.config.limits uses this vocabulary
+
+Type: one of `"bytes"`, `"entries"`, `"levels"`, `"seconds"`, `"milliseconds"`, `"days"`
+
+### `LimitSource`
+
+The layer that set a limit's value (FR-072): the default, the user's file, the project's file or --limit. The registry in benchhand_core.config.limits uses this vocabulary
+
+Type: one of `"default"`, `"user"`, `"project"`, `"cli"`

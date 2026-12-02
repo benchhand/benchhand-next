@@ -819,23 +819,11 @@
         },
         "unit": {
           "description": "What the limit counts",
-          "enum": [
-            "bytes",
-            "entries",
-            "levels",
-            "seconds",
-            "milliseconds",
-            "days"
-          ]
+          "$ref": "#/$defs/config.limits.LimitUnit"
         },
         "source": {
           "description": "The layer that set the value: the default, the user's file, the project's file or --limit",
-          "enum": [
-            "default",
-            "user",
-            "project",
-            "cli"
-          ]
+          "$ref": "#/$defs/config.limits.LimitSource"
         },
         "file": {
           "description": "The file that set the value, shown with ~ for the home folder (FR-065). Only for a user or project source",
@@ -890,6 +878,28 @@
             }
           }
         }
+      ]
+    },
+    "config.limits.LimitSource": {
+      "description": "The layer that set a limit's value (FR-072): the default, the user's file, the project's file or --limit. The registry in benchhand_core.config.limits uses this vocabulary",
+      "type": "string",
+      "enum": [
+        "default",
+        "user",
+        "project",
+        "cli"
+      ]
+    },
+    "config.limits.LimitUnit": {
+      "description": "What a limit counts (ADR-0024, decision 2). The registry in benchhand_core.config.limits uses this vocabulary",
+      "type": "string",
+      "enum": [
+        "bytes",
+        "entries",
+        "levels",
+        "seconds",
+        "milliseconds",
+        "days"
       ]
     },
     "envelope.envelope.EnvelopeNextAction": {

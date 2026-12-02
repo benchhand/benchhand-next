@@ -20,8 +20,8 @@ direction: right
     "default": "integer" { constraint: "req" }
     "minimum": "integer" { constraint: "req" }
     "ceiling": "integer" { constraint: "req" }
-    "unit": "enum bytes|entries|levels|seconds|milliseconds|days" { constraint: "req" }
-    "source": "enum default|user|project|cli" { constraint: "req" }
+    "unit": "LimitUnit = bytes|entries|levels|seconds|milliseconds|days" { constraint: "req" }
+    "source": "LimitSource = default|user|project|cli" { constraint: "req" }
     "file": "string"
     "project_may_raise": "boolean" { constraint: "req" }
   }

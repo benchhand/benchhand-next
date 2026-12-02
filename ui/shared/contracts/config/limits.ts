@@ -46,6 +46,14 @@ export type LimitReport = {
    */
   project_may_raise: boolean;
 };
+/**
+ * What a limit counts (ADR-0024, decision 2). The registry in benchhand_core.config.limits uses this vocabulary
+ */
+export type LimitUnit = "bytes" | "entries" | "levels" | "seconds" | "milliseconds" | "days";
+/**
+ * The layer that set a limit's value (FR-072): the default, the user's file, the project's file or --limit. The registry in benchhand_core.config.limits uses this vocabulary
+ */
+export type LimitSource = "default" | "user" | "project" | "cli";
 
 /**
  * Provisional: the limit list, the payload of config.list, config.get and config.set (spec 009, FR-075). limits holds one LimitReport per limit, sorted by name. get and set give the one limit they name

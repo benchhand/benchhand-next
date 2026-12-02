@@ -6,7 +6,7 @@ from __future__ import annotations
 from benchhand_contracts.base import ContractModel
 from pydantic import ConfigDict, Field
 from typing import Annotated
-from enum import Enum
+from enum import Enum, StrEnum
 
 
 class LimitListInput(ContractModel):
@@ -67,9 +67,9 @@ class LimitSetInput(ContractModel):
     """
 
 
-class Unit(Enum):
+class LimitUnit(StrEnum):
     """
-    What the limit counts
+    What a limit counts (ADR-0024, decision 2). The registry in benchhand_core.config.limits uses this vocabulary
     """
 
     bytes = "bytes"
@@ -80,9 +80,9 @@ class Unit(Enum):
     days = "days"
 
 
-class Source(Enum):
+class LimitSource(StrEnum):
     """
-    The layer that set the value: the default, the user's file, the project's file or --limit
+    The layer that set a limit's value (FR-072): the default, the user's file, the project's file or --limit. The registry in benchhand_core.config.limits uses this vocabulary
     """
 
     default = "default"
@@ -124,11 +124,11 @@ class LimitReport(ContractModel):
     """
     The entry's hard ceiling
     """
-    unit: Unit
+    unit: LimitUnit
     """
     What the limit counts
     """
-    source: Source
+    source: LimitSource
     """
     The layer that set the value: the default, the user's file, the project's file or --limit
     """

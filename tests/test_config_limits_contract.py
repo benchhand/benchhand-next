@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 from benchhand_contracts import violations
-from benchhand_contracts.models.config.limits_schema import Source, Unit
+from benchhand_contracts.models.config import limits_schema
 from benchhand_core.config.limits import LimitSource, LimitUnit
 from benchhand_core.middleware import CallState, Envelope, Surface, ToolRegistry
 from benchhand_core.middleware.descriptors import (
@@ -176,9 +176,11 @@ def test_the_report_refuses_a_source_the_registry_has_not() -> None:
     assert _pointers(REPORT_ID, _report("environment")) == ["/source"]
 
 
-def test_the_units_and_sources_match_the_registry() -> None:
-    assert {member.value for member in Unit} == {member.value for member in LimitUnit}
-    assert {member.value for member in Source} == {member.value for member in LimitSource}
+def test_the_registry_uses_the_contract_units_and_sources() -> None:
+    report = limits_schema.LimitReport.model_fields
+
+    assert report["unit"].annotation is LimitUnit
+    assert report["source"].annotation is LimitSource
 
 
 def test_the_payload_of_each_tool_is_the_limit_list() -> None:

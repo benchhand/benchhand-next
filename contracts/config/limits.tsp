@@ -76,7 +76,7 @@ model LimitList {
 /** The arguments of config.list, which benchhand config list runs. --project DIR names the project whose file joins the merge. Outside a project the merge has no project layer */
 @extension("x-tool", configListTool)
 @extension("x-tool-payload", LimitList)
-model LimitListInput {}
+model LimitListInput is Tool.Descriptor.NoArguments;
 
 /** The arguments of config.get, which benchhand config get runs */
 @extension("x-tool", configGetTool)
@@ -138,10 +138,10 @@ model LimitReport {
   ceiling: integer;
 
   /** What the limit counts */
-  unit: "bytes" | "entries" | "levels" | "seconds" | "milliseconds" | "days";
+  unit: LimitUnit;
 
   /** The layer that set the value: the default, the user's file, the project's file or --limit */
-  source: "default" | "user" | "project" | "cli";
+  source: LimitSource;
 
   /** The file that set the value, shown with ~ for the home folder (FR-065). Only for a user or project source */
   @minLength(1)
@@ -149,6 +149,24 @@ model LimitReport {
 
   /** Whether a project's file may raise the limit. It may always lower it (FR-074) */
   project_may_raise: boolean;
+}
+
+/** What a limit counts (ADR-0024, decision 2). The registry in benchhand_core.config.limits uses this vocabulary */
+enum LimitUnit {
+  bytes,
+  entries,
+  levels,
+  seconds,
+  milliseconds,
+  days,
+}
+
+/** The layer that set a limit's value (FR-072): the default, the user's file, the project's file or --limit. The registry in benchhand_core.config.limits uses this vocabulary */
+enum LimitSource {
+  default,
+  user,
+  project,
+  cli,
 }
 
 /** A limit's name, `<table>.<field>` in benchhand.toml, such as jobs.result_max_bytes */
@@ -177,8 +195,8 @@ scalar LimitName extends string;
         default: 5,
         minimum: 1,
         ceiling: 80,
-        unit: "seconds",
-        source: "project",
+        unit: LimitUnit.seconds,
+        source: LimitSource.project,
         file: "~/projects/lamp/benchhand.toml",
         project_may_raise: false,
       },
@@ -189,8 +207,8 @@ scalar LimitName extends string;
         default: 32,
         minimum: 1,
         ceiling: 256,
-        unit: "levels",
-        source: "cli",
+        unit: LimitUnit.levels,
+        source: LimitSource.cli,
         project_may_raise: false,
       },
       #{
@@ -200,8 +218,8 @@ scalar LimitName extends string;
         default: 1800,
         minimum: 1,
         ceiling: 28800,
-        unit: "seconds",
-        source: "user",
+        unit: LimitUnit.seconds,
+        source: LimitSource.user,
         file: "~/.config/benchhand/benchhand.toml",
         project_may_raise: false,
       },
@@ -212,8 +230,8 @@ scalar LimitName extends string;
         default: 200000,
         minimum: 1,
         ceiling: 3200000,
-        unit: "entries",
-        source: "default",
+        unit: LimitUnit.entries,
+        source: LimitSource.default,
         project_may_raise: false,
       }
     ],

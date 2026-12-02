@@ -8,3 +8,5 @@ export declare const validateLimitListInput: ValidateFunction;
 export declare const validateLimitGetInput: ValidateFunction;
 export declare const validateLimitSetInput: ValidateFunction;
 export declare const validateLimitReport: ValidateFunction;
+export declare const validateLimitUnit: ValidateFunction;
+export declare const validateLimitSource: ValidateFunction;
