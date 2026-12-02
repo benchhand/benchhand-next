@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import io
 import os
 import re
 import secrets
@@ -278,20 +279,25 @@ _READ_CHUNK = 1024 * 1024  # the most one os-level read of a bounded file asks f
 
 
 def _bounded_bytes(file: Path, path: str, limit: WorkLimit | None) -> bytes:
-    """The bytes of `file`, refused past `limit` with RecordTooLargeError: early on the open file's size, then
-    on the read itself. The read is unbuffered and asks for at most one byte past the limit in all, so a file
+    """The bytes of `file`, refused past `limit` with RecordTooLargeError, by `bounded_read`."""
+    with file.open("rb", buffering=0) as stream:
+        return bounded_read(stream, path, limit)
+
+
+def bounded_read(stream: io.FileIO, path: str, limit: WorkLimit | None) -> bytes:
+    """The bytes of the open, unbuffered `stream`, refused past `limit` with RecordTooLargeError: early on the
+    open file's size, then on the read itself. It asks for at most one byte past the limit in all, so a file
     that grows after the size check, or whose size is reported short, is never read further. With no limit, the
     whole file."""
-    with file.open("rb", buffering=0) as stream:
-        if limit is None:
-            return stream.readall()
-        if os.fstat(stream.fileno()).st_size > limit.value:
-            raise RecordTooLargeError(path, limit)
-        chunks: list[bytes] = []
-        budget = limit.value + 1
-        while budget > 0 and (chunk := stream.read(min(budget, _READ_CHUNK))):
-            chunks.append(chunk)
-            budget -= len(chunk)
+    if limit is None:
+        return stream.readall()
+    if os.fstat(stream.fileno()).st_size > limit.value:
+        raise RecordTooLargeError(path, limit)
+    chunks: list[bytes] = []
+    budget = limit.value + 1
+    while budget > 0 and (chunk := stream.read(min(budget, _READ_CHUNK))):
+        chunks.append(chunk)
+        budget -= len(chunk)
     if budget <= 0:
         raise RecordTooLargeError(path, limit)
     return b"".join(chunks)

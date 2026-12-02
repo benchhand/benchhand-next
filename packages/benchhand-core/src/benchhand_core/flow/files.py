@@ -11,6 +11,11 @@ root or passes through a symbolic link gives `flow.file.outside_root`, and one t
 regular file gives `flow.file.not_regular`, before any byte of it is read. A finding names the path and says
 no more: no value of the file and no operating-system text.
 
+Each read takes spec 007's work bound for its path through the record store's `byte_limit`, so a record file
+past `record.max_document_bytes` (`record.max_matrix_bytes` for the matrix) gives `record.too_large`. It uses
+the store's `bounded_read` on the file opened here without following a link, rather than `read_text`,
+which follows one; there is no second byte cap.
+
 STUB(bhn-kumu): storage/paths.py's SafeRoot replaces the walk, and spec 011's roots (011, FR-065) replace the
 root the caller passes.
 """
@@ -20,6 +25,7 @@ from __future__ import annotations
 import contextlib
 import errno
 import hashlib
+import io
 import os
 import stat
 from collections.abc import Iterator
@@ -30,10 +36,11 @@ from benchhand_contracts import Finding
 from benchhand_core.flow.records import safe_path
 from benchhand_core.record.errors import RecordError
 from benchhand_core.record.finding import error
-from benchhand_core.record.store import FolderWalk, walk_to
+from benchhand_core.record.store import FolderWalk, bounded_read, byte_limit, walk_to
 
 OUTSIDE_ROOT = "flow.file.outside_root"
 NOT_REGULAR = "flow.file.not_regular"
+PATH_REFUSED = "record.path_refused"  # the record store walk's refusal of a link or a moved folder
 
 _MESSAGES = {
     OUTSIDE_ROOT: "this path leaves its root or passes through a symbolic link",
@@ -74,15 +81,9 @@ def regular_status(folder_fd: int, name: str, path: str) -> os.stat_result | Non
     return status
 
 
-def _read_all(fd: int) -> bytes:
-    chunks: list[bytes] = []
-    while chunk := os.read(fd, 1 << 16):
-        chunks.append(chunk)
-    return b"".join(chunks)
-
-
 def read_in(folder_fd: int, name: str, path: str) -> bytes | None:
-    """The bytes of the regular file `name` in the folder `folder_fd`, None when it is absent."""
+    """The bytes of the regular file `name` in the folder `folder_fd`, None when it is absent. It is read
+    unbuffered under the record store's byte bound for `path`, so a file past it gives RecordTooLargeError."""
     if regular_status(folder_fd, name, path) is None:
         return None
     try:
@@ -93,12 +94,10 @@ def read_in(folder_fd: int, name: str, path: str) -> bytes | None:
         if failure.errno in _LINK_ERRNOS:
             raise FlowFileError(OUTSIDE_ROOT, path) from None
         raise
-    try:
+    with io.FileIO(fd, "rb", closefd=True) as stream:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise FlowFileError(NOT_REGULAR, path)
-        return _read_all(fd)
-    finally:
-        os.close(fd)
+        return bounded_read(stream, path, byte_limit(path))
 
 
 @contextlib.contextmanager
@@ -110,7 +109,9 @@ def confined_walk(root: Path, path: str, *, create: bool = True) -> Iterator[Fol
             yield walk
     except ValueError:  # an absolute path, or an empty, . or .. part
         raise FlowFileError(OUTSIDE_ROOT, path) from None
-    except RecordError:  # a link, or a file, at a folder of the path, or a folder moved while held
+    except RecordError as failure:  # a link, or a file, at a folder of the path, or a folder moved while held
+        if failure.code != PATH_REFUSED:
+            raise
         raise FlowFileError(OUTSIDE_ROOT, path) from None
 
 

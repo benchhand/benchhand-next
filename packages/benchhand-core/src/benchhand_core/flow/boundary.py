@@ -6,34 +6,35 @@
 
 Every engine write that pairs a decision with its effect goes through `WriteBoundary`:
 
-1. **Recover.** Before the call validates its own step, `read` settles the newest commit when it is neither
+1. **Recover.** Before the call validates its own step, `write` settles the newest commit when it is neither
    done nor superseded, and reports what it did apart from the call's own outcome.
-2. **Read.** `read` keeps the sha256 of each record file the call reads, the parent (the last settled commit)
-   and the highest decision id a decision file holds.
-3. **Assemble.** `commit` derives the decision id from the parent, the parent's number plus one, or before the
-   first commit one more than the highest decision id read. It renders the decision through the
+2. **Read.** `write` then keeps the sha256 of each record file the call reads, the parent (the last settled
+   commit) and the highest decision id a decision file holds, and gives a `WriteSession`.
+3. **Assemble.** `WriteSession.commit` derives the decision id from the parent, the parent's number plus one,
+   or before the first commit one more than the highest decision id read. It renders the decision through the
    `DecisionWriter` and writes it, each effect's new text, the parent and the base hashes into an assembly
    folder beside the commits.
-4. **Publish.** It hashes the read files again and checks that the parent is still the last settled commit
-   and that no decision file holds the id, then publishes the commit by the no-replace rename. A changed file,
-   a stale parent, a decision file at the id or a taken id refuses with `flow.write.conflict` and changes
-   nothing.
+4. **Publish.** It hashes the read files again, against an edit by a writer that doesn't take the flock, and
+   checks that the parent is still the last settled commit and that no decision file holds the id, then
+   publishes the commit by the no-replace rename. A changed file, a stale parent, a decision file at the id or
+   a taken id refuses with `flow.write.conflict` and changes nothing.
 5. **Complete.** It writes the decision, then each effect, each by the swap of `flow.swap`, then marks the
    commit done and moves the set-aside files to `settled/<DR-NNN>/`. A conflict in a swap marks the commit
    superseded and names each file involved.
 
-Each of `read` and `commit` holds the flock on `.benchhand/flow/.lock` throughout, and the record store's
-saves of the flow's targets take the same lock. A caller's read is a snapshot: `commit` takes the lock again
-and re-reads the parent and the hashes, so a call whose read went stale is refused. The flock holds no owner
-and goes away with its process. A decision is effective once its commit is done or every target holds the
-commit's text; `ignored_decisions` gives the ids every reader must ignore.
+`write` holds the flock on `.benchhand/flow/.lock` once, from the recovery and the read of the parent through
+`.done`, so between benchhand writers the hash check and the replace are one critical section; `recover` takes
+it the same way. The record store's saves of the flow's targets take the same lock. The flock holds no owner
+and goes away with its process. Where it doesn't reach another writer, the no-replace rename still gives one
+winner. A decision is effective once its commit is done or every target holds the commit's text;
+`ignored_decisions` gives the ids every reader must ignore.
 """
 
 from __future__ import annotations
 
 import contextlib
 import dataclasses
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -62,6 +63,7 @@ from benchhand_core.flow.decisions import DecisionWriter
 from benchhand_core.flow.files import FlowFileError, read_confined, sha256_hex
 from benchhand_core.flow.records import safe_path
 from benchhand_core.flow.swap import CONFLICTING, keep_aside, plan, settle
+from benchhand_core.record.errors import RecordTooLargeError
 from benchhand_core.record.finding import error
 from benchhand_core.record.model import Decision
 from benchhand_core.record.store import flow_lock
@@ -75,6 +77,12 @@ _DECISION_AT_ID = "a decision file that no flow write made already holds this de
 _SWAP = "this file changed while the flow wrote it; the files beside it are kept for the user to resolve"
 _RECOVERED = "this file changed before the flow finished an earlier write, which is superseded"
 _DAMAGED = "this flow commit doesn't match its manifest, so it is superseded"
+# a file the boundary may not read: a link, a file that isn't regular, or one past its work bound
+_REFUSED = (FlowFileError, RecordTooLargeError)
+
+
+def _refused(failure: FlowFileError | RecordTooLargeError) -> tuple[Finding, ...]:
+    return (failure.finding(),) if isinstance(failure, FlowFileError) else tuple(failure.findings())
 
 
 class DecisionStatus(StrEnum):
@@ -136,7 +144,7 @@ def _with_id(decision: Decision, key: str) -> Decision:
 def _holds_text(root: Path, commit: Commit) -> bool:
     try:
         return all(_sha256(root, path) == commit.new_sha256(path) for path in commit.targets)
-    except FlowFileError:
+    except _REFUSED:
         return False
 
 
@@ -166,6 +174,32 @@ def ignored_decisions(root: Path) -> frozenset[str]:
     )
 
 
+class WriteSession:
+    """One flow write, inside `WriteBoundary.write`, which holds the flock: what the call read, and its one
+    commit."""
+
+    def __init__(self, boundary: WriteBoundary, state: ReadState) -> None:
+        self._boundary = boundary
+        self.state = state
+        self._open = True
+
+    def commit(self, decision: Decision, effects: Mapping[str, str]) -> WriteOutcome:
+        """Write `decision`, with the id the boundary derives from what the call read, and each effect's new
+        text, by `effects`' project path in write order. Each effect must be a file the call read."""
+        if not self._open:
+            raise RuntimeError("a write session commits once, while its flock is held")
+        self._open = False
+        if any(path not in self.state.files for path in effects):
+            raise ValueError("every effect target is a file the call read")
+        try:
+            return self._boundary._write(self.state, decision, effects)
+        except _REFUSED as failure:  # before the publish: nothing is written
+            return WriteOutcome(None, _refused(failure), self.state.recovery)
+
+    def close(self) -> None:
+        self._open = False
+
+
 @dataclass(frozen=True)
 class WriteBoundary:
     """The one write boundary of the project at `root`, rendering decisions through `writer`."""
@@ -173,31 +207,29 @@ class WriteBoundary:
     root: Path
     writer: DecisionWriter
 
-    def read(self, paths: Iterable[str]) -> ReadState:
-        """Recover, then read: the sha256 of each project file of `paths`, the parent and the highest
-        decision id. A path outside the project or that isn't a regular file gives `FlowFileError`."""
+    @contextlib.contextmanager
+    def write(self, paths: Iterable[str]) -> Iterator[WriteSession]:
+        """Take the flock, recover, and read the sha256 of each project file of `paths`, the parent and the
+        highest decision id; hold the flock until the session's commit is done and the block ends. A path
+        outside the project, a link, a file that isn't regular or one past its work bound gives
+        `FlowFileError` or `RecordTooLargeError`."""
         with flow_lock(self.root):
             recovery = self._recover()
             files = {path: _sha256(self.root, path) for path in paths}
             parent = last_settled(commit_states(self.root))
-            return ReadState(files, parent, highest_decision(self.root), recovery)
-
-    def commit(self, state: ReadState, decision: Decision, effects: Mapping[str, str]) -> WriteOutcome:
-        """Write `decision`, with the id the boundary derives from `state`, and each effect's new text, by
-        `effects`' project path in write order. Each effect must be a file `state` read."""
-        unread = [path for path in effects if path not in state.files]
-        if unread:
-            raise ValueError("every effect target is a file the call read")
-        with flow_lock(self.root):
-            recovery = self._recover()
+            session = WriteSession(self, ReadState(files, parent, highest_decision(self.root), recovery))
             try:
-                return self._write(state, decision, effects, recovery)
-            except FlowFileError as refused:  # before the publish: nothing is written
-                return WriteOutcome(None, (refused.finding(),), recovery)
+                yield session
+            finally:
+                session.close()
 
-    def _write(
-        self, state: ReadState, decision: Decision, effects: Mapping[str, str], recovery: Recovery | None
-    ) -> WriteOutcome:
+    def recover(self) -> Recovery | None:
+        """Settle the newest commit under the flock, as a write's recovery does, and report it."""
+        with flow_lock(self.root):
+            return self._recover()
+
+    def _write(self, state: ReadState, decision: Decision, effects: Mapping[str, str]) -> WriteOutcome:
+        recovery = state.recovery
         key = decision_id((number(state.parent) if state.parent else state.highest_decision) + 1)
         refusal = self._refusal(state, key)
         if refusal:
@@ -244,9 +276,9 @@ class WriteBoundary:
         for path in commit.targets:
             try:
                 outcome = settle(self.root, commit, path)
-            except FlowFileError as refused:
+            except _REFUSED as failure:
                 mark(self.root, commit.decision_id, CommitState.superseded)
-                return CommitState.superseded, (refused.finding(),)
+                return CommitState.superseded, _refused(failure)
             if not outcome.ok:
                 mark(self.root, commit.decision_id, CommitState.superseded)
                 return CommitState.superseded, _conflicts(outcome.involved, message)
@@ -290,9 +322,9 @@ class WriteBoundary:
         by the swap's rules, write nothing more, and mark it superseded."""
         try:
             actions = {path: plan(self.root, commit, path) for path in commit.targets}
-        except FlowFileError as refused:
+        except _REFUSED as failure:
             mark(self.root, commit.decision_id, CommitState.superseded)
-            return Recovery(commit.decision_id, CommitState.superseded, (refused.finding(),))
+            return Recovery(commit.decision_id, CommitState.superseded, _refused(failure))
         if not CONFLICTING.intersection(actions.values()):
             settled, findings = self._complete(commit, _RECOVERED)
             return Recovery(commit.decision_id, settled, findings)

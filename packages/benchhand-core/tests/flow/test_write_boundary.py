@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import multiprocessing
 import os
@@ -22,7 +23,6 @@ from benchhand_core.flow import swap as swap_module
 from benchhand_core.flow.boundary import (
     CONFLICT,
     DecisionStatus,
-    ReadState,
     WriteBoundary,
     WriteOutcome,
     decision_statuses,
@@ -31,8 +31,8 @@ from benchhand_core.flow.boundary import (
 from benchhand_core.flow.commits import SETTLED_RETENTION_DAYS, CommitState, commit_states, prune
 from benchhand_core.flow.decisions import RecordStoreDecisionWriter
 from benchhand_core.flow.files import NOT_REGULAR, OUTSIDE_ROOT, FlowFileError, read_confined
-from benchhand_core.record import documents
-from benchhand_core.record.errors import RecordError
+from benchhand_core.record import documents, store
+from benchhand_core.record.errors import RecordError, RecordTooLargeError, WorkLimit
 from benchhand_core.record.formats import split_front_matter
 from benchhand_core.record.model import Decision
 from benchhand_core.record.store import flow_lock, read_decision, save_document_text
@@ -58,9 +58,14 @@ def moved_text(root: Path, mark: str = "moved by the flow") -> str:
     return (root / PRODUCT).read_text(encoding="utf-8") + f"# {mark}\n"
 
 
-def write(root: Path, text: str, state: ReadState | None = None) -> WriteOutcome:
-    boundary = make_boundary(root)
-    return boundary.commit(state or boundary.read([PRODUCT]), the_decision(root), {PRODUCT: text})
+def write(root: Path, text: str) -> WriteOutcome:
+    with make_boundary(root).write([PRODUCT]) as session:
+        return session.commit(the_decision(root), {PRODUCT: text})
+
+
+def _unlocked(_root: Path) -> contextlib.AbstractContextManager[None]:
+    """A flow lock that doesn't reach the other writer, as on a file system where flock is local."""
+    return contextlib.nullcontext()
 
 
 def files_under(folder: Path) -> dict[str, bytes]:
@@ -79,12 +84,27 @@ def codes(outcome: WriteOutcome) -> set[str]:
     return {finding.code for finding in outcome.findings}
 
 
-def _race(root: Path, state: ReadState, text: str, barrier: Any, results: Any) -> None:
-    """One racer of `test_boundary_commit_one_winner`, in a process of its own."""
+def _race(root: Path, text: str, barrier: Any, results: Any) -> None:
+    """One racer of `test_boundary_commit_one_winner`, in a process of its own, whose flock doesn't reach the
+    other racer: both read the same state."""
+    setattr(boundary_module, "flow_lock", _unlocked)  # noqa: B010 - this process only
     boundary, decision = make_boundary(root), the_decision(root)
-    barrier.wait()
-    outcome = boundary.commit(state, decision, {PRODUCT: text})
+    with boundary.write([PRODUCT]) as session:
+        barrier.wait()
+        outcome = session.commit(decision, {PRODUCT: text})
     results.put((text, outcome.decision_id, sorted(codes(outcome))))
+
+
+def _writer_between(root: Path, trying: Any, entered: Any, results: Any) -> None:
+    """The second writer of `test_a_second_writer_blocks_from_the_first_read_until_done`: it asks for the
+    flock, then reports the commits it finds once it holds it."""
+    boundary, decision = make_boundary(root), the_decision(root)
+    trying.set()
+    with boundary.write([]) as session:
+        entered.set()
+        results.put(sorted((key, state.value) for key, state in commit_states(root).items()))
+        outcome = session.commit(decision, {})
+    results.put(outcome.decision_id)
 
 
 def _second_writer(root: Path, go: Any, started: Any, finished: Any, results: Any) -> None:
@@ -92,7 +112,8 @@ def _second_writer(root: Path, go: Any, started: Any, finished: Any, results: An
     boundary, decision = make_boundary(root), the_decision(root)
     go.wait(30)
     started.set()
-    outcome = boundary.commit(boundary.read([]), decision, {})
+    with boundary.write([]) as session:
+        outcome = session.commit(decision, {})
     finished.set()
     results.put(outcome.decision_id)
 
@@ -166,13 +187,13 @@ def test_boundary_writes_the_decision_then_the_effect_with_private_flow_files(la
 
 
 def test_boundary_commit_one_winner(lamp_arm: Path) -> None:
-    boundary = make_boundary(lamp_arm)
-    state = boundary.read([PRODUCT])
+    """Two writers whose flock doesn't reach each other read the same state and race for one id: the
+    no-replace rename publishes exactly one commit."""
     texts = [moved_text(lamp_arm, "first"), moved_text(lamp_arm, "second")]
     barrier = _SPAWN.Barrier(2)
     results: Any = _SPAWN.Queue()
 
-    racers = [_SPAWN.Process(target=_race, args=(lamp_arm, state, text, barrier, results)) for text in texts]
+    racers = [_SPAWN.Process(target=_race, args=(lamp_arm, text, barrier, results)) for text in texts]
     for racer in racers:
         racer.start()
     outcomes = sorted((results.get(timeout=60) for _ in racers), key=lambda found: found[1] is None)
@@ -188,12 +209,12 @@ def test_boundary_commit_one_winner(lamp_arm: Path) -> None:
 
 
 def test_boundary_conflict(lamp_arm: Path) -> None:
-    boundary = make_boundary(lamp_arm)
-    state = boundary.read([PRODUCT])
-    (lamp_arm / PRODUCT).write_text(moved_text(lamp_arm, "a hand edit"), encoding="utf-8")
-    before = files_under(lamp_arm)
-
-    outcome = boundary.commit(state, the_decision(lamp_arm), {PRODUCT: moved_text(lamp_arm)})
+    """A hand edit, which takes no flock, between the read and the commit refuses the commit."""
+    decision = the_decision(lamp_arm)
+    with make_boundary(lamp_arm).write([PRODUCT]) as session:
+        (lamp_arm / PRODUCT).write_text(moved_text(lamp_arm, "a hand edit"), encoding="utf-8")
+        before = files_under(lamp_arm)
+        outcome = session.commit(decision, {PRODUCT: moved_text(lamp_arm)})
 
     assert not outcome.written
     assert [(finding.code, finding.path) for finding in outcome.findings] == [(CONFLICT, PRODUCT)]
@@ -203,30 +224,50 @@ def test_boundary_conflict(lamp_arm: Path) -> None:
     } == {path: data for path, data in before.items() if not path.startswith(".benchhand")}
 
 
-def test_boundary_parent_mismatch(lamp_arm: Path) -> None:
-    boundary = make_boundary(lamp_arm)
-    before_first = boundary.read([PRODUCT])
-    assert write(lamp_arm, moved_text(lamp_arm), before_first).decision_id == NEW_ID
-    after_first = boundary.read([PRODUCT])
-    assert write(lamp_arm, moved_text(lamp_arm, "again"), after_first).decision_id == "DR-012"
-    before = files_under(lamp_arm)
-
-    for stale in (before_first, after_first):
-        outcome = boundary.commit(stale, the_decision(lamp_arm), {PRODUCT: moved_text(lamp_arm, "stale")})
-        assert not outcome.written and codes(outcome) == {CONFLICT}
+def test_boundary_parent_mismatch(lamp_arm: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Writers the flock doesn't reach: a call whose parent went stale derives a taken id and is refused."""
+    monkeypatch.setattr(boundary_module, "flow_lock", _unlocked)
+    boundary, decision = make_boundary(lamp_arm), the_decision(lamp_arm)
+    with boundary.write([PRODUCT]) as before_first:
+        assert write(lamp_arm, moved_text(lamp_arm)).decision_id == NEW_ID
+        with boundary.write([PRODUCT]) as after_first:
+            assert write(lamp_arm, moved_text(lamp_arm, "again")).decision_id == "DR-012"
+            before = files_under(lamp_arm)
+            for stale in (before_first, after_first):
+                outcome = stale.commit(decision, {PRODUCT: moved_text(lamp_arm, "stale")})
+                assert not outcome.written and codes(outcome) == {CONFLICT}
 
     assert list(commit_states(lamp_arm)) == [NEW_ID, "DR-012"]  # no stale call took DR-013
     assert files_under(lamp_arm) == before
 
 
-def test_boundary_decision_file_at_id(lamp_arm: Path) -> None:
-    boundary = make_boundary(lamp_arm)
-    state = boundary.read([PRODUCT])
-    by_hand = documents.decision_path(f"{NEW_ID}-written-by-hand.md")
-    (lamp_arm / by_hand).write_bytes((lamp_arm / documents.decision_path(SOURCE)).read_bytes())
-    product = (lamp_arm / PRODUCT).read_bytes()
+def test_a_second_writer_blocks_from_the_first_read_until_done(lamp_arm: Path) -> None:
+    """The flock is held from the read of the parent through .done: a writer that asks for it in between
+    enters only after the first write is done, and never between its read and its commit."""
+    trying, entered = _SPAWN.Event(), _SPAWN.Event()
+    results: Any = _SPAWN.Queue()
+    decision = the_decision(lamp_arm)
+    second = _SPAWN.Process(target=_writer_between, args=(lamp_arm, trying, entered, results))
+    with make_boundary(lamp_arm).write([PRODUCT]) as session:
+        second.start()
+        assert trying.wait(60)  # the second writer is asking for the flock
+        assert not entered.wait(2)  # and doesn't get it while this write holds it
+        outcome = session.commit(decision, {PRODUCT: moved_text(lamp_arm)})
 
-    outcome = boundary.commit(state, the_decision(lamp_arm), {PRODUCT: moved_text(lamp_arm)})
+    seen, second_id = results.get(timeout=60), results.get(timeout=60)
+    second.join(30)
+    assert outcome.decision_id == NEW_ID
+    assert seen == [(NEW_ID, CommitState.done.value)]  # it entered after .done
+    assert second_id == "DR-012"
+
+
+def test_boundary_decision_file_at_id(lamp_arm: Path) -> None:
+    decision = the_decision(lamp_arm)
+    by_hand = documents.decision_path(f"{NEW_ID}-written-by-hand.md")
+    product = (lamp_arm / PRODUCT).read_bytes()
+    with make_boundary(lamp_arm).write([PRODUCT]) as session:
+        (lamp_arm / by_hand).write_bytes((lamp_arm / documents.decision_path(SOURCE)).read_bytes())
+        outcome = session.commit(decision, {PRODUCT: moved_text(lamp_arm)})
 
     assert [(finding.code, finding.path) for finding in outcome.findings] == [(CONFLICT, by_hand)]
     assert commit_states(lamp_arm) == {}
@@ -239,17 +280,13 @@ def test_boundary_decision_file_at_id(lamp_arm: Path) -> None:
 
 def _recovered_once(root: Path, text: str) -> None:
     """The next boundary call's recovery completes the commit with exactly one decision, reported apart."""
-    state = make_boundary(root).read([PRODUCT])
-    assert state.recovery is not None
-    assert (state.recovery.decision_id, state.recovery.state, state.recovery.findings) == (
-        NEW_ID,
-        CommitState.done,
-        (),
-    )
+    recovery = make_boundary(root).recover()
+    assert recovery is not None
+    assert (recovery.decision_id, recovery.state, recovery.findings) == (NEW_ID, CommitState.done, ())
     assert decisions_with(root, NEW_ID) == [Path(NEW_DECISION).name]
     assert (root / PRODUCT).read_text(encoding="utf-8") == text
     assert ignored_decisions(root) == frozenset()
-    assert make_boundary(root).read([PRODUCT]).recovery is None
+    assert make_boundary(root).recover() is None
 
 
 def _pending(root: Path, original: bytes, decision_written: bool) -> None:
@@ -334,7 +371,7 @@ def test_boundary_done_survives_edit(lamp_arm: Path) -> None:
     (lamp_arm / PRODUCT).write_text(moved_text(lamp_arm, "a hand edit after the flow"), encoding="utf-8")
 
     assert decision_statuses(lamp_arm) == {NEW_ID: DecisionStatus.effective}
-    assert make_boundary(lamp_arm).read([PRODUCT]).recovery is None
+    assert make_boundary(lamp_arm).recover() is None
     assert ignored_decisions(lamp_arm) == frozenset()
 
 
@@ -348,13 +385,19 @@ def test_recovery_supersedes_a_commit_whose_target_changed_and_writes_nothing(
     edited = moved_text(lamp_arm, "a record-tool save before recovery").encode()
     (lamp_arm / PRODUCT).write_bytes(edited)
 
-    state = make_boundary(lamp_arm).read([PRODUCT])
+    decision = the_decision(lamp_arm)
+    with make_boundary(lamp_arm).write([PRODUCT]) as session:
+        recovery = session.state.recovery
+        outcome = session.commit(decision, {PRODUCT: moved_text(lamp_arm)})
 
-    assert state.recovery is not None and state.recovery.state is CommitState.superseded
-    assert [(finding.code, finding.path) for finding in state.recovery.findings] == [(CONFLICT, PRODUCT)]
-    assert (lamp_arm / PRODUCT).read_bytes() == edited
-    assert decision_statuses(lamp_arm) == {NEW_ID: DecisionStatus.superseded}
-    assert write(lamp_arm, moved_text(lamp_arm), state).decision_id == "DR-012"  # no gap, no reuse
+    assert recovery is not None and recovery.state is CommitState.superseded
+    assert [(finding.code, finding.path) for finding in recovery.findings] == [(CONFLICT, PRODUCT)]
+    assert decision_statuses(lamp_arm) == {
+        NEW_ID: DecisionStatus.superseded,
+        "DR-012": DecisionStatus.effective,
+    }
+    assert outcome.decision_id == "DR-012"  # no gap, no reuse
+    assert outcome.recovery == recovery  # reported apart from the call's own outcome
 
 
 # --- the swap -----------------------------------------------------------------------------------------------
@@ -474,7 +517,7 @@ def test_settled_pruned_after_retention(lamp_arm: Path, monkeypatch: pytest.Monk
     with flow_lock(lamp_arm):
         assert prune(lamp_arm, later) == ()  # a commit is unsettled: the flow isn't idle
     assert settled.is_dir()
-    make_boundary(lamp_arm).read([PRODUCT])  # recovery settles DR-012
+    make_boundary(lamp_arm).recover()  # recovery settles DR-012
     with flow_lock(lamp_arm):
         assert NEW_ID in prune(lamp_arm, later)
     assert not settled.exists()
@@ -544,8 +587,8 @@ def test_read_escapes_project_root(lamp_arm: Path, outside: Path) -> None:
     assert refused(lamp_arm, "../outside/secret.yaml") == OUTSIDE_ROOT
     assert refused(lamp_arm, str(outside / "secret.yaml")) == OUTSIDE_ROOT
     assert refused(lamp_arm, "hw/linked.yaml") == OUTSIDE_ROOT
-    with pytest.raises(FlowFileError):
-        make_boundary(lamp_arm).read(["hw/linked.yaml"])
+    with pytest.raises(FlowFileError), make_boundary(lamp_arm).write(["hw/linked.yaml"]):
+        pass
 
 
 def test_read_escapes_provider_package(tmp_path: Path, outside: Path) -> None:
@@ -592,17 +635,55 @@ def test_write_to_symlink_target(lamp_arm: Path, outside: Path, monkeypatch: pyt
 
 
 def test_write_through_symlinked_parent(lamp_arm: Path, outside: Path) -> None:
-    boundary = make_boundary(lamp_arm)
-    state = boundary.read([PRODUCT])
     decision = the_decision(lamp_arm)
     decisions = lamp_arm / documents.DECISIONS_DIR
-    decisions.rename(lamp_arm / "hw" / "decisions-moved")
-    decisions.symlink_to(outside, target_is_directory=True)
     product = (lamp_arm / PRODUCT).read_bytes()
-
-    outcome = boundary.commit(state, decision, {PRODUCT: moved_text(lamp_arm)})
+    with make_boundary(lamp_arm).write([PRODUCT]) as session:
+        decisions.rename(lamp_arm / "hw" / "decisions-moved")
+        decisions.symlink_to(outside, target_is_directory=True)
+        outcome = session.commit(decision, {PRODUCT: moved_text(lamp_arm)})
 
     assert [finding.code for finding in outcome.findings] == [OUTSIDE_ROOT]
     assert files_under(outside) == {"secret.yaml": b"outside: true\n"}
     assert decisions.is_symlink() and (lamp_arm / PRODUCT).read_bytes() == product
+    assert commit_states(lamp_arm) == {}
+
+
+# --- work bounds (spec 007, FR-041) -------------------------------------------------------------------------
+
+
+def small_document_bound(monkeypatch: pytest.MonkeyPatch, value: int) -> WorkLimit:
+    """Patch the record store's `record.max_document_bytes` to `value`, as test_work_bounds does."""
+    limit = WorkLimit("record.max_document_bytes", value, "bytes")
+    monkeypatch.setattr(store, "MAX_DOCUMENT_BYTES", limit)
+    return limit
+
+
+def test_a_confined_read_takes_the_record_document_bound(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    limit = small_document_bound(monkeypatch, 64)
+    (lamp_arm / "hw" / "at-the-limit.yaml").write_bytes(b"#" * limit.value)
+    (lamp_arm / "hw" / "past-the-limit.yaml").write_bytes(b"#" * (limit.value + 1))
+
+    assert read_confined(lamp_arm, "hw/at-the-limit.yaml") == b"#" * limit.value
+    with pytest.raises(RecordTooLargeError) as caught:
+        read_confined(lamp_arm, "hw/past-the-limit.yaml")
+    assert caught.value.code == "record.too_large"
+
+
+def test_a_target_grown_past_its_bound_refuses_the_write_and_keeps_its_bytes(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    decision = the_decision(lamp_arm)
+    size = (lamp_arm / PRODUCT).stat().st_size
+    small_document_bound(monkeypatch, size + 100)
+    grown = (lamp_arm / PRODUCT).read_bytes() + b"#" * 200
+
+    with make_boundary(lamp_arm).write([PRODUCT]) as session:
+        (lamp_arm / PRODUCT).write_bytes(grown)  # a save that takes no flock
+        outcome = session.commit(decision, {PRODUCT: moved_text(lamp_arm)})
+
+    assert [(finding.code, finding.path) for finding in outcome.findings] == [("record.too_large", PRODUCT)]
+    assert (lamp_arm / PRODUCT).read_bytes() == grown
     assert commit_states(lamp_arm) == {}
