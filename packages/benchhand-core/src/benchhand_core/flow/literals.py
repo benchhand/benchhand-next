@@ -55,7 +55,7 @@ class Scan:
 
 
 def _word(char: str) -> bool:
-    return char.isalnum() or char == "_" or not char.isascii()
+    return char.isalnum() or char == "_"
 
 
 def _prefix(text: str, quote_at: int) -> str | None:

@@ -502,9 +502,10 @@ _UNSURE = {
     "bytes-unicode-escape": f'b"\\u0041{CANARY}"',
     "unicode-prefix-before-raw": f'ér"\\" == "{CANARY}"',
     "unknown-prefix-before-raw": f'u"\\" == "{CANARY}"',
+    "unknown-raw-prefix": f'ur"\\" == "{CANARY}"',
     "unterminated": f'"{CANARY}',
     "unterminated-triple": f'"""{CANARY}" == 1',
-    "multi-line": f'"{CANARY}\nx"',
+    "multi-line": f'"{CANARY}\n" == " x " + "',
     "backslash-outside": f'1 \\ "{CANARY}"',
     "unicode-outside": f'é == "{CANARY}"',
 }
