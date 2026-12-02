@@ -42,13 +42,17 @@ from benchhand_core.record.errors import (
     RecordReadError,
     RecordRowWidthError,
     RecordSchemaError,
+    RecordTooLargeError,
     RecordVersionError,
     ValueFreeViolation,
+    WorkLimit,
 )
 from benchhand_core.record.formats import (
     FormatError,
     KeyedCsv,
     KeyedRow,
+    TooLarge,
+    YamlBounds,
     join_front_matter,
     ordered_like,
     parse_csv,
@@ -80,6 +84,24 @@ from benchhand_core.record.model import (
 
 DECISION_FILE = re.compile(r"(?P<id>DR-[0-9]{3})-(?P<slug>[a-z0-9]+(?:-[a-z0-9]+)*)\.md")
 DECISION_ID = re.compile(r"DR-[0-9]{3}(?=-)")  # the id a decision file name starts with, whatever its slug
+
+# FR-041's work bounds on the reads below. Each default is an estimate well above the lamp-arm record.
+# STUB(bhn-ektj): spec 009's limit registry gives `record.max_matrix_bytes`.
+MAX_MATRIX_BYTES = WorkLimit("record.max_matrix_bytes", 4 * 1024 * 1024, "bytes")
+# STUB(bhn-ektj): spec 009's limit registry gives `record.max_matrix_rows`.
+MAX_MATRIX_ROWS = WorkLimit("record.max_matrix_rows", 10_000, "rows")
+# STUB(bhn-ektj): spec 009's limit registry gives `record.max_document_bytes`, for every other record file.
+MAX_DOCUMENT_BYTES = WorkLimit("record.max_document_bytes", 4 * 1024 * 1024, "bytes")
+# STUB(bhn-ektj): spec 009's limit registry gives `record.max_document_depth`.
+MAX_DOCUMENT_DEPTH = WorkLimit("record.max_document_depth", 64, "levels of nesting")
+# STUB(bhn-ektj): spec 009's limit registry gives `evidence.yaml_aliases`, the alias bound validate and the
+# assessment pass to the YAML reader.
+YAML_ALIASES = WorkLimit("evidence.yaml_aliases", 1_000, "aliases")
+# STUB(bhn-ektj): spec 009's limit registry gives `record.max_part_folders`.
+MAX_PART_FOLDERS = WorkLimit("record.max_part_folders", 5_000, "part folders")
+
+RECORD_YAML_BOUNDS = YamlBounds(MAX_DOCUMENT_BYTES.value, MAX_DOCUMENT_DEPTH.value, YAML_ALIASES.value)
+_YAML_LIMITS = {"max_bytes": MAX_DOCUMENT_BYTES, "max_depth": MAX_DOCUMENT_DEPTH, "max_aliases": YAML_ALIASES}
 
 Document = ContractModel | list[ContractModel]
 
@@ -130,6 +152,8 @@ class RecordRead:
     guidelines: dict[str, Guideline] = field(default_factory=dict)
     policy: Policy | None = None
     trials: Trials | None = None
+    # hw/parts holds more part folders than MAX_PART_FOLDERS, so no part.yaml was read
+    parts_too_large: bool = False
     errors: list[RecordError] = field(default_factory=list)
 
     def record(self) -> Record:
@@ -229,38 +253,65 @@ def _pointer(parts: tuple[str | int, ...]) -> str:
 # --- reading -----------------------------------------------------------------------------------------
 
 
-def read_text(root: Path, path: str) -> str:
-    """The file's text with its line endings as written."""
-    try:
-        return (root / path).read_bytes().decode("utf-8")
-    except FileNotFoundError:
-        raise RecordMissingError(path) from None
-    except (OSError, UnicodeDecodeError) as error:
-        raise RecordReadError(path, f"cannot read: {str(error)[:200]}") from error
+def _bounded_bytes(file: Path, path: str, limit: WorkLimit) -> bytes:
+    """The bytes of `file`, refused past `limit` with RecordTooLargeError: on the open file's size, and on the
+    read itself, which stops one byte past the limit."""
+    with file.open("rb") as stream:
+        if os.fstat(stream.fileno()).st_size > limit.value:
+            raise RecordTooLargeError(path, limit)
+        data = stream.read(limit.value + 1)
+    if len(data) > limit.value:
+        raise RecordTooLargeError(path, limit)
+    return data
 
 
-def _optional_text(root: Path, path: str) -> str | None:
-    """The text of an optional file, None when it is absent. STUB(bhn-kumu): the read still follows a link and
-    opens a special file, as read_text does."""
-    try:
-        data = (root / path).read_bytes()
-    except FileNotFoundError:
-        return None
-    except OSError as failure:
-        name = errno.errorcode.get(failure.errno) if failure.errno is not None else None
-        message = f"cannot be read: the system refused it ({name})" if name else "cannot be read"
-        raise RecordReadError(path, message) from None
+def _read_failure(failure: OSError) -> str:
+    """A fixed message with the errno's symbolic name: the system's own text can name a host path."""
+    name = errno.errorcode.get(failure.errno) if failure.errno is not None else None
+    return f"cannot be read: the system refused it ({name})" if name else "cannot be read"
+
+
+def _decoded(path: str, data: bytes) -> str:
     try:
         return data.decode("utf-8")
     except UnicodeDecodeError as error:
         raise RecordReadError(path, f"cannot read: {str(error)[:200]}") from error
 
 
+def read_text(root: Path, path: str) -> str:
+    """The file's text with its line endings as written; past MAX_DOCUMENT_BYTES, RecordTooLargeError."""
+    return _bounded_text(root, path, MAX_DOCUMENT_BYTES)
+
+
+def _bounded_text(root: Path, path: str, limit: WorkLimit) -> str:
+    try:
+        data = _bounded_bytes(root / path, path, limit)
+    except FileNotFoundError:
+        raise RecordMissingError(path) from None
+    except OSError as failure:
+        raise RecordReadError(path, _read_failure(failure)) from None
+    return _decoded(path, data)
+
+
+def _optional_text(root: Path, path: str) -> str | None:
+    """The text of an optional file, None when it is absent. STUB(bhn-kumu): the read still follows a link and
+    opens a special file, as read_text does."""
+    try:
+        data = _bounded_bytes(root / path, path, MAX_DOCUMENT_BYTES)
+    except FileNotFoundError:
+        return None
+    except OSError as failure:
+        raise RecordReadError(path, _read_failure(failure)) from None
+    return _decoded(path, data)
+
+
 def _parse(spec: DocumentSpec, text: str) -> Any:
     try:
         if spec.format == "csv":
             return parse_csv(text, contracts.schema(spec.contract))
-        return parse_yaml(text)
+        return parse_yaml(text, RECORD_YAML_BOUNDS)
+    except TooLarge as refusal:
+        raise RecordTooLargeError(spec.path, _YAML_LIMITS[refusal.bound]) from None
     except FormatError as error:
         raise RecordReadError(spec.path, str(error)) from error
 
@@ -292,10 +343,16 @@ VERIFICATION_COLUMNS = tuple(field.alias or name for name, field in Verification
 
 def matrix_from_text(text: str) -> tuple[VerificationMatrix, list[RecordError]]:
     """verification.csv read by header name, and every fault met: one per header fault, one per row with the
-    wrong number of fields, and the contract violations of each other row. Only unreadable CSV text raises."""
+    wrong number of fields, and the contract violations of each other row. Only unreadable CSV text raises, and a
+    text past MAX_MATRIX_BYTES or MAX_MATRIX_ROWS, with RecordTooLargeError before any row is checked."""
     spec = documents.VERIFICATION
+    if len(text.encode("utf-8", "surrogatepass")) > MAX_MATRIX_BYTES.value:
+        raise RecordTooLargeError(spec.path, MAX_MATRIX_BYTES)
+    schema = contracts.schema(spec.contract)
     try:
-        table = parse_csv_by_header(text, contracts.schema(spec.contract), VERIFICATION_COLUMNS)
+        table = parse_csv_by_header(text, schema, VERIFICATION_COLUMNS, max_rows=MAX_MATRIX_ROWS.value)
+    except TooLarge:
+        raise RecordTooLargeError(spec.path, MAX_MATRIX_ROWS) from None
     except FormatError as error:
         raise RecordReadError(spec.path, str(error)) from error
     errors = _column_errors(table)
@@ -434,7 +491,9 @@ def read_decision(root: Path, file_name: str) -> Decision:
     if match is None:
         raise RecordReadError(path, "a decision record is named DR-###-<slug>.md", code="decision.file_name")
     try:
-        front, body = split_front_matter(read_text(root, path))
+        front, body = split_front_matter(read_text(root, path), RECORD_YAML_BOUNDS)
+    except TooLarge as refusal:
+        raise RecordTooLargeError(path, _YAML_LIMITS[refusal.bound]) from None
     except FormatError as error:
         raise RecordReadError(path, str(error)) from error
     decision = Decision(slug=match["slug"], front=_decision_front(path, front), body=body)
@@ -458,6 +517,24 @@ def _misnamed_part(name: str, pn: str, names: list[str]) -> RecordReadError:
 def _scan(root: Path, directory: Path, pattern: str) -> list[Path]:
     """The files under `directory` that match `pattern`, in name order, without OS and tool junk."""
     return sorted(path for path in directory.glob(pattern) if not is_junk(path.relative_to(root)))
+
+
+def _part_folders_past(root: Path, directory: Path, limit: int) -> bool:
+    """Whether `directory` holds more than `limit` folders that `_scan`'s `*/part.yaml` would look in; the count
+    stops at the first folder past the limit. A folder that can't be listed counts none, as `_scan` reads it."""
+    count = 0
+    try:
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                path = Path(entry.path)
+                if is_junk(path.relative_to(root)) or not entry.is_dir():
+                    continue
+                count += 1
+                if count > limit:
+                    return True
+    except OSError:
+        return False
+    return False
 
 
 class _Reader:
@@ -485,7 +562,9 @@ class _Reader:
     def verification(self) -> None:
         """The matrix, every row of it, and its faults; the strict rows only when it has no fault."""
         try:
-            matrix, errors = matrix_from_text(read_text(self.root, documents.VERIFICATION.path))
+            matrix, errors = matrix_from_text(
+                _bounded_text(self.root, documents.VERIFICATION.path, MAX_MATRIX_BYTES)
+            )
         except RecordError as error:
             self.read.errors.append(error)
             return
@@ -498,6 +577,10 @@ class _Reader:
         directory = self.root / documents.PARTS_DIR
         if not directory.is_dir():
             self.read.errors.append(RecordMissingError(documents.PARTS_DIR, "parts directory is missing"))
+            return
+        if _part_folders_past(self.root, directory, MAX_PART_FOLDERS.value):
+            self.read.errors.append(RecordTooLargeError(documents.PARTS_DIR, MAX_PART_FOLDERS))
+            self.read.parts_too_large = True
             return
         found: dict[str, list[str]] = {}
         for part_file in _scan(self.root, directory, "*/part.yaml"):
@@ -589,7 +672,7 @@ def _on_disk(root: Path, spec: DocumentSpec) -> Any:
         return None
     try:
         if spec == documents.VERIFICATION:
-            matrix, errors = matrix_from_text(read_text(root, spec.path))
+            matrix, errors = matrix_from_text(_bounded_text(root, spec.path, MAX_MATRIX_BYTES))
             return None if errors else [as_json(row.model) for row in matrix.rows if row.model is not None]
         return _parse(spec, read_text(root, spec.path))
     except RecordError:
@@ -640,7 +723,7 @@ def _render_decision(root: Path, key: str, decision: Decision) -> tuple[str, str
         raise RecordError(path, message, code="decision.id_mismatch")
     _check_one_file_per_decision(root, key, path)
     try:
-        current_front, current_body = split_front_matter(read_text(root, path))
+        current_front, current_body = split_front_matter(read_text(root, path), RECORD_YAML_BOUNDS)
     except (RecordError, FormatError):
         current_front, current_body = None, None
     if current_body == decision.body and same(front, current_front):
