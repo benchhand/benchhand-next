@@ -2,7 +2,7 @@
 // Source: contracts/env/setup.tsp
 
 /**
- * One step of the plan. Every step starts planned; with apply and consent it becomes done or failed. It is skipped when it needs FreeCAD and the download was declined, failed or refused on its SHA-256, or when its precondition doesn't hold, such as the main-line step outside a git repository. A manual step is printed, never run, and stays planned, as every step does without consent (FR-035, FR-037). A skipped step says why in skip_reason, and a failed step says what to run next in fix
+ * One step of the plan. Every step starts planned; with apply and consent it becomes done or failed. It is skipped when it needs FreeCAD and the download was declined, failed or refused on its SHA-256, or when its precondition doesn't hold, such as the main-line step outside a git repository. A manual step is printed, never run, and stays planned, as every step does without consent (FR-035, FR-037). A skipped step says why in skip_reason, and a failed step says what to run next in fix. The main-line step, whose id is record.main_line, names the branch it records, and no other step names one (FR-067)
  */
 export type SetupStep = {
   /**
@@ -26,7 +26,7 @@ export type SetupStep = {
    */
   destination?: string;
   /**
-   * The branch the main-line step records, for that step only. Spec 003's main-line service checks the name (FR-067)
+   * The branch the main-line step, record.main_line, records; required on that step and refused on any other. Spec 003's main-line service checks the name (FR-067)
    */
   branch?: string;
   kind: StepKind;

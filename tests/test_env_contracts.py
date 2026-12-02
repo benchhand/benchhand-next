@@ -64,6 +64,26 @@ CONFORMANCE = {
     },
 }
 ADMIN_TOOLS = ["env.setup", "rules.compile"]
+MAIN_LINE = "record.main_line"
+# plan.md, Spec 011 conformance: the descriptions (FR-057), copied by hand so the test doesn't read the contract.
+DESCRIPTIONS = {
+    "env.doctor": (
+        "Reports each prerequisite on this machine with its status, and the fix for each that isn't met: uv, "
+        "`benchhand.toml`, the provider manifests and environments, Chromium and the viewer cache, FreeCAD "
+        "against the supported list, and the registered hosts. In a project whose profile enables FEA, it also "
+        "checks the solver. Installs, downloads and starts nothing."
+    ),
+    "env.setup": (
+        "Plans the steps that would install what is missing, and runs them when consent is given. Downloads "
+        "FreeCAD only with its own consent. A step that needs FreeCAD is skipped when the download is declined "
+        "or fails. Registers no host."
+    ),
+    "rules.compile": (
+        "Compiles each rule list under a directory with the pinned compile tool. Writes each bundle next to its "
+        "list, or under `.benchhand/rules/` for a project's own list. Needs that tool installed. Downloads "
+        "nothing."
+    ),
+}
 
 
 def _schema(path: str) -> dict[str, Any]:
@@ -87,6 +107,11 @@ def _pointers(schema_id: str, instance: Any) -> list[str]:
     return [violation.pointer for violation in violations(schema_id, instance)]
 
 
+def _schema_paths(schema_id: str, instance: Any) -> list[str]:
+    """The fragment of each violation's schema path, in the contract that holds the rule."""
+    return [violation.schema_path.rsplit("#", 1)[1] for violation in violations(schema_id, instance)]
+
+
 def _body(call: CallState) -> Envelope:
     raise AssertionError("no tool body runs in a registry view test")
 
@@ -97,9 +122,9 @@ def _check(status: str, **fields: Any) -> dict[str, Any]:
 
 def _step(state: str, **fields: Any) -> dict[str, Any]:
     step = {
-        "id": "record.main_line",
-        "title": "Record the main line",
-        "reason": "The record names no branch.",
+        "id": "freecad.addons",
+        "title": "Install the FreeCAD addons",
+        "reason": "The drawing provider pins two addons.",
         "kind": "automatic",
         "needs_freecad": False,
         "state": state,
@@ -108,6 +133,32 @@ def _step(state: str, **fields: Any) -> dict[str, Any]:
 
 
 # The doctor report
+
+
+def _folded(checks: list[dict[str, Any]]) -> str:
+    """FR-022's fold, written out from the spec: only required checks count."""
+    required = [check["status"] for check in checks if check["required"]]
+    if "fail" in required:
+        return "fail"
+    if "unknown" in required or all(status == "skip" for status in required):
+        return "unknown"
+    return "pass"
+
+
+@pytest.mark.parametrize("index", [0, 1, 2])
+def test_each_example_reports_the_fold_of_its_checks(index: int) -> None:
+    report = _example("env/doctor", "DoctorReport", index)
+
+    assert report["status"] == _folded(report["checks"])
+
+
+def test_the_failing_example_fails_on_a_contract_invalid_config() -> None:
+    checks = {check["id"]: check for check in _example("env/doctor", "DoctorReport", 1)["checks"]}
+
+    assert checks["config"]["required"] is True
+    assert checks["config"]["status"] == "fail"
+    passing = {check["id"]: check for check in _example("env/doctor", "DoctorReport", 0)["checks"]}
+    assert passing["config"]["status"] == "pass"
 
 
 @pytest.mark.parametrize(("index", "status"), [(0, "pass"), (1, "fail"), (2, "unknown")])
@@ -197,6 +248,32 @@ def test_a_manual_step_names_no_destination() -> None:
 
     assert violations(STEP_ID, step) == []
     assert _pointers(STEP_ID, step | {"destination": "~/x"}) == [""]
+
+
+@pytest.mark.parametrize("state", ["done", "skipped", "failed"])
+def test_a_manual_step_is_never_reported_as_run(state: str) -> None:
+    step = _step(state, kind="manual", skip_reason="Not needed.", fix="Run it by hand.")
+
+    assert _schema_paths(STEP_ID, step) == ["/$defs/SetupStep/allOf/2/then/properties/state/const"]
+
+
+def test_the_main_line_step_names_its_branch() -> None:
+    step = _step("planned", id=MAIN_LINE, destination="~/projects/lamp/hw/product.yaml")
+
+    assert violations(STEP_ID, step | {"branch": "main"}) == []
+    assert _schema_paths(STEP_ID, step) == ["/$defs/SetupStep/allOf/3/then/required"]
+
+
+def test_a_plan_whose_main_line_step_omits_the_branch_is_refused() -> None:
+    result = _example("env/setup", "SetupResult", 1)
+    [main_line] = [step for step in result["steps"] if step["id"] == MAIN_LINE]
+    del main_line["branch"]
+
+    assert _pointers(RESULT_ID, result) == ["/steps/0"]
+
+
+def test_a_step_other_than_the_main_line_names_no_branch() -> None:
+    assert _schema_paths(STEP_ID, _step("planned", branch="main")) == ["/$defs/SetupStep/allOf/3/else/not"]
 
 
 def test_an_apply_without_the_reviewed_plan_digest_is_refused() -> None:
@@ -306,12 +383,9 @@ def test_each_descriptor_passes_spec_011s_descriptor_check(name: str) -> None:
     assert check_descriptors([declared], defined_flags(FLAGS_FILE)) == []
 
 
-def test_the_descriptions_are_the_plans() -> None:
-    descriptions = {name: entry["descriptor"]["description"] for name, entry in _entries().items()}
-
-    assert descriptions["env.doctor"].endswith("Installs, downloads and starts nothing.")
-    assert descriptions["env.setup"].endswith("Registers no host.")
-    assert descriptions["rules.compile"].endswith("Needs that tool installed. Downloads nothing.")
+@pytest.mark.parametrize("name", list(DESCRIPTIONS))
+def test_each_description_is_the_plans_verbatim(name: str) -> None:
+    assert _entries()[name]["descriptor"]["description"] == DESCRIPTIONS[name]
 
 
 def test_the_admin_tools_are_offered_on_the_cli_only_and_doctor_everywhere() -> None:

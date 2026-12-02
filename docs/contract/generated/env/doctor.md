@@ -75,8 +75,7 @@ Example:
       "title": "benchhand.toml",
       "owner": "cli",
       "required": true,
-      "status": "warn",
-      "fix": "Remove the unknown key from ~/.config/benchhand/benchhand.toml."
+      "status": "pass"
     },
     {
       "id": "freecad",
@@ -118,8 +117,15 @@ Example:
       "title": "uv",
       "owner": "cli",
       "required": true,
+      "status": "pass"
+    },
+    {
+      "id": "config",
+      "title": "benchhand.toml",
+      "owner": "cli",
+      "required": true,
       "status": "fail",
-      "fix": "Install uv: https://docs.astral.sh/uv/getting-started/installation/"
+      "fix": "Remove the unknown key from ~/.config/benchhand/benchhand.toml."
     },
     {
       "id": "freecad",

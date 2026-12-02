@@ -195,7 +195,7 @@ Example:
 
 ### `SetupStep`
 
-One step of the plan. Every step starts planned; with apply and consent it becomes done or failed. It is skipped when it needs FreeCAD and the download was declined, failed or refused on its SHA-256, or when its precondition doesn't hold, such as the main-line step outside a git repository. A manual step is printed, never run, and stays planned, as every step does without consent (FR-035, FR-037). A skipped step says why in skip_reason, and a failed step says what to run next in fix
+One step of the plan. Every step starts planned; with apply and consent it becomes done or failed. It is skipped when it needs FreeCAD and the download was declined, failed or refused on its SHA-256, or when its precondition doesn't hold, such as the main-line step outside a git repository. A manual step is printed, never run, and stays planned, as every step does without consent (FR-035, FR-037). A skipped step says why in skip_reason, and a failed step says what to run next in fix. The main-line step, whose id is record.main_line, names the branch it records, and no other step names one (FR-067)
 
 Type: object
 
@@ -206,7 +206,7 @@ Type: object
 | `reason` | string | yes | Why the step is needed `minLength: 1` |
 | `downloads` | array of [`SetupDownload`](#setupdownload) | no | What the step would fetch, each shown before approval |
 | `destination` | string | no | Where the step writes, with ~ for the home folder (FR-065). Absent for a manual step `minLength: 1` |
-| `branch` | string | no | The branch the main-line step records, for that step only. Spec 003's main-line service checks the name (FR-067) `minLength: 1`, `not: {"pattern": "[\\u0000-\\u001f\\u007f]"}` |
+| `branch` | string | no | The branch the main-line step, record.main_line, records; required on that step and refused on any other. Spec 003's main-line service checks the name (FR-067) `minLength: 1`, `not: {"pattern": "[\\u0000-\\u001f\\u007f]"}` |
 | `kind` | [`StepKind`](#stepkind) | yes |  |
 | `needs_freecad` | boolean | yes | Whether the step needs FreeCAD |
 | `state` | [`StepState`](#stepstate) | yes |  |
@@ -265,9 +265,40 @@ Condition:
     }
   },
   "then": {
+    "properties": {
+      "state": {
+        "const": "planned"
+      }
+    },
     "not": {
       "required": [
         "destination"
+      ]
+    }
+  }
+}
+```
+
+Condition:
+
+```json
+{
+  "if": {
+    "properties": {
+      "id": {
+        "const": "record.main_line"
+      }
+    }
+  },
+  "then": {
+    "required": [
+      "branch"
+    ]
+  },
+  "else": {
+    "not": {
+      "required": [
+        "branch"
       ]
     }
   }
