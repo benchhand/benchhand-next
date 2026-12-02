@@ -135,9 +135,11 @@ test-shard group splits:
     uv run pytest -n auto --cov --cov-report= --splits {{splits}} --group {{group}} --splitting-algorithm least_duration --durations-path tests/.test_durations
 
 # Refresh the durations `test-shard` splits by, after tests are added or slowed down. A stale file only costs
-# balance between the shards, never a test.
+# balance between the shards, never a test. The echo ends the file with a newline, which the pre-commit
+# end-of-file fixer requires.
 test-durations:
     uv run pytest -n auto --store-durations --clean-durations --durations-path tests/.test_durations
+    echo >> tests/.test_durations
 
 # The tests that build a wheel and install it in a fresh venv (docs/testing.md).
 test-wheel:
