@@ -10,15 +10,16 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import logging
 import re
 from collections.abc import Mapping
 from dataclasses import replace
 from importlib.resources import files
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 import yaml
-from benchhand_contracts import schema_at
+from benchhand_contracts import Finding, schema_at
 from benchhand_contracts.models.flow.flow_schema import FlowCommitments
 from benchhand_core.flow import expected, limits, loader
 from benchhand_core.flow.cel import CelCheck, CelHostUnavailable, CelIssue, CelUnavailableError, ScopeSlot
@@ -37,7 +38,6 @@ from benchhand_core.flow.limits import (
     bounded_eval,
     file_bound,
 )
-from benchhand_core.flow.literals import mask_message
 from benchhand_core.flow.loader import load_flow
 from benchhand_core.flow.records import read_evaluation_record
 from benchhand_core.record import documents
@@ -68,15 +68,27 @@ def _where(text: str, needle: str) -> tuple[int, int]:
     return before.count("\n") + 1, len(before) - (before.rfind("\n") + 1) + 1
 
 
+def _bounded(load: FlowLoad, bounds: FlowLimits = DEFAULT_LIMITS) -> FlowLoad:
+    """`load`, once every excerpt it gives and its caret line are within the excerpt bound, the caret line plus one
+    for an error at the end of an expression (FR-064). Every load through this module's helpers is checked."""
+    for issue in load.issues:
+        if issue.excerpt is not None:
+            assert len(issue.excerpt) <= bounds.excerpt_max_chars, issue
+            assert len(issue.caret) <= min(len(issue.excerpt), bounds.excerpt_max_chars) + 1, issue
+    return load
+
+
 def _load(
     folder: Path,
     rule_lists: dict[RuleListKind, VerifiedRuleList] | None = None,
     cel: SyntaxOnlyCel | None = None,
 ) -> FlowLoad:
-    return load_flow(
-        flow_source(folder),
-        cel=SyntaxOnlyCel() if cel is None else cel,
-        rule_lists=verified_bundles(folder) if rule_lists is None else rule_lists,
+    return _bounded(
+        load_flow(
+            flow_source(folder),
+            cel=SyntaxOnlyCel() if cel is None else cel,
+            rule_lists=verified_bundles(folder) if rule_lists is None else rule_lists,
+        )
     )
 
 
@@ -256,16 +268,33 @@ def test_a_checker_message_never_quotes_a_literal(flow_folder: Path) -> None:
     _seed(flow_folder, "flow.yaml", "guard: record.use_case.present}", f"guard: '{expression}'}}")
     answers = {expression: CelCheck((CelIssue(1, 28, f"no overload for '\"{SECRET}'"),), None, None)}
     issue = _only(_load(flow_folder, cel=TypedCel(answers)), loader.EXPRESSION)
-    assert SECRET not in issue.message and SECRET not in issue.finding().message
-    assert "*" * len(SECRET) in issue.message
+    assert SECRET not in issue.finding().message and "no overload" not in issue.message
+    assert issue.message == f"this edge_guard expression doesn't check: {loader.CHECKER_WITHHELD}"
 
 
-def test_a_checker_message_never_quotes_a_later_line_of_a_literal() -> None:
-    expression = f'record.use_case.present == """first line\n  {SECRET} on the second\n"""'
+def test_a_checker_message_never_quotes_a_later_line_of_a_literal(flow_folder: Path) -> None:
+    expression = f'record.use_case.present == """first line\n{SECRET} on the second\n"""'
+    block = "from: ground\n    to: intent\n    guard: |-\n      " + expression.replace("\n", "\n      ")
+    _seed(flow_folder, "flow.yaml", _EDGE, block)
     for message in (f"unexpected '{SECRET} on the second'", f"near {SECRET} on the second line"):
-        masked = mask_message(message, expression)
-        assert SECRET not in masked
-        assert "*" * len(SECRET) in masked
+        answers = {expression: CelCheck((CelIssue(2, 1, message),), None, None)}
+        issue = _only(_load(flow_folder, cel=TypedCel(answers)), loader.EXPRESSION)
+        assert SECRET not in issue.finding().message and "on the second" not in issue.message
+        assert issue.message.endswith(loader.CHECKER_WITHHELD)
+
+
+def test_a_checker_message_about_an_expression_without_literals_keeps_its_first_line(
+    flow_folder: Path,
+) -> None:
+    expression = "record.use_case.present && 1 == 2.5"
+    error = _checker_error(expression)
+    _seed(flow_folder, "flow.yaml", "guard: record.use_case.present}", f"guard: {expression}}}")
+    issue = _only(_load(flow_folder, cel=_CheckerTextCel()), loader.EXPRESSION)
+    first, rest = error.message.split("\n", 1)
+    assert issue.message == f"this edge_guard expression doesn't check: {first}"
+    assert rest.strip() and all(
+        line.strip() not in issue.message for line in rest.splitlines() if line.strip()
+    )
 
 
 def test_an_escaped_quoted_guard_is_located_at_its_start_without_an_excerpt(flow_folder: Path) -> None:
@@ -292,6 +321,280 @@ def test_each_alias_of_a_broken_guard_is_located_where_it_is_written(flow_folder
     line, column = _where(text, "*broken")
     assert (alias.line, alias.column, alias.excerpt) == (line, column, None)
     assert alias.caret == " " * (column - 1) + "^"
+
+
+# FR-064's disclosure cases (bead bhn-zmw6): a synthetic sensitive value sits in non-expression fields beside
+# located errors, in a guard's literal and in a decision's approval quote.
+CANARY = "SENSITIVE-zmw6-canary"  # gitleaks:allow (a synthetic sensitive value no finding or log may show)
+QUOTE = f"Yes, freeze it. {CANARY}-quote"  # gitleaks:allow (the same, as an approval's quote)
+SMALL_EXCERPT = 24
+_EDGE = "{from: ground, to: intent, guard: record.use_case.present}"
+_LONG_GUARD = "record.use_case.present && record.requirements.size() > 0 &&"
+
+
+def _disclosure_flow(folder: Path) -> str:
+    """flow.yaml with the canary as an edge's target, beside that edge's broken guard on the same line, inside a
+    broken guard's literal, and as a host path where a rule list's file goes. Each gives a located issue."""
+    _seed(
+        folder,
+        "flow.yaml",
+        "guard: record.bom.reconciled}",
+        f'guard: record.bom.reconciled == "{CANARY}" &&}}',
+    )
+    _seed(folder, "flow.yaml", "{file: rigor.celpolicy,", f"{{file: {folder / CANARY}.celpolicy,")
+    return _seed(folder, "flow.yaml", _EDGE, f"{{from: ground, to: {CANARY}, guard: {_LONG_GUARD}}}")
+
+
+def _decision_with_quote(root: Path) -> None:
+    """A gate decision in the record whose approval quotes the canary, though its channel, auto, takes no quote:
+    the contract refuses the approval that holds the quote."""
+    front = (
+        "id: DR-099\nkind: gate\ntitle: Layout freeze\ndate: 2026-11-29\nstatus: approved\n"
+        "gate: layout_freeze\nstage: layout\nversion: v1\n"
+        f"approval: {{channel: auto, by: the user, quote: '{QUOTE}'}}\n"
+    )
+    path = root / "hw" / "decisions" / "DR-099-layout-freeze.md"
+    path.write_text(f"---\n{front}---\n\n# Layout freeze\n", encoding="utf-8")
+
+
+def _disclosure_findings(flow_folder: Path, lamp_arm: Path) -> list[Finding]:
+    _disclosure_flow(flow_folder)
+    _decision_with_quote(lamp_arm)
+    load = _load_with(flow_folder, flow_source(flow_folder))
+    assert load.flow is None
+    record = read_evaluation_record(lamp_arm)
+    assert record.record is None and record.findings
+    return [*load.findings(), *record.findings]
+
+
+def test_finding_paths_not_host_paths(flow_folder: Path, lamp_arm: Path) -> None:
+    findings = _disclosure_findings(flow_folder, lamp_arm)
+    assert {finding.path for finding in findings} == {"flow.yaml", "hw/decisions/DR-099-layout-freeze.md"}
+    # A contribution whose path, as the host gives it, is a host path or leaves the provider's root.
+    broken = _contribution("acme", gates={"intent": {"human": CANARY}})  # type: ignore[dict-item]
+    for given in (
+        str(flow_folder / _CONTRIBUTION_FILE),
+        f"../{CANARY}.yaml",
+        f"~/{CANARY}.yaml",
+        f"~{CANARY}/x.yaml",
+    ):
+        contributed = _load_contributions(flow_folder, replace(broken, path=given)).findings()
+        assert {finding.path for finding in contributed} == {"flow.yaml", "provider/acme"}
+        findings.extend(contributed)
+    # A provider name that is no plain path segment leaves the provider out too: the finding names the root alone.
+    for provider in ("~acme", "..", str(flow_folder)):
+        contributed = _load_contributions(flow_folder, replace(broken, provider=provider)).findings()
+        assert {finding.path for finding in contributed} == {"flow.yaml", "provider"}
+        findings.extend(contributed)
+    for finding in findings:
+        assert finding.host_path is None and finding.path is not None
+        assert not PurePosixPath(finding.path).is_absolute() and ".." not in PurePosixPath(finding.path).parts
+        assert str(flow_folder.parent) not in finding.message and str(Path.home()) not in finding.message
+
+
+def test_excerpt_bounds(flow_folder: Path) -> None:
+    text = _disclosure_flow(flow_folder)
+    load = _load_with(flow_folder, flow_source(flow_folder), FlowLimits(excerpt_max_chars=SMALL_EXCERPT))
+    excerpted = [issue for issue in load.issues if issue.excerpt is not None]
+    assert [issue.pointer for issue in excerpted] == ["/edges/0/guard", "/edges/7/guard"]
+    lines = text.splitlines()
+    for issue in excerpted:
+        assert issue.excerpt is not None and issue.column is not None and issue.line is not None
+        assert "\n" not in issue.excerpt and 0 < len(issue.excerpt) <= SMALL_EXCERPT
+        # The caret may stand just after the last character, for an error at the end of the expression.
+        assert issue.caret.strip() == "^" and len(issue.caret) <= SMALL_EXCERPT + 1
+        # Cut around the column: each character shows the source line's character in its column, a space for text
+        # that isn't the expression, or the elision of a literal's content.
+        start = issue.column - 1 - issue.caret.index("^")
+        source = lines[issue.line - 1]
+        assert all(char in (source[start + index], " ", "*") for index, char in enumerate(issue.excerpt))
+        assert issue.finding().message.splitlines()[-2:] == [issue.excerpt, issue.caret]
+    guard = excerpted[0]
+    assert _LONG_GUARD.endswith(guard.excerpt or "-") and len(guard.excerpt or "") >= SMALL_EXCERPT - 1
+    # The default bound is 200 characters, to a ceiling of 3,200 (ADR-0024; research R19).
+    assert (DEFAULT_LIMITS.excerpt_max_chars, FlowLimits.ceiling("excerpt_max_chars")) == (200, 3200)
+    assert FlowLimits(excerpt_max_chars=3200).excerpt_max_chars == 3200
+    with pytest.raises(ValueError, match="flow.excerpt_max_chars must be from 1 to 3200"):
+        FlowLimits(excerpt_max_chars=3201)
+    assert all(len(issue.excerpt or "") <= 200 for issue in _load(flow_folder).issues)
+
+
+def test_excerpt_omits_sensitive_value(flow_folder: Path, lamp_arm: Path) -> None:
+    findings = _disclosure_findings(flow_folder, lamp_arm)
+    assert any(finding.pointer == "/edges/0/to" for finding in findings)
+    assert any(finding.path == "hw/decisions/DR-099-layout-freeze.md" for finding in findings)
+    for finding in findings:
+        assert CANARY not in finding.message and QUOTE not in finding.message
+        assert CANARY not in (finding.pointer or "")
+
+
+def test_logs_hold_no_source(flow_folder: Path, lamp_arm: Path, caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.DEBUG)
+    text = _disclosure_flow(flow_folder)
+    broken = text.replace("  dispatch: {file: dispatch.celpolicy", "  dispatch: {file: [")
+    with pytest.raises(yaml.YAMLError) as parser:
+        yaml.safe_load(broken)
+    with pytest.raises(RuntimeError) as checker:
+        cel.NewEnv().compile(_LONG_GUARD)
+    _decision_with_quote(lamp_arm)
+    _load_with(flow_folder, flow_source(flow_folder), cel=_CheckerTextCel())
+    assert _codes(_load_with(flow_folder, broken.encode())) == [loader.NOT_YAML]
+    read_evaluation_record(lamp_arm)
+    logged = "\n".join(
+        [record.getMessage() for record in caplog.records]
+        + [record.exc_text or "" for record in caplog.records]
+    )
+    raw = [
+        str(parser.value),
+        str(checker.value).split("\n", 1)[0],
+        CANARY,
+        QUOTE,
+        _LONG_GUARD,
+        "while parsing",
+    ]
+    assert [fragment for fragment in raw if fragment in logged] == []
+    assert [line for line in text.splitlines() if line.strip() and line.strip() in logged] == []
+
+
+_N = len(CANARY)
+
+
+@pytest.mark.parametrize(
+    ("literal", "elided"),
+    [
+        (f'"{CANARY}"', '"' + "*" * _N + '"'),
+        (f'"x\\" {CANARY}"', '"' + "*" * (_N + 4) + '"'),
+        (f'r"\\" == "{CANARY}"', 'r"*" == "' + "*" * _N + '"'),
+        (f'"""a"b {CANARY}"""', '"""' + "*" * (_N + 4) + '"""'),
+        (f"'''{CANARY}'''", "'''" + "*" * _N + "'''"),
+        (f"b'{CANARY}'", "b'" + "*" * _N + "'"),
+        (f'rb"{CANARY}\\"', 'rb"' + "*" * (_N + 1) + '"'),
+        (f"'\"{CANARY}'", "'" + "*" * (_N + 1) + "'"),
+        (f'"é {CANARY}"', '"' + "*" * (_N + 2) + '"'),
+        (f'"\\x41\\101\\u00e9{CANARY}"', '"' + "*" * (_N + 14) + '"'),
+    ],
+    ids=[
+        "plain",
+        "escaped-quote",
+        "raw-backslash",
+        "triple",
+        "triple-single",
+        "bytes",
+        "raw-bytes",
+        "other-quote",
+        "unicode-content",
+        "escapes",
+    ],
+)
+def test_cel_excerpt_elides_literal(flow_folder: Path, literal: str, elided: str) -> None:
+    expression = f"record.use_case.present && 1 == {literal}"
+    error = _checker_error(expression)
+    assert CANARY in error.message
+    text = _seed(
+        flow_folder, "flow.yaml", _EDGE, "from: ground\n    to: intent\n    guard: |-\n      " + expression
+    )
+    issue = _only(_load(flow_folder, cel=_CheckerTextCel()), loader.EXPRESSION)
+    line, start = _where(text, expression)
+    column = start + error.column - 1
+    assert (issue.line, issue.column) == (line, column)
+    assert issue.excerpt is not None
+    message = issue.finding().message
+    for shown in (issue.excerpt, message):
+        assert CANARY not in shown
+        assert elided in shown
+    assert issue.caret.index("^") == column - 1
+    assert issue.excerpt[column - 1] in (text.splitlines()[line - 1][column - 1], "*")
+    # The checker's text quotes the literal, so the message gives the fixed clause in its place.
+    assert issue.message == f"this edge_guard expression doesn't check: {loader.CHECKER_WITHHELD}"
+
+
+# Expressions whose literal bounds the scan can't be sure of, each with the canary after the place it is unsure of.
+_UNSURE = {
+    "invalid-escape": f'"{CANARY}\\q"',
+    "short-hex-escape": f'"\\x{CANARY}"',
+    "bytes-unicode-escape": f'b"\\u0041{CANARY}"',
+    "unicode-prefix-before-raw": f'ér"\\" == "{CANARY}"',
+    "unknown-prefix-before-raw": f'u"\\" == "{CANARY}"',
+    "unknown-raw-prefix": f'ur"\\" == "{CANARY}"',
+    "unterminated": f'"{CANARY}',
+    "unterminated-triple": f'"""{CANARY}" == 1',
+    "multi-line": f'"{CANARY}\n" == " x " + "',
+    "backslash-outside": f'1 \\ "{CANARY}"',
+    "unicode-outside": f'é == "{CANARY}"',
+}
+
+
+@pytest.mark.parametrize("literal", list(_UNSURE.values()), ids=list(_UNSURE))
+def test_cel_literal_bounds_unsure_withhold_excerpt_and_checker_text(
+    flow_folder: Path, literal: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    expression = f"record.use_case.present && 1 == {literal}"
+    error = _checker_error(expression)
+    guard = expression.replace("\n", "\n      ")
+    text = _seed(
+        flow_folder, "flow.yaml", _EDGE, "from: ground\n    to: intent\n    guard: |-\n      " + guard
+    )
+    issue = _only(_load(flow_folder, cel=_CheckerTextCel()), loader.EXPRESSION)
+    # Located, with the line and column, but with no excerpt, and no checker text in the message.
+    assert (
+        issue.line == _where(text, guard.split("\n", 1)[0])[0] + error.line - 1 and issue.column is not None
+    )
+    assert issue.excerpt is None
+    message = issue.finding().message
+    assert message == f"this edge_guard expression doesn't check: {loader.CHECKER_WITHHELD}"
+    logged = "\n".join(record.getMessage() for record in caplog.records)
+    assert CANARY not in message and CANARY not in logged
+
+
+def test_a_minimum_width_excerpt_at_the_end_of_input_keeps_its_last_character(flow_folder: Path) -> None:
+    text = _disclosure_flow(flow_folder)
+    load = _load_with(flow_folder, flow_source(flow_folder), FlowLimits(excerpt_max_chars=1))
+    guard = next(issue for issue in load.issues if issue.pointer == "/edges/0/guard")
+    line = text.splitlines()[(guard.line or 0) - 1]
+    # The error is at the end of the expression, the column after its last character.
+    assert guard.column == line.index(_LONG_GUARD) + len(_LONG_GUARD) + 1
+    assert (guard.excerpt, guard.caret) == ("&", " ^")
+    assert guard.finding().message.splitlines()[-2:] == ["&", " ^"]
+
+
+@pytest.mark.parametrize("width", [DEFAULT_LIMITS.excerpt_max_chars, 1])
+def test_trailing_spaces_before_the_end_of_input_dont_pad_the_caret(flow_folder: Path, width: int) -> None:
+    # A block-scalar guard keeps its trailing spaces, which the checker's column counts and the excerpt drops.
+    padding = " " * (20 * DEFAULT_LIMITS.excerpt_max_chars)
+    text = _seed(
+        flow_folder,
+        "flow.yaml",
+        _EDGE,
+        f"from: ground\n    to: intent\n    guard: |-\n      {_LONG_GUARD}{padding}",
+    )
+    load = _load_with(flow_folder, flow_source(flow_folder), FlowLimits(excerpt_max_chars=width))
+    guard = _only(load, loader.EXPRESSION)
+    line, start = _where(text, _LONG_GUARD + padding)
+    # The column stays the absolute one, past the spaces; the caret stands just after the last character shown.
+    assert (guard.line, guard.column) == (line, start + len(_LONG_GUARD) + len(padding))
+    assert guard.excerpt is not None and guard.excerpt.endswith("&") and len(guard.excerpt) <= width
+    assert guard.caret == " " * len(guard.excerpt) + "^"
+    assert guard.finding().message.splitlines()[-2:] == [guard.excerpt, guard.caret]
+
+
+def _checker_error(expression: str) -> CelIssue:
+    """cel-expr-python's error for `expression`, with the checker's whole text as its message."""
+    with pytest.raises(RuntimeError) as checked:
+        cel.NewEnv(variables={"record": cel.Type.DYN}).compile(expression)
+    text = str(checked.value)
+    found = re.search(r"<input>:(\d+):(\d+): ", text)
+    assert found is not None
+    return CelIssue(int(found.group(1)), int(found.group(2)), text)
+
+
+class _CheckerTextCel(SyntaxOnlyCel):
+    """The stand-in, giving an expression's error with the checker's whole text as its message, as an adapter
+    might pass it on: the lines after the first repeat the source line, literals and all."""
+
+    def check(self, scope: ScopeSlot, expression: str) -> CelCheck:
+        checked = super().check(scope, expression)
+        return CelCheck((_checker_error(expression),), None, None) if checked.issues else checked
 
 
 def test_a_gate_whose_kind_matches_no_branch_still_has_its_human_requirements_checked(
@@ -352,6 +655,23 @@ def test_a_verified_bundle_counts_only_for_its_own_file_and_bytes(flow_folder: P
     assert [(issue.code, issue.pointer) for issue in load.issues] == [
         (loader.BUNDLE_UNVERIFIED, "/rules/dispatch"),
         (loader.BUNDLE_UNVERIFIED, "/rules/rigor"),
+    ]
+
+
+def test_a_flow_rule_list_in_a_top_level_provider_folder_is_refused(flow_folder: Path) -> None:
+    # A finding about provider/acme/dispatch.celpolicy would read as provider acme's dispatch.celpolicy.
+    _seed(flow_folder, "flow.yaml", "{file: dispatch.celpolicy,", "{file: provider/acme/dispatch.celpolicy,")
+    load = _load(flow_folder)
+    assert load.flow is None
+    assert [(issue.code, issue.pointer) for issue in load.issues] == [
+        (loader.RESERVED_ROOT, "/rules/dispatch/file")
+    ]
+    assert "provider/acme" not in load.issues[0].message
+    # A provider folder further down is a project folder like any other.
+    _seed(flow_folder, "flow.yaml", "provider/acme/dispatch", "hw/provider/dispatch")
+    load = _load(flow_folder)
+    assert [(issue.code, issue.pointer) for issue in load.issues] == [
+        (loader.BUNDLE_UNVERIFIED, "/rules/dispatch")
     ]
 
 
@@ -485,11 +805,14 @@ def _bound(issue: LoadIssue, file: str, limit: str) -> None:
 def _load_with(
     folder: Path, source: bytes, bounds: FlowLimits = DEFAULT_LIMITS, cel: SyntaxOnlyCel | None = None
 ) -> FlowLoad:
-    return load_flow(
-        source,
-        cel=SyntaxOnlyCel() if cel is None else cel,
-        rule_lists=verified_bundles(folder),
-        limits=bounds,
+    return _bounded(
+        load_flow(
+            source,
+            cel=SyntaxOnlyCel() if cel is None else cel,
+            rule_lists=verified_bundles(folder),
+            limits=bounds,
+        ),
+        bounds,
     )
 
 
@@ -1152,12 +1475,15 @@ def _contribution(
 def _load_contributions(
     folder: Path, *contributions: ContributionSource, bounds: FlowLimits = DEFAULT_LIMITS
 ) -> FlowLoad:
-    return load_flow(
-        flow_source(folder),
-        cel=RuleCel(),
-        rule_lists=verified_bundles(folder),
-        contributions=contributions,
-        limits=bounds,
+    return _bounded(
+        load_flow(
+            flow_source(folder),
+            cel=RuleCel(),
+            rule_lists=verified_bundles(folder),
+            contributions=contributions,
+            limits=bounds,
+        ),
+        bounds,
     )
 
 
