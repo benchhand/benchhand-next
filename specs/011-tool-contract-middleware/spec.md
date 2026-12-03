@@ -638,9 +638,10 @@ their calls, and compare the envelopes.
   call with no project MUST write its entry to `logs/audit/` under the user state directory:
   `BENCHHAND_STATE_DIR` when set, or else the platform's user state folder for `benchhand`. That folder is
   `$XDG_STATE_HOME/benchhand` on Linux, with `$HOME/.local/state` when `XDG_STATE_HOME` is unset, and
-  `$HOME/Library/Application Support/benchhand` on macOS. Spec 003 uses the same folder. The audit MUST NOT be
+  `$HOME/Library/Application Support/benchhand` on macOS. Spec 003 uses the same folder. The core reads no environment variable (spec 003), so the edge resolves
+  `BENCHHAND_STATE_DIR` and passes it to the chain as the call context's state folder. The audit MUST NOT be
   the only copy of anything that matters: approvals, policy changes, seals and releases live in decision records
-  and sealed manifests. (Source: ADR-0023 §1, §5 and §6; constitution VI; lead, 2026-11-28; ledger 003-M11.)
+  and sealed manifests. (Source: ADR-0023 §1, §5 and §6; constitution VI; lead, 2026-11-28 and lead ruling on PR #125, 2026-12-03; ledger 003-M11.)
 - **FR-046**: No step, tool, validation rule or gate MAY read the audit to decide anything. (Source: ADR-0023
   §5.)
 - **FR-047**: The audit MUST NOT grow without bound. Old audit files MUST be removed by an age limit, default 30
