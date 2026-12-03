@@ -13,6 +13,7 @@ host; benchhand-core takes the values."""
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import uuid
@@ -68,6 +69,8 @@ CONFIG_CHANGED = "cli.config_changed"
 stamp would name bytes the run never used (FR-058)."""
 CONFIG_CHANGED_MESSAGE = "a configuration file changed while the command ran; run it again"
 """Fixed text: it names no host path and quotes no file content (FR-065)."""
+REGISTRY_UNREADABLE = "the tool registry can't be read"
+"""Fixed text of an edge failure to read the tool registry; an OS error adds only its errno name."""
 CONFIG_REPORTERS = frozenset({"doctor"})
 """The commands that report a configuration finding themselves, as a failed check (FR-063); every other command
 prints it on stderr and goes on with the defaults of what was refused."""
@@ -136,22 +139,28 @@ class EdgeInputs:
         """Report each configuration file read to the call's provenance, so its stamp names the file under the
         project or the ``user-config`` root (FR-058). A body that uses the configuration calls this and returns
         the refusal it gives, if any. The stamp's digest is of the bytes read through the chain's handle, so each
-        file is read whole. When those bytes aren't the ones the loader parsed, or the file is gone, the call is
-        refused with ``cli.config_changed``, since the configuration the run used is no longer what the stamp
-        would name. A file the containment walk refuses stays in ``call.report.refusals`` as its finding, and
-        the body goes on."""
+        file is read whole. When a file can't be verified as the bytes the loader parsed, the call is refused
+        with ``cli.config_changed``: its bytes differ, it is gone, it can't be read, or the containment walk
+        refuses it, whose finding stays in ``call.report.refusals``. The loader refused a file outside its folder
+        before reading it, so a refused walk means the file changed after the parse.
+
+        The limit, until spec 011 can report an input already read: the stamp of a refused call names the bytes
+        it actually read, the replacement's, and no body ran on them."""
         for read in self.config_files:
-            try:
-                handle = call.report.open_input(read.file)
-            except InputOutsideRoots:
-                continue
-            except OSError:
+            if not _read_matches(call, read):
                 return _config_changed(call)
-            with handle:
-                handle.read()
-                if handle.hexdigest() != read.sha256:
-                    return _config_changed(call)
         return None
+
+
+def _read_matches(call: CallState, read: ConfigRead) -> bool:
+    """Whether ``read``'s file, opened and read whole through the chain's handle, still holds the bytes the
+    loader parsed. The handle is registered as it opens, so the stamp names what was read, even on a mismatch."""
+    try:
+        with call.report.open_input(read.file) as handle:
+            handle.read()
+            return handle.hexdigest() == read.sha256
+    except (InputOutsideRoots, OSError):
+        return False
 
 
 def _config_changed(call: CallState) -> Envelope:
@@ -352,9 +361,18 @@ def _chain(
         raise EdgeFailed(refused.findings, "the tool registry refused to load") from None
     except InputModelMissing:
         raise EdgeFailed([], "a tool's input contract has no generated model") from None
-    except (OSError, ValueError):
-        # A missing or malformed registry.json or bundled schema; the error's text can name a host path.
-        raise EdgeFailed([], "the tool registry can't be read") from None
+    except OSError as error:
+        # A missing or unreadable registry.json or bundled schema; only the errno name is kept, since the error's
+        # text can name a host path.
+        raise EdgeFailed([], f"{REGISTRY_UNREADABLE}: {_errno_name(error)}") from None
+    except ValueError:
+        # A malformed registry.json or bundled schema; the error's text can quote the file.
+        raise EdgeFailed([], REGISTRY_UNREADABLE) from None
+
+
+def _errno_name(error: OSError) -> str:
+    """The symbolic name of ``error``'s errno, such as ``ENOENT``, never its text; ``unknown`` when it has none."""
+    return "unknown" if error.errno is None else errno.errorcode.get(error.errno, "unknown")
 
 
 def _require_object_schemas(folder: Traversable) -> None:

@@ -444,6 +444,60 @@ def test_a_config_file_that_changes_after_the_edge_parsed_it_refuses_the_call(
     assert str(tmp_path) not in shown and "replaced-while-running" not in shown
 
 
+def test_a_refused_call_s_stamp_names_the_replacement_it_read_and_no_body_ran(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make_edge: MakeEdge, user_config_dir: Path
+) -> None:
+    """The limit ``report_config`` states (review round 2, lead ruling): the refusal's stamp carries the digest of
+    the bytes the check read, the replacement's, and no body ran on them."""
+    (user_config_dir / "benchhand.toml").write_bytes(USER_SETTINGS)
+    monkeypatch.chdir(tmp_path)
+    seen: Seen = []
+    edge = _config_edge(make_edge, tmp_path, [], seen)
+    _replace(user_config_dir / "benchhand.toml")
+    envelope = edge.call(CONFIG_TOOL, b"{}")
+    assert envelope.status is EnvelopeStatus.refused
+    assert seen == [], "the body did not go on"
+    assert _inputs(envelope) == [_stamped("user-config", REPLACED)]
+
+
+def test_a_config_file_turned_into_a_link_out_of_the_roots_after_the_parse_refuses_the_call(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make_edge: MakeEdge, user_config_dir: Path
+) -> None:
+    """The link leads to the same bytes, so only the containment walk refuses it; the body must not go on with
+    settings the stamp can't attest (review round 2, P1-2), and the walk's finding is kept."""
+    file = user_config_dir / "benchhand.toml"
+    file.write_bytes(USER_SETTINGS)
+    (tmp_path / "outside.toml").write_bytes(USER_SETTINGS)
+    monkeypatch.chdir(tmp_path)
+    seen: Seen = []
+    edge = _config_edge(make_edge, tmp_path, [], seen)
+    file.unlink()
+    file.symlink_to(tmp_path / "outside.toml")
+    envelope = edge.call(CONFIG_TOOL, b"{}")
+    assert envelope.status is EnvelopeStatus.refused
+    assert seen == [], "the body did not go on"
+    codes = [finding.code for finding in envelope.findings]
+    assert codes.count("cli.config_changed") == 1
+    assert "chain.provenance.input_outside_roots" in codes
+
+
+def test_a_config_link_out_of_the_roots_reaches_the_findings_doctor_reads_and_is_never_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make_edge: MakeEdge, user_config_dir: Path
+) -> None:
+    """``doctor`` isn't built on this branch; it reports ``edge.loaded.findings`` (FR-063), so the test checks the
+    finding is there, with its fix and no host path, and that the file gives no read for a body to rely on."""
+    (tmp_path / "dotfiles").mkdir()
+    (tmp_path / "dotfiles" / "benchhand.toml").write_bytes(USER_SETTINGS)
+    (user_config_dir / "benchhand.toml").symlink_to(tmp_path / "dotfiles" / "benchhand.toml")
+    monkeypatch.chdir(tmp_path)
+    edge = _config_edge(make_edge, tmp_path, [], [])
+    [finding] = edge.loaded.findings
+    assert (finding.code, finding.host_path) == ("settings.outside_roots", "~/user-config/benchhand.toml")
+    assert finding.action == "replace the link with the file, or move it inside ~/user-config"
+    assert "dotfiles" not in finding.model_dump_json()
+    assert edge.loaded.reads == ()
+
+
 def test_a_config_file_that_could_not_be_parsed_is_stamped_as_read_under_its_root(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make_edge: MakeEdge, user_config_dir: Path
 ) -> None:
@@ -461,8 +515,10 @@ def test_a_config_file_that_could_not_be_parsed_is_stamped_as_read_under_its_roo
 def test_an_unreadable_registry_fails_the_edge_before_any_command(
     tmp_path: Path, make_edge: MakeEdge
 ) -> None:
-    with pytest.raises(EdgeFailed, match="the tool registry can't be read"):
+    with pytest.raises(EdgeFailed) as failed:
         make_edge([], registry_folder=tmp_path / "no-registry")
+    # A fixed message and the errno name only: no host path and no text from the system (review round 2).
+    assert str(failed.value) == "the tool registry can't be read: ENOENT"
 
 
 @pytest.mark.parametrize("schema", ["input", "output"])
