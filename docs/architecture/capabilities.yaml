@@ -1240,7 +1240,7 @@ capabilities:
       it was stamped.
     layer: core
     container: containers.md:domain
-    phase: null
+    phase: 2
     status: planned
     scope: deferred
     source:
@@ -1252,8 +1252,10 @@ capabilities:
       - skills/cad-recheck/scripts/stamp.py
     depends_on:
       - evidence-assessment
-    open_questions:
-      - no-phase
+    note: Open question no-phase resolved for this capability by spec
+      013 (owner, 2026-12-03, clarify Q2). Phase 2 delivers the recheck
+      services and Phase 3 binds their tools; installing a git hook is
+      out of scope.
     adrs:
       - 3
   - id: scratch-workspaces
@@ -3688,15 +3690,13 @@ tools:
     output: not yet defined
     envelope: sync
     gate: none
-    phase: null
+    phase: 3
     status: proposed
     source:
       kind: catalogue
       ref: stamp.py
     replaces:
       - stamp.py
-    open_questions:
-      - no-phase
   - name: recheck.verify
     capability: design-recheck
     access: read
@@ -3704,7 +3704,7 @@ tools:
     output: not yet defined
     envelope: sync
     gate: none
-    phase: null
+    phase: 3
     status: proposed
     source:
       kind: catalogue
@@ -3712,8 +3712,6 @@ tools:
     replaces:
       - stamp.py --verify
       - stamp.py --verify --committed
-    open_questions:
-      - no-phase
   - name: recheck.diff
     capability: design-recheck
     access: read
