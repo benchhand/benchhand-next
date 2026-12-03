@@ -211,8 +211,9 @@ the stamp.
 
 **Acceptance Scenarios**:
 
-1. **Given** a stamp made at 23:59 and an advance decided at 00:01, **When** the stamp is verified, **Then** it
-   passes, because it binds to the transition and not to a date (RULE-35, IR-087).
+1. **Given** the approving gate decision and the stage advance are staged at 23:59, and a stamp is made then,
+   **When** the stamp is verified at 00:01 against the unchanged staged tree, **Then** it passes, because it binds
+   to the transition and not to a date (RULE-35, IR-087, FR-047).
 2. **Given** a malformed stamp or gate input, **When** verify runs, **Then** it gives one named finding and exit 1.
 3. **Given** an edit of a staged record input after the stamp, **When** verify runs, **Then** the stamp is stale.
 4. **Given** a packet with a due unknown check or a partial changed-only check, **When** a stamp is requested,
@@ -391,13 +392,32 @@ the stamp.
 **Clarified 2026-12-03, plan rulings**
 
 - **FR-045**: The recheck stamp MUST be tool state outside the record, at `.benchhand/recheck.json`. It MUST NOT
-  be written under `design/`. It MUST be written only while holding spec 001's flow lock, by a no-replace atomic
-  publish, as `.benchhand/flow/` is written. (Source: lead, 2026-12-03, D2; spec 003 FR-003; spec 001 FR-061;
-  spec 003 FR-008.)
+  be written under `design/`. It MUST be written only while holding spec 001's flow lock. A new stamp MUST
+  replace the current one atomically at that same path: the new bytes go to a temporary file in `.benchhand/`
+  under a fresh name, which is then renamed over `recheck.json` in one step. A reader MUST see either the old
+  stamp whole or the new one whole. (Source: lead, 2026-12-03, D2; spec 003 FR-003; spec 001 FR-061; review
+  round 1.)
 - **FR-046**: A reopened selection MUST be confirmed again by a design decision the user makes in chat before
-  the gate. The design-decision tool records it by calling this spec's confirmation, which writes `status:
-  confirmed`, the new decision and the current digest. Once it is recorded, the currency fact is true and
-  `layout_freeze` is not blocked by the selection. (Source: owner, 2026-12-03, D3; ADR-0019 §3.)
+  the gate. The design-decision tool records it by calling this spec's confirmation (FR-049). Once it is
+  recorded, the currency fact is true and `layout_freeze` is not blocked by the selection. (Source: owner,
+  2026-12-03, D3; ADR-0019 §3.)
+
+**Review round 1, 2026-12-03**
+
+- **FR-047**: A stamp MUST be refused with `recheck.decision_not_staged` until the gate decision that approves
+  the stage, and the stage advance it approves, are both in the index. The stamp MUST bind that staged decision
+  (FR-032). (Source: RULE-35; IR-087; review round 1.)
+- **FR-048**: A stamp MUST hold a manifest that maps each record file of the tree it stamped, by
+  project-relative path, to the SHA-256 of its bytes. Its record digest MUST be the digest of that manifest.
+  When the digest differs, verify MUST list each added, edited and deleted path (FR-038). The manifest's entry
+  count MUST be bounded by a limit-registry entry, an estimate that a project may only lower (ADR-0024). (Source:
+  FR-038; lead, review round 1.)
+- **FR-049**: The confirmation MUST take the digest of the selection assessment report the user reviewed.
+  Holding spec 001's flow lock, it MUST re-run the assessment on the current record. It MUST refuse, writing
+  nothing, with `selection.confirm_stale` when the new report's digest differs from the reviewed one, and with
+  `selection.confirm_ineligible` when the chosen candidate is ineligible in the new report. Otherwise it MUST
+  write that assessment with its input digest, `status: confirmed` and the decision. (Source: FR-002; FR-018;
+  owner, 2026-12-03, D3; lead, review round 1.)
 
 ### Key Entities
 
@@ -450,8 +470,9 @@ Other specs own these, and this spec depends on them:
   Two answers of 2026-12-03 put work in spec 001:
   - the flow engine applies the lowered `recheck_from` that impact proposes (FR-043);
   - spec 001 owns the contract change that adds an optional `current` fact to `SelectionFacts`, and
-    `layout_freeze` requires it (FR-044). At the tasks step this is a task-edge candidate: the 013 task that
-    produces the fact consumes spec 001's contract task.
+    `layout_freeze` requires it (FR-044). The work splits in three at the tasks step. This spec's B1, the digest
+    and the currency service, lands on its own. Spec 001's contract task generates the `current` field. Spec
+    001's activation wiring, which fills the field from B1 and adds the requirement, waits on both.
 - **The approvals spec, list item 16**: decision records, the approval scope, `changed_since_approval`, the item
   fingerprints and the affected-items rule that reads FR-027's change set. Its own clarify answers on this
   boundary (its Q4) were also A, so the two specs agree on the line.

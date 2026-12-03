@@ -88,7 +88,7 @@ and reports `recheck.git_unavailable` when it isn't (FR-037).
 - Every limit goes through spec 009's registry (ADR-0024).
 
 **Scale/Scope**: a record of up to a few hundred parts and requirements. Five capabilities' worth of behaviour:
-about 177 ported cases, 46 FRs and 8 register entries.
+about 177 ported cases, 49 FRs and 8 register entries.
 
 ## Constitution Check (before design)
 
@@ -202,7 +202,7 @@ edges between those tasks carry the order. A block that waits on another spec li
 
 | Block | Phase | Waits on | Stub until then, and its swap point |
 | --- | --- | --- | --- |
-| **B1. Selection digest and currency fact** (first deliverable) | 2 | nothing: the canonical form is `fingerprints.digest`, on `main` (D4) | none. Spec 001's contract task for `SelectionFacts.current` blocks on this block's task (task-edge candidate from clarify Q5). |
+| **B1. Selection digest and currency fact** (first deliverable) | 2 | nothing: the canonical form is `fingerprints.digest`, on `main` (D4) | none. B1 lands on its own. Spec 001's contract task generates `SelectionFacts.current`, and 001's activation wiring waits on both B1 and that task (task-edge candidates from clarify Q5). |
 | **B2. Selection assessment and the occurrence resolver** | 2 | B1; spec 008's finding (on `main`) | none |
 | **B3. The refresh and the confirmation** | 2 | B2; `bhn-zu8y` (001 FR-061's lock span covers `manufacturing/selection.yaml`); `bhn-qnui` (the design-decision tool) for `confirm()`'s caller | Standalone, the refresh writes through `record.store` under the flow lock. **Swap**: bead `bhn-58gb` replaces 001's stub hook with this service. `confirm()` is tested directly, and its call from the tool is `STUB(bhn-qnui)` until that task lands. |
 | **B4. Change impact** | 2 | B1; spec 003's sealed-version reader | The two sides read the legacy version folder through `read_snapshot` (`record/evidence/reader.py:268`). **Swap**: spec 003's snapshot reader, once it lands. |
@@ -231,8 +231,10 @@ What each block holds:
   - `SelectionRefresh.plan(record)` gives the new `assessment` and `status`, or nothing. `apply` writes it
     through `record.store`;
   - a confirmed choice whose inputs changed gives `reopened` and no write (FR-002 to FR-004);
-  - `confirm(decision)`, the write that records a confirmation made in chat as a design decision (D3; spec
-    FR-046);
+  - `confirm(decision, reviewed_sha256)`, the write that records a confirmation made in chat as a design
+    decision (D3; spec FR-046, FR-049). A matching digest confirms. A changed input gives
+    `selection.confirm_stale`, and an ineligible chosen candidate gives `selection.confirm_ineligible`. Neither
+    refusal writes;
   - ported: `test_impact.py` `a_changed_selection_input_reopens_the_confirmed_choice`,
     `a_colour_change_keeps_a_confirmed_selection_current` and `confirming_the_choice_is_no_selection_input`.
 - **B4**:
@@ -247,8 +249,14 @@ What each block holds:
   affected parts after freeze (FR-028). Ported: `a_reopened_stage_never_raises_the_recheck_threshold`, and new
   tests for the change set and the affected parts, which the prototype lacks.
 - **B6**: `git.py` reads a file from the index or from HEAD. `stamp()` and `verify(mode)` follow FR-032 to
-  FR-038. Verify's stale finding carries the changed-inputs list. The 61 cases of `test_recheck.py` are ported
-  with the `verify-project` fixture rebuilt. The IR-087 acceptance test is ported too.
+  FR-038 and FR-045 to FR-048. Verify's stale finding carries the changed-inputs list. The 61 cases of
+  `test_recheck.py` are ported with the `verify-project` fixture rebuilt. The IR-087 acceptance test is ported
+  too. New tests:
+  - two successive stamps, where the second replaces the first and verify reads the second (FR-045);
+  - a stamp refused with `recheck.decision_not_staged` before the decision and the advance are staged, and a
+    stamp at 23:59 that verifies at 00:01 against the unchanged staged tree (FR-047);
+  - an added, an edited and a deleted record file, each listed by verify (FR-048);
+  - the manifest bound is read from the limit registry, marked `STUB(bhn-ektj)` until the registry has it.
 - **B7**: the four descriptors as `const`s, with their arguments and payloads. It also makes the catalogue edits,
   and adds a contract test that each example validates.
 - **Closing**: spec 001's end-to-end test runs with the refresh (SC-001, SC-002); the record-copy run of the
@@ -324,9 +332,8 @@ All four were settled on 2026-12-03: D1, D2 and D4 by the lead, and D3 by the ow
     `.benchhand/`" (`specs/003-project-storage/spec.md:349`). FR-003 lists the places explicitly, and
     `recheck.json` isn't among them. A second cross-epic note on `bhn-zmoz` asks for a `docs(spec):` addition,
     and replaces the earlier `design/` request.
-  - The stamp is written the way `.benchhand/flow/` is: under spec 001's advisory flock on
-    `.benchhand/flow/.lock` (001 FR-061), and published by spec 003's no-replace rename (003 FR-008), never
-    edited in place (spec FR-045).
+  - The stamp is written under spec 001's advisory flock on `.benchhand/flow/.lock` (001 FR-061). A new stamp
+    goes to a temporary file and is renamed over `recheck.json` in one step (spec FR-045; review round 1).
   - Spec 003 FR-027 ignores everything under `.benchhand/` by default, so the stamp isn't in git. Verify reads
     the decision and the profile from the index or HEAD, and compares the stamp's `record_sha256` with the
     digest of that same tree (spec FR-035). A fresh clone has no stamp, so verify there reports a missing stamp
@@ -349,6 +356,13 @@ All four were settled on 2026-12-03: D1, D2 and D4 by the lead, and D3 by the ow
 The lead also filed `bhn-zu8y`, "FR-061 lock span covers manufacturing/selection.yaml (013 refresh)", under spec
 001's implement step. B3 blocks on it, because the refresh writes `selection.yaml` under the flow lock. The edge
 is filed at the tasks step.
+
+## Review round 1
+
+The reviewer's P1 findings became FR-045 (amended) and FR-047 to FR-049. The lead ruled the open points:
+`confirm()` fails closed on an ineligible candidate, and the manifest bound is a limit-registry entry under
+ADR-0024, `STUB(bhn-ektj)` until the registry has it. P2-6, a `docs/specs/` page for this spec, is deferred to
+the lead's follow-up bead for Spec Kit specs, with no checker change.
 
 ## Extension hooks
 

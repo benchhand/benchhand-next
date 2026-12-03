@@ -58,7 +58,9 @@ Each entry states the decision, the reason and the alternatives considered. All 
   includes it (plan, Refresh cost and the write boundary). The date comes from an injected clock, so the refresh
   tests are deterministic.
 - **Confirmation (D3, owner)**: the user confirms in chat, as a design decision before the gate.
-  `confirm(decision)` writes `status: confirmed` with `assessment.decision` and the current digest. The new decision cites the one it
+  `confirm(decision, reviewed_sha256)` re-runs the assessment under the flow lock and refuses when its report
+  digest differs from the one the user reviewed, or when the chosen candidate is ineligible (FR-049). Otherwise
+  it writes `status: confirmed` with that assessment, its input digest and `assessment.decision`. The new decision cites the one it
   replaces (ADR-0019 §3). The design-decision tool is task `bhn-qnui` of the typed record operations spec (epic
   `bhn-32ac`), which calls `confirm()` (spec FR-046).
 - **Rationale**: clarify Q1 rules out writing the digest alone, and Q5 makes `layout_freeze` require a current
@@ -144,8 +146,9 @@ Each entry states the decision, the reason and the alternatives considered. All 
 
 ## R11. The recheck stamp (D2)
 
-- **Decision**: the stamp holds the stage, the gate, the decision id, the version and its manifest digest, the
-  digest of the staged record tree, and spec 007's expected-obligation digest (`assess.py:432`). It binds to the
+- **Decision**: the stamp holds the stage, the gate, the decision id, the version and its manifest digest, a
+  manifest of the staged record files with its digest (FR-048), and spec 007's expected-obligation digest
+  (`assess.py:432`). It binds to the
   gate decision and never to a date (RULE-35, IR-087). Verify reads the decision and the profile from the tree
   it judges, the index in staged mode and HEAD in committed mode, and compares the stamp's record digest with
   that tree's digest (FR-035).
@@ -154,7 +157,7 @@ Each entry states the decision, the reason and the alternatives considered. All 
   finding.
 - **Place (D2, lead ruling A)**: `.benchhand/recheck.json`, tool state outside the record, with the contract
   `record/recheck-stamp` (spec FR-045). Spec 003 FR-003 makes `.benchhand/` the tool's place for machine data.
-  The write takes spec 001's flow lock and publishes by spec 003's no-replace rename, as `.benchhand/flow/` does.
+  The write takes spec 001's flow lock, goes to a temporary file, and is renamed over `recheck.json` in one step.
   FR-003's list of places doesn't yet name `recheck.json`, and a note on `bhn-zmoz` asks for it.
 - **Rationale**: the stamp is written by a tool, and spec 003 FR-001 keeps generated output out of `design/`.
   The prototype's stamp sat in `hw/.cad/`, which ADR-0023 also moves into machine data. Because `.benchhand/`

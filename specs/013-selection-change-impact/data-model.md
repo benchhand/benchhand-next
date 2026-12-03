@@ -20,6 +20,7 @@ The payload of `selection.assess`. It is computed from the record and never stor
 | Field | Type | Rule |
 | --- | --- | --- |
 | `input_sha256` | `Common.sha256` | the digest of `DIGEST_SCOPE` the assessment read (FR-001) |
+| `report_sha256` | `Common.sha256` | the digest of the report itself, which `confirm()` takes as the reviewed digest (FR-049) |
 | `recorded` | `{status, input_sha256?, decision?, current}` | the recorded assessment and whether its digest equals `input_sha256` |
 | `use_case` | `{ready, missing[], open_questions[]}` | each missing fact names its question and whether it could change the choice or safety (FR-008) |
 | `decisions` | list of `{part, candidates[], recommendation}` | one decision per part (FR-007) |
@@ -55,7 +56,7 @@ integer with its default from the settings model (ADR-0024).
 ### Recheck stamp (`record/recheck-stamp`, new)
 
 One document of tool state at `.benchhand/recheck.json`, outside the record (D2; spec FR-045). It is written under
-spec 001's flow lock by a no-replace publish, and replaced whole at each stamp.
+spec 001's flow lock to a temporary file, then renamed over `recheck.json` in one step.
 
 | Field | Type | Rule |
 | --- | --- | --- |
@@ -64,7 +65,8 @@ spec 001's flow lock by a no-replace publish, and replaced whole at each stamp.
 | `decision` | `Common.decision` | the gate decision; the stamp binds to it, never to a date (RULE-35) |
 | `transition` | `{from, to}`, optional | added when list item 16's gate decision states its transition |
 | `version` and `manifest_sha256` | `Common.version`, `Common.sha256` | the built version the evidence judged |
-| `record_sha256` | `Common.sha256` | the digest of the staged record tree, the stamp itself left out |
+| `record_sha256` | `Common.sha256` | the digest of `manifest` (FR-048) |
+| `manifest` | map of project-relative path to `Common.sha256` | each record file of the stamped tree; its entry count bounded by a limit-registry entry (FR-048) |
 | `expected_sha256` | `Common.sha256` | spec 007's expected-obligation digest |
 | `assessment_sha256` | `Common.sha256` | the digest of spec 007's evidence assessment the stamp checked |
 
@@ -107,10 +109,11 @@ spec 001's flow lock by a no-replace publish, and replaced whole at each stamp.
 (no selection.yaml) --agent authors candidates--> not_assessed
 not_assessed --refresh--> assessed
 assessed --refresh, inputs changed--> assessed (new digest)
-assessed --confirm(decision)--> confirmed
+assessed --confirm(decision, reviewed digest)--> confirmed
 confirmed --refresh, inputs unchanged--> confirmed
 confirmed --refresh, inputs changed--> confirmed, reported reopened; current = false
-confirmed (reopened) --confirm(new decision citing the old)--> confirmed; current = true
+confirmed (reopened) --confirm(new decision citing the old, reviewed digest)--> confirmed; current = true
+any --confirm, digest mismatch or candidate ineligible--> unchanged; selection.confirm_stale or selection.confirm_ineligible
 ```
 
 A confirmed selection keeps its status through every refresh, and `current` is false while it is reopened.
