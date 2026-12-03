@@ -51,6 +51,8 @@ Actors:
   SHA-256, also skips only the steps that need FreeCAD, and `doctor` then reports a finding that names the
   retry, `benchhand setup`. (FR-035, SC-004)
 
+- 2026-12-03: amended per spec 015 clarify Q1 (owner sign-off). `setup` has no step that installs a FreeCAD provider's addons or locked packages (`freecad.addons`). Spec 015's `freecad` environment build installs them. `freecad.download` stays.
+
 Decided in other specs on 2026-11-28, and applied here:
 
 - Spec 002: the server compiles a project's own rule lists itself. `benchhand rules compile` serves

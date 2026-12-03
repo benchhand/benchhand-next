@@ -55,6 +55,10 @@ The branch has no host side, no host half of the kit, no environments, no discov
   - `artifact-placement` is the catalogue's open question, not spec 003's (003-M12, A-9, A-14);
   - a policy provider's manifest names its contribution file (001-M13, FR-072).
 
+### Amendment 2026-12-03
+
+- 2026-12-03: amended per spec 015 clarify Q1 (owner sign-off). The addon and lock install of the `freecad` kind is owned by spec 015's environment build, which reuses the builder policy of FR-076 (FR-032).
+
 ### Session 2026-11-28 (analyze)
 
 - The review findings, the lead's decisions and the other specs' handoffs, applied at the analyze step (`analyze.md`):
@@ -285,7 +289,7 @@ A provider's manifest declares a subcommand, for example `probe`. `benchhand <pr
 
 - **FR-030**: For `environment.kind = "uv"`, the host MUST build the provider's environment from `requires-python` and `dependencies`, or from the manifest's lock when it names one. The environment key MUST cover every build input: the interpreter's exact version, the platform tag, the resolved dependency set, and the name and sha256 of each pinned file (FR-071). The resolved set MUST name each distribution by its name, its version and the sha256 of the wheel that the install checks. It MUST also name the distribution's source: the configured index or a manifest source. Two sets with equal versions and a different wheel hash have different keys. Providers whose keys are equal MUST share one environment, and providers whose pinned files or wheel hashes differ MUST NOT (protocol §7, design plan §6; security review S4).
 - **FR-031**: Providers whose dependency sets conflict MUST run in separate environments and separate processes, and MUST never share an interpreter (ADR-0013, protocol §7).
-- **FR-032**: For `environment.kind = "freecad"`, the host MUST run the provider under the Python of a supported FreeCAD. Finding FreeCAD, gating its version, the managed install and the addons belong to the FreeCAD runtime (item 28). The manifest's addon shape belongs to spec 005 (protocol §7, ADR-0005, spec 005 FR-031).
+- **FR-032**: For `environment.kind = "freecad"`, the host MUST run the provider under the Python of a supported FreeCAD. Finding FreeCAD, gating its version and the managed install belong to the FreeCAD runtime (item 28). So does installing the provider's addons and locked packages: spec 015's `freecad` environment build does it, into a disposable folder for each environment key, under this spec's builder policy (FR-076), with no `setup` step. The manifest's addon shape belongs to spec 005 (protocol §7, ADR-0005, spec 005 FR-031).
 - **FR-033**: For `environment.kind = "system"`, the host MUST run the manifest's command as found, and MUST build no environment. A command that can't be started MUST give `provider-spawn-failed`, and the diagnostic MUST name the command (protocol §7, §10).
 - **FR-034**: Environments MUST be disposable caches outside the design record. Deleting the environment of a provider that ships a lock MUST cost a rebuild from the same inputs. That rebuild MUST NOT change any result. A provider without a lock MAY resolve a different set on a rebuild. Its environment key then changes, and the host MUST report the new key. The stamp then shows the change, and the old result isn't claimed reproducible. Every built-in `uv` provider MUST ship a lock. A check in CI MUST refuse a built-in `uv` manifest without one. A lock stays optional for third-party providers (Constitution VI, lead decision 010-Q2, critique C6, and the catalogue's `provider-environments`, which retires the prototype's `clean_envs.py`).
 - **FR-035**: A failed build MUST give `provider-environment-failed` with the end of the build tool's output, filtered and bounded as FR-073 says. That provider's hooks MUST report UNKNOWN coverage, and the other providers MUST keep working (protocol §10, RULE-05).
