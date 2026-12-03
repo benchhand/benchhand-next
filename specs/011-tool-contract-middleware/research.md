@@ -160,12 +160,16 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
 - **The commit phase**: in reverse order, validation checks the final envelope last (FR-037), after audit and
   telemetry have acted. If the audit wrote its entry during the outbound pass, it could record `ok` for a
   result that validation then turns into `error`. So the step interface has a third method, `commit(call)`.
-  The chain calls it on audit and telemetry after the whole outbound pass:
+  The chain calls it on audit, cache and telemetry, in that order, after the whole outbound pass:
   - the audit writes its line with the final status;
+  - the cache stores the final stamped envelope, only on a miss whose final status is `ok`. A hit stores nothing,
+    and a refused call or an `error` result never reaches a store. The stored envelope keeps that call's chain
+    warnings (FR-050);
   - telemetry sees the final envelope.
 
-  If the audit write fails, the chain adds the `chain.audit.not_written` warning, built from the generated
-  `Finding` model, and validates the envelope once more. The order of FR-021 holds for `inbound` and
+  If the audit write fails, the chain adds the `chain.audit.not_written` warning, and if the cache store fails,
+  the `chain.cache.failed` warning with nothing stored. Each is built from the generated `Finding` model and is
+  added after the outbound validation check, so the chain validates the envelope once more. The order of FR-021 holds for `inbound` and
   `outbound`, and `commit` only records what that order produced. Spec review checks this reading.
 - **Failure isolation**: the chain wraps each step call. An exception gives the outcome in FR-061's table, by
   step and pass. Validation and policy on the way in give status `error` with `chain.<step>.failed`. An outbound
@@ -351,7 +355,7 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
   (FR-063).
 - **The reserve**: the budget is spec 008's bound less `CHAIN_RESERVE_BYTES`. The reserve holds one finding from
   each step after the cut, at its longest serialised size: the outbound audit warning, the outbound policy warning,
-  the outbound validation finding, and the commit's `chain.audit.not_written`. The chain's messages are fixed
+  the outbound validation finding, and the commit's `chain.audit.not_written` and `chain.cache.failed`. The chain's messages are fixed
   strings in `findings.py`, so a test computes the reserve from them, and the constant must be at least that.
 - **The fallback**: the chain sends it when the parts spec 008 keeps whole don't fit the budget, or when an
   `error` result's first finding doesn't fit beside them. It holds the status, the verdict, `warm` and
@@ -391,8 +395,8 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
   | the job follow-up action: `jobs.status` or `jobs.result` and a job id of at most 64 characters | about 200 |
   | `truncated` with its counts and payload size, the status, the verdict and the keys | about 250 |
   | `FALLBACK_BYTES`, `pending` | about 14,150 |
-  | `CHAIN_RESERVE_BYTES`: four fixed findings of about 400 each | about 1,600 |
-  | total, against spec 008's 20,000-byte bound | about 15,750 |
+  | `CHAIN_RESERVE_BYTES`: five fixed findings of about 400 each | about 2,000 |
+  | total, against spec 008's 20,000-byte bound | about 16,150 |
 
   A `refused` fallback holds `FALLBACK_REASON_BYTES` (1 KiB) in place of the job handle and its follow-up
   action, so it is about 10 KB smaller.

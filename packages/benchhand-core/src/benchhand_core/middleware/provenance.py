@@ -32,7 +32,7 @@ from benchhand_contracts.provenance import PROVENANCE_SCHEMA_ID
 
 from benchhand_core.middleware import findings as codes
 from benchhand_core.middleware.digest import arguments_digest
-from benchhand_core.middleware.step import CallState, Envelope, JsonObject
+from benchhand_core.middleware.step import CacheOutcome, CallState, Envelope, JsonObject
 from benchhand_core.record.finding import Finding, Severity
 
 if TYPE_CHECKING:
@@ -87,8 +87,8 @@ class ProvenanceStep:
         return None  # the stamp is built on the way out, from what the call reported
 
     def outbound(self, call: CallState) -> None:
-        if call.envelope is None:
-            return
+        if call.envelope is None or call.cache_outcome is CacheOutcome.hit:
+            return  # a cache answer keeps the miss's stamp, marked cached by the cache step (FR-050)
         stamp = self.stamp(call)
         call.envelope = call.envelope.model_copy(update={"provenance": stamp.root})
         place_refusals(call)
@@ -104,8 +104,7 @@ class ProvenanceStep:
             "benchhand_version": call.context.benchhand_version,
             "inputs": self._inputs(call),
             "providers": self._providers_of(call),
-            # The cache slot passes every call through until the fact cache lands; a hit marks its own stamp
-            # (FR-053).
+            # A cache hit keeps its stored stamp, marked by the cache step, and is never built here (FR-050).
             "cached": False,
         }
         wire.update(self._tool_fields(call))

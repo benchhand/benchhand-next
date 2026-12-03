@@ -50,6 +50,7 @@ OUTBOUND_AND_COMMIT = [
     "policy.outbound",
     "validation.outbound",
     "audit.commit",
+    "cache.commit",
     "telemetry.commit",
 ]
 
