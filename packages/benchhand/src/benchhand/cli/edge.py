@@ -10,7 +10,15 @@ spec 011's chain package binds the tool bodies to the run's ``EdgeInputs`` and b
 so the edge never holds a body (spec 011, FR-060). A command calls a tool through ``Edge.call``, whose
 ``CallContext`` has surface ``cli``, the project root or none, and the folders of the named roots
 ``user-config``, ``package`` and ``provider`` (spec 011, FR-065). The edge evaluates every flag and reads the
-host; benchhand-core takes the values."""
+host; benchhand-core takes the values.
+
+A call that uses the configuration reports each file the loader read with the loader's digest
+(``EdgeInputs.report_config``; FR-058). The loader takes each file's identity on the descriptor it reads through,
+and a file whose contained descriptor still gives it isn't read again; any other file is read again and must hold
+the same bytes, or the call is refused with ``cli.config_changed``. The limit: a rewrite that keeps the inode and
+the size within one tick of the filesystem's timestamps goes unseen, and the stamp then names the bytes the run
+used, not the file's new ones. The single-user threat model accepts it (spec 003, FR-063); an editor's save, which
+renames a new file over the old or changes its size or times, is caught."""
 
 from __future__ import annotations
 
@@ -37,13 +45,14 @@ from benchhand_core.middleware import (
     Chain,
     Envelope,
     InputDigestMismatch,
+    InputIdentityChanged,
     InputModelMissing,
     InputOutsideRoots,
-    NamedRoot,
     RegistryRefused,
     Surface,
     ToolRegistry,
     build_chain,
+    contained_place,
 )
 from benchhand_core.middleware.registry import REGISTRY_FILE, REGISTRY_FOLDER
 from benchhand_core.middleware.step import NO_PROVIDER_RAN
@@ -132,9 +141,6 @@ class EdgeInputs:
     config_files: tuple[ConfigRead, ...]
     project_root: Path | None
     _config: BenchhandConfig
-    _identities: dict[Path, FileIdentity] = field(default_factory=dict)
-    """What a stat of each configuration file gave just after the loader read it, by its path; a file the stat
-    couldn't reach has none."""
 
     def config(self) -> BenchhandConfig:
         """A copy of the merged configuration."""
@@ -142,60 +148,52 @@ class EdgeInputs:
 
     def report_config(self, call: CallState) -> Envelope | None:
         """Report each configuration file read to the call's provenance, so its stamp names the file under the
-        project or the ``user-config`` root with the digest of the bytes the loader parsed (FR-058). A body that
-        uses the configuration calls this and returns the refusal it gives, if any.
+        project or a named root with the digest of the bytes the loader parsed (FR-058). A body that uses the
+        configuration calls this and returns the refusal it gives, if any.
 
-        A file whose stat is still the one taken after the parse is reported as read before the call, with the
-        loader's digest, and isn't read again. Any other file is read whole once more, and reported only when its
-        bytes are still those the loader parsed. When they aren't, it is gone, it can't be read or the containment
-        walk refuses it, the call is refused with ``cli.config_changed``, whose stamp names only the files
-        reported before it; a refused walk's finding stays in ``call.report.refusals``. The loader refused a file
-        outside its folder before reading it, so a refused walk means the file changed after the parse. A change
-        made between the parse and its stat goes unseen, and the stamp still names the bytes the run used."""
+        A file whose identity the loader took on the descriptor it read through is reported as read before the
+        call, under the root and path the containment walk names for it, with the loader's digest. It isn't read
+        again when the descriptor the walk opens still gives that identity. Any other file is read whole once
+        more, and reported only when its bytes are still those the loader parsed. When they aren't, it is gone,
+        it can't be read or the containment walk refuses it, the call is refused with ``cli.config_changed``,
+        whose stamp names only the files reported before it; a refused walk's finding stays in
+        ``call.report.refusals``. The loader refused a file outside its folder before reading it, so a refused
+        walk means the file changed after the parse. The identity's limit is the one ``benchhand_core.files``
+        states: a rewrite that keeps the inode and the size within one timestamp tick goes unseen."""
         for read in self.config_files:
-            if not _reported(call, read, self._identities.get(read.file)):
+            if not _reported(call, read):
                 return _config_changed(call)
         return None
 
 
-FileIdentity = tuple[int, int, int, int, int]
-"""A file's device, inode, size, and modification and change times in nanoseconds, from a stat that reads no
-byte of it."""
-
-
-def file_identity(file: Path) -> FileIdentity | None:
-    """What a stat of ``file``, not following a link, says of it; None when the stat fails."""
+def _reported(call: CallState, read: ConfigRead) -> bool:
+    """Whether ``read``'s file was reported with the loader's digest: as read before the call when its identity
+    still holds, else through ``read_input_matching``, which registers it only when its bytes still match."""
     try:
-        found = os.stat(file, follow_symlinks=False)
-    except OSError:
-        return None
-    return (found.st_dev, found.st_ino, found.st_size, found.st_mtime_ns, found.st_ctime_ns)
-
-
-def _reported(call: CallState, read: ConfigRead, parsed: FileIdentity | None) -> bool:
-    """Whether ``read``'s file was reported with the loader's digest: as read before the call when its stat is
-    still ``parsed``, else through ``read_input_matching``, which registers it only when its bytes still match."""
-    place = _place(call.context, read)
-    try:
-        if place is not None and parsed is not None and file_identity(read.file) == parsed:
-            call.report.pre_read_input(*place, sha256=read.sha256)
-        else:
+        if not _pre_read(call, read):
             call.report.read_input_matching(read.file, read.sha256)
     except (InputDigestMismatch, InputOutsideRoots, OSError):
         return False
     return True
 
 
-def _place(context: CallContext, read: ConfigRead) -> tuple[NamedRoot | None, str] | None:
-    """``read``'s root (None for the project) and its path relative to that root's folder, or None when the
-    call has no such folder or the file isn't under it."""
-    root: NamedRoot | None = None
-    folder = context.project_root
-    if not read.in_project:
-        root, folder = NamedRoot.user_config, context.user_config_root
-    if folder is None or not read.file.is_relative_to(folder):
-        return None
-    return root, read.file.relative_to(folder).as_posix()
+def _pre_read(call: CallState, read: ConfigRead) -> bool:
+    """Report ``read``'s file as read before the call when the loader took its identity and the descriptor the
+    containment check opens still gives it; False, with nothing registered, when the bytes need reading.
+
+    A walk that refuses the file or can't open it here leaves it to the read, which keeps the refusal once. One
+    that refuses it inside ``pre_read_input`` keeps it there and raises, which refuses the call."""
+    if read.identity is None:
+        return False
+    try:
+        root, path = contained_place(read.file, call.context)
+    except (InputOutsideRoots, OSError):
+        return False
+    try:
+        call.report.pre_read_input(root, path, sha256=read.sha256, identity=read.identity)
+    except InputIdentityChanged:
+        return False
+    return True
 
 
 def _config_changed(call: CallState) -> Envelope:
@@ -356,9 +354,6 @@ def build_edge(given: Path | None, host: Host) -> Edge:
         config_files=loaded.reads,
         project_root=project,
         _config=loaded.config,
-        _identities={
-            read.file: found for read in loaded.reads if (found := file_identity(read.file)) is not None
-        },
     )
     registry, chain = _chain(inputs, host.registry_folder)
     return Edge(

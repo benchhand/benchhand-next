@@ -486,6 +486,22 @@ def test_a_config_file_that_changes_after_the_edge_parsed_it_refuses_the_call(
     assert str(tmp_path) not in shown and "replaced-while-running" not in shown
 
 
+def test_a_refused_call_s_stamp_names_no_bytes_when_the_sole_config_file_changed_and_no_body_ran(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make_edge: MakeEdge, user_config_dir: Path
+) -> None:
+    """The stamp names only bytes the edge validated (lead ruling, bhn-mol-fvtx.6): with the sole user file
+    replaced, it carries neither the loader's digest nor the replacement's, and no body went on."""
+    (user_config_dir / "benchhand.toml").write_bytes(USER_SETTINGS)
+    monkeypatch.chdir(tmp_path)
+    seen: Seen = []
+    edge = _config_edge(make_edge, tmp_path, [], seen)
+    _replace(user_config_dir / "benchhand.toml")
+    envelope = edge.call(CONFIG_TOOL, b"{}")
+    assert envelope.status is EnvelopeStatus.refused
+    assert seen == [], "the body did not go on"
+    assert _inputs(envelope) == []
+
+
 def test_a_config_file_turned_into_a_link_out_of_the_roots_after_the_parse_refuses_the_call(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make_edge: MakeEdge, user_config_dir: Path
 ) -> None:

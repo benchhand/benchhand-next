@@ -19,8 +19,10 @@ from typing import Any
 
 import pytest
 import typer
+from benchhand.cli import edge as edge_module
 from benchhand.cli.edge import Edge, ProjectOption
 from benchhand_contracts import schema_at
+from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.tool.descriptor_schema import (
     Access,
@@ -33,6 +35,7 @@ from benchhand_contracts.models.tool.registry_schema import (
     BenchhandToolRegistryProvisional,
     ToolRegistryEntry,
 )
+from benchhand_core.config.load import ConfigPaths, LoadedConfig
 from benchhand_core.middleware import CallState, Envelope, RunInputs, ToolBody, ToolReport
 from benchhand_core.middleware.step import NO_PROVIDER_RAN
 
@@ -246,3 +249,83 @@ def test_a_file_replaced_after_the_parse_refuses_the_call_with_a_stamp_of_only_t
     shown = envelope.model_dump_json()
     assert hashlib.sha256(REPLACED).hexdigest() not in shown
     assert str(tmp_path) not in shown and "replaced-while-running" not in shown
+
+
+def test_a_file_replaced_after_the_loader_read_it_but_before_the_edge_was_built_refuses_the_call(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    make_edge: MakeEdge,
+    user_config_dir: Path,
+    reads: list[tuple[str, str]],
+) -> None:
+    """The identity is the loader's own descriptor's, so a file renamed over the one read, before anything else
+    of the edge is built, is caught at the call (review r1, P1-1)."""
+    file = user_config_dir / "benchhand.toml"
+    file.write_bytes(USER_SETTINGS)
+    monkeypatch.chdir(tmp_path)
+    load = edge_module.load_config
+
+    def load_then_replace(paths: ConfigPaths) -> LoadedConfig[BenchhandConfig]:
+        loaded = load(paths)
+        staged = user_config_dir / "staged.toml"
+        staged.write_bytes(REPLACED)
+        staged.replace(file)
+        return loaded
+
+    monkeypatch.setattr(edge_module, "load_config", load_then_replace)
+    ran: list[bool] = []
+    edge = _edge(make_edge, tmp_path, [], ran)
+    envelope = edge.call(TOOL, b"{}")
+    assert envelope.status is EnvelopeStatus.refused
+    assert [finding.code for finding in envelope.findings] == ["cli.config_changed"]
+    assert ran == [], "the body did not go on"
+    assert _stamp(envelope) == []
+    assert reads == [("read_input_matching", "benchhand.toml")]
+
+
+def test_an_unchanged_config_link_inside_its_root_is_reported_at_its_target_and_not_read_again(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    make_edge: MakeEdge,
+    user_config_dir: Path,
+    reads: list[tuple[str, str]],
+) -> None:
+    """The stamp names the file where the containment walk finds it, the link's target (review r1, P1-2)."""
+    (user_config_dir / "settings.toml").write_bytes(USER_SETTINGS)
+    (user_config_dir / "benchhand.toml").symlink_to("settings.toml")
+    monkeypatch.chdir(tmp_path)
+    ran: list[bool] = []
+    edge = _edge(make_edge, tmp_path, [], ran)
+    envelope = edge.call(TOOL, b"{}")
+    assert envelope.status is EnvelopeStatus.ok, envelope.findings
+    assert ran == [True]
+    digest = hashlib.sha256(USER_SETTINGS).hexdigest()
+    assert _stamp(envelope) == [{"root": "user-config", "path": "settings.toml", "sha256": digest}]
+    assert reads == [], "an unchanged file is not read again"
+
+
+def test_a_user_config_folder_inside_the_project_is_reported_under_the_project_and_not_read_again(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    make_edge: MakeEdge,
+    user_config_dir: Path,
+    reads: list[tuple[str, str]],
+) -> None:
+    """Where roots nest, the project names the file first, as the containment walk does (review r1, P1-2)."""
+    (tmp_path / "hw").mkdir()
+    (tmp_path / "benchhand.toml").write_bytes(PROJECT_SETTINGS)
+    (user_config_dir / "benchhand.toml").write_bytes(USER_SETTINGS)
+    monkeypatch.chdir(tmp_path)
+    ran: list[bool] = []
+    edge = _edge(make_edge, tmp_path, [], ran)
+    envelope = edge.call(TOOL, b"{}")
+    assert envelope.status is EnvelopeStatus.ok, envelope.findings
+    assert ran == [True]
+    assert _stamp(envelope) == [
+        _entry(None, PROJECT_SETTINGS),
+        {
+            "path": f"{user_config_dir.name}/benchhand.toml",
+            "sha256": hashlib.sha256(USER_SETTINGS).hexdigest(),
+        },
+    ]
+    assert reads == [], "an unchanged file is not read again"
