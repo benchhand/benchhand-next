@@ -15,6 +15,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import os
 import re
 import tomllib
 from collections.abc import Collection
@@ -39,6 +40,10 @@ SETTINGS_UNKNOWN_KEY = "settings.unknown_key"
 """A table or key the closed contract doesn't have, such as a typo."""
 SETTINGS_INVALID_VALUE = "settings.invalid_value"
 """A value that breaks its key's contract, such as a string where an integer belongs."""
+SETTINGS_OUTSIDE_ROOTS = "settings.outside_roots"
+"""A file whose path, links followed, lies outside the folder that holds it: the project folder or the
+``user-config`` root. The loader refuses it before reading it, as it refuses an unreadable file (provisional,
+spec 009 data-model.md)."""
 
 USER_CONFIG_LABEL = "<user-config>"
 """How a finding names the user configuration directory when the file isn't below the home folder, since a
@@ -140,6 +145,8 @@ class _Source:
     file: Path
     in_project: bool
     display: str
+    root: str = ""
+    """How a finding names the folder that holds the file, which the file must resolve inside."""
 
 
 @dataclass(frozen=True)
@@ -183,7 +190,9 @@ def load_config(
 ) -> LoadedConfig[Any]:
     """Load the user's file, then the project's over it per key within a table (FR-061). A missing file adds
     nothing; settings no file sets take the defaults of the generated ``model``. Never raises on bad input: a
-    file or value that is refused gives a finding and adds nothing.
+    file or value that is refused gives a finding and adds nothing. A file whose path, links followed, leaves
+    the folder that holds it is refused that way before it is read, so its settings take their defaults with a
+    finding, never silently.
 
     ``limit_paths`` are the key paths of the registered limits. A value there that breaks only its minimum
     gets no finding here: it stays in its layer, and the registry refuses it with the allowed range (FR-073)."""
@@ -214,23 +223,28 @@ def load_config(
 def _sources(paths: ConfigPaths) -> list[_Source]:
     sources = []
     if paths.user_file is not None:
-        sources.append(_Source(paths.user_file, False, _host_path(paths.user_file, paths.home)))
+        user_root = _host_path(paths.user_file.parent, paths.home, folder=True)
+        sources.append(_Source(paths.user_file, False, _host_path(paths.user_file, paths.home), user_root))
     if paths.project_file is not None:
-        sources.append(_Source(paths.project_file, True, paths.project_file.name))
+        sources.append(_Source(paths.project_file, True, paths.project_file.name, "the project folder"))
     return sources
 
 
-def _host_path(file: Path, home: Path | None) -> str:
-    """``~/…`` below the home folder, else the file's name in the user configuration directory: never the full
-    path (FR-065)."""
+def _host_path(file: Path, home: Path | None, *, folder: bool = False) -> str:
+    """``~/…`` below the home folder, else the file's name in the user configuration directory, or that
+    directory's label for the ``folder`` itself: never the full path (FR-065)."""
     if home is not None and file.is_relative_to(home):
         return "~/" + file.relative_to(home).as_posix()
-    return f"{USER_CONFIG_LABEL}/{file.name}"
+    return USER_CONFIG_LABEL if folder else f"{USER_CONFIG_LABEL}/{file.name}"
 
 
 def _read_source(source: _Source) -> tuple[bytes | None, list[Finding]]:
     """The bytes of one file, read once; None for a missing file, or with a finding for one that can't be
-    read."""
+    read or that resolves outside the folder that holds it."""
+    if not _inside_its_folder(source.file):
+        refused = _finding(source, SETTINGS_OUTSIDE_ROOTS, f"leads outside {source.root}, so it isn't read")
+        action = f"replace the link with the file, or move it inside {source.root}"
+        return None, [Finding.model_validate({**refused.model_dump(exclude_none=True), "action": action})]
     try:
         return source.file.read_bytes(), []
     except FileNotFoundError:
@@ -238,6 +252,15 @@ def _read_source(source: _Source) -> tuple[bytes | None, list[Finding]]:
     except OSError as error:
         reason = error.strerror or type(error).__name__
         return None, [_finding(source, SETTINGS_UNREADABLE, f"can't be read: {reason}")]
+
+
+def _inside_its_folder(file: Path) -> bool:
+    """Whether ``file``, links followed, lies under the folder that holds it, links followed, as the
+    containment walk of spec 011 resolves it (FR-065). A missing file resolves to itself, so it is inside."""
+    try:
+        return Path(os.path.realpath(file)).is_relative_to(os.path.realpath(file.parent))
+    except (OSError, ValueError):
+        return False
 
 
 def _load_source(
