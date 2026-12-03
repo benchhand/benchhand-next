@@ -1,0 +1,54 @@
+...@../../classes
+direction: right
+
+"env_setup": {
+  class: document
+  label: "setup  «document»"
+  shape: sql_table
+  "apply": "boolean"
+  "consent": "boolean"
+  "download_freecad": "boolean"
+  "plan_sha256": "Sha256"
+}
+"aggregate__env_setup__SetupResult": {
+  class: aggregate
+  label: "SetupResult"
+  "env_setup__SetupResult": {
+    class: owned
+    label: "SetupResult  «type»"
+    shape: sql_table
+    "applied": "boolean" { constraint: "req" }
+    "project_root": "string" { constraint: "req" }
+    "steps": "SetupStep[]" { constraint: "req" }
+    "unavailable": "string[]" { constraint: "req" }
+    "plan_sha256": "Sha256" { constraint: "req" }
+  }
+  "env_setup__SetupStep": {
+    class: owned
+    label: "SetupStep  «type»"
+    shape: sql_table
+    "id": "string" { constraint: "req" }
+    "title": "string" { constraint: "req" }
+    "reason": "string" { constraint: "req" }
+    "downloads": "SetupDownload[]"
+    "destination": "string"
+    "branch": "string"
+    "kind": "StepKind = automatic|manual" { constraint: "req" }
+    "needs_freecad": "boolean" { constraint: "req" }
+    "state": "StepState = planned|done|skipped|failed" { constraint: "req" }
+    "skip_reason": "string"
+    "fix": "string"
+  }
+  "env_setup__SetupDownload": {
+    class: owned
+    label: "SetupDownload  «type»"
+    shape: sql_table
+    "name": "string" { constraint: "req" }
+    "url": "https_url" { constraint: "req" }
+    "sha256": "Sha256" { constraint: "req" }
+    "size_bytes": "integer"
+  }
+}
+
+"aggregate__env_setup__SetupResult"."env_setup__SetupStep"."downloads" -> "aggregate__env_setup__SetupResult"."env_setup__SetupDownload": "downloads [0..*]" { class: composition }
+"aggregate__env_setup__SetupResult"."env_setup__SetupResult"."steps" -> "aggregate__env_setup__SetupResult"."env_setup__SetupStep": "steps [0..*]" { class: composition }

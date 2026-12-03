@@ -79,8 +79,10 @@ def test_a_lone_surrogate_is_refused_by_the_i_json_rule_without_its_value() -> N
     broken["job"]["error"] = SECRET + "\ud800"
     with pytest.raises(ContractRefusal) as refused:
         Envelope.model_validate(broken)
-    # The pointer is redacted by the usual rule, which writes the envelope's job key as *.
-    assert [(error["pointer"], error["rule"]) for error in refused.value.errors()] == [("/*/error", "i-json")]
+    # job is declared by the envelope schema, so its key stays; only instance-chosen keys are masked.
+    assert [(error["pointer"], error["rule"]) for error in refused.value.errors()] == [
+        ("/job/error", "i-json")
+    ]
     _assert_value_free(refused.value)
 
 
@@ -106,8 +108,9 @@ def test_a_schema_refusal_holds_no_value_and_no_map_key() -> None:
     assert SECRET in " ".join(f"{violation.pointer} {violation.message}" for violation in raw)
     with pytest.raises(ContractRefusal) as refused:
         ProviderManifest.model_validate(manifest)
+    # Only the environment union's branches declare addons and url, so they are masked as well.
     assert [(error["pointer"], error["rule"]) for error in refused.value.errors()] == [
-        ("/environment/addons/0/url", "pattern"),
+        ("/environment/*/0/*", "pattern"),
         ("/timeouts/*", "minimum"),
     ]
     _assert_value_free(refused.value)

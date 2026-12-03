@@ -116,7 +116,8 @@ def test_a_duplicate_key_is_refused_with_its_location(flow_folder: Path) -> None
     text = _seed(flow_folder, "flow.yaml", "    stage: release\n", "    stage: release\n    stage: release\n")
     issue = _only(_load(flow_folder), loader.DUPLICATE_KEY)
     line, _ = _where(text, "    stage: release\n    stage: release\n")
-    _located(issue, "flow.yaml", "/gates/3/stage", (line + 1, 5))
+    # A gate is one of two kinds, and only the kinds declare stage, so the pointer masks it.
+    _located(issue, "flow.yaml", "/gates/3/*", (line + 1, 5))
 
 
 def test_a_duplicate_key_leaves_the_rest_of_the_file_checked(flow_folder: Path) -> None:
@@ -782,8 +783,9 @@ def test_a_flow_with_phases_refuses_a_human_step_without_asks_user(hybrid_folder
 def test_a_repeated_asks_user_key_is_not_read_as_a_missing_one(hybrid_folder: Path) -> None:
     old = "  - id: intent\n    stage: intent\n    kind: single-human\n    asks_user: false\n"
     _seed(hybrid_folder, "flow.yaml", old, old + "    asks_user: false\n")
+    # Only the gate kinds declare asks_user, so the pointer masks it.
     assert [(issue.code, issue.pointer) for issue in _load(hybrid_folder).issues] == [
-        (loader.DUPLICATE_KEY, "/gates/1/asks_user")
+        (loader.DUPLICATE_KEY, "/gates/1/*")
     ]
 
 
@@ -1246,7 +1248,8 @@ def test_a_contribution_for_a_step_its_gate_lacks_is_refused(flow_folder: Path) 
     issue = _only(
         _load_contributions(flow_folder, _contribution("acme", gates=gates)), loader.CONTRIBUTION_NO_STEP
     )
-    assert (issue.file, issue.pointer) == (f"provider/acme/{_CONTRIBUTION_FILE}", "/gates/*/provisional")
+    # The step sits below a gate id, a map key, so it is masked too.
+    assert (issue.file, issue.pointer) == (f"provider/acme/{_CONTRIBUTION_FILE}", "/gates/*/*")
     assert issue.line is not None
 
 
@@ -1269,7 +1272,7 @@ def test_each_gate_kind_accepts_exactly_its_own_steps(
         assert load.flow is not None, load.issues
     else:
         issue = _only(load, loader.CONTRIBUTION_NO_STEP)
-        assert issue.pointer == f"/gates/*/{step}"
+        assert issue.pointer == "/gates/*/*"
 
 
 def test_an_unavailable_cel_host_keeps_the_providers_other_findings(flow_folder: Path) -> None:

@@ -1,3 +1,85 @@
 {
-  "tools": []
+  "tools": [
+    {
+      "descriptor": {
+        "name": "env.doctor",
+        "title": "Check the machine",
+        "description": "Reports each prerequisite on this machine with its status, and the fix for each that isn't met: uv, `benchhand.toml`, the provider manifests and environments, Chromium and the viewer cache, FreeCAD against the supported list, and the registered hosts. In a project whose profile enables FEA, it also checks the solver. Installs, downloads and starts nothing.",
+        "access": "read",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "annotations": {
+          "read_only": true,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.github.io/benchhand/contracts/env/doctor.schema.json",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.github.io/benchhand/contracts/env/doctor.schema.json#/$defs/DoctorReport",
+        "version": "0.1.0"
+      },
+      "input_schema": "env.doctor.input.schema.json",
+      "output_schema": "env.doctor.output.schema.json"
+    },
+    {
+      "descriptor": {
+        "name": "env.setup",
+        "title": "Set up the machine",
+        "description": "Plans the steps that would install what is missing, and runs them when consent is given. Downloads FreeCAD only with its own consent. A step that needs FreeCAD is skipped when the download is declined or fails. Registers no host.",
+        "access": "admin",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "annotations": {
+          "read_only": false,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": true
+        }
+      },
+      "input": {
+        "id": "https://benchhand.github.io/benchhand/contracts/env/setup.schema.json",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.github.io/benchhand/contracts/env/setup.schema.json#/$defs/SetupResult",
+        "version": "0.1.0"
+      },
+      "input_schema": "env.setup.input.schema.json",
+      "output_schema": "env.setup.output.schema.json"
+    },
+    {
+      "descriptor": {
+        "name": "rules.compile",
+        "title": "Compile rule lists",
+        "description": "Compiles each rule list under a directory with the pinned compile tool. Writes each bundle next to its list, or under `.benchhand/rules/` for a project's own list. Needs that tool installed. Downloads nothing.",
+        "access": "admin",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "annotations": {
+          "read_only": false,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.github.io/benchhand/contracts/rules/compile.schema.json",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.github.io/benchhand/contracts/rules/compile.schema.json#/$defs/RulesCompilePayload",
+        "version": "0.1.0"
+      },
+      "input_schema": "rules.compile.input.schema.json",
+      "output_schema": "rules.compile.output.schema.json"
+    }
+  ]
 }

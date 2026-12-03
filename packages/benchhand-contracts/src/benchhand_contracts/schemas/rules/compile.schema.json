@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/rules/compile.schema.json",
+  "title": "benchhand rules compile arguments, provisional",
+  "description": "Provisional: the arguments of rules.compile, which benchhand rules compile runs (spec 009, FR-043). The payload is RulesCompilePayload",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "root"
+  ],
+  "properties": {
+    "root": {
+      "description": "The directory that holds the rule lists: a policy provider's package, benchhand's own flow/, or a project's design/rules/",
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "examples": [
+    {
+      "root": "design/rules"
+    }
+  ],
+  "$defs": {
+    "RulesCompilePayload": {
+      "description": "What one rules.compile call compiled. Each entry is one compile of one list, spec 002's Cel.Bundle RuleListCompile with reason requested, one per list and sorted by list (ledger 002-M7). A list that fails to compile gives a finding and no entry (FR-043). The if, which every payload meets, narrows reason without a sibling beside the items' $ref",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "bundles"
+      ],
+      "properties": {
+        "bundles": {
+          "type": "array",
+          "items": {
+            "$ref": "../cel/bundle.schema.json#/$defs/RuleListCompile"
+          }
+        }
+      },
+      "if": {
+        "required": [
+          "bundles"
+        ]
+      },
+      "then": {
+        "properties": {
+          "bundles": {
+            "items": {
+              "properties": {
+                "reason": {
+                  "const": "requested"
+                }
+              }
+            }
+          }
+        }
+      },
+      "examples": [
+        {
+          "bundles": []
+        },
+        {
+          "bundles": [
+            {
+              "file": "checks_by_iteration.celpolicy",
+              "reason": "requested",
+              "bundle": "checks_by_iteration.celbundle.json",
+              "sha256": "c4b3a2918070f6e3e2d1c0b9a8f7e6d5c4b3a29180f6e5d4c3b2a1908f7e6d5c"
+            },
+            {
+              "file": "dispatch.celpolicy",
+              "reason": "requested",
+              "bundle": "dispatch.celbundle.json",
+              "sha256": "7f6e5d4c3b2a1908f7e6d5c4b3a2918070f6e3e2d1c0b9a8f7e6d5c4b3a29180"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

@@ -117,6 +117,11 @@ def _write_tool(contracts_dir: Path, source: str) -> None:
     (contracts_dir / TOOL_DIR / "widget.tsp").write_text(source)
 
 
+def _widgets(registry: dict[str, Any]) -> list[dict[str, Any]]:
+    """The registry entries of the two test tools, in registry order, beside the tools the repository declares."""
+    return [entry for entry in registry["tools"] if entry["descriptor"]["name"].startswith("widget.")]
+
+
 def _keys(node: Any) -> set[str]:
     if isinstance(node, list):
         return {key for item in node for key in _keys(item)}
@@ -136,7 +141,8 @@ def test_a_tool_declared_in_typespec_gets_a_registry_entry(contracts_dir: Path, 
     generate(tree, contracts_dir)
     registry_file = tree / TOOLS_OUT / "registry.json"
     registry = json.loads(registry_file.read_text())
-    descriptors = [entry.pop("descriptor") for entry in registry["tools"]]
+    widgets = _widgets(registry)
+    descriptors = [entry.pop("descriptor") for entry in widgets]
     assert [descriptor["name"] for descriptor in descriptors] == ["widget.get", "widget.set"]
     assert descriptors[1] == {
         "name": "widget.set",
@@ -149,7 +155,7 @@ def test_a_tool_declared_in_typespec_gets_a_registry_entry(contracts_dir: Path, 
         "phase": 3,
         "annotations": {"read_only": False, "destructive": True, "idempotent": False, "open_world": False},
     }
-    assert registry["tools"] == [
+    assert widgets == [
         {
             "input": {"id": f"{TOOL_ID}#/$defs/WidgetGetArguments", "version": "0.2.0"},
             "payload": {
@@ -226,7 +232,7 @@ def test_a_new_descriptor_field_is_checked_in_the_run_that_adds_it(
     tree = tmp_path / "tree"
     generate(tree, contracts_dir)
     registry = json.loads((tree / TOOLS_OUT / "registry.json").read_text())
-    assert registry["tools"][0]["descriptor"]["audience"] == "agent"
+    assert _widgets(registry)[0]["descriptor"]["audience"] == "agent"
     assert not list(tree.rglob("__pycache__"))
 
 
@@ -246,7 +252,7 @@ def test_a_renamed_descriptor_model_is_found_in_the_run_that_renames_it(
     assert "class BenchhandToolDescriptor(" in model
     assert "BenchhandToolDescriptorProvisional" not in model
     registry = json.loads((tree / TOOLS_OUT / "registry.json").read_text())
-    assert [entry["descriptor"]["name"] for entry in registry["tools"]] == ["widget.get", "widget.set"]
+    assert [entry["descriptor"]["name"] for entry in _widgets(registry)] == ["widget.get", "widget.set"]
 
 
 # --- without the compiler: the lift, and the target on the repository's published schemas ------------------

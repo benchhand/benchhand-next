@@ -7,13 +7,15 @@
 from __future__ import annotations
 
 import copy
+import json
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
+from capability_catalogue import checks
 from capability_catalogue.catalogue import Catalogue, CatalogueError, load_catalogue
-from capability_catalogue.checks import check_catalogue, cli_named, tool_named
+from capability_catalogue.checks import check_catalogue, check_registry, cli_named, tool_named
 from capability_catalogue.cli import CATALOGUE_FILE, OUTPUT_FILE, REPO_ROOT, run
 from capability_catalogue.coverage import check_prototype_commands
 from capability_catalogue.render import render_page
@@ -569,3 +571,200 @@ def test_the_dependency_graph_renders(tmp_path: Path) -> None:
 def test_the_catalogue_and_its_page_are_where_the_justfile_expects() -> None:
     assert (REPO_ROOT / CATALOGUE_FILE).is_file()
     assert (REPO_ROOT / OUTPUT_FILE).is_file()
+
+
+# --- the check against the generated tool registry (spec 011, FR-015, SC-003) --------------------------------
+
+
+def _descriptor(name: str, **fields: Any) -> dict[str, Any]:
+    """A registry entry's descriptor, as a synthetic registry holds it."""
+    return {
+        "name": name,
+        "access": "write",
+        "stage_gate_class": "none",
+        "execution_mode": "sync-or-job",
+        "phase": 4,
+        **fields,
+    }
+
+
+def _registry_catalogue() -> dict[str, Any]:
+    """The small catalogue plus a built tool and an admin command, each with a descriptor in `_registry()`."""
+    data = _catalogue()
+    data["tools"].append({**data["tools"][1], "name": "jobs.result", "status": "built"})
+    data["cli"].append({**data["cli"][0], "name": "policy set", "phase": 3})
+    return data
+
+
+def _registry(*descriptors: dict[str, Any]) -> dict[str, Any]:
+    return {"tools": [{"descriptor": descriptor} for descriptor in descriptors]}
+
+
+def _agreeing() -> list[dict[str, Any]]:
+    return [
+        _descriptor("model.build"),
+        _descriptor("jobs.status", access="read", execution_mode="sync", phase=3),
+        _descriptor("jobs.result", access="read", execution_mode="sync", phase=3),
+        _descriptor("policy.set", access="admin", execution_mode="sync", phase=3),
+    ]
+
+
+def _registry_problems(data: dict[str, Any], descriptors: list[dict[str, Any]]) -> list[str]:
+    return check_registry(Catalogue(data), _registry(*descriptors))
+
+
+def test_a_registry_that_agrees_with_the_catalogue_has_no_problems() -> None:
+    assert _registry_problems(_registry_catalogue(), _agreeing()) == []
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "label"),
+    [
+        ("access", "read", "access"),
+        ("stage_gate_class", "seal", "stage-gate class"),
+        ("execution_mode", "job", "execution mode"),
+        ("phase", 5, "phase"),
+        ("flag", "record-migration", "flag"),
+    ],
+)
+def test_a_descriptor_that_disagrees_with_its_catalogue_entry_on_a_field_is_reported(
+    field: str, value: Any, label: str
+) -> None:
+    descriptors = _agreeing()
+    descriptors[0][field] = value
+    problems = _registry_problems(_registry_catalogue(), descriptors)
+    assert len(problems) == 1
+    assert problems[0].startswith(f"tool model.build: {label} is {value} in the descriptor")
+
+
+def test_a_flag_the_catalogue_names_and_the_descriptor_lacks_is_reported() -> None:
+    data = _registry_catalogue()
+    data["tools"][0]["flag"] = "record-migration"
+    problems = _registry_problems(data, _agreeing())
+    assert problems == [
+        "tool model.build: flag is None in the descriptor and record-migration in the catalogue"
+    ]
+
+
+def test_a_built_tool_with_no_descriptor_is_reported() -> None:
+    descriptors = [item for item in _agreeing() if item["name"] != "jobs.result"]
+    assert _registry_problems(_registry_catalogue(), descriptors) == [
+        "tool jobs.result is built and has no descriptor in the tool registry"
+    ]
+
+
+def test_a_planned_tool_needs_no_descriptor() -> None:
+    descriptors = [item for item in _agreeing() if item["name"] != "model.build"]
+    assert _registry_problems(_registry_catalogue(), descriptors) == []
+
+
+def test_a_descriptor_with_no_catalogue_entry_is_reported() -> None:
+    problems = _registry_problems(_registry_catalogue(), [*_agreeing(), _descriptor("flow.guide")])
+    assert problems == ["descriptor flow.guide has no catalogue entry"]
+
+
+def test_an_admin_descriptor_matches_the_cli_entry_of_the_same_words() -> None:
+    data = _registry_catalogue()
+    del data["cli"][1]
+    problems = _registry_problems(data, _agreeing())
+    assert problems == ["descriptor policy.set has no catalogue entry: no CLI command policy set"]
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (
+            lambda entry: entry.update(role="dev"),
+            "access is admin in the descriptor and the entry's role is dev",
+        ),
+        (lambda entry: entry.update(phase=4), "phase is 3 in the descriptor and 4 in the catalogue"),
+    ],
+)
+def test_an_admin_descriptor_that_disagrees_with_its_cli_entry_is_reported(change: Any, message: str) -> None:
+    data = _registry_catalogue()
+    change(data["cli"][1])
+    problems = _registry_problems(data, _agreeing())
+    assert problems == [f"CLI command policy set, the entry of descriptor policy.set: {message}"]
+
+
+@pytest.mark.parametrize("status", ["built", "planned"])
+def test_an_admin_descriptor_with_an_mcp_tool_row_of_its_name_is_reported(status: str) -> None:
+    data = _registry_catalogue()
+    data["tools"].append({**data["tools"][1], "name": "policy.set", "status": status})
+    problems = _registry_problems(data, _agreeing())
+    assert len(problems) == 1
+    assert problems[0].startswith("tool policy.set: the descriptor's access is admin")
+
+
+def _valid_registry_file(descriptors: list[dict[str, Any]]) -> str:
+    """A registry.json the generated registry model accepts: each descriptor gets annotations and contract refs."""
+    contract = {
+        "id": "https://benchhand.github.io/benchhand/contracts/tool/x.schema.json",
+        "version": "1.0.0",
+    }
+    annotations = {"read_only": False, "destructive": False, "idempotent": False, "open_world": False}
+    entries = [
+        {
+            "descriptor": {"title": "t", "description": "d", "annotations": annotations, **descriptor},
+            "input": contract,
+            "payload": contract,
+            "input_schema": "x.input.json",
+            "output_schema": "x.output.json",
+        }
+        for descriptor in descriptors
+    ]
+    return json.dumps({"tools": entries})
+
+
+def test_a_registry_file_is_read_from_disk_and_its_mismatch_reported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A loader that returned an empty registry would report no mismatch."""
+    descriptors = [_descriptor("model.build", phase=5)]
+    (tmp_path / "registry.json").write_text(_valid_registry_file(descriptors), encoding="utf-8")
+    monkeypatch.setattr(checks, "REGISTRY_FILE", str(tmp_path / "registry.json"))
+    problems = check_catalogue(Catalogue(_registry_catalogue()), REPO_ROOT)
+    assert "tool model.build: phase is 5 in the descriptor and 4 in the catalogue" in problems
+
+
+@pytest.mark.parametrize(
+    "content",
+    ["{not json", json.dumps({"tools": [{"descriptor": {"name": "model.build"}}]}), json.dumps({"tools": 3})],
+    ids=["undecodable", "fails-the-model", "wrong-shape"],
+)
+def test_a_malformed_registry_file_is_a_problem_without_the_raw_exception(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, content: str
+) -> None:
+    (tmp_path / "registry.json").write_text(content, encoding="utf-8")
+    monkeypatch.setattr(checks, "REGISTRY_FILE", str(tmp_path / "registry.json"))
+    problems = check_catalogue(Catalogue(_registry_catalogue()), REPO_ROOT)
+    assert [p for p in problems if "registry.json" in p] == [
+        f"the tool registry {tmp_path / 'registry.json'} can't be read as a registry; run `just contracts`"
+    ]
+
+
+def test_a_missing_registry_file_is_a_problem_and_not_an_empty_registry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(checks, "REGISTRY_FILE", "no/such/registry.json")
+    problems = check_catalogue(Catalogue(_catalogue()), REPO_ROOT)
+    assert any("the tool registry" in problem and "doesn't exist" in problem for problem in problems)
+
+
+def test_the_committed_catalogue_carries_the_values_spec_011_gives_it() -> None:
+    """FR-017 to FR-019, FR-058 and FR-059, read from the catalogue file as committed."""
+    catalogue = load_catalogue(REPO_ROOT / CATALOGUE_FILE)
+    tools = {tool["name"]: tool for tool in catalogue.tools}
+    values = ("access", "gate", "envelope", "phase")
+    assert [tools["version.seal"][key] for key in values] == ["write", "seal", "sync-or-job", 3]
+    assert [tools["result.retrieve"][key] for key in values] == ["read", "none", "sync", 3]
+    assert "policy.set" not in tools
+    assert all("policy.set" not in command.get("mcp", []) for command in catalogue.cli)
+    assert catalogue.capability("middleware-chain")["phase"] == 2
+    assert catalogue.capability("provider-host")["phase"] == 4
+    uncovered = {
+        item["id"] for item in catalogue.capabilities if "no-phase" in item.get("open_questions", [])
+    }
+    assert not uncovered & {"middleware-chain", "provider-host"}
+    provider = next(command for command in catalogue.cli if command["name"] == "<provider> <cmd>")
+    assert (provider["access"], provider["role"]) == ("read", "admin")

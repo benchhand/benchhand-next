@@ -10,6 +10,10 @@ Schema ids are the ``$id`` of a contract, optionally with a JSON pointer fragmen
 The Python and the generated TypeScript (Ajv) validators agree: ``format`` is an annotation in both,
 ``pattern`` is an ECMAScript regular expression in both, NaN and Infinity are never valid numbers, and a string or
 object key that holds a lone surrogate is never valid I-JSON.
+
+A violation's ``public_pointer`` shows only the object keys that a schema which always applies declares, reached
+from the root through named ``properties``. Every other key is masked as ``*``: a map's keys, every key below a
+map key, and a key only an ``anyOf``/``oneOf`` branch declares. Array indices stay.
 """
 
 from __future__ import annotations
@@ -31,6 +35,7 @@ from jsonschema.exceptions import ValidationError, best_match
 from referencing import Registry, Resource
 from referencing._core import Resolver
 from referencing.exceptions import Unresolvable
+from referencing.jsonschema import DRAFT202012
 
 SCHEMA_SUFFIX = ".schema.json"
 I_JSON_RULE = "i-json"
@@ -57,8 +62,8 @@ class ContractViolation(ValueError):
         self.missing = missing
         """For a ``required`` violation, the property the schema asks for and the instance lacks."""
         self.public_pointer = pointer
-        """``pointer`` with every object key that no packaged contract declares as a property, such as a key
-        of a map, written as ``*``. Array indices and declared property names stay. ``violations`` sets it;
+        """``pointer`` with every object key that the module's disclosure rule doesn't show, such as a key of a
+        map or any key below one, written as ``*``. Array indices stay. ``violations`` sets it;
         a violation built elsewhere keeps ``pointer``."""
 
 
@@ -355,40 +360,107 @@ def _with_public_pointer(
 
 
 _Node = tuple[Any, Resolver]
+_UNION = ("anyOf", "oneOf")
+
+# The label pydantic writes into a location for the branch of a union it tried: a class name such as
+# BenchhandAuditEntryProvisional1, or a core-schema name such as str or function-after[check(), str].
+_PYDANTIC_UNION_LABEL = regress.Regex(r"^[A-Za-z_][A-Za-z0-9_-]*(\[.*\])?$", "u")
 
 
-def redacted_pointer(schema_id: str, parts: Iterable[str | int], *, registry: Registry | None = None) -> str:
-    """The JSON pointer of ``parts`` in an instance of the schema at ``schema_id``, with every object key that
-    the schema doesn't name under ``properties`` written as ``*``. The walk follows the schema at each segment,
-    through ``$ref``, ``allOf``, ``anyOf``, ``oneOf``, ``then`` and ``else``. A key matched through
-    ``additionalProperties`` or ``patternProperties``, or named in one branch and open in another, came from
-    the instance and is redacted. A key no branch takes, such as a pydantic union tag, is redacted too, and
-    the walk stays where it was. Array indices stay. ``registry`` replaces the packaged contracts."""
+def redacted_pointer(
+    schema_id: str,
+    parts: Iterable[str | int],
+    *,
+    registry: Registry | None = None,
+    union_labels: bool = False,
+) -> str:
+    """The JSON pointer of ``parts`` in an instance of the schema at ``schema_id``, with every object key written
+    as ``*`` unless a subschema that always applies at that depth names it under ``properties``: one reached
+    from the root through named ``properties``, array items, ``$ref`` and ``allOf`` alone, never through the
+    value schemas of a map (``additionalProperties`` and ``patternProperties``), an ``anyOf``/``oneOf`` branch
+    or ``then``/``else``. A map's own keys are masked, and so is every key below one.
+    It is an allow-list: a key only a branch names is masked, whatever the other branches take, since which
+    branch applies is unknown. Each ``$ref`` resolves in the scope of the schema that holds it, entering every
+    embedded ``$id`` on the way as the validator does; a key below a ``$ref`` that doesn't resolve, or below an
+    ``$id`` that is no string or isn't a valid URI, is masked (fail closed). Below a key no schema takes, every key is masked, since
+    the schema says nothing there. The one exception, only when ``union_labels`` says ``parts`` is a pydantic
+    location, is the label pydantic writes for a union's branch, which is not in the instance: it is masked,
+    and past it the walk stays at the union. An instance path holds no such label, so by default every
+    unmatched key clears the walk. Array indices stay. ``registry`` replaces the packaged contracts."""
     nodes = _lookup((_registry() if registry is None else registry).resolver(), schema_id)
+    fixed = nodes
     shown: list[str | int] = []
     for part in parts:
         leaves = _leaves(nodes)
+        always = _leaves(fixed, conjunctive=True)
         if isinstance(part, int):
             shown.append(part)
-            nodes = _items_at(leaves, part)
+            nodes, fixed = _items_at(leaves, part), _items_at(always, part)
             continue
         named, mapped, below = _key_in(leaves, part)
-        shown.append(part if named and not mapped else "*")
+        declared = any(part in schema.get("properties", {}) for schema, _ in always)
+        shown.append(part if declared else "*")
         if named or mapped:
-            nodes = below
+            nodes, fixed = below, _named_below(always, part)
+        elif not (union_labels and _is_union_label(leaves, part)):
+            nodes, fixed = [], []
     return _pointer(shown)
+
+
+def _enter(resolver: Resolver, segments: tuple[str | int, ...], child: Any) -> list[_Node]:
+    """``child``, reached through ``segments`` from a schema in ``resolver``'s scope, with the resolver of its
+    own scope: referencing enters ``child``'s ``$id`` where ``segments`` make it a subresource, so a relative
+    ``$ref`` in ``child`` resolves as the validator resolves it. ``[]`` when that scope is unknown, an ``$id``
+    that is no string or isn't a valid URI, so nothing below ``child`` is trusted."""
+    if not isinstance(child, dict):
+        return [(child, resolver)]
+    if "$id" in child and not isinstance(child["$id"], str):
+        return []
+    subresource = DRAFT202012.create_resource(child)
+    try:
+        scope = DRAFT202012.maybe_in_subresource(
+            segments=segments, resolver=resolver, subresource=subresource
+        )
+    except ValueError:  # urllib refuses a malformed $id, such as one with an unclosed IPv6 bracket.
+        return []
+    return [(child, scope)]
+
+
+def _subschemas(schema: dict[str, Any], resolver: Resolver, keywords: tuple[str, ...]) -> list[_Node]:
+    """The subschemas ``schema`` holds under ``keywords``, each a list such as ``allOf``, in their own scope."""
+    return [
+        node
+        for keyword in keywords
+        for index, branch in enumerate(schema.get(keyword, []))
+        for node in _enter(resolver, (keyword, index), branch)
+    ]
+
+
+def _is_union_label(leaves: list[_Node], part: str) -> bool:
+    """Whether ``part``, which no schema at ``leaves`` takes as a key, is the label pydantic gives a branch of a
+    union there: the union is in ``leaves``, and ``part`` has a label's form or is a branch's tag value."""
+    branches = [branch for schema, resolver in leaves for branch in _subschemas(schema, resolver, _UNION)]
+    if not branches:
+        return False
+    if _PYDANTIC_UNION_LABEL.find(part) is not None:
+        return True
+    return any(part in _pinned_properties(branch, resolver).values() for branch, resolver in branches)
 
 
 def _lookup(resolver: Resolver, ref: str) -> list[_Node]:
     try:
         resolved = resolver.lookup(ref)
-    except Unresolvable:
+    # A non-numeric index into an array, or a malformed $id on the way, is a ValueError; a pointer through a
+    # scalar, or through a schema whose $id is no string, is an AttributeError in referencing.
+    except (Unresolvable, ValueError, AttributeError):
         return []
     return [(resolved.contents, resolved.resolver)]
 
 
-def _leaves(nodes: list[_Node]) -> list[_Node]:
-    """Every subschema that applies at the same place as ``nodes``, through references and combinators."""
+def _leaves(nodes: list[_Node], *, conjunctive: bool = False) -> list[_Node]:
+    """Every subschema that applies at the same place as ``nodes``, through references and combinators, each in
+    its own scope. ``conjunctive`` keeps only those that apply together: ``$ref`` and ``allOf``, not
+    alternatives."""
     found: list[_Node] = []
     seen: set[int] = set()
     stack = list(nodes)
@@ -400,34 +472,53 @@ def _leaves(nodes: list[_Node]) -> list[_Node]:
         found.append((schema, resolver))
         if isinstance(schema.get("$ref"), str):
             stack.extend(_lookup(resolver, schema["$ref"]))
-        for keyword in ("allOf", "anyOf", "oneOf"):
-            stack.extend((branch, resolver) for branch in schema.get(keyword, []))
-        stack.extend((schema[keyword], resolver) for keyword in ("then", "else") if keyword in schema)
+        stack.extend(_subschemas(schema, resolver, ("allOf",)))
+        if conjunctive:
+            continue
+        stack.extend(_subschemas(schema, resolver, _UNION))
+        for keyword in ("then", "else"):
+            stack.extend(_enter(resolver, (keyword,), schema[keyword]) if keyword in schema else [])
     return found
 
 
 def _key_in(leaves: list[_Node], key: str) -> tuple[bool, bool, list[_Node]]:
     """Whether a leaf names ``key`` under ``properties``, whether one takes it as an instance-defined key, and
-    the subschemas below it."""
+    the subschemas below it, each in its own scope. Neither decides whether ``key`` is shown, only where the
+    walk goes on."""
     named = mapped = False
     below: list[_Node] = []
     for schema, resolver in leaves:
         properties = schema.get("properties", {})
         if key in properties:
             named = True
-            below.append((properties[key], resolver))
+            below.extend(_enter(resolver, ("properties", key), properties[key]))
             continue
         taken = _map_value_schemas(schema, key)
         if taken is not None:
             mapped = True
-            below.extend((subschema, resolver) for subschema in taken)
+            below.extend(
+                node for segments, subschema in taken for node in _enter(resolver, segments, subschema)
+            )
     return named, mapped, below
 
 
-def _map_value_schemas(schema: dict[str, Any], key: str) -> list[Any] | None:
-    """The subschemas an unnamed ``key`` meets in ``schema``, or None when ``schema`` takes no such key."""
+def _named_below(leaves: list[_Node], key: str) -> list[_Node]:
+    """The subschemas the leaves that name ``key`` under ``properties`` hold for it, each in its own scope: the
+    only way a schema that always applies reaches the next depth, since a map's value schemas sit below a key
+    the instance picks."""
+    return [
+        node
+        for schema, resolver in leaves
+        if key in schema.get("properties", {})
+        for node in _enter(resolver, ("properties", key), schema["properties"][key])
+    ]
+
+
+def _map_value_schemas(schema: dict[str, Any], key: str) -> list[tuple[tuple[str, ...], Any]] | None:
+    """The subschemas an unnamed ``key`` meets in ``schema``, each with the keywords that reach it, or None when
+    ``schema`` takes no such key."""
     matched = [
-        subschema
+        (("patternProperties", pattern), subschema)
         for pattern, subschema in schema.get("patternProperties", {}).items()
         if _ecmascript_regex(pattern).find(key) is not None
     ]
@@ -437,7 +528,7 @@ def _map_value_schemas(schema: dict[str, Any], key: str) -> list[Any] | None:
     if additional is False:
         return None
     if additional is not None:
-        return [additional]
+        return [(("additionalProperties",), additional)]
     # An object schema without additionalProperties is open: any other key comes from the instance.
     return [] if schema.get("type") == "object" or "properties" in schema else None
 
@@ -447,9 +538,9 @@ def _items_at(leaves: list[_Node], index: int) -> list[_Node]:
     for schema, resolver in leaves:
         prefix = schema.get("prefixItems", [])
         if index < len(prefix):
-            below.append((prefix[index], resolver))
+            below.extend(_enter(resolver, ("prefixItems", index), prefix[index]))
         elif "items" in schema:
-            below.append((schema["items"], resolver))
+            below.extend(_enter(resolver, ("items",), schema["items"]))
     return below
 
 
