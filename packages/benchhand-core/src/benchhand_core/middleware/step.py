@@ -37,6 +37,13 @@ JsonObject = dict[str, Any]
 """A JSON object as the strict parser builds it: plain ``dict`` and ``list`` values (research R4)."""
 
 
+class CacheOutcome(StrEnum):
+    """How the cache slot answered a call that reached it."""
+
+    hit = "hit"
+    miss = "miss"
+
+
 class Surface(StrEnum):
     """Where a call came from. Edge code sets it, never a client value (FR-064)."""
 
@@ -218,6 +225,10 @@ class CallState:
     """A refused validation's codes and pointers, with no values."""
     envelope: Envelope | None = None
     """The result: a refusal, a cache answer or the body's envelope, once there is one."""
+    cache_outcome: CacheOutcome | None = None
+    """What the cache slot did with the call: None when it didn't look (an empty slot, a refused call, or a failed
+    lookup), ``miss`` when the cache had no answer, ``hit`` when it answered, in which case the envelope carries
+    the miss's stamp with ``cached`` true and the provenance step leaves that stamp alone (FR-050, FR-053)."""
     added: list[Finding] = field(default_factory=list)
     """The findings steps added that the chain hasn't yet placed in the envelope."""
     added_owners: list[str | None] = field(default_factory=list)
@@ -268,7 +279,8 @@ class Step(Protocol):
         ...
 
     def commit(self, call: CallState) -> None:
-        """After the whole outbound pass, on the audit and telemetry steps only: record the final result."""
+        """After the whole outbound pass, on the audit, cache and telemetry steps only, in that order: record the
+        final result, and on the cache step store an ``ok`` miss."""
         ...
 
 
