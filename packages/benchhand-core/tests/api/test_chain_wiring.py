@@ -32,6 +32,7 @@ from benchhand_core.middleware.chain import ChainSteps
 from benchhand_core.middleware.provenance import ProvenanceStep
 from benchhand_core.middleware.registry import BODY_WITHOUT_DESCRIPTOR
 from benchhand_core.middleware.step import CacheOutcome, Step
+from benchhand_core.middleware.telemetry import TelemetryRecord
 from benchhand_core.record.finding import Finding, Severity
 from middleware.conftest import encoded, write_registry
 
@@ -211,10 +212,10 @@ class FailsOutbound:
 
 @dataclass
 class StandInTelemetry:
-    seen: list[Envelope] = field(default_factory=list)
+    seen: list[TelemetryRecord] = field(default_factory=list)
 
-    def record(self, envelope: Envelope) -> None:
-        self.seen.append(envelope)
+    def record(self, record: TelemetryRecord) -> None:
+        self.seen.append(record)
 
 
 class EditsInPlaceThenRaises:
@@ -264,7 +265,13 @@ def test_slots_with_stand_ins_give_the_envelopes_of_empty_slots(registry: ToolRe
     assert filled == empty
     assert cache.lookups == 1
     assert cache.stores == [empty]
-    assert telemetry.seen == [empty]
+    [seen] = telemetry.seen
+    assert (seen.tool, seen.status, seen.finding_codes, seen.cached) == (
+        tool,
+        empty.status,
+        tuple(finding.code for finding in empty.findings),
+        False,
+    )
 
 
 @pytest.mark.parametrize(("tool", "raw"), [("synthetic.unknown", ARGUMENTS), (JOB, b"{not json")])

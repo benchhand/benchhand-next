@@ -45,6 +45,7 @@ from benchhand_core.middleware import audit as audit_module
 from benchhand_core.middleware.audit import AUDIT_PATH, AuditStep
 from benchhand_core.middleware.registry import ToolSchemas
 from benchhand_core.middleware.step import CallFacts
+from benchhand_core.middleware.telemetry import TelemetryRecord
 
 from .conftest import (
     CONTRACTS,
@@ -532,7 +533,7 @@ class _StandInCache:
 
 
 class _StandInTelemetry:
-    def record(self, envelope: Envelope) -> None:
+    def record(self, record: TelemetryRecord) -> None:
         return None
 
 
