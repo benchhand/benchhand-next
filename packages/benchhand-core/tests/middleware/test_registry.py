@@ -8,6 +8,7 @@ per surface, flags, the descriptor checks at load, and the bundled schemas."""
 from __future__ import annotations
 
 import json
+from importlib.resources.abc import Traversable
 from pathlib import Path
 
 import pytest
@@ -34,7 +35,7 @@ def body(call: CallState) -> Envelope:
     )
 
 
-def entry_names(folder: Path) -> list[str]:
+def entry_names(folder: Traversable) -> list[str]:
     return [
         entry["descriptor"]["name"] for entry in json.loads((folder / "registry.json").read_text())["tools"]
     ]
@@ -173,6 +174,9 @@ def test_the_bodies_mapping_given_at_load_can_change_after(folder: Path) -> None
 
 
 def test_the_shipped_registry_loads() -> None:
-    registry = ToolRegistry.load({}, defined_flags=set(), enabled_flags=set(), folder=REGISTRY_FOLDER)
+    names = entry_names(REGISTRY_FOLDER)
+    registry = ToolRegistry.load(
+        dict.fromkeys(names, body), defined_flags=set(), enabled_flags=set(), folder=REGISTRY_FOLDER
+    )
 
-    assert registry.view(Surface.cli) == {}
+    assert sorted(registry.view(Surface.cli)) == sorted(names)
