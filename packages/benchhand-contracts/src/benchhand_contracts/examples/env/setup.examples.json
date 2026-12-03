@@ -152,10 +152,10 @@
               "skip_reason": "The FreeCAD download was declined."
             },
             {
-              "id": "freecad.addons",
-              "title": "Install the FreeCAD addons",
-              "reason": "The drawing provider pins two addons.",
-              "destination": "~/.local/share/benchhand/freecad/Mod",
+              "id": "provider.environment.freecad",
+              "title": "Build the FreeCAD provider's environment",
+              "reason": "The FreeCAD provider's environment is missing.",
+              "destination": "~/.cache/benchhand/envs",
               "kind": "automatic",
               "needs_freecad": true,
               "state": "skipped",
@@ -386,10 +386,10 @@
                 "skip_reason": "The FreeCAD download was declined."
               },
               {
-                "id": "freecad.addons",
-                "title": "Install the FreeCAD addons",
-                "reason": "The drawing provider pins two addons.",
-                "destination": "~/.local/share/benchhand/freecad/Mod",
+                "id": "provider.environment.freecad",
+                "title": "Build the FreeCAD provider's environment",
+                "reason": "The FreeCAD provider's environment is missing.",
+                "destination": "~/.cache/benchhand/envs",
                 "kind": "automatic",
                 "needs_freecad": true,
                 "state": "skipped",
@@ -440,10 +440,10 @@
                 "skip_reason": "The FreeCAD download was declined."
               },
               {
-                "id": "freecad.addons",
-                "title": "Install the FreeCAD addons",
-                "reason": "The drawing provider pins two addons.",
-                "destination": "~/.local/share/benchhand/freecad/Mod",
+                "id": "provider.environment.freecad",
+                "title": "Build the FreeCAD provider's environment",
+                "reason": "The FreeCAD provider's environment is missing.",
+                "destination": "~/.cache/benchhand/envs",
                 "kind": "automatic",
                 "needs_freecad": true,
                 "state": "skipped",
@@ -495,10 +495,10 @@
                 "skip_reason": "The FreeCAD download was declined."
               },
               {
-                "id": "freecad.addons",
-                "title": "Install the FreeCAD addons",
-                "reason": "The drawing provider pins two addons.",
-                "destination": "~/.local/share/benchhand/freecad/Mod",
+                "id": "provider.environment.freecad",
+                "title": "Build the FreeCAD provider's environment",
+                "reason": "The FreeCAD provider's environment is missing.",
+                "destination": "~/.cache/benchhand/envs",
                 "kind": "automatic",
                 "needs_freecad": true,
                 "state": "skipped",
