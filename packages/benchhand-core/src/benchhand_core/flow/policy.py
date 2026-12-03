@@ -33,8 +33,12 @@ every list's messages, each once, in the order first given, and holds only when 
 `DecisionWriter`, with hw/policy.yaml as the commit's effect (FR-030, FR-061). `benchhand policy set` is its only
 caller outside tests (spec 009). The change refuses what the load would refuse, and writes nothing then.
 
-`EffectivePolicy`, `GateMode` and the change types cross no process boundary, so ADR-0017 doesn't apply to them.
-The `policy.get` and `policy.set` tool contracts of Phase 3 (`contracts/policy/effective.tsp`) carry them out.
+Known limit: FR-026 requires a citation, not a lookup, so the cited relaxation decision's existence is not
+checked. Spec 012's decision reader isn't on main yet.
+
+`EffectivePolicy` with its `Source` and `GateMode`, and the change types, are contract shapes that bead `bhn-p7y1`
+defines (`contracts/flow/transition` and `contracts/policy/effective`). Until then they are internal types, each
+marked `STUB(bhn-p7y1)`, and they swap to the generated models when that bead lands (ADR-0017).
 No finding quotes a value of the policy file; a gate id appears only as a finding's subject.
 """
 
@@ -104,8 +108,10 @@ _SLUG = "policy-change"
 _BODY_QUOTE = "The user's words:\n\n"
 
 
+# STUB(bhn-p7y1): the generated policy/effective model's source enum replaces this.
 class Source(StrEnum):
-    """Where a gate's effective mode comes from."""
+    """Where a gate's effective mode comes from. `override` is test-only. It swaps to the generated model when
+    bead `bhn-p7y1` lands."""
 
     gate = "gate"
     default = "default"
@@ -114,11 +120,13 @@ class Source(StrEnum):
     override = "override"
 
 
+# STUB(bhn-p7y1): the generated policy/effective gate entry replaces this.
 @dataclass(frozen=True)
 class GateMode:
     """A gate's effective mode, its source and the decision its relaxation cites (None for `ask`, `key_gate`,
     `no_policy` and `override`). `asks_user` is whether the gate's human step asks, so that the mode applies to
-    it: the flow's `asks_user`, or true when the gate has its own policy entry or an override (FR-074)."""
+    it: the flow's `asks_user`, or true when the gate has its own policy entry or an override (FR-074). It swaps to
+    the generated model when bead `bhn-p7y1` lands."""
 
     mode: Mode
     source: Source
@@ -126,10 +134,11 @@ class GateMode:
     asks_user: bool
 
 
+# STUB(bhn-p7y1): the generated policy/effective EffectivePolicy replaces this.
 @dataclass(frozen=True)
 class EffectivePolicy:
     """Every declared gate's `GateMode`, in the flow's gate order, with the default, its decision and the
-    rigor."""
+    rigor. It swaps to the generated model when bead `bhn-p7y1` lands."""
 
     gates: Mapping[str, GateMode]
     default: Mode
@@ -156,9 +165,11 @@ class PolicyLoad:
     findings: tuple[Finding, ...] = ()
 
 
+# STUB(bhn-p7y1): the generated policy-change request replaces the three change types.
 @dataclass(frozen=True)
 class GateModeChange:
-    """Set `gate`'s own entry to `mode`, citing `decision`, which a mode other than `ask` needs."""
+    """Set `gate`'s own entry to `mode`, citing `decision`, which a mode other than `ask` needs. It swaps to the
+    generated model when bead `bhn-p7y1` lands."""
 
     gate: str
     mode: Mode
@@ -166,18 +177,21 @@ class GateModeChange:
     decision: str | None = None
 
 
+# STUB(bhn-p7y1): the generated policy-change request replaces the three change types.
 @dataclass(frozen=True)
 class DefaultChange:
-    """Set the default to `mode`, citing `decision`, which a mode other than `ask` needs."""
+    """Set the default to `mode`, citing `decision`, which a mode other than `ask` needs. It swaps to the
+    generated model when bead `bhn-p7y1` lands."""
 
     mode: Mode
     quote: str
     decision: str | None = None
 
 
+# STUB(bhn-p7y1): the generated policy-change request replaces the three change types.
 @dataclass(frozen=True)
 class RigorChange:
-    """Set the rigor."""
+    """Set the rigor. It swaps to the generated model when bead `bhn-p7y1` lands."""
 
     rigor: Rigor
     quote: str
@@ -191,7 +205,7 @@ decision record quotes."""
 @dataclass(frozen=True)
 class PolicyChangeOutcome:
     """The effective policy after the change and the decision id written; None for both, with the findings, when
-    the change was refused. `recovery` is what the write's recovery did first (FR-061)."""
+    the change was refused. `write` is the boundary's outcome, with the recovery it did first (FR-061)."""
 
     policy: EffectivePolicy | None
     decision_id: str | None
