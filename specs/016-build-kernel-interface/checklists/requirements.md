@@ -38,4 +38,4 @@ SPDX-License-Identifier: MPL-2.0
 ## Notes
 
 - This is a platform spec. Its stakeholders are the agent that calls the tools, the provider authors and the maintainers. The kernel names (CadQuery, build123d, OCCT), the file formats (STEP AP242, GLB, STL, 3MF) and the hook names come from accepted decisions (ADR-0007, ADR-0013, CAD-libraries D-2, D-21, D-42). They are the vocabulary of the requirements, not a design.
-- The clarify questions are pending with the owner. Until they are answered, the scope of `model.check`, the generators, `model.diff` and the SDK distribution for the standalone script are as the spec states them.
+- The owner answered the five clarify questions on 2026-12-03, and the spec records them under Clarifications. `model.check` moves to list item 31, the generators to list items 33 and 34, `model.diff` stays here, `artifact-placement` is resolved, and `benchhand-sdk` is published to PyPI under MPL-2.0.

@@ -106,12 +106,12 @@ MCP tools: 110 (41 planned, 63 proposed, 6 dropped). CLI commands: 34 (2 built, 
 | [freecad-runtime](#freecad-runtime) | FreeCAD provider and supported versions | providers | `containers.md:freecadProvider` | planned | baseline | `providers/freecad` | 0 | 1 |
 | [model-build](#model-build) | Build a version | providers | `containers.md:kernels` | planned | baseline | `providers/kernel-cadquery`, `providers/kernel-build123d` | 1 | 0 |
 | [model-export](#model-export) | Mesh exports | providers | `containers.md:kernels` | planned | baseline | `providers/kernel-cadquery`, `providers/kernel-build123d` | 1 | 0 |
-| [model-inspect](#model-inspect) | Inspect geometry | providers | `containers.md:kernels` | planned | baseline | `providers/kernel-cadquery`, `providers/kernel-build123d` | 6 | 2 |
+| [model-inspect](#model-inspect) | Inspect geometry | providers | `containers.md:kernels` | planned | baseline | `providers/kernel-cadquery`, `providers/kernel-build123d` | 5 | 2 |
 | [model-diff](#model-diff) | Version diff | providers | `containers.md:kernels` | planned | baseline | `providers/kernel-cadquery`, `providers/kernel-build123d` | 1 | 1 |
 | [part-sdk](#part-sdk) | Part SDK | providers | `containers.md:sdk` | planned | baseline | `packages/benchhand-sdk` | 0 | 0 |
 | [generators](#generators) | Parametric generators | providers | `containers.md:sdk` | planned | baseline | `packages/benchhand-sdk` | 0 | 0 |
 | [process-checks](#process-checks) | Process and form checks | providers | `containers.md:checks` | planned | baseline | `providers/checks-process` | 1 | 0 |
-| [check-orchestration](#check-orchestration) | Running a version's checks | core | `containers.md:evidence` | planned | baseline | `packages/benchhand-core` | 1 | 0 |
+| [check-orchestration](#check-orchestration) | Running a version's checks | core | `containers.md:evidence` | planned | baseline | `packages/benchhand-core` | 2 | 0 |
 | [fits-calculators](#fits-calculators) | Fits and stack-ups | core | `containers.md:domain` | planned | baseline | `packages/benchhand-core` | 2 | 0 |
 | [fea-analysis](#fea-analysis) | Structural analysis | providers | `containers.md:solver` | planned | baseline | `providers/solver-calculix`, `providers/freecad` | 3 | 0 |
 | [motion-analysis](#motion-analysis) | Motion, sweeps and access | providers | `containers.md:collision` | planned | baseline | `packages/benchhand-core`, `providers/collision-fcl`, `providers/freecad` | 9 | 0 |
@@ -540,7 +540,7 @@ Every tool returns the result envelope (`envelope/envelope.schema.json`); *outpu
 | `jobs.strays` | [job-service](#job-service) | read | not yet defined | not yet defined | sync | none | P4 | proposed | catalogue: `process_lifecycle.py` | `process_lifecycle.py strays` |
 | `layout.from_concept` | [layout-skeleton](#layout-skeleton) | write | not yet defined | not yet defined | sync | none | P5 | planned | plan: `docs/design-plan.md:380` | `concept.py handoff` |
 | `model.build` | [model-build](#model-build) | write | not yet defined | not yet defined | sync-or-job | none | P4 | planned | plan: `docs/design-plan.md:363` | `cad_model.py run` |
-| `model.check` | [model-inspect](#model-inspect) | write | not yet defined | not yet defined | sync-or-job | none | P4 | proposed | catalogue: `cad_model.py` | `cad_model.py check` |
+| `model.check` | [check-orchestration](#check-orchestration) | write | not yet defined | not yet defined | sync-or-job | none | P4 | proposed | catalogue: `cad_model.py` | `cad_model.py check` |
 | `model.diff` | [model-diff](#model-diff) | read | not yet defined | not yet defined | sync-or-job | none | P4 | proposed | study: `lane8-agentcad.md section 6, item 4` | `cad_model.py diff` |
 | `model.edit_loop` | [edit-loop](#edit-loop) | write | not yet defined | not yet defined | job | none | P4 | proposed | design: `docs/design/edit-loop-performance.md:147` | – |
 | `model.export` | [model-export](#model-export) | write | not yet defined | not yet defined | sync-or-job | none | P4 | planned | plan: `docs/design-plan.md:364` | – |
@@ -991,7 +991,7 @@ None.
 - `flow.impact` ([change-impact](#change-impact), catalogue)
 - `jobs.cancel` ([job-service](#job-service), catalogue)
 - `jobs.strays` ([job-service](#job-service), catalogue)
-- `model.check` ([model-inspect](#model-inspect), catalogue)
+- `model.check` ([check-orchestration](#check-orchestration), catalogue)
 - `model.diff` ([model-diff](#model-diff), study)
 - `model.edit_loop` ([edit-loop](#edit-loop), design): Whether the loop is a tool of its own or a mode of model.build is the contract's choice.
 - `model.inspect` ([model-inspect](#model-inspect), study): The study extends model.measure to any STEP and adds layered validity under a time budget.
@@ -1108,11 +1108,11 @@ The plan names policy-default and the recheck and work modules, and no phase of 
 
 ### artifact-placement
 
-Which component moves a provider's verified artifacts into hw/; the record store writes YAML, CSV and decisions only. (existing)
+Which component moves a provider's verified artifacts into hw/; the record store writes YAML, CSV and decisions only. Resolved by spec 016 (owner, 2026-12-03, clarify Q4) - model.build, in the server, writes the host's verified copies into spec 003's staging folder with build.json last, and spec 003's version.seal moves them into .benchhand/sealed/ and the object store. No provider writes into the record (specs/016-build-kernel-interface/spec.md). (existing)
 
 - Pointers: `docs/architecture/data-flow.md:345`
-- Blocking: yes. Owner: project-owner. Decision needed: The component that moves a provider's verified artifacts into hw/.
-- Cited by: [object-store](#object-store), [provider-host](#provider-host), [model-build](#model-build), [store-provider](#store-provider)
+- Blocking: no; the spec that cites it decides it or works around it.
+- Cited by: [object-store](#object-store), [provider-host](#provider-host), [store-provider](#store-provider)
 
 ### release-refusals
 
@@ -1964,10 +1964,9 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: –
 - Depends on: [provider-host](#provider-host), [provider-environments](#provider-environments), [version-snapshots](#version-snapshots), [existing-equipment](#existing-equipment)
 - ADRs: ADR-0007, ADR-0013
-- Note: The owner decided on 2026-11-28 that building and checking run at any stage, so model.build is not checked against flow.stage (docs/specs/flow-engine.md REQ-23, docs/contract/flow.md:73).
+- Note: The owner decided on 2026-11-28 that building and checking run at any stage, so model.build is not checked against flow.stage (docs/specs/flow-engine.md REQ-23, docs/contract/flow.md:73). Spec 016 specs it. The owner decided on 2026-12-03 (clarify Q4) that model.build writes its verified outputs into spec 003's staging folder and spec 003's seal moves them, which resolves artifact-placement.
 - Source: plan: `docs/design-plan.md:583`
 - Prototype: `skills/cad-model/scripts/cad_model.py`, `skills/cad-model/scripts/cadmodel/build.py`, `skills/cad-model/scripts/cadmodel/agreement.py`, `skills/cad-model/scripts/cadmodel/stepfile.py`, `skills/cad-model/scripts/cadmodel/manufacture.py`, `skills/cad-model/scripts/run_cadquery.py`, `skills/cad-model/scripts/run_build123d.py`, `skills/cad-design/scripts/build_reference.py`
-- Open questions: [artifact-placement](#artifact-placement)
 
 ### model-export
 
@@ -1986,16 +1985,17 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 
 ### model-inspect
 
-**Inspect geometry.** Measure, section, mass properties and interference on a built version, and the prototype's static check of a version, through the kernel inspect hook.
+**Inspect geometry.** Measure, section, mass properties and interference on a built version, and a static inspection of a version, through the kernel inspect hook.
 
 - Layer and container: providers, `containers.md:kernels`
 - Phase and status: P4, planned, baseline
 - Owner: `providers/kernel-cadquery`, `providers/kernel-build123d`
 - Contracts: `provider/protocol.schema.json#/$defs/KernelInspectParams`, `provider/protocol.schema.json#/$defs/KernelInspectResult`
-- MCP tools: `model.check`, `model.measure`, `model.section`, `model.mass_props`, `model.interference`, `model.inspect`
+- MCP tools: `model.measure`, `model.section`, `model.mass_props`, `model.interference`, `model.inspect`
 - CLI: `benchhand inspect`, `benchhand measure`
 - Depends on: [model-build](#model-build)
 - ADRs: ADR-0007
+- Note: Spec 016 specs it. The owner decided on 2026-12-03 (clarify Q1) that a kernel provider measures and never judges, so model.check and every verdict over the record move to list item 31, checks (check-orchestration).
 - Source: plan: `docs/design-plan.md:583`
 - Prototype: `skills/cad-model/scripts/cad_model.py`, `skills/cad-model/scripts/cadmodel/check.py`, `skills/cad-model/scripts/cadmodel/occ.py`
 
@@ -2011,8 +2011,9 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: `benchhand diff`
 - Depends on: [model-inspect](#model-inspect), [version-snapshots](#version-snapshots)
 - ADRs: ADR-0007
+- Note: Spec 016 specs model.diff and publishes the version-diff result contract, as an operation on the kernel inspect hook (owner, 2026-12-03, clarify Q3). List item 30's edit loop reuses the contract.
 - Source: architecture: `docs/architecture/reference-map.yaml:473`
-- Contracts not yet published: a version-diff result contract (study)
+- Contracts not yet published: a version-diff result contract (spec 016)
 - Prototype: `skills/cad-model/scripts/cad_model.py`, `skills/cad-model/scripts/cadmodel/diff.py`
 
 ### part-sdk
@@ -2042,6 +2043,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: –
 - Depends on: [part-sdk](#part-sdk)
 - ADRs: ADR-0007
+- Note: The owner decided on 2026-12-03 (spec 016 clarify Q2) that list item 33, part sourcing, specs the fragment generators, with sheet flanges in list item 34, sheet metal. Spec 016 keeps the SDK's hole helper and the bd_warehouse pin.
 - Source: plan: `docs/design-plan.md:583`
 
 ### process-checks
@@ -2067,10 +2069,11 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Phase and status: P4, planned, baseline
 - Owner: `packages/benchhand-core`
 - Contracts: `record/manufacturing-check-result.schema.json`, `envelope/envelope.schema.json`
-- MCP tools: `checks.run`
+- MCP tools: `model.check`, `checks.run`
 - CLI: –
 - Depends on: [evidence-assessment](#evidence-assessment), [rule-lists](#rule-lists), [job-service](#job-service), [process-checks](#process-checks)
 - ADRs: ADR-0014, ADR-0018
+- Note: The owner decided on 2026-12-03 (spec 016 clarify Q1) that model.check and every verdict over the record belong here, in list item 31, checks. Spec 016's kernel providers give the measurements and the build-time read-back.
 - Source: plan: `docs/design-plan.md:581`
 - Prototype: `skills/cad-record/scripts/evidence.py`, `skills/cad-record/scripts/check_packet.py`
 

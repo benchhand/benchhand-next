@@ -16,9 +16,21 @@ SPDX-License-Identifier: MPL-2.0
 
 **Input**: User description: "Build kernel interface: the `kernel` provider kind's hooks `build`, `export` and `inspect`, the CadQuery and build123d kernel providers that implement them, the tools `model.build`, `model.export`, the inspect tools and `model.diff` over them, and the part SDK that `model.py` imports. Resident kernels and the edit loop are list item 30."
 
+## Clarifications
+
+### Session 2026-12-03
+
+The owner answered the five clarify questions on 2026-12-03, each with the recommended option A.
+
+- Q: Does `model.check` belong to this spec or to list item 31, checks? → A: List item 31. This spec gives the kernel measurements and the build-time read-back: validity, solid count and GLB-to-STEP agreement (FR-024, FR-025), and the inspect operations (FR-034 to FR-038). `model.check` and every verdict over the record move to list item 31, and the catalogue entry moves with it. A kernel provider measures and never judges (IR-201).
+- Q: Is the `generators` capability part of this spec? → A: No. This spec keeps the SDK's hole helper, the bd_warehouse pin and its row audit (FR-009, FR-043). List item 33, part sourcing, specs the fragment generators, and list item 34, sheet metal, specs the sheet flanges.
+- Q: Does this spec own `model.diff` and its result contract, or list item 30? → A: This spec. It owns `model.diff` and publishes the version-diff result contract (FR-039 to FR-042), as an operation on the `kernel/inspect` hook, not a new hook (A-1). List item 30 reuses the contract and diffs from the shapes its resident kernel holds.
+- Q: Which component moves a build's verified artifacts into the record's storage (catalogue open question `artifact-placement`)? → A: `model.build`, in the server, writes the host's verified copies (spec 010 FR-015) into spec 003's staging folder, with `build.json` last (FR-014). Spec 003's `version.seal` moves the staged outputs into `.benchhand/sealed/` and the object store. No provider writes into the record (FR-055). This resolves `artifact-placement`.
+- Q: How does the standalone build123d script get the part SDK, a PyPI pin or a vendored copy? → A: A PyPI pin. `benchhand-sdk` is published to PyPI under MPL-2.0 with each release (the owner's licence decision, 2026-12-03). The script's inline header pins its exact version, and the bundle's lock file (list item 36) hashes it. No bundle vendors a copy (FR-050, FR-054). Publishing belongs to list item 42, distribution.
+
 ## Current state
 
-**On `main`** (origin/main at `2ef8843e`):
+**On `main`** (origin/main at `8683d139`):
 
 - **The protocol contract.** `contracts/provider/protocol.tsp` is at contract version 1.2.0, protocol version 1. It lists the `kernel` hooks `kernel/build`, `kernel/export` and `kernel/inspect`. Their params and results are placeholders: each is the generic hook base (`projectRoot`, `outDir`, an open `input` object; `coverage`, `artifacts`, an open `output` object). Two shapes exist beside them, `KernelBuildPart` (a part number, an optional name, the `model.py` path, an optional model frame, the STEP path and an optional manufacturing STEP path) and `KernelBuildPartResult` (a part number, `pass` or `fail`, an optional error text and the seconds taken). No hook uses them yet.
 - **The prose rules.** `docs/contract/provider-protocol.md` describes the `kernel` kind and gives a `kernel-build123d` manifest as its example.
@@ -44,14 +56,18 @@ It does not own, and names as dependencies:
 - **Spec 010, provider runtime:** the host, the protocol behaviour, environments, discovery, timers, artifact verification, the conformance kit and session residency (010 FR-063, FR-064).
 - **List item 30, fast edit loop** (epic `bhn-znpm`): resident kernels with a worker forked per job, the `warm` field, the fact cache and `model.edit_loop` (capabilities `resident-kernels`, `edit-loop`, `fact-cache`; beads `bhn-6t0`, `bhn-s57`, `bhn-ufw`, `bhn-9x4`).
 - **Spec 004, jobs:** a long build, export or diff runs as a job, with its handle, progress and cancel.
-- **Spec 003, project storage:** the staging folder and its `build.json`, the seal, the object store and garbage collection.
+- **Spec 003, project storage:** the staging folder and its `build.json`, the seal, the object store and garbage collection. Its `version.seal` moves a staged build's outputs into `.benchhand/sealed/` and the object store (clarify Q4; epic `bhn-zmoz`).
+- **Spec 010, provider runtime, for the handover:** the host hands `model.build` verified copies of each artifact, never the provider's path (010 FR-015, A-9; clarify Q4; epic `bhn-cy83`).
 - **Spec 005 and spec 006:** the part, parameter and assembly shapes, the product and scene structure (006 FR-034 to FR-047, FR-052) and the record budget (006 FR-055).
 - **Spec 007, record validation and evidence:** the completeness rule the build calls (007 FR-018) and evidence rows.
 - **Spec 011, tool contract and middleware:** descriptors, argument validation, policy, audit, provenance, caching and telemetry.
 - **Spec 008:** the result envelope, its bounds and the finding order.
 - **Spec 015, FreeCAD runtime:** the `cad-app` kind and the FreeCAD environment. This spec writes the STEP files its drawing and assembly hooks read.
 - **Spec 014, MCP server:** registers the tools from their descriptors and serves `sdk://describe` as a resource over its baseline tool (014 FR-030).
-- **List item 31, checks:** check orchestration, the collision provider, the interference rule (RULE-39) and process checks. This spec gives them kernel measurements.
+- **List item 31, checks** (epic `bhn-bqja`): check orchestration, `model.check` and every verdict over the record, the collision provider, the interference rule (RULE-39) and process checks. This spec gives them kernel measurements and the build-time read-back (clarify Q1).
+- **List item 33, part sourcing** (epic `bhn-agwd`): the fragment generators for holes, counterbores, bd_warehouse fasteners and bearings, bosses and ribs (clarify Q2).
+- **List item 34, sheet metal** (epic `bhn-usmm`): the sheet-flange generator (clarify Q2).
+- **List item 42, distribution** (epic `bhn-x4uy`): publishing `benchhand-sdk` to PyPI under MPL-2.0 with each release (clarify Q5).
 - **List item 4, CONCEPT stage with sketch mode; list item 38, preview host; list item 39, viewer:** preview builds, sketch builds and the viewer consume the build's outputs.
 - **List item 35, renders and drawings; list item 36, BOM and release packaging:** they read the build's STEP, GLB and 3MF files, and list item 36 ships the standalone script (decision bead `bhn-hdy4`).
 
@@ -127,6 +143,7 @@ The agent or a check asks for a distance, a section, mass properties, an interfe
 2. **Given** two occurrences that overlap, **When** the agent calls `model.interference`, **Then** it gets the pair and the overlap volume in mm³.
 3. **Given** a part whose Boolean arguments fail OCCT's strict check, **When** the agent inspects it, **Then** the report lists the failure, and the build is not refused for it (CAD D-47).
 4. **Given** a malformed query, **When** it runs, **Then** the result is one named finding and nothing is written.
+5. **Given** any inspect operation, **When** it returns, **Then** it carries measurements or findings and no verdict over the record. `model.check` belongs to list item 31 (clarify Q1).
 
 ---
 
@@ -173,11 +190,11 @@ The agent calls `model.diff` for two versions and gets the parts that changed, w
 
 ### User Story 7 - A user rebuilds a released part on build123d alone (Priority: P3)
 
-A released bundle holds each part's build123d `model.py` and a parameters file. A user changes a parameter and runs the script with no benchhand installed.
+A released bundle holds each part's build123d `model.py` and a parameters file. A user changes a parameter and runs the script with no benchhand installed. The script's header pins the exact `benchhand-sdk` version, which comes from PyPI.
 
 **Why this priority**: The owner decided parametric output this way (decision bead `bhn-hdy4`). The bundle itself is list item 36.
 
-**Independent Test**: Run a synthetic part's `model.py` in a fresh environment that holds only build123d and the pinned SDK. Change one editable parameter within its range and check that a valid solid comes out; set one out of range and check that the range check rejects it.
+**Independent Test**: Run a synthetic part's `model.py` in a fresh environment that holds only build123d and the SDK version its header pins, installed from the package index. Change one editable parameter within its range and check that a valid solid comes out; set one out of range and check that the range check rejects it.
 
 **Acceptance Scenarios**:
 
@@ -216,7 +233,7 @@ A released bundle holds each part's build123d `model.py` and a parameters file. 
 - **FR-006**: benchhand MUST ship two built-in providers of kind `kernel`, `kernel-cadquery` and `kernel-build123d`, each declaring the hooks `build`, `export` and `inspect`, each in its own environment. They MUST never share a process. (Source: ADR-0013; plan §6; D13.)
 - **FR-007**: Each provider MUST pass spec 010's conformance kit in CI. (Source: ADR-0006; spec 010 FR-060.)
 - **FR-008**: A part's kernel MUST come from its `model.py`'s inline script header. A part MUST have exactly one header block, which pins its dependencies and one Python. A kernel that the call names explicitly MUST match every part, or the build is refused. (Source: prototype `test_scriptenv.py`, `test_cad_model.py` "explicit kernel must match every part".)
-- **FR-009**: The build123d environment MUST pin `bd_warehouse` at 0.4.0 with a row-audit test that overrides its known-bad M3 and M14 hex-nut rows, and MUST pin `bd_materials` at the version the manifest records. (Source: CAD D-10; bead `bhn-s63`; CAD D-1 B16.)
+- **FR-009**: The build123d environment MUST pin `bd_warehouse` at 0.4.0 with a row-audit test that overrides its known-bad M3 and M14 hex-nut rows, and MUST pin `bd_materials` at the version the manifest records. The fragment generators over bd_warehouse belong to list item 33 (clarify Q2). (Source: CAD D-10; bead `bhn-s63`; CAD D-1 B16; owner, 2026-12-03, Q2.)
 - **FR-010**: A record MAY mix kernels. build123d MUST become the default kernel for new parts once a build123d example part and a contract test exist; CadQuery stays supported for existing parts. (Source: CAD D-2; plan §12.)
 - **FR-011**: Model code MUST run inside the kernel provider's process with a restricted working tree. A write outside the run folder MUST be refused, and an argument that would write a shared record file MUST be refused. (Source: IR-189; ADR-0006; ADR-0013; constitution X.)
 - **FR-012**: A kernel worker MUST silence OCCT's default message printers, so no banner bytes and no ANSI escapes reach stderr, and MUST send OCCT messages as `$/log` lines. (Source: IR-203; edit-loop note, gain 6; beads `bhn-bjed`, `bhn-8ru`.)
@@ -224,7 +241,7 @@ A released bundle holds each part's build123d `model.py` and a parameters file. 
 
 **The build (`model.build`)**
 
-- **FR-014**: `model.build` MUST take a record and return STEP AP242, GLB and the build manifest as artifacts of a staged build in spec 003's staging folder, with `build.json` written last. It MUST NOT write under `.benchhand/sealed/`. (Source: ADR-0007; spec 003 FR-015, FR-022, FR-054.)
+- **FR-014**: `model.build` MUST take a record and return STEP AP242, GLB and the build manifest as artifacts of a staged build in spec 003's staging folder. `model.build`, in the server, MUST write the verified copies that spec 010's host hands it, and MUST write `build.json` last. It MUST NOT write under `.benchhand/sealed/`. Spec 003's `version.seal` moves the staged outputs into `.benchhand/sealed/` and the object store. (Source: ADR-0007; spec 003 FR-015, FR-022, FR-054; spec 010 FR-015. The owner's answer to Q4, 2026-12-03, resolves `artifact-placement`.)
 - **FR-015**: `model.build` MUST be a spec 011 tool descriptor. It MUST NOT be checked against `flow.stage`: building runs at any stage. (Source: spec 011; owner, 2026-11-28, capability `model-build` note.)
 - **FR-016**: A build that can run past about 30 s MUST return a spec 004 job handle, with progress per part. (Source: spec 010 FR-047; spec 004.)
 - **FR-017**: The build MUST run spec 006's record budget check, and spec 007's completeness rule, before it dispatches anything to a provider. A refused record reaches no kernel. (Source: 006 FR-055; 007 FR-018.)
@@ -234,8 +251,8 @@ A released bundle holds each part's build123d `model.py` and a parameters file. 
 - **FR-021**: The build MUST write a product file and a scene file for each exported model, an assembly or a single part. GLB files MUST hold the same occurrences. Both follow spec 006 FR-034 to FR-047 and FR-052. (Source: IR-227; constitution VII; bead `bhn-cpd`.)
 - **FR-022**: Each STEP MUST be AP242, with each part's product name read back as the record names it. (Source: constitution VII; prototype "ap242 header and product names read back".)
 - **FR-023**: Each part's GLB MUST hold one glTF primitive per B-rep face, plus an edge layer, and every node's mesh MUST exist with at least one primitive. (Source: CAD D-21; IR-158.)
-- **FR-024**: The build MUST check that each GLB depicts the STEP shape it is placed for, and an agreement that abstains MUST be UNKNOWN, never a pass. (Source: prototype `test_agreement.py`; constitution V.)
-- **FR-025**: A made part with an invalid shape, or with more or fewer solids than its record declares, MUST block the version. (Source: prototype "an invalid made part blocks the version".)
+- **FR-024**: As a build-time read-back, the build MUST check that each GLB depicts the STEP shape it is placed for. An agreement that abstains MUST be UNKNOWN, never a pass. The result measures the build and judges nothing in the record. (Source: prototype `test_agreement.py`; constitution V; owner, 2026-12-03, Q1.)
+- **FR-025**: As a build-time read-back, a made part with an invalid shape, or with more or fewer solids than its record declares, MUST fail the build, so no version is sealed from it. (Source: prototype "an invalid made part blocks the version"; owner, 2026-12-03, Q1.)
 - **FR-026**: A part whose record declares a different manufacturing state MUST build that state from the hook that `model.py` declares. The part MUST be refused when the hook or its declaration is missing, or when the volume drift passes the declared tolerance. (Source: `contracts/record/part.tsp` `manufacture`; prototype "a hook needs its declaration".)
 - **FR-027**: The build MUST pass the pinned font to every hook it runs, manufacturing-state hooks included. Text with no font path MUST be refused, and no system font MAY be used. (Source: IR-124; prototype font tests.)
 - **FR-028**: The build MUST compare a part's `PARAMS` defaults with the record's parameter specs, read through spec 005's record service, and report each mismatch. (Source: spec 005 A-14, FR-068.)
@@ -256,22 +273,22 @@ A released bundle holds each part's build123d `model.py` and a parameters file. 
 
 **Inspect**
 
-- **FR-034**: The inspect hook MUST offer measure, section, mass properties, interference and a static inspection of a built version, each exact from a kernel call, behind the tools `model.measure`, `model.section`, `model.mass_props`, `model.interference` and `model.inspect`. Each MUST be a read tool and MUST write nothing to the record. (Source: capability `model-inspect`; CAD D-21; IR-197.)
+- **FR-034**: The inspect hook MUST offer measure, section, mass properties, interference and a static inspection of a built version, each exact from a kernel call, behind the tools `model.measure`, `model.section`, `model.mass_props`, `model.interference` and `model.inspect`. Each MUST be a read tool and MUST write nothing to the record. No inspect operation MAY give a verdict over the record. `model.check` and those verdicts belong to list item 31. (Source: capability `model-inspect`, CAD D-21, IR-197 and IR-201. Owner, 2026-12-03, Q1.)
 - **FR-035**: `model.inspect` MUST also query a STEP file that isn't a part of the record (faces, bounds, distances), in the provider's pinned environment, and a malformed query MUST give one named finding. (Source: IR-197.)
 - **FR-036**: OCCT's strict Boolean argument check MUST be an inspect report, never a gate. (Source: CAD D-47.)
-- **FR-037**: Each inspection MUST measure each read-back shape once, and MUST take its version's declarations from the version snapshot, not the working record. (Source: prototype "check measures each read back shape once", "check reads declarations from the version snapshot".)
-- **FR-038**: A part whose process has no checks MUST give an inspection result with no checks and a not-applicable reason. (Source: IR-118.)
+- **FR-037**: Each inspection MUST measure each read-back shape once, and MUST read its version's shapes and declarations from the version snapshot, not the working record. (Source: prototype "check measures each read back shape once", "check reads declarations from the version snapshot".)
+- **FR-038**: The static inspection of a part whose process has no checks MUST return the part's measurements, with no process check and a not-applicable reason. Whether that satisfies an obligation is list item 31's verdict. (Source: IR-118; owner, 2026-12-03, Q1.)
 
 **Diff (`model.diff`)**
 
-- **FR-039**: `model.diff` MUST compare two versions part by part. A part whose STEP data sections hash equal MUST count as unchanged without a geometry comparison. A changed part MUST give its shared, A-only and B-only volumes, by an exact partition. (Source: capability `model-diff`; edit-loop Q6; prototype `test_safe_edits.py` diff cases.)
+- **FR-039**: `model.diff` MUST compare two versions part by part, as an operation on the `kernel/inspect` hook. A part whose STEP data sections hash equal MUST count as unchanged without a geometry comparison. A changed part MUST give its shared, A-only and B-only volumes, by an exact partition. (Source: capability `model-diff`; edit-loop Q6; prototype `test_safe_edits.py` diff cases; owner, 2026-12-03, Q3.)
 - **FR-040**: The exact partition MUST run under the limit `kernel.diff_time_budget_s`. A part the budget doesn't reach MUST be compared by a fallback labelled approximate, or reported unknown, never unchanged. (Source: CAD D-1 B17a; capability `model-diff`.)
 - **FR-041**: A successful diff MUST return status ok and no verdict. A failure on one part MUST be an error row for that part, and the diff MUST continue. (Source: IR-201; prototype "diff reports any failure as an error row and keeps going".)
-- **FR-042**: The diff result MUST be its own published contract, so list item 30's edit loop reuses it. (Source: capability `model-diff`, "contracts not yet published"; capability `edit-loop`.)
+- **FR-042**: This spec MUST publish the version-diff result as its own contract in `contracts/`, and list item 30's edit loop MUST be able to reuse it unchanged. (Source: capability `model-diff`; capability `edit-loop`; owner, 2026-12-03, Q3.)
 
 **Part SDK (`benchhand-sdk`)**
 
-- **FR-043**: `benchhand-sdk` MUST offer `safe_cut`, `safe_fuse` and an intersection, holes, fillets, components and fonts, with stable imports, and MUST import without loading a kernel. (Source: plan §12; capability `part-sdk`; prototype `test_safe_edits.py`.)
+- **FR-043**: `benchhand-sdk` MUST offer `safe_cut`, `safe_fuse` and an intersection, holes, fillets, components and fonts, with stable imports, and MUST import without loading a kernel. The generators that emit `model.py` fragments aren't part of the SDK this spec specs: list item 33 owns them, and list item 34 owns the sheet flanges. (Source: plan §12; capability `part-sdk`; prototype `test_safe_edits.py`; owner, 2026-12-03, Q2.)
 - **FR-044**: Each safe edit MUST check its inputs and its result:
   - it MUST refuse a null, invalid, inside-out or solid-less input before any Boolean, and name the first bad input in argument order;
   - it MUST refuse an empty or invalid result;
@@ -283,7 +300,7 @@ A released bundle holds each part's build123d `model.py` and a parameters file. 
 - **FR-047**: A refused functional fillet MUST fail with a finding and leave the model unchanged. A smaller radius MAY be used only for a fillet marked cosmetic, and that MUST be reported. (Source: IR-128; prototype `test_fillets.py`.)
 - **FR-048**: The printed-thread helper MUST exist in the build123d environment only. It MUST take its included angle from the process profile, at least 92 degrees at a 45-degree overhang limit, and its radial allowance from a per-printer calibration. Its guard MUST always be on: one valid solid, with a net volume change within tolerance of the expected value. (Source: CAD D-3, D-4, D-9, D-16; RULE-43; IR-024.)
 - **FR-049**: The SDK's signatures MUST be listed by one read tool, and `sdk://describe` MUST be a resource over that tool. (Source: plan §12; spec 014 FR-030.)
-- **FR-050**: A build123d `model.py` MUST run standalone on build123d and the pinned SDK alone, with no context that a runner supplies, and MUST refuse a parameter outside its spec 005 range. (Source: decision bead `bhn-hdy4`.)
+- **FR-050**: A build123d `model.py` MUST run standalone on build123d and `benchhand-sdk` alone, with no context that a runner supplies, and MUST refuse a parameter outside its spec 005 range. Its inline header MUST pin the exact `benchhand-sdk` version from PyPI, and no bundle MAY vendor a copy of the SDK. (Source: decision bead `bhn-hdy4`; owner, 2026-12-03, Q5.)
 
 **Limits and boundaries**
 
@@ -296,16 +313,18 @@ A released bundle holds each part's build123d `model.py` and a parameters file. 
 
 - **FR-052**: This spec MUST NOT define a resident worker, the `warm` field or the fact cache. A kernel provider MAY declare `resident = true` only once list item 30 lands. (Source: spec 010 FR-064; capability `resident-kernels`.)
 - **FR-053**: The kernel tools MUST NOT validate arguments, check policy, write audit entries, build the provenance stamp or cache results themselves. Spec 011's chain does that. (Source: spec 011; spec 010 FR-070.)
+- **FR-054**: `benchhand-sdk` MUST be licensed MPL-2.0 and MUST be published to PyPI with each benchhand release, so that the version a standalone script pins can be installed. The publishing pipeline belongs to list item 42. (Source: owner, 2026-12-03, Q5 and its licence decision; decision bead `bhn-hdy4`.)
+- **FR-055**: No kernel provider MAY write into the record, `.benchhand/staging/` or `.benchhand/sealed/`. It writes only under the request's `outDir`, and the server is the only writer of the staged build. (Source: owner, 2026-12-03, Q4; spec 010 FR-015; IR-189.)
 
 ### Key Entities
 
 - **Kernel build request**: the parts to build, each with its part number, model file, model frame, output paths and manufacturing state.
 - **Part build result**: per part, pass or fail, the error and its file and line, the seconds, and the kernel and its pins.
 - **Kernel export request and result**: the built version, the formats, and one artifact per part and format with its sha256.
-- **Kernel inspect request and result**: the operation (measure, section, mass properties, interference, static inspection or a STEP query), its targets, and exact values or findings.
-- **Version diff result**: per part, unchanged, changed with its shared, A-only and B-only volumes and its method, or an error row; never a verdict.
+- **Kernel inspect request and result**: the operation (measure, section, mass properties, interference, static inspection, a STEP query or a diff), its targets, and exact values or findings, never a verdict over the record.
+- **Version diff result**: a published contract that this spec owns. Per part, it gives unchanged, changed with its shared, A-only and B-only volumes and its method, or an error row, and never a verdict.
 - **Part key**: the hash of a part's build inputs, its runner sources and its runtime, that decides reuse.
-- **Part SDK**: the importable helpers and their signatures listing.
+- **Part SDK**: the importable helpers and their signatures listing, published to PyPI under MPL-2.0.
 
 ## Success Criteria *(mandatory)*
 
@@ -319,16 +338,18 @@ A released bundle holds each part's build123d `model.py` and a parameters file. 
 - **SC-006**: A STEP write leaves 0 banner bytes and 0 ANSI escapes on stderr.
 - **SC-007**: Every wrong control cut and fuse of the prototype's study B1 and B2 cases fails its opt-in guard, and every unguarded call still passes.
 - **SC-008**: A diff of two versions that differ in one part returns status ok, no verdict and that one part, and a diff past its budget reports no unreached part as unchanged.
-- **SC-009**: A synthetic build123d part with its parameters file rebuilds in an environment with only build123d and the pinned SDK.
+- **SC-009**: A synthetic build123d part with its parameters file rebuilds in an environment with only build123d and the `benchhand-sdk` version its header pins, installed from the package index.
 
 ## Assumptions
 
-- **A-1**: The kernel hooks stay `build`, `export` and `inspect`. Diff runs on the inspect hook, as an operation, unless the plan step finds a separate hook cleaner; then it is a new hook in a minor protocol version.
+- **A-1**: The kernel hooks stay `build`, `export` and `inspect`. Diff runs on the inspect hook as an operation, not as a hook of its own (owner, 2026-12-03, Q3).
 - **A-2**: Spec 010's host, timers, artifact checks and session residency are available. A task built before them uses spec 010's stub with a swap bead.
 - **A-3**: Spec 015 (FreeCAD runtime, pending clarify) owns the `cad-app` kind. No FreeCAD kernel provider is in the plan. If one is added later, it implements this spec's kernel hooks unchanged in a `freecad` environment. The boundary with spec 015 is the STEP file: this spec writes it and spec 015's hooks read it.
 - **A-4**: Spec 014 (MCP server, pending clarify) registers this spec's tools from their descriptors and serves `sdk://describe` as an enhancement over its baseline tool.
-- **A-5**: Who moves verified artifacts from staging into the object store is the catalogue's open question `artifact-placement`. This spec writes into staging only, and spec 003's seal moves the outputs.
-- **A-6**: The interference measurement is this spec's. The interference verdict (RULE-39) and the collision provider belong to list item 31.
+- **A-5**: `model.build` writes into staging only, and spec 003's seal moves the outputs. The owner's answer to Q4 on 2026-12-03 resolves the catalogue's open question `artifact-placement` this way. Spec 003 (epic `bhn-zmoz`) and spec 010 (epic `bhn-cy83`) are asked to confirm the handover.
+- **A-6**: The interference measurement is this spec's. The interference verdict (RULE-39), `model.check` and the collision provider belong to list item 31 (owner, 2026-12-03, Q1).
 - **A-7**: PMI in the STEP (CAD D-19) is a trial behind a pin and is not part of this spec's baseline.
 - **A-8**: The limit defaults are estimates. Bead `bhn-3muc.1` re-measures every value.
 - **A-9**: Test data is synthetic or the public lamp-arm example (RULE-22, constitution X).
+- **A-10**: List item 33 specs the fragment generators and list item 34 the sheet flanges (owner, 2026-12-03, Q2). Neither has a spec dir yet.
+- **A-11**: List item 42, distribution (epic `bhn-x4uy`), publishes `benchhand-sdk` to PyPI. Until it does, SC-009 runs against a locally built wheel of the same version.
