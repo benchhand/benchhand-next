@@ -42,7 +42,6 @@ from benchhand_core.middleware import (
     ReportedInput,
     Surface,
     ToolReport,
-    contained_place,
     findings,
 )
 from benchhand_core.middleware import step as step_module
@@ -554,15 +553,26 @@ def identity_of(path: Path) -> FileIdentity:
         return file_identity(os.fstat(handle.fileno()))
 
 
-def test_an_input_read_before_the_call_whose_identity_still_holds_is_stamped_with_the_digest_given(
-    project: Project,
+def test_an_unchanged_input_read_before_the_call_is_stamped_from_one_contained_open(
+    project: Project, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """The identity check and the registration share one descriptor (review r2, P2-1)."""
     loaded = b"[project]\nname = 'bracket'\n"
     identity = identity_of(project.write("benchhand.toml", loaded))
     report = ToolReport(context(project))
+    original = step_module.open_contained
+    opened: list[str] = []
 
-    report.pre_read_input(None, "benchhand.toml", sha256=sha256(loaded), identity=identity)
+    def counting(reported: Any, given: CallContext) -> Any:
+        opened.append(str(reported))
+        return original(reported, given)
 
+    monkeypatch.setattr(step_module, "open_contained", counting)
+    monkeypatch.setattr(step_module, "check_contained", counting)
+
+    report.pre_read_unchanged("benchhand.toml", sha256(loaded), identity)
+
+    assert opened == ["benchhand.toml"]
     assert report.inputs == [ReportedInput(root=None, path="benchhand.toml", sha256=sha256(loaded))]
     assert report.refusals == []
 
@@ -576,7 +586,7 @@ def test_an_input_read_before_the_call_that_was_replaced_since_registers_nothing
     report = ToolReport(context(project))
 
     with pytest.raises(InputIdentityChanged) as raised:
-        report.pre_read_input(None, "benchhand.toml", sha256=sha256(loaded), identity=identity)
+        report.pre_read_unchanged("benchhand.toml", sha256(loaded), identity)
 
     assert report.inputs == []
     assert report.refusals == []
@@ -584,16 +594,33 @@ def test_an_input_read_before_the_call_that_was_replaced_since_registers_nothing
     assert "benchhand.toml" not in str(raised.value)
 
 
-def test_the_contained_place_of_a_link_inside_its_root_is_its_target(project: Project) -> None:
-    project.write("settings.toml", b"theme = 'dark'\n", under=project.config)
+def test_an_unchanged_input_read_before_the_call_outside_the_roots_is_refused(
+    project: Project, tmp_path: Path
+) -> None:
+    outside = tmp_path / "outside.toml"
+    outside.write_bytes(b"outside\n")
+    report = ToolReport(context(project))
+
+    with pytest.raises(InputOutsideRoots):
+        report.pre_read_unchanged(outside, sha256(b"outside\n"), identity_of(outside))
+
+    assert report.inputs == []
+    assert [finding.code for finding in report.refusals] == [findings.PROVENANCE_INPUT_OUTSIDE_ROOTS]
+
+
+def test_an_unchanged_link_inside_its_root_is_stamped_at_its_target(project: Project) -> None:
+    target = project.write("settings.toml", b"theme = 'dark'\n", under=project.config)
     (project.config / "benchhand.toml").symlink_to("settings.toml")
+    report = ToolReport(context(project))
 
-    place = contained_place(project.config / "benchhand.toml", context(project))
+    report.pre_read_unchanged(
+        project.config / "benchhand.toml", sha256(b"theme = 'dark'\n"), identity_of(target)
+    )
 
-    assert place == (NamedRoot.user_config, "settings.toml")
+    assert [(given.root, given.path) for given in report.inputs] == [(NamedRoot.user_config, "settings.toml")]
 
 
-def test_the_contained_place_of_a_file_where_roots_nest_is_under_the_project(project: Project) -> None:
+def test_an_unchanged_file_where_roots_nest_is_stamped_under_the_project(project: Project) -> None:
     nested = project.write("config/benchhand.toml", b"theme = 'dark'\n")
     within = CallContext(
         project_root=project.root,
@@ -603,8 +630,11 @@ def test_the_contained_place_of_a_file_where_roots_nest_is_under_the_project(pro
         surface=Surface.cli,
         user_config_root=nested.parent,
     )
+    report = ToolReport(within)
 
-    assert contained_place(nested, within) == (None, "config/benchhand.toml")
+    report.pre_read_unchanged(nested, sha256(b"theme = 'dark'\n"), identity_of(nested))
+
+    assert [(given.root, given.path) for given in report.inputs] == [(None, "config/benchhand.toml")]
 
 
 # --- an input registered only when its digest matches (FR-049, FR-065, FR-066) --------------------------------

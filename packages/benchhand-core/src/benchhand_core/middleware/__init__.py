@@ -8,7 +8,7 @@ from benchhand_core.middleware.audit import AuditStep
 from benchhand_core.middleware.build import BodyFactory, RunInputs, build_chain
 from benchhand_core.middleware.cache import Cache
 from benchhand_core.middleware.chain import BoundTool, Chain, ChainSlots, ToolBody
-from benchhand_core.middleware.containment import InputOutsideRoots, NamedRoot, contained_place
+from benchhand_core.middleware.containment import InputOutsideRoots, NamedRoot
 from benchhand_core.middleware.parse import ArgumentsRefused, parse_arguments
 from benchhand_core.middleware.policy import (
     PolicyStep,
@@ -84,6 +84,5 @@ __all__ = [
     "ToolSchemas",
     "ValidationStep",
     "build_chain",
-    "contained_place",
     "parse_arguments",
 ]

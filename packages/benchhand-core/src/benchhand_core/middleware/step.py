@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import os
 import time
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -62,9 +63,9 @@ class InputDigestMismatch(Exception):
 
 
 class InputIdentityChanged(Exception):
-    """The file ``ToolReport.pre_read_input`` opened isn't the identity the caller's own read saw, so nothing was
-    registered: the caller reads the bytes again to vouch for them. Core gives it no finding code. Its message is
-    fixed and names no path (FR-066)."""
+    """The file ``ToolReport.pre_read_unchanged`` opened isn't the identity the caller's own read saw, so nothing
+    was registered: the caller reads the bytes again to vouch for them. Core gives it no finding code. Its message
+    is fixed and names no path (FR-066)."""
 
     def __init__(self) -> None:
         super().__init__(_IDENTITY_CHANGED)
@@ -269,7 +270,6 @@ class ToolReport:
         *,
         data: bytes | None = None,
         sha256: str | None = None,
-        identity: FileIdentity | None = None,
     ) -> None:
         """Report an input the edge read before the call, under ``root`` (None for the project) at the contained
         relative path ``path``, with either the bytes it read (``data``) or their ``sha256``. The stamp then
@@ -282,19 +282,35 @@ class ToolReport:
         pattern raises ``ValueError`` with a fixed message before the file is opened and registers nothing;
         giving both or neither of ``data`` and ``sha256`` raises ``TypeError``.
 
-        With ``identity``, what ``file_identity`` gave of the descriptor the edge's own read went through, the
-        descriptor this check opens must give the same, or ``InputIdentityChanged`` is raised and nothing is
-        registered. Without it, this checks where the file lies, never its bytes: the trusted edge that calls it
-        vouches that ``data`` or ``sha256`` is what its own earlier read of that file gave."""
+        This checks where the file lies, never its bytes: the trusted edge that calls it vouches that ``data`` or
+        ``sha256`` is what its own earlier read of that file gave."""
         digest = _given_digest(data, sha256)
         try:
-            status = check_contained(root, str(path), self.context)
+            check_contained(root, str(path), self.context)
         except InputOutsideRoots as refused:
             self.refusals.append(refused.finding.model_copy(deep=True))
             raise
-        if identity is not None and file_identity(status) != identity:
-            raise InputIdentityChanged
         self._opened.append(ReportedInput(root=root, path=str(path), sha256=digest))
+
+    def pre_read_unchanged(self, path: str | PathLike[str], sha256: str, identity: FileIdentity) -> None:
+        """Report an input the edge read before the call at ``path``, as ``open_input`` takes it, with the
+        ``sha256`` of the bytes it read, when the file is still the one that read went through. The file is opened
+        once, inside an allowed root, and closed unread. The ``fstat`` of that descriptor must give ``identity``,
+        what ``file_identity`` gave of the descriptor of the edge's own read, and the input is registered under
+        the root and contained path that same open names, so a link is reported at its target and, where roots
+        nest, under the first that holds the file.
+
+        A different identity raises ``InputIdentityChanged`` and registers nothing: the caller reads the bytes
+        again to vouch for them. A refused input is kept in ``refusals`` and raises ``InputOutsideRoots``; a
+        missing one raises ``FileNotFoundError``. A ``sha256`` that breaks the contract's pattern raises
+        ``ValueError`` with a fixed message before the file is opened."""
+        digest = _given_digest(None, sha256)
+        contained = self._open_contained(path)
+        with contained.handle as handle:
+            found = file_identity(os.fstat(handle.fileno()))
+        if found != identity:
+            raise InputIdentityChanged
+        self._opened.append(ReportedInput(root=contained.root, path=contained.path, sha256=digest))
 
     def freeze(self) -> None:
         """Fix each opened input's digest at the bytes read through its handle so far."""

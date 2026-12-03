@@ -17,8 +17,8 @@ A call that uses the configuration reports each file the loader read with the lo
 and a file whose contained descriptor still gives it isn't read again; any other file is read again and must hold
 the same bytes, or the call is refused with ``cli.config_changed``. The limit: a rewrite that keeps the inode and
 the size within one tick of the filesystem's timestamps goes unseen, and the stamp then names the bytes the run
-used, not the file's new ones. The single-user threat model accepts it (spec 003, FR-063); an editor's save, which
-renames a new file over the old or changes its size or times, is caught."""
+used, not the file's new ones. The lead accepted it under the single-user threat model (bhn-mol-fvtx.6, ruling of
+2026-12-03); an editor's save, which renames a new file over the old or changes its size or times, is caught."""
 
 from __future__ import annotations
 
@@ -52,7 +52,6 @@ from benchhand_core.middleware import (
     Surface,
     ToolRegistry,
     build_chain,
-    contained_place,
 )
 from benchhand_core.middleware.registry import REGISTRY_FILE, REGISTRY_FOLDER
 from benchhand_core.middleware.step import NO_PROVIDER_RAN
@@ -152,8 +151,9 @@ class EdgeInputs:
         configuration calls this and returns the refusal it gives, if any.
 
         A file whose identity the loader took on the descriptor it read through is reported as read before the
-        call, under the root and path the containment walk names for it, with the loader's digest. It isn't read
-        again when the descriptor the walk opens still gives that identity. Any other file is read whole once
+        call, with the loader's digest, from one contained open: when that descriptor still gives the identity,
+        the file is registered under the root and path the same open names, and isn't read again. Any other file
+        is read whole once
         more, and reported only when its bytes are still those the loader parsed. When they aren't, it is gone,
         it can't be read or the containment walk refuses it, the call is refused with ``cli.config_changed``,
         whose stamp names only the files reported before it; a refused walk's finding stays in
@@ -178,19 +178,13 @@ def _reported(call: CallState, read: ConfigRead) -> bool:
 
 
 def _pre_read(call: CallState, read: ConfigRead) -> bool:
-    """Report ``read``'s file as read before the call when the loader took its identity and the descriptor the
-    containment check opens still gives it; False, with nothing registered, when the bytes need reading.
-
-    A walk that refuses the file or can't open it here leaves it to the read, which keeps the refusal once. One
-    that refuses it inside ``pre_read_input`` keeps it there and raises, which refuses the call."""
+    """Report ``read``'s file as read before the call, from one contained open whose descriptor still gives the
+    identity the loader took; False, with nothing registered, when the loader took none or it changed, so the
+    bytes need reading. A refused or missing file raises, which refuses the call; a refusal's finding is kept."""
     if read.identity is None:
         return False
     try:
-        root, path = contained_place(read.file, call.context)
-    except (InputOutsideRoots, OSError):
-        return False
-    try:
-        call.report.pre_read_input(root, path, sha256=read.sha256, identity=read.identity)
+        call.report.pre_read_unchanged(read.file, read.sha256, read.identity)
     except InputIdentityChanged:
         return False
     return True

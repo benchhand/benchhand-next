@@ -14,7 +14,10 @@ import hashlib
 import json
 import os
 from collections.abc import Callable
+from dataclasses import replace
+from io import BufferedReader
 from pathlib import Path
+from types import TracebackType
 from typing import Any
 
 import pytest
@@ -37,6 +40,8 @@ from benchhand_contracts.models.tool.registry_schema import (
 )
 from benchhand_core.config.load import ConfigPaths, LoadedConfig
 from benchhand_core.middleware import CallState, Envelope, RunInputs, ToolBody, ToolReport
+from benchhand_core.middleware import containment as containment_module
+from benchhand_core.middleware import step as step_module
 from benchhand_core.middleware.step import NO_PROVIDER_RAN
 
 MakeEdge = Callable[..., Edge]
@@ -299,6 +304,72 @@ def test_an_unchanged_config_link_inside_its_root_is_reported_at_its_target_and_
     envelope = edge.call(TOOL, b"{}")
     assert envelope.status is EnvelopeStatus.ok, envelope.findings
     assert ran == [True]
+    digest = hashlib.sha256(USER_SETTINGS).hexdigest()
+    assert _stamp(envelope) == [{"root": "user-config", "path": "settings.toml", "sha256": digest}]
+    assert reads == [], "an unchanged file is not read again"
+
+
+class _RetargetOnClose:
+    """A contained handle that runs ``then`` as it closes, after every use of its descriptor."""
+
+    def __init__(self, inner: BufferedReader, then: Callable[[], None]) -> None:
+        self._inner, self._then = inner, then
+
+    def fileno(self) -> int:
+        return self._inner.fileno()
+
+    def read(self, size: int = -1) -> bytes:
+        return self._inner.read(size)
+
+    def close(self) -> None:
+        self._inner.close()
+        self._then()
+
+    def __enter__(self) -> _RetargetOnClose:
+        return self
+
+    def __exit__(self, *_exc: type[BaseException] | BaseException | TracebackType | None) -> None:
+        self.close()
+
+
+def test_a_config_link_retargeted_after_its_contained_open_is_reported_from_that_one_open(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    make_edge: MakeEdge,
+    user_config_dir: Path,
+    reads: list[tuple[str, str]],
+) -> None:
+    """The fast path opens the file once and checks the identity and registers the place on that one descriptor,
+    so a link pointed at an identical copy, its old target removed, as that descriptor closes changes nothing.
+    Two opens would find the old target gone and refuse the call unchecked (review r2, P2-1)."""
+    (user_config_dir / "settings.toml").write_bytes(USER_SETTINGS)
+    link = user_config_dir / "benchhand.toml"
+    link.symlink_to("settings.toml")
+    monkeypatch.chdir(tmp_path)
+    ran: list[bool] = []
+    edge = _edge(make_edge, tmp_path, [], ran)
+    original = containment_module.open_contained
+    opens: list[str] = []
+
+    def retarget() -> None:
+        (user_config_dir / "copy.toml").write_bytes(USER_SETTINGS)
+        link.unlink()
+        link.symlink_to("copy.toml")
+        (user_config_dir / "settings.toml").unlink()
+
+    def open_then_retarget(reported: Any, context: Any) -> Any:
+        contained = original(reported, context)
+        opens.append(Path(reported).name)
+        if len(opens) == 1:
+            return replace(contained, handle=_RetargetOnClose(contained.handle, retarget))
+        return contained
+
+    monkeypatch.setattr(containment_module, "open_contained", open_then_retarget)
+    monkeypatch.setattr(step_module, "open_contained", open_then_retarget)
+    envelope = edge.call(TOOL, b"{}")
+    assert envelope.status is EnvelopeStatus.ok, envelope.findings
+    assert ran == [True]
+    assert opens == ["benchhand.toml"], "one contained open"
     digest = hashlib.sha256(USER_SETTINGS).hexdigest()
     assert _stamp(envelope) == [{"root": "user-config", "path": "settings.toml", "sha256": digest}]
     assert reads == [], "an unchanged file is not read again"
