@@ -666,3 +666,47 @@ def test_a_valid_folder_swapped_in_during_apply_s_record_check_never_passes_a_br
     outcome = migrate(boundary(legacy), hybrid, facts, shown, today=TODAY)
     assert outcome.write is None and [f.code for f in outcome.findings] == [MOVED]
     assert yaml.safe_load((held / PRODUCT).read_text(encoding="utf-8"))["flow"].get("definition") is None
+
+
+def test_a_record_with_no_eligible_approval_migrates_with_no_commitments_key(
+    lamp_arm: Path, hybrid: Flow
+) -> None:
+    """The unmodified lamp-arm record holds no gate decision, so the migration adds no commitment; the contract
+    refuses an empty list, so the migrated product.yaml has no commitments key."""
+    facts = facts_of(lamp_arm)
+    shown = preview(lamp_arm, hybrid, facts)
+    assert shown.status is PreviewStatus.ready and shown.commitments == () and shown.findings == ()
+    outcome = migrate(boundary(lamp_arm), hybrid, facts, shown, today=TODAY)
+    assert outcome.written and outcome.findings == ()
+    flow = product_flow(lamp_arm)
+    assert flow["definition"] == {"id": HYBRID.id, "revision": HYBRID.revision} and "commitments" not in flow
+
+
+def test_a_retry_after_a_stop_before_the_decision_reports_the_recovered_migration(
+    legacy: Path, hybrid: Flow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A stop after the migration's commit is published, before its decision file is installed: the retry's
+    recovery completes it, and the retry reports that migration, with no conflict and no second commit."""
+    facts = facts_of(legacy)
+    shown = preview(legacy, hybrid, facts)
+    settle = boundary_module.settle
+
+    def stop_before_the_decision(root: Any, commit: Any, path: str) -> Any:
+        monkeypatch.setattr(boundary_module, "settle", settle)
+        raise OSError(errno.EIO, "injected")
+
+    monkeypatch.setattr(boundary_module, "settle", stop_before_the_decision)
+    with pytest.raises(OSError):
+        migrate(boundary(legacy), hybrid, facts, shown, today=TODAY)
+    assert commit_states(legacy) == {"DR-018": CommitState.unsettled}
+    assert not list((legacy / documents.DECISIONS_DIR).glob("DR-018-*"))
+    again = migrate(boundary(legacy), hybrid, facts, shown, today=TODAY)
+    assert again.write is None and again.findings == ()
+    assert again.recovery is not None and (again.recovery.decision_id, again.recovery.state) == (
+        "DR-018",
+        CommitState.done,
+    )
+    assert commit_states(legacy) == {"DR-018": CommitState.done}
+    assert product_flow(legacy)["definition"] == {"id": HYBRID.id, "revision": HYBRID.revision}
+    assert len(list((legacy / documents.DECISIONS_DIR).glob("DR-018-*"))) == 1
+    assert not list((legacy / documents.DECISIONS_DIR).glob("DR-019-*"))

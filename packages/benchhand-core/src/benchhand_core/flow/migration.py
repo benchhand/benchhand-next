@@ -38,7 +38,22 @@ migration and stays as it is.
 A preview is bound to its project: it carries a digest of the record's product id and the identity of the folder
 it read through, so a preview of one copy never authorizes another. `migrate` opens the project once, and every
 read it judges from goes through that folder, never by reopening its path. Every outcome carries the recovery
-the call did first, apart from its own findings.
+the call did first, apart from its own findings. When that recovery settles a commit cleanly, `migrate` lists
+the decisions again under the same flock and reads each file the recovery installed, such as the migration's
+own decision after a stop between its publish and its decision file, so a retry reports the recovered
+migration, with no conflict, and commits nothing more.
+
+Known limits:
+
+- STUB(bhn-kumu): the whole-record contract check reads through the record store, which opens each document by
+  path. It follows a symbolic link at a document that isn't a flow effect target, such as assembly.yaml, and
+  reads a hard link's shared file as the project's own. FR-062 refuses a link, so until a confined, no-follow
+  reader replaces it the check can judge a document outside the project through a link, symbolic or hard, that
+  was already in the record before the call ran. The judgment's own reads (product.yaml and the decisions) go
+  through the anchor and refuse a symbolic link; no read here detects a hard link.
+- The identity checks around that by-path read catch a folder replaced at the project's path. A folder swapped
+  in and back again between them needs a writer outside the flow lock, which the single-user model (spec 003,
+  FR-063) doesn't have.
 
 STUB(bhn-bmzl): the failed versions, the newly expected checks and the commitment states, with the record a
 version was built from and the sealed files of a freeze or issue that a commitment's basis binds, come from
@@ -75,6 +90,7 @@ from benchhand_contracts.models.record.product_schema import BasisItem, Commitme
 from benchhand_core.flow.basis import approach_items, brief_items
 from benchhand_core.flow.boundary import (
     CONFLICT,
+    ReadState,
     Recovery,
     WriteBoundary,
     WriteOutcome,
@@ -406,7 +422,11 @@ def _proposed(product: Product, commitments: Sequence[Commitment]) -> dict[str, 
     """`product` as data, naming the hybrid profile, with `commitments` appended to the ones it holds."""
     data = as_json(product)
     data["flow"]["definition"] = as_json(HYBRID)
-    data["flow"]["commitments"] = [*data["flow"].get("commitments", []), *map(as_json, commitments)]
+    every = [*data["flow"].get("commitments", []), *map(as_json, commitments)]
+    if every:
+        data["flow"]["commitments"] = every
+    else:  # the contract refuses an empty list (minItems 1): a record with no commitment has no key
+        data["flow"].pop("commitments", None)
     return data
 
 
@@ -552,6 +572,9 @@ def _record_refusals(at: ProjectAnchor) -> tuple[Finding, ...]:
     moved = (error(MOVED, documents.HW, _MOVED),)
     if not _names_anchor(at):
         return moved
+    # STUB(bhn-kumu): the record store's reader opens each document by path and follows a symbolic link at a
+    # document that isn't a flow effect target, such as assembly.yaml, which FR-062 refuses; a confined, no-follow
+    # read (read_confined) replaces it.
     read = read_evaluation_record(at.path)
     if not _names_anchor(at):
         return moved
@@ -610,15 +633,27 @@ def _refused_by(judged: MigrationPreview, previewed: MigrationPreview) -> tuple[
     return ()
 
 
+def _session_files(at: ProjectAnchor, state: ReadState) -> dict[str, bytes | None]:
+    """The bytes the judgment reads: the session's, and, when its recovery settled a commit cleanly, each decision
+    file that commit installed, listed again under the flock after it. A file the listing lost stays out, so the
+    conflict check refuses it."""
+    files = dict(state.files)
+    recovery = state.recovery
+    listed = _record_paths(at)
+    if recovery is None or recovery.findings or not set(files) <= set(listed):
+        return files
+    return {path: files[path] if path in files else read_confined(at, path) for path in listed}
+
+
 def _apply(
-    at: ProjectAnchor, session: WriteSession, paths: tuple[str, ...], call: _Apply
+    at: ProjectAnchor, session: WriteSession, files: Mapping[str, bytes | None], call: _Apply
 ) -> MigrationOutcome:
-    """The migration's one commit through `session`, judged from the bytes the session read through `at`."""
+    """The migration's one commit through `session`, judged from `files`, the bytes it read through `at`."""
     recovery = session.state.recovery
-    judged = _judge(at, session.state.files, call.flow, call.facts)
+    judged = _judge(at, files, call.flow, call.facts)
     if recovery is not None and recovery.findings:  # a recovery conflict refuses the call's own commit
         return MigrationOutcome(judged, None, recovery.findings, recovery)
-    if _record_paths(at) != paths:
+    if set(_record_paths(at)) != set(files):
         return MigrationOutcome(
             judged, None, (error(CONFLICT, documents.DECISIONS_DIR, _FILES_CHANGED),), recovery
         )
@@ -628,7 +663,7 @@ def _apply(
     invalid = _record_refusals(at)  # the whole record, as the preview judged it, under this call's anchor
     if invalid:
         return MigrationOutcome(judged, None, invalid, recovery)
-    product, _ = _parsed(session.state.files)
+    product, _ = _parsed(files)
     if isinstance(judged.commitments, Unavailable):  # a ready preview shows every section; fail closed anyway
         return MigrationOutcome(judged, None, judged.findings, recovery)
     written = session.commit(_decision(call.today), {PRODUCT: _product_text(product, judged.commitments)})
@@ -655,6 +690,5 @@ def migrate(
     call = _Apply(flow, facts, previewed, today)
     with project_anchor(boundary.root) as at:
         bound = dataclasses.replace(boundary, root=at)
-        paths = _record_paths(at)
-        with bound.write(paths) as session:
-            return _apply(at, session, paths, call)
+        with bound.write(_record_paths(at)) as session:
+            return _apply(at, session, _session_files(at, session.state), call)
