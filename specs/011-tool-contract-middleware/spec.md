@@ -671,7 +671,8 @@ their calls, and compare the envelopes.
   analyze S3.)
 - **FR-050**: A stamp MUST be deterministic: two calls with the same arguments, the same input bytes and the
   same provider code MUST give equal stamps. Whatever fills the cache MUST store the miss's stamp with its
-  answer, because the body doesn't run on a hit and reports no inputs. A hit's stamp is that stamp with `cached`
+  answer, because the body doesn't run on a hit and reports no inputs. The cache stores at commit, on the final
+  stamped envelope, so the stored envelope keeps that call's chain warnings. A hit's stamp is that stamp with `cached`
   true, so the two stamps differ only in `cached`. Their envelopes may also differ in the warnings the chain
   added on each call (FR-061). Their audit entries differ in time, call id, duration and those warnings' codes.
   Time and call id go in the audit entry, not in the stamp. (Source: provider
@@ -748,7 +749,7 @@ their calls, and compare the envelopes.
   | provenance | inbound | a call that policy passed | runs | outcome kept, no stamp, warning `chain.provenance.not_stamped` |
   | provenance | outbound | a body that ran, a refused call, a cache answer | already settled | outcome kept, no stamp, warning `chain.provenance.not_stamped` |
   | cache | inbound | a call that policy passed | runs, as a miss | outcome kept, warning `chain.cache.failed` |
-  | cache | outbound | a body that ran, a refused call, a cache answer | already settled | outcome kept, nothing stored, warning `chain.cache.failed` |
+  | cache | outbound or commit | a body that ran, a refused call, a cache answer | already settled | outcome kept, nothing stored, warning `chain.cache.failed` |
   | telemetry | inbound | a cache miss | runs | unchanged; a `chain.telemetry.failed` line in the chain log |
   | telemetry | outbound or commit | a body that ran, a refused call, a cache answer | already settled | unchanged; a `chain.telemetry.failed` line in the chain log |
 
@@ -788,7 +789,7 @@ their calls, and compare the envelopes.
 - **FR-063**: On the MCP surface, the chain MUST call spec 008's cut after the outbound provenance step, and
   before the outbound audit, policy and validation steps and the commit. The budget the chain passes MUST be spec
   008's bound less a fixed reserve. The reserve holds the most the later steps can add: one finding from each of
-  the outbound audit, policy and validation steps, and the commit's audit warning. The chain's finding messages
+  the outbound audit, policy and validation steps, and the commit's audit and cache warnings. The chain's finding messages
   are fixed strings, so the reserve is a constant. A cut result MUST validate, keep its status and the verdict of
   the whole result, and carry a retrieve handle whose outcomes FR-029 defines. On the command line, where
   nothing is cut, the chain MUST call spec 008's `refresh_guidance()` at the same point, after the outbound

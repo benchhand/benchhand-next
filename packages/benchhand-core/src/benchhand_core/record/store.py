@@ -345,6 +345,11 @@ def _bounded_text(root: Path, path: str, limit: WorkLimit) -> str:
     return _decoded(path, data)
 
 
+def decoded_text(path: str, data: bytes) -> str:
+    """The text of the record file `path` from `data`, its bytes as a caller's confined read gave them."""
+    return _decoded(path, data)
+
+
 def _optional_text(root: Path, path: str) -> str | None:
     """The text of an optional file, None when it is absent. STUB(bhn-kumu): the read still follows a link and
     opens a special file, as read_text does."""
@@ -539,12 +544,26 @@ def _value_free(index: int, violation: ContractViolation, cells: dict[str, Any])
 
 
 def read_decision(root: Path, file_name: str) -> Decision:
-    path = documents.decision_path(file_name)
+    _decision_match(file_name)  # a misnamed file is refused before it is read
+    return decision_from_text(file_name, read_text(root, documents.decision_path(file_name)))
+
+
+def _decision_match(file_name: str) -> re.Match[str]:
+    """The name match of the decision file `file_name`, refused unless it is named DR-###-<slug>.md."""
     match = DECISION_FILE.fullmatch(file_name)
     if match is None:
+        path = documents.decision_path(file_name)
         raise RecordReadError(path, "a decision record is named DR-###-<slug>.md", code="decision.file_name")
+    return match
+
+
+def decision_from_text(file_name: str, text: str) -> Decision:
+    """The decision file `file_name` from `text` (its bytes as a caller's confined read gave them), checked as
+    read_decision checks a file."""
+    match = _decision_match(file_name)
+    path = documents.decision_path(file_name)
     try:
-        front, body = split_front_matter(read_text(root, path), record_yaml_bounds())
+        front, body = split_front_matter(text, record_yaml_bounds())
     except TooLarge as refusal:
         raise RecordTooLargeError(path, _yaml_limit(refusal.bound)) from None
     except FormatError as error:

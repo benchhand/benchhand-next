@@ -131,7 +131,7 @@ Each entry states what was decided, why, and what else was weighed. The plan has
 ## R10. The FreeCAD and system kinds
 
 - **Decision**:
-  - `freecad`: the host asks a `FreeCADPython` locator for the interpreter of a supported FreeCAD. It runs the manifest's command with that interpreter, and sets `FREECADCMD` for the provider. The locator, the version gate and the managed install are the FreeCAD runtime's (item 28). Until it lands, the stub locator answers "not found", so the provider's hooks give UNKNOWN with the external need named (`external-missing`'s host-side reason). Spec 005's addons and lock are installed by item 28's builder (FR-032).
+  - `freecad`: the host asks a `FreeCADPython` locator for the interpreter of a supported FreeCAD. It runs the manifest's command with that interpreter, and sets `FREECADCMD` for the provider. The locator, the version gate and the managed install are the FreeCAD runtime's (item 28). Until it lands, the stub locator answers "not found", so the provider's hooks give UNKNOWN with the external need named (`external-missing`'s host-side reason). Spec 005's addons and lock are installed by spec 015's `freecad` environment build under this spec's builder policy (FR-032, FR-076; 2026-12-03: amended per spec 015 clarify Q1, owner sign-off).
   - `system`: the host runs the command as found on `PATH`, and builds nothing (FR-033). The supervisor's start report gives `provider-spawn-failed`, and the diagnostic names the command.
 - **Rationale**: FR-032 keeps FreeCAD's inside out of this spec. The locator is the one seam.
 - **Alternatives**: finding FreeCAD in the host. It would duplicate item 28.
